@@ -1,3 +1,4 @@
+import { CloudSuggestionChatCard } from "../cloud-suggestions/CloudSuggestionCard";
 import { apiErrorException } from "../../lib/api-error-exception";
 import type { components } from "../../../api/schema";
 import { AoError } from "../../../../../packages/shared/telemetry/ao-error";
@@ -59,6 +60,7 @@ import { readChatLastModel, rememberChatLastModel } from "../../lib/chat-last-mo
 import { clientForSessionHost } from "../../lib/host-clients";
 import type { ShellTerminal } from "../../hooks/useShellTerminals";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
+import { usePullRequestLinkOpen } from "../../lib/use-pr-link-open";
 import type { Theme } from "../../stores/ui-store";
 import { activeTurn, can } from "../../types/conversation";
 import type { ConversationItem, ConversationSnapshot, McpServer, TurnSettings } from "../../types/conversation";
@@ -72,7 +74,7 @@ import { SessionBackgroundTasks } from "../BackgroundTasks";
 import { useConnectorRestartStore, type ReadyConnector } from "../../stores/connector-restart-store";
 import { ChatConnectorsMenu } from "./ChatConnectorsMenu";
 import { ConnectorProposalDock, connectorAskIn } from "./ConnectorProposalDock";
-import { SessionRestoreComposerRow } from "../SessionRestoreComposerRow";
+import { SessionRestoreComposerRow, useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
 import type { BackgroundTask } from "../../hooks/useBackgroundTasks";
 import { useUiStore } from "../../stores/ui-store";
 import { useTranscriptTiming } from "../../lib/performance-telemetry";
@@ -242,6 +244,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const uiSessionId = sessionUiKey(session.id, hostId);
 	// The host is connecting or unreachable: the chat is its last saved copy, to read only.
 	const hostUnreachable = Boolean(hostId) && !daemonReady;
+	const restoreRunning = useSessionRestoreInFlight(session, hostId);
+	const restoreInFlight = restoreRunning && !sessionIsActive(session);
 	const {
 		snapshot: queriedSnapshot,
 		savedSnapshot: queriedSavedSnapshot,
@@ -454,10 +458,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	const connectorAsk = useMemo(() => connectorAskIn(snapshot?.items ?? []), [snapshot?.items]);
 	const connectorAgent = agentLabel(snapshot?.harness ?? session.provider);
 	const ownSignIn = snapshot ? can(snapshot, "mcp_sign_in") : false;
+	const ownToggle = snapshot ? can(snapshot, "mcp_toggle") : false;
 	const connectorsOn = useUiStore((state) => state.developerMode);
 	const connectorsMenu = useMemo(
-		() => connectorsOn ? <ChatConnectorsMenu sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} onSignedIn={offerConnectorRestart} /> : undefined,
-		[connectorAgent, connectorServers, connectorsOn, hostId, offerConnectorRestart, ownSignIn, session.id],
+		() => connectorsOn ? <ChatConnectorsMenu sessionId={session.id} hostId={hostId} agentName={connectorAgent} servers={connectorServers} ownSignIn={ownSignIn} ownToggle={ownToggle} onSignedIn={offerConnectorRestart} /> : undefined,
+		[connectorAgent, connectorServers, connectorsOn, hostId, offerConnectorRestart, ownSignIn, ownToggle, session.id],
 	);
 	const connectorDock = connectorsOn ? <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} /> : null;
 	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.
@@ -724,6 +729,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 
 	const openLinkInBrowser = useSessionBrowserLink(session, onOpenLinkInBrowser, paths, onOpenFile);
 	const openSessionLink = useSessionLinkNavigation(hostId);
+	const openPullRequestLink = usePullRequestLinkOpen(session, hostId);
 	const loopbackReach = useLoopbackReach(hostId);
 	const promptSuggestion = useConversationPromptSuggestion(snapshot, Boolean(
 		controllerCatalogsEnabled && !controllerBusy && !localEchos.length &&
@@ -1033,15 +1039,22 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				remoteHostId={hostId}
 				snapshot={itemFilter && shownSnapshot ? shownSnapshot : renderSnapshot}
 				promptSuggestion={promptSuggestion}
-				timelineEnd={showApprovals ? <SessionChatApprovalCard sessionId={session.id} hostId={hostId} /> : undefined}
+				timelineEnd={
+					<>
+						{showApprovals ? <SessionChatApprovalCard sessionId={session.id} hostId={hostId} /> : null}
+						{/* An offer to run this session's work in Orchestrator Cloud, when the engine has one for it. */}
+						{hostId ? null : <CloudSuggestionChatCard sessionId={session.id} />}
+					</>
+				}
 				newWorkDisabled={newWorkDisabled || savedCopy}
-				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : undefined}
+				composerLockedPlaceholder={hostUnreachable && newWorkDisabled ? t("remote.offlineCopy") : showingSavedPage ? "Loading conversation…" : restoreInFlight ? t("shell.restoringSession") : undefined}
 				sendBlockedReason={hostUnreachable && !newWorkDisabled ? t("remote.sendWhenConnected") : undefined}
 				savedCopy={savedCopy}
 				importBlock={importBlock}
 				onLinkOpen={openLinkInBrowser}
 				hostLocalLinks={loopbackReach && sessionIsActive(session)}
 				onSessionLinkOpen={openSessionLink}
+				onPullRequestOpen={openPullRequestLink}
 				sessionTitle={session.title}
 				welcomeHeading={welcomeHeading ?? orchestratorHeading}
 				welcomeLead={welcomeLead}

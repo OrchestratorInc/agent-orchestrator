@@ -888,9 +888,14 @@ func launchApprovalSettings(mode ports.PermissionMode, readOnly bool) (policy, s
 }
 
 // appServerArgs are the arguments that start `codex app-server` for env,
-// including the overrides for a custom endpoint the env carries.
+// including overrides for a custom endpoint or an AO reviewer. env is the
+// launch overlay, before it is merged with the daemon's environment.
 func appServerArgs(env map[string]string) []string {
-	return append(codexagent.EndpointArgs(env), "app-server")
+	args := codexagent.EndpointArgs(env)
+	if env["AO_REVIEW_SESSION_ID"] != "" && env["AO_REVIEW_HARNESS"] == string(domain.ReviewerCodex) {
+		args = append(args, codexagent.ReviewerShellArgs(env)...)
+	}
+	return append(args, "app-server")
 }
 
 // envFromSlice reads a KEY=VALUE environment list back into a map.
@@ -906,7 +911,9 @@ func envFromSlice(env []string) map[string]string {
 
 // spawnAppServer is the real launcher.
 func spawnAppServer(ctx context.Context, bin, workdir string, env []string) (*process, error) {
-	args := appServerArgs(envFromSlice(env))
+	// Non-persistent probes get a merged process environment and are not
+	// reviewer hosts. Do not treat inherited reviewer markers as an overlay.
+	args := append(codexagent.EndpointArgs(envFromSlice(env)), "app-server")
 	cmd := aoprocess.Command(bin, args...)
 	cmd.Dir = workdir
 	if len(env) > 0 {

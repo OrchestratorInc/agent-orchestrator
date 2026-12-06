@@ -68,13 +68,15 @@ type APIDeps struct {
 	Reports            controllers.ReportService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
-	Import             controllers.ImportService
-	SessionImport      controllers.SessionImportService
-	Directories        controllers.DirectoryBrowserService
-	ShellTerminals     controllers.ShellTerminalService
-	Bots               controllers.BotService
-	BotFolders         controllers.BotFolderService
-	Connectors         controllers.ConnectorService
+	// Attention records whether the person is at a desktop app; nil answers 501.
+	Attention      controllers.AttentionReporter
+	Import         controllers.ImportService
+	SessionImport  controllers.SessionImportService
+	Directories    controllers.DirectoryBrowserService
+	ShellTerminals controllers.ShellTerminalService
+	Bots           controllers.BotService
+	BotFolders     controllers.BotFolderService
+	Connectors     controllers.ConnectorService
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
@@ -102,6 +104,8 @@ type APIDeps struct {
 	Approvals controllers.ApprovalService
 	// Panes relays split-pane requests from agents to the desktop window.
 	Panes controllers.PaneService
+	// CloudSuggestions relays cloud suggestions between agents and the desktop app.
+	CloudSuggestions controllers.CloudSuggestionService
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
 	PaneTerminals controllers.PaneTerminalService
 	// Devices serves simulators and emulators to sessions; nil answers 501.
@@ -122,6 +126,7 @@ type APIDeps struct {
 	// ComputerUse is the Cua Driver integration behind Settings and the computer-use tools.
 	ComputerUse controllers.ComputerUse
 	AgentAuth   controllers.AgentAuthService
+	AgentMCP    controllers.AgentMCPService
 	// GitHub is the local GitHub PAT + repos surface.
 	GitHub controllers.GitHubPATService
 	// GitHubRepos resolves a github.com repository URL for GET
@@ -201,6 +206,7 @@ type API struct {
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
 	push          *controllers.PushController
+	attention     *controllers.AttentionController
 	imports       *controllers.ImportController
 	sessionImport *controllers.SessionImportController
 	sessionMoves  *controllers.SessionMovesController
@@ -215,6 +221,7 @@ type API struct {
 	devices       *controllers.DevicesController
 	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
+	cloudSuggest  *controllers.CloudSuggestionsController
 	system        *controllers.SystemController
 	identity      *controllers.IdentityController
 	endpoints     *controllers.EndpointsController
@@ -224,6 +231,7 @@ type API struct {
 	computerUse   *controllers.ComputerUseController
 	approvals     *controllers.ApprovalsController
 	agentAuth     *controllers.AgentAuthController
+	agentMCP      *controllers.AgentMCPController
 	linkPreview   *controllers.LinkPreviewController
 	prPreview     *controllers.PRPreviewController
 	sessionSearch *controllers.SessionSearchController
@@ -254,7 +262,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		projects: &controllers.ProjectsController{
 			Mgr: deps.Projects,
 		},
-		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks},
+		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks, HostID: deps.HostID},
 		sessions: &controllers.SessionsController{
 			Svc:                      deps.Sessions,
 			Projects:                 deps.Projects,
@@ -272,6 +280,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
 			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
 			AgentBrowserToken:        cfg.AgentBrowserToken,
+			HostID:                   deps.HostID,
 		},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
@@ -281,9 +290,10 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
+		attention:     &controllers.AttentionController{Tracker: deps.Attention},
 		imports:       &controllers.ImportController{Svc: deps.Import},
 		sessionImport: &controllers.SessionImportController{Svc: deps.SessionImport},
-		sessionMoves:  &controllers.SessionMovesController{Svc: deps.SessionMoves},
+		sessionMoves:  &controllers.SessionMovesController{Svc: deps.SessionMoves, HostID: deps.HostID},
 		fs:            &controllers.FSController{Svc: deps.Directories},
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
 		bots:          &controllers.BotsController{Svc: deps.Bots},
@@ -296,6 +306,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
 		devices:       &controllers.DevicesController{Svc: deps.Devices, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
+		cloudSuggest:  &controllers.CloudSuggestionsController{Svc: deps.CloudSuggestions, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
@@ -305,6 +316,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse, DeviceName: accessDeviceName(deps.AccessDevices)},
 		approvals:     &controllers.ApprovalsController{Svc: deps.Approvals},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
+		agentMCP:      &controllers.AgentMCPController{Svc: deps.AgentMCP},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
@@ -492,6 +504,7 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.push.Register(r)
+			a.attention.Register(r)
 			a.imports.Register(r)
 			a.sessionImport.Register(r)
 			a.sessionMoves.Register(r)
@@ -506,6 +519,7 @@ func (a *API) Register(root chi.Router) {
 			a.browser.Register(r)
 			a.devices.Register(r)
 			a.panes.Register(r)
+			a.cloudSuggest.Register(r)
 			a.system.Register(r)
 			a.identity.Register(r)
 			a.endpoints.Register(r)
@@ -515,6 +529,7 @@ func (a *API) Register(root chi.Router) {
 			a.computerUse.Register(r)
 			a.approvals.Register(r)
 			a.agentAuth.Register(r)
+			a.agentMCP.Register(r)
 			a.linkPreview.Register(r)
 			a.prPreview.Register(r)
 			a.sessionSearch.Register(r)

@@ -609,6 +609,7 @@ type WorkspaceTreeEntry struct {
 // fields are json:"-"; these curated fields are what serialize.
 type SessionView struct {
 	domain.Session
+	URL    string `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Branch string `json:"branch,omitempty"`
 	// TerminalGeneration is an opaque renderer fence. A restarted controller
 	// may deliberately reuse its terminal handle; clients must still discard the
@@ -1595,6 +1596,7 @@ type SendSessionMessageRequest struct {
 type SendSessionMessageResponse struct {
 	OK        bool             `json:"ok"`
 	SessionID domain.SessionID `json:"sessionId"`
+	URL       string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Message   string           `json:"message"`
 }
 
@@ -2904,6 +2906,8 @@ type AutomationRunSummaryResponse struct {
 	ErrorMessage string     `json:"errorMessage,omitempty"`
 	StartedAt    *time.Time `json:"startedAt,omitempty"`
 	FinishedAt   *time.Time `json:"finishedAt,omitempty"`
+	// Manual is true for a run a person started with Run now.
+	Manual bool `json:"manual,omitempty"`
 }
 
 // AutomationResponse is the API representation of an automation definition.
@@ -2970,6 +2974,13 @@ type AutomationRunResponse struct {
 	ErrorMessage   string     `json:"errorMessage,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
 	UpdatedAt      time.Time  `json:"updatedAt"`
+	// Manual is true for a run a person started with Run now.
+	Manual bool `json:"manual,omitempty"`
+}
+
+// AutomationRunEnvelope wraps one automation run response.
+type AutomationRunEnvelope struct {
+	Run AutomationRunResponse `json:"run"`
 }
 
 // ListAutomationRunsResponse is one page of automation run history.
@@ -4274,6 +4285,11 @@ type ConversationTurnResponse struct {
 	ProviderTurnID string `json:"providerTurnId,omitempty"`
 	// RetryOfTurnID is the failed source whose durable prompt created this turn.
 	RetryOfTurnID string `json:"retryOfTurnId,omitempty"`
+	// AnchorSequence is where the turn sorts when that is not its first item's
+	// sequence. A message queued behind a usage limit keeps the sequence it was sent
+	// at, before the "Switched" row of the switch that released it, but it ran on the
+	// new agent; it sorts just after that row, turns released together in queue order.
+	AnchorSequence *float64 `json:"anchorSequence,omitempty"`
 	// HasRetryAttempt remains true when the attempt is outside the active branch.
 	HasRetryAttempt bool `json:"hasRetryAttempt,omitempty"`
 	// HasHumanPrompt includes durable human prompts outside this timeline page.
@@ -4640,6 +4656,12 @@ type ReloadConversationMCPServersResponse struct {
 // ConversationMCPSignInRequest names the agent's own tool server to sign in to.
 type ConversationMCPSignInRequest struct {
 	Server string `json:"server" maxLength:"128"`
+}
+
+// SetConversationMCPServerEnabledRequest turns one of the agent's own tool servers on or off.
+type SetConversationMCPServerEnabledRequest struct {
+	Server  string `json:"server" maxLength:"128"`
+	Enabled bool   `json:"enabled"`
 }
 
 // ConversationMCPSignInResponse is the page to open and the address that page returns to.
@@ -5376,6 +5398,7 @@ type ForkSessionRequest struct {
 // ForkSessionResponse is the body of POST /sessions/{sessionId}/fork.
 type ForkSessionResponse struct {
 	SessionID   domain.SessionID `json:"sessionId"`
+	URL         string           `json:"url,omitempty" description:"Web address that opens the new session in the Orchestrator app on a computer or phone, or offers to install it."`
 	DisplayName string           `json:"displayName"`
 }
 
@@ -5776,6 +5799,11 @@ type DeviceStatusResponse struct {
 	Leases    []DeviceLease          `json:"leases"`
 }
 
+// DeviceStatusQuery narrows the device status to what a viewer needs.
+type DeviceStatusQuery struct {
+	Summary bool `query:"summary,omitempty" description:"When true, skip platform availability and the device list (both empty), which take the device tools most of a second to answer: enough to tell whether device support is on."`
+}
+
 // DeviceAvailabilityRequest turns devices on or off; the desktop app sends its
 // Developer mode.
 type DeviceAvailabilityRequest struct {
@@ -5789,11 +5817,22 @@ type DeviceAvailabilityResponse struct {
 
 // SessionDeviceResponse carries a session's lease, null when it has none.
 type SessionDeviceResponse struct {
-	Lease *DeviceLease `json:"lease"`
+	Lease *DeviceLease `json:"lease" description:"The lease asked for: of the platform named, the session's only one, or the most recently opened of two."`
+	// Leases is every device the session holds, at most one per platform,
+	// oldest first. Set by GET; actions answer with the lease they acted on.
+	Leases []DeviceLease `json:"leases,omitempty" description:"Every device the session holds (at most one per platform), oldest first. Set when reading the session's device."`
+}
+
+// DevicePlatformQuery names which of a session's devices a read means. Omitted,
+// it is the session's only device, or the most recently opened of two.
+type DevicePlatformQuery struct {
+	Platform string `query:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices: ios or android."`
 }
 
 // OpenSessionDeviceRequest narrows the device a session wants. Both fields
-// are optional: the resolver picks from the project and this machine.
+// are optional: the resolver picks from the project and this machine. A
+// session holds one device per platform, so opening the other platform adds
+// one; with no platform named it reopens the session's only device.
 type OpenSessionDeviceRequest struct {
 	Platform string `json:"platform,omitempty" enum:"ios,android"`
 	DeviceID string `json:"deviceId,omitempty" description:"Simulator UDID, emulator serial, or device name."`
@@ -5801,27 +5840,32 @@ type OpenSessionDeviceRequest struct {
 
 // InstallSessionDeviceRequest installs a built app on the session's device.
 type InstallSessionDeviceRequest struct {
-	Path string `json:"path" minLength:"1" description:"Absolute path to a .app bundle (iOS) or .apk (Android)."`
+	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices; required when it holds one of each."`
+	Path     string `json:"path" minLength:"1" description:"Absolute path to a .app bundle (iOS) or .apk (Android)."`
 }
 
 // LaunchSessionDeviceRequest starts an installed app.
 type LaunchSessionDeviceRequest struct {
-	AppID string `json:"appId" minLength:"1" description:"Bundle identifier (iOS) or package name (Android)."`
+	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices; required when it holds one of each."`
+	AppID    string `json:"appId" minLength:"1" description:"Bundle identifier (iOS) or package name (Android)."`
 }
 
 // SetSessionDeviceQualityRequest sets how much the session's device stream costs the link.
 type SetSessionDeviceQualityRequest struct {
-	Quality string `json:"quality" description:"high, balanced or low."`
+	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices (default: the only one, or the most recently opened)."`
+	Quality  string `json:"quality" description:"high, balanced or low."`
 }
 
 // PressSessionDeviceButtonRequest presses a hardware button on the session's device.
 type PressSessionDeviceButtonRequest struct {
-	Button string `json:"button" description:"home, back or recents."`
+	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices (default: the only one, or the most recently opened)."`
+	Button   string `json:"button" description:"home, back or recents."`
 }
 
 // CloseSessionDeviceRequest releases the session's device.
 type CloseSessionDeviceRequest struct {
-	Shutdown bool `json:"shutdown,omitempty" description:"Also power the simulator or emulator off."`
+	Platform string `json:"platform,omitempty" enum:"ios,android" description:"Which of the session's devices; required when it holds one of each."`
+	Shutdown bool   `json:"shutdown,omitempty" description:"Also power the simulator or emulator off."`
 }
 
 // CanvasFrameIDParam names one frame on a session's design canvas.
@@ -6013,4 +6057,60 @@ type BotEnvelope struct {
 // ListBotsResponse is the body of GET /api/v1/bots.
 type ListBotsResponse struct {
 	Bots []BotResponse `json:"bots"`
+}
+
+// AttentionClientIDParam is the {clientId} path parameter for /attention routes.
+type AttentionClientIDParam struct {
+	ClientID string `path:"clientId" description:"Random id the desktop app picks per launch, 1 to 128 characters."`
+}
+
+// ReportAttentionRequest is the body of PUT /api/v1/attention/{clientId}.
+type ReportAttentionRequest struct {
+	Attended      bool                    `json:"attended" description:"True while the person is using the desktop app: its window is focused and the computer has had recent input. False ends the lease at once."`
+	TTLSeconds    int                     `json:"ttlSeconds,omitempty" description:"How long an attended lease lasts without renewal. Defaults to 75 and is capped at 120."`
+	Notifications *AttentionNotifications `json:"notifications,omitempty" description:"Which of this daemon's notifications the desktop shows, following its notification settings. Phone pushes are held back only for those. Omitted: it shows every one."`
+
+	attendedPresent bool
+}
+
+// AttentionNotifications is which of a daemon's notifications a desktop shows.
+type AttentionNotifications struct {
+	Enabled    bool     `json:"enabled" description:"False when the desktop shows none of this daemon's notifications: its notifications are off, or this machine is muted there."`
+	MutedKinds []string `json:"mutedKinds,omitempty" maxItems:"32" itemMinLength:"1" itemMaxLength:"64" description:"Notification kinds the desktop does not show, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters."`
+
+	enabledPresent bool
+}
+
+// UnmarshalJSON tells an omitted or null attended from an explicit false, which
+// ends the lease, while keeping the generated API schema non-nullable.
+func (r *ReportAttentionRequest) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Attended      *bool                   `json:"attended"`
+		TTLSeconds    int                     `json:"ttlSeconds"`
+		Notifications *AttentionNotifications `json:"notifications"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	r.Attended = wire.Attended != nil && *wire.Attended
+	r.attendedPresent = wire.Attended != nil
+	r.TTLSeconds = wire.TTLSeconds
+	r.Notifications = wire.Notifications
+	return nil
+}
+
+// UnmarshalJSON tells an omitted or null enabled from an explicit false, which
+// releases every phone push.
+func (n *AttentionNotifications) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Enabled    *bool    `json:"enabled"`
+		MutedKinds []string `json:"mutedKinds"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	n.Enabled = wire.Enabled != nil && *wire.Enabled
+	n.enabledPresent = wire.Enabled != nil
+	n.MutedKinds = wire.MutedKinds
+	return nil
 }

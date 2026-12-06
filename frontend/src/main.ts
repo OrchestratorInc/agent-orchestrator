@@ -70,6 +70,7 @@ import { createEditorHandoff } from "./main/editor-handoff";
 import { discoverMacTerminalApps } from "./main/mac-terminal-apps";
 import { registerCliLinkIpc } from "./main/cli-link-ipc";
 import { registerCliShadowIpc } from "./main/cli-shadow-ipc";
+import { registerSystemLoadIpc } from "./main/system-load";
 import { createCliShadowShellPath } from "./main/cli-shadow-shell-path";
 import { createLoginShellRunner } from "./main/login-shell-runner";
 import { cliShadowEnabled } from "./shared/cli-shadow";
@@ -148,6 +149,7 @@ import { createTrayController, type TrayController } from "./main/tray";
 import { createTrayLifecycle, isTrayEnabled } from "./main/tray-lifecycle";
 import { createDesktopQuitController, hideWindowsForQuit } from "./main/desktop-quit";
 import { requestDesktopShutdown } from "./main/desktop-shutdown";
+import { createDesktopAttention, type DesktopAttention } from "./main/desktop-attention";
 import { createQuitConfirmController } from "./main/quit-confirm";
 import { notificationHeldOut, type NotificationShowResult } from "./shared/notification-holdout";
 import { buildQuitEvent, createQuitTelemetry, DAEMON_FLUSH_WAIT_MS, QUIT_EVENT_HOLD_MS, type QuitMethod, type QuitProperties } from "./main/quit-telemetry";
@@ -708,6 +710,9 @@ let isFlashing = false;
 // one object so the id and its criticality can never drift apart; a pending
 // critical bounce is not replaced by a later informational notification.
 let pendingBounce: { id: number; critical: boolean } | null = null;
+// Whether the person is using the app now. The renderer reports it to every
+// connected daemon, which holds back phone pushes while it is true.
+let desktopAttention: DesktopAttention | null = null;
 // Live mirror of the persisted `soundNotificationsEnabled` UI setting, kept in sync by the
 // uiSettings:set handler so a toggle flip takes effect without an app restart.
 let soundNotificationsEnabled = DEFAULT_UI_SETTINGS.soundNotificationsEnabled;
@@ -1655,6 +1660,14 @@ async function createWindowInternal(): Promise<void> {
 	});
 	mainWindow.on("maximize", pushMaximized);
 	mainWindow.on("unmaximize", pushMaximized);
+	// Whether the person is using the app follows the window's focus and visibility.
+	const refreshAttention = () => desktopAttention?.refresh();
+	mainWindow.on("focus", refreshAttention);
+	mainWindow.on("blur", refreshAttention);
+	mainWindow.on("show", refreshAttention);
+	mainWindow.on("hide", refreshAttention);
+	mainWindow.on("minimize", refreshAttention);
+	mainWindow.on("restore", refreshAttention);
 	mainWindow.on("blur", () => {
 		keybindingRecordingActive = false;
 		// Leaving the app (switching apps, hiding, minimizing) finishes dictation.
@@ -1705,6 +1718,7 @@ async function createWindowInternal(): Promise<void> {
 				console.error("AO: window teardown failed:", error);
 			});
 		mainWindow = null;
+		desktopAttention?.refresh();
 		// Drop any pending dock bounce with the window it was attached to: its
 		// focus listener died with the window, so leaving the id set would make
 		// the next bounce skip attaching one to the replacement window.
@@ -3349,12 +3363,16 @@ function scheduleDaemonAutoRestart(
 	}, plan.delayMs);
 }
 
+function shouldPreserveAgentsOnQuit(): boolean {
+	return preserveAgentsOnQuit || isUpdateRestartRequested();
+}
+
 async function shutdownDaemonForDesktopQuit(): Promise<void> {
 	const accepted = await requestDesktopShutdown({
 		keepAlive: keepDaemonAlive(process.env),
 		appRunId,
 		status: daemonStatus,
-		preserveAgents: () => preserveAgentsOnQuit || isUpdateRestartRequested(),
+		preserveAgents: shouldPreserveAgentsOnQuit,
 		readRunInfo: async () => {
 			const handshakePath = runFilePath();
 			if (!handshakePath) throw new Error("Daemon ownership record is unavailable");
@@ -3481,6 +3499,8 @@ const linkCliOnFirstLaunch = registerCliLinkIpc({
 });
 
 const CLI_SHADOW_SHELL_TIMEOUT_MS = 60_000;
+
+registerSystemLoadIpc({ ipcMain, powerMonitor });
 
 registerCliShadowIpc({
 	enabled: () => cliShadowEnabled(process.env, app.isPackaged),
@@ -4058,6 +4078,20 @@ async function flushDaemonUsage(): Promise<void> {
 			method: "POST", signal: AbortSignal.timeout(3000),
 		});
 	} catch (error) { console.warn("AO: usage telemetry flush failed", error); }
+}
+
+async function retireSideChatsOnQuit(): Promise<void> {
+	// Retirement stops side-chat hosts, so match the daemon's preserve policy.
+	if (shouldPreserveAgentsOnQuit()) return;
+	if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
+	try {
+		const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/side-chats/launch/retire`, {
+			method: "POST", headers: { "content-type": "application/json" },
+			body: JSON.stringify({ appRunId }), signal: AbortSignal.timeout(3000),
+		});
+		if (!response.ok) console.warn("AO: side chat cleanup on quit failed", response.status);
+	} catch (error) { console.warn("AO: side chat cleanup on quit failed", error); }
+	sideLaunchState = undefined;
 }
 
 ipcMain.handle("telemetry:setAnalyticsOptOut", async (event, optedOut: unknown) => {
@@ -4772,6 +4806,8 @@ ipcMain.handle("notifications:keepAlertingInBackground", (event, enabled: boolea
 	event.sender.setBackgroundThrottling(enabled !== true);
 });
 
+ipcMain.handle("attention:get", () => desktopAttention?.attended() ?? false);
+
 ipcMain.handle("notifications:setBadge", (_event, count: number) => {
 	if (!mainWindow) return { error: "no mainWindow" };
 	const n = Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
@@ -5281,6 +5317,11 @@ app.whenReady().then(async () => {
 	void purgeRootCachesOnce(session.defaultSession, app.getPath("userData")).catch((error: unknown) => {
 		console.warn("browser storage: root cache purge failed; retrying next launch:", error);
 	});
+	desktopAttention = createDesktopAttention({
+		getWindow: () => mainWindow,
+		powerMonitor,
+		onChange: (attended) => getShellWebContents()?.send("attention:changed", attended),
+	});
 	powerMonitor.on("suspend", () => recordUpdateDiagnostic("power-suspend"));
 	powerMonitor.on("resume", () => recordUpdateDiagnostic("power-resume"));
 	// Nothing says when secure storage comes back (a keychain unlocked, say), so
@@ -5605,11 +5646,12 @@ app.on("before-quit", (event) => {
 			// handler still clean up an app-owned daemon.
 			quitTelemetry.begin("other");
 			const quitEventSent = quitTelemetry.finish("quit");
-			// The quit event and the daemon's quit snapshot go out before the
-			// daemon is told to stop (windows are already hidden), held at most
-			// 2 s. An update restart or an OS shutdown is never held.
+			// Updates and OS shutdown never wait for the quit event. Otherwise,
+			// wait for it (up to 2 s) alongside the two daemon requests (up to
+			// 3 s each), while the daemon is still available and windows are hidden.
 			const quitHeld = isUpdateRestartRequested() || systemSessionEnding ? Promise.resolve() : quitEventSent;
-			agentQuitCleanupPromise = quitHeld.then(() => shutdownDaemonForDesktopQuit())
+			agentQuitCleanupPromise = Promise.all([quitHeld, retireSideChatsOnQuit(), flushDaemonUsage()])
+				.then(() => shutdownDaemonForDesktopQuit())
 				.catch((error) => {
 					console.error("AO: daemon shutdown on desktop quit failed; quitting anyway", error);
 				})
@@ -5632,24 +5674,11 @@ app.on("before-quit", (event) => {
 	if (!browserCleanupComplete) {
 		event.preventDefault();
 		if (!browserQuitCleanupPromise) {
-			const retireSides = async () => {
-				if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
-				try {
-					const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/side-chats/launch/retire`, {
-						method: "POST", headers: { "content-type": "application/json" },
-						body: JSON.stringify({ appRunId }), signal: AbortSignal.timeout(3000),
-					});
-					if (!response.ok) console.warn("AO: side chat cleanup on quit failed", response.status);
-				} catch (error) { console.warn("AO: side chat cleanup on quit failed", error); }
-				sideLaunchState = undefined;
-			};
 			const cleanup = Promise.all([
 				disposeAllBrowserViewHosts(),
 				remoteRegistry.closeAll(),
 				cloudAgentProxy.close(),
 				telemetryPolicyController?.close() ?? Promise.resolve(),
-				retireSides(),
-				flushDaemonUsage(),
 			]);
 			const finishQuit = () => {
 				browserCleanupComplete = true;
