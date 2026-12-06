@@ -39,6 +39,7 @@ vi.mock("@expo/ui", async () => {
 	return { Host: ({ children, ...props }: { children?: ReactNode }) => createElement("Host", props, children) };
 });
 vi.mock("../ThemeProvider", () => ({ useThemeState: () => ({ scheme: "dark" }), useTheme: () => ({}) }));
+vi.mock("../textSelection", () => ({ textSelectionColors: () => ({}) }));
 vi.mock("../tokens", () => ({ font: { regular: "r", semibold: "s" } }));
 
 import { BrowserAskSheet, resetBrowserAskKeys } from "./BrowserAskSheet";

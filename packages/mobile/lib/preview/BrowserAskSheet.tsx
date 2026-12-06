@@ -4,6 +4,7 @@ import { frame } from "@expo/ui/swift-ui/modifiers";
 import { useRef, useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text as RNText, TextInput, View } from "react-native";
 import { useTheme, useThemeState } from "../ThemeProvider";
+import { textSelectionColors } from "../textSelection";
 import { font } from "../tokens";
 import type { BrowserCommand, BrowserDialog } from "../browserTransport";
 import { answerAuth, answerDialog, answerSelect, askTitle, authMessage } from "./browserAsk";
@@ -183,6 +184,7 @@ function AuthAlert({ dialog, answer }: { dialog: Extract<BrowserDialog, { kind: 
 						onChangeText={(next) => { typed.current.username = next; }}
 						onSubmitEditing={() => password.current?.focus()}
 						style={field}
+						{...textSelectionColors(t)}
 					/>
 					<TextInput
 						ref={password}
@@ -198,6 +200,7 @@ function AuthAlert({ dialog, answer }: { dialog: Extract<BrowserDialog, { kind: 
 						onChangeText={(next) => { typed.current.password = next; }}
 						onSubmitEditing={signIn}
 						style={field}
+						{...textSelectionColors(t)}
 					/>
 					<View style={styles.actions}>
 						<Pressable accessibilityRole="button" testID="browser-auth-cancel" onPress={cancel} style={styles.action}>
