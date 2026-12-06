@@ -4618,6 +4618,25 @@ describe("agent browser runtime", () => {
 		await settled();
 		expect(usage().slice(before)).toEqual(["agent_navigation"]);
 
+		// A person's slow load that started before an agent command keeps its
+		// owner: its completion during the command is not the agent's.
+		runAction.mockImplementation(original);
+		const slowLoad = (shared[0] as unknown as { webContents: { loadURL: ReturnType<typeof vi.fn> } }).webContents.loadURL;
+		const realSlow = slowLoad.getMockImplementation()! as (url: string) => Promise<void>;
+		slowLoad.mockImplementationOnce(async (url: string) => {
+			fire("did-start-navigation", url, false, true);
+			return realSlow(url);
+		});
+		await invoke("browser:navigate", { viewId, url: "https://person.example.test/slow" });
+		runAction.mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "snapshot") fire("did-navigate", "https://person.example.test/slow");
+			return original(...call);
+		});
+		before = usage().length;
+		await host.execute("sess-1", "snapshot");
+		await settled();
+		expect(usage().slice(before)).toEqual([]);
+
 		// A person's same-page hash load from the address bar ends without a
 		// did-navigate; it must not swallow the agent's next load.
 		runAction.mockImplementation(original);

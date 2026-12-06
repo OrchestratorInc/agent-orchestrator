@@ -702,8 +702,8 @@ export function createBrowserViewHost(
     let personNavigation = false;
     // Every navigation end (did-navigate, did-navigate-in-page,
     // did-fail-load) consumes the person markers before any early return, and
-    // an agent command starting resets them, so a marker can never outlive
-    // the load it belongs to.
+    // a replacing navigation drops them, so a marker can never outlive the
+    // load it belongs to.
     const takePersonMarkers = (): boolean => {
       const person = personNavigation || entry.personLoadPending === true;
       personNavigation = false;
@@ -712,8 +712,10 @@ export function createBrowserViewHost(
       if (entry.agentTab === undefined) entry.personLoadPending = false;
       return person && entry.agentTab === undefined;
     };
+    // An agent command starting drops only a request that has not started
+    // (back with no history); a person's navigation already under way keeps
+    // its owner until it completes, fails or is replaced.
     entry.resetPersonUsage = () => {
-      personNavigation = false;
       entry.personLoadPending = false;
     };
     view.webContents.on("will-navigate", (event, url) => {
@@ -738,9 +740,12 @@ export function createBrowserViewHost(
       if (!mainFrame) return;
       if (!sameDocument && url !== pageStartedUrl) pageStartedUrl = undefined;
       // The person's requested load has now started: it owns this navigation.
+      // Any other new document navigation replaces the person's.
       if (entry.personLoadPending) {
         entry.personLoadPending = false;
         personNavigation = true;
+      } else if (!sameDocument) {
+        personNavigation = false;
       }
     });
     view.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => {

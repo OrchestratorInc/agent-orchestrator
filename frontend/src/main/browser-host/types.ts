@@ -517,7 +517,7 @@ export type BrowserEntry = {
   /** A person asked the panel for a load (address bar, back, forward, reload)
    * that has not started yet; usage counts never give it to the agent. */
   personLoadPending?: boolean;
-  /** Clears the person-load usage markers (set by the tab's listeners). */
+  /** Drops a person's load request that has not started yet. */
   resetPersonUsage?: () => void;
   findState: BrowserFindState & { requestId?: number };
   annotationEnabled: boolean;
