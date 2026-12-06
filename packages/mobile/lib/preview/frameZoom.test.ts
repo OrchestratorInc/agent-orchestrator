@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampZoom, MAX_FRAME_ZOOM, pinchZoom, unzoomed, unzoomPoint } from "./frameZoom";
+import { clampZoom, liftAboveKeyboard, MAX_FRAME_ZOOM, panZoom, pinchZoom, readingZoom, toggleZoom, unzoomed, unzoomPoint } from "./frameZoom";
 
 const size = { width: 400, height: 600 };
 
@@ -44,5 +44,44 @@ describe("live browser zoom", () => {
 		const flat = clampZoom({ scale: 1, x: 50, y: 50 }, size);
 		expect(Math.abs(flat.x)).toBe(0);
 		expect(Math.abs(flat.y)).toBe(0);
+	});
+});
+
+describe("reading the page on a phone", () => {
+	const pane = { width: 400, height: 700 };
+	// A 1280×800 page fitted to a 400-wide pane: 400×250, letterboxed.
+	const fitted = { width: 400, height: 250 };
+
+	it("reading zoom fills the pane's height, capped at the maximum", () => {
+		expect(readingZoom(pane, fitted)).toBeCloseTo(2.8);
+		expect(readingZoom({ width: 400, height: 2000 }, fitted)).toBe(MAX_FRAME_ZOOM);
+		expect(readingZoom(pane, { width: 400, height: 700 })).toBe(1);
+	});
+
+	it("double-tap zooms in at the tap, keeping that spot under the finger, then back to fit", () => {
+		const tap = { x: 100, y: 350 };
+		const zoomed = toggleZoom(unzoomed, tap, pane, 2.8);
+		expect(zoomed.scale).toBeCloseTo(2.8);
+		const under = unzoomPoint(tap, zoomed, pane);
+		expect(under.x).toBeCloseTo(tap.x);
+		expect(under.y).toBeCloseTo(tap.y);
+		expect(toggleZoom(zoomed, tap, pane, 2.8)).toEqual(unzoomed);
+	});
+
+	it("a drag pans the zoomed view; what the edge stops is left over to scroll the page", () => {
+		const zoom = { scale: 2, x: 0, y: 0 };
+		// Reach at 2x: 200 sideways, 350 up or down.
+		expect(panZoom(zoom, 50, -30, pane)).toEqual({ zoom: { scale: 2, x: 50, y: -30 }, restX: 0, restY: 0 });
+		expect(panZoom({ ...zoom, y: -340 }, 0, -30, pane)).toEqual({ zoom: { scale: 2, x: 0, y: -350 }, restX: 0, restY: -20 });
+		// At fit nothing pans: the whole drag scrolls the page.
+		expect(panZoom(unzoomed, 10, 20, pane)).toEqual({ zoom: unzoomed, restX: 10, restY: 20 });
+	});
+
+	it("lifts a tapped field above the keyboard while zoomed, and leaves a fitted page alone", () => {
+		const zoom = { scale: 2.8, x: 0, y: 0 };
+		// The field was tapped at viewport y 500, drawn at 350 + 2.8 × 150 = 770 at this zoom.
+		const lifted = liftAboveKeyboard(zoom, { x: 200, y: 500 }, pane, 300, 16);
+		expect(350 + lifted.y + 2.8 * (500 - 350)).toBeLessThanOrEqual(700 - 300 - 16 + 0.001);
+		expect(liftAboveKeyboard(unzoomed, { x: 200, y: 500 }, pane, 300, 16)).toEqual(unzoomed);
 	});
 });

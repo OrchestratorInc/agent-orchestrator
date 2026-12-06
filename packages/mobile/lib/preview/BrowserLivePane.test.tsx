@@ -22,6 +22,7 @@ const fixtures = vi.hoisted(() => ({
 	clients: [] as Array<{ handlers: Handlers; sent: unknown[]; closed: boolean }>,
 	appState: null as ((state: string) => void) | null,
 	appStateNow: "active",
+	keyboard: {} as Record<string, (e: { endCoordinates: { height: number } }) => void>,
 	network: null as ((state: { isConnected: boolean }) => void) | null,
 }));
 
@@ -32,6 +33,7 @@ vi.mock("react-native", async () => {
 		Image: host("Image"), View: host("View"), Text: host("Text"),
 		AppState: { get currentState() { return fixtures.appStateNow; }, addEventListener: (_event: string, listener: (state: string) => void) => { fixtures.appState = listener; return { remove: () => { fixtures.appState = null; } }; } },
 		Platform: fixtures.platform,
+		Keyboard: { addListener: (event: string, listener: (e: { endCoordinates: { height: number } }) => void) => { fixtures.keyboard[event] = listener; return { remove: () => { delete fixtures.keyboard[event]; } }; } },
 		StyleSheet: { create: (styles: unknown) => styles, absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 } },
 	};
 });
@@ -47,7 +49,7 @@ vi.mock("react-native-gesture-handler", async () => {
 		return gesture;
 	};
 	return {
-		Gesture: { Tap: () => builder("tap"), Pan: () => builder("pan"), Pinch: () => builder("pinch"), Race: (...gestures: unknown[]) => ({ race: gestures }) },
+		Gesture: { Tap: () => builder("tap"), Pan: () => builder("pan"), Pinch: () => builder("pinch"), Race: (...gestures: unknown[]) => ({ race: gestures }), Exclusive: (...gestures: unknown[]) => ({ exclusive: gestures }) },
 		GestureDetector: ({ gesture, children }: { gesture: unknown; children: React.ReactNode }) => React.createElement("GestureDetector", { gesture }, children),
 	};
 });
@@ -160,9 +162,14 @@ function tabsMenu() {
 }
 
 type GestureConfig = Record<string, ((...args: never[]) => void) | unknown>;
-function gesture(kind: "tap" | "pan" | "pinch"): Record<string, (...args: unknown[]) => void> & GestureConfig {
-	const race = nodes("GestureDetector")[0].props.gesture.race as GestureConfig[];
-	return race.find((entry) => entry.kind === kind) as never;
+function gesture(kind: "tap" | "doubleTap" | "pan" | "pinch"): Record<string, (...args: unknown[]) => void> & GestureConfig {
+	const race = nodes("GestureDetector")[0].props.gesture.race as Array<GestureConfig & { exclusive?: GestureConfig[] }>;
+	const all = race.flatMap((entry) => ("exclusive" in entry ? entry.exclusive as GestureConfig[] : [entry]));
+	// The builders answer any property with a setter, so ask what was set.
+	const taps = (entry: GestureConfig) => ("numberOfTaps" in entry ? entry.numberOfTaps : 1);
+	if (kind === "doubleTap") return all.find((entry) => entry.kind === "tap" && taps(entry) === 2) as never;
+	if (kind === "tap") return all.find((entry) => entry.kind === "tap" && taps(entry) === 1) as never;
+	return all.find((entry) => entry.kind === kind) as never;
 }
 
 async function render() {
@@ -490,10 +497,68 @@ describe("live browser gestures", () => {
 			gesture("pinch").onUpdate({ focalX: 195, focalY: 300, scale: 2 });
 			gesture("pinch").onEnd();
 		});
+		// Zoomed, a drag pans the view instead of scrolling the page.
 		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -30 }));
+		expect(sent()).toEqual([]);
 		await act(async () => gesture("tap").onEnd({ x: 195 + 97.5, y: 300 }, true));
-		expect(sent()[0]).toEqual({ type: "input", payload: { kind: "wheel", deltaX: 0, deltaY: -30 / (fitted * 2) } });
-		expect(sent()[1]).toEqual({ type: "input", payload: { kind: "pointer", phase: "down", x: 0.625, y: 0.5, button: "left" } });
+		// The tap maps through the zoom and the pan: 30 pt up at 2x is 15 pt on the page.
+		expect(sent()[0]).toMatchObject({ type: "input", payload: { kind: "pointer", phase: "down", x: 0.625, button: "left" } });
+		expect((sent()[0] as { payload: { y: number } }).payload.y).toBeCloseTo((315 - 178.125) / 243.75);
+	});
+});
+
+describe("reading a desktop page on the phone", () => {
+	it("double-tap zooms in at the tap and back out; a tap there still clicks what was under it", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await act(async () => gesture("tap").onEnd({ x: 100, y: 250 }, true));
+		const atFit = sent()[0];
+		client().sent.length = 0;
+		await act(async () => gesture("doubleTap").onEnd({ x: 100, y: 250 }, true));
+		await act(async () => gesture("tap").onEnd({ x: 100, y: 250 }, true));
+		expect(sent()[0]).toEqual(atFit);
+		// Zoomed in: a drag pans instead of scrolling.
+		client().sent.length = 0;
+		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -10 }));
+		expect(sent()).toEqual([]);
+		// Double-tap again: back to fit, where a drag scrolls the page.
+		await act(async () => gesture("doubleTap").onEnd({ x: 100, y: 250 }, true));
+		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -10 }));
+		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
+	});
+
+	it("a drag past the zoomed view's edge scrolls the page with what is left", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
+		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -5000 }));
+		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
+	});
+
+	it("a new page starts whole: navigating resets the zoom", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
+		await open({ ...page, url: "http://localhost:3000/other" });
+		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -10 }));
+		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
+	});
+
+	it("when the keyboard opens for a tapped field, a zoomed view moves it above the keyboard", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 400 }, true));
+		const before = sent().at(-1);
+		await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+		client().sent.length = 0;
+		// The same page point now sits higher: tapping where it was lands lower on the page.
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 400 }, true));
+		expect((sent()[0] as { payload: { y: number } }).payload.y).toBeGreaterThan((before as { payload: { y: number } }).payload.y);
 	});
 });
 

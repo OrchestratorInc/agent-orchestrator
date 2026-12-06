@@ -55,3 +55,47 @@ export function pinchZoom(start: FrameZoom, startFocal: FramePoint, focal: Frame
 		y: focal.y - centreY - scale * (anchor.y - centreY),
 	}, size);
 }
+
+/**
+ * The zoom that makes a fitted page fill the pane's height: on a portrait
+ * phone a 1280×800 desktop page fits as a thin strip, and filling the height
+ * makes its text readable. Never below fit, never past the frame's limit.
+ */
+export function readingZoom(pane: FrameSize, fitted: FrameSize): number {
+	"worklet";
+	if (fitted.height <= 0) return 1;
+	return Math.min(MAX_FRAME_ZOOM, Math.max(1, pane.height / fitted.height));
+}
+
+/** Double-tap: to the reading zoom at the tap (that spot stays under the finger), or back to fit. */
+export function toggleZoom(zoom: FrameZoom, point: FramePoint, size: FrameSize, reading: number): FrameZoom {
+	"worklet";
+	if (zoom.scale >= FRAME_ZOOM_SNAP || reading < FRAME_ZOOM_SNAP) return unzoomed;
+	return pinchZoom(zoom, point, point, reading / zoom.scale, size);
+}
+
+/**
+ * One finger moving a zoomed view. The view moves as far as its zoom lets it;
+ * what the edge stops is left over, for the page itself to scroll.
+ */
+export function panZoom(zoom: FrameZoom, dx: number, dy: number, size: FrameSize): { zoom: FrameZoom; restX: number; restY: number } {
+	"worklet";
+	if (zoom.scale <= 1) return { zoom, restX: dx, restY: dy };
+	const next = clampZoom({ scale: zoom.scale, x: zoom.x + dx, y: zoom.y + dy }, size);
+	return { zoom: next, restX: dx - (next.x - zoom.x), restY: dy - (next.y - zoom.y) };
+}
+
+/**
+ * Keeps a tapped field visible when the keyboard opens: moves a zoomed view up
+ * until the tap point (in unzoomed viewport points) sits `margin` above the
+ * keyboard. A fitted page shows whole and is not moved.
+ */
+export function liftAboveKeyboard(zoom: FrameZoom, point: FramePoint, size: FrameSize, keyboardHeight: number, margin: number): FrameZoom {
+	"worklet";
+	if (zoom.scale <= 1 || keyboardHeight <= 0) return zoom;
+	const centreY = size.height / 2;
+	const drawnY = centreY + zoom.y + zoom.scale * (point.y - centreY);
+	const limit = size.height - keyboardHeight - margin;
+	if (drawnY <= limit) return zoom;
+	return clampZoom({ ...zoom, y: zoom.y - (drawnY - limit) }, size);
+}

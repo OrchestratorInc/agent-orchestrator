@@ -1,7 +1,7 @@
 import { Stack } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { addNetworkStateListener } from "expo-network";
-import { AppState, Image, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { AppState, Image, Keyboard, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -20,7 +20,7 @@ import { Button, EmptyState } from "../ui";
 import { useReducedMotion } from "../useReducedMotion";
 import { useToast } from "../useToast";
 import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, type BrowserControls, type BrowserTab } from "./browserControls";
-import { FRAME_ZOOM_SNAP, pinchZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
+import { FRAME_ZOOM_SNAP, liftAboveKeyboard, panZoom, pinchZoom, readingZoom, toggleZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
 
@@ -301,6 +301,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const zoomY = useSharedValue(0);
 	const pinchFrom = useSharedValue<FrameZoom>(unzoomed);
 	const pinchFocal = useSharedValue<FramePoint>({ x: 0, y: 0 });
+	// The zoom a double-tap goes to: the page filling the pane's height, which
+	// makes a desktop page readable on a portrait phone.
+	const readingScale = useSharedValue(1);
+	// Where the last tap landed on the unzoomed page, so a field it focused can
+	// be kept above the keyboard.
+	const lastTap = useSharedValue<FramePoint>({ x: 0, y: 0 });
 	const markX = useSharedValue(0);
 	const markY = useSharedValue(0);
 	const markScale = useSharedValue(1);
@@ -313,15 +319,29 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	// no gestures meanwhile, see frameIsLive). The socket opens before that first
 	// frame, so the bar stays through "open" too.
 	const holdingFrame = (status === "connecting" || status === "open" || status === "reconnecting") && Boolean(frameURI) && !frameIsLive && !blank;
-	// Another session's page starts at its fitted size.
+	useEffect(() => {
+		readingScale.value = readingZoom(viewportSize, { width: frameRect.width, height: frameRect.height });
+	}, [frameRect.height, frameRect.width, readingScale, viewportSize]);
+	// Another session's page, or a new page in this one, starts whole.
+	const pageURL = page?.url;
 	useEffect(() => {
 		zoomScale.value = 1;
 		zoomX.value = 0;
 		zoomY.value = 0;
-	}, [sessionID, zoomScale, zoomX, zoomY]);
+	}, [pageURL, sessionID, zoomScale, zoomX, zoomY]);
+	// The keyboard opening for a field the person tapped: a zoomed page moves so
+	// that spot stays in sight above it.
+	useEffect(() => {
+		const subscription = Keyboard.addListener("keyboardDidShow", (event) => {
+			const next = liftAboveKeyboard({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, lastTap.value, viewport.value, event.endCoordinates.height, space.lg);
+			zoomY.value = next.y;
+		});
+		return () => subscription.remove();
+	}, [lastTap, viewport, zoomScale, zoomX, zoomY]);
 
-	// One finger taps (a click on the page) or drags (scrolls it); two pinch to
-	// magnify the frame and pan across it. The pinch runs on the UI thread, and
+	// One finger taps (a click on the page) or drags (pans a zoomed page, else
+	// scrolls it); two taps zoom to read and back; two fingers pinch to magnify
+	// the frame and pan across it. The pinch runs on the UI thread, and
 	// only the commands for the desktop cross to JS.
 	const gesture = useMemo(() => {
 		const tap = Gesture.Tap()
@@ -338,6 +358,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			.onEnd((event, success) => {
 				if (!success) return;
 				const point = unzoomPoint({ x: event.x, y: event.y }, { scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, viewport.value);
+				lastTap.value = point;
 				scheduleOnRN(tapAt, point.x, point.y);
 			})
 			.onFinalize(() => {
@@ -348,7 +369,22 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			.maxPointers(1)
 			.minDistance(DRAG_SLOP)
 			.onChange((event) => {
-				scheduleOnRN(scrollBy, event.changeX, event.changeY, zoomScale.value);
+				// Zoomed, the finger moves the view; what its edge stops scrolls the page.
+				const moved = panZoom({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, event.changeX, event.changeY, viewport.value);
+				zoomX.value = moved.zoom.x;
+				zoomY.value = moved.zoom.y;
+				if (moved.restX !== 0 || moved.restY !== 0) scheduleOnRN(scrollBy, moved.restX, moved.restY, zoomScale.value);
+			});
+		const doubleTap = Gesture.Tap()
+			.enabled(interactive)
+			.numberOfTaps(2)
+			.maxDistance(DRAG_SLOP * 3)
+			.onEnd((event, success) => {
+				if (!success) return;
+				const next = toggleZoom({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, { x: event.x, y: event.y }, viewport.value, readingScale.value);
+				zoomScale.value = reduceMotion ? next.scale : withTiming(next.scale, { duration: duration.base });
+				zoomX.value = reduceMotion ? next.x : withTiming(next.x, { duration: duration.base });
+				zoomY.value = reduceMotion ? next.y : withTiming(next.y, { duration: duration.base });
 			});
 		const pinch = Gesture.Pinch()
 			.enabled(interactive)
@@ -368,8 +404,9 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				zoomX.value = reduceMotion ? 0 : withTiming(0, { duration: duration.base });
 				zoomY.value = reduceMotion ? 0 : withTiming(0, { duration: duration.base });
 			});
-		return Gesture.Race(pinch, pan, tap);
-	}, [interactive, markOpacity, markScale, markX, markY, pinchFocal, pinchFrom, reduceMotion, scrollBy, tapAt, viewport, zoomScale, zoomX, zoomY]);
+		// A single tap waits briefly for a second one: two taps zoom, not click.
+		return Gesture.Race(pinch, pan, Gesture.Exclusive(doubleTap, tap));
+	}, [interactive, lastTap, markOpacity, markScale, markX, markY, pinchFocal, pinchFrom, readingScale, reduceMotion, scrollBy, tapAt, viewport, zoomScale, zoomX, zoomY]);
 
 	const zoomStyle = useAnimatedStyle(() => ({
 		transform: [{ translateX: zoomX.value }, { translateY: zoomY.value }, { scale: zoomScale.value }],
