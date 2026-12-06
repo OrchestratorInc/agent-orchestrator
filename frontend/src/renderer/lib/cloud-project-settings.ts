@@ -76,11 +76,12 @@ export function cloudProjectSettingsPatch(before: CloudProjectSettingsDraft, aft
 	if (before.autoReview !== after.autoReview) config.autoReview = after.autoReview;
 	if (before.workersRequestReview !== after.workersRequestReview) config.workersRequestReview = after.workersRequestReview;
 	if (before.coAuthorCommits !== after.coAuthorCommits) config.coAuthorCommits = after.coAuthorCommits;
-	// The rule is sent whole, so the control plane stores exactly what the page shows.
-	if (JSON.stringify(before.intake) !== JSON.stringify(after.intake)) {
-		const label = after.intake.label.trim();
-		config.trackerIntake = { enabled: after.intake.enabled, repo: after.intake.repo.trim(), assignee: after.intake.assignee.trim(), ...(label || before.intake.label ? { label } : {}) };
+	const intake: NonNullable<typeof config.trackerIntake> = {};
+	if (before.intake.enabled !== after.intake.enabled) intake.enabled = after.intake.enabled;
+	for (const field of ["repo", "assignee", "label"] as const) {
+		if (before.intake[field] !== after.intake[field]) intake[field] = after.intake[field].trim();
 	}
+	if (Object.keys(intake).length > 0) config.trackerIntake = intake;
 	if (Object.keys(config).length > 0) patch.config = config;
 	return patch;
 }
