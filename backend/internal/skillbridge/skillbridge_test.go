@@ -285,14 +285,25 @@ func TestSyncRefreshAfterSourceRootChanges(t *testing.T) {
 	for _, state := range []string{"unreadable", "missing", "file"} {
 		t.Run(state, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "skills")
-			project, dir := t.TempDir(), filepath.Join(t.TempDir(), "session")
+			before, after, project, data := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+			stale := writeSkill(t, before, "stale", "stale", "")
 			writeSkill(t, root, "shared", "shared", "")
 			writeSkill(t, root, "claimed", "claimed", "")
-			cfg := Config{Dir: dir, Layout: AgentsLayout, Sources: []string{root}, Native: []string{project}}
+			ctx := context.Background()
+			cfg := Config{Dir: SessionDir(data, "codex", "existing"), Layout: AgentsLayout,
+				Sources: []string{before, root, after}, Native: []string{project}}
+			cfg.Catalog = Scan(ctx, cfg.Sources, cfg.Native)
 			sync(t, cfg)
+			if err := cfg.Catalog.RefreshIndex(data, "existing"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(stale); err != nil {
+				t.Fatal(err)
+			}
+			writeSkill(t, after, "fresh", "fresh", "")
 			writeSkill(t, project, "other-folder", "claimed", "")
 
-			var want []string
+			want := []string{"fresh"}
 			var wantErr error
 			if state == "unreadable" {
 				if err := os.Chmod(root, 0); err != nil {
@@ -302,7 +313,7 @@ func TestSyncRefreshAfterSourceRootChanges(t *testing.T) {
 				if _, err := os.ReadDir(root); !errors.Is(err, fs.ErrPermission) {
 					t.Skipf("directory permissions do not deny reads: %v", err)
 				}
-				want = []string{"shared"}
+				want = append(want, "shared")
 				wantErr = fs.ErrPermission
 			} else {
 				if err := os.RemoveAll(root); err != nil {
@@ -313,14 +324,27 @@ func TestSyncRefreshAfterSourceRootChanges(t *testing.T) {
 				}
 			}
 
-			ctx := context.Background()
 			cfg.Catalog = Scan(ctx, cfg.Sources, cfg.Native)
-			_, syncErr := Sync(ctx, cfg)
-			if got := bridged(t, dir); !reflect.DeepEqual(got, want) || !errors.Is(syncErr, wantErr) {
-				t.Errorf("Sync left %v with error %v, want %v with error %v", got, syncErr, want, wantErr)
-			}
-			if missing, err := cfg.Catalog.Missing(); len(missing) != 0 || !errors.Is(err, wantErr) {
-				t.Errorf("Missing = %v, %v, want no skills and error %v", missing, err, wantErr)
+			for _, session := range []struct {
+				id   string
+				want []string
+			}{
+				{id: "existing", want: want},
+				{id: "new", want: []string{"fresh"}},
+			} {
+				cfg.Dir = SessionDir(data, "codex", session.id)
+				_, syncErr := Sync(ctx, cfg)
+				if got := bridged(t, cfg.Dir); !reflect.DeepEqual(got, session.want) || !errors.Is(syncErr, wantErr) {
+					t.Errorf("%s Sync left %v with error %v, want %v with error %v", session.id, got, syncErr, session.want, wantErr)
+				}
+				indexErr := cfg.Catalog.RefreshIndex(data, session.id)
+				var names []string
+				for _, skill := range ReadIndex(data, session.id) {
+					names = append(names, skill.Name)
+				}
+				if !reflect.DeepEqual(names, session.want) || !errors.Is(indexErr, wantErr) {
+					t.Errorf("%s index contains %v with error %v, want %v with error %v", session.id, names, indexErr, session.want, wantErr)
+				}
 			}
 		})
 	}
