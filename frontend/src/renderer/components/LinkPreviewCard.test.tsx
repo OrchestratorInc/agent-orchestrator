@@ -54,6 +54,16 @@ describe("AppLink link preview", () => {
 		expect(external).toHaveBeenCalledExactlyOnceWith(url);
 	});
 
+	it("opens the preview link through a caller's link policy when one is supplied", () => {
+		const open = vi.fn();
+		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
+		render(<LinkPreviewCard url={url} preview={{ url, title: "Open page" }} onOpenLink={open} />);
+		fireEvent.click(screen.getByRole("link", { name: "Open page" }));
+		expect(open).toHaveBeenCalledExactlyOnceWith(url);
+		expect(external).not.toHaveBeenCalled();
+		external.mockRestore();
+	});
+
 	it("keeps the domain clickable when the preview has no title", () => {
 		const external = vi.spyOn(aoBridge.app, "openExternal").mockResolvedValue(undefined);
 		render(<LinkPreviewCard url={url} preview={{ url }} />);

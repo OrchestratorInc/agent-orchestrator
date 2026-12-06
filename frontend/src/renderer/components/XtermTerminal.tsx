@@ -822,6 +822,15 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		return () => window.clearTimeout(timer);
 	}, [props.fontSize]);
 
+	// Where a web link goes: the system browser, so a site signed in there stays
+	// signed in. A remote session's loopback page is the exception, because only
+	// that host can serve it, so it opens in the host's Browser preview instead.
+	const openWebLink = useCallback((uri: string) => {
+		const { remoteHost, onLinkOpen } = callbacksRef.current;
+		if (remoteHost && onLinkOpen && isHostLocalWebLink(uri)) onLinkOpen(uri);
+		else void openLinkInSystemBrowser(uri);
+	}, []);
+
 	useEffect(() => {
 		const shell = shellRef.current;
 		const host = hostRef.current;
@@ -859,15 +868,11 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				callbacksRef.current.onSessionLinkOpen?.(uri);
 				return;
 			}
-			// Left-click on a web link opens it in the system browser, so a site
-			// signed in there stays signed in. A remote session's loopback page is
-			// the exception: only that host can serve it, so it opens in the host's
-			// Browser preview. Non-web schemes (mailto:, etc.) go to the OS via the
-			// main process's window-open handler.
+			// A web link follows `openWebLink`, so the hover card over it opens the
+			// same page. Non-web schemes (mailto:, etc.) go to the OS via the main
+			// process's window-open handler.
 			if (isWebLink(uri)) {
-				const opensOnHost = callbacksRef.current.remoteHost && isHostLocalWebLink(uri);
-				if (opensOnHost && callbacksRef.current.onLinkOpen) callbacksRef.current.onLinkOpen(uri);
-				else void openLinkInSystemBrowser(uri);
+				openWebLink(uri);
 				return;
 			}
 			window.open(uri, "_blank", "noopener");
@@ -2527,6 +2532,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 					<LinkPreviewHoverCard
 						url={linkPreview.url}
 						query={linkPreviewQuery}
+						onOpenLink={openWebLink}
 						portalContainer={contextMenuPortalContainer}
 						onPointerEnter={() => linkPreviewControlsRef.current.cancelHide()}
 						onPointerLeave={() => linkPreviewControlsRef.current.hide()}
