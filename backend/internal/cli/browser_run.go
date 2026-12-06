@@ -112,7 +112,7 @@ func newBrowserRunCommand(ctx *commandContext, jsonOutput *bool) *cobra.Command 
 
 	cmd.Flags().StringVar(&inlineCode, "code", "", "JavaScript source to run inline instead of a file or stdin")
 	cmd.Flags().StringVar(&title, "title", "", "brief user-displayed title describing what the script does")
-	cmd.Flags().BoolVar(&reset, "reset", false, "reset this session's persistent QuickJS worker before running (or alone to clear state)")
+	cmd.Flags().BoolVar(&reset, "reset", false, "reset this session's persistent QuickJS worker before running (alone clears state without reading stdin; pass '-' to also read stdin)")
 	cmd.Flags().IntVar(&timeoutMS, "timeout", defaultBrowserRunTimeoutMS, "script execution timeout in milliseconds (1..120000)")
 	return cmd
 }
@@ -142,11 +142,13 @@ func readBrowserRunCode(cmd *cobra.Command, codeSet bool, inlineCode string, res
 		return code, nil
 	}
 
-	if len(args) == 0 && browserRunStdinIsTerminal(cmd.InOrStdin()) {
+	if len(args) == 0 {
 		if reset {
 			return "", nil
 		}
-		return "", usageError{errors.New("no script provided: pass --code '<js>', a file path, --reset, or pipe JavaScript on stdin (ao browser run <<'EOF' ... EOF)")}
+		if browserRunStdinIsTerminal(cmd.InOrStdin()) {
+			return "", usageError{errors.New("no script provided: pass --code '<js>', a file path, --reset, or pipe JavaScript on stdin (ao browser run <<'EOF' ... EOF)")}
+		}
 	}
 
 	code, err := readBoundedScriptReader(cmd.InOrStdin())

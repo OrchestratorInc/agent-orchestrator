@@ -211,6 +211,10 @@ func writeBrowserError(w http.ResponseWriter, r *http.Request, err error) {
 		envelope.WriteAPIError(w, r, http.StatusServiceUnavailable, "unavailable", "BROWSER_RUNTIME_UNAVAILABLE", "Desktop browser runtime is not connected", nil)
 		return
 	}
+	if errors.Is(err, context.Canceled) {
+		envelope.WriteAPIError(w, r, http.StatusRequestTimeout, "cancelled", "BROWSER_COMMAND_CANCELLED", "Browser command was cancelled", nil)
+		return
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		envelope.WriteAPIError(w, r, http.StatusGatewayTimeout, "timeout", "BROWSER_COMMAND_TIMEOUT", "Browser command timed out waiting for the desktop browser runtime", nil)
 		return

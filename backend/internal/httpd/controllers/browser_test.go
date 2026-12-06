@@ -192,6 +192,11 @@ func TestBrowserCommandValidationAndErrors(t *testing.T) {
 	if status != http.StatusGatewayTimeout || !containsAll(body, `"code":"BROWSER_COMMAND_TIMEOUT"`) {
 		t.Fatalf("request deadline = %d body=%s", status, body)
 	}
+	runtime.err = context.Canceled
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/browser/commands", `{"sessionId":"ao-1","action":"run"}`)
+	if status != http.StatusRequestTimeout || !containsAll(body, `"error":"cancelled"`, `"code":"BROWSER_COMMAND_CANCELLED"`) {
+		t.Fatalf("request canceled = %d body=%s", status, body)
+	}
 }
 
 func containsAll(body []byte, parts ...string) bool {

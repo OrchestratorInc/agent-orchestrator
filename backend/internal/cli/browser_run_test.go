@@ -123,6 +123,32 @@ func TestBrowserRunInputSourcesAndOutputFormatting(t *testing.T) {
 		t.Fatalf("--reset alone out = %q", out)
 	}
 
+	// 4b. --reset alone with a non-TTY open pipe does NOT read stdin or hang.
+	browserRunStdinIsTerminal = func(io.Reader) bool { return false }
+	pr, pw := io.Pipe()
+	t.Cleanup(func() {
+		_ = pw.Close()
+		_ = pr.Close()
+	})
+	out, _, err = runBrowserCLITest(t, daemon, pr, "--reset")
+	if err != nil {
+		t.Fatalf("--reset non-tty open pipe err = %v", err)
+	}
+	if lastReq.Args["reset"] != true || lastReq.Args["code"] != nil {
+		t.Fatalf("--reset non-tty open pipe args = %#v", lastReq.Args)
+	}
+	if !strings.Contains(out, "Browser JS session reset.") {
+		t.Fatalf("--reset non-tty open pipe out = %q", out)
+	}
+
+	// 4c. --reset with explicit "-" reads stdin and sends both reset and code.
+	if _, _, err := runBrowserCLITest(t, daemon, strings.NewReader("console.log('reset-dash')"), "--reset", "-"); err != nil {
+		t.Fatalf("--reset - err = %v", err)
+	}
+	if lastReq.Args["reset"] != true || lastReq.Args["code"] != "console.log('reset-dash')" {
+		t.Fatalf("--reset - args = %#v", lastReq.Args)
+	}
+
 	// 5. --reset with --code sends both.
 	if _, _, err := runBrowserCLITest(t, daemon, nil, "--reset", "--code", "console.log('fresh')"); err != nil {
 		t.Fatalf("--reset --code err = %v", err)

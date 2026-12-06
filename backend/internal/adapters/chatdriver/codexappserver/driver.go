@@ -607,9 +607,11 @@ func codexThreadMissing(err error) bool {
 }
 
 const (
-	// aoToolTimeoutSec covers long-running browser_run scripts (including
-	// approval waits) and matches ao-mcp's 10-minute browser_run deadline.
-	aoToolTimeoutSec = 600
+	// aoToolTimeoutSec exceeds ao-mcp's 10-minute browser_run deadline by 30 s
+	// so the daemon/ao-mcp returns its structured timeout error before Codex
+	// cuts off the tool call. Codex only supports server-level tool_timeout_sec;
+	// other ao-mcp tools still enforce their own tighter HTTP timeouts.
+	aoToolTimeoutSec = 630
 
 	envBrowserCapability = "AO_BROWSER_CAPABILITY"
 	envAgentBrowserURL   = "AO_AGENT_BROWSER_URL"
