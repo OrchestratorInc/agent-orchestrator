@@ -17,7 +17,10 @@ import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { IpcMain, Session } from "electron";
 import { isBrowserArtifactPath } from "../shared/editor-handoff";
 
-/** The control plane refuses artifact files over 100 MiB. */
+/**
+ * The largest Cloud session artifact the app opens or copies. The control
+ * plane keeps files of any size: this cap is the app's own.
+ */
 export const MAX_CLOUD_ARTIFACT_BYTES = 100 * 1024 * 1024;
 
 /** At most this many artifact files are downloaded at once into a folder. */
