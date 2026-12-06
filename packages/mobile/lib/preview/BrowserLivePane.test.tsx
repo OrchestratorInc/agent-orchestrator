@@ -11,6 +11,7 @@ type Handlers = {
 	onDialog?(dialog: BrowserDialog): void;
 	onDialogClosed?(): void;
 	onDownload?(download: BrowserDownload): void;
+	onNotice?(text: string, options?: { lasting?: boolean }): void;
 };
 
 const fixtures = vi.hoisted(() => ({
@@ -321,6 +322,17 @@ describe("live browser states", () => {
 		await act(async () => client().handlers.onStatus("open", "Desktop browser control is active"));
 		expect(nodes("ToastHost")[0].props.toast.current.text).toBe("Desktop browser control is active");
 		expect(screen.root.findAll((node) => node.props.accessibilityRole === "alert")).toHaveLength(0);
+	});
+
+	// Prasad's review: "pick it again" vanished in a short toast after a long
+	// picker trip. A notice the person must act on stays until read.
+	it("keeps a notice to act on until it's read, and lets it be dismissed", async () => {
+		await render();
+		await open();
+		await act(async () => client().handlers.onNotice!("The connection dropped before a.png reached the page. Pick it again.", { lasting: true }));
+		expect(nodes("ToastHost")[0].props.toast.current).toMatchObject({ text: "The connection dropped before a.png reached the page. Pick it again.", duration: "long", dismissible: true });
+		await act(async () => client().handlers.onNotice!("Saved."));
+		expect(nodes("ToastHost")[0].props.toast.current).toMatchObject({ text: "Saved.", duration: "short", dismissible: false });
 	});
 
 	it("announces a failed connection with a retry that reconnects", async () => {
