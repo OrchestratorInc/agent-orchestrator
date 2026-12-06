@@ -213,6 +213,10 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 		}
 	};
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+		if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+			event.stopPropagation();
+			return;
+		}
 		const mod = event.metaKey || event.ctrlKey;
 		if (mod && event.key === "Enter") {
 			event.preventDefault();

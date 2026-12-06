@@ -64,6 +64,32 @@ describe("PRCommentComposer", () => {
 		expect(onCancel).toHaveBeenCalled();
 	});
 
+	it.each([
+		{ isComposing: true },
+		{ keyCode: 229 },
+	])("leaves shortcuts to the input method during composition (%j)", async (composition) => {
+		const onCancel = vi.fn();
+		const onSubmit = vi.fn(async () => {});
+		const onParentKeyDown = vi.fn();
+		render(
+			<div onKeyDown={onParentKeyDown}>
+				<PRCommentComposer busy={false} onCancel={onCancel} onSubmit={onSubmit} placeholder="Reply…" submitLabel="Reply" />
+			</div>,
+		);
+		const box = screen.getByRole("textbox", { name: "Reply…" });
+		await userEvent.type(box, "draft reply");
+		onParentKeyDown.mockClear();
+
+		for (const shortcut of [{ key: "Escape" }, { key: "Enter", metaKey: true }, { key: "Enter", ctrlKey: true }, { key: "b", metaKey: true }]) {
+			expect(fireEvent.keyDown(box, { ...shortcut, ...composition })).toBe(true);
+		}
+		expect(onCancel).not.toHaveBeenCalled();
+		expect(onSubmit).not.toHaveBeenCalled();
+		expect(onParentKeyDown).not.toHaveBeenCalled();
+		expect(box).toHaveValue("draft reply");
+		expect(box).toHaveFocus();
+	});
+
 	const png = (name: string) => new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
 
 	it("keeps a picked file on this machine, linked from the text, until the comment posts", async () => {
