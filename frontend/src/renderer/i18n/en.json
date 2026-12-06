@@ -6845,5 +6845,7 @@
 	"files.unsavedNativeMessage": "Some edited files have changes that are not saved yet.",
 	"files.unsavedNativeDetail": "Leaving now discards the unsaved changes in your edited Cloud files. Stay to save them first.",
 	"shell.titlebarNavLabel": "Window navigation",
-	"titlebar.menuBar": "Menu bar"
+	"titlebar.menuBar": "Menu bar",
+	"markdownPreview.loading": "Loading file preview",
+	"markdownPreview.frontmatterReadFailed": "This file's frontmatter could not be read."
 }
