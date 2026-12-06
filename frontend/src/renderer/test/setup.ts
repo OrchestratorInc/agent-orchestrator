@@ -583,6 +583,7 @@ if (typeof window !== "undefined") {
 			getSession: async () => null,
 			signIn: async () => undefined,
 			signOut: async () => undefined,
+			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => undefined,
 			localAuthAvailable: async () => false,

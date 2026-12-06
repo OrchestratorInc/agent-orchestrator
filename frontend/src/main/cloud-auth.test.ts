@@ -46,6 +46,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 // The browser login itself is exercised in provider-auth-flow tests; here it
 // just returns a captured credential.
 vi.mock("./provider-auth-flow", () => ({
+  providerAuthAvailable: vi.fn().mockReturnValue(false),
   providerAuthFlow: () => ({ authenticate: mocks.providerAuthenticate }),
 }));
 
