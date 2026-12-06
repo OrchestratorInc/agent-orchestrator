@@ -963,7 +963,27 @@ describe("BrowserProfileImportService", () => {
 		expect(result.entries[0]!.warnings).toContainEqual({ code: "cookie-attributes-defaulted", count: 1 });
 	});
 
-	it("reads Firefox schema 16+ cookie expiry as milliseconds", async () => {
+	it.each([
+		{
+			schema: 16,
+			rows: [
+				"('.example.com', 'live', 'keep', '/', 1893456000000, 1, 1, 1, '', 3, 1)",
+				"('.example.com', 'far', 'keep', '/', 9223372036854775, 1, 1, 1, '', 2, 1)",
+				"('.example.com', 'session', 'keep', '/', 0, 1, 1, 1, '', 1, 1)",
+				"('.example.com', 'expired', 'drop', '/', 1735689600000, 1, 1, 1, '', 0, 1)",
+			],
+			expected: [["far", 9223372036854.775], ["live", 1893456000], ["session", undefined]],
+		},
+		{
+			schema: 15,
+			rows: [
+				"('.example.com', 'live', 'keep', '/', 1893456000, 1, 1, 1, '', 2, 1)",
+				"('.example.com', 'session', 'keep', '/', 0, 1, 1, 1, '', 1, 1)",
+				"('.example.com', 'expired', 'drop', '/', 1735689600, 1, 1, 1, '', 0, 1)",
+			],
+			expected: [["live", 1893456000], ["session", undefined]],
+		},
+	])("reads Firefox schema $schema cookie expiry in that schema's unit", async ({ schema, rows, expected }) => {
 		const root = await fixtureRoot();
 		const appData = path.join(root, "roaming");
 		const profileRoot = path.join(appData, "Mozilla", "Firefox", "Profiles", "current.default-release");
@@ -975,9 +995,8 @@ describe("BrowserProfileImportService", () => {
 				isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER, originAttributes TEXT,
 				lastAccessed INTEGER, creationTime INTEGER
 			);
-			INSERT INTO moz_cookies VALUES ('.example.com', 'live', 'keep', '/', 1893456000000, 1, 1, 1, '', 2, 1);
-			INSERT INTO moz_cookies VALUES ('.example.com', 'expired', 'drop', '/', 1735689600000, 1, 1, 1, '', 1, 1);
-			PRAGMA user_version = 16;
+			INSERT INTO moz_cookies VALUES ${rows.join(", ")};
+			PRAGMA user_version = ${schema};
 		`);
 		database.close();
 		const stateDir = path.join(root, "ao-state");
@@ -1008,7 +1027,7 @@ describe("BrowserProfileImportService", () => {
 			destination: { mode: "merge", name: "Current Firefox" },
 		}, vi.fn());
 
-		expect(setCookie.mock.calls.map(([details]) => [details.name, details.expirationDate])).toEqual([["live", 1893456000]]);
+		expect(setCookie.mock.calls.map(([details]) => [details.name, details.expirationDate]).sort()).toEqual(expected);
 		expect(result.entries[0]!.warnings).toContainEqual({ code: "expired-cookies-skipped", count: 1 });
 	});
 
