@@ -1089,7 +1089,9 @@ retryProjection:
 	if !s.Valid {
 		rec.Metadata = checkpoint
 		applyActivityMetadata(&rec.Metadata, s)
-		rec.UpdatedAt = now
+		if !s.PreserveUpdatedAt || rec.UpdatedAt.IsZero() {
+			rec.UpdatedAt = now
+		}
 		_, retry, err := project(rec)
 		if err != nil {
 			m.mu.Unlock()
@@ -1133,7 +1135,9 @@ retryProjection:
 		act.LastActivityAt.After(rec.Activity.LastActivityAt)
 	if sameState && !rec.FirstSignalAt.IsZero() && !completedIdleTurn {
 		if metadataChanged || s.Event == "user-prompt-submit" {
-			rec.UpdatedAt = now
+			if !s.PreserveUpdatedAt || rec.UpdatedAt.IsZero() {
+				rec.UpdatedAt = now
+			}
 			applied, retry, err := project(rec)
 			if err != nil {
 				m.mu.Unlock()
@@ -1167,7 +1171,9 @@ retryProjection:
 		// fact. No tool/permission correlation survives an agent process exit.
 		delete(m.flights, id)
 	}
-	next.UpdatedAt = now
+	if !s.PreserveUpdatedAt || next.UpdatedAt.IsZero() {
+		next.UpdatedAt = now
+	}
 	applied, retry, err := project(next)
 	if err != nil {
 		m.mu.Unlock()
@@ -1734,6 +1740,13 @@ func (m *Manager) markSpawned(
 			return nil, errors.Errorf("lifecycle: MarkSpawned for unknown session %q", id)
 		}
 		now := m.clock()
+		// Resuming a stopped or hibernated process (for example on sidebar hover
+		// warm-up, wake from sleep, or after an app restart) is not new
+		// user-visible session activity.
+		resumingExisting := !rec.IsTerminated && !rec.ProvisionState.IsProvisioning() &&
+			(rec.Activity.State == domain.ActivityExited ||
+				strings.TrimSpace(rec.Metadata.ProviderConversationID) != "" ||
+				strings.TrimSpace(rec.Metadata.RuntimeLaunchID) != "")
 		if rec.IsTerminated {
 			rec.CleanupGeneration++
 		}
@@ -1752,7 +1765,9 @@ func (m *Manager) markSpawned(
 			rec.Metadata.RuntimeHandleID = ""
 			rec.Metadata.RuntimeLaunchID = ""
 		}
-		rec.UpdatedAt = now
+		if !resumingExisting || rec.UpdatedAt.IsZero() {
+			rec.UpdatedAt = now
+		}
 		if boundary == nil {
 			if err := m.store.UpdateSession(ctx, rec); err != nil {
 				return nil, err
