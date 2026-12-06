@@ -778,6 +778,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 						});
 						if (!tokenRes.ok) throw new AoError("AGY_SIGNIN_TOKEN_EXCHANGE_FAILED", `Google token exchange failed (HTTP ${tokenRes.status}).`);
 						const token = (await tokenRes.json()) as Record<string, unknown>;
+						const issuedAt = new Date();
 						const userRes = await fetch(GOOGLE_USERINFO_URL, {
 							redirect: "error",
 							signal: exchange.signal,
@@ -785,7 +786,7 @@ const agyAuthFlow: ProviderAuthFlow = {
 						});
 						if (!userRes.ok) throw new AoError("AGY_SIGNIN_USERINFO_FAILED", "Google did not confirm the signed-in account.");
 						const user = (await userRes.json()) as { email?: unknown };
-						const secret = agySignInDocument(token, typeof user.email === "string" ? user.email : "", new Date());
+						const secret = agySignInDocument(token, typeof user.email === "string" ? user.email : "", issuedAt);
 						// Cancelled or timed out while Google answered: the attempt
 						// already failed, so the page must not say signed in.
 						if (finished) throw new AoError("AGY_SIGNIN_CANCELLED", "Login was cancelled.");
@@ -814,6 +815,8 @@ const agyAuthFlow: ProviderAuthFlow = {
 			});
 
 			server.on("error", (err) => {
+				finished = true;
+				exchange.abort();
 				cleanup();
 				server?.close();
 				reject(err);
