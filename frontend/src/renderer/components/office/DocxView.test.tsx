@@ -1,0 +1,67 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DocxView } from "./DocxView";
+
+const renderAsync = vi.hoisted(() => vi.fn());
+vi.mock("docx-preview", () => ({ renderAsync }));
+
+const bytes = new Uint8Array([1]);
+/** The frame's document, which jsdom does not load from srcdoc. */
+let frameDocument: Document;
+const loaded = () => {
+	const next = document.implementation.createHTMLDocument();
+	next.body.innerHTML = "<div></div>";
+	return next;
+};
+
+describe("DocxView", () => {
+	beforeEach(() => {
+		renderAsync.mockReset();
+		renderAsync.mockImplementation(async (_: unknown, body: HTMLElement) => { body.textContent = "drawn"; });
+		vi.spyOn(HTMLIFrameElement.prototype, "contentDocument", "get").mockImplementation(() => frameDocument);
+	});
+	afterEach(() => { vi.restoreAllMocks(); });
+
+	it("waits for the frame, whose document has no body until it loads", async () => {
+		frameDocument = document.implementation.createDocument(null, null) as unknown as Document;
+		const onShown = vi.fn();
+		const onError = vi.fn();
+		render(<DocxView bytes={bytes} onError={onError} onShown={onShown} path="a.docx" />);
+		expect(renderAsync).not.toHaveBeenCalled();
+		frameDocument = loaded();
+		fireEvent.load(screen.getByTitle("a.docx"));
+		await waitFor(() => expect(onShown).toHaveBeenCalled());
+		expect(frameDocument.body.textContent).toContain("drawn");
+		expect(onError).not.toHaveBeenCalled();
+	});
+
+	it("draws again when the frame loads again", async () => {
+		frameDocument = loaded();
+		render(<DocxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="a.docx" />);
+		fireEvent.load(screen.getByTitle("a.docx"));
+		await waitFor(() => expect(renderAsync).toHaveBeenCalledTimes(1));
+		frameDocument = loaded();
+		fireEvent.load(screen.getByTitle("a.docx"));
+		await waitFor(() => expect(frameDocument.body.textContent).toContain("drawn"), { timeout: 5_000 });
+	});
+
+	it("runs no scripts in the frame and leaves embedded HTML out", async () => {
+		frameDocument = loaded();
+		render(<DocxView bytes={bytes} onError={vi.fn()} onShown={vi.fn()} path="a.docx" />);
+		const frame = screen.getByTitle("a.docx");
+		expect(frame).toHaveAttribute("sandbox", "allow-same-origin");
+		expect(frame.getAttribute("srcdoc")).toContain("default-src 'none'");
+		fireEvent.load(frame);
+		await waitFor(() => expect(renderAsync).toHaveBeenCalled());
+		expect(renderAsync.mock.calls[0][3]).toMatchObject({ renderAltChunks: false, useBase64URL: true });
+	});
+
+	it("reports a file that cannot be drawn", async () => {
+		renderAsync.mockRejectedValue(new Error("bad"));
+		frameDocument = loaded();
+		const onError = vi.fn();
+		render(<DocxView bytes={bytes} onError={onError} onShown={vi.fn()} path="a.docx" />);
+		fireEvent.load(screen.getByTitle("a.docx"));
+		await waitFor(() => expect(onError).toHaveBeenCalled());
+	});
+});

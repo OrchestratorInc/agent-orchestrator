@@ -19,9 +19,10 @@ import { AO_PIERRE_SURFACE_CSS, PIERRE_HIGHLIGHTER } from "./diffs/pierreTheme";
 import { SelectionAskButton } from "./diffs/SelectionAskButton";
 import { codeReference, useCodeSelection } from "./diffs/useCodeSelection";
 import { usePersistentGutterUtility } from "./diffs/usePersistentGutterUtility";
-import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
+import { useOpenArtifactInDefaultApp, useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import { fileManagerName } from "./ArtifactActionsMenu";
 import { Button } from "./ui/button";
+import { isOfficeArtifactPath } from "../../shared/editor-handoff";
 
 /** How long a revealed line stays marked, matching the chat and settings focus highlights. */
 export const REVEALED_LINE_HIGHLIGHT_MS = 2_000;
@@ -233,17 +234,34 @@ export function ReadOnlyFileView({
 	);
 }
 
+/** Opens a local Word, Excel or PowerPoint artifact in the system's app for it. */
+export function OpenInDefaultAppButton({ path, sessionId }: { path: string; sessionId: string }) {
+	const { t } = useTranslation();
+	const open = useOpenArtifactInDefaultApp();
+	return (
+		<div className="flex flex-col items-center gap-2">
+			<Button size="sm" variant="secondary" disabled={open.isPending} onClick={() => open.mutate({ sessionId, path })}>
+				{t("artifacts.openInDefaultApp")}
+			</Button>
+			{open.error ? <p role="alert" className="text-destructive">{open.error.message}</p> : null}
+		</div>
+	);
+}
+
 /** An unsupported artifact still has a useful destination on its owning machine. */
-function BinaryArtifactPreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
+export function BinaryArtifactPreview({ path, sessionId, local }: { path: string; sessionId: string; local: boolean }) {
 	const { t } = useTranslation();
 	const open = useOpenSessionArtifacts();
 	const extension = /\.[^.]+$/.exec(path.split("/").pop() ?? "")?.[0];
 	return (
 		<PanelMessage action={local ? (
 			<div className="flex flex-col items-center gap-2">
-				<Button size="sm" variant="secondary" disabled={open.isPending} onClick={() => open.mutate({ sessionId, path, targetId: "file-manager" })}>
-					{t("artifacts.showIn", { name: fileManagerName() })}
-				</Button>
+				<div className="flex flex-wrap justify-center gap-2">
+					{isOfficeArtifactPath(path) ? <OpenInDefaultAppButton path={path} sessionId={sessionId} /> : null}
+					<Button size="sm" variant="secondary" disabled={open.isPending} onClick={() => open.mutate({ sessionId, path, targetId: "file-manager" })}>
+						{t("artifacts.showIn", { name: fileManagerName() })}
+					</Button>
+				</div>
 				{open.error ? <p role="alert" className="text-destructive">{open.error.message}</p> : null}
 			</div>
 		) : undefined}>

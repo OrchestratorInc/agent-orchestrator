@@ -10,6 +10,16 @@ func TestArtifactContentCategory(t *testing.T) {
 		"rows.csv":        "text",
 		"deck.pdf":        "pdf",
 		"clip.mov":        "video",
+		"brief.docx":      "document",
+		"OLD.DOC":         "document",
+		"notes.odt":       "document",
+		"sales.XLSX":      "spreadsheet",
+		"budget.xls":      "spreadsheet",
+		"plan.ods":        "spreadsheet",
+		"Deck.PPTX":       "presentation",
+		"talk.ppt":        "presentation",
+		"pitch.odp":       "presentation",
+		"letter.rtf":      "text",
 		"notes.weird-ext": "other",
 		"brand.icon":      "other",
 		"Makefile":        "other",
@@ -23,7 +33,7 @@ func TestArtifactContentCategory(t *testing.T) {
 			t.Errorf("ArtifactContentCategory(%q) = %q, which ValidArtifactContentCategory refuses", path, got)
 		}
 	}
-	for _, hostile := range []string{"", "HTML", "/Users/alice/a.html", "png"} {
+	for _, hostile := range []string{"", "HTML", "/Users/alice/a.html", "png", "docx", "Document"} {
 		if ValidArtifactContentCategory(hostile) {
 			t.Errorf("ValidArtifactContentCategory(%q) = true", hostile)
 		}
