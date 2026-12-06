@@ -10941,4 +10941,42 @@ describe("browser view host REPL runner (action: run)", () => {
 			await host.dispose();
 		}
 	});
+
+	it.runIf(hasBrowserEngine)("keeps populated or still-loading about:blank popups open and removes settlement listeners", async () => {
+		const { host, views } = setupReplHost({ replPopupGraceMs: 40 });
+		try {
+			await host.execute("repl-popup-keep", "run", { code: "const ready = 1;" });
+
+			// 1. Populated about:blank popup (e.g. window.open('') + document.write()) must stay open and emit notice.
+			views[0]!.openWindow("about:blank");
+			const writtenPopup = views.at(-1)!;
+			const offSpy = vi.spyOn(writtenPopup.webContents as { off: (...args: unknown[]) => void }, "off");
+			(writtenPopup.webContents.executeJavaScript as ReturnType<typeof vi.fn>).mockResolvedValueOnce(true);
+			writtenPopup.state.title = "Receipt Preview";
+
+			await new Promise((resolve) => setTimeout(resolve, 90));
+			const tabsAfterWrite = (await host.execute("repl-popup-keep", "tabs")) as BrowserTabsState;
+			expect(tabsAfterWrite.tabs.length).toBe(2);
+			expect(writtenPopup.webContents.close).not.toHaveBeenCalled();
+			const removedEvents = new Set(offSpy.mock.calls.map((call) => call[0]));
+			expect(removedEvents).toEqual(new Set(["did-navigate", "did-finish-load", "dom-ready", "destroyed"]));
+
+			const followup = (await host.execute("repl-popup-keep", "run", {
+				code: "console.log('checked');",
+			})) as { ok: boolean; output: string };
+			expect(followup.ok).toBe(true);
+			expect(followup.output).toContain("[system] popup opened: Receipt Preview");
+
+			// 2. Still-loading about:blank popup (slow fetch/redirect) must not be killed after grace.
+			views[0]!.openWindow("about:blank");
+			const loadingPopup = views.at(-1)!;
+			loadingPopup.state.loading = true;
+			await new Promise((resolve) => setTimeout(resolve, 90));
+			const tabsAfterLoading = (await host.execute("repl-popup-keep", "tabs")) as BrowserTabsState;
+			expect(tabsAfterLoading.tabs.length).toBe(3);
+			expect(loadingPopup.webContents.close).not.toHaveBeenCalled();
+		} finally {
+			await host.dispose();
+		}
+	});
 });

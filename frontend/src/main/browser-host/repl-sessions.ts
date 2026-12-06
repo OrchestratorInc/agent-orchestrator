@@ -1390,8 +1390,10 @@ export function createReplSessionManager(
         const out: OpenBrowserTab[] = [];
         for (const entry of liveSession.tabs.values()) {
           if (entry.agentTab !== undefined) continue;
-          const url = entry.view.webContents.getURL() || entry.state.url || "about:blank";
-          const title = entry.view.webContents.getTitle() || entry.state.title || "";
+          const wc = entry.view.webContents;
+          if (!wc || wc.isDestroyed?.()) continue;
+          const url = wc.getURL() || entry.state.url || "about:blank";
+          const title = wc.getTitle() || entry.state.title || "";
           out.push({
             targetId: entry.tabId,
             url,
@@ -1943,10 +1945,21 @@ export function createReplSessionManager(
     return new Promise<void>((resolve) => {
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const removeListener = (event: string, listener: (...args: unknown[]) => void) => {
+        if (typeof contents.off === "function") {
+          contents.off(event as never, listener as never);
+        } else if (typeof contents.removeListener === "function") {
+          contents.removeListener(event as never, listener as never);
+        }
+      };
       const finish = () => {
         if (settled) return;
         settled = true;
         if (timer !== undefined) clearTimeout(timer);
+        removeListener("did-navigate", check);
+        removeListener("did-finish-load", check);
+        removeListener("dom-ready", check);
+        removeListener("destroyed", finish);
         resolve();
       };
       const check = () => {
@@ -1965,6 +1978,44 @@ export function createReplSessionManager(
       timer = setTimeout(finish, popupGraceMs);
       timer.unref?.();
     });
+  };
+
+  const hasPopupDocumentContent = async (
+    popup: BrowserEntry,
+    signal?: AbortSignal,
+  ): Promise<boolean> => {
+    const contents = popup.view.webContents;
+    if (contents.isDestroyed?.()) return false;
+    // A popup still loading a slow redirect/response must not be closed.
+    if (contents.isLoading?.()) return true;
+    const title = (contents.getTitle?.() || popup.state.title || "").trim();
+    if (
+      title &&
+      title.toLowerCase() !== "about:blank" &&
+      title.toLowerCase() !== "about:srcdoc"
+    ) {
+      return true;
+    }
+    if (typeof contents.executeJavaScript !== "function") return false;
+    const res = await evaluateWithDeadline(
+      () =>
+        contents.executeJavaScript(
+          `(() => {
+            const t = (document.title || "").trim().toLowerCase();
+            if (t && t !== "about:blank" && t !== "about:srcdoc") return true;
+            const body = document.body;
+            if (!body) return false;
+            if ((body.innerText || "").trim().length > 0) return true;
+            if (body.childElementCount > 0) return true;
+            return false;
+          })()`,
+        ),
+      Date.now() + 200,
+      signal,
+    );
+    // If probing times out or fails while active, err on the side of keeping the popup.
+    if (res.timedOut) return true;
+    return res.value === true;
   };
 
   const onPopupCreated = (
@@ -2006,17 +2057,29 @@ export function createReplSessionManager(
 
       const rawUrl = popup.view.webContents.getURL() || popup.state.url || "";
       if (isPlaceholderPopupUrl(rawUrl)) {
-        // Placeholder about:blank popups that never navigated are dead tabs;
-        // close them cleanly instead of leaking blank tabs, and restore the
-        // agent's target to the opener so auto-cleanup doesn't look like a
-        // user-closed tab.
-        if (session.tabs.size > 1) {
-          if (session.agentTargetTabId === popup.tabId && session.tabs.has(opener.tabId)) {
-            session.agentTargetTabId = opener.tabId;
-            onAgentActivityTabChange?.(session, opener.tabId);
+        // Keep blank/srcdoc popups that are still loading a slow redirect or
+        // were populated via document.write() (receipts, print previews); only
+        // auto-close genuinely empty idle placeholder tabs.
+        const hasContent = await hasPopupDocumentContent(popup, activeRun?.signal);
+        if (managed.disposed) return;
+        if (session.tabs.get(popup.tabId) !== popup) return;
+        if (popup.view.webContents.isDestroyed?.()) return;
+        const latestUrl = popup.view.webContents.getURL() || popup.state.url || "";
+        if (isPlaceholderPopupUrl(latestUrl) && !hasContent) {
+          if (session.tabs.size > 1) {
+            if (session.agentTargetTabId === popup.tabId && session.tabs.has(opener.tabId)) {
+              session.agentTargetTabId = opener.tabId;
+              onAgentActivityTabChange?.(session, opener.tabId);
+            }
+            closeTab(session, popup.tabId);
           }
-          closeTab(session, popup.tabId);
+          return;
         }
+      }
+
+      const settledUrl = popup.view.webContents.getURL() || popup.state.url || "";
+      if (isPlaceholderPopupUrl(settledUrl) && popup.view.webContents.isLoading?.()) {
+        // Still loading a slow redirect — keep the tab open without emitting a misleading blank notice.
         return;
       }
 
@@ -2025,7 +2088,7 @@ export function createReplSessionManager(
       const safeTitle = sanitizeBrowserTitle(
         popup.view.webContents.getTitle() || popup.state.title || "Untitled",
       );
-      const safeUrl = sanitizeBrowserURL(rawUrl);
+      const safeUrl = sanitizeBrowserURL(settledUrl);
       const tabHint =
         index >= 0
           ? ` — access via tabs[${index}] or switch with page = tabs[${index}];`

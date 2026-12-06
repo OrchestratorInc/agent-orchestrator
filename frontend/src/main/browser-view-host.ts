@@ -2485,7 +2485,12 @@ export function createBrowserViewHost(
       // The agent's own browser is not local automation's to drive.
       listTargets: () =>
         [...session.tabs.values()]
-          .filter((entry) => entry.agentTab === undefined)
+          .filter(
+            (entry) =>
+              entry.agentTab === undefined &&
+              Boolean(entry.view.webContents) &&
+              !entry.view.webContents.isDestroyed?.(),
+          )
           .map(target),
       createTarget: async (url) => {
         // The agent's own `tab new` opens behind the person's tab (in front
