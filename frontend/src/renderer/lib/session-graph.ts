@@ -60,15 +60,27 @@ export function nestInOrder(sessions: WorkspaceSession[], context: WorkspaceSess
 			rank.set(parent.id, index);
 		}
 	});
+	// Each tree sits where its first listed member is, even when its root is
+	// listed further down; siblings keep their own order.
+	const place = new Map<string, number>();
+	sessions.forEach((session, index) => {
+		let root = session;
+		for (const seen = new Set([root.id]); root.parentSessionId && included.has(root.parentSessionId) && !seen.has(root.parentSessionId);) {
+			root = included.get(root.parentSessionId)!;
+			seen.add(root.id);
+		}
+		if (!place.has(root.id)) place.set(root.id, index);
+	});
 	const children = new Map<string | undefined, WorkspaceSession[]>();
 	for (const session of included.values()) {
 		const parent = session.parentSessionId && included.has(session.parentSessionId) ? session.parentSessionId : undefined;
 		children.set(parent, [...(children.get(parent) ?? []), session]);
 	}
 	const byRank = (a: WorkspaceSession, b: WorkspaceSession) => rank.get(a.id)! - rank.get(b.id)! || a.id.localeCompare(b.id);
+	const byPlace = (a: WorkspaceSession, b: WorkspaceSession) => (place.get(a.id) ?? rank.get(a.id)!) - (place.get(b.id) ?? rank.get(b.id)!) || byRank(a, b);
 	const rows: { session: WorkspaceSession; depth: number }[] = [];
 	const visit = (parent: string | undefined, depth: number) => {
-		for (const session of (children.get(parent) ?? []).sort(byRank)) {
+		for (const session of (children.get(parent) ?? []).sort(parent === undefined ? byPlace : byRank)) {
 			rows.push({ session, depth });
 			visit(session.id, depth + 1);
 		}
