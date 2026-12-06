@@ -419,6 +419,9 @@ export function createBrowserViewHost(
       0,
       session.agentBrowserCommands + (active ? 1 : -1),
     );
+    // A person's request that never navigated (back with no history) must
+    // not claim the agent's next load.
+    if (active) for (const tab of session.tabs.values()) tab.personLoadPending = false;
     if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
     session.agentIdleTimer = undefined;
     if (!active && session.agentBrowserCommands === 0) {
@@ -695,6 +698,8 @@ export function createBrowserViewHost(
     // its own completion is skipped below. A navigation that is cancelled,
     // fails, or is replaced by another one clears it.
     let pageStartedUrl: string | undefined;
+    // The navigation in flight was started by the person from the panel.
+    let personNavigation = false;
     view.webContents.on("will-navigate", (event, url) => {
       if (!isCurrentEntry() || entry.agentTab !== undefined) return;
       const kind = navigationBy();
@@ -714,10 +719,19 @@ export function createBrowserViewHost(
       const url = details.url ?? legacyUrl;
       const sameDocument = details.isSameDocument ?? legacyInPlace;
       const mainFrame = details.isMainFrame ?? legacyMainFrame;
-      if (mainFrame && !sameDocument && url !== pageStartedUrl) pageStartedUrl = undefined;
+      if (!mainFrame) return;
+      if (!sameDocument && url !== pageStartedUrl) pageStartedUrl = undefined;
+      // The person's requested load has now started: it owns this navigation.
+      if (entry.personLoadPending) {
+        entry.personLoadPending = false;
+        personNavigation = true;
+      }
     });
     view.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => {
-      if (isMainFrame) pageStartedUrl = undefined;
+      if (!isMainFrame) return;
+      pageStartedUrl = undefined;
+      personNavigation = false;
+      entry.personLoadPending = false;
     });
     // A same-document navigation (a #fragment, or a page changing its own
     // route) fires only did-navigate-in-page. Frames are not counted, nor is
@@ -725,13 +739,20 @@ export function createBrowserViewHost(
     view.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
       if (!isMainFrame || !isCurrentEntry() || entry.agentTab !== undefined) return;
       if (entry.pendingNavigation?.url === url) return;
+      // A person's back or forward within the page is not a link, nor the agent's.
+      if (personNavigation || entry.personLoadPending) {
+        personNavigation = false;
+        entry.personLoadPending = false;
+        return;
+      }
       shellWebContents.send("browser:usage", navigationBy());
     });
     // A load with no page-started event is the agent's (open, back, forward,
     // reload) only while an agent command runs.
     view.webContents.on("did-navigate", () => {
-      const fromPage = pageStartedUrl !== undefined;
+      const fromPage = pageStartedUrl !== undefined || personNavigation;
       pageStartedUrl = undefined;
+      personNavigation = false;
       if (fromPage || !isCurrentEntry() || entry.agentTab !== undefined) return;
       if (session.agentBrowserCommands > 0)
         shellWebContents.send("browser:usage", "agent_navigation");
@@ -3239,6 +3260,11 @@ export function createBrowserViewHost(
     ]);
   };
 
+  const markPersonLoad = (viewId: string | undefined): void => {
+    const session = viewId ? entries.get(viewId) : undefined;
+    if (session?.tabs.size) activeEntry(session).personLoadPending = true;
+  };
+
   const invokeNav = (
     viewId: string,
     command: TabNavCommand,
@@ -3461,9 +3487,17 @@ export function createBrowserViewHost(
     pushProfileState,
     isRendererOwned,
     setBounds,
-    navigate,
+    // A person's own loads are marked first, so usage counts never give
+    // them to an agent command that happens to be running.
+    navigate: (input: BrowserNavigateInput) => {
+      if (!input?.preview) markPersonLoad(input?.viewId);
+      return navigate(input);
+    },
     clear,
-    invokeNav,
+    invokeNav: (viewId: string, command: TabNavCommand, cancelForNavigation?: boolean, reapplyBounds?: boolean) => {
+      if (command !== "stop") markPersonLoad(viewId);
+      return invokeNav(viewId, command, cancelForNavigation, reapplyBounds);
+    },
     assertProfileStable,
     resetFindState,
     publicFindState,

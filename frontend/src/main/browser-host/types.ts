@@ -514,6 +514,9 @@ export type BrowserEntry = {
   // Compared by identity: an older, aborted load of the same URL must not clear
   // a newer one.
   pendingNavigation?: { url: string };
+  /** A person asked the panel for a load (address bar, back, forward, reload)
+   * that has not started yet; usage counts never give it to the agent. */
+  personLoadPending?: boolean;
   findState: BrowserFindState & { requestId?: number };
   annotationEnabled: boolean;
   annotationSessions: Map<

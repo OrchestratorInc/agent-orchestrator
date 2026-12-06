@@ -4597,6 +4597,26 @@ describe("agent browser runtime", () => {
 		// The cancelled link counts nothing; the failed page link and both agent
 		// loads count once each.
 		expect(usage().slice(before)).toEqual(["agent_navigation", "agent_navigation", "agent_navigation"]);
+
+		// The person's own address-bar load and Back while an agent command
+		// runs are theirs, not the agent's; the agent's own load still counts.
+		runAction.mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "snapshot") {
+				void invoke("browser:navigate", { viewId, url: "https://person.example.test/typed" });
+				fire("did-start-navigation", "https://private.example/typed", false, true);
+				fire("did-navigate", "https://private.example/typed");
+				void invoke("browser:goBack", viewId);
+				fire("did-start-navigation", "https://private.example/typed#back", true, true);
+				fire("did-navigate-in-page", "https://private.example/typed#back", true);
+				fire("did-start-navigation", "https://private.example/agent-open-4", false, true);
+				fire("did-navigate", "https://private.example/agent-open-4");
+			}
+			return original(...call);
+		});
+		before = usage().length;
+		await host.execute("sess-1", "snapshot");
+		await settled();
+		expect(usage().slice(before)).toEqual(["agent_navigation"]);
 		expect(JSON.stringify(usage())).not.toContain("private.example");
 	});
 
