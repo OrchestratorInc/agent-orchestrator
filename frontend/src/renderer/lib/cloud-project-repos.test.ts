@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
 	DEFAULT_CLOUD_CLEANUP_STEP_TIMEOUT_MINUTES,
