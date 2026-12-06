@@ -56,8 +56,12 @@ export type BrowserTransportHandlers = {
 	/** The host closed the page's dialog itself, as when the page navigated. */
 	onDialogClosed?(): void;
 	onDownload?(download: BrowserDownload): void;
-	/** Something for the person to know, even from a stream that has since been replaced: their files didn't arrive. */
-	onNotice?(text: string): void;
+	/**
+	 * Something for the person to know, even from a stream that has since been
+	 * replaced: their files didn't arrive. `lasting` asks for a notice that stays
+	 * until read and can be dismissed, for something they must act on.
+	 */
+	onNotice?(text: string, options?: NoticeOptions): void;
 	/** What made the transport ask to be held in the background is over (holdsInBackground). */
 	onHoldEnded?(): void;
 	// Also used when an older desktop does not support browser streaming.
@@ -70,6 +74,8 @@ export type BrowserTransportHandlers = {
 	 */
 	onAlive?(info: { heartbeat: boolean }): void;
 };
+
+export type NoticeOptions = { lasting?: boolean };
 
 export interface BrowserTransport {
 	readonly capabilities: BrowserCapabilities;

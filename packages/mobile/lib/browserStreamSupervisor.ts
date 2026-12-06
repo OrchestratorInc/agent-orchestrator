@@ -1,4 +1,4 @@
-import type { BrowserDialog, BrowserDownload, BrowserFrame, BrowserTransport, BrowserViewState } from "./browserTransport";
+import type { BrowserDialog, BrowserDownload, BrowserFrame, BrowserTransport, BrowserViewState, NoticeOptions } from "./browserTransport";
 
 /** How often a host sends its heartbeat: the daemon's `/browser/live` message, Cloud's pong. */
 export const HEARTBEAT_INTERVAL_MS = 2_000;
@@ -36,7 +36,7 @@ export type SupervisorEvents = {
 	onDialogClosed?(): void;
 	onDownload?(download: BrowserDownload): void;
 	/** For the person, from any of this supervisor's streams, the replaced ones included. */
-	onNotice?(text: string): void;
+	onNotice?(text: string, options?: NoticeOptions): void;
 	/** The host stopped the stream for good; `reason` says why when it isn't "sharing is off". */
 	onDisabled?(reason?: string): void;
 	/** Whether the last frame on screen may be out of date: the stream went quiet or is reconnecting. */
@@ -256,7 +256,7 @@ export class BrowserStreamSupervisor {
 			onDialogClosed: () => { if (live()) this.events.onDialogClosed?.(); },
 			onDownload: (download) => { if (live()) this.events.onDownload?.(download); },
 			// Not gated on live(): a replaced stream's upload can still fail the person.
-			onNotice: (text) => { if (this.running) this.events.onNotice?.(text); },
+			onNotice: (text, options) => { if (this.running) this.events.onNotice?.(text, options); },
 			// Held through a trip to the background: that can end now.
 			onHoldEnded: () => { if (live() && this.away && this.holding) this.leave(); },
 			// Sharing being off is the host's answer, not one socket's: it counts

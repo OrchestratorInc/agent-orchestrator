@@ -201,6 +201,10 @@ export class CloudBrowserTransport implements BrowserTransport {
 	// Bumped by every file chooser the page opens: files picked for one it has
 	// since replaced must not answer the new one.
 	private chooserGeneration = 0;
+	// The connection the waiting chooser opened on. Only it can hand files to
+	// the page: the host's upload uses the file input of the viewer that saw the
+	// chooser open, and does nothing on any other connection.
+	private chooserSocket: SocketLike | null = null;
 	private pinger: ReturnType<typeof setInterval> | null = null;
 	// A stream opened here before: a failed dial is then a dropped connection,
 	// never a browser that hasn't started.
@@ -298,7 +302,11 @@ export class CloudBrowserTransport implements BrowserTransport {
 			// The hold lasts until the files reach the host (or fail to): the
 			// upload needs this stream to hand them to the page.
 			const chooser = this.chooserGeneration;
-			void this.sendFiles(command.payload.files, command.payload.folder, chooser).finally(() => this.chooserAnswered(chooser));
+			// No chooser waits on this connection: the answer outlived the stream
+			// its chooser opened on (a picker trip long enough for the stream to be
+			// replaced). Sent anyway it would be lost without a word.
+			const target = this.chooserWaiting && this.chooserSocket === this.socket ? this.socket : null;
+			void this.sendFiles(command.payload.files, command.payload.folder, chooser, target).finally(() => this.chooserAnswered(chooser));
 			return;
 		}
 		const message = this.encode(command);
@@ -393,9 +401,16 @@ export class CloudBrowserTransport implements BrowserTransport {
 
 	// Each file reaches the host over HTTP (any size), then the page's input
 	// gets them all at once. One that fails leaves the input as it was.
-	private async sendFiles(files: BrowserPickedFile[], folder: boolean, chooser: number): Promise<void> {
+	private async sendFiles(files: BrowserPickedFile[], folder: boolean, chooser: number, socket: SocketLike | null): Promise<void> {
 		if (!files.length) return;
-		const socket = this.socket;
+		const dropped = () => {
+			const names = files.map((file) => file.name);
+			this.notice(`The connection dropped before ${listed(names)} reached the page. Pick ${names.length === 1 ? "it" : "them"} again.`, true);
+		};
+		if (!socket || socket.readyState !== OPEN) {
+			dropped();
+			return;
+		}
 		// Every step, getting ready included, reports a failure: send() doesn't wait for this.
 		let current = files[0]!;
 		try {
@@ -415,17 +430,17 @@ export class CloudBrowserTransport implements BrowserTransport {
 			if (this.chooserGeneration !== chooser || this.state.control === "agent") return;
 			// Only this socket's connection holds the page's chooser: a new one
 			// can't take these files, so the person is told to pick them again.
-			if (this.socket === socket && socket?.readyState === OPEN) socket.send(JSON.stringify({ t: "upload", dir, names, folder }));
-			else this.notice(`The connection dropped before ${listed(names)} reached the page. Pick ${names.length === 1 ? "it" : "them"} again.`);
+			if (this.socket === socket && socket.readyState === OPEN) socket.send(JSON.stringify({ t: "upload", dir, names, folder }));
+			else this.notice(`The connection dropped before ${listed(names)} reached the page. Pick ${names.length === 1 ? "it" : "them"} again.`, true);
 		} catch {
-			this.notice(`Couldn't send ${current.name} to the page.`);
+			this.notice(`Couldn't send ${current.name} to the page.`, true);
 		}
 	}
 
 	// Told to the person even once this transport is no longer the stream:
 	// about their files, not the stream's health.
-	private notice(text: string): void {
-		if (this.handlers.onNotice) this.handlers.onNotice(text);
+	private notice(text: string, lasting = false): void {
+		if (this.handlers.onNotice) this.handlers.onNotice(text, lasting ? { lasting } : undefined);
 		else this.handlers.onStatus("open", text);
 	}
 
@@ -579,6 +594,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 					return;
 				}
 				this.chooserWaiting = true;
+				this.chooserSocket = this.socket;
 				this.handlers.onDialog?.({ kind: "filechooser", multiple: message.mode === "selectMultiple", accept: pickerAccept(message.accept), folder: Boolean(message.folder) });
 				return;
 			case "download":
