@@ -137,8 +137,9 @@ function listedSessions(
 ): WorkspaceSession[] {
 	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true && !isBotSession(session));
 	const published = sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [];
-	// As a tree, a pinned session follows the session that started it.
-	if (tree) return applyOrder(visible, (session) => session.id, published, "end");
+	// As a tree, a pinned session follows the session that started it. Before
+	// the group has published its rows, pins lead as in a list.
+	if (tree && published.length > 0) return applyOrder(visible, (session) => session.id, published, "end");
 	// The published order is what the group shows now, so splitting it by each
 	// session's current pin reproduces that list exactly.
 	return orderGroupSessions(visible, splitGroupOrder(published, visible));
