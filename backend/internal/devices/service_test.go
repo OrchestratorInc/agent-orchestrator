@@ -598,6 +598,31 @@ func TestBadInstallOrLaunchLeavesASleepingDeviceOff(t *testing.T) {
 	}
 }
 
+func TestInstallChecksTheBuildOnTheDeviceAWakeReplacedItWith(t *testing.T) {
+	p := dualFleet()
+	svc, clock := dualService(t, p, 8*iosDeviceMemory)
+	ctx := context.Background()
+	openOn(t, svc, p, "s-1", OpenRequest{DeviceID: "A"})
+	clock.advance(defaultIdleSuspendAfter + time.Second)
+	svc.suspendIdle(ctx)
+	if held, _ := svc.Lease("s-1", ""); !held.Suspended {
+		t.Fatal("device did not go to sleep")
+	}
+	p.removeDevice("A")
+	p.bootErr = map[string]error{"A": errors.New("Invalid device: A")}
+	p.platforms = []ports.DevicePlatformAvailability{{Platform: ports.DevicePlatformIOS}, {Platform: ports.DevicePlatformAndroid, Available: true}}
+	app := filepath.Join(t.TempDir(), "App.app")
+	if err := os.Mkdir(app, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Install(ctx, "s-1", "", app); apiCode(err) != "ARTIFACT_WRONG_PLATFORM" {
+		t.Fatalf("iOS build after the wake moved to Android err = %v, want ARTIFACT_WRONG_PLATFORM", err)
+	}
+	if len(p.installed) != 0 {
+		t.Fatalf("installed %v on the replacement device", p.installed)
+	}
+}
+
 func TestInstallRejectsAnotherPlatformsBuild(t *testing.T) {
 	dir := t.TempDir()
 	touch := func(name string) string {

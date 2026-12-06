@@ -1987,7 +1987,8 @@ func errAsleep(l Lease) error {
 
 // awake returns the session's lease for device work with its device running:
 // one put to sleep for going unused starts again first, once check (when set)
-// accepts the work.
+// accepts the work; check runs again on the lease the wake returns, which is
+// on another device when the one it held was deleted.
 func (s *Service) awake(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, check func(Lease) error) (Lease, error) {
 	if !s.Available() {
 		return Lease{}, errUnavailable
@@ -2019,7 +2020,14 @@ func (s *Service) awake(ctx context.Context, id domain.SessionID, platform ports
 	}
 	// This lease only: released meanwhile, the work fails rather than open
 	// another device the session no longer asked for.
-	return s.open(ctx, id, OpenRequest{}, &l)
+	woken, err := s.open(ctx, id, OpenRequest{}, &l)
+	if err == nil && check != nil {
+		err = check(woken)
+	}
+	if err != nil {
+		return Lease{}, err
+	}
+	return woken, nil
 }
 
 // Close releases the session's device of platform (its only one when none is
