@@ -52,6 +52,47 @@ func TestChangeLogRetentionPrunesByAge(t *testing.T) {
 	}
 }
 
+func TestChangeLogPreservedUpdatedAtIsNotPrunedByAge(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+
+	now := time.Now().UTC().Truncate(time.Second)
+	old := now.Add(-8 * 24 * time.Hour)
+	rec, err := s.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "mer",
+		Kind:      domain.KindWorker,
+		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: old},
+		CreatedAt: old,
+		UpdatedAt: old,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an administrative exit that preserves the session's older UpdatedAt.
+	rec.Activity.State = domain.ActivityExited
+	rec.Activity.LastActivityAt = now
+	if err := s.UpdateSession(ctx, rec); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := s.PruneChangeLogBefore(ctx, now.Add(-7*24*time.Hour), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1 (only the 8-day-old create event)", removed)
+	}
+	events, err := s.EventsAfter(ctx, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Seq != 2 {
+		t.Fatalf("remaining events = %#v, want fresh seq 2", events)
+	}
+}
+
 func TestChangeLogRetentionPrunesToMaxRowsInBatches(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
