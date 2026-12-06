@@ -1047,42 +1047,62 @@ func TestSessionWaitDoesNotLetAStalledStreamUseTheQuietWindow(t *testing.T) {
 	}
 }
 
-func TestSessionWaitRechecksAnIdleChatWithATurnInFlightAtThePollInterval(t *testing.T) {
+func TestSessionWaitRechecksWhatTheStreamDoesNotReportAtThePollInterval(t *testing.T) {
 	fastWait(t, 200*time.Millisecond)
 	saved := waitStreamFallback
 	waitStreamFallback = time.Hour
 	t.Cleanup(func() { waitStreamFallback = saved })
-	var mu sync.Mutex
-	turns := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/events":
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-		case "/api/v1/sessions/ao-2":
-			_, _ = io.WriteString(w, `{"session":{"id":"ao-2","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`)
-		case "/api/v1/sessions/ao-2/conversation":
-			mu.Lock()
-			turns++
-			state := "cancelled"
-			if turns == 1 {
-				state = "queued"
-			}
-			mu.Unlock()
-			_, _ = io.WriteString(w, `{"turns":[{"state":"`+state+`"}]}`)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	writeRunFileFor(t, setConfigEnv(t), srv)
-	t.Setenv("AO_SESSION_ID", "ao-1")
-	t.Setenv("AO_TOKEN", "")
-	t.Setenv("AO_SHELL_TERMINAL", "")
+	const chat = `{"id":"ao-2","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}`
+	for name, c := range map[string]struct{ first, then, turn string }{
+		"a failed read":      {"", `{"id":"ao-2","isTerminated":true,"activity":{"state":"exited"}}`, ""},
+		"a status check":     {`{"id":"ao-2","provisionState":"ready","statusReadiness":"checking","activity":{"state":"idle"}}`, `{"id":"ao-2","provisionState":"ready","statusReadiness":"ready","activity":{"state":"waiting_input"}}`, ""},
+		"a queued chat turn": {chat, chat, "queued"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var mu sync.Mutex
+			reads, turns := 0, 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/events":
+					w.Header().Set("Content-Type", "text/event-stream")
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+				case "/api/v1/sessions/ao-2":
+					mu.Lock()
+					reads++
+					body := c.then
+					if reads == 1 {
+						body = c.first
+					}
+					mu.Unlock()
+					if body == "" {
+						http.Error(w, `{"error":"internal"}`, http.StatusInternalServerError)
+						return
+					}
+					_, _ = io.WriteString(w, `{"session":`+body+`}`)
+				case "/api/v1/sessions/ao-2/conversation":
+					mu.Lock()
+					turns++
+					state := "cancelled"
+					if turns == 1 {
+						state = c.turn
+					}
+					mu.Unlock()
+					_, _ = io.WriteString(w, `{"turns":[{"state":"`+state+`"}]}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, setConfigEnv(t), srv)
+			t.Setenv("AO_SESSION_ID", "ao-1")
+			t.Setenv("AO_TOKEN", "")
+			t.Setenv("AO_SHELL_TERMINAL", "")
 
-	text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2"}, "timeoutSec": 5})
-	if isError || !strings.Contains(text, `"timedOut":false`) {
-		t.Fatalf("isError = %v, text = %s: a cancelled queued turn sends no activity change, so the wait must re-check it at the poll interval", isError, text)
+			text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2"}, "timeoutSec": 5})
+			if isError || !strings.Contains(text, `"timedOut":false`) {
+				t.Fatalf("isError = %v, text = %s: the stream does not report this, so the wait must re-check it at the poll interval", isError, text)
+			}
+		})
 	}
 }

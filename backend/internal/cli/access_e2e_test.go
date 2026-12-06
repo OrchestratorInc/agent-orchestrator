@@ -409,6 +409,47 @@ func TestSessionWaitReadsSessionsWhileTheStreamHangs(t *testing.T) {
 	}
 }
 
+func TestSessionWaitRechecksWhatTheStreamDoesNotReportAtTheInterval(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	var mu sync.Mutex
+	reads := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/api/v1/sessions/api-1":
+			mu.Lock()
+			reads++
+			n := reads
+			mu.Unlock()
+			readiness := "ready"
+			switch n {
+			case 1:
+				readiness = "checking"
+			case 2:
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"error":"internal","code":"STORE_FAILED","message":"the store failed"}`)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]any{"id": "api-1", "status": "idle", "statusReadiness": readiness, "activity": map[string]any{"state": "idle"}}})
+		case "/api/v1/sessions/api-1/history":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total": 1})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	polled := func(time.Duration) { t.Error("the wait polled instead of reading the change stream") }
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }, Sleep: polled}, "session", "wait", "api-1", "--interval", "100ms", "--timeout", "5s")
+	if err != nil || !strings.Contains(out, "api-1: idle") {
+		t.Errorf("out %q, err %v: a status check and a failed read send no stream event, so the wait must re-check them at --interval", out, err)
+	}
+}
+
 func TestSendWaitIgnoresTheStateFromBeforeTheMessage(t *testing.T) {
 	cfg := setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "")

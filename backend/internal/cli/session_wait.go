@@ -163,6 +163,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 			var res sessionResponse
 			if err := get(id, "", &res); err != nil {
 				if passing(id, err) {
+					pause = min(pause, opts.interval)
 					continue
 				}
 				return err
@@ -173,6 +174,9 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 				link = res.Session.URL
 			}
 			state := settledState(res.Session)
+			if res.Session.StatusReadiness == "checking" {
+				pause = min(pause, opts.interval)
+			}
 			before, sent := opts.after[id]
 			moved := sent && res.Session.Activity.LastActivityAt.After(before)
 			if res.Session.Activity.State == "active" {
@@ -185,6 +189,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 				var history sessionHistoryResponse
 				if err := get(id, "/history?limit=1", &history); err != nil {
 					if passing(id, err) {
+						pause = min(pause, opts.interval)
 						continue
 					}
 					return err

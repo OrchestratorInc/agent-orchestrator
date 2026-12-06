@@ -194,7 +194,7 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 				round = append(round, map[string]any{"id": id, "error": err.Error()})
 				if !notFound(err) {
 					delete(quietSince, id)
-					done = false
+					done, next = false, min(next, waitPollInterval)
 				}
 				continue
 			}
@@ -220,11 +220,11 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 				if inFlight {
 					worked[id] = true
 				}
-				if busy {
-					next = min(next, waitPollInterval)
-				}
 			}
 			if busy {
+				if activity != "active" && summary["provisionState"] != "provisioning" {
+					next = min(next, waitPollInterval)
+				}
 				delete(quietSince, id)
 				done = false
 				continue
