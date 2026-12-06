@@ -198,6 +198,7 @@ type conversation struct {
 	sessionLost       bool
 	modeFor           func(ports.PermissionMode) string
 	optionsFor        func(ports.ChatTurnSettings) []SessionOption
+	prepareTurn       PrepareTurnFunc
 	splitModelVariant func(string) (string, SessionOption, bool)
 	// requireAdvertised refuses a config option the session did not advertise
 	// instead of sending it. See Config.RequireAdvertisedOptions.
@@ -708,6 +709,9 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if err := ctx.Err(); err != nil {
 		return ports.ChatTurnRef{}, err
 	}
+	if c.prepareTurn != nil {
+		msg.Text, msg.Settings = c.prepareTurn(msg.Text, msg.Settings)
+	}
 	prompt, err := c.promptContent(msg)
 	if err != nil {
 		return ports.ChatTurnRef{}, err
@@ -1086,6 +1090,13 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 					return fmt.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
 				}
 				return fmt.Errorf("set ACP session mode %q: %w", mode, err)
+			}
+			// session/set_mode and the session's "mode" config option address the
+			// same provider state. Record the mode just applied: otherwise the
+			// option loop below skips a mode it believes is already current, and a
+			// consecutive plan turn runs in the mode set here instead.
+			if offered, known := c.configOptionOffers("mode", mode); known && offered {
+				c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: mode})
 			}
 		}
 	}
