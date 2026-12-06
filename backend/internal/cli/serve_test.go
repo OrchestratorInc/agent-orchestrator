@@ -1168,6 +1168,9 @@ func TestTelemetryOptedOutFailsClosed(t *testing.T) {
 	if telemetryOptedOut(t.TempDir()) {
 		t.Fatal("a marker known to be absent is not an opt-out")
 	}
+	if !telemetryOptedOut(filepath.Join(t.TempDir(), "missing")) {
+		t.Fatal("an unavailable data directory must count as opted out")
+	}
 }
 
 func TestApplyProcessEnvKeepsEmptyValues(t *testing.T) {
