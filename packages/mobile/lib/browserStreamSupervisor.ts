@@ -1,4 +1,4 @@
-import type { BrowserDialog, BrowserFrame, BrowserTransport, BrowserViewState } from "./browserTransport";
+import type { BrowserDialog, BrowserDownload, BrowserFrame, BrowserTransport, BrowserViewState } from "./browserTransport";
 
 /** How often a host sends its heartbeat: the daemon's `/browser/live` message, Cloud's pong. */
 export const HEARTBEAT_INTERVAL_MS = 2_000;
@@ -19,6 +19,13 @@ export function reconnectDelayMs(failures: number): number {
 	return Math.min(FIRST_RETRY_MS * 2 ** Math.max(0, failures), MAX_RETRY_MS);
 }
 
+/**
+ * How long a stream its transport holds (holdsInBackground) stays open in the
+ * background: a system picker sends the app there while the page's file
+ * chooser waits, and the host keeps the chooser for that connection.
+ */
+export const BACKGROUND_HOLD_MAX_MS = 5 * 60_000;
+
 export type SupervisedStatus = "connecting" | "open" | "reconnecting" | "error";
 
 export type SupervisorEvents = {
@@ -26,6 +33,10 @@ export type SupervisorEvents = {
 	onState(state: BrowserViewState): void;
 	onFrame(frame: BrowserFrame): void;
 	onDialog?(dialog: BrowserDialog): void;
+	onDialogClosed?(): void;
+	onDownload?(download: BrowserDownload): void;
+	/** For the person, from any of this supervisor's streams, the replaced ones included. */
+	onNotice?(text: string): void;
 	/** The host stopped the stream for good; `reason` says why when it isn't "sharing is off". */
 	onDisabled?(reason?: string): void;
 	/** Whether the last frame on screen may be out of date: the stream went quiet or is reconnecting. */
@@ -85,6 +96,9 @@ export class BrowserStreamSupervisor {
 	// that follows count once.
 	private failed = false;
 	private away = false;
+	// Away, but the stream is kept for its transport (holdsInBackground) until
+	// the hold ends or BACKGROUND_HOLD_MAX_MS passes.
+	private holding: ReturnType<typeof setTimeout> | null = null;
 	private offline = false;
 	private disabled = false;
 	private unsubscribes: Array<() => void> = [];
@@ -121,6 +135,7 @@ export class BrowserStreamSupervisor {
 
 	stop(): void {
 		this.running = false;
+		this.clearHold();
 		for (const unsubscribe of this.unsubscribes) unsubscribe();
 		this.unsubscribes = [];
 		this.drop();
@@ -157,12 +172,33 @@ export class BrowserStreamSupervisor {
 
 	private goAway(): void {
 		this.away = true;
+		if (this.transport && !this.failed && this.transport.holdsInBackground?.()) {
+			this.holding ??= setTimeout(() => this.leave(), BACKGROUND_HOLD_MAX_MS);
+			return;
+		}
+		this.leave();
+	}
+
+	// Away for good: no stream, no timer.
+	private leave(): void {
+		this.clearHold();
+		if (!this.away) return;
 		this.drop();
 		this.closeRetired();
 	}
 
+	private clearHold(): void {
+		if (this.holding) clearTimeout(this.holding);
+		this.holding = null;
+	}
+
 	private comeBack(): void {
 		this.away = false;
+		// A stream held through the trip is still the one to use: it carries
+		// what the page's file chooser waits for.
+		const held = this.holding !== null;
+		this.clearHold();
+		if (held && this.transport && !this.failed) return;
 		this.reconnectNow();
 	}
 
@@ -217,6 +253,12 @@ export class BrowserStreamSupervisor {
 				this.events.onFrame(frame);
 			},
 			onDialog: (dialog) => { if (live()) this.events.onDialog?.(dialog); },
+			onDialogClosed: () => { if (live()) this.events.onDialogClosed?.(); },
+			onDownload: (download) => { if (live()) this.events.onDownload?.(download); },
+			// Not gated on live(): a replaced stream's upload can still fail the person.
+			onNotice: (text) => { if (this.running) this.events.onNotice?.(text); },
+			// Held through a trip to the background: that can end now.
+			onHoldEnded: () => { if (live() && this.away && this.holding) this.leave(); },
 			// Sharing being off is the host's answer, not one socket's: it counts
 			// even from a connection a retry has replaced.
 			onDisabled: (reason) => {
