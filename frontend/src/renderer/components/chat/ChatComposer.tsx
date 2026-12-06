@@ -49,7 +49,9 @@ import {
 	useState,
 	useSyncExternalStore,
 	isValidElement,
+	lazy,
 	memo,
+	Suspense,
 	type ClipboardEvent,
 	type DragEvent,
 	type FormEvent,
@@ -65,7 +67,7 @@ import { useDictation } from "./useDictation";
 import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerMenuRow } from "./TurnSettingsBar";
-import { ArtifactBrowseDialog, ArtifactMenuEntry, ArtifactMenuPanel, type ArtifactFileReader } from "./ComposerArtifactPicker";
+import { ArtifactMenuEntry, type ArtifactFileReader } from "./ComposerArtifactEntry";
 import type { ArtifactRow } from "../../lib/artifacts";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -169,6 +171,12 @@ const SEND_CONCEAL_MS = 3000;
 const MAX_NATIVE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_NATIVE_IMAGES_BYTES = 25 * 1024 * 1024;
 const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
+
+// The artifact list and Browse all load on demand (the + menu starts loading
+// them as it opens), so a chat that never picks an artifact never loads them.
+const loadArtifactPicker = () => import("./ComposerArtifactPicker");
+const ArtifactMenuPanel = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ArtifactMenuPanel })));
+const ArtifactBrowseDialog = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ArtifactBrowseDialog })));
 
 function isPlainPasteShortcut(event: KeyboardEvent<HTMLDivElement>): boolean {
 	const key = event.key.toLowerCase();
@@ -3244,7 +3252,8 @@ export const ChatComposer = memo(function ChatComposer({
 										event.target.value = "";
 									}}
 								/>
-								{artifactPicker ? (
+								{artifactPicker && artifactBrowseOpen ? (
+									<Suspense fallback={null}>
 									<ArtifactBrowseDialog
 										open={artifactBrowseOpen}
 										onOpenChange={setArtifactBrowseOpen}
@@ -3253,12 +3262,14 @@ export const ChatComposer = memo(function ChatComposer({
 										room={Math.max(0, MAX_ATTACHMENTS - visibleRetainedAttachments.length - fileAttachments.attachments.length - pendingAttachments.length - artifactReads)}
 										onAdd={attachArtifacts}
 									/>
+									</Suspense>
 								) : null}
 								{addMenuItems || artifactPicker ? (
 									<OptionMenu
 										open={addMenuOpen}
 										onOpenChange={(open) => {
 											setAddMenuOpen(open);
+											if (open && artifactPicker) void loadArtifactPicker();
 											if (!open) setAddMenuView("root");
 											// Measured on open: the panel sits on the chat box, as wide as it.
 											const button = addMenuTrigger.current;
@@ -3287,6 +3298,7 @@ export const ChatComposer = memo(function ChatComposer({
 											className="chat-settings-menu max-w-none text-label!"
 										>
 											{artifactPicker && addMenuView === "artifacts" ? (
+												<Suspense fallback={null}>
 												<ArtifactMenuPanel
 													sessionId={artifactSessionId}
 													projectId={artifactProjectId}
@@ -3298,6 +3310,7 @@ export const ChatComposer = memo(function ChatComposer({
 													}}
 													onBack={() => setAddMenuView("root")}
 												/>
+												</Suspense>
 											) : (
 												<>
 													<OptionMenuLabel>Add</OptionMenuLabel>

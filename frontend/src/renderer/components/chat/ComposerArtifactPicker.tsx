@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronLeft, ChevronRight, Package, Search, Users } from "@/components/app-icons";
+import { ChevronLeft, Search, Users } from "@/components/app-icons";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useAllArtifacts } from "../../hooks/useAllArtifacts";
@@ -30,11 +30,8 @@ import { Checkbox } from "../ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
 import { OptionMenuItem, OptionMenuLabel } from "../ui/option-menu";
 
-/** Reads one picked artifact's bytes as a File; made by the picker, which holds the Cloud client. */
-export type ArtifactFileReader = (row: ArtifactRow) => Promise<File>;
 
-/** Picked artifacts, with the reader that turns each into the file the composer attaches. */
-export type AddArtifacts = (rows: ArtifactRow[], read: ArtifactFileReader) => void;
+import type { AddArtifacts, ArtifactFileReader } from "./ComposerArtifactEntry";
 
 const MENU_RECENT = 6;
 const MENU_SHARED = 3;
@@ -94,31 +91,6 @@ function useArtifactSource() {
 		if (sessionId && row.sessionId === sessionId) return `${t("artifactPicker.thisSession")} · ${item.groupName}`;
 		return row.sessionTitle ? `${row.sessionTitle} · ${item.groupName}` : item.groupName;
 	}, [t]);
-}
-
-/**
- * The composer's + menu row for artifacts. Choosing it keeps the menu open and
- * turns it into the artifact list (ArtifactMenuPanel), in place: the menu is
- * as wide as the composer, so a side submenu would have no room.
- */
-export function ArtifactMenuEntry({ disabled, onOpen }: { disabled?: boolean; onOpen: () => void }) {
-	const { t } = useTranslation();
-	return (
-		<OptionMenuItem
-			disabled={disabled}
-			className="gap-2"
-			data-telemetry-id="composer.artifacts"
-			onSelect={(event) => {
-				event.preventDefault();
-				onOpen();
-			}}
-		>
-			<Package aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-			<span className="shrink-0 text-foreground">{t("artifactPicker.title")}</span>
-			<span className="min-w-0 flex-1 truncate text-muted-foreground">{t("artifactPicker.description")}</span>
-			<ChevronRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-		</OptionMenuItem>
-	);
 }
 
 /**
