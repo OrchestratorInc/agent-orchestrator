@@ -61,8 +61,8 @@ type ViewMemory = { camera: Camera; follow: boolean };
 type ElementMark = { frameId: string; element: PickedElement };
 /** A comment being written, pinned at a point of a frame. */
 type CommentDraft = { frameId: string; x: number; y: number; width?: number; height?: number; element: PickedElement | null };
-/** An area being dragged out on a frame in annotate mode, in that frame's pixels. */
-type Sketch = { frameId: string; x0: number; y0: number; x1: number; y1: number };
+/** An area being dragged out, in board pixels: it may start off any frame. */
+type Sketch = { x0: number; y0: number; x1: number; y1: number };
 /** A drag shorter than this, in frame pixels, is a click on an element rather than an area. */
 const MIN_AREA_PX = 6;
 
@@ -74,6 +74,29 @@ function sketchRect(sketch: Sketch) {
 		height: Math.abs(sketch.y1 - sketch.y0),
 	};
 }
+type Rect = { x: number; y: number; width: number; height: number };
+
+/**
+ * The frame a drawn area lands on, the one it covers most, with the area
+ * clipped to that frame in its own pixels; null when it covers none.
+ */
+function areaOnFrame(frames: readonly CanvasFrame[], area: Rect): { frame: CanvasFrame; rect: Rect } | null {
+	let best: { frame: CanvasFrame; rect: Rect } | null = null;
+	let bestCover = 0;
+	for (const frame of frames) {
+		const x = Math.max(area.x, frame.x);
+		const y = Math.max(area.y, frame.y);
+		const width = Math.min(area.x + area.width, frame.x + frame.width) - x;
+		const height = Math.min(area.y + area.height, frame.y + frame.height) - y;
+		if (width <= 0 || height <= 0 || width * height <= bestCover) continue;
+		bestCover = width * height;
+		best = { frame, rect: { x: x - frame.x, y: y - frame.y, width, height } };
+	}
+	return best;
+}
+
+const BOARD_ORIGIN = { x: 0, y: 0 };
+
 /** Where each session's canvas was left, so switching tabs or sessions comes back to the same view. */
 const viewMemory = new Map<string, ViewMemory>();
 
@@ -436,6 +459,12 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			y: Math.min(frame.height, Math.max(0, (clientY - rect.top - camera.y) / camera.zoom - frame.y)),
 		};
 	}, []);
+	const boardPoint = useCallback((clientX: number, clientY: number): Point | null => {
+		const rect = viewportRef.current?.getBoundingClientRect();
+		if (!rect) return null;
+		const camera = cameraRef.current;
+		return { x: (clientX - rect.left - camera.x) / camera.zoom, y: (clientY - rect.top - camera.y) / camera.zoom };
+	}, []);
 
 	// While Cmd is held or comment mode is on, the element under the pointer is
 	// outlined. One probe is in flight at a time and only the latest point is
@@ -611,9 +640,9 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		const target = frameTarget(event.target);
 		event.preventDefault();
 		viewportRef.current?.focus({ preventScroll: true });
-		// In annotate mode a drag that starts on a page draws an area; anywhere
-		// else, with Space held or the middle button, it pans as usual.
-		const area = commenting && event.button === 0 && !spaceHeld && Boolean(target.id) && !target.title;
+		// A plain drag draws an area to comment on, from anywhere on the board;
+		// Cmd (Ctrl), Space or the middle button pans instead.
+		const area = event.button === 0 && !spaceHeld && !modOf(event);
 		drag.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, camera: cameraRef.current, moved: false, frameId: target.id, title: target.title, mod: modOf(event), area };
 		event.currentTarget.setPointerCapture(event.pointerId);
 	};
@@ -626,12 +655,12 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		if (!current || current.pointerId !== event.pointerId) return;
 		const dx = event.clientX - current.startX;
 		const dy = event.clientY - current.startY;
-		if (current.area && current.frameId) {
+		if (current.area) {
 			if (!current.moved && Math.hypot(dx, dy) < DRAG_SLOP_PX) return;
 			current.moved = true;
-			const start = framePoint(current.frameId, current.startX, current.startY);
-			const end = framePoint(current.frameId, event.clientX, event.clientY);
-			if (start && end) setSketch({ frameId: current.frameId, x0: start.x, y0: start.y, x1: end.x, y1: end.y });
+			const start = boardPoint(current.startX, current.startY);
+			const end = boardPoint(event.clientX, event.clientY);
+			if (start && end) setSketch({ x0: start.x, y0: start.y, x1: end.x, y1: end.y });
 			return;
 		}
 		if (!current.moved) {
@@ -652,11 +681,13 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 			const drawn = sketch;
 			setSketch(null);
 			if (!drawn || event.type === "pointercancel") return;
-			const rect = sketchRect(drawn);
+			const landed = areaOnFrame(framesRef.current, sketchRect(drawn));
+			if (!landed) return;
+			const { frame, rect } = landed;
 			if (rect.width >= MIN_AREA_PX && rect.height >= MIN_AREA_PX) {
-				setSelectedId(drawn.frameId);
+				setSelectedId(frame.id);
 				setSelectedMark(null);
-				setDraft({ frameId: drawn.frameId, x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height), element: null });
+				setDraft({ frameId: frame.id, x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height), element: null });
 			}
 			return;
 		}
@@ -776,7 +807,6 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 
 	const shortcut = (keys: string) => <DropdownMenuShortcut>{keys}</DropdownMenuShortcut>;
 	const cursor = panning ? "grabbing" : spaceHeld ? "grab" : commenting ? "crosshair" : undefined;
-	const sketchFrame = sketch ? frames.find((frame) => frame.id === sketch.frameId) : undefined;
 	const setTool = (annotate: boolean) => {
 		setDraft(null);
 		setSketch(null);
@@ -869,7 +899,7 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 					) : null}
 					{!draft && !selectedMark && selectedId ? <FrameSelectionBar frame={frameById.get(selectedId)} onComment={commentOnSelection} /> : null}
 						{draft?.element ? <ElementOutline frame={draftFrame} mark={{ frameId: draft.frameId, element: draft.element }} selected /> : null}
-						{sketch && sketchFrame ? <AreaOutline frame={sketchFrame} rect={sketchRect(sketch)} /> : null}
+						{sketch ? <AreaOutline frame={BOARD_ORIGIN} rect={sketchRect(sketch)} /> : null}
 						{draft && draftFrame && draft.width && draft.height ? (
 							<AreaOutline frame={draftFrame} rect={{ x: draft.x, y: draft.y, width: draft.width, height: draft.height }} />
 						) : null}
@@ -980,7 +1010,7 @@ function ToolButton({ active, icon, keys, label, onClick }: { active: boolean; i
 }
 
 /** A blue box over an area of a frame: one being drawn, or one a comment marks. */
-function AreaOutline({ frame, rect, faint = false }: { frame: CanvasFrame; rect: { x: number; y: number; width: number; height: number }; faint?: boolean }) {
+function AreaOutline({ frame, rect, faint = false }: { frame: Point; rect: Rect; faint?: boolean }) {
 	return (
 		<div
 			aria-hidden="true"
