@@ -164,7 +164,8 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const diff = useSessionDiffStats(session, orchestrator, hostId);
 	// The design canvas lives on this computer's daemon, so only a local session has one.
 	const canvasAvailable = useCanvasEnabled(!hostId) && !session.cloud && !hostId;
-	const designFrames = useSessionCanvas(session.id, canvasAvailable).data?.frames.length ?? 0;
+	// The inspector beside this card keeps the canvas current; no second stream.
+	const designFrames = useSessionCanvas(session.id, canvasAvailable, false).data?.frames.length ?? 0;
 	const { branch } = sessionBranchPresentation(session);
 	const showBranch = !orchestrator && Boolean(branch);
 	const prs = sortedPRs(session);

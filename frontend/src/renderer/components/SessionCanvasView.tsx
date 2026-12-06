@@ -26,6 +26,7 @@ import { applyFrameDesign, describeFrameElement, frameBody, frameElementAt, fram
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
 import { wheelZoomFactor } from "../lib/artifact-zoom";
 import {
+	areaOnFrame,
 	boundsOf,
 	type Camera,
 	camerasEqual,
@@ -34,6 +35,7 @@ import {
 	fitCamera,
 	MAX_CANVAS_ZOOM,
 	type Point,
+	type Rect,
 	steppedCanvasZoom,
 	wheelPanDelta,
 	zoomAt,
@@ -74,27 +76,6 @@ function sketchRect(sketch: Sketch) {
 		height: Math.abs(sketch.y1 - sketch.y0),
 	};
 }
-type Rect = { x: number; y: number; width: number; height: number };
-
-/**
- * The frame a drawn area lands on, the one it covers most, with the area
- * clipped to that frame in its own pixels; null when it covers none.
- */
-function areaOnFrame(frames: readonly CanvasFrame[], area: Rect): { frame: CanvasFrame; rect: Rect } | null {
-	let best: { frame: CanvasFrame; rect: Rect } | null = null;
-	let bestCover = 0;
-	for (const frame of frames) {
-		const x = Math.max(area.x, frame.x);
-		const y = Math.max(area.y, frame.y);
-		const width = Math.min(area.x + area.width, frame.x + frame.width) - x;
-		const height = Math.min(area.y + area.height, frame.y + frame.height) - y;
-		if (width <= 0 || height <= 0 || width * height <= bestCover) continue;
-		bestCover = width * height;
-		best = { frame, rect: { x: x - frame.x, y: y - frame.y, width, height } };
-	}
-	return best;
-}
-
 const BOARD_ORIGIN = { x: 0, y: 0 };
 
 /** Where each session's canvas was left, so switching tabs or sessions comes back to the same view. */
@@ -647,7 +628,10 @@ export const SessionCanvasView = memo(function SessionCanvasView({
 		// A press during an animated zoom or fit stops the view where it is on
 		// screen, so the drag starts from what the user sees, not the target.
 		const world = worldRef.current;
-		if (world && world.style.transition !== "none" && typeof DOMMatrixReadOnly !== "undefined") {
+		// Only while a transition runs: the transition style stays set after one
+		// ends, and the computed transform is rounded, so snapping then would
+		// read as a zoom change and flash the titles and pins.
+		if (world && typeof world.getAnimations === "function" && world.getAnimations().length > 0 && typeof DOMMatrixReadOnly !== "undefined") {
 			const shown = getComputedStyle(world).transform;
 			if (shown && shown !== "none") {
 				const matrix = new DOMMatrixReadOnly(shown);
