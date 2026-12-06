@@ -1,0 +1,19 @@
+{
+  "original": {
+    "files": {
+      "alpha.txt": "uncommitted codex alpha\n",
+      "delta.txt": "uncommitted codex delta\n",
+      "state.txt": "CODEX_DELTA\n"
+    },
+    "head": "c2ac93315704b93938a315f631fe2380b32f7358",
+    "status": " M state.txt\n?? alpha.txt\n?? delta.txt\n"
+  },
+  "fork": {
+    "files": {
+      "alpha.txt": "uncommitted codex alpha\n",
+      "state.txt": "CODEX_ALPHA\n"
+    },
+    "head": "c2ac93315704b93938a315f631fe2380b32f7358",
+    "status": " M state.txt\n?? alpha.txt\n"
+  }
+}

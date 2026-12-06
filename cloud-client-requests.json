@@ -1,0 +1,22 @@
+{
+  "client": "packages/cloud-client/src/client.ts from merged #9090 checkout",
+  "calls": [
+    {
+      "method": "GET",
+      "path": "/api/cloud/v1/orgs/6d4f0390-2030-43ae-9a3b-1c5b28b5c95e/sessions/209acc93-1fe8-4598-9f07-9a184df9eefe",
+      "status": 200,
+      "clientFeatures": "session-fork,session-rollback"
+    },
+    {
+      "method": "GET",
+      "path": "/api/cloud/v1/orgs/6d4f0390-2030-43ae-9a3b-1c5b28b5c95e/sessions",
+      "status": 200,
+      "clientFeatures": "session-fork,session-rollback"
+    }
+  ],
+  "session": {
+    "id": "209acc93-1fe8-4598-9f07-9a184df9eefe",
+    "observedState": "running",
+    "runtimeConnected": true
+  }
+}

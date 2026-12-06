@@ -1,0 +1,20 @@
+{
+  "original": {
+    "files": {
+      "alpha.txt": "uncommitted alpha\n",
+      "beta.txt": "uncommitted beta\n",
+      "gamma.txt": "uncommitted gamma\n",
+      "state.txt": "CLAUDE_GAMMA\n"
+    },
+    "head": "c2ac93315704b93938a315f631fe2380b32f7358",
+    "status": " M state.txt\n?? alpha.txt\n?? beta.txt\n?? gamma.txt\n"
+  },
+  "fork": {
+    "files": {
+      "alpha.txt": "uncommitted alpha\n",
+      "state.txt": "CLAUDE_ALPHA\n"
+    },
+    "head": "c2ac93315704b93938a315f631fe2380b32f7358",
+    "status": " M state.txt\n?? alpha.txt\n"
+  }
+}
