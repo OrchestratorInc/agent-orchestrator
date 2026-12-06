@@ -617,11 +617,16 @@ export default function CloudAgentScreen() {
 	} else {
 		const described = describeState(state);
 		const connected = state !== null && state !== "none";
-		// An agent the phone can't connect itself: its desktop credential serves the phone too.
-		const connectOnDesktop = methods.length === 0 && !connected ? `Connect ${label} from Orchestrator on your computer. Cloud sessions here can run it once it's connected.` : undefined;
+		// An agent the phone can't connect itself: its desktop credential serves
+		// the phone too, so a missing or stopped one is connected there.
+		const connectOnDesktop = methods.length > 0
+			? undefined
+			: state === "invalid"
+				? `The saved credential stopped working. Connect ${label} again from Orchestrator on your computer.`
+				: !connected ? `Connect ${label} from Orchestrator on your computer. Cloud sessions here can run it once it's connected.` : undefined;
 		form = (
 			<SettingsForm testID="cloud-agent-form">
-				<SettingsSection footer={error ?? described.note ?? connectOnDesktop}>
+				<SettingsSection footer={error ?? connectOnDesktop ?? described.note}>
 					<SettingsValueRow icon="status" label="Status" value={described.value} tone={described.tone} testID="cloud-agent-status" />
 					{connected && how ? <SettingsValueRow icon="credential" label="Credential" value={how} testID="cloud-agent-credential" /> : null}
 				</SettingsSection>

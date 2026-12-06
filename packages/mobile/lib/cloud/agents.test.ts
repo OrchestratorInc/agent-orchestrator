@@ -24,9 +24,9 @@ describe("Cloud coding agents on the phone", () => {
 
 	it("offers Google sign-in for AGY only in a build that has its client secret", () => {
 		expect(cloudCredentialMethods("agy", "secret").map((method) => method.id)).toEqual(["agy-login"]);
-		expect(cloudCredentialMethods("agy", undefined)).toEqual([]);
+		expect(cloudCredentialMethods("agy", "")).toEqual([]);
 		// Other agents' ways to connect do not depend on it.
-		expect(cloudCredentialMethods("codex", undefined).length).toBe(CLOUD_CREDENTIAL_METHODS.codex?.length);
+		expect(cloudCredentialMethods("codex", "").length).toBe(CLOUD_CREDENTIAL_METHODS.codex?.length);
 	});
 
 	it("names a Google sign-in", () => {

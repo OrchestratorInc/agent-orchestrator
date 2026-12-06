@@ -6,6 +6,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const fixtures = vi.hoisted(() => ({
 	platform: { OS: "android", Version: 36 },
 	agent: "codex",
+	connections: [] as unknown[],
 	prepare: vi.fn(),
 	cancelled: vi.fn(),
 	theme: new Proxy({}, { get: () => "#000000" }),
@@ -53,7 +54,7 @@ vi.mock("./cloud/CloudProvider", () => ({
 		error: null,
 		client: {},
 		account: { id: "account-1" },
-		connections: [],
+		connections: fixtures.connections,
 		connectionsLoaded: true,
 		refresh: vi.fn(async () => {}),
 		refreshConnections: vi.fn(async () => {}),
@@ -193,6 +194,7 @@ describe("Cloud coding agent: AGY", () => {
 	afterEach(() => {
 		act(() => tree?.unmount());
 		fixtures.agent = "codex";
+		fixtures.connections = [];
 		vi.unstubAllEnvs();
 	});
 
@@ -219,6 +221,24 @@ describe("Cloud coding agent: AGY", () => {
 		expect(signIn.props.disabled).toBe(false);
 		expect(signIn.props.loading).toBe(false);
 		expect(row(tree, "cloud-agent-status").parent?.props.footer).toBe("This phone can't finish Google sign-in. Connect AGY from Orchestrator on your computer.");
+	});
+
+	// A saved Google sign-in stopped working, on a build that can't sign in
+	// again: nothing below to connect with, so the page points to the desktop.
+	it("sends an AGY sign-in that stopped working to the desktop when this build can't sign in", async () => {
+		const invalid = { id: "c1", provider: "agy", label: "default", config: { credentialType: "google_oauth" }, validationState: "invalid", createdAt: "", updatedAt: "" };
+		fixtures.connections = [invalid];
+		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "");
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		expect(row(tree, "cloud-agent-status").props.value).toBe("Sign in again");
+		expect(row(tree, "cloud-agent-status").parent?.props.footer).toBe("The saved credential stopped working. Connect AGY again from Orchestrator on your computer.");
+		act(() => tree.unmount());
+
+		// A build that can sign in keeps the usual note, with the way to connect below it.
+		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "s3cret");
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		expect(row(tree, "cloud-agent-status").parent?.props.footer).toBe("The saved credential stopped working. Connect it again below.");
+		expect(row(tree, "cloud-agent-method-agy-login").props.label).toBe("Sign in with Google");
 	});
 
 	it("sends a build without agy's Google client to the desktop", async () => {
