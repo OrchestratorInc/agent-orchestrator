@@ -302,3 +302,47 @@ it("keeps a send reserved as the chat was left, to retry, instead of sending it"
 	expect(stored.has(key)).toBe(true);
 	expect(conversation.pendingSends).toMatchObject([{ draftText: "Hello", state: "failed", restored: true }]);
 });
+
+/** A shown conversation whose machine then stops answering, or answers each read with `readFailure`. */
+async function mountThenLoseMachine(readFailure: Error = new UnreachableError("offline")) {
+	await act(async () => { renderer = create(<Harness />); });
+	expect(conversation.snapshot).toBeTruthy();
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		throw readFailure;
+	});
+}
+
+it("keeps the conversation quiet when a read fails because the machine did not answer while a dropped send waits to go again", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	await act(async () => { void conversation.send("Are you there?").catch(() => {}); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0] / 2); });
+	// The turn's events ask for a read inside the outage.
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.pendingSends).toMatchObject([{ state: "sending" }]);
+	expect(conversation.error).toBeUndefined();
+	expect(conversation.snapshot).toBeTruthy();
+});
+
+it("keeps a shown conversation quiet when a read fails because the machine did not answer", async () => {
+	await mountThenLoseMachine();
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeUndefined();
+	expect(conversation.snapshot).toBeTruthy();
+});
+
+it("still says so when the machine answered a read with an error", async () => {
+	await mountThenLoseMachine(new ApiError(500, "boom", "INTERNAL"));
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeTruthy();
+});
+
+it("still reports a first load the machine did not answer: the offline states and the reconnect retry need it", async () => {
+	request.mockImplementation(async () => { throw new UnreachableError("offline"); });
+	// A conversation never shown on this phone: nothing cached to show instead.
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "never-shown"); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.snapshot).toBeUndefined();
+	expect(conversation.error).toBeTruthy();
+});

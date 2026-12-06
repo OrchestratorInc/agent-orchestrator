@@ -368,6 +368,12 @@ export function useMobileConversation(
 				setError(undefined);
 			} catch (cause) {
 				if (!mounted.current || !isCurrent()) return;
+				// A machine that did not answer is the connection's news, not the
+				// conversation's: with the transcript on screen the read stays quiet and
+				// the next one brings it up to date, as the desktop does for a host that
+				// did not answer. A send waiting to go again says so in its own bubble.
+				// A first load still reports it: the offline states need it.
+				if (isUnreachableError(cause) && newestPages.current.length) return;
 				const classified = classifyConversationError(cause, Boolean(options?.reviewId));
 				if (classified.permanent) setUnavailable({ code: classified.code, message: classified.message });
 				else setError(classified.message);
