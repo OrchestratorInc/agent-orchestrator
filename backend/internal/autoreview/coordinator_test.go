@@ -468,6 +468,22 @@ func TestInspectSessionTracksAndSanitizesDecisions(t *testing.T) {
 		t.Fatalf("post-preflight decision = (%+v, %v, %v), want trigger_failed", d, ok, err)
 	}
 
+	// 7b. A subsequent EvaluateSession / Sweep keeps trigger_failed while fingerprint matches
+	if res, err := coord2.EvaluateSession(context.Background(), "s1"); err != nil || res.Reason != "failed_not_retryable" {
+		t.Fatalf("subsequent EvaluateSession = (%+v, %v), want failed_not_retryable", res, err)
+	}
+	d, ok, err = coord2.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "trigger_failed" || !d.IsError {
+		t.Fatalf("decision after subsequent sweep = (%+v, %v, %v), want trigger_failed preserved", d, ok, err)
+	}
+
+	// 7c. Changing reviewer model config invalidates the stored trigger_failed decision
+	store.session.ReviewerConfig.Model = "gpt-5.5"
+	d, ok, err = coord2.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "failed_not_retryable" || d.IsError {
+		t.Fatalf("decision after model change = (%+v, %v, %v), want failed_not_retryable", d, ok, err)
+	}
+
 	// 8. mixed approved + pending PRs reports eligible_pending_sweep (not already_approved)
 	now = now.Add(5 * time.Second)
 	store.prs = []domain.PullRequest{
