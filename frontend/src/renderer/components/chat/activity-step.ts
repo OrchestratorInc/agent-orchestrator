@@ -467,6 +467,101 @@ function isAOSpawn(segment: Segment, depth: number): boolean {
 	return inline !== undefined && commandSegments(inline, true).some((inner) => isAOSpawn(inner, depth + 1));
 }
 
+/** The sessions the command ends with `ao session kill <id>`, here or in a `bash -lc` script. */
+export function aoKilledSessions(command: string): string[] {
+	return everyStage(command).flatMap((segment) => killedBy(segment, 0));
+}
+
+/**
+ * The session a kill call's row names ("Terminated s-1"), when the call ran that kill.
+ * A call whose row names another program (`Ran cleanup`) shows no kill.
+ */
+export function aoKillShownBy(activity: ConversationActivity): string | undefined {
+	const step = activityCommandStep(activity);
+	if (step.done !== "Terminated" || !step.target) return undefined;
+	return aoKilledSessions(ranCommand(activity.detail) ?? activity.summary).includes(step.target) ? step.target : undefined;
+}
+
+function killedBy(segment: Segment, depth: number): string[] {
+	if (segment.binary === "ao") {
+		// `ao session kill s-1 --help` only asks how the command works.
+		if (segment.args.includes("--help") || segment.args.includes("-h")) return [];
+		const [area, action, id] = positionals(segment.args, AO_VALUE_FLAGS);
+		return area === "session" && action === "kill" && id ? [id] : [];
+	}
+	if (depth > 1 || !SHELLS.has(segment.binary)) return [];
+	const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);
+	return inline === undefined ? [] : everyStage(inline).flatMap((inner) => killedBy(inner, depth + 1));
+}
+
+/**
+ * Every program a command runs, each pipeline stage included: `printf '' | ao session
+ * kill x` runs the kill, though a summary of the command names only its first stage.
+ * A function's body runs where the function is called, not where it is defined.
+ */
+function everyStage(command: string): Segment[] {
+	const words = logicalLines(command, true).flatMap((line): Word[] => [...tokenize(line), { text: ";", operator: true }]);
+	return stagesOf(words, new Map(), 0);
+}
+
+/** The stages `words` run, with each call to a function in `functions` read as its body. */
+function stagesOf(words: Word[], functions: Map<string, Word[]>, depth: number): Segment[] {
+	const segments: Segment[] = [];
+	let stage: Word[] = [];
+	const endStage = () => {
+		const segment = stage.length > 0 ? toSegment(stage) : undefined;
+		// Only a bare name calls a function: `/bin/echo` runs the program, not `echo() {…}`.
+		const body = segment && segment.binaryPath === segment.binary ? functions.get(segment.binary) : undefined;
+		// A function that calls itself, or one nested deeper than this, is not followed.
+		if (body) segments.push(...(depth < 3 ? stagesOf(body, functions, depth + 1) : []));
+		else if (segment) segments.push(segment);
+		stage = [];
+	};
+	for (let index = 0; index < words.length; index += 1) {
+		const word = words[index]!;
+		const body = stage.length === 0 && !word.operator ? functionBody(words, index) : undefined;
+		if (body !== undefined) {
+			const end = blockEnd(words, body);
+			const name = word.text === "function" ? words[index + 1]?.text : word.text;
+			if (name) functions.set(name, words.slice(body + 1, end));
+			index = end;
+		} else if (word.operator) endStage();
+		else stage.push(word);
+	}
+	endStage();
+	return segments;
+}
+
+/** `name() {` or `function name {` at `index`: where the function's body opens. */
+function functionBody(words: Word[], index: number): number | undefined {
+	const isOperator = (at: number, text: string) => words[at]?.operator === true && words[at]!.text === text;
+	let at: number;
+	if (words[index]!.text === "function" && !words[index]!.quoted) {
+		at = index + 2;
+		if (isOperator(at, "(") && isOperator(at + 1, ")")) at += 2;
+	} else if (isOperator(index + 1, "(") && isOperator(index + 2, ")")) {
+		at = index + 3;
+	} else {
+		return undefined;
+	}
+	while (isOperator(at, ";")) at += 1;
+	const open = words[at];
+	return open && !open.quoted && (open.text === "{" || open.text === "(") ? at : undefined;
+}
+
+/** Where the `{ … }` or `( … )` block opening at `start` closes, or the end if it never does. */
+function blockEnd(words: Word[], start: number): number {
+	const [open, close] = words[start]!.text === "{" ? ["{", "}"] : ["(", ")"];
+	let depth = 0;
+	for (let index = start; index < words.length; index += 1) {
+		const word = words[index]!;
+		if (word.quoted) continue;
+		if (word.text === open) depth += 1;
+		else if (word.text === close && --depth === 0) return index;
+	}
+	return words.length;
+}
+
 /**
  * A line with no program to name, only shell setup, names that instead: `cd src`,
  * `export CI=1`, `source .env`, `test -f a`.
@@ -1048,6 +1143,7 @@ function aoStep(args: string[]): CommandStep {
 				return { done: "Took over PR", live: "Taking over PR", target: number ? `#${number}` : undefined, icon: "pr" };
 			}
 			if (action === "ls" || action === "list") return { done: "Listed sessions", live: "Listing sessions", icon: "list" };
+			if (action === "kill") return { done: "Terminated", live: "Terminating", target: values[2], icon: "tool" };
 			return { done: "Checked session", live: "Checking session", target: values[2], icon: "tool" };
 		case "project":
 			return { done: "Checked projects", live: "Checking projects", icon: "list" };

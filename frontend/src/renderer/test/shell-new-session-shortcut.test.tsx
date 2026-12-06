@@ -322,6 +322,7 @@ vi.mock("../hooks/useAgentInventoryTelemetry", async (importOriginal) => ({
 }));
 
 vi.mock("../components/NotificationCenter", () => ({ NotificationRuntime: () => null, NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
+vi.mock("../components/cloud-suggestions/CloudSuggestionsHost", () => ({ CloudSuggestionsHost: () => null }));
 vi.mock("../components/HarnessUpdateNotice", () => ({
 	HarnessUpdateNotice: ({ enabled }: { enabled: boolean }) => {
 		shellMocks.state.harnessNoticeEnabled.push(enabled);
@@ -381,6 +382,7 @@ vi.mock("../lib/shell-context", () => ({
 // First-run onboarding and the funnel after it load their own queries;
 // this harness has no query provider and doesn't exercise them.
 vi.mock("../components/onboarding/FirstRunOnboarding", () => ({ FirstRunOnboarding: () => null }));
+vi.mock("../components/ProjectClickOrchestratorNotice", () => ({ ProjectClickOrchestratorNotice: () => null }));
 vi.mock("../components/onboarding/FirstTaskFunnel", () => ({ FirstTaskFunnel: () => null }));
 vi.mock("../components/ui/sidebar", () => ({
 	SidebarProvider: ({ children, open }: PropsWithChildren<{ open?: boolean }>) => (
@@ -688,6 +690,17 @@ describe("shell workspace startup", () => {
 			expect(screen.getByTestId("harness-update-notice")).toHaveAttribute("data-enabled", "true");
 		} finally {
 			vi.useRealTimers();
+		}
+	});
+
+	it("keeps the harness update notice mounted while the project-click notice modal is open so in-flight update state is preserved", async () => {
+		useUiStore.setState({ projectClickOrchestratorNoticeOpen: true });
+		try {
+			shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 101 };
+			await renderShell();
+			expect(screen.getByTestId("harness-update-notice")).toBeInTheDocument();
+		} finally {
+			useUiStore.setState({ projectClickOrchestratorNoticeOpen: false });
 		}
 	});
 
