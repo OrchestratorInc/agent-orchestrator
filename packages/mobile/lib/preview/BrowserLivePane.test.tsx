@@ -91,12 +91,13 @@ vi.mock("expo-router", async () => {
 });
 vi.mock("../browserLive", () => ({
 	LocalBrowserTransport: class {
-		capabilities = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };
+		capabilities: { text: boolean; keys: boolean; viewport: boolean; quality: boolean; control: boolean; dialogs: boolean; fps?: boolean } = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };
 		record: { handlers: Handlers; sent: unknown[]; closed: boolean } | null = null;
 		connect(handlers: Handlers) {
 			// Like the real transport, quality is taken once the desktop's state says so.
 			const onState = (state: { capabilities?: { quality?: boolean } }) => {
-				this.capabilities = { ...this.capabilities, quality: state.capabilities?.quality === true };
+				const quality = state.capabilities?.quality === true;
+				this.capabilities = { ...this.capabilities, quality, fps: quality };
 				(handlers.onState as (state: unknown) => void)(state);
 			};
 			this.record = { handlers: { ...handlers, onState } as Handlers, sent: [], closed: false };
@@ -545,6 +546,13 @@ describe("live browser quality", () => {
 				vi.advanceTimersByTime(500);
 			});
 			expect(qualities().at(-1)).toEqual({ quality: 40, maxFps: 15 });
+			// Still over budget at the lowest quality: the desktop paces frames, so fewer.
+			await act(async () => {
+				vi.advanceTimersByTime(1_500);
+				for (let i = 0; i < 4; i++) client().handlers.onFrame({ sequence: BigInt(i + 5), capturedAtMs: 1n, width: 1280, height: 800, jpeg: new Uint8Array(102_400).fill(i).buffer });
+				vi.advanceTimersByTime(500);
+			});
+			expect(qualities().at(-1)).toEqual({ quality: 40, maxFps: 10 });
 		} finally {
 			vi.useRealTimers();
 		}
@@ -861,6 +869,33 @@ describe("transport contract", () => {
 		expect(fake.record.sent).toEqual([{ type: "navigate", payload: { action: "reload" } }]);
 		act(() => { screen.unmount(); });
 		expect(fake.record.closed).toBe(true);
+	});
+
+	it("leaves the frame rate alone on a stream that applies only JPEG quality", async () => {
+		vi.useFakeTimers();
+		try {
+			fixtures.networkType = "CELLULAR";
+			const fake = fakeTransport({ quality: true });
+			await act(async () => { screen = create(<BrowserLivePane sessionID="cloud-1" transport={fake.factory} />); });
+			await act(async () => { await Promise.resolve(); });
+			await act(async () => {
+				fake.record.handlers!.onStatus("open");
+				fake.record.handlers!.onState(page);
+			});
+			// Over cellular's budget for several intervals.
+			for (let round = 0; round < 3; round++) {
+				await act(async () => {
+					vi.advanceTimersByTime(1_500);
+					for (let i = 0; i < 4; i++) fake.record.handlers!.onFrame({ sequence: BigInt(round * 4 + i + 1), capturedAtMs: 1n, width: 1280, height: 800, jpeg: new Uint8Array(102_400).fill(i).buffer });
+					vi.advanceTimersByTime(500);
+				});
+			}
+			const sent = fake.record.sent.filter((command) => (command as { type: string }).type === "quality").map((command) => (command as { payload: unknown }).payload);
+			expect(sent.at(-1)).toEqual({ quality: 40, maxFps: 15 });
+			expect(sent.every((payload) => (payload as { maxFps: number }).maxFps === 15)).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("names the agent's browser in its copy for a Cloud stream", async () => {

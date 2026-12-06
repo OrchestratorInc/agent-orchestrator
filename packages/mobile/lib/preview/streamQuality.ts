@@ -35,16 +35,21 @@ export function initialStreamQuality(link: StreamLink): StreamQuality {
 	return { ...START[link] };
 }
 
-/** The next quality for a stream using `kbps` on `link`; the same object when nothing changes. */
-export function adjustStreamQuality(current: StreamQuality, kbps: number, link: StreamLink): StreamQuality {
+/**
+ * The next quality for a stream using `kbps` on `link`; the same object when
+ * nothing changes. A host that applies only JPEG quality (`fps: false`) keeps
+ * its frame rate: stepping a cap it ignores would end at the floor with the
+ * stream still over budget.
+ */
+export function adjustStreamQuality(current: StreamQuality, kbps: number, link: StreamLink, { fps = true }: { fps?: boolean } = {}): StreamQuality {
 	const ceiling = CEILING[link];
 	const budget = BUDGET_KBPS[link];
 	let { quality, maxFps } = current;
 	if (kbps > budget) {
 		if (quality > MIN_QUALITY) quality = Math.max(MIN_QUALITY, quality - 10);
-		else maxFps = Math.max(MIN_FPS, maxFps - 5);
+		else if (fps) maxFps = Math.max(MIN_FPS, maxFps - 5);
 	} else if (kbps < budget / 2) {
-		if (maxFps < ceiling.maxFps) maxFps = Math.min(ceiling.maxFps, maxFps + 5);
+		if (fps && maxFps < ceiling.maxFps) maxFps = Math.min(ceiling.maxFps, maxFps + 5);
 		else if (quality < ceiling.quality) quality = Math.min(ceiling.quality, quality + 10);
 	}
 	quality = Math.min(quality, ceiling.quality);

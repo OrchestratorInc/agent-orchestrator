@@ -348,7 +348,9 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		send({ type: "quality", payload: current });
 		const timer = setInterval(() => {
 			const kbps = stats.current?.snapshot(performance.now()).kbps ?? 0;
-			const next = adjustStreamQuality(current, kbps, link);
+			// Only a host that paces frames by it has its frame rate stepped.
+			const fps = client.current?.current?.capabilities.fps === true;
+			const next = adjustStreamQuality(current, kbps, link, { fps });
 			if (next === current) return;
 			current = next;
 			send({ type: "quality", payload: current });

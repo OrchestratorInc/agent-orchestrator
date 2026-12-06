@@ -25,6 +25,14 @@ describe("stream quality", () => {
 		expect(q).toEqual({ quality: 40, maxFps: 5 });
 	});
 
+	it("keeps the frame rate of a host that applies only JPEG quality", () => {
+		let q = initialStreamQuality("cellular");
+		for (let i = 0; i < 5; i++) q = adjustStreamQuality(q, 400, "cellular", { fps: false });
+		expect(q).toEqual({ quality: 40, maxFps: 15 });
+		for (let i = 0; i < 5; i++) q = adjustStreamQuality(q, 10, "cellular", { fps: false });
+		expect(q).toEqual({ quality: 60, maxFps: 15 });
+	});
+
 	it("steps the frame rate back up first, then quality, when there is room, up to the link's ceiling", () => {
 		let q = { quality: 40, maxFps: 5 };
 		q = adjustStreamQuality(q, 10, "wifi");

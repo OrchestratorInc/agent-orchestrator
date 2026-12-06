@@ -300,6 +300,7 @@ describe("browser live transport", () => {
 		FakeWebSocket.instance.onmessage?.({ data: JSON.stringify({ type: "state", payload: { ...state, capabilities: { quality: true } } }) });
 		await Promise.resolve();
 		expect(transport.capabilities.quality).toBe(true);
+		expect(transport.capabilities.fps).toBe(true);
 		transport.send(quality);
 		expect(FakeWebSocket.instance.sent).toEqual([JSON.stringify(quality)]);
 	});

@@ -122,7 +122,9 @@ export class LocalBrowserTransport implements BrowserTransport {
 			// silence can be told apart from a dead stream.
 			this.handlers.onAlive?.({ heartbeat: message.type === "heartbeat" });
 			if (message.type === "state" && message.payload) {
-				this.capabilities = { ...this.capabilities, quality: message.payload.capabilities?.quality === true };
+				const quality = message.payload.capabilities?.quality === true;
+				// The desktop's screencast paces frames by the same command.
+				this.capabilities = { ...this.capabilities, quality, fps: quality };
 				this.handlers.onState(toViewState(message.payload));
 			}
 			if (message.type === "error") {
