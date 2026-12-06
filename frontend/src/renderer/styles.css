@@ -1940,7 +1940,7 @@ textarea,
 }
 
 /* The layout's siblings (errors, host menu, remote note) keep their height. */
-[data-section="harness"][data-harness-detail-ancestor] > div > :not([data-harness-detail]),
+[data-section="harness"] div[data-harness-detail-ancestor] > :not([data-harness-detail], [data-harness-detail-ancestor]),
 [data-section="harness"] [data-harness-detail] ~ * {
 	flex-shrink: 0;
 }
@@ -2340,20 +2340,21 @@ textarea,
 	to { transform: translateX(0); }
 }
 
-/* Same zero-mask translucent veil for working sidebar rows over the opaque
-   sidebar fill: keeps native vector glyphs at 120 Hz without allocating Metal
-   RenderSurfaces per working row. Hovered/focused rows restore the crisp hover
+/* Same zero-mask translucent veil for inactive working sidebar rows over the
+   opaque sidebar fill: keeps native vector glyphs at 120 Hz without allocating
+   Metal RenderSurfaces per working row. Active rows sit on the highlight pill
+   and keep the native masked shimmer; hovered/focused rows restore crisp hover
    text and marquee without the veil. */
-html:not([data-window-translucent="true"]) .sidebar-working-title {
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active]) .sidebar-working-title {
 	color: color-mix(in oklab, var(--color-status-working) 40%, var(--color-foreground));
 }
 
-html:not([data-window-translucent="true"]) .sidebar-working-title[data-overflow] {
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active]) .sidebar-working-title[data-overflow] {
 	mask-image: none;
 	-webkit-mask-image: none;
 }
 
-html:not([data-window-translucent="true"]) .sidebar-working-title[data-overflow]::after {
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active]) .sidebar-working-title[data-overflow]::after {
 	content: "";
 	position: absolute;
 	inset-block: 0;
@@ -2363,7 +2364,7 @@ html:not([data-window-translucent="true"]) .sidebar-working-title[data-overflow]
 	background: linear-gradient(to right, transparent, var(--sidebar));
 }
 
-html:not([data-window-translucent="true"]) .sidebar-working-shimmer {
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active]) .sidebar-working-shimmer {
 	inset: 0;
 	left: -100%;
 	width: 300%;
@@ -2380,28 +2381,28 @@ html:not([data-window-translucent="true"]) .sidebar-working-shimmer {
 	animation: chat-working-veil 2.4s ease-in-out infinite;
 }
 
-html:not([data-window-translucent="true"]) .sidebar-working-shimmer > span {
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active]) .sidebar-working-shimmer > span {
 	display: none;
 	animation: none;
 }
 
-html:not([data-window-translucent="true"]) .group\/session-row:hover .sidebar-working-title,
-html:not([data-window-translucent="true"]) .group\/session-row[data-focus-visible-within] .sidebar-working-title {
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active]):hover .sidebar-working-title,
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active])[data-focus-visible-within] .sidebar-working-title {
 	color: var(--color-foreground);
 }
 
-html:not([data-window-translucent="true"]) .group\/session-row:hover .sidebar-working-title[data-overflow],
-html:not([data-window-translucent="true"]) .group\/session-row[data-focus-visible-within] .sidebar-working-title[data-overflow] {
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active]):hover .sidebar-working-title[data-overflow],
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active])[data-focus-visible-within] .sidebar-working-title[data-overflow] {
 	mask-image: linear-gradient(to right, transparent 0, #000 var(--session-title-fade-start), #000 calc(100% - var(--session-title-fade-end)), transparent 100%);
 }
 
-html:not([data-window-translucent="true"]) .group\/session-row:hover .sidebar-working-title[data-overflow]::after,
-html:not([data-window-translucent="true"]) .group\/session-row[data-focus-visible-within] .sidebar-working-title[data-overflow]::after {
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active]):hover .sidebar-working-title[data-overflow]::after,
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active])[data-focus-visible-within] .sidebar-working-title[data-overflow]::after {
 	display: none;
 }
 
-html:not([data-window-translucent="true"]) .group\/session-row:hover .sidebar-working-shimmer,
-html:not([data-window-translucent="true"]) .group\/session-row[data-focus-visible-within] .sidebar-working-shimmer {
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active]):hover .sidebar-working-shimmer,
+html:not([data-window-translucent="true"]) .group\/session-row:not([data-active])[data-focus-visible-within] .sidebar-working-shimmer {
 	display: none;
 	animation: none;
 }

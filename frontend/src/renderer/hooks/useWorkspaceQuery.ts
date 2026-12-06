@@ -488,6 +488,23 @@ async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]
  * second force ShellLayout, Sidebar, SessionView, and every subscriber to
  * re-render even though nothing user-visible changed.
  */
+/** Whether two session activities match on every field except `lastActivityAt`. */
+export function sameActivityIgnoringClock(
+	prev: WorkspaceSession["activity"],
+	next: WorkspaceSession["activity"],
+): boolean {
+	if (prev === next) return true;
+	if (!prev || !next) return false;
+	const prevKeys = Object.keys(prev) as (keyof NonNullable<WorkspaceSession["activity"]>)[];
+	const nextKeys = Object.keys(next) as (keyof NonNullable<WorkspaceSession["activity"]>)[];
+	if (prevKeys.length !== nextKeys.length) return false;
+	for (const key of prevKeys) {
+		if (key === "lastActivityAt") continue;
+		if (!Object.is(prev[key], next[key])) return false;
+	}
+	return true;
+}
+
 function sameWorkingSessionWithinMinute(prev: WorkspaceSession, next: WorkspaceSession): boolean {
 	if (prev === next) return true;
 	if (prev.id !== next.id || prev.kind !== "worker" || next.kind !== "worker") return false;
@@ -501,14 +518,16 @@ function sameWorkingSessionWithinMinute(prev: WorkspaceSession, next: WorkspaceS
 	for (const key of prevKeys) {
 		if (key === "updatedAt") continue;
 		if (key === "activity") {
-			if (prev.activity === next.activity) continue;
-			if (!prev.activity || !next.activity) return false;
-			if (prev.activity.state !== next.activity.state) return false;
+			if (!sameActivityIgnoringClock(prev.activity, next.activity)) return false;
 			continue;
 		}
 		if (!Object.is(prev[key], next[key])) return false;
 	}
 	return true;
+}
+
+function isWorkspaceSummary(value: unknown): value is WorkspaceSummary {
+	return typeof value === "object" && value !== null && Array.isArray((value as WorkspaceSummary).sessions);
 }
 
 function sameWorkspaceShell(prev: WorkspaceSummary, next: WorkspaceSummary): boolean {
@@ -528,9 +547,13 @@ function keepStableWorkspaces(oldData: unknown, newData: unknown): unknown {
 		return shared;
 	}
 	let anyWorkspaceChanged = false;
-	const nextWorkspaces = shared.map((nextWs: WorkspaceSummary, wi: number) => {
-		const prevWs = oldData[wi] as WorkspaceSummary | undefined;
-		if (!prevWs || prevWs === nextWs) return nextWs;
+	const nextWorkspaces = shared.map((nextWs: unknown, wi: number) => {
+		const prevWs = oldData[wi];
+		if (prevWs === nextWs) return nextWs;
+		if (!isWorkspaceSummary(prevWs) || !isWorkspaceSummary(nextWs)) {
+			anyWorkspaceChanged = true;
+			return nextWs;
+		}
 		if (!sameWorkspaceShell(prevWs, nextWs) || prevWs.sessions.length !== nextWs.sessions.length) {
 			anyWorkspaceChanged = true;
 			return nextWs;

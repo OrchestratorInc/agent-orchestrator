@@ -381,7 +381,8 @@ export function KeyboardShortcutsContent({
 		});
 	};
 
-	useAncestorsUntilFlag(layoutRef, ".settings-thin-scrollbar", "data-shortcuts-layout-ancestor", bounded);
+	const listRef = useRef<HTMLDivElement>(null);
+	useAncestorsUntilFlag(listRef, ".settings-thin-scrollbar", "data-shortcuts-layout-ancestor", bounded);
 
 	return (
 		<>
@@ -418,7 +419,7 @@ export function KeyboardShortcutsContent({
 							<Button type="button" variant="quiet" size="default" disabled={Object.keys(overrides).length === 0 || saving || Boolean(recording)} onClick={() => setConfirmResetAll(true)}><RotateCcw className="size-4" aria-hidden="true" />{t("shortcut.resetAll")}</Button>
 						</div>
 						<span className="text-xs text-settings-muted" aria-live="polite">{t("shortcut.resultCount", { count: filteredShortcuts.length })}</span>
-						<div data-shortcuts-list="" className={cn(HARNESS_CARD_CLASS, "shortcut-list harness-list-scrollbar")}>
+						<div ref={listRef} data-shortcuts-list="" className={cn(HARNESS_CARD_CLASS, "shortcut-list harness-list-scrollbar")}>
 						{filteredShortcuts.length > 0 ? <>
 				{SHORTCUT_CATEGORIES.map((category) => {
 					const shortcuts = filteredShortcuts.filter((shortcut) => shortcut.category === category);

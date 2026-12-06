@@ -30,7 +30,7 @@
 .settings-dialog-body > div[data-shortcuts-layout-ancestor],
 .shortcuts-settings[data-shortcuts-layout],
 .shortcuts-settings[data-shortcuts-layout] > [data-section="keyboard-shortcuts"],
-.shortcuts-settings[data-shortcuts-layout] .shortcut-list-column {
+.shortcuts-settings[data-shortcuts-layout] [data-section="keyboard-shortcuts"] div[data-shortcuts-layout-ancestor] {
 	min-width: 0;
 	min-height: 0;
 	flex: 1;
@@ -39,7 +39,7 @@
 .settings-dialog-body > div[data-shortcuts-layout-ancestor],
 .shortcuts-settings[data-shortcuts-layout],
 .shortcuts-settings[data-shortcuts-layout] [data-section="keyboard-shortcuts"],
-.shortcuts-settings[data-shortcuts-layout] .shortcut-list-column {
+.shortcuts-settings[data-shortcuts-layout] [data-section="keyboard-shortcuts"] div[data-shortcuts-layout-ancestor] {
 	max-width: 100%;
 }
 

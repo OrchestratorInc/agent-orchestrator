@@ -180,8 +180,11 @@ export const CommandPalette = memo(function CommandPalette() {
 	const isOpen = useUiStore((s) => s.isCommandPaletteOpen);
 	const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
 	const [mounted, setMounted] = useState(isOpen);
-	const [pendingQuickOpen, setPendingQuickOpen] = useState(0);
+	const [keepMounted, setKeepMounted] = useState(false);
+	const [quickOpenNonce, setQuickOpenNonce] = useState(0);
+	const pendingQuickOpenRef = useRef(false);
 	const keepMountedRef = useRef(false);
+	keepMountedRef.current = keepMounted;
 	const dismissRef = useRef<(() => void) | null>(null);
 	const returnFocusRef = useRef<Element | null>(null);
 
@@ -191,14 +194,14 @@ export const CommandPalette = memo(function CommandPalette() {
 			setMounted(true);
 			return;
 		}
-		if (!mounted) return;
+		if (!mounted || keepMounted) return;
 		const timer = window.setTimeout(() => {
 			if (!useUiStore.getState().isCommandPaletteOpen && !keepMountedRef.current) {
 				setMounted(false);
 			}
 		}, 300);
 		return () => window.clearTimeout(timer);
-	}, [isOpen, mounted]);
+	}, [isOpen, keepMounted, mounted]);
 
 	useAppShortcut(
 		"command-palette",
@@ -209,6 +212,7 @@ export const CommandPalette = memo(function CommandPalette() {
 			}
 			if (isDialogOrMenuOpen()) return;
 			uiUsage.noteIntent("shortcut");
+			pendingQuickOpenRef.current = false;
 			returnFocusRef.current = document.activeElement;
 			setMounted(true);
 			setOpen(true);
@@ -226,7 +230,8 @@ export const CommandPalette = memo(function CommandPalette() {
 			if (isDialogOrMenuOpen()) return;
 			uiUsage.noteIntent("shortcut");
 			returnFocusRef.current = document.activeElement;
-			setPendingQuickOpen((n) => n + 1);
+			pendingQuickOpenRef.current = true;
+			setQuickOpenNonce((n) => n + 1);
 			setMounted(true);
 			setOpen(true);
 		},
@@ -237,8 +242,9 @@ export const CommandPalette = memo(function CommandPalette() {
 	return (
 		<CommandPaletteBody
 			dismissRef={dismissRef}
-			keepMountedRef={keepMountedRef}
-			pendingQuickOpen={pendingQuickOpen}
+			onKeepMountedChange={setKeepMounted}
+			pendingQuickOpenRef={pendingQuickOpenRef}
+			quickOpenNonce={quickOpenNonce}
 			returnFocusRef={returnFocusRef}
 		/>
 	);
@@ -246,13 +252,15 @@ export const CommandPalette = memo(function CommandPalette() {
 
 const CommandPaletteBody = memo(function CommandPaletteBody({
 	dismissRef,
-	keepMountedRef,
-	pendingQuickOpen,
+	onKeepMountedChange,
+	pendingQuickOpenRef,
+	quickOpenNonce,
 	returnFocusRef,
 }: {
 	dismissRef: { current: (() => void) | null };
-	keepMountedRef: { current: boolean };
-	pendingQuickOpen: number;
+	onKeepMountedChange: (keep: boolean) => void;
+	pendingQuickOpenRef: { current: boolean };
+	quickOpenNonce: number;
 	returnFocusRef: { current: Element | null };
 }) {
 	const { i18n, t } = useTranslation();
@@ -304,12 +312,6 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	viewRef.current = view;
 	const closeResetTimerRef = useRef<number | null>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
-	useEffect(() => {
-		keepMountedRef.current = createProjectFlowMounted;
-		return () => {
-			keepMountedRef.current = false;
-		};
-	}, [createProjectFlowMounted, keepMountedRef]);
 	useEffect(() => useUiStore.subscribe((state, previous) => {
 		if (state.isCommandPaletteOpen && !previous.isCommandPaletteOpen) returnFocusRef.current = document.activeElement;
 	}), [returnFocusRef]);
@@ -515,7 +517,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 			const reviewStatesBySessionId: Record<string, PRReviewState[]> = {};
 			results.forEach((result, index) => {
 				const session = sessionsWithOpenPRs[index];
-				if (session && result.data && !result.isFetching && !result.isError) {
+				if (session && result.data && !result.isFetching && !result.isStale && !result.isError) {
 					reviewStatesBySessionId[session.id] = result.data.reviews ?? [];
 				}
 			});
@@ -1326,16 +1328,21 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		[markCommandPick, runAction],
 	);
 
+	const hasChildModalOpen = createProjectFlowMounted || archiveTarget !== null || removeTarget !== null;
+	useEffect(() => {
+		onKeepMountedChange(hasChildModalOpen);
+		return () => onKeepMountedChange(false);
+	}, [hasChildModalOpen, onKeepMountedChange]);
+
 	dismissRef.current = () => requestDismiss("close");
 	useEffect(() => () => { dismissRef.current = null; }, [dismissRef]);
 
-	const handledQuickOpenRef = useRef(0);
 	useEffect(() => {
-		if (pendingQuickOpen === 0 || pendingQuickOpen === handledQuickOpenRef.current) return;
-		handledQuickOpenRef.current = pendingQuickOpen;
+		if (!pendingQuickOpenRef.current) return;
+		pendingQuickOpenRef.current = false;
 		resetTransient();
 		setView(currentFileTarget ? { mode: "file-search", target: currentFileTarget, parent: "root" } : { mode: "root" });
-	}, [pendingQuickOpen, currentFileTarget, resetTransient]);
+	}, [quickOpenNonce, pendingQuickOpenRef, currentFileTarget, resetTransient]);
 
 	// Digits belong to the palette's own list while it is open.
 	useEffect(() => {

@@ -154,6 +154,7 @@ import {
 	toCloudWorkspaceSession,
 	useCloudSessionQuery,
 	useRemoteSessionProjectKind,
+	sameActivityIgnoringClock,
 	useWorkspaceQuery,
 	useWorkspaceSession,
 	workspaceQueryKeyForHost,
@@ -407,9 +408,7 @@ function sameSessionIgnoringActivityClock(a: WorkspaceSession | undefined, b: Wo
 	for (const key of keysA) {
 		if (key === "updatedAt") continue;
 		if (key === "activity") {
-			if (a.activity === b.activity) continue;
-			if (!a.activity || !b.activity) return false;
-			if (a.activity.state !== b.activity.state) return false;
+			if (!sameActivityIgnoringClock(a.activity, b.activity)) return false;
 			continue;
 		}
 		if (!Object.is(a[key], b[key])) return false;

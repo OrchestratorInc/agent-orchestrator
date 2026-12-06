@@ -391,6 +391,22 @@ describe("CommandPalette gating", () => {
 		expect(workspaceSubscriptionMock).toHaveBeenLastCalledWith({ subscribed: true });
 	});
 
+	it("opens the root command palette on Cmd+K after Quick Open closes and unmounts", async () => {
+		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
+		mockSearch([]);
+		renderPalette();
+
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		await screen.findByPlaceholderText("Search files");
+
+		act(() => useUiStore.getState().setCommandPaletteOpen(false));
+		await new Promise((resolve) => window.setTimeout(resolve, 350));
+
+		act(() => appShortcutBus.emit({ id: "command-palette" }));
+		await screen.findByPlaceholderText(/search sessions/i);
+		expect(screen.queryByPlaceholderText("Search files")).toBeNull();
+	});
+
 	it("renders nothing and binds no shortcut on a disabled (stable) build", () => {
 		ctx.enabled = false;
 		renderPalette();

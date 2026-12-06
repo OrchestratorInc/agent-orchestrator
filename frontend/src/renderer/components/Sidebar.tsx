@@ -88,7 +88,7 @@ import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useCommandPaletteEnabled } from "../hooks/useCommandPaletteEnabled";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
-import { cloudSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, sameActivityIgnoringClock, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useUnreadCommentThreads } from "../hooks/useCommentThreads";
 import { conversationQueryKey, conversationQueryOptions, refreshLocalConversationOnce, refreshRemoteConversationOnce } from "../hooks/useConversation";
@@ -2834,9 +2834,7 @@ const SortableSessionRow = memo(function SortableSessionRow({
 			continue;
 		}
 		if (key === "activity") {
-			if (a.activity === b.activity) continue;
-			if (!a.activity || !b.activity) return false;
-			if (a.activity.state !== b.activity.state) return false;
+			if (!sameActivityIgnoringClock(a.activity, b.activity)) return false;
 			continue;
 		}
 		if (!Object.is(a[key], b[key])) return false;
@@ -3166,6 +3164,7 @@ const SessionRow = memo(function SessionRow({
 						"hover:text-foreground",
 						active && "text-foreground",
 					)}
+					data-active={active ? "" : undefined}
 					data-session-row=""
 					data-dragging={reorder?.isDragging ? "true" : undefined}
 					data-preview-open={preview.open ? "" : undefined}

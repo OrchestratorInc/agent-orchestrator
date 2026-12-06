@@ -157,7 +157,14 @@ function linkWorkspacesSignature(workspaces: WorkspaceSummary[]): string {
 	for (const w of workspaces) {
 		sig += `${w.id}\u0001${w.hostId ?? ""}\u0001${w.path}\u0001${w.name}\u0002`;
 		for (const s of w.sessions) {
-			sig += `${s.id}\u0003${s.title}\u0003${s.branch ?? ""}\u0003${s.artifactFiles?.length ?? 0}\u0004`;
+			sig += `${s.id}\u0003${s.title}\u0003${s.branch ?? ""}`;
+			if (s.artifactFiles?.length) {
+				for (const file of s.artifactFiles) {
+					sig += `\u0005${file.path}`;
+					if (file.previousPaths?.length) sig += `\u0006${file.previousPaths.join("\u0006")}`;
+				}
+			}
+			sig += "\u0004";
 		}
 	}
 	return sig;
@@ -167,7 +174,7 @@ function linkWorkspacesSignature(workspaces: WorkspaceSummary[]): string {
  * Reads the link workspaces for its ChatLinkProvider. A leaf beside the chat,
  * not a wrapper around it, so starting the read never remounts the chat.
  */
-const ChatLinkWorkspacesSource = memo(function ChatLinkWorkspacesSource({ hostId, kind, onWorkspaces }: { hostId?: string; kind?: "cloud"; onWorkspaces: (workspaces: WorkspaceSummary[]) => void }) {
+function ChatLinkWorkspacesSource({ hostId, kind, onWorkspaces }: { hostId?: string; kind?: "cloud"; onWorkspaces: (workspaces: WorkspaceSummary[]) => void }) {
 	const { workspaces } = useSessionLinkSource(hostId, kind);
 	// A source with no data answers a fresh [] on every render; one empty list
 	// keeps the provider's re-render from asking again.
@@ -180,7 +187,7 @@ const ChatLinkWorkspacesSource = memo(function ChatLinkWorkspacesSource({ hostId
 		onWorkspaces(shared);
 	}, [onWorkspaces, shared]);
 	return null;
-});
+}
 
 export function ChatLinkProvider({
 	sessionId,

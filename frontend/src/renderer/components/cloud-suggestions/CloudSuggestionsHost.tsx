@@ -98,18 +98,31 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 	const freeCloud = useFreeCloud(offering.org?.id);
 	const publicFree = usePublicFreeCloud();
 	const pendingMove = useCloudSuggestionsStore((state) => state.pendingMove);
-	// Subscribe only to the set of active local project ids (or full data while
-	// watching a pending move) so per-second session timestamp ticks do not
-	// re-render the host and all its project-detail useQueries hooks.
-	const activeProjectIdsQuery = useQuery({
+	// Subscribe only to active local project ids and a timestamp-free session
+	// signature so per-second heartbeat ticks do not re-render the host, while
+	// any session start/stop/status/move change still re-evaluates promptly.
+	const workspaceSummaryQuery = useQuery({
 		...workspaceQueryOptions,
 		notifyOnChangeProps: ["data"],
 		select: useCallback(
-			(workspaces: WorkspaceSummary[]) => activeLocalProjects(workspaces).map((project) => project.id),
+			(workspaces: WorkspaceSummary[]) => {
+				const activeProjectIds = activeLocalProjects(workspaces).map((project) => project.id);
+				let sessionSignature = "";
+				for (const workspace of workspaces) {
+					if (workspace.kind === CLOUD_PROJECT_KIND || workspace.hostId) continue;
+					sessionSignature += `${workspace.id}\u0001`;
+					for (const session of workspace.sessions) {
+						sessionSignature += `${session.id}:${session.status}:${session.activity?.state ?? ""}:${session.isTerminated ? 1 : 0}:${session.movedTo ? 1 : 0}:${session.cloud ? 1 : 0},`;
+					}
+					sessionSignature += "\u0002";
+				}
+				return { activeProjectIds, sessionSignature };
+			},
 			[],
 		),
 	});
-	const activeProjectIds = activeProjectIdsQuery.data ?? EMPTY_ACTIVE_PROJECT_IDS;
+	const activeProjectIds = workspaceSummaryQuery.data?.activeProjectIds ?? EMPTY_ACTIVE_PROJECT_IDS;
+	const sessionSignature = workspaceSummaryQuery.data?.sessionSignature ?? "";
 	const stayAwake = useStayAwake(isMacPlatform());
 	const moveTarget = useUiStore((state) => state.moveSessionTarget);
 	const batchMove = useCloudSuggestionsStore((state) => state.batchMove);
@@ -282,6 +295,7 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 	// Re-evaluate soon after anything the rules read changes.
 	const envKey = [
 		activeProjectIds.join(","),
+		sessionSignature,
 		Object.entries(projectRepos).join(";"),
 		[...movingSessionIds].join(","),
 		env.lidClosedKeepAwake,

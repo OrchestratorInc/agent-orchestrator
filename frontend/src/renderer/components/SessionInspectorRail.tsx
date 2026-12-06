@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useReducedMotion } from "motion/react";
-import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useResizable } from "../hooks/useResizable";
 import { INSPECTOR_SEPARATOR_RESERVE_PX, INSPECTOR_SWEEP_END, INSPECTOR_SWEEP_START, inspectorMaxWidthPx } from "../lib/inspector-width";
 import { CLASSIC_INSPECTOR_SPRING, SHELL_SPRING, stepSpring, type SpringState } from "../lib/motion";
@@ -118,7 +117,6 @@ export function SessionInspectorRail({
 		return Number.isFinite(gap) && gap > 0 ? panel.getBoundingClientRect().left + gap / 2 : null;
 	}, []);
 	const railExpanded = isOpen;
-	useAncestorFlag(gapRef, ".session-split", "data-inspector-expanded", isOpen);
 	const minWidth = useCallback(() => {
 		const split = splitRef.current;
 		if (!split || split.clientWidth <= 0) return sizing.minWidth;
@@ -293,7 +291,7 @@ export function SessionInspectorRail({
 	// otherwise re-evaluate across the entire chat on every DOM insert.
 	const inspectorUnsettled = !settledClosed;
 	useLayoutEffect(() => {
-		const split = splitRef.current;
+		const split = splitRef.current ?? gapRef.current?.closest(".session-split");
 		if (!split) return;
 		split.toggleAttribute("data-inspector-expanded", isOpen);
 		split.toggleAttribute("data-inspector-animating", motionMode === "animated");

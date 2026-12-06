@@ -428,12 +428,16 @@ function createSettingsPageStore(): SettingsPageStore {
 
 const SettingsPageStoreContext = createContext<SettingsPageStore | null>(null);
 
+const noopSubscribe = () => () => undefined;
+const getNullSettingsPage = () => null;
+const useStaticFalse = () => false;
+
 function useSettingsPageValue(): SettingsPageValue | null {
 	const store = useContext(SettingsPageStoreContext);
 	return useSyncExternalStore(
-		store ? store.subscribe : () => () => undefined,
-		store ? store.get : () => null,
-		() => null,
+		store ? store.subscribe : noopSubscribe,
+		store ? store.get : getNullSettingsPage,
+		getNullSettingsPage,
 	);
 }
 
@@ -491,7 +495,8 @@ function ActiveSettingsBridge({
 	useRoutedProjectIsCloud?: () => boolean;
 	store: SettingsPageStore;
 }) {
-	const routedProjectIsCloud = useRoutedProjectIsCloud ? useRoutedProjectIsCloud() : staticRoutedProjectIsCloud;
+	const dynamicRoutedProjectIsCloud = (useRoutedProjectIsCloud ?? useStaticFalse)();
+	const routedProjectIsCloud = useRoutedProjectIsCloud ? dynamicRoutedProjectIsCloud : staticRoutedProjectIsCloud;
 	const projectModal = settingsModal.scope === "project" ? settingsModal : settingsModal.returnTo ?? null;
 	const globalModal = settingsModal.scope === "global" ? settingsModal : null;
 	const projectLayer = useSettingsLayer(projectModal);

@@ -250,7 +250,7 @@ const stripGithubMarkdownHas: Plugin = {
 	name: "strip-github-markdown-has",
 	enforce: "pre",
 	transform(code, id) {
-		if (!id.includes("github-markdown-css/github-markdown.css")) return null;
+		if (!id.replace(/\\/g, "/").includes("github-markdown-css/github-markdown.css")) return null;
 		// github-markdown-css ships four `:has(>p,>div,...)` / `:has(+.zeroclipboard-container)`
 		// rules for GitHub.com clipboard widgets. Bare `p` and `div` inside `:has()`
 		// register in Blink's global ancestor-invalidation filter and add ~0.5 ms to
