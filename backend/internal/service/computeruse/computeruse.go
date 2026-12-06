@@ -15,7 +15,6 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -23,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -255,7 +256,7 @@ func (s *Service) Close(ctx context.Context) error {
 	case <-done:
 		return nil
 	case <-ctx.Done():
-		return fmt.Errorf("computeruse: drain workers: %w", ctx.Err())
+		return errors.Errorf("computeruse: drain workers: %w", ctx.Err())
 	}
 }
 
@@ -358,7 +359,7 @@ func (s *Service) Doctor(ctx context.Context) (string, error) {
 	stdout, stderr, err := s.driver.Run(ctx, binary, "doctor")
 	report := cleanText(string(stdout) + string(stderr))
 	if err != nil && report == "" {
-		return "", fmt.Errorf("cua-driver doctor: %w", err)
+		return "", errors.Errorf("cua-driver doctor: %w", err)
 	}
 	return report, nil
 }
@@ -438,7 +439,7 @@ func (s *Service) callHereAdmitted(ctx context.Context, request CallRequest, rem
 	if !s.computerUseEnabled(ctx) {
 		return CallResult{}, nil, errDisabled
 	}
-	if !offeredTool(tool) {
+	if !OfferedTool(tool) {
 		return CallResult{}, nil, toolNotOffered(tool)
 	}
 	if err := checkActions(tool, request.Arguments); err != nil {
@@ -639,7 +640,7 @@ func batchFailure(stdout []byte) error {
 		if reason == "" {
 			reason = "failed"
 		}
-		return fmt.Errorf("step %d (%s): %s", step.Index+1, step.Tool, reason)
+		return errors.Errorf("step %d (%s): %s", step.Index+1, step.Tool, reason)
 	}
 	return errors.New("a step in the batch failed")
 }

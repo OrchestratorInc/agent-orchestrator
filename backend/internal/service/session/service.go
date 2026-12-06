@@ -315,6 +315,14 @@ type Service struct {
 	githubRepos ports.GitHubRepositoryResolver
 	// moveNotes renders the handoff note of a session moved to AO Cloud.
 	moveNotes MoveNoter
+	// statusObserver sees every derived display status (session state
+	// telemetry). Nil disables it.
+	statusObserver func(domain.SessionRecord, domain.SessionStatus, time.Time)
+}
+
+// SetStatusObserver registers a callback for every derived display status.
+func (s *Service) SetStatusObserver(observe func(domain.SessionRecord, domain.SessionStatus, time.Time)) {
+	s.statusObserver = observe
 }
 
 // renewTaskPreparation extends a hidden preparation's expiry when its files
@@ -680,14 +688,14 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 }
 
 // isBotSpawn reports a project-less spawn that runs on the bot path: a bot's
-// home session, a worker naming bot repos, or a worker a bot's session starts.
+// home session, or a worker a bot's session starts.
 // The session manager resolves its bot and agent; this only lifts the
 // standalone harness requirement.
 func (s *Service) isBotSpawn(ctx context.Context, cfg ports.SpawnConfig) bool {
 	if cfg.ProjectID != "" {
 		return false
 	}
-	if cfg.BotID != "" || len(cfg.BotRepoNames) > 0 {
+	if cfg.BotID != "" {
 		return true
 	}
 	if cfg.ParentSessionID == "" || s.store == nil {
@@ -2158,6 +2166,10 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	}); ok {
 		readiness = recovery.SessionStatusReadiness(rec)
 	}
+	status := deriveStatus(rec, prs, now, s.harnessSignals(rec.Harness))
+	if s.statusObserver != nil {
+		s.statusObserver(rec, status, now)
+	}
 	return domain.Session{
 		SessionRecord:              rec,
 		WorkspaceCleanup:           cleanup.WorkspaceDisposition,
@@ -2167,7 +2179,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		NeedsResume:                rec.NeedsImportResume(),
 		ChatProviderPreserved: rec.Mode == domain.SessionModeChat && !rec.IsTerminated &&
 			s.chatProviderPreserved != nil && s.chatProviderPreserved(rec.ID),
-		Status:           deriveStatus(rec, prs, now, s.harnessSignals(rec.Harness)),
+		Status:           status,
 		SCMStatus:        deriveSCMStatus(prs),
 		KanbanColumn:     presentation.Column,
 		DisplayStatus:    presentation.DisplayStatus,
@@ -2215,7 +2227,7 @@ func mapSessionError(err error) error {
 		return apierr.Conflict("AGENT_ACCOUNT_UNSHARED",
 			"Orchestrator cannot link this account's folder to this computer's history.", nil)
 	case errors.Is(err, sessionmanager.ErrSessionMoved):
-		return apierr.Conflict("SESSION_MOVED", "This session moved to Orchestrator Cloud. Open it there.", nil)
+		return apierr.Conflict("SESSION_MOVED", "This session moved to the cloud. Open it there.", nil)
 	case errors.Is(err, sessionmanager.ErrNotRestorable):
 		return apierr.Conflict("SESSION_NOT_RESTORABLE", "Session is not restorable", nil)
 	case errors.Is(err, sessionmanager.ErrTerminated):
@@ -2277,13 +2289,11 @@ func mapSessionError(err error) error {
 			"Provider history can be used only after Orchestrator identifies a legacy text-only mismatch", nil)
 	case errors.Is(err, sessionmanager.ErrBotChatOnly):
 		return apierr.Conflict("BOT_CHAT_ONLY",
-			"A bot's sessions run in Chat only; they cannot switch to a terminal", nil)
-	case errors.Is(err, sessionmanager.ErrBotRepoNotAllowed):
-		return apierr.Invalid("BOT_REPO_NOT_ALLOWED", err.Error(), nil)
+			"A bot's sessions start in Chat, and its home session stays there; its workers can switch to a terminal", nil)
+	case errors.Is(err, sessionmanager.ErrBotSessionBotDeleted):
+		return apierr.Conflict("BOT_DELETED", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotRepoBroken):
 		return apierr.Conflict("BOT_REPO_BROKEN", err.Error(), nil)
-	case errors.Is(err, sessionmanager.ErrBotRepoOutsideBot):
-		return apierr.Invalid("BOT_REPO_OUTSIDE_BOT", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotSpawnInvalid):
 		return apierr.Invalid("BOT_SPAWN_INVALID", err.Error(), nil)
 	case errors.Is(err, sessionmanager.ErrBotNeedsAgent):

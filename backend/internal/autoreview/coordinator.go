@@ -4,11 +4,11 @@ package autoreview
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	reviewcore "github.com/aoagents/agent-orchestrator/backend/internal/review"
 )
 
@@ -94,14 +94,14 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	if reason := sessionGate(session, c.clock(), c.idleThreshold); reason != "" {
 		return Result{Reason: reason}, nil
 	}
-	project, ok, err := c.store.GetProject(ctx, string(session.ProjectID))
+	config, ok, err := c.reviewerConfig(ctx, session)
 	if err != nil || !ok {
 		if err == nil {
 			return Result{Reason: "missing_reviewer_harness"}, nil
 		}
 		return Result{}, err
 	}
-	harness := effectiveReviewerHarness(session, project.Config)
+	harness := effectiveReviewerHarness(session, config)
 	if harness == "" {
 		return Result{Reason: "missing_reviewer_harness"}, nil
 	}
@@ -149,7 +149,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 	}
 	result, err := c.reviews.TriggerAuto(ctx, id, harness)
 	if err != nil {
-		return Result{}, fmt.Errorf("trigger auto review for %s: %w", id, err)
+		return Result{}, errors.Errorf("trigger auto review for %s: %w", id, err)
 	}
 	if result.SkipReason != "" {
 		return Result{Reason: result.SkipReason}, nil
@@ -214,6 +214,33 @@ func existingHeadReason(runs []domain.ReviewRun, prURL, targetSHA string) string
 		return "failed_same_sha_retry_limit"
 	}
 	return ""
+}
+
+// botGetter is the optional bot read boundary. A store without bots has no
+// bot workers.
+type botGetter interface {
+	GetBot(ctx context.Context, id domain.BotID) (domain.Bot, bool, error)
+}
+
+// reviewerConfig is the reviewer config a worker's review resolves from: its
+// project's, or for a bot's worker, its bot's.
+func (c *Coordinator) reviewerConfig(ctx context.Context, session domain.SessionRecord) (domain.ProjectConfig, bool, error) {
+	if session.ProjectID == "" && session.BotID != "" {
+		bots, ok := c.store.(botGetter)
+		if !ok {
+			return domain.ProjectConfig{}, false, nil
+		}
+		bot, found, err := bots.GetBot(ctx, session.BotID)
+		if err != nil || !found {
+			return domain.ProjectConfig{}, false, err
+		}
+		return bot.Settings.ReviewerConfig(), true, nil
+	}
+	project, found, err := c.store.GetProject(ctx, string(session.ProjectID))
+	if err != nil || !found {
+		return domain.ProjectConfig{}, false, err
+	}
+	return project.Config, true, nil
 }
 
 func effectiveReviewerHarness(session domain.SessionRecord, config domain.ProjectConfig) domain.ReviewerHarness {

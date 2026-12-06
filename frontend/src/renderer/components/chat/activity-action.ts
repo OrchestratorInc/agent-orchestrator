@@ -2,7 +2,7 @@ import { appI18n } from "../../i18n/instance";
 import { isSessionLink } from "../../lib/session-links";
 import { isWebLink } from "../../lib/external-link-policy";
 import type { ActivityStatus, ConversationActivity, ConversationItem } from "../../types/conversation";
-import { runsAOSpawn } from "./activity-step";
+import { aoKillShownBy, runsAOSpawn } from "./activity-step";
 
 export type ActivityDisplayState = "running" | "success" | "failed" | "cancelled" | "recovered" | "pending";
 
@@ -265,3 +265,33 @@ export function mergeFailedSpawns(activities: ConversationActivity[]): Conversat
 }
 
 const bySequence = (a: ConversationActivity, b: ConversationActivity) => a.sequence - b.sequence;
+
+/** A call its row reads as unfinished ("Terminating …"), as stepTense does. */
+const UNFINISHED: ReadonlySet<ActivityStatus> = new Set(["failed", "cancelled", "recovered"]);
+
+/**
+ * An `ao session kill` call already reads "Terminated <id>", so the daemon's record of
+ * the same termination would only repeat it. A failed record stays: it carries the reason.
+ * So does the record of a call that failed, was cancelled or was recovered, which reads
+ * as unfinished, and of a call whose row names another program (`Ran cleanup`), which
+ * shows no kill. `turn` holds every item of the turn when `items` is only part of it.
+ */
+export function dropRepeatedTerminations<T extends ConversationItem>(items: T[], turn: readonly ConversationItem[] = items): T[] {
+	if (!items.some((item) => terminatedTarget(item))) return items;
+	const killed = new Set(turn.flatMap((item) => {
+		if (item.kind !== "activity" || item.activityKind !== "command" || UNFINISHED.has(item.status)) return [];
+		const shown = aoKillShownBy(item);
+		return shown ? [shown] : [];
+	}));
+	if (killed.size === 0) return items;
+	const kept = items.filter((item) => {
+		const target = terminatedTarget(item);
+		return !target || !killed.has(target);
+	});
+	return kept.length === items.length ? items : kept;
+}
+
+function terminatedTarget(item: ConversationItem): string | undefined {
+	if (item.kind !== "activity" || item.activityKind !== "ao_action" || item.status !== "completed" || item.detail?.action !== "session.terminated") return undefined;
+	return text(item.detail.targetSessionId) || undefined;
+}

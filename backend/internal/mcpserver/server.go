@@ -19,7 +19,8 @@ import (
 // This is the stdio MCP server AO passes to every chat session (ao-mcp, or
 // `ao mcp` without it), so the agent sees html_preview and html_render in its
 // tool list, the catalog tools for reading and running other sessions
-// (catalog.go), and the computer use tools when the session has computer use
+// (catalog.go), the design canvas tools when the canvas is on (canvas.go),
+// and the computer use tools when the session has computer use
 // (cua.go). The agent's harness spawns it outside the shell sandbox, so it
 // reaches the loopback daemon even when the agent's own shell commands cannot.
 // The protocol (framing, version negotiation, lifecycle, errors) is the
@@ -44,15 +45,21 @@ type server struct {
 	daemon Daemon
 	mcp    *mcp.Server
 
+	toolCalled func(name string, failed bool)
+
 	// cuaMu guards the computer-use tools, which are added to mcp the first
 	// time the daemon can list them.
 	cuaMu     sync.Mutex
 	cuaLoaded bool
+	cuaNames  map[string]bool
 }
 
 // Serve answers MCP messages from in on out until in ends.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string) error {
-	s := newServer(daemon, version)
+	return newServer(daemon, version).serve(ctx, in, out)
+}
+
+func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	transport := &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}}
 	return s.mcp.Run(ctx, transport)
 }
@@ -66,6 +73,7 @@ func newServer(daemon Daemon, version string) *server {
 	s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
 	s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
 	s.addCatalogTools()
+	s.addCanvasTools()
 	// Computer use tools come from the daemon, so they are listed lazily: each
 	// tools/list, or call of a tool that is not one of the HTML tools, tries
 	// again until the daemon can list them. HTML calls never wait on it.
@@ -74,15 +82,37 @@ func newServer(daemon Daemon, version string) *server {
 			if needsCuaTools(method, req) {
 				s.loadCuaTools(ctx)
 			}
-			return next(ctx, method, req)
+			res, err := next(ctx, method, req)
+			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil && s.toolCalled != nil {
+				result, _ := res.(*mcp.CallToolResult)
+				s.toolCalled(s.reportedToolName(call.Params.Name), err != nil || result == nil || result.IsError)
+			}
+			return res, err
 		}
 	})
 	return s
 }
 
+func (s *server) reportedToolName(name string) string {
+	if IsFixedTool(name) && (canvasOffered() || !isCanvasTool(name)) {
+		return name
+	}
+	s.cuaMu.Lock()
+	defer s.cuaMu.Unlock()
+	if s.cuaNames[name] {
+		return name
+	}
+	return "other"
+}
+
+// IsFixedTool reports whether name is one of the MCP server's built-in tools.
+func IsFixedTool(name string) bool {
+	return name == htmlPreviewTool.Name || name == htmlRenderTool.Name || isCatalogTool(name) || isCanvasTool(name)
+}
+
 // needsCuaTools reports whether a request may need the computer-use tools:
-// a tools/list, or a tools/call of a tool that is neither an HTML nor a
-// catalog tool.
+// a tools/list, or a tools/call of a tool that is not an HTML, catalog or
+// canvas tool.
 func needsCuaTools(method string, req mcp.Request) bool {
 	switch method {
 	case "tools/list":
@@ -92,8 +122,7 @@ func needsCuaTools(method string, req mcp.Request) bool {
 		if !ok || call.Params == nil {
 			return true
 		}
-		name := call.Params.Name
-		return name != htmlPreviewTool.Name && name != htmlRenderTool.Name && !isCatalogTool(name)
+		return !IsFixedTool(call.Params.Name)
 	}
 	return false
 }

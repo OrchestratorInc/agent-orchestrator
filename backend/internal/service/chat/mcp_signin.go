@@ -2,20 +2,23 @@ package chat
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 // ErrMCPSignInUnsupported reports a driver whose provider cannot sign in to its own tool servers.
-var ErrMCPSignInUnsupported = errors.New("chat driver cannot sign in to MCP servers")
+var ErrMCPSignInUnsupported = ports.ErrMCPSignInUnsupported
+
+// ErrMCPToggleUnsupported reports a driver whose provider cannot turn its own tool servers on or off.
+var ErrMCPToggleUnsupported = ports.ErrMCPToggleUnsupported
 
 // ErrMCPSignInAddress reports an address that is not the return page of the session's open sign-in.
 var ErrMCPSignInAddress = errors.New("address is not the return page of this sign-in")
@@ -93,7 +96,7 @@ func (c *Controller) FinishMCPSignIn(ctx context.Context, name, address string) 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= http.StatusBadRequest {
-		return fmt.Errorf("%w: the listener answered %d", ErrMCPSignInClosed, resp.StatusCode)
+		return errors.Errorf("%w: the listener answered %d", ErrMCPSignInClosed, resp.StatusCode)
 	}
 	return nil
 }
@@ -111,4 +114,18 @@ func mcpSignInReturn(page string) string {
 		return ""
 	}
 	return back.Scheme + "://" + back.Host + back.Path
+}
+
+// SetMCPServerEnabled turns one of the session's own tool servers on or off the way the provider's own settings do.
+func (s *Service) SetMCPServerEnabled(ctx context.Context, id domain.SessionID, name string, enabled bool) error {
+	controller, release, err := s.workingController(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer release()
+	toggler, ok := controller.conv.(ports.ChatMCPToggler)
+	if !ok {
+		return ErrMCPToggleUnsupported
+	}
+	return toggler.SetMCPServerEnabled(ctx, name, enabled)
 }

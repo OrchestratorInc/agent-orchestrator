@@ -101,7 +101,10 @@ func (m *Manager) InterfaceTransitionStatus(
 	}
 	target := oppositeSessionMode(rec.Mode)
 	status := InterfaceTransitionStatus{TargetMode: target}
-	if rec.IsTerminated {
+	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
+		status.ReasonCode = "BOT_CHAT_ONLY"
+		status.Reason = "A bot's home session runs in Chat only. Its workers can switch to Terminal UI."
+	} else if rec.IsTerminated {
 		status.ReasonCode = "SESSION_TERMINATED"
 		status.Reason = "Terminated sessions must be restored before switching interfaces."
 	} else if interfaceWorkspaceUnavailable(rec) {
@@ -193,11 +196,9 @@ func (m *Manager) StartInterfaceTransition(
 	if !found {
 		return domain.SessionInterfaceTransition{}, ErrNotFound
 	}
-	if m.isBotSession(rec) {
-		if target == domain.SessionModeTUI {
-			return domain.SessionInterfaceTransition{}, ErrBotChatOnly
-		}
-		return domain.SessionInterfaceTransition{}, errBotSession("switch", id)
+	// A bot's workers switch like any session; its home session stays a chat.
+	if rec.Kind == domain.KindBot && m.isBotSession(rec) {
+		return domain.SessionInterfaceTransition{}, ErrBotChatOnly
 	}
 	store, ok := m.store.(interfaceTransitionStore)
 	if !ok {
@@ -604,12 +605,7 @@ func (m *Manager) runInterfaceTransition(
 	}
 	if bridge, ok := m.agents.Agent(rec.Harness); ok && transition.NativeConversationID != "" && !transition.AccountMove() {
 		if storageBridge, supported := bridge.(ports.AgentInterfaceHandoffStorageBridge); supported {
-			project, projectErr := m.loadProject(ctx, rec.ProjectID)
-			if projectErr != nil {
-				fail("HANDOFF_STORAGE_BRIDGE_FAILED", projectErr)
-				return
-			}
-			env, envErr := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+			env, envErr := m.SessionRuntimeEnv(ctx, rec)
 			if envErr != nil {
 				fail("HANDOFF_STORAGE_BRIDGE_FAILED", envErr)
 				return
@@ -1046,11 +1042,7 @@ func (m *Manager) persistedNativeConversationID(
 	if !ok {
 		return id, nil
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
-	if err != nil {
-		return "", err
-	}
-	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+	env, err := m.SessionRuntimeEnv(ctx, rec)
 	if err != nil {
 		return "", err
 	}
@@ -1089,8 +1081,12 @@ func (m *Manager) preflightInterfaceTarget(
 		if err != nil {
 			return err
 		}
+		launch, err := m.launchSourceFor(ctx, rec, project)
+		if err != nil {
+			return err
+		}
 		permissions := effectiveAgentConfig(rec.Harness, rec.Kind, project.Config).Permissions
-		if _, err := m.loadHarnessEndpointEnv(rec.Harness, project.Config.Env, envKeysCaseInsensitive); err != nil {
+		if _, err := m.loadHarnessEndpointEnv(rec.Harness, launch.env, envKeysCaseInsensitive); err != nil {
 			return err
 		}
 		return m.chat.PreflightChat(ctx, rec.Harness, permissions)
@@ -1103,8 +1099,12 @@ func (m *Manager) preflightInterfaceTarget(
 	if err != nil {
 		return err
 	}
+	launch, err := m.launchSourceFor(ctx, rec, project)
+	if err != nil {
+		return err
+	}
 	config := restoredAgentConfig(rec, project.Config)
-	env, err := m.runtimeEnvForHarness(rec.ID, rec.ProjectID, rec.IssueID, project.Config.Env, rec.Harness)
+	env, err := m.sourceRuntimeEnv(rec, launch, rec.Harness)
 	if err != nil {
 		return err
 	}
@@ -1146,7 +1146,11 @@ func (m *Manager) preflightTerminalLaunch(
 	nativeConversationID string,
 	env map[string]string,
 ) error {
-	systemPrompt, err := m.buildSystemPrompt(ctx, rec.Kind, rec.ProjectID, rec.ID, rec.RequestedOutput, false)
+	launch, err := m.launchSourceFor(ctx, rec, project)
+	if err != nil {
+		return err
+	}
+	systemPrompt, err := m.launchSystemPrompt(ctx, rec, launch, false)
 	if err != nil {
 		return err
 	}

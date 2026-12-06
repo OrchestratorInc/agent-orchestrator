@@ -123,8 +123,9 @@ export class LocalBrowserTransport implements BrowserTransport {
 			// OTA mobile updates can reach desktops that predate this route.
 			// Keep their selected app preview accessible without enabling streaming.
 			if (error.status === 404) {
-				this.handlers.onStatus("error", "Update the desktop app to view its browser from your phone.");
-				this.handlers.onDisabled?.();
+				const reason = "Update the desktop app to view its browser from your phone.";
+				this.handlers.onStatus("error", reason);
+				this.handlers.onDisabled?.(reason);
 			} else if (error.code === "BROWSER_REMOTE_DISABLED") {
 				this.handlers.onDisabled?.();
 			}
@@ -178,6 +179,9 @@ export class LocalBrowserTransport implements BrowserTransport {
 	private async handleMessage(data: unknown): Promise<void> {
 		if (typeof data === "string") {
 			const message = JSON.parse(data) as { type?: string; payload?: unknown; code?: string; message?: string };
+			// Newer daemons say they are there every 2 s, so a still page's
+			// silence can be told apart from a dead stream.
+			this.handlers.onAlive?.({ heartbeat: message.type === "heartbeat" });
 			if (message.type === "state" && message.payload) {
 				const state = message.payload as BrowserLiveState & { asks?: unknown };
 				const asks = Array.isArray(state.asks) ? state.asks : [];
@@ -208,6 +212,7 @@ export class LocalBrowserTransport implements BrowserTransport {
 				: null;
 		if (buffer) {
 			const frame = decodeBrowserFrame(buffer);
+			this.handlers.onAlive?.({ heartbeat: false });
 			// Host errors can be recoverable while the WebSocket remains connected.
 			// A later valid frame proves the stream is healthy again, so remove the
 			// blocking error state without forcing the user to reconnect.

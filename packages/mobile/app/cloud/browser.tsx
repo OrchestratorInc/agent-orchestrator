@@ -7,6 +7,7 @@ import { CloudBrowserTransport } from "../../lib/cloud/cloudBrowserTransport";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { CloudSignIn } from "../../lib/cloud/components";
 import { CLOUD_API_BASE_URL } from "../../lib/cloud/config";
+import { useCloudSessionOrg } from "../../lib/cloud/sessionOrg";
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { Spinner } from "../../lib/Spinner";
 import { useTheme } from "../../lib/ThemeProvider";
@@ -14,11 +15,6 @@ import { Button, EmptyState } from "../../lib/ui";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
 
 const PRESENCE_MS = 60_000;
-
-const subscribeAppState = (listener: (state: string) => void) => {
-	const subscription = AppState.addEventListener("change", listener);
-	return () => subscription.remove();
-};
 
 /**
  * A cloud session's agent browser, opened from the session's actions menu. It
@@ -32,8 +28,10 @@ export default function CloudBrowserRoute() {
 	const navigation = useNavigation();
 	const t = useTheme();
 	const glassInset = useGlassBarInset();
-	const { client, org, status, error, refresh } = useCloud();
-	const orgId = org?.id;
+	const { client, status, error, refresh } = useCloud();
+	// The session's own organization, as the terminal finds it: one in another of
+	// this person's organizations, or shared from one, isn't in the active one.
+	const orgId = useCloudSessionOrg(sessionId).orgId;
 	const [pageTitle, setPageTitle] = useState<string>();
 
 	useLayoutEffect(() => {
@@ -51,7 +49,7 @@ export default function CloudBrowserRoute() {
 	}, [client, orgId, sessionId, status]);
 
 	const transport = useMemo(() => orgId
-		? () => new CloudBrowserTransport({ baseUrl: CLOUD_API_BASE_URL, orgId, sessionId, getToken: getAccountAccessToken, subscribeAppState })
+		? () => new CloudBrowserTransport({ baseUrl: CLOUD_API_BASE_URL, orgId, sessionId, getToken: getAccountAccessToken })
 		: undefined, [orgId, sessionId]);
 	const onTitle = useCallback((title: string | undefined) => setPageTitle(title), []);
 

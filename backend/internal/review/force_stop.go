@@ -2,12 +2,11 @@ package review
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/procmem"
 )
@@ -132,7 +131,7 @@ func (l *agentLauncher) ForceStop(ctx context.Context, handleID string) (bool, e
 		if _, err := l.stopCaptured(ctx, handleID, previous, hooks); err != nil {
 			captureErr = errors.Join(captureErr, err)
 		}
-		return false, fmt.Errorf("capture reviewer process tree: %w", captureErr)
+		return false, errors.Errorf("capture reviewer process tree: %w", captureErr)
 	}
 	tree = mergeCaptured(previous, tree)
 	if hooks.freeze != nil {
@@ -145,7 +144,7 @@ func (l *agentLauncher) ForceStop(ctx context.Context, handleID string) (bool, e
 		frozen, err := freezeTree(ctx, tree, hooks)
 		if err != nil {
 			l.stops.keep(handleID, frozen)
-			return false, fmt.Errorf("freeze reviewer process tree: %w", err)
+			return false, errors.Errorf("freeze reviewer process tree: %w", err)
 		}
 		tree = frozen
 	}
@@ -174,7 +173,7 @@ func freezeTree(ctx context.Context, tree []capturedProcess, hooks forceStopHook
 	for range maxFreezeRounds {
 		identities, err := hooks.identities(ctx)
 		if err != nil {
-			return tree, fmt.Errorf("read process identities: %w", err)
+			return tree, errors.Errorf("read process identities: %w", err)
 		}
 		if tree, err = extendTree(tree, identities); err != nil {
 			return tree, err
@@ -216,14 +215,14 @@ func extendTree(tree []capturedProcess, identities map[int]procmem.Identity) ([]
 				continue
 			}
 			if identity.PPID == procmem.UnknownPPID {
-				return tree, fmt.Errorf("cannot read the parent of process %d", pid)
+				return tree, errors.Errorf("cannot read the parent of process %d", pid)
 			}
 			parent, ok := members[identity.PPID]
 			if !ok {
 				continue
 			}
 			if !identity.Known() {
-				return tree, fmt.Errorf("cannot read the identity of reviewer process %d", pid)
+				return tree, errors.Errorf("cannot read the identity of reviewer process %d", pid)
 			}
 			if !childOf(parent, identity, identities) {
 				continue
@@ -276,7 +275,7 @@ func (l *agentLauncher) stopCaptured(ctx context.Context, handleID string, tree 
 		for _, p := range remaining {
 			pids = append(pids, p.pid)
 		}
-		return false, fmt.Errorf("reviewer processes not confirmed gone after force-stop: %v", pids)
+		return false, errors.Errorf("reviewer processes not confirmed gone after force-stop: %v", pids)
 	}
 	return true, nil
 }
@@ -305,7 +304,7 @@ func (l *agentLauncher) captureReviewerTree(ctx context.Context, handle ports.Ru
 		}
 		if !root.StartedBy.IsZero() {
 			if identity.StartedAt.IsZero() {
-				return nil, fmt.Errorf("cannot read when reviewer root %d started", root.PID)
+				return nil, errors.Errorf("cannot read when reviewer root %d started", root.PID)
 			}
 			if identity.StartedAt.After(root.StartedBy.Add(rootStartSlack)) {
 				// The runtime's process exited and another one took its pid:
@@ -320,7 +319,7 @@ func (l *agentLauncher) captureReviewerTree(ctx context.Context, handle ports.Ru
 		if identity.PPID == procmem.UnknownPPID {
 			// It could be one of the reviewer's processes, and nothing would
 			// stop it: the tree cannot be trusted.
-			return nil, fmt.Errorf("cannot read the parent of process %d", pid)
+			return nil, errors.Errorf("cannot read the parent of process %d", pid)
 		}
 		children[identity.PPID] = append(children[identity.PPID], pid)
 	}
@@ -339,7 +338,7 @@ func (l *agentLauncher) captureReviewerTree(ctx context.Context, handle ports.Ru
 			continue // it exited
 		}
 		if !identity.Known() {
-			return nil, fmt.Errorf("cannot read the identity of reviewer process %d", pid)
+			return nil, errors.Errorf("cannot read the identity of reviewer process %d", pid)
 		}
 		tree = append(tree, capturedProcess{pid: pid, start: identity.Start, startedAt: identity.StartedAt})
 		pending = append(pending, children[pid]...)
@@ -398,7 +397,7 @@ func killTreeSurvivors(ctx context.Context, tree []capturedProcess, hooks forceS
 	for {
 		identities, err := hooks.identities(ctx)
 		if err != nil {
-			return tree, fmt.Errorf("read process identities: %w", err)
+			return tree, errors.Errorf("read process identities: %w", err)
 		}
 		// Anything a captured process spawned before it died is the
 		// reviewer's too.

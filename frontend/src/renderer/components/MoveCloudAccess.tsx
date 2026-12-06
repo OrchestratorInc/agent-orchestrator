@@ -1,0 +1,94 @@
+/**
+ * What a move to Orchestrator Cloud needs before it can run, with the way to
+ * do it in place: signing in to Orchestrator Cloud, then GitHub access to the
+ * repository when the move would create its Cloud project (the org's GitHub
+ * App must reach it). Shared by the Move to Orchestrator Cloud dialog and the
+ * dialog that moves several sessions. Once the prerequisite is met the move's
+ * own checks run again by themselves (they read the same queries), so the
+ * dialog moves on without a reload.
+ */
+
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Loader2 } from "@/components/app-icons";
+import type { MoveAccess } from "../hooks/useSessionMove";
+import { useCloudSession } from "../lib/cloud-session";
+import { noteSignInSource } from "../lib/cloud-telemetry";
+import { CloudGitHubConnectionStatus, useCloudGitHubAppConnection } from "./CloudProjectSetup";
+import { GitHubIcon } from "./GitHubIcon";
+import { Button } from "./ui/button";
+
+/** How long the Sign in button waits for the browser before it can be pressed again. */
+const SIGN_IN_WAIT_MS = 2 * 60_000;
+
+export function MoveCloudAccess({ access, repos }: {
+	access: MoveAccess;
+	/** The repositories (owner/name) the move needs GitHub access to; the first is named. */
+	repos?: readonly string[];
+}) {
+	return access === "sign_in" ? <MoveSignIn /> : <MoveGitHubAccess repos={repos ?? []} />;
+}
+
+function MoveSignIn() {
+	const { t } = useTranslation();
+	const { status, signIn } = useCloudSession();
+	const [waitingSince, setWaitingSince] = useState<number>();
+	useEffect(() => {
+		if (waitingSince === undefined) return;
+		const timer = window.setTimeout(() => setWaitingSince(undefined), SIGN_IN_WAIT_MS);
+		return () => window.clearTimeout(timer);
+	}, [waitingSince]);
+	const waiting = waitingSince !== undefined && status !== "authenticated";
+	return (
+		<div className="flex flex-col items-start gap-2" data-testid="move-sign-in">
+			<p className="text-sm text-settings-muted">{waiting ? t("move.signingIn") : t("move.signedOut")}</p>
+			<Button
+				type="button"
+				size="sm"
+				variant="primary"
+				// While the session is still being read there may be nothing to sign in to.
+				disabled={waiting || status === "loading"}
+				onClick={() => {
+					noteSignInSource("move");
+					setWaitingSince(Date.now());
+					signIn();
+				}}
+			>
+				{waiting ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : null}
+				{t("move.signIn")}
+			</Button>
+		</div>
+	);
+}
+
+function MoveGitHubAccess({ repos }: { repos: readonly string[] }) {
+	const { t } = useTranslation();
+	const { signIn } = useCloudSession();
+	const connection = useCloudGitHubAppConnection(signIn);
+	const repo = repos[0];
+	// GitHub is connected but the App does not reach this repository: install it there.
+	const appConnected = connection.appConnected;
+	const message = !repo
+		? t("move.githubNeededAny")
+		: appConnected
+			? t("move.githubAppNeeded", { repo })
+			: t("move.githubConnectNeeded", { repo });
+	return (
+		<div className="flex flex-col items-start gap-2" data-testid="move-github-access">
+			<p className="text-sm text-settings-muted">{connection.busy ? t("move.githubFinishInBrowser") : message}</p>
+			<div className="flex items-center gap-2">
+				<Button type="button" size="sm" variant="primary" disabled={connection.busy} onClick={() => void connection.connect()}>
+					{connection.busy ? <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" /> : <GitHubIcon className="size-icon-sm" />}
+					{connection.busy ? t("move.githubWaiting") : appConnected && repo ? t("move.githubInstallApp", { repo }) : t("move.githubConnect")}
+				</Button>
+				{!connection.busy && appConnected ? (
+					<Button type="button" size="sm" variant="quiet" disabled={connection.repositories.isFetching} onClick={() => void connection.repositories.refetch()}>
+						{t("move.githubCheckAgain")}
+					</Button>
+				) : null}
+			</div>
+			<CloudGitHubConnectionStatus connection={connection} />
+			{connection.error ? <p role="alert" className="text-xs text-destructive">{connection.error}</p> : null}
+		</div>
+	);
+}
