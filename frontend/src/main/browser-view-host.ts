@@ -681,33 +681,38 @@ export function createBrowserViewHost(
     // the renderer's toggle state in sync with that user action. Programmatic
     // close/reopen cycles used for retargeting or placement changes are marked
     // and ignored so they do not look like a user close.
-    // Usage counts: a page-started navigation in a person's tab (a link, or
-    // the page itself), and each navigation in an agent's tab. Only the kind
-    // goes to the renderer, never the address.
-    const isAgentsTab = () =>
-      entry.agentTab !== undefined || session.agentTargetTabId === entry.tabId;
+    // Usage counts, by who started the navigation rather than whose tab it
+    // is (the agent often drives the person's own tab). While an agent
+    // command runs, navigations are the agent's; otherwise a page-started
+    // one (a link, or the page moving itself) is the person's. A person's own
+    // address-bar loads, back, forward and reload are counted elsewhere or
+    // not at all. A remote viewer tab is skipped: its page moves arrive as
+    // remote reports (onRemoteTabReport). Only the kind is sent, never the
+    // address.
+    const navigationBy = () =>
+      session.agentBrowserCommands > 0 ? "agent_navigation" : "link_navigation";
+    let pageStartedNavigation = false;
     view.webContents.on("will-navigate", () => {
-      if (!isCurrentEntry() || isAgentsTab()) return;
-      shellWebContents.send("browser:usage", "link_navigation");
+      if (!isCurrentEntry() || entry.agentTab !== undefined) return;
+      pageStartedNavigation = true;
+      shellWebContents.send("browser:usage", navigationBy());
     });
     // A same-document navigation (a #fragment, or a page changing its own
-    // route) fires only did-navigate-in-page. Frames are not counted; neither
-    // is a remote viewer tab (its page moves arrive as remote reports), nor
-    // the very address the panel itself is loading from the address bar.
+    // route) fires only did-navigate-in-page. Frames are not counted, nor is
+    // the very address the panel itself is loading.
     view.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
       if (!isMainFrame || !isCurrentEntry() || entry.agentTab !== undefined) return;
-      if (isAgentsTab()) {
-        shellWebContents.send("browser:usage", "agent_navigation");
-        return;
-      }
       if (entry.pendingNavigation?.url === url) return;
-      shellWebContents.send("browser:usage", "link_navigation");
+      shellWebContents.send("browser:usage", navigationBy());
     });
-    // A tab showing the agent's own remote browser loads a viewer here; its
-    // page changes arrive as remote reports instead (onRemoteTabReport).
+    // A load with no page-started event is the agent's (open, back, forward,
+    // reload) only while an agent command runs.
     view.webContents.on("did-navigate", () => {
-      if (!isCurrentEntry() || !isAgentsTab() || entry.agentTab !== undefined) return;
-      shellWebContents.send("browser:usage", "agent_navigation");
+      const fromPage = pageStartedNavigation;
+      pageStartedNavigation = false;
+      if (fromPage || !isCurrentEntry() || entry.agentTab !== undefined) return;
+      if (session.agentBrowserCommands > 0)
+        shellWebContents.send("browser:usage", "agent_navigation");
     });
     view.webContents.on("devtools-closed", () => {
       const devtools = session.devtools;

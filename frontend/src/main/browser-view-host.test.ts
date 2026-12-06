@@ -4529,33 +4529,43 @@ describe("agent browser runtime", () => {
 		});
 	});
 
-	it("reports link navigations in a person's tab and navigations in the agent's tab, never the address", async () => {
-		const { host, invoke, sent, views } = setupTabHost();
+	it("attributes navigations in a tab the person and the agent share by who started them, never the address", async () => {
+		const { host, invoke, runtime, sent, views } = setupTabHost();
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
-		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
-		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
+		await invoke("browser:navigate", { viewId, url: "https://person.example.test/" });
+		// The agent works in the person's own tab, as after `ao preview` or any command.
+		await host.execute("sess-1", "snapshot");
 		const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
-		const fire = (event: string) => {
-			for (const view of views) (view.listeners.get(event) as ((...args: unknown[]) => void) | undefined)?.({}, "https://private.example/");
-		};
-		const before = usage().length;
-		fire("will-navigate");
-		expect(usage().slice(before)).toEqual(["link_navigation"]);
-		const beforeInPage = usage().length;
-		for (const view of views) {
-			const inPage = view.listeners.get("did-navigate-in-page") as ((...args: unknown[]) => void) | undefined;
-			inPage?.({}, "https://private.example/#a", false);
-		}
-		expect(usage().slice(beforeInPage)).toEqual([]);
-		for (const view of views) {
-			const inPage = view.listeners.get("did-navigate-in-page") as ((...args: unknown[]) => void) | undefined;
-			inPage?.({}, "https://private.example/#a", true);
-		}
-		// The person's tab counts a link; the agent's native tab counts its own move.
-		expect(usage().slice(beforeInPage).sort()).toEqual(["agent_navigation", "link_navigation"]);
-		const afterLinks = usage().length;
-		fire("did-navigate");
-		expect(usage().slice(afterLinks)).toEqual(["agent_navigation"]);
+		const shared = views.filter((view) => view.listeners.has("will-navigate"));
+		expect(shared).toHaveLength(1);
+		const fire = (event: string, ...args: unknown[]) =>
+			(shared[0]!.listeners.get(event) as ((...a: unknown[]) => void) | undefined)?.({}, ...args);
+
+		// No agent command running: the person's link, same-page link and own
+		// back/reload (a load with no page event) are theirs or uncounted.
+		let before = usage().length;
+		fire("will-navigate", "https://private.example/next");
+		fire("did-navigate", "https://private.example/next");
+		fire("did-navigate-in-page", "https://private.example/next#a", true);
+		fire("did-navigate-in-page", "https://private.example/frame#a", false);
+		fire("did-navigate", "https://private.example/back");
+		expect(usage().slice(before)).toEqual(["link_navigation", "link_navigation"]);
+
+		// While an agent command runs, the same events are the agent's, once each.
+		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+		const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+		runAction.mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "snapshot") {
+				fire("will-navigate", "https://private.example/agent-click");
+				fire("did-navigate", "https://private.example/agent-click");
+				fire("did-navigate", "https://private.example/agent-open");
+				fire("did-navigate-in-page", "https://private.example/agent-open#b", true);
+			}
+			return original(...call);
+		});
+		before = usage().length;
+		await host.execute("sess-1", "snapshot");
+		expect(usage().slice(before)).toEqual(["agent_navigation", "agent_navigation", "agent_navigation"]);
 		expect(JSON.stringify(usage())).not.toContain("private.example");
 	});
 
