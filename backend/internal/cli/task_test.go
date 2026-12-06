@@ -2119,6 +2119,26 @@ func TestTaskStartKeepsTheSessionReadBeforeAFailedStatusRead(t *testing.T) {
 	}
 }
 
+func TestTaskStartWaitKeepsTheLatestSessionRead(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"repo-1"}`)
+	reads := 0
+	d.setFunc("GET /api/v1/sessions/repo-1", func() (int, string) {
+		if reads++; reads == 1 {
+			return 200, `{"session":{"id":"repo-1","harness":"memcode","modelPending":true,"mode":"chat","provisionState":"provisioning"}}`
+		}
+		return 200, `{"session":{"id":"repo-1","harness":"memcode","model":"mem-1","mode":"chat","provisionState":"ready"}}`
+	})
+	d.set("GET /api/v1/sessions/repo-1/conversation", 503, `{"error":"unavailable","code":"TEMPORARY","message":"try again"}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "-p", "repo", "--worker", "--wait", "--timeout", "5s", "--json")
+	if got := ExitCode(err); got != 4 {
+		t.Fatalf("exit = %d (%v), want 4", got, err)
+	}
+	if res := decodeTaskResult(t, out); !reflect.DeepEqual(res["model"], map[string]any{"value": "mem-1", "source": ""}) {
+		t.Fatalf("model = %v, want mem-1 from the last session read", res["model"])
+	}
+}
+
 // A terminal brief matches only the complete recorded request: a request that
 // merely contains or extends the brief is other work.
 func TestTurnCarriesBriefMatchesTheCompleteBrief(t *testing.T) {

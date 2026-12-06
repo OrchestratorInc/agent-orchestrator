@@ -1848,6 +1848,7 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		obs := c.observeTask(readCtx, id)
 		readErr := readCtx.Err()
 		cancel()
+		last.sess = cmp.Or(obs.result.sess, last.sess)
 		if err := ctx.Err(); err != nil {
 			return interruptedTask(id, last)
 		}
@@ -1920,6 +1921,7 @@ func (c *commandContext) waitTask(ctx context.Context, res taskResult, timeout t
 		finalCtx, cancel := context.WithTimeout(ctx, taskFinalReadTimeout)
 		final := c.observeTask(finalCtx, id)
 		cancel()
+		last.sess = cmp.Or(final.result.sess, last.sess)
 		// A caller that cancelled during the final read gets an interrupted
 		// wait, not exit 4 from the stale observation.
 		if err := ctx.Err(); err != nil {
