@@ -8,6 +8,7 @@ import type { ProjectSettingsSection as ProjectFormSection } from "../components
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
 import type { WorkspaceSession } from "../types/workspace";
+import type { LeaveShareTarget } from "../lib/leave-share";
 import type { FilesSelection } from "../hooks/useSessionWorkspaceFiles";
 import type { CloudCpWorkspaceReviewScope } from "../lib/cloud-cp";
 import type { BackgroundTask } from "../hooks/useBackgroundTasks";
@@ -41,6 +42,7 @@ export type GlobalSettingsSection =
 	| "billing"
 	| "remoteHosts"
 	| "coder"
+	| "compute"
 	| "mobile"
 	| "shortcuts"
 	| "browserProfiles"
@@ -405,6 +407,8 @@ export type UiState = {
 	// Bumps to ask the sidebar's create-project flow to open (the ⌘N fallback
 	// when no project is in scope).
 	createProjectNonce: number;
+	/** Bumped by requestCreateCloudProject; the sidebar's Add Project flow starts on Cloud. */
+	createCloudProjectNonce: number;
 	// Transient "a folder was dropped onto the app window — open the
 	// create-project flow for this path" signal, mirroring newTaskRequest: the
 	// nonce always bumps so dropping the same folder twice in a row still
@@ -456,6 +460,10 @@ export type UiState = {
 	moveSessionTarget: WorkspaceSession | null;
 	openMoveSession: (session: WorkspaceSession) => void;
 	closeMoveSession: () => void;
+	/** What the Leave project / Leave session confirmation is open for; null when it is closed. */
+	leaveShareTarget: LeaveShareTarget | null;
+	openLeaveShare: (target: LeaveShareTarget) => void;
+	closeLeaveShare: () => void;
 	openUpdateInstallPrompt: () => void;
 	closeUpdateInstallPrompt: () => void;
 	openGlobalSettings: (section?: GlobalSettingsSection, options?: { focusAgentId?: string; hostId?: string; harnessView?: "local" | "cloud"; startLogin?: boolean; loginAccountId?: string; startPairing?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; preserveProject?: boolean; focusSetting?: string }) => void;
@@ -542,6 +550,8 @@ export type UiState = {
 	requestChatMessageFocus: (sessionId: string, messageId: string, text: string, reviewId?: string) => void;
 	clearChatMessageFocusRequest: (nonce: number) => void;
 	requestCreateProject: () => void;
+	/** Opens Add Project on its Cloud step (Try Cloud): sign-in and the first Cloud project are part of that flow. */
+	requestCreateCloudProject: () => void;
 	requestCreateProjectFromPath: (path: string) => void;
 	requestNewShellTerminal: () => void;
 	setActiveShellTerminal: (handleId: string | null) => void;
@@ -801,6 +811,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
 	createProjectNonce: 0,
+	createCloudProjectNonce: 0,
 	folderDropRequest: null,
 	newShellTerminalNonce: 0,
 	activeShellTerminalHandleId: null,
@@ -978,6 +989,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 	moveSessionTarget: null,
 	openMoveSession: (session) => set({ moveSessionTarget: session }),
 	closeMoveSession: () => set({ moveSessionTarget: null }),
+	leaveShareTarget: null,
+	openLeaveShare: (target) => set({ leaveShareTarget: target }),
+	closeLeaveShare: () => set({ leaveShareTarget: null }),
 	openUpdateInstallPrompt: () => set({ updateInstallPromptOpen: true }),
 	closeUpdateInstallPrompt: () => set({ updateInstallPromptOpen: false }),
 	openGlobalSettings: (section, options) => set((state) => ({
@@ -1575,6 +1589,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			? { chatMessageFocusRequest: null }
 			: state),
 	requestCreateProject: () => set((state) => ({ createProjectNonce: state.createProjectNonce + 1 })),
+	requestCreateCloudProject: () => set((state) => ({ createCloudProjectNonce: state.createCloudProjectNonce + 1 })),
 	requestCreateProjectFromPath: (path) =>
 		set((state) => ({ folderDropRequest: { path, nonce: (state.folderDropRequest?.nonce ?? 0) + 1 } })),
 	requestNewShellTerminal: () => set((state) => ({ newShellTerminalNonce: state.newShellTerminalNonce + 1 })),

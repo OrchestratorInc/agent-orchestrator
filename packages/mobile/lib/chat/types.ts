@@ -109,6 +109,8 @@ export type ConversationMessage = {
 	streaming: boolean;
 	delivery?: DeliveryState;
 	senderLabel?: string;
+	/** Who in a shared Cloud session sent this prompt, when it wasn't the reader. */
+	authorName?: string;
 	/** The AO session that sent this message (`ao send`), when another agent did. */
 	senderSessionId?: string;
 	senderProjectId?: string;
@@ -365,6 +367,25 @@ export function activeTurn(snapshot: ConversationSnapshot): ConversationTurn | u
  */
 export function sendWaitsInQueue(snapshot: ConversationSnapshot | undefined): boolean {
 	return snapshot?.controller.state === "busy" || Boolean(snapshot?.turns.some((turn) => turn.state === "running" || turn.state === "queued"));
+}
+
+/**
+ * Whether queued messages wait only because a failed turn (a usage limit, an
+ * outage) holds the queue: nothing runs, the agent is not busy, and the latest
+ * settled turn failed. That is not the agent working, so the agent picker stays
+ * open to move off the agent that failed; the daemon keeps the queued messages
+ * through the switch (desktop's `queueHeldByFailure`, #9387).
+ */
+export function queueHeldByFailure(snapshot: ConversationSnapshot | undefined): boolean {
+	if (!snapshot || snapshot.controller.state === "busy") return false;
+	if (!snapshot.turns.some((turn) => turn.state === "queued")) return false;
+	if (snapshot.turns.some((turn) => turn.state === "running")) return false;
+	for (let index = snapshot.turns.length - 1; index >= 0; index -= 1) {
+		const turn = snapshot.turns[index]!;
+		if (turn.rolledBack || turn.state === "queued" || turn.state === "cancelled") continue;
+		return turn.state === "failed";
+	}
+	return false;
 }
 
 export function can(snapshot: ConversationSnapshot | undefined, capability: string): boolean {

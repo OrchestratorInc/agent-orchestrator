@@ -270,7 +270,7 @@ func (s *Service) moveSource(ctx context.Context, id domain.SessionID, stopped b
 	}
 	switch {
 	case rec.MovedTo != nil:
-		return rec, domain.ProjectRecord{}, "", apierr.Conflict("SESSION_MOVED", "This session already moved to Orchestrator Cloud.", nil)
+		return rec, domain.ProjectRecord{}, "", apierr.Conflict("SESSION_MOVED", "This session already moved to the cloud.", nil)
 	case rec.IsTerminated:
 		return rec, domain.ProjectRecord{}, "", apierr.Conflict("SESSION_TERMINATED", "Restore the session before moving it.", nil)
 	case rec.Kind != domain.KindWorker:
@@ -496,7 +496,7 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Session not found")
 	}
 	if rec.MovedTo != nil && rec.MovedTo.MoveID != d.MoveID {
-		return domain.Session{}, apierr.Conflict("SESSION_MOVED", "This session already moved to Orchestrator Cloud.", nil)
+		return domain.Session{}, apierr.Conflict("SESSION_MOVED", "This session already moved to the cloud.", nil)
 	}
 	if rec.MovedTo == nil {
 		d.At = s.clock().UTC()
@@ -512,7 +512,7 @@ func (s *Service) CompleteMove(ctx context.Context, id domain.SessionID, in Move
 			}
 			if !found || now.MovedTo == nil || now.MovedTo.MoveID != d.MoveID {
 				return domain.Session{}, apierr.Conflict("MOVE_NOT_IN_PROGRESS",
-					"This session was resumed on this computer after the move started, so it stays here. Its Orchestrator Cloud copy is still there; archive the one you don't need.", nil)
+					"This session was resumed on this computer after the move started, so it stays here. Its cloud copy is still there; archive the one you don't need.", nil)
 			}
 			rec = now
 		} else {
@@ -552,7 +552,7 @@ func (s *Service) AbandonMove(ctx context.Context, id domain.SessionID, moveID s
 		return false, apierr.NotFound("SESSION_NOT_FOUND", "Session not found")
 	}
 	if rec.MovedTo != nil {
-		return false, apierr.Conflict("SESSION_MOVED", "This session already moved to Orchestrator Cloud.", nil)
+		return false, apierr.Conflict("SESSION_MOVED", "This session already moved to the cloud.", nil)
 	}
 	if rec.MoveStarted != moveID {
 		return false, nil
@@ -576,7 +576,7 @@ func (s *Service) AbandonMove(ctx context.Context, id domain.SessionID, moveID s
 		return false, err
 	}
 	if found && now.MovedTo != nil {
-		return false, apierr.Conflict("SESSION_MOVED", "This session already moved to Orchestrator Cloud.", nil)
+		return false, apierr.Conflict("SESSION_MOVED", "This session already moved to the cloud.", nil)
 	}
 	return false, nil
 }
@@ -595,7 +595,7 @@ func (s *Service) tellOrchestrator(ctx context.Context, rec domain.SessionRecord
 	if err != nil {
 		return
 	}
-	msg := fmt.Sprintf("Worker %s moved to Orchestrator Cloud as session %s and continues there. Do not respawn it.", rec.ID, d.SessionID)
+	msg := fmt.Sprintf("Worker %s moved to the cloud as session %s and continues there. Do not respawn it.", rec.ID, d.SessionID)
 	for _, o := range orchestrators {
 		if err := s.manager.Send(ctx, o.ID, msg, nil); err != nil {
 			s.moveLog().WarnContext(ctx, "tell orchestrator about a session move", "orchestrator", o.ID, "err", err)
@@ -915,7 +915,7 @@ func writeImportArchive(ctx context.Context, dir string, harness domain.AgentHar
 		}
 		if sidecarErr != nil {
 			_ = os.RemoveAll(sidecar)
-			warning = "Subagent transcripts and saved tool output stayed in Orchestrator Cloud."
+			warning = "Subagent transcripts and saved tool output stayed in the cloud."
 		}
 	}
 	archive = filepath.Join(dir, "conversation.tgz")

@@ -45,6 +45,7 @@ import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "../hooks
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
+import { useLeaveShareSupportStore } from "../lib/leave-share";
 
 type DragOverTestEvent = {
 	active: {
@@ -851,7 +852,7 @@ describe("Sidebar", () => {
 		await user.click(screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!);
 		await user.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Sign out" }));
 		const dialog = await screen.findByRole("dialog", { name: "Sign out of Orchestrator Cloud?" });
-		expect(dialog).toHaveTextContent("Cached Cloud previews on this computer will be cleared");
+		expect(dialog).toHaveTextContent("Cached cloud previews on this computer will be cleared");
 		await user.click(within(dialog).getByRole("button", { name: "Sign out" }));
 
 		expect(cloudSessionState.signOut).toHaveBeenCalledOnce();
@@ -1822,6 +1823,7 @@ describe("Sidebar", () => {
 		expect(actionButtons?.className).not.toMatch(/\btransition/);
 		expect(actionButtons).toHaveAttribute("data-session-action-buttons", "");
 		expect(time).toHaveAttribute("datetime", lastUserMessageAt);
+		expect(screen.getByRole("complementary", { name: "Sidebar" })).toContainElement(time!);
 		expect(time).toHaveClass(
 			"absolute",
 			"right-2",
@@ -2111,7 +2113,7 @@ describe("Sidebar", () => {
 		renderSidebar({ workspaces: [own], expandedProjectIds: ["proj-1"] });
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
 		expect(await screen.findByRole("menuitem", { name: "Move to this computer…" })).toBeTruthy();
-		expect(screen.queryByRole("menuitem", { name: "Move to Orchestrator Cloud…" })).toBeNull();
+		expect(screen.queryByRole("menuitem", { name: "Move to cloud…" })).toBeNull();
 		cleanup();
 		// A teammate's session in the same organization is theirs to move.
 		const teammates: WorkspaceSummary = { ...own, sessions: [{ ...session, cloud: { orgId: "org-mine", createdByUserId: "user-other" } }] };
@@ -2135,6 +2137,84 @@ describe("Sidebar", () => {
 		renderSidebar({ workspaces: [shared], expandedProjectIds: ["proj-1"] });
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
 		expect(screen.queryByRole("menuitem", { name: "Move to this computer…" })).toBeNull();
+	});
+
+	it("offers Leave project on a project shared as a whole, from its ⋯ menu and right-click", async () => {
+		useUiStore.setState({ leaveShareTarget: null });
+		const shared: WorkspaceSummary = {
+			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
+			shared: { byName: "Alice", wholeProject: { byName: "Alice", source: "direct" }, sessions: {} },
+			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true } }],
+		};
+		renderSidebar({ workspaces: [shared], expandedProjectIds: ["proj-1"] });
+		await userEvent.click(screen.getByRole("button", { name: "Project actions for Project One" }));
+		const leave = await screen.findByRole("menuitem", { name: "Leave project" });
+		// None of the owner's project actions come with it.
+		expect(screen.queryByRole("menuitem", { name: "Delete Cloud project" })).toBeNull();
+		await userEvent.click(leave);
+		expect(useUiStore.getState().leaveShareTarget).toEqual({ kind: "project", orgId: "org-elsewhere", projectId: "proj-1", name: "Project One" });
+		cleanup();
+		useUiStore.setState({ leaveShareTarget: null });
+		renderSidebar({ workspaces: [shared], expandedProjectIds: ["proj-1"] });
+		fireEvent.contextMenu(document.querySelector('[data-project-id="proj-1"] [data-project-label]')!);
+		expect(await screen.findByRole("menuitem", { name: "Leave project" })).toBeTruthy();
+	});
+
+	it("offers no Leave project on the person's own projects, a local one, or a project only some of whose sessions are shared", async () => {
+		const ownCloud: WorkspaceSummary = { ...workspace, kind: "cloud", cloudOrgId: "org-mine", sessions: [session] };
+		const sessionsOnly: WorkspaceSummary = {
+			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
+			shared: { byName: "Alice", sessions: { [session.id]: { byName: "Alice" } } },
+			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true, sharedOnItsOwn: true } }],
+		};
+		for (const candidate of [workspace, ownCloud, sessionsOnly]) {
+			renderSidebar({ workspaces: [candidate], expandedProjectIds: ["proj-1"] });
+			fireEvent.contextMenu(document.querySelector('[data-project-id="proj-1"] [data-project-label]')!);
+			expect((await screen.findAllByRole("menuitem")).length).toBeGreaterThan(0);
+			expect(screen.queryByRole("menuitem", { name: "Leave project" })).toBeNull();
+			cleanup();
+		}
+	});
+
+	it("hides Leave project once the control plane has said it can't leave shares", async () => {
+		useLeaveShareSupportStore.setState({ unsupported: true });
+		try {
+			const shared: WorkspaceSummary = {
+				...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
+				shared: { wholeProject: { byName: "Alice" }, sessions: {} },
+				sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true } }],
+			};
+			renderSidebar({ workspaces: [shared], expandedProjectIds: ["proj-1"] });
+			expect(screen.queryByRole("button", { name: "Project actions for Project One" })).toBeNull();
+			fireEvent.contextMenu(document.querySelector('[data-project-id="proj-1"] [data-project-label]')!);
+			expect((await screen.findAllByRole("menuitem")).length).toBeGreaterThan(0);
+			expect(screen.queryByRole("menuitem", { name: "Leave project" })).toBeNull();
+		} finally {
+			useLeaveShareSupportStore.setState({ unsupported: false });
+		}
+	});
+
+	it("offers Leave session on a session shared on its own, and not on one its whole project's share reaches", async () => {
+		useUiStore.setState({ leaveShareTarget: null });
+		const own: WorkspaceSession = { ...session, cloud: { orgId: "org-elsewhere", shared: true, sharedOnItsOwn: true } };
+		const shared: WorkspaceSummary = {
+			...workspace, kind: "cloud", cloudOrgId: "org-elsewhere",
+			shared: { sessions: { [session.id]: { byName: "Alice" } } }, sessions: [own],
+		};
+		renderSidebar({ workspaces: [shared], expandedProjectIds: ["proj-1"] });
+		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Leave session" }));
+		expect(useUiStore.getState().leaveShareTarget).toEqual({
+			kind: "session", orgId: "org-elsewhere", projectId: "proj-1", sessionId: session.id, name: "fix login",
+		});
+		cleanup();
+		const viaProject: WorkspaceSummary = {
+			...shared, shared: { wholeProject: { byName: "Alice" }, sessions: {} },
+			sessions: [{ ...session, cloud: { orgId: "org-elsewhere", shared: true } }],
+		};
+		renderSidebar({ workspaces: [viaProject], expandedProjectIds: ["proj-1"] });
+		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
+		expect(screen.queryByRole("menuitem", { name: "Leave session" })).toBeNull();
 	});
 
 	it("keeps the owner's project actions on a project of their own", () => {
@@ -2931,6 +3011,7 @@ describe("Sidebar", () => {
 		await user.click(screen.getByRole("button", { name: /Search/ }));
 		expect(useUiStore.getState().isCommandPaletteOpen).toBe(true);
 		expect(screen.getByRole("button", { name: /Search/ })).toHaveTextContent(/(?:⌘ |Ctrl\+)K/);
+		expect(screen.getByRole("button", { name: /Search/ }).querySelector('[data-trailing-tone="shortcut"]')).toHaveClass("text-muted-foreground");
 	});
 
 	it("defers opening the palette until the Search click has been dispatched", async () => {
@@ -3066,7 +3147,7 @@ describe("Sidebar", () => {
 			["Rename", "R"],
 			["Pin session", "P"],
 			["Fork session", "F"],
-			["Move to Orchestrator Cloud…", null],
+			["Move to cloud…", null],
 			["Copy session link", null],
 			["Archive session", "A"],
 		]);
