@@ -228,6 +228,7 @@ import { EXIT_FEEDBACK_MARKER, createExitFeedbackFacts, createExitFeedbackGate, 
 import { daemonSentryDsn } from "./shared/sentry-config";
 import { boundCloudUserId, buildTelemetryBootstrap, claimFirstOpen, loadOrAssignExperimentCohort, readTelemetryInstallContext, rendererTelemetryEnabled, type TelemetryBootstrap } from "./shared/telemetry";
 import { detectInstallSource } from "./shared/install-environment";
+import { readMachineIdHash } from "./main/machine-id";
 import {
 	TELEMETRY_CLEAR_RENDERER_QUEUES_CHANNEL,
 	TELEMETRY_POLICY_CHANGED_CHANNEL,
@@ -3996,6 +3997,7 @@ ipcMain.handle("telemetry:getBootstrap", async () => {
 		osVersion: process.getSystemVersion(),
 		env: process.env,
 		exists: existsSync,
+		readMachineIdHash: () => readMachineIdHash(process.platform),
 	});
 	const bootstrap = await buildTelemetryBootstrap({ ...process.env, AO_DATA_DIR: desktopDataDir }, app.getVersion(), process.platform, os.homedir(), app.isPackaged, telemetryPolicyController.snapshot(), install);
 	if (!bootstrap) return bootstrap;
