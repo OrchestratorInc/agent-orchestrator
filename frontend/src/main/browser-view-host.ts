@@ -1055,7 +1055,17 @@ export function createBrowserViewHost(
     view.webContents.on("did-stop-loading", () => {
       navigationZoomResetEntries.delete(entry);
     });
-    view.webContents.on("did-navigate", syncDesktopFitIfCurrent);
+    view.webContents.on("did-navigate", () => {
+      if (isCurrentEntry() && !isTabOnScreen(session, entry) && hasSwappedPaintedSurface(entry)) {
+        // Cross-process navigation (e.g. about:blank -> https://... or origin A -> B)
+        // swaps in a fresh RenderWidgetHostView that Chromium has never drawn on
+        // screen. Clear painted + keepalive so keepAgentTabPainted re-primes it
+        // before subsequent CDP clicks hit Chromium's 5s input ACK timeout.
+        clearPaintedSurface(entry);
+        entry.stopKeepalive?.();
+      }
+      syncDesktopFitIfCurrent();
+    });
     view.webContents.on("dom-ready", syncDesktopFitIfCurrent);
     view.webContents.on("focus", () => {
       if (!isCurrentEntry()) return;
@@ -1424,6 +1434,48 @@ export function createBrowserViewHost(
       void debug.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => undefined);
   };
 
+  const paintedSurfaceOrigin = (url: string | undefined): string => {
+    const raw = (url ?? "").trim();
+    if (!raw || raw === "about:blank") return "about:blank";
+    try {
+      const parsed = new URL(raw);
+      return parsed.origin !== "null" ? parsed.origin : raw;
+    } catch {
+      return raw;
+    }
+  };
+
+  const recordPaintedSurface = (entry: BrowserEntry): void => {
+    entry.painted = true;
+    entry.paintedOrigin = paintedSurfaceOrigin(
+      entry.view.webContents?.getURL?.() || entry.state.url,
+    );
+    const processId = entry.view.webContents?.mainFrame?.processId;
+    entry.paintedProcessId = typeof processId === "number" ? processId : undefined;
+  };
+
+  const clearPaintedSurface = (entry: BrowserEntry): void => {
+    entry.painted = false;
+    entry.paintedOrigin = undefined;
+    entry.paintedProcessId = undefined;
+  };
+
+  const hasSwappedPaintedSurface = (entry: BrowserEntry): boolean => {
+    if (!entry.painted) return false;
+    const processId = entry.view.webContents?.mainFrame?.processId;
+    if (
+      typeof processId === "number" &&
+      typeof entry.paintedProcessId === "number" &&
+      processId !== entry.paintedProcessId
+    ) {
+      return true;
+    }
+    const origin = paintedSurfaceOrigin(
+      entry.view.webContents?.getURL?.() || entry.state.url,
+    );
+    return entry.paintedOrigin !== undefined && origin !== entry.paintedOrigin;
+  };
+
   // The agent's own tab, drawn before: leaving the panel it can keep drawing
   // out of sight at once, with no priming.
   const isAgentsDrawnTab = (session: BrowserSessionEntry, entry: BrowserEntry): boolean =>
@@ -1528,6 +1580,10 @@ export function createBrowserViewHost(
     const parked = AGENT_PARKED_BOUNDS;
     // Show before moving, so Chromium takes the new bounds.
     entry.view.setVisible?.(true);
+    if (hasSwappedPaintedSurface(entry)) {
+      clearPaintedSurface(entry);
+      entry.stopKeepalive?.();
+    }
     if (!entry.painted) {
       const underShell = primeOutOfSight(session, entry, parked);
       session.primingTabId = entry.tabId;
@@ -1537,7 +1593,7 @@ export function createBrowserViewHost(
       } finally {
         if (session.primingTabId === entry.tabId) session.primingTabId = undefined;
       }
-      entry.painted = true;
+      recordPaintedSurface(entry);
       const open = session.tabs.get(entry.tabId) === entry;
       const onScreen = open && isTabOnScreen(session, entry);
       // Park offscreen before re-adding above the shell so a backgrounded tab
@@ -2652,7 +2708,7 @@ export function createBrowserViewHost(
     applyBrowserViewBounds(entry.view, session.bounds, drawn);
     syncAutoDesktopFitForEntry(session, entry);
     if (drawn) {
-      entry.painted = true;
+      recordPaintedSurface(entry);
       // In the panel it draws anyway, and reports its real focus; the live
       // stream may run its own screencast on this tab.
       releaseAgentTab(entry);

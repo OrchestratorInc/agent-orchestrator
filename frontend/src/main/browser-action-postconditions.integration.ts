@@ -910,6 +910,29 @@ async function run(): Promise<void> {
 			await nativeCommand(replSession, "__destroy-session");
 			process.stdout.write("browser panel REPL end-to-end smoke integration passed\n");
 
+			// Regression: offscreen/hidden tab navigating cross-process via page.goto()
+			// (about:blank -> http://127.0.0.1) followed immediately by .click() in the
+			// same browser_run call must re-prime the swapped RenderWidgetHostView so the
+			// click fires instead of hitting Chromium's 5s input ACK timeout.
+			const replSameRunSession = "panel-repl-goto-click";
+			const replSameRunStart = Date.now();
+			const replSameRun = (await liveHost.execute(replSameRunSession, "run", {
+				code: `
+					await page.goto(${JSON.stringify(replChildURL)});
+					await page.getByRole("button", { name: "Change child" }).click();
+					const s = await snapshot(page, { interactive: true });
+					console.log(s);
+				`,
+			})) as { ok: boolean; output: string; error?: unknown };
+			const replSameRunMs = Date.now() - replSameRunStart;
+			assert.equal(replSameRun.ok, true, `REPL same-run goto+click failed: ${JSON.stringify(replSameRun.error)}`);
+			assert.ok(
+				replSameRun.output.includes("Child changed"),
+				`Expected 'Child changed' from immediate click after page.goto() on offscreen tab (${replSameRunMs}ms): ${replSameRun.output}`,
+			);
+			await nativeCommand(replSameRunSession, "__destroy-session");
+			process.stdout.write(`browser panel REPL offscreen goto+click integration passed (${replSameRunMs}ms)\n`);
+
 			// End-to-end Electron auto desktop-fit verification on a narrow visible panel (500x600 < 960px):
 			// verifies ~1280px desktop layout width across page.goto(), accurate CDP click hit-testing
 			// on a far-right button (left: 1080px), snapshot title+url header, explicit page.setViewportSize

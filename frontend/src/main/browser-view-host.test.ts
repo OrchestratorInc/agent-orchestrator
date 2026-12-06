@@ -4893,6 +4893,36 @@ describe("agent browser runtime", () => {
 		expect(childViews.at(-1)).toBe(views[2]);
 	});
 
+	it("re-primes an offscreen agent tab after cross-origin navigation, but not on same-origin navigation", async () => {
+		const { childViews, host, views } = setupTabHost();
+		// First command primes t1 offscreen while still on about:blank (panel never shown).
+		await host.execute("sess-1", "snapshot");
+		const primeCallsFor = (view: (typeof views)[number]) =>
+			childViews.length >= 0 ? view.setBounds.mock.calls.filter(([rect]) => (rect as { x: number; y: number }).x === 0 && (rect as { x: number; y: number }).y === 0).length : 0;
+		expect(primeCallsFor(views[0]!)).toBe(1);
+
+		const navigate = async (url: string) => {
+			await (views[0]!.webContents.loadURL as unknown as (target: string) => Promise<void>)(url);
+			views[0]!.listeners.get("did-navigate")?.();
+		};
+
+		// Cross-origin navigation (about:blank -> https://first.example.test/) swaps renderer process:
+		// did-navigate invalidates painted state so the next offscreen command re-primes once.
+		await navigate("https://first.example.test/start");
+		await host.execute("sess-1", "snapshot");
+		expect(primeCallsFor(views[0]!)).toBe(2);
+
+		// Same-origin navigation keeps the same painted renderer: must NOT re-prime again.
+		await navigate("https://first.example.test/next");
+		await host.execute("sess-1", "snapshot");
+		expect(primeCallsFor(views[0]!)).toBe(2);
+
+		// Another cross-origin navigation (first -> second) re-primes again.
+		await navigate("https://second.example.test/");
+		await host.execute("sess-1", "snapshot");
+		expect(primeCallsFor(views[0]!)).toBe(3);
+	});
+
 	it("makes the agent's new tab its own before the page loads", async () => {
 		let release: (() => void) | undefined;
 		const held = new Promise<void>((resolve) => { release = resolve; });

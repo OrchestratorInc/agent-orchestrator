@@ -1682,7 +1682,14 @@ export function createReplSessionManager(
         const liveSession = currentSession();
         const entry = liveSession.tabs.get(targetId);
         if (!entry) return;
-        const appliedZoom = syncAutoDesktopFit(liveSession, entry);
+        // Re-prime offscreen tabs whose renderer swapped during page.goto()
+        // (e.g. about:blank -> https://...) so an immediate follow-up click
+        // reaches a painted RenderWidgetHostView instead of timing out.
+        await keepAgentTabPainted(liveSession, entry);
+        if (isStopped()) return;
+        const currentAfterPrime = currentSession();
+        if (currentAfterPrime.tabs.get(targetId) !== entry) return;
+        const appliedZoom = syncAutoDesktopFit(currentAfterPrime, entry);
         if (appliedZoom === null) return;
         const wc = entry.view.webContents;
         if (wc.isDestroyed?.() || typeof wc.executeJavaScript !== "function") return;

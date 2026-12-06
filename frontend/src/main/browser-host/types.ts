@@ -486,9 +486,12 @@ export type BrowserEntry = {
   // agent page after it is made.
   driver: () => TabDriver;
   ready: Promise<void>;
-  // Drawn on screen at least once. Chromium routes CDP input to a view only
-  // after that, so an agent tab that never was is shown briefly first.
+  // Drawn on screen at least once for its current renderer/origin. Chromium
+  // routes CDP input to a RenderWidgetHostView only after that, so an agent
+  // tab that never was (or swapped processes offscreen) is shown briefly first.
   painted?: boolean;
+  paintedOrigin?: string;
+  paintedProcessId?: number;
   // Stops the keepalive screencast that keeps this tab drawing while the agent
   // works on it parked offscreen (keepAgentTabPainted).
   stopKeepalive?: () => void;
