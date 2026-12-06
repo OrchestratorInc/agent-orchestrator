@@ -53,6 +53,7 @@ import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
 import { agentLabel } from "../../lib/agent-options";
 import { formatEffortLabel } from "../settings/EffortPicker";
 import { cloudModelLabel } from "../../lib/agent-model-choices";
+import { useCloudSessionAccountSwitch } from "../SessionAccountSummary";
 import { ComposerErrorNotice, switchEffort, type AgentSwitchProps, type PendingAgentSwitch } from "./AgentSwitchPicker";
 import { AGENT_SWITCH_FAILED } from "../../lib/composer-send-failure";
 import { useCloudAgentSwitch, type AgentSwitchTransition } from "../../hooks/useCloudAgentSwitch";
@@ -1764,6 +1765,8 @@ export function CloudSessionChatSurface({
 	onOpenFileAnnotation,
 	controllerTransitioning,
 	newWorkDisabled,
+	accountMoving,
+	accountMoveQueues,
 	onConversationWorkChange,
 	reviewerTerminal,
 	onOpenReviewerTerminal,
@@ -1828,6 +1831,9 @@ export function CloudSessionChatSurface({
 	onOpenFileAnnotation?: OpenFileAnnotation;
 	controllerTransitioning?: boolean;
 	newWorkDisabled?: boolean;
+	/** The handoff is an account move; see ChatWorkspace. */
+	accountMoving?: boolean;
+	accountMoveQueues?: boolean;
 	onConversationWorkChange?: (state: {
 		controllerBusy: boolean;
 		hasRunningTurn: boolean;
@@ -2781,6 +2787,9 @@ export function CloudSessionChatSurface({
 	// local chat does; otherwise the picker offers only the session's models.
 	// Its models are Cloud's for the account (cloudOrgId), as every Cloud picker's are.
 	const agentSwitchAllowed = cloudSwitch.available && !readOnly;
+	// The account the session runs on sits in the picker's bottom row, as a local chat's does.
+	const accountSwitch = useCloudSessionAccountSwitch(session);
+	const account = readOnly || newWorkDisabled ? undefined : accountSwitch.choice;
 	const agentSwitch = useMemo<AgentSwitchProps>(() => ({
 		projectId: session.workspaceId,
 		cloudOrgId: cloud?.orgId,
@@ -2790,7 +2799,8 @@ export function CloudSessionChatSurface({
 		// Switching is refused while the agent is working or a switch runs.
 		disabled: !agentSwitchAllowed || Boolean(activeTurn) || cloudSwitch.switching,
 		harnessView: "cloud",
-	}), [activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId]);
+		account,
+	}), [account, activeTurn, agentSwitchAllowed, cloud?.orgId, cloudSwitch.agents, cloudSwitch.switching, pendingSwitch, session.provider, session.workspaceId]);
 	// The worker runs its own Claude Code, so this computer's CLI version gates nothing here.
 	const { models: choiceModels, configOptions } = useChatModelChoices(session.provider, listedModels, providerOptions.length ? providerOptions : undefined, shownSettings.model, undefined, true, false);
 	// With no list of the session's own yet, Claude's choices come from the device's
@@ -3029,6 +3039,7 @@ export function CloudSessionChatSurface({
 		<CloudAttachmentSourceProvider source={attachmentSource}>
 		{/* Replies pace their reveal to how the stream arrives (a poll at a time while it is down). */}
 		<AdaptiveStreamPacingContext.Provider value>
+		{accountSwitch.dialog}
 		<ChatWorkspace
 			snapshot={snapshot}
 			// Until the first read the chat's history is unknown, not empty: a Cloud
@@ -3095,6 +3106,8 @@ export function CloudSessionChatSurface({
 			busy={send.isPending}
 			controllerTransitioning={controllerTransitioning}
 			newWorkDisabled={newWorkDisabled}
+			accountMoving={accountMoving}
+			accountMoveQueues={accountMoveQueues}
 			commandError={commandFailure ? commandFailure.summary : modelsError}
 			commandErrorDetail={commandFailure?.detail}
 			headerActions={headerActions}
@@ -3106,6 +3119,12 @@ export function CloudSessionChatSurface({
 							title={appI18n.t("agentSwitch.couldNotSwitch")}
 							message={apiErrorMessage(switchError)}
 							onDismiss={() => setSwitchError(undefined)}
+						/>
+					) : accountSwitch.error ? (
+						<ComposerErrorNotice
+							title={appI18n.t("settings.agentAccounts.switchFailed")}
+							message={accountSwitch.error}
+							onDismiss={accountSwitch.clearError}
 						/>
 					) : planRefusal?.key === refusalKey || (live && sharedComposerNoticeShows(live, lease, me)) ? (
 						<>
