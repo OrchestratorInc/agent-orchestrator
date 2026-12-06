@@ -495,8 +495,12 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
       await fillFocused(target, item, "password");
       return true;
     };
-    // Pin the username field before FIND rebuilds the field list.
+    // Pin the username field before FIND rebuilds the field list. A document
+    // replaced since the username went in has nothing to pin, but may already
+    // show the password.
     if (!(await evaluate<boolean>(target.cdp, frameId, pinUsername(username)))) {
+      cancelled();
+      if (await fillPasswordIfShown()) return { filled: [...filled, "password" as const], advanced: false };
       return { filled, advanced: false, awaiting: "password" };
     }
     // Typing the username may have revealed the password already; then the
