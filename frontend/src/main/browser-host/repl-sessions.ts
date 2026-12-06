@@ -892,6 +892,8 @@ export type ReplSessionManagerDeps = {
     tabId: string | undefined,
   ) => void;
   enableApprovals?: boolean;
+  // Test seam: override BrowserReplSession instantiation without requiring the private engine.
+  createSandbox?: (options: ConstructorParameters<typeof BrowserReplSession>[0]) => ReplSandbox;
 };
 
 type ActiveReplRun = {
@@ -900,11 +902,42 @@ type ActiveReplRun = {
   artifactDir: string | undefined;
   requestApproval: BrowserRuntimeExecuteContext["requestApproval"] | undefined;
   signal: AbortSignal | undefined;
+  engineSignal?: AbortSignal;
   openedTab: boolean;
   popupAdopted: boolean;
   popupNotices: ReplOutputEntry[];
   pendingPopups: Set<Promise<void>>;
 };
+
+function linkRunAbortSignal(parent?: AbortSignal): {
+  controller: AbortController;
+  dispose: () => void;
+} {
+  const controller = new AbortController();
+  if (!parent) {
+    return { controller, dispose: () => {} };
+  }
+  if (parent.aborted) {
+    controller.abort(parent.reason);
+    return { controller, dispose: () => {} };
+  }
+  const onAbort = () => controller.abort(parent.reason);
+  parent.addEventListener("abort", onAbort, { once: true });
+  return {
+    controller,
+    dispose: () => parent.removeEventListener("abort", onAbort),
+  };
+}
+
+function combineRunSignals(
+  requestSignal: AbortSignal | undefined,
+  runSignal: AbortSignal | undefined,
+): AbortSignal | undefined {
+  if (requestSignal && runSignal && requestSignal !== runSignal) {
+    return AbortSignal.any([requestSignal, runSignal]);
+  }
+  return requestSignal ?? runSignal;
+}
 
 export type StagedDownloadOutcome =
   | { ok: true; path: string }
@@ -998,6 +1031,7 @@ type ManagedReplSession = {
   session: BrowserSessionEntry;
   repl: ReplSandbox;
   activeRun: ActiveReplRun | null;
+  retiredRunSignals: WeakSet<AbortSignal>;
   lastArtifactDir: string | undefined;
   lastRunEndedAt: number;
   queuedNotices: ReplOutputEntry[];
@@ -1105,6 +1139,9 @@ export function createReplSessionManager(
       : REPL_RUN_POPUP_GRACE_MS;
 
   const requirePanelRuntime = (): PanelBrowserRuntimeContract => {
+    if (deps.createSandbox && options.agentBrowserRuntime) {
+      return options.agentBrowserRuntime as unknown as PanelBrowserRuntimeContract;
+    }
     if (!isBrowserEngineAvailable()) {
       throw browserError(
         "BROWSER_ENGINE_UNAVAILABLE",
@@ -1192,6 +1229,7 @@ export function createReplSessionManager(
       session,
       repl: null as unknown as ReplSandbox,
       activeRun: null,
+      retiredRunSignals: new WeakSet(),
       lastArtifactDir: undefined,
       lastRunEndedAt: 0,
       queuedNotices: [],
@@ -1661,14 +1699,28 @@ export function createReplSessionManager(
     const approvalCheck = async (request: ApprovalRequest) => {
       const activeRun = managed.activeRun;
       // The engine drops sandbox calls made outside a run, but a call already
-      // in progress when its run timed out or was cancelled can still get
-      // here: nobody can answer for it, so refuse.
-      if (!activeRun) {
+      // in progress when its run timed out, aborted, or finished can still get
+      // here after another run starts: refuse if its signal is aborted, came
+      // from a retired run, or does not match the current run's bound signal.
+      if (!activeRun || activeRun.signal?.aborted) {
         return { approved: false, reason: "no active run" };
+      }
+      if (request.signal?.aborted) {
+        return { approved: false, reason: "run aborted" };
+      }
+      if (request.signal) {
+        if (
+          managed.retiredRunSignals.has(request.signal) ||
+          (activeRun.engineSignal && activeRun.engineSignal !== request.signal)
+        ) {
+          return { approved: false, reason: "stale run" };
+        }
+        activeRun.engineSignal ??= request.signal;
       }
       if (!activeRun.requestApproval) {
         return { approved: true };
       }
+      const approvalSignal = combineRunSignals(request.signal, activeRun.signal);
       const base: BrowserRuntimeApprovalCheckRequest = {
         category: request.category,
         action: request.action,
@@ -1702,17 +1754,26 @@ export function createReplSessionManager(
         ...(request.dialog ? { dialog: request.dialog } : {}),
       };
 
-      let reply = await activeRun.requestApproval(base, request.signal);
+      let reply = await activeRun.requestApproval(base, approvalSignal);
+      if (managed.activeRun !== activeRun || approvalSignal?.aborted) {
+        return { approved: false, reason: "run aborted" };
+      }
       if (!reply.approved && reply.needImage && request.captureElementCrop) {
         const image = await request.captureElementCrop().catch(() => undefined);
+        if (managed.activeRun !== activeRun || approvalSignal?.aborted) {
+          return { approved: false, reason: "run aborted" };
+        }
         reply = await activeRun.requestApproval(
           {
             ...base,
             hasRect: Boolean(image),
             ...(image ? { image } : {}),
           },
-          request.signal,
+          approvalSignal,
         );
+        if (managed.activeRun !== activeRun || approvalSignal?.aborted) {
+          return { approved: false, reason: "run aborted" };
+        }
       }
       return {
         approved: reply.approved,
@@ -1784,11 +1845,23 @@ export function createReplSessionManager(
         );
       }
       const activeRun = managed.activeRun;
-      if (!activeRun || typeof activeRun.projectId !== "string") {
+      if (!activeRun || activeRun.signal?.aborted || typeof activeRun.projectId !== "string") {
         throw browserError(
           "BROWSER_VAULT_UNAVAILABLE",
           "Credential fills need the daemon's project scope",
         );
+      }
+      if (signal) {
+        if (
+          managed.retiredRunSignals.has(signal) ||
+          (activeRun.engineSignal && activeRun.engineSignal !== signal)
+        ) {
+          throw browserError(
+            "BROWSER_COMMAND_CANCELLED",
+            "Credential fill belonged to a previous browser_run invocation",
+          );
+        }
+        activeRun.engineSignal ??= signal;
       }
       if (!activeRun.requestApproval) {
         throw browserError(
@@ -1796,6 +1869,7 @@ export function createReplSessionManager(
           "Saved credentials need the approval bridge, which is unavailable",
         );
       }
+      const vaultSignal = combineRunSignals(signal, activeRun.signal);
       const liveSession = activeRun.session;
       const targetEntry = resolveExplicitOrAgentTab(liveSession, request.targetId);
       if (!targetEntry) {
@@ -1902,8 +1976,14 @@ export function createReplSessionManager(
             description: description as unknown as Record<string, unknown>,
           },
         },
-        signal,
+        vaultSignal,
       );
+      if (managed.activeRun !== activeRun || vaultSignal?.aborted) {
+        throw browserError(
+          "BROWSER_COMMAND_CANCELLED",
+          "Browser run ended while waiting for credential approval",
+        );
+      }
 
       if (!approvalReply.approved) {
         throw browserError(
@@ -1963,7 +2043,7 @@ export function createReplSessionManager(
       );
     };
 
-    managed.repl = new BrowserReplSession({
+    const sandboxOptions: ConstructorParameters<typeof BrowserReplSession>[0] = {
       sessionId,
       runtime,
       frameManager: runtime.getFrameManager(),
@@ -2041,7 +2121,10 @@ export function createReplSessionManager(
       maxImages: DEFAULT_MAX_REPL_IMAGES,
       maxImageBytes: PRE_DOWNSCALE_IMAGE_BYTES,
       maxTotalImageBytes: PRE_DOWNSCALE_TOTAL_IMAGE_BYTES,
-    });
+    };
+    managed.repl = deps.createSandbox
+      ? deps.createSandbox(sandboxOptions)
+      : new BrowserReplSession(sandboxOptions);
     return managed;
   };
 
@@ -2353,12 +2436,14 @@ export function createReplSessionManager(
       if (runArtifactDir) {
         managed.lastArtifactDir = runArtifactDir;
       }
+      const runAbort = linkRunAbortSignal(signal);
+      const runSignal = runAbort.controller.signal;
       const activeRun: ActiveReplRun = {
         session,
         projectId: typeof args._projectId === "string" ? args._projectId : undefined,
         artifactDir: runArtifactDir ?? managed.lastArtifactDir,
         requestApproval: context?.requestApproval,
-        signal,
+        signal: runSignal,
         openedTab: false,
         popupAdopted: false,
         popupNotices: [],
@@ -2388,21 +2473,17 @@ export function createReplSessionManager(
 
       let result: ReplRunResult;
       try {
-        result = await managed.repl.run(code, { timeoutMs, signal });
+        result = await managed.repl.run(code, { timeoutMs, signal: runSignal });
         // Wait for any popups opened by this script to settle within grace so
         // their steering notice lands in this run's output.
-        if (activeRun.pendingPopups.size > 0 && !signal?.aborted) {
+        if (activeRun.pendingPopups.size > 0 && !runSignal.aborted) {
           const settleAll = Promise.allSettled([...activeRun.pendingPopups]);
-          if (signal) {
-            await Promise.race([
-              settleAll,
-              new Promise<void>((resolve) => {
-                signal.addEventListener("abort", () => resolve(), { once: true });
-              }),
-            ]);
-          } else {
-            await settleAll;
-          }
+          await Promise.race([
+            settleAll,
+            new Promise<void>((resolve) => {
+              runSignal.addEventListener("abort", () => resolve(), { once: true });
+            }),
+          ]);
         }
         if (activeRun.popupNotices.length > 0) {
           systemNotes.push(...activeRun.popupNotices);
@@ -2418,6 +2499,13 @@ export function createReplSessionManager(
           });
         }
       } finally {
+        runAbort.dispose();
+        if (!runAbort.controller.signal.aborted) {
+          runAbort.controller.abort();
+        }
+        if (activeRun.engineSignal) {
+          managed.retiredRunSignals.add(activeRun.engineSignal);
+        }
         if (managed.activeRun === activeRun) {
           managed.activeRun = null;
           managed.lastRunEndedAt = Date.now();

@@ -11312,4 +11312,160 @@ describe("browser view host REPL runner (action: run)", () => {
 			await rm(sandbox, { recursive: true, force: true });
 		}
 	});
+
+	it("binds approvalCheck to the originating run and denies stale or aborted calls after a later run starts", async () => {
+		const { createReplSessionManager } = await import("./browser-host/repl-sessions");
+
+		let capturedApprovalCheck:
+			| ((req: {
+					sessionId: string;
+					category: "interact";
+					action: string;
+					url: string;
+					signal?: AbortSignal;
+			  }) => Promise<boolean | { approved: boolean; reason?: string }>)
+			| undefined;
+
+		const run1EngineController = new AbortController();
+		const run1RetiredController = new AbortController();
+		const run2EngineController = new AbortController();
+		let runCount = 0;
+		let run2EnteredResolve!: () => void;
+		const run2Entered = new Promise<void>((resolve) => {
+			run2EnteredResolve = resolve;
+		});
+		let releaseRun2!: () => void;
+		const run2Hold = new Promise<void>((resolve) => {
+			releaseRun2 = resolve;
+		});
+
+		const fakeRuntime = {
+			getFrameManager: () => ({} as never),
+			getActiveTargetId: () => undefined,
+			setActiveTargetId: () => {},
+			runAction: async () => ({}),
+		} as unknown as NonNullable<
+			import("./browser-host/repl-sessions").ReplSessionManagerDeps["options"]["agentBrowserRuntime"]
+		>;
+
+		const manager = createReplSessionManager({
+			options: { agentBrowserRuntime: fakeRuntime } as unknown as import("./browser-host/repl-sessions").ReplSessionManagerDeps["options"],
+			agentBrowserTargets: () =>
+				({
+					listTargets: () => [],
+					createTarget: async () => {
+						throw new Error("unused");
+					},
+					activateTarget: () => {},
+					closeTarget: () => {},
+				}) as unknown as ReturnType<
+					import("./browser-host/repl-sessions").ReplSessionManagerDeps["agentBrowserTargets"]
+				>,
+			queueNativeOperation: async (_session, op) => op(),
+			keepAgentTabPainted: async () => {},
+			closeTab: () => {},
+			syncAutoDesktopFit: () => null,
+			setExplicitViewport: () => {},
+			createSandbox: (opts) => {
+				capturedApprovalCheck = opts.approvalCheck as typeof capturedApprovalCheck;
+				return {
+					sessionId: "sess-run-bind",
+					disposed: false,
+					run: async (_code: string, runOpts?: { signal?: AbortSignal }) => {
+						runCount += 1;
+						if (runCount === 1) {
+							// Simulate Run 1 binding its signal via an approval call, then ending.
+							const res = await capturedApprovalCheck!({
+								sessionId: "sess-run-bind",
+								category: "interact",
+								action: "click",
+								url: "https://example.test/one",
+								signal: run1RetiredController.signal,
+							});
+							expect(res).toEqual({ approved: true });
+							return { ok: true, output: "run1", logs: [], truncated: false, durationMs: 1 };
+						}
+						// Simulate Run 2 staying active while stale Run 1 callbacks arrive.
+						run2EnteredResolve();
+						await run2Hold;
+						expect(runOpts?.signal?.aborted).toBe(false);
+						return { ok: true, output: "run2", logs: [], truncated: false, durationMs: 1 };
+					},
+					reset: async () => {},
+					dispose: async () => {},
+					emitPageEvent: () => {},
+				} as unknown as ReturnType<
+					NonNullable<import("./browser-host/repl-sessions").ReplSessionManagerDeps["createSandbox"]>
+				>;
+			},
+		});
+
+		const fakeSession = {
+			sessionId: "sess-run-bind",
+			tabs: new Map(),
+			agentRetargetPending: false,
+		} as unknown as Parameters<typeof manager.run>[0];
+
+		const run1Approval = vi.fn(async () => ({ approved: true }));
+		const run2Approval = vi.fn(async () => ({ approved: true }));
+
+		await manager.run(fakeSession, { code: "run1" }, undefined, { requestApproval: run1Approval }, () => {});
+		expect(run1Approval).toHaveBeenCalledTimes(1);
+
+		const run2Promise = manager.run(
+			fakeSession,
+			{ code: "run2" },
+			undefined,
+			{ requestApproval: run2Approval },
+			() => {},
+		);
+		await run2Entered;
+
+		// 1. Aborted signal from a timed-out/cancelled Run 1 is denied without invoking Run 2's requestApproval.
+		run1EngineController.abort("timeout");
+		const staleAborted = await capturedApprovalCheck!({
+			sessionId: "sess-run-bind",
+			category: "interact",
+			action: "click",
+			url: "https://example.test/stale-aborted",
+			signal: run1EngineController.signal,
+		});
+		expect(staleAborted).toEqual({ approved: false, reason: "run aborted" });
+
+		// 2. Non-aborted retired signal from completed Run 1 is also denied without invoking Run 2's requestApproval.
+		const staleRetired = await capturedApprovalCheck!({
+			sessionId: "sess-run-bind",
+			category: "interact",
+			action: "click",
+			url: "https://example.test/stale-retired",
+			signal: run1RetiredController.signal,
+		});
+		expect(staleRetired).toEqual({ approved: false, reason: "stale run" });
+		expect(run2Approval).not.toHaveBeenCalled();
+
+		// 3. Run 2's own fresh signal succeeds and binds to Run 2; a different rogue signal while Run 2 is bound is denied.
+		const run2Allowed = await capturedApprovalCheck!({
+			sessionId: "sess-run-bind",
+			category: "interact",
+			action: "click",
+			url: "https://example.test/two",
+			signal: run2EngineController.signal,
+		});
+		expect(run2Allowed).toEqual({ approved: true });
+		expect(run2Approval).toHaveBeenCalledTimes(1);
+
+		const mismatchedDuringRun2 = await capturedApprovalCheck!({
+			sessionId: "sess-run-bind",
+			category: "interact",
+			action: "click",
+			url: "https://example.test/rogue",
+			signal: new AbortController().signal,
+		});
+		expect(mismatchedDuringRun2).toEqual({ approved: false, reason: "stale run" });
+		expect(run2Approval).toHaveBeenCalledTimes(1);
+
+		releaseRun2();
+		await run2Promise;
+		await manager.disposeAll();
+	});
 });
