@@ -318,7 +318,9 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 		Short: "Sign in to the current page with a saved credential",
 		Long: "Find the sign-in fields on the current page and type the saved credential\n" +
 			"for its exact origin: username and password, or the TOTP code on a\n" +
-			"second-factor page. Secrets never reach the agent. Submit the form yourself.\n\n" +
+			"second-factor page. Secrets never reach the agent. Submit the form yourself.\n" +
+			"On a username-first page (email, Next, then password) it fills the username,\n" +
+			"submits that step, and fills the password when it appears on the same origin.\n\n" +
 			"With [origin], refuse unless the page is exactly on it (a redirect to another\n" +
 			"site is refused). The first use per site waits for the user's approval.",
 		Args: rangeArgs(0, 1),
@@ -1299,6 +1301,15 @@ func writeBrowserCredentialResult(cmd *cobra.Command, action string, result map[
 		if field, ok := raw.(string); ok {
 			fields = append(fields, field)
 		}
+	}
+	if awaiting, _ := result["awaiting"].(string); awaiting == "password" {
+		advanced, _ := result["advanced"].(bool)
+		if !advanced {
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Filled username on %s. Press the page's Next button, then run `ao browser login` again for the password.\n", origin)
+			return err
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Filled username on %s and tried to advance, but no password field appeared. Take a snapshot; run `ao browser login` again once the password field shows.\n", origin)
+		return err
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "Signed in fields %s on %s (••••). Submit the form to continue.\n", strings.Join(fields, ", "), origin)
 	return err

@@ -148,9 +148,72 @@ export const FIND = `/*ao-vault:find*/(() => {
     if (user >= 0) roles.username = user;
   } else if (totp >= 0) {
     roles.totp = totp;
+  } else {
+    // A username-first step (email, then Next, then the password): only one
+    // field that clearly names an account, so a search box never counts. A
+    // bare email field also needs sign-in evidence (a Next/Sign in button or a
+    // password input waiting in its form), so a newsletter box never counts.
+    const named = inputs.filter((el) => ["text", "email", ""].includes(el.type) && (el.autocomplete === "username" || el.autocomplete === "email" || el.type === "email"));
+    // A field in a form counts only its own form's buttons, so a Next button
+    // elsewhere on the page never vouches for a newsletter form.
+    const signInButton = (el) => [...document.querySelectorAll("button, input[type=submit], [role=button]")]
+      .some((b) => visible(b) && (!el.form || b.form === el.form || el.form.contains(b)) && /^(next|continue|sign in|log in)$/i.test((b.innerText || b.textContent || b.value || "").trim()));
+    // A password field still to come counts; a new-password one marks signup.
+    const evidence = (el) => el.autocomplete === "username" || signInButton(el) || Boolean(el.form && el.form.querySelector("input[type=password]:not([autocomplete=new-password])"));
+    if (named.length === 1 && evidence(named[0])) roles.username = inputs.indexOf(named[0]);
   }
   window.__aoVaultFields = inputs;
   return roles;
+})()`;
+
+// Advances a username-first step the way the user would: click the one
+// visible Next/Continue button for the field's form (its own handlers run, and
+// a submit button stays the submitter). Failing that, and only for a form that
+// is clearly a sign-in (a username field, or a password input waiting in it),
+// click its one submit button, or submit it when it has no buttons at all.
+// Without a form, the one such button on the page. False when the choice is
+// ambiguous or the form may be something else (a newsletter or signup form).
+// It starts from the username field pinned by pinUsername, so a later FIND
+// that rebuilds the field list cannot point it at another field. If a current
+// password field is visible by the time it runs, any button may now be the
+// final Sign in, which stays with the agent: it presses nothing and returns
+// "password", checked in the same evaluation as the click.
+export const advanceFrom = `/*ao-vault:advance*/(() => {
+  const el = window.__aoVaultUsername;
+  if (!el || !el.isConnected) return false;
+  const form = el.form;
+  const shown = (b) => {
+    const r = b.getBoundingClientRect();
+    const s = getComputedStyle(b);
+    return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none" && !b.disabled;
+  };
+  const passwordShown = [...document.querySelectorAll("input[type=password]")]
+    .some((p) => p.autocomplete !== "new-password" && shown(p) && !p.readOnly);
+  if (passwordShown) return "password";
+  const buttons = [...document.querySelectorAll("button, input[type=submit], [role=button]")]
+    .filter((b) => shown(b) && (!form || b.form === form || form.contains(b)));
+  const label = /^(next|continue|sign in|log in)$/i;
+  const named = buttons.filter((b) => label.test((b.innerText || b.textContent || b.value || "").trim()));
+  if (named.length === 1) {
+    named[0].click();
+    return true;
+  }
+  if (named.length > 1 || !form) return false;
+  if (el.autocomplete !== "username" && !form.querySelector("input[type=password]:not([autocomplete=new-password])")) return false;
+  const submits = buttons.filter((b) => b.type === "submit");
+  if (submits.length === 1) {
+    submits[0].click();
+    return true;
+  }
+  if (buttons.length) return false;
+  form.requestSubmit();
+  return true;
+})()`;
+
+/** Remembers the username field by identity, for advanceFrom. */
+export const pinUsername = (index: number) => `/*ao-vault:pin:${index}*/(() => {
+  window.__aoVaultUsername = (window.__aoVaultFields || [])[${index}];
+  return Boolean(window.__aoVaultUsername);
 })()`;
 
 const focusField = (index: number) => `/*ao-vault:focus:${index}*/(() => {
@@ -179,8 +242,13 @@ const CODE_ON_SCREEN_MS = 90_000;
 // The frames of one document that received a password or code.
 type FilledDocument = { frames: Set<string>; codeUntil?: number; hasPassword: boolean };
 
-export function createCredentialFiller(options: { store: VaultStore; now?: () => number }) {
+// How long login waits for the password step after submitting a username.
+const PASSWORD_STEP_TIMEOUT_MS = 10_000;
+const PASSWORD_STEP_POLL_MS = 250;
+
+export function createCredentialFiller(options: { store: VaultStore; now?: () => number; sleep?: (ms: number) => Promise<void> }) {
   const now = options.now ?? Date.now;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const redactors = new Map<string, Redactor>();
   // Text redaction cannot reach pixels. For each document a secret was typed
   // into, agent screenshots first check that no filled field is visible
@@ -399,6 +467,71 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
     return { topFrame, roles: roles!, planned };
   };
 
+  /**
+   * After a username-only step: submit it, wait for a password field on the
+   * approved origin (a new page or the same one), and fill it. A step that
+   * never shows a password (a captcha, a passkey choice) is left to the agent.
+   */
+  const passwordStep = async (target: FillTarget, item: VaultItemSummary, frameId: string, username: number) => {
+    const filled: VaultField[] = ["username"];
+    const cancelled = () => {
+      if (target.signal?.aborted) throw new FillRefused("The command was cancelled before the password step", "cancelled");
+    };
+    // Fills the password when the page now shows one; false while it does not.
+    const fillPasswordIfShown = async (deadline?: number) => {
+      const origin = originOf(target.pageURL());
+      if (origin !== target.approvedOrigin || !item.origins.includes(origin)) {
+        throw new FillRefused(`The sign-in moved to ${origin}, not the approved ${target.approvedOrigin}; the password was not filled`, "origin changed");
+      }
+      let roles: Partial<Record<VaultField, number>> | undefined;
+      let top: Frame | undefined;
+      try {
+        top = (await frames(target.cdp))[0];
+        roles = await evaluate<Partial<Record<VaultField, number>>>(target.cdp, top.id, FIND);
+      } catch {
+        // The next page is still loading.
+      }
+      if (!top || roles?.password === undefined || originOf(top.url) !== origin) return false;
+      // A password that shows up after the wait is over is left to the agent.
+      if (deadline !== undefined && now() > deadline) return false;
+      cancelled();
+      if (!(await evaluate<boolean>(target.cdp, top.id, focusField(roles.password)))) {
+        throw new FillRefused("Could not focus the password field", "focus failed");
+      }
+      await fillFocused(target, item, "password");
+      return true;
+    };
+    // Pin the username field before FIND rebuilds the field list. A document
+    // replaced since the username went in has nothing to pin, but may already
+    // show the password.
+    if (!(await evaluate<boolean>(target.cdp, frameId, pinUsername(username)))) {
+      cancelled();
+      if (await fillPasswordIfShown()) return { filled: [...filled, "password" as const], advanced: false };
+      return { filled, advanced: false, awaiting: "password" };
+    }
+    // Typing the username may have revealed the password already; then the
+    // button on screen is the final Sign in, which stays with the agent.
+    cancelled();
+    if (await fillPasswordIfShown()) return { filled: [...filled, "password" as const], advanced: false };
+    cancelled();
+    const advanced = await evaluate<boolean | "password">(target.cdp, frameId, advanceFrom);
+    if (advanced === "password") {
+      // The password showed up after the check above; fill it, press nothing.
+      cancelled();
+      if (await fillPasswordIfShown()) return { filled: [...filled, "password" as const], advanced: false };
+    }
+    if (advanced !== true) return { filled, advanced: false, awaiting: "password" };
+    const deadline = now() + PASSWORD_STEP_TIMEOUT_MS;
+    for (;;) {
+      cancelled();
+      const shown = await fillPasswordIfShown(deadline);
+      if (shown) return { filled: [...filled, "password" as const], advanced: true };
+      const left = deadline - now();
+      if (left <= 0) return { filled, advanced: true, awaiting: "password" };
+      await sleep(Math.min(PASSWORD_STEP_POLL_MS, left));
+    }
+  };
+
   /** Refuses when `login <origin>` was asked for and the page is elsewhere. */
   const checkRequestedOrigin = (target: FillTarget) => {
     if (!target.requestedOrigin) return;
@@ -485,6 +618,9 @@ export function createCredentialFiller(options: { store: VaultStore; now?: () =>
           }
           await fillFocused(target, item, role);
           filled.push(role);
+        }
+        if (planned.length === 1 && planned[0] === "username") {
+          return { ...(await passwordStep(target, item, topFrame.id, roles.username!)), itemId: item.id, origin: originOf(target.pageURL()), value: SECRET_MASK };
         }
         return { filled, itemId: item.id, origin: originOf(target.pageURL()), value: SECRET_MASK };
       });
