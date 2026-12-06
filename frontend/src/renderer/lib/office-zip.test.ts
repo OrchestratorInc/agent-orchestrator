@@ -200,6 +200,18 @@ describe("cutWordDocument", () => {
 		const inner = `<w:document xmlns:w="w"><w:body>${paragraph("first")}<w:p><w:pPr>${settings}</w:pPr>${"x".repeat(1_000)}</w:p></w:body></w:document>`;
 		expect(cutWordDocument(inner, inner.length - 500)).toBe(`<w:document xmlns:w="w"><w:body>${paragraph("first")}</w:body></w:document>`);
 	});
+
+	it("measures the room in bytes of UTF-8, not characters", () => {
+		const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
+		const two = document(paragraph("日".repeat(100)) + paragraph("😀".repeat(100)));
+		const xml = document(paragraph("日".repeat(100)) + paragraph("😀".repeat(100)) + paragraph("語".repeat(100)));
+		expect(cutWordDocument(xml, bytes(xml))).toBeUndefined();
+		expect(cutWordDocument(xml, bytes(xml) - 1)).toBe(two);
+		expect(cutWordDocument(xml, bytes(two))).toBe(two);
+		expect(cutWordDocument(xml, bytes(two) - 1)).toBe(document(paragraph("日".repeat(100))));
+		// In characters the whole document is shorter than the room.
+		expect(xml.length).toBeLessThan(bytes(two) - 1);
+	});
 });
 
 describe("prepareOffice", () => {
@@ -225,5 +237,53 @@ describe("prepareOffice", () => {
 	it("says a Word document is too large when its other text fills the room", async () => {
 		const bytes = await archive({ "word/document.xml": "<w:document><w:body/></w:document>" });
 		await expect(prepareOffice(bytes, "docx", { oversized: [], xml: WORD_XML + 100 })).rejects.toBeInstanceOf(OfficeTooLargeError);
+	});
+
+	const encoded = (text: string) => new TextEncoder().encode(text).byteLength;
+	const longDocument = (text: string) =>
+		`<w:document xmlns:w="w"><w:body>${Array.from({ length: 2_000 }, () => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join("")}</w:body></w:document>`;
+	const rels = (type: string, target: string) =>
+		`<?xml version="1.0"?><Relationships xmlns="r"><!-- <Relationship Type="${type}" Target="word/comment.xml"/> --><Relationship Id="rId1" Type="${type}" Target="${target}"/></Relationships>`;
+	const officeDocument = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+
+	it("cuts a long document in a script of several bytes a character to its start", async () => {
+		// 12 MB of text in 4 M characters, with 1 MB of other text.
+		const xml = longDocument("日".repeat(2_000));
+		const styles = "<w:styles/>".padEnd(1_000_000, " ");
+		const bytes = await archive({ "word/document.xml": xml, "word/styles.xml": styles });
+		const prepared = await prepareOffice(bytes, "docx", { oversized: [], xml: encoded(xml) + styles.length });
+		expect(prepared.cut).toBe(true);
+		const cut = await (await JSZip.loadAsync(prepared.bytes)).file("word/document.xml")!.async("string");
+		expect(encoded(cut)).toBeLessThanOrEqual(WORD_XML - styles.length);
+		expect(encoded(cut)).toBeGreaterThan(WORD_XML - styles.length - 7_000);
+	});
+
+	it("cuts the main document its relationship names", async () => {
+		const xml = longDocument("x".repeat(5_000));
+		const bytes = await archive({ "_rels/.rels": rels(officeDocument, "/word/document2.xml"), "word/document2.xml": xml, "word/comment.xml": "<w:comments/>" });
+		const prepared = await prepareOffice(bytes, "docx", { oversized: [], xml: xml.length });
+		expect(prepared.cut).toBe(true);
+		const zip = await JSZip.loadAsync(prepared.bytes);
+		expect(encoded(await zip.file("word/document2.xml")!.async("string"))).toBeLessThanOrEqual(WORD_XML);
+		expect(zip.file("word/document.xml")).toBeNull();
+		expect(await zip.file("word/comment.xml")!.async("string")).toBe("<w:comments/>");
+	});
+
+	it("says a long document is too large when its main part cannot be found or cut", async () => {
+		const xml = longDocument("x".repeat(5_000));
+		const check = { oversized: [], xml: xml.length };
+		const missing = await archive({ "_rels/.rels": rels(officeDocument, "word/missing.xml"), "word/document.xml": xml });
+		await expect(prepareOffice(missing, "docx", check)).rejects.toBeInstanceOf(OfficeTooLargeError);
+		const untargeted = await archive({ "_rels/.rels": rels(officeDocument, "word/document.xml").replace(' Target="word/document.xml"', ""), "word/document.xml": xml });
+		await expect(prepareOffice(untargeted, "docx", check)).rejects.toBeInstanceOf(OfficeTooLargeError);
+		const bodiless = await archive({ "word/document.xml": "<w:document>".padEnd(1_000, " ") });
+		await expect(prepareOffice(bodiless, "docx", { oversized: [], xml: WORD_XML + 100 })).rejects.toBeInstanceOf(OfficeTooLargeError);
+	});
+
+	it("takes Word's usual part when the relationship is spelled another way, as docx-preview does", async () => {
+		const xml = longDocument("x".repeat(5_000));
+		const strict = "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument";
+		const bytes = await archive({ "_rels/.rels": rels(strict, "word/other.xml"), "word/document.xml": xml });
+		expect((await prepareOffice(bytes, "docx", { oversized: [], xml: xml.length })).cut).toBe(true);
 	});
 });

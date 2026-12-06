@@ -210,13 +210,49 @@ export async function checkOfficeZip(bytes: Uint8Array, limits: OfficeZipLimits)
 /** A transparent pixel, in place of a picture too large to show. */
 const BLANK_PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="), (character) => character.charCodeAt(0));
 
+/** Whether the UTF-16 code unit at `index` starts a pair that UTF-8 writes as one four-byte character. */
+function startsPair(text: string, index: number, to: number): boolean {
+	const code = text.charCodeAt(index);
+	return code >= 0xd800 && code < 0xdc00 && index + 1 < to && (text.charCodeAt(index + 1) & 0xfc00) === 0xdc00;
+}
+
+/** The bytes of `text`, from `from` to `to`, in UTF-8. A lone surrogate takes three, as TextEncoder writes it. */
+function utf8Length(text: string, from = 0, to = text.length): number {
+	let bytes = 0;
+	for (let index = from; index < to; index += 1) {
+		const code = text.charCodeAt(index);
+		if (code < 0x80) bytes += 1;
+		else if (code < 0x800) bytes += 2;
+		else if (startsPair(text, index, to)) {
+			bytes += 4;
+			index += 1;
+		} else bytes += 3;
+	}
+	return bytes;
+}
+
+/** Where the longest start of `text`, up to `to`, that fits in `bytes` of UTF-8 ends. */
+function utf8End(text: string, bytes: number, to: number): number {
+	let used = 0;
+	let index = 0;
+	while (index < to) {
+		const code = text.charCodeAt(index);
+		const pair = startsPair(text, index, to);
+		const size = code < 0x80 ? 1 : code < 0x800 ? 2 : pair ? 4 : 3;
+		if (used + size > bytes) break;
+		used += size;
+		index += pair ? 2 : 1;
+	}
+	return index;
+}
+
 /**
  * A Word document's XML with its body cut after the last whole block (a
- * paragraph, table or the like) that fits in `room` characters, keeping its
- * page settings. Undefined when it fits, or when its body cannot be found.
+ * paragraph, table or the like) that fits in `room` bytes of UTF-8, keeping
+ * its page settings. Undefined when it fits, or when its body cannot be found.
  */
 export function cutWordDocument(xml: string, room: number): string | undefined {
-	if (xml.length <= room) return undefined;
+	if (utf8Length(xml) <= room) return undefined;
 	const open = /<([\w.-]+:)?body\b[^>]*>/.exec(xml);
 	if (!open) return undefined;
 	const prefix = open[1] ?? "";
@@ -252,11 +288,39 @@ export function cutWordDocument(xml: string, room: number): string | undefined {
 	for (const block of blocks(close)) last = block;
 	const settings = last && last.name === `${prefix}sectPr` && xml.slice(last.end, close).trim() === "" ? xml.slice(last.at, close) : "";
 	const end = settings && last ? last.at : close;
-	const limit = Math.min(end, room - (xml.length - close) - settings.length);
+	const limit = utf8End(xml, room - utf8Length(xml, close) - utf8Length(settings), end);
 	// The last place, up to the limit, between two of the body's own blocks.
 	let boundary = start;
 	for (const block of blocks(limit)) boundary = block.end;
 	return xml.slice(0, boundary) + settings + xml.slice(close);
+}
+
+const OFFICE_DOCUMENT = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+
+/** An attribute's text with XML's character references read. */
+function xmlText(value: string): string {
+	const named: Record<string, string> = { amp: "&", apos: "'", gt: ">", lt: "<", quot: '"' };
+	return value.replace(/&(?:#x([\da-fA-F]+)|#(\d+)|(amp|apos|gt|lt|quot));/g, (reference, hex?: string, decimal?: string, name?: string) => {
+		if (name) return named[name];
+		const code = hex ? Number.parseInt(hex, 16) : Number(decimal);
+		return code <= 0x10ffff ? String.fromCodePoint(code) : reference;
+	});
+}
+
+/**
+ * The target of the main document in a package's `_rels/.rels`, as
+ * docx-preview takes it: the first relationship typed exactly officeDocument
+ * (it reads no other spelling), else Word's usual part. Undefined when that
+ * relationship has no target.
+ */
+function mainDocumentTarget(rels: string | undefined): string | undefined {
+	const attribute = (tag: string, name: string) => {
+		const match = new RegExp(`\\s(?:[\\w.-]+:)?${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag);
+		return match ? xmlText(match[1] ?? match[2]) : undefined;
+	};
+	const tags = (rels ?? "").replace(/<!--[\s\S]*?-->/g, "").match(/<(?:[\w.-]+:)?Relationship\b[^<>]*>/g) ?? [];
+	const relationship = tags.find((tag) => attribute(tag, "Type") === OFFICE_DOCUMENT);
+	return relationship ? attribute(relationship, "Target") : "word/document.xml";
 }
 
 /** The archive prepared to draw, and whether its document was cut. */
@@ -281,17 +345,26 @@ export async function prepareOffice(bytes: Uint8Array, kind: OfficeKind, check: 
 	}
 	let cut = false;
 	if (longWord) {
-		const document = zip.file("word/document.xml");
-		if (document) {
-			const xml = await document.async("string");
-			// The rest of the text is drawn too: headers, notes and comments.
-			const room = WORD_XML - (check.xml - xml.length);
-			if (room <= 0) throw new OfficeTooLargeError();
-			const shorter = cutWordDocument(xml, room);
-			if (shorter !== undefined) {
-				zip.file("word/document.xml", shorter);
-				cut = true;
-			}
+		// The part docx-preview draws as the document, found as it finds it. Left
+		// uncut, a long one would be drawn whole.
+		const target = mainDocumentTarget(await zip.file("_rels/.rels")?.async("string"));
+		const path = target?.startsWith("/") ? target.slice(1) : target;
+		const named = (name: string) => (Object.hasOwn(zip.files, name) ? zip.files[name] : undefined);
+		const document = path === undefined ? undefined : (named(path) ?? named(path.replaceAll("/", "\\")));
+		if (!document || document.dir) throw new OfficeTooLargeError();
+		const raw = await document.async("uint8array");
+		const xml = new TextDecoder("utf-8", { ignoreBOM: true }).decode(raw);
+		// The rest of the text is drawn too: headers, notes and comments. Both
+		// sides are bytes, as checkOfficeZip counts them.
+		const room = WORD_XML - (check.xml - raw.byteLength);
+		if (room <= 0) throw new OfficeTooLargeError();
+		const shorter = cutWordDocument(xml, room);
+		if (shorter !== undefined) {
+			zip.file(document.name, shorter);
+			cut = true;
+		} else if (utf8Length(xml) > room) {
+			// Its body could not be found, so it cannot be cut.
+			throw new OfficeTooLargeError();
 		}
 	}
 	return { bytes: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }), cut };
