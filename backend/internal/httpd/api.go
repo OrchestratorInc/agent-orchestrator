@@ -260,7 +260,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		projects: &controllers.ProjectsController{
 			Mgr: deps.Projects,
 		},
-		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks},
+		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks, HostID: deps.HostID},
 		sessions: &controllers.SessionsController{
 			Svc:                      deps.Sessions,
 			Projects:                 deps.Projects,
@@ -278,6 +278,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
 			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
 			AgentBrowserToken:        cfg.AgentBrowserToken,
+			HostID:                   deps.HostID,
 		},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
@@ -290,7 +291,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		attention:     &controllers.AttentionController{Tracker: deps.Attention},
 		imports:       &controllers.ImportController{Svc: deps.Import},
 		sessionImport: &controllers.SessionImportController{Svc: deps.SessionImport},
-		sessionMoves:  &controllers.SessionMovesController{Svc: deps.SessionMoves},
+		sessionMoves:  &controllers.SessionMovesController{Svc: deps.SessionMoves, HostID: deps.HostID},
 		fs:            &controllers.FSController{Svc: deps.Directories},
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
 		bots:          &controllers.BotsController{Svc: deps.Bots},

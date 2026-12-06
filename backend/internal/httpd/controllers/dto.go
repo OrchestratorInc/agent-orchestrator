@@ -609,6 +609,7 @@ type WorkspaceTreeEntry struct {
 // fields are json:"-"; these curated fields are what serialize.
 type SessionView struct {
 	domain.Session
+	URL    string `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Branch string `json:"branch,omitempty"`
 	// TerminalGeneration is an opaque renderer fence. A restarted controller
 	// may deliberately reuse its terminal handle; clients must still discard the
@@ -1595,6 +1596,7 @@ type SendSessionMessageRequest struct {
 type SendSessionMessageResponse struct {
 	OK        bool             `json:"ok"`
 	SessionID domain.SessionID `json:"sessionId"`
+	URL       string           `json:"url,omitempty" description:"Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it."`
 	Message   string           `json:"message"`
 }
 
@@ -5390,6 +5392,7 @@ type ForkSessionRequest struct {
 // ForkSessionResponse is the body of POST /sessions/{sessionId}/fork.
 type ForkSessionResponse struct {
 	SessionID   domain.SessionID `json:"sessionId"`
+	URL         string           `json:"url,omitempty" description:"Web address that opens the new session in the Orchestrator app on a computer or phone, or offers to install it."`
 	DisplayName string           `json:"displayName"`
 }
 

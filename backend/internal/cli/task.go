@@ -85,6 +85,7 @@ type taskResult struct {
 	Status     string   `json:"status"`
 	TaskID     string   `json:"taskId"`
 	SessionIDs []string `json:"sessionIds"`
+	URL        string   `json:"url,omitempty"`
 	Reason     string   `json:"reason"`
 	Fix        string   `json:"fix"`
 	// phase is the reading behind Status (not printed), so `start --wait`
@@ -408,6 +409,9 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 	}
 	out := cmd.OutOrStdout()
 	if asJSON {
+		if res.sess != nil {
+			res.URL = res.sess.URL
+		}
 		if err := writeJSON(out, res); err != nil {
 			return err
 		}
@@ -679,14 +683,14 @@ func (c *commandContext) createTask(ctx context.Context, project projectDetails,
 			}
 			return taskResult{Status: taskStatusStarting, TaskID: id.String(), SessionIDs: sessions, waitTimedOut: true,
 				Reason: fmt.Sprintf("the brief was typed into orchestrator %s's terminal, but the agent did not submit it (%s); it was delivered, so do not start the task again", orchestratorID, err.Error()),
-				Fix:    fix}
+				Fix:    fix, sess: &sess}
 		}
 		if err != nil && !errors.As(err, &apiErr) {
 			// The daemon may have taken the brief before the reply was lost, and
 			// this send has no client id to retry it with safely.
 			return taskResult{Status: taskStatusStarting, TaskID: id.String(), SessionIDs: sessions, waitTimedOut: true,
 				Reason: fmt.Sprintf("could not confirm that orchestrator %s received the task: %s; it may have, so do not start it again", orchestratorID, err.Error()),
-				Fix:    fmt.Sprintf("check `ao session history %s` (or follow it with `ao task wait %s`) before starting the task again", orchestratorID, id)}
+				Fix:    fmt.Sprintf("check `ao session history %s` (or follow it with `ao task wait %s`) before starting the task again", orchestratorID, id), sess: &sess}
 		}
 		if err != nil {
 			return c.taskAPIFailure(ctx, sessions, sess.Harness, "send task to orchestrator", err)
@@ -826,6 +830,7 @@ func (c *commandContext) signInFix(ctx context.Context, agent string) string {
 // taskSession is the part of GET /sessions/{id} a task status needs.
 type taskSession struct {
 	ID             string    `json:"id"`
+	URL            string    `json:"url"`
 	CreatedAt      time.Time `json:"createdAt"`
 	Harness        string    `json:"harness"`
 	Model          string    `json:"model"`
