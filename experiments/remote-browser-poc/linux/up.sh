@@ -7,25 +7,43 @@ set -euo pipefail
 cd "$(dirname "$0")"
 NAME=${NAME:-rbpoc}; PORT=${PORT:-8080}
 [ -s /tmp/rbpoc-token ] || (umask 077; openssl rand -hex 24 > /tmp/rbpoc-token)
-free_mb=$(df -k / | tail -1 | awk '{print int($4/1024)}')
-if [ "$free_mb" -lt 500 ]; then echo "refusing to build: only ${free_mb} MB free on /" >&2; exit 3; fi
+free_mb=$(df -Pk . | tail -1 | awk '{print int($4/1024)}')
+if [ "$free_mb" -lt 500 ]; then echo "refusing to build: only ${free_mb} MB free in the build directory" >&2; exit 3; fi
 # Builds, downloads and lookups run before the old container is removed, so a failure
 # leaves it running. Docker names its architecture as Go does (arm64, amd64);
 # agent-browser names it as Node does (x64).
 arch=$(docker version -f '{{.Server.Arch}}')
 target=linux-${arch/amd64/x64}
-# The service lives in the cloud module. GOWORK=off: outside the workspace the
-# build needs only the modules rbhost imports, not the backend's.
-(cd ../../cloud && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -o ../experiments/remote-browser-poc/dist/rbhost ./cmd/rbhost)
+dist="$PWD/dist"
+mkdir -p "$dist"
+sha256() { openssl dgst -sha256 -r "$1" 2>/dev/null | cut -d' ' -f1; }
+# Public checkouts build the last public service, pinned by commit and archive
+# digest. A checkout containing cloud/ keeps building its local service.
+src=../../../cloud
+if [ ! -d "$src/cmd/rbhost" ]; then
+  commit=$(node -p 'require("../rbhost-source.json").commit')
+  digest=$(node -p 'require("../rbhost-source.json").sha256')
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  archive="$dist/rbhost-source-$commit.tar.gz"
+  if [ "$(sha256 "$archive")" != "$digest" ]; then
+    curl -fsSL "https://codeload.github.com/OrchestratorInc/agent-orchestrator/tar.gz/$commit" -o "$tmp/source.tar.gz"
+    [ "$(sha256 "$tmp/source.tar.gz")" = "$digest" ] || { echo "rbhost source checksum mismatch" >&2; exit 1; }
+    mv "$tmp/source.tar.gz" "$archive"
+  fi
+  prefix="agent-orchestrator-$commit/cloud"
+  tar -xzf "$archive" -C "$tmp" "$prefix/cmd/rbhost" "$prefix/internal/agentbrowser/host" "$prefix/go.mod" "$prefix/go.sum"
+  src="$tmp/$prefix"
+fi
+(cd "$src" && GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -mod=readonly -o "$dist/rbhost" ./cmd/rbhost)
 # agent-browser is the build AO ships: the version, release URL and sha256 pins come
 # from the desktop's fetch script. A file that already has the pinned hash is kept.
 # ponytail: sed reads that script's layout and fails loudly if it changes; move the
 # pins to a JSON file both scripts read if that happens often.
-pins=../../frontend/scripts/prepare-agent-browser.mjs
+pins=../../../frontend/scripts/prepare-agent-browser.mjs
 pin=$(sed -n "/\"$target\": {/,/}/p" "$pins")
 sha=$(sed -n 's/.*sha256: "\([0-9a-f]*\)".*/\1/p' <<<"$pin")
 [ -n "$sha" ] || { echo "no agent-browser build for $target in $pins" >&2; exit 1; }
-sha256() { openssl dgst -sha256 -r "$1" 2>/dev/null | cut -d' ' -f1; }
 if [ "$(sha256 dist/agent-browser)" != "$sha" ]; then
   version=$(sed -n 's/^const VERSION = "\([^"]*\)".*/\1/p' "$pins")
   base=$(sed -n "s/^const RELEASE_BASE = \`\([^\`]*\)\`.*/\1/p" "$pins")
