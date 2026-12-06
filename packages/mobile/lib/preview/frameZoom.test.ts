@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampZoom, liftAboveKeyboard, MAX_FRAME_ZOOM, panZoom, pinchZoom, readingZoom, toggleZoom, unzoomed, unzoomPoint } from "./frameZoom";
+import { clampZoom, liftAboveKeyboard, readingTopLeft, MAX_FRAME_ZOOM, panZoom, pinchZoom, readingZoom, toggleZoom, unzoomed, unzoomPoint } from "./frameZoom";
 
 const size = { width: 400, height: 600 };
 
@@ -83,5 +83,23 @@ describe("reading the page on a phone", () => {
 		const lifted = liftAboveKeyboard(zoom, { x: 200, y: 500 }, pane, 300, 16);
 		expect(350 + lifted.y + 2.8 * (500 - 350)).toBeLessThanOrEqual(700 - 300 - 16 + 0.001);
 		expect(liftAboveKeyboard(unzoomed, { x: 200, y: 500 }, pane, 300, 16)).toEqual(unzoomed);
+	});
+});
+
+describe("opening a page", () => {
+	it("starts at the reading zoom with the page's top-left corner in the pane's top-left", () => {
+		const pane = { width: 400, height: 700 };
+		// Fitted 400×250 strip, letterboxed at top 225.
+		const frame = { left: 0, top: 225, width: 400, height: 250 };
+		const zoom = readingTopLeft(pane, frame, 2.8);
+		expect(zoom.scale).toBeCloseTo(2.8);
+		// The frame's top-left corner is drawn at the pane's top-left.
+		const centreX = 200, centreY = 350;
+		expect(centreX + zoom.x + zoom.scale * (frame.left - centreX)).toBeCloseTo(0);
+		expect(centreY + zoom.y + zoom.scale * (frame.top - centreY)).toBeCloseTo(0);
+	});
+
+	it("a page that already fills the pane opens at fit", () => {
+		expect(readingTopLeft({ width: 400, height: 700 }, { left: 0, top: 0, width: 400, height: 700 }, 1)).toEqual(unzoomed);
 	});
 });

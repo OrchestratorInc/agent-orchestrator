@@ -20,7 +20,7 @@ import { Button, EmptyState } from "../ui";
 import { useReducedMotion } from "../useReducedMotion";
 import { useToast } from "../useToast";
 import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, type BrowserControls, type BrowserTab } from "./browserControls";
-import { FRAME_ZOOM_SNAP, liftAboveKeyboard, panZoom, pinchZoom, readingZoom, toggleZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
+import { FRAME_ZOOM_SNAP, liftAboveKeyboard, panZoom, pinchZoom, readingTopLeft, readingZoom, toggleZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
 
@@ -329,6 +329,20 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		zoomX.value = 0;
 		zoomY.value = 0;
 	}, [pageURL, sessionID, zoomScale, zoomX, zoomY]);
+	// A page opens readable: at the reading zoom with its top-left (logo,
+	// navigation, a sign-in or search field) in view, once per page, as soon as
+	// its first frame and the pane's size are known. Fit, the whole page as a
+	// thin strip, is a double-tap or a pinch away.
+	const openedAt = useRef<string | null>(null);
+	const pageKey = `${sessionID}|${pageURL ?? ""}`;
+	useEffect(() => {
+		if (!frameURI || viewportSize.width <= 1 || openedAt.current === pageKey) return;
+		openedAt.current = pageKey;
+		const start = readingTopLeft(viewportSize, frameRect, readingZoom(viewportSize, { width: frameRect.width, height: frameRect.height }));
+		zoomScale.value = start.scale;
+		zoomX.value = start.x;
+		zoomY.value = start.y;
+	}, [frameRect, frameURI, pageKey, viewportSize, zoomScale, zoomX, zoomY]);
 	// The keyboard opening for a field the person tapped: a zoomed page moves so
 	// that spot stays in sight above it.
 	useEffect(() => {

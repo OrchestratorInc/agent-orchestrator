@@ -184,6 +184,11 @@ async function open(state: BrowserLiveState = page) {
 }
 
 /** A 1280×800 frame in a 390×600 viewport: fitted 390×243.75 at the top of 178.125. */
+/** Pages open at the reading zoom; a double-tap goes to fit, the whole page. */
+async function toFit() {
+	await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
+}
+
 async function showFrame() {
 	await act(async () => {
 		nodes("View").find((node) => typeof node.props.onLayout === "function")!.props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
@@ -473,6 +478,7 @@ describe("live browser gestures", () => {
 		await render();
 		await open();
 		await showFrame();
+		await toFit();
 		await act(async () => gesture("tap").onEnd({ x: 195, y: 300 }, true));
 		await act(async () => gesture("tap").onEnd({ x: 195, y: 20 }, true));
 		await act(async () => gesture("tap").onEnd({ x: 195, y: 300 }, false));
@@ -486,6 +492,7 @@ describe("live browser gestures", () => {
 		await render();
 		await open();
 		await showFrame();
+		await toFit();
 		const fitted = 390 / 1280;
 		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -30 }));
 		expect(sent()).toEqual([{ type: "input", payload: { kind: "wheel", deltaX: 0, deltaY: -30 / fitted } }]);
@@ -512,6 +519,7 @@ describe("reading a desktop page on the phone", () => {
 		await render();
 		await open();
 		await showFrame();
+		await toFit();
 		await act(async () => gesture("tap").onEnd({ x: 100, y: 250 }, true));
 		const atFit = sent()[0];
 		client().sent.length = 0;
@@ -537,20 +545,33 @@ describe("reading a desktop page on the phone", () => {
 		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
 	});
 
-	it("a new page starts whole: navigating resets the zoom", async () => {
+	it("a page opens readable, zoomed to its top-left, and so does the next page after navigating", async () => {
 		await render();
 		await open();
 		await showFrame();
-		await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
-		await open({ ...page, url: "http://localhost:3000/other" });
+		// No gesture yet: a tap near the pane's top-left lands near the page's top-left.
+		await act(async () => gesture("tap").onEnd({ x: 10, y: 10 }, true));
+		const first = sent()[0] as { payload: { x: number; y: number } };
+		expect(first.payload.x).toBeLessThan(0.05);
+		expect(first.payload.y).toBeLessThan(0.05);
+		// Zoomed in, a drag pans instead of scrolling.
+		client().sent.length = 0;
 		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -10 }));
-		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
+		expect(sent()).toEqual([]);
+		// Go to fit, then navigate: the next page opens readable again.
+		await toFit();
+		await open({ ...page, url: "http://localhost:3000/other" });
+		await showFrame();
+		client().sent.length = 0;
+		await act(async () => gesture("tap").onEnd({ x: 10, y: 10 }, true));
+		expect((sent()[0] as { payload: { x: number } }).payload.x).toBeLessThan(0.05);
 	});
 
 	it("when the keyboard opens for a tapped field, a zoomed view moves it above the keyboard", async () => {
 		await render();
 		await open();
 		await showFrame();
+		await toFit();
 		await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
 		await act(async () => gesture("tap").onEnd({ x: 195, y: 400 }, true));
 		const before = sent().at(-1);
