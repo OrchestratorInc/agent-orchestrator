@@ -353,7 +353,7 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 				return sessionResponse{Session: dto}, nil
 			}
 		}
-		if !page.HasOlder || page.NextBefore <= 0 {
+		if sent, _ := strconv.ParseInt(query.Get("before"), 10, 64); !page.HasOlder || page.NextBefore <= 0 || page.NextBefore >= sent {
 			break
 		}
 		query.Set("before", strconv.FormatInt(page.NextBefore, 10))
