@@ -25,6 +25,7 @@ import { TrayRuntime } from "../components/TrayRuntime";
 import { SharedWithYouNotifier } from "../components/teams/SharedWithYouNotifier";
 import { NewTaskNavigator } from "../components/NewTaskNavigator";
 import { FirstRunOnboarding } from "../components/onboarding/FirstRunOnboarding";
+import { ProjectClickOrchestratorNotice } from "../components/ProjectClickOrchestratorNotice";
 import { BotOnboarding } from "../components/bots/BotOnboarding";
 import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type ProjectDefaults } from "../lib/project-defaults";
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
@@ -36,6 +37,7 @@ import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
 import { KeyboardShortcutsDialog } from "../components/KeyboardShortcutsDialog";
 import { QuitConfirmDialog } from "../components/QuitConfirmDialog";
+import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 import { ExitFeedbackPrompt } from "../components/ExitFeedbackPrompt";
 import { PageTopbar } from "../components/PageTopbar";
 import { SessionTopbarProvider } from "../components/SessionTopbarPortal";
@@ -43,6 +45,8 @@ import { OrchestratorReplacementDialog } from "../components/OrchestratorReplace
 import { RestartToUpdateDialog } from "../components/RestartToUpdateDialog";
 import { SessionImportDialog } from "../components/SessionImportDialog";
 import { MoveSessionDialog } from "../components/MoveSessionDialog";
+import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSuggestionsHost";
+import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
@@ -73,6 +77,7 @@ import { refreshDaemonStatus } from "../lib/daemon-status";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { addRendererExceptionStep, captureRendererEvent, captureRendererException } from "../lib/telemetry";
 import { captureProjectAddFailed } from "../lib/project-lifecycle-telemetry";
+import { noteUpgradeSource } from "../lib/cloud-telemetry";
 import { reportOnboardingProjectAdded } from "../lib/onboarding-telemetry";
 import { ShellProvider } from "../lib/shell-context";
 import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
@@ -92,7 +97,8 @@ import {
 	hidesShellTopbar,
 } from "../lib/platform";
 import { sidebarIsVisible, sidebarOccupiesLayout, useUiStore } from "../stores/ui-store";
-import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
+import { useFollowSystemTheme } from "../hooks/useFollowSystemTheme";
+import { CLOUD_PROJECT_KIND, CLOUD_STANDALONE_WORKSPACE_ID, newestActiveOrchestrator, isScratchpadWorkspace, sessionIsActive, sessionLastMessageTimestamp, STANDALONE_WORKSPACE_ID, toProjectKind, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import type { components } from "../../api/schema";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "../lib/session-links";
 import { useAgentInventoryTelemetry, useSetupCheckedTelemetry } from "../hooks/useAgentInventoryTelemetry";
@@ -489,7 +495,6 @@ function ShellLayout() {
 	const sidebarDragStripRef = useRef<HTMLDivElement>(null);
 	const centerPaneRef = useRef<HTMLDivElement>(null);
 	const prefersReducedMotion = useReducedMotion();
-	const themePreference = useUiStore((state) => state.themePreference);
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
 	const themeStyle = useUiStore((state) => state.themeStyle);
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
@@ -513,7 +518,6 @@ function ShellLayout() {
 	// sidebar first applies its saved width, so measure the sidebar instead
 	// (see the effect after `isStartupLoading`).
 	const [sidebarWidthPx, setSidebarWidthPx] = useState<number | null>(null);
-	const syncSystemTheme = useUiStore((state) => state.syncSystemTheme);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
 	const requestCreateProjectFromPath = useUiStore((state) => state.requestCreateProjectFromPath);
@@ -1422,7 +1426,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			if (color) void aoBridge.theme?.setWindowBackground(color);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [resolvedTheme, themeStyle, windowTranslucent]);
+	}, [resolvedTheme, themeStyle, windowTranslucent, newDesktopUi]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
@@ -1431,16 +1435,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		applyNewDesktopUi(newDesktopUi);
 	}, [newDesktopUi]);
 
-	// Follow OS appearance while the user keeps Theme on System — updates
-	// resolvedTheme (and thus React consumers) without writing light/dark to storage.
-	useEffect(() => {
-		if (themePreference !== "system") return;
-
-		const mediaQuery = window.matchMedia("(prefers-color-scheme: light)");
-		const handleChange = () => syncSystemTheme();
-		mediaQuery.addEventListener("change", handleChange);
-		return () => mediaQuery.removeEventListener("change", handleChange);
-	}, [themePreference, syncSystemTheme]);
+	useFollowSystemTheme();
 
 	// These arrive from the main process (see main/app-shortcuts.ts) so they also
 	// fire while xterm or a native Browser view holds focus.
@@ -1510,6 +1505,12 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(
 		() =>
 			aoBridge.app.onQuitConfirmRequest(({ keepsRunning }) => {
+				// Edited Cloud files ask Save, Discard or Cancel in place of "Quit AO?".
+				const unsavedFiles = unsavedFileQuitGuard();
+				if (unsavedFiles) {
+					void unsavedFiles().then((proceed) => aoBridge.app.resolveQuitConfirm(proceed), () => aoBridge.app.resolveQuitConfirm(false));
+					return;
+				}
 				setQuitKeepsRunning(keepsRunning);
 				setIsQuitConfirmOpen(true);
 			}),
@@ -1568,10 +1569,11 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// ao-app://billing (Stripe's return page) opens Upgrade only for a
 	// self-serve org; any other org has no plans and lands on general settings.
 	useEffect(
-		() => aoBridge.app.onOpenSettingsShortcut((section) =>
-			useUiStore.getState().openGlobalSettings(
-				section === "billing" && cachedCloudBillingMode(queryClient) === "self_serve" ? "billing" : undefined,
-			)),
+		() => aoBridge.app.onOpenSettingsShortcut((section) => {
+			const billing = section === "billing" && cachedCloudBillingMode(queryClient) === "self_serve";
+			if (billing) noteUpgradeSource("checkout_return");
+			useUiStore.getState().openGlobalSettings(billing ? "billing" : undefined);
+		}),
 		[queryClient],
 	);
 
@@ -1614,23 +1616,18 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 			// a local and a remote project can share an id, and the workspace
 			// supplies the hostId for the route and artifact requests.
 			const resolvedLocal = target ? resolveSessionLink(link, workspaces) : undefined;
-			const resolvedRemote = target ? resolveSessionLink(link, remoteWorkspaces) : undefined;
-			if (resolvedLocal && resolvedRemote) {
-				// Session ids are <project>-<n> per daemon, so a paired machine
-				// running the same repo can host a session with the same id. The
-				// URL carries no host, so honoring either side is a guess that
-				// can open the wrong session — refuse instead.
-				useUiStore.getState().showGlobalToast(t("deepLink.sessionAmbiguous"));
-				return;
-			}
+			const remoteHolders = target && !resolvedLocal
+				? remoteWorkspaces.flatMap((entry) => {
+					const session = entry.id === target.projectId ? entry.sessions.find((candidate) => candidate.id === target.sessionId) : undefined;
+					return session ? [{ entry, lastUsed: sessionLastMessageTimestamp(session) }] : [];
+				}).sort((a, b) => b.lastUsed - a.lastUsed)
+				: [];
+			const remoteWorkspace = remoteHolders[0]?.entry;
+			const resolvedRemote = remoteWorkspace ? resolveSessionLink(link, [remoteWorkspace]) : undefined;
 			const resolved = resolvedLocal ?? resolvedRemote;
 			const workspace = resolvedLocal
 				? workspaces.find((entry) => entry.id === resolvedLocal.projectId)
-				: resolvedRemote
-					// Hosts merge into one list and can share an id (standalone), so
-					// the workspace must be the one holding the resolved session.
-					? remoteWorkspaces.find((entry) => entry.id === resolvedRemote.projectId && entry.sessions.some((session) => session.id === resolvedRemote.sessionId))
-					: undefined;
+				: remoteWorkspace;
 			if (!resolved || !workspace) {
 				// A failed host query settles the gate with that host's projects
 				// holding empty session lists, so a miss on such a project is
@@ -1758,6 +1755,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				) : null}
 				<NewTaskNavigator />
 				<FirstRunOnboarding />
+				<ProjectClickOrchestratorNotice />
 				<BotOnboarding />
 				<FirstTaskFunnel />
 				<ArchiveModalHost />
@@ -1766,6 +1764,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
 				<MoveSessionDialog />
+				<CloudSuggestionsHost />
+				<LeaveShareDialog />
 				<UnfinishedMoves />
 				{quitConfirmDialog}
 				<KeyboardShortcutsDialog

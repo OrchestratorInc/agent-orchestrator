@@ -23,6 +23,11 @@ import (
 // the CLI reads it.
 const EnvComputerUse = "AO_COMPUTER_USE"
 
+// EnvCanvas is set to "1" on a chat session's `ao mcp` server when the design
+// canvas (Developer mode) was on as the session started; the server then
+// offers the canvas tools.
+const EnvCanvas = "AO_CANVAS"
+
 // EnvConnectorToken carries a session's connector token to an agent CLI and to the ao-mcp it starts.
 const EnvConnectorToken = "AO_CONNECTOR_TOKEN" // #nosec G101 -- the name of an environment variable, not a credential.
 
