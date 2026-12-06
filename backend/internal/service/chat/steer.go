@@ -414,8 +414,13 @@ func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (Promo
 	if err != nil {
 		return PromoteQueuedTurnResult{}, err
 	}
-	if sent.State == domain.TurnStateQueued {
+	switch sent.State {
+	case domain.TurnStateQueued:
 		return PromoteQueuedTurnResult{}, ErrNoActiveTurn
+	case domain.TurnStateFailed, domain.TurnStateCancelled:
+		// The drain settled this message instead of sending it, for example
+		// because its excerpt went stale, and may have sent the next one.
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s %s", ErrTurnNotQueued, turnID, sent.State)
 	}
 	return PromoteQueuedTurnResult{SourceTurnID: turnID, ProviderTurnID: sent.ProviderTurnID}, nil
 }

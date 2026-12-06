@@ -1032,6 +1032,83 @@ func TestPromoteQueuedTurnWithNothingRunningRefusesAnAutomationItem(t *testing.T
 	assertTurnStaysQueued(t, h, "ci failed")
 }
 
+// An automation item the user wrote, such as a relayed message, is theirs to send now.
+func TestPromoteQueuedTurnWithNothingRunningSendsAUserAuthoredAutomationItem(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	queued, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "relayed by me", ClientMessageID: "queued-relay",
+		Origin: domain.MessageOriginAutomation, AuthoredByUser: true,
+	})
+	if err != nil {
+		t.Fatalf("queue: %v", err)
+	}
+	failSteerHarnessTurn(t, h, provider)
+
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, queued.ID); err != nil {
+		t.Fatalf("PromoteQueuedTurn: %v", err)
+	}
+	if got := provider.sentTexts(); len(got) != 2 || got[1] != "relayed by me" {
+		t.Fatalf("provider received %v, want the relayed message as the next turn", got)
+	}
+}
+
+// If the drain fails the selected message instead of sending it, Send now
+// reports that rather than success.
+func TestPromoteQueuedTurnWithNothingRunningReportsAMessageThatFailedToStart(t *testing.T) {
+	var changed *changedExcerptStore
+	provider := newSteerRecorder()
+	h := newHarnessWithConversationAndStore(t, provider, func(st *store.Store) chatsvc.Store {
+		changed = &changedExcerptStore{Store: st, mode: "revision"}
+		return changed
+	})
+	ctx := context.Background()
+	send := func(msg ports.ChatUserMessage) domain.ConversationTurn {
+		t.Helper()
+		msg.ClientMessageID, msg.Origin = msg.Text, domain.MessageOriginHuman
+		turn, err := h.svc.Send(ctx, testSession, msg)
+		if err != nil {
+			t.Fatalf("send %q: %v", msg.Text, err)
+		}
+		return turn
+	}
+	seed := send(ports.ChatUserMessage{Text: "seed"})
+	provider.emit(
+		ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: seed.ProviderTurnID},
+		ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: seed.ProviderTurnID,
+			ProviderItemID: "source", Text: "Selected source text."},
+		ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: seed.ProviderTurnID,
+			TurnState: domain.TurnStateCompleted},
+	)
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Messages) == 2 && s.Turns[0].State == domain.TurnStateCompleted
+	})
+	source := snapshot.Messages[1]
+	active := send(ports.ChatUserMessage{Text: "active"})
+	stale := send(ports.ChatUserMessage{Text: "stale excerpt", Excerpts: []ports.ChatExcerptReference{{
+		ConversationID: h.ctrl.ConversationID(), MessageID: source.ID,
+		Revision: source.Revision, Text: "Selected source",
+	}}})
+	changed.changed.Store(true)
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted,
+		ProviderTurnID: active.ProviderTurnID, TurnState: domain.TurnStateFailed})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["active"] == domain.TurnStateFailed
+	})
+	assertTurnStaysQueued(t, h, "stale excerpt")
+
+	_, err := h.svc.PromoteQueuedTurn(ctx, testSession, stale.ID)
+	if !errors.Is(err, chatsvc.ErrTurnNotQueued) {
+		t.Fatalf("promotion error = %v, want ErrTurnNotQueued", err)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return turnStateByText(t, s)["stale excerpt"] == domain.TurnStateFailed
+	})
+	if got := provider.sentTexts(); len(got) != 2 {
+		t.Fatalf("provider received %v, want only seed and active", got)
+	}
+}
+
 // A provider refusal has not delivered anything, so the exact selected message
 // must return to its original queue position instead of being lost or failed.
 func TestPromoteQueuedTurnRefusalRestoresItsQueuePosition(t *testing.T) {
