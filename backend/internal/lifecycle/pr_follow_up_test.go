@@ -773,3 +773,31 @@ func TestSweepPRFollowUpsKeepsAThreadCountWhileTheSwitchIsOff(t *testing.T) {
 		t.Fatalf("sent %d, exhausted = %v; want the thread still given up on", len(f.msg.msgs), f.log().FollowUpsExhausted("pr1", "head-1"))
 	}
 }
+
+// A thread the agent answered since the stored snapshot is not open work: a
+// stopped agent is not started for it, from the window read or the by-id one.
+func TestSweepPRFollowUpsDoesNotStartAStoppedAgentForAThreadItAnsweredSince(t *testing.T) {
+	answered := func(at time.Time) ports.SCMReviewThreadObservation {
+		return ports.SCMReviewThreadObservation{ID: "T1", Comments: []ports.SCMReviewCommentObservation{
+			{ID: "c1", Author: "wopr-review", IsBot: true, CreatedAt: at.Add(-48 * time.Hour)},
+			{ID: "c2", Author: "Agent-Bot", Body: "Fixed in abc123.", CreatedAt: at.Add(-time.Minute)},
+		}}
+	}
+	for name, reader := range map[string]func(time.Time) *sweepThreadReader{
+		"window": func(at time.Time) *sweepThreadReader {
+			return &sweepThreadReader{review: ports.SCMReviewObservation{Threads: []ports.SCMReviewThreadObservation{answered(at)}}}
+		},
+		"by id": func(at time.Time) *sweepThreadReader {
+			return &sweepThreadReader{review: ports.SCMReviewObservation{Partial: true}, byID: []ports.SCMReviewThreadObservation{answered(at)}}
+		},
+	} {
+		f, resume, resumes := stoppedWithDeliveredThread(t)
+		f.m.SetReviewThreadReader(reader(f.now))
+		if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+		if *resumes != 0 {
+			t.Fatalf("%s: resumes = %d, want the agent left stopped", name, *resumes)
+		}
+	}
+}

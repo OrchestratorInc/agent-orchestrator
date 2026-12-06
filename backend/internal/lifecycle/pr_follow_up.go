@@ -502,8 +502,9 @@ type reviewThreadsByID interface {
 	ReviewThreadsByID(ctx context.Context, o ports.SCMObservation, ids []string) ([]ports.SCMReviewThreadObservation, error)
 }
 
-// openReviewThreads reports which of ids pr's provider still has unresolved.
-// A thread a partial read did not reach is re-read by id, as the SCM observer
+// openReviewThreads reports which of ids pr's provider still has waiting on
+// the agent: unresolved, and not answered by it since (see openThreads). A
+// thread a partial read did not reach is re-read by id, as the SCM observer
 // does. A failed read reports none.
 func openReviewThreads(ctx context.Context, reader reviewThreadReader, pr domain.PullRequest, ids []string) map[string]bool {
 	obs := ports.SCMObservation{
@@ -521,7 +522,7 @@ func openReviewThreads(ctx context.Context, reader reviewThreadReader, pr domain
 	read := map[string]bool{}
 	for _, th := range review.Threads {
 		read[th.ID] = true
-		if !th.Resolved {
+		if waitsOnAgent(th, pr.Author) {
 			open[th.ID] = true
 		}
 	}
@@ -546,11 +547,31 @@ func openReviewThreads(ctx context.Context, reader reviewThreadReader, pr domain
 		return open
 	}
 	for _, th := range threads {
-		if !th.Resolved {
+		if waitsOnAgent(th, pr.Author) {
 			open[th.ID] = true
 		}
 	}
 	return open
+}
+
+// waitsOnAgent reports a thread the provider has unresolved whose newest
+// comment is not the agent's: the agent posts with the PR author's account,
+// so a reply from it since the stored snapshot answers the thread.
+func waitsOnAgent(th ports.SCMReviewThreadObservation, prAuthor string) bool {
+	if th.Resolved {
+		return false
+	}
+	author := normalizeCommentAuthor(prAuthor)
+	if author == "" || len(th.Comments) == 0 {
+		return true
+	}
+	last := th.Comments[0]
+	for _, c := range th.Comments[1:] {
+		if !c.CreatedAt.Before(last.CreatedAt) {
+			last = c
+		}
+	}
+	return normalizeCommentAuthor(last.Author) != author
 }
 
 // deferFollowUps restarts the wait of items AO chose not to raise now.
