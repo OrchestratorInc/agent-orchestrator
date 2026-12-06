@@ -10,6 +10,7 @@ import {
 	HumanMessage,
 	LiveResponseStatus,
 	liveTaskLabel,
+	markdownPreview,
 	ProviderSwitchMarker,
 	TurnActions,
 	TurnActionsCopyOnly,
@@ -1155,5 +1156,32 @@ describe("TurnActions", () => {
 			</TooltipProvider>,
 		);
 		expect(container.querySelector("[data-turn-actions]")).toBeNull();
+	});
+});
+
+describe("markdownPreview", () => {
+	it("closes a code fence the cut leaves open, so the rest is not read as code", () => {
+		const text = `Ran it:\n\n\`\`\`\n${"x".repeat(400)}\n\`\`\`\nAll done.`;
+		const preview = markdownPreview(text);
+		expect(preview.match(/^\`\`\`/gm)).toHaveLength(2);
+		expect(preview.endsWith("\n\`\`\`")).toBe(true);
+	});
+
+	it("leaves a preview with no open fence as it was cut", () => {
+		expect(markdownPreview("a".repeat(500))).toBe(`${"a".repeat(240)}…`);
+	});
+
+	it("closes only on a matching fence, and with the opener's own marker", () => {
+		const text = `~~~~\n\`\`\`\n~~~ not a closer\n${"x".repeat(400)}`;
+		expect(markdownPreview(text).endsWith("\n~~~~")).toBe(true);
+		expect(markdownPreview("```js\na\n```\n``` ok\n" + "y".repeat(400)).endsWith("\n```")).toBe(true);
+		expect(markdownPreview("```inline``` code\n" + "z".repeat(400))).toBe(`${"```inline``` code\n" + "z".repeat(240 - 18)}…`);
+	});
+
+	it("keeps the ellipsis off a fence the cut ends on", () => {
+		// The first 240 characters end on the block's closing fence.
+		const head = `Ran it:\n\`\`\`\n${"x".repeat(223)}\n\`\`\`\n`;
+		expect(head).toHaveLength(240);
+		expect(markdownPreview(`${head}${"y".repeat(400)}`)).toBe(`${head}…`);
 	});
 });

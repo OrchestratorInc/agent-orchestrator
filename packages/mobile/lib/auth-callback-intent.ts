@@ -1,6 +1,7 @@
 import { completeSignInFromCallback } from "./account";
 import { parseSharedArtifactLink } from "../../shared/artifacts/shared-artifact-link";
 import { ARTIFACT_VIEWER_ORIGINS } from "./artifactViewer";
+import { shareAppLink, shareLinkInPath } from "./cloud/shareLinks";
 import { reportOpenedBy, sessionTargetInPath } from "./telemetry/uiUsageRegistry";
 
 // The Orchestrator sign-in returns to ao-app://callback. On iOS the auth
@@ -24,6 +25,10 @@ export function isAuthCallback(path: string): boolean {
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string | null {
 	const artifact = parseSharedArtifactLink(path, ARTIFACT_VIEWER_ORIGINS);
 	if (artifact) return `/shared-artifact?url=${encodeURIComponent(artifact)}`;
+	// A Cloud session someone shared (the control plane's page opens
+	// ao-app://share/<code>) opens on the page that redeems it.
+	const share = shareLinkInPath(path);
+	if (share) return `/cloud/share?link=${encodeURIComponent(shareAppLink(share))}`;
 	if (isAuthCallback(path)) {
 		if (ACCOUNT_CALLBACK.test(path)) void completeSignInFromCallback(path, { coldStart: initial }).catch(() => {});
 		return initial ? "/" : null;

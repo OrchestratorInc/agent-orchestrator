@@ -71,7 +71,12 @@ import { sessionNameFromBrief } from "../lib/report-problem";
 import { useUiStore } from "../stores/ui-store";
 import { CloudAgentLoginNotice, ModelCatalogNotice } from "./ModelCatalogNotice";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID, toAgentProvider } from "../types/workspace";
-import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, projectSandboxProvider } from "../lib/cloud-offering";
+import { CODER_PROVIDER, NAME_FROM_PROMPT_FEATURE, cloudBillingQueryKey, projectSandboxProvider } from "../lib/cloud-offering";
+import { FREE_CLOUD_USED_CODE, freeCloudTrialOffer } from "../lib/cloud-free";
+import { reportFreeCloudCardShown } from "../lib/cloud-telemetry";
+import { openCloudUpgrade } from "../lib/cloud-upgrade";
+import type { CloudCpBillingSummary } from "../lib/cloud-cp/types";
+import { startFreeCloudTrialCheckout } from "./FreeCloud";
 import { type EffortAvailability } from "./settings/EffortPicker";
 import { COMPOSER_MENU_WIDTH, TaskEffortPicker, TaskModelPicker } from "./TaskModelControls";
 import { useModelTuning } from "./settings/ModelTuningControls";
@@ -267,7 +272,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const [isSubmitting, setIsSubmitting] = useState(false);
 	const [error, setError] = useState<string | undefined>();
 	const [status, setStatus] = useState<string | undefined>();
-	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "open-compute" | "top-up" | undefined>();
+	const [errorAction, setErrorAction] = useState<"install-agent" | "choose-branch" | "free-cloud-used" | "open-compute" | "top-up" | undefined>();
 	const [branchOverride, setBranchOverride] = useState("");
 	const [accountPicks, setAccountPicks] = useState<Partial<Record<AgentAccountProvider, string>>>({});
 	useEffect(() => setAccountPicks({}), [hostId]);
@@ -308,6 +313,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// project keeps the existing daemon flow untouched.
 	const { client: cloudClient, baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
+	// The org's billing as the app reads it, watched (not fetched) so the free
+	// hour's trial button follows a refetch.
+	const cloudBillingCache = useQuery<CloudCpBillingSummary>({
+		queryKey: [...cloudBillingQueryKey, cloudOrg?.id ?? ""],
+		enabled: false,
+	});
+	// One Checkout at a time from the trial button.
+	const trialCheckoutPending = useRef(false);
 	const cloudOffering = useCloudOffering();
 	const cloudProjects = useCloudProjectsQuery();
 	const cloudProject = (cloudProjects.data ?? []).find((project) => project.id === projectId);
@@ -359,7 +372,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					if (!(file.data || file.file) || size > cloudMaxBytes) {
 						throw new TaskCreateError(t("newTask.cloudAttachmentTooLarge", {
 							size: Math.floor(cloudMaxBytes / (1024 * 1024)),
-							defaultValue: "AO Cloud takes files up to {{size}} MB each. Remove the larger ones to start this task.",
+							defaultValue: "Orchestrator Cloud takes files up to {{size}} MB each. Remove the larger ones to start this task.",
 						}), "CLOUD_ATTACHMENT_TOO_LARGE");
 					}
 					return file.data || !file.file ? file : { ...file, data: await readBlobAsBase64(file.file) };
@@ -1448,6 +1461,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 						setErrorAction("choose-branch");
 						message = t("newTask.branchInUse", { defaultValue: "That branch is open in another worktree. Choose a new branch to start this task." });
 					} else message = t("newTask.branchInUseElsewhere", { defaultValue: "That branch is open elsewhere. Choose another project or try again later." });
+				} else if (err.code === FREE_CLOUD_USED_CODE && isCloudProject) {
+					// The free hour is used: an owner or admin starts the trial from here,
+					// anyone else is told who can. Settings stays closed.
+					const manager = cloudOffering.canManageBilling;
+					if (manager) setErrorAction("free-cloud-used");
+					else message = t("cloudFree.createRefusedMember");
+					reportFreeCloudCardShown({ reason: "create_refused", manager, moveHere: false });
 				}
 			}
 			setError(message);
@@ -1583,6 +1603,28 @@ export function useTaskLaunch({ projectId, hostId }: {
 		if (next.approvalMode && next.approvalMode !== turnSettings.approvalMode) setApprovalMode(next.approvalMode);
 		if (Boolean(next.fastMode) !== Boolean(turnSettings.fastMode)) setFastMode(Boolean(next.fastMode));
 	};
+	// The free hour is used: Start the trial in Checkout (the plan the free hour
+	// ran on), or choose a plan when the org can no longer start a trial.
+	const freeCloudTrialAction = (orgId: string): { label: string; onClick: () => void; input?: undefined } => {
+		const cached = orgId === cloudOrg?.id ? cloudBillingCache.data : queryClient.getQueryData<CloudCpBillingSummary>([...cloudBillingQueryKey, orgId]);
+		const trialDays = freeCloudTrialOffer(cached)?.trialDays ?? 0;
+		return {
+			label: trialDays > 0 ? t("settings.billing.startTrial", { count: trialDays }) : t("cloudFree.choosePlan"),
+			onClick: () => {
+				if (trialDays <= 0) {
+					openCloudUpgrade("free_cloud_used");
+					return;
+				}
+				if (trialCheckoutPending.current) return;
+				trialCheckoutPending.current = true;
+				void startFreeCloudTrialCheckout(cloudClient, orgId).catch((cause: unknown) => {
+					setError(t("cloudFree.checkoutFailed", { message: cause instanceof Error ? cause.message : String(cause) }));
+				}).finally(() => {
+					trialCheckoutPending.current = false;
+				});
+			},
+		};
+	};
 
 	return {
 		launch,
@@ -1640,7 +1682,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				setError(undefined);
 				setStatus(t("newTask.newBranchReady", { branch: branchDraft.trim(), defaultValue: "Branch {{branch}} selected for your next task." }));
 			},
-		} : undefined,
+		} : errorAction === "free-cloud-used" && cloudOrg?.id ? freeCloudTrialAction(cloudOrg.id) : undefined,
 		remoteLoadError,
 		// "Set one up in Settings" gets the way there. A remote host's agents are set up on that host.
 		remoteLoadErrorAction: !hostId && remoteLoadError === t("newTask.noReadyAgent") ? {
