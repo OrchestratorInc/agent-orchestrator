@@ -8959,6 +8959,8 @@ export interface components {
         ControllersForkSessionResponse: {
             displayName: string;
             sessionId: string;
+            /** @description Web address that opens the new session in the Orchestrator app on a computer or phone, or offers to install it. */
+            url?: string;
         };
         ControllersInterruptConversationRequest: {
             turnId?: string;
@@ -9330,6 +9332,8 @@ export interface components {
             terminateOnPrMerge: boolean;
             /** Format: date-time */
             updatedAt: string;
+            /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
+            url?: string;
             /** @enum {string} */
             workspaceCleanup?: "pending" | "removed" | "preserved_dirty" | "failed" | "not_applicable";
             workspaceCleanupReportOnly?: boolean;
@@ -11339,6 +11343,8 @@ export interface components {
             message: string;
             ok: boolean;
             sessionId: string;
+            /** @description Web address that opens this session in the Orchestrator app on a computer or phone, or offers to install it. */
+            url?: string;
         };
         SendSideQuestionRequest: {
             attachments?: components["schemas"]["ConversationImageContentRequest"][];

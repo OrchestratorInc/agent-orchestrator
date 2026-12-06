@@ -439,7 +439,7 @@ func (s *Service) callHereAdmitted(ctx context.Context, request CallRequest, rem
 	if !s.computerUseEnabled(ctx) {
 		return CallResult{}, nil, errDisabled
 	}
-	if !offeredTool(tool) {
+	if !OfferedTool(tool) {
 		return CallResult{}, nil, toolNotOffered(tool)
 	}
 	if err := checkActions(tool, request.Arguments); err != nil {

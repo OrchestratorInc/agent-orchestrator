@@ -18,10 +18,11 @@
  * re-plans, unless the reader folded or opened it themselves: their choice sticks.
  */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronDown } from "@/components/app-icons";
 import { cn } from "../../lib/utils";
+import { ChatMarkdown } from "./ChatMarkdown";
 import { Pressable } from "../ui/pressable";
 import type { ConversationPlan, PlanStepStatus } from "../../types/conversation";
 import { syncEdgeFade as syncViewportEdgeFade } from "../../hooks/useEdgeFade";
@@ -178,10 +179,13 @@ export const TurnPlan = memo(function TurnPlan({
 					>
 						{plan.explanation ? (
 							// The same row as a step, with an empty mark slot, so the note lines up
-							// with the step text and the header label by construction.
+							// with the step text and the header label by construction. Markdown like
+							// the reply around it, so a path or link reads as its chip.
 							<div className="flex gap-2.5 px-3 pb-1.5">
 								<span aria-hidden="true" className="w-4 shrink-0" />
-								<p className="min-w-0 flex-1 text-xs leading-relaxed text-muted-foreground">{plan.explanation}</p>
+								<div className="min-w-0 flex-1" style={{ "--chat-readable-font-size": "var(--text-xs)" } as CSSProperties}>
+									<ChatMarkdown text={plan.explanation} muted className="chat-md-small text-xs leading-relaxed" />
+								</div>
 							</div>
 						) : null}
 
@@ -203,16 +207,18 @@ export const TurnPlan = memo(function TurnPlan({
 										<StepMark status={step.status} live={Boolean(live)} />
 										{/* Only the tone changes as a step moves on, so a row being ticked
 										    off never re-wraps or moves the rows under it. */}
-										<span
+										<div
 											className={cn(
 												"min-w-0 flex-1 text-sm leading-5 transition-colors duration-slow ease-out motion-reduce:transition-none",
 												step.status === "completed" && "text-muted-foreground/55",
 												step.status === "in_progress" && "text-foreground",
 												step.status === "pending" && "text-muted-foreground",
 											)}
+											style={{ "--chat-readable-font-size": "var(--text-sm)" } as CSSProperties}
 										>
-											{step.text}
-										</span>
+											{/* The step's colour carries into its markdown. */}
+											<ChatMarkdown text={step.text} className="leading-5 text-inherit" />
+										</div>
 									</li>
 								))}
 							</ol>
