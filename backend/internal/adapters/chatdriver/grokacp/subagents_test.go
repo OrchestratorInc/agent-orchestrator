@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	acpdriver "github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
+	acpdriver "github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/chatdriver/acp"
 )
 
 // grokSpawnMeta is the _meta Grok 1.0.92 puts on a spawn_subagent call.

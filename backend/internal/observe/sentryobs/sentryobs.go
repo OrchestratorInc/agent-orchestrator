@@ -34,7 +34,7 @@ import (
 	"github.com/getsentry/sentry-go"
 	sqlite3 "modernc.org/sqlite"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 var enabled atomic.Bool
@@ -865,7 +865,7 @@ func Flush(timeout time.Duration) {
 	}
 }
 
-const ownModule = "github.com/aoagents/agent-orchestrator/"
+const ownModule = "github.com/OrchestratorInc/agent-orchestrator/"
 
 var goTypeName = regexp.MustCompile(`^\*?[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$`)
 

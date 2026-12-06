@@ -7,7 +7,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
 )
 
 var errCodexServerNotDeclared = errors.New("this server is not declared in Codex's config.toml as [mcp_servers.<name>]; change it there by hand")

@@ -20,9 +20,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	sqlite3 "modernc.org/sqlite"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
-	stackerrors "github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/adapters/telemetry/policyauthority"
+	stackerrors "github.com/OrchestratorInc/agent-orchestrator/backend/internal/errors"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 func TestShouldCaptureStatus(t *testing.T) {
@@ -693,7 +693,7 @@ func TestErrorFingerprintDailyCapReportsDroppedOnNextSend(t *testing.T) {
 func TestStackPrivacyAndTypes(t *testing.T) {
 	event := &sentry.Event{Exception: []sentry.Exception{
 		{Type: "*apierr.Error", Value: "private", Stacktrace: &sentry.Stacktrace{Frames: []sentry.Frame{
-			{Module: "github.com/aoagents/agent-orchestrator/backend/internal/httpd", Filename: "internal/httpd/log.go", AbsPath: "/private/log.go"},
+			{Module: "github.com/OrchestratorInc/agent-orchestrator/backend/internal/httpd", Filename: "internal/httpd/log.go", AbsPath: "/private/log.go"},
 			{Module: "net/http", Filename: "net/http/server.go", InApp: true},
 			{Filename: "/Users/alice/x.go"}, {Filename: `C:\Users\bob\x.go`}, {Filename: `\\host\x.go`},
 		}}},

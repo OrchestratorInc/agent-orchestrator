@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/fspath"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/fspath"
 )
 
 // pathOutsideSession reports whether a turn-diff path names a file in neither
