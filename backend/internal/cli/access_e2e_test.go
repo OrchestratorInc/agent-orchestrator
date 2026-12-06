@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -334,6 +335,50 @@ func TestSessionWaitExitCodes(t *testing.T) {
 	}
 	if _, _, err = executeCLI(t, deps(), "session", "wait"); ExitCode(err) != 2 {
 		t.Errorf("no session id: exit %d, want 2", ExitCode(err))
+	}
+}
+
+func TestSessionWaitWakesOnASessionChange(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	var mu sync.Mutex
+	polls := 0
+	changed := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			select {
+			case <-changed:
+				_, _ = io.WriteString(w, "id: 9\nevent: session_updated\ndata: {\"seq\":9,\"sessionId\":\"api-1\",\"type\":\"session_updated\",\"payload\":{\"activity\":\"idle\"}}\n\n")
+				w.(http.Flusher).Flush()
+			case <-r.Context().Done():
+			}
+			<-r.Context().Done()
+		case "/api/v1/sessions/api-1":
+			mu.Lock()
+			polls++
+			first := polls == 1
+			mu.Unlock()
+			state := "idle"
+			if first {
+				state = "active"
+				time.AfterFunc(50*time.Millisecond, func() { close(changed) })
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]any{"id": "api-1", "status": "working", "activity": map[string]any{"state": state}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	started := time.Now()
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "wait", "api-1", "--interval", "1h")
+	mu.Lock()
+	defer mu.Unlock()
+	if err != nil || !strings.Contains(out, "api-1: idle") || time.Since(started) > 5*time.Second || polls != 2 {
+		t.Errorf("out %q, err %v, %d checks in %s: want the change to wake the wait, with no interval or fallback check", out, err, polls, time.Since(started))
 	}
 }
 

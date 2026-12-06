@@ -34,6 +34,22 @@ func (d *fakeDaemon) seen() []daemonCall {
 	return append([]daemonCall(nil), d.calls...)
 }
 
+func (d *fakeDaemon) reads(path string) int {
+	n := 0
+	for _, call := range d.seen() {
+		if call.method == http.MethodGet && call.path == path {
+			n++
+		}
+	}
+	return n
+}
+
+func fastWait(t *testing.T, poll time.Duration) {
+	saved := [3]time.Duration{waitPollInterval, quietAfterWork, quietNeverWorked}
+	waitPollInterval, quietAfterWork, quietNeverWorked = poll, poll, 4*poll
+	t.Cleanup(func() { waitPollInterval, quietAfterWork, quietNeverWorked = saved[0], saved[1], saved[2] })
+}
+
 func (d *fakeDaemon) last(t *testing.T, method, path string) daemonCall {
 	t.Helper()
 	calls := d.seen()
@@ -414,10 +430,9 @@ func TestSpawnInABotSessionStartsTheBotsWorker(t *testing.T) {
 }
 
 func TestSessionWaitReturnsWhenEverySessionStops(t *testing.T) {
-	waitPollInterval = time.Millisecond
-	t.Cleanup(func() { waitPollInterval = 2 * time.Second })
+	fastWait(t, time.Millisecond)
 	reads := 0
-	daemon := startFakeDaemon(t, map[string]func() (int, string){
+	startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-2": func() (int, string) {
 			reads++
 			if reads < 3 {
@@ -430,14 +445,13 @@ func TestSessionWaitReturnsWhenEverySessionStops(t *testing.T) {
 	if isError || !strings.Contains(text, `"timedOut":false`) || !strings.Contains(text, `"status":"needs_input"`) {
 		t.Fatalf("isError = %v, text = %s", isError, text)
 	}
-	if got := len(daemon.seen()); got != 4 {
-		t.Errorf("reads = %d, want 4: two while it works, then two settled reads in a row", got)
+	if reads != 4 {
+		t.Errorf("reads = %d, want 4: two while it works, then two settled reads in a row", reads)
 	}
 }
 
 func TestSessionWaitTimesOutWithoutStoppingTheSession(t *testing.T) {
-	waitPollInterval = 400 * time.Millisecond
-	t.Cleanup(func() { waitPollInterval = 2 * time.Second })
+	fastWait(t, 400*time.Millisecond)
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-2": fixed(200, `{"session":{"id":"ao-2","provisionState":"provisioning"}}`),
 	})
@@ -588,22 +602,21 @@ func TestActToolIsRefusedInPlanMode(t *testing.T) {
 }
 
 func TestSessionWaitHoldsForASessionThatHasNotStartedWorking(t *testing.T) {
-	waitPollInterval = time.Millisecond
-	t.Cleanup(func() { waitPollInterval = 2 * time.Second })
-	daemon := startFakeDaemon(t, map[string]func() (int, string){
+	fastWait(t, 50*time.Millisecond)
+	startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-2": fixed(200, `{"session":{"id":"ao-2","provisionState":"ready","activity":{"state":"idle"}}}`),
 	})
+	started := time.Now()
 	if text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2"}}); isError || !strings.Contains(text, `"timedOut":false`) {
 		t.Fatalf("isError = %v, text = %s", isError, text)
 	}
-	if got := len(daemon.seen()); got != quietPollsNeverSeenWorking {
-		t.Errorf("reads = %d, want %d quiet reads for a session never seen working", got, quietPollsNeverSeenWorking)
+	if waited := time.Since(started); waited < quietNeverWorked {
+		t.Errorf("returned after %s, want at least %s quiet for a session never seen working", waited, quietNeverWorked)
 	}
 }
 
 func TestSessionWaitReportsAnUnreadableSessionAndKeepsTheOthers(t *testing.T) {
-	waitPollInterval = time.Millisecond
-	t.Cleanup(func() { waitPollInterval = 2 * time.Second })
+	fastWait(t, time.Millisecond)
 	startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-2": fixed(200, `{"session":{"id":"ao-2","isTerminated":true}}`),
 		"GET /api/v1/sessions/gone": fixed(404, `{"message":"session not found","code":"SESSION_NOT_FOUND"}`),
@@ -631,8 +644,7 @@ func TestReviewTriggerSendsWhatTheCLISends(t *testing.T) {
 }
 
 func TestSessionWaitHoldsWhileAChatTurnIsQueuedOrRunning(t *testing.T) {
-	waitPollInterval = time.Millisecond
-	t.Cleanup(func() { waitPollInterval = 2 * time.Second })
+	fastWait(t, time.Millisecond)
 	turns := 0
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-2": fixed(200, `{"session":{"id":"ao-2","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`),
@@ -650,8 +662,8 @@ func TestSessionWaitHoldsWhileAChatTurnIsQueuedOrRunning(t *testing.T) {
 	if text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2", "ao-2"}}); isError || !strings.Contains(text, `"timedOut":false`) {
 		t.Fatalf("isError = %v, text = %s", isError, text)
 	}
-	if turns != 4+quietPollsAfterWork {
-		t.Errorf("conversation reads = %d, want %d: four with a turn in flight, then two quiet", turns, 4+quietPollsAfterWork)
+	if turns != 6 {
+		t.Errorf("conversation reads = %d, want 6: four with a turn in flight, then two quiet", turns)
 	}
 	if got := daemon.last(t, "GET", "/api/v1/sessions/ao-2/conversation").query; got != "limit=1" {
 		t.Errorf("conversation query = %q", got)
@@ -659,8 +671,7 @@ func TestSessionWaitHoldsWhileAChatTurnIsQueuedOrRunning(t *testing.T) {
 }
 
 func TestSessionWaitKeepsWaitingThroughADaemonError(t *testing.T) {
-	waitPollInterval = time.Millisecond
-	t.Cleanup(func() { waitPollInterval = 2 * time.Second })
+	fastWait(t, time.Millisecond)
 	reads := 0
 	startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-2": func() (int, string) {
@@ -675,14 +686,13 @@ func TestSessionWaitKeepsWaitingThroughADaemonError(t *testing.T) {
 	if isError || !strings.Contains(text, `"timedOut":false`) || !strings.Contains(text, `"isTerminated":true`) || strings.Contains(text, "database is busy") {
 		t.Fatalf("isError = %v, text = %s", isError, text)
 	}
-	if reads != 3+quietPollsAfterWork {
-		t.Errorf("reads = %d, want %d", reads, 3+quietPollsAfterWork)
+	if reads != 5 {
+		t.Errorf("reads = %d, want 5", reads)
 	}
 }
 
 func TestSessionWaitDoesNotBlockOtherRequestsAndCanBeCancelled(t *testing.T) {
-	waitPollInterval = 5 * time.Millisecond
-	t.Cleanup(func() { waitPollInterval = 2 * time.Second })
+	fastWait(t, 5*time.Millisecond)
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-2": fixed(200, `{"session":{"id":"ao-2","provisionState":"provisioning"}}`),
 	})
@@ -761,8 +771,7 @@ func TestManyTurnsStayValidJSON(t *testing.T) {
 }
 
 func TestSessionWaitReturnsForAChatSessionThatNeedsInput(t *testing.T) {
-	waitPollInterval = time.Millisecond
-	t.Cleanup(func() { waitPollInterval = 2 * time.Second })
+	fastWait(t, time.Millisecond)
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-2":              fixed(200, `{"session":{"id":"ao-2","mode":"chat","status":"needs_input","provisionState":"ready","activity":{"state":"waiting_input"}}}`),
 		"GET /api/v1/sessions/ao-2/conversation": fixed(200, `{"turns":[{"state":"running"}]}`),
@@ -771,14 +780,13 @@ func TestSessionWaitReturnsForAChatSessionThatNeedsInput(t *testing.T) {
 	if isError || !strings.Contains(text, `"timedOut":false`) || !strings.Contains(text, `"status":"needs_input"`) {
 		t.Fatalf("isError = %v, text = %s", isError, text)
 	}
-	if got := len(daemon.seen()); got != quietPollsAfterWork {
-		t.Errorf("reads = %d, want %d", got, quietPollsAfterWork)
+	if got := daemon.reads("/api/v1/sessions/ao-2"); got != 2 {
+		t.Errorf("reads = %d, want 2", got)
 	}
 }
 
 func TestSessionWaitDoesNotTrustAFailedTurnRead(t *testing.T) {
-	waitPollInterval = time.Millisecond
-	t.Cleanup(func() { waitPollInterval = 2 * time.Second })
+	fastWait(t, time.Millisecond)
 	reads := 0
 	startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-2": fixed(200, `{"session":{"id":"ao-2","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`),
@@ -793,8 +801,8 @@ func TestSessionWaitDoesNotTrustAFailedTurnRead(t *testing.T) {
 	if text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2"}}); isError || !strings.Contains(text, `"timedOut":false`) {
 		t.Fatalf("isError = %v, text = %s", isError, text)
 	}
-	if reads != 6+quietPollsAfterWork {
-		t.Errorf("turn reads = %d, want %d: six failed reads must not count as quiet", reads, 6+quietPollsAfterWork)
+	if reads != 8 {
+		t.Errorf("turn reads = %d, want 8: six failed reads must not count as quiet", reads)
 	}
 }
 
@@ -823,8 +831,7 @@ func TestActToolIsRefusedWhenTheCallerHasNoConversation(t *testing.T) {
 }
 
 func TestSessionWaitReturnsForAChatSessionThatCannotWork(t *testing.T) {
-	waitPollInterval = time.Millisecond
-	t.Cleanup(func() { waitPollInterval = 2 * time.Second })
+	fastWait(t, time.Millisecond)
 	for name, session := range map[string]string{
 		"failed to start": `{"id":"ao-2","mode":"chat","provisionState":"failed","activity":{"state":"idle"}}`,
 		"agent exited":    `{"id":"ao-2","mode":"chat","provisionState":"ready","activity":{"state":"exited"}}`,
@@ -842,8 +849,7 @@ func TestSessionWaitReturnsForAChatSessionThatCannotWork(t *testing.T) {
 }
 
 func TestSessionWaitTreatsABare404AsAMissingSession(t *testing.T) {
-	waitPollInterval = time.Millisecond
-	t.Cleanup(func() { waitPollInterval = 2 * time.Second })
+	fastWait(t, time.Millisecond)
 	startFakeDaemon(t, map[string]func() (int, string){"GET /api/v1/sessions/gone": fixed(404, ``)})
 	if text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"gone"}, "timeoutSec": 5}); isError || !strings.Contains(text, `"timedOut":false`) || !strings.Contains(text, "HTTP 404") {
 		t.Fatalf("isError = %v, text = %s", isError, text)
@@ -908,14 +914,17 @@ func TestMarkupHeavyTurnsStayValidJSON(t *testing.T) {
 }
 
 func TestSessionWaitHoldsWhileTheDaemonStillChecksASession(t *testing.T) {
-	waitPollInterval = time.Millisecond
-	t.Cleanup(func() { waitPollInterval = 2 * time.Second })
+	fastWait(t, 50*time.Millisecond)
 	reads := 0
+	var ready time.Time
 	startFakeDaemon(t, map[string]func() (int, string){
 		"GET /api/v1/sessions/ao-2": func() (int, string) {
 			reads++
 			if reads <= 4 {
 				return 200, `{"session":{"id":"ao-2","provisionState":"ready","statusReadiness":"checking","activity":{"state":"idle"}}}`
+			}
+			if reads == 5 {
+				ready = time.Now()
 			}
 			return 200, `{"session":{"id":"ao-2","provisionState":"ready","statusReadiness":"ready","activity":{"state":"idle"}}}`
 		},
@@ -923,8 +932,8 @@ func TestSessionWaitHoldsWhileTheDaemonStillChecksASession(t *testing.T) {
 	if text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2"}}); isError || !strings.Contains(text, `"timedOut":false`) || strings.Contains(text, "checking") {
 		t.Fatalf("isError = %v, text = %s", isError, text)
 	}
-	if reads != 4+quietPollsNeverSeenWorking {
-		t.Errorf("reads = %d, want %d: reads while the daemon checks must not count as quiet", reads, 4+quietPollsNeverSeenWorking)
+	if quiet := time.Since(ready); ready.IsZero() || quiet < quietNeverWorked {
+		t.Errorf("returned %s after the first ready read, want at least %s: reads while the daemon checks must not count as quiet", quiet, quietNeverWorked)
 	}
 }
 
@@ -955,5 +964,62 @@ func TestATurnThatGrowsWhenEncodedStillFitsAsValidJSON(t *testing.T) {
 	var history struct{ Turns []map[string]string }
 	if err := json.Unmarshal([]byte(text), &history); isError || err != nil || len(history.Turns) != 1 || len(text) > maxToolResultChars {
 		t.Fatalf("isError = %v, err = %v, turns = %d, bytes = %d", isError, err, len(history.Turns), len(text))
+	}
+}
+
+func TestSessionWaitWakesOnASessionChangeBeforeTheFallback(t *testing.T) {
+	fastWait(t, time.Hour)
+	quietAfterWork = time.Millisecond
+	saved := waitStreamFallback
+	waitStreamFallback = time.Hour
+	t.Cleanup(func() { waitStreamFallback = saved })
+	var mu sync.Mutex
+	reads, query := 0, ""
+	changed := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/events":
+			mu.Lock()
+			query = r.URL.RawQuery
+			mu.Unlock()
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			select {
+			case <-changed:
+				_, _ = io.WriteString(w, "id: 9\nevent: session_updated\ndata: {\"seq\":9,\"sessionId\":\"ao-2\",\"type\":\"session_updated\",\"payload\":{\"activity\":\"waiting_input\",\"provisionState\":\"ready\"}}\n\n")
+				w.(http.Flusher).Flush()
+			case <-r.Context().Done():
+			}
+			<-r.Context().Done()
+		case "/api/v1/sessions/ao-2":
+			mu.Lock()
+			reads++
+			first := reads == 1
+			mu.Unlock()
+			state := "waiting_input"
+			if first {
+				state = "active"
+				time.AfterFunc(50*time.Millisecond, func() { close(changed) })
+			}
+			_, _ = io.WriteString(w, `{"session":{"id":"ao-2","provisionState":"ready","activity":{"state":"`+state+`"}}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, setConfigEnv(t), srv)
+	t.Setenv("AO_SESSION_ID", "ao-1")
+	t.Setenv("AO_TOKEN", "")
+	t.Setenv("AO_SHELL_TERMINAL", "")
+
+	started := time.Now()
+	text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2"}})
+	if isError || !strings.Contains(text, `"timedOut":false`) || !strings.Contains(text, `"activity":"waiting_input"`) {
+		t.Fatalf("isError = %v, text = %s", isError, text)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if elapsed := time.Since(started); elapsed > 10*time.Second || reads != 3 || query != "after=latest" {
+		t.Errorf("returned after %s with %d reads (stream query %q); want it woken by the change, not the hour-long fallback", elapsed, reads, query)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 )
 
 type sessionWaitResult struct {
@@ -30,8 +32,9 @@ type sessionWaitOptions struct {
 }
 
 const (
-	startupGrace = 2 * time.Minute
-	restartGrace = 2 * time.Minute
+	startupGrace       = 2 * time.Minute
+	restartGrace       = 2 * time.Minute
+	waitStreamFallback = 10 * time.Second
 )
 
 func settledState(session sessionDTO) string {
@@ -87,7 +90,7 @@ failure.`,
 	}
 	f := cmd.Flags()
 	f.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "Give up after this long and exit 4")
-	f.DurationVar(&opts.interval, "interval", 2*time.Second, "Time between checks")
+	f.DurationVar(&opts.interval, "interval", 2*time.Second, "Time between checks when the daemon cannot stream session changes")
 	f.BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
@@ -152,7 +155,9 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 		}
 		return c.deps.Now().Sub(failingSince[id]) < restartGrace
 	}
+	wake := c.sessionWakes(waitCtx, ids)
 	for {
+		pause := waitStreamFallback
 		for _, id := range ids {
 			var res sessionResponse
 			if err := get(id, "", &res); err != nil {
@@ -185,6 +190,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 				}
 				if history.Total == 0 {
 					state = ""
+					pause = min(pause, startupGrace-c.deps.Now().Sub(idleSince[id]))
 				}
 			}
 			if sent && !moved && (state == "idle" || state == "needs_input" || state == "unverified") {
@@ -214,6 +220,35 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 		if remaining <= 0 {
 			return timedOut()
 		}
-		c.deps.Sleep(min(opts.interval, remaining))
+		if wake == nil {
+			c.deps.Sleep(min(opts.interval, remaining))
+			continue
+		}
+		select {
+		case _, open := <-wake:
+			if !open {
+				wake = nil
+			}
+		case <-time.After(min(pause, remaining)):
+		}
 	}
+}
+
+func (c *commandContext) sessionWakes(ctx context.Context, ids []string) <-chan struct{} {
+	if c.onCloud() {
+		return nil
+	}
+	send := c.sendToDaemon
+	if c.host != "" {
+		send = c.sendToHost
+	}
+	resp, err := send(ctx, http.MethodGet, "/api/v1/events?after=latest", nil, nil, 0)
+	if err != nil {
+		return nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
+		return nil
+	}
+	return cdc.SessionWakes(resp.Body, ids)
 }
