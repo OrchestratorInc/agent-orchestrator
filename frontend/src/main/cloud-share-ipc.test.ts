@@ -622,6 +622,31 @@ describe("cloudShare IPC", () => {
 		expect(await snapshots()).toEqual([]);
 	});
 
+	it("publishes nothing when a stylesheet the page uses is rewritten between being read and being copied", async () => {
+		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+		await fs.writeFile(path.join(docs, "site.css"), `body { background: url(old.png) }`);
+		await fs.writeFile(path.join(docs, "old.png"), "png");
+		await fs.writeFile(path.join(docs, "report.html"), `<link rel="stylesheet" href="site.css">`);
+		const { publish, requests } = setup({ files: true });
+		// Rewritten once its uses were found, as the page's copy is written: the copy would use new.png, never looked for.
+		const open = fs.open;
+		let rewritten = false;
+		const spy = vi.spyOn(fs, "open").mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+			if (!rewritten && path.dirname(String(args[0])) === path.join(dataDir, "snapshots")) {
+				rewritten = true;
+				await fs.writeFile(path.join(docs, "site.css"), `body { background: url(new-and-longer.png) }`);
+			}
+			return open(...args);
+		});
+		try {
+			await expect(publish()).resolves.toMatchObject({ status: "changed" });
+		} finally {
+			spy.mockRestore();
+		}
+		expect(requests.filter((request) => request.endsWith("/finalize"))).toEqual([]);
+		expect(await snapshots()).toEqual([]);
+	});
+
 	it("publishes a page alone to a control plane that cannot serve its images, and says so", async () => {
 		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
 		await fs.writeFile(path.join(docs, "photo.jpg"), "jpeg");

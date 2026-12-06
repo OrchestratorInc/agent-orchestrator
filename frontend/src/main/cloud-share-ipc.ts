@@ -441,9 +441,11 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			const artifact = byPath.get(relative);
 			if (!artifact) throw new CloudShareError("file_missing", "The file is no longer available.");
 			return { ...artifact, relativePath: relative };
-		}, async (artifact) => {
+		}, async (artifact, limit) => {
+			// One larger than allowed is still published, without what it uses: it is not downloaded to be scanned.
+			if (artifact.size > limit) return null;
 			// Read at the listed version only: the copy is bound to that version too.
-			const text = await readCloudSessionArtifactText(deps, file.baseUrl, { ...file, path: artifact.path, sha256: artifact.sha256 }, MAX_SCANNED_PAGE, signal);
+			const text = await readCloudSessionArtifactText(deps, file.baseUrl, { ...file, path: artifact.path, sha256: artifact.sha256 }, limit, signal);
 			return text === null ? null : { text };
 		});
 		// Each file's committed version, and "" for one missing, so a later commit shows.
@@ -655,10 +657,10 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 					pageBase,
 					html,
 					(relative) => hostPageFile(file, relative, controller.signal),
-					async (used) => {
-						if (used.size > MAX_SCANNED_PAGE) return null;
+					async (used, limit) => {
+						if (used.size > limit) return null;
 						try {
-							return await readHostShareFileText(deps.fetchHost, used, MAX_SCANNED_PAGE, controller.signal);
+							return await readHostShareFileText(deps.fetchHost, used, limit, controller.signal);
 						} catch (error) {
 							// One the host refuses now is left out of the scan, as a lookup leaves it out; a host that stopped answering fails the publish.
 							if (hostRefusedFile(error)) throw new CloudShareError("invalid_file", (error as CloudShareError).message, (error as CloudShareError).status);
@@ -712,6 +714,11 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				const failure = settled.find((result): result is PromiseRejectedResult => result.status === "rejected");
 				if (failure) throw failure.reason;
 				if (controller.signal.aborted) return { status: "cancelled" };
+				// Rewritten since it was read, a copy may use files that were not looked for: nothing is published, and it is offered again.
+				if (found.files.some((used, index) => {
+					const result = results[index];
+					return used.scannedFingerprint !== undefined && result !== undefined && !("reason" in result) && !sameShareFingerprint(used.scannedFingerprint, result.fingerprint);
+				})) return await changed();
 				// In the page's order, as a local page's are.
 				found.files.forEach((used, index) => {
 					const result = results[index];
@@ -723,13 +730,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 					}
 					pageFiles?.files.push({ path: used.path, snapshot: result });
 					pageFiles?.referenced.set(used.path, used.referencedPath);
-					// Read at another version than the one published, its copy may use files not looked for: "" offers it again.
-					if (pageFiles) {
-						pageFiles.fingerprints[used.referencedPath] =
-							used.scannedFingerprint === undefined || sameShareFingerprint(used.scannedFingerprint, result.fingerprint)
-								? hostPageFileVersion(used.file.relativePath, result.fingerprint)
-								: "";
-					}
+					if (pageFiles) pageFiles.fingerprints[used.referencedPath] = hostPageFileVersion(used.file.relativePath, result.fingerprint);
 				});
 				// The upload sends the snapshots as they downloaded, which may differ from the listed sizes.
 				const accepted = pageFiles.files.reduce((sum, used) => sum + used.snapshot.size, 0);
@@ -945,11 +946,11 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 							onProgress: (bytes) => progress(before + bytes, total),
 						});
 						fileSnapshots.push(copy);
+						// Rewritten since it was read, its copy may use files that were not looked for: nothing is published, and it is offered again.
+						if (used.scannedFingerprint !== undefined && !sameShareFingerprint(used.scannedFingerprint, copy.fingerprint)) return await changed();
 						files.push({ path: used.path, snapshot: copy });
 						referenced.set(used.path, used.referencedPath);
-						// Read at another version than the one published, its copy may use files not looked for: "" offers it again.
-						fingerprints[used.referencedPath] =
-							used.scannedFingerprint === undefined || sameShareFingerprint(used.scannedFingerprint, copy.fingerprint) ? pageFileVersion(used.file, copy.fingerprint) : "";
+						fingerprints[used.referencedPath] = pageFileVersion(used.file, copy.fingerprint);
 					} catch (error) {
 						// A file gone or rewritten while it was copied is left out, not the page.
 						if (!sourceFileGone(error, used.file.realPath)) throw error;

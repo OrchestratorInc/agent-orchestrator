@@ -119,15 +119,20 @@ const REGEX_AFTER = new Set("(,=:[!&|?{};+-*%<>~^".split(""));
 const REGEX_AFTER_WORD = /(?:^|[^\w$.])(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await)$/;
 
 /**
- * text with its comments blanked. Strings, template literals and, in a
- * script, regular expressions are kept as written, so a comment opener inside
- * one (an Accept header of "*\/*", a pattern such as /\/*$/, a URL built as
- * `${base}//x`) is not taken for a comment; nor is one in a stylesheet's
- * unquoted url().
+ * text as long as it is, with what is not code blanked to spaces (line breaks
+ * kept), so a pattern matched in it finds only code, and what it captured
+ * reads from text at the same place. Comments are blanked. In a script, so is
+ * what each string, template literal and regular expression holds, its quotes
+ * kept: a call written inside a string ('fetch("x")') is not code, and a
+ * comment opener inside one (an Accept header of "*\/*", a pattern such as
+ * /\/*$/, a URL built as `${base}//x`) is not taken for a comment. A template
+ * literal that holds a ${} is filled with "$" instead, so it never reads as a
+ * fixed path. In a stylesheet, strings and an unquoted url() are kept whole.
  */
-export function withoutComments(text: string, kind: "js" | "css"): string {
+export function maskedSource(text: string, kind: "js" | "css"): string {
 	const out: string[] = [];
 	const n = text.length;
+	const blank = (from: number, to: number, fill = " ") => text.slice(from, to).replace(/[^\n]/g, fill);
 	let i = 0;
 	// The code's last character that is not a space, to tell a regular expression from a division.
 	let last = "";
@@ -168,28 +173,36 @@ export function withoutComments(text: string, kind: "js" | "css"): string {
 		}
 		return j;
 	};
-	// Everything but comments is kept: from kept, a run at a time.
+	// Code is copied as it is, a run at a time from kept; the rest is blanked.
 	let kept = 0;
-	const dropComment = (end: number, replacement: string) => {
-		out.push(text.slice(kept, i), replacement);
-		kept = end;
-		i = end;
+	const replace = (from: number, to: number, replacement: string) => {
+		out.push(text.slice(kept, from), replacement);
+		kept = to;
+		i = to;
+	};
+	// A literal from start to end: its delimiters kept, what it holds blanked.
+	const maskLiteral = (start: number, end: number, closing: boolean) => {
+		const inner = end - (closing ? 1 : 0);
+		const fill = text[start] === "`" && text.slice(start, end).includes("${") ? "$" : " ";
+		replace(start, end, text[start] + blank(start + 1, inner, fill) + text.slice(inner, end));
 	};
 	while (i < n) {
 		const char = text[i];
 		const next = text[i + 1];
 		if (char === "/" && next === "*") {
 			const end = text.indexOf("*/", i + 2);
-			dropComment(end === -1 ? n : end + 2, " ");
+			replace(i, end === -1 ? n : end + 2, blank(i, end === -1 ? n : end + 2));
 			continue;
 		}
 		if (kind === "js" && char === "/" && next === "/") {
 			const end = text.indexOf("\n", i + 2);
-			dropComment(end === -1 ? n : end, "");
+			replace(i, end === -1 ? n : end, blank(i, end === -1 ? n : end));
 			continue;
 		}
 		if (char === '"' || char === "'" || (kind === "js" && char === "`")) {
-			i = endOfQuoted(i);
+			const end = endOfQuoted(i);
+			if (kind === "js") maskLiteral(i, end, end > i + 1 && text[end - 1] === char);
+			else i = end;
 			last = char;
 			continue;
 		}
@@ -211,7 +224,8 @@ export function withoutComments(text: string, kind: "js" | "css"): string {
 				else if (c === "/" && !inClass) break;
 				j += 1;
 			}
-			i = Math.min(j + 1, n);
+			const end = Math.min(j + 1, n);
+			maskLiteral(i, end, text[end - 1] === "/" && end > i + 1);
 			// A "/" right after a regular expression divides.
 			last = ")";
 			continue;
@@ -230,7 +244,7 @@ export function withoutComments(text: string, kind: "js" | "css"): string {
 }
 
 function cssURLs(css: string): string[] {
-	const text = withoutComments(css, "css");
+	const text = maskedSource(css, "css");
 	return [...text.matchAll(CSS_IMPORT), ...text.matchAll(CSS_URL)]
 		.sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
 		.map((match) => match[1] ?? match[2] ?? match[3] ?? "")
@@ -244,24 +258,27 @@ export function stylesheetReferences(css: string): PageReference[] {
 
 const QUOTED = String.raw`(?:"([^"\n]*)"|'([^'\n]*)'|\x60([^\x60$\n]*)\x60)`;
 /** import ... from "x", export ... from "x", and import "x". */
-const STATIC_IMPORT = new RegExp(String.raw`(?:^|[;\s})])(?:import|export)\b(?:[\w$*{}\s,]*?\bfrom)?\s*` + QUOTED, "g");
-const DYNAMIC_IMPORT = new RegExp(String.raw`\bimport\(\s*` + QUOTED + String.raw`\s*[,)]`, "g");
-const META_URL = new RegExp(String.raw`\bnew\s+URL\(\s*` + QUOTED + String.raw`\s*,\s*import\.meta\.url\s*\)`, "g");
-const FETCH = new RegExp(String.raw`\bfetch\(\s*` + QUOTED + String.raw`\s*[,)]`, "g");
+// "d": each capture's place, to read the path from the script itself (see maskedSource).
+const STATIC_IMPORT = new RegExp(String.raw`(?:^|[;\s})])(?:import|export)\b(?:[\w$*{}\s,]*?\bfrom)?\s*` + QUOTED, "dg");
+const DYNAMIC_IMPORT = new RegExp(String.raw`\bimport\(\s*` + QUOTED + String.raw`\s*[,)]`, "dg");
+const META_URL = new RegExp(String.raw`\bnew\s+URL\(\s*` + QUOTED + String.raw`\s*,\s*import\.meta\.url\s*\)`, "dg");
+const FETCH = new RegExp(String.raw`\bfetch\(\s*` + QUOTED + String.raw`\s*[,)]`, "dg");
 
 /**
  * The files a script loads by a fixed path: module imports and
  * new URL(..., import.meta.url), resolved from the script, and fetch(),
  * resolved from the page it runs in. A bare import ("lodash") names a
- * package, not a file, and is left alone. Comments are dropped first, so a
- * commented-out import is not looked for.
+ * package, not a file, and is left alone. Only code is matched (see
+ * maskedSource): a commented-out import, or a call written inside a string,
+ * is not looked for.
  */
 export function scriptReferences(js: string): PageReference[] {
-	const code = withoutComments(js, "js");
+	const code = maskedSource(js, "js");
 	const found: Array<{ index: number; reference: PageReference }> = [];
 	const take = (pattern: RegExp, make: (url: string) => PageReference | null) => {
 		for (const match of code.matchAll(pattern)) {
-			const url = match[1] ?? match[2] ?? match[3] ?? "";
+			const place = match.indices?.[1] ?? match.indices?.[2] ?? match.indices?.[3];
+			const url = place ? js.slice(place[0], place[1]) : "";
 			const reference = url ? make(url) : null;
 			if (reference) found.push({ index: match.index ?? 0, reference });
 		}
@@ -420,14 +437,21 @@ export async function collectPageFiles(
  * swapped or unreadable since it was looked up is file_missing: it is still
  * listed, without what it uses, rather than failing the publish.
  */
-export async function readLocalPageFile(file: ResolvedShareFile): Promise<PageFileText | null> {
+export async function readLocalPageFile(
+	file: ResolvedShareFile,
+	limit = MAX_SCANNED_PAGE,
+): Promise<PageFileText | null> {
 	try {
-		return await readShareFileScan(file, MAX_SCANNED_PAGE);
+		return await readShareFileScan(file, limit);
 	} catch (error) {
-		if (error instanceof CloudShareError || !(error instanceof Error && "code" in error)) throw error;
+		const code = error instanceof Error && "code" in error ? error.code : undefined;
+		if (error instanceof CloudShareError || typeof code !== "string" || !GONE_FILE_CODES.has(code)) throw error;
 		throw new CloudShareError("file_missing", "The file is no longer available.");
 	}
 }
+
+/** Errors for a file deleted, swapped for a link, or made unreadable since it was looked up. */
+const GONE_FILE_CODES = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EACCES", "EPERM"]);
 
 /** How many of a page's files are looked up at once: a remote host's are each a round trip. */
 const RESOLVE_CONCURRENCY = 8;
@@ -495,20 +519,20 @@ export interface PageFileText {
  * collectPageFiles for files found by resolve, which names each by its path
  * in the session's artifacts as relativePath (a local file once its symlinks
  * are followed, a remote host's as asked for) and throws a CloudShareError
- * file_missing or invalid_file for one it cannot include. read gives an
- * included stylesheet's, script's or page's text and its version, or null for
- * one too large to read, so what it uses is found too; without it only the
- * page is read. It throws one of the same CloudShareErrors for a file it can
+ * file_missing or invalid_file for one it cannot include, and its size when
+ * known. read gives an included stylesheet's, script's or page's text, up to
+ * limit bytes, and its version, or null for one larger than limit, so what
+ * it uses is found too; without it only the page is read. It throws one of the same CloudShareErrors for a file it can
  * no longer read, which is still listed without what it uses; any other
  * failure, such as a host that stopped answering, fails the whole publish.
  * A file that was read carries the version read as scannedFingerprint: a
  * copy published at another version may use files that were not looked for.
  */
-export async function findPageFiles<T extends { relativePath: string }>(
+export async function findPageFiles<T extends { relativePath: string; size?: number }>(
 	pageRelativePath: string,
 	html: string,
 	resolve: (relative: string) => Promise<T>,
-	read?: (file: T) => Promise<PageFileText | null>,
+	read?: (file: T, limit: number) => Promise<PageFileText | null>,
 ): Promise<{ files: PageFile<T>[]; skipped: PageFileSkip[] }> {
 	const folder = path.posix.dirname(pageRelativePath);
 	/** documentServed: the page the file was found from, which a script it is would run in. */
@@ -615,16 +639,22 @@ export async function findPageFiles<T extends { relativePath: string }>(
 		}
 		const texts = new Array<string | null>(toRead.length).fill(null);
 		await eachAtOnce(toRead.map((entry, index) => ({ entry, index })), async ({ entry, index }) => {
-			if (scannedBytes >= MAX_SCANNED_PAGE_FILES_BYTES) return;
+			// Room is set aside before reading, so reads at once never pass the budget together.
+			const want = Math.min(entry.file.size ?? MAX_SCANNED_PAGE, MAX_SCANNED_PAGE);
+			if (scannedBytes + want > MAX_SCANNED_PAGE_FILES_BYTES) return;
+			scannedBytes += want;
+			let used = 0;
 			try {
-				const got = await read(entry.file);
+				const got = await read(entry.file, want);
 				if (got === null) return;
-				scannedBytes += Buffer.byteLength(got.text);
+				used = Math.min(Buffer.byteLength(got.text), want);
 				texts[index] = got.text;
 				if (got.fingerprint !== undefined) scannedFingerprints.set(entry.lookup.relative, got.fingerprint);
 			} catch (error) {
 				// One gone or refused since it was looked up is still listed as it resolved; only what it uses is not found.
 				if (!(error instanceof CloudShareError && error.code in FILE_ERRORS)) throw error;
+			} finally {
+				scannedBytes -= want - used;
 			}
 		});
 		scanning = toRead.flatMap((entry, index) => {

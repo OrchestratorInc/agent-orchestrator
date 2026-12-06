@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("electron", () => ({ ipcMain: {} }));
 vi.mock("./cloud-auth", () => ({ getCloudAccessToken: vi.fn(async () => "token-1") }));
 
-import { CloudShareError } from "./cloud-share";
+import { CloudShareError, MAX_SCANNED_PAGE } from "./cloud-share";
 import {
 	collectPageFiles,
 	findPageFiles,
@@ -19,7 +19,8 @@ import {
 	scriptReferences,
 	servedPath,
 	stylesheetReferences,
-	withoutComments,
+	maskedSource,
+	MAX_SCANNED_PAGE_FILES_BYTES,
 } from "./cloud-share-page-files";
 
 describe("pageFileReferences", () => {
@@ -108,9 +109,16 @@ fetch(\`data/static.csv\`); fetch(\`data/\${name}.csv\`);`;
 		expect(urls(`const half = total / 2; import b from "./b.js"; // import c from "./c.js"`)).toEqual(["./b.js"]);
 		expect(urls(`const r = x.test(y) ? /a\/b/g : 1; import b from "./b.js";`)).toEqual(["./b.js"]);
 	});
+
+	it("finds no load a string, template or regular expression only spells out", () => {
+		const urls = (js: string) => scriptReferences(js).map((reference) => reference.url);
+		expect(urls(`const example = 'fetch("private.json")'; fetch("public.json");`)).toEqual(["public.json"]);
+		expect(urls("const doc = `import x from \"./secret.js\"`; const r = /fetch\(\"a.json\"\)/;")).toEqual([]);
+		expect(urls("const t = `${fetch(\"inner.json\")}`;")).toEqual([]);
+	});
 });
 
-describe("withoutComments", () => {
+describe("maskedSource", () => {
 	it("drops a stylesheet's comments, not what its strings or unquoted url() hold", () => {
 		expect(stylesheetReferences(`.a { background: url("img/*.png") } .b { background: url(b.png) } /* c */`).map((reference) => reference.url)).toEqual([
 			"img/*.png", "b.png",
@@ -118,7 +126,11 @@ describe("withoutComments", () => {
 		expect(stylesheetReferences(`.a { background: url(img/*.png) } /* gone: url(old.png) */ .b { background: url(b.png) }`).map((reference) => reference.url)).toEqual([
 			"img/*.png", "b.png",
 		]);
-		expect(withoutComments(`a /* x */ b`, "css")).toBe("a   b");
+		// Same length, so a match's place is its place in the source.
+		expect(maskedSource(`a /* x */ b`, "css")).toBe(`a ${" ".repeat(7)} b`);
+		expect(maskedSource(`a /* x
+ y */ b`, "css")).toBe(`a ${" ".repeat(4)}
+${" ".repeat(5)} b`);
 	});
 });
 
@@ -282,7 +294,7 @@ describe("findPageFiles following what the page's files use", () => {
 <iframe src="embed/chart.html"></iframe><a href="about.html">About</a><a href="report.zip">Download</a>`;
 	const resolve = async (relative: string) => {
 		if (!(relative in tree)) throw new CloudShareError("file_missing", "gone");
-		return { relativePath: relative };
+		return { relativePath: relative, size: tree[relative].length };
 	};
 
 	it("includes what stylesheets, scripts, frames and linked pages use, each once", async () => {
@@ -329,7 +341,7 @@ describe("findPageFiles following what the page's files use", () => {
 			`<script src="js/app.js"></script><a href="sub/page.html">Sub</a>`,
 			async (relative) => {
 				if (!(relative in pages)) throw new CloudShareError("file_missing", "gone");
-				return { relativePath: relative };
+				return { relativePath: relative, size: pages[relative].length };
 			},
 			read,
 		);
@@ -341,6 +353,38 @@ describe("findPageFiles following what the page's files use", () => {
 		const { files } = await findPageFiles("site/index.html", `<link rel="stylesheet" href="css/site.css">`, resolve, async () => null);
 		expect(files[0].scannedFingerprint).toBeUndefined();
 		expect(files.map((file) => file.path)).toEqual(["css/site.css"]);
+	});
+
+	it("sets room aside before reading, so reads at once stay within the budget", async () => {
+		const count = Math.ceil(MAX_SCANNED_PAGE_FILES_BYTES / MAX_SCANNED_PAGE) + 4;
+		const names = Array.from({ length: count }, (_, index) => `css/${index}.css`);
+		const limits: number[] = [];
+		const { files } = await findPageFiles(
+			"site/index.html",
+			names.map((name) => `<link rel="stylesheet" href="${name}">`).join(""),
+			async (relative) => ({ relativePath: relative, size: MAX_SCANNED_PAGE }),
+			async (_file, limit) => {
+				limits.push(limit);
+				await new Promise((resolve) => setTimeout(resolve, 1));
+				return { text: "" };
+			},
+		);
+		expect(files).toHaveLength(count);
+		expect(limits.every((limit) => limit === MAX_SCANNED_PAGE)).toBe(true);
+		expect(limits.length * MAX_SCANNED_PAGE).toBeLessThanOrEqual(MAX_SCANNED_PAGE_FILES_BYTES);
+		expect(limits.length).toBe(Math.floor(MAX_SCANNED_PAGE_FILES_BYTES / MAX_SCANNED_PAGE));
+	});
+
+	it("sets aside a file's own size, not the most one may be", async () => {
+		const names = Array.from({ length: 40 }, (_, index) => `css/${index}.css`);
+		const read = vi.fn(async () => ({ text: "a {}" }));
+		await findPageFiles(
+			"site/index.html",
+			names.map((name) => `<link rel="stylesheet" href="${name}">`).join(""),
+			async (relative) => ({ relativePath: relative, size: 4 }),
+			read,
+		);
+		expect(read).toHaveBeenCalledTimes(40);
 	});
 
 	it("still includes a file gone since it was looked up, and fails on anything else", async () => {
