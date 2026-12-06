@@ -208,6 +208,20 @@ func (m *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 	return p.FetchReviewThreads(ctx, ref)
 }
 
+// FetchReviewThreadsByID delegates to the sub-provider matching
+// ref.Repo.Provider when that provider can read threads by id.
+func (m *Provider) FetchReviewThreadsByID(ctx context.Context, ref ports.SCMPRRef, ids []string) ([]ports.SCMReviewThreadObservation, error) {
+	p, err := m.resolve(ref.Repo.Provider)
+	if err != nil {
+		return nil, err
+	}
+	reader, ok := p.(ports.SCMReviewThreadsByID)
+	if !ok {
+		return nil, fmt.Errorf("%w: review threads by id for provider %q", ports.ErrSCMUnsupported, ref.Repo.Provider)
+	}
+	return reader.FetchReviewThreadsByID(ctx, ref, ids)
+}
+
 // RequestReview delegates to the sub-provider matching request.PR.Repo.Provider
 // when that provider supports review-request mutations.
 func (m *Provider) RequestReview(ctx context.Context, request ports.SCMReviewRequest) error {
