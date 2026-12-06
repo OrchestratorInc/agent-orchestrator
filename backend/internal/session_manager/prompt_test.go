@@ -119,6 +119,10 @@ func TestBuildSystemPrompt_OrchestratorRequiresConfirmationAndAOOnlyDelegation(t
 		"ao://sessions/{project-id}/{session-id}/artifacts/{path}",
 		"Use stable project and session IDs",
 		"operating-system deep links",
+		"`ao://settings/{section}`",
+		"`ao://projects/{project-id}/settings`",
+		"`#{section-name}`",
+		"`commands/links.md`",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("orchestrator prompt missing %q:\n%s", want, got)

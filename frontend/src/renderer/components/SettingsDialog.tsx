@@ -180,7 +180,13 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	const [startLogin, setStartLogin] = useState(false);
 	const [showDiagnostics, setShowDiagnostics] = useState<HarnessDiagnosticsRequest | undefined>();
 	const projectHistory = useSectionHistory<ProjectSettingsSection>("general");
-	const activeProjectSection = projectHistory.current;
+	// A page this project does not offer (an in-app link to Sharing on a project
+	// that cannot share) shows General, not another page's form under its name.
+	// The list is final only once the Cloud lookup and, for a Cloud project, its
+	// offering (Sharing) have loaded; until then the requested page stands, so a
+	// Cloud page never flashes General while it loads.
+	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || offering.loaded);
+	const activeProjectSection = !projectSectionsKnown || projectSections.some((section) => section.id === projectHistory.current) ? projectHistory.current : "general";
 	const [pendingProjectSection, setPendingProjectSection] = useState<{ navigate: () => void } | null>(null);
 	const [projectSaveState, setProjectSaveState] = useState<ProjectSettingsSaveState>(initialProjectSaveState);
 	useEffect(() => {
