@@ -257,13 +257,13 @@ func aoOwnsNextStep(session KanbanSessionFacts, pr KanbanPRFacts, now time.Time)
 	if pr.ReviewRun.Running {
 		return true
 	}
+	if session.AutoInjectCI && pr.Mergeability == MergeConflicting && conflictLeftByAgent(pr, now) {
+		return false
+	}
 	if session.AutoInjectReview && pr.ReviewRun.ChangesRequested && !externallyApproved(pr) {
 		return true
 	}
 	if !session.AutoInjectCI {
-		return false
-	}
-	if pr.Mergeability == MergeConflicting && conflictLeftByAgent(pr, now) {
 		return false
 	}
 	return pr.CI == CIFailing || pr.Mergeability == MergeConflicting
@@ -606,7 +606,8 @@ func validatingDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now t
 		return DisplayCIFailing
 	case pr.Mergeability == MergeConflicting:
 		return DisplayMergeConflicts
-	case changesRequestedOn(pr):
+	// A person's approval overrides AO's own request, as it does for the lane.
+	case pr.ExternalReview.ChangesRequested || pr.ReviewRun.ChangesRequested && !externallyApproved(pr):
 		return DisplayChangesRequested
 	case pr.Draft:
 		return DisplayDraft
