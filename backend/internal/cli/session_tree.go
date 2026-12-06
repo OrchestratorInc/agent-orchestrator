@@ -166,6 +166,11 @@ refused is reported and the others still move.`,
 				if err == nil {
 					err = ctx.patchJSON(cmd.Context(), "sessions/"+url.PathEscape(child)+"/parent", sessionSetParentRequest{ParentSessionID: parent}, nil)
 				}
+				// --dry-run ends the command at its first change, with the verdict.
+				var dry dryRunResult
+				if errors.As(err, &dry) {
+					return err
+				}
 				if err != nil {
 					failed++
 					if _, werr := fmt.Fprintf(cmd.ErrOrStderr(), "%s: %v\n", raw, err); werr != nil {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -135,5 +136,39 @@ func TestSessionKill_SendsTheChildrenChoice(t *testing.T) {
 	}
 	if _, _, err := executeCLI(t, deps, "session", "kill", "demo-2", "--children", "orphan"); ExitCode(err) != 2 {
 		t.Fatalf("bad --children: exit=%d, want usage error", ExitCode(err))
+	}
+}
+
+// A dry run ends at the first move with the check's verdict, as any changing
+// command does, rather than counting it as a refused move.
+func TestSessionSetChildrenDryRunReportsTheVerdict(t *testing.T) {
+	cfg := setConfigEnv(t)
+	clearCallerEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	t.Setenv(agentTokenEnv, "")
+	var requests []string
+	allowed := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/internal/telemetry/") {
+			return
+		}
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		if r.URL.Path != accessCheckPath {
+			w.WriteHeader(http.StatusTeapot)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"action":"session.set_parent","allowed":%t}`, allowed)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	for _, tc := range []struct {
+		allowed bool
+		exit    int
+	}{{true, 0}, {false, exitRefused}} {
+		allowed, requests = tc.allowed, nil
+		_, _, err := executeCLIRoot(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "set-children", "p-1", "c-1", "c-2", "--dry-run")
+		if ExitCode(err) != tc.exit || len(requests) != 1 || requests[0] != "POST "+accessCheckPath {
+			t.Fatalf("allowed=%v: exit %d (err %v), requests %q; want exit %d after only the check", tc.allowed, ExitCode(err), err, requests, tc.exit)
+		}
 	}
 }
