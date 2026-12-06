@@ -3887,7 +3887,7 @@ type RegisterPushDeviceRequest struct {
 	HostName   string `json:"hostName,omitempty" description:"This phone's label for the host; used in OS push notification titles."`
 	// Optional so a tokenless identity announce, and builds without the phone's
 	// notification settings, leave the stored choice alone.
-	Notifications *PushDeviceNotifications `json:"notifications,omitempty" description:"Which of this daemon's notifications the phone wants pushed, from the phone's own settings. Omitted: the choice the phone last sent stands (every notification for a phone that never sent one)."`
+	Notifications *PushDeviceNotifications `json:"notifications,omitempty" description:"Which of this daemon's notifications the phone wants pushed, from the phone's own settings. Omitted: the choice the phone last sent stands (every notification for a phone that never sent one). The choice is kept with the installId: a registration without one is matched only by its token, so after the token rotates it starts again from every notification."`
 }
 
 // PushDeviceNotifications is which of a daemon's notifications a phone wants pushed.
