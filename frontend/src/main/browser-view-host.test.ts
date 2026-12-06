@@ -4617,6 +4617,31 @@ describe("agent browser runtime", () => {
 		await host.execute("sess-1", "snapshot");
 		await settled();
 		expect(usage().slice(before)).toEqual(["agent_navigation"]);
+
+		// A person's same-page hash load from the address bar ends without a
+		// did-navigate; it must not swallow the agent's next load.
+		runAction.mockImplementation(original);
+		const loadURL = (shared[0] as unknown as { webContents: { loadURL: ReturnType<typeof vi.fn> } }).webContents.loadURL;
+		const realLoad = loadURL.getMockImplementation()! as (url: string) => Promise<void>;
+		// Chromium fires the same-page events while the panel's load is in flight.
+		loadURL.mockImplementationOnce(async (url: string) => {
+			fire("did-start-navigation", url, true, true);
+			fire("did-navigate-in-page", url, true);
+			return realLoad(url);
+		});
+		await invoke("browser:navigate", { viewId, url: "https://person.example.test/#section" });
+		expect(loadURL).toHaveBeenLastCalledWith("https://person.example.test/#section");
+		runAction.mockImplementation(async (...call: unknown[]) => {
+			if (call[1] === "snapshot") {
+				fire("did-start-navigation", "https://private.example/agent-open-5", false, true);
+				fire("did-navigate", "https://private.example/agent-open-5");
+			}
+			return original(...call);
+		});
+		before = usage().length;
+		await host.execute("sess-1", "snapshot");
+		await settled();
+		expect(usage().slice(before)).toEqual(["agent_navigation"]);
 		expect(JSON.stringify(usage())).not.toContain("private.example");
 	});
 
