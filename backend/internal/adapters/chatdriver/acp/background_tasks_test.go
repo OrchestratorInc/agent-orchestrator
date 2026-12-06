@@ -107,6 +107,20 @@ func TestBackgroundTasksACPNativeReadFailureDoesNotPretendEmpty(t *testing.T) {
 	}
 }
 
+func TestBackgroundTasksNativeListKeepsAnnouncedSubagentRuns(t *testing.T) {
+	c := &conversation{backgroundTasks: func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+		return []ports.ChatBackgroundTask{{ID: "dev", Kind: "shell", State: "running", Stoppable: true}}, nil
+	}}
+	now := time.Now()
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: announcedTaskID("child-a"), Kind: "agent", State: "running"}, now)
+	// A shell the agent launched is in the native list already.
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: "call_dev", Kind: "shell", State: "running"}, now)
+	tasks, err := c.BackgroundTasks(context.Background())
+	if err != nil || len(tasks) != 2 || tasks[0].ID != "dev" || tasks[1].ID != announcedTaskID("child-a") {
+		t.Fatalf("tasks=%+v err=%v; want the native list and the subagent run", tasks, err)
+	}
+}
+
 func TestBackgroundTasksNativeAsyncLifecycleAcrossTurns(t *testing.T) {
 	c := &conversation{sessionID: "native"}
 	for _, raw := range []string{
