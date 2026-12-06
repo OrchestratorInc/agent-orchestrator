@@ -1112,16 +1112,16 @@ export const Sidebar = memo(function Sidebar({
 		>
 			<SidebarHeader className="gap-0 p-0 px-3 pt-2 group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:pt-2">
 				{/*
-				 * Brand → home. Design contracts (do not regress):
-				 * - Click navigates home; do NOT add hover/focus *fill* (styles.css
+				 * Brand → New session (as the Sessions +). Design contracts (do not regress):
+				 * - Click opens New session; do NOT add hover/focus *fill* (styles.css
 				 *   opts `[data-sidebar-brand]` out of `.sidebar-focusless` wash).
 				 * - Keyboard focus uses the dedicated outline rule in styles.css —
 				 *   never `focus-visible:outline-none` (global kill would leave it blind).
 				 * - No separate "home" affordance on the mark — the whole brand is the control.
 				 */}
 				<Pressable
-					data-telemetry-id="sidebar.home"
-					aria-label={t("shell.goHome")}
+					data-telemetry-id="sidebar.brand_new_session"
+					aria-label={t("shell.newSession")}
 					className={cn(
 						"group/brand flex w-full shrink-0 items-center gap-1.5 rounded-md px-0.5 text-left",
 						// macOS/Linux show the brand in TitlebarNav instead.
@@ -1130,7 +1130,7 @@ export const Sidebar = memo(function Sidebar({
 						commandPaletteEnabled ? "pb-2" : "pb-3",
 					)}
 					data-sidebar-brand=""
-					onClick={() => selection.goHome()}
+					onClick={() => useUiStore.getState().requestNewTask(STANDALONE_WORKSPACE_ID)}
 					type="button"
 				>
 					<span
@@ -1453,6 +1453,7 @@ export const Sidebar = memo(function Sidebar({
 							<TooltipTrigger asChild>
 								<Pressable
 									data-telemetry-id="sidebar.connect_mobile"
+									data-ao-target="mobile-pair"
 									aria-label={t("settings.connectMobile")}
 									className={FOOTER_RAIL_BUTTON_CLASS}
 									onClick={() => selection.goConnectMobile()}
@@ -2604,6 +2605,7 @@ function ScratchpadSection({
 													size="icon-xs"
 													variant="quiet"
 													data-telemetry-id="sidebar.project_new_session"
+													data-ao-target="new-session"
 													aria-label={t("shell.openNewAgent")}
 													className={ROW_ACTION_BUTTON_CLASS}
 													onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
@@ -3363,6 +3365,7 @@ function CloudSignInRow({ tabIndex }: { tabIndex: number }) {
 	return (
 		<Pressable
 			aria-label={t("shell.signIn")}
+			data-ao-target="cloud-sign-in"
 			className={FOOTER_NAV_BUTTON_CLASS}
 			onClick={onSignIn}
 			tabIndex={tabIndex}
@@ -3392,6 +3395,7 @@ function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
 			<TooltipTrigger asChild>
 				<Pressable
 					aria-label={t("shell.signIn")}
+					data-ao-target="cloud-sign-in"
 					className={FOOTER_RAIL_BUTTON_CLASS}
 					onClick={onSignIn}
 					tabIndex={tabIndex}
@@ -3534,6 +3538,7 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 				<TooltipTrigger asChild>
 					<Button
 						aria-label={label}
+						data-ao-target="mobile-pair"
 						onClick={onConnectMobile}
 						tabIndex={tabIndex}
 						className={FOOTER_ICON_BUTTON_SIZE}
@@ -3556,6 +3561,7 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 						<Button
 							aria-label={label}
 							data-testid="footer-mobile-menu"
+							data-ao-target="mobile-pair"
 							tabIndex={tabIndex}
 							className={FOOTER_ICON_BUTTON_SIZE}
 							size="none"
@@ -4016,7 +4022,7 @@ export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<ty
 				<SidebarGroupContent>
 					<SidebarMenu aria-label={t("settings.navSectionsAria")} className="gap-0.5" role="navigation">
 						{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
-							<SidebarMenuItem key={id}>
+							<SidebarMenuItem key={id} data-ao-target={id === "harness" ? "settings-agents" : undefined}>
 								<SidebarTopNavRow active={active} disabled={disabled} icon={<Icon aria-hidden="true" />} label={label} onClick={onSelect} tooltip={label} />
 							</SidebarMenuItem>
 						))}
@@ -4120,6 +4126,7 @@ function CreateProjectButton({
 								size="icon-xs"
 								variant="quiet"
 								data-telemetry-id="sidebar.new_project"
+								data-ao-target="add-project"
 								aria-label={t("shell.newProject")}
 								className={ROW_ACTION_BUTTON_CLASS}
 								disabled={disabled}
@@ -4146,6 +4153,7 @@ function CreateProjectListItem() {
 				<TooltipTrigger asChild>
 					<Button
 						data-telemetry-id="sidebar.new_project"
+								data-ao-target="add-project"
 						aria-label={t("shell.newProject")}
 						className="h-control-board w-full rounded-lg"
 						onClick={() => requestCreateProject()}

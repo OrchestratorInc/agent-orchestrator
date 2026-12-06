@@ -1,7 +1,7 @@
 {
 	"name": "agent-orchestrator",
 	"productName": "Orchestrator",
-	"version": "0.15.3",
+	"version": "0.15.9",
 	"private": true,
 	"description": "Run and manage a fleet of AI coding agents",
 	"author": "Orchestrator.inc",

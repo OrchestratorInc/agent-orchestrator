@@ -2375,6 +2375,28 @@ func TestSessionsAPI_SpawnRejectsUnknownRequestedOutput(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_SpawnOnboardingRequestedOutputIsStandaloneOnly(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions", `{"kind":"worker","harness":"codex","mode":"chat","requestedOutput":"onboarding","prompt":"what is this?"}`)
+	if status != http.StatusCreated {
+		t.Fatalf("status = %d, want 201; body=%s", status, body)
+	}
+	if svc.lastSpawn.RequestedOutput != domain.RequestedOutputOnboarding {
+		t.Fatalf("RequestedOutput = %q, want onboarding", svc.lastSpawn.RequestedOutput)
+	}
+
+	for _, reject := range []string{
+		`{"projectId":"ao","kind":"worker","harness":"codex","requestedOutput":"onboarding"}`,
+		`{"projectId":"ao","kind":"orchestrator","harness":"codex","requestedOutput":"onboarding"}`,
+	} {
+		svc := newFakeSessionService()
+		srv := newSessionTestServer(t, svc)
+		body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions", reject)
+		assertErrorCode(t, body, status, http.StatusBadRequest, "INVALID_REQUESTED_OUTPUT")
+	}
+}
+
 func TestSessionsAPI_PreviewServesSelectedStaticIndex(t *testing.T) {
 	svc := newFakeSessionService()
 	workspace := t.TempDir()

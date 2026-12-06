@@ -85,6 +85,7 @@ async function openConversation(
 	});
 
 	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
+	await expect(page.getByRole("log", { name: "Conversation" })).toBeVisible({ timeout: 15_000 });
 }
 
 test("long unbroken user messages stay inside their chat bubble @T0", async ({ page }) => {
