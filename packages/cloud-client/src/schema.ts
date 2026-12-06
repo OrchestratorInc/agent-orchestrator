@@ -3270,7 +3270,9 @@ export interface paths {
          *     returns 204, or a snapshot the session's key cannot open, the
          *     profile was wiped: the worker stops saving for the rest of the
          *     session instead of retrying. Content-Length is required. Requires
-         *     `worker:connect`.
+         *     `worker:connect`. A PUT when the person has no profile (never
+         *     created, or wiped) is this 409 too. A temporary session's save is
+         *     refused with 404 BROWSER_PROFILE_TEMPORARY.
          *      */
         put: operations["putWorkerBrowserProfile"];
         post?: never;
@@ -3289,8 +3291,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Returns the data key that seals the session creator's browser profile,
-         *     creating it on first use. The control plane keeps it only wrapped by
+        /** @description Returns the data key that seals the session creator's browser profile.
+         *     This is the one operation that creates a profile: when the person has
+         *     none in the organization (their first persistent session, or the first
+         *     after a wipe), it creates an empty one at generation 0 with a new key
+         *     and profileId, which the session's first save extends with base
+         *     generation 0. Concurrent first calls agree on one profile. The control plane keeps it only wrapped by
          *     its key-management key and records every unwrap (person, session,
          *     time). POST because each call is audited. The key must never be
          *     logged, persisted, or put in the coding agent's environment.
@@ -4959,7 +4965,7 @@ export interface components {
             [key: string]: unknown;
         };
         /**
-         * @description The session's browser profile. persistent starts with the creator's saved sign-ins and saves new ones; temporary starts signed out and saves nothing. Omitted follows the project's browserTemporary, else persistent. Send only to a control plane whose CurrentAccount reports browserProfiles.
+         * @description The session's browser profile. persistent starts with the creator's saved sign-ins and saves new ones; temporary starts signed out and saves nothing. The control plane enforces temporary itself: the worker's browser-profile snapshot, key and save routes answer a temporary session with 404 BROWSER_PROFILE_TEMPORARY, so it can neither load nor write the person's profile. Omitted follows the project's browserTemporary, else persistent. Send only to a control plane whose CurrentAccount reports browserProfiles.
          * @enum {string}
          */
         SessionBrowserProfile: "persistent" | "temporary";
@@ -15089,7 +15095,7 @@ export interface operations {
             };
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];
-            /** @description Browser profiles are off on this deployment, or the session has no person to own one (BROWSER_PROFILE_NO_OWNER): the worker then uses a temporary profile. */
+            /** @description Browser profiles are off on this deployment, the session has no person to own one (BROWSER_PROFILE_NO_OWNER), or the session is temporary (BROWSER_PROFILE_TEMPORARY): the worker then uses a temporary profile. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -15130,7 +15136,15 @@ export interface operations {
             };
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];
-            404: components["responses"]["Error"];
+            /** @description Browser profiles are off, the session has no owner (BROWSER_PROFILE_NO_OWNER), or the session is temporary (BROWSER_PROFILE_TEMPORARY): nothing is saved. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
             /** @description BROWSER_PROFILE_CONFLICT: another session saved first (refetch, reapply and save again), or the profile was wiped, re-created or not, since the session fetched its key (X-AO-Browser-Profile-Id names a profile that no longer exists; stop saving). */
             409: {
                 headers: {
@@ -15166,7 +15180,7 @@ export interface operations {
             };
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];
-            /** @description Browser profiles are off, or the session has no owner (BROWSER_PROFILE_NO_OWNER). */
+            /** @description Browser profiles are off, the session has no owner (BROWSER_PROFILE_NO_OWNER), or the session is temporary (BROWSER_PROFILE_TEMPORARY): no key is created or returned. */
             404: {
                 headers: {
                     [name: string]: unknown;
