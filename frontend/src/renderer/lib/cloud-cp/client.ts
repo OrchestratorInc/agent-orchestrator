@@ -25,6 +25,9 @@ import type { CloudCpCreditLedger,
 	CloudCpAddAgentAccountRequest,
 	CloudCpAgentAccountResponse,
 	CloudCpAgentAccountsResponse,
+	CloudCpAgentAccountTokenUsageResponse,
+	CloudCpTokenUsageHoursResponse,
+	CloudCpAgentAccountLimitsResponse,
 	CloudCpSessionAgentAccount,
 	CloudCpSwitchSessionAgentAccountRequest,
 	CloudCpCancelTurnResponse,
@@ -67,6 +70,7 @@ import type { CloudCpCreditLedger,
 	CloudCpBillingInterval,
 	CloudCpBillingLinkResponse,
 	CloudCpBillingSummary,
+	CloudCpDailyBillingUsage,
 	CloudCpPublicFreeCloud,
 	CloudCpPutOrgCoderConfigRequest,
 	CloudCpProjectDeletedResponse,
@@ -477,6 +481,11 @@ export interface CloudCpClient {
 	 * `flow: "cancel"` opens the portal straight on cancelling the plan (downgrading to Free).
 	 */
 	createBillingPortal(orgId: string, flow?: "cancel", options?: CloudCpRequestOptions): Promise<CloudCpBillingLinkResponse>;
+	/**
+	 * The org's session hours on each of the last `days` local days in `timeZone`, today
+	 * included, oldest first. Any member. 404 from a control plane without it or without billing.
+	 */
+	getDailyBillingUsage(orgId: string, query: { days: number; timeZone: string }, options?: CloudCpRequestOptions): Promise<CloudCpDailyBillingUsage>;
 	/** Spend one of the plan's manual resets of the weekly usage limit. Admins only. */
 	resetBillingUsage(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
 	/** Heartbeat while a session is on screen, so reading it keeps it awake. */
@@ -826,6 +835,12 @@ export interface CloudCpClient {
 	): Promise<CloudCpProviderConnectionResponse>;
 	/** The caller's accounts for every coding agent (when /me reports agentAccounts). */
 	listAgentAccounts(options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountsResponse>;
+	/** Model tokens each of the caller's accounts used in a window (when /me reports agentAccounts). Cursor accounts never appear. */
+	getAgentAccountTokenUsage(query: { since?: string; until?: string }, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountTokenUsageResponse>;
+	/** Every hourly row of the model tokens the caller's accounts used in a window, per session and model. Cursor sessions never appear. */
+	listTokenUsageHours(query: { since?: string; until?: string }, options?: CloudCpRequestOptions): Promise<CloudCpTokenUsageHoursResponse>;
+	/** Each account's latest plan-usage reading; refresh asks the vendor first where it can (Codex). */
+	listAgentAccountLimits(query?: { refresh?: boolean }, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountLimitsResponse>;
 	/** Saves a login or key as another account; the agent's first account becomes its default. 409 AGENT_ACCOUNT_DUPLICATE: already saved. */
 	addAgentAccount(body: CloudCpAddAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
 	renameAgentAccount(accountId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
@@ -1395,6 +1410,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		createBillingPortal: (orgId, flow, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/portal`, { body: flow ? { flow } : {}, signal: o?.signal }),
+		getDailyBillingUsage: (orgId, query, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/billing/usage/daily?${new URLSearchParams({ days: String(query.days), timeZone: query.timeZone })}`, { signal: o?.signal }),
 		resetBillingUsage: (orgId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/usage/reset`, { body: {}, signal: o?.signal }),
 		touchSessionPresence: (orgId, sessionId, o) =>
@@ -1742,6 +1759,12 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		putUserAgentConnection: (agent, body, o) =>
 			requestJson("PUT", `/me/providers/${seg(agent)}`, { body, signal: o?.signal }),
 		listAgentAccounts: (o) => requestJson("GET", "/me/agent-accounts", { signal: o?.signal }),
+		getAgentAccountTokenUsage: (query, o) =>
+			requestJson("GET", "/me/agent-accounts/token-usage", { query: { since: query.since, until: query.until }, signal: o?.signal }),
+		listTokenUsageHours: (query, o) =>
+			requestJson("GET", "/me/token-usage/hours", { query: { since: query.since, until: query.until }, signal: o?.signal }),
+		listAgentAccountLimits: (query, o) =>
+			requestJson("GET", "/me/agent-accounts/limits", { query: query?.refresh ? { refresh: "true" } : undefined, signal: o?.signal }),
 		addAgentAccount: (body, o) => requestJson("POST", "/me/agent-accounts", { body, signal: o?.signal }),
 		renameAgentAccount: (accountId, name, o) =>
 			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: { name }, signal: o?.signal }),
