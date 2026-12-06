@@ -37,7 +37,9 @@ describe("TitlebarNav", () => {
 	it.each([false, true])("keeps the same header row with sidebar open=%s", (open) => {
 		useUiStore.setState({ isSidebarOpen: open });
 		const { container, rerender } = render(<TitlebarNav />);
-		const nav = container.querySelector('[data-slot="titlebar-nav"]');
+		const nav = screen.getByRole("navigation", { name: "Window navigation" });
+		expect(nav).toHaveAttribute("data-slot", "titlebar-nav");
+		if (open) expect(nav).toContainElement(container.querySelector("[data-brand-label]"));
 		expect(nav).toHaveClass("top-0", "h-traffic-light-clearance", "left-titlebar-cluster-left");
 		rerender(<TooltipProvider><TitlebarNav isFullScreen /></TooltipProvider>);
 		expect(nav).toHaveClass("top-0", "h-toolbar", "left-titlebar-cluster-left-fullscreen");

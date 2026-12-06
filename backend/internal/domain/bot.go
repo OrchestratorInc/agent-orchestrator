@@ -96,6 +96,14 @@ type BotSettings struct {
 	// Reviewers and AutoReview mirror the project settings of the same name.
 	Reviewers  []ReviewerConfig `json:"reviewers,omitempty"`
 	AutoReview bool             `json:"autoReview,omitempty"`
+	// AutoInjectCI, AutoInjectReview, TerminateOnPRMerge and
+	// WorkersRequestReview mirror the project settings of the same name and
+	// are copied into each worker the bot starts. Nil keeps the default:
+	// on for the two inject switches, the user's global default for merge.
+	AutoInjectCI         *bool `json:"autoInjectCI,omitempty"`
+	AutoInjectReview     *bool `json:"autoInjectReview,omitempty"`
+	TerminateOnPRMerge   *bool `json:"terminateOnPrMerge,omitempty"`
+	WorkersRequestReview bool  `json:"workersRequestReview,omitempty"`
 	// AskBeforeSessions is how many sessions the bot may start before it asks
 	// the user. Zero means the default.
 	AskBeforeSessions int `json:"askBeforeSessions,omitempty"`
@@ -110,6 +118,13 @@ type BotRole string
 // BotRoleOrchestrator plans a goal, splits it into sessions across repos and
 // keeps them in step. It is every bot's role.
 const BotRoleOrchestrator BotRole = "orchestrator"
+
+// ReviewerConfig is the reviewer part of the bot's settings in the shape the
+// review engine resolves reviewers from: the bot's reviewers and its worker
+// agent. Nothing else of a project applies to a bot.
+func (s BotSettings) ReviewerConfig() ProjectConfig {
+	return ProjectConfig{Reviewers: s.Reviewers, Worker: s.Worker}
+}
 
 // Valid reports whether r is a role this daemon accepts: orchestrator, or
 // empty for the default.

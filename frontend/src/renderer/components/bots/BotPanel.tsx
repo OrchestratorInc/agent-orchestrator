@@ -128,13 +128,17 @@ export function BotReposSection({ bot, hideTitle, grouped }: { bot: Bot; hideTit
 /**
  * A bot's details, in the same right rail as a session's: its look and name
  * at the top (the look opens the character and colour picker), then the
- * sessions it started and its repos, each in a rounded box. Every field saves
- * as it changes.
+ * sessions it started and its repos, each in a rounded box. The workers' PR
+ * settings are in bot settings. Every field saves as it changes.
  */
 export function BotPanel({ bot }: { bot: Bot }) {
 	const { t } = useTranslation();
 	const update = useUpdateBot();
-	const { data: sessions = [], isError: sessionsFailed } = useBotSessions(bot.id, bot.homeSessionId);
+	const sessionsQuery = useBotSessions(bot.id, bot.homeSessionId);
+	const sessions = sessionsQuery.data ?? [];
+	// A retry of a failed first read goes back to pending; still failed until a list arrives, so the
+	// list below (which reads the same query) stays mounted instead of retrying on every mount.
+	const sessionsFailed = sessionsQuery.isError || (sessionsQuery.data === undefined && sessionsQuery.errorUpdateCount > 0);
 	const { character } = parseBotLook(bot.color);
 	return (
 		<div className="flex flex-col gap-6 p-4">

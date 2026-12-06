@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useStat
 import { useTranslation } from "react-i18next";
 import { type Bot, botRepoInputs, checkBotRepo, useBots, useReplaceBotRepos } from "../../hooks/useBots";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
-import { apiErrorMessage } from "../../lib/api-client";
+import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import {
 	answerSetup,
@@ -214,12 +214,15 @@ function QuestionCard({ question, hint, color, choices, busy, error, footerStart
 
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		if (event.target instanceof HTMLInputElement || event.metaKey || event.ctrlKey || event.altKey) return;
+		// The footer's buttons (Continue, Add later, Open a folder, Clone) keep their own keys.
+		const inFooter = event.target instanceof Element && Boolean(event.target.closest("[data-setup-footer]"));
 		const letter = LETTERS.indexOf(event.key.toUpperCase());
 		if (event.key.length === 1 && letter >= 0 && letter < choices.length) {
+			if (inFooter) return;
 			event.preventDefault();
 			choose(letter);
 		} else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && choices.length > 0) {
-			if (event.target instanceof Element && event.target.closest("[data-setup-footer]")) return;
+			if (inFooter) return;
 			event.preventDefault();
 			const step = event.key === "ArrowDown" ? 1 : -1;
 			// From the focused choice when there is one, else the highlighted row.
@@ -441,6 +444,11 @@ export function BotSetup({ bot, record, onRecord }: {
 			}),
 		);
 	const keptSetUp = (paths: string[], kept = setUpDone) => paths.flatMap((path) => (kept[path] ? [kept[path]] : []));
+	const keepSetUp = (setUp: BotRepoSetUp[]) => {
+		const kept = { ...setUpDone, ...Object.fromEntries(setUp.map((repo) => [repo.path, repo])) };
+		setSetUpDone(kept);
+		return kept;
+	};
 	// Checks a folder as it is picked, so one that can't join says so on its row at once.
 	const checkPicked = (path: string) => {
 		if (bot.repos.some((repo) => repo.path === path)) return;
@@ -452,7 +460,14 @@ export function BotSetup({ bot, record, onRecord }: {
 				if (current()) setBlocked(({ [path]: _cleared, ...rest }) => rest);
 			},
 			(err: unknown) => {
-				if (current()) setBlocked((blockedNow) => ({ ...blockedNow, [path]: apiErrorMessage(err, t("bots.repos.addFailed")) }));
+				if (!current()) return;
+				// Only a refusal about the folder itself (a BOT_FOLDER_* or BOT_REPO_* code) blocks it. Anything
+				// else (the daemon restarting, a dropped request) leaves it to Continue, which checks again.
+				if (/^BOT_(FOLDER|REPO)_/.test(apiErrorCode(err) ?? "")) {
+					setBlocked((blockedNow) => ({ ...blockedNow, [path]: apiErrorMessage(err, t("bots.repos.addFailed")) }));
+				} else {
+					setBlocked(({ [path]: _cleared, ...rest }) => rest);
+				}
 			},
 		);
 	};
@@ -544,12 +559,12 @@ export function BotSetup({ bot, record, onRecord }: {
 					items={toSetUp}
 					look={bot.color}
 					onReady={(setUp) => {
-						const kept = { ...setUpDone, ...Object.fromEntries(setUp.map((repo) => [repo.path, repo])) };
-						setSetUpDone(kept);
+						const kept = keepSetUp(setUp);
 						setToSetUp(undefined);
 						void setRepos(picked, keptSetUp(picked, kept));
 					}}
-					onPickOther={(path) => {
+					onPickOther={(path, setUp) => {
+						keepSetUp(setUp);
 						setToSetUp(undefined);
 						setPicked((current) => current.filter((item) => item !== path));
 					}}

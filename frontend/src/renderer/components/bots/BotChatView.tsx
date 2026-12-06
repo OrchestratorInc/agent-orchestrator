@@ -92,7 +92,8 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 	// A bot nobody has written to yet shows its greeting at once: the chat's
 	// "Setting up session" row stays out of the way unless the start fails. The
 	// session's own last-sent time ends that at once when the first message goes,
-	// so the row is back for it without waiting for the last-message poll.
+	// so the row is back for it without waiting for the last-message poll. A read
+	// still out or failed says nothing, so a restarting bot still shows its start.
 	const hideStartup = setupActive || (lastMessage.isSuccess && !lastMessage.data && !home?.lastUserMessageAt);
 	const splitRef = useRef<HTMLDivElement | null>(null);
 	const [settledClosed, setSettledClosed] = useState(!panelOpen);
@@ -135,6 +136,10 @@ export function BotChatView({ botId, panelOpen, onPanelOpenChange }: {
 					"--session-inspector-max-width": inspectorMaxWidthCss(SIZING.maxPercent, SIZING.chatMinWidth),
 					"--session-inspector-motion-duration": `${INSPECTOR_SPRING_MS}ms`,
 					"--session-inspector-motion-easing": INSPECTOR_SPRING_EASING,
+					// This split starts under the page's top bar, not at the window's top
+					// like a session's, so its panels' fills start at its own top edge.
+					// Without this the floating frame drops them one more bar height.
+					"--floating-panel-top": "0px",
 				} as CSSProperties}
 			>
 				<div data-panel="" className="relative flex min-w-0 flex-1">

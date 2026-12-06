@@ -202,6 +202,17 @@ describe("BotChatView", () => {
 		expect(lastSurface().timelineStart).toBeUndefined();
 	});
 
+	it("shows the startup row while the last-message read is still out or failed, so a restarting bot shows its start", () => {
+		window.localStorage.setItem("ao.bots.setup.b1", JSON.stringify({ repos: { names: ["web"] }, done: true }));
+		state.home = { id: "home-1", provisionState: "provisioning" };
+		state.last = { isSuccess: false, isPending: true, data: null } as typeof state.last;
+		const { rerender } = render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(lastSurface().hideStartup).toBe(false);
+		state.last = { isSuccess: false, isPending: false, data: null } as typeof state.last;
+		rerender(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
+		expect(lastSurface().hideStartup).toBe(false);
+	});
+
 	it("waits for the chat's first read before choosing between setup and chat", () => {
 		state.last = { isSuccess: false, isPending: true, data: null } as typeof state.last;
 		render(<BotChatView botId="b1" panelOpen={false} onPanelOpenChange={vi.fn()} />);
