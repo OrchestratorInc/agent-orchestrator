@@ -58,6 +58,7 @@ import {
   startNetworkCapture,
   stopNetworkCapture,
 } from "./network-capture";
+import type { Recorder } from "./recorder";
 import {
   actionFacts,
   actionPostcondition,
@@ -124,6 +125,7 @@ export type AgentCommandContext = {
     signal?: AbortSignal,
   ) => Promise<NativeImage>;
   syncBackgroundThrottling: (session: BrowserSessionEntry) => void;
+  recorder: Recorder;
 };
 
 export function createAgentCommandExecutor(ctx: AgentCommandContext) {
@@ -145,6 +147,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     devtoolsAction,
     captureScreenshotFallback,
     syncBackgroundThrottling,
+    recorder,
   } = ctx;
 
   return async (
@@ -176,6 +179,16 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     );
   }
   if (!session.tabs.size && action === "tabs") return agentTabsResult(session);
+  // Stopping or reading a recording never opens a tab, and saves one whose
+  // tab has closed since.
+  if (action === "record-stop") return recorder.stop(session, args.outputPath);
+  if (action === "record-status") return recorder.status(session);
+  if (action === "record-start") {
+    if (!session.tabs.size)
+      throw browserError("BROWSER_RECORD_NO_TAB", "Open a page in the browser before recording");
+    bindAgentTarget(session);
+    return recorder.start(session, agentEntry(session), args);
+  }
   // While the shown document holds a filled secret, a selector that tests
   // a value would leak it one match at a time; refuse it up front.
   if (
@@ -1106,10 +1119,15 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
         );
     }
   };
+  // Frames recorded while a saved login is filled are blanked.
+  const fillsSecret = action === "fill-secret" || action === "login";
+  if (fillsSecret) recorder.noteSecretFill(session, "start");
   try {
     const result = await run();
     // Delivered: only a successful result that carried it clears the notice.
     if (reportedRetarget) session.agentRetargetPending = false;
+    // A recording follows the agent to the tab it moved to.
+    if (session.tabs.size) await recorder.follow(session, agentEntry(session)).catch(() => undefined);
     const filler = options.credentialFiller;
     if (!filler) return result;
     // Mask by element as well as by string: a filled field's current
@@ -1119,6 +1137,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       ? filler.scrubLive(sessionId, vaultDocumentKey(shown), vaultCdp(shown), result)
       : filler.scrub(sessionId, result);
   } finally {
+    if (fillsSecret) recorder.noteSecretFill(session, "end");
     setAgentBrowserActivity(session, action, false, commandId, "finished");
   }
   };

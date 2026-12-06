@@ -14,6 +14,7 @@ import {
 } from "./shared/chat-draft-risk";
 import type {
 	BrowserAgentActivityState,
+	BrowserRecordingState,
 	BrowserDevToolsInput,
 	BrowserDevToolsState,
 	BrowserFindInput,
@@ -743,6 +744,8 @@ const api = {
 		goBack: (viewId: string) => ipcRenderer.invoke("browser:goBack", viewId) as Promise<BrowserNavState>,
 		goForward: (viewId: string) => ipcRenderer.invoke("browser:goForward", viewId) as Promise<BrowserNavState>,
 		reload: (viewId: string) => ipcRenderer.invoke("browser:reload", viewId) as Promise<BrowserNavState>,
+		getRecording: (viewId: string) => ipcRenderer.invoke("browser:getRecording", viewId) as Promise<BrowserRecordingState>,
+		stopRecording: (viewId: string) => ipcRenderer.invoke("browser:stopRecording", viewId) as Promise<void>,
 		stop: (viewId: string) => ipcRenderer.invoke("browser:stop", viewId) as Promise<BrowserNavState>,
 		/** The person's own browser (Chrome when installed), or null when unavailable. */
 		userBrowser: () => ipcRenderer.invoke("browser:userBrowser") as Promise<UserBrowser | null>,
@@ -857,6 +860,13 @@ const api = {
 			ipcRenderer.on("browser:agentActivity", wrapped);
 			return () => {
 				ipcRenderer.off("browser:agentActivity", wrapped);
+			};
+		},
+		onRecording: (listener: (state: BrowserRecordingState) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, state: BrowserRecordingState) => listener(state);
+			ipcRenderer.on("browser:recording", wrapped);
+			return () => {
+				ipcRenderer.off("browser:recording", wrapped);
 			};
 		},
 		onRuntimeState: (listener: (state: BrowserRuntimeState) => void) => {

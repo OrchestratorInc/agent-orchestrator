@@ -224,6 +224,9 @@ ao browser network status [--json]
 ao browser network list [--json]
 ao browser network stop [--json]
 ao browser network clear [--json]
+ao browser record start [--fps <2-10>] [--max-seconds <1-60>] [--width <320-1280>] [--json]
+ao browser record status [--json]
+ao browser record stop [--out <path>] [--json]
 ao browser console [--json]
 ao browser errors [--json]
 ao browser frame <ref|main> [--json]
@@ -333,6 +336,22 @@ run `network stop` first to capture the newly selected one. It records sanitized
 response bodies, credentials, cookies, or query values. `network status` and
 `network list` never enable capture. Use `network stop` as soon as the relevant
 failure is reproduced, and `network clear` to discard retained entries.
+
+`record start` records the agent's Browser panel tab as a GIF: use it to show a
+flow you just built or fixed (attach it to a PR or a report), not for routine
+browsing. It shows a Recording indicator in the panel, follows the agent to
+another tab, keeps only frames where the page changed (8 per second by
+default), and stops by itself after 30 seconds (maximum 60). Blanking is
+best-effort: frames are hidden while focus is in a password, one-time-code or
+card field and while a saved login is filled, but a custom or non-standard
+password field, a field inside a cross-origin frame (such as a hosted card
+form), or a page that misleads the focus check is not detected. Check a
+recording before sharing it, and do not record while typing secrets by hand.
+`record stop` saves the
+GIF (at most 8 MB) as a session artifact, prints its path, and with `--out`
+also copies it; it also saves a recording that stopped by itself or that the
+person stopped from the panel. Recording works only in the panel, not in
+Chrome mode.
 
 `screenshot` writes a PNG and refuses to overwrite an existing file. With
 `--json`, it still writes the requested (or generated default) path and returns

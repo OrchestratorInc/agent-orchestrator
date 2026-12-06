@@ -8201,3 +8201,40 @@ describe("remote session partitions", () => {
 		expect(sessionBrowserPartition(null, "h_box")).not.toContain("-host-");
 	});
 });
+
+describe("agent browser recording", () => {
+	it("records the agent's tab with a Recording indicator the panel can stop", async () => {
+		const { debuggerListeners, debuggerSendCommand, host, invoke, sent } = setupHost();
+		expect(await host.execute("sess-1", "record-status")).toEqual({ recording: false });
+
+		expect(await host.execute("sess-1", "record-start", { fps: 5, maxSeconds: 20 })).toMatchObject({
+			recording: true,
+			tabId: "t1",
+			fps: 5,
+			maxSeconds: 20,
+		});
+		expect(debuggerSendCommand).toHaveBeenCalledWith(
+			"Page.startScreencast",
+			expect.objectContaining({ maxWidth: 960, quality: 70 }),
+		);
+		const recordingEvents = () => sent.filter(({ channel }) => channel === "browser:recording").map(({ payload }) => payload);
+		expect(recordingEvents().at(-1)).toMatchObject({ active: true, maxSeconds: 20 });
+		await expect(host.execute("sess-1", "record-start")).rejects.toMatchObject({ code: "BROWSER_RECORD_ACTIVE" });
+
+		const viewId = (recordingEvents().at(-1) as { viewId: string }).viewId;
+		// The panel binds the session, and with it the indicator's state.
+		await invoke("browser:ensure", "sess-1", false);
+		expect(recordingEvents().at(-1)).toMatchObject({ viewId, active: true });
+		expect(await invoke("browser:getRecording", viewId)).toMatchObject({ viewId, active: true });
+		await invoke("browser:stopRecording", viewId);
+		expect(recordingEvents().at(-1)).toEqual({ viewId, active: false });
+		expect(await invoke("browser:getRecording", viewId)).toEqual({ viewId, active: false });
+
+		// Nothing painted, so there is nothing to save; the recording is dropped.
+		await expect(host.execute("sess-1", "record-stop", { outputPath: "/tmp/never.gif" })).rejects.toMatchObject({
+			code: "BROWSER_RECORD_EMPTY",
+		});
+		expect(await host.execute("sess-1", "record-status")).toEqual({ recording: false });
+		expect(debuggerListeners.get("message")).toBeDefined();
+	});
+});
