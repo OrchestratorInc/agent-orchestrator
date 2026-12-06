@@ -8,6 +8,10 @@ import { forgetOnCloudAccountChange } from "./accountCaches";
 import type { CloudClient } from "./client";
 import type { CloudArtifact, CloudArtifactShare } from "./types";
 import { cloudErrorMessage } from "./errors";
+import { request } from "../request";
+import { AoError } from "../../../shared/telemetry/ao-error";
+
+const ARTIFACT_FILE_TIMEOUT_MS = 30_000;
 
 // A cloud session's artifacts, as the desktop shows them (useCloudArtifacts,
 // CloudArtifactFrame): the control plane lists them, and their files load
@@ -176,35 +180,48 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 	renew(): void;
 }): ArtifactsBackend {
 	const urlOf = (path: string, at = root) => isSafeArtifactPath(path) ? `${at}${escapedPath(path)}` : undefined;
-	/** One file's bytes; a refused load asks once for fresh access and tries again with it. */
-	const fetchFile = async (path: string, signal?: AbortSignal): Promise<Response> => {
+	/**
+	 * One file, read by `read` inside the request's deadline (a stalled body
+	 * gives up with it); a refused load asks once for fresh access and tries
+	 * again with it.
+	 */
+	const fetchFile = async <T,>(path: string, read: (response: Response) => Promise<T>, signal?: AbortSignal): Promise<T> => {
 		const url = urlOf(path);
-		if (!url) throw new Error("This artifact's path can't be opened.");
-		let response = await fetch(url, { signal });
-		if (response.status === 401 || response.status === 403) {
+		if (!url) throw new AoError("CLOUD_ARTIFACT_PATH_INVALID", "This artifact's path can't be opened.");
+		const load = (at: string) => request(at, { signal, timeoutMs: ARTIFACT_FILE_TIMEOUT_MS }, async (response) => {
+			if (response.status === 401 || response.status === 403) return { refused: true as const };
+			if (response.status === 404) throw new AoError("CLOUD_ARTIFACT_GONE", "That file is no longer in this session's artifacts.");
+			if (!response.ok) throw new AoError("CLOUD_ARTIFACT_SEND_FAILED", `Orchestrator Cloud couldn't send this file (${response.status}).`);
+			return { refused: false as const, value: await read(response) };
+		});
+		let loaded = await load(url);
+		if (loaded.refused) {
 			const fresh = await cloudArtifactAccess(client, orgId, sessionId, { renew: true });
-			response = await fetch(urlOf(path, fresh.root)!, { signal });
+			loaded = await load(urlOf(path, fresh.root)!);
+			if (loaded.refused) throw new AoError("CLOUD_ARTIFACT_REFUSED", "Orchestrator Cloud refused this file.");
 		}
-		if (response.status === 404) throw new Error("That file is no longer in this session's artifacts.");
-		if (!response.ok) throw new Error(`Orchestrator Cloud couldn't send this file (${response.status}).`);
-		return response;
+		return loaded.value;
 	};
+	const readText = (response: Response) => response.text();
 	const imageSource = (path: string, version?: string): ArtifactSource | undefined => {
 		const url = urlOf(path);
 		// The version (its modified time) is what makes a rewritten image load again.
 		return url ? { uri: version ? `${url}?v=${encodeURIComponent(version)}` : url } : undefined;
 	};
 	const assetLoader: ArtifactAssetLoader = {
-		text: (path) => fetchFile(path).then((response) => response.text()).catch(() => undefined),
+		text: (path) => fetchFile(path, readText).catch(() => undefined),
 		dataUri: async (path, maxBytes) => {
 			try {
-				const response = await fetchFile(path);
-				const declared = Number(response.headers.get("content-length"));
-				if (declared > maxBytes) {
-					void response.body?.cancel().catch(() => {});
-					return { uri: "", bytes: declared };
-				}
-				const blob = await response.blob();
+				const read = await fetchFile(path, async (response) => {
+					const declared = Number(response.headers.get("content-length"));
+					if (declared > maxBytes) {
+						void response.body?.cancel().catch(() => {});
+						return { declared };
+					}
+					return { blob: await response.blob() };
+				});
+				if (!read.blob) return { uri: "", bytes: read.declared };
+				const blob = read.blob;
 				if (blob.size > maxBytes) return { uri: "", bytes: blob.size };
 				const uri = await new Promise<string>((resolve, reject) => {
 					const reader = new FileReader();
@@ -231,9 +248,9 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 			]);
 			return sortArtifacts(parseArtifacts(withCloudShareLinks(artifacts, shares)));
 		}),
-		text: async (_sessionId, path, signal) => (await fetchFile(path, signal)).text(),
+		text: (_sessionId, path, signal) => fetchFile(path, readText, signal),
 		// As written: Cloud writes no theme into a page.
-		page: async (_sessionId, path, signal) => (await fetchFile(path, signal)).text(),
+		page: (_sessionId, path, signal) => fetchFile(path, readText, signal),
 		imageSource: (_sessionId, path, version) => imageSource(path, version),
 		webSource: (_sessionId, path) => {
 			const uri = urlOf(path);

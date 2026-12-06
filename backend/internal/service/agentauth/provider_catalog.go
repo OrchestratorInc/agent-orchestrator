@@ -2,8 +2,8 @@ package agentauth
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -41,8 +44,11 @@ type catalogEntry struct {
 // harness keeps on disk (path and read) or a table generated from its
 // release (static), and saves a key in that harness's own credential store.
 type providerCatalog struct {
-	path   func() (string, error)
-	read   func([]byte) ([]catalogEntry, error)
+	path func() (string, error)
+	read func([]byte) ([]catalogEntry, error)
+	// load, when set, reads the catalog out of the database at path instead
+	// of reading path as the catalog itself.
+	load   func(path string) ([]byte, error)
 	static []CatalogProvider
 	save   func(ctx context.Context, harness catalogHarness, providerID, key string) error
 }
@@ -58,6 +64,9 @@ var providerCatalogs = map[string]providerCatalog{
 	"opencode": {path: openCodeCatalogPath, read: readModelsDevCatalog, save: func(ctx context.Context, _ catalogHarness, providerID, key string) error {
 		return saveOpenCodeProviderKey(ctx, providerID, key)
 	}},
+	// OpenCode 2 uses OpenCode's provider IDs, but caches its catalog and keeps
+	// keys in its own database, which only its own CLI writes.
+	"opencode-v2": {path: openCodeV2CatalogPath, load: loadOpenCodeV2Catalog, read: readModelsDevCatalog, save: saveOpenCodeV2ProviderKey},
 	"pi": {static: piCatalog, save: func(ctx context.Context, _ catalogHarness, providerID, key string) error {
 		return savePiProviderKey(ctx, providerID, key)
 	}},
@@ -75,16 +84,61 @@ var (
 
 const maxCatalogBytes = 64 << 20
 
-type catalogCacheEntry struct {
+// catalogStamp identifies one version of a catalog's source.
+type catalogStamp struct {
 	modTime time.Time
 	size    int64
+	// walModTime and walSize stamp a database catalog's write-ahead log,
+	// where its newest writes land before reaching the database file.
+	walModTime time.Time
+	walSize    int64
+}
+
+func (a catalogStamp) same(b catalogStamp) bool {
+	return a.modTime.Equal(b.modTime) && a.size == b.size && a.walModTime.Equal(b.walModTime) && a.walSize == b.walSize
+}
+
+// catalogRetryDelay is how long a failed load stands before the next caller
+// reads the unchanged source again, so a lock that clears without a write
+// does not keep the catalog unavailable, and queued callers do not each wait.
+const catalogRetryDelay = 10 * time.Second
+
+// catalogCacheEntry holds what stamp's source parsed to. A load that failed
+// has no entries and a retryAt, after which the entry no longer counts.
+type catalogCacheEntry struct {
+	stamp   catalogStamp
 	entries []catalogEntry
+	retryAt time.Time
 }
 
 var (
+	// catalogCacheMu guards only the two maps; a load runs under its own
+	// path's lock, so a slow database never holds up another catalog.
 	catalogCacheMu sync.Mutex
 	catalogCache   = map[string]catalogCacheEntry{}
+	catalogLoads   = map[string]*sync.Mutex{}
 )
+
+func cachedCatalog(path string, stamp catalogStamp) ([]catalogEntry, bool) {
+	catalogCacheMu.Lock()
+	defer catalogCacheMu.Unlock()
+	cached, ok := catalogCache[path]
+	if !ok || !cached.stamp.same(stamp) || (!cached.retryAt.IsZero() && !time.Now().Before(cached.retryAt)) {
+		return nil, false
+	}
+	return cached.entries, true
+}
+
+func catalogLoadLock(path string) *sync.Mutex {
+	catalogCacheMu.Lock()
+	defer catalogCacheMu.Unlock()
+	lock, ok := catalogLoads[path]
+	if !ok {
+		lock = &sync.Mutex{}
+		catalogLoads[path] = lock
+	}
+	return lock
+}
 
 // catalogProviders returns agentID's key-only providers sorted by name, or
 // ok=false when the harness has no readable catalog on this machine.
@@ -105,32 +159,69 @@ func catalogProviders(agentID string) ([]catalogEntry, bool) {
 		return nil, false
 	}
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxCatalogBytes {
+	// A database holds much more than its catalog; load bounds what it reads.
+	if err != nil || !info.Mode().IsRegular() || (catalog.load == nil && info.Size() > maxCatalogBytes) {
 		return nil, false
+	}
+	stamp := catalogStamp{modTime: info.ModTime(), size: info.Size()}
+	if catalog.load != nil {
+		if wal, err := os.Lstat(path + "-wal"); err == nil {
+			stamp.walModTime, stamp.walSize = wal.ModTime(), wal.Size()
+		}
+	}
+	if entries, ok := cachedCatalog(path, stamp); ok {
+		return entries, len(entries) > 0
+	}
+	lock := catalogLoadLock(path)
+	lock.Lock()
+	defer lock.Unlock()
+	// Another caller may have loaded this version while this one waited.
+	if entries, ok := cachedCatalog(path, stamp); ok {
+		return entries, len(entries) > 0
+	}
+	entries, err := loadCatalog(catalog, path)
+	cached := catalogCacheEntry{stamp: stamp, entries: entries}
+	if err != nil {
+		cached.retryAt = time.Now().Add(catalogRetryDelay)
 	}
 	catalogCacheMu.Lock()
-	defer catalogCacheMu.Unlock()
-	if cached, ok := catalogCache[path]; ok && cached.modTime.Equal(info.ModTime()) && cached.size == info.Size() {
-		return cached.entries, len(cached.entries) > 0
+	catalogCache[path] = cached
+	catalogCacheMu.Unlock()
+	return entries, len(entries) > 0
+}
+
+// loadCatalog reads and parses catalog's providers at path, sorted by name.
+func loadCatalog(catalog providerCatalog, path string) ([]catalogEntry, error) {
+	var data []byte
+	var err error
+	if catalog.load != nil {
+		data, err = catalog.load(path)
+	} else {
+		data, err = readCatalogFile(path)
 	}
-	file, err := os.Open(path)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(file, maxCatalogBytes+1))
-	_ = file.Close()
-	if err != nil || len(data) > maxCatalogBytes {
-		return nil, false
+	if len(data) > maxCatalogBytes {
+		return nil, errors.New("catalog is too large")
 	}
 	entries, err := catalog.read(data)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		return strings.ToLower(entries[i].Name) < strings.ToLower(entries[j].Name)
 	})
-	catalogCache[path] = catalogCacheEntry{modTime: info.ModTime(), size: info.Size(), entries: entries}
-	return entries, len(entries) > 0
+	return entries, nil
+}
+
+func readCatalogFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return io.ReadAll(io.LimitReader(file, maxCatalogBytes+1))
 }
 
 // readModelsDevCatalog reads the models.dev catalog shape:
@@ -188,6 +279,49 @@ func openCodeCatalogPath() (string, error) {
 	return filepath.Join(cache, "opencode", "models.json"), nil
 }
 
+// openCodeV2CatalogPath is OpenCode 2's own database in the data home its
+// sessions run with. OpenCode 2 never writes OpenCode's models.json: it caches
+// its models.dev catalog in this database's kv table instead.
+func openCodeV2CatalogPath() (string, error) {
+	home, err := opencode.V2DataHome()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "opencode", "opencode.db"), nil
+}
+
+// openCodeV2CatalogKey is the kv key OpenCode 2 caches the catalog from its
+// default models.dev endpoint under.
+const openCodeV2CatalogKey = "models-dev:v2:catalog"
+
+// loadOpenCodeV2Catalog reads the catalog OpenCode 2 cached in its kv table,
+// with the database opened read-only. The row holds
+// {"updatedAt", "digest", "body"}, where body is the catalog's JSON text.
+func loadOpenCodeV2Catalog(path string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	db, err := sql.Open("sqlite", opencode.ReadOnlyDSN(path, 2000))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	var value []byte
+	if err := db.QueryRowContext(ctx, `SELECT value FROM kv WHERE key = ? AND length(value) <= ?`, openCodeV2CatalogKey, maxCatalogBytes).Scan(&value); err != nil {
+		return nil, err
+	}
+	var cached struct {
+		Body json.RawMessage `json:"body"`
+	}
+	if err := json.Unmarshal(value, &cached); err != nil {
+		return nil, err
+	}
+	var text string
+	if err := json.Unmarshal(cached.Body, &text); err == nil {
+		return []byte(text), nil
+	}
+	return cached.Body, nil
+}
+
 // saveOpenCodeProviderKey stores an API key under providerID in OpenCode's
 // auth.json, the same record OpenCode writes after `opencode auth login`.
 func saveOpenCodeProviderKey(ctx context.Context, providerID, key string) error {
@@ -239,6 +373,15 @@ func (s *Service) saveCatalogKey(ctx context.Context, plan Plan, providerID, key
 	if _, err := catalogProvider(agentID, providerID); err != nil {
 		return err
 	}
+	harness, err := s.keyHarness(plan)
+	if err != nil {
+		return err
+	}
+	return providerCatalogs[agentID].save(ctx, harness, providerID, key)
+}
+
+// keyHarness is what a key save needs to run plan's installed CLI.
+func (s *Service) keyHarness(plan Plan) (catalogHarness, error) {
 	harness := catalogHarness{command: s.commandContext}
 	if len(plan.command) > 0 {
 		harness.binary = plan.command[0]
@@ -246,10 +389,10 @@ func (s *Service) saveCatalogKey(ctx context.Context, plan Plan, providerID, key
 	if s.dataDir != "" {
 		// A neutral directory, so a harness that reads .env files from its
 		// working directory never picks up a project's.
-		harness.workDir = filepath.Join(s.dataDir, authWorkspaceRootName, "ui-"+agentID)
+		harness.workDir = filepath.Join(s.dataDir, authWorkspaceRootName, "ui-"+plan.AgentID)
 		if err := os.MkdirAll(harness.workDir, 0o700); err != nil {
-			return apierr.Unavailable("AGENT_AUTH_WORKSPACE_UNAVAILABLE", "The login workspace could not be prepared.")
+			return catalogHarness{}, apierr.Unavailable("AGENT_AUTH_WORKSPACE_UNAVAILABLE", "The login workspace could not be prepared.")
 		}
 	}
-	return providerCatalogs[agentID].save(ctx, harness, providerID, key)
+	return harness, nil
 }

@@ -10,9 +10,7 @@
  *
  * Loading shows the source as plain text and swaps in the diagram when the
  * engine chunk arrives — the same plain-first pattern as syntax highlighting,
- * so there is no spinner flash and no layout shift on first paint. A fence
- * that is still streaming never starts a render at all: its text changes per
- * delta, and each attempt would join the cache under a key nothing rereads.
+ * so there is no spinner flash and no layout shift on first paint.
  *
  * On any failure (syntax error, oversized block, engine chunk that will not
  * load) the block stays source text with a quiet caption. A missing diagram
@@ -26,6 +24,7 @@ import { Pressable } from "../ui/pressable";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { isRenderableDiagram, renderMermaidDiagram, type DiagramTheme } from "../../lib/mermaid-diagram";
 import { CopyButton } from "./CopyButton";
+import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 
 function readTheme(): DiagramTheme {
 	if (typeof document !== "undefined") {
@@ -59,13 +58,10 @@ function useDiagramTheme(): DiagramTheme {
 
 export const MermaidBlock = memo(function MermaidBlock({
 	code,
-	streaming = false,
 	interactive = true,
 	onLinkOpen,
 }: {
 	code: string;
-	/** Text still arriving. A block that changes per delta is not worth laying out. */
-	streaming?: boolean;
 	/** Passive document thumbnails render the diagram without buttons or link actions. */
 	interactive?: boolean;
 	/**
@@ -82,9 +78,9 @@ export const MermaidBlock = memo(function MermaidBlock({
 	const [showSource, setShowSource] = useState(false);
 
 	useEffect(() => {
-		if (streaming || !isRenderableDiagram(code)) {
+		if (!isRenderableDiagram(code)) {
 			setSvg(undefined);
-			setFailed(!streaming && !isRenderableDiagram(code) && code.trim().length > 0);
+			setFailed(code.trim().length > 0);
 			return;
 		}
 		let live = true;
@@ -101,7 +97,7 @@ export const MermaidBlock = memo(function MermaidBlock({
 		return () => {
 			live = false;
 		};
-	}, [code, theme, streaming]);
+	}, [code, theme]);
 
 	// A `click A https://…` directive in the source becomes a live anchor in
 	// the SVG. Letting it navigate would drive the whole renderer to that
@@ -144,12 +140,11 @@ export const MermaidBlock = memo(function MermaidBlock({
 	const showingDiagram = svg !== undefined && !showSource;
 
 	return (
-		<div data-chat-find-exclude="" className="chat-code group/code my-2.5 overflow-hidden rounded-lg border border-border bg-surface">
-			<div data-excerpt-exclude="" className="flex items-center gap-2 border-b border-border bg-raised/40 px-2.5 py-1">
-				<span className="text-caption text-muted-foreground">
-					mermaid
-				</span>
-				{interactive ? <div className="ml-auto flex items-center gap-1.5">
+		<div data-chat-find-exclude="" className={cn(CHAT_BOX_CLASS, "group/code my-2.5")}>
+			<ChatBoxHeader
+				data-excerpt-exclude=""
+				label="mermaid"
+				extra={interactive ? <div className="flex items-center gap-1.5">
 					{svg !== undefined ? (
 						<div
 							role="group"
@@ -182,13 +177,12 @@ export const MermaidBlock = memo(function MermaidBlock({
 							</Pressable>
 						</div>
 					) : null}
-					<div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/code:opacity-100">
-						<CopyButton text={code} label="Copy diagram source" />
-					</div>
+					{/* Always shown, like every box's copy. */}
+					<CopyButton compact size="icon-xs" text={code} label="Copy diagram source" className="[&_svg]:size-3.5" />
 				</div> : null}
-			</div>
+			/>
 			{showingDiagram ? (
-				<div className="overflow-x-auto bg-background px-3 py-3">
+				<div className="overflow-x-auto px-3 pt-1 pb-3">
 					{/* The SVG string is sanitized in `lib/mermaid-diagram.ts`
 					    (mermaid strict mode plus DOMPurify; scripts and
 					    active-content tags forbidden, `foreignObject` labels
@@ -209,7 +203,7 @@ export const MermaidBlock = memo(function MermaidBlock({
 					/>
 				</div>
 			) : (
-				<pre data-no-swipe-nav="" className="scrollbar-none overflow-x-auto px-3 py-2.5">
+				<pre data-no-swipe-nav="" className="scrollbar-none overflow-x-auto px-3 pt-1 pb-3">
 					<code className="font-mono text-xs leading-[1.6] text-foreground">{code}</code>
 				</pre>
 			)}

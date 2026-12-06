@@ -10,8 +10,12 @@ const fixtures = vi.hoisted(() => ({
 	unregister: undefined as unknown as Fn,
 	register: undefined as unknown as Fn,
 	forgetDrafts: undefined as unknown as Fn,
-	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null) => void),
+	forgetAccountState: undefined as unknown as Fn,
+	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null, change?: { expired?: true }) => void),
+	accountState: { kind: "signed-in", account: { id: "u1", email: "u@example.com" } } as { kind: string; account?: { id: string; email: string } },
 	signOutOfAccount: undefined as unknown as Fn,
+	savedBoard: null as unknown,
+	saveBoard: undefined as unknown as Fn,
 }));
 
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
@@ -20,8 +24,9 @@ vi.mock("expo/fetch", () => ({ fetch: () => undefined }));
 vi.mock("expo-router", () => ({ router: { push: () => undefined } }));
 vi.mock("../account", () => ({
 	getAccountAccessToken: async () => "token",
-	loadAccount: async () => ({ id: "u1", email: "u@example.com" }),
-	onAccountChange: (listener: (account: { id: string; email: string } | null) => void) => {
+	loadAccountState: async () => fixtures.accountState,
+	getAccountState: () => fixtures.accountState,
+	onAccountChange: (listener: (account: { id: string; email: string } | null, change?: { expired?: true }) => void) => {
 		fixtures.accountChanged = listener;
 		return () => {};
 	},
@@ -31,6 +36,11 @@ vi.mock("../account", () => ({
 vi.mock("../accountHosts", () => ({ clearAccountHosts: async () => {}, syncAccountHosts: async () => {} }));
 vi.mock("../appStatePoll", () => ({ shouldPoll: () => false }));
 vi.mock("./drafts", () => ({ forgetCloudDrafts: (...args: unknown[]) => fixtures.forgetDrafts(...args) }));
+vi.mock("./cloudBoard", () => ({
+	loadCloudBoard: async () => fixtures.savedBoard,
+	cloudBoardSaver: { schedule: (...args: unknown[]) => fixtures.saveBoard(...args), flush: async () => {} },
+}));
+vi.mock("../forgetLocalState", () => ({ forgetAccountState: (...args: unknown[]) => fixtures.forgetAccountState(...args) }));
 vi.mock("./push", () => ({
 	registerCloudPush: (...args: unknown[]) => fixtures.register(...args),
 	unregisterCloudPush: (...args: unknown[]) => fixtures.unregister(...args),
@@ -67,7 +77,11 @@ beforeEach(() => {
 	fixtures.unregister = vi.fn(async () => true);
 	fixtures.register = vi.fn(async () => ({ ok: true }));
 	fixtures.forgetDrafts = vi.fn(async () => {});
+	fixtures.forgetAccountState = vi.fn(async () => {});
 	fixtures.signOutOfAccount = vi.fn(async () => {});
+	fixtures.savedBoard = null;
+	fixtures.saveBoard = vi.fn();
+	fixtures.accountState = { kind: "signed-in", account: { id: "u1", email: "u@example.com" } };
 	fixtures.client = {
 		getMe: vi.fn(async () => me("a")),
 		listProjects: vi.fn(async (orgId: string) => page([project(`${orgId}-p`, orgId)])),
@@ -85,6 +99,38 @@ afterEach(() => {
 });
 
 describe("CloudProvider", () => {
+	it("draws the account's saved board while sign-in is out, then the reads replace it", async () => {
+		fixtures.savedBoard = { account: "u1", savedAt: 1, me: me("a"), org: org("a"), projects: [project("saved-p", "a")], sessions: [{ id: "s0", projectId: "saved-p" }] };
+		let answerMe!: (value: CloudMe) => void;
+		fixtures.client.getMe.mockImplementationOnce(() => new Promise((resolve) => { answerMe = resolve; }));
+		await mount();
+		expect(latest).toMatchObject({ status: "connecting", org: { id: "a" }, projectsLoaded: true, projects: [{ id: "saved-p" }], sessions: [{ id: "s0" }] });
+		// Nothing is saved from the saved board itself.
+		expect(fixtures.saveBoard).not.toHaveBeenCalled();
+
+		await act(async () => { answerMe(me("a")); await flush(); });
+		expect(latest).toMatchObject({ status: "ready", projects: [{ id: "a-p" }], sessions: [] });
+		expect(fixtures.saveBoard).toHaveBeenLastCalledWith(expect.objectContaining({ account: "u1", org: org("a"), projects: [project("a-p", "a")], sessions: [] }));
+	});
+
+	it("drops a saved board of another organization once sign-in resolves", async () => {
+		fixtures.savedBoard = { account: "u1", savedAt: 1, me: me("old"), org: org("old"), projects: [project("old-p", "old")], sessions: [] };
+		let answerMe!: (value: CloudMe) => void;
+		fixtures.client.getMe.mockImplementationOnce(() => new Promise((resolve) => { answerMe = resolve; }));
+		await mount();
+		expect(latest?.org?.id).toBe("old");
+		await act(async () => { answerMe(me("a")); await flush(); });
+		expect(latest).toMatchObject({ org: { id: "a" }, projects: [{ id: "a-p" }] });
+	});
+
+	it("leaves the live workspace alone when the saved board is read after it", async () => {
+		let readBoard!: (value: unknown) => void;
+		fixtures.savedBoard = new Promise((resolve) => { readBoard = resolve; });
+		await mount();
+		await act(async () => { readBoard({ account: "u1", savedAt: 1, me: me("a"), org: org("a"), projects: [project("saved-p", "a")], sessions: [] }); await flush(); });
+		expect(latest?.projects).toEqual([project("a-p", "a")]);
+	});
+
 	it("drops the old organization's projects, and its loads still out, when it resolves to another", async () => {
 		await mount();
 		expect(latest).toMatchObject({ status: "ready", org: { id: "a" }, projects: [{ id: "a-p" }] });
@@ -99,6 +145,137 @@ describe("CloudProvider", () => {
 
 		await act(async () => { finishOld(page([project("a-p", "a")])); await stale; await flush(); });
 		expect(latest?.projects).toEqual([project("b-p", "b")]);
+	});
+
+	it("reads the projects and the caller's standalone agents apart, and keeps each project once", async () => {
+		const agent = { ...project("a-agent", "a"), standaloneAgent: true } as CloudProject;
+		fixtures.client.listProjects.mockImplementation(async (orgId: string, list: { standaloneAgents?: string } = {}) =>
+			list.standaloneAgents === "only" ? page([agent]) : page([project(`${orgId}-p`, orgId)]));
+		await mount();
+		expect(fixtures.client.listProjects.mock.calls.map((call) => call[1]?.standaloneAgents)).toEqual(["exclude", "only"]);
+		expect(latest?.projects.map((item) => item.id)).toEqual(["a-p", "a-agent"]);
+
+		// A control plane without agents ignores the filter and lists every project in both reads.
+		fixtures.client.listProjects.mockImplementation(async (orgId: string) => page([project(`${orgId}-p`, orgId)]));
+		await act(async () => { await latest!.refreshProjects(); await flush(); });
+		expect(latest?.projects.map((item) => item.id)).toEqual(["a-p"]);
+	});
+
+	it("lists a project the phone just created before the next read", async () => {
+		await mount();
+		const agent = { ...project("a-agent", "a"), standaloneAgent: true } as CloudProject;
+		act(() => latest!.upsertProject(agent));
+		expect(latest?.projects.map((item) => item.id)).toEqual(["a-p", "a-agent"]);
+		act(() => latest!.upsertProject({ ...agent, displayName: "renamed" }));
+		expect(latest?.projects).toHaveLength(2);
+		expect(latest?.projects[1].displayName).toBe("renamed");
+	});
+
+	it("keeps a project put in the list during a read that started before it, and lets a later read drop it", async () => {
+		await mount();
+		const agent = { ...project("a-agent", "a"), standaloneAgent: true } as CloudProject;
+		// Both halves of a refresh are out when the agent's project goes in.
+		const finish: Array<(value: unknown) => void> = [];
+		fixtures.client.listProjects.mockImplementation(() => new Promise((resolve) => { finish.push(resolve); }));
+		const stale = latest!.refreshProjects();
+		act(() => latest!.upsertProject(agent));
+		await act(async () => { finish.forEach((resolve) => resolve(page([project("a-p", "a")]))); await stale; await flush(); });
+		expect(latest?.projects.map((item) => item.id)).toEqual(["a-p", "a-agent"]);
+
+		// A read that started after it answers for it: deleted meanwhile, it goes.
+		fixtures.client.listProjects.mockImplementation(async (orgId: string) => page([project(`${orgId}-p`, orgId)]));
+		await act(async () => { await latest!.refreshProjects(); await flush(); });
+		expect(latest?.projects.map((item) => item.id)).toEqual(["a-p"]);
+	});
+
+	it("drops a project read that lands after a newer one, so it can't undo the newer read", async () => {
+		await mount();
+		const agent = { ...project("a-agent", "a"), standaloneAgent: true } as CloudProject;
+		// Read A starts before the agent exists.
+		const finishA: Array<(value: unknown) => void> = [];
+		fixtures.client.listProjects.mockImplementation(() => new Promise((resolve) => { finishA.push(resolve); }));
+		const readA = latest!.refreshProjects();
+		act(() => latest!.upsertProject(agent));
+		// Read B starts after it, lists it, and lands first.
+		fixtures.client.listProjects.mockImplementation(async (orgId: string, list: { standaloneAgents?: string } = {}) =>
+			list.standaloneAgents === "only" ? page([agent]) : page([project(`${orgId}-p`, orgId)]));
+		await act(async () => { await latest!.refreshProjects(); await flush(); });
+		expect(latest?.projects.map((item) => item.id)).toEqual(["a-p", "a-agent"]);
+		// Read A lands last, without the agent: it is out of date.
+		await act(async () => { finishA.forEach((resolve) => resolve(page([project("a-p", "a")]))); await readA; await flush(); });
+		expect(latest?.projects.map((item) => item.id)).toEqual(["a-p", "a-agent"]);
+	});
+
+	it("ignores the failure of a project read that lands after a newer one succeeded", async () => {
+		await mount();
+		const failA: Array<(cause: unknown) => void> = [];
+		fixtures.client.listProjects.mockImplementation(() => new Promise((_resolve, reject) => { failA.push(reject); }));
+		const readA = latest!.refreshProjects();
+		fixtures.client.listProjects.mockImplementation(async (orgId: string) => page([project(`${orgId}-p`, orgId)]));
+		await act(async () => { await latest!.refreshProjects(); await flush(); });
+		await act(async () => { failA.forEach((reject) => reject(new Error("offline"))); await readA; await flush(); });
+		expect(latest).toMatchObject({ projectsError: null, error: null, projects: [{ id: "a-p" }] });
+	});
+
+	it("reads the projects again when a polled session names one it hasn't read, once per project", async () => {
+		await mount();
+		const reads = () => fixtures.client.listProjects.mock.calls.length;
+		const before = reads();
+		// An agent started on another device: its session comes before its project.
+		const agent = { ...project("a-agent", "a"), standaloneAgent: true } as CloudProject;
+		fixtures.client.listProjects.mockImplementation(async (orgId: string, list: { standaloneAgents?: string } = {}) =>
+			list.standaloneAgents === "only" ? page([agent]) : page([project(`${orgId}-p`, orgId)]));
+		fixtures.client.listSessions.mockImplementation(async () => page([{ id: "s1", projectId: "a-agent" }]));
+		await act(async () => { await latest!.refreshSessions(); await flush(); });
+		expect(reads()).toBe(before + 2);
+		expect(latest?.projects.map((item) => item.id)).toEqual(["a-p", "a-agent"]);
+
+		// Known now: the next poll reads no projects.
+		await act(async () => { await latest!.refreshSessions(); await flush(); });
+		expect(reads()).toBe(before + 2);
+
+		// A project that never lists (a session shared from elsewhere) costs one read, not one per poll.
+		fixtures.client.listSessions.mockImplementation(async () => page([{ id: "s1", projectId: "a-agent" }, { id: "s2", projectId: "elsewhere" }]));
+		await act(async () => { await latest!.refreshSessions(); await flush(); });
+		await act(async () => { await latest!.refreshSessions(); await flush(); });
+		expect(reads()).toBe(before + 4);
+	});
+
+	it("tries the project read again on a later poll when it failed", async () => {
+		await mount();
+		const reads = () => fixtures.client.listProjects.mock.calls.length;
+		const before = reads();
+		fixtures.client.listSessions.mockImplementation(async () => page([{ id: "s1", projectId: "a-agent" }]));
+		fixtures.client.listProjects.mockImplementation(async () => { throw new Error("offline"); });
+		await act(async () => { await latest!.refreshSessions(); await flush(); });
+		expect(reads()).toBe(before + 2);
+
+		// Back online: the next poll reads the projects again, and finds the agent.
+		const agent = { ...project("a-agent", "a"), standaloneAgent: true } as CloudProject;
+		fixtures.client.listProjects.mockImplementation(async (orgId: string, list: { standaloneAgents?: string } = {}) =>
+			list.standaloneAgents === "only" ? page([agent]) : page([project(`${orgId}-p`, orgId)]));
+		await act(async () => { await latest!.refreshSessions(); await flush(); });
+		expect(reads()).toBe(before + 4);
+		expect(latest?.projects.map((item) => item.id)).toEqual(["a-p", "a-agent"]);
+	});
+
+	it("drops a scoped write that lands after the organization changed", async () => {
+		await mount();
+		const agent = { ...project("a-agent", "a"), standaloneAgent: true } as CloudProject;
+		const session = { id: "s-a", orgId: "a", projectId: "a-agent" } as never;
+		// Same organization: the writes land.
+		act(() => { const writes = latest!.scoped(); writes.upsertProject(agent); writes.upsertSession(session); });
+		expect(latest?.projects.map((item) => item.id)).toEqual(["a-p", "a-agent"]);
+		expect(latest?.sessions.map((item) => item.id)).toEqual(["s-a"]);
+
+		// Taken in "a", then a 403 re-resolves to "b" before the create answers.
+		const late = latest!.scoped();
+		fixtures.client.getMe.mockImplementation(async () => me("b"));
+		await reResolve();
+		expect(latest?.org?.id).toBe("b");
+		act(() => { late.upsertProject({ ...agent, id: "a-agent-2" }); late.upsertSession({ id: "s-a-2", orgId: "a", projectId: "a-agent-2" } as never); });
+		expect(latest?.projects.map((item) => item.id)).toEqual(["b-p"]);
+		expect(latest?.sessions).toEqual([]);
 	});
 
 	it("comes back to ready when retried from an error, though it kept its organization", async () => {
@@ -148,6 +325,49 @@ describe("CloudProvider", () => {
 		expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
 	});
 
+	// The wait for it is bounded, though: a registration that never ends (an
+	// FCM or Expo request nobody answers) must not keep Sign out spinning.
+	it("signs out even when a registration never ends", async () => {
+		fixtures.register.mockImplementation(() => new Promise(() => {}));
+		await mount();
+		vi.useFakeTimers();
+		try {
+			let done = false;
+			void latest!.signOut().then(() => { done = true; });
+			await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+			expect(done).toBe(true);
+			expect(fixtures.unregister).toHaveBeenCalledOnce();
+			expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	// Once a registration is on its way to the control plane, the DELETE must
+	// not overtake it, however long it takes: the wait ends only at its answer.
+	it("waits for a registration already sent before removing it, past the cap", async () => {
+		const order: string[] = [];
+		fixtures.register.mockImplementation((_client: unknown, options: { sending?: () => void }) => new Promise((resolve) => {
+			options.sending?.();
+			setTimeout(() => { order.push("registered"); resolve({ ok: true }); }, 8_000);
+		}));
+		fixtures.unregister.mockImplementation(async () => { order.push("removed"); return true; });
+		vi.useFakeTimers();
+		try {
+			await mount();
+			let done = false;
+			void latest!.signOut().then(() => { done = true; });
+			await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+			expect(order).toEqual([]);
+			expect(done).toBe(false);
+			await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+			expect(order).toEqual(["registered", "removed"]);
+			expect(done).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	// Unsent Cloud drafts outlive a restart, but not the account that wrote them.
 	it("forgets Cloud drafts when the account signs out or changes, not when the app opens", async () => {
 		await mount();
@@ -156,8 +376,60 @@ describe("CloudProvider", () => {
 		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
 		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
 		expect(fixtures.forgetDrafts).toHaveBeenCalledTimes(1);
+		// With what the app kept across being closed while that account was signed in.
+		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u1");
 		await act(async () => { fixtures.accountChanged?.(null); await flush(); });
 		expect(fixtures.forgetDrafts).toHaveBeenCalledTimes(2);
+		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u2");
+	});
+
+	// No token, so the registration can't be removed: signing out would leave
+	// the account's notifications coming. The person decides, knowing that.
+	it("asks before signing an expired session out with its notifications still on", async () => {
+		await mount();
+		fixtures.accountState = { kind: "expired", account: { id: "u1", email: "u@example.com" } };
+		await act(async () => { await expect(latest!.signOut()).rejects.toMatchObject({ name: "CloudPushRemovalError", expired: true }); });
+		expect(fixtures.unregister).not.toHaveBeenCalled();
+		expect(fixtures.signOutOfAccount).not.toHaveBeenCalled();
+		await act(async () => { await latest!.signOut({ keepPush: true }); });
+		expect(fixtures.unregister).not.toHaveBeenCalled();
+		expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
+	});
+
+
+	// The removal's own token refresh can find the session ended: that is the
+	// same expired session, and the person is asked the same way.
+	it("says the session expired when it ends during the removal", async () => {
+		await mount();
+		fixtures.unregister.mockImplementation(async () => {
+			fixtures.accountState = { kind: "expired", account: { id: "u1", email: "u@example.com" } };
+			return false;
+		});
+		await act(async () => { await expect(latest!.signOut()).rejects.toMatchObject({ name: "CloudPushRemovalError", expired: true }); });
+		expect(fixtures.signOutOfAccount).not.toHaveBeenCalled();
+	});
+
+	// WorkOS ending the session is not the person leaving: their drafts wait
+	// for them to sign in again, and go only if someone else signs in instead.
+	it("keeps Cloud drafts through an expired session, for the same person only", async () => {
+		await mount();
+		await act(async () => { fixtures.accountChanged?.(null, { expired: true }); await flush(); });
+		expect(latest?.status).toBe("signed-out");
+		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
+		await act(async () => { fixtures.accountChanged?.({ id: "u1", email: "u@example.com" }); await flush(); });
+		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
+		await act(async () => { fixtures.accountChanged?.(null, { expired: true }); await flush(); });
+		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
+		expect(fixtures.forgetDrafts).toHaveBeenCalledOnce();
+		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u1");
+	});
+
+	it("remembers whose session expired across a restart", async () => {
+		fixtures.accountState = { kind: "expired", account: { id: "u1", email: "u@example.com" } };
+		await mount();
+		expect(latest?.status).toBe("signed-out");
+		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
+		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u1");
 	});
 
 	// The clearing runs in the background: the next account's Cloud screens,

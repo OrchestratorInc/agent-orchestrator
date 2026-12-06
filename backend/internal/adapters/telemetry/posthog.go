@@ -22,6 +22,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionstates"
 )
 
 const postHogBufferSize = 128
@@ -56,51 +57,134 @@ var legacyEventNames = map[string][]string{
 }
 
 var remoteCommandTokens = map[string]struct{}{
+	"accept":           {},
+	"act":              {},
+	"actions":          {},
 	"add":              {},
+	"advise":           {},
 	"agent":            {},
 	"agent-process":    {},
+	"artifact":         {},
+	"automation":       {},
+	"batch":            {},
+	"browser":          {},
+	"call":             {},
 	"cancel":           {},
+	"check":            {},
 	"claim-pr":         {},
 	"cleanup":          {},
 	"clear":            {},
+	"click":            {},
+	"close":            {},
+	"cloud":            {},
 	"completion":       {},
+	"connect":          {},
+	"connector":        {},
+	"console":          {},
+	"create":           {},
 	"daemon":           {},
+	"dblclick":         {},
 	"delete":           {},
 	"dev":              {},
+	"device":           {},
+	"devtools":         {},
+	"dialog":           {},
+	"disable":          {},
+	"disconnect":       {},
+	"dismiss":          {},
 	"doctor":           {},
+	"drag":             {},
+	"enable":           {},
+	"errors":           {},
 	"execute":          {},
+	"exit-agent":       {},
+	"fill":             {},
+	"fill-secret":      {},
+	"focus":            {},
+	"fork":             {},
+	"frame":            {},
 	"get":              {},
 	"help":             {},
+	"highlight":        {},
+	"history":          {},
 	"hooks":            {},
+	"hosts":            {},
+	"hover":            {},
 	"import":           {},
 	"import-projects":  {},
+	"install":          {},
+	"interrupt":        {},
 	"kill":             {},
 	"launch":           {},
 	"list":             {},
+	"login":            {},
+	"logout":           {},
 	"ls":               {},
+	"mcp":              {},
 	"merge":            {},
+	"network":          {},
+	"new":              {},
+	"off":              {},
+	"on":               {},
+	"open":             {},
 	"orchestrator":     {},
+	"pane":             {},
+	"post-github":      {},
+	"press":            {},
 	"preview":          {},
 	"pr":               {},
 	"project":          {},
+	"read":             {},
+	"remote":           {},
 	"remove":           {},
 	"rename":           {},
+	"render":           {},
+	"report":           {},
 	"resolve-comments": {},
 	"restart":          {},
 	"restore":          {},
+	"resume-agent":     {},
 	"review":           {},
+	"revoke":           {},
 	"rm":               {},
+	"run":              {},
+	"runs":             {},
+	"screenshot":       {},
+	"scroll":           {},
+	"scrollintoview":   {},
+	"search":           {},
+	"select":           {},
 	"send":             {},
 	"session":          {},
 	"set-config":       {},
+	"setup":            {},
+	"show":             {},
+	"skills":           {},
+	"snapshot":         {},
 	"spawn":            {},
+	"split":            {},
 	"start":            {},
 	"status":           {},
 	"stop":             {},
 	"submit":           {},
+	"suggest":          {},
 	"supervise":        {},
+	"switch":           {},
+	"tab":              {},
+	"tabs":             {},
+	"target":           {},
+	"task":             {},
+	"test":             {},
+	"token":            {},
 	"trigger":          {},
+	"type":             {},
+	"uncheck":          {},
+	"ungroup":          {},
+	"unhighlight":      {},
+	"update":           {},
 	"version":          {},
+	"wait":             {},
+	"whoami":           {},
 }
 
 var remotePayloadAllowlist = map[string]map[string]struct{}{
@@ -178,8 +262,15 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	},
 	"ao.cli.invoked": {
 		"actor_type":   {},
+		"caller":       {},
 		"command":      {},
 		"command_path": {},
+	},
+	"ao.mcp_tools.called": {
+		"actor_type": {},
+		"caller":     {},
+		"outcome":    {},
+		"tool":       {},
 	},
 	"ao.usage.cli_usage_errors": {
 		"component":    {},
@@ -218,6 +309,29 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	"ao.daemon.started": {
 		"agent": {},
 		"port":  {},
+	},
+	// Daemon startup split into back-to-back steps, in milliseconds. The step
+	// names match backend/internal/daemon/startup_timing.go.
+	"ao.daemon.ready": {
+		"prepare_ms":           {},
+		"lock_wait_ms":         {},
+		"store_open_ms":        {},
+		"lifecycle_setup_ms":   {},
+		"chat_setup_ms":        {},
+		"session_setup_ms":     {},
+		"install_recovery_ms":  {},
+		"services_setup_ms":    {},
+		"codex_recovery_ms":    {},
+		"startup_reconcile_ms": {},
+		"listen_ms":            {},
+		"startup_ms":           {},
+	},
+	"ao.daemon.startup_reconciled": {
+		"chat_hosts_ms":        {},
+		"reviewer_recovery_ms": {},
+		"sessions_ms":          {},
+		"runtime_ms":           {},
+		"reconcile_ms":         {},
 	},
 	"ao.http.5xx": {
 		"count":        {},
@@ -380,6 +494,32 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 		"exited_to": {},
 		"state":     {},
 	},
+	// One per notification per channel (in_app, mobile_push; the desktop sends
+	// desktop_os). notification_id_hash is sha256 of the notification ID, so it
+	// joins the desktop and mobile opened events; held_out marks a holdout
+	// suppression. experiment_cohort rides every event as a common property.
+	"ao.notifications.sent": {
+		"type":                 {},
+		"channel":              {},
+		"notification_id_hash": {},
+		"held_out":             {},
+	},
+}
+
+// The session state keys come from the recorder's closed status vocabulary
+// (internal/sessionstates), so the allowlist cannot drift from what it sends.
+func init() {
+	allow := func(name string, keys []string) {
+		if remotePayloadAllowlist[name] == nil {
+			remotePayloadAllowlist[name] = map[string]struct{}{}
+		}
+		for _, k := range keys {
+			remotePayloadAllowlist[name][k] = struct{}{}
+		}
+	}
+	allow(sessionstates.RollupEvent, sessionstates.RollupKeys())
+	allow(sessionstates.SnapshotEvent, append(sessionstates.CountKeys(), "trigger"))
+	allow("ao.cli.active", sessionstates.CountKeys())
 }
 
 type postHogClient interface {
@@ -401,6 +541,9 @@ type PostHogSink struct {
 	// when it could not be read or assigned, which omits the property.
 	experimentCohort    int
 	hasExperimentCohort bool
+	// firstAppVersion is the version this install first ran (firstversion.go),
+	// stamped as first_app_version. Empty for installs that predate it.
+	firstAppVersion string
 	// ident carries the opt-out switch and the signed-in user attributes. Nil
 	// (zero-value sinks in tests) behaves as anonymous and opted in.
 	ident *Identity
@@ -470,6 +613,7 @@ func NewPostHogSink(dataDir, apiKey, host, appVersion, defaultAgent string, clie
 		cancel:       cancel,
 	}
 	s.experimentCohort, s.hasExperimentCohort = loadOrAssignExperimentCohort(dataDir)
+	s.firstAppVersion = loadOrRecordFirstVersion(dataDir, s.appVersion, time.Now())
 	s.wg.Add(1)
 	go s.loop()
 	return s, nil
@@ -716,6 +860,11 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 		// semver is stable. The renderer sends the same property.
 		props["version_channel"] = versionChannel(s.appVersion)
 	}
+	// The release this install started on. Unlike app_version it does not move
+	// when the install updates, so installs can be grouped by first release.
+	if s.firstAppVersion != "" {
+		props["first_app_version"] = s.firstAppVersion
+	}
 	// Which agent this install actually defaults to. Without it, "how many people
 	// use Claude versus Codex" is only answerable for sessions that were spawned,
 	// which silently excludes everyone who installed and never ran one.
@@ -807,6 +956,12 @@ func (s *PostHogSink) stampIdentity(props map[string]any) {
 		set["ao_cloud_user_id"] = uid
 	}
 	props["$set"] = set
+	if s.firstAppVersion != "" && uid != "" {
+		// Set once and never overwritten, so the person keeps the release the
+		// install started on. Only for AO Cloud sign-ins, like the desktop
+		// identify() that sends the same.
+		props["$set_once"] = map[string]any{"first_app_version": s.firstAppVersion}
+	}
 	props["$unset"] = stalePersonProperties
 	props["$process_person_profile"] = true
 }

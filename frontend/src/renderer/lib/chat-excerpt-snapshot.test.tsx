@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render as rtlRender, waitFor } from "@testing-library/react";
+import { TooltipProvider } from "../components/ui/tooltip";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatLinkProvider, ChatMarkdown } from "../components/chat/ChatMarkdown";
 import { captureExcerptSnapshot, captureExcerptTurn, excerptRenderedText, renderedExcerptRange, upgradeExcerpt } from "./chat-excerpt-snapshot";
@@ -9,6 +10,10 @@ import { captureFileReference } from "../../shared/chat-file-reference";
 import { renderMermaidDiagram } from "./mermaid-diagram";
 import type { ConversationSnapshot } from "../types/conversation";
 import type { ChatDraftExcerptReference } from "./chat-drafts";
+
+// Code blocks' copy buttons carry tooltips, which need the app's provider.
+const render: typeof rtlRender = ((ui: Parameters<typeof rtlRender>[0], options?: Parameters<typeof rtlRender>[1]) =>
+	rtlRender(ui, { wrapper: TooltipProvider, ...options })) as typeof rtlRender;
 
 vi.mock("./mermaid-diagram", () => ({ isRenderableDiagram: () => true, renderMermaidDiagram: vi.fn(async () => "<svg><text>Start</text></svg>") }));
 afterEach(cleanup);
@@ -33,6 +38,9 @@ describe("captured chat excerpts", () => {
 		const { container } = render(<ChatLinkProvider workspacePaths={[path]} onFileOpen={onFileOpen}><ChatMarkdown text={source} /></ChatLinkProvider>);
 		const buttons = container.querySelectorAll("button[data-excerpt-include]");
 		expect(buttons).toHaveLength(2);
+		// The file icon sits beside the code text, never inside the mapped element.
+		expect(buttons[1].querySelector("svg")).not.toBeNull();
+		expect(buttons[1].querySelector("code svg")).toBeNull();
 		const node = buttons[1].querySelector("code")!.firstChild!;
 		// Build from the DOM, independently of the projection under test.
 		const range = document.createRange();
@@ -135,6 +143,13 @@ describe("captured chat excerpts", () => {
 		expect(captured.snapshot.captureMode).toBe("exact");
 		expect(captured.text).not.toContain("Copy");
 		expect(isExcerptSnapshot(captured.snapshot)).toBe(true);
+	});
+	it("leaves a streamed code block's language caption out of the quote", async () => {
+		const source = "Before **bold**.\n\n```ts\n\tgo();\n```\n\nAfter";
+		const { container } = render(<ChatMarkdown streaming text={source} />);
+		await waitFor(() => expect(container).toHaveTextContent("After"));
+		const captured = captureExcerptSnapshot(container, select(container, "bold", "After"), source);
+		expect(captured.text).toBe("bold.\n\tgo();\nAfter");
 	});
 	it.each([
 		["Say &quot;hello&quot; &amp; bye.", '"hello" & bye', "&quot;hello&quot; &amp; bye"],
@@ -301,6 +316,9 @@ describe("captured chat excerpts", () => {
 			{ kind: "message", id: "b", turnId: "turn", revision: 2, role: "assistant", text: "second" },
 		] } as ConversationSnapshot;
 		expect(captureExcerptTurn(ref, snapshot).snapshot?.turn?.messages.map(m => m.text)).toEqual(["first", "second"]);
+		snapshot.items.push({ kind: "activity", id: "page", turnId: "turn", revision: 0, activityKind: "system" } as ConversationSnapshot["items"][number]);
+		const fromPage = captureExcerptTurn({ ...ref, messageId: "page", revision: 0, snapshot: { version: 1, rawText: "", captureMode: "legacy" } }, snapshot);
+		expect(fromPage.snapshot?.turn?.messages.map(m => m.text)).toEqual(["first", "second"]);
 		snapshot.turns[0].state = "failed";
 		expect(captureExcerptTurn(ref, snapshot).snapshot?.turn).toBeUndefined();
 		snapshot.items = [];
