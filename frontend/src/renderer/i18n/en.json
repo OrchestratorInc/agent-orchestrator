@@ -1828,7 +1828,6 @@
 	"pr.botSuffix": "{{name}} bot",
 	"pr.card.changesRequested": "Changes requested",
 	"pr.card.checksFailing": "Checks failing",
-	"pr.card.checksFailingCount": "{{failed}}/{{total}} checks failing",
 	"pr.card.checksPassedCount": "{{passed}}/{{total}} checks passed",
 	"pr.card.checksLoading": "Checking merge readiness",
 	"pr.card.checksPassing": "Checks passing",

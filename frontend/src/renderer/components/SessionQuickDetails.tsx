@@ -26,7 +26,7 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRQuickStatus } from "../lib/pr-display";
+import { prChecksBreakdownLabel, prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
@@ -300,7 +300,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 						{visiblePrs.map((pr) => {
 							const PrIcon = prIcons[pr.state].icon;
 							const summary = prSummary(pr.url);
-							const status = prQuickStatus(pr, summary?.ci.checks);
+							const status = prQuickStatus(pr, summary?.ci.checks, summary?.ci.state);
 							const number = t("pr.others.short", { number: pr.number });
 							const fullTitle = summary?.title?.trim();
 							const title = fullTitle ? prDisplayTitle(fullTitle) : undefined;
@@ -488,23 +488,51 @@ function QuickOverflowToggle({
 	);
 }
 
-/** Reviewers' avatars, overlapping, at most three then "+N". */
-function QuickReviewers({ reviewers }: { reviewers: readonly { login: string; bot?: boolean }[] }) {
+/**
+ * Where each reviewer stands, in GitHub's colours: approved green, changes
+ * requested red, asked to look again (after new commits) amber. A comment
+ * alone gets no mark.
+ */
+const reviewerBadge: Record<PRReviewer["status"], { color?: string; label: "pr.review.approved" | "pr.review.changesRequested" | "pr.review.pending" | "pr.tab.reviewerCommented" }> = {
+	approved: { color: "bg-(--color-github-success)", label: "pr.review.approved" },
+	changes_requested: { color: "bg-(--color-github-danger)", label: "pr.review.changesRequested" },
+	pending: { color: "bg-(--color-github-attention)", label: "pr.review.pending" },
+	commented: { label: "pr.tab.reviewerCommented" },
+};
+
+/** A reviewer's verdict as a small dot on their avatar's lower left, edged in the card's colour so it parts from the photo. */
+function ReviewerBadge({ status }: { status: PRReviewer["status"] }) {
+	const { color } = reviewerBadge[status];
+	if (!color) return null;
+	return <span aria-hidden="true" className={cn("absolute bottom-0 left-0 size-1.5 rounded-full ring-1 ring-(--quick-details-fill)", color)} data-review-badge={status} />;
+}
+
+/**
+ * Reviewers' avatars, at most three then "+N", each in a thin ring of the
+ * card's colour. A reviewer with a verdict wears it as a badge on the avatar's
+ * lower left, and the hover says who said what.
+ */
+function QuickReviewers({ reviewers }: { reviewers: readonly Pick<PRReviewer, "login" | "bot" | "status">[] }) {
 	const { t } = useTranslation();
 	const shown = reviewers.slice(0, QUICK_REVIEWERS_SHOWN);
 	const more = reviewers.length - shown.length;
-	const label = t("quickDetails.reviewedBy", { names: reviewers.map((reviewer) => reviewer.login).join(", ") });
+	const names = t("quickDetails.reviewedBy", { names: reviewers.map((reviewer) => reviewer.login).join(", ") });
+	const verdicts = reviewers.map((reviewer) => `${reviewer.login}: ${t(reviewerBadge[reviewer.status].label)}`);
 	return (
-		<span aria-label={label} className="inline-flex items-center" data-testid="quick-details-pr-reviewers" role="img" title={label}>
-			{shown.map((reviewer, index) => (
-				<span
-					className={cn("inline-flex shrink-0 rounded-full ring-1 ring-(--quick-details-fill)", index > 0 && "-ml-1")}
-					key={reviewer.login}
-				>
+		<span
+			aria-label={`${names}. ${verdicts.join(", ")}`}
+			className="inline-flex items-center gap-1"
+			data-testid="quick-details-pr-reviewers"
+			role="img"
+			title={[names, ...verdicts].join("\n")}
+		>
+			{shown.map((reviewer) => (
+				<span className="relative inline-flex shrink-0 rounded-full ring-1 ring-(--quick-details-fill)" data-review-status={reviewer.status} key={reviewer.login}>
 					<PRAvatar bot={reviewer.bot} name={reviewer.login} size="sm" />
+					<ReviewerBadge status={reviewer.status} />
 				</span>
 			))}
-			{more > 0 ? <span aria-hidden="true" className="ml-1 tabular-nums text-muted-foreground">{t("share.people.more", { count: more })}</span> : null}
+			{more > 0 ? <span aria-hidden="true" className="ml-0.5 tabular-nums text-muted-foreground">{t("share.people.more", { count: more })}</span> : null}
 		</span>
 	);
 }
@@ -512,35 +540,123 @@ function QuickReviewers({ reviewers }: { reviewers: readonly { login: string; bo
 const QUICK_REVIEWERS_SHOWN = 3;
 
 /**
- * A PR's checks in little width: a glyph and "2/32", the full wording ("2/32
- * checks failing") read out and shown on hover. A running run's ring fills as
- * its checks pass.
+ * A PR's checks in little width: a glyph and "12/32", the full wording ("12/32
+ * checks passed") read out and shown on hover. A running run's ring fills as
+ * its checks pass. Hovering or focusing the row turns the glyph into a ring cut
+ * by where every check stands, in GitHub's colours, and the hover spells it out.
+ * A failing run reads "2 failing · 5 running" instead and holds still on hover.
  */
 function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus["checks"]>; label: string }) {
-	const { state, count, total } = checks;
-	const glyph =
-		state === "failed" ? <CircleX aria-hidden="true" className="size-3 shrink-0" />
-			: state === "passed" ? <CircleCheck aria-hidden="true" className="size-3 shrink-0" />
-				: <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
+	const { t } = useTranslation();
+	const { state, count, total, breakdown } = checks;
+	const detail = prChecksBreakdownLabel(breakdown);
+	if (state === "failed") {
+		// A failing run says so in words, as GitHub does: "1 failing · 5 running",
+		// its ring filling as checks finish, then a cross. The words already say
+		// what the hover would, so it holds still.
+		const finished = total - breakdown.running;
+		return (
+			<span className="inline-flex items-center gap-1" data-checks-state={state} title={detail ? `${label}\n${detail}` : label}>
+				<span aria-hidden="true" className="inline-flex size-3 shrink-0">
+					{breakdown.running > 0 ? <QuickChecksRing fraction={total > 0 ? finished / total : 0} /> : <CircleX aria-hidden="true" className="size-3" />}
+				</span>
+				<span aria-hidden="true" className="whitespace-nowrap tabular-nums">{t("pr.checks.count.failed", { count })}</span>
+				{breakdown.running > 0 ? (
+					<span aria-hidden="true" className="whitespace-nowrap tabular-nums text-muted-foreground" data-checks-running="">
+						· {t("pr.checks.count.running", { count: breakdown.running })}
+					</span>
+				) : null}
+				<span className="sr-only">{detail ? `${label}, ${detail}` : label}</span>
+			</span>
+		);
+	}
+	const glyph = state === "passed" ? <CircleCheck aria-hidden="true" className="size-3" /> : <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
+	const fade = "transition-opacity duration-150 ease-out motion-reduce:transition-none";
 	return (
-		<span className="inline-flex items-center gap-1" data-checks-state={state} title={label}>
-			{glyph}
-			<span aria-hidden="true" className="tabular-nums">{count}/{total}</span>
-			<span className="sr-only">{label}</span>
+		<span className="inline-flex items-center gap-1" data-checks-state={state} title={detail ? `${label}\n${detail}` : label}>
+			<span aria-hidden="true" className="relative inline-flex size-3 shrink-0">
+				<span className={cn("absolute inset-0 inline-flex group-hover:opacity-0 group-focus-visible:opacity-0", fade)}>{glyph}</span>
+				<span className={cn("absolute inset-0 inline-flex opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100", fade)}>
+					<QuickChecksBreakdownRing breakdown={breakdown} />
+				</span>
+			</span>
+			{/* While checks run, the hover trades the count for how many are still running, shimmering like the chat's working line. */}
+			<span aria-hidden="true" className={cn("tabular-nums", breakdown.running > 0 && "group-hover:hidden group-focus-visible:hidden")}>{count}/{total}</span>
+			{breakdown.running > 0 ? (
+				<span aria-hidden="true" className="chat-working-shimmer hidden whitespace-nowrap tabular-nums group-hover:inline group-focus-visible:inline" data-checks-running="">
+					{t("pr.checks.count.running", { count: breakdown.running })}
+				</span>
+			) : null}
+			<span className="sr-only">{detail ? `${label}, ${detail}` : label}</span>
 		</span>
 	);
 }
 
-function QuickChecksRing({ fraction }: { fraction: number }) {
-	const circumference = 2 * Math.PI * 4.5;
+const RING_RADIUS = 4.5;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+/** The gap between two states' arcs, along the ring. */
+const RING_GAP = 1.4;
+/** The shortest arc drawn, so one check among many still shows. */
+const RING_MIN_ARC = 0.9;
+
+/** Clockwise from the top, the order GitHub's merge box lists them: passed, failed, running, skipped. */
+const RING_SEGMENTS = [
+	{ state: "passed", color: "var(--color-github-success)" },
+	{ state: "failed", color: "var(--color-github-danger)" },
+	{ state: "running", color: "var(--color-github-attention)" },
+	{ state: "skipped", color: "var(--color-github-muted)" },
+] as const satisfies readonly { state: keyof PRChecksBreakdown; color: string }[];
+
+/** Each state's arc on the ring, as a start and a length, with a gap between neighbours. */
+export function quickChecksRingArcs(breakdown: PRChecksBreakdown): { state: keyof PRChecksBreakdown; color: string; start: number; length: number }[] {
+	const shown = RING_SEGMENTS.filter((segment) => breakdown[segment.state] > 0);
+	const total = shown.reduce((sum, segment) => sum + breakdown[segment.state], 0);
+	if (total === 0) return [];
+	const gap = shown.length > 1 ? RING_GAP : 0;
+	const room = RING_CIRCUMFERENCE - gap * shown.length;
+	// Every arc gets the minimum first and the rest is shared by count, so the arcs
+	// always fit the ring however lopsided the split.
+	const spare = room - RING_MIN_ARC * shown.length;
+	let start = 0;
+	return shown.map((segment) => {
+		const length = RING_MIN_ARC + (spare * breakdown[segment.state]) / total;
+		const arc = { ...segment, start, length };
+		start += length + gap;
+		return arc;
+	});
+}
+
+function QuickChecksBreakdownRing({ breakdown }: { breakdown: PRChecksBreakdown }) {
 	return (
-		<svg aria-hidden="true" className="size-3 shrink-0 -rotate-90" viewBox="0 0 12 12">
-			<circle cx="6" cy="6" fill="none" r="4.5" stroke="currentColor" strokeOpacity={0.3} strokeWidth="1.5" />
+		<svg aria-hidden="true" className="size-3 -rotate-90" data-checks-breakdown="" viewBox="0 0 12 12">
+			{quickChecksRingArcs(breakdown).map((arc) => (
+				<circle
+					cx="6"
+					cy="6"
+					data-checks-arc={arc.state}
+					fill="none"
+					key={arc.state}
+					r={RING_RADIUS}
+					stroke={arc.color}
+					strokeDasharray={`${arc.length} ${RING_CIRCUMFERENCE}`}
+					strokeDashoffset={-arc.start}
+					strokeWidth="1.5"
+				/>
+			))}
+		</svg>
+	);
+}
+
+function QuickChecksRing({ fraction }: { fraction: number }) {
+	const circumference = RING_CIRCUMFERENCE;
+	return (
+		<svg aria-hidden="true" className="size-3 -rotate-90" viewBox="0 0 12 12">
+			<circle cx="6" cy="6" fill="none" r={RING_RADIUS} stroke="currentColor" strokeOpacity={0.3} strokeWidth="1.5" />
 			<circle
 				cx="6"
 				cy="6"
 				fill="none"
-				r="4.5"
+				r={RING_RADIUS}
 				stroke="currentColor"
 				strokeDasharray={`${circumference * Math.min(Math.max(fraction, 0), 1)} ${circumference}`}
 				strokeLinecap="round"

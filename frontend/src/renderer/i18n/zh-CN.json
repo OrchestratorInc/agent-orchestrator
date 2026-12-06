@@ -1845,7 +1845,6 @@
 	"pr.botSuffix": "{{name}} 机器人",
 	"pr.card.changesRequested": "请求修改",
 	"pr.card.checksFailing": "检查失败",
-	"pr.card.checksFailingCount": "{{failed}}/{{total}} 项检查失败",
 	"pr.card.checksPassedCount": "{{passed}}/{{total}} 项检查通过",
 	"pr.card.checksLoading": "正在检查合并状态",
 	"pr.card.checksPassing": "检查通过",
