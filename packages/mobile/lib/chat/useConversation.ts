@@ -39,7 +39,9 @@ import type { ChatConfigOption, ChatExcerpt, ChatImage, ChatModel, ChatResource,
 import { cacheConversationPages, cachedConversationState, createMobileConversationPageCache, discardHistoricalPages, olderPageFits, streamingTextChanges, withLivePage } from "./snapshot";
 import { createLiveReplies, type LiveReplies } from "./liveReplies";
 import { conversationActionError, conversationErrorCode, conversationErrorIsPermanent, ignoreStaleApproval } from "./conversationErrors";
-import { subscribeConversationEvents } from "./conversationEvents";
+import { conversationRowsPushed, subscribeConversationEvents } from "./conversationEvents";
+import { applyConversationRows, type ConversationRowsEnvelope, type ConversationRowsFrame } from "./chatRows";
+import type { ConversationRowsListener } from "./sse";
 import { conversationPollIntervalFor } from "./conversationPoll";
 import { createAsyncValueCache } from "./asyncValueCache";
 import { createRefreshQueue } from "./refreshQueue";
@@ -290,6 +292,13 @@ export function useMobileConversation(
 	const refreshCost = useRef(0);
 	const shownFrom = useRef<number | null>(null);
 	const refreshQueue = useRef(createRefreshQueue()).current;
+	// The page saved on the phone is on screen: no live read has replaced it yet.
+	const savedShownNow = useRef(savedShown);
+	savedShownNow.current = savedShown;
+	// Pushed rows (see chatRows.ts) that arrived while a read ran, applied once it
+	// lands: the read may have started before them and would put older rows back.
+	const heldRows = useRef<Array<{ frame: ConversationRowsFrame; prior: ConversationRowsEnvelope | undefined }>>([]);
+	const applyRows = useRef<ConversationRowsListener>(() => {});
 
 	const snapshot = useMemo(() => mergeConversationPages(pages), [pages]);
 	// The agent the chat runs, for a retried switch's send (see deliver).
@@ -330,6 +339,29 @@ export function useMobileConversation(
 		setReportedSkills({ skills: NO_SKILLS });
 	}, [cacheKey, snapshotHarness]);
 
+	// Puts `next` on screen in place of `old` (the newest pages): only the reply
+	// whose streaming text grew, when that is all that changed, else the pages.
+	// `rebase` makes them from the state when another update landed since.
+	const showPages = useCallback((old: ConversationPage[], next: ConversationPage[], rebase: (state: ConversationPage[]) => ConversationPage[]) => {
+		if (next === old) return;
+		// Also on the phone, for after the app is closed (see savedConversations).
+		conversationSaver.schedule(cacheKey, next[0]);
+		newestPages.current = next;
+		// Only a streaming reply's text grew: only that reply renders.
+		const grown = old[0] && next[0] && next.length === old.length && next.every((page, index) => index === 0 || page === old[index])
+			? streamingTextChanges(old[0], next[0])
+			: null;
+		if (grown) {
+			liveReplies.publish(grown);
+			// Only the reply renders, which is cheap: the reads speed back up.
+			refreshCost.current = nextRefreshCost(refreshCost.current, 0);
+		} else {
+			// The screen renders the new pages: what that costs paces the next reads.
+			shownFrom.current = monotonicNow();
+			setPages((state) => state === old ? next : rebase(state));
+		}
+	}, [cacheKey, liveReplies]);
+
 	const refresh = useCallback(async () => {
 		if (!cfg) return;
 		// One read at a time, at most one more queued (see refreshQueue): every
@@ -344,26 +376,10 @@ export function useMobileConversation(
 				const old = newestPages.current;
 				const next = withLivePage(old, live);
 				cacheConversationPages(conversationPageCache, cacheKey, old, next);
-				if (next !== old) {
-					// Also on the phone, for after the app is closed (see savedConversations).
-					conversationSaver.schedule(cacheKey, next[0]);
-					newestPages.current = next;
-					// Only a streaming reply's text grew: only that reply renders.
-					const grown = old[0] && next[0] && next.length === old.length && next.every((page, index) => index === 0 || page === old[index])
-						? streamingTextChanges(old[0], next[0])
-						: null;
-					if (grown) {
-						liveReplies.publish(grown);
-						// Only the reply renders, which is cheap: the reads speed back up.
-						refreshCost.current = nextRefreshCost(refreshCost.current, 0);
-					} else {
-						// The screen renders the new pages: what that costs paces the next reads.
-						shownFrom.current = monotonicNow();
-						// From the state itself: another update (older history) may have landed since.
-						setPages((state) => state === old ? next : withLivePage(state, live));
-					}
-				}
+				// From the state itself: another update (older history) may have landed since.
+				showPages(old, next, (state) => withLivePage(state, live));
 				setSavedShown(false);
+				savedShownNow.current = false;
 				setUnavailable(undefined);
 				setError(undefined);
 			} catch (cause) {
@@ -372,10 +388,14 @@ export function useMobileConversation(
 				if (classified.permanent) setUnavailable({ code: classified.code, message: classified.message });
 				else setError(classified.message);
 			} finally {
-				if (mounted.current && isCurrent()) setLoading(false);
+				if (mounted.current && isCurrent()) {
+					setLoading(false);
+					// Pushed rows that arrived while this read ran go on top of it.
+					for (const { frame, prior } of heldRows.current.splice(0)) applyRows.current(frame, prior);
+				}
 			}
 		});
-	}, [cacheKey, cfg, options?.reviewId, refreshQueue, sessionId]);
+	}, [cacheKey, cfg, options?.reviewId, refreshQueue, sessionId, showPages]);
 
 	// A read that changed the pages is on screen once this runs: what it took
 	// from the read's answer to here paces the reads after it.
@@ -539,13 +559,42 @@ export function useMobileConversation(
 		}
 	}, [cacheKey, cfg, hasConversation, sessionId, skills, unavailable]);
 
+	// A pushed frame goes on the newest pages, or asks for a read where it cannot
+	// be applied safely (see applyConversationRows).
+	applyRows.current = (frame, prior) => {
+		const old = newestPages.current;
+		// The page saved on the phone is not one frames build on: the read that replaces it is.
+		const applied = applyConversationRows(savedShownNow.current ? [] : old, frame, prior);
+		const next = applied.pages;
+		if (next) {
+			cacheConversationPages(conversationPageCache, cacheKey, old, next);
+			// A state behind only by streaming text (published to liveReplies) takes
+			// the newest pages as they are; one that changed otherwise takes the frame again.
+			showPages(old, next, (state) => state === shownPages.current ? next : applyConversationRows(state, frame, prior).pages ?? state);
+			setError(undefined);
+		}
+		if (applied.reread) scheduleRefresh();
+	};
+
 	useEffect(() => {
 		const eventSessionId = options?.eventSessionId ?? sessionId;
 		if (!cfg || unavailable || !eventSessionId) return;
-		return subscribeConversationEvents(cfg, eventSessionId, (event) => {
-			if (event.payload?.conversationId) scheduleRefresh();
-		});
-	}, [cfg, options?.eventSessionId, sessionId, scheduleRefresh, unavailable]);
+		// A review chat reads its own page, which pushed rows do not describe.
+		const onRows: ConversationRowsListener | undefined = options?.reviewId
+			? undefined
+			: (frame, prior) => {
+				if (refreshQueue.busy()) heldRows.current.push({ frame, prior });
+				else applyRows.current(frame, prior);
+			};
+		const unsubscribe = subscribeConversationEvents(cfg, eventSessionId, (event) => {
+			// A chat whose rows the stream pushes learns every change from its frames.
+			if (event.payload?.conversationId && !(onRows && conversationRowsPushed(cfg, eventSessionId))) scheduleRefresh();
+		}, onRows);
+		return () => {
+			unsubscribe();
+			heldRows.current = [];
+		};
+	}, [cfg, options?.eventSessionId, options?.reviewId, sessionId, scheduleRefresh, refreshQueue, unavailable]);
 
 	// Poll the conversation on paths where the event stream cannot deliver.
 	// Over a Cloudflare quick tunnel the subscription above never fires — the
