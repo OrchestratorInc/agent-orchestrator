@@ -498,6 +498,34 @@ describe("live browser gestures", () => {
 });
 
 describe("stream stats HUD", () => {
+	// The debug-build tests stub __DEV__; it must not outlive them.
+	afterEach(() => { vi.unstubAllGlobals(); });
+
+	it("times a new connection's first frame that repeats the image already on screen", async () => {
+		vi.stubGlobal("__DEV__", true);
+		vi.useFakeTimers();
+		vi.resetModules();
+		try {
+			const { BrowserLivePane: DebugPane } = await import("./BrowserLivePane");
+			await act(async () => { screen = create(<DebugPane sessionID="session-1" headerItem={headerItem} />); });
+			await open();
+			await showFrame();
+			await act(async () => { nodes("Image")[0].props.onLoad(); });
+			await act(async () => client().handlers.onStatus("error", "The browser stream ended."));
+			await act(async () => { vi.advanceTimersByTime(1_000); });
+			expect(fixtures.clients).toHaveLength(2);
+			await open();
+			// A static page: the new stream's first frame is the same image, so it never loads again.
+			await act(async () => { vi.advanceTimersByTime(30); });
+			await showFrame();
+			await act(async () => { vi.advanceTimersByTime(1_000); });
+			const hud = nodes("Text").map((node) => node.props.children).filter((text) => text !== "Reconnecting…");
+			expect(hud.join("")).toMatch(/^first \d+ms · /);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("is absent from release builds", async () => {
 		vi.useFakeTimers();
 		try {

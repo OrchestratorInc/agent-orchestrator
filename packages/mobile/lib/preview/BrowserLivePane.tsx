@@ -151,7 +151,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		}, 1_000);
 		return () => clearInterval(timer);
 	}, []);
+	// The source the Image has finished loading: the same source again loads nothing.
+	const loadedSource = useRef<string | undefined>(undefined);
 	const frameShown = useCallback((uri: string) => {
+		loadedSource.current = uri;
 		const at = arrivedAt.current.get(uri);
 		if (at === undefined) return;
 		// It and every frame that arrived before it are done with.
@@ -250,7 +253,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					setFrameSize({ width: frame.width, height: frame.height });
 					setFrameCrop(frame.crop);
 					const uri = browserJPEGDataURI(frame.jpeg);
-					if (stats.current) {
+					if (stats.current && uri === loadedSource.current && uri === lastSource.current) {
+						// The image on screen already is this frame (a static page's
+						// first frame after a reconnect): the Image won't load again,
+						// so it shows now, with nothing to decode.
+						stats.current.shown(arrived, null);
+					} else if (stats.current) {
 						// The same source again, still loading, is one image request: it
 						// keeps the time it first arrived (its bytes still count above).
 						// After another source it is a new request: timed afresh, last.
