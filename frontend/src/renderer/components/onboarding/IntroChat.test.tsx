@@ -48,8 +48,9 @@ vi.mock("../chat/SessionChatSurface", () => ({
 vi.mock("../chat/OrchestratorStartingChat", () => ({ startingConversationSnapshot: () => ({ items: [] }) }));
 
 import { apiClient } from "../../lib/api-client";
+import { setAnalyticsOptedOut } from "../../lib/analytics-opt-out";
 import { readChatSessionDraft } from "../../lib/chat-drafts";
-import { closeIntroChat, getIntroChat, noteIntroChatFollowUp, noteIntroChatHighlightClicked, openIntroChat, updateIntroChat } from "../../lib/intro-chat";
+import { closeIntroChat, getIntroChat, noteIntroChatHighlightClicked, openIntroChat, reconcileIntroChatFollowUps, trackIntroChatFollowUp, updateIntroChat } from "../../lib/intro-chat";
 import { resetOnboardingExperimentMemory } from "../../lib/onboarding-experiment";
 import { spawnOrchestrator } from "../../lib/spawn-orchestrator";
 import { useUiStore } from "../../stores/ui-store";
@@ -79,6 +80,7 @@ afterEach(async () => {
 	// Let a highlight the test queued for the next frame run here, not in the next test.
 	await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
 	closeIntroChat();
+	setAnalyticsOptedOut(false);
 });
 
 describe("IntroChat", () => {
@@ -150,10 +152,27 @@ describe("IntroChat", () => {
 		expect(ids[1]).toBe(ids[0]);
 	});
 
-	it("counts a follow-up to the onboarding agent's chat", () => {
+	it("counts tracked follow-ups once when a later snapshot confirms acceptance", () => {
 		updateIntroChat({ sessionId: "ao-9", messagesSent: 1 });
-		noteIntroChatFollowUp("other");
-		noteIntroChatFollowUp("ao-9");
+		trackIntroChatFollowUp("ao-9", "pending");
+		trackIntroChatFollowUp("ao-9", "refused");
+		const accepted = new Set(["untracked", "pending"]);
+		reconcileIntroChatFollowUps("other", accepted);
+		expect(sent("ao.onboarding.chat_message_sent")).toEqual([]);
+		reconcileIntroChatFollowUps("ao-9", accepted);
+		trackIntroChatFollowUp("ao-9", "pending");
+		reconcileIntroChatFollowUps("ao-9", accepted);
+		expect(sent("ao.onboarding.chat_message_sent")).toEqual([{ message_index: 2 }]);
+	});
+
+	it("excludes pending and opted-out follow-ups from the next analytics index", () => {
+		updateIntroChat({ sessionId: "ao-9", messagesSent: 1 });
+		trackIntroChatFollowUp("ao-9", "before");
+		setAnalyticsOptedOut(true);
+		trackIntroChatFollowUp("ao-9", "during");
+		setAnalyticsOptedOut(false);
+		trackIntroChatFollowUp("ao-9", "after");
+		reconcileIntroChatFollowUps("ao-9", new Set(["before", "during", "after"]));
 		expect(sent("ao.onboarding.chat_message_sent")).toEqual([{ message_index: 2 }]);
 	});
 

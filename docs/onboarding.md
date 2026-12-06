@@ -51,8 +51,10 @@ onboarding test".
   standalone chat session on the default agent picked during setup, with
   `requestedOutput: "onboarding"`. Follow-ups go to the same session, which
   stays in the sidebar like any standalone chat. The app writes no
-  replies of its own. If the agent fails to start, the question goes back
-  into the chat box with an error toast (`ao.onboarding.chat_reply_failed`).
+  replies of its own. After a retryable startup failure, the question goes
+  back into the chat box with an error toast. If startup returns
+  `SESSION_MODE_UNSUPPORTED`, the chat closes and Add Project opens
+  immediately. Both paths emit `ao.onboarding.chat_reply_failed`.
 
 ## What the agent reads
 

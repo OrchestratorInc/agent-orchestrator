@@ -113,7 +113,7 @@ import {
 } from "../../lib/chat-drafts";
 import { purgeFileAttachments, purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
-import { noteIntroChatFollowUp } from "../../lib/intro-chat";
+import { reconcileIntroChatFollowUps, trackIntroChatFollowUp } from "../../lib/intro-chat";
 import { sameContent, useStableList } from "../../lib/stable-list";
 import { revealSelectedTab, useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { useSidebarChromeClearanceRef } from "../../hooks/useSidebarChromeGeometry";
@@ -1668,7 +1668,10 @@ function ChatWorkspaceContent({
 			if (wasConversationEmpty.current && composerBoxRef.current) {
 				composerCenteredTopRef.current = composerBoxRef.current.getBoundingClientRect().top;
 			}
-			if (clientMessageId) tourAwaitedIds.current.add(clientMessageId);
+			if (clientMessageId) {
+				if (session?.requestedOutput === "onboarding") trackIntroChatFollowUp(session.id, clientMessageId);
+				else tourAwaitedIds.current.add(clientMessageId);
+			}
 			// The open artifact's unsent comments go in this message, ahead of the text, so the
 			// agent reads them, and what was typed about them, in one turn.
 			const carried = onSend ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
@@ -1756,6 +1759,7 @@ function ChatWorkspaceContent({
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
+	const onboardingSession = session?.requestedOutput === "onboarding";
 	const steer = useCallback(
 		async (
 			text: string,
@@ -1765,10 +1769,15 @@ function ChatWorkspaceContent({
 			mentions?: ComposerMention[],
 		) => {
 			const id = clientMessageId ?? crypto.randomUUID();
-			tourAwaitedIds.current.add(id);
+			const sessionId = steerSessionId();
+			if (onboardingSession) {
+				if (!recoverOnly) trackIntroChatFollowUp(sessionId, id);
+			} else {
+				tourAwaitedIds.current.add(id);
+			}
 			// The open artifact's unsent comments go in the steer itself, ahead of the text; a
 			// recovery re-asks about the steer, and with it the comments it carried.
-			const carried = recoverOnly ? carriedByMessage.current.get(id)?.carried ?? null : carryComments(steerSessionId(), text, id);
+			const carried = recoverOnly ? carriedByMessage.current.get(id)?.carried ?? null : carryComments(sessionId, text, id);
 			const steerText = carried && !recoverOnly ? carried.text : text;
 			const target = recoverOnly ? undefined : steerEchoTarget();
 			if (target) {
@@ -1797,7 +1806,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[carryComments, latestSequence, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[carryComments, latestSequence, onboardingSession, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
@@ -1822,19 +1831,19 @@ function ChatWorkspaceContent({
 	// its answer came back, was lost and recovered, or it went in as a steer.
 	// A send the chat never shows (a refused steer, a bare /btw) doesn't count.
 	useEffect(() => {
+		if (session?.requestedOutput === "onboarding") {
+			reconcileIntroChatFollowUps(session.id, acceptedClientMessageIds);
+			return;
+		}
 		const awaited = tourAwaitedIds.current;
 		let arrived = false;
 		for (const id of awaited) {
 			if (!acceptedClientMessageIds.has(id)) continue;
 			awaited.delete(id);
 			arrived = true;
-			// A follow-up to the onboarding chat's agent is counted by that chat.
-			if (session?.requestedOutput === "onboarding") noteIntroChatFollowUp(session.id);
 		}
-		// The onboarding chat's agent answers questions about Orchestrator; a
-		// message to it is not the person's first task.
-		if (arrived && session?.requestedOutput !== "onboarding") notifyComposerSent();
-	}, [acceptedClientMessageIds]);
+		if (arrived) notifyComposerSent();
+	}, [acceptedClientMessageIds, session?.id, session?.requestedOutput]);
 	// The turn a confirmation is open for. Undo is not reversible and it changes what
 	// the agent knows, so it is never one click.
 	const [confirming, setConfirming] = useState<string | undefined>(undefined);

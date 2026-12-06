@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { appI18n } from "../i18n/instance";
+import { isAnalyticsOptedOut, onAnalyticsOptedOut } from "./analytics-opt-out";
 import { writeChatComposerText } from "./chat-drafts";
 import { captureRendererEvent } from "./telemetry";
 
@@ -104,15 +105,30 @@ export function takeEarlierLaunchQuitIntroChat(): boolean {
 export const INTRO_CHAT_DRAFT_ID = "intro-chat";
 export const INTRO_CHAT_DRAFT_SCOPE = { sessionId: INTRO_CHAT_DRAFT_ID, incarnation: INTRO_CHAT_DRAFT_ID };
 
-/** A follow-up the onboarding agent's chat accepted (ChatWorkspace). */
-export function noteIntroChatFollowUp(sessionId: string) {
-	if (!state.open || state.sessionId !== sessionId) return;
-	const index = state.messagesSent + 1;
-	updateIntroChat({ messagesSent: index });
-	void captureRendererEvent("ao.onboarding.chat_message_sent", { message_index: index });
+// Keep sends across Home remounts until the transcript confirms acceptance.
+const pendingFollowUps = new Set<string>();
+const countedFollowUps = new Set<string>();
+onAnalyticsOptedOut(() => pendingFollowUps.clear());
+
+export function trackIntroChatFollowUp(sessionId: string | undefined, clientMessageId: string) {
+	if (!sessionId || state.sessionId !== sessionId || isAnalyticsOptedOut() || countedFollowUps.has(clientMessageId)) return;
+	pendingFollowUps.add(clientMessageId);
+}
+
+export function reconcileIntroChatFollowUps(sessionId: string, acceptedIds: ReadonlySet<string>) {
+	if (state.sessionId !== sessionId || isAnalyticsOptedOut()) return;
+	for (const id of acceptedIds) {
+		if (!pendingFollowUps.delete(id)) continue;
+		countedFollowUps.add(id);
+		const index = state.messagesSent + 1;
+		updateIntroChat({ messagesSent: index });
+		void captureRendererEvent("ao.onboarding.chat_message_sent", { message_index: index });
+	}
 }
 
 export function openIntroChat(now = Date.now()) {
+	pendingFollowUps.clear();
+	countedFollowUps.clear();
 	state = { ...closed, open: true, openedAt: now };
 	// Once, when the chat opens: an edited question survives Home remounting.
 	writeChatComposerText(INTRO_CHAT_DRAFT_SCOPE, appI18n.t("introChat.prefill"));
@@ -127,6 +143,8 @@ export function openIntroChat(now = Date.now()) {
 export function closeIntroChat() {
 	if (!state.open) return;
 	state = closed;
+	pendingFollowUps.clear();
+	countedFollowUps.clear();
 	try {
 		window.localStorage.removeItem(STORAGE_KEY);
 	} catch {
