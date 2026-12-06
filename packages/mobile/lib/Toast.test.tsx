@@ -8,6 +8,7 @@ const fixtures = vi.hoisted(() => ({
 	announce: vi.fn(),
 	reduceMotion: false,
 	showSnackbar: vi.fn(),
+	hostMounts: 0,
 }));
 vi.mock("react-native", async () => {
 	const React = await import("react");
@@ -37,6 +38,7 @@ vi.mock("@expo/ui/jetpack-compose", async () => {
 		Host: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("ComposeHost", props, children),
 		SnackbarHost: ({ ref }: { ref?: Ref<unknown> }) => {
 			useImperativeHandle(ref, () => ({ showSnackbar: fixtures.showSnackbar }));
+			React.useEffect(() => { fixtures.hostMounts++; }, []);
 			return React.createElement("SnackbarHost");
 		},
 	};
@@ -192,6 +194,42 @@ describe("ToastHost on Android", () => {
 		render(<Screen android />);
 		act(() => toast.show("Pick it again.", { persistent: true }));
 		expect(fixtures.showSnackbar).toHaveBeenCalledExactlyOnceWith({ message: "Pick it again.", duration: "indefinite", withDismissAction: true });
+	});
+
+	// Compose can't take down a snackbar it shows: a persistent one cleared by
+	// the app (it no longer applies) is removed by remounting its host.
+	it("takes down a persistent snackbar the app clears, and frees the touches", async () => {
+		fixtures.showSnackbar.mockReturnValueOnce(new Promise(() => {}));
+		render(<Screen android />);
+		const mounts = fixtures.hostMounts;
+		act(() => toast.show("Pick it again.", { persistent: true }));
+		const anchor = () => renderer!.root.findByType("View" as never);
+		expect(anchor().props.pointerEvents).toBe("box-none");
+		act(() => toast.hide(toast.current!.id));
+		expect(fixtures.hostMounts).toBe(mounts + 1);
+		expect(anchor().props.pointerEvents).toBe("none");
+	});
+
+	it("keeps a persistent snackbar when only a newer message behind it ends", async () => {
+		let finishNewer!: (result: string) => void;
+		fixtures.showSnackbar.mockReturnValueOnce(new Promise(() => {})).mockReturnValueOnce(new Promise((resolve) => { finishNewer = resolve; }));
+		render(<Screen android />);
+		const mounts = fixtures.hostMounts;
+		act(() => toast.show("Pick it again.", { persistent: true }));
+		act(() => toast.show("Saved."));
+		await act(async () => finishNewer("dismissed"));
+		expect(fixtures.hostMounts).toBe(mounts);
+	});
+
+	it("leaves the host alone when a persistent snackbar was closed by the person", async () => {
+		let close!: (result: string) => void;
+		fixtures.showSnackbar.mockReturnValueOnce(new Promise((resolve) => { close = resolve; }));
+		render(<Screen android />);
+		const mounts = fixtures.hostMounts;
+		act(() => toast.show("Pick it again.", { persistent: true }));
+		await act(async () => close("dismissed"));
+		expect(toast.current).toBeUndefined();
+		expect(fixtures.hostMounts).toBe(mounts);
 	});
 
 	// Compose queues: a message shown after another waits behind it, so the
