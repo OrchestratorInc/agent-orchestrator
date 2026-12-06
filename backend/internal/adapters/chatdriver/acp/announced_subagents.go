@@ -404,6 +404,14 @@ func (c *conversation) announcedRunEvent(child *announcedChild, session string, 
 // announcedTaskID names a child's run among the conversation's background tasks.
 func announcedTaskID(session string) string { return "announced-subagent:" + session }
 
+// announcedBackgroundTasks are the children's runs among the observed
+// background tasks.
+func (c *conversation) announcedBackgroundTasks(now time.Time) []ports.ChatBackgroundTask {
+	return slices.DeleteFunc(c.backgroundObserved.Snapshot(now), func(task ports.ChatBackgroundTask) bool {
+		return !strings.HasPrefix(task.ID, announcedTaskID(""))
+	})
+}
+
 // reclaimFinishedChildrenLocked drops the children whose runs have ended,
 // except one that started a child still running, or the one announcing a
 // child now, whose announcements arrive on its session. The caller holds mu.
