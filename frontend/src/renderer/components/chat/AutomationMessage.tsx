@@ -998,7 +998,7 @@ function PullRequestFeedbackLine({ messages, queued }: { messages: readonly Conv
 				)}
 				<ChevronRight
 					aria-hidden="true"
-					className={cn("size-3 shrink-0 transition-transform duration-normal group-hover/pr-feedback:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+					className={cn("pointer-events-none size-3 shrink-0 transition-transform duration-normal group-hover/pr-feedback:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 				/>
 			</div>
 			{/* Grid rows 0fr to 1fr: the line never moves and nothing is measured. */}
@@ -1144,7 +1144,7 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 				{collapsible ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 transition-[color,transform] duration-normal group-hover/pr-event:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+						className={cn("pointer-events-none size-3 shrink-0 transition-[color,transform] duration-normal group-hover/pr-event:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 					/>
 				) : null}
 				<time className="ml-auto shrink-0 tabular-nums" dateTime={at}>{formatMessageTimestamp(at)}</time>
@@ -1259,7 +1259,7 @@ export function ArtifactCommentsLine({ batch, createdAt, queued }: { batch: Arti
 				)}
 				<ChevronRight
 					aria-hidden="true"
-					className={cn("size-3 shrink-0 transition-transform duration-normal group-hover/artifact-comments:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+					className={cn("pointer-events-none size-3 shrink-0 transition-transform duration-normal group-hover/artifact-comments:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 				/>
 			</div>
 			<div
@@ -1445,7 +1445,7 @@ function ReviewDoneEvent({ automation, createdAt, queued }: { automation: Review
 				{hasDetails ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 transition-[color,transform] duration-normal group-hover/review-done:text-foreground motion-reduce:transition-none", open && "rotate-90")}
+						className={cn("pointer-events-none size-3 shrink-0 transition-[color,transform] duration-normal group-hover/review-done:text-foreground motion-reduce:transition-none", open && "rotate-90")}
 					/>
 				) : null}
 			</div>
