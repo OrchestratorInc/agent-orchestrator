@@ -8,6 +8,7 @@
 // No retries in v0: callers own retry policy.
 
 import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./errors";
+import { CLOUD_AGENT_PROVIDERS } from "../cloud-agents";
 import { createSseFrameParser } from "./sse";
 import type { CloudCpCreditLedger,
 	CloudCpArtifactShareView,
@@ -1211,7 +1212,11 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		getProject: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, { signal: o?.signal }),
 		updateProjectSettings: (orgId, projectId, body, o) =>
-			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/settings`, { body: withoutProjectLayout(body), signal: o?.signal }),
+			requestJson("PATCH", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/settings`, {
+				body: withoutProjectLayout(body),
+				signal: o?.signal,
+				headers: { "X-AO-Client-Agents": CLOUD_AGENT_PROVIDERS.join(",") },
+			}),
 		getProjectEnvironment: (orgId, projectId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/projects/${seg(projectId)}/environment`, { signal: o?.signal }),
 		putProjectEnvironment: (orgId, projectId, variables, o) =>

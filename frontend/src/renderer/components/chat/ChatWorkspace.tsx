@@ -134,6 +134,7 @@ import type { TerminalTarget } from "../../types/terminal";
 import {
 	isOrchestratorSession,
 	sessionIsActive,
+	STANDALONE_WORKSPACE_ID,
 	type SessionKind,
 	type WorkspaceSession,
 	type SessionProvisionStep,
@@ -146,6 +147,7 @@ import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { SessionTopbarPortal } from "../SessionTopbarPortal";
 import { SessionTabsTopbar } from "../PageTopbar";
+import { BotSessionCrumb } from "../bots/BotSessionCrumb";
 import { ShellTerminalTab } from "../ShellTerminalTab";
 import { TerminalPane } from "../TerminalPane";
 import {
@@ -469,6 +471,10 @@ export interface ChatWorkspaceProps {
 	timelineEnd?: ReactNode;
 	/** Drawn before the first turn, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
+	/** Draws `timelineStart` even while older messages are still unread, such as a bot's open setup question. */
+	timelineStartWithOlder?: boolean;
+	/** Leaves the composer out, such as while a bot's setup questions are open. */
+	hideComposer?: boolean;
 	/** Renderer-owned state identity; the snapshot's sessionId remains the daemon wire ID. */
 	uiSessionId?: string;
 	/** Durable draft owner for a conversation that is not a worker session. */
@@ -934,6 +940,8 @@ function ChatWorkspaceContent({
 	promptSuggestion,
 	timelineEnd,
 	timelineStart,
+	timelineStartWithOlder,
+	hideComposer,
 	sessionTitle,
 	sessionRole = "worker",
 	assetBaseUrl,
@@ -2624,6 +2632,7 @@ function ChatWorkspaceContent({
 								<Timeline
 									shownAt={panelShownAt}
 									timelineStart={timelineStart}
+									timelineStartWithOlder={timelineStartWithOlder}
 									timelineEnd={timelineEnd}
 							onAddToSideChat={onAddToSideChat}
 									subagentPanel={subagentPanel}
@@ -2703,6 +2712,7 @@ function ChatWorkspaceContent({
 						    go, and so the composer sits where the centered group used to put it. */}
 						<div
 							ref={composerDockRef}
+							hidden={hideComposer}
 							className="cursor-chat-composer-dock shrink-0 px-4 pb-3"
 							style={conversationEmpty ? { paddingTop: `max(6.5rem, ${welcomeRoom}px)` } : undefined}
 						>
@@ -2814,6 +2824,8 @@ function ChatWorkspaceContent({
 										commandErrorDetail={queueDraftError != null || (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId)) ? undefined : commandErrorDetail}
 										settings={composerSettingsSlot}
 										addMenuItems={composerAddMenuItems}
+										artifactPicker
+										artifactProjectId={session?.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID ? session.workspaceId : undefined}
 										busy={busy}
 										willQueue={Boolean(turn) || sentTurnPending || startupQueues || accountMoveQueues}
 										queuePlaceholder={
@@ -3382,6 +3394,7 @@ function ChatHeader({
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
 		<SessionTabsTopbar
+			leading={<BotSessionCrumb botId={session?.botId} />}
 			className={slideIn ? "chat-header-slide-in" : undefined}
 			fullscreen={fullscreen}
 			actions={headerActions}
@@ -3746,6 +3759,7 @@ function minimapCrowdsText(track: HTMLElement, content: HTMLElement, side: "left
  */
 export function Timeline({
 	timelineStart,
+	timelineStartWithOlder,
 	timelineEnd,
 	onAddToSideChat,
 	subagentPanel,
@@ -3806,6 +3820,8 @@ export function Timeline({
 }: {
 	/** Shown before the first message once the oldest messages are loaded, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
+	/** Shows `timelineStart` before the oldest messages are loaded too, such as a bot's open setup question. */
+	timelineStartWithOlder?: boolean;
 	timelineEnd?: ReactNode;
 	/** The agent controller is really gone; a turn still marked running settles with an unknown outcome. */
 	controllerStopped?: boolean;
@@ -5486,14 +5502,28 @@ export function Timeline({
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [annotationTarget, groups, hasOlder, loadingOlder, onLoadOlder, sourceSnapshot.oldestSequence, virtualized, virtualizer, virtualRows, activityDisclosureOverrides, showFindWindowAt, openSubagent, openSubagentId, subagentPanel?.container]);
+	const showTimelineStart = Boolean(timelineStart) && (!hasOlder || Boolean(timelineStartWithOlder));
+	// The prefix (timelineStart) sits above the virtual content: its coming or
+	// going, and any change in its height (a bot's setup answers settling), move
+	// where that content starts, so the margin is measured again for each.
+	const timelineStartBox = useRef<HTMLDivElement | null>(null);
 	useEffect(() => {
-		const node = scroller.current;
-		const content = virtualized ? virtualContent.current
-			: virtualContent.current?.querySelector<HTMLElement>('[data-index="0"]');
-		if (node && content) {
-			setVirtualScrollMargin(content.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop);
-		}
-	}, [virtualized, hasOlder]);
+		const measure = () => {
+			const node = scroller.current;
+			const content = virtualized ? virtualContent.current
+				: virtualContent.current?.querySelector<HTMLElement>('[data-index="0"]');
+			// A hidden page (Settings over the chat) reads zero geometry: keep the last real margin.
+			if (node && content && !notRendered(node)) {
+				setVirtualScrollMargin(content.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop);
+			}
+		};
+		measure();
+		const box = timelineStartBox.current;
+		if (!box || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(box);
+		return () => observer.disconnect();
+	}, [virtualized, hasOlder, showTimelineStart]);
 
 	// Long transcripts use measured/estimated row positions for the full minimap,
 	// including turns that are currently outside the mounted viewport.
@@ -6520,8 +6550,9 @@ export function Timeline({
 	}
 
 	// With older pages to read, the list stays: its "Load earlier messages" and
-	// the fill that reads them live here, even before a row has loaded.
-	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder) {
+	// the fill that reads them live here, even before a row has loaded. So does
+	// what is shown before the first message (a bot's setup answers).
+	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart) {
 		return null;
 	}
 
@@ -6612,7 +6643,7 @@ export function Timeline({
 							</Button>
 						</div>
 					) : null}
-					{hasOlder ? null : timelineStart}
+					{showTimelineStart ? <div ref={timelineStartBox} className="min-w-0">{timelineStart}</div> : null}
 					<div ref={virtualContent} className={virtualized ? "relative w-full" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
 					{renderedGroups.map(({ group, row, index }) => {

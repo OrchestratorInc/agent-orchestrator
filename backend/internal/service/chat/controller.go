@@ -3489,6 +3489,13 @@ func (c *Controller) reportFailedBranchHandoff(ctx context.Context) {
 	c.reportActivity(reportCtx, domain.ActivityExited, "chat.controller.stopped", c.now())
 }
 
+func stoppedEvent(explicitClose bool) string {
+	if explicitClose {
+		return "chat.controller.stopped"
+	}
+	return "chat.controller.failed"
+}
+
 // Wait blocks until the controller's event stream has ended.
 func (c *Controller) Wait() { <-c.stopped }
 
@@ -3514,6 +3521,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	suppressStoppedActivity := c.suppressStoppedActivity
 	preserveProvider := c.preserveProviderOnStop
 	hibernating := c.handoff == controllerHandoffHibernate
+	explicitClose := c.explicitClose
 	c.mu.Unlock()
 	// Hibernate admitted no running work, but Send can append an optimistic
 	// message during shutdown. Keep that queue for the replacement controller.
@@ -3537,7 +3545,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	// does not remain durably active, idle, or blocked after its controller died.
 	// ControllerGeneration fences this write from a replacement controller.
 	if !suppressStoppedActivity {
-		c.reportActivity(ctx, domain.ActivityExited, "chat.controller.stopped", now)
+		c.reportActivity(ctx, domain.ActivityExited, stoppedEvent(explicitClose), now)
 	}
 	if err := c.cleanupOwnedControllerWork(ctx, now); err != nil {
 		c.log.Error("failed to clean up stopped controller work", "session", c.sessionID, "error", err)
@@ -4285,6 +4293,12 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		}
 		activityState := domain.ActivityIdle
 		activityEvent := "chat.turn.completed"
+		switch settledTurnState(event) {
+		case domain.TurnStateFailed:
+			activityEvent = "chat.turn.failed"
+		case domain.TurnStateInterrupted:
+			activityEvent = "chat.turn.interrupted"
+		}
 		if reauthRequired {
 			activityState = domain.ActivityWaitingInput
 			activityEvent = "chat.account.reauth"
@@ -4338,9 +4352,10 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			c.state = event.ControllerState
 		}
 		suppressStoppedActivity := c.suppressStoppedActivity
+		explicitClose := c.explicitClose
 		c.mu.Unlock()
 		if event.ControllerState == ports.ChatControllerStopped && !suppressStoppedActivity {
-			c.reportActivity(ctx, domain.ActivityExited, "chat.controller.stopped", now)
+			c.reportActivity(ctx, domain.ActivityExited, stoppedEvent(explicitClose), now)
 		}
 	case ports.ChatEventAccountChanged:
 		if event.Account != nil && event.Account.ReauthRequired {
