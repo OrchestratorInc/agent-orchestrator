@@ -30,7 +30,18 @@ function mockPosthog() {
 describe("initTelemetry recovery", () => {
 	beforeEach(() => {
 		vi.resetModules();
+		vi.stubEnv("VITE_AO_POSTHOG_KEY", "phc_test");
 		vi.clearAllMocks();
+	});
+
+	it("does not create an SDK client or send when the build has no key", async () => {
+		vi.stubEnv("VITE_AO_POSTHOG_KEY", "");
+		mockPosthog();
+		const { initTelemetry, captureRendererEvent } = await import("./telemetry");
+		expect(await initTelemetry()).toBe(false);
+		expect(await captureRendererEvent("ao.app.loaded")).toBe(false);
+		expect(posthogStub.init).not.toHaveBeenCalled();
+		expect(posthogStub.capture).not.toHaveBeenCalled();
 	});
 
 	async function initializedUpdateCapture() {

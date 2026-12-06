@@ -7,7 +7,7 @@ name: Desktop build artifacts
 # (linux-arm64-host.yml), uploads each as a short-lived run
 # artifact, and emits a digests.json artifact (a flat JSON object mapping
 # each artifact filename to its sha256 hex string) that the conductor reads
-# to verify hashes before signing. Creates no release, references no secrets.
+# to verify hashes before signing. Creates no release.
 # macOS output is intentionally UNSIGNED: forge.config.ts only activates
 # osxSign/osxNotarize when the Apple env vars are present, and this workflow
 # never sets them (no macos-signing-setup). The conductor signs downstream.
@@ -98,6 +98,20 @@ jobs:
           BUILD_VERSION: ${{ inputs.version }}
         run: |
           node -e "const v=process.env.BUILD_VERSION.split('+')[0]; const fs=require('fs'); const p=require('./package.json'); p.version=v; fs.writeFileSync('./package.json', JSON.stringify(p,null,'\t')+'\n');"
+      - name: Configure release telemetry
+        shell: bash
+        env:
+          RELEASE_POSTHOG_KEY: ${{ secrets.AO_RELEASE_POSTHOG_KEY || vars.AO_RELEASE_POSTHOG_KEY }}
+        run: |
+          if [ -z "${RELEASE_POSTHOG_KEY//[[:space:]]/}" ]; then
+            echo "::error::AO_RELEASE_POSTHOG_KEY is required for release artifacts." >&2
+            exit 1
+          fi
+          {
+            echo "AO_RELEASE_POSTHOG_KEY=$RELEASE_POSTHOG_KEY"
+            echo "VITE_AO_POSTHOG_KEY=$RELEASE_POSTHOG_KEY"
+            echo "VITE_AO_OFFICIAL_BUILD=true"
+          } >> "$GITHUB_ENV"
       # Electron 44's V8 headers put [[deprecated]] before __attribute__ in a
       # class head, which Ubuntu 22.04's GCC 11 rejects when node-gyp rebuilds
       # better-sqlite3, and need std::source_location, which 22.04's libstdc++
@@ -124,6 +138,8 @@ jobs:
           # The maps are left out of the package and uploaded below.
           AO_PUBLISHED_BUILD: "1"
         run: npm run make
+      - name: Verify baked release telemetry
+        run: node scripts/verify-release-telemetry.mjs
       - name: Verify baked update feed repo
         # app-update.yml is what electron-updater reads at runtime to build the
         # feed URL; forge's prePackage hook writes it to the working dir and
@@ -263,6 +279,8 @@ jobs:
   # Not in the matrix: Linux arm64 has no desktop app, only the headless host package.
   host-linux-arm64:
     uses: ./.github/workflows/linux-arm64-host.yml
+    secrets:
+      AO_RELEASE_POSTHOG_KEY: ${{ secrets.AO_RELEASE_POSTHOG_KEY }}
     with:
       ref: ${{ inputs.ref }}
       version: ${{ inputs.version }}

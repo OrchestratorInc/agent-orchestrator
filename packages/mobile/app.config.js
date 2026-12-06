@@ -24,6 +24,12 @@
 const fs = require("fs");
 const path = require("path");
 
+// EAS production covers store and TestFlight binaries. Its production
+// environment supplies EXPO_PUBLIC_POSTHOG_KEY without a source fallback.
+if (process.env.EAS_BUILD_PROFILE === "production" && !process.env.EXPO_PUBLIC_POSTHOG_KEY?.trim()) {
+	throw new Error("EXPO_PUBLIC_POSTHOG_KEY is required in the EAS production environment");
+}
+
 const target = path.join(__dirname, "google-services.json");
 const provided = process.env.GOOGLE_SERVICES_JSON;
 

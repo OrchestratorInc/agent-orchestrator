@@ -6,6 +6,9 @@ name: Linux arm64 host package
 
 on:
   workflow_call:
+    secrets:
+      AO_RELEASE_POSTHOG_KEY:
+        required: false
     inputs:
       ref:
         type: string
@@ -80,6 +83,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential file pkg-config
+      - name: Configure release telemetry
+        if: inputs.version != ''
+        env:
+          RELEASE_POSTHOG_KEY: ${{ secrets.AO_RELEASE_POSTHOG_KEY || vars.AO_RELEASE_POSTHOG_KEY }}
+        run: |
+          if [ -z "${RELEASE_POSTHOG_KEY//[[:space:]]/}" ]; then
+            echo "::error::AO_RELEASE_POSTHOG_KEY is required for release artifacts." >&2
+            exit 1
+          fi
+          echo "AO_RELEASE_POSTHOG_KEY=$RELEASE_POSTHOG_KEY" >> "$GITHUB_ENV"
       # No frontend `npm ci`: these scripts need only Node built-ins.
       - name: Build host package
         run: |
@@ -87,6 +100,9 @@ jobs:
           npm run build:tmux
           npm run build:acp-runtime
           npm run build:host
+      - name: Verify baked release telemetry
+        if: inputs.version != ''
+        run: node scripts/verify-release-telemetry.mjs --daemon-only
       - name: Smoke-test host package
         run: |
           set -euo pipefail

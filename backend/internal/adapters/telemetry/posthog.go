@@ -25,6 +25,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionstates"
 )
 
+// OfficialBuild is set from the CLI release stamp before any exporter starts.
+var OfficialBuild bool
+
 const postHogBufferSize = 128
 const maxCommandShapeLength = 48
 
@@ -441,6 +444,7 @@ type postHogClient interface {
 
 // PostHogSink exports allowlisted telemetry events to PostHog.
 type PostHogSink struct {
+	officialBuild    bool
 	apiKey           string
 	host             string
 	defaultAgent     string
@@ -511,25 +515,32 @@ func NewPostHogSink(dataDir, apiKey, host, appVersion, defaultAgent string, clie
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &PostHogSink{
-		apiKey:       apiKey,
-		host:         strings.TrimRight(host, "/"),
-		ident:        ident,
-		defaultAgent: safeAgentSlug(defaultAgent),
-		tenure:       newTenureTracker(dataDir, time.Now),
-		env:          detectStaticEnvironment(),
-		install:      newInstallContext("", time.Now),
-		client:       client,
-		log:          telemetryLogger(log),
-		appVersion:   strings.TrimSpace(appVersion),
-		ch:           make(chan queuedPostHogEvent, postHogBufferSize),
-		ctx:          ctx,
-		cancel:       cancel,
+		officialBuild: OfficialBuild,
+		apiKey:        apiKey,
+		host:          strings.TrimRight(host, "/"),
+		ident:         ident,
+		defaultAgent:  safeAgentSlug(defaultAgent),
+		tenure:        newTenureTracker(dataDir, time.Now),
+		env:           detectStaticEnvironment(),
+		install:       newInstallContext("", time.Now),
+		client:        client,
+		log:           telemetryLogger(log),
+		appVersion:    strings.TrimSpace(appVersion),
+		ch:            make(chan queuedPostHogEvent, postHogBufferSize),
+		ctx:           ctx,
+		cancel:        cancel,
 	}
 	s.experimentCohort, s.hasExperimentCohort = loadOrAssignExperimentCohort(dataDir)
 	s.firstAppVersion = loadOrRecordFirstVersion(dataDir, s.appVersion, time.Now())
 	s.wg.Add(1)
 	go s.loop()
 	return s, nil
+}
+
+// SetExecutionEnvironment restores facts captured before daemon env scrubbing.
+// Call only during wiring, before any events are emitted.
+func (s *PostHogSink) SetExecutionEnvironment(isCI, isContainer bool) {
+	s.env.isCI, s.env.isContainer = isCI, isContainer
 }
 
 // SetInstallStateDir points the sink at the directory holding the desktop
@@ -765,6 +776,9 @@ func (s *PostHogSink) propertiesWithCount(ev ports.TelemetryEvent, lifetimeSessi
 	// Without this, every daemon event lands with no version at all, so a
 	// failure rate cannot be attributed to a release. Renderer events already
 	// carry app_version; these are the matching daemon-side values.
+	if s.officialBuild {
+		props["official_build"] = true
+	}
 	if s.appVersion != "" {
 		props["app_version"] = s.appVersion
 		props["ao_version"] = s.appVersion
@@ -1052,6 +1066,9 @@ func safeAgentSlug(agent string) string {
 // versionChannel derives stable/nightly from the version string, matching the
 // renderer's versionChannelFrom.
 func versionChannel(appVersion string) string {
+	if strings.Contains(strings.ToLower(appVersion), "-rc.") {
+		return "rc"
+	}
 	if strings.Contains(strings.ToLower(appVersion), "-nightly.") {
 		return "nightly"
 	}

@@ -15,6 +15,7 @@ import {
 	MOBILE_DISABLED_EVENTS,
 	MOBILE_POSTHOG_HOST,
 	MOBILE_POSTHOG_KEY,
+	MOBILE_OFFICIAL_BUILD,
 	MOBILE_TELEMETRY_DISABLED,
 } from "./config";
 import { MOBILE_EVENTS } from "./events";
@@ -93,7 +94,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 	if (telemetry) return telemetry;
 	// Dev gate: a dev client (npm start / Expo Go) must never send to the
 	// production project. Desktop constructs no client unless packaged.
-	if (__DEV__ || MOBILE_TELEMETRY_DISABLED) return null;
+	if (__DEV__ || MOBILE_TELEMETRY_DISABLED || !MOBILE_POSTHOG_KEY || !MOBILE_OFFICIAL_BUILD || !Device.isDevice) return null;
 
 	const client = new PostHog(MOBILE_POSTHOG_KEY, {
 		host: MOBILE_POSTHOG_HOST,
@@ -109,6 +110,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 		"unknown";
 
 	const context = buildMobileContext({
+		officialBuild: MOBILE_OFFICIAL_BUILD,
 		platformOS: Platform.OS,
 		isPhysicalDevice: Device.isDevice === true,
 		dev: __DEV__,
