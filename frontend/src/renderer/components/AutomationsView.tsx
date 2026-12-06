@@ -1287,9 +1287,10 @@ function AutomationFormDialog({
 		projectOptions.unshift({ value: edited.projectId, label: cloudAutomation ? cloudProjectName ?? t("automations.cloud.projectNotFound") : edited.projectId });
 	}
 	const cloudHarnessOptions = CLOUD_AUTOMATION_HARNESSES
-		.filter((id) => !cloudHarnesses?.length || cloudHarnesses.includes(id))
+		// Older control planes omit these lists; Agy needs explicit capability and login support.
+		.filter((id) => cloudHarnesses?.includes(id) || (id !== "agy" && !cloudHarnesses?.length))
 		// A run uses the login of the person it runs as, so offer only harnesses logged in to AO Cloud.
-		.filter((id) => !connectedCloudHarnesses || connectedCloudHarnesses.includes(id) || id === cloudAutomation?.harness)
+		.filter((id) => connectedCloudHarnesses?.includes(id) || id === cloudAutomation?.harness || (id !== "agy" && !connectedCloudHarnesses))
 		.map((id) => ({ value: id, label: harnesses.find((agent) => agent.id === id)?.label ?? agentLabel(id) }));
 	const cloudHarness = cloudHarnessOptions.find((option) => option.value === harness)?.value ?? cloudHarnessOptions[0]?.value;
 	// Any saved change makes a cloud automation run as its editor (the contract's updateAutomation).
