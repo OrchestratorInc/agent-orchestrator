@@ -98,7 +98,7 @@ import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
 import { sessionBrowserUnavailable } from "../lib/artifact-preview";
 import { SessionBrowserPopOut } from "./SessionBrowserPopOut";
-import { InspectorPanelVisibleContext, SessionInspector } from "./SessionInspector";
+import { inspectorPanelDef, InspectorPanelVisibleContext, SessionInspector } from "./SessionInspector";
 import {
 	QUICK_DETAILS_DOCK_MIN_WIDTH_PX,
 	QUICK_DETAILS_INSET_PX,
@@ -114,6 +114,8 @@ import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to
 import { PRTabChip, PRTabPane } from "./PRTabPane";
 import { activatePRTab, closePRTab, deactivatePRTab, movePRTabToCenter, movePRTabToSidebar, prTabKey, prTabUrl, usePRTabs } from "../lib/pr-tabs";
 import { createDockDropTarget, registerDockMover } from "../lib/tab-dock";
+import { closeSidebarTab, DOCKABLE_PANELS, panelTabId, panelTabView } from "../lib/dock-panels";
+import { DockedPanelChip, DockedPanelHost } from "./DockedPanel";
 import { modularSidebarEnabled, useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
@@ -960,7 +962,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	useEffect(() => {
 		if (sessionPRUrls === undefined) return;
 		const urls = new Set(sessionPRUrls.split("\n"));
-		for (const url of prTabs.open) if (!urls.has(url)) closePRTab(uiSessionId, url);
+		// A docked sidebar panel's tab is not a PR's: it stays.
+		for (const url of prTabs.open) if (!urls.has(url) && !panelTabView(url)) closePRTab(uiSessionId, url);
 	}, [prTabs.open, sessionPRUrls, uiSessionId]);
 	const [dirtyFilesBySession, setDirtyFilesBySession] = useState<Record<string, Record<string, true>>>({});
 	const dirtyFiles = dirtyFilesBySession[uiSessionId] ?? {};
@@ -2031,7 +2034,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		() => [
 			...prTabs.open.map((url) => ({
 				key: prTabKey(url),
-				content: (
+				content: panelTabView(url) ? (
+					<DockedPanelChip
+						active={activePRUrl === url}
+						icon={inspectorPanelDef(panelTabView(url)!)?.icon}
+						label={t(inspectorPanelDef(panelTabView(url)!)?.labelKey ?? "inspector.summary")}
+						onActivate={() => activateAuxiliaryTab(prTabKey(url))}
+						onClose={() => closeCenterPR(url)}
+					/>
+				) : (
 					<PRTabChip
 						active={activePRUrl === url}
 						hostId={hostId}
@@ -2046,7 +2057,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			})),
 			...centerFileTabs,
 		],
-		[activateAuxiliaryTab, activePRUrl, centerFileTabs, closeCenterPR, hostId, prTabs.open, session],
+		[activateAuxiliaryTab, activePRUrl, centerFileTabs, closeCenterPR, hostId, prTabs.open, session, t],
 	);
 	// Opening a PR's tab from the card puts the file tab in front away, and
 	// lets go of a selected shell, which would take the view back when it changes.
@@ -2266,20 +2277,32 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			sidebarOpen: () => inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId),
 			labels: () => dockStateRef.current!.labels,
 		}));
+		// One mover for the tabs that live on either side. Beside the chat a PR's
+		// tab is `pr:<url>` and a docked panel's `pr:panel:<view>`; in the sidebar
+		// they are `pr:<url>` and the panel's own view.
 		const removeMover = registerDockMover({
-			canMove: (tabId) => Boolean(prTabUrl(tabId)),
-			move: ({ tabId, to, before }) => {
-				const url = prTabUrl(tabId);
+			canMove: (tabId, from) => from === "sidebar"
+				? Boolean(prTabUrl(tabId)) || DOCKABLE_PANELS.has(tabId)
+				: Boolean(prTabUrl(tabId)),
+			move: ({ tabId, from, to, before }) => {
 				const state = dockStateRef.current;
-				if (!url || !state) return;
+				if (!state) return;
 				if (to === "sidebar") {
+					const id = prTabUrl(tabId);
+					if (!id) return;
 					// Steps the center pane to the tab's neighbour before it leaves.
-					state.closeCenterPR(url);
-					movePRTabToSidebar(uiSessionId, url, before);
+					state.closeCenterPR(id);
+					const panel = panelTabView(id);
+					if (panel) showPanelInSidebar(uiSessionId, panel as InspectorView, before);
+					else movePRTabToSidebar(uiSessionId, id, before);
 					return;
 				}
-				movePRTabToCenter(uiSessionId, url);
-				const key = prTabKey(url);
+				if (from !== "sidebar") return;
+				const id = prTabUrl(tabId) ?? panelTabId(tabId);
+				// The inspector closes its tab its own way; without one, the store does.
+				if (!closeSidebarTab(uiSessionId, tabId)) useUiStore.getState().closeInspectorTab(uiSessionId, tabId as InspectorView);
+				movePRTabToCenter(uiSessionId, id);
+				const key = prTabKey(id);
 				const order = state.order.filter((candidate) => candidate !== key);
 				const at = before === null ? -1 : order.indexOf(before);
 				order.splice(at === -1 ? order.length : at, 0, key);
@@ -3896,7 +3919,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								))
 								: null}
 							{/* Like a file tab, a PR's tab stays mounted behind the others: coming back finds the same section, scroll and half-written comment. */}
-							{session && !session.cloud ? prTabs.open.map((url) => (
+							{prTabs.open.map((url) => panelTabView(url) ? (
+								// A sidebar panel docked here: the inspector draws it into this room.
+								<div className={cn("absolute inset-0 z-10", url !== activePRUrl && "invisible pointer-events-none")} key={url}>
+									<DockedPanelHost sessionKey={uiSessionId} view={panelTabView(url)!} />
+								</div>
+							) : session && !session.cloud ? (
 								<div className={cn("absolute inset-0 z-10", url !== activePRUrl && "invisible pointer-events-none [content-visibility:hidden]")} key={url}>
 									<PRTabPane
 										// Not on screen while a maximized Browser or Files covers the workspace.
@@ -3908,7 +3936,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 										url={url}
 									/>
 								</div>
-							)) : null}
+							) : null)}
 							{shownGroup && shownLayout
 								? findJunctions(shownLayout.dividers).map(({ row, column }) => (
 									<SplitJunction
@@ -4192,6 +4220,21 @@ const EMPTY_TAB_GROUPS: TabGroup[] = [];
 /** The PR tabs while the PR view is off: none. */
 const PENDING_SHELL_KEY_PREFIX = "pending-shell:";
 const FULL_PANE_STYLE: CSSProperties = { position: "absolute", left: 0, top: 0, width: "100%", height: "100%" };
+
+/** Opens a panel as a sidebar tab in front of the tab `before` (last when null), and the sidebar on it. */
+function showPanelInSidebar(sessionKey: string, view: InspectorView, before: string | null): void {
+	const ui = useUiStore.getState();
+	ui.openInspectorTab(sessionKey, view);
+	if (before !== null && before !== view) {
+		const tabs = (useUiStore.getState().inspectorSessions[sessionKey]?.openTabs ?? []).filter((tab) => tab !== view);
+		const at = tabs.indexOf(before as InspectorView);
+		if (at !== -1) {
+			tabs.splice(at, 0, view);
+			ui.reorderInspectorTabs(sessionKey, tabs);
+		}
+	}
+	ui.setInspectorOpen(sessionKey, true);
+}
 
 type TabDockState = {
 	order: string[];

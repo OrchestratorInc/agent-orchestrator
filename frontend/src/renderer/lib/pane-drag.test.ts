@@ -121,39 +121,60 @@ describe("pane tab drag completion", () => {
 		removeDeaf();
 	});
 
-	it("draws a strip insert as a caret, marks the strip while over it, and lets go of the mark after", () => {
-		const strip = document.createElement("div");
-		document.body.appendChild(strip);
+	it("draws no box for a strip insert, lets the strip make room once per spot, and gives the room back", () => {
+		const hide = vi.fn();
+		const show = vi.fn((_ghost: { width: number; height: number }) => hide);
 		const insertCommit = vi.fn();
 		const removeInsert = registerPaneDropTarget({
 			canDrag: () => true,
 			priority: 10,
-			resolve: (_key, x) => (x > 500 ? { rect: { left: 520, top: 4, width: 2, height: 24 }, kind: "insert", over: strip, commit: insertCommit } : null),
+			resolve: (_key, x) => (x > 500 ? { rect: { left: 520, top: 4, width: 0, height: 24 }, kind: "insert", id: x > 700 ? "b" : "a", show, commit: insertCommit } : null),
 		});
 		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
 		holdTab();
-		window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 600, clientY: 10 }));
-		vi.advanceTimersByTime(1);
+		const move = (x: number, y: number) => {
+			window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: x, clientY: y }));
+			vi.advanceTimersByTime(1);
+		};
+		move(600, 10);
+		move(620, 10);
 		const preview = document.body.querySelector<HTMLElement>(".pane-drop-preview")!;
-		expect(preview.dataset.kind).toBe("insert");
-		// A caret sits exactly where it was measured, with no pane inset.
-		expect(preview.style.left).toBe("520px");
-		expect(preview.style.width).toBe("2px");
-		expect(strip.hasAttribute("data-pane-drop-over")).toBe(true);
-		// Back over a pane the mark comes off and the box is a pane again.
-		window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 300, clientY: 200 }));
-		vi.advanceTimersByTime(1);
-		expect(preview.dataset.kind).toBe("pane");
-		expect(strip.hasAttribute("data-pane-drop-over")).toBe(false);
-		window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 600, clientY: 10 }));
-		vi.advanceTimersByTime(1);
+		expect(preview.hasAttribute("data-visible")).toBe(false);
+		expect(show).toHaveBeenCalledTimes(1);
+		// Another spot in the strip: the first gap closes and the next opens.
+		move(800, 10);
+		expect(hide).toHaveBeenCalledTimes(1);
+		expect(show).toHaveBeenCalledTimes(2);
+		// Over a pane the room is given back and the box shows.
+		move(300, 200);
+		expect(hide).toHaveBeenCalledTimes(2);
+		expect(preview.hasAttribute("data-visible")).toBe(true);
+		move(600, 10);
 		window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 600, clientY: 10 }));
 		expect(document.body.querySelector(".pane-drag-ghost")?.hasAttribute("data-landing")).toBe(true);
-		expect(strip.hasAttribute("data-pane-drop-over")).toBe(false);
+		expect(hide).toHaveBeenCalledTimes(3);
 		vi.runAllTimers();
 		expect(insertCommit).toHaveBeenCalledTimes(1);
 		removeInsert();
-		strip.remove();
 		vi.unstubAllGlobals();
+	});
+
+	it("lifts a tab pulled out of the strip's end only when a target takes tabs sideways", () => {
+		const strip = document.createElement("div");
+		strip.setAttribute("role", "tablist");
+		document.body.appendChild(strip);
+		strip.appendChild(source);
+		vi.spyOn(strip, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 40));
+		const press = () => beginPaneTabDrag({ pointerId: 1, clientX: 20, clientY: 20, button: 0, target: source }, "terminal", source);
+		press();
+		window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 430, clientY: 20 }));
+		expect(isPaneTabDragging()).toBe(false);
+		window.dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 }));
+		const removeSideways = registerPaneDropTarget({ canDrag: () => true, resolve: () => null, sideways: true });
+		press();
+		window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 430, clientY: 20 }));
+		expect(isPaneTabDragging()).toBe(true);
+		removeSideways();
+		strip.remove();
 	});
 });

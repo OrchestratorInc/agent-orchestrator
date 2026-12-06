@@ -7,10 +7,10 @@ import type { ClientRect } from "./pane-split";
  *
  * Three parts, each standing alone:
  *
- * - Movers. Whatever owns a kind of tab (a PR's tab, later a file, a terminal,
- *   a sidebar panel) registers a mover that says whether its tab can live on
- *   the other side and moves it there. The dock knows nothing about what a tab
- *   shows.
+ * - Movers. Whatever owns a kind of tab (a PR's tab, a sidebar panel, later a
+ *   file or a terminal) registers a mover that says whether its tab can live
+ *   on the other side and moves it there. The dock knows nothing about what a
+ *   tab shows.
  * - Geometry. Pure functions from the two strips' and bodies' boxes and a
  *   pointer position to where a drop would land.
  * - The drop target. It reads the boxes from the DOM, by data attributes the
@@ -77,14 +77,14 @@ export type DockStrip = {
 	keys?: string[];
 	/** Where the first tab would start when it has none. */
 	start: number;
-	element?: HTMLElement | null;
+	/** The element whose children are the tabs; it parts them for an incoming tab. */
+	items?: HTMLElement | null;
 };
 
 export type DockSurface = {
 	strip: DockStrip | null;
 	/** The content area under the strip. */
 	body: ClientRect | null;
-	element?: HTMLElement | null;
 };
 
 export type DockLayout = {
@@ -100,7 +100,8 @@ export type DockDrop = {
 	kind: "insert" | "pane";
 	/** Onto the strip, onto the body, or onto the edge that opens a closed sidebar. */
 	zone: "strip" | "body" | "edge";
-	over: HTMLElement | null;
+	/** The strip a strip drop lands in. */
+	strip?: DockStrip;
 };
 
 /** How far above or below a strip still counts as onto it. */
@@ -110,9 +111,6 @@ const EDGE_ZONE_PX = 72;
 /** The slab previewed for a closed sidebar: this wide, or this share of the center pane. */
 const EDGE_PREVIEW_PX = 360;
 const EDGE_PREVIEW_SHARE = 0.4;
-const CARET_WIDTH_PX = 2;
-/** The caret stops this short of the strip's top and bottom. */
-const CARET_INSET_PX = 6;
 
 const right = (rect: ClientRect) => rect.left + rect.width;
 const bottom = (rect: ClientRect) => rect.top + rect.height;
@@ -125,14 +123,14 @@ export function dockInsertIndex(tabs: readonly ClientRect[], x: number): number 
 	return index === -1 ? tabs.length : index;
 }
 
-/** The caret drawn in the gap a tab inserted at `index` would open. */
-export function dockCaretRect(strip: DockStrip, index: number): ClientRect {
+/** Where a tab inserted at `index` lands: its left edge, at the strip's tab height. */
+export function dockSlotRect(strip: DockStrip, index: number): ClientRect {
 	const { tabs, hit } = strip;
 	const before = tabs[index - 1];
 	const after = tabs[index];
-	const x = before && after ? (right(before) + after.left) / 2 : before ? right(before) : after ? after.left : strip.start;
-	const left = Math.min(Math.max(x - CARET_WIDTH_PX / 2, hit.left), right(hit) - CARET_WIDTH_PX);
-	return { left, top: hit.top + CARET_INSET_PX, width: CARET_WIDTH_PX, height: Math.max(0, hit.height - 2 * CARET_INSET_PX) };
+	const left = after ? after.left : before ? right(before) : strip.start;
+	const like = after ?? before ?? hit;
+	return { left, top: like.top, width: 0, height: like.height };
 }
 
 /**
@@ -147,16 +145,16 @@ export function resolveDockDrop(layout: DockLayout, from: DockSide, x: number, y
 		const body = layout.center.body;
 		if (!body || !contains(body, x, y) || x < right(body) - EDGE_ZONE_PX) return null;
 		const width = Math.min(EDGE_PREVIEW_PX, body.width * EDGE_PREVIEW_SHARE);
-		return { to, index: null, before: null, kind: "pane", zone: "edge", over: null, rect: { left: right(body) - width, top: body.top, width, height: body.height } };
+		return { to, index: null, before: null, kind: "pane", zone: "edge", rect: { left: right(body) - width, top: body.top, width, height: body.height } };
 	}
 	const surface = layout[to];
 	const strip = surface.strip;
 	if (strip && contains(strip.hit, x, y, STRIP_SLOP_PX)) {
 		const index = dockInsertIndex(strip.tabs, x);
-		return { to, index, before: strip.keys?.[index] ?? null, kind: "insert", zone: "strip", over: strip.element ?? null, rect: dockCaretRect(strip, index) };
+		return { to, index, before: strip.keys?.[index] ?? null, kind: "insert", zone: "strip", strip, rect: dockSlotRect(strip, index) };
 	}
 	if (surface.body && contains(surface.body, x, y)) {
-		return { to, index: null, before: null, kind: "pane", zone: "body", over: strip?.element ?? null, rect: surface.body };
+		return { to, index: null, before: null, kind: "pane", zone: "body", rect: surface.body };
 	}
 	return null;
 }
@@ -173,29 +171,65 @@ const boxOf = (element: Element): ClientRect | null => {
 	return width > 0 && height > 0 ? { left, top, width, height } : null;
 };
 
+const isTab = (child: Element): child is HTMLElement =>
+	child instanceof HTMLElement && child.hasAttribute("data-terminal-tab-key") && child.offsetWidth > 0;
+
 function readSurface(root: ParentNode, side: DockSide): DockSurface {
 	const stripElement = root.querySelector<HTMLElement>(stripSelector(side));
 	const hit = stripElement ? boxOf(stripElement) : null;
 	let strip: DockStrip | null = null;
 	if (stripElement && hit) {
 		const items = stripElement.matches("[data-tab-dock-items]") ? stripElement : stripElement.querySelector<HTMLElement>("[data-tab-dock-items]");
+		const itemsBox = items?.getBoundingClientRect();
 		const tabs: ClientRect[] = [];
 		const keys: string[] = [];
-		for (const child of items?.children ?? []) {
-			const key = child.getAttribute("data-terminal-tab-key");
-			const box = key === null ? null : boxOf(child);
-			if (key === null || !box) continue;
-			tabs.push(box);
-			keys.push(key);
+		if (items && itemsBox) {
+			for (const child of items.children) {
+				if (!isTab(child)) continue;
+				// From layout, not the painted box: a tab parted for an incoming one
+				// still counts where it stands, so the gap does not chase the pointer.
+				tabs.push({
+					left: itemsBox.left + child.offsetLeft - items.offsetLeft,
+					top: itemsBox.top,
+					width: child.offsetWidth,
+					height: itemsBox.height || hit.height,
+				});
+				keys.push(child.getAttribute("data-terminal-tab-key")!);
+			}
 		}
-		strip = { hit, tabs, keys, start: (items ? boxOf(items)?.left : undefined) ?? items?.getBoundingClientRect().left ?? hit.left, element: stripElement };
+		strip = { hit, tabs, keys, start: itemsBox?.left ?? hit.left, items };
 	}
 	const bodyElement = root.querySelector<HTMLElement>(bodySelector(side));
-	return { strip, body: bodyElement ? boxOf(bodyElement) : null, element: bodyElement };
+	return { strip, body: bodyElement ? boxOf(bodyElement) : null };
 }
 
 export function readDockLayout(sidebarOpen: boolean, root: ParentNode = document): DockLayout {
 	return { center: readSurface(root, "center"), sidebar: { ...readSurface(root, "sidebar"), open: sidebarOpen } };
+}
+
+/**
+ * Opens a gap the width of the incoming tab at `index`: the tabs from there on
+ * slide over, and what follows the strip (its new-tab button) is pushed along.
+ * Returns the undo.
+ */
+export function partTabs(items: HTMLElement, index: number, width: number): () => void {
+	const shifted: HTMLElement[] = [];
+	let position = 0;
+	for (const child of items.children) {
+		if (!isTab(child)) continue;
+		if (position++ < index) continue;
+		child.style.setProperty("--dock-shift", `${width}px`);
+		child.setAttribute("data-dock-shift", "");
+		shifted.push(child);
+	}
+	items.style.marginInlineEnd = `${width}px`;
+	return () => {
+		for (const child of shifted) {
+			child.removeAttribute("data-dock-shift");
+			child.style.removeProperty("--dock-shift");
+		}
+		items.style.marginInlineEnd = "";
+	};
 }
 
 export type DockDropLabels = { toSidebar: string; toCenter: string };
@@ -223,6 +257,7 @@ export function createDockDropTarget(options: {
 	};
 	return {
 		priority: 10,
+		sideways: true,
 		canDrag: (key) => {
 			const { side, tabId } = parseDockDragKey(key);
 			return Boolean(dockMoverFor(tabId, side));
@@ -234,10 +269,13 @@ export function createDockDropTarget(options: {
 			const drop = resolveDockDrop(layoutNow(), side, x, y);
 			if (!drop) return null;
 			const labels = options.labels();
+			const items = drop.strip?.items;
+			const index = drop.index;
 			return {
 				rect: drop.rect,
 				kind: drop.kind,
-				over: drop.over,
+				id: `${drop.to}:${drop.zone}:${index ?? ""}`,
+				show: items && index !== null ? (ghost) => partTabs(items, index, ghost.width) : undefined,
 				label: drop.kind === "pane" ? (drop.to === "sidebar" ? labels.toSidebar : labels.toCenter) : undefined,
 				commit: () => {
 					cached = null;

@@ -24,6 +24,7 @@ import type { ArtifactRow } from "../lib/artifacts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
+import { createPortal } from "react-dom";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
 	InspectorActivityTimelineView,
@@ -75,7 +76,7 @@ import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
-import { openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
+import { closePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
@@ -126,6 +127,7 @@ import { isMacPlatform } from "../lib/platform";
 import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { beginPaneTabDrag } from "../lib/pane-drag";
 import { sidebarDragKey } from "../lib/tab-dock";
+import { DOCKABLE_PANELS, panelTabId, panelTabView, registerSidebarTabCloser, useDockPanelHosts } from "../lib/dock-panels";
 import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { Button } from "./ui/button";
@@ -196,6 +198,11 @@ const VIEW_DEFS: {
 	{ id: "task", labelKey: "backgroundTasks.title", icon: <SquareTerminal /> },
 	{ id: "pr", labelKey: "inspector.pullRequest", icon: <GitPullRequest /> },
 ];
+
+/** A panel's icon and the key of its name, for a tab that shows it outside the sidebar. */
+export function inspectorPanelDef(id: string): { icon: ReactNode; labelKey: (typeof VIEW_DEFS)[number]["labelKey"] } | undefined {
+	return VIEW_DEFS.find((entry) => entry.id === id);
+}
 
 const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
 	open: "pr.state.open",
@@ -369,6 +376,12 @@ export const SessionInspector = memo(function SessionInspector({
 	const fallbackViewRef = useRef<InspectorView | null>(null);
 	// Each PR asked for (its request key) is an explicit reveal too.
 	const prTabState = usePRTabs(uiSessionId ?? "");
+	// Panels dragged out to the center pane: they leave this strip, and are
+	// drawn from here into the room the center pane offers (lib/dock-panels).
+	const dockedViews = modularSidebar ? prTabState.open.flatMap((id) => panelTabView(id) ?? []) : NO_DOCKED_VIEWS;
+	const dockedKey = dockedViews.join("\n");
+	const dockedSet = new Set(dockedViews);
+	const dockHosts = useDockPanelHosts(uiSessionId ?? "");
 	const revealSignalKey = `${artifactRequest?.key ?? ""}:${prTabState.sidebar?.key ?? ""}:${launcherDismissSignal ?? 0}`;
 	const lastRevealRef = useRef({ view: viewProp, signal: revealSignalKey });
 	// Uncontrolled, the inspector owns its selection: a PR asked for selects its tab.
@@ -441,6 +454,8 @@ export const SessionInspector = memo(function SessionInspector({
 		}
 	}, [artifactRequest, session?.artifactFiles]);
 	const setView = useCallback((next: InspectorView) => {
+		// Asked for here, a panel docked in the center pane comes back.
+		if (uiSessionId && dockedKey.split("\n").includes(next)) closePRTab(uiSessionId, panelTabId(next));
 		updateLauncherOpen(false);
 		setTabsCleared(false);
 		setInternalView(next);
@@ -449,7 +464,7 @@ export const SessionInspector = memo(function SessionInspector({
 		onViewChange?.(next);
 		if (next === "files") onOpenFiles?.();
 		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
-	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, setTabsCleared, uiSessionId, updateLauncherOpen]);
+	}, [artifactRequest, dockedKey, onOpenFiles, onViewChange, openInspectorTab, setTabsCleared, uiSessionId, updateLauncherOpen]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
 	const openArtifactsView = useCallback(() => setView("artifacts"), [setView]);
@@ -551,7 +566,7 @@ export const SessionInspector = memo(function SessionInspector({
 			&& (entry.id !== "task" || Boolean(taskTabs?.length)));
 	const viewAvailable = (target: InspectorView) => prSidebarUrl(target) !== undefined
 		? sidebarPRFor(target) !== undefined
-		: target !== "pr" && availableViewDefs.some((entry) => entry.id === target);
+		: target !== "pr" && !dockedSet.has(target) && availableViewDefs.some((entry) => entry.id === target);
 	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : "summary";
 	const activePR = sidebarPRFor(view);
 	// Canvas on screen has been seen, however it got there. The tab is only
@@ -585,7 +600,7 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [awaitingCanvas, awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
 	const openTabIds = tabsCleared ? [] : normalizeInspectorOpenTabs(storedTabIds, view)
-		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && availableById.has(id as InspectorPanel)));
+		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && !dockedSet.has(id) && availableById.has(id as InspectorPanel)));
 	const openTabSet = new Set(openTabIds);
 	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
 	const closedTabsRef = useRef<InspectorView[]>([]);
@@ -627,6 +642,14 @@ export const SessionInspector = memo(function SessionInspector({
 			onViewChange?.(nextView);
 		}
 	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, setTabsCleared, uiSessionId, updateLauncherOpen, view, viewProp]);
+	// A tab dragged to the center pane closes here the same way a click on its
+	// close button does: the neighbour comes forward, or the New tab page.
+	const closeTabRef = useRef(handleCloseTab);
+	closeTabRef.current = handleCloseTab;
+	useEffect(() => {
+		if (!modularSidebar || !uiSessionId) return undefined;
+		return registerSidebarTabCloser(uiSessionId, (target) => closeTabRef.current(target as InspectorView));
+	}, [modularSidebar, uiSessionId]);
 	// The New tab page standing alone is the last tab: closing it closes the sidebar.
 	const handleNewTabOpenChange = useCallback((open: boolean) => {
 		setNewTabOpen(open);
@@ -802,6 +825,35 @@ export const SessionInspector = memo(function SessionInspector({
 			</div>
 		</>
 	) : undefined;
+	// The panels that can show on either side, built once.
+	const panelNodes: Record<string, ReactNode> = {
+		sideChat: sideChatView ?? <p className="p-4 text-xs text-muted-foreground">{t("sideChat.unavailable")}</p>,
+		subagents: subagentsView,
+		artifacts: session ? (
+						<SessionArtifactsView active={dockedSet.has("artifacts") ? prTabState.active === panelTabId("artifacts") : isInspectorVisible && !activeLauncherOpen && view === "artifacts"} hostId={hostId} key={sessionUiKey(session.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
+					) : undefined,
+		canvas: session && canvasAvailable ? (
+						<SessionCanvasView canvas={canvas} hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} sessionId={session.id} />
+					) : undefined,
+		computerUse: computerUseSessionId && hasComputerUse ? (
+						<ComputerUsePanel entries={computerUseEntries} key={computerUseSessionId} sessionId={computerUseSessionId} />
+					) : undefined,
+		reviews: session ? <ReviewsView hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} /> : undefined,
+		summary: session ? (
+						<SummaryView
+							canOpenReviews={reviewsAvailable}
+							hostId={hostId}
+							key={sessionUiKey(session.id, hostId)}
+							onOpenArtifact={onOpenArtifact}
+							onOpenFiles={openFilesView}
+							onOpenReviews={openReviews}
+							onOpenReviewFile={onOpenReviewFile}
+							orchestrator={orchestrator}
+							session={session}
+							standaloneAgent={standaloneAgent}
+						/>
+					) : undefined,
+	};
 	return (
 		// SessionInspectorShellView (packages/product-ui) doesn't accept a
 		// className, but styles.css's native-composition transparency cascade
@@ -813,27 +865,15 @@ export const SessionInspector = memo(function SessionInspector({
 			{/* The launcher replaces the panel body, so panels read as hidden while it is open. */}
 			<InspectorPanelVisibleContext.Provider value={isInspectorVisible && !activeLauncherOpen}>
 			<SessionInspectorShellView
-				sideChatView={sideChatView ?? <p className="p-4 text-xs text-muted-foreground">{t("sideChat.unavailable")}</p>}
-				subagentsView={subagentsView}
+				sideChatView={dockedSet.has("sideChat") ? undefined : panelNodes.sideChat}
+				subagentsView={dockedSet.has("subagents") ? undefined : panelNodes.subagents}
 				activeView={view}
 				ariaLabel={t("inspector.aria")}
-				artifactsView={
-					session ? (
-						<SessionArtifactsView active={isInspectorVisible && !activeLauncherOpen && view === "artifacts"} hostId={hostId} key={sessionUiKey(session.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
-					) : undefined
-				}
+				artifactsView={dockedSet.has("artifacts") ? undefined : panelNodes.artifacts}
 				browserPoppedOut={browserPoppedOut}
-				canvasView={
-					session && canvasAvailable ? (
-						<SessionCanvasView canvas={canvas} hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} sessionId={session.id} />
-					) : undefined
-				}
+				canvasView={dockedSet.has("canvas") ? undefined : panelNodes.canvas}
 				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible && !activeLauncherOpen} key={session.id} sessionId={session.id} /> : undefined}
-				computerUseView={
-					computerUseSessionId && hasComputerUse ? (
-						<ComputerUsePanel entries={computerUseEntries} key={computerUseSessionId} sessionId={computerUseSessionId} />
-					) : undefined
-				}
+				computerUseView={dockedSet.has("computerUse") ? undefined : panelNodes.computerUse}
 				browserView={
 					session && (!hostId || browserView) ? (
 						<BrowserView
@@ -890,25 +930,8 @@ export const SessionInspector = memo(function SessionInspector({
 						/>
 					) : undefined
 				}
-				reviewsView={
-					session ? <ReviewsView hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} /> : undefined
-				}
-				summaryView={
-					session ? (
-						<SummaryView
-							canOpenReviews={reviewsAvailable}
-							hostId={hostId}
-							key={sessionUiKey(session.id, hostId)}
-							onOpenArtifact={onOpenArtifact}
-							onOpenFiles={openFilesView}
-							onOpenReviews={openReviews}
-							onOpenReviewFile={onOpenReviewFile}
-							orchestrator={orchestrator}
-							session={session}
-							standaloneAgent={standaloneAgent}
-						/>
-					) : undefined
-				}
+				reviewsView={dockedSet.has("reviews") ? undefined : panelNodes.reviews}
+				summaryView={dockedSet.has("summary") ? undefined : panelNodes.summary}
 				tabStripRef={modularSidebar ? modularTabScrollRef : undefined}
 				tabs={tabs}
 				taskView={session && taskTabs?.length ? (
@@ -917,9 +940,34 @@ export const SessionInspector = memo(function SessionInspector({
 				toolbar={modularSidebar ? toolbar : undefined}
 			/>
 			</InspectorPanelVisibleContext.Provider>
+			{dockedViews.map((docked) => {
+				const host = dockHosts.get(docked);
+				if (!host || !DOCKABLE_PANELS.has(docked)) return null;
+				return createPortal(
+					<InspectorPanelVisibleContext.Provider value={prTabState.active === panelTabId(docked)}>
+						<div
+							className={cn(
+								"min-h-0 flex-1",
+								docked === "summary" || docked === "reviews"
+									? "board-scrollbar overflow-x-hidden overflow-y-auto select-text"
+									: "overflow-hidden",
+							)}
+							data-testid={`docked-panel-${docked}`}
+						>
+							{docked === "summary" || docked === "reviews"
+								? <div className="mx-auto w-full max-w-[720px] pt-2 pb-6">{panelNodes[docked]}</div>
+								: panelNodes[docked]}
+						</div>
+					</InspectorPanelVisibleContext.Provider>,
+					host,
+					docked,
+				);
+			})}
 		</div>
 	);
 });
+
+const NO_DOCKED_VIEWS: string[] = [];
 
 function reviewsTabVisible(session: WorkspaceSession | undefined): boolean {
 	if (!session) return true;

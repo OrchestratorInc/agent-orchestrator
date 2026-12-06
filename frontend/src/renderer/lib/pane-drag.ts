@@ -4,7 +4,8 @@ import type { ClientRect } from "./pane-split";
  * Dragging a tab out of a tab strip to split the center pane.
  *
  * A tab press starts its strip's own reorder drag. Once the pointer leaves the
- * strip vertically, or the press is held still for a moment, the tab lifts
+ * strip vertically (or sideways, when a target takes tabs that way), or the
+ * press is held still for a moment, the tab lifts
  * out (so a held tab can also be moved sideways onto another tab to merge): the strip's reorder stops, a ghost of
  * the tab follows the pointer and the drop target (the session view) shows
  * where the tab would land. Everything during the drag is imperative DOM work
@@ -20,12 +21,19 @@ export type PaneDropResolution = {
 	label?: string;
 	/**
 	 * What the box stands for: a pane the tab would fill (the default), or the
-	 * gap between two tabs of a strip it would be inserted into, drawn as a
-	 * slim caret the dropped ghost glides onto.
+	 * gap between two tabs of a strip it would be inserted into. An insert
+	 * draws no box: `rect` is where the tab's left edge lands, the target opens
+	 * the gap itself in `show`, and the dropped ghost glides into it.
 	 */
 	kind?: "pane" | "insert";
-	/** The strip or surface taking the drop; it is marked while hovered. */
-	over?: HTMLElement | null;
+	/** Names this landing spot; `show` runs once each time it changes. */
+	id?: string;
+	/**
+	 * Makes room for the tab at this spot (a strip parting its tabs), given
+	 * the lifted tab's size. Returns the undo, run when the pointer moves to
+	 * another spot or the drag ends.
+	 */
+	show?: (ghost: { width: number; height: number }) => () => void;
 	commit: () => void;
 };
 
@@ -35,6 +43,8 @@ export type PaneDropTarget = {
 	resolve: (key: string, x: number, y: number) => PaneDropResolution | null;
 	/** Targets are asked highest first; the first to resolve a point takes it. */
 	priority?: number;
+	/** Its tabs also lift when pulled out of the strip's left or right end. */
+	sideways?: boolean;
 };
 
 const dropTargets: PaneDropTarget[] = [];
@@ -55,6 +65,10 @@ export function registerPaneDropTarget(target: PaneDropTarget): () => void {
 
 function canDragKey(key: string): boolean {
 	return dropTargets.some((target) => target.canDrag(key));
+}
+
+function leavesSideways(key: string): boolean {
+	return dropTargets.some((target) => target.sideways && target.canDrag(key));
 }
 
 function resolveDrop(key: string, x: number, y: number): PaneDropResolution | null {
@@ -96,8 +110,10 @@ type ActiveDrag = {
 	ghost: HTMLElement | null;
 	preview: HTMLElement | null;
 	previewShown: boolean;
-	/** The strip or surface marked as hovered, so the mark comes off when the pointer leaves it. */
-	over: HTMLElement | null;
+	/** The landing spot whose room is made, and how to give the room back. */
+	shownId: string | null;
+	hide: (() => void) | null;
+	sideways: boolean;
 	resolution: PaneDropResolution | null;
 	onDetach?: () => void;
 	/** A pane header lifts on the first real movement, not at the strip's edge. */
@@ -143,7 +159,9 @@ export function beginPaneTabDrag(
 		ghost: null,
 		preview: null,
 		previewShown: false,
-		over: null,
+		shownId: null,
+		hide: null,
+		sideways: !options?.immediate && leavesSideways(key),
 		resolution: null,
 		onDetach,
 		immediate: Boolean(options?.immediate),
@@ -161,7 +179,8 @@ export function beginPaneTabDrag(
 			}
 			const outside = drag.immediate
 				? Math.hypot(drag.x - drag.startX, drag.y - drag.startY) > LIFT_DISTANCE_PX
-				: drag.y > drag.strip.bottom + DETACH_DISTANCE_PX || drag.y < drag.strip.top - DETACH_DISTANCE_PX;
+				: drag.y > drag.strip.bottom + DETACH_DISTANCE_PX || drag.y < drag.strip.top - DETACH_DISTANCE_PX
+					|| (drag.sideways && (drag.x > drag.strip.right + DETACH_DISTANCE_PX || drag.x < drag.strip.left - DETACH_DISTANCE_PX));
 			if (!outside) return;
 			detach(drag);
 		}
@@ -268,10 +287,11 @@ function paint(drag: ActiveDrag): void {
 	if (drag.ghost) drag.ghost.style.transform = ghostTransform(drag);
 	const resolution = resolveDrop(drag.key, drag.x, drag.y);
 	drag.resolution = resolution;
-	markOver(drag, resolution?.over ?? null);
+	showRoom(drag, resolution);
 	const preview = drag.preview;
 	if (!preview) return;
-	if (!resolution) {
+	// A strip insert has no box of its own: the gap the strip opens is the cue.
+	if (!resolution || resolution.kind === "insert") {
 		if (drag.previewShown) preview.removeAttribute("data-visible");
 		drag.previewShown = false;
 		return;
@@ -281,40 +301,38 @@ function paint(drag: ActiveDrag): void {
 		if (resolution.label) preview.dataset.label = resolution.label;
 		else delete preview.dataset.label;
 	}
-	const kind = resolution.kind ?? "pane";
-	const kindChanged = (preview.dataset.kind ?? "pane") !== kind;
 	const { left, top, width, height } = resolution.rect;
 	const next = `${left}|${top}|${width}|${height}`;
-	if (preview.dataset.box === next && drag.previewShown && !kindChanged) return;
-	if (!drag.previewShown || kindChanged) {
-		// Appear in place: no slide in from wherever the box last was, and no
-		// pane-sized box squeezing into a caret between two tabs.
+	if (preview.dataset.box === next && drag.previewShown) return;
+	if (!drag.previewShown) {
+		// Appear in place: no slide in from wherever the box last was.
 		preview.setAttribute("data-instant", "");
-		preview.dataset.kind = kind;
-		placePreview(preview, resolution.rect, kind);
+		placePreview(preview, resolution.rect);
 		void preview.offsetWidth;
 		preview.removeAttribute("data-instant");
 		preview.setAttribute("data-visible", "");
 		drag.previewShown = true;
 	} else {
-		placePreview(preview, resolution.rect, kind);
+		placePreview(preview, resolution.rect);
 	}
 	preview.dataset.box = next;
 }
 
-function markOver(drag: ActiveDrag, over: HTMLElement | null): void {
-	if (drag.over === over) return;
-	drag.over?.removeAttribute("data-pane-drop-over");
-	over?.setAttribute("data-pane-drop-over", "");
-	drag.over = over;
+function showRoom(drag: ActiveDrag, resolution: PaneDropResolution | null): void {
+	const id = resolution?.show ? (resolution.id ?? "") : null;
+	if (drag.shownId === id) return;
+	drag.hide?.();
+	drag.hide = null;
+	drag.shownId = id;
+	if (id === null || !resolution?.show || !drag.ghost) return;
+	drag.hide = resolution.show({ width: drag.ghost.offsetWidth, height: drag.ghost.offsetHeight });
 }
 
 /** The preview floats a little inside the pane it stands for. */
 const PREVIEW_INSET_PX = 4;
 
-function placePreview(preview: HTMLElement, rect: ClientRect, kind: "pane" | "insert" = "pane"): void {
-	// A caret between two tabs is drawn exactly where it was measured.
-	const inset = kind === "insert" ? 0 : PREVIEW_INSET_PX;
+function placePreview(preview: HTMLElement, rect: ClientRect): void {
+	const inset = PREVIEW_INSET_PX;
 	preview.style.left = `${rect.left + inset}px`;
 	preview.style.top = `${rect.top + inset}px`;
 	preview.style.width = `${Math.max(0, rect.width - 2 * inset)}px`;
@@ -346,17 +364,20 @@ function finish(drag: ActiveDrag, commit: boolean): void {
 	// Resolve against the final pointer position, not the last painted frame.
 	const resolution = commit && !stayedPut ? resolveDrop(drag.key, drag.x, drag.y) : null;
 	drag.source.removeAttribute("data-pane-drag-source");
+	// A canceled drag closes the gap it opened smoothly; a drop takes it away
+	// at once, as the tab itself arrives in it.
+	if (!resolution) showRoom(drag, null);
 	document.body.classList.remove("is-pane-dragging");
-	markOver(drag, null);
+	showRoom(drag, null);
 	const { ghost, preview } = drag;
 	if (ghost) {
 		ghost.removeAttribute("data-lifted");
 		ghost.setAttribute("data-leaving", "");
-		// Dropped between two tabs, the ghost glides onto the caret as it fades,
+		// Dropped between two tabs, the ghost glides into the gap as it fades,
 		// so the tab is seen going where it lands.
 		if (resolution?.kind === "insert") {
 			ghost.setAttribute("data-landing", "");
-			ghost.style.transform = `translate3d(${Math.round(resolution.rect.left)}px, ${Math.round(resolution.rect.top + (resolution.rect.height - ghost.offsetHeight) / 2)}px, 0) scale(0.96)`;
+			ghost.style.transform = `translate3d(${Math.round(resolution.rect.left)}px, ${Math.round(resolution.rect.top + (resolution.rect.height - ghost.offsetHeight) / 2)}px, 0)`;
 		}
 	}
 	preview?.removeAttribute("data-visible");

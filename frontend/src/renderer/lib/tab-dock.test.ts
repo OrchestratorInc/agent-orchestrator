@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import {
 	createDockDropTarget,
-	dockCaretRect,
+	dockSlotRect,
 	dockInsertIndex,
 	dockMoverFor,
 	parseDockDragKey,
+	partTabs,
 	registerDockMover,
 	resolveDockDrop,
 	sidebarDragKey,
@@ -38,12 +39,29 @@ describe("dock geometry", () => {
 		expect(dockInsertIndex([], 10)).toBe(0);
 	});
 
-	it("draws the caret in the gap, at the strip's start when it is empty, and never outside the strip", () => {
-		expect(dockCaretRect(sidebarStrip, 1)).toEqual(rect(889, 6, 2, 20));
-		expect(dockCaretRect(sidebarStrip, 3).left).toBe(1069);
-		// Before the first tab the caret would hang off the strip's edge; it is pulled in.
-		expect(dockCaretRect(sidebarStrip, 0).left).toBe(800);
-		expect(dockCaretRect({ hit: rect(0, 0, 800, 36), tabs: [], start: 120 }, 0).left).toBe(119);
+	it("lands the tab where the one it goes in front of stands, after the last, or at an empty strip's start", () => {
+		expect(dockSlotRect(sidebarStrip, 1)).toEqual(rect(890, 0, 0, 32));
+		expect(dockSlotRect(sidebarStrip, 3).left).toBe(1070);
+		expect(dockSlotRect(sidebarStrip, 0).left).toBe(800);
+		expect(dockSlotRect({ hit: rect(0, 0, 800, 36), tabs: [], start: 120 }, 0)).toEqual(rect(120, 0, 0, 36));
+	});
+
+	it("parts a strip's tabs from the landing spot on, and puts them back", () => {
+		const items = document.createElement("div");
+		const tabs = ["a", "b", "c"].map((key) => {
+			const tab = document.createElement("div");
+			tab.setAttribute("data-terminal-tab-key", key);
+			Object.defineProperty(tab, "offsetWidth", { value: 90 });
+			items.appendChild(tab);
+			return tab;
+		});
+		const undo = partTabs(items, 1, 120);
+		expect(tabs.map((tab) => tab.hasAttribute("data-dock-shift"))).toEqual([false, true, true]);
+		expect(tabs[1]!.style.getPropertyValue("--dock-shift")).toBe("120px");
+		expect(items.style.marginInlineEnd).toBe("120px");
+		undo();
+		expect(tabs.some((tab) => tab.hasAttribute("data-dock-shift"))).toBe(false);
+		expect(items.style.marginInlineEnd).toBe("");
 	});
 
 	it("lands a center tab between the sidebar's tabs, or last when dropped on its body", () => {
