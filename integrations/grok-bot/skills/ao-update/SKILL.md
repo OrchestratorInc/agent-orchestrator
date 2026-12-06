@@ -187,7 +187,7 @@ PY
 | `unknown` | It differs from the release and nothing on record says whether the user edited it, or its file can't be read as a skill | Ask, one by one |
 | `removed` | The release no longer has it | Ask before deleting |
 
-Nothing new, changed, both or unknown: say it's up to date and stop. `"live": false` means the box has no skills folder where Grok Bot keeps them, so edits can't be seen: say that updating replaces the changed skills as they are. `DOWNLOAD_FAILED`: GitHub or the network didn't answer (a 404 means the skills aren't published at that path yet). Say so and try again later.
+Nothing new, changed, both or unknown, and `latest` is `installed`: say it's up to date, ask "Delete <ids>?" for any `removed` (delete only after the yes), and stop. `"live": false` means the box has no skills folder where Grok Bot keeps them, so edits can't be seen: say that updating replaces the changed skills as they are. `DOWNLOAD_FAILED`: GitHub or the network didn't answer (a 404 means the skills aren't published at that path yet). Say so and try again later.
 
 ## 3. Show and ask once
 One short message: installed and latest version, the new and changed skills, the ones kept as the user's edit, and any `both`, `unknown` or removed ones. Ask "Update to <latest>?". "Yes, but skip <skill>": leave it out, and after step 4.1 run `python3 /workspace/ao-bot/fetch.py keep <skill>`.
@@ -217,7 +217,7 @@ One memory note says how updates happen: "Orchestrator Bot updates: auto", "noti
 
 ## Weekly update run
 The routine's prompt is: "Orchestrator Bot weekly update. Follow ao-update "Weekly update run" and ao-rules. Send nothing when nothing changed."
-1. Save the fetcher if it differs (step 1), then run the check. Nothing new, changed, both or unknown: do the "After an update" checks if the memory note "Orchestrator Bot checks done for <version>" is missing or older, and otherwise send nothing.
+1. Save the fetcher if it differs (step 1), then run the check. Nothing new, changed, both or unknown, and `latest` is `installed`: do the "After an update" checks if the memory note "Orchestrator Bot checks done for <version>" is missing or older, and otherwise send nothing.
 2. **notify**: one message, once per version (note "update offered: <version> <commit>" in memory): the latest version, the new and changed skills, and any skill waiting for the user's choice. Ask "Update to <latest>?". Stop.
 3. **auto**: if the check says `live: false`, this run can't see the user's copies, so it can't keep their edits: do step 2 (notify) instead, and add "Updating replaces every changed skill, including ones you edited." Otherwise run step 4.1 with this check's commit, then 4.2, 4.4 and 4.6. Leave `ask_the_user` skills as they are and list them with their three choices, and the removed skills, for the main chat. Never delete a skill from a routine run.
 4. One short message: the old and new version, what was updated, and what waits for the user.

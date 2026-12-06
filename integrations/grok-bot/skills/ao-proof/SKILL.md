@@ -14,6 +14,8 @@ Follow the ao-rules skill. Run it when the user asks, when they say yes to it be
 f(){ export PATH="/workspace/ao-bot/bin:$PATH"; python3 - '<host>' '<session id>' <<'PY'
 import json,subprocess,sys
 H,S=sys.argv[1],sys.argv[2]
+a=next((s.get("activity") for s in json.loads(subprocess.run(["ao","session","ls","-a","--host",H,"--json"],capture_output=True,text=True,check=True).stdout)["data"] if s["id"]==S),"")
+if a in ("active","waiting_input","blocked"): sys.exit("SESSION_BUSY "+a)
 def hist(o,l): return json.loads(subprocess.run(["ao","session","history",S,"--host",H,"--json","--offset",str(o),"--limit",str(l)],capture_output=True,text=True,check=True).stdout)
 for _ in range(3):
     n=hist(0,1).get("total") or 0; turns=[]
@@ -26,7 +28,7 @@ if turns: print("last reply:", (turns[-1].get("agentResponse") or "")[-1500:])
 PY
 }; f
 ```
-`HISTORY_CHANGING`: the session kept finishing turns while it was read; say so and offer to check again in a few minutes. History lists only finished turns: if `ao session ls --host '<host>' --json` shows the session `active`, its current request isn't in it yet, so tell the user and offer to check when it finishes (ao-watch) instead of judging now. The first ask is what the session was started for. Later asks may change it: the user's own later words win. Write the ask as one to three things a person could check ("the Save button shows a spinner", "`ao foo` prints the host").
+`SESSION_BUSY`: the session is still on a request, which history lists only once it ends; tell the user and offer to check when it finishes (ao-watch) instead of judging now. `HISTORY_CHANGING`: the session kept finishing turns while it was read; say so and offer to check again in a few minutes. The first ask is what the session was started for. Later asks may change it: the user's own later words win. Write the ask as one to three things a person could check ("the Save button shows a spinner", "`ao foo` prints the host").
 
 ## 2. The proof
 **PR**: `ao call session.prs --host '<host>' --input '{"sessionId":"<session id>"}'` gives `prs[]` with `url`, `htmlUrl`, `number`, `repo`, `headSha`, `state`. No PR: say so and stop.

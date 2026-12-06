@@ -36,6 +36,6 @@ f(){ export PATH="/workspace/ao-bot/bin:$PATH"; F=$(mktemp /workspace/ao-bot/out
 EOF
   ao task start "$(cat "$F")" --project '<cloud project>' --host cloud --wait --json; }; f
 ```
-3. Read the result as ao-orchestrator "Start" does. When that says to relay `reason` and `fix` and stop: do so, and never start the handoff again on your own. Otherwise Cloud has it: report `cloud/<session id>` from `sessionIds`, and tell the machine session's orchestrator, in one line, that the work moved to Cloud, so it doesn't continue in parallel (ao-orchestrator).
+3. Read the result as ao-orchestrator "Start" does. When that says to relay `reason` and `fix` and stop: do so, and never start the handoff again on your own. Otherwise Cloud has it: relay any `fix`, report `cloud/<session id>` from `sessionIds`, and tell the machine session's orchestrator, in one line, that the work moved to Cloud, so it doesn't continue in parallel (ao-orchestrator).
 
 Follow the Cloud session like any other: ao-status, ao-watch, ao-answer (its questions are answered in Orchestrator, ao-rules). Never merge.
