@@ -234,10 +234,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		onTitle?.(pageTitle);
 	}, [onTitle, pageTitle]);
 	useEffect(() => () => onTitle?.(undefined), [onTitle]);
-	const pageURL = status === "open" ? page?.url || undefined : undefined;
+	const addressURL = status === "open" ? page?.url || undefined : undefined;
 	useEffect(() => {
-		onAddress?.(pageURL);
-	}, [onAddress, pageURL]);
+		onAddress?.(addressURL);
+	}, [onAddress, addressURL]);
 	useEffect(() => () => onAddress?.(undefined), [onAddress]);
 
 	// A command the stream can't carry is dropped here, so no transport has to.
