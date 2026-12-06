@@ -310,13 +310,26 @@ var shippedMigrations = map[int64]string{
 	20261128072745042: "20261128072745042_conversation_turn_lineage_indexes.sql",
 	20261128100000000: "20261128100000000_chat_attachment_leases.sql",
 	20261128110000000: "20261128110000000_agent_limit_reading_org.sql",
-	20261125054218673: "20261125054218673_task_preparation_skipped_children.sql",
 	20261128170539000: "20261128170539000_pr_review_thread_side.sql",
 	20261129095254135: "20261129095254135_session_provision_error_id.sql",
 	20261130123509238: "20261130123509238_allow_agy_limit_readings.sql",
 	20261130152106684: "20261130152106684_bots_schema_vocabulary.sql",
 	20261130152106924: "20261130152106924_bots.sql",
+	20261201073627152: "20261201073627152_bots_experience.sql",
 	20261201214435151: "20261201214435151_add_query_and_fk_indexes.sql",
+	20261202150000000: "20261202150000000_agent_accounts_agy.sql",
+	20261203143023430: "20261203143023430_drop_session_provision_error_id.sql",
+	20261203170000000: "20261203170000000_canvas.sql",
+	20261204100000000: "20261204100000000_session_bot_repos.sql",
+	20261204100002889: "20261204100002889_drop_bot_objective.sql",
+	20261204194542788: "20261204194542788_automation_continue_session.sql",
+	20261204164523378: "20261204164523378_remove_cues.sql",
+	20261204194446022: "20261204194446022_automation_prompt_any_length.sql",
+	20261205090000000: "20261205090000000_session_state_rollup.sql",
+	20261205071720950: "20261205071720950_turn_released_after_sequence.sql",
+	20261205125655954: "20261205125655954_automation_run_manual.sql",
+	20261205130000000: "20261205130000000_usage_browser_tool_switch.sql",
+	20261206183529633: "20261206183529633_task_preparation_skipped_children.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
@@ -355,9 +368,13 @@ func burnedVersion(v int64) bool {
 		// 20261126084920915 its number before main's 20261126154409684 landed
 		// below it.
 		v == 20261101115405806 || v == 20261126084920915 ||
-		// 20261124032142084 was the task-preparation skipped-children draft
-		// number before its migration moved above main's latest version.
-		v == 20261124032142084
+		// 20261124032142084 and 20261125054218673 were task-preparation
+		// skipped-children draft numbers before moving above main's latest version.
+		v == 20261124032142084 || v == 20261125054218673 ||
+		// 20261203003411701, 20261204103338141 and 20261204203649860 were the
+		// automation Run now column's numbers before main's 20261203143023430,
+		// 20261204164523378 and 20261205090000000 landed above them.
+		v == 20261203003411701 || v == 20261204103338141 || v == 20261204203649860
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

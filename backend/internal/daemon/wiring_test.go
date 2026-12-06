@@ -1040,11 +1040,18 @@ func (*fakeSessionLifecycle) SessionRuntimeEnv(context.Context, domain.SessionRe
 func (*fakeSessionLifecycle) SetVersionTelemetry(ports.EventSink)                                {}
 func (*fakeSessionLifecycle) SetVersionRefreshPolicy(func() sessionmanager.VersionRefreshPolicy) {}
 func (*fakeSessionLifecycle) SetComputerUseEnabled(func(context.Context) bool)                   {}
-func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                                      {}
-func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool)             {}
-func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)                  {}
-func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error                            { return nil }
-func (*fakeSessionLifecycle) ObserveChatVersionSwitch(domain.SessionID, string, string)          {}
+func (*fakeSessionLifecycle) SetComputerUseRemote(func(context.Context) (string, string))        {}
+func (*fakeSessionLifecycle) SetComputerUseBinding(func(string, string))                         {}
+func (*fakeSessionLifecycle) SetComputerUseSessionTarget(func(context.Context, string) (string, string, bool)) {
+}
+func (*fakeSessionLifecycle) SetSessionConnectors(func(context.Context, sessionmanager.SessionConnectorsInput) []ports.ChatMCPServerConfig) {
+}
+func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                             {}
+func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool)    {}
+func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)         {}
+func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)               {}
+func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error                   { return nil }
+func (*fakeSessionLifecycle) ObserveChatVersionSwitch(domain.SessionID, string, string) {}
 func (*fakeSessionLifecycle) MarkHarnessUpdated(context.Context, domain.AgentHarness, string, time.Time) error {
 	return nil
 }

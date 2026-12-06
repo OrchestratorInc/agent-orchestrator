@@ -3,9 +3,10 @@ import { createPortal } from "react-dom";
 import type { ArtifactCommentQueue } from "../../hooks/useArtifactCommentQueue";
 import { useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { FileAnnotationComposer, fileAnnotationKey, isPickedTarget, type FileAnnotationModel } from "../WorkspaceDiffView";
-import { LocalCommentCard, useDismissShown } from "./LocalArtifactComments";
+import { ShownLocalCommentCard, useDismissShown } from "./LocalArtifactComments";
 import { describeElementBy } from "../ArtifactSelectionAsk";
 import { commentBridgeTheme } from "./useCommentBridge";
+import { ARTIFACT_COMMENT_POPOVER_CLASS } from "./artifact-comment-popover";
 
 type FrameBox = { x: number; y: number; w: number; h: number };
 
@@ -203,21 +204,12 @@ export function LocalArtifactPageComments({ annotation, path, queue, wrapperRef 
 			{shown && shownBox
 				? createPortal(
 					<div
-						className="fixed flex max-h-[calc(100vh-12px)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-lg border border-(--color-border-overlay) bg-overlay text-popover-foreground shadow-(--shadow-popover) animate-popover-in"
+						className={`fixed flex max-h-[calc(100vh-12px)] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden ${ARTIFACT_COMMENT_POPOVER_CLASS}`}
 						data-artifact-comment-ui=""
 						ref={cardRef}
 						style={{ left: 0, top: 0, zIndex: "calc(var(--z-overlay) + 1)" }}
 					>
-						<LocalCommentCard
-							comment={shown}
-							number={shownIndex + 1}
-							onClose={() => setShown(null)}
-							onRemove={() => {
-								queue.remove(shown.id);
-								setShown(null);
-							}}
-							onSend={() => queue.sendOne(shown.id)}
-						/>
+						<ShownLocalCommentCard comment={shown} number={shownIndex + 1} queue={queue} />
 					</div>,
 					document.body,
 				)

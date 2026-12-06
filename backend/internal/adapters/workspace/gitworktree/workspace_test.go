@@ -1243,3 +1243,25 @@ func TestGitWorktreeExitStatusOneHelper(t *testing.T) {
 	}
 	os.Exit(1)
 }
+
+func TestRollbackPreparationRetainsSkippedChildrenWithRecoveredRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "root")
+	skipped := map[string]string{"api": filepath.Join(root, "api")}
+	out := ports.WorkspaceProjectInfo{
+		Root:            ports.WorkspaceInfo{Path: root},
+		Worktrees:       []ports.WorkspaceRepoInfo{{RepoName: domain.RootWorkspaceRepoName, Path: root}},
+		SkippedChildren: skipped,
+	}
+	cause := errors.New("later child preparation failed")
+	w := &Workspace{}
+	remaining, err := w.rollbackWorkspaceProjectPreparation(context.Background(), out, nil, cause)
+	if !errors.Is(err, cause) {
+		t.Fatalf("rollback error = %v, want original cause", err)
+	}
+	if remaining.Root.Path != root || len(remaining.Worktrees) != 1 {
+		t.Fatalf("recovered root was not retained: %+v", remaining)
+	}
+	if !reflect.DeepEqual(remaining.SkippedChildren, skipped) {
+		t.Fatalf("skipped children = %v, want %v", remaining.SkippedChildren, skipped)
+	}
+}

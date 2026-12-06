@@ -177,6 +177,35 @@ func TestReviewDoneNotice_FailedAndCancelledSendImmediately(t *testing.T) {
 	}
 }
 
+// A failed run whose detail came from the reviewer's last assistant message
+// keeps the failure type and shows the detail as the reviewer's own words, so
+// the worker can tell a reviewer explanation from an AO error string (#9164).
+func TestReviewDoneNotice_FailedRunCombinesFailureTypeWithReviewerMessage(t *testing.T) {
+	m, st, msg := newNoticeManager(t)
+	quoted := doneRun("run-q", domain.ReviewRunFailed, domain.VerdictNone, "",
+		`reviewer's last message: "I could not complete the review of PR #1, so I have not posted a review."`)
+	quoted.FailureReason = domain.ReviewFailureTurnEndedWithoutSubmit
+	bare := doneRun("run-b", domain.ReviewRunFailed, domain.VerdictNone, "", "API Error: 400 model overloaded")
+	bare.FailureReason = domain.ReviewFailureTurnEndedWithoutSubmit
+	noDetail := doneRun("run-n", domain.ReviewRunFailed, domain.VerdictNone, "", "")
+	noDetail.FailureReason = domain.ReviewFailureTurnEndedWithoutSubmit
+	st.runs = []domain.ReviewRun{quoted, bare, noDetail}
+
+	if err := m.DeliverReviewDoneNotices(ctx, "w-1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 3 {
+		t.Fatalf("want three done messages, got %v", len(msg.msgs))
+	}
+	assertContains(t, msg.msgs[0], "AO review done: failed", "Run: run-q",
+		`Reason: turn ended without submit: reviewer's last message: "I could not complete the review of PR #1, so I have not posted a review."`)
+	assertContains(t, msg.msgs[1], "Run: run-b", "Reason: turn ended without submit: API Error: 400 model overloaded")
+	assertContains(t, msg.msgs[2], "Run: run-n", "Reason: turn ended without submit")
+	if strings.Contains(msg.msgs[2], "Reason: turn ended without submit: ") {
+		t.Fatalf("empty detail added a separator: %s", msg.msgs[2])
+	}
+}
+
 // A worker waiting on the user is not interrupted; the notice stays owed and
 // goes out once the worker can take it.
 func TestReviewDoneNotice_SuppressedSendStaysPending(t *testing.T) {

@@ -96,12 +96,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	},
 }));
 
-vi.mock("./CuesDialog", () => ({
-	CuesSettings: ({ projectId, onBusyChange }: { projectId: string; onBusyChange?: (busy: boolean) => void }) => (
-		<div data-testid="project-cues-settings">{projectId}<button onClick={() => onBusyChange?.(true)} type="button">Make cues busy</button></div>
-	),
-}));
-
 // Project settings › Sharing shows the whole project's sharing panel on the
 // page; the panel has its own suites.
 vi.mock("./ShareSessionDialog", () => ({
@@ -114,6 +108,16 @@ vi.mock("./ShareSessionDialog", () => ({
 vi.mock("./ProjectScriptsSettings", () => ({
 	ProjectScriptsSettings: ({ projectId }: { projectId: string }) => <div data-testid="project-scripts-settings">{projectId}</div>,
 	CloudProjectScriptsSettings: ({ projectId, cloudOrgId }: { projectId: string; cloudOrgId: string }) => <div data-testid="cloud-project-scripts-settings">{cloudOrgId}/{projectId}</div>,
+}));
+
+vi.mock("./ProjectInstructionsSettings", () => ({
+	ProjectInstructionsSettings: ({ projectId, onSaveState }: { projectId: string; onSaveState?: (state: { phase: string; dirty?: boolean }) => void }) => (
+		<div data-testid="project-instructions-settings">
+			{projectId}
+			<button type="button" onClick={() => onSaveState?.({ phase: "idle", dirty: true })}>Mark instructions dirty</button>
+			<button type="button" onClick={() => onSaveState?.({ phase: "saved", dirty: false })}>Mark instructions clean</button>
+		</div>
+	),
 }));
 
 // The dialog reads the cloud gate to decide whether the Cloud nav page exists;
@@ -300,6 +304,28 @@ describe("SettingsDialog", () => {
 		expect(screen.queryByRole("button", { name: "Workspace cleanup" })).not.toBeInTheDocument();
 	});
 
+	it("gates the local Instructions page behind Developer mode and the Project instructions flag", async () => {
+		useUiStore.setState({ developerMode: false, projectInstructions: false });
+		useUiStore.getState().openProjectSettings("proj-1", { section: "instructions" });
+		renderSettingsDialog();
+		expect(await screen.findByRole("button", { name: "Scripts" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+
+		act(() => useUiStore.setState({ developerMode: true, projectInstructions: true }));
+		expect(await screen.findByRole("button", { name: "Instructions" })).toHaveAttribute("aria-current", "page");
+		expect(screen.getByTestId("project-instructions-settings")).toHaveTextContent("proj-1");
+
+		// Unsaved drafts stay mounted if the flag is disabled from global settings until saved/cleared.
+		await userEvent.click(screen.getByRole("button", { name: "Mark instructions dirty" }));
+		act(() => useUiStore.setState({ projectInstructions: false }));
+		expect(screen.getByTestId("project-instructions-settings")).toHaveTextContent("proj-1");
+		await userEvent.click(screen.getByRole("button", { name: "Mark instructions clean" }));
+		expect(screen.queryByTestId("project-instructions-settings")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+		act(() => useUiStore.setState({ developerMode: false, projectInstructions: false }));
+	});
+
 	it("does not dismiss project settings while a save is pending", async () => {
 		useUiStore.getState().openProjectSettings("proj-1");
 		renderSettingsDialog();
@@ -323,27 +349,6 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Display name must be 100 characters or fewer");
 	});
 
-	it("keeps cue management in project settings without the project save action", async () => {
-		useUiStore.getState().openProjectSettings("proj-1");
-		renderSettingsDialog();
-
-		const cuesSection = await screen.findByRole("button", { name: "Cues" });
-		expect(cuesSection.querySelector(".icon-play")).not.toBeNull();
-		await userEvent.click(cuesSection);
-
-		expect(screen.getByTestId("project-cues-settings")).toHaveTextContent("proj-1");
-		expect(cuesSection).toHaveAttribute("data-active", "true");
-		expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
-	});
-
-	it("opens project settings on the cues page when the caller asks for it", async () => {
-		useUiStore.getState().openProjectSettings("proj-1", { section: "cues" });
-		renderSettingsDialog();
-
-		expect(await screen.findByTestId("project-cues-settings")).toHaveTextContent("proj-1");
-		expect(screen.getByRole("button", { name: "Cues" })).toHaveAttribute("data-active", "true");
-	});
-
 	it("loads a cloud project's settings from the control plane, not the local daemon", async () => {
 		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
 		useUiStore.getState().openProjectSettings("cloud-1");
@@ -353,8 +358,8 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByTestId("cloud-project-settings")).toHaveTextContent("org-1");
 		expect(screen.getByRole("button", { name: "General" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Agents" })).toBeInTheDocument();
-		// Scripts, environment and cues are project settings on Cloud projects too.
-		for (const section of ["Scripts", "Environment", "Cues"]) {
+		// Scripts and environment are project settings on Cloud projects too.
+		for (const section of ["Scripts", "Environment"]) {
 			expect(screen.getByRole("button", { name: section })).toBeInTheDocument();
 		}
 		expect(screen.queryByTestId("project-scripts-settings")).not.toBeInTheDocument();
@@ -442,12 +447,15 @@ describe("SettingsDialog", () => {
 	});
 
 	it("does not offer local environment or workspace scripts for a remote project", async () => {
+		useUiStore.setState({ developerMode: true, projectInstructions: true });
 		useUiStore.getState().openProjectSettings("proj-1", "box-a");
 		renderSettingsDialog();
 
 		expect(await screen.findByRole("button", { name: "Agents" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Scripts" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
+		useUiStore.setState({ developerMode: false, projectInstructions: false });
 	});
 
 	it("opens the requested global settings page", async () => {
@@ -607,6 +615,12 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("general");
 		expect(screen.queryByRole("button", { name: "Diagnostics" })).not.toBeInTheDocument();
 		expect(visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id)).not.toContain("diagnostics");
+	});
+
+	it("lists Connectors only in Developer mode", () => {
+		const ids = (developerMode: boolean) => visibleGlobalSettings({ cloudEnabled: true, developerMode, diagnostics: false, customCoder: false, selfServeBilling: false }).map((item) => item.id);
+		expect(ids(false)).not.toContain("connectors");
+		expect(ids(true)).toContain("connectors");
 	});
 
 	it("hides Diagnostics outside Developer mode even with its toggle left on", async () => {

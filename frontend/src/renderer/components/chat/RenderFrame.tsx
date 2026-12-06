@@ -351,7 +351,7 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 	return (
 		<div className="group/render relative min-w-0">
 			<RenderDocument page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} />
-			<div className="absolute end-1 top-1 flex gap-1 opacity-0 transition-opacity group-hover/render:opacity-100 focus-within:opacity-100">
+			<div className="absolute end-1 top-1 flex gap-1">
 				{wrapAction}
 				{browserPanelAction}
 				<RenderAction

@@ -15,6 +15,7 @@ const fixtures = vi.hoisted(() => ({
 	ping: vi.fn(async (_config: unknown) => {}),
 	phoneOffline: false,
 	routeId: "a",
+	routeKey: undefined as string | undefined,
 	forget: vi.fn(),
 	alert: vi.fn(),
 	push: vi.fn(),
@@ -50,7 +51,7 @@ vi.mock("expo-router", async () => {
 			Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton") }),
 		},
 		useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
-		useLocalSearchParams: () => ({ id: fixtures.routeId }),
+		useLocalSearchParams: () => ({ id: fixtures.routeId, key: fixtures.routeKey }),
 		useNavigation: () => navigation,
 		useRouter: () => router,
 	};
@@ -126,6 +127,7 @@ beforeEach(() => {
 	fixtures.focused.current = true;
 	fixtures.phoneOffline = false;
 	fixtures.routeId = "a";
+	fixtures.routeKey = undefined;
 	fixtures.followHostId.mockReset();
 	fixtures.followHostId.mockImplementation((held: { id: string }) => held.id);
 	fixtures.platform.Version = 34;
@@ -362,6 +364,19 @@ describe("a machine's page on iOS", () => {
 		expect(byTestID("environment-forget-a")).toBeTruthy();
 
 		await act(async () => finishOlder([{ ...a, id: "" }, b]));
+		expect(renderer!.root.findAllByType("EmptyState" as never)).toHaveLength(0);
+		expect(byTestID("environment-forget-a")).toBeTruthy();
+	});
+
+	// Settings was open while the machine adopted an id, so it opened the page
+	// at the stand-in route: the key it sent finds the machine at its new id.
+	it("finds a machine opened by its key after it adopted an id", async () => {
+		fixtures.routeId = "unidentified";
+		fixtures.routeKey = "key-a";
+		fixtures.loadHosts.mockResolvedValue([{ ...a, unidentifiedKey: "key-a" }, b]);
+		fixtures.followHostId.mockImplementation((held: { id: string; unidentifiedKey?: string }) =>
+			held.id !== "" ? held.id : held.unidentifiedKey === "key-a" ? "a" : null);
+		await open();
 		expect(renderer!.root.findAllByType("EmptyState" as never)).toHaveLength(0);
 		expect(byTestID("environment-forget-a")).toBeTruthy();
 	});
