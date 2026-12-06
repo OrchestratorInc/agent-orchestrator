@@ -278,10 +278,26 @@ func hookAgentSessionIDForHarness(agent string, payload []byte) string {
 		id, _ := activitydispatch.AgentSessionID(agent, payload)
 		return id
 	}
+	if domain.AgentHarness(agent) == domain.HarnessDroid && droidTaskChildHook(payload) {
+		// A Task subagent's SessionStart runs in the child's own native session
+		// and names the parent in calling_session_id. Resuming the AO session
+		// must reopen the root conversation, so the child's ID is never saved.
+		return ""
+	}
 	if activitydispatch.SupportsHarness(domain.AgentHarness(agent)) {
 		return hookAgentSessionID(payload)
 	}
 	return ""
+}
+
+// droidTaskChildHook reports whether a Droid hook payload comes from a Task
+// subagent's session: Droid sets calling_session_id to the parent's ID there.
+func droidTaskChildHook(payload []byte) bool {
+	var p struct {
+		CallingSessionID string `json:"calling_session_id"`
+	}
+	_ = json.Unmarshal(normalizeHookPayload(payload), &p)
+	return strings.TrimSpace(p.CallingSessionID) != ""
 }
 
 // hookAgentSessionID extracts the native resume handle shared by Agy, Copilot,

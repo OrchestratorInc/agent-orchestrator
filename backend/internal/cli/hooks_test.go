@@ -3375,3 +3375,46 @@ func TestClaudeHookAnswersComputerUsePermissionRefusal(t *testing.T) {
 		t.Fatalf("CLI-started daemon produced output: %q", out)
 	}
 }
+
+func TestHooksDroidTaskChildStartKeepsRootResumeID(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
+	writeRunFileFor(t, cfg, srv)
+	run := func(payload string) setActivityAPIRequest {
+		t.Helper()
+		capture.body = ""
+		if _, _, err := executeCLI(t, Deps{In: strings.NewReader(payload), ProcessAlive: func(int) bool { return true }}, "hooks", "droid", "session-start"); err != nil {
+			t.Fatal(err)
+		}
+		var req setActivityAPIRequest
+		if capture.body != "" {
+			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+				t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
+			}
+		}
+		return req
+	}
+
+	if got := run(`{"session_id":"droid-root","hook_event_name":"SessionStart","source":"startup"}`).AgentSessionID; got != "droid-root" {
+		t.Fatalf("root start reported native ID %q, want droid-root", got)
+	}
+	// The Task child's own start must not replace the root's resume target.
+	if got := run(`{"session_id":"droid-child","calling_session_id":"droid-root","hook_event_name":"SessionStart","source":"startup"}`).AgentSessionID; got != "" {
+		t.Fatalf("Task child start reported native ID %q, want none", got)
+	}
+	// A real root restart (no parent link) still replaces the ID.
+	if got := run(`{"session_id":"droid-root-2","hook_event_name":"SessionStart","source":"startup"}`).AgentSessionID; got != "droid-root-2" {
+		t.Fatalf("root restart reported native ID %q, want droid-root-2", got)
+	}
+}
+
+func TestHookAgentSessionIDForHarnessOnlyDroidHonorsCallingSession(t *testing.T) {
+	payload := []byte(`{"session_id":"child","calling_session_id":"parent"}`)
+	if got := hookAgentSessionIDForHarness("droid", payload); got != "" {
+		t.Fatalf("droid child ID = %q, want none", got)
+	}
+	if got := hookAgentSessionIDForHarness("droid", []byte(`{"session_id":"root","calling_session_id":"  "}`)); got != "root" {
+		t.Fatalf("droid root with blank parent = %q, want root", got)
+	}
+}
