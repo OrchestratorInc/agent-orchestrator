@@ -436,10 +436,16 @@ export function useMobileConversation(
 					// No banner offers Retry, and no event may follow (the agent's last
 					// reply), so the next read is not left to one: it comes by itself.
 					scheduleQuietRetry();
-					quietFailures.current += 1;
+					// The board has lost the machine too: its status line says so, and
+					// reads made then are not this chat's problem, so the count restarts.
+					if (!quiet.machineAnswering) {
+						quietFailures.current = 0;
+						return;
+					}
 					// The board still hears the machine, so its status line stays hidden:
 					// reads that keep failing are this chat's problem, and are said.
-					if (!quiet.machineAnswering || quietFailures.current < QUIET_READ_FAILURES_BEFORE_ERROR) return;
+					quietFailures.current += 1;
+					if (quietFailures.current < QUIET_READ_FAILURES_BEFORE_ERROR) return;
 				}
 				const classified = classifyConversationError(cause, Boolean(options?.reviewId));
 				setErrorUnreachable(unanswered && !classified.permanent);

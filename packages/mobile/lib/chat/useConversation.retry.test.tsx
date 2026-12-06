@@ -389,6 +389,19 @@ it("reports reads that keep going unanswered while the board still hears the mac
 	expect(conversation.error).toBeUndefined();
 });
 
+// Reads made through an outage the board saw are not this chat's problem: once
+// the machine is back, one stray timeout must not raise the error.
+it("counts only reads made while the board hears the machine toward reporting the error", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * QUIET_READ_FAILURES_BEFORE_ERROR); });
+	boardHearsMachine = true;
+	await act(async () => renderer!.update(<QuietHarness />));
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeUndefined();
+});
+
 it("stays quiet through any number of unanswered reads while the board has lost the machine too", async () => {
 	await mountThenLoseMachine();
 	vi.useFakeTimers();
