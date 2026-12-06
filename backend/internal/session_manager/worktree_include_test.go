@@ -97,6 +97,33 @@ func TestCopyWorktreeIncludeSkipsFilesTheWorkspaceDoesNotIgnore(t *testing.T) {
 	}
 }
 
+func TestProvisionWorkspaceSkipsWorktreeIncludesInsideGitlinks(t *testing.T) {
+	project := newManagerGitRepo(t)
+	writeTestFile(t, filepath.Join(project, ".gitignore"), "*.local\n")
+	runManagerGit(t, project, "add", ".gitignore")
+	runManagerGit(t, project, "commit", "-m", "ignore local inputs")
+	writeTestFile(t, filepath.Join(project, ".worktreeinclude"), "*.local\n")
+	regular := filepath.Join("vendor", "sub-sibling.local")
+	inside := filepath.Join("vendor", "sub", "config", "env.local")
+	writeTestFile(t, filepath.Join(project, regular), "regular input")
+	writeTestFile(t, filepath.Join(project, inside), "submodule input")
+
+	workspace, adapter := newIncludedWorktree(t, project)
+	commit := strings.TrimSpace(runManagerGit(t, workspace, "rev-parse", "HEAD"))
+	runManagerGit(t, workspace, "update-index", "--add", "--cacheinfo", "160000,"+commit+",vendor/sub")
+
+	m := &Manager{workspace: adapter}
+	if err := m.provisionWorkspace(context.Background(), domain.ProjectRecord{Path: project}, "", workspace); err != nil {
+		t.Fatalf("provisionWorkspace: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(workspace, regular)); err != nil || string(data) != "regular input" {
+		t.Errorf("regular input = %q, err=%v", data, err)
+	}
+	if _, err := os.Lstat(filepath.Join(workspace, inside)); !os.IsNotExist(err) {
+		t.Errorf("input inside a gitlink should be absent, err=%v", err)
+	}
+}
+
 func TestCopyWorktreeIncludeWithoutIncludeFileIsNoop(t *testing.T) {
 	// Not a Git repository: without a .worktreeinclude, Git is never run.
 	if err := copyWorktreeInclude(context.Background(), domain.ProjectRecord{Path: t.TempDir()}, t.TempDir(), nil); err != nil {
