@@ -440,6 +440,12 @@ export function useMobileConversation(
 					// reads made then are not this chat's problem, so the count restarts.
 					if (!quiet.machineAnswering) {
 						quietFailures.current = 0;
+						// An error raised for unanswered reads the board could not explain
+						// is the status line's to show now. One the machine answered stays.
+						if (errorUnreachableRef.current) {
+							setError(undefined);
+							setErrorUnreachable(false);
+						}
 						return;
 					}
 					// The board still hears the machine, so its status line stays hidden:

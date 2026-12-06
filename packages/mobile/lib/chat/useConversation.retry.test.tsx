@@ -402,6 +402,23 @@ it("counts only reads made while the board hears the machine toward reporting th
 	expect(conversation.error).toBeUndefined();
 });
 
+// Once the board loses the machine too, its status line says so: the error the
+// chat raised for reads it could not explain is no longer the chat's to show.
+it("clears the error it raised for unanswered reads once the board loses the machine too", async () => {
+	await mountThenLoseMachine();
+	boardHearsMachine = true;
+	await act(async () => renderer!.update(<QuietHarness />));
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * (QUIET_READ_FAILURES_BEFORE_ERROR - 1)); });
+	expect(conversation.error).toBeTruthy();
+	boardHearsMachine = false;
+	await act(async () => renderer!.update(<QuietHarness />));
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	expect(conversation.error).toBeUndefined();
+	expect(conversation.errorUnreachable).toBe(false);
+});
+
 it("stays quiet through any number of unanswered reads while the board has lost the machine too", async () => {
 	await mountThenLoseMachine();
 	vi.useFakeTimers();
