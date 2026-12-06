@@ -60,6 +60,7 @@ type Decision struct {
 type recordedDecision struct {
 	decision    Decision
 	fingerprint string
+	generation  uint64
 }
 
 // Coordinator evaluates auto-review policy and owns the periodic sweep.
@@ -71,8 +72,9 @@ type Coordinator struct {
 	sweepInterval time.Duration
 	logger        *slog.Logger
 
-	mu        sync.RWMutex
-	decisions map[domain.SessionID]recordedDecision
+	mu         sync.RWMutex
+	generation uint64
+	decisions  map[domain.SessionID]recordedDecision
 }
 
 // Config customizes coordinator timing and logging.
@@ -124,20 +126,20 @@ func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (
 		return policyEvaluation{}, err
 	}
 	if reason := sessionGate(session, c.clock(), c.idleThreshold); reason != "" {
-		nonRun := nonRunPolicyFingerprint(session, "", nil)
+		nonRun := nonRunPolicyFingerprint(session, "", domain.ProjectConfig{}, nil)
 		return policyEvaluation{reasonCode: reason, fingerprint: nonRun, nonRunFingerprint: nonRun}, nil
 	}
 	config, ok, err := c.reviewerConfig(ctx, session)
 	if err != nil || !ok {
 		if err == nil {
-			nonRun := nonRunPolicyFingerprint(session, "", nil)
+			nonRun := nonRunPolicyFingerprint(session, "", domain.ProjectConfig{}, nil)
 			return policyEvaluation{reasonCode: "missing_reviewer_harness", fingerprint: nonRun, nonRunFingerprint: nonRun}, nil
 		}
 		return policyEvaluation{}, err
 	}
 	harness := effectiveReviewerHarness(session, config)
 	if harness == "" {
-		nonRun := nonRunPolicyFingerprint(session, "", nil)
+		nonRun := nonRunPolicyFingerprint(session, "", config, nil)
 		return policyEvaluation{reasonCode: "missing_reviewer_harness", fingerprint: nonRun, nonRunFingerprint: nonRun}, nil
 	}
 	prs, err := c.store.ListPRsBySession(ctx, id)
@@ -148,7 +150,7 @@ func (c *Coordinator) evaluatePolicy(ctx context.Context, id domain.SessionID) (
 	if err != nil {
 		return policyEvaluation{}, err
 	}
-	nonRun := nonRunPolicyFingerprint(session, harness, prs)
+	nonRun := nonRunPolicyFingerprint(session, harness, config, prs)
 	fp := policyFingerprint(nonRun, runs)
 	harnessRuns := make([]domain.ReviewRun, 0, len(runs))
 	hasRunning := reviewcore.HasRunningRun(runs, harness)
@@ -206,7 +208,7 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 		return Result{}, err
 	}
 	if !eval.eligible && !eval.hasRunning {
-		c.recordDecision(id, eval.fingerprint, Decision{
+		c.recordSkipUnlessTriggerFailed(id, eval.fingerprint, Decision{
 			Code:        eval.reasonCode,
 			Reason:      humanDecisionReason(eval.reasonCode),
 			EvaluatedAt: c.clock(),
@@ -256,38 +258,65 @@ func (c *Coordinator) EvaluateSession(ctx context.Context, id domain.SessionID) 
 // session, re-deriving non-triggering policy reasons if activity, PR,
 // review-run, or configuration facts changed since the last sweep.
 func (c *Coordinator) InspectSession(ctx context.Context, id domain.SessionID) (Decision, bool, error) {
-	eval, err := c.evaluatePolicy(ctx, id)
-	if err != nil {
-		return Decision{}, false, err
-	}
-	if eval.reasonCode == "session_not_found" {
-		return Decision{}, false, nil
-	}
+	for attempt := 0; attempt < 3; attempt++ {
+		c.mu.RLock()
+		beforeGen := c.decisions[id].generation
+		c.mu.RUnlock()
 
+		eval, err := c.evaluatePolicy(ctx, id)
+		if err != nil {
+			return Decision{}, false, err
+		}
+		if eval.reasonCode == "session_not_found" {
+			return Decision{}, false, nil
+		}
+
+		c.mu.Lock()
+		if c.decisions == nil {
+			c.decisions = make(map[domain.SessionID]recordedDecision)
+		}
+		rec, hasRec := c.decisions[id]
+		if hasRec && rec.generation != beforeGen && attempt < 2 {
+			c.mu.Unlock()
+			continue
+		}
+
+		if hasRec && rec.fingerprint == eval.fingerprint && (rec.decision.Code == "trigger_failed" || ((eval.eligible || eval.hasRunning) && rec.decision.Code == "triggered")) {
+			c.mu.Unlock()
+			return rec.decision, true, nil
+		}
+		code := eval.reasonCode
+		if eval.eligible {
+			code = "eligible_pending_sweep"
+		}
+		if hasRec && rec.fingerprint == eval.fingerprint && rec.decision.Code == code && !rec.decision.EvaluatedAt.IsZero() {
+			c.mu.Unlock()
+			return rec.decision, true, nil
+		}
+		d := Decision{
+			Code:        code,
+			Reason:      humanDecisionReason(code),
+			EvaluatedAt: c.clock(),
+		}
+		c.generation++
+		c.decisions[id] = recordedDecision{decision: d, fingerprint: eval.fingerprint, generation: c.generation}
+		c.mu.Unlock()
+		return d, true, nil
+	}
+	return Decision{}, false, nil
+}
+
+func (c *Coordinator) recordSkipUnlessTriggerFailed(id domain.SessionID, fp string, d Decision) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.decisions == nil {
 		c.decisions = make(map[domain.SessionID]recordedDecision)
 	}
-	rec, hasRec := c.decisions[id]
-
-	if hasRec && rec.fingerprint == eval.fingerprint && (rec.decision.Code == "trigger_failed" || ((eval.eligible || eval.hasRunning) && rec.decision.Code == "triggered")) {
-		return rec.decision, true, nil
+	if rec, ok := c.decisions[id]; ok && rec.fingerprint == fp && rec.decision.Code == "trigger_failed" {
+		return
 	}
-	code := eval.reasonCode
-	if eval.eligible {
-		code = "eligible_pending_sweep"
-	}
-	if hasRec && rec.fingerprint == eval.fingerprint && rec.decision.Code == code && !rec.decision.EvaluatedAt.IsZero() {
-		return rec.decision, true, nil
-	}
-	d := Decision{
-		Code:        code,
-		Reason:      humanDecisionReason(code),
-		EvaluatedAt: c.clock(),
-	}
-	c.decisions[id] = recordedDecision{decision: d, fingerprint: eval.fingerprint}
-	return d, true, nil
+	c.generation++
+	c.decisions[id] = recordedDecision{decision: d, fingerprint: fp, generation: c.generation}
 }
 
 func (c *Coordinator) recordDecision(id domain.SessionID, fp string, d Decision) {
@@ -296,7 +325,8 @@ func (c *Coordinator) recordDecision(id domain.SessionID, fp string, d Decision)
 	if c.decisions == nil {
 		c.decisions = make(map[domain.SessionID]recordedDecision)
 	}
-	c.decisions[id] = recordedDecision{decision: d, fingerprint: fp}
+	c.generation++
+	c.decisions[id] = recordedDecision{decision: d, fingerprint: fp, generation: c.generation}
 }
 
 func triggerResultReason(prs []domain.PullRequest, result reviewcore.TriggerResult, harness domain.ReviewerHarness) string {
@@ -438,7 +468,7 @@ func (c *Coordinator) Sweep(ctx context.Context) error {
 	for _, session := range sessions {
 		if reason := sessionGate(session, c.clock(), c.idleThreshold); reason != "" {
 			if session.Kind == domain.KindWorker {
-				c.recordDecision(session.ID, nonRunPolicyFingerprint(session, "", nil), Decision{
+				c.recordDecision(session.ID, nonRunPolicyFingerprint(session, "", domain.ProjectConfig{}, nil), Decision{
 					Code:        reason,
 					Reason:      humanDecisionReason(reason),
 					EvaluatedAt: c.clock(),
@@ -475,9 +505,25 @@ func (c *Coordinator) Start(ctx context.Context) <-chan struct{} {
 	return done
 }
 
-func nonRunPolicyFingerprint(session domain.SessionRecord, harness domain.ReviewerHarness, prs []domain.PullRequest) string {
+func nonRunPolicyFingerprint(session domain.SessionRecord, harness domain.ReviewerHarness, config domain.ProjectConfig, prs []domain.PullRequest) string {
 	var b strings.Builder
 	b.WriteString(string(harness))
+	b.WriteByte('|')
+	b.WriteString(session.ReviewerConfig.Model)
+	b.WriteByte(':')
+	b.WriteString(session.ReviewerConfig.Mode)
+	b.WriteByte(':')
+	b.WriteString(session.ReviewerConfig.Effort)
+	for _, r := range config.Reviewers {
+		b.WriteByte('|')
+		b.WriteString(string(r.Harness))
+		b.WriteByte(':')
+		b.WriteString(r.AgentConfig.Model)
+		b.WriteByte(':')
+		b.WriteString(r.AgentConfig.Mode)
+		b.WriteByte(':')
+		b.WriteString(r.AgentConfig.Effort)
+	}
 	b.WriteByte('|')
 	if session.AutoReviewEnabled {
 		b.WriteByte('1')
