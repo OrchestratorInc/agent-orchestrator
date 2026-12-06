@@ -149,3 +149,121 @@ func TestMarkSpawnedResumingExitedPreservesUpdatedAt(t *testing.T) {
 		t.Fatalf("restoring terminated session: updatedAt=%v, want %v", got.UpdatedAt, now)
 	}
 }
+
+func TestInitialResumeSignalsPreserveUpdatedAt(t *testing.T) {
+	before := time.Date(2026, 8, 2, 11, 0, 0, 0, time.UTC)
+	now := before.Add(15 * time.Minute)
+
+	t.Run("initial chat.provider.idle on resumed idle chat preserves updated_at", func(t *testing.T) {
+		m, st, _ := newManager()
+		m.clock = func() time.Time { return now }
+
+		rec := working("resumed-chat")
+		rec.Mode = domain.SessionModeChat
+		rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
+		rec.FirstSignalAt = time.Time{} // cleared by MarkSpawned on resume
+		rec.Metadata.ControllerGeneration = "gen-2"
+		rec.UpdatedAt = before
+		st.sessions[rec.ID] = rec
+
+		if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+			Valid:                true,
+			State:                domain.ActivityIdle,
+			Timestamp:            now,
+			Event:                "chat.provider.idle",
+			ControllerGeneration: "gen-2",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got := st.sessions[rec.ID]
+		if got.FirstSignalAt.IsZero() {
+			t.Fatal("expected FirstSignalAt to be recorded")
+		}
+		if !got.UpdatedAt.Equal(before) {
+			t.Fatalf("UpdatedAt = %v, want preserved %v", got.UpdatedAt, before)
+		}
+	})
+
+	t.Run("chat.provider.idle ending active background work still bumps updated_at", func(t *testing.T) {
+		m, st, _ := newManager()
+		m.clock = func() time.Time { return now }
+
+		rec := working("bg-work-chat")
+		rec.Mode = domain.SessionModeChat
+		rec.Activity = domain.Activity{State: domain.ActivityActive, LastActivityAt: before}
+		rec.Metadata.ControllerGeneration = "gen-2"
+		rec.UpdatedAt = before
+		st.sessions[rec.ID] = rec
+
+		if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+			Valid:                true,
+			State:                domain.ActivityIdle,
+			Timestamp:            now,
+			Event:                "chat.provider.idle",
+			ControllerGeneration: "gen-2",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := st.sessions[rec.ID]; !got.UpdatedAt.Equal(now) {
+			t.Fatalf("UpdatedAt = %v, want bumped %v", got.UpdatedAt, now)
+		}
+	})
+
+	t.Run("session-start and liveness-probe preserve updated_at", func(t *testing.T) {
+		m, st, _ := newManager()
+		m.clock = func() time.Time { return now }
+
+		rec := working("resumed-tui")
+		rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
+		rec.FirstSignalAt = time.Time{}
+		rec.Metadata.RuntimeLaunchID = "launch-2"
+		rec.UpdatedAt = before
+		st.sessions[rec.ID] = rec
+
+		// Metadata-only SessionStart hook
+		if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+			Valid:          false,
+			Event:          "session-start",
+			LaunchID:       "launch-2",
+			AgentSessionID: "native-1",
+			Timestamp:      now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := st.sessions[rec.ID]; !got.UpdatedAt.Equal(before) || got.Metadata.AgentSessionID != "native-1" {
+			t.Fatalf("metadata-only session-start: agentSessionID=%q updatedAt=%v, want native-1 and %v",
+				got.Metadata.AgentSessionID, got.UpdatedAt, before)
+		}
+
+		// Idle SessionStart hook
+		if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+			Valid:     true,
+			State:     domain.ActivityIdle,
+			Event:     "session-start",
+			LaunchID:  "launch-2",
+			Timestamp: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := st.sessions[rec.ID]; !got.UpdatedAt.Equal(before) {
+			t.Fatalf("idle session-start: updatedAt=%v, want preserved %v", got.UpdatedAt, before)
+		}
+
+		// liveness-probe reconciling exited -> idle
+		cur := st.sessions[rec.ID]
+		cur.Activity.State = domain.ActivityExited
+		st.sessions[rec.ID] = cur
+		if err := m.ApplyActivitySignal(ctx, rec.ID, ports.ActivitySignal{
+			Valid:     true,
+			State:     domain.ActivityIdle,
+			Event:     "liveness-probe",
+			LaunchID:  "launch-2",
+			Timestamp: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := st.sessions[rec.ID]; got.Activity.State != domain.ActivityIdle || !got.UpdatedAt.Equal(before) {
+			t.Fatalf("liveness-probe: state=%q updatedAt=%v, want idle and %v", got.Activity.State, got.UpdatedAt, before)
+		}
+	})
+}

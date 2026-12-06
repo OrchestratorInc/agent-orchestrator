@@ -1086,10 +1086,11 @@ retryProjection:
 		projectionAttempts++
 		return false, true, nil
 	}
+	preserveUpdatedAt := s.PreserveUpdatedAt || isNonActivityStartOrProbe(s, false)
 	if !s.Valid {
 		rec.Metadata = checkpoint
 		applyActivityMetadata(&rec.Metadata, s)
-		if !s.PreserveUpdatedAt || rec.UpdatedAt.IsZero() {
+		if !preserveUpdatedAt || rec.UpdatedAt.IsZero() {
 			rec.UpdatedAt = now
 		}
 		_, retry, err := project(rec)
@@ -1116,6 +1117,7 @@ retryProjection:
 	prevAt := rec.Activity.LastActivityAt
 	act := domain.Activity{State: s.State, LastActivityAt: timeOr(s.Timestamp, now)}
 	sameState := sameActivity(rec.Activity, act)
+	preserveUpdatedAt = s.PreserveUpdatedAt || isNonActivityStartOrProbe(s, sameState)
 	// A same-state repeat is still a write when it is the FIRST signal for
 	// this spawn: the receipt itself is a durable fact (it clears the
 	// no_signal display status). Hook deliveries are best-effort, so the
@@ -1135,7 +1137,7 @@ retryProjection:
 		act.LastActivityAt.After(rec.Activity.LastActivityAt)
 	if sameState && !rec.FirstSignalAt.IsZero() && !completedIdleTurn {
 		if metadataChanged || s.Event == "user-prompt-submit" {
-			if !s.PreserveUpdatedAt || rec.UpdatedAt.IsZero() {
+			if !preserveUpdatedAt || rec.UpdatedAt.IsZero() {
 				rec.UpdatedAt = now
 			}
 			applied, retry, err := project(rec)
@@ -1171,7 +1173,7 @@ retryProjection:
 		// fact. No tool/permission correlation survives an agent process exit.
 		delete(m.flights, id)
 	}
-	if !s.PreserveUpdatedAt || next.UpdatedAt.IsZero() {
+	if !preserveUpdatedAt || next.UpdatedAt.IsZero() {
 		next.UpdatedAt = now
 	}
 	applied, retry, err := project(next)
@@ -1371,6 +1373,24 @@ func isTurnBoundaryEvent(event string) bool {
 		event == "process-exited" || event == "process-failed" || event == "chat.controller.stopped" || event == "chat.controller.failed" ||
 		event == "permission-resolved" ||
 		event == "liveness-probe"
+}
+
+// isNonActivityStartOrProbe reports signals that only establish hook/provider
+// liveness or native session identity without representing new user-visible
+// work (SessionStart on resume, initial idle announcement on connect, or a
+// liveness probe). An active -> idle chat.provider.idle still bumps UpdatedAt
+// because it marks finished background work.
+func isNonActivityStartOrProbe(s ports.ActivitySignal, sameState bool) bool {
+	switch s.Event {
+	case "session-start":
+		return !s.Valid || s.State == domain.ActivityIdle
+	case "liveness-probe":
+		return s.State == domain.ActivityIdle
+	case "chat.provider.idle":
+		return sameState
+	default:
+		return false
+	}
 }
 
 // applyToolPrecedenceLocked folds an event-tagged activity signal through the
