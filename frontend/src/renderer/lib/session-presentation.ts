@@ -80,7 +80,7 @@ export function getSessionStatusDotView(
 		activity?: SessionActivity | null;
 		displayStatus?: string;
 		kanbanColumn?: KanbanColumn;
-		prs?: readonly unknown[];
+		prs?: readonly { state?: string }[];
 		scmStatus?: SessionStatus;
 		status: SessionStatus;
 	},
@@ -105,7 +105,7 @@ export function getSessionStatusDotView(
 		return { className: getSessionStatusView("merged", t).dotClassName, breathe: false };
 	}
 	// A stopped agent with no PR waits in Needs attention; its row stays quiet.
-	if (!breathe && column === "needs_attention" && (session.prs?.length ?? 0) === 0) return dot("bg-passive");
+	if (!breathe && column === "needs_attention" && !hasLivePR(session)) return dot("bg-passive");
 	return dot(getKanbanColumnView(column, t).dotClassName);
 }
 
@@ -131,11 +131,19 @@ export type SessionRowMarker = "input" | "attention" | "ready" | "review" | "mer
  * exited, draft, AO's active review and closed sessions get no marker: they need
  * nothing from the user, and the hover card has the detail.
  */
+/** Ready-lane phrases that mean a person's review is next. */
+const REVIEW_NEXT = new Set(["Needs approval", "Awaiting review", "Review failed", "Review cancelled"]);
+
+/** Whether the session has an open or draft PR; merged and closed ones are history. */
+function hasLivePR(session: { prs?: readonly { state?: string }[] }): boolean {
+	return session.prs?.some((pr) => pr.state === "open" || pr.state === "draft") ?? false;
+}
+
 export function getSessionRowMarker(session: {
 	activity?: SessionActivity | null;
 	displayStatus?: string;
 	kanbanColumn?: KanbanColumn;
-	prs?: readonly unknown[];
+	prs?: readonly { state?: string }[];
 	scmStatus?: SessionStatus;
 	status: SessionStatus;
 }): SessionRowMarker | null {
@@ -152,9 +160,10 @@ export function getSessionRowMarker(session: {
 	switch (toKanbanColumn(session.kanbanColumn, sectionStatus)) {
 		case "needs_attention":
 			// Failing CI or conflicts nobody is fixing, whatever the card says now.
-			// A session with no PR here only stopped; the lane shows it, and the
-			// row stays quiet unless it asked something (flagged above).
-			return (session.prs?.length ?? 0) > 0 ? "attention" : null;
+			// A session with no live PR here only stopped (merged or closed PRs
+			// are history); the lane shows it, and the row stays quiet unless it
+			// asked something (flagged above).
+			return hasLivePR(session) ? "attention" : null;
 		case "validating":
 			// AO's own review loop needs nothing from the user unless it failed.
 			return display === "Review failed" ? "review" : null;
@@ -164,9 +173,11 @@ export function getSessionRowMarker(session: {
 			if (display ? display === "Mergeable" || display === "Approved" : sectionStatus === "mergeable" || sectionStatus === "approved") {
 				return "ready";
 			}
-			// Otherwise a person's approval is next, unless the PR is waiting on
-			// its stack parent.
-			return display === "Waiting on base PR" ? null : "review";
+			// A person's review is next: the approval the PR still needs, or AO's
+			// own pass that failed or was cancelled. A worker phrase ("Exited")
+			// says nothing about the PR, and a PR waiting on its stack parent
+			// waits on another PR, so both stay quiet.
+			return !display || REVIEW_NEXT.has(display) ? "review" : null;
 		case "finished":
 			return "merged";
 		default:

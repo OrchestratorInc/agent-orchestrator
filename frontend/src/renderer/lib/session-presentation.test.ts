@@ -111,6 +111,10 @@ describe("session presentation", () => {
 	it.each([
 		["Waiting on base PR", null],
 		["Needs approval", "review"],
+		["Review failed", "review"],
+		["Review cancelled", "review"],
+		// A worker phrase says nothing about the PR.
+		["Exited", null],
 		["Approved", "ready"],
 		["Mergeable", "ready"],
 		["Merge conflicts", "attention"],
@@ -143,6 +147,9 @@ describe("session presentation", () => {
 			getSessionRowMarker(sessionWith({ status: "idle", kanbanColumn: "needs_attention", displayStatus: "Idle", ...overrides }));
 		expect(stopped({})).toBeNull();
 		expect(stopped({ displayStatus: "Exited" })).toBeNull();
+		// Merged PRs are history: a session prompted again after they landed
+		// and then stopped is as quiet as one with no PR.
+		expect(stopped({ prs: [{ ...openPr, state: "merged" }] })).toBeNull();
 		expect(stopped({ displayStatus: "Needs input", activity: { state: "waiting_input", lastActivityAt: "" } })).toBe("input");
 	});
 
@@ -269,6 +276,9 @@ describe("session presentation", () => {
 			className: "bg-passive",
 			breathe: false,
 		});
+			expect(getSessionStatusDotView(sessionWith({
+			status: "idle", kanbanColumn: "needs_attention", displayStatus: "Idle", prs: [{ ...openPr, state: "merged" }],
+		}))).toEqual({ className: "bg-passive", breathe: false });
 	});
 
 	it("lets a session that needs the user override its lane tone", () => {
