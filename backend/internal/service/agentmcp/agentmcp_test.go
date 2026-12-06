@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -143,19 +144,19 @@ func TestAddRunsTheHarnessCLIAsTheComputer(t *testing.T) {
 	if !strings.Contains(string(text), "model = \"o3\"\n\n[mcp_servers.srv]\nurl = 'https://x/mcp'\n") {
 		t.Fatalf("a Codex URL server is written without starting a sign-in:\n%s", text)
 	}
-	if err := s.Add(ctx, domain.HarnessCodex, "srv", "npx other"); err != ErrExists {
+	if err := s.Add(ctx, domain.HarnessCodex, "srv", "npx other"); !errors.Is(err, ErrExists) {
 		t.Fatalf("an existing Codex name = %v, want ErrExists", err)
 	}
-	if err := s.Add(ctx, domain.HarnessCodex, "two words", "https://x"); err != ErrInvalid {
+	if err := s.Add(ctx, domain.HarnessCodex, "two words", "https://x"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a Codex name that is not a bare key = %v", err)
 	}
 	if err := s.Add(ctx, domain.HarnessClaudeCode, "-s", "x"); err == nil {
 		t.Fatal("a flag-like name must be refused")
 	}
-	if err := s.Add(ctx, domain.HarnessClaudeCode, "srv", `node "unclosed`); err != ErrInvalid {
+	if err := s.Add(ctx, domain.HarnessClaudeCode, "srv", `node "unclosed`); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("an unbalanced quote = %v", err)
 	}
-	if err := s.Add(ctx, "gemini", "srv", "x"); err != ErrUnsupported {
+	if err := s.Add(ctx, "gemini", "srv", "x"); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("other harness = %v", err)
 	}
 }
@@ -230,7 +231,7 @@ func TestSignInTypesTheReturnAddressIntoTheCLI(t *testing.T) {
 	if open.AuthorizationURL != link || !open.NeedsAddress || strings.Join(spawned, " ") != "claude mcp login plugin:context7:context7 --no-browser" {
 		t.Fatalf("open = %+v, spawned %v", open, spawned)
 	}
-	if _, err := s.FinishSignIn(ctx, open.ID, "http://localhost:5994/callback\nrm"); err != ErrInvalid {
+	if _, err := s.FinishSignIn(ctx, open.ID, "http://localhost:5994/callback\nrm"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a multi-line address = %v, want ErrInvalid", err)
 	}
 	go func() {
@@ -250,7 +251,7 @@ func TestSignInTypesTheReturnAddressIntoTheCLI(t *testing.T) {
 	if state, err := s.SignInState(open.ID); err != nil || state.NeedsAddress {
 		t.Fatalf("finished sign-in state = %+v, %v", state, err)
 	}
-	if _, err := s.SignInState("gone"); err != ErrSignInUnknown {
+	if _, err := s.SignInState("gone"); !errors.Is(err, ErrSignInUnknown) {
 		t.Fatalf("unknown sign-in = %v, want ErrSignInUnknown", err)
 	}
 }

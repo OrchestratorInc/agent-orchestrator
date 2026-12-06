@@ -2271,7 +2271,7 @@ func (l accountUILogin) CancelAccountLogin(ctx context.Context, harness domain.A
 }
 
 // claudeDeviceConfig is the computer's own Claude Code folder and global config.
-func claudeDeviceConfig() (home, config string) {
+func claudeDeviceConfig() (home, globalConfig string) {
 	if home = strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); home != "" {
 		return home, filepath.Join(home, ".claude.json")
 	}

@@ -217,8 +217,8 @@ func (s *Service) addCodex(ctx context.Context, name string, fields []string, re
 
 func (s *Service) codexConfigPath() string {
 	path := filepath.Join(s.deps.CodexHome, "config.toml")
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		return real
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
 	}
 	return path
 }
@@ -232,7 +232,7 @@ func replaceFile(path, text string) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer func() { _ = os.Remove(tmp.Name()) }()
 	if _, err := tmp.WriteString(text); err != nil {
 		_ = tmp.Close()
 		return err
@@ -294,4 +294,4 @@ func validName(name string) bool {
 	return name != "" && !strings.HasPrefix(name, "-") && !strings.ContainsAny(name, "\r\n\x00")
 }
 
-var ansi = regexp.MustCompile(`\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]`)
+var ansi = regexp.MustCompile(`\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[\x20-\x2f]*[@-~]`)
