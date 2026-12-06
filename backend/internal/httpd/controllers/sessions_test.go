@@ -6161,7 +6161,7 @@ func TestSessionsAPI_FileReadsKeepBoundarySpacesInPath(t *testing.T) {
 			var got struct {
 				Path string `json:"path"`
 			}
-			if err := json.Unmarshal([]byte(body), &got); err != nil {
+			if err := json.Unmarshal(body, &got); err != nil {
 				t.Fatal(err)
 			}
 			if got.Path != name {

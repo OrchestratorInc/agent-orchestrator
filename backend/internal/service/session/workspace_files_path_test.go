@@ -124,3 +124,23 @@ func TestGetWorkspaceFileOpensLoneTrailingSpaceName(t *testing.T) {
 		t.Fatalf("content = %q, want alone", got.Content)
 	}
 }
+
+// The extension of `logo.png ` still names a PNG, and the blob read must use the
+// exact name rather than falling back to a `logo.png` sibling.
+func TestGetWorkspaceFileBlobPreviewsImageWithTrailingSpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows strips trailing spaces from file names")
+	}
+	repo := newWorkspaceRepo(t)
+	writeWorkspaceFile(t, repo, "logo.png ", pngBytes("spaced"))
+	writeWorkspaceFile(t, repo, "logo.png", pngBytes("sibling"))
+	st := newFakeStore()
+	st.sessions["ao-1"] = domain.SessionRecord{ID: "ao-1", Metadata: domain.SessionMetadata{WorkspacePath: repo}}
+	blob, err := (&Service{store: st}).GetWorkspaceFileBlob(context.Background(), "ao-1", "logo.png ", WorkspaceBlobAfter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(blob.Data) != pngBytes("spaced") || blob.MediaType != "image/png" {
+		t.Fatalf("blob = %q (%s), want the spaced file as image/png", blob.Data, blob.MediaType)
+	}
+}

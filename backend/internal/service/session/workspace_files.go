@@ -688,7 +688,8 @@ var workspaceImageMediaTypes = map[string]string{
 // workspaceImageMediaType reports the image media type for a path, or "" when
 // the extension is not a previewable image.
 func workspaceImageMediaType(rel string) string {
-	return workspaceImageMediaTypes[strings.ToLower(path.Ext(rel))]
+	// The name keeps its spaces; only the extension lookup ignores them.
+	return workspaceImageMediaTypes[strings.ToLower(strings.TrimSpace(path.Ext(rel)))]
 }
 
 // workspaceImageDetailMediaType reports the media type the diff viewer should
