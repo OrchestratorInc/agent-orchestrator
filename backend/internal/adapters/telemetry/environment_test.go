@@ -31,7 +31,6 @@ func TestDetectCI(t *testing.T) {
 		{name: "kubernetes", env: map[string]string{"KUBERNETES_SERVICE_HOST": "10.0.0.1"}, exists: none, wantContainer: true},
 		{name: "podman", env: map[string]string{"container": "podman"}, exists: none, wantContainer: true},
 		{name: "docker", exists: func(p string) bool { return p == "/.dockerenv" }, wantContainer: true},
-		{name: "systemd container (lxc, nspawn)", exists: func(p string) bool { return p == "/run/systemd/container" }, wantContainer: true},
 		{name: "ci in docker", env: map[string]string{"CI": "true"}, exists: func(p string) bool { return p == "/.dockerenv" }, wantCI: true, wantContainer: true},
 	}
 	for _, tc := range cases {

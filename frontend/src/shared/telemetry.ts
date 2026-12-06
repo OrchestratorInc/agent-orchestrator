@@ -65,8 +65,6 @@ export async function readTelemetryInstallContext(input: {
 	osVersion: string;
 	env: Record<string, string | undefined>;
 	exists: (file: string) => boolean;
-	/** Reads main/machine-id.ts's hash. Not called in a container, whose machine ID usually comes baked into a shared image. */
-	readMachineIdHash?: () => Promise<string | undefined>;
 }): Promise<TelemetryInstallContext> {
 	let state: { installSource?: unknown; installedAt?: unknown } = {};
 	if (input.stateDir) {
@@ -78,7 +76,6 @@ export async function readTelemetryInstallContext(input: {
 		}
 	}
 	const ci = detectCiEnvironment(input.env, input.exists);
-	const machineIdHash = ci.isContainer ? undefined : await input.readMachineIdHash?.();
 	const installedAt = installDay(typeof state.installedAt === "string" ? state.installedAt : undefined);
 	const osVersion = safeOsVersion(input.osVersion);
 	return {
@@ -88,8 +85,19 @@ export async function readTelemetryInstallContext(input: {
 		...(installedAt ? { installedAt } : {}),
 		isCi: ci.isCi,
 		isContainer: ci.isContainer,
-		...(machineIdHash ? { machineIdHash } : {}),
 	};
+}
+
+/**
+ * Adds main/machine-id.ts's hash to a bootstrap that will send. Called after
+ * buildTelemetryBootstrap so builds with telemetry off never run the lookup,
+ * and skipped in a container, whose machine ID usually comes baked into a
+ * shared image.
+ */
+export async function attachMachineIdHash(bootstrap: TelemetryBootstrap, readMachineIdHash: () => Promise<string | undefined>): Promise<void> {
+	if (!bootstrap.install || bootstrap.install.isContainer) return;
+	const machineIdHash = await readMachineIdHash();
+	if (machineIdHash) bootstrap.install.machineIdHash = machineIdHash;
 }
 
 /** Parses the comma-separated deny list. Never throws: an unusable entry is inert. */

@@ -162,7 +162,7 @@ var ciEnvVars = []string{
 // frontend/src/shared/install-environment.ts.
 func detectCI(getenv func(string) string, exists func(string) bool) (bool, bool) {
 	isContainer := getenv("KUBERNETES_SERVICE_HOST") != "" || getenv("container") != "" ||
-		exists("/.dockerenv") || exists("/run/.containerenv") || exists("/run/systemd/container")
+		exists("/.dockerenv") || exists("/run/.containerenv")
 	if v := strings.ToLower(strings.TrimSpace(getenv("CI"))); v != "" && v != "false" && v != "0" {
 		return true, isContainer
 	}

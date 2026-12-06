@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
 import {
+	attachMachineIdHash,
 	boundCloudUserId,
 	bootstrapDistinctId,
 	buildTelemetryBootstrap,
@@ -15,6 +16,7 @@ import {
 	parseDisabledEvents,
 	readTelemetryInstallContext,
 	rendererTelemetryEnabled,
+	type TelemetryBootstrap,
 } from "./telemetry";
 
 const tempDirs: string[] = [];
@@ -222,17 +224,20 @@ test("readTelemetryInstallContext reads app-state.json and sends only enum and d
 	expect((await readTelemetryInstallContext(base)).installSource).toBe("other");
 });
 
-test("readTelemetryInstallContext adds the machine hash outside containers only", async () => {
+test("attachMachineIdHash adds the hash outside containers only", async () => {
 	let reads = 0;
-	const readMachineIdHash = async () => {
+	const read = async () => {
 		reads++;
 		return "0123456789abcdef";
 	};
-	const base = { stateDir: null, arch: "arm64", osVersion: "15.1.2", env: {}, exists: () => false, readMachineIdHash };
-	expect((await readTelemetryInstallContext(base)).machineIdHash).toBe("0123456789abcdef");
+	const base = { distinctId: "d", installId: "i", appVersion: "1.0.0", platform: "darwin", disabledEvents: [], eventsEnabled: true, consentGeneration: 1 } as unknown as TelemetryBootstrap;
+	const host = { ...base, install: { arch: "arm64", installSource: "dmg", isCi: false, isContainer: false } } as TelemetryBootstrap;
+	await attachMachineIdHash(host, read);
+	expect(host.install?.machineIdHash).toBe("0123456789abcdef");
 	// A container's machine ID usually comes baked into a shared image.
-	const inContainer = await readTelemetryInstallContext({ ...base, env: { container: "podman" } });
-	expect(inContainer.machineIdHash).toBeUndefined();
+	const container = { ...base, install: { arch: "arm64", installSource: "dmg", isCi: false, isContainer: true } } as TelemetryBootstrap;
+	await attachMachineIdHash(container, read);
+	expect(container.install?.machineIdHash).toBeUndefined();
 	expect(reads).toBe(1);
 });
 

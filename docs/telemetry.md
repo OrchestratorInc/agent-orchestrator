@@ -275,9 +275,11 @@ Orchestrator.inc sends structured events in a few broad categories:
   AO Cloud account used on that computer, so those accounts can be linked to
   one machine. It exists so that test and scripted runs, which create many
   fresh installations on one computer, can be filtered out of install and
-  retention counts. It is not sent from containers, whose machine identifier
-  usually comes from a shared image, nor when the operating system provides no
-  machine identifier. The daemon looks it up in the background after it
+  retention counts. It is not sent from containers (including LXC and
+  systemd-nspawn, detected by `/run/systemd/container`; WSL still sends it),
+  whose machine identifier usually comes from a shared image, nor when the
+  operating system provides no machine identifier, nor from builds that send
+  no telemetry (the desktop app only looks it up once telemetry is on). The daemon looks it up in the background after it
   starts, so its first events can go without it
 - If you are signed in to AO Cloud: your AO Cloud user ID on every
   desktop and daemon event, and a PostHog person profile holding your email

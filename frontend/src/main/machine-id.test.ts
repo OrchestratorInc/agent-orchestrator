@@ -17,11 +17,19 @@ describe("machine id hash", () => {
 
 	it("reads Linux's machine-id file and never rejects", async () => {
 		const read = async (file: string) => {
-			if (file === "/etc/machine-id") throw new Error("missing");
+			if (file === "/etc/machine-id" || file === "/run/systemd/container") throw new Error("missing");
 			return "abc123\n";
 		};
 		const run = async () => "";
 		await expect(readMachineIdHash("linux", { run, read })).resolves.toBe(hashMachineId("abc123"));
 		await expect(readMachineIdHash("darwin", { run: async () => { throw new Error("no ioreg"); }, read })).resolves.toBeUndefined();
+	});
+
+	it("skips the hash in a systemd container but not under WSL", async () => {
+		const run = async () => "";
+		const host = (kind: string) => async (file: string) => (file === "/run/systemd/container" ? kind : "abc123\n");
+		await expect(readMachineIdHash("linux", { run, read: host("lxc\n") })).resolves.toBeUndefined();
+		await expect(readMachineIdHash("linux", { run, read: host("systemd-nspawn\n") })).resolves.toBeUndefined();
+		await expect(readMachineIdHash("linux", { run, read: host("wsl\n") })).resolves.toBe(hashMachineId("abc123"));
 	});
 });

@@ -50,6 +50,7 @@ async function readMachineId(platform: NodeJS.Platform, deps: Deps): Promise<str
 		const reg = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\reg.exe`;
 		return parseRegMachineGuid(await deps.run(reg, ["query", "HKLM\\SOFTWARE\\Microsoft\\Cryptography", "/v", "MachineGuid", "/reg:64"]));
 	}
+	if (await inSystemdContainer(deps.read)) return undefined;
 	for (const file of ["/etc/machine-id", "/var/lib/dbus/machine-id"]) {
 		try {
 			const id = (await deps.read(file)).trim();
@@ -59,6 +60,21 @@ async function readMachineId(platform: NodeJS.Platform, deps: Deps): Promise<str
 		}
 	}
 	return undefined;
+}
+
+/**
+ * True when /run/systemd/container names a container manager (lxc,
+ * systemd-nspawn, ...), which the env-var check misses for services. Its image
+ * ships one machine ID, so no hash. WSL is a real machine for this purpose.
+ * Only the hash looks at it; is_container is unchanged.
+ */
+export async function inSystemdContainer(read: Deps["read"]): Promise<boolean> {
+	try {
+		const kind = (await read("/run/systemd/container")).trim();
+		return kind !== "" && kind !== "wsl";
+	} catch {
+		return false;
+	}
 }
 
 let cached: Promise<string | undefined> | undefined;

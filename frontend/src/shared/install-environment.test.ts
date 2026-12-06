@@ -64,7 +64,6 @@ describe("detectCiEnvironment", () => {
 		expect(detectCiEnvironment({ CI: "false" }, none)).toEqual({ isCi: false, isContainer: false });
 		expect(detectCiEnvironment({ GITHUB_ACTIONS: "true" }, none)).toEqual({ isCi: true, isContainer: false });
 		expect(detectCiEnvironment({}, (f) => f === "/.dockerenv")).toEqual({ isCi: false, isContainer: true });
-		expect(detectCiEnvironment({}, (f) => f === "/run/systemd/container")).toEqual({ isCi: false, isContainer: true });
 		expect(detectCiEnvironment({ KUBERNETES_SERVICE_HOST: "10.0.0.1" }, none)).toEqual({ isCi: false, isContainer: true });
 		expect(detectCiEnvironment({ CI: "true" }, (f) => f === "/.dockerenv")).toEqual({ isCi: true, isContainer: true });
 	});
