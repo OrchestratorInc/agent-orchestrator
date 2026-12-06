@@ -7,8 +7,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -58,11 +56,11 @@ func hostFileBusy(error) bool { return false }
 
 // listHostProcesses lists the live chat hosts serving dataDir.
 func listHostProcesses(dataDir string) ([]hostProcess, error) {
-	out, err := aoprocess.Command("ps", "-A", "-ww", "-o", "pid=,etime=,command=").Output()
+	procs, err := processes()
 	if err != nil {
 		return nil, err
 	}
-	return parseHostProcesses(string(out), dataDir, os.Getpid(), processArgs), nil
+	return hostProcesses(procs, dataDir, os.Getpid(), processArgs), nil
 }
 
 // stopHostTree stops a host that cannot be asked to stop, and the providers it
@@ -71,18 +69,14 @@ func stopHostTree(pid int) error {
 	if pid <= 1 {
 		return nil
 	}
-	out, err := aoprocess.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+	procs, err := processes()
 	if err != nil {
 		return err
 	}
 	var providers []int
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 2 || fields[1] != strconv.Itoa(pid) {
-			continue
-		}
-		if child, err := strconv.Atoi(fields[0]); err == nil && child > 1 {
-			providers = append(providers, child)
+	for _, p := range procs {
+		if p.ppid == pid && p.pid > 1 {
+			providers = append(providers, p.pid)
 		}
 	}
 	// Kill the host before its provider: a host whose provider exits removes

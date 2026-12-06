@@ -7,7 +7,18 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
+
+// processes lists the process table. ps is part of every macOS install.
+func processes() ([]process, error) {
+	out, err := aoprocess.Command("ps", "-A", "-o", "pid=,ppid=,etime=").Output()
+	if err != nil {
+		return nil, err
+	}
+	return parsePS(string(out)), nil
+}
 
 // processArgs reads pid's arguments with their boundaries. kern.procargs2 is
 // argc, the executable path padded with NULs, then NUL-separated arguments.

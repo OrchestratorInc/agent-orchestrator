@@ -509,13 +509,6 @@ func Reconcile(ctx context.Context, dataDir string, keep map[string]struct{}) er
 // starting, before it takes its launch lock.
 var orphanHostMinAge = startupTimeout
 
-// hostProcess is a live chat host found in the process table.
-type hostProcess struct {
-	pid       int
-	sessionID string
-	age       time.Duration
-}
-
 // stopOrphanHosts stops the live chat hosts serving dataDir that neither the
 // descriptor nor the launch lock of their session names, for sessionID or, when
 // it is "", for every session. Such a host lost its descriptor, or another host
@@ -554,72 +547,6 @@ func namesHost(dataDir, sessionID string, pid int) bool {
 		return !errors.Is(err, os.ErrNotExist)
 	}
 	return strings.TrimSpace(string(owner)) == strconv.Itoa(pid)
-}
-
-// parseHostProcesses reads `ps -o pid=,etime=,command=` output for the chat
-// hosts serving dataDir, reading each candidate's arguments with args.
-func parseHostProcesses(ps, dataDir string, self int, args func(pid int) ([]string, error)) []hostProcess {
-	exe, _ := os.Executable()
-	var hosts []hostProcess
-	for _, line := range strings.Split(ps, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 3 || !strings.Contains(line, "chat-host") {
-			continue
-		}
-		pid, err := strconv.Atoi(fields[0])
-		if err != nil || pid <= 1 || pid == self {
-			continue
-		}
-		// ps joins arguments with spaces, so match them with their boundaries.
-		argv, err := args(pid)
-		if err != nil {
-			continue
-		}
-		if sessionID, ok := hostSessionID(argv, dataDir, filepath.Base(exe)); ok {
-			hosts = append(hosts, hostProcess{pid: pid, sessionID: sessionID, age: parseElapsed(fields[1])})
-		}
-	}
-	return hosts
-}
-
-// hostSessionID returns the session of a chat host serving dataDir: the
-// packaged `ao-chat-host <session> <data dir>`, or `chat-host` run as a
-// subcommand of an executable named like this one.
-func hostSessionID(argv []string, dataDir, self string) (string, bool) {
-	switch {
-	case len(argv) > 0 && strings.TrimSuffix(filepath.Base(argv[0]), ".exe") == "ao-chat-host":
-		argv = argv[1:]
-	case len(argv) > 1 && argv[1] == "chat-host" && filepath.Base(argv[0]) == self:
-		argv = argv[2:]
-	default:
-		return "", false
-	}
-	if len(argv) < 2 || argv[0] == "" || argv[1] != dataDir {
-		return "", false
-	}
-	return argv[0], true
-}
-
-// parseElapsed reads ps's `[[dd-]hh:]mm:ss` elapsed time. Anything else reads
-// as zero, which spares the host.
-func parseElapsed(s string) time.Duration {
-	days := 0
-	if d, rest, ok := strings.Cut(s, "-"); ok {
-		n, err := strconv.Atoi(d)
-		if err != nil {
-			return 0
-		}
-		days, s = n, rest
-	}
-	seconds := 0
-	for _, part := range strings.Split(s, ":") {
-		n, err := strconv.Atoi(part)
-		if err != nil {
-			return 0
-		}
-		seconds = seconds*60 + n
-	}
-	return time.Duration(days*86400+seconds) * time.Second
 }
 
 func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, error) {

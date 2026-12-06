@@ -4,11 +4,8 @@ package persistenthost
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -95,52 +92,6 @@ func TestReconcileStopsHostsWhenChatHostsDirIsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	awaitGone(t, host, provider)
-}
-
-func TestParseHostProcesses(t *testing.T) {
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	const data = "/Users/me/.ao/data"
-	processes := []struct {
-		pid     int
-		elapsed string
-		argv    []string
-	}{
-		{101, "1-02:03:04", []string{"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao-chat-host", "s-1", data, "/w", "--", "codex", "app-server"}},
-		{102, "05:07", []string{exe, "chat-host", "s-2", data, "/w", "acp", "fp", "--", "node", "agent.js"}},
-		// Not hosts of data: arguments that only look like a host's, another
-		// executable's subcommand, and a data dir that only begins with data,
-		// which ps prints the same as data followed by another argument.
-		{103, "00:09", []string{"/usr/bin/python3", "tool.py", "chat-host", "s-3", data, "/w"}},
-		{104, "00:09", []string{"/usr/local/bin/other", "chat-host", "s-4", data, "/w"}},
-		{105, "00:09", []string{"/usr/local/bin/ao-chat-host", "s-5", data + " other", "/w", "--", "codex"}},
-		// This process, and pid 1.
-		{106, "00:09", []string{"/usr/local/bin/ao-chat-host", "s-6", data, "/w", "--", "codex"}},
-		{1, "99:00", []string{"/usr/local/bin/ao-chat-host", "s-7", data, "/w", "--", "codex"}},
-	}
-	var ps strings.Builder
-	argv := map[int][]string{}
-	for _, p := range processes {
-		_, _ = fmt.Fprintf(&ps, "%5d %10s %s\n", p.pid, p.elapsed, strings.Join(p.argv, " "))
-		argv[p.pid] = p.argv
-	}
-	ps.WriteString("  107      00:09 /bin/zsh -c sleep 5\n")
-
-	got := parseHostProcesses(ps.String(), data, 106, func(pid int) ([]string, error) {
-		if args, ok := argv[pid]; ok {
-			return args, nil
-		}
-		return nil, os.ErrNotExist
-	})
-	want := []hostProcess{
-		{pid: 101, sessionID: "s-1", age: 26*time.Hour + 3*time.Minute + 4*time.Second},
-		{pid: 102, sessionID: "s-2", age: 5*time.Minute + 7*time.Second},
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("hosts = %+v, want %+v", got, want)
-	}
 }
 
 func withoutOrphanGrace(t *testing.T) {
