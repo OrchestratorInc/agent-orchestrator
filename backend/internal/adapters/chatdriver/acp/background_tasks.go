@@ -24,10 +24,10 @@ func (c *conversation) BackgroundTasks(ctx context.Context) ([]ports.ChatBackgro
 	}
 	if c.backgroundTasks != nil {
 		tasks, err := c.backgroundTasks(ctx, c.conn, acpsdk.SessionId(id))
-		if err == nil {
+		if err == nil && c.announcedSubagents != nil {
 			// Announced subagents are in no native inventory: their runs are
-			// only observed.
-			tasks = append(tasks, c.announcedBackgroundTasks(time.Now())...)
+			// only observed, so the merged reading is partial, even with none.
+			return append(tasks, c.announcedBackgroundTasks(time.Now())...), ports.ErrBackgroundTasksPartial
 		}
 		if !errors.Is(err, ports.ErrBackgroundTasksUnsupported) {
 			return tasks, err
