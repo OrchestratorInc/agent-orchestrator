@@ -171,7 +171,7 @@ func TestServeEnvTelemetry(t *testing.T) {
 	previousKey := servePostHogKey
 	servePostHogKey = "phc_test"
 	t.Cleanup(func() { servePostHogKey = previousKey })
-	t.Setenv("AO_TELEMETRY_CI", "0")
+	t.Setenv("AO_TELEMETRY_REMOTE", "posthog")
 	cases := []struct {
 		name       string
 		base       []string

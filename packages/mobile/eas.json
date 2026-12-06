@@ -25,7 +25,7 @@
 		},
 		"production": {
 			"environment": "production",
-			"env": { "SENTRY_DISABLE_AUTO_UPLOAD": "true", "EXPO_PUBLIC_AO_OFFICIAL_BUILD": "true" },
+			"env": { "SENTRY_DISABLE_AUTO_UPLOAD": "true" },
 			"autoIncrement": true,
 			"channel": "production"
 		}

@@ -1,3 +1,5 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { setMobileSentryConsent } from "../sentry";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -62,4 +64,23 @@ it("does not initialize an exporter on a simulator", async () => {
 	expect(initMobileTelemetry()).toBeNull();
 	expect(mocks.construct).not.toHaveBeenCalled();
 	vi.restoreAllMocks();
+});
+
+
+it.each([false, true])("restores crash reporting consent without PostHog (opted out: %s)", async (optedOut) => {
+	vi.mocked(AsyncStorage.getItem).mockResolvedValueOnce(optedOut ? "1" : null);
+	const { initMobileTelemetry, loadMobileOptOut, mobileErrorReportingEnabled } = await import("./runtime");
+	expect(initMobileTelemetry()).toBeNull();
+	expect(mobileErrorReportingEnabled()).toBe(true);
+	await loadMobileOptOut();
+	expect(setMobileSentryConsent).toHaveBeenCalledWith(!optedOut);
+	expect(mocks.construct).not.toHaveBeenCalled();
+});
+
+it("retains the development opt-out for crash reporting", async () => {
+	vi.stubGlobal("__DEV__", true);
+	const { loadMobileOptOut, mobileErrorReportingEnabled } = await import("./runtime");
+	expect(mobileErrorReportingEnabled()).toBe(false);
+	await loadMobileOptOut();
+	expect(setMobileSentryConsent).not.toHaveBeenCalled();
 });

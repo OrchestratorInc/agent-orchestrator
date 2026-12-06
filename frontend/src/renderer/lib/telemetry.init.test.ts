@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // initTelemetry memoizes its result in a module-scoped promise, so each test
 // resets the module registry and re-mocks the heavy boundaries (posthog, the
@@ -27,10 +27,12 @@ function mockPosthog() {
 	}));
 }
 
+beforeEach(() => vi.stubEnv("VITE_AO_POSTHOG_KEY", "phc_test"));
+afterEach(() => vi.unstubAllEnvs());
+
 describe("initTelemetry recovery", () => {
 	beforeEach(() => {
 		vi.resetModules();
-		vi.stubEnv("VITE_AO_POSTHOG_KEY", "phc_test");
 		vi.clearAllMocks();
 	});
 

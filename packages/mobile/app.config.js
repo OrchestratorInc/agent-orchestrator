@@ -24,10 +24,14 @@
 const fs = require("fs");
 const path = require("path");
 
-// EAS production covers store and TestFlight binaries. Its production
-// environment supplies EXPO_PUBLIC_POSTHOG_KEY without a source fallback.
-if (process.env.EAS_BUILD_PROFILE === "production" && !process.env.EXPO_PUBLIC_POSTHOG_KEY?.trim()) {
-	throw new Error("EXPO_PUBLIC_POSTHOG_KEY is required in the EAS production environment");
+// Production builds and the documented OTA command require both bundled values.
+if (process.env.EAS_BUILD_PROFILE === "production" || process.env.AO_MOBILE_PRODUCTION_UPDATE === "1") {
+	if (!process.env.EXPO_PUBLIC_POSTHOG_KEY?.trim()) {
+		throw new Error("EXPO_PUBLIC_POSTHOG_KEY is required in the EAS production environment");
+	}
+	if (process.env.EXPO_PUBLIC_AO_OFFICIAL_BUILD !== "true") {
+		throw new Error("EXPO_PUBLIC_AO_OFFICIAL_BUILD=true is required in the EAS production environment");
+	}
 }
 
 const target = path.join(__dirname, "google-services.json");

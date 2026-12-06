@@ -12,21 +12,33 @@ it("has no source key or official stamp", async () => {
 	expect(config.MOBILE_POSTHOG_KEY).toBe("");
 	expect(config.MOBILE_OFFICIAL_BUILD).toBe(false);
 });
-it("marks only the store and TestFlight production profile official", () => {
+it("selects production environment for store and TestFlight builds", () => {
 	const config = JSON.parse(readFileSync(resolve("eas.json"), "utf8"));
 	expect(config.build.production.environment).toBe("production");
-	expect(config.build.production.env.EXPO_PUBLIC_AO_OFFICIAL_BUILD).toBe("true");
+	expect(config.build.production.env.EXPO_PUBLIC_AO_OFFICIAL_BUILD).toBeUndefined();
 	for (const profile of ["development", "preview"]) {
 		expect(config.build[profile].env.EXPO_PUBLIC_AO_OFFICIAL_BUILD).toBeUndefined();
 		expect(config.build[profile].env.EXPO_PUBLIC_POSTHOG_KEY).toBeUndefined();
 	}
 });
-it("refuses production without a key while allowing source config evaluation", () => {
-	const script = `require(${JSON.stringify(resolve("app.config.js"))})({ config: {} })`;
-	const run = (profile: string, key: string) => spawnSync(process.execPath, ["-e", script], {
-		env: { ...process.env, EAS_BUILD_PROFILE: profile, EXPO_PUBLIC_POSTHOG_KEY: key, GOOGLE_SERVICES_JSON: "" },
-	});
-	expect(run("production", "").status).not.toBe(0);
-	expect(run("production", "phc_test").status).toBe(0);
-	expect(run("development", "").status).toBe(0);
-});
+it.each([{ EAS_BUILD_PROFILE: "production" }, { AO_MOBILE_PRODUCTION_UPDATE: "1" }])(
+	"requires both inputs for a production export (%j)",
+	(selection) => {
+		const script = `require(${JSON.stringify(resolve("app.config.js"))})({ config: {} })`;
+		const run = (key: string, official: string, production = true) => spawnSync(process.execPath, ["-e", script], {
+			env: {
+				...process.env,
+				EAS_BUILD_PROFILE: "preview",
+				AO_MOBILE_PRODUCTION_UPDATE: "",
+				...(production ? selection : {}),
+				EXPO_PUBLIC_POSTHOG_KEY: key,
+				EXPO_PUBLIC_AO_OFFICIAL_BUILD: official,
+				GOOGLE_SERVICES_JSON: "",
+			},
+		});
+		expect(run("", "true").stderr.toString()).toContain("EXPO_PUBLIC_POSTHOG_KEY is required");
+		expect(run("phc_test", "").stderr.toString()).toContain("EXPO_PUBLIC_AO_OFFICIAL_BUILD=true is required");
+		expect(run("phc_test", "true").status).toBe(0);
+		expect(run("", "", false).status).toBe(0);
+	},
+);

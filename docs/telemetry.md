@@ -17,8 +17,10 @@ either choice off or an environment setting disables it. Both can be turned
 off at any time in Settings > General > Privacy. A packaged desktop release
 also enables telemetry for the daemon it starts.
 Source checkouts, locally packaged builds, repo-built Docker images and forks
-have no default PostHog key and send no product telemetry. A version number
-alone does not make a release build. Sentry retains its separate policy below.
+have no default PostHog key and send no product telemetry by default. Supplying
+`VITE_AO_POSTHOG_KEY` when packaging desktop enables automatic export outside CI
+and containers, subject to the existing opt-out. A version number alone does not
+make a release build. Sentry retains its separate policy below.
 
 ## Release-only product analytics
 
@@ -27,16 +29,17 @@ PostHog key from the `AO_RELEASE_POSTHOG_KEY` repository variable.
 It sets `VITE_AO_POSTHOG_KEY` and `VITE_AO_OFFICIAL_BUILD=true` for Electron
 main and renderer, and links `cli.servePostHogKey` and `cli.officialBuild=true`
 into the bundled daemon and CLI. The arm64 host release uses the same injection.
-Release jobs fail if the key is missing, and verify it exists in compiled output.
+Release jobs for refs with release telemetry support require the key and verify
+it in compiled output. Older refs can still build their historical artifacts.
 The legacy npm binary build script supports the same release ldflags; it does
 not publish anything or enable analytics without the supplied key.
 
 Every official PostHog event carries `official_build: true`. Desktop and daemon
 `version_channel` is `stable`, `nightly` or `rc` (`-rc.N`). Mobile store and
 TestFlight binaries use the EAS `production` profile, which selects the production
-EAS environment for `EXPO_PUBLIC_POSTHOG_KEY` and sets
-`EXPO_PUBLIC_AO_OFFICIAL_BUILD=true`. Configure that public key in EAS before
-building or publishing a production update. Development, preview and simulator
+EAS environment. Set both `EXPO_PUBLIC_POSTHOG_KEY` and
+`EXPO_PUBLIC_AO_OFFICIAL_BUILD=true` in that environment before building or
+publishing a production update. Development, preview and simulator
 builds do not export. No source fallback key is included.
 
 Official desktop, daemon and CLI builds suppress automatic PostHog export in
