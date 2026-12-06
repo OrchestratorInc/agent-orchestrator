@@ -5476,14 +5476,14 @@ func (m *Manager) ReconcileOrphanedPtyHosts(ctx context.Context) error {
 		if err == nil {
 			err = errors.New("incomplete scan")
 		}
-		return fmt.Errorf("reconcile orphaned pty-hosts: scan: %w", err)
+		return errors.Errorf("reconcile orphaned pty-hosts: scan: %w", err)
 	}
 	if len(entries) == 0 {
 		return nil
 	}
 	recs, err := m.store.ListAllSessions(ctx)
 	if err != nil {
-		return fmt.Errorf("reconcile orphaned pty-hosts: list sessions: %w", err)
+		return errors.Errorf("reconcile orphaned pty-hosts: list sessions: %w", err)
 	}
 
 	// Keep handles of every non-terminated session plus its reviewer pane,
