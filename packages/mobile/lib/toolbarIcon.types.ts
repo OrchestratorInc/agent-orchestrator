@@ -57,6 +57,7 @@ export const materialDrawableNames = [
 	"host",
 	"keep",
 	"keep_off",
+	"keyboard",
 	"language",
 	"laptop",
 	"lightbulb",

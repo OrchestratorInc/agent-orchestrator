@@ -49,10 +49,17 @@ export type BrowserControls = {
 	onNewTab(): void;
 	onSelectTab(tabId: string): void;
 	onCloseTab(tabId: string): void;
+	/**
+	 * Opens the phone's keyboard to type into whatever the page has focused.
+	 * Offered only while the host doesn't say which field has focus; with it,
+	 * tapping a field opens the keyboard by itself.
+	 */
+	onKeyboard?(): void;
 };
 
 const forwardSymbol = { ios: "chevron.forward", android: "arrow_forward" } as const;
 const tabsSymbol = { ios: "square.on.square", android: "tab" } as const;
+const keyboardSymbol = { ios: "keyboard", android: "keyboard" } as const;
 
 /** What a tab is called in the tab list: its page's title, else its address. */
 export function browserTabLabel(tab: BrowserTab): string {
@@ -98,6 +105,10 @@ export function browserToolbar(controls: BrowserControls): ReactElement {
 				disabled={!enabled}
 				onPress={loading ? controls.onStop : controls.onReload}
 			/>
+			{controls.onKeyboard ? <>
+				<Stack.Toolbar.Spacer width={space.md} />
+				<Stack.Toolbar.Button icon={toolbarIcon(keyboardSymbol)} accessibilityLabel="Type into the page" tintColor={tint(!enabled)} disabled={!enabled} onPress={controls.onKeyboard} />
+			</> : null}
 			<Stack.Toolbar.Spacer width={space.md} />
 			<Stack.Toolbar.Menu
 				icon={toolbarIcon(tabsSymbol)}
@@ -129,6 +140,7 @@ export function browserMenu(controls: BrowserControls): ReactElement {
 					{loading ? "Stop loading" : "Reload"}
 				</Stack.Toolbar.MenuAction>
 			</Stack.Toolbar.Menu>
+			{controls.onKeyboard ? <Stack.Toolbar.MenuAction icon="keyboard" disabled={!enabled} onPress={controls.onKeyboard}>Type into the page</Stack.Toolbar.MenuAction> : null}
 			{tabActions(controls)}
 			{tabList(controls)}
 		</Stack.Toolbar.Menu>

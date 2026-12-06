@@ -231,7 +231,7 @@ describe("browser live transport", () => {
 		FakeWebSocket.instance.onmessage?.({ data: JSON.stringify({ type: "state", payload: state }) });
 		await Promise.resolve();
 		// This desktop predates control and focus reporting.
-		expect(onState).toHaveBeenCalledWith({ ...state, control: "none", focusedEditable: null });
+		expect(onState).toHaveBeenCalledWith({ ...state, control: "none", focusedEditable: null, focusReported: false });
 	});
 
 	it("reports every message as alive, and the daemon's heartbeat as one", async () => {
