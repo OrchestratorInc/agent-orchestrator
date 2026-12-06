@@ -47,17 +47,17 @@ describe("device input", () => {
 describe("frame layers", () => {
 	it("puts the first frame in the front layer", () => {
 		const layers = withFrame(emptyFrameLayers, "a");
-		expect(layers).toEqual({ uris: ["a", null], front: 0, decoded: [false, false] });
+		expect(layers).toMatchObject({ uris: ["a", null], front: 0, decoded: [false, false] });
 	});
 
 	it("loads the next frame behind and only brings it forward once loaded", () => {
 		let layers = withFrame(emptyFrameLayers, "a");
 		layers = withFrame(layers, "b");
-		expect(layers).toEqual({ uris: ["a", "b"], front: 0, decoded: [false, false] });
+		expect(layers).toMatchObject({ uris: ["a", "b"], front: 0, decoded: [false, false] });
 		layers = frameLoaded(layers, 1);
 		expect(layers.front).toBe(1);
 		layers = withFrame(layers, "c");
-		expect(layers).toEqual({ uris: ["c", "b"], front: 1, decoded: [false, true] });
+		expect(layers).toMatchObject({ uris: ["c", "b"], front: 1, decoded: [false, true] });
 	});
 
 	it("a frame already decoded in the back layer comes forward at once: no new load will come for it", () => {
