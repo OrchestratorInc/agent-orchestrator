@@ -7,7 +7,7 @@ name: Desktop build artifacts
 # (linux-arm64-host.yml), uploads each as a short-lived run
 # artifact, and emits a digests.json artifact (a flat JSON object mapping
 # each artifact filename to its sha256 hex string) that the conductor reads
-# to verify hashes before signing. Creates no release.
+# to verify hashes before signing. Creates no release, references no secrets.
 # macOS output is intentionally UNSIGNED: forge.config.ts only activates
 # osxSign/osxNotarize when the Apple env vars are present, and this workflow
 # never sets them (no macos-signing-setup). The conductor signs downstream.
@@ -101,7 +101,7 @@ jobs:
       - name: Configure release telemetry
         shell: bash
         env:
-          RELEASE_POSTHOG_KEY: ${{ secrets.AO_RELEASE_POSTHOG_KEY || vars.AO_RELEASE_POSTHOG_KEY }}
+          RELEASE_POSTHOG_KEY: ${{ vars.AO_RELEASE_POSTHOG_KEY }}
         run: |
           if [ -z "${RELEASE_POSTHOG_KEY//[[:space:]]/}" ]; then
             echo "::error::AO_RELEASE_POSTHOG_KEY is required for release artifacts." >&2
@@ -279,8 +279,6 @@ jobs:
   # Not in the matrix: Linux arm64 has no desktop app, only the headless host package.
   host-linux-arm64:
     uses: ./.github/workflows/linux-arm64-host.yml
-    secrets:
-      AO_RELEASE_POSTHOG_KEY: ${{ secrets.AO_RELEASE_POSTHOG_KEY }}
     with:
       ref: ${{ inputs.ref }}
       version: ${{ inputs.version }}

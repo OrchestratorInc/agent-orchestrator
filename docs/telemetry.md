@@ -23,7 +23,7 @@ alone does not make a release build. Sentry retains its separate policy below.
 ## Release-only product analytics
 
 The stable, nightly and RC release pipeline injects the existing project's
-PostHog key from the `AO_RELEASE_POSTHOG_KEY` repository secret or variable.
+PostHog key from the `AO_RELEASE_POSTHOG_KEY` repository variable.
 It sets `VITE_AO_POSTHOG_KEY` and `VITE_AO_OFFICIAL_BUILD=true` for Electron
 main and renderer, and links `cli.servePostHogKey` and `cli.officialBuild=true`
 into the bundled daemon and CLI. The arm64 host release uses the same injection.

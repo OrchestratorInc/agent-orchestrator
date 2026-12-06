@@ -6,9 +6,6 @@ name: Linux arm64 host package
 
 on:
   workflow_call:
-    secrets:
-      AO_RELEASE_POSTHOG_KEY:
-        required: false
     inputs:
       ref:
         type: string
@@ -86,7 +83,7 @@ jobs:
       - name: Configure release telemetry
         if: inputs.version != ''
         env:
-          RELEASE_POSTHOG_KEY: ${{ secrets.AO_RELEASE_POSTHOG_KEY || vars.AO_RELEASE_POSTHOG_KEY }}
+          RELEASE_POSTHOG_KEY: ${{ vars.AO_RELEASE_POSTHOG_KEY }}
         run: |
           if [ -z "${RELEASE_POSTHOG_KEY//[[:space:]]/}" ]; then
             echo "::error::AO_RELEASE_POSTHOG_KEY is required for release artifacts." >&2
