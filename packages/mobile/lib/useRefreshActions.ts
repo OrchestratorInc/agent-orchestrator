@@ -67,6 +67,12 @@ export function useRefreshActions(refresh: () => Promise<unknown>, options: Refr
 		latestScope.current = scope;
 		latestHold.current = options.pullHoldMs ?? PULL_HOLD_MS;
 	});
+	// Leaving a board ends its pull's spinner for good: coming back must not
+	// bring it back. The refresh keeps running, and still shows as a retry on
+	// that board if it outlives its hold.
+	useLayoutEffect(() => {
+		setPulling((current) => (current && current.scope !== scope ? null : current));
+	}, [scope]);
 	const track = useCallback((key: string, delta: number) => {
 		setPending((previous) => {
 			const count = (previous[key] ?? 0) + delta;

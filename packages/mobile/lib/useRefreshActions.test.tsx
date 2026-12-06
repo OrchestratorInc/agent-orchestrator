@@ -107,7 +107,7 @@ it("drops a pull's spinner when the board changes, and does not bring it back", 
 	act(() => { renderer!.update(<Probe refresh={refresh} options={{ scope: "mac-mini" }} />); });
 	expect(actions.refreshing).toBe(false);
 	act(() => { renderer!.update(<Probe refresh={refresh} options={{ scope: "macbook" }} />); });
-	expect(actions.refreshing).toBe(true);
+	expect(actions.refreshing).toBe(false);
 	await act(async () => { answers[0](); await pull; });
 	expect(actions.refreshing).toBe(false);
 	// A pull on the other board afterwards is its own.
