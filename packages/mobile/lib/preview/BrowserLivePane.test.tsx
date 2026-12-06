@@ -383,6 +383,18 @@ describe("an about:blank page", () => {
 		expect(nodes("Image")).toHaveLength(1);
 	});
 
+	it("stops waiting when another tab is picked before the page opens", async () => {
+		const tabA = { id: "a", title: "", url: "about:blank", active: true };
+		const tabB = { id: "b", title: "", url: "about:blank", active: false };
+		await render();
+		await open({ ...page, url: "about:blank", title: "", tabs: [tabA, tabB] });
+		await showFrame();
+		await act(async () => nodes("OpenURLPrompt")[0].props.onSubmit("wikipedia.org"));
+		expect(nodes("EmptyState")[0]?.props.busy).toBe(true);
+		await open({ ...page, url: "about:blank", title: "", tabs: [{ ...tabA, active: false }, { ...tabB, active: true }] });
+		expect(nodes("EmptyState")[0]?.props.title).toBe("Nothing is open in the desktop browser yet");
+	});
+
 	it("offers Open URL again when the host never navigates", async () => {
 		vi.useFakeTimers();
 		try {

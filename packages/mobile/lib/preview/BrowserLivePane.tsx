@@ -136,16 +136,18 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	// An Open URL sent from a blank tab: the frame showing when it went. The host
 	// reports nothing for a moment, then the new URL over the blank page's frame,
 	// so the pane waits for both a new URL and a new frame rather than offering
-	// Open URL again or showing that white frame.
-	const [openingFrom, setOpeningFrom] = useState<string | null>();
+	// Open URL again or showing that white frame. It belongs to the tab it was
+	// sent from: another tab picked meanwhile shows as it is.
+	const activeTabId = page?.tabs.find((tab) => tab.active)?.id;
+	const [openingFrom, setOpeningFrom] = useState<{ frame: string | null; tab: string | undefined }>();
 	const opening = openingFrom !== undefined;
 	useEffect(() => {
 		if (openingFrom === undefined) return;
-		if (!blankURL && frameURI !== openingFrom) { setOpeningFrom(undefined); return; }
+		if (activeTabId !== openingFrom.tab || (!blankURL && frameURI !== openingFrom.frame)) { setOpeningFrom(undefined); return; }
 		// A navigation the host never makes ends in the empty state again.
 		const timer = setTimeout(() => setOpeningFrom(undefined), OPENING_TIMEOUT_MS);
 		return () => clearTimeout(timer);
-	}, [blankURL, frameURI, openingFrom]);
+	}, [activeTabId, blankURL, frameURI, openingFrom]);
 
 	// The last frame is kept only for the session that drew it.
 	const frameSession = useRef(sessionID);
@@ -259,9 +261,9 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const navigate = useCallback((action: NavigateAction) => send({ type: "navigate", payload: { action } }), [send]);
 	const [prompting, setPrompting] = useState(false);
 	const openURL = useCallback((url: string) => {
-		if (blankURL) setOpeningFrom(frameURI ?? null);
+		if (blankURL) setOpeningFrom({ frame: frameURI ?? null, tab: activeTabId });
 		send({ type: "navigate", payload: { action: "open", url } });
-	}, [blankURL, frameURI, send]);
+	}, [activeTabId, blankURL, frameURI, send]);
 	const closePrompt = useCallback(() => setPrompting(false), []);
 
 	// Each state message carries a new tab list, so it is compared by content
