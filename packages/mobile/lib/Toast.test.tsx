@@ -8,7 +8,6 @@ const fixtures = vi.hoisted(() => ({
 	announce: vi.fn(),
 	reduceMotion: false,
 	showSnackbar: vi.fn(),
-	hostMounts: 0,
 }));
 vi.mock("react-native", async () => {
 	const React = await import("react");
@@ -38,7 +37,6 @@ vi.mock("@expo/ui/jetpack-compose", async () => {
 		Host: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("ComposeHost", props, children),
 		SnackbarHost: ({ ref }: { ref?: Ref<unknown> }) => {
 			useImperativeHandle(ref, () => ({ showSnackbar: fixtures.showSnackbar }));
-			React.useEffect(() => { fixtures.hostMounts++; }, []);
 			return React.createElement("SnackbarHost");
 		},
 	};
@@ -189,69 +187,35 @@ describe("ToastHost on Android", () => {
 		expect(anchor().props.pointerEvents).toBe("none");
 	});
 
-	it("shows a persistent message as an indefinite snackbar with its close button", async () => {
-		fixtures.showSnackbar.mockReturnValueOnce(new Promise(() => {}));
-		render(<Screen android />);
-		act(() => toast.show("Pick it again.", { persistent: true }));
-		expect(fixtures.showSnackbar).toHaveBeenCalledExactlyOnceWith({ message: "Pick it again.", duration: "indefinite", withDismissAction: true });
-	});
+	// On a device the snackbar's close button took a tap as a long press (a
+	// "Dismiss" tooltip) and never closed, so a persistent message is drawn by
+	// React Native, with a close button that is a plain press.
+	const notice = () => renderer!.root.findAll((node) => node.props.testID === "toast-persistent" && typeof node.type === "string")[0];
+	const anchorView = () => renderer!.root.findAllByType("View" as never)[0];
 
-	// Compose can't take down a snackbar it shows: a persistent one cleared by
-	// the app (it no longer applies) is removed by remounting its host.
-	it("takes down a persistent snackbar the app clears, and frees the touches", async () => {
-		fixtures.showSnackbar.mockReturnValueOnce(new Promise(() => {}));
+	it("draws a persistent message itself, not as a snackbar, and its X closes it", () => {
 		render(<Screen android />);
-		const mounts = fixtures.hostMounts;
 		act(() => toast.show("Pick it again.", { persistent: true }));
-		const anchor = () => renderer!.root.findByType("View" as never);
-		expect(anchor().props.pointerEvents).toBe("box-none");
-		act(() => toast.hide(toast.current!.id));
-		expect(fixtures.hostMounts).toBe(mounts + 1);
-		expect(anchor().props.pointerEvents).toBe("none");
-	});
-
-	// Expo's native view resolves a disposed snackbar's promise ("dismissed"):
-	// that late answer from the old host must not count against the new one's.
-	it("ignores a completion from the host it remounted", async () => {
-		let settleOld!: (result: string) => void;
-		fixtures.showSnackbar.mockReturnValueOnce(new Promise((resolve) => { settleOld = resolve; })).mockReturnValueOnce(new Promise(() => {}));
-		render(<Screen android />);
-		const anchor = () => renderer!.root.findByType("View" as never);
-		act(() => toast.show("Pick it again.", { persistent: true }));
-		act(() => toast.hide(toast.current!.id));
-		act(() => toast.show("Pick it again, b.txt.", { persistent: true }));
-		await act(async () => settleOld("dismissed"));
-		expect(anchor().props.pointerEvents).toBe("box-none");
-		expect(toast.current?.text).toBe("Pick it again, b.txt.");
-	});
-
-	it("keeps a persistent snackbar when only a newer message behind it ends", async () => {
-		let finishNewer!: (result: string) => void;
-		fixtures.showSnackbar.mockReturnValueOnce(new Promise(() => {})).mockReturnValueOnce(new Promise((resolve) => { finishNewer = resolve; }));
-		render(<Screen android />);
-		const mounts = fixtures.hostMounts;
-		act(() => toast.show("Pick it again.", { persistent: true }));
-		act(() => toast.show("Saved."));
-		await act(async () => finishNewer("dismissed"));
-		expect(fixtures.hostMounts).toBe(mounts);
-	});
-
-	// The person tapping the snackbar's X: Expo's SnackbarHost has no dismiss
-	// callback; its showSnackbar promise settles with "dismissed" (the same as a
-	// timeout, which a persistent snackbar never has).
-	it("closes a persistent snackbar from its X: hidden, touches freed, no remount", async () => {
-		let close!: (result: string) => void;
-		fixtures.showSnackbar.mockReturnValueOnce(new Promise((resolve) => { close = resolve; }));
-		render(<Screen android />);
-		const mounts = fixtures.hostMounts;
-		const anchor = () => renderer!.root.findByType("View" as never);
-		act(() => toast.show("Pick it again.", { persistent: true }));
-		expect(fixtures.showSnackbar).toHaveBeenLastCalledWith({ message: "Pick it again.", duration: "indefinite", withDismissAction: true });
-		expect(anchor().props.pointerEvents).toBe("box-none");
-		await act(async () => close("dismissed"));
+		expect(fixtures.showSnackbar).not.toHaveBeenCalled();
+		expect(notice()).toBeDefined();
+		expect(fixtures.announce).toHaveBeenCalledWith("Pick it again.");
+		expect(anchorView().props.pointerEvents).toBe("box-none");
+		act(() => { vi.advanceTimersByTime(120_000); });
+		expect(notice()).toBeDefined();
+		const close = renderer!.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Dismiss")!;
+		expect(close.props.accessibilityRole).toBe("button");
+		act(() => close.props.onPress());
 		expect(toast.current).toBeUndefined();
-		expect(anchor().props.pointerEvents).toBe("none");
-		expect(fixtures.hostMounts).toBe(mounts);
+		expect(notice()).toBeUndefined();
+		expect(anchorView().props.pointerEvents).toBe("none");
+	});
+
+	it("takes a persistent message down the moment the app clears it", () => {
+		render(<Screen android />);
+		act(() => toast.show("Pick it again.", { persistent: true }));
+		act(() => toast.hide(toast.current!.id));
+		expect(notice()).toBeUndefined();
+		expect(anchorView().props.pointerEvents).toBe("none");
 	});
 
 	// Compose queues: a message shown after another waits behind it, so the
