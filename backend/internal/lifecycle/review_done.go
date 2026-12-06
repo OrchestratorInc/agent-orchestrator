@@ -2,7 +2,6 @@ package lifecycle
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -277,12 +276,15 @@ func (m *Manager) StartReviewDoneSweep(ctx context.Context, interval time.Durati
 	return done
 }
 
-func reviewFeedbackClientID(key, sig string, attempt int) string {
-	return fmt.Sprintf("review-feedback:%x:%d", sha256.Sum256([]byte(key+"\x00"+sig)), attempt)
-}
-
 func chatReviewFeedbackState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, key, sig string, attempt int) (delivered, queued bool, err error) {
 	turn, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, id, reviewFeedbackClientID(key, sig, attempt))
+	if err == nil && !found {
+		// An attempt an older daemon made was recorded under the legacy id.
+		turn, _, started, found, err = chat.ReviewNoticeChatDelivery(ctx, id, legacyReviewFeedbackClientID(key, sig, attempt))
+	}
+	// A cancelled message counts as delivered: either the user withdrew it or
+	// Chat dropped it because the feedback no longer applied, and in neither
+	// case should the same feedback be sent again.
 	delivered = found && (started || turn == domain.TurnStateRunning || turn == domain.TurnStateCompleted || turn == domain.TurnStateRecovered || turn == domain.TurnStateCancelled)
 	return delivered, found && !delivered && turn == domain.TurnStateQueued, err
 }
