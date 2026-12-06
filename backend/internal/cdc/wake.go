@@ -3,10 +3,39 @@ package cdc
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"slices"
+	"time"
 )
+
+// OpenSessionWakes reads the stream open returns with SessionWakes. It returns
+// nil when open fails or has not returned within handshake; an open stream
+// lasts until ctx ends.
+func OpenSessionWakes(ctx context.Context, handshake time.Duration, ids []string, open func(context.Context) (io.ReadCloser, error)) <-chan struct{} {
+	ctx, cancel := context.WithCancel(ctx)
+	timer := time.AfterFunc(handshake, cancel)
+	stream, err := open(ctx)
+	if !timer.Stop() || err != nil {
+		cancel()
+		if err == nil {
+			_ = stream.Close()
+		}
+		return nil
+	}
+	return SessionWakes(closeWith{stream, cancel}, ids)
+}
+
+type closeWith struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c closeWith) Close() error {
+	c.cancel()
+	return c.ReadCloser.Close()
+}
 
 // SessionWakes reads a GET /api/v1/events stream until it ends. The channel
 // gets a signal when the activity, termination or provisioning state of one of

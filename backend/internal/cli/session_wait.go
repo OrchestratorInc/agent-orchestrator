@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -155,7 +156,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 		}
 		return c.deps.Now().Sub(failingSince[id]) < restartGrace
 	}
-	wake := c.sessionWakes(waitCtx, ids)
+	wake := c.sessionWakes(waitCtx, ids, opts.interval)
 	for {
 		pause := waitStreamFallback
 		for _, id := range ids {
@@ -234,7 +235,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 	}
 }
 
-func (c *commandContext) sessionWakes(ctx context.Context, ids []string) <-chan struct{} {
+func (c *commandContext) sessionWakes(ctx context.Context, ids []string, handshake time.Duration) <-chan struct{} {
 	if c.onCloud() {
 		return nil
 	}
@@ -242,13 +243,15 @@ func (c *commandContext) sessionWakes(ctx context.Context, ids []string) <-chan 
 	if c.host != "" {
 		send = c.sendToHost
 	}
-	resp, err := send(ctx, http.MethodGet, "/api/v1/events?after=latest", nil, nil, 0)
-	if err != nil {
-		return nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		_ = resp.Body.Close()
-		return nil
-	}
-	return cdc.SessionWakes(resp.Body, ids)
+	return cdc.OpenSessionWakes(ctx, handshake, ids, func(ctx context.Context) (io.ReadCloser, error) {
+		resp, err := send(ctx, http.MethodGet, "/api/v1/events?after=latest", nil, nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("daemon returned HTTP %d", resp.StatusCode)
+		}
+		return resp.Body, nil
+	})
 }

@@ -382,6 +382,30 @@ func TestSessionWaitWakesOnASessionChange(t *testing.T) {
 	}
 }
 
+func TestSessionWaitReadsSessionsWhileTheStreamHangs(t *testing.T) {
+	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/events":
+			<-r.Context().Done()
+		case "/api/v1/sessions/api-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"session": map[string]any{"id": "api-1", "status": "idle", "activity": map[string]any{"state": "idle"}}})
+		case "/api/v1/sessions/api-1/history":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total": 1})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	writeRunFileFor(t, cfg, server)
+	started := time.Now()
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "wait", "api-1", "--interval", "100ms", "--timeout", "30s")
+	if err != nil || !strings.Contains(out, "api-1: idle") || time.Since(started) > 5*time.Second {
+		t.Errorf("out %q, err %v after %s: a stream that never answers must not hold the first check", out, err, time.Since(started))
+	}
+}
+
 func TestSendWaitIgnoresTheStateFromBeforeTheMessage(t *testing.T) {
 	cfg := setConfigEnv(t)
 	t.Setenv("AO_SESSION_ID", "")

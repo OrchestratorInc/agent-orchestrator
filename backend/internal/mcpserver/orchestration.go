@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -171,9 +172,11 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 	defer cancel()
 
 	recheck := waitPollInterval
-	var wake <-chan struct{}
-	if stream, err := s.daemon.Stream(ctx, "events?after=latest"); err == nil {
-		wake, recheck = cdc.SessionWakes(stream, ids), waitStreamFallback
+	wake := cdc.OpenSessionWakes(ctx, waitPollInterval, ids, func(ctx context.Context) (io.ReadCloser, error) {
+		return s.daemon.Stream(ctx, "events?after=latest")
+	})
+	if wake != nil {
+		recheck = waitStreamFallback
 	}
 	quietSince, worked := map[string]time.Time{}, map[string]bool{}
 	var lastRound []map[string]any
