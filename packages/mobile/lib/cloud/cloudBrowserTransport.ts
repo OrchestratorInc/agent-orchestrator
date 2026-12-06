@@ -67,6 +67,13 @@ const PING_MS = HEARTBEAT_INTERVAL_MS;
 // The host's own defaults: the phone shows the desktop layout and doesn't
 // resize the agent's page to its own screen (phone layout is a later option).
 const HELLO = { t: "hello", w: 1280, h: 800, dpr: 1, quality: 60, maxInFlight: 0 };
+/**
+ * A navigation that draws no frame within this long gets the host to restart
+ * its screencast. The host sends frames only on paint, and its screencast does
+ * not survive the renderer swap of the first navigation from about:blank: the
+ * page stayed white until Reload.
+ */
+export const FRESH_FRAME_WAIT_MS = 1_000;
 const KEY_CODES: Record<string, number> = {
 	Backspace: 8, Tab: 9, Enter: 13, Escape: 27, Space: 32, " ": 32,
 	PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46,
@@ -186,6 +193,9 @@ export class CloudBrowserTransport implements BrowserTransport {
 	// A stream opened here before: a failed dial is then a dropped connection,
 	// never a browser that hasn't started.
 	private everOpened = false;
+	// The quality the phone asked for: a fresh-frame nudge asks for it again.
+	private quality = HELLO.quality;
+	private freshFrameTimer: ReturnType<typeof setTimeout> | null = null;
 	private handlers: BrowserTransportHandlers = { onStatus() {}, onState() {}, onFrame() {} };
 	private tabs: HostTab[] = [];
 	private state = {
@@ -286,6 +296,22 @@ export class CloudBrowserTransport implements BrowserTransport {
 		this.drop();
 	}
 
+	// The page moved on: if no frame shows it within FRESH_FRAME_WAIT_MS, the
+	// host is asked to restart its screencast ("quality" does), once.
+	private expectFreshFrame(): void {
+		this.clearFreshFrame();
+		const socket = this.socket;
+		this.freshFrameTimer = setTimeout(() => {
+			this.freshFrameTimer = null;
+			if (this.socket === socket && socket?.readyState === OPEN) socket.send(JSON.stringify({ t: "quality", quality: this.quality }));
+		}, FRESH_FRAME_WAIT_MS);
+	}
+
+	private clearFreshFrame(): void {
+		if (this.freshFrameTimer) clearTimeout(this.freshFrameTimer);
+		this.freshFrameTimer = null;
+	}
+
 	private stopPinging(): void {
 		if (this.pinger) clearInterval(this.pinger);
 		this.pinger = null;
@@ -301,6 +327,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 
 	private drop(): void {
 		this.stopPinging();
+		this.clearFreshFrame();
 		this.chooserWaiting = false;
 		const socket = this.socket;
 		this.socket = null;
@@ -325,7 +352,9 @@ export class CloudBrowserTransport implements BrowserTransport {
 			case "viewport": return command.payload
 				? { t: "resize", w: command.payload.width, h: command.payload.height, dpr: command.payload.dpr }
 				: { t: "resize", w: HELLO.w, h: HELLO.h, dpr: HELLO.dpr };
-			case "quality": return { t: "quality", quality: command.payload.quality };
+			case "quality":
+				this.quality = command.payload.quality;
+				return { t: "quality", quality: command.payload.quality };
 			// The host has no explicit take: the person's input takes it.
 			case "control": return command.payload.action === "release" ? { t: "release" } : null;
 			case "dialog": return { t: "dialog", accept: command.payload.accept, promptText: command.payload.promptText ?? "" };
@@ -429,6 +458,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 		// Acked on arrival: the host keeps only its newest frame, so the ack
 		// paces it to what reaches the phone.
 		if (socket.readyState === OPEN) socket.send(JSON.stringify({ t: "ack", seq: parsed.seq }));
+		this.clearFreshFrame();
 		this.handlers.onFrame(parsed.frame);
 	}
 
@@ -444,8 +474,14 @@ export class CloudBrowserTransport implements BrowserTransport {
 				s.url = this.tabs.find((tab) => tab.id === s.activeTabId)?.url ?? "";
 				s.loading = false;
 				break;
-			case "url": s.url = String(message.url ?? ""); break;
-			case "loading": s.loading = Boolean(message.on); break;
+			case "url":
+				s.url = String(message.url ?? "");
+				this.expectFreshFrame();
+				break;
+			case "loading":
+				s.loading = Boolean(message.on);
+				if (!s.loading) this.expectFreshFrame();
+				break;
 			case "history": s.canGoBack = Boolean(message.back); s.canGoForward = Boolean(message.fwd); break;
 			case "viewport":
 				if (Number(message.w) > 0 && Number(message.h) > 0) { s.width = Number(message.w); s.height = Number(message.h); }

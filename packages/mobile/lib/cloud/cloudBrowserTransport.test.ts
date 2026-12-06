@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BrowserViewState } from "../browserTransport";
-import { CloudBrowserTransport, cloudBrowserURL, jpegSize, parseViewerFrame } from "./cloudBrowserTransport";
+import { CloudBrowserTransport, FRESH_FRAME_WAIT_MS, cloudBrowserURL, jpegSize, parseViewerFrame } from "./cloudBrowserTransport";
 
 class FakeSocket {
 	static OPEN = 1;
@@ -102,6 +102,53 @@ describe("cloud browser transport", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	// Found on a Pixel in review: on a fresh sandbox the first Open URL from
+	// about:blank left a white frame until Reload. The host's screencast doesn't
+	// survive the renderer swap; a "quality" message restarts it.
+	describe("a navigation that draws no frame", () => {
+		const nudges = (socket: FakeSocket) => socket.sent.filter((message) => (message as { t?: string }).t === "quality");
+
+		it("asks the host for a fresh frame when none follows a new address within a second", async () => {
+			vi.useFakeTimers();
+			try {
+				const { socket } = await connected();
+				socket.message({ t: "url", url: "https://example.com/" });
+				vi.advanceTimersByTime(FRESH_FRAME_WAIT_MS - 1);
+				expect(nudges(socket)).toEqual([]);
+				vi.advanceTimersByTime(1);
+				expect(nudges(socket)).toEqual([{ t: "quality", quality: 60 }]);
+				// Once per navigation.
+				vi.advanceTimersByTime(10_000);
+				expect(nudges(socket)).toHaveLength(1);
+			} finally { vi.useRealTimers(); }
+		});
+
+		it("asks again when the page finishes loading with still no frame", async () => {
+			vi.useFakeTimers();
+			try {
+				const { socket } = await connected();
+				socket.message({ t: "loading", on: false });
+				vi.advanceTimersByTime(FRESH_FRAME_WAIT_MS);
+				expect(nudges(socket)).toHaveLength(1);
+			} finally { vi.useRealTimers(); }
+		});
+
+		it("asks nothing when a frame arrives in time, and keeps the quality the phone chose", async () => {
+			vi.useFakeTimers();
+			try {
+				const { socket, transport } = await connected();
+				transport.send({ type: "quality", payload: { quality: 40, maxFps: 15 } });
+				socket.message({ t: "url", url: "https://example.com/" });
+				socket.onmessage?.({ data: viewerFrame({ seq: 1 }) });
+				await vi.advanceTimersByTimeAsync(FRESH_FRAME_WAIT_MS * 2);
+				expect(nudges(socket)).toEqual([{ t: "quality", quality: 40 }]);
+				socket.message({ t: "url", url: "https://example.com/next" });
+				await vi.advanceTimersByTimeAsync(FRESH_FRAME_WAIT_MS);
+				expect(nudges(socket)).toEqual([{ t: "quality", quality: 40 }, { t: "quality", quality: 40 }]);
+			} finally { vi.useRealTimers(); }
+		});
 	});
 
 	it("reports every message as alive, a heartbeat because the host answers pings", async () => {
