@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -66,7 +67,7 @@ func TestOpenPreMigratedRejectsStaleMigrationVersion(t *testing.T) {
 // returning the raw *sql.DB handle (caller must close it).
 func openMigratedTestDBIn(t *testing.T, dataDir string) *sql.DB {
 	t.Helper()
-	if _, err := os.Stat(filepath.Join(dataDir, "ao.db")); os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dataDir, "ao.db")); errors.Is(err, os.ErrNotExist) {
 		version, err := expectedMigrationVersion()
 		if err != nil {
 			t.Fatalf("expected migration version: %v", err)
