@@ -403,3 +403,46 @@ func TestReplacedOpenCode1MessageExcludesManagedV2Launchers(t *testing.T) {
 		})
 	}
 }
+
+// OpenCode and OpenCode 2 both probe the same candidates, and readiness asks
+// again on every check. An unchanged binary is probed once; a replaced one is
+// probed again.
+func TestResolveBinaryForMajorProbesAnUnchangedBinaryOnce(t *testing.T) {
+	runs := filepath.Join(t.TempDir(), "runs")
+	script := func(version string) string {
+		return "echo run >> '" + runs + "'\nprintf '%s\\n' '" + version + "'\n"
+	}
+	binary := versionBinary(t, script("1.18.33"))
+	countRuns := func() int {
+		data, _ := os.ReadFile(runs)
+		return strings.Count(string(data), "run")
+	}
+
+	for range 3 {
+		if _, err := ResolveBinaryForMajor(context.Background(), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mismatch *IncompatibleVersionError
+	if _, err := ResolveBinaryForMajor(context.Background(), 2); !errors.As(err, &mismatch) {
+		t.Fatalf("OpenCode 2 lookup = %v, want an incompatible-version error", err)
+	}
+	if got := countRuns(); got != 1 {
+		t.Fatalf("opencode --version ran %d times for an unchanged binary, want 1", got)
+	}
+
+	// Replace the binary the way an update does.
+	next := binary + ".new"
+	if err := os.WriteFile(next, []byte("#!/bin/sh\n"+script("2.0.0")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, binary); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ResolveBinaryForMajor(context.Background(), 2); err != nil {
+		t.Fatalf("OpenCode 2 lookup after the update = %v", err)
+	}
+	if got := countRuns(); got != 2 {
+		t.Fatalf("opencode --version ran %d times after an update, want 2", got)
+	}
+}
