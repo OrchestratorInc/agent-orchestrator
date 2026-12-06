@@ -555,6 +555,25 @@ describe("reading a desktop page on the phone", () => {
 		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
 	});
 
+	it("pan, then tap a field: the focus and title updates that follow leave the view where it is", async () => {
+		await render();
+		await open();
+		await showFrame();
+		// Pan sideways at the reading zoom, then note where a tap lands on the page.
+		await act(async () => gesture("pan").onChange({ changeX: -60, changeY: 0 }));
+		client().sent.length = 0;
+		await act(async () => gesture("tap").onEnd({ x: 120, y: 300 }, true));
+		const before = sent()[0];
+		// The tap focused a field: the host reports focus, a new title and a new
+		// frame on the same URL, and a stale blip comes and goes.
+		await open({ ...page, title: "Sign in", focusedEditable: { kind: "email" } } as never);
+		await showFrame();
+		await act(async () => { client().handlers.onStatus("open"); });
+		client().sent.length = 0;
+		await act(async () => gesture("tap").onEnd({ x: 120, y: 300 }, true));
+		expect(sent()[0]).toEqual(before);
+	});
+
 	it("a drag past the zoomed view's edge scrolls the page with what is left", async () => {
 		await render();
 		await open();
