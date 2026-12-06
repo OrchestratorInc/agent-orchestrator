@@ -29,6 +29,8 @@ const (
 
 	workerReportOpen  = "<ao-worker-reports>"
 	workerReportClose = "</ao-worker-reports>"
+	botContextOpen    = "<ao-bot-context>"
+	botContextClose   = "</ao-bot-context>"
 
 	elisionStrategy = "head_tail"
 )
@@ -158,7 +160,7 @@ func (c *commandContext) fetchConversationSnapshot(ctx context.Context, id strin
 	return snap, nil
 }
 
-func buildTranscriptView(id, project string, req transcriptRequest, snap conversationSnapshotWire) *transcriptDocument {
+func buildTranscriptView(id, project, target string, req transcriptRequest, snap conversationSnapshotWire) *transcriptDocument {
 	doc := &transcriptDocument{
 		Source:         transcriptSource,
 		ConversationID: snap.ConversationID,
@@ -209,7 +211,7 @@ func buildTranscriptView(id, project string, req transcriptRequest, snap convers
 		sanitizeTree(entry)
 		stripAttachmentPayloads(entry)
 		splitWorkerReportField(entry)
-		fullCmd := transcriptCommand(id, 1, entrySequence(entry)+1, intPtr(0), project)
+		fullCmd := transcriptCommand(id, 1, entrySequence(entry)+1, intPtr(0), project, target)
 		doc.TruncatedFields += capTree(entry, "", req.cap, fullCmd, entry)
 		doc.Entries = append(doc.Entries, entry)
 	}
@@ -226,7 +228,7 @@ func buildTranscriptView(id, project string, req transcriptRequest, snap convers
 			doc.OldestSequence = cursor
 			doc.Next = &transcriptNext{
 				Before:  cursor,
-				Command: transcriptCommand(id, req.n, cursor, nil, project),
+				Command: transcriptCommand(id, req.n, cursor, nil, project, target),
 			}
 		} else {
 			doc.HasMoreBefore = false
@@ -282,12 +284,32 @@ func splitWorkerReportField(entry map[string]any) {
 	if !ok {
 		return
 	}
+	// Messages an earlier build stored can end with a bot-settings envelope;
+	// the transcript drops it as the desktop does.
+	if stripped := withoutBotContext(text); stripped != text {
+		text = stripped
+		entry["text"] = text
+	}
 	visible, reports, split := splitWorkerReports(text)
 	if !split {
 		return
 	}
 	entry["text"] = visible
 	entry["workerReports"] = reports
+}
+
+// withoutBotContext matches the desktop rule for the bot-settings envelope an
+// earlier build (the 2026-12-04 nightly) appended to a user's message: opened
+// by a blank line and closed at the end of the text. Nothing writes it any
+// more; this only hides it in messages stored then.
+func withoutBotContext(text string) string {
+	if !strings.HasSuffix(text, botContextClose) {
+		return text
+	}
+	if start := strings.LastIndex(text, "\n\n"+botContextOpen+"\n"); start >= 0 {
+		return text[:start]
+	}
+	return text
 }
 
 // splitWorkerReports matches the desktop humanVisibleText rule: a trailing
@@ -525,7 +547,7 @@ func truncationMarker(omitted int, fullCmd string) string {
 	return fmt.Sprintf("[... %d chars omitted; full entry: %s ...]", omitted, fullCmd)
 }
 
-func transcriptCommand(id string, n int, before int64, fieldCap *int, project string) string {
+func transcriptCommand(id string, n int, before int64, fieldCap *int, project, target string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "ao session get %s --transcript %d", id, n)
 	if before > 0 {
@@ -537,7 +559,7 @@ func transcriptCommand(id string, n int, before int64, fieldCap *int, project st
 	if project != "" {
 		fmt.Fprintf(&b, " -p %s", project)
 	}
-	return b.String()
+	return b.String() + target
 }
 
 func incompleteItems(turns, entries []map[string]any) []any {

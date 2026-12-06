@@ -1,3 +1,5 @@
+export type RendererException = { type: string; frames: Array<{ function: string; filename?: string; lineno?: number; colno?: number; debug_id?: string }> };
+
 export const AGENT_SWITCH_FAILURE_PRODUCTION_ENABLED = true;
 
 export type TelemetryPolicyDiskRecord = {
@@ -29,7 +31,7 @@ export type RendererTelemetryCapture = {
 	message: string;
 	level?: "fatal" | "error" | "warning" | "info";
 	tags?: Record<string, string>;
-	exception?: { type: string; frames: Array<{ function: string; filename?: string; lineno?: number; colno?: number; debug_id?: string }> };
+	exception?: RendererException & { causes?: RendererException[] };
 };
 
 export type RendererTelemetryCaptureInput = Omit<RendererTelemetryCapture, "consentGeneration">;

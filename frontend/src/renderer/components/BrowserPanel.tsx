@@ -445,6 +445,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		navState,
 		slotRef,
 		navigate,
+		navigateFromAddress = navigate,
 		goBack,
 		goForward,
 		reload,
@@ -851,7 +852,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		setUrlInput(url);
 		setHistorySuggestions([]);
 		setActiveHistorySuggestion(-1);
-		void navigate(url);
+		void navigateFromAddress(url);
 	};
 
 	const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -1961,7 +1962,7 @@ const SortableBrowserTopTab = memo(function SortableBrowserTopTab({
 							<Pressable
 								aria-label={muteLabel}
 								aria-pressed={muted}
-								className={cn(terminalTabActionClassName, muted && "text-foreground")}
+								className={terminalTabActionClassName}
 								onClick={(event) => {
 									event.stopPropagation();
 									onMute(tab.id, !muted);

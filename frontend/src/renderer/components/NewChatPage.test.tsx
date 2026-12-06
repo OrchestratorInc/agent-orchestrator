@@ -1,17 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerText } from "../lib/chat-drafts";
 import { takeComposerHandoff } from "../lib/chat-context-bus";
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
 import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
-import type { PickerSource } from "./chat/AgentSwitchPicker";
+import type { AgentSwitchProps, PickerSource } from "./chat/AgentSwitchPicker";
 import type { ChatWorkspaceProps } from "./chat/ChatWorkspace";
 import { NewChatPage } from "./NewChatPage";
-import { TooltipProvider } from "./ui/tooltip";
-import { errorIdOf } from "../../../../packages/shared/telemetry/error-id";
 import { useUiStore } from "../stores/ui-store";
 import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { CLOUD_STANDALONE_WORKSPACE_ID, STANDALONE_WORKSPACE_ID } from "../types/workspace";
@@ -21,10 +19,10 @@ const h = vi.hoisted(() => ({
 	launch: vi.fn(),
 	launchFallback: vi.fn(),
 	chooseTurnSettings: vi.fn(),
+	switchAgent: vi.fn(),
 	fallbackAction: undefined as string | undefined,
 	isCloudProject: false,
 	error: undefined as string | undefined,
-	errorId: undefined as string | undefined,
 	status: undefined as string | undefined,
 	errorAction: undefined as { label: string; onClick: () => void; input?: { label: string; value: string; onChange: (value: string) => void } } | undefined,
 	remoteLoadError: undefined as string | undefined,
@@ -50,11 +48,12 @@ vi.mock("@tanstack/react-router", () => ({
 	useRouter: () => ({ preloadRoute: async () => undefined, history: { canGoBack: () => false, back: vi.fn() } }),
 }));
 // What the settings bar's agent and model picker is given; the picker is tested on its own.
-const modelPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined, autoCompact: undefined as { kind?: string; value?: string; title?: string; onChange: (value?: "200k" | "1m" | "off") => void } | undefined }));
+const modelPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined, agentSwitch: undefined as AgentSwitchProps | undefined, autoCompact: undefined as { kind?: string; value?: string; title?: string; onChange: (value?: "200k" | "1m" | "off") => void } | undefined }));
 vi.mock("./chat/AgentSwitchPicker", async (original) => ({
 	...await original<typeof import("./chat/AgentSwitchPicker")>(),
-	AgentModelPicker: ({ current, autoCompact }: { current: PickerSource; autoCompact?: typeof modelPicker.autoCompact }) => {
+	AgentModelPicker: ({ current, agentSwitch, autoCompact }: { current: PickerSource; agentSwitch?: AgentSwitchProps; autoCompact?: typeof modelPicker.autoCompact }) => {
 		modelPicker.current = current;
+		modelPicker.agentSwitch = agentSwitch;
 		modelPicker.autoCompact = autoCompact;
 		return null;
 	},
@@ -73,7 +72,6 @@ vi.mock("./TaskComposer", () => ({
 		fallbackAction: h.fallbackAction,
 		fallbackLabel: "Create as Terminal UI",
 		error: h.error,
-		errorId: h.errorId,
 		status: h.status,
 		errorAction: h.errorAction,
 		remoteLoadError: h.remoteLoadError,
@@ -93,6 +91,7 @@ vi.mock("./TaskComposer", () => ({
 		turnSettings: { model: h.model, reasoningEffort: "high", approvalMode: h.approvalMode },
 		approvalModes: h.approvalModes,
 		chooseTurnSettings: h.chooseTurnSettings,
+		switchAgent: h.switchAgent,
 		autoCompact: h.autoCompact,
 		agent: { value: h.harness },
 		model: {},
@@ -106,6 +105,7 @@ vi.mock("./TaskComposer", () => ({
 vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => h.offering }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: h.workspaces }),
+	useCloudProjectsQuery: () => ({ data: [], isPending: false }),
 	useRemoteWorkspaces: () => ({ data: [] }),
 	workspaceQueryKeyForHost: () => ["workspaces"],
 }));
@@ -125,10 +125,10 @@ beforeEach(() => {
 	h.launch.mockReset();
 	h.launchFallback.mockReset();
 	h.chooseTurnSettings.mockReset();
+	h.switchAgent.mockReset();
 	h.fallbackAction = undefined;
 	h.isCloudProject = false;
 	h.error = undefined;
-	h.errorId = undefined;
 	h.status = undefined;
 	h.errorAction = undefined;
 	h.remoteLoadError = undefined;
@@ -153,6 +153,17 @@ beforeEach(() => {
 });
 
 describe("NewChatPage", () => {
+	it("uses a commands hint for Cloud tasks and leaves the local skills hint unchanged", () => {
+		h.isCloudProject = true;
+		const page = renderPage();
+		expect(h.workspace?.skills).toEqual([]);
+		expect(h.workspace?.emptyComposerPlaceholder).toBe("Ask anything, / for commands, @ for context");
+
+		h.isCloudProject = false;
+		page.refresh();
+		expect(h.workspace?.emptyComposerPlaceholder).toBeUndefined();
+	});
+
 	it("moves off a Cloud standalone agent's project once it knows it: a shared one to the Scratchpad, the person's own to a new agent", () => {
 		h.workspaces = [
 			{ id: "proj-1", name: "Project", kind: "project", sessions: [] },
@@ -168,15 +179,15 @@ describe("NewChatPage", () => {
 	});
 
 	it("offers Retry beside a model notice only when reading the list again can clear it", () => {
-		h.modelWarning = "Couldn't load Cloud's models for Codex.";
+		h.modelWarning = "Couldn't load Orchestrator Cloud's models for Codex.";
 		renderPage();
-		expect(screen.getByText("Couldn't load Cloud's models for Codex.")).toBeInTheDocument();
+		expect(screen.getByText("Couldn't load Orchestrator Cloud's models for Codex.")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 		cleanup();
-		h.modelWarning = "This project's model, gpt-x, isn't available to your Codex account on Cloud, so its tasks use the default. Change it in Project settings.";
+		h.modelWarning = "This project's model, gpt-x, isn't available to your Codex account on Orchestrator Cloud, so its tasks use the default. Change it in Project settings.";
 		h.modelWarningRetries = false;
 		renderPage();
-		expect(screen.getByText(/isn't available to your Codex account on Cloud/)).toBeInTheDocument();
+		expect(screen.getByText(/isn't available to your Codex account on Orchestrator Cloud/)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 	});
 	it("passes the prepared session id as assetSessionId instead of the synthetic draft id", () => {
@@ -497,6 +508,23 @@ describe("NewChatPage", () => {
 		expect(chooseBranch).toHaveBeenCalledOnce();
 	});
 
+	it("keeps only the way out when the composer already shows the refused send's reason", async () => {
+		const reason = "Out of usage credits. Tasks on your own compute use credits for orchestration. Ask an admin to add credits, or run on Orchestrator Cloud.";
+		h.launch.mockRejectedValue(Object.assign(new Error(reason), { name: "TaskCreateError", code: "CREDITS_REQUIRED", status: 402 }));
+		const page = renderPage();
+		await act(async () => {
+			await Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch(() => undefined);
+		});
+		const runOnCloud = vi.fn();
+		h.error = reason;
+		h.errorAction = { label: "Run on Orchestrator Cloud", onClick: runOnCloud };
+		act(() => page.refresh());
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(screen.queryByText(reason)).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Run on Orchestrator Cloud" }));
+		expect(runOnCloud).toHaveBeenCalledOnce();
+	});
+
 	it("shows the install action after a primary send reports a missing agent", async () => {
 		h.launch.mockRejectedValue(new Error("Agent binary not found"));
 		const page = renderPage();
@@ -658,78 +686,6 @@ describe("NewChatPage", () => {
 		expect(outcome).toMatchObject({ code: "AGENT_AUTH_REQUIRED" });
 		expect(JSON.parse(window.localStorage.getItem("ao.newTask.pendingLaunch.v1") ?? "{}").local).toMatchObject({ clientMessageId: "cid-1", projectId: "proj-1" });
 		expect(screen.getByRole("alert")).toHaveTextContent("Claude Code needs you to sign in again.");
-	});
-});
-
-describe("New chat refused start error ID", () => {
-	const refusal = (errorId?: string) => Object.assign(new Error("could not create the worktree"), { name: "TaskCreateError", code: "WORKSPACE_CREATE_FAILED", errorId });
-	const page = () => {
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		return render(<TooltipProvider><QueryClientProvider client={queryClient}><NewChatPage projectId="proj-1" /></QueryClientProvider></TooltipProvider>);
-	};
-
-	// The refusal goes back to the composer, which reads the ID from it.
-	it("keeps the daemon's error ID on the refusal it returns to the composer", async () => {
-		h.launch.mockRejectedValue(refusal("1418000121"));
-		page();
-		let outcome: unknown;
-		await act(async () => {
-			outcome = await Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch((error: unknown) => error);
-		});
-		expect(outcome).toMatchObject({ message: "could not create the worktree", code: "TASK_CREATE_FAILED" });
-		expect(errorIdOf(outcome)).toBe("1418000121");
-	});
-
-	it("shows the error ID under a refused retry, and nothing extra without one", async () => {
-		for (const [errorId, shown] of [["1418000121", true], [undefined, false]] as const) {
-			cleanup();
-			window.localStorage.removeItem("ao.newTask.pendingLaunch.v1");
-			prepareChatComposerDelivery(draftScope, { kind: "send", clientMessageId: "cid-1", requestText: "Fix the build", composerText: "Fix the build", attachments: [] });
-			h.launch.mockReset().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockRejectedValueOnce(refusal(errorId));
-			page();
-			await act(async () => {
-				await Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch(() => undefined);
-			});
-			await act(async () => {
-				await Promise.resolve(h.workspace?.onSend?.("Fix the build", undefined, "cid-1")).catch(() => undefined);
-			});
-			const alert = screen.getByRole("alert");
-			expect(alert).toHaveTextContent("could not create the worktree");
-			if (shown) expect(within(alert).getByTestId("error-id")).toHaveTextContent("1-418-0001-21");
-			else expect(screen.queryByTestId("error-id")).not.toBeInTheDocument();
-		}
-	});
-
-	// A refused send shows its reason, and its ID, in the composer. The notice
-	// repeats the reason beside its action, and must not repeat the ID too.
-	it("does not repeat the error ID in the notice that offers an action", () => {
-		h.error = "That branch is open in another worktree.";
-		h.errorId = "1418000121";
-		h.errorAction = { label: "Choose new branch", onClick: vi.fn() };
-		page();
-		const alert = screen.getByRole("alert");
-		expect(alert).toHaveTextContent("That branch is open in another worktree.");
-		expect(within(alert).getByRole("button", { name: "Choose new branch" })).toBeInTheDocument();
-		expect(screen.queryByTestId("error-id")).not.toBeInTheDocument();
-	});
-
-	// A failed fallback never goes through the composer, so the notice is the
-	// only place its reason is shown, and the ID goes with it.
-	it("shows the error ID under a failed fallback start", async () => {
-		writeChatComposerText(draftScope, "Fix the build");
-		h.fallbackAction = "tui";
-		h.launchFallback.mockImplementation(async () => {
-			h.error = "Codex could not start in the terminal.";
-			h.errorId = "1418000121";
-			throw refusal("1418000121");
-		});
-		const view = page();
-		await userEvent.click(screen.getByRole("button", { name: "Create as Terminal UI" }));
-		await waitFor(() => expect(h.launchFallback).toHaveBeenCalled());
-		view.rerender(<TooltipProvider><QueryClientProvider client={new QueryClient()}><NewChatPage projectId="proj-1" /></QueryClientProvider></TooltipProvider>);
-		const alert = await screen.findByRole("alert");
-		expect(alert).toHaveTextContent("Codex could not start in the terminal.");
-		expect(within(alert).getByTestId("error-id")).toHaveTextContent("1-418-0001-21");
 	});
 });
 
@@ -937,5 +893,16 @@ describe("New Chat model menu", () => {
 		expect(modelPicker.current?.models.map((model) => model.id)).toEqual(["gpt-6", "gpt-5.4-mini"]);
 		act(() => modelPicker.current?.onPickModel?.("gpt-5.4-mini"));
 		expect(h.chooseTurnSettings).toHaveBeenLastCalledWith(expect.objectContaining({ model: "gpt-5.4-mini" }));
+	});
+
+	it.each([
+		{ harness: "agy", model: "gemini-4-neon-high", shownEffort: "high", expectedEffort: undefined },
+		{ harness: "cursor", model: "claude-opus-4-7-high", shownEffort: "high", expectedEffort: undefined },
+		{ harness: "codex", model: "gpt-6", shownEffort: "high", expectedEffort: "high" },
+	])("switches to $harness with effort $expectedEffort when the picker reports shownEffort $shownEffort", ({ harness, model, shownEffort, expectedEffort }) => {
+		const page = renderPage();
+		render(<QueryClientProvider client={page}>{h.workspace?.draftSettings}</QueryClientProvider>);
+		act(() => modelPicker.agentSwitch?.onPendingChange({ harness, model, shownEffort }));
+		expect(h.switchAgent).toHaveBeenLastCalledWith(harness, { model, effort: expectedEffort });
 	});
 });

@@ -202,7 +202,8 @@ export const APPROVAL_DESCRIBE_WORLD_ID = 1013;
 
 // Input actions the approval binding (tab, document, element) is checked for.
 // type is bound because a typed line break presses Enter in the field.
-export const APPROVAL_BOUND_ACTIONS = new Set(["click", "dblclick", "press", "type"]);
+// drag is bound to its drop target, which decides what the drag does.
+export const APPROVAL_BOUND_ACTIONS = new Set(["click", "dblclick", "press", "type", "drag"]);
 
 export type ApprovalBinding = { tabId: string; document: number; ref?: string; focus?: string };
 
@@ -431,6 +432,8 @@ export type BrowserViewHost = {
   clearProfileData: (profileId: BrowserProfileId) => Promise<void>;
   // Whether browser-owned UI was the most recently used application surface.
   isLastUsedBrowser: () => boolean;
+  // Whether `contents` is a page whose annotation composer may dictate right now.
+  isAnnotationDictationSender: (contents: Pick<WebContents, "id">) => boolean;
   // Whether any Browser panel is on screen with a page in it.
   hasVisiblePanel: () => boolean;
   // Refresh the live page after raising the transparent shell for an overlay.
@@ -518,6 +521,8 @@ export type BrowserEntry = {
     { session: BrowserAnnotationSession; token: string }
   >;
   annotationTheme?: BrowserAnnotationModeInput["theme"];
+  // Whether the annotation composer may offer dictation (macOS only).
+  annotationDictation?: boolean;
   documentGeneration: number;
   navigationGeneration: number;
   blockedNavigationGeneration: number;

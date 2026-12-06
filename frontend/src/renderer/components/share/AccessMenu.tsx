@@ -136,7 +136,7 @@ function AccessOption({ icon, label, description, selected, onSelect }: {
 }) {
 	return (
 		<DropdownMenuItem onSelect={onSelect} className={cn("items-start py-1.5", selected && "bg-interactive-active")} data-access-level={selected ? "selected" : ""}>
-			<span className="mt-0.5">{icon}</span>
+			<span className="mt-0.5 flex">{icon}</span>
 			<span className="flex min-w-0 flex-1 flex-col">
 				<span className="text-foreground">{label}</span>
 				<span className="text-xs text-muted-foreground">{description}</span>
