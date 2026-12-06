@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/copilot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/openinterpreter"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
@@ -144,6 +146,34 @@ func hookCommandMayChangePR(payload []byte) bool {
 		} `json:"tool_input"`
 	}
 	return json.Unmarshal(normalizeHookPayload(payload), &p) == nil && domain.CommandMayChangePR(string(p.ToolInput.Command))
+}
+
+// kimiApprovalID reuses the existing opaque correlation slot for permission
+// callbacks only. Kimi generates a fresh approval UUID, independent of the tool
+// call; session/agent/turn scope also prevents reused IDs from matching a later
+// approval. Hashing the unambiguous tuple keeps the wire key bounded. Incomplete
+// payloads retain the ID-less compatibility path instead of guessing an ID.
+func kimiApprovalID(payload []byte) string {
+	var p struct {
+		ID        string      `json:"id"`
+		SessionID string      `json:"session_id"`
+		AgentID   string      `json:"agent_id"`
+		TurnID    json.Number `json:"turn_id"`
+	}
+	if json.Unmarshal(normalizeHookPayload(payload), &p) != nil {
+		return ""
+	}
+	for _, value := range []string{p.ID, p.SessionID, p.AgentID} {
+		if value == "" || len(value) > maxActivityMetaLen || domain.SanitizeControlChars(value) != value {
+			return ""
+		}
+	}
+	turn, err := p.TurnID.Int64()
+	if err != nil || turn < 0 {
+		return ""
+	}
+	key := p.SessionID + "\x00" + p.AgentID + "\x00" + strconv.FormatInt(turn, 10) + "\x00" + p.ID
+	return fmt.Sprintf("kimi-approval:%x", sha256.Sum256([]byte(key)))
 }
 
 // claudeSubagentFacts keeps native child identity separate from the resumable
@@ -443,6 +473,10 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 	}
 	decodeErr := json.Unmarshal(payload, &p)
 	observedPrompt := firstHookValue(p.Prompt, p.UserPrompt, p.UserPromptCamel)
+	coordinationPrompt := observedPrompt
+	if agent == domain.HarnessClaudeCode {
+		coordinationPrompt = normalizeClaudePastedPrompt(observedPrompt)
+	}
 	var userPrompt, assistant, finalMessage, turnID string
 	origin := domain.ConversationCheckpointOriginUnknown
 	// Conversation checkpoints are trusted only at the main-turn boundaries that
@@ -481,7 +515,7 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 	// AO's own handoff request and continuation kickoff are coordination turns,
 	// not the latest real user instruction. They remain in provider history but
 	// must not overwrite deterministic user intent.
-	if isAOCoordinationMessage(observedPrompt) {
+	if isAOCoordinationMessage(coordinationPrompt) {
 		userPrompt = ""
 		assistant = ""
 		finalMessage = ""
@@ -495,7 +529,7 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 	if decodeErr != nil {
 		turnRequest, finalMessage = "", ""
 	}
-	coordinationID, _ := domain.CoordinationDeliveryID(observedPrompt)
+	coordinationID, _ := domain.CoordinationDeliveryID(coordinationPrompt)
 	return hookConversationSnapshot{
 		ProviderTurnID:        turnID,
 		LatestUserPrompt:      capHookText(userPrompt, maxHookInteractionLen),
@@ -506,6 +540,69 @@ func hookConversationFacts(agent domain.AgentHarness, event string, payload []by
 		CoordinationID:        coordinationID,
 		TranscriptPath:        capHookText(firstHookValue(p.TranscriptPath, p.TranscriptPathCamel), maxHookTranscriptPath),
 	}
+}
+
+var claudePastedContentPrefix = regexp.MustCompile(`^<pasted_content id="([A-Za-z0-9_-]+)">`)
+var claudePastedContentTag = regexp.MustCompile(`<pasted_content id="([A-Za-z0-9_-]+)">|</pasted_content(?: id="([A-Za-z0-9_-]+)")?>`)
+var claudePastedContentLeadingClosing = regexp.MustCompile(`^</pasted_content(?: id="([A-Za-z0-9_-]+)")?>`)
+
+// normalizeClaudePastedPrompt removes only Claude's leading paste wrapper.
+// A report envelope can continue after the pasted segment, so keep that suffix.
+// Human text before the wrapper or inside it still precedes the report envelope.
+func normalizeClaudePastedPrompt(prompt string) string {
+	match := claudePastedContentPrefix.FindStringSubmatch(prompt)
+	if match == nil {
+		return prompt
+	}
+	content := strings.TrimPrefix(prompt, match[0])
+	before, after, ok := strings.Cut(content, `</pasted_content id="`+match[1]+`">`)
+	if !ok {
+		before, after, ok = strings.Cut(content, "</pasted_content>")
+	}
+	if !ok {
+		return prompt
+	}
+	return before + after
+}
+
+func reportDeliveryHasOnlyPastedClosers(value string) bool {
+	const reportClose = "</ao-report-delivery>"
+	closeAt := strings.Index(value, reportClose)
+	if closeAt < 0 {
+		return false
+	}
+	suffix := strings.TrimSpace(value[closeAt+len(reportClose):])
+	if suffix == "" {
+		return true
+	}
+	// Each closer, with or without an ID, must close a paste block that is
+	// still open, the same closers normalizeClaudePastedPrompt accepts. A plain
+	// closer closes the innermost block, an ID closer the innermost with its ID.
+	var open []string
+	closeBlock := func(id string) bool {
+		for i := len(open) - 1; i >= 0; i-- {
+			if id == "" || open[i] == id {
+				open = append(open[:i], open[i+1:]...)
+				return true
+			}
+		}
+		return false
+	}
+	for _, tag := range claudePastedContentTag.FindAllStringSubmatch(value[:closeAt], -1) {
+		if tag[1] != "" {
+			open = append(open, tag[1])
+		} else if !closeBlock(tag[2]) {
+			return false
+		}
+	}
+	for suffix != "" {
+		match := claudePastedContentLeadingClosing.FindStringSubmatch(suffix)
+		if len(match) != 2 || !closeBlock(match[1]) {
+			return false
+		}
+		suffix = strings.TrimSpace(suffix[len(match[0]):])
+	}
+	return true
 }
 
 func firstHookValue(values ...string) string {
@@ -519,8 +616,14 @@ func firstHookValue(values ...string) string {
 
 func isAOCoordinationMessage(value string) bool {
 	value = strings.TrimSpace(value)
-	_, reportDelivery := domain.CoordinationDeliveryID(value)
-	return reportDelivery || strings.HasPrefix(value, "<ao-handoff-request") ||
+	if _, reportDelivery := domain.ReportDeliveryID(value); reportDelivery {
+		// A report envelope may share a prompt with a human instruction. Keep
+		// the delivery ID for acknowledgement, but only classify the whole
+		// prompt as coordination when only Claude paste closers follow it.
+		return reportDeliveryHasOnlyPastedClosers(value)
+	}
+	_, sessionDelivery := domain.CoordinationDeliveryID(value)
+	return sessionDelivery || strings.HasPrefix(value, "<ao-handoff-request") ||
 		strings.HasPrefix(value, "AO transferred the previous agent's context in hidden system instructions.")
 }
 
@@ -574,8 +677,11 @@ type claudePreToolUseDenyOutput struct {
 
 const artifactToolName = "Artifact"
 
+// The nudge blocks only the first use, so the reason must say a retry works:
+// otherwise an agent told to make a Claude artifact reads it as a ban.
 const artifactNudgeReason = "Orchestrator does not show Claude artifacts. Write the deliverable as a file in the session artifact directory; " +
-	"in a chat session, use html_render."
+	"in a chat session, use html_render. This is a one-time reminder: if the user asked for a Claude artifact, " +
+	"call Artifact again and it will be allowed."
 
 // claimArtifactNudge reports whether this is the session's first Artifact tool
 // use, by atomically creating a marker file under AO_DATA_DIR. Any failure
@@ -614,9 +720,97 @@ func (c *commandContext) emitArtifactNudge(agent, event, sessionID string, paylo
 	}
 }
 
+// claudePostToolUseOutput adds to a Claude Code PostToolUse or
+// PostToolUseFailure result: SystemMessage is shown to the user in the
+// session, AdditionalContext is handed to the model with the tool's result.
+type claudePostToolUseOutput struct {
+	SystemMessage      string `json:"systemMessage,omitempty"`
+	HookSpecificOutput struct {
+		HookEventName     string `json:"hookEventName"`
+		AdditionalContext string `json:"additionalContext"`
+	} `json:"hookSpecificOutput"`
+}
+
+// Claude Code's built-in computer use, whose tools Claude Code names
+// mcp__computer-use__<tool>.
+const claudeComputerUseToolPrefix = "mcp__computer-use__"
+
+// envDesktopApp mirrors sessionmanager.EnvDesktopApp: "1" on sessions whose
+// daemon the Orchestrator desktop app started.
+const envDesktopApp = "AO_DESKTOP_APP"
+
+const computerUsePermissionNotice = "Computer use needs Orchestrator to have Accessibility and Screen Recording: macOS checks Orchestrator for " +
+	"everything this session runs, not Claude. Grant them in Orchestrator under Settings > Computer use agents > Native computer use > Grant macOS permissions to Orchestrator, " +
+	"then restart this session's agent if it still says not granted."
+
+const computerUsePermissionContext = "This session runs inside Orchestrator, so macOS checks Orchestrator's permissions, not the Claude desktop app's " +
+	"or a terminal's, for everything it runs. Ignore the advice to grant Claude: tell the user to grant Accessibility and Screen Recording to " +
+	"Orchestrator in Orchestrator's Settings > Computer use agents > Native computer use > Grant macOS permissions to Orchestrator, and that if it still says not granted afterwards, " +
+	"this session's agent needs a restart to see them."
+
+// computerUsePermissionDenied reports whether a tool result is Claude Code's
+// built-in computer use refusing because macOS has not granted Accessibility
+// or Screen Recording ("macOS Accessibility permission(s) are still not
+// granted"). Other refusals, such as the user declining access to one app,
+// keep the tool's own explanation.
+func computerUsePermissionDenied(payload []byte) bool {
+	// Check the tool first: every Claude tool result passes through here, and
+	// only computer use's needs its response read.
+	if toolName, _ := activityMeta(payload); !strings.HasPrefix(toolName, claudeComputerUseToolPrefix) {
+		return false
+	}
+	var p struct {
+		ToolResponse json.RawMessage `json:"tool_response"`
+		Error        string          `json:"error"`
+	}
+	if json.Unmarshal(payload, &p) != nil {
+		return false
+	}
+	for _, text := range []string{string(p.ToolResponse), p.Error} {
+		lower := strings.ToLower(text)
+		if strings.Contains(lower, "permission(s) are still not granted") &&
+			(strings.Contains(lower, "accessibility") || strings.Contains(lower, "screen recording")) {
+			return true
+		}
+	}
+	return false
+}
+
+// emitComputerUsePermissionNotice answers a Claude Code computer-use result
+// that macOS refused: the user sees where to grant the permissions, and the
+// model is told to name Orchestrator, whose grants macOS checks for the
+// session, instead of the Claude desktop app its own result names.
+func (c *commandContext) emitComputerUsePermissionNotice(agent, event, sessionID string, payload []byte) {
+	// Only under a desktop-started daemon does macOS check Orchestrator; under
+	// one started from a terminal, Claude's own advice names the right app.
+	if domain.AgentHarness(agent) != domain.HarnessClaudeCode || os.Getenv(envDesktopApp) != "1" {
+		return
+	}
+	var hookEventName string
+	switch event {
+	case "post-tool-use":
+		hookEventName = "PostToolUse"
+	case "post-tool-use-failure":
+		hookEventName = "PostToolUseFailure"
+	default:
+		return
+	}
+	if !computerUsePermissionDenied(payload) {
+		return
+	}
+	var out claudePostToolUseOutput
+	out.SystemMessage = computerUsePermissionNotice
+	out.HookSpecificOutput.HookEventName = hookEventName
+	out.HookSpecificOutput.AdditionalContext = computerUsePermissionContext
+	if err := json.NewEncoder(c.deps.Out).Encode(out); err != nil {
+		c.reportHookFailure(agent, event, sessionID, fmt.Errorf("write computer use permission notice: %w", err))
+	}
+}
+
 const reviewerPermissionDenyMessage = "Orchestrator headless reviewer: no human can answer permission prompts. " +
 	"Use only the allowlisted read commands (git diff/log/show/status, gh pr view/diff/checks, Read, Grep, Glob) " +
-	"and the exact single-line `printf '%s' '<json>' | ...` submit commands from the review task."
+	"and the exact submit commands from the review task, fed by a quoted <<'" + ports.ReviewSubmitHeredocDelimiter + "' heredoc " +
+	"or, in a read-only sandbox, by `printf '%s' '<text>' | ...`."
 
 // reviewerPermissionDecision answers a Claude Code reviewer's PermissionRequest:
 // allow the exact submit shapes (claudecode.ReviewerSubmitCommandAllowed, which
@@ -663,7 +857,43 @@ func newHooksCommand(ctx *commandContext) *cobra.Command {
 	}
 }
 
+// claudeHookDeadline bounds one `ao hooks claude-code` run. Claude Code kills
+// a hook at claudecode.HookTimeoutSeconds and, for PreToolUse, warns that the
+// hook didn't check the tool call. The generic CLI commandTimeout is longer,
+// so without this a slow daemon holds every tool call until that kill (#9637).
+// Reading stdin runs inside the deadline; the margin is for process start and
+// exit only.
+var claudeHookDeadline = time.Duration(claudecode.HookTimeoutSeconds)*time.Second - 5*time.Second
+
+// claudeToolHookDeadline bounds the hooks Claude Code runs synchronously
+// around every tool call. A slow daemon would otherwise hold each tool call for
+// both hooks' full deadline; a lost activity update costs far less.
+var claudeToolHookDeadline = 5 * time.Second
+
+// claudeHookDeadlineFor returns the deadline for one Claude Code hook event.
+func claudeHookDeadlineFor(event string) time.Duration {
+	switch event {
+	case "pre-tool-use", "post-tool-use", "post-tool-use-failure":
+		return min(claudeToolHookDeadline, claudeHookDeadline)
+	default:
+		return claudeHookDeadline
+	}
+}
+
+// activityBusyRetryDelay is the wait before resending an activity report the
+// daemon refused with ACTIVITY_PROJECTION_BUSY. minActivityAttemptBudget is
+// the time a resend needs left on the hook's deadline to be worth starting.
+const (
+	activityBusyRetryDelay   = time.Second
+	minActivityAttemptBudget = 2 * time.Second
+)
+
 func (c *commandContext) runHook(ctx context.Context, agent, event string) error {
+	if domain.AgentHarness(agent) == domain.HarnessClaudeCode {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, claudeHookDeadlineFor(event))
+		defer cancel()
+	}
 	observedAt := c.deps.Now()
 	if isAgyModernHookEvent(agent, event) {
 		// AGY requires every modern hook handler to return a JSON object, even
@@ -706,18 +936,29 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	var payload []byte
 	if hookReadsStdin(agent, event) {
 		var err error
-		payload, err = io.ReadAll(c.deps.In)
+		payload, err = c.readHookPayload(ctx)
 		if err != nil {
 			// Surface read errors for parity with the daemon-error path, but keep
 			// the empty payload and exit 0: a failed hook must not break the
 			// agent. The deriver tolerates an empty payload.
 			c.reportHookFailure(agent, event, sessionID, fmt.Errorf("read stdin: %w", err))
 		}
+		select {
+		case <-ctx.Done():
+			// The hook deadline passed while reading stdin, already logged
+			// above: nothing can be delivered in time.
+			return nil
+		default:
+		}
+	}
+	if agent == string(domain.HarnessOpenInterpreter) && !openinterpreter.IsRootHook(payload) {
+		return nil
 	}
 	if shouldEmitSessionStartContext(agent, event) {
 		c.emitSessionStartContext(agent, event, sessionID)
 	}
 	c.emitArtifactNudge(agent, event, sessionID, payload)
+	c.emitComputerUsePermissionNotice(agent, event, sessionID, payload)
 	if isCursorPermissionHook(agent, event) {
 		return c.runCursorPermissionHook(ctx, agent, event, sessionID, payload)
 	}
@@ -754,6 +995,9 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	}
 
 	toolName, toolUseID := activityMeta(payload)
+	if domain.AgentHarness(agent) == domain.HarnessKimi && (event == "permission-request" || event == "permission-resolved") {
+		toolUseID = kimiApprovalID(payload)
+	}
 	if domain.AgentHarness(agent) == domain.HarnessCursor && event == "post-tool-use-failure" {
 		if failureEvent, failureTool, ok := cursor.TerminalFailureCorrelation(payload); ok {
 			event = failureEvent
@@ -765,8 +1009,8 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	case domain.HarnessClaudeCode, domain.HarnessCodex, domain.HarnessContinue:
 		conversation = hookConversationFacts(domain.AgentHarness(agent), event, payload)
 	case domain.HarnessOpenCode, domain.HarnessGrok, domain.HarnessKilocode,
-		domain.HarnessOMP, domain.HarnessPi,
-		domain.HarnessAmp, domain.HarnessPrimeAgent:
+		domain.HarnessOMP, domain.HarnessPi, domain.HarnessTau,
+		domain.HarnessAmp, domain.HarnessPrimeAgent, domain.HarnessMiniMaxCode:
 		conversation = hookSemanticAcceptanceFacts(event, payload)
 		if domain.AgentHarness(agent) == domain.HarnessPi {
 			conversation.TranscriptPath = hookConversationFacts(domain.HarnessPi, event, payload).TranscriptPath
@@ -778,6 +1022,16 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	if domain.AgentHarness(agent) == domain.HarnessCopilot && event == "stop" && conversation.FinalAssistantMessage == "" {
 		// Copilot's stop hook names its event log instead of carrying the answer.
 		conversation.FinalAssistantMessage = capHookText(copilot.FinalAssistantMessage(payload), maxHookInteractionLen)
+	}
+	if domain.AgentHarness(agent) == domain.HarnessMastraCode && event == "stop" && conversation.FinalAssistantMessage == "" {
+		// Mastra's TUI Stop hook omits the answer. The daemon reads it from
+		// native history; the hook only forwards a reply the payload carries.
+		var reply struct {
+			AssistantMessage string `json:"assistant_message"`
+		}
+		if json.Unmarshal(payload, &reply) == nil {
+			conversation.FinalAssistantMessage = capHookText(strings.TrimSpace(reply.AssistantMessage), maxHookInteractionLen)
+		}
 	}
 	path := "sessions/" + url.PathEscape(sessionID) + "/activity"
 	req := setActivityAPIRequest{
@@ -859,8 +1113,15 @@ func hookSemanticAcceptanceFacts(event string, payload []byte) hookConversationS
 }
 
 func (c *commandContext) postActivityHook(ctx context.Context, path string, req setActivityAPIRequest) error {
+	// busy keeps the last ACTIVITY_PROJECTION_BUSY answer. The daemon can take
+	// seconds to give it, so a resend may still end on the hook deadline; the
+	// busy answer and its request id are then the failure worth logging.
+	var busy error
 	for attempt := 0; ; attempt++ {
 		err := c.postJSON(ctx, path, req, nil)
+		if err != nil && busy != nil && ctx.Err() != nil {
+			return fmt.Errorf("%w (resend cut off by the hook deadline)", busy)
+		}
 		var response apiResponseError
 		// Only this response guarantees the signal did not commit. Retrying
 		// transport errors or generic 503s could duplicate an applied Stop.
@@ -868,11 +1129,17 @@ func (c *commandContext) postActivityHook(ctx context.Context, path string, req 
 			response.ErrorBody.Code != "ACTIVITY_PROJECTION_BUSY" {
 			return err
 		}
-		timer := time.NewTimer(time.Second)
+		// Keep the busy error, with its request id, instead of starting a
+		// resend the hook's deadline would cancel.
+		if deadline, ok := ctx.Deadline(); ok && deadline.Sub(c.deps.Now()) < activityBusyRetryDelay+minActivityAttemptBudget {
+			return err
+		}
+		busy = err
+		timer := time.NewTimer(activityBusyRetryDelay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return ctx.Err()
+			return fmt.Errorf("%w (resend cut off by the hook deadline)", busy)
 		case <-timer.C:
 		}
 	}
@@ -937,9 +1204,16 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 	var payload []byte
 	if hookReadsStdin(agent, event) {
 		var err error
-		payload, err = io.ReadAll(c.deps.In)
+		payload, err = c.readHookPayload(ctx)
 		if err != nil {
 			c.reportHookFailure(agent, event, reviewSessionID, fmt.Errorf("read stdin: %w", err))
+		}
+		select {
+		case <-ctx.Done():
+			// The hook deadline passed while reading stdin, already logged
+			// above: nothing can be delivered in time.
+			return nil
+		default:
 		}
 	}
 	if domain.AgentHarness(agent) == domain.HarnessClaudeCode && event == "permission-request" {
@@ -972,6 +1246,39 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 		c.reportHookFailure(agent, event, reviewSessionID, err)
 	}
 	return nil
+}
+
+// readHookPayload reads the hook's stdin to EOF. Under a hook deadline it stops
+// waiting when the deadline expires, so a stdin the agent never closes cannot
+// outlast it. The abandoned read ends when the hook process exits. It returns
+// ctx's error once ctx is done, even after a complete read, so a caller that
+// logs the error and then stops on ctx.Done never drops a hook silently.
+func (c *commandContext) readHookPayload(ctx context.Context) ([]byte, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		payload, err := io.ReadAll(c.deps.In)
+		if err == nil {
+			err = ctx.Err()
+		}
+		return payload, err
+	}
+	type result struct {
+		payload []byte
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		payload, err := io.ReadAll(c.deps.In)
+		done <- result{payload, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err == nil {
+			r.err = ctx.Err()
+		}
+		return r.payload, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Aider's notification callback is synchronous and inherits the interactive
@@ -1008,7 +1315,7 @@ func shouldEmitSessionStartContext(agent, event string) bool {
 		return false
 	}
 	switch agent {
-	case "agy", "devin":
+	case "agy", "devin", "open-interpreter":
 		return true
 	default:
 		return false

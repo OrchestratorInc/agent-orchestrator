@@ -6,12 +6,13 @@ package review
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -64,6 +65,10 @@ func reviewErrorKind(err error) string {
 // Manager is the reviews surface the HTTP controller depends on.
 type Manager interface {
 	RecoverChatReviewers(ctx context.Context) error
+	// ReviewerObserver is the review side of the runtime reaper: the reaper
+	// probes reviewers serving an in-progress run and this reduces each pass
+	// into review-run transitions.
+	ReviewerObserver() ports.ReviewerObserver
 	TriggerRequested(ctx context.Context, workerID domain.SessionID, req TriggerRequest) (TriggerOutcome, error)
 	RequestRereview(ctx context.Context, workerID domain.SessionID, prURL, reviewer string) error
 	ResolveReviewComment(ctx context.Context, workerID domain.SessionID, prURL, commentURL string) error
@@ -92,6 +97,7 @@ type Service struct {
 	notifications      reviewNotificationSink
 	prRefresher        PRRefresher
 	reviewRefresher    ThreadRefresher
+	doneNotifier       DoneNotifier
 	// engineTrigger indirects the engine's source-tagged trigger so the
 	// instrumented path can be exercised without standing up a full engine and
 	// its eighteen-method store. Defaulted in New; only tests replace it.
@@ -111,6 +117,12 @@ func (s *Service) RecoverChatReviewers(ctx context.Context) error {
 	return s.engine.RecoverChatReviewers(ctx)
 }
 
+// ReviewerObserver returns the engine as the runtime reaper's reviewer
+// observer.
+func (s *Service) ReviewerObserver() ports.ReviewerObserver {
+	return s.engine
+}
+
 // Store is the review_run persistence surface owned by the service submit path.
 type Store interface {
 	GetReviewByID(ctx context.Context, id string) (domain.Review, bool, error)
@@ -118,7 +130,7 @@ type Store interface {
 	GetReviewRun(ctx context.Context, id string) (domain.ReviewRun, bool, error)
 	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 	SetSessionAutoInjectReview(ctx context.Context, id domain.SessionID, autoInject bool, updatedAt time.Time) (bool, error)
-	UpdateReviewRunResult(ctx context.Context, id string, status domain.ReviewRunStatus, verdict domain.ReviewVerdict, body, githubReviewID string, autoInjectReview bool) (bool, error)
+	TransitionReviewRun(ctx context.Context, id string, from []domain.ReviewRunStatus, to domain.ReviewRunStatus, patch domain.ReviewRunPatch) (bool, error)
 	ListPRsBySession(ctx context.Context, id domain.SessionID) ([]domain.PullRequest, error)
 	ListPRReviews(ctx context.Context, prURL string) ([]domain.PullRequestReview, error)
 	ListPRComments(ctx context.Context, prURL string) ([]domain.PullRequestComment, error)
@@ -175,6 +187,19 @@ type ThreadRefresher interface {
 // without waiting for the poller to notice them.
 func WithThreadRefresher(r ThreadRefresher) Option {
 	return func(s *Service) { s.reviewRefresher = r }
+}
+
+// DoneNotifier sends the requesting session its pending "review done" messages.
+// Lifecycle owns delivery so the message follows forwarded review comments.
+type DoneNotifier interface {
+	DeliverReviewDoneNotices(ctx context.Context, workerID domain.SessionID) error
+}
+
+// WithReviewDoneNotifier tells the worker right away when a pass it is owed a
+// message for ends here (submit or cancel). Other endings are picked up by
+// the notifier's own sweep.
+func WithReviewDoneNotifier(n DoneNotifier) Option {
+	return func(s *Service) { s.doneNotifier = n }
 }
 
 // WithClock overrides the service clock for tests.
@@ -259,41 +284,41 @@ func New(engine *reviewcore.Engine, store Store, opts ...Option) *Service {
 func (s *Service) RequestRereview(ctx context.Context, workerID domain.SessionID, prURL, reviewer string) error {
 	reviewer = strings.TrimSpace(strings.TrimPrefix(reviewer, "@"))
 	if workerID == "" {
-		return fmt.Errorf("%w: worker session id is required", ErrInvalid)
+		return errors.Errorf("%w: worker session id is required", ErrInvalid)
 	}
 	if reviewer == "" {
-		return fmt.Errorf("%w: reviewer is required", ErrInvalid)
+		return errors.Errorf("%w: reviewer is required", ErrInvalid)
 	}
 	if s.requester == nil {
-		return fmt.Errorf("%w: review request provider is unavailable", ErrInvalid)
+		return errors.Errorf("%w: review request provider is unavailable", ErrInvalid)
 	}
 	prs, err := s.store.ListPRsBySession(ctx, workerID)
 	if err != nil {
 		return err
 	}
 	if len(prs) == 0 {
-		return fmt.Errorf("%w: worker %q has no PR", ErrInvalid, workerID)
+		return errors.Errorf("%w: worker %q has no PR", ErrInvalid, workerID)
 	}
 	pr, ok := selectRereviewPR(prs, prURL)
 	if !ok {
-		return fmt.Errorf("%w: pull request is not tracked for worker %q", ErrNotFound, workerID)
+		return errors.Errorf("%w: pull request is not tracked for worker %q", ErrNotFound, workerID)
 	}
 	if pr.Closed || pr.Merged {
-		return fmt.Errorf("%w: pull request is not open", ErrInvalid)
+		return errors.Errorf("%w: pull request is not open", ErrInvalid)
 	}
 	if !reviewerReviewedPR(ctx, s.store, pr.URL, reviewer) {
-		return fmt.Errorf("%w: reviewer %q has not reviewed this PR", ErrInvalid, reviewer)
+		return errors.Errorf("%w: reviewer %q has not reviewed this PR", ErrInvalid, reviewer)
 	}
 	ref, err := reviewRequestRef(pr)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalid, err)
+		return errors.Errorf("%w: %w", ErrInvalid, err)
 	}
 	if err := s.requester.RequestReview(ctx, ports.SCMReviewRequest{PR: ref, Reviewer: reviewer}); err != nil {
 		if errors.Is(err, ports.ErrSCMNotFound) {
-			return fmt.Errorf("%w: %w", ErrNotFound, err)
+			return errors.Errorf("%w: %w", ErrNotFound, err)
 		}
 		if errors.Is(err, ports.ErrSCMUnsupported) {
-			return fmt.Errorf("%w: %w", ErrInvalid, err)
+			return errors.Errorf("%w: %w", ErrInvalid, err)
 		}
 		return err
 	}
@@ -361,7 +386,7 @@ func reviewRequestRef(pr domain.PullRequest) (ports.SCMPRRef, error) {
 		}
 	}
 	if pr.Number <= 0 || repo.Provider == "" || repo.Owner == "" || repo.Name == "" {
-		return ports.SCMPRRef{}, fmt.Errorf("invalid pull request reference")
+		return ports.SCMPRRef{}, errors.Errorf("invalid pull request reference")
 	}
 	return ports.SCMPRRef{Repo: repo, Number: pr.Number, URL: pr.URL}, nil
 }
@@ -401,13 +426,13 @@ func githubOwnerRepoFromPRURL(raw string) (string, string) {
 func (s *Service) ResolveReviewComment(ctx context.Context, workerID domain.SessionID, prURL, commentURL string) error {
 	commentURL = strings.TrimSpace(commentURL)
 	if workerID == "" {
-		return fmt.Errorf("%w: worker session id is required", ErrInvalid)
+		return errors.Errorf("%w: worker session id is required", ErrInvalid)
 	}
 	if commentURL == "" {
-		return fmt.Errorf("%w: comment URL is required", ErrInvalid)
+		return errors.Errorf("%w: comment URL is required", ErrInvalid)
 	}
 	if s.resolver == nil {
-		return fmt.Errorf("%w: review resolver provider is unavailable", ErrInvalid)
+		return errors.Errorf("%w: review resolver provider is unavailable", ErrInvalid)
 	}
 	prs, err := s.store.ListPRsBySession(ctx, workerID)
 	if err != nil {
@@ -415,7 +440,7 @@ func (s *Service) ResolveReviewComment(ctx context.Context, workerID domain.Sess
 	}
 	pr, ok := selectRereviewPR(prs, prURL)
 	if !ok {
-		return fmt.Errorf("%w: pull request is not tracked for worker %q", ErrNotFound, workerID)
+		return errors.Errorf("%w: pull request is not tracked for worker %q", ErrNotFound, workerID)
 	}
 	comments, err := s.store.ListPRComments(ctx, pr.URL)
 	if err != nil {
@@ -429,7 +454,7 @@ func (s *Service) ResolveReviewComment(ctx context.Context, workerID domain.Sess
 		}
 	}
 	if target.ThreadID == "" {
-		return fmt.Errorf("%w: review comment is not tracked for this PR", ErrNotFound)
+		return errors.Errorf("%w: review comment is not tracked for this PR", ErrNotFound)
 	}
 	if target.Resolved {
 		// Already resolved on the provider; make sure the thread row agrees.
@@ -437,14 +462,14 @@ func (s *Service) ResolveReviewComment(ctx context.Context, workerID domain.Sess
 	}
 	ref, err := reviewRequestRef(pr)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalid, err)
+		return errors.Errorf("%w: %w", ErrInvalid, err)
 	}
 	if err := s.resolver.ResolveReviewThread(ctx, ports.SCMReviewResolveRequest{PR: ref, ThreadID: target.ThreadID}); err != nil {
 		if errors.Is(err, ports.ErrSCMNotFound) {
-			return fmt.Errorf("%w: %w", ErrNotFound, err)
+			return errors.Errorf("%w: %w", ErrNotFound, err)
 		}
 		if errors.Is(err, ports.ErrSCMUnsupported) {
-			return fmt.Errorf("%w: %w", ErrInvalid, err)
+			return errors.Errorf("%w: %w", ErrInvalid, err)
 		}
 		return err
 	}
@@ -464,8 +489,9 @@ type TriggerRequest struct {
 	Config  domain.AgentConfig
 	// Source is manual (a person) or agent (an AO session through the CLI).
 	// Automatic passes come only from the daemon through TriggerAuto.
-	Source        domain.ReviewTriggerSource
-	InterfaceMode domain.ReviewerInterfaceMode
+	RequesterSessionID domain.SessionID
+	Source             domain.ReviewTriggerSource
+	InterfaceMode      domain.ReviewerInterfaceMode
 	// PRURL restricts the pass to one PR, attaching it to the worker first when
 	// AO does not track it yet.
 	PRURL              string
@@ -490,13 +516,13 @@ func (s *Service) TriggerRequested(ctx context.Context, workerID domain.SessionI
 		source = domain.ReviewTriggerManual
 	}
 	if source != domain.ReviewTriggerManual && source != domain.ReviewTriggerAgent {
-		return TriggerOutcome{}, fmt.Errorf("%w: review trigger source must be %q or %q", ErrInvalid, domain.ReviewTriggerManual, domain.ReviewTriggerAgent)
+		return TriggerOutcome{}, errors.Errorf("%w: review trigger source must be %q or %q", ErrInvalid, domain.ReviewTriggerManual, domain.ReviewTriggerAgent)
 	}
 	if mode := req.InterfaceMode; mode != "" && mode != domain.ReviewerInterfaceChat && mode != domain.ReviewerInterfaceTUI {
-		return TriggerOutcome{}, fmt.Errorf("%w: unknown reviewer interface mode %q", ErrInvalid, mode)
+		return TriggerOutcome{}, errors.Errorf("%w: unknown reviewer interface mode %q", ErrInvalid, mode)
 	}
 	if req.Rerun && req.RejectReviewedHead {
-		return TriggerOutcome{}, fmt.Errorf("%w: rerun cannot be combined with rejecting an already-reviewed head", ErrInvalid)
+		return TriggerOutcome{}, errors.Errorf("%w: rerun cannot be combined with rejecting an already-reviewed head", ErrInvalid)
 	}
 	branchLookupFoundNone, err := s.refreshPRs(ctx, workerID, strings.TrimSpace(req.PRURL))
 	if err != nil {
@@ -506,6 +532,7 @@ func (s *Service) TriggerRequested(ctx context.Context, workerID domain.SessionI
 		Harness:                 req.Harness,
 		Config:                  req.Config,
 		Source:                  source,
+		RequesterSessionID:      req.RequesterSessionID,
 		InterfaceMode:           req.InterfaceMode,
 		PRURL:                   strings.TrimSpace(req.PRURL),
 		RejectReviewedHead:      req.RejectReviewedHead,
@@ -527,14 +554,14 @@ func (s *Service) TriggerRequested(ctx context.Context, workerID domain.SessionI
 		return TriggerOutcome{}, err
 	}
 	if !ok {
-		return TriggerOutcome{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
+		return TriggerOutcome{}, errors.Errorf("%w: worker session %q", ErrNotFound, workerID)
 	}
 	if session.AutoInjectReview {
 		return outcome, nil
 	}
 	updated, err := s.store.SetSessionAutoInjectReview(ctx, workerID, true, s.clock())
 	if err != nil {
-		return TriggerOutcome{}, fmt.Errorf("enable review auto-inject: %w", err)
+		return TriggerOutcome{}, errors.Errorf("enable review auto-inject: %w", err)
 	}
 	outcome.AutoInjectEnabled = updated
 	return outcome, nil
@@ -616,12 +643,12 @@ func (s *Service) attachBranchPR(ctx context.Context, workerID domain.SessionID)
 		// Nothing is tracked, so the review cannot go ahead; say the lookup
 		// failed rather than that the branch has no PR.
 		slog.Default().WarnContext(ctx, "review trigger: find PR on worker branch failed", "session", workerID, "err", err)
-		return false, fmt.Errorf("%w: Orchestrator is not tracking an open PR for worker %q yet and could not look up open PRs from its branch (%w); if you just opened one, run `ao review trigger %s --pr <url>` with that PR's URL", ErrInvalid, workerID, err, workerID)
+		return false, errors.Errorf("%w: Orchestrator is not tracking an open PR for worker %q yet and could not look up open PRs from its branch (%w); if you just opened one, run `ao review trigger %s --pr <url>` with that PR's URL", ErrInvalid, workerID, err, workerID)
 	}
 	switch len(found.Own) {
 	case 0:
 		if len(found.OtherAuthor) > 0 {
-			return false, fmt.Errorf("%w: Orchestrator is not tracking an open PR for worker %q yet; found a PR from another author on its branch, which Orchestrator does not attach automatically; to review it anyway, run %s", ErrInvalid, workerID, retryCommands(workerID, found.OtherAuthor))
+			return false, errors.Errorf("%w: Orchestrator is not tracking an open PR for worker %q yet; found a PR from another author on its branch, which Orchestrator does not attach automatically; to review it anyway, run %s", ErrInvalid, workerID, retryCommands(workerID, found.OtherAuthor))
 		}
 		return true, nil
 	case 1:
@@ -629,11 +656,11 @@ func (s *Service) attachBranchPR(ctx context.Context, workerID domain.SessionID)
 		// found, so a not-found or not-open error does not read as a miss.
 		prURL := found.Own[0]
 		if err := s.prRefresher.RefreshPR(ctx, workerID, prURL); err != nil {
-			return false, fmt.Errorf("found PR %s on worker %q's branch but could not attach it: %w; run `ao review trigger %s --pr %s` to try again", prURL, workerID, err, workerID, prURL)
+			return false, errors.Errorf("found PR %s on worker %q's branch but could not attach it: %w; run `ao review trigger %s --pr %s` to try again", prURL, workerID, err, workerID, prURL)
 		}
 		return false, nil
 	}
-	return false, fmt.Errorf("%w: worker %q has %d open PRs from its branch that Orchestrator does not track yet; name one: %s", ErrInvalid, workerID, len(found.Own), retryCommands(workerID, found.Own))
+	return false, errors.Errorf("%w: worker %q has %d open PRs from its branch that Orchestrator does not track yet; name one: %s", ErrInvalid, workerID, len(found.Own), retryCommands(workerID, found.Own))
 }
 
 // retryCommands lists the `ao review trigger --pr` command for each URL.
@@ -672,7 +699,7 @@ func (s *Service) triggerWithOptions(
 	harness, config, source := opts.Harness, opts.Config, opts.Source
 	triggeredPayload := map[string]any{"trigger": string(source), "rerun": opts.Rerun}
 	if err := config.Validate(); err != nil {
-		err = fmt.Errorf("%w: reviewer config: %w", ErrInvalid, err)
+		err = errors.Errorf("%w: reviewer config: %w", ErrInvalid, err)
 		s.emit(ctx, "ao.reviews.trigger_failed", workerID, map[string]any{
 			"error_kind": reviewErrorKind(err),
 			"trigger":    string(source),
@@ -720,7 +747,26 @@ func (s *Service) Cancel(ctx context.Context, workerID domain.SessionID) (review
 	s.emit(ctx, "ao.reviews.cancelled", workerID, map[string]any{
 		"cancelled_runs": len(result.CancelledRuns),
 	})
+	s.notifyReviewDone(ctx, result.CancelledRuns)
 	return result, nil
+}
+
+// notifyReviewDone attempts prompt delivery. The durable sweep retries outstanding notices.
+func (s *Service) notifyReviewDone(ctx context.Context, runs []domain.ReviewRun) {
+	if s.doneNotifier == nil {
+		return
+	}
+	seen := make(map[domain.SessionID]bool)
+	for _, run := range runs {
+		id := run.RequesterSessionID
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if err := s.doneNotifier.DeliverReviewDoneNotices(ctx, id); err != nil {
+			slog.Default().WarnContext(ctx, "review done notice delivery failed", "session", id, "err", err)
+		}
+	}
 }
 
 // TerminateReviewer hard-destroys the reviewer pane for worker lifecycle
@@ -788,13 +834,13 @@ type ActivitySignal struct {
 // the worker session lifecycle row.
 func (s *Service) ApplyReviewActivitySignal(ctx context.Context, reviewSessionID string, signal ActivitySignal) error {
 	if reviewSessionID == "" {
-		return fmt.Errorf("%w: review session id is required", ErrInvalid)
+		return errors.Errorf("%w: review session id is required", ErrInvalid)
 	}
 	review, ok, err := s.store.GetReviewByID(ctx, reviewSessionID)
 	if err != nil {
 		return err
 	} else if !ok {
-		return fmt.Errorf("%w: review session %q", ErrNotFound, reviewSessionID)
+		return errors.Errorf("%w: review session %q", ErrNotFound, reviewSessionID)
 	}
 	if signal.AgentSessionID == "" && signal.State == "" {
 		return nil
@@ -810,7 +856,15 @@ func (s *Service) ApplyReviewActivitySignal(ctx context.Context, reviewSessionID
 		if review.ReviewerLaunchID != "" && signal.LaunchID != review.ReviewerLaunchID {
 			return nil
 		}
-		return fmt.Errorf("%w: review session %q", ErrNotFound, reviewSessionID)
+		return errors.Errorf("%w: review session %q", ErrNotFound, reviewSessionID)
+	}
+	if s.engine != nil && signal.State != "" {
+		// Activity is evidence for the run lifecycle, never run state itself.
+		review.ReviewerActivityState = signal.State
+		if signal.LaunchID != "" {
+			review.ReviewerLaunchID = signal.LaunchID
+		}
+		return s.engine.ObserveReviewActivity(ctx, review, signal.LaunchID, signal.State)
 	}
 	return nil
 }
@@ -835,7 +889,7 @@ func (s *Service) Submit(ctx context.Context, workerID domain.SessionID, runID s
 		return domain.ReviewRun{}, err
 	}
 	if len(runs) == 0 {
-		return domain.ReviewRun{}, fmt.Errorf("%w: no review result submitted", ErrInvalid)
+		return domain.ReviewRun{}, errors.Errorf("%w: no review result submitted", ErrInvalid)
 	}
 	return runs[0], nil
 }
@@ -845,13 +899,13 @@ func (s *Service) Submit(ctx context.Context, workerID domain.SessionID, runID s
 // missing/stuck result for another PR in the same trigger cannot block feedback.
 func (s *Service) SubmitMany(ctx context.Context, workerID domain.SessionID, reviews []SubmittedReview) ([]domain.ReviewRun, error) {
 	if workerID == "" {
-		return nil, fmt.Errorf("%w: worker session id is required", ErrInvalid)
+		return nil, errors.Errorf("%w: worker session id is required", ErrInvalid)
 	}
 	if len(reviews) == 0 {
-		return nil, fmt.Errorf("%w: at least one review result is required", ErrInvalid)
+		return nil, errors.Errorf("%w: at least one review result is required", ErrInvalid)
 	}
 	if s.store == nil {
-		return nil, fmt.Errorf("review service store is not configured")
+		return nil, errors.Errorf("review service store is not configured")
 	}
 	runs := make([]domain.ReviewRun, 0, len(reviews))
 	var supersededRunIDs []string
@@ -871,14 +925,11 @@ func (s *Service) SubmitMany(ctx context.Context, workerID domain.SessionID, rev
 	}
 	if len(runs) == 0 {
 		if len(supersededRunIDs) > 0 {
-			return nil, fmt.Errorf("%w: no submittable review runs in submission (superseded: %s)", ErrInvalid, strings.Join(supersededRunIDs, ", "))
+			return nil, errors.Errorf("%w: no submittable review runs in submission (superseded: %s)", ErrInvalid, strings.Join(supersededRunIDs, ", "))
 		}
-		return nil, fmt.Errorf("%w: no submittable review runs in submission", ErrInvalid)
+		return nil, errors.Errorf("%w: no submittable review runs in submission", ErrInvalid)
 	}
-	// The result reaches the worker through the PR itself: the reviewer posts
-	// its review on the provider, and the SCM observer forwards unresolved
-	// review comments to the worker like any other reviewer's. AO does not send
-	// a second, separate verdict message.
+	s.notifyReviewDone(ctx, runs)
 	return runs, nil
 }
 
@@ -888,42 +939,56 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 	body := review.Body
 	githubReviewID := review.GithubReviewID
 	if runID == "" {
-		return domain.ReviewRun{}, fmt.Errorf("%w: review run id is required", ErrInvalid)
+		return domain.ReviewRun{}, errors.Errorf("%w: review run id is required", ErrInvalid)
 	}
 	if !verdict.Valid() {
-		return domain.ReviewRun{}, fmt.Errorf("%w: verdict must be %q or %q", ErrInvalid, domain.VerdictApproved, domain.VerdictChangesRequested)
+		return domain.ReviewRun{}, errors.Errorf("%w: verdict must be %q or %q", ErrInvalid, domain.VerdictApproved, domain.VerdictChangesRequested)
 	}
 	if verdict == domain.VerdictChangesRequested && body == "" {
-		return domain.ReviewRun{}, fmt.Errorf("%w: a changes_requested review requires a body", ErrInvalid)
+		return domain.ReviewRun{}, errors.Errorf("%w: a changes_requested review requires a body", ErrInvalid)
 	}
 	run, ok, err := s.store.GetReviewRun(ctx, runID)
 	if err != nil {
 		return domain.ReviewRun{}, err
 	}
 	if !ok {
-		return domain.ReviewRun{}, fmt.Errorf("%w: review run %q", ErrNotFound, runID)
+		return domain.ReviewRun{}, errors.Errorf("%w: review run %q", ErrNotFound, runID)
 	}
 	if run.SessionID != workerID {
-		return domain.ReviewRun{}, fmt.Errorf("%w: review run %q does not belong to worker %q", ErrInvalid, runID, workerID)
+		return domain.ReviewRun{}, errors.Errorf("%w: review run %q does not belong to worker %q", ErrInvalid, runID, workerID)
 	}
 
 	switch run.Status {
-	case domain.ReviewRunRunning:
+	case domain.ReviewRunLaunching, domain.ReviewRunRunning:
+		// A fast reviewer can submit before the trigger records that its prompt
+		// was delivered; that submit also proves the delivery.
 		session, found, err := s.store.GetSession(ctx, workerID)
 		if err != nil {
 			return domain.ReviewRun{}, err
 		}
 		if !found {
-			return domain.ReviewRun{}, fmt.Errorf("%w: worker session %q", ErrNotFound, workerID)
+			return domain.ReviewRun{}, errors.Errorf("%w: worker session %q", ErrNotFound, workerID)
 		}
-		updated, err := s.store.UpdateReviewRunResult(ctx, run.ID, domain.ReviewRunComplete, verdict, body, githubReviewID, session.AutoInjectReview)
+		now := s.clock()
+		patch := domain.ReviewRunPatch{
+			Verdict:          verdict,
+			Body:             &body,
+			GithubReviewID:   &githubReviewID,
+			AutoInjectReview: &session.AutoInjectReview,
+			EndedAt:          &now,
+		}
+		if run.StartedAt == nil {
+			patch.StartedAt = &now
+		}
+		updated, err := s.store.TransitionReviewRun(ctx, run.ID, []domain.ReviewRunStatus{domain.ReviewRunLaunching, domain.ReviewRunRunning}, domain.ReviewRunCompleted, patch)
 		if err != nil {
 			return domain.ReviewRun{}, err
 		}
 		if !updated {
-			return domain.ReviewRun{}, fmt.Errorf("%w: review run %q is not running", errRunSuperseded, runID)
+			return domain.ReviewRun{}, errors.Errorf("%w: review run %q is not running", errRunSuperseded, runID)
 		}
-		run.Status = domain.ReviewRunComplete
+		run.Status = domain.ReviewRunCompleted
+		run.EndedAt = &now
 		run.Verdict = verdict
 		run.Body = body
 		run.GithubReviewID = githubReviewID
@@ -931,8 +996,8 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 		if githubReviewID != "" && s.reviewRefresher != nil {
 			s.reviewRefresher.RequestReviewRefresh(run.PRURL)
 		}
-		// Only on the real running -> complete transition. Re-submitting an
-		// already-complete run returns early below, so telemetry stays idempotent
+		// Only on the real running -> completed transition. Re-submitting an
+		// already-completed run returns early below, so telemetry stays idempotent
 		// the same way the store does.
 		s.emit(ctx, "ao.reviews.submitted", workerID, map[string]any{
 			"harness":            string(run.Harness),
@@ -951,20 +1016,18 @@ func (s *Service) submitOne(ctx context.Context, workerID domain.SessionID, revi
 			// all, recorded at the moment it is snapshotted onto the run.
 			"auto_inject": session.AutoInjectReview,
 		})
-	case domain.ReviewRunComplete:
+	case domain.ReviewRunCompleted:
 		if run.Verdict != verdict {
-			return domain.ReviewRun{}, fmt.Errorf("%w: review run %q already recorded verdict %q", ErrInvalid, runID, run.Verdict)
+			return domain.ReviewRun{}, errors.Errorf("%w: review run %q already recorded verdict %q", ErrInvalid, runID, run.Verdict)
 		}
 		if body != "" && body != run.Body {
-			return domain.ReviewRun{}, fmt.Errorf("%w: review run %q already recorded a different body", ErrInvalid, runID)
+			return domain.ReviewRun{}, errors.Errorf("%w: review run %q already recorded a different body", ErrInvalid, runID)
 		}
 		if githubReviewID != "" && githubReviewID != run.GithubReviewID {
-			return domain.ReviewRun{}, fmt.Errorf("%w: review run %q already recorded GitHub review id %q", ErrInvalid, runID, run.GithubReviewID)
+			return domain.ReviewRun{}, errors.Errorf("%w: review run %q already recorded GitHub review id %q", ErrInvalid, runID, run.GithubReviewID)
 		}
-	case domain.ReviewRunDelivered:
-		return run, nil
 	default:
-		return domain.ReviewRun{}, fmt.Errorf("%w: review run %q is not running", errRunSuperseded, runID)
+		return domain.ReviewRun{}, errors.Errorf("%w: review run %q is not running", errRunSuperseded, runID)
 	}
 	s.emitReviewNotification(ctx, run)
 	return run, nil

@@ -1,3 +1,4 @@
+// @vitest-environment node
 // Unit tests for portHolderPidToReplace. Run with:
 //   cd frontend && npx vitest run src/shared/daemon-takeover.test.ts
 import { describe, expect, it, vi } from "vitest";

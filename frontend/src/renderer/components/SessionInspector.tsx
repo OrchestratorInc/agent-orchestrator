@@ -1,49 +1,57 @@
+import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
+import type { UiSurface } from "../lib/ui-surfaces";
 import { apiErrorException } from "../lib/api-error-exception";
-import { BrowserIcon } from "./icons";
+import { BrowserIcon, SubagentIcon } from "./icons";
 import { GitHubIcon } from "./GitHubIcon";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
-import { Chat, CheckWaves, Folder, List, Package } from "@/components/app-icons";
+import { Chat, CheckWaves, Folder, Frame, List, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { SessionCanvasView } from "./SessionCanvasView";
+import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
+import { ComputerUsePanel } from "./ComputerUsePanel";
+import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
+import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
+import { useSettings } from "../hooks/useSettings";
+import { DevicePanel, useSessionDeviceOn } from "./DevicePanel";
+import { useDevicesEnabled } from "../lib/devices-enabled";
 import { AppLink } from "./AppLink";
-import { ArtifactThumbnail } from "./ArtifactThumbnail";
+import { buildReviewBlocks, type ReviewComment, type ReviewPRBlock } from "../lib/review-comments";
+import { reviewCommentsWorkerMessage, reviewCommentWorkerMessage } from "../../../../packages/shared/review/review-messages";
+import { ReviewCommentsSection, type ReviewCommentActions } from "./review/ReviewComments";
+import { ArtifactTileThumbnail } from "./ArtifactSnapshotThumbnail";
 import type { ArtifactRow } from "../lib/artifacts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import type { TFunction } from "i18next";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
 	InspectorActivityTimelineView,
 	InspectorPullRequestCardView,
-	InspectorReviewsView,
 	InspectorSection as Section,
 	SessionInspectorShellView,
 	SessionInspectorSummaryView,
 	inspectorEmptyClass,
+	type InspectorLauncherItem,
+	type InspectorTab,
 	type InspectorPullRequest,
-	type InspectorInlineComment,
-	type InspectorGithubReview,
-	type InspectorReviewGroup,
-	type InspectorReviewLabels,
-	type InspectorReviewSummaryAction,
 	type InspectorTimelineEvent,
+	inspectorViewKind,
+	type InspectorPanel,
 	type InspectorView,
 } from "@aoagents/product-ui";
 import {
 	Archive,
 	ArrowUpRight,
-	PanelLeft,
+	CircleStop,
 	GitPullRequest,
 	GitMerge,
 	Info,
-	Play,
 	Loader2,
-	X,
+	MoreVertical,
 } from "@/components/app-icons";
-import { InfoRow, InfoRowButton, InfoRowLink } from "./InspectorInfoRow";
+import { InfoRow, InfoRowLabelButton, InfoRowLink } from "./InspectorInfoRow";
+import { InspectorPolicyRow } from "./InspectorPolicyRow";
 import type { components } from "../../api/schema";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
@@ -52,6 +60,9 @@ import { reviewerConversationQueryKey } from "../hooks/useReviewerConversation";
 import { apiErrorMessage } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
+import { useBackgroundTasks, useReleaseTaskOutputs } from "../hooks/useBackgroundTasks";
+import { BackgroundTasksPanel } from "./BackgroundTaskPanel";
+import { supportsBackgroundTasks } from "./BackgroundTasks";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { defaultReviewerHarness, WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
 import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -62,7 +73,9 @@ import { SessionArtifactsView, type ArtifactOpenRequest } from "./SessionArtifac
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { openPRTab, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
+import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
+import { openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
+import { PRTabPane } from "./PRTabPane";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
 import { CopyButton } from "./chat/CopyButton";
@@ -72,10 +85,9 @@ import { latestScriptRun } from "../lib/cloud-script-runs";
 import { ResumeAgentControl } from "./ResumeAgentControl";
 import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from "./SessionBranchSummary";
 import { SessionAccountSummary } from "./SessionAccountSummary";
-import { CloudPRGitStepButton, PRActionButton } from "./PRActions";
-import { PRDescriptionPreview } from "./PRDescriptionPreview";
+import { CloudPRGitStepButton, PRActionButton, PRMaintainerMergeNotice, PRMergeOutsideAO } from "./PRActions";
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
-import { PRChecksGroups, PRLabelsAndReviewers } from "./PRCardDetails";
+import { listedChecks, PRChecksGroups, PRConflictFiles, PRLabels } from "./PRCardDetails";
 import {
 	sessionScmSummaryQueryKey,
 	useSessionScmSummary,
@@ -84,12 +96,13 @@ import {
 } from "../hooks/useSessionScmSummary";
 import { sessionWorkspaceFilesQueryKey, sessionWorkspaceHistoryQueryOptions, useSessionWorkspaceFilesChangedCount } from "../hooks/useSessionWorkspaceFiles";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
-import { sanitizeWorkerMessagePart } from "../lib/worker-message";
+import { cloudWorkspaceReviewSummaryQueryOptions } from "../hooks/useCloudWorkspaceReview";
+import { useCloudWorkspaceReady } from "../hooks/useCloudWorkspaceReady";
+import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/useSendToSessionWorker";
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prCardPresentation, prCommitCount, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -102,28 +115,35 @@ import {
 import { getAgentActivityView, getSessionTimelinePillView } from "../lib/session-presentation";
 import { BrowserPanelView, type BrowserAnnotationQueueModel } from "./BrowserPanel";
 import type { BrowserViewModel } from "../hooks/useBrowserView";
+import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
-import { useUiStore } from "../stores/ui-store";
+import { mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
+import { aoBridge } from "../lib/bridge";
+import { isSettingsPageOpen, onDedicatedShortcut, useSessionShortcut } from "../hooks/useAppShortcut";
+import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
+import { isMacPlatform } from "../lib/platform";
+import { useModularSidebarEnabled } from "../lib/modular-sidebar";
+import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
+import { useKeybindingsStore } from "../stores/keybindings-store";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { cn } from "../lib/utils";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
-import { ReviewerSelect } from "./ReviewerSelect";
+import { CloudReviewerPicker, ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
 import { agentLabel } from "../lib/agent-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
-import { Switch } from "./ui/switch";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { appI18n } from "../i18n";
 import type { MessageKey } from "../i18n";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
 import {
 	openReviewStatesFor,
-	reviewHasLiveActivity,
 	reviewIsRunning,
+	reviewPhase,
+	reviewPhaseRun,
 	reviewRunDisabled,
-	reviewSessionRunAction,
 	sessionReviewsQueryOptions,
 	sessionReviewsQueryKey,
 	type PRReviewState,
@@ -131,23 +151,47 @@ import {
 } from "../lib/session-reviews";
 import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
 
+const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
+	summary: "inspector_summary",
+	reviews: "inspector_reviews",
+	browser: "inspector_browser",
+	device: "inspector_device",
+	sideChat: "inspector_side_chat",
+	subagents: "inspector_subagents",
+	files: "inspector_files",
+	artifacts: "inspector_artifacts",
+	canvas: "inspector_canvas",
+	task: "inspector_background_tasks",
+	computerUse: "inspector_computer_use",
+	pr: "pr_tab",
+};
+
 type ProjectConfig = components["schemas"]["ProjectConfig"];
 type OpenReviewerTerminal = (target: { handleId: string; harness: string }) => void;
 type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 
 export type { InspectorView } from "@aoagents/product-ui";
 
+// Computer use is listed only once the session has made a call (availableViewDefs).
+const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "files", "reviews", "pr", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
+
 const VIEW_DEFS: {
-	id: InspectorView;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.sideChat" | "inspector.files" | "artifacts.title";
+	id: InspectorPanel;
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
 	{ id: "files", labelKey: "inspector.files", icon: <Folder data-testid="files-viewer-icon" /> },
 	{ id: "reviews", labelKey: "inspector.reviewTab", icon: <CheckWaves /> },
 	{ id: "browser", labelKey: "inspector.browser", icon: <BrowserIcon aria-hidden="true" /> },
+	{ id: "device", labelKey: "inspector.device", icon: <Smartphone aria-hidden="true" /> },
+	{ id: "computerUse", labelKey: "inspector.computerUse", icon: <MousePointerClick aria-hidden="true" /> },
 	{ id: "sideChat", labelKey: "inspector.sideChat", icon: <Chat /> },
+	{ id: "subagents", labelKey: "inspector.subagents", icon: <SubagentIcon aria-hidden="true" /> },
 	{ id: "artifacts", labelKey: "artifacts.title", icon: <Package /> },
+	{ id: "canvas", labelKey: "inspector.canvas", icon: <Frame aria-hidden="true" /> },
+	{ id: "task", labelKey: "backgroundTasks.title", icon: <SquareTerminal /> },
+	{ id: "pr", labelKey: "inspector.pullRequest", icon: <GitPullRequest /> },
 ];
 
 const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
@@ -158,7 +202,14 @@ const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
 };
 
 /**
- * Tabbed inspector rail beside the terminal (Summary · Files · Reviews · Browser · Side chat · Artifacts).
+ * Whether the inspector's rail is on screen: open, or still sliding closed.
+ * The rail's host provides it, so opening or closing the rail re-renders only
+ * what reads it, not the session view that built the inspector.
+ */
+export const InspectorPanelVisibleContext = createContext(true);
+
+/**
+ * Tabbed inspector rail beside the terminal (Summary · Files · Reviews · Browser · Computer use · Side chat · Artifacts).
  */
 export const SessionInspector = memo(function SessionInspector({
 	orchestrator = false,
@@ -167,7 +218,7 @@ export const SessionInspector = memo(function SessionInspector({
 	onOpenReviewerTerminal,
 	browserPoppedOut = false,
 	browserAnnotationQueue,
-	isInspectorVisible = true,
+	isInspectorVisible: isInspectorVisibleProp,
 	onToggleBrowserPopOut,
 	artifactRequest,
 	onArtifactRequestConsumed,
@@ -175,12 +226,16 @@ export const SessionInspector = memo(function SessionInspector({
 	onOpenFiles,
 	onOpenReviewFile,
 	onOpenReviewerChat,
+	onViewPRThreadInDiff,
 	onWorkerMessageSent,
 	filesView,
 	browserView,
 	sideChatView,
+	subagentsView,
 	view: viewProp,
 	onViewChange,
+	onLauncherOpenChange,
+	launcherDismissSignal,
 	standaloneAgent = false,
 }: {
 	/** An orchestrator's rail has Summary, Browser, and contextual Artifacts. */
@@ -192,6 +247,7 @@ export const SessionInspector = memo(function SessionInspector({
 	onOpenReviewerTerminal?: OpenReviewerTerminal;
 	browserPoppedOut?: boolean;
 	browserAnnotationQueue?: BrowserAnnotationQueueModel;
+	/** Overrides InspectorPanelVisibleContext. */
 	isInspectorVisible?: boolean;
 	onToggleBrowserPopOut?: (next: boolean) => void;
 	/** The artifact the Artifacts view should show, e.g. one clicked in the Summary. */
@@ -201,30 +257,155 @@ export const SessionInspector = memo(function SessionInspector({
 	onOpenFiles?: () => void;
 	onOpenReviewFile?: (target: { line?: number; path: string }) => void;
 	onOpenReviewerChat?: (reviewId: string) => void;
+	/** Opens a PR review thread's file at its line, for the PR tab's "View in diff". */
+	onViewPRThreadInDiff?: (target: { line?: number; path: string; threadId?: string }) => void;
 	onWorkerMessageSent?: () => void;
 	filesView?: ReactNode;
 	browserView?: BrowserViewModel;
 	sideChatView?: ReactNode;
+	/** The chat's Subagents panel; the tab shows only while the chat has subagents to list. */
+	subagentsView?: ReactNode;
 	/** Controlled active tab. Omit to let the inspector own its own selection. */
 	view?: InspectorView;
 	onViewChange?: (view: InspectorView) => void;
+	/** Reports when the modular `+` panel launcher covers the inspector body (hides native browser overlays). */
+	onLauncherOpenChange?: (open: boolean) => void;
+	/** Changing this closes the New tab launcher (e.g. a shortcut reveals the view under it). */
+	launcherDismissSignal?: number;
 }) {
 	const { t } = useTranslation();
+	const panelVisible = useContext(InspectorPanelVisibleContext);
+	const isInspectorVisible = isInspectorVisibleProp ?? panelVisible;
+	const modularSidebar = useModularSidebarEnabled();
 	const hostId = hostIdProp ?? session?.hostId;
+	const uiSessionId = session ? sessionUiKey(session.id, hostId) : undefined;
 	const [internalView, setInternalView] = useState<InspectorView>("summary");
+	const [internalOpenTabs, setInternalOpenTabs] = useState<InspectorView[]>(["summary"]);
+	const [newTabOpen, setNewTabOpen] = useState(false);
+	// The last tab was closed and the New tab page stands in for it, alone.
+	const [tabsCleared, setTabsClearedState] = useState(false);
+	// Mirrored in a ref: a pick from the page closes the New tab right after
+	// opening its tab, in the same event, before state has re-rendered.
+	const tabsClearedRef = useRef(false);
+	const setTabsCleared = useCallback((next: boolean) => {
+		tabsClearedRef.current = next;
+		setTabsClearedState(next);
+	}, []);
+	const [launcherOpen, setLauncherOpen] = useState(false);
 	const [browserTopbarHost, setBrowserTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesActionsHost, setFilesActionsHost] = useState<HTMLDivElement | null>(null);
 	const requestedView = viewProp ?? internalView;
+	const storedOpenTabs = useUiStore((state) => (uiSessionId ? state.inspectorSessions[uiSessionId]?.openTabs : undefined));
+	const openInspectorTab = useUiStore((state) => state.openInspectorTab);
+	const closeInspectorTab = useUiStore((state) => state.closeInspectorTab);
+	const reorderInspectorTabs = useUiStore((state) => state.reorderInspectorTabs);
 	// Badge the Browser tab when a preview target arrived without us opening it.
 	const browserUnseen = useUiStore((state) =>
-		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.browserUnseen) : false,
+		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.browserUnseen) : false,
 	);
+	const devicesEnabled = useDevicesEnabled();
 	// Badge the Artifacts tab when an artifact was registered while Browser or Files was in use.
 	const artifactsUnseen = useUiStore((state) =>
-		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.artifactsUnseen) : false,
+		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen) : false,
 	);
+	// The design canvas is served by this computer's daemon, so only local sessions have one.
+	const canvasEnabled = useCanvasEnabled(!hostId);
+	const canvasAvailable = canvasEnabled && session !== undefined && !session.cloud && !hostId;
+	const canvasQuery = useSessionCanvas(session?.id, canvasAvailable);
+	const canvas = canvasAvailable ? canvasQuery.data : undefined;
+	const canvasFrameCount = canvas?.frames.length ?? 0;
+	const canvasUnseen = useUiStore((state) =>
+		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.canvasUnseen) : false,
+	);
+	const computerUseUnseen = useUiStore((state) =>
+		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.computerUseUnseen) : false,
+	);
+	// The Background tasks tab: every task this chat ran, and one at a time when opened.
+	const uiKey = session ? sessionUiKey(session.id, hostId) : "";
+	const taskTabs = useUiStore((state) => (uiKey ? state.inspectorSessions[uiKey]?.taskTabs : undefined));
+	useReleaseTaskOutputs(uiKey, taskTabs);
+	const activeTaskTabId = useUiStore((state) => (uiKey ? state.inspectorSessions[uiKey]?.activeTaskTab : undefined));
+	const activeTaskTab = taskTabs?.find((tab) => tab.task.id === activeTaskTabId);
+	const tasksWatchable = Boolean(session && supportsBackgroundTasks(session));
+	const activeLauncherOpen = modularSidebar && launcherOpen;
+	const activeNewTabOpen = modularSidebar && newTabOpen;
+	// Polls every 2 s only while the tab shows; each reading asks the provider.
+	const tasksQuery = useBackgroundTasks(session?.id ?? "", tasksWatchable, requestedView === "task" && isInspectorVisible && !activeLauncherOpen, hostId);
+	const tasksReading = tasksQuery.data;
+	// A failed refresh keeps the last reading: still shown, but marked stale.
+	const tasksStale = tasksQuery.isError && tasksReading !== undefined;
+	useEffect(() => {
+		if (!uiKey) return;
+		// An ended session sends no more readings, and an unavailable one means its
+		// agent isn't reporting: a task still shown as live would offer a Stop that
+		// can't land. Mark it ended; a reading that lists it again restores it.
+		if (!tasksWatchable || tasksReading?.availability === "unavailable") useUiStore.getState().syncTaskTabs(uiKey, []);
+		else if (tasksReading) useUiStore.getState().syncTaskTabs(uiKey, tasksReading.tasks);
+	}, [tasksReading, tasksWatchable, uiKey]);
+	const updateLauncherOpen = useCallback((next: boolean) => {
+		setLauncherOpen(next);
+		onLauncherOpenChange?.(next);
+	}, [onLauncherOpenChange]);
+	useEffect(() => {
+		setNewTabOpen(false);
+		setTabsCleared(false);
+		updateLauncherOpen(false);
+	}, [modularSidebar, setTabsCleared, uiSessionId, updateLauncherOpen]);
+	useEffect(() => {
+		if (!isInspectorVisible) {
+			setNewTabOpen(false);
+			setTabsCleared(false);
+			updateLauncherOpen(false);
+		}
+	}, [isInspectorVisible, setTabsCleared, updateLauncherOpen]);
+	// An explicit reveal closes the launcher: a newly requested view, each new
+	// artifact link (its key covers the already-selected panel), or a shortcut.
+	// Data refreshes leave it open, including the availability fallback below,
+	// which marks the view it switches to in fallbackViewRef.
+	const fallbackViewRef = useRef<InspectorView | null>(null);
+	// Each PR asked for (its request key) is an explicit reveal too.
+	const prTabState = usePRTabs(uiSessionId ?? "");
+	const revealSignalKey = `${artifactRequest?.key ?? ""}:${prTabState.sidebar?.key ?? ""}:${launcherDismissSignal ?? 0}`;
+	const lastRevealRef = useRef({ view: viewProp, signal: revealSignalKey });
+	// Uncontrolled, the inspector owns its selection: a PR asked for selects its tab.
+	const sidebarRequestKey = prTabState.sidebar?.key;
+	const lastSidebarRequestRef = useRef(sidebarRequestKey);
+	useEffect(() => {
+		if (lastSidebarRequestRef.current === sidebarRequestKey) return;
+		lastSidebarRequestRef.current = sidebarRequestKey;
+		const url = prTabState.sidebar?.url;
+		if (viewProp !== undefined || !url) return;
+		const next = prSidebarView(url);
+		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
+		setInternalView(next);
+	}, [prTabState.sidebar?.url, sidebarRequestKey, viewProp]);
+	useEffect(() => {
+		const last = lastRevealRef.current;
+		if (last.view === viewProp && last.signal === revealSignalKey) return;
+		lastRevealRef.current = { view: viewProp, signal: revealSignalKey };
+		const fallbackView = fallbackViewRef.current;
+		fallbackViewRef.current = null;
+		const explicitView = last.view !== viewProp && viewProp !== fallbackView;
+		if (!explicitView && last.signal === revealSignalKey) return;
+		setNewTabOpen(false);
+		setTabsCleared(false);
+		updateLauncherOpen(false);
+	}, [revealSignalKey, setTabsCleared, updateLauncherOpen, viewProp]);
 	const inspectorQueryClient = useQueryClient();
+	// Computer use runs on this machine only, so only a local session has a
+	// timeline. The tab appears once the session has made a call.
+	const computerUseSessionId = localComputerUseSessionId(session, hostId);
+	const { settings: localSettings } = useSettings(undefined, computerUseSessionId !== undefined);
+	// Calls also come while computer use runs on another computer, even with it
+	// off here or no Cua Driver on this one; the tab then holds the Runs on picker.
+	const computerUseRunsElsewhere = useComputerUseRunsElsewhere(computerUseSessionId !== undefined);
+	const computerUseTimeline = useComputerUseTimeline(computerUseSessionId, {
+		live: pollsComputerUseTimeline(session, localSettings?.computerUse === true || computerUseRunsElsewhere),
+		open: requestedView === "computerUse" && isInspectorVisible,
+	});
+	const computerUseEntries = computerUseTimeline.data ?? [];
+	const hasComputerUse = computerUseEntries.length > 0;
 	// An imported chat has no AO workspace until it is opened and resumes.
 	const localFilesChangedCount = useSessionWorkspaceFilesChangedCount(
 		orchestrator || session?.cloud || session?.needsResume || (session && !sessionWorkspaceReady(session)) ? undefined : session?.id,
@@ -233,14 +414,15 @@ export const SessionInspector = memo(function SessionInspector({
 	const localWorkspaceData = session ? inspectorQueryClient.getQueryData<{ files?: unknown[] }>(sessionWorkspaceFilesQueryKey(session.id, hostId)) : undefined;
 	const { client: cloudCpClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
 	const cloudOrgId = session?.cloud?.orgId;
+	const cloudWorkspaceReady = useCloudWorkspaceReady(session);
 	const cloudReview = useQuery({
-		queryKey: ["cloud-workspace-review", cloudBaseUrl, cloudOrgId ?? "", session?.id ?? "", "summary"],
-		// Only a connected worker answers for its files, as in the Files panel: a
-		// waking session's count is not polled until its worker is back, and the
-		// count read before stays on the tab meanwhile.
-		enabled: cloudReady && session?.cloud !== undefined && cloudOrgId !== undefined && session.runtimeConnected === true,
-		refetchInterval: 5_000,
-		queryFn: () => cloudCpClient.getWorkspaceReview(cloudOrgId!, session!.id),
+		...cloudWorkspaceReviewSummaryQueryOptions({
+			client: cloudCpClient, baseUrl: cloudBaseUrl, orgId: cloudOrgId ?? "", sessionId: session?.id ?? "",
+			// Only a worker with its workspace ready answers for its files, as in
+			// the Files panel: a waking or starting session's count is not polled
+			// until it is, and the count read before stays on the tab meanwhile.
+			enabled: cloudReady && session?.cloud !== undefined && cloudOrgId !== undefined && cloudWorkspaceReady,
+		}),
 	});
 	const cloudFilesChangedCount = cloudReview.data?.summary.files;
 	const filesChangedCount = session?.cloud ? (cloudFilesChangedCount ? cloudFilesChangedCount : undefined) : localFilesChangedCount;
@@ -256,37 +438,210 @@ export const SessionInspector = memo(function SessionInspector({
 		}
 	}, [artifactRequest, session?.artifactFiles]);
 	const setView = useCallback((next: InspectorView) => {
+		updateLauncherOpen(false);
+		setTabsCleared(false);
 		setInternalView(next);
+		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
+		if (uiSessionId) openInspectorTab(uiSessionId, next);
 		onViewChange?.(next);
 		if (next === "files") onOpenFiles?.();
 		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
-	}, [artifactRequest, onOpenFiles, onViewChange]);
+	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, setTabsCleared, uiSessionId, updateLauncherOpen]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
+	const openArtifactsView = useCallback(() => setView("artifacts"), [setView]);
+	// The agent's first frame opens the canvas beside the chat, as a preview opens
+	// Browser; later drawing while another tab shows badges Canvas instead.
+	const seenCanvasRevision = useRef<{ key: string; revision: number; frames: number } | undefined>(undefined);
+	const canvasWatchedSince = useRef<{ key: string; at: number } | undefined>(undefined);
+	if (uiKey && canvasWatchedSince.current?.key !== uiKey) canvasWatchedSince.current = { key: uiKey, at: Date.now() };
+	useEffect(() => {
+		if (!uiKey || !canvas) return;
+		const previous = seenCanvasRevision.current?.key === uiKey ? seenCanvasRevision.current : undefined;
+		seenCanvasRevision.current = { key: uiKey, revision: canvas.revision, frames: canvas.frames.length };
+		const watching = isInspectorVisible && requestedView === "canvas";
+		if (!previous) {
+			// The first reading after a mount or session switch is history, unless
+			// every frame on it was written since then (the agent's first frame
+			// landed while the canvas was loading). A frame's revision does not
+			// tell: a new frame on a canvas with history starts past 1.
+			const since = canvasWatchedSince.current?.at ?? Date.now();
+			const allNew = canvas.frames.length > 0
+				&& canvas.frames.every((frame) => Date.parse(frame.updatedAt) >= since);
+			if (allNew && !watching) {
+				useUiStore.getState().setInspectorOpen(uiKey, true);
+				setView("canvas");
+			}
+			return;
+		}
+		if (canvas.revision <= previous.revision) return;
+		if (watching) return;
+		if (previous.frames === 0 && canvas.frames.length > 0) {
+			useUiStore.getState().setInspectorOpen(uiKey, true);
+			setView("canvas");
+			return;
+		}
+		useUiStore.getState().setCanvasUnseen(uiKey, true);
+	}, [canvas, isInspectorVisible, requestedView, setView, uiKey]);
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
+	// The modular sidebar is where a local session's PRs open: its PR tab shows
+	// the one last opened, or the session's first PR (open ones first) when the
+	// tab comes from the launcher or that PR is gone.
+	// Candidates come from the same list the Summary card shows, so a PR
+	// known only from the SCM summary stays selectable once clicked.
+	const sidebarPRsEnabled = modularSidebar && session !== undefined && !session.cloud;
+	const sidebarScmSummary = useSessionScmSummary(sidebarPRsEnabled ? session.id : undefined, sidebarPRsEnabled, undefined, false, hostId);
+	const sidebarPRs = sidebarPRsEnabled ? sessionPRDisplaySummaries(session, sidebarScmSummary.data?.prs).filter((pr) => Boolean(pr.url)) : [];
+	// Each PR opens in a tab of its own (`pr:<url>`). Quick Details asks with the
+	// session fact's URL; the list may hold the SCM summary's spelling of the same
+	// PR, so match by canonical identity.
+	const sidebarPRFor = (target: InspectorView | undefined) => {
+		const url = prSidebarUrl(target);
+		return url === undefined ? undefined : sidebarPRs.find((pr) => samePRUrl(pr.url, url));
+	};
+	const storedTabIds = uiSessionId ? (storedOpenTabs ?? internalOpenTabs) : internalOpenTabs;
+	// The launcher's Pull request opens the next listed PR without a tab, or the first.
+	const launcherPR = sidebarPRs.find((pr) => !storedTabIds.some((id) => samePRUrl(prSidebarUrl(id), pr.url))) ?? sidebarPRs[0];
+	const launcherPROpen = sidebarPRs.length > 0 && launcherPR !== undefined && storedTabIds.some((id) => samePRUrl(prSidebarUrl(id), launcherPR.url));
+	// A bare "pr" (the launcher's entry) means that PR's tab: the one already
+	// open, under whatever spelling of its URL it was opened with, or a new one.
+	const launcherPRView = launcherPR
+		? (storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), launcherPR.url)) ?? prSidebarView(launcherPR.url))
+		: undefined;
+	const resolvedRequestedView: InspectorView = requestedView === "pr" && launcherPRView ? launcherPRView : requestedView;
+	// A PR asked for from another session can land before its PR list loads:
+	// show Summary through that gap but keep the PR view, so it opens once listed.
+	const awaitingPR = sidebarPRsEnabled && prSidebarUrl(resolvedRequestedView) !== undefined && sidebarPRFor(resolvedRequestedView) === undefined && sidebarScmSummary.isPending;
+	// Simulators and emulators run on this machine: the Device tab serves
+	// local worker sessions only until remote and cloud providers exist, and
+	// only with Developer mode on.
+	const deviceAvailable = devicesEnabled && session !== undefined && !session.cloud && !hostId && !orchestrator;
+	// A device the session holds is running: the Device tab keeps its dot, so
+	// it shows from any tab (and on + while the tab is closed).
+	const deviceOn = useSessionDeviceOn(session?.id ?? "", deviceAvailable);
+	// The orchestrator's rail also offers its chat's Side chat and Subagents panels
+	// while the host passes them, and Background tasks once its composer strip has
+	// opened one. Its chat accepts /btw, so Side chat must be able to open here.
 	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
-		entry.id === "summary" || entry.id === "browser" || (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)))
+		entry.id === "summary" || entry.id === "browser"
+		|| (entry.id === "computerUse" && hasComputerUse)
+		|| (entry.id === "sideChat" && sideChatView !== undefined)
+		|| (entry.id === "subagents" && subagentsView !== undefined)
+		|| (entry.id === "task" && Boolean(taskTabs?.length))
+		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending))
+		|| (entry.id === "canvas" && canvasFrameCount > 0))
 		: VIEW_DEFS.filter((entry) => (!hostId || entry.id !== "browser" || browserView) && (reviewsAvailable || entry.id !== "reviews")
 			// The host passes a side chat view only where side chats can run.
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
+			&& (entry.id !== "subagents" || subagentsView !== undefined)
+			&& (entry.id !== "device" || deviceAvailable)
+			&& (entry.id !== "computerUse" || hasComputerUse)
+			&& (entry.id !== "pr" || sidebarPRs.length > 0)
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
-			&& (entry.id !== "artifacts" || (session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending));
-	const view: InspectorView = availableViewDefs.some((entry) => entry.id === requestedView) ? requestedView : "summary";
+			&& (entry.id !== "artifacts" || (session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)
+			// Canvas shows once the agent has drawn on it.
+			&& (entry.id !== "canvas" || canvasFrameCount > 0)
+			// Background tasks shows once the chat has run one.
+			&& (entry.id !== "task" || Boolean(taskTabs?.length)));
+	const viewAvailable = (target: InspectorView) => prSidebarUrl(target) !== undefined
+		? sidebarPRFor(target) !== undefined
+		: target !== "pr" && availableViewDefs.some((entry) => entry.id === target);
+	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : "summary";
+	const activePR = sidebarPRFor(view);
+	// Canvas on screen has been seen, however it got there. The tab is only
+	// shown once a reading has frames, so a pending or failed load keeps the badge.
+	useEffect(() => {
+		if (uiKey && canvasUnseen && isInspectorVisible && view === "canvas") useUiStore.getState().setCanvasUnseen(uiKey, false);
+	}, [canvasUnseen, isInspectorVisible, uiKey, view]);
+	useTelemetrySurface(INSPECTOR_SURFACES[inspectorViewKind(view)], Boolean(isInspectorVisible));
+	// A failure shown in its tab has been seen: the composer strip stops raising it.
+	const shownFailure = view === "task" && isInspectorVisible && activeTaskTab && !activeTaskTab.ended && activeTaskTab.task.state === "failed"
+		? activeTaskTab.task
+		: undefined;
+	useEffect(() => {
+		if (uiKey && shownFailure) useUiStore.getState().acknowledgeFailedTask(uiKey, shownFailure);
+	}, [shownFailure, uiKey]);
 	const sessionLoaded = session !== undefined;
+	// The chat reports its subagents just after it mounts, so on the way back to a
+	// session the Subagents tab is briefly missing. Show Summary through that gap but
+	// keep the reader's choice, so the tab comes back selected.
+	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || awaitingPR;
+	// Likewise the Canvas tab is missing until its first reading arrives.
+	const awaitingCanvas = requestedView === "canvas" && canvasAvailable && canvasQuery.isPending;
+	// Likewise keep a Computer Use selection while the session's timeline loads.
+	const awaitingComputerUse = requestedView === "computerUse" && computerUseSessionId !== undefined && computerUseTimeline.isPending;
 	useEffect(() => {
 		// Until the session loads, its tabs are unknown: keep the requested view.
-		if (view === requestedView || (!sessionLoaded && !orchestrator)) return;
+		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents || awaitingCanvas || awaitingComputerUse) return;
+		fallbackViewRef.current = view;
 		setInternalView(view);
 		onViewChange?.(view);
-	}, [onViewChange, orchestrator, requestedView, sessionLoaded, view]);
-	const tabs = availableViewDefs.map((entry) => {
+	}, [awaitingCanvas, awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
+	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
+	const openTabIds = tabsCleared ? [] : normalizeInspectorOpenTabs(storedTabIds, view)
+		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && availableById.has(id as InspectorPanel)));
+	const openTabSet = new Set(openTabIds);
+	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
+	const closedTabsRef = useRef<InspectorView[]>([]);
+	const handleCloseTab = useCallback((target: InspectorView) => {
+		const index = openTabIds.indexOf(target);
+		if (index === -1) return;
+		const nextTabIds = openTabIds.filter((id) => id !== target);
+		closedTabsRef.current = [...closedTabsRef.current.filter((id) => id !== target), target].slice(-20);
+		// Every tab can close, Summary too. Closing the last one leaves the New
+		// tab page in its place (closing that too closes the sidebar); the
+		// classic layout closes the sidebar at once. Either way the sidebar
+		// opens on Summary next time.
+		if (nextTabIds.length === 0) {
+			// Empty in the modular layout, so a pick from the New tab page opens alone.
+			setInternalOpenTabs(modularSidebar ? [] : ["summary"]);
+			setInternalView("summary");
+			if (uiSessionId) {
+				closeInspectorTab(uiSessionId, target);
+				if (!modularSidebar) useUiStore.getState().setInspectorOpen(uiSessionId, false);
+			}
+			// A controlled parent hands "summary" back as viewProp; mark it ours so
+			// the reveal effect doesn't take it for a reveal and drop the New tab page.
+			if (modularSidebar && viewProp !== undefined && viewProp !== "summary") fallbackViewRef.current = "summary";
+			onViewChange?.("summary");
+			if (modularSidebar) {
+				setTabsCleared(true);
+				setNewTabOpen(true);
+				updateLauncherOpen(true);
+			}
+			return;
+		}
+		const nextView = target === view
+			? (nextTabIds[Math.min(Math.max(index - 1, 0), nextTabIds.length - 1)] ?? "summary")
+			: view;
+		setInternalOpenTabs(nextTabIds);
+		if (uiSessionId) closeInspectorTab(uiSessionId, target);
+		if (target === view) {
+			setInternalView(nextView);
+			onViewChange?.(nextView);
+		}
+	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, setTabsCleared, uiSessionId, updateLauncherOpen, view, viewProp]);
+	// The New tab page standing alone is the last tab: closing it closes the sidebar.
+	const handleNewTabOpenChange = useCallback((open: boolean) => {
+		setNewTabOpen(open);
+		if (open || !tabsClearedRef.current) return;
+		setTabsCleared(false);
+		updateLauncherOpen(false);
+		if (uiSessionId) useUiStore.getState().setInspectorOpen(uiSessionId, false);
+	}, [setTabsCleared, uiSessionId, updateLauncherOpen]);
+	const handleReorderTabs = useCallback((orderedVisible: InspectorView[]) => {
+		setInternalOpenTabs((prev) => mergeVisibleInspectorTabOrder(prev, orderedVisible));
+		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
+	}, [reorderInspectorTabs, uiSessionId]);
+	const buildTab = (entry: (typeof VIEW_DEFS)[number]) => {
 		const label = t(entry.labelKey);
 		return {
 			...entry,
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen),
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
+			closable: modularSidebar,
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
 				entry.id === "files" && filesChangedCount !== undefined && (filesChangedCount > 0 || hasWorkspaceInventory)
@@ -294,7 +649,151 @@ export const SessionInspector = memo(function SessionInspector({
 					: label,
 			label,
 		};
-	});
+	};
+	// A PR's tab shows its number and its state's icon and colour, as Quick
+	// Details does; a status needing attention (or ready to land) adds a dot.
+	// Its name says which PR it is and where it stands.
+	const buildPRTab = (id: InspectorView, pr: SessionPRSummary): InspectorTab => {
+		const number = t("pr.others.short", { number: pr.number });
+		const facts = session ? sortedPRs(session).find((candidate) => samePRUrl(candidate.url, pr.url)) : undefined;
+		// The shown summary's state wins: just after a merge the session's facts can
+		// still say open and mergeable. The facts add checks, review and conflicts.
+		const status = prQuickStatus({ ...facts, state: pr.state }, pr.ci.checks, pr.ci.state);
+		const state = prStateIcon[pr.state];
+		const Icon = state.icon;
+		return {
+			closable: true,
+			displayLabel: number,
+			icon: <Icon aria-hidden="true" className={state.className} data-pr-state={pr.state} />,
+			id,
+			label: `${t("inspector.pullRequest")} ${number}, ${status.label}`,
+			statusDotClassName: status.dotClassName,
+		};
+	};
+	const tabs: InspectorTab[] = modularSidebar
+		? openTabIds.flatMap((id) => {
+			const pr = sidebarPRFor(id);
+			if (pr) return [buildPRTab(id, pr)];
+			const entry = availableById.get(id as InspectorPanel);
+			return entry ? [buildTab(entry)] : [];
+		})
+		: availableViewDefs.filter((entry) => entry.id !== "pr").map(buildTab);
+	// The tab shortcuts act on these tabs while the person works in the sidebar
+	// (lib/inspector-shortcut-scope); the centre pane's own handlers stand aside.
+	const tabShortcutsLive = modularSidebar && Boolean(isInspectorVisible) && session !== undefined;
+	const inspectorScoped = useTabShortcutsTargetInspector();
+	const tabShortcuts = useRef({ cycle: (_step: number) => {}, close: () => {}, reopen: () => {} });
+	tabShortcuts.current = {
+		cycle: (step) => {
+			const ids = tabs.map((tab) => tab.id);
+			if (ids.length < 2) return;
+			const index = ids.indexOf(view);
+			setView(ids[(Math.max(index, 0) + step + ids.length) % ids.length]!);
+		},
+		close: () => {
+			if (activeNewTabOpen) {
+				updateLauncherOpen(false);
+				handleNewTabOpenChange(false);
+			} else handleCloseTab(view);
+		},
+		reopen: () => {
+			const id = closedTabsRef.current.pop();
+			if (id) setView(id);
+		},
+	};
+	useEffect(() => {
+		if (!tabShortcutsLive) return;
+		const when = (run: () => void) => () => {
+			if (!isSettingsPageOpen() && tabShortcutsTargetInspector()) run();
+		};
+		const disposers = [
+			onDedicatedShortcut("previous-tab", (handler) => aoBridge.app.onPreviousTabShortcut(handler), when(() => tabShortcuts.current.cycle(-1))),
+			onDedicatedShortcut("next-tab", (handler) => aoBridge.app.onNextTabShortcut(handler), when(() => tabShortcuts.current.cycle(1))),
+			onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), when(() => tabShortcuts.current.close())),
+		];
+		return () => {
+			for (const dispose of disposers) dispose();
+		};
+	}, [tabShortcutsLive]);
+	useSessionShortcut("reopen-closed-tab", () => {
+		if (tabShortcutsTargetInspector()) tabShortcuts.current.reopen();
+	}, tabShortcutsLive);
+	// A closed sidebar hands the tab shortcuts straight back to the centre pane.
+	const wasVisibleRef = useRef(isInspectorVisible);
+	useEffect(() => {
+		if (wasVisibleRef.current && !isInspectorVisible) leaveInspectorShortcutScope();
+		wasVisibleRef.current = isInspectorVisible;
+	}, [isInspectorVisible]);
+	// Working in the sidebar, Close tab is ours to handle (every tab can close).
+	useEffect(() => {
+		if (!tabShortcutsLive || !inspectorScoped) return;
+		aoBridge.app.setCloseShellTerminalShortcutEnabled(true);
+		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
+	}, [inspectorScoped, tabShortcutsLive]);
+	const totalModularTabs = modularSidebar ? tabs.length + (activeNewTabOpen ? 1 : 0) : 0;
+	const {
+		scrollRef: modularTabScrollRef,
+		scrollToEnd: scrollModularTabsToEnd,
+	} = useTabScrollEdges([totalModularTabs, isInspectorVisible, modularSidebar]);
+	const previousModularTabCountRef = useRef(totalModularTabs);
+	useEffect(() => {
+		if (!modularSidebar) {
+			previousModularTabCountRef.current = 0;
+			return;
+		}
+		if (totalModularTabs > previousModularTabCountRef.current) {
+			scrollModularTabsToEnd();
+		} else {
+			modularTabScrollRef.current
+				?.querySelector<HTMLElement>("[data-terminal-tab-frame][data-active]")
+				?.scrollIntoView({ block: "nearest", inline: "nearest" });
+		}
+		previousModularTabCountRef.current = totalModularTabs;
+	}, [activeLauncherOpen, modularSidebar, modularTabScrollRef, scrollModularTabsToEnd, totalModularTabs, view]);
+	const isMac = isMacPlatform();
+	// The person's own binding when they changed it, as the shortcut runs.
+	const keybindingOverrides = useKeybindingsStore((state) => state.overrides);
+	const diffShortcutBinding = effectiveShortcutBindings("toggle-diff", isMac, keybindingOverrides)[0];
+	const diffShortcutLabel = diffShortcutBinding ? shortcutBindingLabel(diffShortcutBinding, isMac) : undefined;
+	const launcherTabs: InspectorLauncherItem[] = LAUNCHER_ORDER
+		.map((id) => availableById.get(id))
+		.filter((entry): entry is (typeof VIEW_DEFS)[number] => entry !== undefined)
+		.map((entry) => ({
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
+			count:
+				entry.id === "files"
+					? filesChangedCount
+					: entry.id === "artifacts"
+						? session?.artifactFiles?.length
+						: undefined,
+			icon: entry.icon,
+			id: entry.id,
+			isOpen: entry.id === "pr" ? launcherPROpen : openTabSet.has(entry.id),
+			label: t(entry.labelKey),
+			shortcut: entry.id === "files" ? diffShortcutLabel : undefined,
+		}));
+	const classicHeaderActions = (
+		<>
+			{view === "browser" && !browserPoppedOut ? (
+				<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
+			) : view === "files" && filesView ? (
+				<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
+			) : null}
+			<div className="session-inspector__trailing flex shrink-0 items-center">
+				{view === "files" && filesView ? <div className="session-inspector__files-actions flex items-center gap-1" ref={setFilesActionsHost} /> : null}
+			</div>
+		</>
+	);
+	const toolbar = view === "browser" && !browserPoppedOut ? (
+		<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
+	) : view === "files" && filesView ? (
+		<>
+			<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
+			<div className="session-inspector__trailing flex shrink-0 items-center">
+				<div className="session-inspector__files-actions flex items-center gap-1" ref={setFilesActionsHost} />
+			</div>
+		</>
+	) : undefined;
 	return (
 		// SessionInspectorShellView (packages/product-ui) doesn't accept a
 		// className, but styles.css's native-composition transparency cascade
@@ -303,29 +802,44 @@ export const SessionInspector = memo(function SessionInspector({
 		// shell is raised for an overlay). `contents` keeps this wrapper out of
 		// layout/flex entirely — it exists purely as a CSS selector anchor.
 		<div className="session-inspector contents">
+			{/* The launcher replaces the panel body, so panels read as hidden while it is open. */}
+			<InspectorPanelVisibleContext.Provider value={isInspectorVisible && !activeLauncherOpen}>
 			<SessionInspectorShellView
 				sideChatView={sideChatView ?? <p className="p-4 text-xs text-muted-foreground">{t("sideChat.unavailable")}</p>}
+				subagentsView={subagentsView}
 				activeView={view}
 				ariaLabel={t("inspector.aria")}
 				artifactsView={
 					session ? (
-						<SessionArtifactsView hostId={hostId} key={sessionUiKey(session.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
+						<SessionArtifactsView active={isInspectorVisible && !activeLauncherOpen && view === "artifacts"} hostId={hostId} key={sessionUiKey(session.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
 					) : undefined
 				}
 				browserPoppedOut={browserPoppedOut}
+				canvasView={
+					session && canvasAvailable ? (
+						<SessionCanvasView canvas={canvas} hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} sessionId={session.id} />
+					) : undefined
+				}
+				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible && !activeLauncherOpen} key={session.id} sessionId={session.id} /> : undefined}
+				computerUseView={
+					computerUseSessionId && hasComputerUse ? (
+						<ComputerUsePanel entries={computerUseEntries} key={computerUseSessionId} sessionId={computerUseSessionId} />
+					) : undefined
+				}
 				browserView={
 					session && (!hostId || browserView) ? (
 						<BrowserView
 							browserPoppedOut={browserPoppedOut}
 							browserAnnotationQueue={browserAnnotationQueue}
 							browserView={browserView}
-							isActive={isInspectorVisible && !browserPoppedOut}
+							isActive={isInspectorVisible && !activeLauncherOpen && !browserPoppedOut}
 							onTogglePopOut={onToggleBrowserPopOut}
 							session={session}
 							topbarHost={browserTopbarHost}
 						/>
 					) : undefined
 				}
+				closeTabLabel={modularSidebar ? (tabLabel) => t("inspector.closeTab", { tab: tabLabel }) : undefined}
 				filesView={
 					session ? (
 						<FilesTopbarHostContext.Provider value={filesTopbarHost}>
@@ -335,21 +849,38 @@ export const SessionInspector = memo(function SessionInspector({
 						</FilesTopbarHostContext.Provider>
 					) : undefined
 				}
-				headerActions={
-					<>
-						{view === "browser" && !browserPoppedOut ? (
-							<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
-						) : view === "files" && filesView ? (
-							<div className="files-panel__topbar-host min-w-0 flex-1" ref={setFilesTopbarHost} />
-						) : null}
-						<div className="session-inspector__trailing flex shrink-0 items-center">
-							{view === "files" && filesView ? <div className="session-inspector__files-actions flex items-center gap-1" ref={setFilesActionsHost} /> : null}
-						</div>
-					</>
-				}
+				headerActions={modularSidebar ? undefined : classicHeaderActions}
 				isVisible={isInspectorVisible}
+				launcherAriaLabel={modularSidebar ? t("inspector.launcherAria") : undefined}
+				launcherOpen={activeLauncherOpen}
+				launcherTabs={modularSidebar ? launcherTabs : undefined}
 				loadingText={session ? undefined : t("inspector.loadingSession")}
+				newTabLabel={modularSidebar ? t("inspector.newTab") : undefined}
+				newTabOpen={activeNewTabOpen}
+				onCloseTab={modularSidebar ? handleCloseTab : undefined}
+				onLauncherOpenChange={modularSidebar ? updateLauncherOpen : undefined}
+				onNewTabOpenChange={modularSidebar ? handleNewTabOpenChange : undefined}
+				onOpenLauncherTab={modularSidebar ? (next) => {
+					setNewTabOpen(false);
+					setView(next === "pr" && launcherPRView ? launcherPRView : next);
+				} : undefined}
+				onReorderTabs={modularSidebar ? handleReorderTabs : undefined}
 				onViewChange={setView}
+				prView={
+					session && activePR ? (
+						<PRTabPane
+							// The inspector reports this view's surface; the pane's own would count it twice.
+							active={false}
+							hostId={hostId}
+							key={`${sessionUiKey(session.id, hostId)}:${activePR.url}`}
+							onViewInDiff={onViewPRThreadInDiff ?? onOpenReviewFile}
+							request={samePRUrl(prTabState.sidebar?.url, activePR.url) ? prTabState.sidebar : undefined}
+							session={session}
+							url={activePR.url}
+							variant="sidebar"
+						/>
+					) : undefined
+				}
 				reviewsView={
 					session ? <ReviewsView hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} /> : undefined
 				}
@@ -358,7 +889,6 @@ export const SessionInspector = memo(function SessionInspector({
 						<SummaryView
 							canOpenReviews={reviewsAvailable}
 							hostId={hostId}
-							inspectorVisible={isInspectorVisible}
 							key={sessionUiKey(session.id, hostId)}
 							onOpenArtifact={onOpenArtifact}
 							onOpenFiles={openFilesView}
@@ -370,8 +900,14 @@ export const SessionInspector = memo(function SessionInspector({
 						/>
 					) : undefined
 				}
+				tabStripRef={modularSidebar ? modularTabScrollRef : undefined}
 				tabs={tabs}
+				taskView={session && taskTabs?.length ? (
+					<BackgroundTasksPanel hostId={hostId} isVisible={isInspectorVisible && !activeLauncherOpen} openTask={activeTaskTab} sessionId={session.id} stale={tasksStale} tasks={taskTabs} uiKey={uiKey} />
+				) : undefined}
+				toolbar={modularSidebar ? toolbar : undefined}
 			/>
+			</InspectorPanelVisibleContext.Provider>
 		</div>
 	);
 });
@@ -381,24 +917,17 @@ function reviewsTabVisible(session: WorkspaceSession | undefined): boolean {
 	// Cloud PR facts are queried directly by CloudReviewsSection instead of
 	// piggybacking on the local daemon workspace projection.
 	if (session.cloud) return true;
-	return sortedPRs(session).some((pr) => pr.state === "open" || pr.state === "draft");
-}
-
-function externalReviewActorMatchesPRAuthor(actor: string | undefined, author: string | undefined): boolean {
-	const normalizedActor = normalizeReviewerId(actor);
-	const normalizedAuthor = normalizeReviewerId(author);
-	return normalizedActor !== "" && normalizedActor === normalizedAuthor;
-}
-
-function normalizeReviewerId(value: string | undefined): string {
-	return value?.trim().replace(/^@+/, "").toLowerCase() ?? "";
+	const prs = sortedPRs(session);
+	// A worker that has not opened a PR yet shows where reviews will start; a
+	// session whose PRs all merged or closed has nothing left to review.
+	if (prs.length === 0) return session.workspaceId !== STANDALONE_WORKSPACE_ID;
+	return prs.some((pr) => pr.state === "open" || pr.state === "draft");
 }
 
 const SummaryView = memo(function SummaryView({
 	canOpenReviews,
 	onOpenArtifact,
 	hostId,
-	inspectorVisible,
 	onOpenFiles,
 	onOpenReviewFile,
 	onOpenReviews,
@@ -409,8 +938,6 @@ const SummaryView = memo(function SummaryView({
 	canOpenReviews: boolean;
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
 	hostId?: string;
-	/** The Summary stays mounted while the inspector is closed. */
-	inspectorVisible: boolean;
 	onOpenFiles: () => void;
 	/** Opens a file's diff at a line, for a review thread's "View in diff". */
 	onOpenReviewFile?: (target: { line?: number; path: string }) => void;
@@ -480,7 +1007,11 @@ const SummaryView = memo(function SummaryView({
 	// CI, review, and merge policies act on a PR. Standalone sessions, local or
 	// a Cloud standalone agent, keep the row for Archive.
 	const scratchpadSession = session.workspaceId === STANDALONE_WORKSPACE_ID || standaloneAgent;
-	const showSessionControls = hasPRs || scratchpadSession;
+	const stopEligible = canStopTurn(session);
+	const agentsQuery = useAgentReadinessQuery(stopEligible, hostId);
+	const stopTurn = stopEligible && agentsQuery.data?.agents.some((agent) => agent.id === session.provider && agent.canStopTurn) === true;
+	// Stop turn needs no PR, so a busy worker without one still gets the section.
+	const showSessionControls = hasPRs || scratchpadSession || stopTurn;
 	// Cloud orchestrators list the workers they spawned; local orchestrators
 	// have no parent/child model and every other session has no children.
 	const showWorkers =
@@ -491,9 +1022,11 @@ const SummaryView = memo(function SummaryView({
 	const prView = usePRViewEnabled();
 	return (
 		<SessionInspectorSummaryView
-			activity={
+			// Activity is hidden for now. To restore it, uncomment these two props:
+			// activity={<ActivityTimeline hostId={hostId} prs={prSummaries} session={session} />}
+			// activityTitle={t("inspector.activity")}
+			footer={
 				<>
-					<ActivityTimeline hostId={hostId} prs={prSummaries} session={session} />
 					<SessionAccountSummary session={session} hostId={hostId} />
 					<ResumeAgentControl
 						className="w-full"
@@ -503,9 +1036,8 @@ const SummaryView = memo(function SummaryView({
 					/>
 				</>
 			}
-			activityTitle={t("inspector.activity")}
 			artifactCards={
-				hasArtifacts ? <ArtifactSummaryList artifacts={artifacts} onOpenArtifact={onOpenArtifact} previewLive={inspectorVisible} session={session} /> : undefined
+				hasArtifacts ? <ArtifactSummaryList artifacts={artifacts} onOpenArtifact={onOpenArtifact} session={session} /> : undefined
 			}
 			artifactTitle={hasArtifacts ? artifactSectionTitle : undefined}
 			branch={orchestrator ? undefined : prView ? (
@@ -588,7 +1120,7 @@ const SummaryView = memo(function SummaryView({
 					title={prSectionTitle}
 				/>
 			)}
-			completion={showSessionControls && !guest ? <SessionControls hostId={hostId} scratchpad={scratchpadSession} session={session} /> : undefined}
+			completion={showSessionControls && !guest ? <SessionControls hostId={hostId} policies={hasPRs} scratchpad={scratchpadSession} session={session} stopTurn={stopTurn} /> : undefined}
 			scripts={session.cloud ? <CloudScriptRunSections cloud={session.cloud} sessionId={session.id} /> : undefined}
 			workers={showWorkers ? <OrchestratorChildrenSection session={session} /> : <SessionForksSection session={session} />}
 		/>
@@ -644,56 +1176,6 @@ const ReviewsView = memo(function ReviewsView({
 	);
 });
 
-function InspectorPolicyRow({
-	id,
-	label,
-	ariaLabel = label,
-	description,
-	tooltipClassName,
-	checked,
-	disabled,
-	onCheckedChange,
-}: {
-	id: string;
-	label: string;
-	ariaLabel?: string;
-	description?: string;
-	tooltipClassName?: string;
-	checked: boolean;
-	disabled: boolean;
-	onCheckedChange: (checked: boolean) => void;
-}) {
-	return (
-		<div className="flex min-h-8 items-center justify-between gap-3 py-1" data-slot="inspector-policy-row">
-			<div className="flex min-w-0 items-center gap-1.5">
-				<label className="min-w-0 text-sm text-settings-label" htmlFor={id}>
-					{label}
-				</label>
-				{description ? (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Pressable
-								aria-label={description}
-								className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-							>
-								<Info aria-hidden="true" className="size-icon-2xs" />
-							</Pressable>
-						</TooltipTrigger>
-						<TooltipContent className={cn("leading-normal", tooltipClassName)}>{description}</TooltipContent>
-					</Tooltip>
-				) : null}
-			</div>
-			<Switch
-				aria-label={ariaLabel}
-				checked={checked}
-				disabled={disabled}
-				id={id}
-				onCheckedChange={onCheckedChange}
-			/>
-		</div>
-	);
-}
-
 function projectRepositoryUrls(project: components["schemas"]["Project"] | undefined): Array<string | undefined> | undefined {
 	if (!project) return undefined;
 	return [project.repo, project.config?.canonicalRepoURL, ...(project.workspaceRepos?.map((repo) => repo.repo) ?? [])];
@@ -737,7 +1219,7 @@ function LinkedPRCard({ external, pr }: { external: boolean; pr: SessionPRRefere
 						<TooltipContent className="max-w-72 leading-normal text-pretty">{t("inspector.linkedPRInfo")}</TooltipContent>
 					</Tooltip>
 				</div>
-				{external ? <span className="shrink-0 rounded-full border border-(--color-border-settings-input) px-1.5 py-0.5 text-[9px] leading-none text-settings-muted">{t("inspector.externalRepository")}</span> : null}
+				{external ? <span className="shrink-0 rounded-full border border-(--color-border-settings-input) px-1.5 py-0.5 text-glyph leading-none text-settings-muted">{t("inspector.externalRepository")}</span> : null}
 			</div>
 		</article>
 	);
@@ -873,12 +1355,18 @@ function updateSessionAutoInjectCI(
 	}));
 }
 
-function SessionControls({ session, hostId, scratchpad }: { session: WorkspaceSession; hostId?: string; scratchpad: boolean }) {
+function canStopTurn(session: WorkspaceSession): boolean {
+	return !session.isTerminated && !session.cloud && session.mode !== "chat" && session.activity?.state === "active";
+}
+
+function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { session: WorkspaceSession; hostId?: string; policies: boolean; scratchpad: boolean; stopTurn: boolean }) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const [confirmOpen, setConfirmOpen] = useState(false);
+	const [stoppedTurn, setStoppedTurn] = useState<string>();
+	const turnKey = JSON.stringify([hostId, session.id, session.activity?.state, session.activity?.lastActivityAt, session.lastUserMessageAt, session.lastInteractionAt]);
 	const terminate = useTerminateSession();
 	const { client: cloudClient } = useCloudCp();
 	const policy = useMutation({
@@ -905,6 +1393,21 @@ function SessionControls({ session, hostId, scratchpad }: { session: WorkspaceSe
 		onError: (_error, _next, context) => {
 			if (context?.previous) queryClient.setQueryData(workspaceKey, context.previous);
 		},
+		onSettled: () => {
+			void queryClient.invalidateQueries({ queryKey: workspaceKey });
+		},
+	});
+	const interrupt = useMutation({
+		mutationFn: async (_turn: string) => {
+			if (usePreviewData) return;
+			const { error, response } = await clientForSessionHost(hostId).POST(
+				"/api/v1/sessions/{sessionId}/stop-turn",
+				{ params: { path: { sessionId: session.id } } },
+			);
+			if (error?.code === "SESSION_TURN_STOP_PENDING") return;
+			if (error) throw apiErrorException(error, `Unable to stop turn (${response.status})`);
+		},
+		onSuccess: (_data, turn) => setStoppedTurn(turn),
 		onSettled: () => {
 			void queryClient.invalidateQueries({ queryKey: workspaceKey });
 		},
@@ -963,17 +1466,34 @@ function SessionControls({ session, hostId, scratchpad }: { session: WorkspaceSe
 			</span>
 		</div>
 	);
+	const interruptAction = stopTurn ? (
+		<div className="py-1">
+			<div className="flex items-center justify-between gap-3">
+				<span className="text-xs font-medium text-settings-label">{t("inspector.currentTurn")}</span>
+				<Button disabled={interrupt.isPending || stoppedTurn === turnKey} onClick={() => interrupt.mutate(turnKey)} size="sm" type="button" variant="outline">
+					{stoppedTurn === turnKey ? t("inspector.stopRequested") : interrupt.isPending ? t("inspector.stoppingTurn") : t("inspector.stopTurn")}
+				</Button>
+			</div>
+			{interrupt.error ? <p className="mt-1 text-2xs text-error" role="alert">{interrupt.error.message}</p> : null}
+		</div>
+	) : null;
 
 	if (isStandaloneSession) {
 		return (
 			<Section title={t("inspector.sessionControls")}>
+				{interruptAction}
 				{terminateAction}
 			</Section>
 		);
 	}
 
+	if (!policies) {
+		return <Section title={t("inspector.sessionControls")}>{interruptAction}</Section>;
+	}
+
 	return (
 		<Section title={t("inspector.sessionControls")}>
+			{interruptAction}
 			<AutoInjectCIPolicyControl hostId={hostId} session={session} />
 			<AutoInjectReviewPolicyControl hostId={hostId} session={session} />
 			{session.kind === "orchestrator" ? null : canTerminateNow ? (
@@ -1042,12 +1562,10 @@ export function PRSummaryCard(props: ComponentProps<typeof PRViewSummaryCard>) {
 }
 
 function PRViewSummaryCard({
-	canOpenReviews,
 	elsewhere,
 	hostId,
 	cloudOrgId,
 	guest = false,
-	onOpenReviews,
 	pr,
 	projectId,
 	liveSessionId,
@@ -1056,6 +1574,7 @@ function PRViewSummaryCard({
 	showRepository = false,
 	work,
 }: {
+	/** Opens the Reviews tab; the classic card links to it from its review row. */
 	canOpenReviews: boolean;
 	/** In focus without the branch's work: where that work is instead. */
 	elsewhere?: ReactNode;
@@ -1083,9 +1602,11 @@ function PRViewSummaryCard({
 	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
 	usePRNoChecksClock([pr]);
 	const noChecks = prHasNoChecks(pr);
-	const detailsFailed = usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
+	// Labels, reviewers and checks on the card come from the PR's details.
+	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
 	const presentation = prCardPresentation(pr, { noChecks });
 	const canMerge = prCanMerge(pr, { noChecks }) && Boolean(pr.url && pr.headSha);
+	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
 	const mergePr = useMutation({
 		// Cloud sessions merge from here; a local session merges from its action button.
 		mutationFn: async () => {
@@ -1096,6 +1617,9 @@ function PRViewSummaryCard({
 			queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }),
 			queryClient.invalidateQueries({ queryKey: workspaceKey }),
 		]),
+		// A refused merge can change what the card offers: the control plane
+		// records who may merge when GitHub refuses, and the PR may have moved.
+		onError: () => queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }),
 	});
 	const asksToMerge = guest && Boolean(cloudOrgId);
 	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge, liveSessionId ?? sessionId);
@@ -1109,24 +1633,21 @@ function PRViewSummaryCard({
 		card: presentation,
 		href: prBrowserUrl(pr),
 		stateLabel: t(prStateLabelKeys[pr.state]),
+		// The provider's count, once the PR's details are read; the branch rows count local commits.
+		commitCount: prCommitCount(pr),
 		repositoryLabel: showRepository ? pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) : undefined,
-		reviewDetailsAction: canOpenReviews && pr.review.decision !== "none" ? (
-			<Button className="whitespace-nowrap text-settings-muted" onClick={onOpenReviews} type="button" variant="link">
-				<span className="text-xs">{t("pr.review.viewDetails")} ↗</span>
-			</Button>
-		) : undefined,
 	};
-	const activeTabUrl = usePRTabs(sessionUiKey(sessionId, hostId)).active;
 	const cardView = (
 		<InspectorPullRequestCardView
 			compact
 			countNounLabel={(count, noun) => `${count} ${t(prNounKeys[noun], { count })}`}
 			headerless={layout === "focus"}
-			description={<PRDescriptionPreview cloud={Boolean(cloudOrgId)} detailsFailed={detailsFailed} pr={pr} sessionKey={sessionUiKey(sessionId, hostId)} />}
+			// The commits row under this card states the same diff: say it once, there.
+			hideDiffCounts={layout === "focus" && Boolean(work?.diff && work.diff.additions === pr.additions && work.diff.deletions === pr.deletions)}
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
 			externalLink={ProductExternalLink}
 			mergeAction={
-				canMerge && asksToMerge ? (
+				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
@@ -1166,20 +1687,22 @@ function PRViewSummaryCard({
 				) : undefined
 			}
 			mergeError={mergeError}
+			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
 			openLabel={t("inspector.openPR", { number: pr.number })}
 			openedViaLabel={t("pr.openedVia")}
 			pr={viewModel}
 			pullRequestIcon={<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />}
-			details={<PRLabelsAndReviewers pr={pr} />}
-			readinessDetails={(pr.ci.checks ?? []).length > 0 ? { ci: <PRChecksGroups pr={pr} /> } : undefined}
+			details={<PRLabels pr={pr} />}
+			readinessDetails={{
+				...(listedChecks(pr).checks.length > 0 ? { ci: <PRChecksGroups pr={pr} /> } : {}),
+				...(pr.mergeability.state === "conflicting" ? { merge: <PRConflictFiles pr={pr} /> } : {}),
+			}}
 		/>
 	);
 	if (layout === "card") return cardView;
 	const state = prStateIcon[pr.state];
-	// A local PR opens in its own tab, where its description, conversation and changes live.
+	// A local PR opens in its own tab, in the centre: description, conversation and changes.
 	const opensTab = !cloudOrgId && !guest && Boolean(pr.url);
-	const tabShowing = activeTabUrl === pr.url;
-	const openTab = (section?: PRTabSection) => openPRTab(sessionUiKey(sessionId, hostId), pr.url, section);
 	const titleLabel = (
 		<>
 			{/* The chips above name the repository in full on hover; here its short name leaves room for the title. */}
@@ -1197,34 +1720,25 @@ function PRViewSummaryCard({
 			icon={pr.provider === "github" ? <GitHubIcon className="size-icon-sm shrink-0 text-passive" /> : undefined}
 		/>
 	);
+	// A local PR's tab has Open on GitHub, so its title takes the row's full width;
+	// where the title can't open a tab (AO Cloud, a guest), the logo still links out.
+	const action = opensTab ? undefined : providerLink;
 	return (
 		<section className="flex min-w-0 flex-col py-1" data-testid="pr-focus">
+			{/* The title opens the PR's tab, where its description already is. */}
 			{opensTab ? (
-				<InfoRowButton
-					action={providerLink}
+				<InfoRowLabelButton
+					action={action}
 					icon={state.icon}
 					iconClassName={state.className}
 					label={titleLabel}
-					onClick={() => openTab()}
+					onClick={() => openPR(sessionUiKey(sessionId, hostId), pr.url)}
 					title={pr.title}
-					trailing={tabShowing ? undefined : (
-						<span className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-muted px-2 text-micro font-medium text-muted-foreground transition-colors group-hover:text-foreground">
-							<PanelLeft aria-hidden="true" className="size-icon-2xs shrink-0" />
-							{t("pr.openTab")}
-						</span>
-					)}
 				/>
 			) : (
-				<InfoRow
-					action={providerLink}
-					icon={state.icon}
-					iconClassName={state.className}
-					label={titleLabel}
-					title={pr.title}
-				/>
+				<InfoRow action={action} icon={state.icon} iconClassName={state.className} label={titleLabel} title={pr.title} />
 			)}
 			{cardView}
-
 			{work?.hasRows ? (
 				<div className="flex min-w-0 flex-col border-t border-(--color-border-settings-input) pt-2 pb-1">{work.content}</div>
 			) : elsewhere}
@@ -1240,6 +1754,25 @@ function PRViewSummaryCard({
 			) : null}
 		</section>
 	);
+}
+
+/**
+ * A Cloud PR's merge control when AO can't merge it as the person (its
+ * mergeAccess): "Merge on GitHub" once it is ready, or, without write access,
+ * a note that a maintainer has to merge it while it is open. Undefined when
+ * Merge works as usual, as on every local PR.
+ */
+function cloudMergeOutsideAO(pr: SessionPRSummary, canMerge: boolean, cloudOrgId?: string): ReactNode {
+	if (!cloudOrgId) return undefined;
+	const route = prMergeRoute(pr);
+	if (route === "maintainer" && pr.state === "open") return <PRMergeOutsideAO pr={pr} route="maintainer" />;
+	if (route === "github" && canMerge) return <PRMergeOutsideAO pr={pr} route="github" />;
+	return undefined;
+}
+
+/** Why an open Cloud PR's merge is a maintainer's: the line under its merge status. */
+function cloudMaintainerMergeNotice(pr: SessionPRSummary, cloudOrgId?: string): ReactNode {
+	return cloudOrgId && pr.state === "open" && prMergeRoute(pr) === "maintainer" ? <PRMaintainerMergeNotice pr={pr} /> : undefined;
 }
 
 /** The card as it was before the PR view; shown while that preview is off. Delete with the prView flag. */
@@ -1274,8 +1807,11 @@ function ClassicPRSummaryCard({
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
+	// The commit count is one of the PR's details; the observer reads them only for open PRs it follows.
+	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
 	const presentation = prCardPresentation(pr);
 	const canMerge = prCanMerge(pr) && Boolean(pr.url && pr.headSha);
+	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
 	const mergePr = useMutation({
 		mutationFn: async () => {
 			if (usePreviewData) return;
@@ -1312,6 +1848,9 @@ function ClassicPRSummaryCard({
 				queryClient.invalidateQueries({ queryKey: workspaceKey }),
 			]);
 		},
+		// A refused Cloud merge can change what the card offers: the control
+		// plane records who may merge when GitHub refuses.
+		onError: () => cloudOrgId ? queryClient.invalidateQueries({ queryKey: ["cloud-session-scm-summary", cloudBaseUrl, cloudOrgId, sessionId] }) : undefined,
 	});
 	const asksToMerge = guest && Boolean(cloudOrgId);
 	const mergeRequests = useProjectMergeRequests(cloudOrgId, projectId, asksToMerge, liveSessionId ?? sessionId);
@@ -1325,6 +1864,8 @@ function ClassicPRSummaryCard({
 		card: presentation,
 		href: prBrowserUrl(pr),
 		stateLabel: t(prStateLabelKeys[pr.state]),
+		// The provider's count, once the PR's details are read; the branch rows count local commits.
+		commitCount: prCommitCount(pr),
 		repositoryLabel: showRepository ? pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) : undefined,
 		reviewDetailsAction: canOpenReviews && pr.review.decision !== "none" ? (
 			<Button className="whitespace-nowrap text-settings-muted" onClick={onOpenReviews} type="button" variant="link">
@@ -1332,13 +1873,20 @@ function ClassicPRSummaryCard({
 			</Button>
 		) : undefined,
 	};
+	// A local PR's card links open it in its own tab beside the chat; a modified
+	// click, AO Cloud and a guest still leave for the provider.
+	const opensInApp = !cloudOrgId && !guest && Boolean(pr.url);
+	const openPRFor = (href: string) => opensInApp && href === viewModel.href
+		? (section?: PRTabSection) => openPR(sessionUiKey(sessionId, hostId), pr.url, section)
+		: undefined;
 	return (
+		<CardPRLinkContext.Provider value={openPRFor}>
 		<InspectorPullRequestCardView
 			countNounLabel={(count, noun) => `${count} ${t(prNounKeys[noun], { count })}`}
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
-			externalLink={ProductExternalLink}
+			externalLink={opensInApp ? SessionCardLink : ProductExternalLink}
 			mergeAction={
-				canMerge && asksToMerge ? (
+				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
 						aria-label={t("pr.merge.requestFor", { number: pr.number })}
 						className="gap-1 px-2"
@@ -1375,11 +1923,13 @@ function ClassicPRSummaryCard({
 				) : undefined
 			}
 			mergeError={mergeError}
+			statusNotice={cloudMaintainerMergeNotice(pr, cloudOrgId)}
 			openLabel={t("inspector.openPR", { number: pr.number })}
 			openedViaLabel={t("pr.openedVia")}
 			pr={viewModel}
 			pullRequestIcon={<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />}
 		/>
+		</CardPRLinkContext.Provider>
 	);
 }
 
@@ -1387,8 +1937,6 @@ function ClassicPRSummaryCard({
 const ARTIFACT_PREVIEW_MIN_WIDTH = 88;
 const ARTIFACT_PREVIEW_GAP = 8;
 const ARTIFACT_PREVIEW_MAX = 4;
-/** Fills a 5:4 preview tile with a page laid out 1000 wide. */
-const ARTIFACT_PREVIEW_PAGE_HEIGHT = 800;
 const ARTIFACT_ROWS_COLLAPSED = 3;
 
 /**
@@ -1399,15 +1947,16 @@ const ARTIFACT_ROWS_COLLAPSED = 3;
 function ArtifactSummaryList({
 	artifacts,
 	onOpenArtifact,
-	previewLive,
 	session,
 }: {
 	artifacts: SessionArtifact[];
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
-	/** Off while the inspector is closed, so hidden pages and PDFs unload. */
-	previewLive: boolean;
 	session: WorkspaceSession;
 }) {
+	// Off while the inspector is closed, so hidden pages and PDFs unload. Read
+	// here, not passed down, so opening or closing the rail re-renders only the
+	// previews and not the whole Summary (its PR cards are a large tree).
+	const previewLive = useContext(InspectorPanelVisibleContext);
 	const { t } = useTranslation();
 	// Who each published file's link opens for, marked as on the Artifacts page.
 	const shareAccess = useReconciledShareLinks();
@@ -1477,7 +2026,7 @@ function ArtifactPreviewTile({
 	session: WorkspaceSession;
 	shareAccess: ShareAccessByUrl;
 }) {
-	const row: ArtifactRow = { ...artifact, sessionId: session.id, sessionTitle: session.title ?? "", cloud: session.cloud, shareAccess: artifact.shareUrl ? shareAccess.get(artifact.shareUrl) ?? artifact.shareAccess : undefined };
+	const row: ArtifactRow = { ...artifact, sessionId: session.id, sessionTitle: session.title ?? "", cloud: session.cloud, hostId: session.hostId, shareAccess: artifact.shareUrl ? shareAccess.get(artifact.shareUrl) ?? artifact.shareAccess : undefined };
 	return (
 		<Pressable
 			className="group flex min-w-0 flex-col gap-1.5 rounded-md focus-visible:ring-1 focus-visible:ring-ring"
@@ -1485,7 +2034,7 @@ function ArtifactPreviewTile({
 			title={artifact.path}
 		>
 			<span className="relative block aspect-[5/4] overflow-hidden rounded-md bg-[var(--solid-muted,var(--muted))] ring-1 ring-border transition-shadow group-hover:ring-foreground/20 group-focus-visible:ring-foreground/20">
-				<ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} pageHeight={ARTIFACT_PREVIEW_PAGE_HEIGHT} previewLive={previewLive} row={row} />
+				<ArtifactTileThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />
 			</span>
 			<span className="flex min-w-0 flex-col">
 				<span className="truncate text-caption font-medium leading-4 text-foreground">{artifact.name}</span>
@@ -1546,7 +2095,7 @@ type SortableTimelineEvent = InspectorTimelineEvent & { sortTime: number };
 // ponytail: newest 5 commits only; a "show all" control when long sessions need it.
 const TIMELINE_COMMIT_LIMIT = 5;
 
-function ActivityTimeline({ hostId, prs, session }: { hostId?: string; prs: SessionPRSummary[]; session: WorkspaceSession }) {
+export function ActivityTimeline({ hostId, prs, session }: { hostId?: string; prs: SessionPRSummary[]; session: WorkspaceSession }) {
 	// Keyed on the daemon's commit count, not the shared history query that every
 	// file edit invalidates, so only a new commit refetches.
 	const commitCount = session.branchState?.commits ?? 0;
@@ -1561,11 +2110,13 @@ function ActivityTimeline({ hostId, prs, session }: { hostId?: string; prs: Sess
 	// same read (and cache entry) the inspector polls for its Files count.
 	const { client: cloudCpClient, ready: cloudReady, baseUrl: cloudBaseUrl } = useCloudCp();
 	const cloudOrgId = session.cloud?.orgId;
+	const cloudWorkspaceReady = useCloudWorkspaceReady(session);
 	const cloudReview = useQuery({
-		queryKey: ["cloud-workspace-review", cloudBaseUrl, cloudOrgId ?? "", session.id, "summary"],
-		enabled: cloudReady && cloudOrgId !== undefined && session.runtimeConnected === true && session.kind !== "orchestrator",
+		...cloudWorkspaceReviewSummaryQueryOptions({
+			client: cloudCpClient, baseUrl: cloudBaseUrl, orgId: cloudOrgId ?? "", sessionId: session.id, visible: false,
+			enabled: cloudReady && cloudOrgId !== undefined && cloudWorkspaceReady && session.kind !== "orchestrator",
+		}),
 		placeholderData: (previous) => previous,
-		queryFn: () => cloudCpClient.getWorkspaceReview(cloudOrgId!, session.id),
 	});
 	const commits = session.cloud ? cloudReview.data?.commits : history.data?.commits;
 	const events: SortableTimelineEvent[] = [];
@@ -1780,6 +2331,29 @@ function scmTimelineStates(session: WorkspaceSession): ScmTimelineState[] {
 type ReviewerHarness = NonNullable<components["schemas"]["TriggerReviewRequest"]["harness"]>;
 type AgentCatalog = components["schemas"]["AgentReadinessResponse"];
 
+/**
+ * The project-level reviewer model/mode/effort the daemon puts under a session's
+ * own reviewer settings when the session reviews with the same agent (see
+ * projectReviewerSelection and DefaultWorkerReviewer in the daemon). An empty
+ * session field means "use this", not the model's own default.
+ */
+function inheritedReviewerConfig(config: ProjectConfig | undefined, harness: string): ReviewerModelConfig {
+	const reviewer = config?.reviewers?.[0];
+	if (reviewer) {
+		if (reviewer.harness !== harness) return {};
+		const { model, mode, effort } = reviewer.agentConfig ?? {};
+		return { model: model || undefined, mode: mode || undefined, effort: effort || undefined };
+	}
+	const worker = config?.worker?.agent ?? "";
+	// The project's default worker reviews with its own model and effort, but only
+	// when that agent reviews as itself.
+	if (!worker || WORKER_DEFAULT_REVIEWERS[worker] !== worker || worker !== harness) return {};
+	return {
+		model: config?.worker?.agentConfig?.model || config?.agentConfig?.model || undefined,
+		effort: config?.worker?.agentConfig?.effort || config?.agentConfig?.effort || undefined,
+	};
+}
+
 function resolveDefaultReviewerHarness(config: ProjectConfig | undefined, workerHarness: WorkspaceSession["provider"]): ReviewerHarness {
 	const configuredHarness = config?.reviewers?.[0]?.harness;
 	if (configuredHarness) return configuredHarness as ReviewerHarness;
@@ -1874,10 +2448,11 @@ function LocalReviewsSection({
 	);
 	const [reviewerModel, setReviewerModel] = useState(session.reviewerConfig?.model ?? "");
 	const [reviewerMode, setReviewerMode] = useState(session.reviewerConfig?.mode ?? "");
+	const [reviewerEffort, setReviewerEffort] = useState(session.reviewerConfig?.effort ?? "");
 	const reviewerOwnerKey = sessionUiKey(session.id, hostId);
 	const openReviewStates = openReviewStatesFor(session, reviewsQuery.data?.reviews ?? []);
 	const reviewHeads = openReviewStates.map((review) => `${review.prUrl}@${review.targetSha}`).sort().join("\n");
-	const currentHeadReviewed = openReviewStates.some((review) => review.latestRun?.targetSha === review.targetSha && (review.latestRun.status === "complete" || review.latestRun.status === "delivered"));
+	const currentHeadReviewed = openReviewStates.some((review) => review.latestRun?.targetSha === review.targetSha && review.latestRun.status === "completed");
 	useEffect(() => {
 		setRerunConfirmation((current) => current && (current.ownerKey !== reviewerOwnerKey || current.heads !== reviewHeads) ? null : current);
 	}, [reviewerOwnerKey, reviewHeads]);
@@ -1890,18 +2465,19 @@ function LocalReviewsSection({
 		setReviewerOverride(session.reviewerHarness ?? "");
 		setReviewerModel(session.reviewerConfig?.model ?? "");
 		setReviewerMode(session.reviewerConfig?.mode ?? "");
-	}, [hostId, session.id, session.reviewerConfig?.mode, session.reviewerConfig?.model, session.reviewerHarness]);
+		setReviewerEffort(session.reviewerConfig?.effort ?? "");
+	}, [hostId, session.id, session.reviewerConfig?.effort, session.reviewerConfig?.mode, session.reviewerConfig?.model, session.reviewerHarness]);
 	const saveReviewer = useMutation({
 		mutationKey: [...reviewsKey, "switch-reviewer"],
-		mutationFn: async ({ harness, model, mode }: { harness: ReviewerHarness | ""; model: string; mode: string }) => {
-			const clearingToProjectDefault = harness === "" && model === "" && mode === "";
+		mutationFn: async ({ harness, model, mode, effort }: { harness: ReviewerHarness | ""; model: string; mode: string; effort: string }) => {
+			const clearingToProjectDefault = harness === "" && model === "" && mode === "" && effort === "";
 			const currentEffectiveReviewerHarness = (session.reviewerHarness ?? "") || currentDefaultReviewerHarness;
 			const nextEffectiveReviewerHarness = harness || currentDefaultReviewerHarness;
 			const existingReviewerConfig =
 				!clearingToProjectDefault && currentEffectiveReviewerHarness === nextEffectiveReviewerHarness
 					? session.reviewerConfig
 					: undefined;
-			const nextReviewerConfig = buildReviewerAgentConfig(existingReviewerConfig, model, mode);
+			const nextReviewerConfig = buildReviewerAgentConfig(existingReviewerConfig, model, mode, effort);
 			const { data, error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/switch", {
 				params: { path: { sessionId: session.id } },
 				body: {
@@ -1934,9 +2510,9 @@ function LocalReviewsSection({
 	});
 	const triggerReview = useMutation({
 		mutationFn: async ({ ownerKey, rerun = false }: { ownerKey: string; rerun?: boolean }) => {
-			// Keep agent/model overrides scoped to this pass; the daemon selects the surface.
-			const reviewerConfig = reviewerModel || reviewerMode
-				? { ...(reviewerModel ? { model: reviewerModel } : {}), ...(reviewerMode ? { mode: reviewerMode } : {}) }
+			// Keep agent/model/effort overrides scoped to this pass; the daemon selects the surface.
+			const reviewerConfig = reviewerModel || reviewerMode || reviewerEffort
+				? { ...(reviewerModel ? { model: reviewerModel } : {}), ...(reviewerMode ? { mode: reviewerMode } : {}), ...(reviewerEffort ? { effort: reviewerEffort } : {}) }
 				: undefined;
 			const selectedHarness = reviewerOverride || undefined;
 			const { data, error, response } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/trigger", {
@@ -2001,13 +2577,13 @@ function LocalReviewsSection({
 	const autoReviewEnabled = session.autoReviewEnabled === true;
 	const scmSummary = useSessionScmSummary(session.id, true, session.cloud?.orgId, session.cloud ? session.autoInjectCI === true : false, hostId);
 	const prSummaries = sessionPRDisplaySummaries(session, scmSummary.data?.prs);
-	const githubReviews = prSummaries.filter(
-		(pr) =>
-			(pr.state === "open" || pr.state === "draft") &&
-			((pr.review?.reviews?.length ?? 0) > 0 ||
-				(pr.review?.unresolvedBy ?? []).some((reviewer) => reviewer.count > 0) ||
-				(pr.review?.resolvedBy ?? []).some((reviewer) => reviewer.count > 0)),
-	);
+	const openProviderPRs = prSummaries.filter((pr) => pr.state === "open" || pr.state === "draft");
+	// Review now, from the controls or a PR's reviewer list: a commit already
+	// reviewed asks before it is reviewed again.
+	const reviewNow = () => {
+		if (currentHeadReviewed) setRerunConfirmation({ ownerKey: reviewerOwnerKey, heads: reviewHeads });
+		else triggerReview.mutate({ ownerKey: reviewerOwnerKey });
+	};
 	return (
 		<>
 			{/* Running a review is an action; reading them is a list. The action stays
@@ -2033,13 +2609,11 @@ function LocalReviewsSection({
 				onCancel={() => cancelReview.mutate()}
 				onAutoReviewChange={(enabled) => saveAutoReview.mutate(enabled)}
 				onKill={() => killReview.mutate()}
-				onTrigger={() => {
-					if (currentHeadReviewed) setRerunConfirmation({ ownerKey: reviewerOwnerKey, heads: reviewHeads });
-					else triggerReview.mutate({ ownerKey: reviewerOwnerKey });
-				}}
+				onTrigger={reviewNow}
 				reviewerHandleId={reviewsQuery.data?.reviewerHandleId ?? ""}
 				reviewerSurface={reviewsQuery.data?.reviewerSurface}
 				reviewerActivityState={reviewsQuery.data?.reviewerActivityState}
+				reviewerActivityHarness={reviewsQuery.data?.reviewerHarness}
 				activeReviewers={reviewsQuery.data?.activeReviewers ?? []}
 				onOpenReviewer={(surface) => {
 					if (surface.mode === "chat") onOpenReviewerChat?.(surface.reviewId);
@@ -2050,16 +2624,13 @@ function LocalReviewsSection({
 				reviewerOverride={reviewerOverride}
 				reviewerModel={reviewerModel}
 				reviewerMode={reviewerMode}
+				reviewerEffort={reviewerEffort}
 				onReviewerOverrideChange={(next, config) => {
 					setReviewerOverride(next);
 					setReviewerModel(config.model ?? "");
 					setReviewerMode(config.mode ?? "");
-					saveReviewer.mutate({ harness: next, model: config.model ?? "", mode: config.mode ?? "" });
-				}}
-				onReviewerHarnessPreviewChange={(next) => {
-					setReviewerOverride(next);
-					setReviewerModel("");
-					setReviewerMode("");
+					setReviewerEffort(config.effort ?? "");
+					saveReviewer.mutate({ harness: next, model: config.model ?? "", mode: config.mode ?? "", effort: config.effort ?? "" });
 				}}
 				session={session}
 			/>
@@ -2078,8 +2649,8 @@ function LocalReviewsSection({
 
 			<MergedReviewsSection
 				hostId={hostId}
-				githubPRs={githubReviews}
-				isLoading={scmSummary.isLoading}
+				githubPRs={openProviderPRs}
+				isLoading={scmSummary.isLoading || reviewsQuery.isLoading}
 				onOpenReviewFile={onOpenReviewFile}
 				onWorkerMessageSent={onWorkerMessageSent}
 				reviewStates={reviewStates}
@@ -2110,6 +2681,17 @@ function CloudReviewsSection({
 		queryFn: () => client.listSessionPullRequests(orgId, session.id),
 		retry: 1,
 	});
+	// The board and Summary hear of a pull request from the session's own facts.
+	// This list is read once, so it is read again when those facts change: a
+	// draft the agent opened after the panel mounted counts for reviews at once.
+	const prFactsKey = session.prs.map((pr) => `${pr.url} ${pr.state}`).join("\n");
+	const lastPrFactsKey = useRef(prFactsKey);
+	const refetchPullRequests = pullRequestsQuery.refetch;
+	useEffect(() => {
+		if (lastPrFactsKey.current === prFactsKey) return;
+		lastPrFactsKey.current = prFactsKey;
+		if (ready) void refetchPullRequests();
+	}, [prFactsKey, ready, refetchPullRequests]);
 	const reviewsQuery = useQuery({
 		queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id],
 		enabled: ready,
@@ -2206,9 +2788,11 @@ function CloudReviewsSection({
 	const selectedCredentialReady =
 		credentialHarnesses.includes(selectedReviewerHarness) ||
 		(credentialHarnesses.length === 0 && selectedReviewerHarness === session.provider);
+	const listedPRs = (pullRequestsQuery.data?.pullRequests ?? []).map(cloudPullRequestFacts);
 	const cloudSession = {
 		...session,
-		prs: (pullRequestsQuery.data?.pullRequests ?? []).map(cloudPullRequestFacts),
+		// A pull request the session's facts already show counts while the list catches up.
+		prs: [...listedPRs, ...session.prs.filter((pr) => !listedPRs.some((listed) => listed.url === pr.url))],
 	};
 	const reviewState = cloudReviewsToLocal(reviewsQuery.data, effectiveReviewerHarness);
 	const guest = session.cloud?.shared === true;
@@ -2232,7 +2816,7 @@ function CloudReviewsSection({
 				isCancelling={cancelReview.isPending}
 				isKilling={false}
 				isLoading={pullRequestsQuery.isLoading || reviewsQuery.isLoading}
-				isSwitchingReviewer={false}
+				isSwitchingReviewer={updateReviewerHarness.isPending}
 				activeReviewers={[]}
 				onOpenReviewer={() => undefined}
 				isTriggering={triggerReview.isPending}
@@ -2240,7 +2824,6 @@ function CloudReviewsSection({
 				onAutoReviewChange={(enabled) => updateAutoReview.mutate(enabled)}
 				onCancel={() => cancelReview.mutate()}
 				onKill={() => undefined}
-				onReviewerHarnessPreviewChange={() => undefined}
 				onReviewerOverrideChange={() => undefined}
 				cloudReviewerHarnesses={reviewsQuery.data?.availableReviewerHarnesses ?? []}
 				cloudReviewerHarness={selectedReviewerHarness}
@@ -2255,6 +2838,7 @@ function CloudReviewsSection({
 				}}
 				onTrigger={() => triggerReview.mutate()}
 				reviewerHandleId={reviewsQuery.data?.reviewerHandleId ?? ""}
+				reviewerEffort=""
 				reviewerMode=""
 				reviewerModel=""
 				reviewerOverride=""
@@ -2265,6 +2849,7 @@ function CloudReviewsSection({
 				githubPRs={[]}
 				readOnly={guest}
 				isLoading={pullRequestsQuery.isLoading || reviewsQuery.isLoading}
+				prsLoaded={pullRequestsQuery.isSuccess}
 				onOpenReviewFile={onOpenReviewFile}
 				onWorkerMessageSent={onWorkerMessageSent}
 				reviewStates={reviewState.reviews}
@@ -2300,11 +2885,22 @@ function cloudReviewRun(run: CloudCpAOReviewRun, harness: string): ReviewRunFact
 		prUrl: run.pullRequestUrl,
 		reviewId: run.reviewId,
 		sessionId: run.sessionId,
-		status: run.status,
+		status: cloudReviewRunStatus(run.status),
 		targetSha: run.targetSha,
 		triggerSource: run.triggerSource,
 		verdict: run.verdict,
 	};
+}
+
+/** AO Cloud keeps its original run vocabulary; read it as the daemon's states. */
+function cloudReviewRunStatus(status: CloudCpAOReviewRun["status"]): ReviewRunFacts["status"] {
+	switch (status) {
+		case "complete":
+		case "delivered":
+			return "completed";
+		default:
+			return status;
+	}
 }
 
 function cloudReviewsToLocal(
@@ -2328,11 +2924,11 @@ function cloudReviewsToLocal(
 }
 
 /**
- * AO's own reviewer passes and the reviews humans and bots left on GitHub, in
- * one list keyed by PR. They were two sections, which made the same PR appear
- * twice and left the reader joining them up by number; a review is a review,
- * and what matters is who wrote it. Each group inside a PR names its source —
- * "AO codex" against the agent that ran, "On GitHub" for everyone else.
+ * The Reviews tab's Comments: the Orchestrator reviewer's passes and inline
+ * comments beside the provider's reviews, threads and top-level comments, in
+ * one list per open PR (see buildReviewBlocks). Each row's actions call the
+ * same endpoints as the PR tab's comments: send to the worker, resolve, reply,
+ * ask a reviewer again.
  */
 function MergedReviewsSection({
 	githubPRs,
@@ -2341,10 +2937,15 @@ function MergedReviewsSection({
 	isLoading,
 	onOpenReviewFile,
 	onWorkerMessageSent,
+	prsLoaded = true,
 	reviewStates,
 	runs,
 	session,
 }: {
+	/**
+	 * The provider's PR summaries. Cloud passes none: its provider threads are not
+	 * read here, since Reply, Resolve and the details load go to the local daemon.
+	 */
 	githubPRs: SessionPRSummary[];
 	hostId?: string;
 	/** Reached through a share: the reviews show, but only the owner acts on them. */
@@ -2352,6 +2953,8 @@ function MergedReviewsSection({
 	isLoading: boolean;
 	onOpenReviewFile?: (target: { line?: number; path: string }) => void;
 	onWorkerMessageSent?: () => void;
+	/** Whether the session's PR list is known; Cloud fetches it, so "no PR" waits for it. */
+	prsLoaded?: boolean;
 	reviewStates: PRReviewState[];
 	runs: ReviewRunFacts[];
 	session: WorkspaceSession;
@@ -2361,366 +2964,92 @@ function MergedReviewsSection({
 	const { client: cloudClient } = useCloudCp();
 	const openInAOBrowser = useSessionBrowserLink(session);
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
-	const openReviewStates = openReviewStatesFor(session, reviewStates);
-	const runsByPR = runsByPRFrom(openReviewStates, runs);
-	const aoStates = triggeredReviewStatesFrom(openReviewStates, runs);
-
-	// Union by PR, newest PR first. A PR can appear on either side alone. A
-	// multi-repository session can have the same number in two repositories, so
-	// there a PR is its repository and number; a single-repository session
-	// matches by number alone, as before.
-	const prRepositories = new Set([
-		...aoStates.map((state) => prRepositoryFromUrl(state.prUrl)),
-		...githubPRs.map((pr) => pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url)),
-	].filter((repository): repository is string => Boolean(repository)).map((repository) => repository.toLowerCase()));
-	const keyByRepository = prRepositories.size > 1;
-	const prKey = (url: string | undefined, number: number, repo?: string) =>
-		keyByRepository ? `${(repo || prRepositoryFromUrl(url) || "").toLowerCase()}#${number}` : `#${number}`;
-	const byPR = new Map<string, { number: number; repository?: string; ao?: PRReviewState; github?: SessionPRSummary }>();
-	for (const state of aoStates) {
-		const key = prKey(state.prUrl, state.prNumber);
-		byPR.set(key, { number: state.prNumber, repository: prRepositoryFromUrl(state.prUrl), ...byPR.get(key), ao: state });
-	}
-	for (const pr of githubPRs) {
-		const key = prKey(pr.htmlUrl || pr.url, pr.number, pr.repo);
-		byPR.set(key, { number: pr.number, repository: pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url), ...byPR.get(key), github: pr });
-	}
-	const severalRepositories = keyByRepository;
-	const rows = [...byPR.entries()].sort(([, a], [, b]) => b.number - a.number);
-	const labels = reviewLabels(t);
-	const requestRereview = async (review: InspectorGithubReview) => {
-		const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/rerequest", {
-			params: { path: { sessionId: session.id } },
-			body: { pullRequestUrl: review.pullRequestUrl, reviewerId: review.reviewerId },
-		});
-		if (error) throw apiErrorException(error, "Unable to request re-review");
-	};
-	const resolveInlineComment = async (comment: InspectorInlineComment) => {
-		const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/comments/resolve", {
-			params: { path: { sessionId: session.id } },
-			body: { pullRequestUrl: comment.pullRequestUrl, commentUrl: comment.url ?? "" },
-		});
-		if (error) throw apiErrorException(error, "Unable to resolve review comment");
-		void queryClient.invalidateQueries({ queryKey: sessionScmSummaryQueryKey(session.id, hostId) });
-		void queryClient.invalidateQueries({ queryKey: workspaceKey });
-	};
 	const sendMessageToWorker = useSendToSessionWorker(session, hostId);
-	const sendInlineCommentToWorker = async (comment: InspectorInlineComment & { reviewerId?: string }) => {
-		await sendMessageToWorker(formatInlineReviewCommentMessage(comment), "Unable to send review comment to worker agent");
-		onWorkerMessageSent?.();
-	};
-	const sendReviewSummaryToWorker = async (summary: InspectorReviewSummaryAction) => {
-		if (session.cloud) {
+	// Only a terminal session's /send limits a message's size; chat and Cloud take one whole.
+	const workerMessageMaxBytes = sessionWorkerMessageMaxBytes(session);
+	const openPRs = sortedPRs(session).filter((pr) => pr.state === "open" || pr.state === "draft");
+	const blocks = buildReviewBlocks({
+		openPRs: openPRs.map((pr) => ({ url: pr.url, number: pr.number })),
+		providerPRs: githubPRs,
+		// Unfiltered: a PR the SCM summary adds before the session lists it still finds its state.
+		reviewStates,
+		runs,
+	});
+	const providerUrl = (block: ReviewPRBlock) => block.provider?.url ?? block.prUrl;
+	const refreshProvider = () => Promise.all([
+		queryClient.invalidateQueries({ queryKey: sessionScmSummaryQueryKey(session.id, hostId) }),
+		queryClient.invalidateQueries({ queryKey: workspaceKey }),
+	]);
+	const sendOne = async (comment: ReviewComment, block: ReviewPRBlock) => {
+		if (session.cloud && comment.runId && comment.source === "orchestrator" && comment.kind === "summary") {
 			// Cloud delivers the stored review through the durable control-plane queue.
-			const matchingRun = [...runs]
-				.sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-				.find(
-					(run) =>
-						(aoReviewCommentUrl(run) ?? run.prUrl) === (summary.url || summary.pullRequestUrl) &&
-						run.body.trim() === summary.body.trim(),
-				);
-			if (!matchingRun) throw new Error("Unable to find the stored Cloud review to send to the worker agent");
-			await cloudClient.sendSessionReviewToWorker(session.cloud.orgId, session.id, matchingRun.id);
-			onWorkerMessageSent?.();
+			await cloudClient.sendSessionReviewToWorker(session.cloud.orgId, session.id, comment.runId);
 			return;
 		}
-		await sendMessageToWorker(formatReviewSummaryMessage(summary), "Unable to send review summary to worker agent");
-		onWorkerMessageSent?.();
+		await sendMessageToWorker(reviewCommentWorkerMessage(comment, block, workerMessageMaxBytes), t("inspector.sendToWorkerAgentError"));
 	};
-	const groups: InspectorReviewGroup[] = rows.map(([key, { number, repository, ao, github }]) => {
-		const prLabel = severalRepositories && repository ? `${repository} #${number}` : `#${number}`;
-		const aoRuns = ao ? [...(runsByPR.get(ao.prUrl) ?? [])].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) : [];
-		const entries = (github?.review?.reviews ?? []).filter(
-			(entry) => !externalReviewActorMatchesPRAuthor(entry.reviewerId, github?.author),
-		);
-		const allUnresolvedReviewers = github?.review?.unresolvedBy ?? [];
-		const allResolvedReviewers = github?.review?.resolvedBy ?? [];
-		const agentReviewIds = new Set(aoRuns.map((run) => run.githubReviewId).filter(Boolean));
-		const agentComments = new Map<string, { inlineComments: InspectorInlineComment[]; resolvedComments: InspectorInlineComment[] }>();
-		const partitionReviewerComments = (
-			reviewers: typeof allUnresolvedReviewers,
-			resolved: boolean,
-		) => reviewers
-			.map((reviewer) => {
-				const externalLinks = [] as typeof reviewer.links;
-				for (const link of reviewer.links) {
-					const reviewId = link.reviewId?.trim();
-					if (!reviewId || !agentReviewIds.has(reviewId)) {
-						externalLinks.push(link);
-						continue;
-					}
-					const comments = agentComments.get(reviewId) ?? { inlineComments: [], resolvedComments: [] };
-					const comment = {
-						autoInjectReview: link.autoInjectReview,
-						body: link.body,
-						file: link.file,
-						line: link.line,
-						pullRequestUrl: github?.url,
-						resolved,
-						reviewerId: reviewer.reviewerId,
-						url: link.url || reviewer.reviewUrl,
-					};
-					if (resolved) comments.resolvedComments.push(comment);
-					else comments.inlineComments.push(comment);
-					agentComments.set(reviewId, comments);
+	const actions: ReviewCommentActions = {
+		onSend: async (comment, block) => {
+			await sendOne(comment, block);
+			onWorkerMessageSent?.();
+		},
+		onSendAll: async (block, comments, onSent) => {
+			if (session.cloud) {
+				// One delivery per comment: each is marked as it lands, so a failure partway
+				// leaves only the rest to send again.
+				for (const comment of comments) {
+					await sendOne(comment, block);
+					onSent(comment);
 				}
-				return { ...reviewer, count: externalLinks.length, links: externalLinks };
-			})
-			.filter((reviewer) => reviewer.links.length > 0);
-		const unresolvedReviewers = partitionReviewerComments(allUnresolvedReviewers, false).filter(
-			(reviewer) => !externalReviewActorMatchesPRAuthor(reviewer.reviewerId, github?.author),
-		);
-		const resolvedReviewers = partitionReviewerComments(allResolvedReviewers, true).filter(
-			(reviewer) => !externalReviewActorMatchesPRAuthor(reviewer.reviewerId, github?.author),
-		);
-		const unresolved = unresolvedReviewers.reduce((count, reviewer) => count + reviewer.count, 0);
-		const reviewRuns = aoRuns.map((run) => {
-			const reviewUrl = aoReviewCommentUrl(run);
-			return {
-				autoInjectReview: run.autoInjectReview,
-				body: run.body,
-				createdAtLabel:
-					run.triggerSource === "agent"
-						? `${formatTimeCompact(run.createdAt)} · ${t("inspector.review.requestedByAgent")}`
-						: formatTimeCompact(run.createdAt),
-				harness: run.harness || "reviewer",
-				id: run.id,
-				inlineComments: agentComments.get(run.githubReviewId)?.inlineComments ?? [],
-				resolvedComments: agentComments.get(run.githubReviewId)?.resolvedComments ?? [],
-				status: run.status,
-				url: reviewUrl ?? (ao?.prUrl || null),
-				verdict: githubVerdict(run.verdict, t),
-			};
-		});
-		const unresolvedByReviewer = new Map(
-			unresolvedReviewers.map((reviewer) => [reviewer.reviewerId, reviewer]),
-		);
-		const resolvedByReviewer = new Map(
-			resolvedReviewers.map((reviewer) => [reviewer.reviewerId, reviewer]),
-		);
-		const externalEntries = entries.map((entry) => {
-			const reviewer = unresolvedByReviewer.get(entry.reviewerId);
-			const resolvedReviewer = resolvedByReviewer.get(entry.reviewerId);
-			unresolvedByReviewer.delete(entry.reviewerId);
-			resolvedByReviewer.delete(entry.reviewerId);
-			return {
-				body: entry.body,
-				canRequestRereview: canRequestPRRereview(entry.verdict, github?.url),
-				id: entry.reviewUrl || `${entry.reviewerId}:${entry.submittedAt}`,
-				pullRequestUrl: github?.url,
-				inlineComments: (reviewer?.links ?? []).map((link) => ({
-					autoInjectReview: link.autoInjectReview,
-					body: link.body,
-					file: link.file,
-					line: link.line,
-					pullRequestUrl: github?.url,
-					url: link.url || reviewer?.reviewUrl,
-				})),
-				resolvedComments: (resolvedReviewer?.links ?? []).map((link) => ({
-					autoInjectReview: link.autoInjectReview,
-					body: link.body,
-					file: link.file,
-					line: link.line,
-					pullRequestUrl: github?.url,
-					resolved: true,
-					url: link.url || resolvedReviewer?.reviewUrl,
-				})),
-				isBot: entry.isBot,
-				reviewerId: entry.reviewerId,
-				reviewUrl: entry.reviewUrl,
-				submittedAt: entry.submittedAt,
-				submittedAtLabel: formatTimeCompact(entry.submittedAt),
-				verdict: githubVerdict(entry.verdict, t),
-			};
-		});
-		for (const reviewer of unresolvedByReviewer.values()) {
-			const resolvedReviewer = resolvedByReviewer.get(reviewer.reviewerId);
-			resolvedByReviewer.delete(reviewer.reviewerId);
-			externalEntries.push({
-				body: undefined,
-				canRequestRereview: canRequestPRRereview("changes_requested", github?.url),
-				id: `unresolved:${reviewer.reviewerId}:${key}`,
-				pullRequestUrl: github?.url,
-				inlineComments: reviewer.links.map((link) => ({
-					autoInjectReview: link.autoInjectReview,
-					body: link.body,
-					file: link.file,
-					line: link.line,
-					pullRequestUrl: github?.url,
-					url: link.url || reviewer.reviewUrl,
-				})),
-				resolvedComments: (resolvedReviewer?.links ?? []).map((link) => ({
-					autoInjectReview: link.autoInjectReview,
-					body: link.body,
-					file: link.file,
-					line: link.line,
-					pullRequestUrl: github?.url,
-					resolved: true,
-					url: link.url || resolvedReviewer?.reviewUrl,
-				})),
-				isBot: reviewer.isBot,
-				reviewerId: reviewer.reviewerId,
-				reviewUrl: reviewer.reviewUrl,
-				submittedAt: "",
-				submittedAtLabel: "",
-				verdict: githubVerdict("none", t),
+			} else {
+				// A batch too large for one message leaves its last comments out; they stay unsent.
+				const message = reviewCommentsWorkerMessage(block, comments, workerMessageMaxBytes);
+				await sendMessageToWorker(message.text, t("inspector.sendToWorkerAgentError"));
+				for (const comment of message.included) onSent(comment);
+			}
+			onWorkerMessageSent?.();
+		},
+		onResolve: session.cloud ? undefined : async (comment, block) => {
+			const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/comments/resolve", {
+				params: { path: { sessionId: session.id } },
+				body: { pullRequestUrl: providerUrl(block), commentUrl: comment.url ?? "" },
 			});
-		}
-		for (const reviewer of resolvedByReviewer.values()) {
-			externalEntries.push({
-				body: undefined,
-				canRequestRereview: false,
-				id: `resolved:${reviewer.reviewerId}:${key}`,
-				pullRequestUrl: github?.url,
-				inlineComments: [],
-				resolvedComments: reviewer.links.map((link) => ({
-					autoInjectReview: link.autoInjectReview,
-					body: link.body,
-					file: link.file,
-					line: link.line,
-					pullRequestUrl: github?.url,
-					resolved: true,
-					url: link.url || reviewer.reviewUrl,
-				})),
-				isBot: reviewer.isBot,
-				reviewerId: reviewer.reviewerId,
-				reviewUrl: reviewer.reviewUrl,
-				submittedAt: "",
-				submittedAtLabel: "",
-				verdict: githubVerdict("none", t),
+			if (error) throw apiErrorException(error, t("pr.comments.resolveFailed"));
+			void refreshProvider();
+		},
+		// Replies post as the signed-in GitHub account, as on the PR tab.
+		onReply: session.cloud || usePreviewData ? undefined : async (comment, block, body) => {
+			const { error } = await clientForSessionHost(hostId).POST("/api/v1/prs/{id}/comments", {
+				params: { path: { id: String(block.number) } },
+				body: { prUrl: providerUrl(block), body, ...(comment.threadId ? { threadId: comment.threadId } : {}) },
 			});
-		}
-		return {
-			ao: ao
-				? {
-						dimmed: ao.status === "ineligible",
-						historical:
-							ao.status === "needs_review" &&
-							Boolean(ao.previousRun) &&
-							(!ao.latestRun || ao.latestRun.status === "failed" || ao.latestRun.status === "cancelled"),
-						notInjected: aoRuns.some((run) => run.autoInjectReview === false),
-						runs: reviewRuns,
-					}
-				: undefined,
-			github: github
-				? {
-						entries: externalEntries,
-						notInjected:
-							entries.some((review) => review.autoInjectReview === false) ||
-							unresolvedReviewers.some((reviewer) =>
-								reviewer.links.some((link) => link.autoInjectReview === false),
-							),
-						unresolved,
-						unresolvedBy: unresolvedReviewers.map((reviewer) => ({
-							count: reviewer.count,
-							isBot: reviewer.isBot,
-							links: reviewer.links.map((link) => ({
-								autoInjectReview: link.autoInjectReview,
-								body: link.body,
-								file: link.file,
-								line: link.line,
-								pullRequestUrl: github?.url,
-								url: link.url,
-							})),
-							reviewerId: reviewer.reviewerId,
-							reviewUrl: reviewer.reviewUrl,
-						})),
-					}
-				: undefined,
-			meta: [
-				ao ? aoReviewMeta(ao) : prLabel,
-				unresolved > 0 ? t("inspector.unresolvedCount", { count: unresolved }) : null,
-			]
-				.filter(Boolean)
-				.join(" · "),
-			number,
-			key,
-			title: (ao?.title ?? github?.title)?.trim() || `PR ${prLabel}`,
-			verdict: ao ? reviewVerdict(ao) : undefined,
-		};
-	}).filter((group) =>
-		Boolean(group.ao || (group.github && (group.github.entries.length > 0 || group.github.unresolved > 0))),
-	);
-	return (
-		<InspectorReviewsView
-			externalLink={ProductExternalLink}
-			groups={groups}
-			isLoading={isLoading}
-			labels={labels}
-			onRequestRereview={readOnly ? undefined : requestRereview}
-			onResolveInlineComment={readOnly ? undefined : resolveInlineComment}
-			onOpenInAOBrowser={openInAOBrowser}
-			onSendInlineComment={readOnly ? undefined : sendInlineCommentToWorker}
-			onSendReviewSummary={readOnly ? undefined : sendReviewSummaryToWorker}
-			onViewInlineCommentInFile={(comment) => {
-				if (comment.file) onOpenReviewFile?.({ line: comment.line, path: comment.file });
-			}}
-			renderAvatar={(harness) => (
-				<AgentAvatar className="size-5 shrink-0" decorative provider={harness} />
-			)}
-			renderMarkdown={renderReviewMarkdown}
-		/>
-	);
-}
-
-function canRequestPRRereview(verdict: string | undefined, pullRequestUrl: string | undefined): boolean {
-	if (!pullRequestUrl) return false;
-	return verdict !== "approved";
-}
-
-function reviewLabels(t: TFunction): InspectorReviewLabels {
-	return {
-		aoSource: t("inspector.reviewBySource.ao"),
-		bot: t("inspector.bot"),
-		earlierPass: t("inspector.earlierPass"),
-		githubSource: t("inspector.reviewBySource.github"),
-		loadingReviews: t("inspector.loadingReviews"),
-		loadMoreReviews: (count) => t("inspector.loadMoreReviews", { count }),
-		noPastReviewSummaries: t("inspector.noPastReviewSummaries"),
-		notInjected: t("inspector.review.notInjected"),
-		openComments: t("inspector.openComments"),
-		openInAOBrowser: t("inspector.openInAOBrowser"),
-		openInSystemBrowser: t("inspector.openInSystemBrowser"),
-		openInlineComments: (count) => t("inspector.openInlineComments", { count }),
-		requestRereviewPR: t("inspector.requestRereviewPR"),
-		reviewActions: t("inspector.reviewActions"),
-		reviews: t("inspector.reviews"),
-		reviewedAt: (time) => t("inspector.reviewedAt", { time }),
-		resolvedComments: (count) => t("inspector.resolvedComments", { count }),
-		rereviewRequested: t("inspector.rereviewRequested"),
-		rereviewRequestFailed: t("inspector.rereviewRequestFailed"),
-		resolveComment: t("inspector.resolveComment"),
-		resolvedReview: t("inspector.resolvedReview"),
-		resolveReviewFailed: t("inspector.resolveReviewFailed"),
-		sendToWorkerAgent: t("inspector.sendToWorkerAgent"),
-		sentToWorkerAgent: t("inspector.sentToWorkerAgent"),
-		sendToWorkerAgentError: t("inspector.sendToWorkerAgentError"),
-		workerAgentWorkingOnFeedback: t("inspector.workerAgentWorkingOnFeedback"),
-		showLatestReviewOnly: t("inspector.showLatestReviewOnly"),
-		showLess: t("inspector.showLess"),
-		showMore: t("inspector.showMore"),
-		commentNumber: (number) => t("inspector.commentNumber", { number }),
-		unresolvedCount: (count) => t("inspector.unresolvedCount", { count }),
-		viewInFile: t("inspector.viewInFile"),
-		viewInFileWorkInProgress: t("inspector.viewInFileWorkInProgress"),
-		viewOnPR: t("inspector.viewOnPR"),
+			if (error) throw apiErrorException(error, t("pr.comments.postFailed"));
+			await refreshProvider();
+		},
+		onRerequest: session.cloud ? undefined : async (reviewerId, block) => {
+			const { error } = await clientForSessionHost(hostId).POST("/api/v1/sessions/{sessionId}/reviews/rerequest", {
+				params: { path: { sessionId: session.id } },
+				body: { pullRequestUrl: providerUrl(block), reviewerId },
+			});
+			if (error) throw apiErrorException(error, t("inspector.rereviewRequestFailed"));
+			void refreshProvider();
+		},
+		onViewInFile: onOpenReviewFile ? (comment) => {
+			if (comment.file) onOpenReviewFile({ line: comment.line, path: comment.file });
+		} : undefined,
+		// A Cloud session's link has no Browser to open in here; the forge link stays.
+		onOpenInBrowser: session.cloud ? undefined : openInAOBrowser,
 	};
-}
-
-function renderReviewMarkdown(body: string) {
 	return (
-		<ReactMarkdown
-			components={{
-				a: ({ href, children }) => (
-					<AppLink href={href} target="_blank" rel="noopener noreferrer">
-						{children}
-					</AppLink>
-				),
-			}}
-			remarkPlugins={[remarkGfm]}
-		>
-			{body}
-		</ReactMarkdown>
+		<ReviewCommentsSection
+			actions={actions}
+			blocks={blocks}
+			hostId={hostId}
+			loading={isLoading}
+			noPR={prsLoaded && blocks.length === 0}
+			readOnly={readOnly}
+			sessionId={session.id}
+		/>
 	);
 }
 
@@ -2728,50 +3057,16 @@ function buildReviewerAgentConfig(
 	existing: WorkspaceSession["reviewerConfig"] | undefined,
 	model: string,
 	mode: string,
-): { model?: string; mode?: string; permissions?: string } | undefined {
+	effort: string,
+): { model?: string; mode?: string; effort?: string; permissions?: string } | undefined {
 	const next = { ...existing };
 	if (model) next.model = model;
 	else delete next.model;
 	if (mode) next.mode = mode;
 	else delete next.mode;
+	if (effort) next.effort = effort;
+	else delete next.effort;
 	return Object.keys(next).length > 0 ? next : undefined;
-}
-
-function formatInlineReviewCommentMessage(comment: InspectorInlineComment & { reviewerId?: string }): string {
-	const reviewer = sanitizeWorkerMessagePart(comment.reviewerId?.trim() || "unknown reviewer");
-	const file = sanitizeWorkerMessagePart(comment.file?.trim() || "");
-	const location = file ? `${file}${comment.line ? `:${comment.line}` : ""}` : "general PR comment";
-	const body = sanitizeWorkerMessagePart(comment.body?.trim() || "No comment body provided.");
-	const url = sanitizeWorkerMessagePart(comment.url?.trim() || "");
-	const lines = [
-		`A reviewer left an unresolved inline comment on your PR. Address it, commit the fix, and push the branch to GitHub.`,
-		"",
-		`Reviewer: @${reviewer}`,
-		`Location: ${location}`,
-		"",
-		"Comment:",
-		body,
-	];
-	if (url) {
-		lines.push("", `Comment URL: ${url}`);
-	}
-	lines.push("", "You should not need to re-fetch review data unless you need additional context beyond what Orchestrator has provided here.");
-	return lines.join("\n");
-}
-
-function formatReviewSummaryMessage(summary: InspectorReviewSummaryAction): string {
-	const reviewer = sanitizeWorkerMessagePart(summary.reviewerId.trim() || "reviewer");
-	const body = sanitizeWorkerMessagePart(summary.body.trim());
-	const url = sanitizeWorkerMessagePart((summary.url || summary.pullRequestUrl || "").trim());
-	const source = summary.source === "agent" ? "Orchestrator review" : "external PR review";
-	const lines = [
-		`An ${source} from ${reviewer} has feedback for your pull request. Address the actionable items, run relevant tests, commit the fixes, and push the branch.`,
-		"",
-		"Review summary:",
-		body,
-	];
-	if (url) lines.push("", `Review URL: ${url}`);
-	return lines.join("\n");
 }
 
 function projectConfig(project: components["schemas"]["ProjectOrDegraded"] | undefined): ProjectConfig | undefined {
@@ -2806,6 +3101,7 @@ function ReviewPanel({
 	reviewerHandleId,
 	reviewerSurface,
 	reviewerActivityState,
+	reviewerActivityHarness,
 	activeReviewers,
 	onOpenReviewer,
 	isLoading,
@@ -2819,8 +3115,8 @@ function ReviewPanel({
 	reviewerOverride,
 	reviewerModel,
 	reviewerMode,
+	reviewerEffort,
 	onReviewerOverrideChange,
-	onReviewerHarnessPreviewChange,
 	onTrigger,
 	onCancel,
 	onAutoReviewChange,
@@ -2834,6 +3130,8 @@ function ReviewPanel({
 	reviewerHandleId: string;
 	reviewerSurface?: components["schemas"]["ListReviewsResponse"]["reviewerSurface"];
 	reviewerActivityState?: components["schemas"]["ListReviewsResponse"]["reviewerActivityState"];
+	/** The reviewer reviewerActivityState describes; the selected one, not necessarily the one running. */
+	reviewerActivityHarness?: string;
 	activeReviewers: ReviewerSurface[];
 	onOpenReviewer: (surface: ReviewerSurface) => void;
 	isLoading: boolean;
@@ -2846,8 +3144,8 @@ function ReviewPanel({
 	reviewerOverride: ReviewerHarness | "";
 	reviewerModel: string;
 	reviewerMode: string;
-	onReviewerOverrideChange: (next: ReviewerHarness | "", config: { model?: string; mode?: string }) => void;
-	onReviewerHarnessPreviewChange: (next: ReviewerHarness | "") => void;
+	reviewerEffort: string;
+	onReviewerOverrideChange: (next: ReviewerHarness | "", config: { model?: string; mode?: string; effort?: string }) => void;
 	onTrigger: () => void;
 	onCancel: () => void;
 	onAutoReviewChange: (enabled: boolean) => void;
@@ -2868,30 +3166,11 @@ function ReviewPanel({
 	onCloudInstallHarness?: () => void;
 }) {
 	const { t } = useTranslation();
-	// A failed run stores its reason in body. Show it for manual triggers too:
-	// the trigger request itself only returns a generic "Review operation failed".
-	const latestFailure = reviewStates
-		.map((review) => review.latestRun)
-		.filter(
-			(run): run is ReviewRunFacts =>
-				Boolean(
-					run?.status === "failed" &&
-						run.body?.trim() &&
-						(run.triggerSource !== "auto" || autoReviewEnabled),
-				),
-		)
-		.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-	const [dismissedFailureId, setDismissedFailureId] = useState<string | null>(null);
-	useEffect(() => {
-		if (!latestFailure || latestFailure.id === dismissedFailureId) return;
-		const timer = window.setTimeout(() => setDismissedFailureId(latestFailure.id), 10_000);
-		return () => window.clearTimeout(timer);
-	}, [dismissedFailureId, latestFailure]);
-	if (sortedPRs(session).length === 0) {
-		return <Section surface={false} title={t("inspector.review.controls")}><p className={inspectorEmptyClass}>{t("inspector.noPROpened")}</p></Section>;
-	}
-	if (isLoading) {
-		return <Section surface={false} title={t("inspector.review.controls")}><p className={inspectorEmptyClass}>{t("inspector.loadingReviews")}</p></Section>;
+	// Cloud learns of a session's PRs from the control plane, so it counts as having one
+	// while that list loads; once loaded, the list says.
+	const hasOpenPR = sortedPRs(session).some((pr) => pr.state === "open" || pr.state === "draft") || (Boolean(cloud) && isLoading);
+	if (hasOpenPR && isLoading) {
+		return <Section surface={false} title={t("settings.models.reviewerRole")}><p className={inspectorEmptyClass}>{t("inspector.loadingReviews")}</p></Section>;
 	}
 
 	const openReviewStates = openReviewStatesFor(session, reviewStates);
@@ -2899,320 +3178,280 @@ function ReviewPanel({
 	// reviewed earlier by claude-code and another running under codex, taking the
 	// first run reported the wrong agent as the one working. Prefer the run
 	// actually in flight, then the newest recorded one.
-	const runningRun = openReviewStates.find((review) => review.status === "running")?.latestRun;
+	const runningStates = openReviewStates.filter((review) => review.status === "running");
+	const phase = reviewPhase(openReviewStates, reviewerActivityState, reviewerActivityHarness);
+	// The phase and the run it describes come together: the run waiting for input, not whichever PR is first.
+	// With no run for the phase, the label shows alone rather than another run's commit and timer.
+	const runningRun = reviewPhaseRun(openReviewStates, phase, reviewerActivityHarness);
+	// A push since the last pass leaves that pass as previousRun, and it still says when the PR was last reviewed.
 	const newestRun = openReviewStates
-		.map((review) => review.latestRun)
+		.flatMap((review) => [review.latestRun, review.previousRun])
 		.filter((run): run is NonNullable<typeof run> => Boolean(run))
 		.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 	const latest = runningRun ?? newestRun;
+	// A failed pass after a completed one still leaves the PR reviewed at that earlier pass.
+	const lastCompletedRun = openReviewStates
+		.flatMap((review) => [review.latestRun, review.previousRun])
+		.filter((run): run is NonNullable<typeof run> => run?.status === "completed")
+		.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 	const resolvedDefaultHarness = resolveDefaultReviewerHarness(config, session.provider);
-	const effectiveReviewerHarness = reviewerOverride || resolvedDefaultHarness;
-	const activeReviewerHarness = latest?.harness || effectiveReviewerHarness;
-	const reviewFailure =
-		latestFailure && latestFailure.id !== dismissedFailureId ? latestFailure : null;
+	const selectedHarness = cloud ? cloudReviewerHarness : reviewerOverride || resolvedDefaultHarness;
+	const activeReviewerHarness = latest?.harness || selectedHarness;
+	// The daemon records why a run failed as a code for diagnostics; people see
+	// one generic line with Retry review, for manual triggers too. An automatic
+	// pass's failure only shows while auto-review is on.
+	const reviewFailure = newestRun?.status === "failed" && (newestRun.triggerSource !== "auto" || autoReviewEnabled) ? newestRun : null;
+	const reviewRunning = reviewIsRunning(openReviewStates);
+	// Auto-review does not lock the reviewer or Review now: a manual pass reuses one
+	// already running, and a reviewed head asks before reviewing it again.
+	const reviewerControlsLocked = reviewRunning || isKilling || isSwitchingReviewer || isTriggering || isCancelling;
+	const runDisabled = !hasOpenPR || isKilling || isSwitchingReviewer || isCancelling || (cloud && !cloudReviewerReady) || reviewRunDisabled(openReviewStates, isTriggering);
 	const hasReviewerSession = reviewerHandleId.trim() !== "" ||
 		Boolean(reviewerSurface?.mode === "chat" && reviewerSurface.reviewId);
-	const reviewRunning = reviewIsRunning(openReviewStates);
-	const reviewLive = reviewHasLiveActivity(openReviewStates, reviewerActivityState, hasReviewerSession);
-	const reviewHasRun = reviewRunning || Boolean(latest);
-	const runAction = reviewSessionRunAction(openReviewStates, isTriggering);
-	const runDisabled = isKilling || isSwitchingReviewer || (cloud && !cloudReviewerReady) || reviewRunDisabled(openReviewStates, isTriggering);
-	const primaryReviewActionLabel = reviewRunning
-		? isCancelling
-			? t("inspector.review.cancelling")
-			: t("inspector.review.cancel")
-		: runAction;
-	const archiveActionLabel = isKilling ? t("inspector.review.killingSession") : t("inspector.review.killSession");
-	const killDisabled = isKilling || isCancelling || isTriggering || isSwitchingReviewer || !hasReviewerSession;
+	// Each live reviewer can be opened; an agent may have asked one other than the selected reviewer.
+	// A Cloud reviewer runs on the control plane and has no local surface to open.
+	const openableReviewers = cloud ? [] : [
+		...activeReviewers,
+		...(reviewerSurface && !activeReviewers.some((surface) => surface.reviewId === reviewerSurface.reviewId) ? [reviewerSurface] : []),
+	];
+	const canEndSession = !cloud && hasReviewerSession;
+	const showMore = !readOnly && (openableReviewers.length > 0 || canEndSession);
+	const killDisabled = isKilling || isCancelling || isTriggering || isSwitchingReviewer;
 
 	return (
-		<Section surface={false} title={t("inspector.review.controls")}>
-				<div className="flex min-w-0 flex-col gap-3">
-					{error ? (
-						<p className="m-0 rounded-md border border-error/28 bg-error/8 px-2.5 py-2 text-xs leading-normal text-error">
-							{apiErrorMessage(error, t("inspector.reviewRequestFailed"))}
+		<Section surface={false} title={t("settings.models.reviewerRole")}>
+			<div className="flex min-w-0 select-none flex-col">
+				{error ? (
+					<p className="m-0 pb-2 text-xs leading-normal text-error" role="alert">
+						{apiErrorMessage(error, t("inspector.reviewRequestFailed"))}
 					</p>
-				) : null}
-				{reviewFailure ? (
-					<p className="m-0 rounded-md border border-error/28 bg-error/8 px-2.5 py-2 text-xs leading-normal text-error" role="status">
-						<span className="font-semibold">
-							{reviewFailure.triggerSource === "auto" ? t("inspector.autoReview") : t("pr.section.review")}{" "}
-							{t("inspector.review.failed")}:
-						</span>{" "}
-						{reviewFailure.body.trim()}
-					</p>
-				) : null}
-				{notice ? (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Pressable
-								aria-label={notice}
-								className="flex max-w-full shrink-0 items-start gap-1 self-start rounded-sm text-2xs font-medium leading-normal text-muted-foreground transition-colors hover:text-foreground"
-							>
-								<Info aria-hidden="true" className="mt-px size-icon-2xs shrink-0" />
-								<span className="min-w-0 text-xs">{t("inspector.reviewAlreadyRanShort")}</span>
-							</Pressable>
-						</TooltipTrigger>
-						<TooltipContent className="max-w-56 leading-normal">{notice}</TooltipContent>
-					</Tooltip>
 				) : null}
 				{readOnly ? null : (
-				<div className="review-run-controls-container flex min-w-0 flex-col text-xs">
-					{cloud ? (
-						<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
-							<span className="min-w-0 text-sm text-settings-label">{t("inspector.selectReviewerAgent")}</span>
-							<div className="flex min-w-0 items-center justify-end gap-1.5">
-								<Select
-									disabled={reviewRunning || isTriggering || isCancelling || isInstallingCloudHarness}
-									onValueChange={(harness) => onCloudReviewerHarnessChange?.(harness)}
-									value={cloudReviewerHarness}
-								>
-									<SelectTrigger
-										aria-label={t("inspector.selectReviewerAgent")}
-										className="h-control-md max-w-[11rem] text-xs"
-										size="sm"
-									>
-										<SelectValue placeholder={t("inspector.selectReviewerAgent")} />
-									</SelectTrigger>
-									<SelectContent align="end">
-										{["claude-code", "codex", "cursor"].map((harness) => (
-											<SelectItem key={harness} value={harness}>
-												{agentLabel(harness)}
-												{cloudReviewerHarnesses.includes(harness) ? "" : " · Connect credential"}
-											</SelectItem>
-										))}
-									</SelectContent>
-								</Select>
-								{cloudHarnessStatuses.some(
-									(entry) => entry.harness === cloudReviewerHarness && entry.status !== "ready",
-								) ? (
-									<Button
-										disabled={isInstallingCloudHarness || reviewRunning}
-										onClick={onCloudInstallHarness}
-										size="sm"
-										type="button"
-										variant="secondary"
-									>
-										{isInstallingCloudHarness ? "Installing…" : "Install"}
-									</Button>
-								) : null}
-							</div>
-						</div>
-					) : (
-					<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
-						<span className="min-w-0 text-sm text-settings-label">
-							{t("inspector.selectReviewerAgent")}
-						</span>
-						<ReviewerSelect
-							ariaLabel={t("inspector.selectReviewerAgent")}
-							agents={agentCatalog?.agents}
-							contentAlign="end"
-							defaultHarness={resolvedDefaultHarness}
-							disabled={reviewRunning || autoReviewEnabled || isKilling || isSwitchingReviewer || isTriggering || isCancelling}
-							onChange={(next) => onReviewerHarnessPreviewChange(next as ReviewerHarness | "")}
-							onConfigChange={(harness, config) => onReviewerOverrideChange(harness as ReviewerHarness | "", config)}
-							model={reviewerModel}
-							mode={reviewerMode}
-							hostId={hostId}
-							projectId={session.workspaceId}
-							triggerClassName="review-run-agent-select ml-auto h-control-md w-auto min-w-0 shrink-0 justify-end px-2 text-right text-xs"
-							value={reviewerOverride}
-						/>
-					</div>
-					)}
-					{/* Several reviewers can work on one worker at once (an agent may
-					    ask a reviewer other than the selected one). The reviewer tab
-					    shows one at a time, so each live reviewer gets a row to open it
-					    whenever any of them is not the selected reviewer. */}
-					{activeReviewers.some((surface) => surface.reviewId !== reviewerSurface?.reviewId)
-						? activeReviewers.map((surface) => (
-								<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1" key={surface.reviewId}>
-									<span className="flex min-w-0 items-center gap-1.5 text-sm text-foreground">
-										<AgentAvatar className="size-4" decorative provider={surface.harness} />
-										<span className="truncate">{agentLabel(surface.harness)}</span>
-									</span>
-									<Button
-										className="shrink-0 px-1.5"
-										disabled={surface.mode !== "chat" && !surface.handleId}
-										onClick={() => onOpenReviewer(surface)}
-										size="sm"
-										type="button"
-										variant="ghost"
-									>
-										{t("inspector.review.openReviewer")}
-									</Button>
-								</div>
-							))
-						: null}
-					<InspectorPolicyRow
-						checked={autoReviewEnabled}
-						description={t("inspector.autoReviewDescription")}
-						disabled={isAutoReviewSaving}
-						id={`auto-review-${sessionUiKey(session.id, hostId)}`}
-						label={t("inspector.autoReview")}
-						onCheckedChange={onAutoReviewChange}
-						tooltipClassName="max-w-64"
-					/>
-					<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
-						<span className="text-sm text-settings-label">{t("inspector.review.session")}</span>
-						<div className="flex min-w-0 items-center justify-end gap-1.5">
-							<Button
-								aria-label={primaryReviewActionLabel}
-								className="shrink-0 gap-1 px-1.5 [&_svg]:size-icon-sm"
-								disabled={reviewRunning ? isCancelling || isKilling || isSwitchingReviewer : runDisabled || autoReviewEnabled}
-								onClick={reviewRunning ? onCancel : onTrigger}
-								size="sm"
-								type="button"
-								variant={reviewRunning ? "ghost" : reviewHasRun ? "secondary" : "primary"}
-							>
-								{reviewRunning ? <X aria-hidden="true" /> : <Play aria-hidden="true" />}
-								<span className="review-run-action-label">{primaryReviewActionLabel}</span>
-							</Button>
-							{!cloud ? (
-							<Tooltip>
-								<TooltipTrigger asChild>
-									<span className="inline-flex">
+					<>
+						{cloud ? (
+							// The same pill as a local session's; Cloud picks only the agent.
+							<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
+								<span className="shrink-0 text-sm text-settings-label">{t("inspector.agent")}</span>
+								<div className="flex min-w-0 items-center justify-end gap-1.5">
+									<CloudReviewerPicker
+										ariaLabel={t("inspector.selectReviewerAgent")}
+										credentialHarnesses={cloudReviewerHarnesses}
+										workerHarness={session.provider}
+										disabled={reviewerControlsLocked || isInstallingCloudHarness}
+										harnessStatuses={cloudHarnessStatuses}
+										onAgentChange={(harness) => onCloudReviewerHarnessChange?.(harness)}
+										value={cloudReviewerHarness}
+									/>
+									{cloudHarnessStatuses.some(
+										(entry) => entry.harness === cloudReviewerHarness && entry.status !== "ready",
+									) ? (
 										<Button
-											aria-label={archiveActionLabel}
-											className="shrink-0 [&_svg]:size-icon-sm"
-											disabled={killDisabled}
-											onClick={onKill}
-											size="icon-sm"
+											disabled={isInstallingCloudHarness || reviewRunning}
+											onClick={onCloudInstallHarness}
+											size="sm"
 											type="button"
-											variant="ghost"
+											variant="secondary"
 										>
-											<Archive aria-hidden="true" />
+											{isInstallingCloudHarness ? t("settings.harness.installing") : t("settings.harness.install")}
 										</Button>
-									</span>
-								</TooltipTrigger>
-								<TooltipContent>{archiveActionLabel}</TooltipContent>
-							</Tooltip>
+									) : null}
+								</div>
+							</div>
+						) : (
+							// Agent, model, and effort in one menu, picked the way the chat box picks them.
+							<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
+								<span className="shrink-0 text-sm text-settings-label">{t("inspector.agent")}</span>
+								<ReviewerPicker
+									ariaLabel={t("inspector.selectReviewerAgent")}
+									agents={agentCatalog?.agents}
+									defaultHarness={resolvedDefaultHarness}
+									value={reviewerOverride}
+									model={reviewerModel}
+									mode={reviewerMode}
+									effort={reviewerEffort}
+									inherited={inheritedReviewerConfig(config, reviewerOverride || resolvedDefaultHarness)}
+									projectId={session.workspaceId}
+									hostId={hostId}
+									disabled={reviewerControlsLocked}
+									onAgentChange={(next) => onReviewerOverrideChange(next as ReviewerHarness | "", {})}
+									onConfigChange={(next) => onReviewerOverrideChange(reviewerOverride, next)}
+								/>
+							</div>
+						)}
+						<InspectorPolicyRow
+							checked={autoReviewEnabled}
+							description={t("inspector.review.autoReviewHint")}
+							disabled={isAutoReviewSaving}
+							id={`auto-review-${sessionUiKey(session.id, hostId)}`}
+							label={t("inspector.review.autoReviewLabel")}
+							onCheckedChange={onAutoReviewChange}
+							tooltipClassName="max-w-64"
+						/>
+						<div className="mt-2 flex min-w-0 items-center gap-1.5">
+							{reviewRunning ? (
+								<Button
+									className="min-w-0 flex-1 [&_svg]:size-icon-sm"
+									disabled={isCancelling || isKilling || isSwitchingReviewer}
+									onClick={onCancel}
+									size="sm"
+									type="button"
+									variant="secondary"
+								>
+									<CircleStop aria-hidden="true" />
+									{isCancelling ? t("inspector.review.cancelling") : t("inspector.review.cancel")}
+								</Button>
+							) : (
+								<Button
+									className="min-w-0 flex-1"
+									disabled={runDisabled}
+									onClick={onTrigger}
+									size="sm"
+									type="button"
+									variant="primary"
+								>
+									{isTriggering
+										? t("inspector.review.starting")
+										: reviewFailure
+											? t("inspector.review.retryReview")
+											: t("inspector.review.reviewNow")}
+								</Button>
+							)}
+							{showMore ? (
+								<DropdownMenu>
+									<DropdownMenuTrigger asChild>
+										<Button aria-label={t("inspector.review.moreActions")} size="icon-sm" title={t("inspector.review.moreActions")} type="button" variant="quiet">
+											<MoreVertical aria-hidden="true" className="size-icon-sm" />
+										</Button>
+									</DropdownMenuTrigger>
+									<DropdownMenuContent align="end" className="min-w-52">
+										{openableReviewers.map((surface) => (
+											<DropdownMenuItem
+												disabled={surface.mode !== "chat" && !surface.handleId}
+												key={surface.reviewId}
+												onSelect={() => onOpenReviewer(surface)}
+											>
+												<AgentAvatar className="size-4" decorative provider={surface.harness} />
+												{t("inspector.review.openReviewerNamed", { agent: agentLabel(surface.harness) })}
+											</DropdownMenuItem>
+										))}
+										{canEndSession ? (
+											<>
+												{openableReviewers.length > 0 ? <DropdownMenuSeparator /> : null}
+												<DropdownMenuItem disabled={killDisabled} onSelect={onKill} variant="destructive">
+													<CircleStop aria-hidden="true" />
+													{isKilling ? t("inspector.review.endingSession") : t("inspector.review.endSession")}
+												</DropdownMenuItem>
+											</>
+										) : null}
+									</DropdownMenuContent>
+								</DropdownMenu>
 							) : null}
 						</div>
-					</div>
-				</div>
+					</>
 				)}
-				{reviewLive ? (
-					<div className="flex items-center gap-2 border-t border-border pt-3">
-						<Loader2 aria-hidden="true" className="size-icon-sm shrink-0 animate-spin text-muted-foreground" />
-						<span className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground">
-							{isCancelling
-								? t("inspector.review.cancelling")
-								: `Review in progress · ${agentLabel(activeReviewerHarness)}`}
-						</span>
-					</div>
-				) : null}
+				<div className="mt-2">
+					<ReviewStatusLine
+						activeHarness={activeReviewerHarness}
+						failed={Boolean(reviewFailure)}
+						hasOpenPR={hasOpenPR}
+						isCancelling={isCancelling}
+						lastCompleted={lastCompletedRun}
+						notice={notice ?? null}
+						phase={phase}
+						phaseRun={runningRun}
+						running={runningStates}
+						selectedHarness={selectedHarness}
+					/>
+				</div>
 			</div>
 		</Section>
 	);
 }
 
-function githubVerdict(verdict: string, t: TFunction): { label: string; tone: "neutral" | "running" | "success" | "danger" } {
-	switch (verdict) {
-		case "approved":
-			return { label: t("inspector.review.approved"), tone: "success" };
-		case "changes_requested":
-			return { label: t("inspector.review.changesRequested"), tone: "danger" };
-		case "review_required":
-			return { label: t("inspector.review.notRun"), tone: "neutral" };
-		default:
-			return { label: t("inspector.review.commented"), tone: "neutral" };
-	}
+/** "0:42" while a review runs; minutes past an hour keep counting ("74:05"). */
+function formatElapsed(ms: number): string {
+	const seconds = Math.max(0, Math.floor(ms / 1000));
+	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-/* The reviews view is assembled from two queries that live in different
-   components, so the derivations both need are module-level rather than
-   recomputed (and allowed to drift) in each. */
-
-/** Every recorded reviewer pass per PR, so each reviewer keeps its own tab.
- *  Falls back to the state's own runs against a daemon predating the runs field. */
-function runsByPRFrom(openReviewStates: PRReviewState[], runs: ReviewRunFacts[]): Map<string, ReviewRunFacts[]> {
-	const byPR = new Map<string, ReviewRunFacts[]>();
-	for (const run of runs.filter(
-		(run) => (run.status === "complete" || run.status === "delivered") && Boolean(run.body?.trim()),
-	)) {
-		byPR.set(run.prUrl, [...(byPR.get(run.prUrl) ?? []), run]);
-	}
-	if (runs.length === 0) {
-		for (const state of openReviewStates) {
-			const fallback = [state.latestRun, state.previousRun].filter(
-				(run): run is ReviewRunFacts =>
-					Boolean(run) &&
-					(run!.status === "complete" || run!.status === "delivered") &&
-					Boolean(run!.body?.trim()),
-			);
-			if (fallback.length > 0) byPR.set(state.prUrl, fallback);
-		}
-	}
-	return byPR;
+function useNowWhile(active: boolean): number {
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (!active) return;
+		setNow(Date.now());
+		const timer = window.setInterval(() => setNow(Date.now()), 1000);
+		return () => window.clearInterval(timer);
+	}, [active]);
+	return now;
 }
 
-function reviewRunHasOutcome(run: ReviewRunFacts | undefined): boolean {
-	return Boolean(run?.verdict?.trim());
-}
-
-/** The PRs AO has an agent review outcome for. */
-function triggeredReviewStatesFrom(openReviewStates: PRReviewState[], runs: ReviewRunFacts[]): PRReviewState[] {
-	return openReviewStates.filter(
-		(reviewState) =>
-			reviewRunHasOutcome(reviewState.latestRun) ||
-			reviewRunHasOutcome(reviewState.previousRun) ||
-			runs.some((run) => run.prUrl === reviewState.prUrl && reviewRunHasOutcome(run)) ||
-			reviewState.status === "up_to_date" ||
-			reviewState.status === "changes_requested",
+/**
+ * One line under the Reviewer controls: what the reviewer is doing now (with
+ * the commit and the time it has run), why the last pass failed, or when it
+ * last reviewed. The verdict itself lives on the review in Comments.
+ */
+function ReviewStatusLine({
+	activeHarness,
+	failed,
+	hasOpenPR,
+	isCancelling,
+	lastCompleted,
+	notice,
+	phase,
+	phaseRun: runningRun,
+	running,
+	selectedHarness,
+}: {
+	activeHarness: string;
+	failed: boolean;
+	hasOpenPR: boolean;
+	isCancelling: boolean;
+	/** The newest completed pass, which says when the PR was last reviewed. */
+	lastCompleted?: ReviewRunFacts;
+	notice: string | null;
+	phase: ReturnType<typeof reviewPhase>;
+	/** The run behind the phase, whose commit and start time show. */
+	phaseRun?: PRReviewState["latestRun"];
+	running: PRReviewState[];
+	selectedHarness: string;
+}) {
+	const { t } = useTranslation();
+	const startedAt = runningRun ? runningRun.startedAt || runningRun.launchingAt || runningRun.createdAt : undefined;
+	const now = useNowWhile(Boolean(phase && startedAt));
+	const lineClass = "m-0 flex min-h-5 min-w-0 items-center gap-1.5 text-xs leading-normal";
+	if (!hasOpenPR) return <p className={cn(lineClass, "text-muted-foreground")}>{t("inspector.review.noPRStatus")}</p>;
+	if (phase) {
+		const label = isCancelling || phase === "stopping"
+			? t("inspector.review.cancelling")
+			: phase === "starting"
+				? t("inspector.review.starting")
+				: phase === "waiting_input"
+					? t("inspector.review.waitingForInput")
+					: t("inspector.review.reviewingPR", { prs: running.map((review) => `#${review.prNumber}`).join(", ") });
+		const facts = [
+			// Name the agent when it is not the one picked above (an agent asked for another).
+			phase === "waiting_input" || activeHarness !== selectedHarness ? agentLabel(activeHarness) : "",
+			runningRun?.targetSha ? runningRun.targetSha.slice(0, 7) : "",
+			startedAt ? formatElapsed(now - Date.parse(startedAt)) : "",
+		].filter(Boolean);
+		return (
+			<p className={lineClass} role="status">
+				<Loader2 aria-hidden="true" className="size-icon-xs shrink-0 animate-spin text-working" />
+				<span className="min-w-0 truncate text-foreground">{label}</span>
+				{facts.length > 0 ? <span className="shrink-0 tabular-nums text-passive">{facts.join(" · ")}</span> : null}
+			</p>
+		);
+	}
+	if (notice) return <p className={cn(lineClass, "text-muted-foreground")} role="status">{notice}</p>;
+	if (failed) return <p className={cn(lineClass, "text-error")} role="status">{t("inspector.review.lastFailed")}</p>;
+	const lastReviewed = lastCompleted;
+	if (!lastReviewed) return <p className={cn(lineClass, "text-muted-foreground")}>{t("inspector.review.notReviewedYet")}</p>;
+	return (
+		<p className={cn(lineClass, "text-muted-foreground")}>
+			<span className="min-w-0 truncate">{t("inspector.review.lastReviewed", { time: formatTimeCompact(lastReviewed.createdAt) })}</span>
+			{lastReviewed.targetSha ? <span className="shrink-0 tabular-nums text-passive">· {lastReviewed.targetSha.slice(0, 7)}</span> : null}
+		</p>
 	);
-}
-
-function aoReviewMeta(reviewState: PRReviewState): string {
-	if (
-		reviewState.status === "needs_review" &&
-		(!reviewState.latestRun ||
-			reviewState.latestRun.status === "failed" ||
-			reviewState.latestRun.status === "cancelled")
-	) {
-		return appI18n.t("inspector.latestCommitNotReviewedMeta", { number: reviewState.prNumber });
-	}
-	const displayRun = reviewState.latestRun ?? reviewState.previousRun;
-	if (displayRun?.createdAt) {
-		return `#${reviewState.prNumber} · ${formatTimeCompact(displayRun.createdAt)}`;
-	}
-	if (!displayRun && (reviewState.status === "needs_review" || reviewState.status === "ineligible")) {
-		return appI18n.t("inspector.notRunMeta", { number: reviewState.prNumber });
-	}
-	return `#${reviewState.prNumber}`;
-}
-
-// GitHub anchors a posted review at #pullrequestreview-<id> on the PR page; we
-// only have that link once the run has been delivered to GitHub.
-function aoReviewCommentUrl(run: PRReviewState["latestRun"]): string | null {
-	if (!run?.prUrl || !run.githubReviewId) return null;
-	return `${run.prUrl}#pullrequestreview-${run.githubReviewId}`;
-}
-
-function reviewVerdict(reviewState: PRReviewState): {
-	label: string;
-	tone: "neutral" | "running" | "success" | "danger";
-} {
-	if (reviewState.status === "needs_review") {
-		return { label: appI18n.t("inspector.review.needed"), tone: "neutral" };
-	}
-	if (reviewState.latestRun?.status === "failed") {
-		return { label: appI18n.t("inspector.review.failed"), tone: "danger" };
-	}
-	if (reviewState.latestRun?.status === "cancelled") {
-		return { label: appI18n.t("inspector.review.cancelled"), tone: "neutral" };
-	}
-	switch (reviewState.status) {
-		case "running":
-			return { label: appI18n.t("inspector.review.reviewing"), tone: "running" };
-		case "up_to_date":
-			return { label: appI18n.t("inspector.review.approved"), tone: "success" };
-		case "changes_requested":
-			return { label: appI18n.t("inspector.review.changesRequested"), tone: "danger" };
-		case "ineligible":
-			return { label: appI18n.t("inspector.review.notRun"), tone: "neutral" };
-	}
-	return { label: appI18n.t("inspector.review.notRun"), tone: "neutral" };
 }
 
 function BrowserView({

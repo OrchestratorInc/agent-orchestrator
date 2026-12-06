@@ -756,7 +756,7 @@ func TestManager_DefaultsWhenUnconfigured(t *testing.T) {
 	}
 
 	// A remoteless project stays in automatic mode instead of deriving a default
-	// from its current checkout. The empty config remains unpersisted.
+	// from its current checkout. Only the role agents are filled in.
 	got, err := m.Get(ctx, "ao")
 	if err != nil {
 		t.Fatalf("Get: %v", err)
@@ -770,8 +770,11 @@ func TestManager_DefaultsWhenUnconfigured(t *testing.T) {
 	if got.Project.Agent != "claude-code" {
 		t.Fatalf("default agent = %q, want claude-code", got.Project.Agent)
 	}
-	if got.Project.Config != nil {
-		t.Fatalf("unconfigured project should omit config, got %#v", got.Project.Config)
+	if got.Project.Config == nil || got.Project.Config.Worker.Harness != domain.HarnessClaudeCode || got.Project.Config.Orchestrator.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("unconfigured project should get the default worker and orchestrator agents, got %#v", got.Project.Config)
+	}
+	if got.Project.Config.DefaultBranch != "" {
+		t.Fatalf("unconfigured project should not pin a default branch, got %q", got.Project.Config.DefaultBranch)
 	}
 
 	list, err := m.List(ctx)
@@ -780,6 +783,103 @@ func TestManager_DefaultsWhenUnconfigured(t *testing.T) {
 	}
 	if list[0].SessionPrefix != "ao" {
 		t.Fatalf("default session prefix = %q, want derived 'ao'", list[0].SessionPrefix)
+	}
+}
+
+// Project IDs that share their first 12 characters must not display the same
+// session prefix; the first project keeps its derived prefix untouched.
+func TestManager_AddGivesSharedPrefixProjectsUniqueSessionPrefixes(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test")}); err != nil {
+		t.Fatalf("Add first: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add second: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("other")}); err != nil {
+		t.Fatalf("Add third: %v", err)
+	}
+
+	list, err := m.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	got := map[string]string{}
+	for _, p := range list {
+		got[string(p.ID)] = p.SessionPrefix
+	}
+	want := map[string]string{"orch-setup-test": "orch-setup-t", "orch-setup-test2": "orch-setup-test2", "other": "other"}
+	for id, prefix := range want {
+		if got[id] != prefix {
+			t.Fatalf("session prefix for %s = %q, want %q (all: %v)", id, got[id], prefix, got)
+		}
+	}
+	// A project without a collision keeps an empty explicit prefix.
+	other, err := m.Get(ctx, "other")
+	if err != nil || other.Project == nil || other.Project.Config == nil {
+		t.Fatalf("Get other = %#v, %v", other, err)
+	}
+	if other.Project.Config.SessionPrefix != "" {
+		t.Fatalf("non-colliding project stored explicit prefix %q", other.Project.Config.SessionPrefix)
+	}
+}
+
+// An archived project's branches and worktrees still carry its prefix, so a
+// new project must not reuse it.
+func TestManager_AddAvoidsAnArchivedProjectsSessionPrefix(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test")}); err != nil {
+		t.Fatalf("Add first: %v", err)
+	}
+	if _, err := m.Remove(ctx, "orch-setup-test"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add second: %v", err)
+	}
+	got, err := m.Get(ctx, "orch-setup-test2")
+	if err != nil || got.Project == nil || got.Project.Config == nil {
+		t.Fatalf("Get = %#v, %v", got, err)
+	}
+	if got.Project.Config.SessionPrefix != "orch-setup-test2" {
+		t.Fatalf("prefix = %q, want orch-setup-test2 (orch-setup-t belongs to the archived project)", got.Project.Config.SessionPrefix)
+	}
+}
+
+// Re-registering an archived project keeps the prefix it had, even when an
+// active project now uses the same one: its branches carry that prefix.
+func TestManager_ReAddingAnArchivedProjectKeepsItsPrefix(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := gitRepo(t)
+
+	// A legacy project with no explicit prefix: it derives orch-setup-t.
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add legacy: %v", err)
+	}
+	if _, err := m.Remove(ctx, "orch-setup-test2"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	// Another project explicitly took the same prefix meanwhile.
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("other")}); err != nil {
+		t.Fatalf("Add other: %v", err)
+	}
+	if _, err := m.SetConfig(ctx, "other", project.SetConfigInput{Config: domain.ProjectConfig{SessionPrefix: "orch-setup-t"}}); err != nil {
+		t.Fatalf("SetConfig other: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("re-Add: %v", err)
+	}
+	got, err := m.Get(ctx, "orch-setup-test2")
+	if err != nil || got.Project == nil || got.Project.Config == nil {
+		t.Fatalf("Get = %#v, %v", got, err)
+	}
+	if got.Project.Config.SessionPrefix != "" {
+		t.Fatalf("re-added project was given prefix %q; it should keep its derived orch-setup-t", got.Project.Config.SessionPrefix)
 	}
 }
 
@@ -809,6 +909,81 @@ func TestManager_GetUsesConfiguredDefaultHarness(t *testing.T) {
 	}
 }
 
+func TestManager_AddFillsMissingRoleAgentsFromPreferredAgent(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.NewWithDeps(project.Deps{Store: store, PreferredAgent: func(context.Context) domain.AgentHarness { return domain.HarnessCodex }})
+
+	// `ao project add --worker-agent claude-code` names only the worker.
+	cfg := domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessClaudeCode}}
+	proj, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("partial"), Config: &cfg})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if proj.Config == nil || proj.Config.Worker.Harness != domain.HarnessClaudeCode || proj.Config.Orchestrator.Harness != domain.HarnessCodex {
+		t.Fatalf("partial config should keep the worker and fill the orchestrator, got %#v", proj.Config)
+	}
+
+	// A folder added with no config gets the preferred agent for both roles.
+	proj, err = m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("bare")})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if proj.Config == nil || proj.Config.Worker.Harness != domain.HarnessCodex || proj.Config.Orchestrator.Harness != domain.HarnessCodex {
+		t.Fatalf("bare add should fill both roles, got %#v", proj.Config)
+	}
+}
+
+func TestManager_AddLeavesRolesEmptyWhenPreferredAgentFindsNone(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	var rankCalls int
+	m := project.NewWithDeps(project.Deps{
+		Store:          store,
+		DefaultHarness: domain.HarnessClaudeCode,
+		PreferredAgent: func(context.Context) domain.AgentHarness {
+			rankCalls++
+			return ""
+		},
+	})
+
+	// Cheap repository validation fails before calling PreferredAgent.
+	if _, err := m.Add(ctx, project.AddInput{Path: t.TempDir(), ProjectID: ptr("not-a-repo")}); err == nil {
+		t.Fatal("expected NOT_A_GIT_REPO error")
+	}
+	if rankCalls != 0 {
+		t.Fatalf("PreferredAgent called %d times on invalid repo, want 0", rankCalls)
+	}
+
+	// Partial add keeps the explicit worker and leaves the orchestrator empty
+	// instead of persisting an uninstalled default fallback.
+	cfg := domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessAider}}
+	proj, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("partial"), Config: &cfg})
+	if err != nil {
+		t.Fatalf("Add partial: %v", err)
+	}
+	if proj.Config == nil || proj.Config.Worker.Harness != domain.HarnessAider || proj.Config.Orchestrator.Harness != "" {
+		t.Fatalf("partial config = %#v, want worker=aider orchestrator=\"\"", proj.Config)
+	}
+
+	// Bare add leaves both roles empty when no launchable agent is installed.
+	proj, err = m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("bare")})
+	if err != nil {
+		t.Fatalf("Add bare: %v", err)
+	}
+	if proj.Config != nil && (proj.Config.Worker.Harness != "" || proj.Config.Orchestrator.Harness != "") {
+		t.Fatalf("bare config = %#v, want empty role harnesses", proj.Config)
+	}
+}
+
 func TestManager_AddDoesNotTreatCurrentBranchAsAutomaticDefault(t *testing.T) {
 	ctx := context.Background()
 	m := newManager(t)
@@ -822,8 +997,8 @@ func TestManager_AddDoesNotTreatCurrentBranchAsAutomaticDefault(t *testing.T) {
 	if proj.DefaultBranch != domain.DefaultBranchAuto {
 		t.Fatalf("DefaultBranch = %q, want auto", proj.DefaultBranch)
 	}
-	if proj.Config != nil {
-		t.Fatalf("automatic branch selection should not pin config, got %#v", proj.Config)
+	if proj.Config != nil && proj.Config.DefaultBranch != "" {
+		t.Fatalf("automatic branch selection should not pin a branch, got %#v", proj.Config)
 	}
 
 	got, err := m.Get(ctx, "ao")
@@ -2092,11 +2267,6 @@ func TestManager_AddWorkspaceRejectsReservedChildName(t *testing.T) {
 	wantCode(t, err, "WORKSPACE_CHILD_RESERVED_NAME")
 }
 
-// TestManager_AddWorkspaceNonGitChildWithNestedRepo verifies that a non-git
-// child folder containing a nested git repo is retained internally as an asset
-// but omitted from the repository list. The child is gitignored in the parent,
-// so the nested repo is never staged by git add -A and guardNoGitlinks never
-// fires.
 func TestManager_AddWorkspaceNonGitChildWithNestedRepo(t *testing.T) {
 	configureCommitter(t)
 	ctx := context.Background()
@@ -2106,8 +2276,6 @@ func TestManager_AddWorkspaceNonGitChildWithNestedRepo(t *testing.T) {
 	// One direct committed child repo — valid on its own.
 	gitRepoWithCommit(t, filepath.Join(parent, "app"))
 	// A non-git child folder containing a nested git repo at depth 2.
-	// detectWorkspaceChildren registers packages/ as needs_init; it gets
-	// gitignored in the parent, so packages/foo is never staged as a gitlink.
 	pkgs := filepath.Join(parent, "packages")
 	if err := os.MkdirAll(pkgs, 0o755); err != nil {
 		t.Fatalf("mkdir packages: %v", err)
@@ -2301,6 +2469,56 @@ func TestManager_RememberPortablePermissions(t *testing.T) {
 	}
 	if _, err := m.SetPermissions(ctx, "portable", project.SetPermissionsInput{SourceHarness: "unknown", Permissions: domain.PermissionModeAuto}); err == nil {
 		t.Fatal("accepted unknown harness")
+	}
+}
+
+func TestManager_SetInstructionsPreservesConfig(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := domain.ProjectConfig{
+		DefaultBranch:     "develop",
+		Env:               map[string]string{"KEEP": "yes"},
+		AgentRules:        "initial worker",
+		AgentRulesFile:    "docs/rules.md",
+		OrchestratorRules: "initial orch",
+		AutoReview:        true,
+	}
+	if _, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{DisplayName: "Keep name", Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := m.SetInstructions(ctx, "ao", project.SetInstructionsInput{AgentRules: ptr("updated worker")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AgentRules = "updated worker"
+	if got.Name != "Keep name" || got.Config == nil || !reflect.DeepEqual(*got.Config, cfg) {
+		t.Fatalf("partial worker update: %#v config %#v", got, got.Config)
+	}
+
+	got, err = m.SetInstructions(ctx, "ao", project.SetInstructionsInput{OrchestratorRules: ptr("   ")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OrchestratorRules = ""
+	if got.Config == nil || !reflect.DeepEqual(*got.Config, cfg) {
+		t.Fatalf("clear orchestrator rules: %#v config %#v", got, got.Config)
+	}
+
+	for _, tc := range []struct {
+		id string
+		in project.SetInstructionsInput
+	}{
+		{"missing", project.SetInstructionsInput{AgentRules: ptr("x")}},
+		{"../bad", project.SetInstructionsInput{AgentRules: ptr("x")}},
+		{"ao", project.SetInstructionsInput{}},
+	} {
+		if _, err := m.SetInstructions(ctx, domain.ProjectID(tc.id), tc.in); err == nil {
+			t.Fatalf("accepted %#v", tc)
+		}
 	}
 }
 
@@ -2682,4 +2900,37 @@ func TestManager_InitializeRepositoryCreateResumesItsOwnFolder(t *testing.T) {
 		_, err := m.InitializeRepository(ctx, project.InitializeRepositoryInput{Path: newFolder(t), Create: true, CreateID: "--global"})
 		wantCode(t, err, "INVALID_CREATE_ID")
 	})
+}
+
+func TestUpdateSettingsReturnsCommittedOrchestratorSelection(t *testing.T) {
+	ctx := context.Background()
+	store := sqlitetest.MustOpen(t)
+	now := time.Now().UTC()
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "chat-settings", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := store.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "chat-settings", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := store.CreateConversation(ctx, "chat-settings", domain.ConversationScopeProject, "chat-settings", session.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: "committed-chat-model"}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := project.New(store).UpdateSettings(ctx, "chat-settings", project.UpdateSettingsInput{
+		DisplayName: "New name",
+		Config:      domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "stale-model"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Config == nil || got.Config.Orchestrator.Harness != domain.HarnessClaudeCode || got.Config.Orchestrator.AgentConfig.Model != "committed-chat-model" {
+		t.Fatalf("response returned stale selection: %+v", got)
+	}
 }

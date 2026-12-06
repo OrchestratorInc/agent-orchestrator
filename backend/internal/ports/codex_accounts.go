@@ -29,6 +29,8 @@ type CodexAccountObservation struct {
 	Authentication domain.AgentAuthenticationState
 	Method         domain.CodexAuthMethod
 	Email          *string
+	WorkspaceID    string
+	WorkspaceName  string
 }
 
 // CodexCapacityObservation is normalized provider data before cache freshness
@@ -43,6 +45,9 @@ type CodexCapacityObservation struct {
 	// AutoResumeResetsAt retains a safe rolling deadline before display
 	// normalization discards quota-kind and completeness information.
 	AutoResumeResetsAt *time.Time `json:"-"`
+	// DroppedBucket is set when a reported bucket failed normalization or
+	// disagreed with the overall bucket that has the same limit id.
+	DroppedBucket bool `json:"-"`
 }
 
 // CodexUsageObservation is the deliberately small, display-safe subset of

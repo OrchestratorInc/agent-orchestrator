@@ -110,6 +110,10 @@ func (f *fakeAgentCatalog) RevalidateModels(ctx context.Context, agentID, projec
 	return f.Models(ctx, agentID, projectID, false)
 }
 
+func (f *fakeAgentCatalog) RefreshModels(ctx context.Context, agentID, projectID string, _, _ bool) (ports.AgentModelCatalog, error) {
+	return f.Models(ctx, agentID, projectID, true)
+}
+
 func authorizedCodexInventory() agentsvc.Inventory {
 	info := agentsvc.Info{ID: "codex", Label: "Codex", AuthStatus: "authorized"}
 	return agentsvc.Inventory{
@@ -328,4 +332,15 @@ func (f *fakeProjectManager) SetPermissions(_ context.Context, id domain.Project
 
 func (f *fakeProjectManager) ForgetPermissions(_ context.Context, id domain.ProjectID) (projectsvc.Project, error) {
 	return projectsvc.Project{ID: id, Config: &domain.ProjectConfig{}}, nil
+}
+
+func (f *fakeProjectManager) SetInstructions(_ context.Context, id domain.ProjectID, in projectsvc.SetInstructionsInput) (projectsvc.Project, error) {
+	cfg := &domain.ProjectConfig{}
+	if in.AgentRules != nil {
+		cfg.AgentRules = *in.AgentRules
+	}
+	if in.OrchestratorRules != nil {
+		cfg.OrchestratorRules = *in.OrchestratorRules
+	}
+	return projectsvc.Project{ID: id, Config: cfg}, nil
 }

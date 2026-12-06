@@ -203,6 +203,9 @@ type fakeShellTerminalStore struct {
 	records           []ShellTerminalRecord
 	insertErr         error
 	deleteErrByHandle map[string]error
+	markEndedErr      error
+	adoptErr          error
+	staleRestorable   []ShellTerminalRecord
 }
 
 func (f *fakeShellTerminalStore) InsertShellTerminal(_ context.Context, rec ShellTerminalRecord) error {
@@ -315,8 +318,6 @@ func (f *fakeProjectRootLocator) ProjectEnv(_ context.Context, id domain.Project
 type fakeSessionWorkspace struct {
 	workspacePath string
 	projectID     domain.ProjectID
-	activity      domain.ActivityState
-	terminated    bool
 }
 
 type fakeSessionWorkspaceLocator struct {
@@ -333,17 +334,6 @@ func (f *fakeSessionWorkspaceLocator) SessionWorkspace(_ context.Context, id dom
 		return "", "", apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	return ws.workspacePath, ws.projectID, nil
-}
-
-func (f *fakeSessionWorkspaceLocator) CueCommandSessionTarget(_ context.Context, id domain.SessionID) (CueCommandSessionTarget, error) {
-	if f.err != nil {
-		return CueCommandSessionTarget{}, f.err
-	}
-	ws, ok := f.sessions[id]
-	if !ok {
-		return CueCommandSessionTarget{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
-	}
-	return CueCommandSessionTarget{ProjectID: ws.projectID, WorkspacePath: ws.workspacePath, Activity: ws.activity, IsTerminated: ws.terminated}, nil
 }
 
 // newTestService wires a service with deterministic ids so assertions can name
@@ -2564,6 +2554,9 @@ func TestDesktopRelaunchPreservesUserShells(t *testing.T) {
 }
 
 func (f *fakeShellTerminalStore) SelectRestorableShellTerminals(_ context.Context, appRunID string) ([]ShellTerminalRecord, error) {
+	if f.staleRestorable != nil {
+		return f.staleRestorable, nil
+	}
 	var out []ShellTerminalRecord
 	for _, rec := range f.records {
 		if !rec.Transient || rec.AppRunID == appRunID {
@@ -2668,11 +2661,16 @@ func TestShellReconciliationPreservesUncertainChildOrHost(t *testing.T) {
 			if tc.childProbeErr != nil && len(rt.destroyed) != 0 {
 				t.Fatalf("inconclusive child probe destroyed runtime: %v", rt.destroyed)
 			}
+			if listed[0].EndedAt != nil || st.records[0].EndedAt != nil {
+				t.Fatalf("uncertain shell marked ended: %+v", st.records)
+			}
 			// A later conclusive retry must finish cleanup without losing the
 			// handle needed to stop the host retained by the failed attempt.
+			// The shell is a previous launch's whose recovery had not finished,
+			// so it is kept as an ended tab to restore, not pruned.
 			rt.childProbeErr, rt.destroyErr, rt.aliveErr = nil, nil, nil
 			listed, err = svc.ListShellTerminalsForCurrentAppRun(context.Background())
-			if err != nil || len(listed) != 0 || len(st.records) != 0 || rt.aliveByHandle[handleID] {
+			if err != nil || len(listed) != 1 || listed[0].EndedAt == nil || len(st.records) != 1 || rt.aliveByHandle[handleID] {
 				t.Fatalf("retry list = %v, %v; rows = %v", listed, err, st.records)
 			}
 		})

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import {
 	buildLinuxAppMenuTemplate,
@@ -117,6 +118,12 @@ describe("buildMacAppMenuTemplate", () => {
 				role: "close",
 				accelerator: "Shift+Command+W",
 			}),
+		);
+	});
+
+	it("binds Shift+Command+V to Paste and Match Style without showing a second item", () => {
+		expect(buildMacAppMenuTemplate(() => undefined, quit).find((item) => item.role === "fileMenu")?.submenu).toContainEqual(
+			{ role: "pasteAndMatchStyle", accelerator: "Shift+Command+V", visible: false },
 		);
 	});
 

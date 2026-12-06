@@ -144,6 +144,14 @@ func (r *hybridRuntime) GetStyledOutput(ctx context.Context, handle ports.Runtim
 	return backend.GetStyledOutput(ctx, raw, lines)
 }
 
+func (r *hybridRuntime) GetStyledViewport(ctx context.Context, handle ports.RuntimeHandle, lines int) (string, error) {
+	backend, raw := r.route(handle)
+	if reader, ok := backend.(ports.StyledTerminalViewportReader); ok {
+		return reader.GetStyledViewport(ctx, raw, lines)
+	}
+	return backend.GetStyledOutput(ctx, raw, lines)
+}
+
 func (r *hybridRuntime) IsSupervisedProcessAlive(ctx context.Context, handle ports.RuntimeHandle, ref ports.SupervisedProcessRef) (bool, error) {
 	backend, raw := r.route(handle)
 	ref = normalizeProcessRef(handle, raw, ref)
@@ -195,6 +203,15 @@ func (r *hybridRuntime) Restart(ctx context.Context, handle ports.RuntimeHandle,
 	// Re-enter the normal creation policy so an unavailable replacement host
 	// can still recover the session on tmux and return its unprefixed handle.
 	return r.Create(ctx, cfg)
+}
+
+func (r *hybridRuntime) BoundedProcessRoots(ctx context.Context, handle ports.RuntimeHandle) ([]ports.ProcessRoot, error) {
+	backend, raw := r.route(handle)
+	inspector, ok := backend.(ports.RuntimeProcessRootBoundInspector)
+	if !ok {
+		return nil, fmt.Errorf("%s runtime cannot bound its process roots", r.platform)
+	}
+	return inspector.BoundedProcessRoots(ctx, raw)
 }
 
 func (r *hybridRuntime) ProcessRootPIDs(ctx context.Context, handle ports.RuntimeHandle) ([]int, error) {

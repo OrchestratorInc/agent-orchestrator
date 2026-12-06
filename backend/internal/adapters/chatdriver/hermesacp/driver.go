@@ -33,7 +33,10 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 
 func newDriver(plugin nativeacp.Plugin, probe nativeacp.VersionProbe, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
-		Harness: domain.HarnessHermes,
+		// Subagents are read from Hermes's state.db; see subagents.go.
+		StoredSubagents: storedSubagents(),
+		Harness:         domain.HarnessHermes,
+		HideCommand:     hiddenCommands,
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityDiffs: true,
 		},
