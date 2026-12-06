@@ -40,7 +40,7 @@ import { shareAccessIcon } from "./ArtifactShareMark";
 import { type ArtifactAudience, ArtifactGeneralAccess, accessName, accessSentence } from "./share/artifact/ArtifactGeneralAccess";
 import { type ArtifactPerson, type ArtifactTeam, ArtifactPeopleList, teamRemovingKey } from "./share/artifact/ArtifactPeopleList";
 import { type ArtifactRecipients, ArtifactRecipientField, dialogOverSharePopover } from "./share/artifact/ArtifactRecipientField";
-import { SkippedPageFiles } from "./share/artifact/SkippedPageFiles";
+import { OutsidePageFiles, SkippedPageFiles } from "./share/artifact/SkippedPageFiles";
 import { isPersonalWorkspace, workspaceDisplayName } from "./share/linkAccess";
 import { Button } from "./ui/button";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -1068,8 +1068,14 @@ function SharePanel({
 	const pageFilesStatus = (files: CloudSharePageFiles | undefined) => {
 		if (files?.unsupported) return status(t("artifacts.share.pageFiles.unsupported"), "status");
 		if (files?.unscanned) return status(t("artifacts.share.pageFiles.unscanned", { size: MAX_SCANNED_PAGE_MIB }), "status");
-		if (!files?.skipped) return null;
-		return <SkippedPageFiles files={files} />;
+		if (!files) return null;
+		if (!files.skipped && !files.outside) return null;
+		return (
+			<>
+				{files.skipped ? <SkippedPageFiles files={files} /> : null}
+				{files.outside ? <OutsidePageFiles outside={files.outside} /> : null}
+			</>
+		);
 	};
 	const note = (text: string) => (
 		<p role="status" className="rounded-md bg-status-in-review/10 px-2.5 py-2 text-caption leading-4 text-status-in-review" data-share-note="">{text}</p>

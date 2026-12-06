@@ -41,7 +41,7 @@ const HOST_PROXY = "http://127.0.0.1:9/proxy-token";
 /** A remote host's artifact as its daemon serves it: bytes, and the modification time its tag names. */
 type HostArtifact = { body: string; mtimeNs: bigint; tag?: boolean; shortBy?: number; served?: () => void; status?: number; resolvesTo?: string; sendsResolved?: false };
 
-function setup(options: { token?: string | null; finalizeStatus?: number; finalizeCode?: string; shareStatus?: number; shareCode?: string; listStatus?: number; unreachable?: boolean; shares?: unknown[]; listGate?: Promise<void>; hostFiles?: Map<string, HostArtifact>; files?: boolean; refuseVideos?: boolean; cloudFiles?: Map<string, string>; cloudListStatus?: number; cloudListUnreachable?: boolean; sharePredatesFiles?: boolean; sharePageFiles?: unknown } = {}) {
+function setup(options: { token?: string | null; finalizeStatus?: number; finalizeCode?: string; shareStatus?: number; shareCode?: string; listStatus?: number; unreachable?: boolean; shares?: unknown[]; listGate?: Promise<void>; hostFiles?: Map<string, HostArtifact>; files?: boolean; refuseVideos?: boolean; cloudFiles?: Map<string, string>; cloudListStatus?: number; cloudListUnreachable?: boolean; sharePredatesFiles?: boolean; sharePageFiles?: unknown; pageEntries?: boolean } = {}) {
 	const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
 	const requests: string[] = [];
 	const bodies = new Map<string, unknown>();
@@ -91,7 +91,7 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 				// A list read the test holds back: it answers with the links as they were when requested.
 				const shares = options.shares ?? [];
 				if (options.listGate) await options.listGate;
-				return json({ shares, limit: 3, used: 1 });
+				return json({ shares, limit: 3, used: 1, ...(options.pageEntries ? { pageEntries: true } : {}) });
 			}
 			// A control plane that does not serve videos yet (its CDN is off) refuses them.
 			const video = (name: string) => options.refuseVideos && /\.(mp4|webm)$/.test(name);
@@ -445,6 +445,23 @@ describe("cloudShare IPC", () => {
 			expect(requests.filter((request) => request.includes("/artifact-files/"))).toEqual([`GET /api/cloud/v1/artifact-files/acc-tok/site/index.html`]);
 		});
 
+		it("includes a file beside the page's folder, serving the page at its own path, once the control plane can", async () => {
+			const { invoke, bodies } = setup({ cloudFiles: session(), pageEntries: true, sharePageFiles: { included: 3, refusedVideos: [], tooLargeVideos: [], missing: [] } });
+			await expect(invoke("cloudShare:publish", page)).resolves.toMatchObject({
+				status: "published",
+				pageFiles: { included: 3, outside: { count: 1, files: ["up.png"] } },
+			});
+			expect(bodies.get(`${CLOUD_SESSION_PATH}/artifacts/share`)).toMatchObject({
+				entryPath: "site/index.html",
+				files: [
+					{ path: "site/img/a.png", artifactPath: "site/img/a.png" },
+					{ path: "site/img/b.png", artifactPath: "site/img/b.png" },
+					{ path: "up.png", artifactPath: "up.png" },
+					{ path: "site/clip.webm", artifactPath: "site/clip.webm" },
+				],
+			});
+		});
+
 		it("offers to republish the page when a file it uses is committed again, deleted or appears, though the page did not", async () => {
 			const files = session();
 			const { invoke, records } = setup({ cloudFiles: files, sharePageFiles: { included: 3, refusedVideos: [], tooLargeVideos: [], missing: [] } });
@@ -553,7 +570,8 @@ describe("cloudShare IPC", () => {
 		// The video is refused by a control plane that serves none yet; the page goes without it.
 		expect(result).toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 2, videos: 1, unsupported: false } });
 		// Each is named as the page writes it, with why.
-		expect(result).toMatchObject({ pageFiles: { left: [{ reference: "../clip.mp4", reason: "outside" }, { reference: "clip.webm", reason: "video" }] } });
+		// ../clip.mp4 is beside the page's folder, which this control plane cannot serve the page beside.
+		expect(result).toMatchObject({ pageFiles: { left: [{ reference: "../clip.mp4", reason: "cloud_outdated" }, { reference: "clip.webm", reason: "video" }] } });
 		const starts = requests.filter((request) => request.endsWith("/uploads/files"));
 		expect(starts).toHaveLength(3);
 		// Recorded as missing, so the control plane taking videos later offers a republish.
@@ -564,6 +582,35 @@ describe("cloudShare IPC", () => {
 		const pageSize = (await fs.stat(path.join(docs, "report.html"))).size;
 		expect(last).toMatchObject({ sentBytes: (pageSize + 3 + 4 + 5) * 2, totalBytes: (pageSize + 3 + 4 + 5) * 2 });
 		expect(await snapshots()).toEqual([]);
+	});
+
+	it("uploads a file beside the page's folder and serves the page at its own path, once the control plane can", async () => {
+		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+		await fs.mkdir(path.join(docs, "images"));
+		await fs.mkdir(path.join(dataDir, "artifacts", "sess-1", "shared"));
+		await fs.writeFile(path.join(docs, "images", "chart.png"), "png");
+		await fs.writeFile(path.join(dataDir, "artifacts", "sess-1", "shared", "logo.png"), "logo");
+		await fs.writeFile(path.join(docs, "report.html"), `<img src="images/chart.png"><img src="../shared/logo.png">`);
+		const { publish, bodies } = setup({ files: true, pageEntries: true });
+		await expect(publish()).resolves.toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 0, outside: { count: 1, files: ["shared/logo.png"] } } });
+		expect(bodies.get("/api/cloud/v1/me/artifact-shares/finalize")).toMatchObject({
+			entryPath: "docs/report.html",
+			files: [{ fileToken: "ft:docs/images/chart.png" }, { fileToken: "ft:shared/logo.png" }],
+		});
+		expect(await snapshots()).toEqual([]);
+	});
+
+	it("sends no entry path for a page whose files are all in its folder", async () => {
+		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+		await fs.writeFile(path.join(docs, "a.png"), "png");
+		await fs.writeFile(path.join(docs, "report.html"), `<img src="a.png">`);
+		const { publish, bodies, requests } = setup({ files: true, pageEntries: true });
+		const result = await publish();
+		expect(result).toMatchObject({ status: "published", pageFiles: { included: 1 } });
+		expect((result as { pageFiles: object }).pageFiles).not.toHaveProperty("outside");
+		expect(bodies.get("/api/cloud/v1/me/artifact-shares/finalize")).not.toHaveProperty("entryPath");
+		// Nothing beside the folder, so the control plane is not asked whether it can serve one.
+		expect(requests.filter((request) => request.endsWith("/me/artifact-shares"))).toEqual([]);
 	});
 
 	it("names at most a hundred of the files a page left out, and counts them all", async () => {
@@ -982,18 +1029,30 @@ describe("cloudShare IPC for a remote host's file", () => {
 			refuseVideos: true,
 			hostFiles: hostPage(html, { "img/a.png": { body: "png-a" }, "img/b.png": { body: "png-bb" }, "clip.webm": { body: "video" } }),
 		});
-		// The missing image and the one outside the page's folder are left out; the video is refused by a control plane that serves none yet.
+		// The missing images, in the page's folder and beside it, are left out; the video is refused by a control plane that serves none yet.
 		await expect(publish(hostFile)).resolves.toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 3, videos: 1, unsupported: false } });
 		expect(bodies.get("/api/cloud/v1/me/artifact-shares/finalize")).toMatchObject({ files: [{ fileToken: "ft:img/a.png" }, { fileToken: "ft:img/b.png" }] });
 		expect(requests.filter((request) => request.endsWith("/uploads/files"))).toHaveLength(3);
-		// Each file is asked for once by its path on the host; nothing outside the page's folder is asked for.
+		// Each file is asked for once by its path on the host, one beside the page's folder too.
 		const asked = (name: string) => hostRequests.filter((request) => request.includes(`/preview/files/${name}?`));
 		expect(asked("docs/img/a.png").length).toBeGreaterThan(0);
 		expect(asked("docs/gone.png")).toHaveLength(1);
-		expect(hostRequests.some((request) => request.includes("outside.png"))).toBe(false);
+		expect(asked("outside.png")).toHaveLength(1);
 		// Progress ends at the page's and its files' bytes, downloaded and sent.
 		const total = (html.length + 5 + 6 + 5) * 2;
 		expect(sent.at(-1)).toEqual({ sessionId: "sess-1", path: "docs/deck.html", sentBytes: total, totalBytes: total });
+		expect(await snapshots()).toEqual([]);
+	});
+
+	it("includes a host page's file beside its folder, serving the page at its own path, once the control plane can", async () => {
+		const hostFiles = hostPage(`<img src="img/a.png"><img src="../shared/logo.png">`, { "img/a.png": { body: "png-a" } });
+		hostFiles.set("sess-1/shared/logo.png", { body: "logo", mtimeNs: MTIME_NS });
+		const { publish, hostFile, bodies } = setup({ files: true, pageEntries: true, hostFiles });
+		await expect(publish(hostFile)).resolves.toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 0, outside: { count: 1, files: ["shared/logo.png"] } } });
+		expect(bodies.get("/api/cloud/v1/me/artifact-shares/finalize")).toMatchObject({
+			entryPath: "docs/deck.html",
+			files: [{ fileToken: "ft:docs/img/a.png" }, { fileToken: "ft:shared/logo.png" }],
+		});
 		expect(await snapshots()).toEqual([]);
 	});
 
@@ -1115,7 +1174,7 @@ describe("cloudShare IPC for a remote host's file", () => {
 		expect(await snapshots()).toEqual([]);
 	});
 
-	it("does not offer to republish a host page for a file that now resolves outside its folder, until it resolves back", async () => {
+	it("offers to republish a host page for a file it left out that now resolves beside its folder, which a page can include", async () => {
 		const hostFiles = hostPage(`<img src="link.png">`, { "link.png": { body: "png" } });
 		const link = hostFiles.get("sess-1/docs/link.png")!;
 		// Pointed out of the folder between its lookup and its download: left out, recorded as "".
@@ -1123,9 +1182,7 @@ describe("cloudShare IPC for a remote host's file", () => {
 		const { invoke, publish, hostFile } = setup({ files: true, hostFiles });
 		await expect(publish(hostFile)).resolves.toMatchObject({ status: "published", pageFiles: { included: 0, skipped: 1 } });
 		const inspect = () => invoke("cloudShare:inspect", hostFile) as Promise<{ pageFilesChanged?: boolean }>;
-		// Republishing would leave it out again.
-		expect((await inspect()).pageFilesChanged).toBeUndefined();
-		link.resolvesTo = undefined;
+		// Republishing includes it from where it resolves now.
 		expect((await inspect()).pageFilesChanged).toBe(true);
 	});
 

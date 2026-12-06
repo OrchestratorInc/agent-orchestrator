@@ -602,7 +602,23 @@ export function listShareLinks(api: CloudShareApi, baseUrl: string): Promise<Clo
 		...links,
 		unlimited: Boolean(links.unlimited),
 		privateLinks: Boolean(links.privateLinks),
+		pageEntries: Boolean(links.pageEntries),
 	}));
+}
+
+/**
+ * Whether the control plane serves a page at its own path (entryPath), so a
+ * page can include files from outside its folder. One that cannot say, or
+ * predates it, gets the page's folder alone.
+ */
+export async function pageEntriesServed(api: CloudShareApi, baseUrl: string, signal?: AbortSignal): Promise<boolean> {
+	try {
+		const links = await callApi<Partial<CloudShareLinks>>(api, baseUrl, "GET", "/me/artifact-shares", undefined, signal);
+		return links.pageEntries === true;
+	} catch (error) {
+		if (signal?.aborted) throw error;
+		return false;
+	}
 }
 
 function shareLinkPath(shareId: string): string {
@@ -800,7 +816,7 @@ export interface CloudSessionPageFilesResult {
 export function shareCloudSessionArtifact(
 	api: CloudShareApi,
 	baseUrl: string,
-	ref: CloudSessionArtifactRef & ShareAccessInput & { sha256: string; shareId?: string; files?: CloudSessionShareFileRef[] },
+	ref: CloudSessionArtifactRef & ShareAccessInput & { sha256: string; shareId?: string; files?: CloudSessionShareFileRef[]; entryPath?: string },
 	signal?: AbortSignal,
 ): Promise<{ share: CloudShareLink; replaced: boolean; pageFiles?: CloudSessionPageFilesResult }> {
 	return callApi<{ share: CloudShareLink; replaced: boolean; pageFiles?: CloudSessionPageFilesResult }>(api, baseUrl, "POST", `${sessionApiPath(ref)}/artifacts/share`, {
@@ -809,6 +825,7 @@ export function shareCloudSessionArtifact(
 		...(ref.shareId ? { shareId: ref.shareId } : {}),
 		...accessFields(ref),
 		...(ref.files ? { files: ref.files.map(({ path: served, artifactPath, sha256 }) => ({ path: served, artifactPath, sha256 })) } : {}),
+		...(ref.files && ref.entryPath ? { entryPath: ref.entryPath } : {}),
 	}, signal, SHARE_TIMEOUTS.publish);
 }
 
@@ -826,7 +843,7 @@ export interface ShareUploadInput extends ShareAccessInput {
 	 * it, and from now on the only files its link serves beside it (none when
 	 * empty). See cloud-share-page-files.ts.
 	 */
-	page?: { files: PageFileSnapshot[] };
+	page?: { files: PageFileSnapshot[]; entryPath?: string };
 }
 
 /** One file a page uses, as it was copied, and where its link serves it. */
@@ -1066,6 +1083,8 @@ export async function uploadShare(
 			parts,
 			...accessFields(input),
 			...(fileTokens ? { files: fileTokens.map((fileToken) => ({ fileToken })) } : {}),
+			// Where the page is served beside its files: only with them, which it lays out.
+			...(fileTokens && input.page?.entryPath ? { entryPath: input.page.entryPath } : {}),
 		}, signal, SHARE_TIMEOUTS.publish);
 		if (!input.page) return result;
 		return { ...result, pageFiles: { included: fileTokens?.length ?? 0, unsupported: uploaded === null, refusedVideos: uploaded?.refusedVideos ?? [], tooLargeVideos: uploaded?.tooLargeVideos ?? [] } };

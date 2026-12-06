@@ -12,9 +12,15 @@
  * browser would, from the file that names it (fetch() from the page the
  * script runs in). URLs a script builds at run time are not found.
  *
- * Only files inside the page's own folder can be included: one a page
- * reaches with "..", or by an absolute path, would be asked for at another
- * path than the one it has here. A video goes to the control plane, which
+ * Files anywhere in the session's artifacts can be included, the page's own
+ * folder or beside it ("../shared/site.css"). The link serves them at their
+ * paths under the deepest folder they and the page share, and serves the page
+ * at its own path there (entryPath), so each relative URL is asked for at the
+ * path its file has. A page whose files are all in its own folder is served
+ * at the link's root, as before. A control plane too old to serve a page at
+ * its own path gets the page's folder alone. One a page reaches by an
+ * absolute path, or that leaves the session's artifacts, is never included.
+ * A video goes to the control plane, which
  * serves it from its video CDN, and refuses it while that CDN is off.
  * Anything not included is reported, so the person knows the shared page
  * will miss it.
@@ -371,8 +377,10 @@ export function pageFileReferences(html: string): PageReference[] {
 }
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
-/** A base whose first segment marks the page's folder, to see what leaves it. */
+/** A base whose first segment marks the session's artifacts, to see what leaves them. */
 const PAGE_BASE = "https://page.invalid/p/";
+/** Another, deeper base: a reference that climbs out resolves differently under each. */
+const PAGE_BASE_DEEP = "https://page.invalid/q/r/";
 
 /**
  * Where the link serves a reference, relative to its root, as the browser asks
@@ -381,24 +389,70 @@ const PAGE_BASE = "https://page.invalid/p/";
  * the file that names it, which it resolves from; the page's own by default.
  */
 export function servedPath(reference: string, from = ""): { path: string } | { skip: PageFileSkipReason } | null {
+	const result = referencedPath(reference, from);
+	if (result === null || "skip" in result) return result;
+	return validServedPath(result.path) ? result : { skip: "unservable" };
+}
+
+/**
+ * Where a reference leads, relative to the same root as from, the path of the
+ * file that names it: servedPath without the share host's own rules for a
+ * path, which apply once the link's root is known. A reference that climbs
+ * above that root is outside, as one by absolute path is.
+ */
+function referencedPath(reference: string, from: string): { path: string } | { skip: PageFileSkipReason } | null {
 	const trimmed = reference.trim();
 	if (trimmed === "" || trimmed.startsWith("#") || SCHEME.test(trimmed) || trimmed.startsWith("//")) return null;
 	if (trimmed.startsWith("/") || trimmed.startsWith("\\")) return { skip: "outside" };
+	const fromPath = from.split("/").map(encodeURIComponent).join("/");
 	let resolved: URL;
+	let deep: URL;
 	try {
-		resolved = new URL(trimmed, new URL(from.split("/").map(encodeURIComponent).join("/"), PAGE_BASE));
+		resolved = new URL(trimmed, new URL(fromPath, PAGE_BASE));
+		deep = new URL(trimmed, new URL(fromPath, PAGE_BASE_DEEP));
 	} catch {
 		return { skip: "unservable" };
 	}
-	if (resolved.origin !== new URL(PAGE_BASE).origin || !resolved.pathname.startsWith("/p/")) return { skip: "outside" };
+	// A browser stops climbing at a link's root: "../../p/x" from p/a.html
+	// lands on /p/x here only because it left the root first.
+	if (resolved.origin !== new URL(PAGE_BASE).origin || !resolved.pathname.startsWith("/p/") ||
+		!deep.pathname.startsWith("/q/r/") || resolved.pathname.slice("/p/".length) !== deep.pathname.slice("/q/r/".length)) {
+		return { skip: "outside" };
+	}
 	let segments: string[];
 	try {
 		segments = resolved.pathname.slice("/p/".length).split("/").map((segment) => decodeURIComponent(segment));
 	} catch {
 		return { skip: "unservable" };
 	}
-	const served = segments.join("/");
-	return validServedPath(served) ? { path: served } : { skip: "unservable" };
+	if (segments.some((segment) => segment === "" || segment === "." || segment === ".." || segment.includes("/"))) return { skip: "unservable" };
+	return { path: segments.join("/") };
+}
+
+/** Where path is from folder ("." for the root): below it as is, beside it by "..". */
+function fromFolder(folder: string, target: string): string {
+	if (folder === ".") return target;
+	if (target.startsWith(`${folder}/`)) return target.slice(folder.length + 1);
+	const base = folder.split("/");
+	const parts = target.split("/");
+	let shared = 0;
+	while (shared < base.length && shared < parts.length - 1 && base[shared] === parts[shared]) shared += 1;
+	return [...base.slice(shared).map(() => ".."), ...parts.slice(shared)].join("/");
+}
+
+/** The deepest folder holding both a and b, folders of the session's artifacts ("." for its root). */
+function sharedFolder(a: string, b: string): string {
+	if (a === "." || b === ".") return ".";
+	const left = a.split("/");
+	const right = b.split("/");
+	let shared = 0;
+	while (shared < left.length && shared < right.length && left[shared] === right[shared]) shared += 1;
+	return shared === 0 ? "." : left.slice(0, shared).join("/");
+}
+
+/** path, in the session's artifacts, from root ("." for theirs), which holds it. */
+function underRoot(root: string, target: string): string {
+	return root === "." ? target : target.slice(root.length + 1);
 }
 
 /** The control plane's rule for an included file's path (ValidArtifactShareFilePath). */
@@ -423,12 +477,14 @@ export async function collectPageFiles(
 	sessionId: string,
 	pageRelativePath: string,
 	html: string,
-): Promise<{ files: PageFile[]; skipped: PageFileSkip[] }> {
+	options: PageFilesOptions = {},
+): Promise<PageFilesFound> {
 	return findPageFiles(
 		pageRelativePath,
 		html,
 		(relative) => resolveShareFile(dataDir, sessionId, relative),
 		readLocalPageFile,
+		options,
 	);
 }
 
@@ -479,10 +535,39 @@ function scannedKind(served: string): "html" | "css" | "js" | null {
 	return null;
 }
 
+/** How findPageFiles lays out what it finds. */
+export interface PageFilesOptions {
+	/**
+	 * Include files from beside the page's folder too, serving the page at
+	 * its own path (entryPath): the control plane serves pages there. Without
+	 * it only the page's folder is included, and what is beside it is
+	 * cloud_outdated. A function is asked once, only when the page uses a
+	 * file beside its folder, so a page that uses none asks nothing.
+	 */
+	outside?: boolean | (() => Promise<boolean>);
+}
+
+/** What a page uses: the files it includes, what it leaves out, and where its link serves it. */
+export interface PageFilesFound<T = ResolvedShareFile> {
+	files: PageFile<T>[];
+	skipped: PageFileSkip[];
+	/**
+	 * Where the link serves the page under its root, when some file it
+	 * includes is beside its folder; undefined serves it at the root.
+	 */
+	entryPath?: string;
+	/**
+	 * The files included from beside the page's folder, or a symlink in it
+	 * leading out, each by where it is in the session's artifacts, so the
+	 * person sees what went beyond the folder.
+	 */
+	outside: Array<{ referencedPath: string; relativePath: string }>;
+}
+
 /**
- * A file read to find what it uses: served is its path under the link's root
- * ("" for the page itself, served at the root), and documentServed the page
- * a script runs in, whose URL its fetch() paths resolve from.
+ * A file read to find what it uses: served is its path in the session's
+ * artifacts (the page's own for the page), and documentServed the page a
+ * script runs in, whose URL its fetch() paths resolve from.
  */
 interface ScannedFile {
 	served: string;
@@ -533,7 +618,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	html: string,
 	resolve: (relative: string) => Promise<T>,
 	read?: (file: T, limit: number) => Promise<PageFileText | null>,
-): Promise<{ files: PageFile<T>[]; skipped: PageFileSkip[] }> {
+	options: PageFilesOptions = {},
+): Promise<PageFilesFound<T>> {
 	const folder = path.posix.dirname(pageRelativePath);
 	/** documentServed: the page the file was found from, which a script it is would run in. */
 	type Lookup = { reference: string; served: string; relative: string; documentServed: string };
@@ -541,7 +627,12 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const found: Array<{ skip: PageFileSkip } | Lookup> = [];
 	const seen = new Set<string>();
 	const resolved = new Map<string, T | PageFileSkipReason>();
-	const inFolder = (file: T) => folder === "." || file.relativePath.startsWith(`${folder}/`);
+	const inFolder = (relative: string) => folder === "." || relative.startsWith(`${folder}/`);
+	// Whether a file can go: anything in the session's artifacts, which resolve
+	// keeps to, or only the page's folder, where it is and where it resolves.
+	let outsideAllowed = typeof options.outside === "function" ? undefined : options.outside === true;
+	let asking: Promise<boolean> | undefined;
+	const allowed = (relative: string, file: T) => outsideAllowed === true || (inFolder(relative) && inFolder(file.relativePath));
 	let lookedUp = 0;
 	// Lookups stop once a link's worth of files resolved: each may be a request to a remote host.
 	let includable = 0;
@@ -557,12 +648,12 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const take = (scanned: ScannedFile): Lookup[] => {
 		const lookups: Lookup[] = [];
 		for (const { url, svgUse, from } of referencesIn(scanned)) {
-			const result = servedPath(url, from);
+			const result = referencedPath(url, from);
 			// A fragment alone names a symbol in the page itself, which works.
 			if (result === null) continue;
 			if ("path" in result && !svgUse && scannedKind(result.path) === "js") scriptUses.push({ served: result.path, documentServed: scanned.documentServed });
 			// A file the page names by another file's path says which file, so the person can find it.
-			const reference = from === "" ? url : `${from} → ${url}`;
+			const reference = from === pageRelativePath ? url : `${fromFolder(folder, from)} → ${url}`;
 			const key = "path" in result ? `${svgUse ? "use" : "path"}:${result.path}` : `ref:${reference}`;
 			if (seen.has(key)) continue;
 			seen.add(key);
@@ -580,7 +671,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 				found.push({ skip: { reference, reason: "video_format" } });
 				continue;
 			}
-			const relative = folder === "." ? served : `${folder}/${served}`;
+			const relative = served;
 			if (relative === pageRelativePath) continue;
 			const lookup = { reference, served, relative, documentServed: scanned.documentServed };
 			found.push(lookup);
@@ -607,7 +698,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		await Promise.all(Array.from({ length: Math.min(RESOLVE_CONCURRENCY, items.length) }, worker));
 	};
 
-	let scanning: ScannedFile[] = [{ served: "", documentServed: "", kind: "html", references: pageFileReferences(html) }];
+	let scanning: ScannedFile[] = [{ served: pageRelativePath, documentServed: pageRelativePath, kind: "html", references: pageFileReferences(html) }];
 	const scannedPaths = new Set<string>([pageRelativePath]);
 	while (scanning.length > 0) {
 		const lookups = scanning.flatMap(take);
@@ -617,8 +708,13 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 				lookedUp += 1;
 				try {
 					const file = await resolve(relative);
+					// Beside the page's folder: whether it can go is asked once, when first needed.
+					if (outsideAllowed === undefined && !(inFolder(relative) && inFolder(file.relativePath)) && typeof options.outside === "function") {
+						asking ??= options.outside();
+						outsideAllowed = await asking;
+					}
 					resolved.set(relative, file);
-					if (inFolder(file)) includable += 1;
+					if (allowed(relative, file)) includable += 1;
 				} catch (error) {
 					const reason = error instanceof CloudShareError ? FILE_ERRORS[error.code] : undefined;
 					if (!reason) throw error;
@@ -633,7 +729,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		for (const lookup of lookups) {
 			const kind = scannedKind(lookup.served);
 			const file = resolved.get(lookup.relative);
-			if (!kind || file === undefined || typeof file === "string" || !inFolder(file) || scannedPaths.has(file.relativePath)) continue;
+			if (!kind || file === undefined || typeof file === "string" || !allowed(lookup.relative, file) || scannedPaths.has(file.relativePath)) continue;
 			scannedPaths.add(file.relativePath);
 			toRead.push({ lookup, file, kind });
 		}
@@ -677,8 +773,25 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		scriptUses.length = 0;
 	}
 
+	// The link's root: the deepest folder holding the page and every file it
+	// includes, so as few folder names as can be show in its URLs.
+	let root = folder;
+	for (const entry of found) {
+		if ("skip" in entry) continue;
+		const file = resolved.get(entry.relative);
+		if (file !== undefined && typeof file !== "string" && allowed(entry.relative, file)) root = sharedFolder(root, path.posix.dirname(entry.relative));
+	}
+	let entryPath = root === folder ? undefined : underRoot(root, pageRelativePath);
+	// A page the link could not serve at its own path stays at the root, with its own folder's files.
+	const beside = entryPath === undefined || validServedPath(entryPath);
+	if (!beside) {
+		root = folder;
+		entryPath = undefined;
+	}
+
 	const files: PageFile<T>[] = [];
 	const skipped: PageFileSkip[] = [];
+	const outside: PageFilesFound<T>["outside"] = [];
 	for (const entry of found) {
 		if ("skip" in entry) {
 			skipped.push(entry.skip);
@@ -695,9 +808,19 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			skipped.push(file === "missing" || file === "host_outdated" ? { reference, reason: file, relativePath: relative } : { reference, reason: file });
 			continue;
 		}
-		// A symlink in the page's folder may lead out of it: only what is in it goes.
-		if (!inFolder(file)) {
-			skipped.push({ reference, reason: "outside" });
+		// Beside the page's folder, or a symlink in it that leads out: only a
+		// control plane that serves the page at its own path takes it.
+		if (!allowed(relative, file)) {
+			skipped.push({ reference, reason: "cloud_outdated" });
+			continue;
+		}
+		if (!beside && !(inFolder(relative) && inFolder(file.relativePath))) {
+			skipped.push({ reference, reason: "unservable" });
+			continue;
+		}
+		const at = underRoot(root, served);
+		if (!validServedPath(at)) {
+			skipped.push({ reference, reason: "unservable" });
 			continue;
 		}
 		if (files.length >= MAX_PAGE_FILES) {
@@ -705,7 +828,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			continue;
 		}
 		const scannedFingerprint = scannedFingerprints.get(relative);
-		files.push({ path: served, referencedPath: relative, file, ...(scannedFingerprint === undefined ? {} : { scannedFingerprint }) });
+		files.push({ path: at, referencedPath: relative, file, ...(scannedFingerprint === undefined ? {} : { scannedFingerprint }) });
+		if (!inFolder(relative) || !inFolder(file.relativePath)) outside.push({ referencedPath: relative, relativePath: file.relativePath });
 	}
-	return { files, skipped };
+	return { files, skipped, outside, ...(entryPath === undefined ? {} : { entryPath }) };
 }

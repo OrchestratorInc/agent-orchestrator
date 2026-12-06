@@ -181,6 +181,12 @@ export interface CloudShareLinks {
 	 * are public only there.
 	 */
 	privateLinks: boolean;
+	/**
+	 * A link can serve its page at the page's own path (entryPath), so a page
+	 * can include files from outside its folder. False on a control plane
+	 * that predates it.
+	 */
+	pageEntries?: boolean;
 }
 
 const UNPLAYABLE_VIDEO = /\.(avi|mkv|ogv)$/i;
@@ -255,6 +261,12 @@ export interface CloudSharePageFiles {
 	/** The control plane predates included files: the page was published alone. */
 	unsupported: boolean;
 	/**
+	 * The files included from outside the page's folder, by their paths in
+	 * the session's artifacts: at most MAX_LISTED_PAGE_FILE_SKIPS of them, and
+	 * how many in all. Absent when there are none.
+	 */
+	outside?: { count: number; files: string[] };
+	/**
 	 * The files left out, as the page names them, with why: at most
 	 * MAX_LISTED_PAGE_FILE_SKIPS of them, in the page's order, so skipped may
 	 * count more. Absent from a main process that predates it.
@@ -275,7 +287,10 @@ export type CloudSharePageFileSkipReason =
 	| "video_format"
 	/** A video over the control plane's size limit. */
 	| "too_large"
-	/** Outside the page's folder, by "..", or an absolute path. */
+	/**
+	 * Outside the session's artifacts, by "..", or an absolute path; or,
+	 * for a remote host's file, one the host refuses to serve.
+	 */
 	| "outside"
 	/** Not a file in the session's artifacts. */
 	| "missing"
@@ -293,7 +308,12 @@ export type CloudSharePageFileSkipReason =
 	 * On a remote host too old to say which file a path resolves to, so it
 	 * cannot be kept to the page's folder. Updating the host includes it.
 	 */
-	| "host_outdated";
+	| "host_outdated"
+	/**
+	 * Outside the page's folder, which a control plane too old to serve a
+	 * page at its own path (entryPath) cannot include. Updating it includes it.
+	 */
+	| "cloud_outdated";
 
 /** One file a shared page uses that was left out: the reference as the page writes it, and why. */
 export interface CloudSharePageFileSkip {

@@ -204,19 +204,21 @@ describe("collectPageFiles", () => {
 		expect(skipped).toEqual([
 			{ reference: "take.mkv", reason: "video_format" },
 			{ reference: "theora.ogv", reason: "video_format" },
-			{ reference: "../top.png", reason: "outside" },
+			// Beside the page's folder: only a control plane that serves the page at its own path takes it.
+			{ reference: "../top.png", reason: "cloud_outdated" },
 			{ reference: "missing.png", reason: "missing", relativePath: "docs/missing.png" },
 			{ reference: "link.png", reason: "outside" },
-			{ reference: "_ao/x.png", reason: "unservable" },
+			// Looked up: which paths the share host keeps depends on the link's root, known once all are found.
+			{ reference: "_ao/x.png", reason: "missing", relativePath: "docs/_ao/x.png" },
 		]);
 	});
 
-	it("leaves out a file a symlink in the page's folder leads out of it to", async () => {
+	it("leaves out a file a symlink in the page's folder leads out of it to, without the control plane's say", async () => {
 		await fs.symlink(path.join(artifacts, "top.png"), path.join(artifacts, "docs", "up.png"));
 		await fs.symlink(path.join(artifacts, "docs", "b.jpg"), path.join(artifacts, "docs", "images", "same.jpg"));
 		const { files, skipped } = await collectPageFiles(dataDir, "sess-1", "docs/report.html", `<img src="up.png"><img src="images/same.jpg">`);
 		expect(files.map((file) => [file.path, file.file.relativePath])).toEqual([["images/same.jpg", "docs/b.jpg"]]);
-		expect(skipped).toEqual([{ reference: "up.png", reason: "outside" }]);
+		expect(skipped).toEqual([{ reference: "up.png", reason: "cloud_outdated" }]);
 	});
 
 	it("leaves out another file's SVG symbol, and keeps the page's own", async () => {
@@ -310,7 +312,8 @@ describe("findPageFiles following what the page's files use", () => {
 		]);
 		expect(skipped).toEqual([
 			{ reference: "js/app.mjs → ./gone.mjs", reason: "missing", relativePath: "site/js/gone.mjs" },
-			{ reference: "css/theme.css → ../../outside.png", reason: "outside" },
+			// Beside the page's folder, in the session's artifacts: looked up, and missing there.
+			{ reference: "css/theme.css → ../../outside.png", reason: "missing", relativePath: "outside.png" },
 			// js/app.mjs runs in the framed page too, where its fetch("data/rows.json") asks for embed/data/rows.json.
 			{ reference: "embed/chart.html → data/rows.json", reason: "missing", relativePath: "site/embed/data/rows.json" },
 		]);
@@ -414,5 +417,94 @@ describe("findPageFiles following what the page's files use", () => {
 		} finally {
 			await fs.rm(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("findPageFiles beside the page's folder", () => {
+	const tree: Record<string, string> = {
+		"site/img/a.png": "png",
+		"shared/theme.css": `.x { background: url(fonts/f.woff2) }`,
+		"shared/fonts/f.woff2": "font",
+		"shared/logo.png": "png",
+		"_ao/x.png": "png",
+		raw: "raw",
+	};
+	const resolve = async (relative: string) => {
+		// A symlink in the page's folder that leads beside it.
+		if (relative === "site/link.png") return { relativePath: "shared/logo.png" };
+		if (!(relative in tree)) throw new CloudShareError("file_missing", "gone");
+		return { relativePath: relative, size: tree[relative].length };
+	};
+	const read = async (file: { relativePath: string }) => ({ text: tree[file.relativePath] ?? "" });
+	const html = `<img src="img/a.png"><link rel="stylesheet" href="../shared/theme.css">`;
+
+	it("serves the page at its own path under the folder it shares with its files", async () => {
+		const found = await findPageFiles("site/index.html", html, resolve, read, { outside: true });
+		expect(found.entryPath).toBe("site/index.html");
+		expect(found.files.map((file) => [file.path, file.referencedPath])).toEqual([
+			["site/img/a.png", "site/img/a.png"],
+			["shared/theme.css", "shared/theme.css"],
+			["shared/fonts/f.woff2", "shared/fonts/f.woff2"],
+		]);
+		expect(found.skipped).toEqual([]);
+		expect(found.outside).toEqual([
+			{ referencedPath: "shared/theme.css", relativePath: "shared/theme.css" },
+			{ referencedPath: "shared/fonts/f.woff2", relativePath: "shared/fonts/f.woff2" },
+		]);
+	});
+
+	it("leaves files beside the folder out as needing a newer control plane, asking it once", async () => {
+		const ask = vi.fn(async () => false);
+		const found = await findPageFiles("site/index.html", `${html}<img src="../shared/logo.png">`, resolve, read, { outside: ask });
+		expect(ask).toHaveBeenCalledTimes(1);
+		expect(found.entryPath).toBeUndefined();
+		expect(found.files.map((file) => file.path)).toEqual(["img/a.png"]);
+		expect(found.skipped).toEqual([
+			{ reference: "../shared/theme.css", reason: "cloud_outdated" },
+			{ reference: "../shared/logo.png", reason: "cloud_outdated" },
+		]);
+		expect(found.outside).toEqual([]);
+	});
+
+	it("asks nothing when every file is in the page's folder", async () => {
+		const ask = vi.fn(async () => true);
+		const found = await findPageFiles("site/index.html", `<img src="img/a.png">`, resolve, read, { outside: ask });
+		expect(ask).not.toHaveBeenCalled();
+		expect(found.entryPath).toBeUndefined();
+		expect(found.files.map((file) => file.path)).toEqual(["img/a.png"]);
+	});
+
+	it("includes a symlink in the folder that leads beside it at the path the page asks for", async () => {
+		const found = await findPageFiles("site/index.html", `<img src="link.png">`, resolve, read, { outside: true });
+		expect(found.entryPath).toBeUndefined();
+		expect(found.files.map((file) => [file.path, file.file.relativePath])).toEqual([["link.png", "shared/logo.png"]]);
+		expect(found.outside).toEqual([{ referencedPath: "site/link.png", relativePath: "shared/logo.png" }]);
+	});
+
+	it("never climbs above the session's artifacts, though a path back down looks the same", async () => {
+		const found = await findPageFiles("site/index.html", `<img src="../../site/img/a.png"><img src="../../../x/../site/img/a.png">`, resolve, read, { outside: true });
+		expect(found.files).toEqual([]);
+		expect(found.skipped.map((skip) => skip.reason)).toEqual(["outside", "outside"]);
+	});
+
+	it("leaves out a file the share host keeps for itself once the paths are rebased", async () => {
+		const found = await findPageFiles("site/index.html", `<img src="../_ao/x.png"><img src="../raw"><img src="../shared/logo.png">`, resolve, read, { outside: true });
+		expect(found.entryPath).toBe("site/index.html");
+		expect(found.files.map((file) => file.path)).toEqual(["shared/logo.png"]);
+		expect(found.skipped).toEqual([
+			{ reference: "../_ao/x.png", reason: "unservable" },
+			{ reference: "../raw", reason: "unservable" },
+		]);
+	});
+
+	it("keeps a page the link cannot serve at its own path at the root, with its folder's files", async () => {
+		const pages: Record<string, string> = { "~drafts/a.png": "png", "shared/logo.png": "png" };
+		const found = await findPageFiles("~drafts/index.html", `<img src="a.png"><img src="../shared/logo.png">`, async (relative) => {
+			if (!(relative in pages)) throw new CloudShareError("file_missing", "gone");
+			return { relativePath: relative };
+		}, undefined, { outside: true });
+		expect(found.entryPath).toBeUndefined();
+		expect(found.files.map((file) => file.path)).toEqual(["a.png"]);
+		expect(found.skipped).toEqual([{ reference: "../shared/logo.png", reason: "unservable" }]);
 	});
 });

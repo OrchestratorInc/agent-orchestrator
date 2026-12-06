@@ -37,6 +37,7 @@ import {
 	type CloudSessionShareFileRef,
 	listCloudSessionArtifacts,
 	readCloudSessionArtifactText,
+	pageEntriesServed,
 	readHostShareFileText,
 	type HostFetch,
 	hostShareFileUrl,
@@ -141,6 +142,10 @@ interface PageFilesTaken<F = PageFileSnapshot> {
 	skipped: PageFileSkip[];
 	/** Which file the page names by each included path. */
 	referenced: Map<string, string>;
+	/** Where the link serves the page under its root, beside files from outside its folder. */
+	entryPath?: string;
+	/** The files included from outside the page's folder (PageFilesFound.outside). */
+	outside?: Array<{ referencedPath: string; relativePath: string }>;
 }
 
 /**
@@ -160,6 +165,9 @@ function pageFilesOutcome(page: PageFilesTaken<unknown>, uploaded: PageFilesOutc
 		page.skipped.push({ reference: refused, reason, ...(relativePath ? { relativePath } : {}) });
 		if (relativePath && reason === "video") onRefusedVideo?.(relativePath);
 	}
+	// What went beyond the page's folder, of what the control plane took.
+	const leftOut = new Set(page.skipped.flatMap((skip) => (skip.relativePath ? [skip.relativePath] : [])));
+	const outside = uploaded.unsupported ? [] : (page.outside ?? []).filter((used) => !leftOut.has(used.referencedPath));
 	// What was left out here is said whether or not the control plane takes files.
 	return {
 		included: uploaded.included,
@@ -169,6 +177,7 @@ function pageFilesOutcome(page: PageFilesTaken<unknown>, uploaded: PageFilesOutc
 		// Said only when the page had files to include.
 		unsupported: uploaded.unsupported && page.files.length > 0,
 		left: page.skipped.slice(0, MAX_LISTED_PAGE_FILE_SKIPS).map(({ reference, reason }) => ({ reference, reason })),
+		...(outside.length > 0 ? { outside: { count: outside.length, files: outside.slice(0, MAX_LISTED_PAGE_FILE_SKIPS).map((used) => used.relativePath) } } : {}),
 	};
 }
 
@@ -437,6 +446,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		const html = await readCloudSessionArtifactText(deps, file.baseUrl, { ...file, sha256: file.fingerprint }, MAX_SCANNED_PAGE, signal);
 		if (html === null) return null;
 		const byPath = new Map(listed.map((artifact) => [artifact.path, artifact]));
+		const outside = () => pageEntriesServed(deps, file.baseUrl, signal);
 		const found = await findPageFiles(file.path, html, async (relative): Promise<CloudSessionArtifact & { relativePath: string }> => {
 			const artifact = byPath.get(relative);
 			if (!artifact) throw new CloudShareError("file_missing", "The file is no longer available.");
@@ -447,7 +457,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			// Read at the listed version only: the copy is bound to that version too.
 			const text = await readCloudSessionArtifactText(deps, file.baseUrl, { ...file, path: artifact.path, sha256: artifact.sha256 }, limit, signal);
 			return text === null ? null : { text };
-		});
+		}, { outside });
 		// Each file's committed version, and "" for one missing, so a later commit shows.
 		const fingerprints: Record<string, string> = {};
 		for (const skip of found.skipped) if (skip.relativePath) fingerprints[skip.relativePath] = "";
@@ -459,6 +469,8 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			skipped: [...found.skipped],
 			referenced: new Map(found.files.map((used) => [used.path, used.referencedPath])),
 			fingerprints,
+			...(found.entryPath ? { entryPath: found.entryPath } : {}),
+			outside: found.outside,
 		};
 	};
 
@@ -477,7 +489,9 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			let result: Awaited<ReturnType<typeof shareCloudSessionArtifact>>;
 			let unsupported = false;
 			try {
-				result = await shareCloudSessionArtifact(deps, file.baseUrl, { ...file, sha256, ...(pageFiles ? { files: pageFiles.files } : {}) });
+				result = await shareCloudSessionArtifact(deps, file.baseUrl, {
+					...file, sha256, ...(pageFiles ? { files: pageFiles.files, ...(pageFiles.entryPath ? { entryPath: pageFiles.entryPath } : {}) } : {}),
+				});
 			} catch (error) {
 				// A control plane that predates a page's files refuses the request
 				// before it does anything: the page is published alone.
@@ -527,11 +541,13 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 	// What a file a remote host's page uses is now, as a published page
 	// records it (hostPageFileVersion): "" when the host no longer serves it
 	// there, and undefined when the host could not say, which counts as unchanged.
-	// One that resolves outside the page's folder is "" too: publishing leaves it out.
-	const hostPageFileNow = async (file: CloudHostShareFile, referencedPath: string, folder: string, signal: AbortSignal): Promise<string | undefined> => {
+	// One the host no longer says it resolves is "" too: publishing leaves it
+	// out. One resolving to another file is another version, in the page's
+	// folder or beside it.
+	const hostPageFileNow = async (file: CloudHostShareFile, referencedPath: string, signal: AbortSignal): Promise<string | undefined> => {
 		try {
 			const info = await inspectHostShareFile(deps.fetchHost, hostFile({ ...file, path: referencedPath }), signal);
-			if (!info.resolvedPath || (folder !== "." && !info.resolvedPath.startsWith(`${folder}/`))) return "";
+			if (!info.resolvedPath) return "";
 			return hostPageFileVersion(info.resolvedPath, info.fingerprint);
 		} catch (error) {
 			if (error instanceof CloudShareError && (error.code === "file_missing" || error.code === "invalid_file" || error.code === "host_unsupported" || hostRefusedFile(error))) return "";
@@ -545,7 +561,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 	// Each is looked up from its headers alone, a few at a time, until one has.
 	// The check has one deadline and stops at the first answer about the host
 	// rather than a file, which then counts as unchanged: the panel waits on it.
-	const hostPageFilesChanged = async (file: CloudHostShareFile, recorded: Record<string, string>, folder: string): Promise<boolean> => {
+	const hostPageFilesChanged = async (file: CloudHostShareFile, recorded: Record<string, string>): Promise<boolean> => {
 		const entries = Object.entries(recorded);
 		const deadline = AbortSignal.timeout(HOST_PAGE_FILES_DEADLINE_MS);
 		let next = 0;
@@ -554,7 +570,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 		const worker = async () => {
 			while (!changed && !stopped && !deadline.aborted && next < entries.length) {
 				const [referencedPath, version] = entries[next++];
-				const now = await hostPageFileNow(file, referencedPath, folder, deadline);
+				const now = await hostPageFileNow(file, referencedPath, deadline);
 				if (now === undefined) stopped = true;
 				else if (now !== version) changed = true;
 			}
@@ -577,7 +593,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			fingerprint: info.fingerprint,
 			...(shareId ? { shareId } : {}),
 			...(publishedFingerprint ? { publishedFingerprint } : {}),
-			...(pageFiles && await hostPageFilesChanged(file, pageFiles, path.posix.dirname(info.resolvedPath ?? info.relativePath)) ? { pageFilesChanged: true } : {}),
+			...(pageFiles && await hostPageFilesChanged(file, pageFiles) ? { pageFilesChanged: true } : {}),
 		};
 	};
 
@@ -653,6 +669,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			let pageFiles: (PageFilesTaken & { fingerprints: Record<string, string> }) | undefined;
 			if (page) {
 				const html = await fs.readFile(taken.path, "utf8");
+				const outside = () => pageEntriesServed(deps, file.baseUrl, controller.signal);
 				const found = await findPageFiles(
 					pageBase,
 					html,
@@ -667,10 +684,11 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 							throw error;
 						}
 					},
+					{ outside },
 				);
 				total = (taken.size + found.files.reduce((sum, used) => sum + used.file.size, 0)) * 2;
 				// What each file was as it downloaded, and what was missing, so a later change shows.
-				pageFiles = { files: [], skipped: [...found.skipped], referenced: new Map(), fingerprints: {} };
+				pageFiles = { files: [], skipped: [...found.skipped], referenced: new Map(), fingerprints: {}, outside: [], ...(found.entryPath ? { entryPath: found.entryPath } : {}) };
 				for (const skip of found.skipped) if (skip.relativePath) pageFiles.fingerprints[skip.relativePath] = "";
 				// A few download at once, each a round trip or two to the host;
 				// progress is the bytes of every one so far.
@@ -730,6 +748,8 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 					}
 					pageFiles?.files.push({ path: used.path, snapshot: result });
 					pageFiles?.referenced.set(used.path, used.referencedPath);
+					const beside = found.outside.find((entry) => entry.referencedPath === used.referencedPath);
+					if (beside) pageFiles?.outside?.push(beside);
 					if (pageFiles) pageFiles.fingerprints[used.referencedPath] = hostPageFileVersion(used.file.relativePath, result.fingerprint);
 				});
 				// The upload sends the snapshots as they downloaded, which may differ from the listed sizes.
@@ -747,7 +767,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				shareId: file.shareId,
 				access: file.access,
 				emails: file.emails,
-				...(pageFiles ? { page: { files: pageFiles.files } } : {}),
+				...(pageFiles ? { page: { files: pageFiles.files, ...(pageFiles.entryPath ? { entryPath: pageFiles.entryPath } : {}) } } : {}),
 			}, (sentBytes) => progress(copied + sentBytes, total), controller.signal);
 			// A video refused now is offered again once the control plane takes it.
 			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : isSharePage(located.name) ? UNSCANNED_PAGE_FILES : undefined;
@@ -910,7 +930,9 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			// rewritten after this is refused below, as any changed file is, so
 			// what is found is what the copy uses.
 			const html = isSharePage(resolved.name) ? await readShareFileText(resolved, MAX_SCANNED_PAGE) : null;
-			const found = html === null ? undefined : await collectPageFiles(deps.daemonDataDir(), file.sessionId, resolved.relativePath, html);
+			const found = html === null ? undefined : await collectPageFiles(deps.daemonDataDir(), file.sessionId, resolved.relativePath, html, {
+				outside: () => pageEntriesServed(deps, file.baseUrl, controller.signal),
+			});
 			// Preparing the snapshots is the first half of the progress, uploading them the second.
 			const total = (resolved.size + (found?.files.reduce((sum, used) => sum + used.file.size, 0) ?? 0)) * 2;
 			try {
@@ -959,7 +981,10 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 					}
 					copied = before + used.file.size;
 				}
-				pageFiles = { files, skipped, fingerprints, referenced };
+				// What went beyond the page's folder, of what was copied.
+				const copiedPaths = new Set(referenced.values());
+				const outside = found.outside.filter((used) => copiedPaths.has(used.referencedPath));
+				pageFiles = { files, skipped, fingerprints, referenced, outside, ...(found.entryPath ? { entryPath: found.entryPath } : {}) };
 			}
 			// The document is the file's path in its session's artifacts, in its project.
 			const folder = path.posix.dirname(resolved.relativePath);
@@ -972,7 +997,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				shareId: file.shareId,
 				access: file.access,
 				emails: file.emails,
-				...(pageFiles ? { page: { files: pageFiles.files } } : {}),
+				...(pageFiles ? { page: { files: pageFiles.files, ...(pageFiles.entryPath ? { entryPath: pageFiles.entryPath } : {}) } } : {}),
 			}, (sentBytes) => progress(copied + sentBytes, total), controller.signal);
 			// A video refused now is offered again once the control plane takes it.
 			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : isSharePage(resolved.name) ? UNSCANNED_PAGE_FILES : undefined;

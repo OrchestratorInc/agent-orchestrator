@@ -136,7 +136,7 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 	it("names each file a published page left out and why, once opened", async () => {
 		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: {
 			included: 2, skipped: 4, videos: 1, unsupported: false,
-			left: [{ reference: "clip.webm", reason: "video" }, { reference: "../shared/logo.svg", reason: "outside" }, { reference: "gone.png", reason: "missing" }],
+			left: [{ reference: "clip.webm", reason: "video" }, { reference: "../shared/logo.svg", reason: "cloud_outdated" }, { reference: "gone.png", reason: "missing" }],
 		} });
 		const popover = await openPopover(cloudFile);
 		await within(popover).findByText("Published");
@@ -149,10 +149,24 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		const rows = within(list).getAllByRole("listitem").map((row) => row.textContent);
 		expect(rows).toEqual([
 			"clip.webmVideos not served",
-			"../shared/logo.svgOutside the page's folder",
+			"../shared/logo.svgNeeds a newer Orchestrator Cloud",
 			"gone.pngFile not found",
 			"and 1 more",
 		]);
+	});
+
+	it("names the files a published page included from outside its folder, once opened", async () => {
+		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: {
+			included: 3, skipped: 0, videos: 0, unsupported: false, outside: { count: 2, files: ["shared/theme.css"] },
+		} });
+		const popover = await openPopover(cloudFile);
+		await within(popover).findByText("Published");
+		expect(popover.textContent).not.toContain("weren't included");
+		const toggle = within(popover).getByRole("button", { name: "2 files from outside this page's folder were included." });
+		expect(popover.querySelector("[data-share-outside-files]")).toBeTruthy();
+		await userEvent.click(toggle);
+		const list = popover.querySelector(`[id="${toggle.getAttribute("aria-controls")}"]`) as HTMLElement;
+		expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["shared/theme.css", "and 1 more"]);
 	});
 
 	it("says a page too large to look in was published without its files", async () => {

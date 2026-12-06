@@ -12,17 +12,51 @@ import { Pressable } from "../../ui/pressable";
  */
 export function SkippedPageFiles({ files }: { files: CloudSharePageFiles }) {
 	const { t } = useTranslation();
-	const [open, setOpen] = useState(false);
-	const listId = useId();
 	const sentence = [
 		t("artifacts.share.pageFiles.skipped", { count: files.skipped }),
 		files.hostOutdated ? t("artifacts.share.pageFiles.hostOutdated") : "",
 	].filter(Boolean).join(" ");
 	const left = files.left ?? [];
-	if (left.length === 0) return <p role="status" className="mt-1.5 text-caption text-muted-foreground">{sentence}</p>;
-	const more = files.skipped - left.length;
 	return (
-		<div role="status" className="mt-1.5" data-share-skipped-files="">
+		<PageFilesDisclosure
+			data={{ "data-share-skipped-files": "" }}
+			items={left.map((skip) => ({ name: skip.reference, detail: t(`artifacts.share.pageFiles.reason.${skip.reason}`) }))}
+			more={files.skipped - left.length}
+			sentence={sentence}
+		/>
+	);
+}
+
+/**
+ * The files a published page included from outside its own folder: a
+ * sentence that says how many, which opens to name each by its path in the
+ * session's artifacts, so the person sees what went beyond the folder.
+ */
+export function OutsidePageFiles({ outside }: { outside: NonNullable<CloudSharePageFiles["outside"]> }) {
+	const { t } = useTranslation();
+	return (
+		<PageFilesDisclosure
+			data={{ "data-share-outside-files": "" }}
+			items={outside.files.map((name) => ({ name }))}
+			more={outside.count - outside.files.length}
+			sentence={t("artifacts.share.pageFiles.outside", { count: outside.count })}
+		/>
+	);
+}
+
+/** A sentence about some of a page's files, which opens to list them; with none listed, the sentence alone. */
+function PageFilesDisclosure({ sentence, items, more, data }: {
+	sentence: string;
+	items: Array<{ name: string; detail?: string }>;
+	more: number;
+	data: Record<`data-${string}`, string>;
+}) {
+	const { t } = useTranslation();
+	const [open, setOpen] = useState(false);
+	const listId = useId();
+	if (items.length === 0) return <p role="status" className="mt-1.5 text-caption text-muted-foreground" {...data}>{sentence}</p>;
+	return (
+		<div role="status" className="mt-1.5" {...data}>
 			<Pressable
 				aria-controls={open ? listId : undefined}
 				aria-expanded={open}
@@ -34,10 +68,10 @@ export function SkippedPageFiles({ files }: { files: CloudSharePageFiles }) {
 			</Pressable>
 			{open ? (
 				<ul className="mt-1 max-h-40 divide-y divide-border overflow-y-auto pl-4.5 text-caption" id={listId}>
-					{left.map((skip, index) => (
-						<li className="flex min-w-0 items-baseline justify-between gap-3 py-1" key={`${index}:${skip.reference}`}>
-							<span className="min-w-0 truncate text-foreground" title={skip.reference}>{skip.reference}</span>
-							<span className="shrink-0 text-muted-foreground">{t(`artifacts.share.pageFiles.reason.${skip.reason}`)}</span>
+					{items.map((item, index) => (
+						<li className="flex min-w-0 items-baseline justify-between gap-3 py-1" key={`${index}:${item.name}`}>
+							<span className="min-w-0 truncate text-foreground" title={item.name}>{item.name}</span>
+							{item.detail ? <span className="shrink-0 text-muted-foreground">{item.detail}</span> : null}
 						</li>
 					))}
 					{more > 0 ? <li className="py-1 text-muted-foreground">{t("artifacts.share.pageFiles.more", { count: more })}</li> : null}
