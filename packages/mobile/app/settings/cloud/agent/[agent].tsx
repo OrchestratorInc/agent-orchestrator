@@ -387,7 +387,10 @@ export default function CloudAgentScreen() {
 		setSecret("");
 		const mine = beginAttempt();
 		if (!hasCodeSignIn(agent)) {
+			// Reached from a browser sign-in whose listener couldn't start: that
+			// step's run() no longer owns the attempt, so busy is cleared here.
 			setFlow({ kind: "choose" });
+			setBusy(false);
 			haptics.error();
 			setError(`This phone can't finish ${provider} sign-in. Connect ${label} from Orchestrator on your computer.`);
 			return;

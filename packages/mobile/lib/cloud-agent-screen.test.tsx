@@ -100,6 +100,7 @@ vi.mock("./backNavigation", () => ({ backOr: vi.fn() }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 
 import CloudAgentScreen from "../app/settings/cloud/agent/[agent]";
+import { BrowserSignInUnavailable } from "./cloud/browserSignIn";
 
 /** A listener whose run() waits for the browser until cancel() aborts it, as the real one does. */
 function browserSession() {
@@ -204,6 +205,20 @@ describe("Cloud coding agent: AGY", () => {
 		expect(fixtures.prepare).toHaveBeenCalledWith(0, "/oauth-callback");
 		expect(row(tree, "cloud-agent-waiting").props.label).toBe("Waiting for the browser");
 		expect(tree.root.findAll((node) => node.props.testID === "cloud-agent-use-code")).toEqual([]);
+	});
+
+	// The listener couldn't start (port taken, say) and agy has no code to fall
+	// back to: the page says so and lets the person try again.
+	it("re-enables Sign in with Google when the listener can't start", async () => {
+		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "s3cret");
+		fixtures.prepare.mockImplementation(async () => { throw new BrowserSignInUnavailable("The port is taken.", "port-busy"); });
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		await act(async () => { row(tree, "cloud-agent-method-agy-login").props.onPress(); });
+		await settle();
+		const signIn = row(tree, "cloud-agent-method-agy-login");
+		expect(signIn.props.disabled).toBe(false);
+		expect(signIn.props.loading).toBe(false);
+		expect(row(tree, "cloud-agent-status").parent?.props.footer).toBe("This phone can't finish Google sign-in. Connect AGY from Orchestrator on your computer.");
 	});
 
 	it("sends a build without agy's Google client to the desktop", async () => {
