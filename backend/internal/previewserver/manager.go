@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -844,11 +845,31 @@ func previewEnvironment(
 		"LC_ALL": {}, "APPDATA": {}, "LOCALAPPDATA": {},
 	}
 	env := make([]string, 0, len(allowed)+len(projectEnv)+len(configured)+3)
+	removed := make(map[string]struct{}, len(envRemove))
+	for _, key := range envRemove {
+		removed[key] = struct{}{}
+	}
 	for _, item := range base {
 		key, _, ok := strings.Cut(item, "=")
-		if _, keep := allowed[strings.ToUpper(key)]; ok && keep {
-			env = append(env, item)
+		if _, keep := allowed[strings.ToUpper(key)]; !ok || !keep {
+			continue
 		}
+		// A configured removal also strips the inherited daemon base entry: an
+		// ambient HTTP_PROXY must not reach the dev server just because the
+		// merged project map no longer names it.
+		_, drop := removed[key]
+		if !drop && runtime.GOOS == "windows" {
+			for name := range removed {
+				if strings.EqualFold(name, key) {
+					drop = true
+					break
+				}
+			}
+		}
+		if drop {
+			continue
+		}
+		env = append(env, item)
 	}
 	interpolated := make(map[string]string, len(configured))
 	for key, value := range configured {

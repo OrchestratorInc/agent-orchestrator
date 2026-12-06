@@ -1,4 +1,18 @@
-import type { SVGProps } from "react";
+import type { ComponentType, SVGProps } from "react";
+
+export type AppIcon = ComponentType<SVGProps<SVGSVGElement>>;
+
+export function BrowserIcon({ strokeWidth, ...props }: SVGProps<SVGSVGElement>) {
+	// Editorial globe on the shared 17x17 cropped 20x20 / 1.35 stroke system (see ICONS.md).
+	return (
+		<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="1.5 1.5 17 17" fill="none" stroke="currentColor" strokeWidth={strokeWidth !== undefined ? Number(strokeWidth) * (1.35 / 1.5) : 1.35} strokeLinecap="round" strokeLinejoin="round" {...props}>
+			<circle cx="10" cy="10" r="6.8" />
+			<ellipse cx="10" cy="10" rx="3.1" ry="6.8" />
+			<path d="M3.55 7.75H16.45" />
+			<path d="M3.55 12.25H16.45" />
+		</svg>
+	);
+}
 
 // Codex mark: a rounded terminal tile holding a `<` prompt and a caret bar,
 // drawn monochrome in lucide's 24x24 stroke style so it inherits color/size
@@ -26,34 +40,76 @@ export function CodexIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
 	);
 }
 
-// Orchestrator mark: a parent node fanning out to three child nodes, drawn in
-// lucide's 24x24 stroke style so it drops into the same slots as the lucide
-// icons (size comes from `className`/the parent's `[&_svg]:size-*`). Lucide has
-// no 1-parent / 3-child hierarchy glyph, so we author this one to match the
-// org-chart icon called for in the design.
-export function OrchestratorIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+// Orchestrator mark: a parent node curving smoothly into three child nodes,
+// drawn on the shared 20x20 / 1.55 editorial stroke system (see ICONS.md).
+export function OrchestratorIcon({ className, strokeWidth, ...props }: SVGProps<SVGSVGElement>) {
 	return (
 		<svg
 			xmlns="http://www.w3.org/2000/svg"
-			width="24"
-			height="24"
-			viewBox="0 0 24 24"
+			width="20"
+			height="20"
+			viewBox="1.5 1.5 17 17"
 			fill="none"
 			stroke="currentColor"
-			strokeWidth="2"
+			strokeWidth={strokeWidth !== undefined ? Number(strokeWidth) * (1.35 / 2) : 1.35}
 			strokeLinecap="round"
 			strokeLinejoin="round"
 			className={className}
 			{...props}
 		>
-			<circle cx="12" cy="4" r="2" />
-			<circle cx="5" cy="20" r="2" />
-			<circle cx="12" cy="20" r="2" />
-			<circle cx="19" cy="20" r="2" />
-			<path d="M12 6v12" />
-			<path d="M5 11h14" />
-			<path d="M5 11v7" />
-			<path d="M19 11v7" />
+			<circle cx="10" cy="4.2" r="1.75" />
+			<circle cx="3.85" cy="15.8" r="1.45" />
+			<circle cx="10" cy="15.8" r="1.45" />
+			<circle cx="16.15" cy="15.8" r="1.45" />
+			<path d="M10 6.0V14.3" />
+			<path d="M10 8.8C10 10.65 3.85 9.85 3.85 12.25V14.3" />
+			<path d="M10 8.8C10 10.65 16.15 9.85 16.15 12.25V14.3" />
+		</svg>
+	);
+}
+
+// Subagents mark: IconOven's "Agent robot" (https://iconoven.com/icons/agent-robot),
+// a 24x24 stroke glyph that drops into the same slots as the lucide icons. The eyes
+// are drawn at 4/3 of the stroke, as in the original.
+//
+// MIT License. Copyright (c) 2026 Appic Marketing LLC (IconOven)
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy of
+// this software and associated documentation files (the "Software"), to deal in the
+// Software without restriction, including without limitation the rights to use,
+// copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+// Software, and to permit persons to whom the Software is furnished to do so,
+// subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+// FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+// COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN
+// AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+// WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+export function SubagentIcon({ className, strokeWidth, ...props }: SVGProps<SVGSVGElement>) {
+	return (
+		<svg
+			xmlns="http://www.w3.org/2000/svg"
+			width="20"
+			height="20"
+			viewBox="1.5 1.5 17 17"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth={strokeWidth !== undefined ? Number(strokeWidth) * (1.35 / 1.5) : 1.35}
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			className={className}
+			{...props}
+		>
+			<path d="M10 2.55Q10.2 3.95 11.55 4.15Q10.2 4.35 10 5.75Q9.8 4.35 8.45 4.15Q9.8 3.95 10 2.55Z" />
+			<rect x="3.2" y="7.4" width="13.6" height="10.0" rx="3.6" />
+			<rect x="6.0" y="10.3" width="8.0" height="3.8" rx="1.9" />
+			<path d="M8.3 12.2H8.31" strokeWidth="2.0" />
+			<path d="M11.7 12.2H11.71" strokeWidth="2.0" />
 		</svg>
 	);
 }
@@ -149,6 +205,21 @@ export function VSCodiumIcon(props: SVGProps<SVGSVGElement>) {
 
 export function AndroidStudioIcon(props: SVGProps<SVGSVGElement>) {
 	return <BrandGlyph d={ANDROID_STUDIO_PATH} {...props} />;
+}
+
+// Simple Icons (CC0): the platform marks on the Device tab's iOS and Android choices.
+const APPLE_PATH =
+	"M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701";
+
+const ANDROID_PATH =
+	"M18.4395 5.5586c-.675 1.1664-1.352 2.3318-2.0274 3.498-.0366-.0155-.0742-.0286-.1113-.043-1.8249-.6957-3.484-.8-4.42-.787-1.8551.0185-3.3544.4643-4.2597.8203-.084-.1494-1.7526-3.021-2.0215-3.4864a1.1451 1.1451 0 0 0-.1406-.1914c-.3312-.364-.9054-.4859-1.379-.203-.475.282-.7136.9361-.3886 1.5019 1.9466 3.3696-.0966-.2158 1.9473 3.3593.0172.031-.4946.2642-1.3926 1.0177C2.8987 12.176.452 14.772 0 18.9902h24c-.119-1.1108-.3686-2.099-.7461-3.0683-.7438-1.9118-1.8435-3.2928-2.7402-4.1836a12.1048 12.1048 0 0 0-2.1309-1.6875c.6594-1.122 1.312-2.2559 1.9649-3.3848.2077-.3615.1886-.7956-.0254-1.1191a1.1001 1.1001 0 0 0-.9844-.4785 1.1062 1.1062 0 0 0-.8984.4902zm-.0567 8.2754c.5493.0029.9945.4508.9942 1.0002-.0003.5493-.4449.9969-.9942 1.0002-.5523.0024-1.0019-.4458-1.0019-.998 0-.5523.4496-1.0004 1.002-.998zm-12.7695.0049c.5493-.0029.9961.4447.9961.9945 0 .5498-.4468.9974-.9961.9964-.5493.0033-.9947-.4422-.9942-.9963.0005-.5541.4449-.9938.9942-.9946z";
+
+export function AppleIcon(props: SVGProps<SVGSVGElement>) {
+	return <BrandGlyph d={APPLE_PATH} {...props} />;
+}
+
+export function AndroidIcon(props: SVGProps<SVGSVGElement>) {
+	return <BrandGlyph d={ANDROID_PATH} {...props} />;
 }
 
 const ANTIGRAVITY_PATH =

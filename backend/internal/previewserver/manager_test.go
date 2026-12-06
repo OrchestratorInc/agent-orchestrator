@@ -318,6 +318,31 @@ func TestPreviewEnvironmentDoesNotInheritDaemonCredentials(t *testing.T) {
 	}
 }
 
+// A configured removal strips the name from both sources a dev server could
+// inherit it from — the ambient daemon base and the project map — while an
+// explicit configured value for the same name is a pin that still wins.
+func TestPreviewEnvironmentAppliesRemovalsToBaseAndProject(t *testing.T) {
+	env := previewEnvironment(
+		[]string{"PATH=/usr/bin", "HOME=/home/test", "HTTP_PROXY=http://ambient:1", "KEEP_ME=yes"},
+		map[string]string{"HTTP_PROXY": "http://project:1", "STALE_TOKEN": "leak", "KEEP_ME": "yes"},
+		[]string{"HTTP_PROXY", "STALE_TOKEN"},
+		map[string]string{"HTTP_PROXY": "http://configured:1"},
+		"session-9",
+		4173,
+	)
+	joined := strings.Join(env, "\n")
+	for _, banned := range []string{"http://ambient:1", "http://project:1", "STALE_TOKEN=leak", "HTTP_PROXY="} {
+		if strings.Contains(joined, banned) {
+			t.Fatalf("preview env kept removed value %q: %v", banned, env)
+		}
+	}
+	for _, want := range []string{"PATH=/usr/bin", "HOME=/home/test", "KEEP_ME=yes"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("preview env missing %q: %v", want, env)
+		}
+	}
+}
+
 func TestPreviewStatusRedactsProjectEnvFromLogsAndErrors(t *testing.T) {
 	manager := New(nil)
 	logs := newLineBuffer(10)

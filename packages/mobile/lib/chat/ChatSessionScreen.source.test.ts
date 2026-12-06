@@ -4,14 +4,17 @@ import { describe, expect, it } from "vitest";
 const screenSource = readFileSync(new URL("./ChatSessionScreen.tsx", import.meta.url), "utf8");
 const composerSource = readFileSync(new URL("./ChatComposer.tsx", import.meta.url), "utf8");
 const apiSource = readFileSync(new URL("./api.ts", import.meta.url), "utf8");
-const actionsSheetSource = readFileSync(new URL("./ConversationActionsSheet.tsx", import.meta.url), "utf8");
+const cloudScreenSource = readFileSync(new URL("../cloud/CloudSessionScreen.tsx", import.meta.url), "utf8");
+const timelineSource = readFileSync(new URL("./ChatTimeline.tsx", import.meta.url), "utf8");
 
 describe("active turn controls", () => {
 	it("remounts the composer when a same-ID session changes host", () => {
-		expect(screenSource).toContain('const composerKey = config ? JSON.stringify([machineIdentity(config), session.id]) : session.id;');
+		// Keyed by the machine, not the connection: an app switch drops `config`
+		// and must not remount the composer (the resume flicker).
+		expect(screenSource).toContain('const composerKey = JSON.stringify([machine, session.id]);');
 		expect(screenSource).toContain('key={composerKey}');
 		expect(screenSource).toContain('quoteRequest?.composerKey === composerKey ? quoteRequest : undefined');
-		expect(composerSource).toContain('`ao.chat.draft.${machineIdentity(config)}.${sessionId}`');
+		expect(composerSource).toContain('`ao.chat.draft.${machine}.${sessionId}`');
 		expect(composerSource).toContain('if (!draftKey || !draftLoaded) return;');
 	});
 
@@ -23,7 +26,9 @@ describe("active turn controls", () => {
 
 	it("uses one composer control for queued/running sends and interruption", () => {
 		expect(composerSource).toContain("Boolean(activeTurn(snapshot))");
-		expect(composerSource).toContain("composerPrimaryAction({ active, hasDraft, hasAttachments:");
+		// Stop needs a turn the host can stop; a machine's daemon stops queued turns too.
+		expect(composerSource).toContain("composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments:");
+		expect(screenSource).toContain("onInterrupt={() => void conversation.interrupt().catch(() => {})}");
 		expect(composerSource).toContain("interrupting ? <ActivityIndicator");
 	});
 
@@ -38,16 +43,20 @@ describe("active turn controls", () => {
 		expect(composerSource).toContain('accessibilityLabel={`Steer queued message: ${entry.message.text}`}');
 	});
 
-	it("keeps the queued row compact without a second labeled steer pill", () => {
-		expect(composerSource).not.toContain("queueSteerText");
-		expect(composerSource).toContain('queueSteer: { width: 40, height: 40');
+	// Orchestrator Cloud has no route to steer with or delete a queued turn: its
+	// queue showed both, and Steer hid a message that stayed queued.
+	it("offers a queued message's actions only where the host takes them", () => {
+		expect(composerSource).toContain("{canSteer && onPromoteQueuedTurn ? <Pressable");
+		expect(composerSource).toContain("{onCancelQueuedTurn ? <Pressable");
+		expect(cloudScreenSource).not.toMatch(/onPromoteQueuedTurn=|onCancelQueuedTurn=/);
 	});
 
-	it("keeps settings and active-turn delivery state in one fixed-height row", () => {
-		expect(composerSource).toContain("<View style={styles.metaRow}>");
-		expect(composerSource).toContain('metaRow: { width: "100%", height: 44');
-		expect(composerSource).toContain('numberOfLines={1} style={styles.deliveryNoteText}');
-		expect(composerSource).toContain('Sent after this');
+	it("keeps the queued row compact without a second labeled steer pill", () => {
+		expect(composerSource).not.toContain("queueSteerText");
+	});
+
+	it("keeps the turn settings in the pill's controls row", () => {
+		expect(composerSource).toContain("style={[styles.controlsRow, { paddingLeft: CORNER_CONTROL, paddingRight: CORNER_CONTROL }, controlsOpening]}>");
 	});
 	// One name per session, as on desktop: useWorkspaceQuery derives
 	// `displayName ?? issueId ?? id`, ChatWorkspace prefers that over the
@@ -58,31 +67,52 @@ describe("active turn controls", () => {
 		expect(screenSource).toContain("const title = sessionName || conversation.snapshot?.title");
 	});
 
-	it("renames the session, not the conversation", () => {
-		expect(screenSource).toContain("onRename: (next) => renameWorker(session.id, next)");
-		expect(screenSource).not.toContain("conversation.rename(next)");
-	});
-
-	it("does not offer rename on the project orchestrator", () => {
-		expect(screenSource).toContain('canRename: !("projectName" in session)');
-		expect(actionsSheetSource).toContain('canRename: entry.canRename && can(snapshot, "rename")');
+	// The actions sheet holds only Shell, Preview, Artifacts, Pin, PR Review, Compact and Archive.
+	it("offers no history map from the actions sheet", () => {
+		expect(screenSource).not.toContain('kind: "conversation-map"');
+		expect(screenSource).toContain("contextPercent: menuContextPercent,");
 	});
 
 	it("shows a failed start's reason instead of only a stopped-agent banner", () => {
 		expect(screenSource).toContain('session.provisionState !== "failed"');
 		expect(screenSource).toContain('title="Session failed to start" message={failedStart}');
-		expect(screenSource).toContain('startFailure={failedStart}');
-		expect(screenSource).toContain('disabled={interfaceTransitionActive || Boolean(failedStart)}');
+		// The setup checklist reports a failed start in place, with Retry; the banner covers the rest.
+		expect(screenSource).toContain('startFailure={startupShown ? undefined : failedStart}');
+		// A terminated session the daemon cannot restore keeps the failure, without a Retry or Shell that cannot work.
+		expect(screenSource).toContain("const recoverable = !terminated || restorable;");
+		expect(screenSource).toContain('action={recoverable ? <Button title="Retry"');
+		expect(screenSource).toContain("onRetry: recoverable ? retryStart : undefined");
+		expect(screenSource).toContain('action={!recoverable ? undefined : resuming ? "Retrying…" : "Retry"}');
+		// A starting session shows its checklist while the conversation loads, not a bare spinner.
+		expect(screenSource).toContain("const awaitingConversation = (conversation.loading && !conversation.snapshot) || holdArrivingSnapshot;");
+		expect(screenSource).toContain("if (awaitingConversation && startupView && !startupView.failed) {");
+		expect(screenSource).toContain("<SessionStartupStatus startup={startupView} />");
+		// While the checklist reports setup, the yellow "Starting the agent…" banner stands down.
+		expect(screenSource).toContain('!startFailure && !starting && (snapshot.controller.state === "recovering"');
+		// The agent coming up emits no conversation event; keep re-reading until it reports connected.
+		expect(screenSource).toContain('if (before === "provisioning" && provisionState === "ready") setAwaitingAgent(true);');
+		// Serially, so a read slower than the poll interval is never superseded (see serialPoll.test.ts).
+		expect(screenSource).toContain("return startSerialPoll(refreshConversation, STARTUP_POLL_MS);");
+		expect(screenSource).not.toContain("setInterval(() => void refreshConversation()");
+		expect(screenSource).toContain('disabled={switchingToTerminal || Boolean(failedStart)}');
 	});
 
-	it("offers a live PR review shortcut while leaving the chat composer in place", () => {
-		expect(screenSource).toContain("sessionPRReadyForReview(session)");
-		expect(screenSource).toContain("reviewPR={reviewPromptPR}");
-		expect(screenSource).toContain("reviewRouteForPR(session.id, reviewPromptPR, currentHostId)");
-		expect(screenSource).toContain("reviewRouteForSession(session, currentHostId)");
-		expect(screenSource).toContain("encodeURIComponent(reviewPromptHostKey)");
-		expect(screenSource).toContain("reviewSummaries.summaryFor(config, session.id, reviewPromptPR.number)");
-		expect(screenSource).toContain("<ChatComposer");
+	it("offers every PR the worker raised over the chat composer, leaving it in place", () => {
+		expect(screenSource).toContain("usePRSummaries(config && hasPullRequests ? [{ config, sessionId: session.id }] : [])");
+		expect(screenSource).toContain("useSessionPullRequests(workerSession, (number) => summaryConfig ? reviewSummaries.summaryFor(summaryConfig, session.id, number) : undefined, currentHostId)");
+		expect(screenSource).toContain("pullRequests={pullRequests}");
+		expect(screenSource).toContain("onOpenPullRequest={(pr) => openPage(reviewRouteForPR(session.id, pr, currentHostId))}");
+		expect(screenSource).toContain("pullRequestListRequest={pullRequestListRequest}");
+		expect(screenSource).toContain("<StableChatComposer");
+	});
+
+});
+
+describe("whole-screen states", () => {
+	it("shows loading, and failures as an alert with Retry", () => {
+		expect(screenSource).toContain('<EmptyState busy title="Loading conversation…" />');
+		expect(screenSource).toContain('onPress={() => void resume()} /> : undefined}');
+		expect(screenSource).toContain('<View accessibilityRole="alert" style={[styles.center, { paddingTop: headerOverlap }]}>{children}</View>');
 	});
 });
 
@@ -90,7 +120,130 @@ describe("stopped agents", () => {
 	it("resumes an exited agent once when its session is opened", () => {
 		expect(screenSource).toContain("const autoResumeTried = useRef<string | undefined>(undefined);");
 		expect(screenSource).toContain("shouldAutoResume(session, terminated, Boolean(config))");
-		expect(screenSource).toContain("controllerStoppedBanner(terminated, resumeError ?? snapshot.controller.error)");
+		expect(screenSource).toContain("controllerStoppedBanner(terminated, resumeError ?? snapshot.controller.error, restorable)");
 		expect(screenSource).toContain("void resume(true);");
+	});
+});
+
+describe("ao://sessions links in the conversation", () => {
+	const source = screenSource;
+	it("opens a session link as that session's chat on this conversation's machine, and names it", () => {
+		const openLink = source.slice(source.indexOf("const openLink = useCallback"), source.indexOf("const nameOfSession"));
+		expect(openLink).toMatch(/const target = sessionLink\(url\);\s*if \(target\) \{\s*router\.push\(\{ pathname: "\/session\/\[id\]", params: \{ id: target\.sessionId, projectId: target\.projectId, hostId: currentHostId \} \}\);\s*return;/);
+		expect(source).toContain("<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}");
+	});
+});
+
+describe("the composer and the keyboard", () => {
+	// In a long chat, or one still loading as it opened, focusing the field kept
+	// the JS thread busy for most of a second, and the keyboard came up over a
+	// composer still at the bottom: the padded root held it back.
+	it("rides the keyboard outside the conversation's root, by a transform", () => {
+		// The conversation's root is a real view inside the keyboard drag's
+		// gesture area: below Android 11 that area renders its children alone, and
+		// its own style (size, the missed-open padding) would be dropped.
+		const area = screenSource.indexOf("<KeyboardGestureArea");
+		const root = screenSource.indexOf("<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>");
+		const rootEnd = screenSource.indexOf("</KeyboardGestureArea>");
+		const follower = screenSource.indexOf("<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>");
+		expect(root).toBeGreaterThan(area);
+		expect(rootEnd).toBeGreaterThan(root);
+		expect(follower).toBeGreaterThan(rootEnd);
+		expect(screenSource.indexOf("<StableChatComposer")).toBeGreaterThan(follower);
+	});
+	// The root padded for the keyboard shrank the list, which then chased its end
+	// from JS a frame or more behind the keys: the text lagged, then jumped up.
+	it("lets the conversation make its own room for the keyboard, local and Cloud alike", () => {
+		for (const source of [screenSource, cloudScreenSource]) {
+			expect(source).not.toContain("KeyboardAvoidingView");
+			expect(source).toContain("keyboardOffset={chatKeyboard.listKeyboardOffset}");
+		}
+	});
+	// Padding that followed the pill opening (a measured height, then React)
+	// left it over the last line until the list jumped up after the keyboard.
+	it("pads the conversation for the composer fully open, local and Cloud alike", () => {
+		for (const source of [screenSource, cloudScreenSource]) {
+			expect(source).toContain("useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS,");
+			// A composer that opened before takes its settled padding at once (composerOpening).
+			expect(source).toContain("if (measured) composerOpens.settledAt(padding);");
+			expect(source).toContain("openDeficit={composerDeficit}");
+			// Only a padding settled once the composer worked out its pill is remembered (useComposerPadding).
+			expect(source).toContain("openDeficitMeasured={composerMeasured}");
+			// Lines typed lift the conversation on the UI thread instead of through its padding.
+			expect(source).toContain("fieldGrowth={composerFieldGrowth}");
+			expect(source).toContain("composerGrowth={composerFieldGrowth}");
+			// The conversation opens already padded for it (ChatTimeline's `insetsPending`).
+			expect(source).toContain("insetsPending={composerHeight === 0}");
+			// Drawn alike before, its padding is known at its first layout, so the opening does not wait out the settle hidden.
+			expect(source).toContain("const known = composerOpens.laidOut(height, composerIsCard.current);\n\t\tif (known !== undefined) setComposerHeight(known);");
+			expect(source).toContain("composerOpens.settledAt(padding);");
+		}
+		// Measured once the field row has laid out (or a request card stands in), after the deficit is written.
+		expect(composerSource).toContain("if (openDeficitMeasured && !openDeficitMeasured.value && (!pillShown || pillBase.value > 0)) openDeficitMeasured.value = true;");
+	});
+	// Focus reaches JS late, so a pill opened by its own state opened after the keyboard had landed.
+	it("opens the pill with the keyboard, reading the shared values in each worklet", () => {
+		expect(composerSource).toContain("const ride = dockRiseOverride ?? keyboardProgress;");
+		expect(composerSource).toContain("return closingWithKeyboard ? ride : Math.max(open, ride);");
+		expect(composerSource.match(/shownOpenness\(openness\.value, keyboard\.progress\.value, closedByBlur\.value && focusedInput\.value === null && !heldOpen\.value\)/g)?.length).toBe(3);
+	});
+
+	// The spring waited for the blur to reach JS and closed after the keys had gone.
+	it("closes the pill with the keyboard when the field let go of it", () => {
+		const motion = readFileSync(new URL("./keyboardMotion.tsx", import.meta.url), "utf8");
+		expect(motion).toContain("closedByBlur.value = event.height === 0 && input.value === null;");
+		expect(composerSource).not.toContain("useKeyboardHandler(");
+	});
+});
+
+// iOS 26's glass blurred only the status bar over the conversation and left
+// the title over sharp text; iOS 27's covers the whole bar.
+describe("the bar over the conversation", () => {
+	it("is the clear glass bar on iOS 27 and later only, and the stack's own bar on every other iOS", () => {
+		expect(screenSource).toContain('const CLEAR_HEADER = (SYSTEM_GLASS_HEADER && parseInt(String(Platform.Version), 10) >= 27) || Platform.OS === "android";');
+		expect(screenSource).toContain("if (!CLEAR_HEADER) return;");
+		expect(screenSource).not.toContain("headerBlurEffect");
+	});
+});
+
+describe("dragging the keyboard down", () => {
+	it("closes the keyboard only for a drag that reaches the composer", () => {
+		// iOS: the list's own interactive dismissal, which follows the finger only
+		// once it reaches the keyboard; "on-drag" would close it on any scroll.
+		expect(timelineSource).toContain('keyboardDismissMode={dragDismissesKeyboard && Platform.OS === "ios" ? "interactive" : "none"}');
+		expect(timelineSource).toContain("dragDismissesKeyboard = false,");
+		expect(screenSource).toContain("					dragDismissesKeyboard\n");
+		// Android: the same rule, driven by keyboard-controller ("ios" interpolator),
+		// never opening the keyboard on a swipe up.
+		expect(screenSource).toContain("<KeyboardGestureArea");
+		expect(screenSource).toContain('interpolator="ios"');
+		expect(screenSource).toContain("showOnSwipeUp={false}");
+		// Android takes hold at the composer's top edge, as drawn with every line typed.
+		expect(screenSource).toContain("offset={dragOffset}");
+		expect(screenSource).toContain("const dragOffset = keyboardDragOffset(composerDrawnHeight, chatKeyboard.restingInset);");
+		// Not on iOS: keyboard-controller's iOS offset reported the keyboard back
+		// at the offset's height after a drag let go, throwing the composer up.
+		expect(screenSource).not.toContain("textInputNativeID=");
+		// Android's drag takes over the keyboard's insets, which React Native reads
+		// as a close; the screen's touches hold that report back (useChatKeyboard).
+		expect(screenSource).toContain('{...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined)}');
+	});
+
+	it("leaves a drag that starts on the composer to the composer", () => {
+		// The gesture area holds the conversation and closes before the composer,
+		// so a drag on a long draft or a card in the composer scrolls them and
+		// never takes the keyboard.
+		const areaEnd = screenSource.indexOf("</KeyboardGestureArea>");
+		expect(areaEnd).toBeGreaterThan(screenSource.indexOf("<KeyboardGestureArea"));
+		expect(areaEnd).toBeLessThan(screenSource.indexOf("<KeyboardFollower"));
+	});
+
+	it("drags the keyboard only on the session chat, the screen that does it on both platforms", () => {
+		const reviewerSource = readFileSync(new URL("../../app/reviewer/[reviewId].tsx", import.meta.url), "utf8");
+		const cloudReviewerSource = readFileSync(new URL("../cloud/CloudReviewerScreen.tsx", import.meta.url), "utf8");
+		for (const source of [cloudScreenSource, reviewerSource, cloudReviewerSource]) {
+			expect(source).not.toContain("dragDismissesKeyboard");
+			expect(source).not.toContain("KeyboardGestureArea");
+		}
 	});
 });

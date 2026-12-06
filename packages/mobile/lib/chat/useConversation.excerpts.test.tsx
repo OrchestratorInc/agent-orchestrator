@@ -11,12 +11,15 @@ const { request, storage, stored } = vi.hoisted(() => {
   removeItem: vi.fn(async (key: string) => { stored.delete(key); }),
  } };
 });
+vi.mock("expo-crypto", async () => { const { createHash } = await import("node:crypto"); return { CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: async (_algorithm: string, data: string) => createHash("sha256").update(data).digest("hex") }; });
 vi.mock("../api", () => ({ apiRequest: request, ApiError: class extends Error {}, ATTACHMENT_REQUEST_TIMEOUT_MS: 1 }));
 vi.mock("../config", () => ({ machineIdentity: () => "qa-host", authHeaders: () => ({}), httpBase: () => "http://qa-host" }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
+// Saving the transcript for after a restart is not under test here.
+vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
 import { useMobileConversation, type MobileConversation } from "./useConversation";
 
 const config = {} as ServerConfig;
@@ -25,7 +28,7 @@ const excerpts: ChatExcerpt[] = [{ conversationId: "conversation", messageId: "s
 let renderer: ReactTestRenderer | undefined;
 let conversation: MobileConversation;
 let supportsExcerpts: boolean | undefined;
-function Harness() { conversation = useMobileConversation(config, "qa-session"); return null; }
+function Harness() { conversation = useMobileConversation(config, "qa-host", "qa-session"); return null; }
 
 beforeEach(() => {
  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 )
 
 type browserStatusDTO struct {
@@ -22,6 +25,16 @@ type browserStatusDTO struct {
 	Connected   bool      `json:"connected"`
 	ConnectedAt time.Time `json:"connectedAt,omitempty"`
 	Transport   string    `json:"transport"`
+	Target      string    `json:"target,omitempty"`
+	// Profile is the browser profile this session's browser uses; nil when the
+	// desktop app could not report it.
+	Profile *browserProfileDTO `json:"profile,omitempty"`
+}
+
+type browserProfileDTO struct {
+	ProfileID   *string `json:"profileId"`
+	ProfileName string  `json:"profileName"`
+	Persistent  bool    `json:"persistent"`
 }
 
 type browserCommandRequestDTO struct {
@@ -59,8 +72,9 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 	var jsonOutput bool
 	cmd := &cobra.Command{
 		Use:   "browser",
-		Short: "Inspect and control this AO session's shared desktop browser",
-		Long: "Inspect and control the target-isolated browser owned by the current AO session.\n\n" +
+		Short: "Inspect and control this Orchestrator-managed session's shared desktop browser",
+		Long: "Inspect and control the target-isolated browser owned by the current\n" +
+			"Orchestrator-managed session.\n\n" +
 			"The desktop app must be open. Commands operate the same live page the user sees,\n" +
 			"including while the Browser panel is hidden.",
 		Args: noArgs,
@@ -69,12 +83,15 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 
 	cmd.AddCommand(&cobra.Command{
 		Use:   "status",
-		Short: "Show whether the desktop browser runtime is connected",
+		Short: "Show whether the desktop browser runtime is connected and which profile it uses",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			status, err := ctx.browserStatus(cmd.Context())
 			if err != nil {
 				return err
+			}
+			if status.Connected {
+				status.Profile = ctx.browserProfile(cmd.Context())
 			}
 			if jsonOutput {
 				return writeJSON(cmd.OutOrStdout(), status)
@@ -83,7 +100,14 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			if status.Connected {
 				state = "connected"
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Browser runtime: %s (%s)\n", state, status.Transport)
+			target := ""
+			if status.Target == "chrome" {
+				target = ", target: your Chrome"
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Browser runtime: %s (%s%s)\n", state, status.Transport, target)
+			if err == nil && status.Profile != nil {
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), browserProfileLine(*status.Profile))
+			}
 			return err
 		},
 	})
@@ -106,10 +130,13 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			"\"unchanged\" or the changes since the snapshot you last received. Use --delta --full\n" +
 			"to get the full tree again.",
 		Args: noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		PreRunE: func(*cobra.Command, []string) error {
 			if snapshotFull && !snapshotDelta {
 				return usageError{errors.New("--full requires --delta")}
 			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			args := map[string]any{"interactive": interactiveOnly}
 			if snapshotDelta {
 				args["delta"] = true
@@ -251,6 +278,63 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			return ctx.runBrowserAction(cmd, "fill", map[string]any{"ref": args[0], "text": args[1]}, jsonOutput)
 		},
 	})
+
+	var secretItem, secretField string
+	var secretTOTP bool
+	fillSecret := &cobra.Command{
+		Use:   "fill-secret <ref>",
+		Short: "Type a saved credential into a field without revealing it",
+		Long: "Type a saved credential's username, password, or current TOTP code into\n" +
+			"the field at <ref>. Orchestrator types it into the page itself after checking\n" +
+			"the page origin; you only ever see ••••. The user approves the first use per site.",
+		Args: exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(secretItem) == "" {
+				return usageError{errors.New("--item is required; run `ao browser login` to list matching credentials")}
+			}
+			field := strings.ToLower(strings.TrimSpace(secretField))
+			if secretTOTP {
+				if cmd.Flags().Changed("field") && field != "totp" {
+					return usageError{errors.New("--totp cannot be combined with --field " + field)}
+				}
+				field = "totp"
+			}
+			if field != "username" && field != "password" && field != "totp" {
+				return usageError{errors.New("--field must be username, password, or totp")}
+			}
+			return ctx.runBrowserAction(cmd, "fill-secret", map[string]any{
+				"ref": args[0], "itemId": strings.TrimSpace(secretItem), "field": field,
+			}, jsonOutput)
+		},
+	}
+	fillSecret.Flags().StringVar(&secretItem, "item", "", "saved credential id")
+	fillSecret.Flags().StringVar(&secretField, "field", "password", "username, password, or totp")
+	fillSecret.Flags().BoolVar(&secretTOTP, "totp", false, "type the current TOTP code (same as --field totp)")
+	cmd.AddCommand(fillSecret)
+
+	var loginItem string
+	login := &cobra.Command{
+		Use:   "login [origin]",
+		Short: "Sign in to the current page with a saved credential",
+		Long: "Find the sign-in fields on the current page and type the saved credential\n" +
+			"for its exact origin: username and password, or the TOTP code on a\n" +
+			"second-factor page. Secrets never reach the agent. Submit the form yourself.\n\n" +
+			"With [origin], refuse unless the page is exactly on it (a redirect to another\n" +
+			"site is refused). The first use per site waits for the user's approval.",
+		Args: rangeArgs(0, 1),
+		RunE: func(cmd *cobra.Command, positional []string) error {
+			args := map[string]any{}
+			if len(positional) == 1 {
+				args["origin"] = strings.TrimSpace(positional[0])
+			}
+			if item := strings.TrimSpace(loginItem); item != "" {
+				args["itemId"] = item
+			}
+			return ctx.runBrowserAction(cmd, "login", args, jsonOutput)
+		},
+	}
+	login.Flags().StringVar(&loginItem, "item", "", "saved credential id when several match")
+	cmd.AddCommand(login)
 
 	cmd.AddCommand(&cobra.Command{
 		Use:   "type <ref> <text>",
@@ -436,7 +520,7 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 		Use:   "wait",
 		Short: "Wait for page load, DOM stability, time, text, selector, or URL state",
 		Args:  noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		PreRunE: func(*cobra.Command, []string) error {
 			selected := 0
 			for _, active := range []bool{
 				waitText != "",
@@ -469,6 +553,9 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			if waitStableMS > timeoutMS {
 				return usageError{errors.New("--timeout must be at least as long as --dom-stable")}
 			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			args := map[string]any{"timeoutMs": timeoutMS}
 			switch {
 			case waitText != "":
@@ -511,13 +598,16 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 			"With --annotate, interactive elements are numbered in the image and the matching\n" +
 			"snapshot refs are listed alongside it.",
 		Args: atMostOneArg,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			if screenshotBase64 && !jsonOutput {
 				return usageError{errors.New("--base64 requires --json")}
 			}
 			if screenshotBase64 && len(args) != 0 {
 				return usageError{errors.New("--base64 cannot be combined with a screenshot path")}
 			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
 			var actionArgs map[string]any
 			if screenshotAnnotate {
 				actionArgs = map[string]any{"annotate": true}
@@ -550,10 +640,13 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 		Use:   "start",
 		Short: "Start bounded metadata-only capture on the active tab",
 		Args:  noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		PreRunE: func(*cobra.Command, []string) error {
 			if networkDuration < 1 || networkDuration > 300 {
 				return usageError{errors.New("--duration must be between 1 and 300 seconds")}
 			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			return ctx.runBrowserAction(
 				cmd,
 				"network-start",
@@ -618,6 +711,10 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.AddCommand(dialogCmd)
 
+	cmd.AddCommand(newBrowserTargetCommand(ctx, &jsonOutput))
+	cmd.AddCommand(newBrowserChromeCommand(ctx, &jsonOutput))
+	cmd.AddCommand(newBrowserBatchCommand(ctx, &jsonOutput))
+
 	for _, action := range []string{"console", "errors"} {
 		cmd.AddCommand(&cobra.Command{
 			Use:   action,
@@ -652,7 +749,7 @@ func rangeArgs(minimum, maximum int) cobra.PositionalArgs {
 func currentBrowserIdentity() (string, string, error) {
 	sessionID := strings.TrimSpace(os.Getenv("AO_SESSION_ID"))
 	if sessionID == "" {
-		return "", "", usageError{errors.New("ao browser must run inside an AO session (AO_SESSION_ID is not set)")}
+		return "", "", usageError{errors.New("ao browser must run inside an Orchestrator-managed session (AO_SESSION_ID is not set)")}
 	}
 	capability := strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY"))
 	if capability == "" {
@@ -678,27 +775,101 @@ func (c *commandContext) browserStatus(ctx context.Context) (browserStatusDTO, e
 	return out, err
 }
 
+// browserProfile asks the browser which profile it uses. Older desktop apps do
+// not answer, so a failure leaves the profile unreported instead of failing status.
+func (c *commandContext) browserProfile(ctx context.Context) *browserProfileDTO {
+	resp, err := c.browserAction(ctx, "profile", nil)
+	if err != nil {
+		return nil
+	}
+	name, _ := resp.Result["profileName"].(string)
+	if name == "" {
+		return nil
+	}
+	persistent, _ := resp.Result["persistent"].(bool)
+	profile := &browserProfileDTO{ProfileName: name, Persistent: persistent}
+	if id, ok := resp.Result["profileId"].(string); ok && id != "" {
+		profile.ProfileID = &id
+	}
+	return profile
+}
+
+func browserProfileLine(profile browserProfileDTO) string {
+	if profile.Persistent {
+		return "Browser profile: " + profile.ProfileName + " (persistent: sign-ins carry over to other sessions)"
+	}
+	return "Browser profile: " + profile.ProfileName + " (not persistent: signed out, cleared when this session ends)"
+}
+
 func (c *commandContext) browserAction(ctx context.Context, action string, args map[string]any) (browserCommandResponseDTO, error) {
 	sessionID, capability, err := currentBrowserIdentity()
 	if err != nil {
 		return browserCommandResponseDTO{}, err
 	}
 	var out browserCommandResponseDTO
-	err = c.doJSONPathWithHeaders(
+	err = c.doJSONPathWithHeadersAndTimeout(
 		ctx,
 		http.MethodPost,
 		"/api/v1/browser/commands",
 		browserCommandRequestDTO{SessionID: sessionID, Action: action, Args: args},
 		&out,
 		map[string]string{browserCapabilityHeader: capability},
+		browserCommandTimeout,
 	)
 	return out, err
 }
 
+// browserCommandTimeout outlasts the daemon's budget for a browser command,
+// which includes waiting for the user to approve a risky action, so a slow
+// decision reaches the agent as a clean deny, never as a CLI timeout.
+const browserCommandTimeout = approval.BrowserCommandBudget + 10*time.Second
+
+// approvalHintDelay is how long a possibly-gated command runs before the CLI
+// says it may be waiting for the user.
+var approvalHintDelay = 3 * time.Second
+
+// mayWaitForApproval reports actions the daemon can hold for the user's
+// approval, by the same rule its preflight uses.
+func mayWaitForApproval(action string, args map[string]any) bool {
+	return approval.MayNeedApproval(action, args)
+}
+
+// withApprovalHint runs a command that may wait for the user's approval and,
+// if it is still running after approvalHintDelay, says why on stderr. The
+// hint never writes after the command's own output.
+func withApprovalHint(stderr io.Writer, run func() error) error {
+	done, finished := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		select {
+		case <-time.After(approvalHintDelay):
+			_, _ = fmt.Fprintln(stderr, "ao browser: still waiting. If this action pays, sends, posts, or deletes, it is waiting for the user's approval in Orchestrator (up to "+approval.BrowserWaitTimeout.String()+"; no answer means deny).")
+		case <-done:
+		}
+	}()
+	err := run()
+	close(done)
+	<-finished
+	return err
+}
+
 func (c *commandContext) runBrowserAction(cmd *cobra.Command, action string, args map[string]any, jsonOutput bool) error {
-	resp, err := c.browserAction(cmd.Context(), action, args)
+	var resp browserCommandResponseDTO
+	call := func() (err error) {
+		resp, err = c.browserAction(cmd.Context(), action, args)
+		return err
+	}
+	var err error
+	if mayWaitForApproval(action, args) {
+		err = withApprovalHint(cmd.ErrOrStderr(), call)
+	} else {
+		err = call()
+	}
 	if err != nil {
 		return err
+	}
+	if c.browserResultObserver != nil {
+		c.browserResultObserver(action, resp.Result)
 	}
 	if jsonOutput {
 		return writeJSON(cmd.OutOrStdout(), resp)
@@ -707,6 +878,9 @@ func (c *commandContext) runBrowserAction(cmd *cobra.Command, action string, arg
 }
 
 func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any) error {
+	if action == "fill-secret" || action == "login" {
+		return writeBrowserCredentialResult(cmd, action, result)
+	}
 	if action == "act" {
 		return writeBrowserActResult(cmd, result)
 	}
@@ -1091,4 +1265,46 @@ func numberString(v any) string {
 	default:
 		return ""
 	}
+}
+
+// writeBrowserCredentialResult never prints a value: the daemon only ever
+// returns a mask, and this writer prints field names and origins.
+func writeBrowserCredentialResult(cmd *cobra.Command, action string, result map[string]any) error {
+	origin, _ := result["origin"].(string)
+	if candidates, ok := result["candidates"].([]any); ok && len(candidates) > 0 {
+		var output strings.Builder
+		fmt.Fprintf(&output, "Several saved credentials match %s:\n", origin)
+		for _, raw := range candidates {
+			candidate, _ := raw.(map[string]any)
+			id, _ := candidate["id"].(string)
+			label, _ := candidate["label"].(string)
+			username, _ := candidate["username"].(string)
+			fmt.Fprintf(&output, "  %s\t%s\t%s\n", id, label, username)
+		}
+		output.WriteString("Run `ao browser login --item <id>`.")
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), browserUntrustedText(output.String()))
+		return err
+	}
+	if action == "fill-secret" {
+		field, _ := result["field"].(string)
+		ref := ""
+		if args := cmd.Flags().Args(); len(args) > 0 {
+			ref = args[0]
+		}
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Filled %s into %s (••••).\n", field, ref)
+		return err
+	}
+	var fields []string
+	for _, raw := range anySlice(result["filled"]) {
+		if field, ok := raw.(string); ok {
+			fields = append(fields, field)
+		}
+	}
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), "Signed in fields %s on %s (••••). Submit the form to continue.\n", strings.Join(fields, ", "), origin)
+	return err
+}
+
+func anySlice(value any) []any {
+	items, _ := value.([]any)
+	return items
 }

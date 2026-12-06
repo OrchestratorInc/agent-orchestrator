@@ -29,7 +29,7 @@ var _ ports.ChatForkDeleter = (*conversation)(nil)
 
 // ForkIntoHost starts an independent provider at the selected request boundary.
 func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, cfg ports.ChatStartConfig) (ports.ChatConversation, error) {
-	if err := validateStart(cfg.WorkspacePath, cfg.Permissions, cfg.ReadOnly, cfg.AdditionalDirectories, cfg.MCPServers); err != nil {
+	if err := validateStart(cfg.WorkspacePath, cfg.Permissions, cfg.ReadOnly, cfg.AdditionalDirectories); err != nil {
 		return nil, err
 	}
 	if err := d.validateLaunchAuth(ctx, cfg.Env); err != nil {
@@ -61,7 +61,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 	}
 	conv, err := d.Resume(ctx, ports.ChatResumeConfig{
 		SessionID: cfg.SessionID, ProviderConversationID: id, DataDir: cfg.DataDir,
-		WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, PrepareEnv: cfg.PrepareEnv,
+		WorkspacePath: cfg.WorkspacePath, Env: cfg.Env, EnvRemove: cfg.EnvRemove, PrepareEnv: cfg.PrepareEnv,
 		Model: cfg.Model, Effort: cfg.Effort, Permissions: cfg.Permissions,
 		ReadOnly: cfg.ReadOnly, SystemPrompt: cfg.SystemPrompt, ProviderScopeID: cfg.ProviderScopeID,
 	})

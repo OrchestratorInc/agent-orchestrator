@@ -38,6 +38,7 @@ func TestGetConfigSpecExposesOptionalFreeFormModel(t *testing.T) {
 }
 
 func TestGetLaunchCommandMapsEnvironmentOverrides(t *testing.T) {
+	t.Setenv("FX_HOME", "")
 	tests := []struct {
 		name        string
 		model       string
@@ -100,7 +101,7 @@ func TestPromptDeliveryWaitsBrieflyAfterStart(t *testing.T) {
 func TestContinuationCapabilitiesUseProviderAssignedNativeSessionID(t *testing.T) {
 	provider, ok := any(New()).(ports.AgentContinuationCapabilityProvider)
 	if !ok {
-		t.Fatal("fx must declare its native-session ownership for agent switching")
+		t.Fatal("fx must declare its native-session ownership")
 	}
 	if got := provider.ContinuationCapabilities().FreshNativeSessionID; got != ports.FreshNativeSessionIDProviderAssigned {
 		t.Fatalf("fresh native-session id mode = %q, want %q", got, ports.FreshNativeSessionIDProviderAssigned)
@@ -108,9 +109,10 @@ func TestContinuationCapabilitiesUseProviderAssignedNativeSessionID(t *testing.T
 }
 
 func TestNativeSessionConfigDirUsesInvocationHome(t *testing.T) {
+	t.Setenv("FX_HOME", "")
 	provider, ok := any(New()).(ports.AgentNativeSessionConfigProvider)
 	if !ok {
-		t.Fatal("fx must expose the native session state root used by switching")
+		t.Fatal("fx must expose the native session state root")
 	}
 	home := t.TempDir()
 	got, err := provider.NativeSessionConfigDir(context.Background(), map[string]string{"HOME": home})
@@ -129,24 +131,25 @@ func TestAfterStartPromptWrapsStandingInstructionsAndTaskInOneTurn(t *testing.T)
 	}
 	got, err := builder.BuildAfterStartPrompt(context.Background(), ports.LaunchConfig{
 		SystemPrompt: "Keep changes surgical.",
-		Prompt:       "Implement agent switching.",
+		Prompt:       "Implement a task.",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `## AO Standing Instructions
+	want := `## Orchestrator Standing Instructions
 
 Keep changes surgical.
 
-## AO Task
+## Orchestrator Task
 
-Implement agent switching.`
+Implement a task.`
 	if got != want {
 		t.Fatalf("after-start prompt = %q, want %q", got, want)
 	}
 }
 
 func TestGetRestoreCommandUsesNativeSessionIDAndOverrides(t *testing.T) {
+	t.Setenv("FX_HOME", "")
 	plugin := &Plugin{resolvedBinary: "fx"}
 	got, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{
 		Config:      ports.AgentConfig{Model: "openai/gpt-5"},
@@ -162,7 +165,7 @@ func TestGetRestoreCommandUsesNativeSessionIDAndOverrides(t *testing.T) {
 	if !ok {
 		t.Fatal("ok = false, want true")
 	}
-	want := []string{"env", "FX_MODEL=openai/gpt-5", "FX_PERMISSION_MODE=full-access", "fx", "resume", "native-fx-session"}
+	want := []string{"env", "FX_MODEL=openai/gpt-5", "FX_PERMISSION_MODE=full-access", "fx", "--resume", "native-fx-session"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("command = %#v, want %#v", got, want)
 	}
@@ -234,11 +237,12 @@ func TestAdapterMethodsHonorCanceledContext(t *testing.T) {
 }
 
 func TestRestorePreservesCatalogProviderSelection(t *testing.T) {
+	t.Setenv("FX_HOME", "")
 	got, ok, err := (&Plugin{resolvedBinary: "fx"}).GetRestoreCommand(context.Background(), ports.RestoreConfig{
 		Config:  ports.AgentConfig{Model: "fx:codex:openai/shared"},
 		Session: ports.SessionRef{Metadata: map[string]string{ports.MetadataKeyAgentSessionID: "native-session"}},
 	})
-	want := []string{"env", "FX_PROVIDER=codex", "FX_MODEL=openai/shared", "fx", "resume", "native-session"}
+	want := []string{"env", "FX_PROVIDER=codex", "FX_MODEL=openai/shared", "fx", "--resume", "native-session"}
 	if err != nil || !ok || !reflect.DeepEqual(got, want) {
 		t.Fatalf("restore = %v, %v, %v; want %v", got, ok, err, want)
 	}

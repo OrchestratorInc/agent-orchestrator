@@ -3,12 +3,14 @@ package claudecode
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -94,10 +96,13 @@ func claudeConfigDir() string {
 }
 
 // ValidateLaunchAuth checks the credential in the exact cwd/environment that
-// will be handed to Claude. Launch validation always bypasses the success cache:
-// a provider can revoke a credential without changing anything on disk.
+// will be handed to Claude. A verdict verified within the cache TTL is reused:
+// a provider can revoke a credential without changing anything on disk, but
+// the session then fails its first request and that rejection drops the cache
+// (see InvalidateAuthCache), so the next launch probes again. Probing on every
+// launch cost each chat start a CLI run and a network round trip.
 func (p *Plugin) ValidateLaunchAuth(ctx context.Context, workingDir string, env map[string]string) (ports.AgentAuthStatus, error) {
-	return p.authStatusFor(ctx, workingDir, env, true)
+	return p.authStatusFor(ctx, workingDir, env, false)
 }
 
 func (p *Plugin) authStatusFor(ctx context.Context, workingDir string, env map[string]string, fresh bool) (ports.AgentAuthStatus, error) {
@@ -110,6 +115,24 @@ func (p *Plugin) authStatusFor(ctx context.Context, workingDir string, env map[s
 // the agent actually uses, and each check without running an extra probe.
 func (p *Plugin) AuthStatusWithDiagnostics(ctx context.Context) (ports.AgentAuthStatus, domain.AgentAccountIdentity, []domain.AgentAuthDiagnostic, error) {
 	status, report, steps, err := p.authStatusAndDiagnostics(ctx, "", nil, false)
+	return status, report.account(), steps, err
+}
+
+// AuthStatusForRuntime is AuthStatusWithDiagnostics for the credential a local
+// session launched from dataDir will actually use: with a setup-token login
+// chosen in AO, that token, which the native CLI check alone cannot see.
+func (p *Plugin) AuthStatusForRuntime(ctx context.Context, dataDir string) (ports.AgentAuthStatus, domain.AgentAccountIdentity, []domain.AgentAuthDiagnostic, error) {
+	// What the caller holds back from Claude Code's sessions (an Anthropic key
+	// AO exported to the daemon for another harness) is held back first, in
+	// the order a session launch applies it: the credential AO adds is then
+	// chosen against the environment a session really has, so a blanked key
+	// no longer reads as Claude Code's own login and hides the cloud token.
+	env := make(map[string]string)
+	for name, value := range ports.AuthEnvironmentOverrides(ctx) {
+		env[name] = value
+	}
+	p.AugmentRuntimeEnv(env, dataDir)
+	status, report, steps, err := p.authStatusAndDiagnostics(ctx, "", env, false)
 	return status, report.account(), steps, err
 }
 
@@ -213,14 +236,31 @@ func (p *Plugin) resolveProviderContext(
 		WorkingDir:    workingDir,
 		CommandEnv:    env,
 	}).WithClaudeSettings(ctx)
-	report, cliOK := reportFn(ctx, binary, workingDir, opts.CommandEnv)
+	// `claude auth status` renews an expired stored login on its own, and a
+	// refused renewal wipes the login (#8724). Every Claude Code process that
+	// finds the token expired tries that renewal, and the refresh token is
+	// single-use, so checks racing the user's sessions sign the account out
+	// about eight hours after sign-in. For such a login the CLI is not asked:
+	// the network probe and model discovery already wait for it, and the next
+	// session renews it once.
+	firstParty, firstPartyFound := agentcreds.ResolveLocal(ctx, agentcreds.ProviderFirstParty, opts)
+	report, cliOK := claudeAuthReport{}, false
+	if !firstPartyFound || !firstParty.ExpiredButRenewable(claudeNow()) {
+		report, cliOK = reportFn(ctx, binary, workingDir, opts.CommandEnv)
+		// The CLI can renew a token that expired since the read above; read the
+		// login it left, not the one before it.
+		firstParty, firstPartyFound = agentcreds.ResolveLocal(ctx, agentcreds.ProviderFirstParty, opts)
+	}
 	reported := ""
 	if cliOK {
 		reported = report.APIProvider
 	}
 	provider, providerOK := agentcreds.ResolveProvider(reported, opts)
 	credential, found := agentcreds.Credential{}, false
-	if providerOK {
+	switch {
+	case providerOK && provider == agentcreds.ProviderFirstParty:
+		credential, found = firstParty, firstPartyFound
+	case providerOK:
 		credential, found = agentcreds.ResolveLocal(ctx, provider, opts)
 	}
 	return claudeProviderContext{
@@ -341,6 +381,9 @@ var claudeNow = time.Now
 // it: the provider has just contradicted whatever was stored.
 func InvalidateAuthCache() { claudeAuthCache.invalidate() }
 
+// InvalidateAuthCache implements ports.AgentAuthCacheInvalidator.
+func (p *Plugin) InvalidateAuthCache() { InvalidateAuthCache() }
+
 // claudeAuthReport is the parsed shape of `claude auth status --json`. Only
 // LoggedIn drives the verdict; the rest is diagnostics.
 type claudeAuthReport struct {
@@ -392,15 +435,58 @@ func (p *Plugin) claudeCLIAuthReport(ctx context.Context, binary, workingDir str
 }
 
 func (p *Plugin) claudeCLIAuthReportDiagnostic(ctx context.Context, binary, workingDir string, env map[string]string) (claudeAuthReport, bool, domain.AgentAuthDiagnostic) {
+	started := time.Now()
+	key := authReportCacheKey(binary, workingDir, env)
+	if report, hit := claudeAuthReports.get(key); hit {
+		step := authprobe.CommandStep(binary, []string{"auth", "status"}, report.status(), nil, nil, started)
+		step.Cached = true
+		return report, true, step
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, claudeAuthProbeTimeout)
 	defer cancel()
-	started := time.Now()
 	out, err := claudeAuthCommand(probeCtx, binary, workingDir, env)
 	report, ok := claudeAuthReportFromOutput(out.Stdout)
 	if probeCtx.Err() != nil {
 		report, ok = claudeAuthReport{}, false
 	}
+	if ok {
+		claudeAuthReports.put(key, report)
+	}
 	return report, ok, authprobe.CommandStep(binary, []string{"auth", "status"}, report.status(), err, probeCtx.Err(), started)
+}
+
+// authReportCacheKey scopes a cached CLI report to what can change its answer:
+// the binary, the credential-bearing environment, and the Claude settings files
+// of the working directory. Per-session variables such as AO's own identifiers
+// are left out so every worktree of a project shares one report.
+func authReportCacheKey(binary, workingDir string, env map[string]string) string {
+	keys := make([]string, 0, len(env))
+	for key := range env {
+		for _, prefix := range []string{"ANTHROPIC_", "CLAUDE_", "AWS_", "GOOGLE_", "GCLOUD_", "CLOUD_ML_", "HOME"} {
+			if strings.HasPrefix(key, prefix) {
+				keys = append(keys, key)
+				break
+			}
+		}
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	h.Write([]byte(binary))
+	for _, key := range keys {
+		h.Write([]byte{0})
+		h.Write([]byte(key))
+		h.Write([]byte{'='})
+		h.Write([]byte(env[key]))
+	}
+	if workingDir = strings.TrimSpace(workingDir); workingDir != "" {
+		for _, name := range []string{"settings.json", "settings.local.json"} {
+			h.Write([]byte{0})
+			if content, err := os.ReadFile(filepath.Join(workingDir, ".claude", name)); err == nil {
+				h.Write(content)
+			}
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 type claudeCommandOutput struct {
@@ -514,13 +600,21 @@ var claudeModelAuthReport = func(ctx context.Context, binary, workingDir string,
 	return (&Plugin{}).claudeCLIAuthReport(ctx, binary, workingDir, env)
 }
 
+// claudeModelProbeTimeout bounds the provider request that lists models. It
+// covers only that request: the CLI report and the keychain read carry their
+// own timeouts.
+var claudeModelProbeTimeout = agentcreds.DefaultTimeout
+
 // ProviderCatalogFingerprint returns the local identity inputs that scope a
 // Claude provider catalog. It includes the CLI-reported provider and the
 // resolved credential identity without exposing the credential itself.
+//
+// The CLI report and the credential lookup each bound themselves, so a slow
+// `claude auth status` cannot leave the lookup an expired deadline and drop
+// the credential from the fingerprint. With no caller deadline, a hung CLI
+// can take its timeout plus the keychain read's timeout (up to about 6s).
 func ProviderCatalogFingerprint(ctx context.Context, binary, workingDir string, env map[string]string) string {
-	probeCtx, cancel := context.WithTimeout(ctx, claudeAuthProbeTimeout)
-	defer cancel()
-	resolved := (&Plugin{}).resolveProviderContext(probeCtx, binary, workingDir, env, claudeModelAuthReport)
+	resolved := (&Plugin{}).resolveProviderContext(ctx, binary, workingDir, env, claudeModelAuthReport)
 	reported := ""
 	if resolved.cliOK {
 		reported = strings.TrimSpace(resolved.report.APIProvider)
@@ -542,11 +636,18 @@ func ProviderCatalogFingerprint(ctx context.Context, binary, workingDir string, 
 // cheaper and more correct than asking twice.
 //
 // An error means the provider could not be asked. Callers must fall back to
-// their static list rather than presenting an empty picker.
+// their static list rather than presenting an empty picker. Its message is the
+// bare reason: the model catalog already names the agent and the step.
+//
+// The provider request gets its own deadline, started after the credential is
+// resolved. Sharing one deadline let a slow or stale `claude auth status` (an
+// old CLI earlier on the daemon's PATH treats it as a prompt) spend the whole
+// budget, so the keychain read failed and a signed-in user saw "no credential
+// could be resolved" (#7672).
 func ProviderModels(ctx context.Context, binary, workingDir string, env map[string]string) ([]ports.AgentModelInfo, error) {
-	probeCtx, cancel := context.WithTimeout(ctx, agentcreds.DefaultTimeout)
+	resolved := (&Plugin{}).resolveProviderContext(ctx, binary, workingDir, env, claudeModelAuthReport)
+	probeCtx, cancel := context.WithTimeout(ctx, claudeModelProbeTimeout)
 	defer cancel()
-	resolved := (&Plugin{}).resolveProviderContext(probeCtx, binary, workingDir, env, claudeModelAuthReport)
 	return providerModelsFor(probeCtx, resolved)
 }
 
@@ -562,14 +663,14 @@ func (e modelDiscoveryAuthError) Unwrap() error { return e.kind }
 
 func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext) ([]ports.AgentModelInfo, error) {
 	if !resolved.providerOK {
-		return nil, errors.New("claude-code: model discovery: configured provider is unsupported")
+		return nil, errors.New("configured provider is unsupported")
 	}
 	// An expired stored login cannot list models until Claude Code renews it,
 	// and asking would only earn a 401 that reads like a sign-out.
 	if resolved.found && resolved.credential.ExpiredButRenewable(claudeNow()) {
 		return nil, modelDiscoveryAuthError{
 			kind:    ports.ErrAgentModelDiscoveryCredentialExpired,
-			message: "claude-code: model discovery: the saved Claude Code login token expired; Claude Code renews it the next time it runs",
+			message: "the saved Claude Code login token expired; Claude Code renews it the next time it runs",
 		}
 	}
 	result := agentcreds.Result{}
@@ -586,14 +687,14 @@ func providerModelsFor(probeCtx context.Context, resolved claudeProviderContext)
 		claudeAuthCache.put(result)
 	}
 	if result.State != agentcreds.StateValid && len(result.Models) == 0 {
-		message := fmt.Sprintf("claude-code: model discovery: %s", result.Detail)
+		message := result.Detail
 		if result.State == agentcreds.StateInvalid {
 			return nil, modelDiscoveryAuthError{kind: ports.ErrAgentModelDiscoveryCredentialRejected, message: message}
 		}
 		return nil, errors.New(message)
 	}
 	if len(result.Models) == 0 {
-		return nil, errors.New("claude-code: provider reported no Claude models")
+		return nil, errors.New("provider reported no Claude models")
 	}
 
 	models := make([]ports.AgentModelInfo, 0, len(result.Models))

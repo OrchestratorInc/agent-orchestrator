@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -21,6 +22,11 @@ type HostOptions struct {
 	// before the pty host (and the agent it owns) starts. Explicit configured
 	// values and argv assignments for the same name win.
 	EnvRemove []string
+	// Cols and Rows, when both set, start the process immediately at that grid
+	// (taking precedence over StartOnAttach).
+	Cols, Rows  uint16
+	ReplayFile  string
+	OutputLines int
 }
 
 // hostSpawner starts a detached pty-host for the session and returns its
@@ -34,10 +40,13 @@ type hostSpawner func(ctx context.Context, sessionID, cwd string, argv []string,
 const (
 	startOnAttachArg = "--start=attach"
 	lazySurfaceArg   = "--surface=lazy"
+	sizeArgPrefix    = "--size="
+	replayArgPrefix  = "--replay="
+	linesArgPrefix   = "--lines="
 )
 
 // ptyHostArgs builds the pty-host subcommand argv:
-// pty-host [--start=attach] [--surface=lazy] <sessionID> <cwd> <shellCmd> <shellArgs...>
+// pty-host [--start=attach] [--surface=lazy] [--size=COLSxROWS] [--replay=FILE] [--lines=N] <sessionID> <cwd> <shellCmd> <shellArgs...>
 func ptyHostArgs(sessionID, cwd string, argv []string, opts HostOptions) []string {
 	args := []string{"pty-host"}
 	if opts.StartOnAttach {
@@ -45,6 +54,15 @@ func ptyHostArgs(sessionID, cwd string, argv []string, opts HostOptions) []strin
 	}
 	if opts.LazySurface {
 		args = append(args, lazySurfaceArg)
+	}
+	if opts.Cols > 0 && opts.Rows > 0 {
+		args = append(args, fmt.Sprintf("%s%dx%d", sizeArgPrefix, opts.Cols, opts.Rows))
+	}
+	if opts.ReplayFile != "" {
+		args = append(args, replayArgPrefix+opts.ReplayFile)
+	}
+	if opts.OutputLines > 0 {
+		args = append(args, linesArgPrefix+strconv.Itoa(opts.OutputLines))
 	}
 	args = append(args, sessionID, cwd)
 	return append(args, argv...)
@@ -61,7 +79,21 @@ func splitHostOptionArgs(args []string) (HostOptions, []string) {
 		case lazySurfaceArg:
 			opts.LazySurface = true
 		default:
-			return opts, args
+			if path, ok := strings.CutPrefix(args[0], replayArgPrefix); ok {
+				opts.ReplayFile = path
+				break
+			}
+			if lines, ok := strings.CutPrefix(args[0], linesArgPrefix); ok {
+				opts.OutputLines, _ = strconv.Atoi(lines)
+				break
+			}
+			if !strings.HasPrefix(args[0], sizeArgPrefix) {
+				return opts, args
+			}
+			var cols, rows uint16
+			if _, err := fmt.Sscanf(strings.TrimPrefix(args[0], sizeArgPrefix), "%dx%d", &cols, &rows); err == nil && cols > 0 && rows > 0 {
+				opts.Cols, opts.Rows = cols, rows
+			}
 		}
 		args = args[1:]
 	}
@@ -175,4 +207,18 @@ func interactiveTerminalEnv(base []string, configured map[string]string, assignm
 	}
 	env = append(env, "TERM=xterm-256color", "COLORTERM=truecolor")
 	return env
+}
+
+// hostStartGrid decides how the pty-host starts its process: at an explicit
+// grid when one was given (even with StartOnAttach, since the caller already
+// knows the grid its viewer shows), deferred to the first client's grid for
+// StartOnAttach alone, and otherwise immediately at the default grid.
+func hostStartGrid(opts HostOptions) (cols, rows uint16, deferred bool) {
+	if opts.Cols > 0 && opts.Rows > 0 {
+		return opts.Cols, opts.Rows, false
+	}
+	if opts.StartOnAttach {
+		return 0, 0, true
+	}
+	return initialConPTYColumns, initialConPTYRows, false
 }

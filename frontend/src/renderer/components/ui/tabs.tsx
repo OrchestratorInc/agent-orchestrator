@@ -1,25 +1,42 @@
 import * as TabsPrimitive from "@radix-ui/react-tabs";
+import { createContext, useContext } from "react";
 import { cn } from "../../lib/utils";
 
 export const Tabs = TabsPrimitive.Root;
 
-export function TabsList({ className, ...props }: React.ComponentPropsWithoutRef<typeof TabsPrimitive.List>) {
+/**
+ * `pill` is the rounded default. `segmented` is a square switch with control
+ * corners, like the top bar's buttons, 28px tall: a 2px track whose segments take its
+ * radius less that padding, the selected one a flat secondary fill.
+ */
+type TabsVariant = "pill" | "segmented";
+
+const TabsVariantContext = createContext<TabsVariant>("pill");
+
+export function TabsList({ className, variant = "pill", ...props }: React.ComponentPropsWithoutRef<typeof TabsPrimitive.List> & { variant?: TabsVariant }) {
 	return (
-		<TabsPrimitive.List
-			className={cn(
-				"inline-flex h-9 w-fit items-center justify-center gap-1 rounded-full bg-muted p-1 text-muted-foreground",
-				className,
-			)}
-			{...props}
-		/>
+		<TabsVariantContext.Provider value={variant}>
+			<TabsPrimitive.List
+				className={cn(
+					variant === "segmented"
+						? "inline-flex h-7 w-fit items-center gap-0.5 rounded-(--radius-control) bg-interactive-active p-0.5 text-muted-foreground"
+						: "inline-flex h-9 w-fit items-center justify-center gap-1 rounded-full bg-muted p-1 text-muted-foreground",
+					className,
+				)}
+				{...props}
+			/>
+		</TabsVariantContext.Provider>
 	);
 }
 
 export function TabsTrigger({ className, ...props }: React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>) {
+	const variant = useContext(TabsVariantContext);
 	return (
 		<TabsPrimitive.Trigger
 			className={cn(
-				"inline-flex h-[calc(100%-1px)] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-transparent px-3 py-1 text-sm font-medium text-foreground/60 transition-[background-color,border-color,color,box-shadow] hover:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-background data-[state=active]:text-foreground dark:text-muted-foreground dark:hover:text-foreground dark:data-[state=active]:border-input dark:data-[state=active]:bg-input/30 dark:data-[state=active]:text-foreground",
+				variant === "segmented"
+					? "inline-flex h-6 items-center justify-center gap-1.5 whitespace-nowrap rounded-[calc(var(--radius-control)-2px)] px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-secondary data-[state=active]:text-foreground"
+					: "inline-flex h-[calc(100%-1px)] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-transparent px-3 py-1 text-sm font-medium text-foreground/60 hover:text-foreground focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-background data-[state=active]:text-foreground dark:text-muted-foreground dark:hover:text-foreground dark:data-[state=active]:border-input dark:data-[state=active]:bg-input/30 dark:data-[state=active]:text-foreground",
 				className,
 			)}
 			{...props}

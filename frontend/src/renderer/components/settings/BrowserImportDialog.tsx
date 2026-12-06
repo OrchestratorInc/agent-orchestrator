@@ -1,4 +1,4 @@
-import { CheckCircle2, CircleMinus, Cookie, History as HistoryIcon, LoaderCircle, X } from "lucide-react";
+import { CheckCircle2, CircleMinus, Cookie, History as HistoryIcon, LoaderCircle } from "@/components/app-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AoBridge } from "../../../preload";
@@ -11,6 +11,7 @@ import type {
 import { aoBridge } from "../../lib/bridge";
 import { appI18n, type MessageKey } from "../../i18n";
 import { Button } from "../ui/button";
+import { CloseButton } from "../ui/close-button";
 import {
 	Dialog,
 	DialogClose,
@@ -240,16 +241,12 @@ export function BrowserImportDialog({
 	return (
 		<Dialog open={open} onOpenChange={(next) => canClose && onOpenChange(next)}>
 			<DialogContent className={view === "result" ? `${settingsDialogContentClass} w-[min(30rem,calc(100vw-var(--space-8)))]` : settingsDialogContentClass} showCloseButton={false}>
-				<DialogClose asChild>
-					<button
-						aria-label={t("common.close")}
-						className="settings-dialog-close-button settings-close-button"
-						disabled={!canClose}
-						type="button"
-					>
-						<X aria-hidden="true" className="size-5" />
-					</button>
-				</DialogClose>
+				{/* Cancel closes every other step; while the import runs the footer has none. */}
+				{view === "running" ? (
+					<DialogClose asChild>
+						<CloseButton aria-label={t("common.close")} disabled={!canClose} floating />
+					</DialogClose>
+				) : null}
 				<div className={settingsDialogHeaderClass}>
 					<DialogTitle className="settings-dialog-title">{t(view === "result" ? resultTitle : "settings.browserImport.title")}</DialogTitle>
 					<DialogDescription className={view === "result" ? "sr-only" : undefined}>{t("settings.browserImport.description")}</DialogDescription>
@@ -305,7 +302,7 @@ export function BrowserImportDialog({
 					<div className="flex-1" />
 					{view !== "running" ? (
 						<DialogClose asChild>
-							<Button type="button" variant="footer">
+							<Button type="button" variant="secondary">
 								{view === "result" ? t("settings.browserImport.done") : t("confirm.cancel")}
 							</Button>
 						</DialogClose>
@@ -315,7 +312,7 @@ export function BrowserImportDialog({
 							disabled={loading || sourceLoading || !source || selectedProfiles.length === 0 || (!includeCookies && !includeHistory) || !namesValid}
 							onClick={() => void startImport()}
 							type="button"
-							variant="footer-primary"
+							variant="primary"
 						>
 							{t(error?.recoverable && source ? "settings.browserImport.retry" : "settings.browserImport.start")}
 						</Button>
@@ -513,7 +510,7 @@ function OptionsStep({
 			<section className="space-y-2">
 				<h3 className="text-sm font-semibold">{t("settings.browserImport.dataTitle")}</h3>
 				<label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${includeCookies ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
-					<Cookie aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+					<Cookie aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
 						<span className="block text-sm font-medium">{t("settings.browserImport.cookies")}</span>
 						<span className="block text-xs text-muted-foreground">{t("settings.browserImport.cookiesDescription")}</span>
@@ -526,7 +523,7 @@ function OptionsStep({
 					</p>
 				) : null}
 				<label className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition-colors ${includeHistory ? "border-accent/70 bg-settings-menu-selected" : "border-border hover:bg-interactive-hover"}`}>
-					<HistoryIcon aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+					<HistoryIcon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
 					<span className="min-w-0 flex-1">
 						<span className="block text-sm font-medium">{t("settings.browserImport.history")}</span>
 						<span className="block text-xs text-muted-foreground">{t("settings.browserImport.historyDescription")}</span>

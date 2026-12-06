@@ -437,7 +437,18 @@ func TestManager_PrepareCloneCancellationLeavesNoCheckout(t *testing.T) {
 	}
 }
 
-func TestManager_PrepareCloneResumesAfterRestartOnlyForMatchingCheckout(t *testing.T) {
+func TestManager_PrepareCloneReportsRequestTimeout(t *testing.T) {
+	m := newManager(t)
+	source := gitRepo(t)
+	remoteURL := (&url.URL{Scheme: "file", Path: source}).String()
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now())
+	defer cancel()
+
+	_, err := m.PrepareClone(ctx, project.CloneInput{RemoteURL: remoteURL, DestinationParent: t.TempDir()})
+	wantCode(t, err, "GIT_CLONE_TIMED_OUT")
+}
+
+func TestManager_PrepareCloneDoesNotReclaimExistingCheckoutAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store, err := sqlitetest.Open(dataDir)
@@ -457,6 +468,12 @@ func TestManager_PrepareCloneResumesAfterRestartOnlyForMatchingCheckout(t *testi
 	if err := os.WriteFile(userFile, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if out, err := exec.Command("git", "-C", prepared.Path, "add", "keep.txt").CombinedOutput(); err != nil {
+		t.Fatalf("stage user work: %v (%s)", err, out)
+	}
+	if out, err := exec.Command("git", "-C", prepared.Path, "-c", "user.name=User", "-c", "user.email=user@example.invalid", "commit", "-m", "User work").CombinedOutput(); err != nil {
+		t.Fatalf("commit user work: %v (%s)", err, out)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -467,21 +484,20 @@ func TestManager_PrepareCloneResumesAfterRestartOnlyForMatchingCheckout(t *testi
 	t.Cleanup(func() { _ = store.Close() })
 	m = project.New(store)
 
-	resumed, err := m.PrepareClone(ctx, in)
-	if err != nil {
-		t.Fatalf("resume prepared clone: %v", err)
-	}
-	if resumed != prepared {
-		t.Fatalf("resumed = %+v, want %+v", resumed, prepared)
+	_, err = m.PrepareClone(ctx, in)
+	wantCode(t, err, "CLONE_DESTINATION_EXISTS")
+	check, err := m.CheckCloneDestination(ctx, in)
+	if err != nil || !check.Exists || !check.CanUseExisting {
+		t.Fatalf("existing checkout should require explicit reuse: %+v, %v", check, err)
 	}
 	if got, err := os.ReadFile(userFile); err != nil || string(got) != "keep" {
-		t.Fatalf("user file after resume = %q, %v", got, err)
+		t.Fatalf("user file after refused preparation = %q, %v", got, err)
 	}
 	if listed, err := m.List(ctx); err != nil || len(listed) != 0 {
 		t.Fatalf("projects before registration = %+v, %v", listed, err)
 	}
-	if _, err := m.Add(ctx, project.AddInput{Path: resumed.Path, ClonePreparationID: resumed.PreparationID}); err != nil {
-		t.Fatalf("register resumed clone: %v", err)
+	if _, err := m.Add(ctx, project.AddInput{Path: prepared.Path, ClonePreparationID: prepared.PreparationID}); err != nil {
+		t.Fatalf("register clone with original ownership token: %v", err)
 	}
 	if listed, err := m.List(ctx); err != nil || len(listed) != 1 {
 		t.Fatalf("projects after registration = %+v, %v", listed, err)
@@ -602,7 +618,7 @@ func TestManager_AddEmitsProjectAndFirstProjectTelemetry(t *testing.T) {
 	if len(sink.events) != 2 {
 		t.Fatalf("events = %#v, want projects.created + first_project_added", sink.events)
 	}
-	if sink.events[0].Name != "ao.projects.created" || sink.events[1].Name != "ao.onboarding.first_project_added" {
+	if sink.events[0].Name != "ao.projects.created" || sink.events[1].Name != "ao.projects.first_added" {
 		t.Fatalf("event names = %#v", []string{sink.events[0].Name, sink.events[1].Name})
 	}
 	// The emit path detaches from the request context on purpose; the request id
@@ -633,7 +649,7 @@ func TestManager_AddDoesNotRepeatFirstProjectTelemetry(t *testing.T) {
 	}
 	var firstProjectCount int
 	for _, ev := range sink.events {
-		if ev.Name == "ao.onboarding.first_project_added" {
+		if ev.Name == "ao.projects.first_added" {
 			firstProjectCount++
 		}
 	}
@@ -740,7 +756,7 @@ func TestManager_DefaultsWhenUnconfigured(t *testing.T) {
 	}
 
 	// A remoteless project stays in automatic mode instead of deriving a default
-	// from its current checkout. The empty config remains unpersisted.
+	// from its current checkout. Only the role agents are filled in.
 	got, err := m.Get(ctx, "ao")
 	if err != nil {
 		t.Fatalf("Get: %v", err)
@@ -754,8 +770,11 @@ func TestManager_DefaultsWhenUnconfigured(t *testing.T) {
 	if got.Project.Agent != "claude-code" {
 		t.Fatalf("default agent = %q, want claude-code", got.Project.Agent)
 	}
-	if got.Project.Config != nil {
-		t.Fatalf("unconfigured project should omit config, got %#v", got.Project.Config)
+	if got.Project.Config == nil || got.Project.Config.Worker.Harness != domain.HarnessClaudeCode || got.Project.Config.Orchestrator.Harness != domain.HarnessClaudeCode {
+		t.Fatalf("unconfigured project should get the default worker and orchestrator agents, got %#v", got.Project.Config)
+	}
+	if got.Project.Config.DefaultBranch != "" {
+		t.Fatalf("unconfigured project should not pin a default branch, got %q", got.Project.Config.DefaultBranch)
 	}
 
 	list, err := m.List(ctx)
@@ -764,6 +783,103 @@ func TestManager_DefaultsWhenUnconfigured(t *testing.T) {
 	}
 	if list[0].SessionPrefix != "ao" {
 		t.Fatalf("default session prefix = %q, want derived 'ao'", list[0].SessionPrefix)
+	}
+}
+
+// Project IDs that share their first 12 characters must not display the same
+// session prefix; the first project keeps its derived prefix untouched.
+func TestManager_AddGivesSharedPrefixProjectsUniqueSessionPrefixes(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test")}); err != nil {
+		t.Fatalf("Add first: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add second: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("other")}); err != nil {
+		t.Fatalf("Add third: %v", err)
+	}
+
+	list, err := m.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	got := map[string]string{}
+	for _, p := range list {
+		got[string(p.ID)] = p.SessionPrefix
+	}
+	want := map[string]string{"orch-setup-test": "orch-setup-t", "orch-setup-test2": "orch-setup-test2", "other": "other"}
+	for id, prefix := range want {
+		if got[id] != prefix {
+			t.Fatalf("session prefix for %s = %q, want %q (all: %v)", id, got[id], prefix, got)
+		}
+	}
+	// A project without a collision keeps an empty explicit prefix.
+	other, err := m.Get(ctx, "other")
+	if err != nil || other.Project == nil || other.Project.Config == nil {
+		t.Fatalf("Get other = %#v, %v", other, err)
+	}
+	if other.Project.Config.SessionPrefix != "" {
+		t.Fatalf("non-colliding project stored explicit prefix %q", other.Project.Config.SessionPrefix)
+	}
+}
+
+// An archived project's branches and worktrees still carry its prefix, so a
+// new project must not reuse it.
+func TestManager_AddAvoidsAnArchivedProjectsSessionPrefix(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test")}); err != nil {
+		t.Fatalf("Add first: %v", err)
+	}
+	if _, err := m.Remove(ctx, "orch-setup-test"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add second: %v", err)
+	}
+	got, err := m.Get(ctx, "orch-setup-test2")
+	if err != nil || got.Project == nil || got.Project.Config == nil {
+		t.Fatalf("Get = %#v, %v", got, err)
+	}
+	if got.Project.Config.SessionPrefix != "orch-setup-test2" {
+		t.Fatalf("prefix = %q, want orch-setup-test2 (orch-setup-t belongs to the archived project)", got.Project.Config.SessionPrefix)
+	}
+}
+
+// Re-registering an archived project keeps the prefix it had, even when an
+// active project now uses the same one: its branches carry that prefix.
+func TestManager_ReAddingAnArchivedProjectKeepsItsPrefix(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := gitRepo(t)
+
+	// A legacy project with no explicit prefix: it derives orch-setup-t.
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("Add legacy: %v", err)
+	}
+	if _, err := m.Remove(ctx, "orch-setup-test2"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	// Another project explicitly took the same prefix meanwhile.
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("other")}); err != nil {
+		t.Fatalf("Add other: %v", err)
+	}
+	if _, err := m.SetConfig(ctx, "other", project.SetConfigInput{Config: domain.ProjectConfig{SessionPrefix: "orch-setup-t"}}); err != nil {
+		t.Fatalf("SetConfig other: %v", err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: repo, ProjectID: ptr("orch-setup-test2")}); err != nil {
+		t.Fatalf("re-Add: %v", err)
+	}
+	got, err := m.Get(ctx, "orch-setup-test2")
+	if err != nil || got.Project == nil || got.Project.Config == nil {
+		t.Fatalf("Get = %#v, %v", got, err)
+	}
+	if got.Project.Config.SessionPrefix != "" {
+		t.Fatalf("re-added project was given prefix %q; it should keep its derived orch-setup-t", got.Project.Config.SessionPrefix)
 	}
 }
 
@@ -793,6 +909,81 @@ func TestManager_GetUsesConfiguredDefaultHarness(t *testing.T) {
 	}
 }
 
+func TestManager_AddFillsMissingRoleAgentsFromPreferredAgent(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	m := project.NewWithDeps(project.Deps{Store: store, PreferredAgent: func(context.Context) domain.AgentHarness { return domain.HarnessCodex }})
+
+	// `ao project add --worker-agent claude-code` names only the worker.
+	cfg := domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessClaudeCode}}
+	proj, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("partial"), Config: &cfg})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if proj.Config == nil || proj.Config.Worker.Harness != domain.HarnessClaudeCode || proj.Config.Orchestrator.Harness != domain.HarnessCodex {
+		t.Fatalf("partial config should keep the worker and fill the orchestrator, got %#v", proj.Config)
+	}
+
+	// A folder added with no config gets the preferred agent for both roles.
+	proj, err = m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("bare")})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if proj.Config == nil || proj.Config.Worker.Harness != domain.HarnessCodex || proj.Config.Orchestrator.Harness != domain.HarnessCodex {
+		t.Fatalf("bare add should fill both roles, got %#v", proj.Config)
+	}
+}
+
+func TestManager_AddLeavesRolesEmptyWhenPreferredAgentFindsNone(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	var rankCalls int
+	m := project.NewWithDeps(project.Deps{
+		Store:          store,
+		DefaultHarness: domain.HarnessClaudeCode,
+		PreferredAgent: func(context.Context) domain.AgentHarness {
+			rankCalls++
+			return ""
+		},
+	})
+
+	// Cheap repository validation fails before calling PreferredAgent.
+	if _, err := m.Add(ctx, project.AddInput{Path: t.TempDir(), ProjectID: ptr("not-a-repo")}); err == nil {
+		t.Fatal("expected NOT_A_GIT_REPO error")
+	}
+	if rankCalls != 0 {
+		t.Fatalf("PreferredAgent called %d times on invalid repo, want 0", rankCalls)
+	}
+
+	// Partial add keeps the explicit worker and leaves the orchestrator empty
+	// instead of persisting an uninstalled default fallback.
+	cfg := domain.ProjectConfig{Worker: domain.RoleOverride{Harness: domain.HarnessAider}}
+	proj, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("partial"), Config: &cfg})
+	if err != nil {
+		t.Fatalf("Add partial: %v", err)
+	}
+	if proj.Config == nil || proj.Config.Worker.Harness != domain.HarnessAider || proj.Config.Orchestrator.Harness != "" {
+		t.Fatalf("partial config = %#v, want worker=aider orchestrator=\"\"", proj.Config)
+	}
+
+	// Bare add leaves both roles empty when no launchable agent is installed.
+	proj, err = m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("bare")})
+	if err != nil {
+		t.Fatalf("Add bare: %v", err)
+	}
+	if proj.Config != nil && (proj.Config.Worker.Harness != "" || proj.Config.Orchestrator.Harness != "") {
+		t.Fatalf("bare config = %#v, want empty role harnesses", proj.Config)
+	}
+}
+
 func TestManager_AddDoesNotTreatCurrentBranchAsAutomaticDefault(t *testing.T) {
 	ctx := context.Background()
 	m := newManager(t)
@@ -806,8 +997,8 @@ func TestManager_AddDoesNotTreatCurrentBranchAsAutomaticDefault(t *testing.T) {
 	if proj.DefaultBranch != domain.DefaultBranchAuto {
 		t.Fatalf("DefaultBranch = %q, want auto", proj.DefaultBranch)
 	}
-	if proj.Config != nil {
-		t.Fatalf("automatic branch selection should not pin config, got %#v", proj.Config)
+	if proj.Config != nil && proj.Config.DefaultBranch != "" {
+		t.Fatalf("automatic branch selection should not pin a branch, got %#v", proj.Config)
 	}
 
 	got, err := m.Get(ctx, "ao")
@@ -1500,32 +1691,6 @@ func TestManager_AddAllocatesUniqueIDForCollidingDerivedIDs(t *testing.T) {
 	})
 }
 
-func TestManager_InvalidatesModelScopeAfterProjectAndConfigWrites(t *testing.T) {
-	configureCommitter(t)
-	store, err := sqlitetest.Open(t.TempDir())
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	var changed []string
-	m := project.NewWithDeps(project.Deps{
-		Store: store,
-		OnModelScopeChanged: func(projectID string) {
-			changed = append(changed, projectID)
-		},
-	})
-	created, err := m.Add(context.Background(), project.AddInput{Path: gitRepo(t), ProjectID: ptr("catalog-scope")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.SetConfig(context.Background(), created.ID, project.SetConfigInput{Config: domain.ProjectConfig{Env: map[string]string{"MODEL_PROFILE": "new"}}}); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"catalog-scope", "catalog-scope"}; !reflect.DeepEqual(changed, want) {
-		t.Fatalf("changed scopes = %v, want %v", changed, want)
-	}
-}
-
 // gitRepoWithOrigin creates a real git repo with an `origin` remote pointing
 // at `originURL`. Used to assert project.Add captures the origin at add time.
 func gitRepoWithOrigin(t *testing.T, originURL string) string {
@@ -2102,11 +2267,6 @@ func TestManager_AddWorkspaceRejectsReservedChildName(t *testing.T) {
 	wantCode(t, err, "WORKSPACE_CHILD_RESERVED_NAME")
 }
 
-// TestManager_AddWorkspaceNonGitChildWithNestedRepo verifies that a non-git
-// child folder containing a nested git repo is retained internally as an asset
-// but omitted from the repository list. The child is gitignored in the parent,
-// so the nested repo is never staged by git add -A and guardNoGitlinks never
-// fires.
 func TestManager_AddWorkspaceNonGitChildWithNestedRepo(t *testing.T) {
 	configureCommitter(t)
 	ctx := context.Background()
@@ -2116,8 +2276,6 @@ func TestManager_AddWorkspaceNonGitChildWithNestedRepo(t *testing.T) {
 	// One direct committed child repo — valid on its own.
 	gitRepoWithCommit(t, filepath.Join(parent, "app"))
 	// A non-git child folder containing a nested git repo at depth 2.
-	// detectWorkspaceChildren registers packages/ as needs_init; it gets
-	// gitignored in the parent, so packages/foo is never staged as a gitlink.
 	pkgs := filepath.Join(parent, "packages")
 	if err := os.MkdirAll(pkgs, 0o755); err != nil {
 		t.Fatalf("mkdir packages: %v", err)
@@ -2314,6 +2472,56 @@ func TestManager_RememberPortablePermissions(t *testing.T) {
 	}
 }
 
+func TestManager_SetInstructionsPreservesConfig(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := domain.ProjectConfig{
+		DefaultBranch:     "develop",
+		Env:               map[string]string{"KEEP": "yes"},
+		AgentRules:        "initial worker",
+		AgentRulesFile:    "docs/rules.md",
+		OrchestratorRules: "initial orch",
+		AutoReview:        true,
+	}
+	if _, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{DisplayName: "Keep name", Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := m.SetInstructions(ctx, "ao", project.SetInstructionsInput{AgentRules: ptr("updated worker")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AgentRules = "updated worker"
+	if got.Name != "Keep name" || got.Config == nil || !reflect.DeepEqual(*got.Config, cfg) {
+		t.Fatalf("partial worker update: %#v config %#v", got, got.Config)
+	}
+
+	got, err = m.SetInstructions(ctx, "ao", project.SetInstructionsInput{OrchestratorRules: ptr("   ")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OrchestratorRules = ""
+	if got.Config == nil || !reflect.DeepEqual(*got.Config, cfg) {
+		t.Fatalf("clear orchestrator rules: %#v config %#v", got, got.Config)
+	}
+
+	for _, tc := range []struct {
+		id string
+		in project.SetInstructionsInput
+	}{
+		{"missing", project.SetInstructionsInput{AgentRules: ptr("x")}},
+		{"../bad", project.SetInstructionsInput{AgentRules: ptr("x")}},
+		{"ao", project.SetInstructionsInput{}},
+	} {
+		if _, err := m.SetInstructions(ctx, domain.ProjectID(tc.id), tc.in); err == nil {
+			t.Fatalf("accepted %#v", tc)
+		}
+	}
+}
+
 func TestPrepareCloneCreatesDestinationParents(t *testing.T) {
 	m := newManager(t)
 	source := gitRepo(t)
@@ -2382,5 +2590,347 @@ func TestEmptyCloneOnboardingCreatesFirstWorkspace(t *testing.T) {
 				t.Fatalf("first workspace commit: %s, %v", out, err)
 			}
 		})
+	}
+}
+
+func TestCloneDestinationPreflightPreservesExistingFolders(t *testing.T) {
+	m := newManager(t)
+	ctx := context.Background()
+	source := gitRepo(t)
+	remoteURL := (&url.URL{Scheme: "file", Path: source}).String()
+	parent := t.TempDir()
+	in := project.CloneInput{RemoteURL: remoteURL, DestinationParent: parent}
+	check, err := m.CheckCloneDestination(ctx, in)
+	if err != nil || check.Exists || check.Path != filepath.Join(parent, filepath.Base(source)) {
+		t.Fatalf("available destination: %+v, %v", check, err)
+	}
+	if err := os.MkdirAll(check.Path, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(check.Path, "keep.txt")
+	if err := os.WriteFile(keep, []byte("do not change"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check, err = m.CheckCloneDestination(ctx, in)
+	if err != nil || !check.Exists || check.CanUseExisting {
+		t.Fatalf("conflicting folder: %+v, %v", check, err)
+	}
+	_, err = m.PrepareClone(ctx, in)
+	wantCode(t, err, "CLONE_DESTINATION_EXISTS")
+	if data, err := os.ReadFile(keep); err != nil || string(data) != "do not change" {
+		t.Fatalf("existing content changed: %q, %v", data, err)
+	}
+}
+
+func TestCloneDestinationPreflightRecognizesPreparedAndRegisteredCheckout(t *testing.T) {
+	m := newManager(t)
+	ctx := context.Background()
+	source := gitRepo(t)
+	remoteURL := (&url.URL{Scheme: "file", Path: source}).String()
+	in := project.CloneInput{RemoteURL: remoteURL, DestinationParent: t.TempDir()}
+	prepared, err := m.PrepareClone(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check, err := m.CheckCloneDestination(ctx, in)
+	if err != nil || !check.Exists || !check.CanUseExisting {
+		t.Fatalf("prepared clone should require explicit reuse: %+v, %v", check, err)
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: prepared.Path, ClonePreparationID: prepared.PreparationID}); err != nil {
+		t.Fatal(err)
+	}
+	check, err = m.CheckCloneDestination(ctx, in)
+	if err != nil || !check.Exists || !check.CanUseExisting {
+		t.Fatalf("registered checkout: %+v, %v", check, err)
+	}
+}
+
+func TestPreparedCloneRegistrationRetryFindsRegisteredProject(t *testing.T) {
+	m := newManager(t)
+	source := gitRepo(t)
+	prepared := prepareClone(t, m, (&url.URL{Scheme: "file", Path: source}).String())
+	in := project.AddInput{Path: prepared.Path, ClonePreparationID: prepared.PreparationID}
+	if _, err := m.Add(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	_, err := m.Add(t.Context(), in)
+	wantCode(t, err, "PATH_ALREADY_REGISTERED")
+}
+
+func TestKeepPreparedCloneReleasesCleanupOwnership(t *testing.T) {
+	m := newManager(t)
+	source := gitRepo(t)
+	in := project.CloneInput{RemoteURL: (&url.URL{Scheme: "file", Path: source}).String(), DestinationParent: t.TempDir()}
+	prepared, err := m.PrepareClone(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup := project.ClonePreparationCleanupInput{Path: prepared.Path, PreparationID: prepared.PreparationID, KeepCheckout: true}
+	if err := m.CleanupPreparedClone(t.Context(), cleanup); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(prepared.Path, "user-edit.txt")
+	if err := os.WriteFile(keep, []byte("keep my work"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check, err := m.CheckCloneDestination(t.Context(), in)
+	if err != nil || !check.Exists || !check.CanUseExisting {
+		t.Fatalf("kept checkout must require explicit reuse: %+v, %v", check, err)
+	}
+	_, err = m.PrepareClone(t.Context(), in)
+	wantCode(t, err, "CLONE_DESTINATION_EXISTS")
+	cleanup.KeepCheckout = false
+	if err := m.CleanupPreparedClone(t.Context(), cleanup); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(keep); err != nil || string(data) != "keep my work" {
+		t.Fatalf("released checkout was modified: %q, %v", data, err)
+	}
+}
+
+type memMilestones map[string]bool
+
+func (m memMilestones) Claim(name string) (bool, bool) {
+	if m[name] {
+		return false, true
+	}
+	m[name] = true
+	return true, true
+}
+
+func TestManager_AddFirstForInstallIsDurable(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	sink := &captureSink{}
+	m := project.NewWithDeps(project.Deps{Store: store, Telemetry: sink, Milestones: memMilestones{}})
+
+	firstForInstall := func() any {
+		t.Helper()
+		for i := len(sink.events) - 1; i >= 0; i-- {
+			if sink.events[i].Name == "ao.projects.created" {
+				return sink.events[i].Payload["first_for_install"]
+			}
+		}
+		t.Fatalf("no ao.projects.created in %#v", sink.events)
+		return nil
+	}
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
+		t.Fatalf("Add first: %v", err)
+	}
+	if got := firstForInstall(); got != true {
+		t.Fatalf("first add first_for_install = %#v, want true", got)
+	}
+	if _, err := m.Remove(ctx, "ao"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	// The table is empty again: the legacy event re-fires, the durable flag must not.
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao2")}); err != nil {
+		t.Fatalf("Add after remove: %v", err)
+	}
+	if got := firstForInstall(); got != false {
+		t.Fatalf("re-add first_for_install = %#v, want false", got)
+	}
+}
+
+func TestManager_AddFirstForInstallFalseForUpgradeWithOnlyArchivedProjects(t *testing.T) {
+	ctx := context.Background()
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	// A build without markers added and then removed (archived) a project.
+	old := project.NewWithDeps(project.Deps{Store: store})
+	if _, err := old.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
+		t.Fatalf("Add on old build: %v", err)
+	}
+	if _, err := old.Remove(ctx, "ao"); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+
+	sink := &captureSink{}
+	milestones := memMilestones{}
+	m := project.NewWithDeps(project.Deps{Store: store, Telemetry: sink, Milestones: milestones})
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao2")}); err != nil {
+		t.Fatalf("Add after upgrade: %v", err)
+	}
+	var created, legacy int
+	for _, ev := range sink.events {
+		switch ev.Name {
+		case "ao.projects.created":
+			created++
+			if got := ev.Payload["first_for_install"]; got != false {
+				t.Fatalf("first_for_install = %#v, want false with an archived prior project", got)
+			}
+		case "ao.projects.first_added":
+			legacy++
+		}
+	}
+	if created != 1 {
+		t.Fatalf("ao.projects.created count = %d, want 1", created)
+	}
+	// The deprecated event keeps its active-projects behavior.
+	if legacy != 1 {
+		t.Fatalf("first_project_added count = %d, want 1 (no active projects)", legacy)
+	}
+	if !milestones["project_added"] {
+		t.Fatal("marker not claimed")
+	}
+}
+
+func TestManager_InitializeRepositoryCreatesNewProjectFolder(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+
+	newFolder := func(t *testing.T) string {
+		t.Helper()
+		base := t.TempDir()
+		t.Setenv("GIT_CEILING_DIRECTORIES", base)
+		return filepath.Join(base, "ao", "projects", "fresh")
+	}
+
+	t.Run("makes the folder and its parents, then it can be added", func(t *testing.T) {
+		dir := newFolder(t)
+		result, err := m.InitializeRepository(ctx, project.InitializeRepositoryInput{Path: dir, Create: true})
+		if err != nil {
+			t.Fatalf("InitializeRepository: %v", err)
+		}
+		if result.Path != dir {
+			t.Fatalf("Path = %q, want %q", result.Path, dir)
+		}
+		if out, err := exec.Command("git", "-C", dir, "rev-parse", "--verify", "HEAD").CombinedOutput(); err != nil {
+			t.Fatalf("expected initial commit: %v (%s)", err, out)
+		}
+		if _, err := m.Add(ctx, project.AddInput{Path: dir, ProjectID: ptr("fresh")}); err != nil {
+			t.Fatalf("Add after create: %v", err)
+		}
+	})
+
+	t.Run("refuses a folder that already exists and leaves it alone", func(t *testing.T) {
+		dir := isolatedPlainFolder(t)
+		keep := filepath.Join(dir, "keep.txt")
+		if err := os.WriteFile(keep, []byte("mine\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := m.InitializeRepository(ctx, project.InitializeRepositoryInput{Path: dir, Create: true})
+		wantCode(t, err, "PATH_EXISTS")
+		if _, err := os.Stat(keep); err != nil {
+			t.Fatalf("existing file touched: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".git")); !os.IsNotExist(err) {
+			t.Fatalf("existing folder was initialized: %v", err)
+		}
+	})
+
+	t.Run("refuses a path in Orchestrator's state and makes no folders", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("GIT_CEILING_DIRECTORIES", home)
+		_, err := m.InitializeRepository(ctx, project.InitializeRepositoryInput{Path: filepath.Join(home, ".ao", "x", "y"), Create: true})
+		wantCode(t, err, "PROJECT_SETUP_PATH_UNSAFE")
+		if _, statErr := os.Stat(filepath.Join(home, ".ao", "x")); !os.IsNotExist(statErr) {
+			t.Fatalf("parent folder made inside Orchestrator's state: %v", statErr)
+		}
+	})
+
+	t.Run("removes the new folder when setup fails", func(t *testing.T) {
+		dir := newFolder(t)
+		// No git on PATH: git init fails after the folder was made.
+		t.Setenv("PATH", t.TempDir())
+		_, err := m.InitializeRepository(ctx, project.InitializeRepositoryInput{Path: dir, Create: true})
+		if err == nil {
+			t.Fatal("expected failure without git")
+		}
+		if _, statErr := os.Stat(dir); !os.IsNotExist(statErr) {
+			t.Fatalf("new folder left behind after failure: %v", statErr)
+		}
+	})
+}
+
+func TestManager_InitializeRepositoryCreateResumesItsOwnFolder(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	newFolder := func(t *testing.T) string {
+		t.Helper()
+		base := t.TempDir()
+		t.Setenv("GIT_CEILING_DIRECTORIES", base)
+		return filepath.Join(base, "fresh")
+	}
+
+	t.Run("a retry with the same id succeeds on the folder it made", func(t *testing.T) {
+		dir := newFolder(t)
+		in := project.InitializeRepositoryInput{Path: dir, Create: true, CreateID: "req-1"}
+		if _, err := m.InitializeRepository(ctx, in); err != nil {
+			t.Fatalf("first create: %v", err)
+		}
+		// The response was lost; the phone asks again.
+		result, err := m.InitializeRepository(ctx, in)
+		if err != nil {
+			t.Fatalf("retry: %v", err)
+		}
+		if result.Path != dir {
+			t.Fatalf("Path = %q, want %q", result.Path, dir)
+		}
+		out, err := exec.Command("git", "-C", dir, "rev-list", "--count", "HEAD").CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != "1" {
+			t.Fatalf("commits = %q (%v), want 1", out, err)
+		}
+	})
+
+	t.Run("another request's folder is not taken over", func(t *testing.T) {
+		dir := newFolder(t)
+		if _, err := m.InitializeRepository(ctx, project.InitializeRepositoryInput{Path: dir, Create: true, CreateID: "req-a"}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := m.InitializeRepository(ctx, project.InitializeRepositoryInput{Path: dir, Create: true, CreateID: "req-b"})
+		wantCode(t, err, "PATH_EXISTS")
+	})
+
+	t.Run("an existing folder with no id is not taken over", func(t *testing.T) {
+		dir := gitRepo(t)
+		_, err := m.InitializeRepository(ctx, project.InitializeRepositoryInput{Path: dir, Create: true, CreateID: "req-c"})
+		wantCode(t, err, "PATH_EXISTS")
+	})
+
+	t.Run("refuses an id that could reach git as anything but a value", func(t *testing.T) {
+		_, err := m.InitializeRepository(ctx, project.InitializeRepositoryInput{Path: newFolder(t), Create: true, CreateID: "--global"})
+		wantCode(t, err, "INVALID_CREATE_ID")
+	})
+}
+
+func TestUpdateSettingsReturnsCommittedOrchestratorSelection(t *testing.T) {
+	ctx := context.Background()
+	store := sqlitetest.MustOpen(t)
+	now := time.Now().UTC()
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "chat-settings", Path: t.TempDir(), RegisteredAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := store.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "chat-settings", Kind: domain.KindOrchestrator, Harness: domain.HarnessClaudeCode,
+		Mode: domain.SessionModeChat, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conversation, err := store.CreateConversation(ctx, "chat-settings", domain.ConversationScopeProject, "chat-settings", session.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{Model: "committed-chat-model"}, now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := project.New(store).UpdateSettings(ctx, "chat-settings", project.UpdateSettingsInput{
+		DisplayName: "New name",
+		Config:      domain.ProjectConfig{Orchestrator: domain.RoleOverride{Harness: domain.HarnessCodex, AgentConfig: domain.AgentConfig{Model: "stale-model"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Config == nil || got.Config.Orchestrator.Harness != domain.HarnessClaudeCode || got.Config.Orchestrator.AgentConfig.Model != "committed-chat-model" {
+		t.Fatalf("response returned stale selection: %+v", got)
 	}
 }

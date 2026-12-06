@@ -21,6 +21,8 @@ package copilot
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -104,10 +106,11 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		return nil, err
 	}
 
-	cmd = append(cmd, binary)
+	// Keep the release immutable while AO owns refresh and retention.
+	cmd = append(cmd, binary, "--no-auto-update")
 	appendApprovalFlags(&cmd, cfg.Permissions)
 	appendModelFlag(&cmd, cfg.Config)
-	if agentName := copilotAgentName(cfg.SessionID, cfg.SystemPrompt, cfg.SystemPromptFile); agentName != "" {
+	if agentName := copilotAgentName(cfg.WorkspacePath, cfg.SessionID, cfg.SystemPrompt, cfg.SystemPromptFile); agentName != "" {
 		cmd = append(cmd, "--agent="+agentName)
 	}
 	if cfg.Prompt != "" {
@@ -149,13 +152,14 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 		return nil, false, err
 	}
 
-	cmd = append(cmd, binary)
+	// Keep the release immutable while AO owns refresh and retention.
+	cmd = append(cmd, binary, "--no-auto-update")
 	appendApprovalFlags(&cmd, cfg.Permissions)
 	// Deliberately does not forward cfg.Config.Model: --model + --resume
 	// composition is unverified against a real copilot install (see #2895
 	// and appendModelFlag). Pinned by
 	// TestGetRestoreCommandDoesNotForwardModelOverride.
-	if agentName := copilotAgentName(cfg.Session.ID, cfg.SystemPrompt, cfg.SystemPromptFile); agentName != "" {
+	if agentName := copilotAgentName(cfg.Session.WorkspacePath, cfg.Session.ID, cfg.SystemPrompt, cfg.SystemPromptFile); agentName != "" {
 		cmd = append(cmd, "--agent="+agentName)
 	}
 	cmd = append(cmd, "--resume", agentSessionID)
@@ -174,18 +178,25 @@ func (p *Plugin) SessionInfo(ctx context.Context, session ports.SessionRef) (por
 
 // ResolveCopilotBinary returns the path to the copilot binary on this machine,
 // searching PATH then a handful of well-known install locations (npm global,
-// Homebrew, the VS Code extension's bundled CLI). When the resolved path is the
-// npm-loader shim, the platform-native binary is returned instead. This resolver
-// stays hand-rolled (rather than binaryutil.ResolveBinary) because of that
-// native-loader indirection.
+// Homebrew). When the resolved path is the npm-loader shim, the platform-native
+// binary is returned instead. This resolver stays hand-rolled (rather than
+// binaryutil.ResolveBinary) because of that native-loader indirection.
+//
+// VS Code's launcher is never an answer: see isVSCodeCopilotLauncher.
 func ResolveCopilotBinary(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	if managed, ok := binaryutil.ManagedBinary("copilot"); ok {
+		if native := copilotManagedNativeBinary(managed); native != "" {
+			return native, nil
+		}
+		return managed, nil
+	}
 
 	if runtime.GOOS == "windows" {
 		for _, name := range []string{"copilot.cmd", "copilot.exe", "copilot"} {
-			if path, err := exec.LookPath(name); err == nil && path != "" {
+			if path := lookCopilotOnPath(name); path != "" {
 				return path, nil
 			}
 			if err := ctx.Err(); err != nil {
@@ -216,7 +227,7 @@ func ResolveCopilotBinary(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("copilot: %w", ports.ErrAgentBinaryNotFound)
 	}
 
-	if path, err := exec.LookPath("copilot"); err == nil && path != "" {
+	if path := lookCopilotOnPath("copilot"); path != "" {
 		if native := copilotNativeBinaryForLoader(path); native != "" {
 			return native, nil
 		}
@@ -230,7 +241,6 @@ func ResolveCopilotBinary(ctx context.Context) (string, error) {
 			filepath.Join(home, ".npm", "bin", "copilot"),
 			filepath.Join(home, ".local", "bin", "copilot"),
 			filepath.Join(home, ".copilot", "bin", "copilot"),
-			filepath.Join(home, "Library", "Application Support", "Code", "User", "globalStorage", "github.copilot-chat", "copilotCli", "copilot"),
 		)
 		candidates = append(candidates, binaryutil.UnixPackageManagerBinCandidates(home, "copilot")...)
 		nodeManagerCandidates, err := binaryutil.UnixNodeManagerBinCandidates(ctx, home, "copilot")
@@ -241,7 +251,7 @@ func ResolveCopilotBinary(ctx context.Context) (string, error) {
 	}
 
 	for _, candidate := range candidates {
-		if hookutil.IsExecutableFile(candidate) {
+		if hookutil.IsExecutableFile(candidate) && !isVSCodeCopilotLauncher(candidate) {
 			if native := copilotNativeBinaryForLoader(candidate); native != "" {
 				return native, nil
 			}
@@ -255,6 +265,62 @@ func ResolveCopilotBinary(ctx context.Context) (string, error) {
 	return "", fmt.Errorf("copilot: %w", ports.ErrAgentBinaryNotFound)
 }
 
+// copilotManagedNativeBinary is the native binary behind a managed npm copy's
+// loader launcher, reached through current so the path still follows updates.
+func copilotManagedNativeBinary(launcher string) string {
+	current, ok := binaryutil.ManagedCurrentDir(launcher, "copilot")
+	if !ok {
+		return ""
+	}
+	native := copilotNativeBinaryForLoader(launcher)
+	release, err := filepath.EvalSymlinks(current)
+	if native == "" || err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(release, native)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	return filepath.Join(current, rel)
+}
+
+// vsCodeCopilotLauncherScript sits beside the `copilot` launcher VS Code's
+// Copilot Chat extension puts on its terminals' PATH.
+const vsCodeCopilotLauncherScript = "copilotCLIShim.js"
+
+// isVSCodeCopilotLauncher reports whether path is VS Code's launcher, which only
+// forwards to a `copilot` elsewhere on PATH and, with none, stops at "Install
+// GitHub Copilot CLI? [y/N]". It never shows that the CLI is installed.
+func isVSCodeCopilotLauncher(path string) bool {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	_, err := os.Stat(filepath.Join(filepath.Dir(path), vsCodeCopilotLauncherScript))
+	return err == nil
+}
+
+// lookCopilotOnPath is exec.LookPath that passes over VS Code's launcher and
+// keeps searching the rest of PATH for the CLI itself.
+func lookCopilotOnPath(name string) string {
+	path, err := exec.LookPath(name)
+	if err != nil || path == "" {
+		return ""
+	}
+	if !isVSCodeCopilotLauncher(path) {
+		return path
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" {
+			continue
+		}
+		candidate, err := exec.LookPath(filepath.Join(dir, name))
+		if err == nil && candidate != "" && !isVSCodeCopilotLauncher(candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
 func copilotNativeBinaryForLoader(path string) string {
 	if path == "" || runtime.GOOS == "windows" {
 		return ""
@@ -263,15 +329,26 @@ func copilotNativeBinaryForLoader(path string) string {
 	if err != nil || filepath.Base(resolved) != "npm-loader.js" {
 		return ""
 	}
-	platform := runtime.GOOS
-	if platform == "darwin" {
-		platform = "darwin"
-	}
-	native := filepath.Join(filepath.Dir(resolved), "node_modules", ".bin", "copilot-"+platform+"-"+runtime.GOARCH)
-	if hookutil.IsExecutableFile(native) {
-		return native
+	for _, name := range copilotNativeNames(runtime.GOOS, runtime.GOARCH) {
+		native := filepath.Join(filepath.Dir(resolved), "node_modules", ".bin", name)
+		if hookutil.IsExecutableFile(native) {
+			return native
+		}
 	}
 	return ""
+}
+
+// copilotNativeNames are the npm platform binaries the loader may run on
+// goos/goarch. npm names amd64 x64, and musl Linux has its own packages.
+func copilotNativeNames(goos, goarch string) []string {
+	if goarch == "amd64" {
+		goarch = "x64"
+	}
+	names := []string{"copilot-" + goos + "-" + goarch}
+	if goos == "linux" {
+		names = append(names, "copilot-linuxmusl-"+goarch)
+	}
+	return names
 }
 
 func (p *Plugin) copilotBinary(ctx context.Context) (string, error) {
@@ -307,11 +384,37 @@ func copilotSystemPromptText(inline, file string) (string, error) {
 // AgentProfileName is the per-session custom-agent profile AO installs for a
 // session with standing instructions, or "" when there are none. The terminal
 // launch selects it with --agent; Chat selects the same profile over ACP.
-func AgentProfileName(sessionID, systemPrompt, systemPromptFile string) string {
-	return copilotAgentName(sessionID, systemPrompt, systemPromptFile)
+//
+// workspacePath matters: it is how AO notices that a non-AO file already owns
+// the generated name and moves its own profile out of the way.
+func AgentProfileName(workspacePath, sessionID, systemPrompt, systemPromptFile string) string {
+	return copilotAgentName(workspacePath, sessionID, systemPrompt, systemPromptFile)
 }
 
-func copilotAgentName(sessionID, inlinePrompt, promptFile string) string {
+// copilotAgentName resolves the profile name AO both writes and selects. The
+// base name is ao-<session>, but a project can legitimately ship its own agent
+// under exactly that name. Selecting the project's file with --agent would run
+// the user's agent and silently drop AO's role prompt (#6752), so a short
+// workspace digest is appended to move AO's profile out of the way. The
+// resolution is deterministic, so install, launch, restore and Chat all agree.
+//
+// The resolution reads the workspace, so deleting the project's colliding file
+// mid-session moves the name back to the base form; the next restore then falls
+// back to Copilot's default agent rather than AO's stale profile. That is a
+// degradation, not a wrong-agent run, and it only happens when the user removes
+// their own agent file.
+func copilotAgentName(workspacePath, sessionID, inlinePrompt, promptFile string) string {
+	base := copilotAgentBaseName(sessionID, inlinePrompt, promptFile)
+	if base == "" {
+		return ""
+	}
+	if !copilotAgentNameOccupiedByForeignFile(workspacePath, base) {
+		return base
+	}
+	return base + "-" + copilotAgentNameDigest(workspacePath)
+}
+
+func copilotAgentBaseName(sessionID, inlinePrompt, promptFile string) string {
 	if strings.TrimSpace(sessionID) == "" {
 		return ""
 	}
@@ -319,6 +422,32 @@ func copilotAgentName(sessionID, inlinePrompt, promptFile string) string {
 		return ""
 	}
 	return "ao-" + copilotAgentNameReplacer.Replace(strings.TrimSpace(sessionID))
+}
+
+// copilotAgentPath is the workspace path of one custom-agent profile file.
+func copilotAgentPath(workspacePath, agentName string) string {
+	return filepath.Join(workspacePath, copilotAgentsDir, agentName+".agent.md")
+}
+
+// copilotAgentNameOccupiedByForeignFile reports whether a file that AO does not
+// own already sits at the generated profile path.
+func copilotAgentNameOccupiedByForeignFile(workspacePath, agentName string) bool {
+	if strings.TrimSpace(workspacePath) == "" {
+		return false
+	}
+	data, err := os.ReadFile(copilotAgentPath(workspacePath, agentName)) //nolint:gosec // path built from caller-owned workspace dir
+	if err != nil {
+		return false
+	}
+	return !strings.Contains(string(data), hookutil.CopilotAgentProfileSentinel)
+}
+
+// copilotAgentNameDigest disambiguates AO's profile name per workspace. Eight
+// hex characters of a path hash is enough that a project file cannot plausibly
+// occupy the fallback name too.
+func copilotAgentNameDigest(workspacePath string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(workspacePath)))
+	return hex.EncodeToString(sum[:4])
 }
 
 var copilotAgentNameReplacer = strings.NewReplacer(
@@ -377,4 +506,12 @@ func appendModelFlag(cmd *[]string, cfg ports.AgentConfig) {
 	if trimmed := strings.TrimSpace(cfg.Model); trimmed != "" {
 		*cmd = append(*cmd, "--model", trimmed)
 	}
+}
+
+// InvalidateBinaryResolution forgets the cached executable path, so the next
+// launch resolves it again: after AO installs a managed copy, for example.
+func (p *Plugin) InvalidateBinaryResolution() {
+	p.binaryMu.Lock()
+	p.resolvedBinary = ""
+	p.binaryMu.Unlock()
 }

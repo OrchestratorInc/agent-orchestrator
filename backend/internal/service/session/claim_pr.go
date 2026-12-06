@@ -2,7 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -50,7 +50,7 @@ type ClaimPRResult struct {
 func (s *Service) ListPRs(ctx context.Context, id domain.SessionID) ([]domain.PRFacts, error) {
 	_, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("get %s: %w", id, err)
+		return nil, errors.Errorf("get %s: %w", id, err)
 	}
 	if !ok {
 		return nil, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -62,7 +62,7 @@ func (s *Service) ListPRs(ctx context.Context, id domain.SessionID) ([]domain.PR
 func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, opts ClaimPROptions) (ClaimPRResult, error) {
 	rec, ok, err := s.store.GetSession(ctx, id)
 	if err != nil {
-		return ClaimPRResult{}, fmt.Errorf("get %s: %w", id, err)
+		return ClaimPRResult{}, errors.Errorf("get %s: %w", id, err)
 	}
 	if !ok {
 		return ClaimPRResult{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
@@ -70,31 +70,53 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	if rec.IsTerminated {
 		return ClaimPRResult{}, sessionmanagerAPIError("SESSION_TERMINATED", "Session is terminated")
 	}
-	if rec.Kind == domain.KindOrchestrator {
+	if rec.Kind == domain.KindOrchestrator || rec.Kind == domain.KindBot {
 		return ClaimPRResult{}, ErrSessionNotClaimable
 	}
 	if strings.TrimSpace(rec.Metadata.WorkspacePath) == "" {
 		return ClaimPRResult{}, ErrSessionNoWorkspace
 	}
-	project, ok, err := s.store.GetProject(ctx, string(rec.ProjectID))
-	if err != nil {
-		return ClaimPRResult{}, fmt.Errorf("project %s: %w", rec.ProjectID, err)
+	var claimOrigin string
+	var requireRepository func(prURL string) error
+	if isBotWorker(rec) {
+		// A bot's worker has no project: it claims PRs on the bot repos it
+		// works in.
+		origins, err := s.botWorkerOrigins(ctx, rec)
+		if err != nil {
+			return ClaimPRResult{}, err
+		}
+		if len(origins) == 0 {
+			return ClaimPRResult{}, ErrSessionNotClaimable
+		}
+		if len(origins) == 1 {
+			claimOrigin = origins[0]
+		}
+		requireRepository = func(prURL string) error { return s.requireBotPRRepository(ctx, origins, prURL) }
+	} else {
+		project, ok, err := s.store.GetProject(ctx, string(rec.ProjectID))
+		if err != nil {
+			return ClaimPRResult{}, errors.Errorf("project %s: %w", rec.ProjectID, err)
+		}
+		if !ok {
+			return ClaimPRResult{}, apierr.Invalid("PROJECT_NOT_RESOLVABLE", "Project is not registered or has no repo — register it with `ao project add`", nil)
+		}
+		if project.Kind.WithDefault() == domain.ProjectKindScratch {
+			return ClaimPRResult{}, ErrSessionNotClaimable
+		}
+		if err := project.Config.ValidateCanonicalRepository(project.RepoOriginURL); err != nil {
+			return ClaimPRResult{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
+		}
+		claimOrigin = firstNonEmpty(project.Config.CanonicalRepoURL, project.RepoOriginURL)
+		requireRepository = func(prURL string) error { return s.requireProjectPRRepository(ctx, project, prURL) }
 	}
-	if !ok {
-		return ClaimPRResult{}, apierr.Invalid("PROJECT_NOT_RESOLVABLE", "Project is not registered or has no repo — register it with `ao project add`", nil)
-	}
-	if project.Kind.WithDefault() == domain.ProjectKindScratch {
-		return ClaimPRResult{}, ErrSessionNotClaimable
-	}
-	if err := project.Config.ValidateCanonicalRepository(project.RepoOriginURL); err != nil {
-		return ClaimPRResult{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
-	}
-	claimOrigin := firstNonEmpty(project.Config.CanonicalRepoURL, project.RepoOriginURL)
 	prURL, number, err := normalizePRRef(ref, claimOrigin)
 	if err != nil {
+		if _, numErr := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(ref), "#")); numErr == nil && claimOrigin == "" && isBotWorker(rec) {
+			return ClaimPRResult{}, apierr.Invalid("PR_REF_NEEDS_URL", "This worker works in several repos; pass the full PR URL", nil)
+		}
 		return ClaimPRResult{}, err
 	}
-	if err := s.requireProjectPRRepository(ctx, project, prURL); err != nil {
+	if err := requireRepository(prURL); err != nil {
 		return ClaimPRResult{}, err
 	}
 	if s.scm == nil || s.prClaimer == nil {
@@ -107,6 +129,7 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	refSpec := ports.SCMPRRef{Repo: repo, Number: number, URL: prURL}
 	obs, err := s.fetchClaimObservation(ctx, refSpec)
 	if err != nil {
+		s.recordClaimed(ctx, id, domain.PullRequest{URL: prURL, Number: number}, actionStatusForError(err), err)
 		return ClaimPRResult{}, err
 	}
 	if obs.PR.Number == 0 {
@@ -119,17 +142,27 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	// first marking the PR ready for review. Only terminal states are rejected;
 	// the draft fact itself is preserved on the persisted PR row below.
 	if obs.PR.Merged || obs.PR.Closed {
+		s.recordClaimed(ctx, id, domain.PullRequest{URL: prURL, Number: number, Title: obs.PR.Title}, domain.ActivityStatusFailed, ErrPRNotOpen)
 		return ClaimPRResult{}, ErrPRNotOpen
 	}
 	reviewMode, err := s.enrichClaimReviews(ctx, refSpec, &obs)
 	if err != nil {
+		s.recordClaimed(ctx, id, domain.PullRequest{URL: prURL, Number: number, Title: obs.PR.Title}, actionStatusForError(err), err)
 		return ClaimPRResult{}, err
 	}
 	now := s.clock().UTC()
 	pr, checks, reviews, threads, comments := claimRowsFromSCM(id, obs, reviewMode, now, rec)
 	outcome, err := s.prClaimer.ClaimPR(ctx, pr, checks, reviews, threads, comments, reviewMode, opts.AllowTakeover)
 	if err != nil {
+		s.recordClaimed(ctx, id, pr, actionStatusForError(err), err)
 		return ClaimPRResult{}, err
+	}
+	s.recordClaimed(ctx, id, pr, domain.ActivityStatusCompleted, nil)
+	// The PR has changed hands: tell the previous owner now, so a later read
+	// failing doesn't leave it acting on a PR it no longer owns.
+	tookOver := outcome.PreviousOwner != "" && outcome.PreviousOwner != id
+	if tookOver && s.prMoved != nil && !outcome.OwnerTerminated {
+		s.prMoved(context.WithoutCancel(ctx), outcome.PreviousOwner, id, pr)
 	}
 	// Reconcile immediately rather than waiting for the artifact-output
 	// poller's next tick: a session that already produced artifacts must move
@@ -150,7 +183,7 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 	// false and have CLI output report that the workspace was unchanged, without
 	// assuming the session was already on the PR branch.
 	res := ClaimPRResult{PRs: prs, BranchChanged: false, DonorWasTerminated: outcome.OwnerTerminated}
-	if outcome.PreviousOwner != "" && outcome.PreviousOwner != id {
+	if tookOver {
 		res.TakenOverFrom = []domain.SessionID{outcome.PreviousOwner}
 	}
 	return res, nil
@@ -161,12 +194,15 @@ func (s *Service) requireProjectPRRepository(ctx context.Context, project domain
 	if originErr == nil || (project.Config.CanonicalRepoURL != "" && requireSameRepo(prURL, project.Config.CanonicalRepoURL) == nil) {
 		return nil
 	}
+	if s.sameRenamedGitHubRepo(ctx, prURL, project.RepoOriginURL) {
+		return nil
+	}
 	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
 		return originErr
 	}
 	repos, err := s.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
-		return fmt.Errorf("list workspace repositories for project %s: %w", project.ID, err)
+		return errors.Errorf("list workspace repositories for project %s: %w", project.ID, err)
 	}
 	for _, repo := range repos {
 		// A workspace root and local-only children may have no SCM identity.
@@ -179,13 +215,42 @@ func (s *Service) requireProjectPRRepository(ctx context.Context, project domain
 	return ErrProjectMismatch
 }
 
+// sameRenamedGitHubRepo reports whether GitHub resolves the github.com origin
+// and the PR's repository to the same repository id, as it does after the
+// origin's owner or name was renamed or transferred. The PR is on the very
+// repository the origin's git remote already reaches through GitHub's
+// redirect, so this grants no trust beyond the origin itself. Any lookup
+// failure, other host, or different id keeps the mismatch.
+func (s *Service) sameRenamedGitHubRepo(ctx context.Context, prURL, origin string) bool {
+	if s.githubRepos == nil {
+		return false
+	}
+	prHost, prOwner, prRepo, _, err := parsePRURL(prURL)
+	if err != nil || !strings.EqualFold(prHost, "github.com") {
+		return false
+	}
+	originID, err := domain.ParseRepositoryIdentity(strings.TrimSpace(origin))
+	if err != nil || originID.Host != "github.com" {
+		return false
+	}
+	fromOrigin, err := s.githubRepos.ResolveGitHubRepository(ctx, originID.Namespace, originID.Name)
+	if err != nil || fromOrigin.ID == 0 {
+		return false
+	}
+	fromPR, err := s.githubRepos.ResolveGitHubRepository(ctx, prOwner, prRepo)
+	if err != nil {
+		return false
+	}
+	return fromPR.ID == fromOrigin.ID
+}
+
 func (s *Service) fetchClaimObservation(ctx context.Context, ref ports.SCMPRRef) (ports.SCMObservation, error) {
 	batch, err := s.scm.FetchPullRequests(ctx, []ports.SCMPRRef{ref})
 	if err != nil {
 		if errors.Is(err, ports.ErrSCMNotFound) {
 			return ports.SCMObservation{}, ErrPRNotFound
 		}
-		return ports.SCMObservation{}, fmt.Errorf("%w: %w", ErrSCMUnavailable, err)
+		return ports.SCMObservation{}, errors.Errorf("%w: %w", ErrSCMUnavailable, err)
 	}
 	if len(batch) == 0 {
 		return ports.SCMObservation{}, ErrPRNotFound
@@ -275,6 +340,8 @@ func claimRowsFromSCM(sessionID domain.SessionID, obs ports.SCMObservation, revi
 		Repo:                     obs.Repo,
 		SourceBranch:             obs.PR.SourceBranch,
 		TargetBranch:             obs.PR.TargetBranch,
+		HeadFromFork:             obs.PR.HeadFromFork,
+		HeadIsDefaultBranch:      obs.PR.HeadIsDefaultBranch,
 		HeadSHA:                  obs.PR.HeadSHA,
 		Title:                    obs.PR.Title,
 		Additions:                obs.PR.Additions,
@@ -288,6 +355,8 @@ func claimRowsFromSCM(sessionID domain.SessionID, obs ports.SCMObservation, revi
 		ProviderMergeable:        obs.PR.ProviderMergeable,
 		ProviderMergeStateStatus: obs.PR.ProviderMergeStateStatus,
 		HTMLURL:                  obs.PR.HTMLURL,
+		MergeQueueRequired:       obs.PR.MergeQueueRequired,
+		MergeQueue:               obs.PR.MergeQueue,
 		CreatedAtProvider:        obs.PR.CreatedAtProvider,
 		UpdatedAtProvider:        obs.PR.UpdatedAtProvider,
 		MergedAtProvider:         obs.PR.MergedAtProvider,
@@ -326,9 +395,9 @@ func claimRowsFromSCM(sessionID domain.SessionID, obs ports.SCMObservation, revi
 	}
 	comments := make([]domain.PullRequestComment, 0, commentCount)
 	for _, th := range obs.Review.Threads {
-		threads = append(threads, domain.PullRequestReviewThread{ThreadID: th.ID, Path: th.Path, Line: th.Line, Resolved: th.Resolved, IsBot: th.IsBot, UpdatedAt: now})
+		threads = append(threads, domain.PullRequestReviewThread{ThreadID: th.ID, Path: th.Path, Line: th.Line, Side: th.Side, Resolved: th.Resolved, IsBot: th.IsBot, UpdatedAt: now})
 		for _, c := range th.Comments {
-			comments = append(comments, domain.PullRequestComment{ThreadID: th.ID, ReviewID: c.ReviewID, ID: c.ID, Author: c.Author, File: th.Path, Line: th.Line, Body: c.Body, URL: c.URL, Resolved: th.Resolved, IsBot: c.IsBot, CreatedAt: now, AutoInjectReview: sessionRecord.AutoInjectReview})
+			comments = append(comments, domain.PullRequestComment{ThreadID: th.ID, ReviewID: c.ReviewID, ID: c.ID, Author: c.Author, File: th.Path, Line: th.Line, Body: c.Body, URL: c.URL, Resolved: th.Resolved, IsBot: c.IsBot, CreatedAt: commentCreatedAt(c.CreatedAt, now), AutoInjectReview: sessionRecord.AutoInjectReview})
 		}
 	}
 	return pr, checks, reviews, threads, comments
@@ -514,4 +583,169 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// commentCreatedAt prefers the provider's comment timestamp and falls back to
+// the observation time for providers that do not report one.
+func commentCreatedAt(provider, observed time.Time) time.Time {
+	if !provider.IsZero() {
+		return provider
+	}
+	return observed
+}
+
+// branchPRLister lists a repository's open PRs from one branch, filtered by
+// the provider. The production SCM provider implements it; it stays optional
+// so claim-only fakes keep working.
+type branchPRLister interface {
+	ListOpenPRsByBranch(ctx context.Context, repo ports.SCMRepo, branch string) ([]ports.SCMPRObservation, error)
+}
+
+// BranchPRs are the open PRs from a session's branch, split by who opened
+// them.
+type BranchPRs struct {
+	// Own are the PRs opened by the account AO is signed in with.
+	Own []string
+	// OtherAuthor are the PRs another account opened on the same branch. AO
+	// never attaches them on its own, the same rule the SCM observer follows.
+	OtherAuthor []string
+}
+
+// FindBranchPRs returns the web URLs of open PRs whose source branch is the
+// session's branch, so a caller can attach a PR the SCM observer has not
+// discovered yet. It looks in the project's canonical/origin repository and,
+// for a workspace project, in every registered child repository, the same
+// repositories ClaimPR accepts. PRs from forks are skipped, and PRs another
+// account opened are returned apart from the signed-in account's own. It
+// returns nothing when the session has no branch or the provider cannot list;
+// a repository whose provider does not support branch listing is skipped.
+func (s *Service) FindBranchPRs(ctx context.Context, id domain.SessionID) (BranchPRs, error) {
+	rec, ok, err := s.store.GetSession(ctx, id)
+	if err != nil {
+		return BranchPRs{}, errors.Errorf("get %s: %w", id, err)
+	}
+	if !ok {
+		return BranchPRs{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	branch := strings.TrimSpace(rec.Metadata.Branch)
+	lister, canList := s.scm.(branchPRLister)
+	if branch == "" || !canList {
+		return BranchPRs{}, nil
+	}
+	var repos []ports.SCMRepo
+	if isBotWorker(rec) {
+		origins, err := s.botWorkerOrigins(ctx, rec)
+		if err != nil {
+			return BranchPRs{}, err
+		}
+		repos = s.parseSCMRepos(origins)
+	} else {
+		project, ok, err := s.store.GetProject(ctx, string(rec.ProjectID))
+		if err != nil {
+			return BranchPRs{}, errors.Errorf("project %s: %w", rec.ProjectID, err)
+		}
+		if !ok {
+			return BranchPRs{}, nil
+		}
+		if repos, err = s.branchPRRepos(ctx, project); err != nil {
+			return BranchPRs{}, err
+		}
+	}
+	var found BranchPRs
+	seen := map[string]bool{}
+	identities := map[string]ports.SCMIdentity{}
+	for _, repo := range repos {
+		pulls, err := lister.ListOpenPRsByBranch(ctx, repo, branch)
+		if errors.Is(err, ports.ErrSCMUnsupported) {
+			continue
+		}
+		if err != nil {
+			return BranchPRs{}, errors.Errorf("list open PRs for %s/%s: %w", repo.Owner, repo.Name, err)
+		}
+		for _, pr := range pulls {
+			if pr.SourceBranch != branch || pr.Merged || pr.Closed {
+				continue
+			}
+			if pr.HeadRepo != "" && pr.BaseRepo != "" && !strings.EqualFold(pr.HeadRepo, pr.BaseRepo) {
+				continue
+			}
+			prURL := firstNonEmpty(pr.HTMLURL, pr.URL)
+			if prURL == "" || seen[prURL] {
+				continue
+			}
+			seen[prURL] = true
+			identity, err := s.branchPRIdentity(ctx, identities, repo, prURL)
+			if err != nil {
+				return BranchPRs{}, err
+			}
+			if identity.Authored(pr.Author) {
+				found.Own = append(found.Own, prURL)
+			} else {
+				found.OtherAuthor = append(found.OtherAuthor, prURL)
+			}
+		}
+	}
+	return found, nil
+}
+
+// branchPRIdentity resolves the signed-in account for repo's provider and host
+// once per lookup. Without a person's account AO cannot tell whether prURL is
+// the session's own PR, so the lookup fails rather than guess.
+func (s *Service) branchPRIdentity(ctx context.Context, cache map[string]ports.SCMIdentity, repo ports.SCMRepo, prURL string) (ports.SCMIdentity, error) {
+	key := strings.ToLower(repo.Provider + "|" + repo.Host)
+	if identity, ok := cache[key]; ok {
+		return identity, nil
+	}
+	resolver, ok := s.scm.(ports.ScopedIdentityResolver)
+	if !ok {
+		return ports.SCMIdentity{}, errors.Errorf("cannot check who opened %s: the %s provider does not report the signed-in account", prURL, repo.Provider)
+	}
+	identity, err := resolver.AuthenticatedIdentityForProvider(ctx, repo.Provider, repo.Host)
+	if err != nil {
+		return ports.SCMIdentity{}, errors.Errorf("cannot check who opened %s: resolve the signed-in %s account: %w", prURL, repo.Provider, err)
+	}
+	if !identity.Human || strings.TrimSpace(identity.Login) == "" {
+		return ports.SCMIdentity{}, errors.Errorf("cannot check who opened %s: the signed-in %s account is not a user account", prURL, repo.Provider)
+	}
+	cache[key] = identity
+	return identity, nil
+}
+
+// branchPRRepos lists the repositories a session's PR can live in: the
+// canonical/origin repository and, for a workspace project, each registered
+// child repository with a parseable origin.
+func (s *Service) branchPRRepos(ctx context.Context, project domain.ProjectRecord) ([]ports.SCMRepo, error) {
+	origins := []string{firstNonEmpty(project.Config.CanonicalRepoURL, project.RepoOriginURL)}
+	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
+		return s.parseSCMRepos(origins), nil
+	}
+	children, err := s.store.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil {
+		return nil, errors.Errorf("list workspace repositories for project %s: %w", project.ID, err)
+	}
+	for _, child := range children {
+		if strings.TrimSpace(child.RepoOriginURL) != "" {
+			origins = append(origins, child.RepoOriginURL)
+		}
+	}
+	return s.parseSCMRepos(origins), nil
+}
+
+// parseSCMRepos parses each origin the SCM provider supports, once each.
+func (s *Service) parseSCMRepos(origins []string) []ports.SCMRepo {
+	var repos []ports.SCMRepo
+	seen := map[string]bool{}
+	for _, origin := range origins {
+		repo, ok := s.scm.ParseRepository(origin)
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(repo.Provider + "|" + repo.Host + "|" + repo.Repo)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		repos = append(repos, repo)
+	}
+	return repos
 }

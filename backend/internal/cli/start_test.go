@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/daemonmeta"
 )
 
 // writeMarker writes a ~/.ao/app-state.json marker pointing at appPath into the
@@ -290,6 +292,12 @@ func TestRegisterLinuxProtocolHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := string(entry)
+	if !strings.Contains(content, "\nName=Orchestrator\n") {
+		t.Fatalf("desktop entry does not use the visible app name:\n%s", content)
+	}
+	if !strings.Contains(content, "\nNoDisplay=true\n") {
+		t.Fatalf("protocol handler must stay hidden from app menus:\n%s", content)
+	}
 	if !strings.Contains(content, `Exec="/tmp/Agent Orchestrator 100%%.AppImage" %u`) {
 		t.Fatalf("desktop entry does not safely target AppImage:\n%s", content)
 	}
@@ -319,7 +327,7 @@ func TestOpenApp_ArgConstruction(t *testing.T) {
 		},
 	}.withDefaults()}
 
-	opened, err := c.openApp(context.Background(), "/Applications/Agent Orchestrator.app")
+	opened, err := c.openApp(context.Background(), "/Applications/Agent Orchestrator.app", "npm-bootstrap")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,6 +340,15 @@ func TestOpenApp_ArgConstruction(t *testing.T) {
 	wantArgs := []string{"/Applications/Agent Orchestrator.app", "--args", "--installed-via=npm-bootstrap"}
 	if !reflect.DeepEqual(gotArgs, wantArgs) {
 		t.Fatalf("args = %v, want %v", gotArgs, wantArgs)
+	}
+
+	// An app that was already installed is opened without an install source,
+	// so it records the one it detects (brew-cask, dmg) instead of npm.
+	if _, err := c.openApp(context.Background(), "/Applications/Agent Orchestrator.app", ""); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/Applications/Agent Orchestrator.app"}; !reflect.DeepEqual(gotArgs, want) {
+		t.Fatalf("args without install source = %v, want %v", gotArgs, want)
 	}
 }
 
@@ -348,7 +365,7 @@ func TestOpenApp_DetachedSpawnOnWinLinux(t *testing.T) {
 	}.withDefaults()}
 
 	appPath := "/some/agent-orchestrator.AppImage"
-	opened, err := c.openApp(context.Background(), appPath)
+	opened, err := c.openApp(context.Background(), appPath, "npm-bootstrap")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +389,7 @@ func TestOpenApp_SpawnFailureFallsBackToManual(t *testing.T) {
 		StartProcess: func(processStartConfig) error { return os.ErrNotExist },
 	}.withDefaults()}
 
-	opened, err := c.openApp(context.Background(), "/some/app")
+	opened, err := c.openApp(context.Background(), "/some/app", "")
 	if err != nil {
 		t.Fatalf("openApp should swallow spawn errors, got %v", err)
 	}
@@ -522,4 +539,271 @@ func swapScanLocations(fn func() []string) func() {
 	orig := appScanLocations
 	appScanLocations = fn
 	return func() { appScanLocations = orig }
+}
+
+func TestCLIInstallKindForPath(t *testing.T) {
+	for _, tc := range []struct {
+		path, want string
+	}{
+		{"/usr/local/lib/node_modules/@aoagents/ao/bin/ao", "npm"},
+		{"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao", "app"},
+		{`C:\Users\me\AppData\Local\Programs\Agent Orchestrator\resources\daemon\ao.exe`, "app"},
+		{"/usr/lib/agent-orchestrator/resources/daemon/ao", "app"},
+		{"/home/me/go/bin/ao", ""},
+	} {
+		if got := cliInstallKindForPath(tc.path); got != tc.want {
+			t.Errorf("cliInstallKindForPath(%q) = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+}
+
+// The "npm `ao` is just its launcher" notice is only true for the npm package.
+func TestPrintDeprecationNoticeMatchesInstallSource(t *testing.T) {
+	c := &commandContext{}
+	var npm, app bytes.Buffer
+	c.printDeprecationNotice(&npm, "npm")
+	c.printDeprecationNotice(&app, "app")
+	if !strings.Contains(npm.String(), "npm `ao` is just its launcher") {
+		t.Fatalf("npm notice = %q", npm.String())
+	}
+	if strings.Contains(app.String(), "npm") || !strings.Contains(app.String(), "runs the daemon this `ao` talks to") {
+		t.Fatalf("app-bundled notice = %q", app.String())
+	}
+}
+
+// startClock advances only when the code under test sleeps, so a readiness
+// wait with a 30 s budget finishes instantly.
+type startClock struct{ now time.Time }
+
+func (f *startClock) Now() time.Time        { return f.now }
+func (f *startClock) Sleep(d time.Duration) { f.now = f.now.Add(d) }
+
+func TestWaitForDaemonReady(t *testing.T) {
+	t.Run("stopped daemon is reported after the budget", func(t *testing.T) {
+		setConfigEnv(t)
+		clock := &startClock{now: time.Unix(1000, 0)}
+		c := &commandContext{deps: Deps{Now: clock.Now, Sleep: clock.Sleep}.withDefaults()}
+		st := c.waitForDaemonReady(context.Background(), 3*time.Second)
+		if st.State != stateStopped {
+			t.Fatalf("state = %q, want stopped", st.State)
+		}
+		if waited := clock.now.Sub(time.Unix(1000, 0)); waited < 3*time.Second {
+			t.Fatalf("gave up after %s, want the full budget", waited)
+		}
+		var out bytes.Buffer
+		printStartDaemonStatus(&out, st, 3*time.Second)
+		for _, want := range []string{"The app is open, but its daemon is not ready after 3s (stopped)", "`ao status`", "`ao doctor`"} {
+			if !strings.Contains(out.String(), want) {
+				t.Fatalf("not-ready message missing %q:\n%s", want, out.String())
+			}
+		}
+	})
+	t.Run("ready daemon returns at once", func(t *testing.T) {
+		cfg := setConfigEnv(t)
+		newFakeDaemon(t, cfg, daemonmeta.ServiceName, hiddenDaemonPID, http.StatusOK)
+		clock := &startClock{now: time.Unix(1000, 0)}
+		c := &commandContext{deps: Deps{
+			Now: clock.Now, Sleep: clock.Sleep, HTTPClient: &http.Client{},
+			ProcessAlive: func(int) bool { return true },
+		}.withDefaults()}
+		st := c.waitForDaemonReady(context.Background(), 30*time.Second)
+		if st.State != stateReady {
+			t.Fatalf("state = %q (%s), want ready", st.State, st.Error)
+		}
+		if !clock.now.Equal(time.Unix(1000, 0)) {
+			t.Fatalf("slept %s before a ready daemon", clock.now.Sub(time.Unix(1000, 0)))
+		}
+		var out bytes.Buffer
+		printStartDaemonStatus(&out, st, 30*time.Second)
+		if !strings.Contains(out.String(), "Orchestrator is running; its daemon is ready on port") {
+			t.Fatalf("ready message = %q", out.String())
+		}
+	})
+}
+
+// An installed app opened through the app-bundled `ao` (the Homebrew cask's)
+// must not be told it came from npm: no npm notice, no --installed-via flag,
+// and the daemon's state is reported.
+func TestRunStart_InstalledAppFromBundledCLI(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("exercises the darwin `open` path")
+	}
+	setConfigEnv(t)
+	bundle := makeBundle(t, appBundleName)
+	t.Cleanup(swapPreferredAppPath(func() string { return bundle }))
+	t.Cleanup(swapScanLocations(func() []string { return nil }))
+	var openArgs []string
+	clock := &startClock{now: time.Unix(1000, 0)}
+	out, errOut, err := executeCLI(t, Deps{
+		Executable: func() (string, error) {
+			return "/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao", nil
+		},
+		CommandOutput: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name == "open" {
+				openArgs = args
+			}
+			return nil, nil
+		},
+		Now: clock.Now, Sleep: clock.Sleep,
+	}, "start")
+	if err != nil {
+		t.Fatalf("start failed: %v\nstderr=%s", err, errOut)
+	}
+	if !reflect.DeepEqual(openArgs, []string{bundle}) {
+		t.Fatalf("open args = %v, want just the bundle", openArgs)
+	}
+	if strings.Contains(out, "npm") {
+		t.Fatalf("app-bundled ao printed the npm notice:\n%s", out)
+	}
+	if !strings.Contains(out, "its daemon is not ready after 30s (stopped)") {
+		t.Fatalf("stopped daemon not reported with the time waited:\n%s", out)
+	}
+
+	out, _, err = executeCLI(t, Deps{
+		CommandOutput: func(context.Context, string, ...string) ([]byte, error) { return nil, nil },
+		Now:           clock.Now, Sleep: clock.Sleep,
+	}, "start", "--json", "--no-wait")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, `"daemon"`) || !strings.Contains(out, `"opened": true`) {
+		t.Fatalf("--no-wait --json = %s", out)
+	}
+}
+
+// A launch that failed must not claim the app was opened; the manual-open
+// path is printed instead.
+func TestRunStart_FailedLaunchDoesNotSayOpened(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("a failed detached launch reports not-opened only on linux/windows")
+	}
+	setConfigEnv(t)
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	bundle := makeBundle(t, "agent-orchestrator.AppImage")
+	t.Cleanup(swapPreferredAppPath(func() string { return bundle }))
+	t.Cleanup(swapScanLocations(func() []string { return nil }))
+	out, errOut, err := executeCLI(t, Deps{
+		Executable: func() (string, error) { return "/usr/lib/agent-orchestrator/resources/daemon/ao", nil },
+		CommandOutput: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if len(args) > 0 && args[0] == "query" {
+				return []byte(linuxDesktopEntryName + "\n"), nil
+			}
+			return nil, nil
+		},
+		StartProcess: func(processStartConfig) error { return os.ErrPermission },
+	}, "start")
+	if err != nil {
+		t.Fatalf("start failed: %v\nstderr=%s", err, errOut)
+	}
+	if strings.Contains(out, "Opened the Orchestrator desktop app") || !strings.Contains(out, "Could not open the app automatically") {
+		t.Fatalf("failed launch output = %q", out)
+	}
+}
+
+// A wait the caller cancelled (Ctrl-C from a wrapper, a timeout) says nothing
+// about the daemon, so `ao start` must not claim it waited the full budget.
+func TestRunStart_CancelledWaitPrintsNoDaemonVerdict(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("exercises the darwin `open` path")
+	}
+	setConfigEnv(t)
+	bundle := makeBundle(t, appBundleName)
+	t.Cleanup(swapPreferredAppPath(func() string { return bundle }))
+	t.Cleanup(swapScanLocations(func() []string { return nil }))
+	clock := &startClock{now: time.Unix(1000, 0)}
+	var out, errOut bytes.Buffer
+	cmd := NewRootCommand(Deps{
+		Out: &out, Err: &errOut,
+		CommandOutput: func(context.Context, string, ...string) ([]byte, error) { return nil, nil },
+		Now:           clock.Now, Sleep: clock.Sleep,
+	})
+	cmd.SetArgs([]string{"start"})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		t.Fatalf("start failed: %v\nstderr=%s", err, errOut.String())
+	}
+	if strings.Contains(out.String(), "not ready after") || strings.Contains(out.String(), "is ready on port") {
+		t.Fatalf("cancelled wait printed a daemon verdict:\n%s", out.String())
+	}
+	if waited := clock.now.Sub(time.Unix(1000, 0)); waited >= startDaemonWait {
+		t.Fatalf("cancelled wait still ran the full budget (%s)", waited)
+	}
+
+	// --json leaves the daemon fields out too, instead of reporting the last
+	// probe of a wait nobody finished.
+	out.Reset()
+	cmd = NewRootCommand(Deps{
+		Out: &out, Err: &errOut,
+		CommandOutput: func(context.Context, string, ...string) ([]byte, error) { return nil, nil },
+		Now:           clock.Now, Sleep: clock.Sleep,
+	})
+	cmd.SetArgs([]string{"start", "--json"})
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		t.Fatalf("start --json failed: %v\nstderr=%s", err, errOut.String())
+	}
+	if strings.Contains(out.String(), `"daemon"`) || strings.Contains(out.String(), `"daemonError"`) || !strings.Contains(out.String(), `"opened": true`) {
+		t.Fatalf("cancelled --json wait = %s", out.String())
+	}
+}
+
+// A first launch can fail after `ao start` downloaded the app. The next run
+// finds that copy (not fetched this time) and must still record npm-bootstrap,
+// or the app would detect and record the bare dmg/AppImage instead.
+func TestDownloadedByStart(t *testing.T) {
+	setConfigEnv(t)
+	stateDir, err := aoStateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{filepath.Join(stateDir, "staging", appBundleName), runtime.GOOS != "windows"},
+		{filepath.Join(stateDir, "agent-orchestrator.AppImage"), runtime.GOOS != "windows"},
+		{stateDir, false},
+		{stateDir + "-other/" + appBundleName, false},
+		{filepath.Join(filepath.Dir(stateDir), appBundleName), false},
+		{"/Applications/" + appBundleName, false},
+		{"", false},
+	} {
+		if got := downloadedByStart(tc.path); got != tc.want {
+			t.Errorf("downloadedByStart(%q) = %t, want %t", tc.path, got, tc.want)
+		}
+	}
+}
+
+func TestRunStart_RecordsNpmBootstrapForAnEarlierDownload(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("exercises the darwin `open` path")
+	}
+	setConfigEnv(t)
+	stateDir, err := aoStateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(stateDir, "staging", appBundleName)
+	if err := os.MkdirAll(bundle, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(swapPreferredAppPath(func() string { return bundle }))
+	t.Cleanup(swapScanLocations(func() []string { return nil }))
+	var openArgs []string
+	clock := &startClock{now: time.Unix(1000, 0)}
+	_, errOut, err := executeCLI(t, Deps{
+		CommandOutput: func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name == "open" {
+				openArgs = args
+			}
+			return nil, nil
+		},
+		Now: clock.Now, Sleep: clock.Sleep,
+	}, "start", "--no-wait")
+	if err != nil {
+		t.Fatalf("start failed: %v\nstderr=%s", err, errOut)
+	}
+	if want := []string{bundle, "--args", "--installed-via=npm-bootstrap"}; !reflect.DeepEqual(openArgs, want) {
+		t.Fatalf("open args = %v, want %v", openArgs, want)
+	}
 }

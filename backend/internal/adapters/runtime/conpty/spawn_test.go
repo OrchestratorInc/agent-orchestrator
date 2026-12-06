@@ -347,7 +347,7 @@ func TestInteractiveTerminalEnvRemovesConfiguredNames(t *testing.T) {
 // hostOptionsEqual compares HostOptions field-wise: the struct holds a slice,
 // so == panics on it since EnvRemove was added.
 func hostOptionsEqual(a, b HostOptions) bool {
-	return a.StartOnAttach == b.StartOnAttach && a.LazySurface == b.LazySurface && slices.Equal(a.EnvRemove, b.EnvRemove)
+	return a.StartOnAttach == b.StartOnAttach && a.LazySurface == b.LazySurface && slices.Equal(a.EnvRemove, b.EnvRemove) && a.ReplayFile == b.ReplayFile && a.OutputLines == b.OutputLines
 }
 
 func TestCreatePassesHostOptionsToSpawner(t *testing.T) {
@@ -360,12 +360,12 @@ func TestCreatePassesHostOptionsToSpawner(t *testing.T) {
 	}})
 	_, err := runtime.Create(context.Background(), ports.RuntimeConfig{
 		SessionID: "shellterm-deferred", WorkspacePath: t.TempDir(), Argv: []string{"/bin/zsh"},
-		StartOnAttach: true, LazyStyledOutput: true,
+		StartOnAttach: true, LazyStyledOutput: true, ReplayFile: "/tmp/saved", OutputLines: 5000,
 	})
 	if !errors.Is(err, spawnErr) {
 		t.Fatalf("Create error = %v, want spawner error", err)
 	}
-	if want := (HostOptions{StartOnAttach: true, LazySurface: true}); !hostOptionsEqual(got, want) {
+	if want := (HostOptions{StartOnAttach: true, LazySurface: true, ReplayFile: "/tmp/saved", OutputLines: 5000}); !hostOptionsEqual(got, want) {
 		t.Fatalf("spawner options = %+v, want %+v", got, want)
 	}
 }

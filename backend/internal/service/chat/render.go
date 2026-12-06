@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -18,6 +17,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -50,7 +51,8 @@ var ErrRenderNotFound = errors.New("render not found")
 
 var (
 	// renderMeasureWidths are the reader widths a published page is measured
-	// at, T3 Code's set; each frame opens at the height for its own width.
+	// at, from a small phone to a wide window; each frame opens at the height
+	// for its own width.
 	renderMeasureWidths = []int{320, 375, 430, 520, 640, 728, 860, 1000, 1144}
 	// renderMeasureTimeout is how long publishing waits for heights before it
 	// publishes without them. A variable so tests can shorten it.
@@ -95,11 +97,11 @@ func (s *Service) PublishRender(ctx context.Context, id domain.SessionID, in Ren
 	}
 	switch {
 	case strings.TrimSpace(in.HTML) == "":
-		return RenderResult{}, fmt.Errorf("%w: the page is empty", ErrRenderInvalid)
+		return RenderResult{}, errors.Errorf("%w: the page is empty", ErrRenderInvalid)
 	case len(in.HTML) > maxRenderHTMLBytes:
-		return RenderResult{}, fmt.Errorf("%w: the page is %d bytes; the limit is %d", ErrRenderInvalid, len(in.HTML), maxRenderHTMLBytes)
+		return RenderResult{}, errors.Errorf("%w: the page is %d bytes; the limit is %d", ErrRenderInvalid, len(in.HTML), maxRenderHTMLBytes)
 	case title == "":
-		return RenderResult{}, fmt.Errorf("%w: a title is required", ErrRenderInvalid)
+		return RenderResult{}, errors.Errorf("%w: a title is required", ErrRenderInvalid)
 	case s.renders == nil:
 		return RenderResult{}, errors.New("render storage is not configured")
 	}
@@ -112,7 +114,7 @@ func (s *Service) PublishRender(ctx context.Context, id domain.SessionID, in Ren
 	}
 	renderID := renderIDFor(controller.renderNetwork(), s.newID())
 	if err := s.renders.PutRender(ctx, id, renderID, []byte(in.HTML)); err != nil {
-		return RenderResult{}, fmt.Errorf("store render: %w", err)
+		return RenderResult{}, errors.Errorf("store render: %w", err)
 	}
 	path := "/api/v1/sessions/" + url.PathEscape(string(id)) + "/renders/" + url.PathEscape(renderID)
 	height := cmp.Or(in.Height, defaultRenderHeight)
@@ -186,7 +188,7 @@ func renderArtifactStem(title string) string {
 func (s *Service) SaveRenderAsArtifact(ctx context.Context, id domain.SessionID, renderID, title string) (RenderArtifact, error) {
 	title = strings.TrimSpace(title)
 	if n := len([]rune(title)); n == 0 || n > maxRenderTitleRunes {
-		return RenderArtifact{}, fmt.Errorf("%w: the title must be 1-%d characters", ErrRenderInvalid, maxRenderTitleRunes)
+		return RenderArtifact{}, errors.Errorf("%w: the title must be 1-%d characters", ErrRenderInvalid, maxRenderTitleRunes)
 	}
 	if s.renders == nil {
 		return RenderArtifact{}, errors.New("render storage is not configured")
@@ -200,12 +202,12 @@ func (s *Service) SaveRenderAsArtifact(ctx context.Context, id domain.SessionID,
 		return RenderArtifact{}, ErrRenderNotFound
 	}
 	if err != nil {
-		return RenderArtifact{}, fmt.Errorf("open render: %w", err)
+		return RenderArtifact{}, errors.Errorf("open render: %w", err)
 	}
 	stored, err := io.ReadAll(io.LimitReader(file, maxRenderHTMLBytes))
 	_ = file.Close()
 	if err != nil {
-		return RenderArtifact{}, fmt.Errorf("read render: %w", err)
+		return RenderArtifact{}, errors.Errorf("read render: %w", err)
 	}
 	dir := record.Metadata.ArtifactDir
 	if dir == "" {
@@ -215,11 +217,11 @@ func (s *Service) SaveRenderAsArtifact(ctx context.Context, id domain.SessionID,
 		return RenderArtifact{}, errors.New("the session has no artifact directory")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return RenderArtifact{}, fmt.Errorf("create artifact directory: %w", err)
+		return RenderArtifact{}, errors.Errorf("create artifact directory: %w", err)
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return RenderArtifact{}, fmt.Errorf("open artifact directory: %w", err)
+		return RenderArtifact{}, errors.Errorf("open artifact directory: %w", err)
 	}
 	defer func() { _ = root.Close() }()
 	doc := renderpage.Document(stored)
@@ -238,7 +240,7 @@ func (s *Service) SaveRenderAsArtifact(ctx context.Context, id domain.SessionID,
 			continue
 		}
 		if err != nil {
-			return RenderArtifact{}, fmt.Errorf("save render artifact: %w", err)
+			return RenderArtifact{}, errors.Errorf("save render artifact: %w", err)
 		}
 		_, err = f.Write(doc)
 		if closeErr := f.Close(); err == nil {
@@ -246,7 +248,7 @@ func (s *Service) SaveRenderAsArtifact(ctx context.Context, id domain.SessionID,
 		}
 		if err != nil {
 			_ = root.Remove(name)
-			return RenderArtifact{}, fmt.Errorf("save render artifact: %w", err)
+			return RenderArtifact{}, errors.Errorf("save render artifact: %w", err)
 		}
 		if s.reconcileOutput != nil {
 			if err := s.reconcileOutput(ctx, id); err != nil {
@@ -255,7 +257,7 @@ func (s *Service) SaveRenderAsArtifact(ctx context.Context, id domain.SessionID,
 		}
 		return artifact, nil
 	}
-	return RenderArtifact{}, fmt.Errorf("save render artifact: %s and the next %d names are taken", stem+".html", maxRenderArtifactNames-1)
+	return RenderArtifact{}, errors.Errorf("save render artifact: %s and the next %d names are taken", stem+".html", maxRenderArtifactNames-1)
 }
 
 // sameRenderArtifact reports whether name in root is a regular file holding
@@ -327,22 +329,22 @@ func readRenderHeights(value any) ([][2]int, error) {
 	// trip through the typed result turns them into ints.
 	encoded, err := json.Marshal(value)
 	if err != nil {
-		return nil, fmt.Errorf("encode render measure result: %w", err)
+		return nil, errors.Errorf("encode render measure result: %w", err)
 	}
 	var result struct {
 		Heights [][2]int `json:"heights"`
 	}
 	if err := json.Unmarshal(encoded, &result); err != nil {
-		return nil, fmt.Errorf("unreadable render measure result: %w", err)
+		return nil, errors.Errorf("unreadable render measure result: %w", err)
 	}
 	heights := result.Heights
 	if len(heights) != len(renderMeasureWidths) {
-		return nil, fmt.Errorf("render measure returned %d heights for %d widths", len(heights), len(renderMeasureWidths))
+		return nil, errors.Errorf("render measure returned %d heights for %d widths", len(heights), len(renderMeasureWidths))
 	}
 	slices.SortFunc(heights, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
 	for i, pair := range heights {
 		if pair[0] != renderMeasureWidths[i] || pair[1] < 1 || pair[1] > maxRenderHeight {
-			return nil, fmt.Errorf("render measure returned %v for the widths %v", heights, renderMeasureWidths)
+			return nil, errors.Errorf("render measure returned %v for the widths %v", heights, renderMeasureWidths)
 		}
 	}
 	return heights, nil
@@ -360,7 +362,7 @@ func (c *Controller) recordRender(ctx context.Context, renderID, title string, h
 	}
 	activityID := c.newID()
 	if err := c.upsertRender(ctx, providerTurnID, activityID, renderID, title, height, heights, path); err != nil {
-		return "", "", fmt.Errorf("record render on turn %s: %w", providerTurnID, err)
+		return "", "", errors.Errorf("record render on turn %s: %w", providerTurnID, err)
 	}
 	return activityID, providerTurnID, nil
 }
@@ -375,7 +377,7 @@ func (c *Controller) upsertRender(ctx context.Context, providerTurnID, activityI
 	}
 	detail, err := json.Marshal(map[string]any{"event": "render", "render": render})
 	if err != nil {
-		return fmt.Errorf("encode render detail: %w", err)
+		return errors.Errorf("encode render detail: %w", err)
 	}
 	return c.store.UpsertActivity(ctx, c.conversation.ID, providerTurnID, domain.ConversationActivity{
 		ID:             activityID,
@@ -388,7 +390,7 @@ func (c *Controller) upsertRender(ctx context.Context, providerTurnID, activityI
 }
 
 // ErrRenderCheckUnavailable reports that no desktop app is connected to load the page.
-var ErrRenderCheckUnavailable = errors.New("render check needs the AO desktop app")
+var ErrRenderCheckUnavailable = errors.New("render check needs the Orchestrator desktop app")
 
 // RenderCheck asks the desktop app to load a render URL in a hidden view. The
 // daemon wires it to the browser-runtime broker.
@@ -502,11 +504,11 @@ func (s *Service) CheckRender(ctx context.Context, id domain.SessionID, in Rende
 	}
 	switch {
 	case strings.TrimSpace(in.HTML) == "":
-		return RenderCheckResult{}, fmt.Errorf("%w: the page is empty", ErrRenderInvalid)
+		return RenderCheckResult{}, errors.Errorf("%w: the page is empty", ErrRenderInvalid)
 	case len(in.HTML) > maxRenderHTMLBytes:
-		return RenderCheckResult{}, fmt.Errorf("%w: the page is %d bytes; the limit is %d", ErrRenderInvalid, len(in.HTML), maxRenderHTMLBytes)
+		return RenderCheckResult{}, errors.Errorf("%w: the page is %d bytes; the limit is %d", ErrRenderInvalid, len(in.HTML), maxRenderHTMLBytes)
 	case width < minRenderCheckWidth || width > maxRenderCheckWidth:
-		return RenderCheckResult{}, fmt.Errorf("%w: width must be %d-%d", ErrRenderInvalid, minRenderCheckWidth, maxRenderCheckWidth)
+		return RenderCheckResult{}, errors.Errorf("%w: width must be %d-%d", ErrRenderInvalid, minRenderCheckWidth, maxRenderCheckWidth)
 	case s.renders == nil || s.renderCheck == nil:
 		return RenderCheckResult{}, ErrRenderCheckUnavailable
 	}
@@ -520,7 +522,7 @@ func (s *Service) CheckRender(ctx context.Context, id domain.SessionID, in Rende
 	}
 	renderID := renderIDFor(network, "check-"+s.newID())
 	if err := s.renders.PutRender(ctx, id, renderID, []byte(in.HTML)); err != nil {
-		return RenderCheckResult{}, fmt.Errorf("store render check: %w", err)
+		return RenderCheckResult{}, errors.Errorf("store render check: %w", err)
 	}
 	defer func() {
 		if err := s.renders.RemoveRender(context.WithoutCancel(ctx), id, renderID); err != nil {
@@ -537,11 +539,11 @@ func (s *Service) CheckRender(ctx context.Context, id domain.SessionID, in Rende
 	// trip through the typed result turns them into ints.
 	encoded, err := json.Marshal(value)
 	if err != nil {
-		return RenderCheckResult{}, fmt.Errorf("encode render check result: %w", err)
+		return RenderCheckResult{}, errors.Errorf("encode render check result: %w", err)
 	}
 	var result RenderCheckResult
 	if err := json.Unmarshal(encoded, &result); err != nil {
-		return RenderCheckResult{}, fmt.Errorf("desktop app returned an unreadable render check: %w", err)
+		return RenderCheckResult{}, errors.Errorf("desktop app returned an unreadable render check: %w", err)
 	}
 	if result.PNG == "" {
 		return RenderCheckResult{}, errors.New("desktop app returned a render check with no screenshot")

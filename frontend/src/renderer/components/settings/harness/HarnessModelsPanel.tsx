@@ -1,13 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, LoaderCircle, Search } from "@/components/app-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { setAgentEndpoint, useRefreshAfterEndpointChange, type AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
 import { agentModelsQueryOptions } from "../../../hooks/useAgentModelsQuery";
 import { useSettings, useUpdateHarnessDefault } from "../../../hooks/useSettings";
-import { agentModelDisplayLabel, isConcreteModelID, splitClaudeModels } from "../../../lib/agent-model-choices";
+import { acceptsLocalModelID, agentModelDisplayLabel, isConcreteModelID, splitClaudeModels } from "../../../lib/agent-model-choices";
 import { agentLabel, type AgentId } from "../../../lib/agent-options";
 import { LOCAL_HOST } from "../../../lib/hosts";
 import { groupModelProviders } from "../../../lib/model-providers";
+import { collapseModelVariants, listsModelVariants } from "../../../lib/model-variants";
 import { cn } from "../../../lib/utils";
 import { Button } from "../../ui/button";
 import { Switch } from "../../ui/switch";
@@ -24,18 +26,23 @@ export const MULTI_PROVIDER_HARNESSES = new Set<string>([
 	"continue", "goose", "vibe", "cline", "autohand", "qwen", "fx",
 ]);
 
-/** The harness catalog, browsed by provider. */
-export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onOpenAccount }: {
+/** The harness catalog, browsed by provider. With a custom endpoint saved,
+ * the catalog is the endpoint's own model list, and any model in it can be
+ * made the default every session of the harness starts with. */
+export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onOpenAccount, customEndpoint }: {
 	agentId: AgentId;
 	hostId?: string;
 	installed: boolean;
 	needsLogin: boolean;
 	onOpenAccount: () => void;
+	customEndpoint?: AgentEndpointStatus;
 }) {
 	const { i18n, t } = useTranslation();
 	const options = agentModelsQueryOptions(agentId, "", hostId, true);
 	const loginBlocksCatalog = needsLogin && !MULTI_PROVIDER_HARNESSES.has(agentId);
-	const catalog = useQuery({ ...options, enabled: installed && !loginBlocksCatalog });
+	// The saved catalog lists without waiting on readiness; only its refresh
+	// (refreshModelsOnOpen) and the daemon's discovery wait for readiness.
+	const catalog = useQuery(options);
 	const [page, setPage] = useState(0);
 	const [modelSearch, setModelSearch] = useState("");
 	const scope = `${hostId ?? LOCAL_HOST}:${agentId}`;
@@ -82,31 +89,57 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 				if (queuedSaves.current === 0) setDisabledDraft(undefined);
 			});
 	};
+	// The endpoint's default model is saved with the endpoint, so changing it
+	// reuses the saved URL and key; the daemon keeps the auth style that works.
+	const refreshEndpoint = useRefreshAfterEndpointChange(hostId);
+	const endpointDefaults = Boolean(customEndpoint?.configured && !customEndpoint.error && customEndpoint.supportsModel && customEndpoint.baseUrl);
+	const [defaultChange, setDefaultChange] = useState<{ scope: string; id?: string; error?: string }>();
+	const pendingDefault = defaultChange?.scope === scope ? defaultChange.id : undefined;
+	const defaultError = defaultChange?.scope === scope ? defaultChange.error : undefined;
+	const makeDefault = async (id: string) => {
+		if (!customEndpoint?.baseUrl || pendingDefault) return;
+		setDefaultChange({ scope, id });
+		try {
+			await setAgentEndpoint(agentId, { baseUrl: customEndpoint.baseUrl, model: id }, hostId);
+			await refreshEndpoint(agentId);
+			setDefaultChange(undefined);
+		} catch (cause) {
+			setDefaultChange({ scope, error: cause instanceof Error ? cause.message : t("settings.harness.models.makeDefaultFailed") });
+		}
+	};
 	const initialModel = allModels?.find((model) => model.isDefault);
 	const initialProviderID = initialModel ? initialModel.provider?.trim() ?? "" : undefined;
 	const initialProvider = providers.find((provider) => provider.id === initialProviderID) ?? providers[0];
 	const selectedProvider = (providerChoice?.scope === scope ? providers.find((provider) => provider.id === providerChoice.id) : undefined) ?? initialProvider;
 	useEffect(() => { setPage(0); setModelSearch(""); }, [scope, selectedProvider?.id]);
 	const agent = agentLabel(agentId);
-	if (!installed || loginBlocksCatalog) {
+	// Readiness explains an empty list; a saved list still shows while it runs.
+	if ((!installed || loginBlocksCatalog) && !catalog.data?.models?.length) {
 		return <div className="space-y-3">
 			<div className="flex flex-col items-center gap-3 px-3 py-8 text-center">
 			<p className="text-sm text-settings-muted">{t(installed ? "settings.harness.models.needsLogin" : "settings.harness.models.notInstalled", { agent })}</p>
-			<Button type="button" size="sm" variant="outline" onClick={onOpenAccount}>{t("settings.harness.tabAccount")}</Button>
+			<Button type="button" size="sm" variant="secondary" onClick={onOpenAccount}>{t("settings.harness.tabAccount")}</Button>
 		</div></div>;
 	}
 	const data = catalog.data;
+	const acceptsDirectModel = acceptsLocalModelID(agentId, data);
 	// Claude uses the New Task family order, with older models included in the same paginated list.
 	const catalogModels = (showProviders ? selectedProvider?.models : allModels) ?? [];
 	const claude = agentId === "claude-code" ? splitClaudeModels(catalogModels.filter((model) => isConcreteModelID(model.id))) : undefined;
-	const providerModels = claude ? [...claude.current, ...claude.other] : catalogModels;
+	// Cursor lists one id per model setting; each model shows once and switches all its variants.
+	const families = listsModelVariants(agentId) ? collapseModelVariants(catalogModels.filter((model) => isConcreteModelID(model.id))) : undefined;
+	const familyIds = new Map(families?.map((family) => [family.id, family.variants.map((variant) => variant.id)]));
+	const idsOf = (id: string) => familyIds.get(id) ?? [id];
+	const providerModels = families
+		? families.map((family) => ({ ...catalogModels.find((model) => model.id === family.defaultVariant.id)!, id: family.id, label: family.label, efforts: family.efforts }))
+		: claude ? [...claude.current, ...claude.other] : catalogModels;
 	const normalizedModelSearch = modelSearch.trim().toLocaleLowerCase();
 	const models = normalizedModelSearch
 		? providerModels.filter((model) => `${model.label} ${model.id}`.toLocaleLowerCase().includes(normalizedModelSearch))
 		: providerModels;
 	const switchableModels = models.filter((model) => isConcreteModelID(model.id));
 	// Enable all and Disable all cover every provider's models, or only the search results.
-	const bulkModelIds = normalizedModelSearch ? switchableModels.map((model) => model.id) : allModelIds;
+	const bulkModelIds = normalizedModelSearch ? switchableModels.flatMap((model) => idsOf(model.id)) : allModelIds;
 	const bulkModelIdSet = new Set(bulkModelIds);
 	// Pickers need at least one model, so Disable all keeps one on when nothing it leaves
 	// alone is: the one already on in view, else the default.
@@ -115,6 +148,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		: (switchableModels.find((model) => model.isDefault && isModelEnabled(model.id))
 			?? switchableModels.find((model) => isModelEnabled(model.id))
 			?? switchableModels.find((model) => model.isDefault) ?? switchableModels[0])?.id;
+	const keptOnId = keptOnDisable && idsOf(keptOnDisable)[0];
 	const pageCount = Math.max(1, Math.ceil(models.length / MODELS_PAGE_SIZE));
 	const currentPage = Math.min(page, pageCount - 1);
 	const pageStart = currentPage * MODELS_PAGE_SIZE;
@@ -154,18 +188,21 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		</div> : null}
 		<div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
 			<h3 className="text-xs font-medium leading-4 text-settings-muted">{t("settings.harness.models.title")}</h3>
-			{allModelIds.length ? <span className="text-xs tabular-nums text-settings-muted">{t("settings.harness.models.enabledSummary", { enabled: enabledCount, total: allModelIds.length })}</span> : null}
+			{allModelIds.length ? <span className="text-xs tabular-nums text-settings-muted">{t("settings.harness.models.enabledSummary", families
+				? { enabled: families.filter((family) => idsOf(family.id).some(isModelEnabled)).length, total: families.length }
+				: { enabled: enabledCount, total: allModelIds.length })}</span> : null}
 			{bulkModelIds.length > 1 ? <span className="ml-auto flex items-center gap-1">
-				<Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-caption"
+				<Button type="button" size="xs" variant="ghost"
 					disabled={bulkModelIds.every(isModelEnabled)}
 					onClick={() => setModelsEnabled(bulkModelIds, true)}>{t("settings.harness.models.enableAll")}</Button>
-				<Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-caption"
-					disabled={!bulkModelIds.some((id) => id !== keptOnDisable && isModelEnabled(id))}
-					onClick={() => setModelsEnabled(bulkModelIds, false, keptOnDisable)}>{t("settings.harness.models.disableAll")}</Button>
+				<Button type="button" size="xs" variant="ghost"
+					disabled={!bulkModelIds.some((id) => id !== keptOnId && isModelEnabled(id))}
+					onClick={() => setModelsEnabled(bulkModelIds, false, keptOnId)}>{t("settings.harness.models.disableAll")}</Button>
 			</span> : null}
 		</div>
 		{disabledModelsError ? <p role="alert" className="text-xs text-error">{disabledModelsError}</p> : null}
-		{providerModels.length > MODELS_PAGE_SIZE ? <label className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-2.5">
+		{defaultError ? <p role="alert" className="text-xs text-error">{defaultError}</p> : null}
+		{providerModels.length > MODELS_PAGE_SIZE ? <label data-field="search" className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) px-2.5">
 			<Search aria-hidden="true" className="size-3.5 shrink-0 text-settings-muted" />
 			<input type="search" aria-label={t("settings.models.searchAria", { label: t("settings.harness.models.title").toLocaleLowerCase() })}
 				className="min-w-0 flex-1 bg-transparent text-sm text-settings-label outline-none placeholder:text-settings-muted"
@@ -173,7 +210,7 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 		</label> : null}
 		{error ? <p role="alert" className="text-xs text-error">{error}</p> : null}
 		{catalog.isPending ? null
-			: !models.length ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t(normalizedModelSearch ? "settings.options.noMatches" : "settings.harness.models.empty")}</p>
+			: !models.length ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t(normalizedModelSearch ? "settings.options.noMatches" : acceptsDirectModel ? "settings.harness.models.directEntry" : "settings.harness.models.empty", { agent })}</p>
 			: <ul className={cn(HARNESS_CARD_CLASS, "settings-thin-scrollbar min-h-0 flex-initial overflow-y-auto overscroll-contain")} tabIndex={0} aria-label={t("settings.harness.models.title")}>
 				{visibleModels.map((model) => <li key={model.id} className={cn(HARNESS_CARD_ROW_CLASS, "shrink-0 gap-4")}>
 					<span className="min-w-0 flex-1">
@@ -186,14 +223,22 @@ export function HarnessModelsPanel({ agentId, hostId, installed, needsLogin, onO
 							{model.contextWindow ? <span>{t("settings.harness.models.context")}: {new Intl.NumberFormat(i18n.resolvedLanguage).format(model.contextWindow)}</span> : null}
 						</span> : null}
 					</span>
+					{endpointDefaults && !model.isDefault && isConcreteModelID(model.id) && idsOf(model.id).some(isModelEnabled) ? <Button type="button" size="xs" variant="ghost"
+						className="shrink-0"
+						aria-label={t("settings.harness.models.makeDefaultFor", { model: agentModelDisplayLabel(agentId, model.label) })}
+						disabled={Boolean(pendingDefault)}
+						onClick={() => void makeDefault(model.id)}>
+						{pendingDefault === model.id ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
+						{t("settings.harness.models.makeDefault")}
+					</Button> : null}
 					{model.efforts?.length ? <span className="shrink-0 text-right text-xs text-settings-muted">
 						{t("settings.harness.models.efforts", { levels: model.efforts.join(" · ") })}
 					</span> : null}
 					{isConcreteModelID(model.id) ? <Switch
 						aria-label={t("settings.harness.models.toggleModel", { model: agentModelDisplayLabel(agentId, model.label) })}
-						checked={isModelEnabled(model.id)}
-						disabled={isModelEnabled(model.id) && enabledCount <= 1}
-						onCheckedChange={(on) => setModelsEnabled([model.id], on)}
+						checked={idsOf(model.id).some(isModelEnabled)}
+						disabled={idsOf(model.id).some(isModelEnabled) && enabledCount <= idsOf(model.id).filter(isModelEnabled).length}
+						onCheckedChange={(on) => setModelsEnabled(idsOf(model.id), on)}
 					/> : null}
 				</li>)}
 			</ul>}
