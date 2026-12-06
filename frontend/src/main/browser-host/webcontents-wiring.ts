@@ -251,6 +251,7 @@ export function wireAutomationEvents(
   entry: BrowserEntry,
 ): void {
   contents.debugger?.on("message", (_event, method, params) => {
+    entry.onPageEvent?.(method, params as Record<string, unknown>);
     handleNetworkDebuggerEvent(
       entry,
       method,
