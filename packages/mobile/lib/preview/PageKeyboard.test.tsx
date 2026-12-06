@@ -5,6 +5,7 @@ import type { BrowserCommand, BrowserControl, FocusedEditable } from "../browser
 const mounts = vi.hoisted(() => ({ count: 0 }));
 
 const renders = vi.hoisted(() => ({ values: [] as Array<{ label?: string; value?: string }> }));
+const keyboard = vi.hoisted(() => ({ visible: true }));
 
 vi.mock("react-native", async () => {
 	const React = await import("react");
@@ -19,7 +20,10 @@ vi.mock("react-native", async () => {
 });
 vi.mock("react-native-keyboard-controller", async () => {
 	const React = await import("react");
-	return { KeyboardStickyView: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("KeyboardStickyView", props, children) };
+	return {
+		KeyboardStickyView: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("KeyboardStickyView", props, children),
+		useKeyboardState: (select: (state: { isVisible: boolean }) => unknown) => select({ isVisible: keyboard.visible }),
+	};
 });
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, name) => `theme.${String(name)}` });
@@ -37,8 +41,9 @@ let screen: ReactTestRenderer;
 let sent: BrowserCommand[];
 let typing: PageTyping;
 
+const notices: string[] = [];
 function render(focused: FocusedEditable, control: BrowserControl = "human") {
-	const element = <PageKeyboard typing={typing} focused={focused} control={control} connection={1} openRequest={0} />;
+	const element = <PageKeyboard typing={typing} focused={focused} control={control} connection={1} openRequest={0} onNotice={(text) => notices.push(text)} />;
 	act(() => { if (screen) screen.update(element); else screen = create(element); });
 }
 const field = () => screen.root.findAll((node) => (node.type as unknown) === "TextInput")[0];
@@ -157,15 +162,34 @@ describe("PageKeyboard", () => {
 
 	// Found in review: with the desktop in use, the phone kept a keyboard open
 	// whose every key was refused, and said nothing.
-	it("says who has the page when the phone doesn't, with no keyboard to type into", () => {
+	// Found on a Pixel in review: a bar saying so stayed pinned over the
+	// browser toolbar, with no keyboard under it, until Done.
+	it("says who has the page in a passing notice, with no keyboard and no bar left behind", () => {
 		setup();
+		notices.length = 0;
 		render({ kind: "text", value: "" }, "desktop");
 		expect(field()).toBeUndefined();
-		const text = () => screen.root.findAll((node) => (node.type as unknown) === "Text").map((node) => node.props.children).join(" ");
-		expect(text()).toContain("The desktop is using this page");
+		expect(screen.root.findAll((node) => (node.type as unknown) === "KeyboardStickyView")).toHaveLength(0);
+		expect(notices).toEqual(["The desktop is using this page."]);
+		// Said once, not on every render.
+		render({ kind: "text", value: "x" }, "desktop");
+		expect(notices).toHaveLength(1);
 		render({ kind: "text", value: "" }, "agent");
-		expect(text()).toContain("The agent is using this page");
+		expect(notices).toEqual(["The desktop is using this page.", "The agent is using this page."]);
 		render({ kind: "text", value: "" }, "human");
 		expect(field()).toBeDefined();
+	});
+
+	it("shows the typing bar only while the keyboard is up", () => {
+		setup();
+		keyboard.visible = false;
+		render({ kind: "text", value: "" });
+		const bar = () => screen.root.findAll((node) => (node.type as unknown) === "KeyboardStickyView");
+		// The field stays, so a tap on the page's field opens the keyboard again.
+		expect(field()).toBeDefined();
+		expect(bar()).toHaveLength(0);
+		keyboard.visible = true;
+		render({ kind: "text", value: "" });
+		expect(bar()).toHaveLength(1);
 	});
 });

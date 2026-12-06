@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
-import { KeyboardStickyView } from "react-native-keyboard-controller";
+import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
 import type { BrowserControl, FocusedEditable } from "../browserTransport";
 import { textSelectionColors } from "../textSelection";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
@@ -17,6 +17,8 @@ export type PageKeyboardProps = {
 	connection: number;
 	/** Changes with each tap on the page, which opens a dismissed keyboard again. */
 	openRequest: number;
+	/** Says something in passing, above the browser's toolbar: who has the page now. */
+	onNotice?(text: string): void;
 };
 
 const FIELD_NAMES: Record<NonNullable<FocusedEditable>["kind"], string> = {
@@ -36,7 +38,7 @@ const FIELD_NAMES: Record<NonNullable<FocusedEditable>["kind"], string> = {
  * whose changes are typed into the page, with a bar above the keyboard to put
  * it away. What is typed is never logged or shown, a password least of all.
  */
-export function PageKeyboard({ typing, focused, control, connection, openRequest }: PageKeyboardProps) {
+export function PageKeyboard({ typing, focused, control, connection, openRequest, onNotice }: PageKeyboardProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const styles = useThemedStyles(makeStyles);
@@ -66,20 +68,20 @@ export function PageKeyboard({ typing, focused, control, connection, openRequest
 		setDismissed(false);
 		input.current?.focus();
 	}, [openRequest]);
-
-	if (!focused || dismissed) return null;
-	// Someone else has the page: say who, rather than a keyboard whose keys
-	// the desktop would refuse.
+	// The bar sits on the keyboard: with the keyboard gone (Enter, or someone
+	// else took the page), it must not stay over the browser's toolbar.
+	const keyboardShown = useKeyboardState((state) => state.isVisible);
+	// Someone else has the page while one of its fields has focus: said once,
+	// in passing, rather than a keyboard whose keys the desktop would refuse.
 	const holder = control === "desktop" ? "desktop" : control === "agent" ? "agent" : null;
-	if (holder) {
-		return <KeyboardStickyView style={styles.sticky}>
-			<View style={styles.bar}>
-				<Text style={styles.label} numberOfLines={1}>{`The ${holder} is using this page`}</Text>
-				<Button title="Done" variant="ghost" onPress={() => setDismissed(true)} />
-			</View>
-		</KeyboardStickyView>;
-	}
-	if (!canType(focused, control)) return null;
+	const latestNotice = useRef(onNotice);
+	latestNotice.current = onNotice;
+	const hasField = focused !== null;
+	useEffect(() => {
+		if (holder && hasField) latestNotice.current?.(`The ${holder} is using this page.`);
+	}, [holder, hasField]);
+
+	if (!focused || dismissed || holder || !canType(focused, control)) return null;
 	const traits = keyboardTraits(focused.kind);
 	const field = FIELD_NAMES[focused.kind];
 	return <>
@@ -102,12 +104,12 @@ export function PageKeyboard({ typing, focused, control, connection, openRequest
 			accessibilityLabel={`Desktop page ${field}`}
 			style={styles.hidden}
 		/>
-		<KeyboardStickyView style={styles.sticky}>
+		{keyboardShown ? <KeyboardStickyView style={styles.sticky}>
 			<View style={styles.bar}>
 				<Text style={styles.label} numberOfLines={1}>Typing into the page's {field}</Text>
 				<Button title="Done" variant="ghost" onPress={() => { input.current?.blur(); setDismissed(true); }} />
 			</View>
-		</KeyboardStickyView>
+		</KeyboardStickyView> : null}
 	</>;
 }
 
