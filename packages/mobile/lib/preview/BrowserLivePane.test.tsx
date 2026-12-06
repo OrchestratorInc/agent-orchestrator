@@ -331,6 +331,15 @@ describe("live browser states", () => {
 		await open();
 		await act(async () => client().handlers.onNotice!("The connection dropped before a.png reached the page. Pick it again.", { lasting: true }));
 		expect(nodes("ToastHost")[0].props.toast.current).toMatchObject({ text: "The connection dropped before a.png reached the page. Pick it again.", persistent: true, tone: "warning" });
+		// Still there after a while: it waits to be closed.
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+		expect(nodes("ToastHost")[0].props.toast.current?.persistent).toBe(true);
+		// A new file chooser or another page means it no longer applies.
+		await act(async () => client().handlers.onDialog!({ kind: "filechooser", multiple: false, accept: "", folder: false } as BrowserDialog));
+		expect(nodes("ToastHost")[0].props.toast.current).toBeUndefined();
+		await act(async () => client().handlers.onNotice!("Pick it again.", { lasting: true }));
+		await open({ ...page, url: "http://localhost:3000/next" });
+		expect(nodes("ToastHost")[0].props.toast.current).toBeUndefined();
 		await act(async () => client().handlers.onNotice!("Saved."));
 		expect(nodes("ToastHost")[0].props.toast.current).toMatchObject({ text: "Saved.", duration: "short", persistent: false });
 	});

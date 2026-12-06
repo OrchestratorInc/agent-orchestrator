@@ -98,6 +98,14 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const reduceMotion = useReducedMotion();
 	const toast = useToast();
 	const showNotice = toast.show;
+	// A notice the person must act on ("Pick it again") stays until they close
+	// it, or until it no longer applies: a new file chooser, or another page.
+	const toastRef = useRef(toast);
+	toastRef.current = toast;
+	const clearActNotice = useCallback(() => {
+		const shown = toastRef.current.current;
+		if (shown?.persistent) toastRef.current.hide(shown.id);
+	}, []);
 	const client = useRef<BrowserStreamSupervisor | null>(null);
 	// Where this session's stream last opened. After the app moves to another
 	// of the host's addresses, that address saying "sharing is off" is not the
@@ -237,6 +245,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			},
 			onDialog: (dialog) => {
 				if (disposed) return;
+				if (dialog.kind === "filechooser") clearActNotice();
 				pickingRef.current = dialog.kind === "filechooser" ? dialog : null;
 				pendingRef.current = null;
 				// Now, not on the next render: an answer finishing first must see it.
@@ -282,9 +291,16 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			supervisor.stop();
 			if (client.current === supervisor) client.current = null;
 		};
-	}, [attempt, away, localConfig, onDisabled, rejection, sessionID, showNotice, transport]);
+	}, [attempt, away, clearActNotice, localConfig, onDisabled, rejection, sessionID, showNotice, transport]);
 
 	// The bar is titled with the desktop's page while one is showing.
+	const noticeURL = page?.url;
+	const noticePage = useRef(noticeURL);
+	useEffect(() => {
+		if (noticePage.current === noticeURL) return;
+		noticePage.current = noticeURL;
+		if (noticeURL) clearActNotice();
+	}, [clearActNotice, noticeURL]);
 	const pageTitle = status === "open" && page?.url ? page.title.trim() || undefined : undefined;
 	useEffect(() => {
 		onTitle?.(pageTitle);
