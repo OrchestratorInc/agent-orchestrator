@@ -338,11 +338,26 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 		return sessionResponse{}, err
 	}
 	dto := res.Session.dto(c.cloud.orgID)
-	query := url.Values{"before": {cloudMaxSequence}, "limit": {"1"},
+	query := url.Values{"before": {cloudMaxSequence}, "limit": {"20"},
 		"types": {"chat.turn_started,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_requested"}}
-	var page cloudEventPage
-	if c.cloudCall(ctx, http.MethodGet, rel+"/chat-events?"+query.Encode(), nil, "", &page) == nil && len(page.Events) > 0 {
-		dto.Activity.LastActivityAt = page.Events[len(page.Events)-1].CreatedAt
+	for {
+		var page cloudEventPage
+		if c.cloudCall(ctx, http.MethodGet, rel+"/chat-events?"+query.Encode(), nil, "", &page) != nil || len(page.Events) == 0 || page.NextBefore <= 0 && page.HasMore {
+			break
+		}
+		for _, e := range slices.Backward(page.Events) {
+			if !e.withdrawn() {
+				dto.Activity.LastActivityAt = e.CreatedAt
+				if e.Type == "chat.turn_aborted" && dto.Mode == "chat" {
+					dto.LastTurnError = cmp.Or(e.payload().Error, "unknown error")
+				}
+				return sessionResponse{Session: dto}, nil
+			}
+		}
+		if sent, _ := strconv.ParseInt(query.Get("before"), 10, 64); !page.HasOlder || page.NextBefore >= sent {
+			break
+		}
+		query.Set("before", strconv.FormatInt(page.NextBefore, 10))
 	}
 	return sessionResponse{Session: dto}, nil
 }

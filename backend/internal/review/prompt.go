@@ -83,6 +83,14 @@ If a heredoc command fails because the shell cannot create a temp file for the h
 		}
 		const pipe = "' | base64 --decode | "
 		return "printf '%s' '<base64 of review JSON>" + pipe + target, "printf '%s' '<base64 of review Markdown>" + pipe + ao, "Encode each UTF-8 body as one unwrapped base64 string. Use base64 -D if your platform requires it. Step 1's JSON shape is " + body
+	case domain.ReviewerCodex:
+		body := `{"runId":"<run-id>","endpoint":"repos/{owner}/{repo}/pulls/{number}/reviews","review":` + payload + "}"
+		post = "printf '%s' '" + body + "' | ao review post-github --session " + string(spec.WorkerID)
+		record = "printf '%s' '<one-paragraph review Markdown>' | " + ao
+		return post, record, `Keep each command on one physical line. In each printf operand replace every single quote with '\''. Encode newlines in JSON strings as \n.
+Use only ao review post-github for step 1, never gh api directly, even if an older task says otherwise. Use the worker session shown above and that task's exact run ID; never substitute another worker or task.
+If step 1 says the run is not active, skip that task without posting or recording it and continue with the next task in this queue.
+For any other "check review run before posting" error, do not bypass the check or record this task; report the error. The fallback to recording without a review ID only applies if the run check passed and the GitHub post failed.`
 	default:
 		post = "printf '%s' '" + payload + "' | " + gh
 	}
