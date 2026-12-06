@@ -787,8 +787,8 @@ const api = {
 		notifyPanelBlur: (viewId: string) => ipcRenderer.send("browser:panelBlur", viewId),
 		// Navigations inside Browser panel tabs, for the usage counts: a closed
 		// kind only, never an address.
-		onUsage: (listener: (kind: "link_navigation" | "agent_navigation") => void) => {
-			const wrapped = (_event: Electron.IpcRendererEvent, kind: "link_navigation" | "agent_navigation") => listener(kind);
+		onUsage: (listener: (kind: "link_navigation" | "agent_navigation" | "devtools_open") => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, kind: "link_navigation" | "agent_navigation" | "devtools_open") => listener(kind);
 			ipcRenderer.on("browser:usage", wrapped);
 			return () => {
 				ipcRenderer.off("browser:usage", wrapped);

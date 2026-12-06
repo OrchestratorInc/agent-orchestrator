@@ -2584,6 +2584,30 @@ describe("new-session shortcut forwarding", () => {
 });
 
 describe("native Chromium DevTools host", () => {
+	it("counts a person's DevTools open once per open, and never an agent's", async () => {
+		const { emit, invoke, host, sent } = setupHost();
+		const nav = await invoke("browser:ensure", "sess-1");
+		const viewId = (nav as BrowserNavState).viewId;
+		await invoke("browser:navigate", { viewId, url: "http://localhost:3000/" });
+		emit("browser:setBounds", 1, { viewId, revision: 1, rect: { x: 0, y: 0, width: 700, height: 500 }, visible: true });
+		const opens = () => sent.filter(({ channel, payload }) => channel === "browser:usage" && payload === "devtools_open").length;
+
+		// The first open of a fresh view counts, with no renderer state needed.
+		await invoke("browser:devtools", { viewId, operation: "open" });
+		expect(opens()).toBe(1);
+		// Asking again while it is open is not another open.
+		await invoke("browser:devtools", { viewId, operation: "open" });
+		expect(opens()).toBe(1);
+		await invoke("browser:devtools", { viewId, operation: "close" });
+		await invoke("browser:devtools", { viewId, operation: "open" });
+		expect(opens()).toBe(2);
+		await invoke("browser:devtools", { viewId, operation: "close" });
+
+		// An agent opening DevTools is not a person's use.
+		await host.execute("sess-1", "devtools-open");
+		expect(opens()).toBe(2);
+	});
+
 	it("uses Chromium's native DevTools surface without embedding a second preview", async () => {
 		const { emit, invoke, mainContentView, openDevTools, closeDevTools, view } = setupHost();
 		const nav = await invoke("browser:ensure", "sess-1");

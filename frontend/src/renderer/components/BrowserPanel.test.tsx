@@ -13,7 +13,6 @@ import { reorderBrowserTabs } from "../lib/browser-tab-order";
 import { useBrowserView, type BrowserNavState } from "../hooks/useBrowserView";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
-import { uiUsage } from "../lib/ui-usage-telemetry";
 import type { WorkspaceSession } from "../types/workspace";
 import { tabFadeClassName, tabWideActionTitleClassName } from "./TerminalTabFrame";
 import { TooltipProvider } from "./ui/tooltip";
@@ -1569,32 +1568,6 @@ describe("BrowserPanel", () => {
 		await openBrowserControls();
 		await userEvent.click(screen.getByRole("menuitem", { name: "Close DevTools" }));
 		expect(hookState.closeDevTools).toHaveBeenCalledOnce();
-	});
-
-	it("counts DevTools opening on a tab, including the first state of a new view, but not a switch to a tab with it open", () => {
-		const browserUsed = vi.spyOn(uiUsage, "browserUsed");
-		const bare = () => <BrowserPanel active onTogglePopOut={() => undefined} poppedOut={false} session={session} />;
-		const panel = () => <TooltipProvider>{bare()}</TooltipProvider>;
-		hookState.devtoolsState = { viewId: "42:sess-1", open: false, activeTabId: "" };
-		const { rerender } = render(bare());
-		const opens = () => browserUsed.mock.calls.filter(([kind]) => kind === "devtools_open").length;
-
-		hookState.devtoolsState = { viewId: "42:sess-1", open: true, activeTabId: "t1" };
-		rerender(panel());
-		expect(opens()).toBe(1);
-
-		hookState.devtoolsState = { viewId: "42:sess-1", open: false, activeTabId: "t2" };
-		rerender(panel());
-		hookState.devtoolsState = { viewId: "42:sess-1", open: true, activeTabId: "t1" };
-		rerender(panel());
-		expect(opens()).toBe(1);
-
-		hookState.devtoolsState = { viewId: "42:sess-1", open: false, activeTabId: "t1" };
-		rerender(panel());
-		hookState.devtoolsState = { viewId: "42:sess-1", open: true, activeTabId: "t1" };
-		rerender(panel());
-		expect(opens()).toBe(2);
-		browserUsed.mockRestore();
 	});
 
 	it("does not highlight browser controls when a saved profile is active", () => {

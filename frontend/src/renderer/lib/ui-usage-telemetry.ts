@@ -1107,8 +1107,8 @@ export function startUiUsageTelemetry(): () => void {
 	// Each chord main claims, once per press however many components handle it.
 	// Menu bar items run the same actions but are not reported here.
 	const stopShortcuts = aoBridge.app.onShortcutPressed?.((id) => current.shortcutUsed(id, "key"));
-	// Navigations main sees inside Browser panel tabs: a person's link click or
-	// an agent's navigation.
+	// What main sees inside Browser panel tabs: a person's link click, an
+	// agent's navigation, or DevTools opening at a person's request.
 	const stopBrowserUsage = aoBridge.browser.onUsage?.((kind) => current.browserUsed(kind));
 	const onWindowState = () => current.windowStateChanged();
 	const onPageHide = () => current.checkpoint();

@@ -881,7 +881,7 @@ export function createBrowserViewHost(
           return;
         lastFocusedViewId = session.viewId;
         void withBrowserOperation(session, () =>
-          devtoolsAction(session, "toggle"),
+          personDevtoolsAction(session, "toggle"),
         ).catch(() => undefined);
       },
       undefined,
@@ -2326,6 +2326,20 @@ export function createBrowserViewHost(
     return retargetDevTools(session, entry.tabId, true);
   };
 
+  // A person's DevTools request (menu, shortcut, panel control). Counts for
+  // usage when it actually opens DevTools; agent requests use devtoolsAction.
+  const personDevtoolsAction = async (
+    session: BrowserSessionEntry,
+    operation: InternalBrowserDevToolsOperation,
+    placement?: BrowserDevToolsPlacement,
+  ): Promise<BrowserDevToolsState> => {
+    const wasOpen = Boolean(session.devtools);
+    const state = await devtoolsAction(session, operation, placement);
+    if (!wasOpen && session.devtools)
+      shellWebContents.send("browser:usage", "devtools_open");
+    return state;
+  };
+
   const devtoolsAction = async (
     session: BrowserSessionEntry,
     operation: InternalBrowserDevToolsOperation,
@@ -3435,7 +3449,7 @@ export function createBrowserViewHost(
     },
     forgetBrowserShortcutTarget,
     withBrowserOperation,
-    devtoolsAction,
+    devtoolsAction: personDevtoolsAction,
     openAgentTab,
     navigateEntry,
     openUserTab,
@@ -3817,7 +3831,7 @@ export function createBrowserViewHost(
       const session = entries.get(lastFocusedViewId);
       if (!session) return null;
       return withBrowserOperation(session, () =>
-        devtoolsAction(session, "toggle"),
+        personDevtoolsAction(session, "toggle"),
       );
     },
     forgetLastFocusedPanel: () => {
