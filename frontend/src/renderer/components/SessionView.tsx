@@ -92,6 +92,7 @@ import { FreeCloudUsedDock, useFreeCloudUsedSession } from "./FreeCloud";
 import { CloudSessionStartupLoader } from "./CloudSessionStartupLoader";
 import { DirtyFileCloseDialog } from "./DirtyFileCloseDialog";
 import { setUnsavedFileQuitGuard } from "../lib/unsaved-file-guard";
+import type { WorkspaceSession } from "../types/workspace";
 import type { ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
@@ -394,6 +395,35 @@ function SessionInspectorRailHost({
 			<InspectorPanelVisibleContext.Provider value={panelVisible}>{children}</InspectorPanelVisibleContext.Provider>
 		</SessionInspectorRail>
 	);
+}
+
+/** Whether two session snapshots differ only in per-second activity timestamps. */
+function sameSessionIgnoringActivityClock(a: WorkspaceSession | undefined, b: WorkspaceSession | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	const keysA = Object.keys(a) as (keyof WorkspaceSession)[];
+	const keysB = Object.keys(b) as (keyof WorkspaceSession)[];
+	if (keysA.length !== keysB.length) return false;
+	for (const key of keysA) {
+		if (key === "updatedAt") continue;
+		if (key === "activity") {
+			if (a.activity === b.activity) continue;
+			if (!a.activity || !b.activity) return false;
+			if (a.activity.state !== b.activity.state) return false;
+			continue;
+		}
+		if (!Object.is(a[key], b[key])) return false;
+	}
+	return true;
+}
+
+/** Keeps the previous session identity while only activity timestamps tick. */
+function useStableSessionForChat(session: WorkspaceSession | undefined): WorkspaceSession | undefined {
+	const ref = useRef<WorkspaceSession | undefined>(session);
+	if (!sameSessionIgnoringActivityClock(ref.current, session)) {
+		ref.current = session;
+	}
+	return ref.current;
 }
 
 /** The top bar's Quick Details toggle: hidden while the full inspector is open, subscribed on its own like the inspector's. */
@@ -3449,6 +3479,34 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		sessionSplitRef.current?.removeAttribute("data-workspace-resizing");
 		browserEntryWidthFloorRef.current = null;
 	}, []);
+	const chatSession = useStableSessionForChat(session);
+	const handleOpenReviewerChat = useLatestCallback((target: { reviewId: string }) => selectReviewerChat(target.reviewId));
+	const chatInterfaceSwitch = useMemo(
+		() => ({ control: interfaceUi.switchControl, errorNotice: interfaceUi.switchErrorNotice }),
+		[interfaceUi.switchControl, interfaceUi.switchErrorNotice],
+	);
+	const handleOpenFileAnnotation = useLatestCallback(
+		(
+			reference: Parameters<NonNullable<Parameters<typeof SessionChatSurface>[0]["onOpenFileAnnotation"]>>[0],
+			resolution: Parameters<NonNullable<Parameters<typeof SessionChatSurface>[0]["onOpenFileAnnotation"]>>[1],
+		) => {
+			if (reference.sessionId !== sessionId || resolution.state === "unavailable") return;
+			const path = resolution.path ?? reference.path;
+			const source: NonNullable<FileOpenOptions["source"]> = reference.source.kind === "pull_request"
+				? { kind: "pull_request", number: reference.source.number!, url: reference.source.url ?? "", label: `PR #${reference.source.number}`, snapshot: reference.source.snapshot }
+				: reference.source.kind === "artifact"
+				? { kind: "artifact", rawUrl: `${hostId ? baseUrlForHost(hostId) : getApiBaseUrl()}/api/v1/sessions/${encodeURIComponent(sessionId)}/artifact-files/${path.split("/").map(encodeURIComponent).join("/")}?raw=true` }
+				: { kind: "workspace" };
+			openCenterFile(path, {
+				source,
+				previousPath: reference.previousPath,
+				commitSha: reference.commitSha,
+				scope: reference.scope as FileOpenOptions["scope"],
+				mode: isFileViewCapture(reference) ? "file" : "diff",
+				annotationRange: fileAnnotationRange(reference, resolution),
+			});
+		},
+	);
 	// A Cloud tab may arrive before the paginated workspace cache contains its
 	// row. Keep the session surface (and its switch control) mounted while the
 	// direct control-plane lookup is in flight; only show "not found" after
@@ -3614,7 +3672,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							    sessions' chats stay kept while a terminal session is shown; this session's own
 							    chat is dropped when it leaves Chat. */}
 							<KeepRecentAlive activeKey={uiSessionId} show={Boolean(showChatSurface && !session?.cloud)}>
-							{showChatSurface && !session?.cloud ? (
+							{showChatSurface && chatSession && !session?.cloud ? (
 								<SessionTopbarScope>
 								<SessionChatSurface
 									sideChatContainer={sideChatContainer}
@@ -3625,12 +3683,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									assetBaseUrl={remoteBase}
 									hostId={hostId}
 									showApprovals={chatShowsApprovals}
-									session={session}
+									session={chatSession}
 									reviewerTerminal={reviewerTerminal}
 									reviewerChat={reviewerChat}
 									reviewerChatSelected={Boolean(mainReviewerChatId)}
 									onOpenReviewerTerminal={selectReviewerTerminal}
-									onOpenReviewerChat={(target) => selectReviewerChat(target.reviewId)}
+									onOpenReviewerChat={handleOpenReviewerChat}
 									onSessionRenamed={refreshWorkspaces}
 									reviewerTarget={
 										routedTerminalTarget.kind === "reviewer" ? routedTerminalTarget : undefined
@@ -3662,7 +3720,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									agentResuming={quietResume}
 									newWorkDisabled={interfaceUi.newWorkDisabled}
 									onConversationWorkChange={interfaceUi.onConversationWorkChange}
-									interfaceSwitch={{ control: interfaceUi.switchControl, errorNotice: interfaceUi.switchErrorNotice }}
+									interfaceSwitch={chatInterfaceSwitch}
 									onOpenShell={addShellTerminal}
 									openingShell={openShellTerminal.isPending}
 									shellError={
@@ -3671,16 +3729,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onOpenFiles={browserOnly ? undefined : handleOpenFiles}
 									onOpenFile={handleOpenFile}
 									onOpenArtifact={hasInspector ? handleOpenArtifact : undefined}
-         onOpenFileAnnotation={(reference,resolution)=>{
-          if(reference.sessionId!==sessionId || resolution.state==="unavailable")return;
-          const path=resolution.path??reference.path;
-          const source: NonNullable<FileOpenOptions["source"]> = reference.source.kind==="pull_request"
-           ? {kind:"pull_request",number:reference.source.number!,url:reference.source.url??"",label:`PR #${reference.source.number}`,snapshot:reference.source.snapshot}
-           : reference.source.kind==="artifact"
-           ? {kind:"artifact",rawUrl:`${(hostId?baseUrlForHost(hostId):getApiBaseUrl())}/api/v1/sessions/${encodeURIComponent(sessionId)}/artifact-files/${path.split("/").map(encodeURIComponent).join("/")}?raw=true`}
-           : {kind:"workspace"};
-          openCenterFile(path,{source,previousPath:reference.previousPath,commitSha:reference.commitSha,scope:reference.scope as FileOpenOptions["scope"],mode:isFileViewCapture(reference)?"file":"diff",annotationRange:fileAnnotationRange(reference,resolution)});
-         }}
+									onOpenFileAnnotation={handleOpenFileAnnotation}
 									onOpenLinkInBrowser={browserView.openLink}
 								/>
 								</SessionTopbarScope>

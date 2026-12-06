@@ -2375,6 +2375,46 @@ function ChatWorkspaceContent({
 	const composerFlipDyRef = useRef<number | null>(null);
 	const composerSessionRef = useRef(uiSessionId);
 
+	// Mirror whether an in-flow notice sits above the composer stack onto the
+	// placement ancestor so CSS avoids `[data-composer-placement="dock"]:has(...)`
+	// invalidations across the chat container on every streaming chunk.
+	useLayoutEffect(() => {
+		const box = composerBoxRef.current;
+		const column = box?.parentElement;
+		const placement = box?.closest<HTMLElement>("[data-composer-placement]");
+		if (!box || !column || !placement) return;
+		const sync = () => {
+			let inFlow = false;
+			for (let node = box.previousElementSibling; node; node = node.previousElementSibling) {
+				if (!node.hasAttribute("data-chat-composer-box")) {
+					inFlow = true;
+					break;
+				}
+			}
+			if (!inFlow) {
+				const stack = box.querySelector<HTMLElement>(":scope > [data-chat-composer-stack]");
+				if (stack) {
+					for (let node = stack.previousElementSibling; node; node = node.previousElementSibling) {
+						if (!node.hasAttribute("data-chat-composer-stack") && !node.classList.contains("chat-welcome-leaving")) {
+							inFlow = true;
+							break;
+						}
+					}
+				}
+			}
+			placement.toggleAttribute("data-composer-in-flow-notice", inFlow);
+		};
+		sync();
+		if (typeof MutationObserver === "undefined") return () => placement.removeAttribute("data-composer-in-flow-notice");
+		const obs = new MutationObserver(sync);
+		obs.observe(column, { childList: true });
+		obs.observe(box, { childList: true });
+		return () => {
+			obs.disconnect();
+			placement.removeAttribute("data-composer-in-flow-notice");
+		};
+	}, [conversationEmpty, uiSessionId]);
+
 	useLayoutEffect(() => {
 		const dock = composerDockRef.current;
 		if (!dock) return;
@@ -6550,7 +6590,7 @@ export function Timeline({
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
-			className="relative flex min-h-0 flex-1 flex-col"
+			className="relative flex min-h-0 flex-1 flex-col [--edge-fade-end-size:var(--space-3)] [--edge-fade-surface:var(--color-bg-primary)]"
 			data-testid="chat-timeline"
 			// The timeline is a fixed-size flex item with its own scroll viewport.
 			// Isolating its layout and paint means Lexical selection/composer updates
@@ -6584,7 +6624,7 @@ export function Timeline({
 				}}
 				onKeyDown={onViewportKeyDown}
 				onPointerDown={onViewportPointerDown}
-				className="chat-scroll-viewport cursor-chat-timeline edge-fade [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
+				className="chat-scroll-viewport cursor-chat-timeline edge-fade edge-fade--surface [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
 				role="log"
 				aria-live="polite"
 				aria-label="Conversation"
@@ -6785,6 +6825,8 @@ export function Timeline({
 					/>
 				</div>
 			</div>
+			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--start" />
+			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--end" />
 
 				<div
 					ref={scrollTrack}

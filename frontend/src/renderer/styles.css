@@ -1907,8 +1907,10 @@ textarea,
 
 /* The harness list and the open harness own their scroll areas, so the page
    itself does not scroll; the name and tabs stay in view. Other settings
-   pages, and a narrow harness list on its own, keep the normal page scroll. */
-.settings-thin-scrollbar:has([data-harness-detail]) {
+   pages, and a narrow harness list on its own, keep the normal page scroll.
+   Ancestors carry [data-harness-detail-ancestor] from LocalHarnessContent
+   instead of `:has()`, avoiding global `div:has(...)` invalidations across the app. */
+.settings-thin-scrollbar[data-harness-detail-ancestor] {
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
@@ -1916,10 +1918,10 @@ textarea,
 
 /* Every wrapper between the section and the layout (the toolbar wrapper, then
    the section body) is held to the page height, however deep it nests. */
-.settings-dialog-body:has([data-harness-detail]),
-.settings-dialog-body > div:has([data-harness-detail]),
-[data-section="harness"]:has([data-harness-detail]),
-[data-section="harness"] div:has([data-harness-detail]) {
+.settings-dialog-body[data-harness-detail-ancestor],
+.settings-dialog-body > div[data-harness-detail-ancestor],
+[data-section="harness"][data-harness-detail-ancestor],
+[data-section="harness"] div[data-harness-detail-ancestor] {
 	min-width: 0;
 	min-height: 0;
 	flex: 1;
@@ -1927,21 +1929,18 @@ textarea,
 
 /* The page body keeps its column cap (max-w on .settings-dialog-body); only
    the inner wrappers are held to their parent. */
-.settings-dialog-body > div:has([data-harness-detail]),
-[data-section="harness"]:has([data-harness-detail]),
-[data-section="harness"] div:has([data-harness-detail]) {
+.settings-dialog-body > div[data-harness-detail-ancestor],
+[data-section="harness"][data-harness-detail-ancestor],
+[data-section="harness"] div[data-harness-detail-ancestor] {
 	max-width: 100%;
 }
 
-.settings-dialog-body:has([data-harness-detail]) {
+.settings-dialog-body[data-harness-detail-ancestor] {
 	padding-bottom: 18px;
 }
 
-/* The layout's siblings (errors, host menu, remote note) keep their height.
-   Matched as siblings rather than div:has(> [data-harness-detail]) > *: that
-   form made Chromium restyle the whole document on every DOM change anywhere
-   in the app (each terminal frame paid a full style recalc). */
-[data-section="harness"] :not([data-harness-detail]):has(~ [data-harness-detail]),
+/* The layout's siblings (errors, host menu, remote note) keep their height. */
+[data-section="harness"][data-harness-detail-ancestor] > div > :not([data-harness-detail]),
 [data-section="harness"] [data-harness-detail] ~ * {
 	flex-shrink: 0;
 }
@@ -2251,6 +2250,48 @@ textarea,
 	to { transform: translateX(66%); }
 }
 
+/* Over opaque chat canvases (non-translucent windows, and Light mode where
+   `.center-panel-surface` keeps solid `--solid-bg-primary` per styles.css),
+   painting the label in its crisp foreground color and sweeping a single
+   translucent background-tinted veil over it avoids `mask-image` RenderSurface
+   FBOs and counter-animations at 120 Hz while keeping 100% native Retina vector
+   text. Translucent Dark windows keep the masked copy above so vibrancy stays
+   untouched. */
+@keyframes chat-working-veil {
+	from { transform: translate3d(34%, 0, 0); }
+	to { transform: translate3d(-34%, 0, 0); }
+}
+
+:is(html:not([data-window-translucent="true"]), html[data-theme="light"]) .chat-working-sweep-host {
+	overflow: hidden;
+}
+
+:is(html:not([data-window-translucent="true"]), html[data-theme="light"]) .chat-working-sweep-host > .chat-working-shimmer--swept {
+	color: var(--color-foreground);
+}
+
+:is(html:not([data-window-translucent="true"]), html[data-theme="light"]) .chat-working-sweep {
+	inset: 0;
+	left: -100%;
+	width: 300%;
+	mask-image: none;
+	-webkit-mask-image: none;
+	background: linear-gradient(
+		100deg,
+		color-mix(in srgb, var(--color-bg-primary) 54%, transparent) 0%,
+		color-mix(in srgb, var(--color-bg-primary) 54%, transparent) 41%,
+		color-mix(in srgb, var(--color-bg-primary) calc((1 - var(--working-shimmer, 0.75)) * 54%), transparent) 50%,
+		color-mix(in srgb, var(--color-bg-primary) 54%, transparent) 59%,
+		color-mix(in srgb, var(--color-bg-primary) 54%, transparent) 100%
+	);
+	animation: chat-working-veil 2.4s ease-in-out infinite;
+}
+
+:is(html:not([data-window-translucent="true"]), html[data-theme="light"]) .chat-working-sweep > span {
+	display: none;
+	animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
 	.chat-working-sweep {
 		display: none;
@@ -2297,6 +2338,72 @@ textarea,
 @keyframes sidebar-working-shimmer-counter {
 	from { transform: translateX(-100%); }
 	to { transform: translateX(0); }
+}
+
+/* Same zero-mask translucent veil for working sidebar rows over the opaque
+   sidebar fill: keeps native vector glyphs at 120 Hz without allocating Metal
+   RenderSurfaces per working row. Hovered/focused rows restore the crisp hover
+   text and marquee without the veil. */
+html:not([data-window-translucent="true"]) .sidebar-working-title {
+	color: color-mix(in oklab, var(--color-status-working) 40%, var(--color-foreground));
+}
+
+html:not([data-window-translucent="true"]) .sidebar-working-title[data-overflow] {
+	mask-image: none;
+	-webkit-mask-image: none;
+}
+
+html:not([data-window-translucent="true"]) .sidebar-working-title[data-overflow]::after {
+	content: "";
+	position: absolute;
+	inset-block: 0;
+	right: 0;
+	width: 24px;
+	pointer-events: none;
+	background: linear-gradient(to right, transparent, var(--sidebar));
+}
+
+html:not([data-window-translucent="true"]) .sidebar-working-shimmer {
+	inset: 0;
+	left: -100%;
+	width: 300%;
+	mask-image: none;
+	-webkit-mask-image: none;
+	background: linear-gradient(
+		100deg,
+		color-mix(in srgb, var(--sidebar) 58%, transparent) 0%,
+		color-mix(in srgb, var(--sidebar) 58%, transparent) 41%,
+		transparent 50%,
+		color-mix(in srgb, var(--sidebar) 58%, transparent) 59%,
+		color-mix(in srgb, var(--sidebar) 58%, transparent) 100%
+	);
+	animation: chat-working-veil 2.4s ease-in-out infinite;
+}
+
+html:not([data-window-translucent="true"]) .sidebar-working-shimmer > span {
+	display: none;
+	animation: none;
+}
+
+html:not([data-window-translucent="true"]) .group\/session-row:hover .sidebar-working-title,
+html:not([data-window-translucent="true"]) .group\/session-row[data-focus-visible-within] .sidebar-working-title {
+	color: var(--color-foreground);
+}
+
+html:not([data-window-translucent="true"]) .group\/session-row:hover .sidebar-working-title[data-overflow],
+html:not([data-window-translucent="true"]) .group\/session-row[data-focus-visible-within] .sidebar-working-title[data-overflow] {
+	mask-image: linear-gradient(to right, transparent 0, #000 var(--session-title-fade-start), #000 calc(100% - var(--session-title-fade-end)), transparent 100%);
+}
+
+html:not([data-window-translucent="true"]) .group\/session-row:hover .sidebar-working-title[data-overflow]::after,
+html:not([data-window-translucent="true"]) .group\/session-row[data-focus-visible-within] .sidebar-working-title[data-overflow]::after {
+	display: none;
+}
+
+html:not([data-window-translucent="true"]) .group\/session-row:hover .sidebar-working-shimmer,
+html:not([data-window-translucent="true"]) .group\/session-row[data-focus-visible-within] .sidebar-working-shimmer {
+	display: none;
+	animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2809,9 +2916,17 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 
 /* Sizes are read with fallbacks rather than declared here: this rule is
    unlayered, so a declaration would beat a per-site Tailwind override
-   (`[--edge-fade-size:...]` lives in the utilities layer). */
+   (`[--edge-fade-size:...]` lives in the utilities layer). Only apply
+   `mask-image` when at least one edge is actually fading so idle non-overflowing
+   scrollers do not allocate offscreen RenderSurfaces. */
 .edge-fade {
 	--edge-fade-direction: to bottom;
+	transition:
+		--edge-fade-start var(--duration-normal) var(--ease-out),
+		--edge-fade-end var(--duration-normal) var(--ease-out);
+}
+
+.edge-fade:is([data-fade-start], [data-fade-end]) {
 	mask-image: linear-gradient(
 		var(--edge-fade-direction),
 		transparent,
@@ -2819,9 +2934,66 @@ html[data-new-desktop-ui] .chat-tree.chat-tree-updates {
 		#000 calc(100% - var(--edge-fade-end)),
 		transparent
 	);
-	transition:
-		--edge-fade-start var(--duration-normal) var(--ease-out),
-		--edge-fade-end var(--duration-normal) var(--ease-out);
+}
+
+/* Over opaque surfaces (the default non-translucent window), large scroll
+   containers that host live animations (.chat-scroll-viewport, sidebar section
+   scrollers) paint lightweight top/bottom gradient caps instead of wrapping the
+   entire scroller in a `mask-image` RenderSurface (which otherwise forces a
+   full-panel offscreen Metal composite on every 120 Hz spinner/shimmer frame). */
+.edge-fade-cap {
+	display: none;
+}
+
+html:not([data-window-translucent="true"]) .edge-fade.edge-fade--surface,
+html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface {
+	mask-image: none;
+	-webkit-mask-image: none;
+	transition: none;
+}
+
+html:not([data-window-translucent="true"]) .edge-fade--surface ~ .edge-fade-cap,
+html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap {
+	display: block;
+	position: absolute;
+	inset-inline: 0;
+	z-index: 2;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity var(--duration-normal) var(--ease-out);
+}
+
+html:not([data-window-translucent="true"]) .edge-fade--surface[data-fade-instant] ~ .edge-fade-cap,
+html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-instant] ~ .edge-fade-cap {
+	transition: none;
+}
+
+html:not([data-window-translucent="true"]) .edge-fade--surface ~ .edge-fade-cap--start,
+html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap--start {
+	top: 0;
+	height: var(--edge-fade-start-size, var(--edge-fade-size, 24px));
+	background: linear-gradient(to bottom, var(--edge-fade-surface, var(--color-bg-primary)), transparent);
+}
+
+html:not([data-window-translucent="true"]) .edge-fade--surface ~ .edge-fade-cap--end,
+html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap--end {
+	bottom: 0;
+	height: var(--edge-fade-end-size, var(--edge-fade-size, 24px));
+	background: linear-gradient(to top, var(--edge-fade-surface, var(--color-bg-primary)), transparent);
+}
+
+html:not([data-window-translucent="true"]) .edge-fade--surface[data-fade-start] ~ .edge-fade-cap--start,
+html:not([data-window-translucent="true"]) .edge-fade--surface[data-fade-end] ~ .edge-fade-cap--end,
+html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-start] ~ .edge-fade-cap--start,
+html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface[data-fade-end] ~ .edge-fade-cap--end {
+	opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	html:not([data-window-translucent="true"]) .edge-fade--surface ~ .edge-fade-cap,
+	html[data-theme="light"] .chat-scroll-viewport.edge-fade--surface ~ .edge-fade-cap {
+		transition: none;
+	}
 }
 
 .edge-fade-x {
@@ -3187,10 +3359,9 @@ body.is-resizing-x [data-slot="inspector-container"] {
 	padding-right: var(--quick-details-reserve);
 }
 
-/* Matched by rare attributes, not data-slot: with a common attribute on either
- * side of a `:has()`, Chromium restyles every data-slot element under any
- * changed node, which is the whole chat on each streamed row. */
-.session-split:has([data-quick-details-slide]) [data-session-content] {
+/* Published on `.session-split` by SessionQuickDetails (useAncestorFlag) so
+ * streamed chat insertions do not pay an ancestor `:has()` check. */
+.session-split[data-quick-details-sliding] [data-session-content] {
 	transition: padding-right var(--session-inspector-motion-duration, 300ms)
 		var(--session-inspector-motion-easing, ease-out);
 }
@@ -3980,8 +4151,7 @@ html[data-new-desktop-ui] .subagent-thread {
 	pointer-events: auto;
 }
 
-[data-composer-placement="dock"]:has([data-chat-column="composer"] > :not([data-chat-composer-box]) ~ [data-chat-composer-box]),
-[data-composer-placement="dock"]:has([data-chat-composer-box] > :not([data-chat-composer-stack], .chat-welcome-leaving) ~ [data-chat-composer-stack]) {
+[data-composer-placement="dock"][data-composer-in-flow-notice] {
 	--composer-float-overlap: 0px;
 }
 
@@ -4020,12 +4190,11 @@ html[data-new-desktop-ui] .subagent-thread {
 	transition: opacity var(--duration-slow) var(--ease-out);
 	background: linear-gradient(90deg, color-mix(in srgb, var(--color-text-primary) 2%, transparent) 25%, color-mix(in srgb, var(--color-text-primary) 6%, transparent) 50%, color-mix(in srgb, var(--color-text-primary) 2%, transparent) 75%);
 	background-size: 200% 100%;
-	animation: chat-composer-starting 1.5s ease-in-out infinite paused;
 }
 
 .cursor-chat-composer[data-starting] > .chat-composer-startup-shimmer {
 	opacity: 1;
-	animation-play-state: running;
+	animation: chat-composer-starting 1.5s ease-in-out infinite;
 }
 
 @keyframes chat-composer-starting {
@@ -4698,7 +4867,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
  * toggle inside the current session animates (data-motion="animated" on the
  * rail's gap), so switching sessions and drag-resizing stay immediate. Only the
  * simplified bar renders the divider, so the previous bar is left as it was. */
-.session-split:has(> [data-slot="inspector-gap"][data-motion="animated"]) .session-topbar-actions:has(.topbar-divider):not([data-fullscreen]) {
+.session-split[data-inspector-animating] .session-topbar-actions:not([data-fullscreen]) {
 	transition: padding-right var(--session-inspector-motion-duration, 300ms)
 		var(--session-inspector-motion-easing, ease-out);
 }
@@ -4758,7 +4927,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	background: transparent;
 }
 
-.session-split:has(> [data-slot="inspector-gap"][data-motion="animated"]) .topbar-divider {
+.session-split[data-inspector-animating] .topbar-divider {
 	transition:
 		width var(--session-inspector-motion-duration, 300ms) var(--session-inspector-motion-easing, ease-out),
 		margin-inline var(--session-inspector-motion-duration, 300ms) var(--session-inspector-motion-easing, ease-out),
@@ -4770,7 +4939,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
  * past the region's end padding onto that same column, so the two read as one
  * line. (The rail can't draw it: the column clips the bar's divider at its
  * edge, one pixel short of the rail.) */
-.center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-state="expanded"]) > [data-panel]:first-child::after {
+.center-panel-shell--floating-topbar .session-split[data-inspector-expanded] > [data-panel]:first-child::after {
 	content: "";
 	position: absolute;
 	top: var(--floating-panel-top);
@@ -4782,7 +4951,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	pointer-events: none;
 }
 
-.center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-state="expanded"]) .session-topbar-actions .topbar-divider {
+.center-panel-shell--floating-topbar .session-split[data-inspector-expanded] .session-topbar-actions .topbar-divider {
 	margin-inline: 0 calc(-1 * var(--gap-topbar-control));
 }
 
@@ -4796,7 +4965,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	padding-left: 0;
 }
 
-.session-split:has(> [data-slot="inspector-container"][data-state="expanded"]) .workspace-topbar-actions .topbar-divider {
+.session-split[data-inspector-expanded] .workspace-topbar-actions .topbar-divider {
 	width: 1px;
 	margin-inline: var(--space-1);
 	opacity: 1;
@@ -9196,15 +9365,15 @@ html[data-new-desktop-ui][data-window-translucent="true"]:not([data-theme="light
 	--split-panel-fill: var(--ao-center-plate);
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-settled="false"]:not([data-rail-mode="quick-details"]))::before {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface[data-inspector-unsettled]::before {
 	background-color: transparent;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface:has(.session-split > [data-slot="inspector-container"][data-settled="false"]:not([data-rail-mode="quick-details"]))::after {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface[data-inspector-unsettled]::after {
 	border-color: transparent;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-settled="false"]:not([data-rail-mode="quick-details"])) > [data-panel]:first-child {
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split[data-inspector-unsettled] > [data-panel]:first-child {
 	isolation: isolate;
 	-webkit-mask:
 		linear-gradient(#000 0 0) 0 0 / 100% var(--floating-panel-top) no-repeat,
@@ -9216,7 +9385,7 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:ha
 		radial-gradient(circle, #000 70%, transparent 71%) 100% 100% / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat;
 }
 
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-settled="false"]:not([data-rail-mode="quick-details"])) > [data-panel]:first-child::before,
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split[data-inspector-unsettled] > [data-panel]:first-child::before,
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]::before {
 	content: "";
 	position: absolute;
@@ -9229,7 +9398,7 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 
 /* Each split panel draws its own border above content (like .center-panel-surface::after)
  * so opaque chat, terminal, or file surfaces cannot paint over the rounded edge. */
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split:has(> [data-slot="inspector-container"][data-settled="false"]:not([data-rail-mode="quick-details"])) > [data-panel]:first-child::after,
+html[data-new-desktop-ui] .center-panel-shell--floating-topbar .session-split[data-inspector-unsettled] > [data-panel]:first-child::after,
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-settled="false"]::after {
 	content: "";
 	position: absolute;
@@ -9353,13 +9522,13 @@ html[data-new-desktop-ui] .dialog-section-header:not(.flex-row) {
 	padding: 18px 20px;
 }
 
-html[data-new-desktop-ui] [data-slot="dialog-content"]:has(> [data-dialog-x]) > .dialog-section-header:not(.flex-row) {
+html[data-new-desktop-ui] [data-slot="dialog-content"][data-has-dialog-x] > .dialog-section-header:not(.flex-row) {
 	padding-right: 52px;
 }
 
 /* A bare dialog (title straight inside the content's 16px padding) keeps its
  * title clear of the ✕ too: 16px + 28px ends it at the ✕'s 44px. */
-html[data-new-desktop-ui] [data-slot="dialog-content"]:has(> [data-dialog-x]) > :is([data-dialog-header], [data-dialog-title]):not(.dialog-section-header) {
+html[data-new-desktop-ui] [data-slot="dialog-content"][data-has-dialog-x] > :is([data-dialog-header], [data-dialog-title]):not(.dialog-section-header) {
 	padding-right: 28px;
 }
 

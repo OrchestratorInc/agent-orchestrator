@@ -463,10 +463,12 @@ function SidebarSectionScroller({
 	useEdgeFade(scrollerRef);
 
 	return (
-		<div className={`relative min-h-0 ${wrapperClassName ?? ""}`}>
-			<div ref={scrollerRef} className={`edge-fade [--edge-fade-size:var(--space-4)] ${className}`} data-sidebar-section-scroller="" data-testid={testId} style={style}>
+		<div className={`relative min-h-0 [--edge-fade-size:var(--space-4)] [--edge-fade-surface:var(--sidebar)] ${wrapperClassName ?? ""}`}>
+			<div ref={scrollerRef} className={`edge-fade edge-fade--surface ${className}`} data-sidebar-section-scroller="" data-testid={testId} style={style}>
 				{children}
 			</div>
+			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--start" />
+			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--end" />
 		</div>
 	);
 }
@@ -2534,6 +2536,19 @@ const RemoteProjectItem = memo(function RemoteProjectItem({
 	return a.goHome === b.goHome && scoped(a) === scoped(b);
 });
 
+/** Masked title shimmer for working sidebar rows, animated on the compositor. */
+const SidebarWorkingShimmer = memo(function SidebarWorkingShimmer({ title }: { title: string }) {
+	return (
+		<span aria-hidden="true" className="sidebar-working-shimmer">
+			<span>
+				<span>
+					<span className="session-title-track">{title}</span>
+				</span>
+			</span>
+		</span>
+	);
+});
+
 /** Whether the Scratchpad section lists the session: a worker that is not archived. */
 function scratchpadListsSession(session: WorkspaceSession): boolean {
 	return !isOrchestratorSession(session) && !isBotSession(session) && session.isTerminated !== true;
@@ -2799,6 +2814,34 @@ const SortableSessionRow = memo(function SortableSessionRow({
 			reorder={reorder}
 		/>
 	);
+}, (previous, next) => {
+	for (const key of Object.keys(next) as (keyof typeof next)[]) {
+		if (key === "session") continue;
+		if (!Object.is(previous[key], next[key])) return false;
+	}
+	const a = previous.session;
+	const b = next.session;
+	if (a === b) return true;
+	const keysA = Object.keys(a) as (keyof WorkspaceSession)[];
+	const keysB = Object.keys(b) as (keyof WorkspaceSession)[];
+	if (keysA.length !== keysB.length) return false;
+	for (const key of keysA) {
+		if (key === "updatedAt") {
+			// Sidebar age labels display minute granularity; ignore sub-minute ticks.
+			if (Math.floor((Date.parse(a.updatedAt) || 0) / 60_000) !== Math.floor((Date.parse(b.updatedAt) || 0) / 60_000)) {
+				return false;
+			}
+			continue;
+		}
+		if (key === "activity") {
+			if (a.activity === b.activity) continue;
+			if (!a.activity || !b.activity) return false;
+			if (a.activity.state !== b.activity.state) return false;
+			continue;
+		}
+		if (!Object.is(a[key], b[key])) return false;
+	}
+	return true;
 });
 
 /** The reorderable session list shared by a project's tree and the Scratchpad
@@ -3212,7 +3255,7 @@ const SessionRow = memo(function SessionRow({
 										active || isUrgentMarker(marker)
 											? "text-foreground"
 											: "text-muted-foreground group-hover/session-row:text-foreground",
-										shimmer && "relative",
+										shimmer && "relative sidebar-working-title",
 									)}
 									data-session-name=""
 									ref={titleRef}
@@ -3227,7 +3270,7 @@ const SessionRow = memo(function SessionRow({
 									}}
 								>
 									<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
-									{shimmer ? <span aria-hidden="true" className="sidebar-working-shimmer"><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
+									{shimmer ? <SidebarWorkingShimmer title={session.title} /> : null}
 								</span>
 								{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-2xs"><span className="truncate">{hostLabel}</span></Badge> : null}
 								{cloud ? <CloudMark /> : null}

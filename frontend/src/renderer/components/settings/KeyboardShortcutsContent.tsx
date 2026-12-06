@@ -22,6 +22,7 @@ import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { useKeybindingsStore } from "../../stores/keybindings-store";
 import { useUiStore } from "../../stores/ui-store";
+import { useAncestorsUntilFlag } from "../../hooks/useElementFlag";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -379,6 +380,8 @@ export function KeyboardShortcutsContent({
 			},
 		});
 	};
+
+	useAncestorsUntilFlag(layoutRef, ".settings-thin-scrollbar", "data-shortcuts-layout-ancestor", bounded);
 
 	return (
 		<>

@@ -1,5 +1,5 @@
 import { markApiError } from "../lib/reported-errors";
-import { type QueryClient, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
+import { type QueryClient, replaceEqualDeep, useQueries, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useRemoteUnpinStore, withRemoteUnpins } from "../stores/remote-unpin-store";
 import { cleanUpLegacyPreparedCloudSessions } from "../lib/cloud-session-prestart";
 import type { TraySessionEntry } from "../../shared/tray";
@@ -480,9 +480,79 @@ async function fetchRemoteWorkspaces(hostId: string): Promise<WorkspaceSummary[]
 // and timers started at different mount times do not dedupe. With ~18
 // subscribers that meant several /projects + /sessions fetches per tick.
 // useWorkspacePolling() is the single owner of the interval.
+/**
+ * Structural sharing for workspace snapshots that also preserves identity
+ * across sub-minute heartbeat timestamp ticks (`updatedAt` / `lastActivityAt`)
+ * on already-working worker sessions when every other field and session order
+ * are unchanged. Without this, working agents ticking activity timestamps every
+ * second force ShellLayout, Sidebar, SessionView, and every subscriber to
+ * re-render even though nothing user-visible changed.
+ */
+function sameWorkingSessionWithinMinute(prev: WorkspaceSession, next: WorkspaceSession): boolean {
+	if (prev === next) return true;
+	if (prev.id !== next.id || prev.kind !== "worker" || next.kind !== "worker") return false;
+	if (prev.status !== "working" || next.status !== "working") return false;
+	const prevMin = Math.floor((Date.parse(prev.updatedAt) || 0) / 60_000);
+	const nextMin = Math.floor((Date.parse(next.updatedAt) || 0) / 60_000);
+	if (prevMin !== nextMin) return false;
+	const prevKeys = Object.keys(prev) as (keyof WorkspaceSession)[];
+	const nextKeys = Object.keys(next) as (keyof WorkspaceSession)[];
+	if (prevKeys.length !== nextKeys.length) return false;
+	for (const key of prevKeys) {
+		if (key === "updatedAt") continue;
+		if (key === "activity") {
+			if (prev.activity === next.activity) continue;
+			if (!prev.activity || !next.activity) return false;
+			if (prev.activity.state !== next.activity.state) return false;
+			continue;
+		}
+		if (!Object.is(prev[key], next[key])) return false;
+	}
+	return true;
+}
+
+function sameWorkspaceShell(prev: WorkspaceSummary, next: WorkspaceSummary): boolean {
+	const prevKeys = Object.keys(prev) as (keyof WorkspaceSummary)[];
+	const nextKeys = Object.keys(next) as (keyof WorkspaceSummary)[];
+	if (prevKeys.length !== nextKeys.length) return false;
+	for (const key of prevKeys) {
+		if (key === "sessions") continue;
+		if (!Object.is(prev[key], next[key])) return false;
+	}
+	return true;
+}
+
+function keepStableWorkspaces(oldData: unknown, newData: unknown): unknown {
+	const shared = replaceEqualDeep(oldData, newData);
+	if (!Array.isArray(oldData) || !Array.isArray(shared) || oldData.length !== shared.length) {
+		return shared;
+	}
+	let anyWorkspaceChanged = false;
+	const nextWorkspaces = shared.map((nextWs: WorkspaceSummary, wi: number) => {
+		const prevWs = oldData[wi] as WorkspaceSummary | undefined;
+		if (!prevWs || prevWs === nextWs) return nextWs;
+		if (!sameWorkspaceShell(prevWs, nextWs) || prevWs.sessions.length !== nextWs.sessions.length) {
+			anyWorkspaceChanged = true;
+			return nextWs;
+		}
+		let anySessionChanged = false;
+		const nextSessions = nextWs.sessions.map((nextSess, si) => {
+			const prevSess = prevWs.sessions[si];
+			if (prevSess && sameWorkingSessionWithinMinute(prevSess, nextSess)) return prevSess;
+			anySessionChanged = true;
+			return nextSess;
+		});
+		if (!anySessionChanged) return prevWs;
+		anyWorkspaceChanged = true;
+		return { ...nextWs, sessions: nextSessions };
+	});
+	return anyWorkspaceChanged ? nextWorkspaces : oldData;
+}
+
 export const workspaceQueryOptions = {
 	queryKey: workspaceQueryKey,
 	queryFn: fetchWorkspaces,
+	structuralSharing: keepStableWorkspaces,
 	// Retrying before the daemon is up only parks the query in a 1s backoff.
 	// Fetches started meanwhile (the ready-time invalidation, the shell's startup
 	// fetch) join that backoff instead of running, which held the first

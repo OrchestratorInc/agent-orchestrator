@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { useCloudBilling } from "../../hooks/useCloudBilling";
@@ -87,7 +87,7 @@ function activeLocalProjects(workspaces: readonly WorkspaceSummary[] | undefined
  * `ao cloud advise`, answers agent requests, and continues accepted
  * suggestions through sign-in and the move. Mounted once by the shell.
  */
-export function CloudSuggestionsHost() {
+export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 	const queryClient = useQueryClient();
 	const { cloudEnabled } = useCloudGate();
 	const { status } = useCloudSession();
@@ -97,7 +97,19 @@ export function CloudSuggestionsHost() {
 	const billing = useCloudBilling();
 	const freeCloud = useFreeCloud(offering.org?.id);
 	const publicFree = usePublicFreeCloud();
-	const local = useQuery({ ...workspaceQueryOptions, notifyOnChangeProps: ["data"] });
+	const pendingMove = useCloudSuggestionsStore((state) => state.pendingMove);
+	// Subscribe only to the set of active local project ids (or full data while
+	// watching a pending move) so per-second session timestamp ticks do not
+	// re-render the host and all its project-detail useQueries hooks.
+	const activeProjectIdsQuery = useQuery({
+		...workspaceQueryOptions,
+		notifyOnChangeProps: ["data"],
+		select: useCallback(
+			(workspaces: WorkspaceSummary[]) => activeLocalProjects(workspaces).map((project) => project.id),
+			[],
+		),
+	});
+	const activeProjectIds = activeProjectIdsQuery.data ?? EMPTY_ACTIVE_PROJECT_IDS;
 	const stayAwake = useStayAwake(isMacPlatform());
 	const moveTarget = useUiStore((state) => state.moveSessionTarget);
 	const batchMove = useCloudSuggestionsStore((state) => state.batchMove);
@@ -122,14 +134,13 @@ export function CloudSuggestionsHost() {
 		return () => window.removeEventListener("storage", onStorage);
 	}, []);
 
-	const activeProjects = activeLocalProjects(local.data);
 	const projectDetails = useQueries({
-		queries: activeProjects.map((project) => ({
+		queries: activeProjectIds.map((projectId) => ({
 			// Shares the project details cache the rest of the app reads.
-			queryKey: ["project", project.id],
+			queryKey: ["project", projectId],
 			staleTime: 30_000,
 			queryFn: async () => {
-				const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: project.id } } });
+				const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 				if (error) throw apiErrorException(error);
 				if (data?.status !== "ok") return undefined;
 				return data.project;
@@ -137,14 +148,14 @@ export function CloudSuggestionsHost() {
 		})),
 	});
 	const projectRepos: Record<string, string> = {};
-	activeProjects.forEach((project, index) => {
+	activeProjectIds.forEach((projectId, index) => {
 		const query = projectDetails[index];
 		if (!query || query.isPending) return;
 		const repo = (query.data as { repo?: unknown } | undefined)?.repo;
-		projectRepos[project.id] = typeof repo === "string" ? repo : "";
+		projectRepos[projectId] = typeof repo === "string" ? repo : "";
 	});
 
-	const anyLocalRunning = activeProjects.length > 0;
+	const anyLocalRunning = activeProjectIds.length > 0;
 	// Cloud off, or suggestions switched off: nothing can show, so this Mac is
 	// not read (on macOS each read runs vm_stat and sysctl); the gates still
 	// answer agents and advise from the rest.
@@ -170,7 +181,7 @@ export function CloudSuggestionsHost() {
 	const readsLoad = !idle && anyLocalRunning && cloudSuggestionsConfigFor(offering.org?.offering, signedIn).enabled;
 	const env: SignalEnvironment = {
 		...(readsLoad ? { readSystemLoad, readBattery } : {}),
-		workspaces: local.data,
+		workspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryOptions.queryKey),
 		projectRepos,
 		movingSessionIds,
 		lidClosedKeepAwake: isMacPlatform() ? stayAwake.lidOn : false,
@@ -200,7 +211,10 @@ export function CloudSuggestionsHost() {
 		const now = Date.now();
 		const started = useCloudSuggestionsStore.getState();
 		// The history as the store holds it now, not as this component last rendered it.
-		const signals = await readSignals({ ...envRef.current, history: started.history }, { now, cache: cache.current });
+		const signals = await readSignals(
+			{ ...envRef.current, workspaces: queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryOptions.queryKey), history: started.history },
+			{ now, cache: cache.current },
+		);
 		// The signals read the history as it was. An answer (Dismiss, Accept), a
 		// card marked shown or another account signing in while they were read
 		// changed it: publishing now would bring back a card just answered, or
@@ -267,7 +281,7 @@ export function CloudSuggestionsHost() {
 
 	// Re-evaluate soon after anything the rules read changes.
 	const envKey = [
-		local.dataUpdatedAt,
+		activeProjectIds.join(","),
 		Object.entries(projectRepos).join(";"),
 		[...movingSessionIds].join(","),
 		env.lidClosedKeepAwake,
@@ -337,22 +351,30 @@ export function CloudSuggestionsHost() {
 
 	// A single-session move opened from a suggestion counts as accepted once the
 	// session shows as moved; a cancelled or failed move leaves the suggestion up.
-	const pendingMove = useCloudSuggestionsStore((state) => state.pendingMove);
 	useEffect(() => {
 		if (!pendingMove) return;
-		const store = useCloudSuggestionsStore.getState();
-		const moved = new Set(
-			(local.data ?? []).flatMap((workspace) => workspace.sessions).filter((session) => session.movedTo || session.cloud).map((session) => session.id),
-		);
-		const done = pendingMove.sessionIds.filter((id) => moved.has(id));
-		if (done.length > 0) {
-			emitSuggestionEvent("accepted", pendingMove.suggestion, pendingMove.surface, store.signals, { result: done.length === pendingMove.sessionIds.length ? "moved" : "partial" });
-			store.answer(pendingMove.suggestion, "accepted", Date.now(), 0);
-			store.setPendingMove(undefined);
-			return;
-		}
-		if (Date.now() - pendingMove.startedAt > PENDING_MOVE_TTL_MS) store.setPendingMove(undefined);
-	}, [pendingMove, local.dataUpdatedAt, local.data]);
+		const checkMoved = () => {
+			const store = useCloudSuggestionsStore.getState();
+			const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryOptions.queryKey);
+			const moved = new Set(
+				(workspaces ?? []).flatMap((workspace) => workspace.sessions).filter((session) => session.movedTo || session.cloud).map((session) => session.id),
+			);
+			const done = pendingMove.sessionIds.filter((id) => moved.has(id));
+			if (done.length > 0) {
+				emitSuggestionEvent("accepted", pendingMove.suggestion, pendingMove.surface, store.signals, { result: done.length === pendingMove.sessionIds.length ? "moved" : "partial" });
+				store.answer(pendingMove.suggestion, "accepted", Date.now(), 0);
+				store.setPendingMove(undefined);
+				return;
+			}
+			if (Date.now() - pendingMove.startedAt > PENDING_MOVE_TTL_MS) store.setPendingMove(undefined);
+		};
+		checkMoved();
+		return queryClient.getQueryCache().subscribe((event) => {
+			if (event.query.queryKey[0] === workspaceQueryOptions.queryKey[0]) checkMoved();
+		});
+	}, [pendingMove, queryClient]);
 
 	return <MoveSessionsDialog />;
-}
+});
+
+const EMPTY_ACTIVE_PROJECT_IDS: string[] = [];

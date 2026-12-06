@@ -222,9 +222,8 @@ function useRoutedProjectIsCloud(): boolean {
 }
 
 function ShellLayoutWithSettings() {
-	const routedProjectIsCloud = useRoutedProjectIsCloud();
 	return (
-		<SettingsProvider routedProjectIsCloud={routedProjectIsCloud}>
+		<SettingsProvider useRoutedProjectIsCloud={useRoutedProjectIsCloud}>
 			<MemoShellLayout />
 			{/* Outside ShellLayout, so an open prompt survives the startup readiness swap. */}
 			<ExitFeedbackPrompt />
@@ -1705,31 +1704,40 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		(projectId: string) => void navigate({ to: "/projects/$projectId", params: { projectId } }),
 		[navigate],
 	);
+	// Keep context action identities permanent so workspace updates never push a
+	// new ShellContext value through every useShell() consumer in the app.
+	const stableCloneProject = useLatestCallback(cloneProject);
+	const stableCreateProject = useLatestCallback(createProject);
+	const stableInitializeProjectRepository = useLatestCallback(initializeProjectRepository);
+	const stableOpenRemoteProjectSettings = useLatestCallback((hostId: string, projectId: string) => openProjectSettings(projectId, hostId));
+	const stableRemoveProject = useLatestCallback(removeProject);
+	const stableRetryRemoteHosts = useLatestCallback(retryRemoteHosts);
+	const stableValidateImport = useLatestCallback(validateImport);
 	const shellContextValue = useMemo(
 		() => ({
 			daemonStatus,
 			workspaceStartupState,
-			cloneProject,
-			createProject,
-			initializeProjectRepository,
-			openRemoteProjectSettings: (hostId: string, projectId: string) => openProjectSettings(projectId, hostId),
+			cloneProject: stableCloneProject,
+			createProject: stableCreateProject,
+			initializeProjectRepository: stableInitializeProjectRepository,
+			openRemoteProjectSettings: stableOpenRemoteProjectSettings,
 			openProject,
 			remoteHosts,
-			removeProject,
-			retryRemoteHosts,
-			validateImport,
+			removeProject: stableRemoveProject,
+			retryRemoteHosts: stableRetryRemoteHosts,
+			validateImport: stableValidateImport,
 		}),
 		[
-			cloneProject,
-			createProject,
 			daemonStatus,
-			initializeProjectRepository,
-			openProjectSettings,
 			openProject,
 			remoteHosts,
-			removeProject,
-			retryRemoteHosts,
-			validateImport,
+			stableCloneProject,
+			stableCreateProject,
+			stableInitializeProjectRepository,
+			stableOpenRemoteProjectSettings,
+			stableRemoveProject,
+			stableRetryRemoteHosts,
+			stableValidateImport,
 			workspaceStartupState,
 		],
 	);

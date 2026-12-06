@@ -288,6 +288,26 @@ export function SessionInspectorRail({
 		if (isOpen || settledClosed || !onCloseAnimationComplete || animate) return;
 		onCloseAnimationComplete();
 	}, [animate, isOpen, onCloseAnimationComplete, settledClosed]);
+	// Publish rail state onto `.session-split` and `.center-panel-surface` so CSS
+	// can match plain attributes instead of ancestor `:has()` selectors that
+	// otherwise re-evaluate across the entire chat on every DOM insert.
+	const inspectorUnsettled = !settledClosed;
+	useLayoutEffect(() => {
+		const split = splitRef.current;
+		if (!split) return;
+		split.toggleAttribute("data-inspector-expanded", isOpen);
+		split.toggleAttribute("data-inspector-animating", motionMode === "animated");
+		split.toggleAttribute("data-inspector-unsettled", inspectorUnsettled);
+		const surface = split.closest(".center-panel-surface");
+		surface?.toggleAttribute("data-inspector-unsettled", inspectorUnsettled);
+		return () => {
+			split.removeAttribute("data-inspector-expanded");
+			split.removeAttribute("data-inspector-animating");
+			split.removeAttribute("data-inspector-unsettled");
+			surface?.removeAttribute("data-inspector-unsettled");
+		};
+	}, [inspectorUnsettled, isOpen, motionMode, splitRef]);
+
 	// Settle the shared container itself once it is swept completely closed.
 	useLayoutEffect(() => {
 		if (railExpanded || railSettledClosed || animate) return;

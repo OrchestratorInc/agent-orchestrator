@@ -28,6 +28,7 @@ import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
 import { prChecksBreakdownLabel, prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
+import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
@@ -903,6 +904,8 @@ export function SessionQuickDetailsFloatingPanel({
 	}, [animate, embedded, isOpen, settledClosed, transition]);
 
 	const hidden = !isOpen && settledClosed;
+	const quickDetailsSliding = motionMode === "animated" && transition === "slide";
+	useAncestorFlag(cardRef, ".session-split", "data-quick-details-sliding", quickDetailsSliding);
 
 	return (
 		<>

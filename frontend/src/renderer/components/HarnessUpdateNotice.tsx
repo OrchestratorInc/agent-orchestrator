@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, ChevronDown, CircleCheck, LoaderCircle } from "@/components/app-icons";
-import { type CSSProperties, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useAgentAuthPlans } from "../hooks/useAgentAuth";
@@ -34,7 +34,7 @@ function readDismissals(): Set<string> {
 
 /** Always mounted in the shell, not in a route or Settings. Read-only checks
  * and updates share the Harness page's queries; a login hands off to that page. */
-export function HarnessUpdateNotice({ enabled }: { enabled: boolean }) {
+export const HarnessUpdateNotice = memo(function HarnessUpdateNotice({ enabled }: { enabled: boolean }) {
 	const { t, i18n } = useTranslation();
 	const queryClient = useQueryClient();
 	const readiness = useAgentReadinessQuery(enabled);
@@ -436,7 +436,7 @@ export function HarnessUpdateNotice({ enabled }: { enabled: boolean }) {
 		{updatedItems}
 		</div>
 	</NoticeFrame>, document.body);
-}
+});
 
 /** A notice card, or a row in the expanded list: swipe it right (two fingers
  * or a drag) or press × to dismiss it. Every card puts its main action in the
