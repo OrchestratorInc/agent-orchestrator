@@ -36,9 +36,10 @@ For local desktop exporter tests, packaging with `VITE_AO_POSTHOG_KEY` deliberat
 enables automatic export outside CI and containers, subject to the existing
 opt-out. A packaged test build needs neither `AO_TELEMETRY_REMOTE=posthog` nor
 `VITE_AO_OFFICIAL_BUILD=true` for this path. The official marker labels events from
-the release pipeline. Before packaging a local test build, unset both
-`VITE_AO_OFFICIAL_BUILD` and `AO_RELEASE_POSTHOG_KEY`. A nonempty daemon release
-key stamps the bundled daemon as official independently of the desktop marker.
+the release pipeline. When packaging a local test build, set
+`VITE_AO_OFFICIAL_BUILD=false` in the build environment to override any Vite env
+file, and unset `AO_RELEASE_POSTHOG_KEY`. A nonempty daemon release key stamps
+the bundled daemon as official independently of the desktop marker.
 
 Every official PostHog event carries `official_build: true`. Desktop and daemon
 `version_channel` is `stable`, `nightly` or `rc` (`-rc.N`). Mobile store and
