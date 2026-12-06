@@ -95,13 +95,30 @@ export type CloudWake =
 	| { phase: "refused"; message: string; reset?: string }
 	| { phase: "failed"; message: string };
 
-const settingsKey = (orgId: string, sessionId: string) => `ao.cloud.turnSettings.${orgId}.${sessionId}`;
+/** Before agent switching, one choice per session; now each agent of the session has its own. */
+const legacySettingsKey = (orgId: string, sessionId: string) => `ao.cloud.turnSettings.${orgId}.${sessionId}`;
+/**
+ * The choice is the agent's: a session switched to another agent starts on
+ * that agent's own (its saved one from an earlier spell, else none), never the
+ * old agent's model and effort, as the desktop keys it.
+ */
+export const settingsKey = (orgId: string, sessionId: string, harness: string) => `${legacySettingsKey(orgId, sessionId)}.${harness}`;
 
-async function readSettings(orgId: string, sessionId: string): Promise<CloudTurnSettings> {
+function parseSettings(raw: string | null): CloudTurnSettings {
+	const parsed = raw ? JSON.parse(raw) as CloudTurnSettings : {};
+	return typeof parsed === "object" && parsed ? parsed : {};
+}
+
+async function readSettings(orgId: string, sessionId: string, harness: string): Promise<CloudTurnSettings> {
 	try {
-		const raw = await AsyncStorage.getItem(settingsKey(orgId, sessionId));
-		const parsed = raw ? JSON.parse(raw) as CloudTurnSettings : {};
-		return typeof parsed === "object" && parsed ? parsed : {};
+		const own = await AsyncStorage.getItem(settingsKey(orgId, sessionId, harness));
+		if (own !== null) return parseSettings(own);
+		// A choice saved before choices were the agent's goes to the agent the session runs now, once.
+		const legacy = await AsyncStorage.getItem(legacySettingsKey(orgId, sessionId));
+		if (legacy === null) return {};
+		await AsyncStorage.setItem(settingsKey(orgId, sessionId, harness), legacy);
+		await AsyncStorage.removeItem(legacySettingsKey(orgId, sessionId));
+		return parseSettings(legacy);
 	} catch {
 		return {};
 	}
@@ -258,17 +275,25 @@ export function useCloudConversation(input: {
 
 	// Counts the person's choices, so a stored choice read before one doesn't replace it.
 	const choices = useRef(0);
+	const harnessNow = session?.harness;
+	// The agent whose choice `ownSettings` holds: another one (a switch) drops it at once.
+	const settingsHarness = useRef<string | undefined>(undefined);
 	useEffect(() => {
-		if (!orgId) return;
+		if (!orgId || !harnessNow) return;
+		if (settingsHarness.current !== undefined && settingsHarness.current !== harnessNow) {
+			choices.current++;
+			setSettings({});
+		}
+		settingsHarness.current = harnessNow;
 		let cancelled = false;
 		const choicesAtRead = choices.current;
-		void readSettings(orgId, sessionId).then((value) => {
+		void readSettings(orgId, sessionId, harnessNow).then((value) => {
 			if (cancelled) return;
 			if (choices.current === choicesAtRead) setSettings(value);
 			setSettingsRead(`${orgId}/${sessionId}`);
 		});
 		return () => { cancelled = true; };
-	}, [orgId, sessionId]);
+	}, [harnessNow, orgId, sessionId]);
 
 	// Reads overlap (the polls, a worker-up read, a resume's follow-up) and may
 	// answer out of order: an answer is applied unless one from a read started
@@ -665,10 +690,11 @@ export function useCloudConversation(input: {
 		const merged = { ...ownSettings, ...next };
 		choices.current++;
 		setSettings(merged);
-		await AsyncStorage.setItem(settingsKey(orgId, sessionId), JSON.stringify(merged)).catch(() => {});
+		const harness = settingsHarness.current ?? harnessNow;
+		if (harness) await AsyncStorage.setItem(settingsKey(orgId, sessionId, harness), JSON.stringify(merged)).catch(() => {});
 		// The owner's choice becomes the session's, so everyone in it runs with it.
 		if (canConfigure) setUnshared({ key: `${orgId}/${sessionId}`, settings: toSessionChatSettings(merged) });
-	}, [canConfigure, lockedSettings, orgId, ownSettings, sessionId]);
+	}, [canConfigure, harnessNow, lockedSettings, orgId, ownSettings, sessionId]);
 
 	// Shares the owner's choice until the server takes it: a refused write
 	// leaves everyone else on the old settings, so it is offered again, and the

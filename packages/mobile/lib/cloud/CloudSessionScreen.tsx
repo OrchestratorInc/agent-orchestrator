@@ -442,13 +442,15 @@ export function CloudSessionScreen({ sessionId, orgId: routeOrgId }: {
 			const uploaded = await uploadCloudSource(client, { orgId: orgId!, sessionId }, source, attachmentLimit!, cloudUploadDeps.sha256);
 			attachmentIds.push(uploaded.id);
 		}
-		// A picked agent takes over first; the message waits for it.
-		const afterSwitch = Boolean(pendingSwitch);
+		// A picked agent takes over first; the message waits for it. One sent
+		// while a switch still runs (a retry after its first send failed) is the
+		// new agent's too.
+		const afterSwitch = Boolean(pendingSwitch) || Boolean(agentSwitchRunning);
 		if (pendingSwitch) await startAgentSwitch(pendingSwitch);
 		await sendMessage(text, attachmentIds, { ...leaseGrant(leaseRef.current), ...(afterSwitch ? { afterSwitch } : {}) });
 		leaseRef.current.sent();
 		return `${Date.now()}`;
-	}, [attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch]);
+	}, [agentSwitchRunning, attachmentLimit, client, orgId, pendingSwitch, sendMessage, sessionId, startAgentSwitch]);
 	const steer = useCallback(async (text: string) => {
 		await steerTurn(text, leaseGrant(leaseRef.current));
 		leaseRef.current.sent();

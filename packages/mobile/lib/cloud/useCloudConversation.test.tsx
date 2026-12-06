@@ -7,8 +7,16 @@ import type { CloudClient } from "./client";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
 import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
-const storage = vi.hoisted(() => ({ getItem: (async (_key: string) => null) as (key: string) => Promise<string | null> }));
-vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: (key: string) => storage.getItem(key), setItem: async () => undefined } }));
+const storage = vi.hoisted(() => ({
+	getItem: (async (_key: string) => null) as (key: string) => Promise<string | null>,
+	setItem: (async (_key: string, _value: string) => undefined) as (key: string, value: string) => Promise<void>,
+	removeItem: (async (_key: string) => undefined) as (key: string) => Promise<void>,
+}));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
+	getItem: (key: string) => storage.getItem(key),
+	setItem: (key: string, value: string) => storage.setItem(key, value),
+	removeItem: (key: string) => storage.removeItem(key),
+} }));
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 const streams = vi.hoisted(() => ({ onEvents: undefined as undefined | ((events: unknown[]) => void), onLive: undefined as undefined | ((live: unknown) => void) }));
 vi.mock("./eventStream", () => ({
@@ -72,7 +80,12 @@ beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	forgetCloudAccountCaches();
 });
-afterEach(() => { close(); vi.unstubAllGlobals(); vi.useRealTimers(); storage.getItem = async () => null; });
+afterEach(() => {
+	close(); vi.unstubAllGlobals(); vi.useRealTimers();
+	storage.getItem = async () => null;
+	storage.setItem = async () => undefined;
+	storage.removeItem = async () => undefined;
+});
 
 // Seen on the desktop: a long Cloud chat showed nothing for seconds while its
 // whole history was read from the start, though each read took milliseconds.
@@ -459,6 +472,33 @@ describe("a shared session's owner-set settings", () => {
 		expect(sendMessage.mock.calls[0]?.[2]).toEqual({ text: "hi" });
 		await act(async () => { await chat.send("again"); });
 		expect(sendMessage.mock.calls[1]?.[2]).toMatchObject({ model: "opus", reasoningEffort: "high", mode: "read-only" });
+	});
+
+	// The saved choice was the session's, so after a switch to Codex the next
+	// plain message carried Claude's "opus" and effort again. (OpenCode stands in
+	// for the new agent: it lists no catalog this test would have to answer.)
+	it("keeps each agent's own choice, so a switched session drops the old agent's", async () => {
+		const saved = new Map<string, string>([
+			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus", reasoningEffort: "high" })],
+			["ao.cloud.turnSettings.org.s1.opencode", JSON.stringify({ model: "zen" })],
+		]);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		const client = cloud();
+		await open(client);
+		await settle();
+		// A choice from before choices were the agent's goes to the agent running now.
+		expect(chat.settings).toEqual({ model: "opus", reasoningEffort: "high" });
+		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "opus", reasoningEffort: "high" });
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "opencode" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		expect(chat.settings).toEqual({ model: "zen" });
+		await act(async () => { await chat.chooseSettings({ model: "zen-mini" }); });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.opencode") ?? "{}")).toEqual({ model: "zen-mini" });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "opus", reasoningEffort: "high" });
 	});
 
 	// Live state that arrived before the phone read its stored choice marked the
