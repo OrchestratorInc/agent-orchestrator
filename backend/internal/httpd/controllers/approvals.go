@@ -107,6 +107,9 @@ func (c *ApprovalsController) decide(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, approval.ErrInvalidDecision):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_DECISION", err.Error(), nil)
 		return
+	case errors.Is(err, approval.ErrDecisionNotForKind):
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "APPROVAL_DECISION_NOT_FOR_KIND", err.Error(), nil)
+		return
 	case errors.Is(err, approval.ErrSiteRuleNotAllowed):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "APPROVAL_SITE_RULE_NOT_ALLOWED", "This kind of action can only be allowed once or denied", nil)
 		return
@@ -292,6 +295,6 @@ func approvalPendingResponse(p approval.Pending) ApprovalPendingResponse {
 	return ApprovalPendingResponse{
 		ID: p.ID, Kind: p.Kind, SessionID: p.SessionID, Site: p.Site, URL: p.URL, PageTitle: p.PageTitle,
 		Action: p.Action, Category: p.Category, Reason: p.Reason, Element: p.Element, Image: p.Image,
-		CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt,
+		Origin: p.Origin, ProjectID: p.ProjectID, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt,
 	}
 }

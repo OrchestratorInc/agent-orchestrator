@@ -49,9 +49,14 @@ export function ApprovalNoticeCard({
 	const [always, setAlways] = useState(false);
 	const [preview, setPreview] = useState(false);
 	const host = request.site ? siteHost(request.site) : "";
-	const what = request.kind === "credential-use"
-		? t("approvals.credentialLabel")
-		: t(`approvals.category.${request.category}` as "approvals.category.payment", { defaultValue: request.category });
+	// A login request is answered in its session, where the form can take
+	// the login; this card only says it is waiting and opens the session.
+	const loginRequest = request.kind === "credential-request";
+	const what = loginRequest
+		? t("approvals.loginRequest.label")
+		: request.kind === "credential-use"
+			? t("approvals.credentialLabel")
+			: t(`approvals.category.${request.category}` as "approvals.category.payment", { defaultValue: request.category });
 	const hasPreview = Boolean(request.image || request.reason || request.url);
 
 	useEffect(() => {
@@ -129,7 +134,7 @@ export function ApprovalNoticeCard({
 				</div>
 			) : null}
 
-			{offersSiteRule(request) ? (
+			{!loginRequest && offersSiteRule(request) ? (
 				<label className="mt-2.5 flex items-center gap-2 text-caption leading-4 text-muted-foreground">
 					<Checkbox checked={always} disabled={busy} onCheckedChange={(value) => setAlways(value === true)} />
 					{allowSiteLabel(t, request.category, host)}
@@ -152,7 +157,13 @@ export function ApprovalNoticeCard({
 						{t("approvals.preview")}
 					</Button>
 				) : null}
-				<ApprovalAllowButton request={request} onDecide={onDecide} busy={busy} variant="primary" siteRuleInMenu={false} always={always} className="min-w-20" />
+				{loginRequest ? (
+					<Button type="button" variant="primary" size="sm" className="min-w-20" onClick={onOpenSession}>
+						{t("approvals.openSession")}
+					</Button>
+				) : (
+					<ApprovalAllowButton request={request} onDecide={onDecide} busy={busy} variant="primary" siteRuleInMenu={false} always={always} className="min-w-20" />
+				)}
 			</div>
 		</div>
 	);

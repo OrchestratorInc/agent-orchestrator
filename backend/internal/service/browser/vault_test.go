@@ -86,9 +86,11 @@ func TestCredentialFillsAreRefusedInChromeMode(t *testing.T) {
 type vaultRuntime struct {
 	mu       sync.Mutex
 	describe map[string]interface{}
-	err      error
-	calls    []string
-	last     map[string]interface{}
+	// then, when set, answers every describe after the first.
+	then  map[string]interface{}
+	err   error
+	calls []string
+	last  map[string]interface{}
 }
 
 func (r *vaultRuntime) Status() browserruntime.Status { return browserruntime.Status{Connected: true} }
@@ -101,7 +103,11 @@ func (r *vaultRuntime) Execute(_ context.Context, _ domain.SessionID, action str
 		if r.err != nil {
 			return browserruntime.Result{}, r.err
 		}
-		return browserruntime.Result{Value: r.describe}, nil
+		described := r.describe
+		if r.then != nil && strings.Count(strings.Join(r.calls, ","), vaultDescribeAction) > 1 {
+			described = r.then
+		}
+		return browserruntime.Result{Value: described}, nil
 	}
 	r.last = args
 	return browserruntime.Result{Value: map[string]interface{}{"filled": true, "value": "••••"}}, nil
@@ -348,5 +354,105 @@ func TestLoopbackLoginsAskEveryTimeWithoutAlwaysAllow(t *testing.T) {
 				t.Fatalf("a loopback rule was stored: %+v", rules)
 			}
 		})
+	}
+}
+
+func describedNothingSaved() map[string]interface{} {
+	return map[string]interface{}{
+		"origin": "https://app.example.test", "pageUrl": "https://app.example.test/login", "pageTitle": "Sign in",
+		"candidates": []interface{}{},
+	}
+}
+
+// answerEach decides the next len(decisions) prompts in order and returns
+// what each asked.
+func answerEach(t *testing.T, gate *approval.Gate, decisions ...approval.Decision) <-chan approval.Pending {
+	t.Helper()
+	events, stop := gate.Subscribe()
+	asked := make(chan approval.Pending, len(decisions))
+	go func() {
+		defer stop()
+		next := 0
+		for ev := range events {
+			if ev.Type == approval.EventRequested && ev.Pending != nil {
+				asked <- *ev.Pending
+				_ = gate.Decide(ev.Pending.ID, decisions[next])
+				if next++; next == len(decisions) {
+					return
+				}
+			}
+		}
+	}()
+	return asked
+}
+
+func TestMissingLoginAsksTheUserAndFillsTheLoginTheySaved(t *testing.T) {
+	rt := &vaultRuntime{describe: describedNothingSaved(), then: describedDemo()}
+	svc, gate, token := gatedVaultService(t, rt)
+	asked := answerEach(t, gate, approval.DecisionLoginSaved)
+	if _, _, err := svc.Execute(context.Background(), "s1", token, "login", nil); err != nil {
+		t.Fatal(err)
+	}
+	prompt := <-asked
+	if prompt.Kind != approval.KindLoginRequest || prompt.Site != "" || prompt.Origin != "https://app.example.test" || prompt.ProjectID != "proj-a" {
+		t.Fatalf("prompt = %+v", prompt.Request)
+	}
+	// One question for one decision: saving the login for this origin was the
+	// user's yes, so the fill does not ask again whether to use it.
+	if got := strings.Join(rt.calls, ","); got != "vault-describe,vault-describe,login" {
+		t.Fatalf("calls = %s", got)
+	}
+	if rt.last["approvedOrigin"] != "https://app.example.test" || rt.last["itemId"] != "i1" {
+		t.Fatalf("dispatched args = %v", rt.last)
+	}
+	if entries, _ := gate.Audit(10); len(entries) != 1 || entries[0].Decision != approval.DecisionLoginSaved {
+		t.Fatalf("audit = %+v", entries)
+	}
+}
+
+func TestMissingLoginStillAsksWhenThePageMovedAfterTheSave(t *testing.T) {
+	moved := describedDemo()
+	moved["origin"] = "https://other.example.test"
+	rt := &vaultRuntime{describe: describedNothingSaved(), then: moved}
+	svc, gate, token := gatedVaultService(t, rt)
+	asked := answerEach(t, gate, approval.DecisionLoginSaved, approval.DecisionDeny)
+	_, _, err := svc.Execute(context.Background(), "s1", token, "login", nil)
+	if apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
+		t.Fatalf("err = %v", err)
+	}
+	<-asked
+	if second := <-asked; second.Kind != approval.KindSavedLogin {
+		t.Fatalf("second prompt = %+v", second.Request)
+	}
+	if got := strings.Join(rt.calls, ","); got != "vault-describe,vault-describe" {
+		t.Fatalf("calls = %s", got)
+	}
+}
+
+func TestMissingLoginAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		decision approval.Decision
+		code     string
+		message  string
+	}{
+		{approval.DecisionSignedIn, "", ""},
+		{approval.DecisionDeny, "BROWSER_VAULT_NO_MATCH", "declined"},
+	} {
+		rt := &vaultRuntime{describe: describedNothingSaved()}
+		svc, gate, token := gatedVaultService(t, rt)
+		answerEach(t, gate, tc.decision)
+		result, _, err := svc.Execute(context.Background(), "s1", token, "fill-secret", map[string]interface{}{"ref": "e3", "field": "password"})
+		if apiErrorCode(err) != tc.code || (tc.message != "" && !strings.Contains(err.Error(), tc.message)) {
+			t.Fatalf("%s: err = %v", tc.decision, err)
+		}
+		if tc.decision == approval.DecisionSignedIn {
+			if value, _ := result.Value.(map[string]interface{}); value["signedInByUser"] != true || value["origin"] != "https://app.example.test" {
+				t.Fatalf("result = %v", result.Value)
+			}
+		}
+		// Nothing is filled either way.
+		if got := strings.Join(rt.calls, ","); got != "vault-describe" {
+			t.Fatalf("%s: calls = %s", tc.decision, got)
+		}
 	}
 }

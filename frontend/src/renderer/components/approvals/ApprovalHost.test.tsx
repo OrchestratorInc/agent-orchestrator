@@ -191,4 +191,70 @@ describe("approval hosts", () => {
 		const { container } = renderWith(<GlobalApprovalCard />);
 		expect(container).toBeEmptyDOMElement();
 	});
+
+	it("saves a login straight into the vault and answers login-saved, never sending the password", async () => {
+		const save = vi.spyOn(window.ao.vault, "save").mockResolvedValue({ id: "v1" } as never);
+		state.pending = [loginRequest("l", "ao-1")];
+		renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
+		expect(screen.getByTestId("login-request")).toHaveTextContent("Login needed");
+		expect(screen.queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Save a login" }));
+		const submit = screen.getByRole("button", { name: "Save and sign in" });
+		expect(submit).toBeDisabled();
+		fireEvent.change(screen.getByLabelText("Username or email"), { target: { value: "tomsmith" } });
+		fireEvent.change(screen.getByLabelText("Password"), { target: { value: "s3cret!" } });
+		fireEvent.click(submit);
+		await waitFor(() => expect(state.decide).toHaveBeenCalledWith("l", "login-saved", expect.anything(), undefined));
+		expect(save).toHaveBeenCalledWith({
+			origins: ["https://login.example"], username: "tomsmith", password: "s3cret!", allowedProjects: ["proj"],
+		});
+		expect(JSON.stringify(state.decide.mock.calls)).not.toContain("s3cret!");
+		save.mockRestore();
+	});
+
+	it("keeps the request open when the vault refuses the save", async () => {
+		state.pending = [loginRequest("l", "ao-1")];
+		renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "Save a login" }));
+		fireEvent.change(screen.getByLabelText("Username or email"), { target: { value: "tomsmith" } });
+		fireEvent.change(screen.getByLabelText("Password"), { target: { value: "s3cret!" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Saved passwords need the desktop app");
+		expect(state.decide).not.toHaveBeenCalled();
+	});
+
+	it("lets the user sign in in the Browser panel, and Escape steps back before it denies", async () => {
+		state.pending = [loginRequest("l", "ao-1")];
+		renderWith(<SessionApprovalDock sessionId="ao-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "Save a login" }));
+		fireEvent.keyDown(screen.getByTestId("login-request"), { key: "Escape" });
+		expect(state.decide).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "I'll type it in the panel" }));
+		const inspector = useUiStore.getState().inspectorSessions["ao-1"];
+		expect(inspector?.view).toBe("browser");
+		expect(inspector?.isOpen).toBe(true);
+		fireEvent.click(screen.getByRole("button", { name: "Done" }));
+		await waitFor(() => expect(state.decide).toHaveBeenCalledWith("l", "signed-in", expect.anything(), undefined));
+		state.decide.mockClear();
+		fireEvent.click(screen.getByRole("button", { name: "Back" }));
+		fireEvent.keyDown(screen.getByTestId("login-request"), { key: "Escape" });
+		await waitFor(() => expect(state.decide).toHaveBeenCalledWith("l", "deny", expect.anything(), undefined));
+	});
+
+	it("sends a login request from another session to that session instead of allowing it", () => {
+		state.pending = [loginRequest("l", "ao-2")];
+		renderWith(<GlobalApprovalCard />);
+		expect(screen.getByTestId("global-approval-card")).toHaveTextContent("Login needed");
+		expect(screen.queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+		expect(state.navigate).toHaveBeenCalledWith("proj", "ao-2", undefined);
+	});
 });
+
+function loginRequest(id: string, sessionId: string): PendingApproval {
+	return {
+		id, kind: "credential-request", sessionId, site: "", url: "https://login.example/login", action: "Sign in to https://login.example",
+		category: "credential", reason: "no login is saved", origin: "https://login.example", projectId: "proj",
+		createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 90_000).toISOString(),
+	};
+}

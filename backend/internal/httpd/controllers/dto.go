@@ -5510,7 +5510,7 @@ type AccessTokenIDParam struct {
 // ApprovalPendingResponse is an agent action waiting for the user's approval.
 type ApprovalPendingResponse struct {
 	ID        string    `json:"id"`
-	Kind      string    `json:"kind" enum:"browser-action,credential-use" description:"What is asking: a browser action, or the first use of a saved login."`
+	Kind      string    `json:"kind" enum:"browser-action,credential-use,credential-request" description:"What is asking: a browser action, the first use of a saved login, or a login the vault does not have."`
 	SessionID string    `json:"sessionId"`
 	Site      string    `json:"site" description:"Origin (scheme, host, and non-default port) the action happens on; Always allow is remembered for it."`
 	URL       string    `json:"url,omitempty"`
@@ -5520,6 +5520,8 @@ type ApprovalPendingResponse struct {
 	Reason    string    `json:"reason" description:"Why it was flagged."`
 	Element   string    `json:"element,omitempty" description:"The target element's role and label."`
 	Image     string    `json:"image,omitempty" description:"Base64 PNG of the element in its page."`
+	Origin    string    `json:"origin,omitempty" description:"For a login request, the page origin to save a login for."`
+	ProjectID string    `json:"projectId,omitempty" description:"For a login request, the project a saved login is scoped to; empty means every project."`
 	CreatedAt time.Time `json:"createdAt"`
 	ExpiresAt time.Time `json:"expiresAt" description:"When the request is denied if nobody answers."`
 }
@@ -5536,13 +5538,13 @@ type ApprovalIDParam struct {
 
 // ApprovalDecisionRequest is the user's answer to an approval request.
 type ApprovalDecisionRequest struct {
-	Decision string `json:"decision" enum:"allow-once,allow-site,deny" required:"true"`
+	Decision string `json:"decision" enum:"allow-once,allow-site,deny,login-saved,signed-in" required:"true" description:"login-saved and signed-in answer only a login request (kind credential-request)."`
 }
 
 // ApprovalDecisionResponse confirms how a request ended.
 type ApprovalDecisionResponse struct {
 	ID       string `json:"id"`
-	Decision string `json:"decision" enum:"allow-once,allow-site,deny,timeout,cancelled,site-allowed"`
+	Decision string `json:"decision" enum:"allow-once,allow-site,deny,timeout,cancelled,site-allowed,login-saved,signed-in"`
 }
 
 // ApprovalAuditQuery filters the approval audit log.
@@ -5562,7 +5564,7 @@ type ApprovalAuditEntryResponse struct {
 	Action    string    `json:"action"`
 	Category  string    `json:"category"`
 	Reason    string    `json:"reason,omitempty"`
-	Decision  string    `json:"decision" enum:"allow-once,allow-site,deny,timeout,cancelled,site-allowed"`
+	Decision  string    `json:"decision" enum:"allow-once,allow-site,deny,timeout,cancelled,site-allowed,login-saved,signed-in"`
 	DecidedAt time.Time `json:"decidedAt"`
 }
 
