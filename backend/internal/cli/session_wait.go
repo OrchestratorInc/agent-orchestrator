@@ -199,7 +199,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 				}
 				if history.Total == 0 {
 					state = ""
-					pause = min(pause, startupGrace-c.deps.Now().Sub(idleSince[id]))
+					pause = min(pause, opts.interval, startupGrace-c.deps.Now().Sub(idleSince[id]))
 				}
 			}
 			if sent && !moved && (state == "idle" || state == "needs_input" || state == "unverified") {
