@@ -1931,6 +1931,19 @@ func TestACPDriverResumesWithoutASavedEffortTheModelRejects(t *testing.T) {
 	if model != "bifrost/reasoning" || effort != "" {
 		t.Fatalf("resumed options model=%q effort=%q, want the model and no effort", model, effort)
 	}
+	// The controller's settings still name the rejected effort, so the next
+	// turn carries it; it must not fail the turn.
+	if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text: "next", Settings: ports.ChatTurnSettings{Model: "bifrost/reasoning", Effort: "medium"},
+	}); err != nil {
+		t.Fatalf("a turn with the rejected saved effort: %v", err)
+	}
+	agent.mu.Lock()
+	effort = agent.options["effort"]
+	agent.mu.Unlock()
+	if effort != "" {
+		t.Fatalf("turn set effort %q, want the agent's own left in place", effort)
+	}
 
 	if _, err := resume(&fakeAgent{rejectOptionID: "model"}); !errors.Is(err, ports.ErrChatResumeFailed) {
 		t.Fatalf("Resume with a rejected model: err = %v, want ErrChatResumeFailed", err)

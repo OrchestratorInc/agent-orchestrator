@@ -971,9 +971,12 @@ func (d *Driver) resumeSession(
 	if err != nil && settings.Effort != "" && isACPInvalidParams(err) {
 		// A saved effort the model no longer offers (OpenCode names efforts after
 		// a model's variants, which a provider can rename) must not make the
-		// conversation unrecoverable: resume on the model's own default instead.
+		// conversation unrecoverable: resume on the effort the agent loaded,
+		// which it offers, and leave the saved one out of later turns too.
 		d.log.Warn("acp resume: saved effort rejected; resuming without it", "sessionID", cfg.SessionID, "effort", settings.Effort, "error", err)
-		settings.Effort = ""
+		conv.mu.Lock()
+		conv.rejectedEffort = settings.Effort
+		conv.mu.Unlock()
 		err = conv.applyTurnSettings(ctx, settings)
 	}
 	if err != nil {
