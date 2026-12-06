@@ -638,12 +638,23 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 		if err != nil {
 			return fmt.Errorf("allocate provider switch activity sequence: %w", err)
 		}
-		return q.InsertConversationActivity(ctx, gen.InsertConversationActivityParams{
+		if err := q.InsertConversationActivity(ctx, gen.InsertConversationActivityParams{
 			ID: activity.ID, ConversationID: branch.ConversationID, Sequence: sequence,
 			Kind: activity.Kind, Status: activity.Status, Summary: activity.Summary,
 			DetailJson: string(activity.Detail), RequestID: activity.RequestID,
 			ProviderItemID: activity.ProviderItemID, CreatedAt: rec.UpdatedAt, UpdatedAt: rec.UpdatedAt,
-		})
+		}); err != nil {
+			return err
+		}
+		// A forced switch has cancelled its queue by now, so any turn still queued is one
+		// a held queue keeps for the new agent: it runs after this row, not where its
+		// prompt was recorded.
+		if err := q.MarkQueuedTurnsReleasedAfter(ctx, gen.MarkQueuedTurnsReleasedAfterParams{
+			Sequence: sql.NullInt64{Int64: sequence, Valid: true}, ConversationID: branch.ConversationID,
+		}); err != nil {
+			return fmt.Errorf("mark queued turns released after provider switch: %w", err)
+		}
+		return nil
 	})
 }
 
@@ -3142,6 +3153,7 @@ func (s *Store) ReserveQueuedTurnForPromotion(
 		TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
 		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0,
 		DeliveryContentJSON: row.DeliveryContentJson,
+		SenderDisplayName:   row.SenderDisplayName,
 	}, nil
 }
 
@@ -3352,6 +3364,11 @@ func (s *Store) ReorderQueuedTurns(
 		if rows == 0 {
 			return fmt.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
 		}
+	}
+	// Turns a provider switch released show in queue order after its "Switched" row,
+	// so their places follow the new order.
+	if err := q.RerankReleasedQueuedTurns(ctx, conversationID); err != nil {
+		return fmt.Errorf("rerank released queued turns: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit queued turn reorder: %w", err)
@@ -5282,6 +5299,12 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 	}
 	if row.RetryOfTurnID.Valid {
 		turn.RetryOfTurnID = row.RetryOfTurnID.String
+	}
+	if row.ReleasedAfterSequence.Valid {
+		turn.ReleasedAfterSequence = row.ReleasedAfterSequence.Int64
+	}
+	if row.ReleasedRank.Valid {
+		turn.ReleasedRank = row.ReleasedRank.Int64
 	}
 	if row.StartedAt.Valid {
 		started := row.StartedAt.Time

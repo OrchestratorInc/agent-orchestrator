@@ -44,11 +44,13 @@ type sessionCleanupOptions struct {
 	project string
 	yes     bool
 	dryRun  bool
+	json    bool
 }
 
 type sessionDeleteOptions struct {
 	project string
 	yes     bool
+	json    bool
 	cleanup bool
 	// keepArtifacts is the old opt-in, accepted for scripts that still pass
 	// it; keeping is now the default.
@@ -108,9 +110,12 @@ type sessionDTO struct {
 }
 
 type sessionArtifactDTO struct {
-	Path     string `json:"path"`
-	Kind     string `json:"kind,omitempty"`
-	ShareURL string `json:"shareUrl,omitempty"`
+	Path      string    `json:"path"`
+	Name      string    `json:"name,omitempty"`
+	Kind      string    `json:"kind,omitempty"`
+	Size      int64     `json:"size,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
+	ShareURL  string    `json:"shareUrl,omitempty"`
 }
 
 type branchStateDTO struct {
@@ -372,6 +377,7 @@ func newSessionKillCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 
@@ -390,6 +396,7 @@ func newSessionInterruptCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 
@@ -419,6 +426,7 @@ other models do not share. Without them it relaunches on the saved ones.`,
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
 	cmd.Flags().StringVar(&picks.Model, "model", "", "Model to restore on; empty keeps the saved one")
 	cmd.Flags().StringVar(&picks.Effort, "effort", "", "Reasoning effort to restore on; empty keeps the saved one when the model offers it")
+	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 
@@ -475,6 +483,7 @@ func newSessionRenameCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 
@@ -492,6 +501,7 @@ func newSessionCleanupCommand(ctx *commandContext) *cobra.Command {
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Filter by project ID")
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip confirmation prompt")
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "Preview which sessions would be cleaned without removing anything")
+	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
 
@@ -516,6 +526,7 @@ func newSessionDeleteCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().BoolVarP(&opts.yes, "yes", "y", false, "Skip confirmation prompt")
 	cmd.Flags().BoolVar(&opts.cleanup, "cleanup", false, "Clean up a worktree still on disk first (never forced; a dirty or locked one refuses the delete)")
 	cmd.Flags().BoolVar(&opts.deleteArtifacts, "delete-artifacts", false, "Also delete the session's artifact files instead of keeping them, view only, on the Artifacts page")
+	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
 	cmd.Flags().BoolVar(&opts.keepArtifacts, "keep-artifacts", false, "Keep the session's artifact files (the default)")
 	_ = cmd.Flags().MarkHidden("keep-artifacts")
 	cmd.MarkFlagsMutuallyExclusive("keep-artifacts", "delete-artifacts")
@@ -673,11 +684,7 @@ func (c *commandContext) claimSessionPR(ctx context.Context, cmd *cobra.Command,
 	if err != nil {
 		return err
 	}
-	project, err := c.fetchProjectDetails(ctx, sess.ProjectID)
-	if err != nil {
-		return err
-	}
-	resolvedRef, err := c.resolvePRRef(ctx, ref, project)
+	resolvedRef, err := c.resolveSessionPRRef(ctx, ref, sess.ProjectID)
 	if err != nil {
 		return err
 	}
@@ -952,7 +959,7 @@ func (c *commandContext) getSession(ctx context.Context, cmd *cobra.Command, id 
 		}
 		return err
 	}
-	view := buildTranscriptView(id, opts.project, req, snap)
+	view := buildTranscriptView(id, opts.project, c.hostFlags(), req, snap)
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), sessionTranscriptResponse{Session: sess, Transcript: view})
 	}
@@ -977,6 +984,9 @@ func (c *commandContext) killSession(ctx context.Context, cmd *cobra.Command, id
 	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/kill", req, &res); err != nil {
 		return err
 	}
+	if opts.json {
+		return writeJSON(cmd.OutOrStdout(), res)
+	}
 	if res.CleanupPending {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "session %s killed (workspace cleanup pending)\n", res.SessionID)
 		return err
@@ -1000,11 +1010,19 @@ func (c *commandContext) interruptSession(ctx context.Context, cmd *cobra.Comman
 	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/stop-turn", struct{}{}, nil); err != nil {
 		return err
 	}
+	if opts.json {
+		return writeJSON(cmd.OutOrStdout(), struct {
+			SessionID string `json:"sessionId"`
+		}{id})
+	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "interrupt requested for session %s\n", id)
 	return err
 }
 
 func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionDeleteOptions) error {
+	if opts.json && !opts.yes {
+		return usageError{errors.New("usage: --json needs --yes")}
+	}
 	// Look the session up before asking, so an unknown id fails without a
 	// prompt; with --yes the delete itself reports it.
 	if opts.project != "" || !opts.yes {
@@ -1040,6 +1058,9 @@ func (c *commandContext) deleteSession(ctx context.Context, cmd *cobra.Command, 
 	if err := c.deleteJSON(ctx, apiPath("sessions/"+url.PathEscape(id), params), &res); err != nil {
 		return err
 	}
+	if opts.json {
+		return writeJSON(out, res)
+	}
 	_, err := fmt.Fprintf(out, "session %s deleted\n", res.SessionID)
 	return err
 }
@@ -1061,13 +1082,16 @@ func (c *commandContext) restoreSession(ctx context.Context, cmd *cobra.Command,
 	}
 	// A failed start is retried through the same route as an exited agent.
 	if !sess.IsTerminated && (sess.Activity.State == "exited" || sess.ProvisionState == "failed") {
-		return c.resumeSessionAgent(ctx, cmd, id, sessionOptions{})
+		return c.resumeSessionAgent(ctx, cmd, id, sessionOptions{json: opts.json})
 	}
 	res, err := c.postRestore(ctx, id, picks)
 	if err != nil {
 		return err
 	}
 	out := cmd.OutOrStdout()
+	if opts.json {
+		return writeJSON(out, res)
+	}
 	line := fmt.Sprintf("session %s restored", res.SessionID)
 	if res.Session.Model != "" && picks != (restorePicks{}) {
 		line += " on " + res.Session.Model
@@ -1160,11 +1184,17 @@ func (c *commandContext) renameSession(ctx context.Context, cmd *cobra.Command, 
 	if res.DisplayName != "" {
 		name = res.DisplayName
 	}
+	if opts.json {
+		return writeJSON(cmd.OutOrStdout(), renameSessionResponse{SessionID: sessionID, DisplayName: name})
+	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "session %s renamed to %q\n", sessionID, name)
 	return err
 }
 
 func (c *commandContext) cleanupSessions(ctx context.Context, cmd *cobra.Command, opts sessionCleanupOptions) error {
+	if opts.json {
+		return c.cleanupSessionsJSON(ctx, cmd, opts)
+	}
 	candidates, err := c.previewCleanupSessions(ctx, opts.project)
 	if err != nil {
 		return err
@@ -1250,6 +1280,36 @@ func (c *commandContext) cleanupSessions(ctx context.Context, cmd *cobra.Command
 	}
 	_, err = fmt.Fprintf(out, "%s.\n", summary)
 	return err
+}
+
+// cleanupSessionsJSON is cleanupSessions for --json: no prose and no prompt.
+func (c *commandContext) cleanupSessionsJSON(ctx context.Context, cmd *cobra.Command, opts sessionCleanupOptions) error {
+	if opts.dryRun {
+		candidates, err := c.previewCleanupSessions(ctx, opts.project)
+		if err != nil {
+			return err
+		}
+		ids := make([]string, 0, len(candidates))
+		for _, s := range candidates {
+			ids = append(ids, s.ID)
+		}
+		return writeJSON(cmd.OutOrStdout(), struct {
+			DryRun     bool     `json:"dryRun"`
+			WouldClean []string `json:"wouldClean"`
+		}{true, ids})
+	}
+	if !opts.yes {
+		return usageError{errors.New("usage: --json needs --yes or --dry-run")}
+	}
+	params := url.Values{}
+	if opts.project != "" {
+		params.Set("project", opts.project)
+	}
+	var res cleanupSessionsResponse
+	if err := c.postJSON(ctx, apiPath("sessions/cleanup", params), struct{}{}, &res); err != nil {
+		return err
+	}
+	return writeJSON(cmd.OutOrStdout(), res)
 }
 
 func (c *commandContext) previewCleanupSessions(ctx context.Context, project string) ([]sessionDTO, error) {
