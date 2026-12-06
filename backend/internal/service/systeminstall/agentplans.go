@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -368,11 +370,11 @@ func (s requestPlanner) resolveAgentMethod(target Target, method string, operati
 			continue
 		}
 		if plan.Unsupported {
-			return Plan{}, fmt.Errorf("%w: install method %q is not available: %s", ErrInstallMethod, method, plan.Reason)
+			return Plan{}, errors.Errorf("%w: install method %q is not available: %s", ErrInstallMethod, method, plan.Reason)
 		}
 		return plan, nil
 	}
-	return Plan{}, fmt.Errorf("%w: unknown install method %q for %s", ErrInstallMethod, method, target)
+	return Plan{}, errors.Errorf("%w: unknown install method %q for %s", ErrInstallMethod, method, target)
 }
 
 func (s requestPlanner) planPiOfficialInstaller() Plan {
@@ -502,7 +504,10 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 			pkg := packageWithoutLatest(plan.Package)
 			plan.Command = []string{"npm", "install", "-g", "--prefix", plan.PackagePrefix, pkg + "@latest"}
 		case "winget":
-			plan.Command = []string{"winget", "upgrade", "-e", "--id", plan.Package, "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"}
+			// This method maintains community-source installs: planWinget installs
+			// there, and the ownership/version probes also select that source.
+			// Keep upgrades there to avoid msstore's first-run agreement prompt.
+			plan.Command = []string{"winget", "upgrade", "-e", "--id", plan.Package, "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"}
 		case "uv":
 			plan.Command = []string{"uv", "tool", "upgrade", plan.Package}
 		case "pipx":

@@ -17,6 +17,7 @@ import { useGlassBarInset } from "../useHeaderOverlap";
 import { useCloud } from "./CloudProvider";
 import { CloudSignIn } from "./components";
 import { cloudErrorMessage } from "./errors";
+import { cloudFollowUpTimeline } from "./turnLifecycle";
 import type { CloudSession } from "./types";
 import { useCloudReviewerConversation } from "./useCloudReviewerConversation";
 
@@ -63,6 +64,10 @@ function CloudReviewerChat({ reviewId, sessionId, title }: { reviewId: string; s
 	const chatKeyboard = useChatKeyboard({ underHeader: SYSTEM_GLASS_HEADER });
 	const glassInset = useGlassBarInset();
 	const busy = useMemo(() => Boolean(conversation.snapshot?.turns.some((turn) => turn.state === "running")), [conversation.snapshot]);
+	// This chat has no queue beside its composer: a follow-up the reviewer has not
+	// taken yet shows in the conversation, as sent while the session takes
+	// messages and as queued while delivery is held.
+	const timeline = useMemo(() => conversation.snapshot ? cloudFollowUpTimeline(session, conversation.snapshot) : undefined, [conversation.snapshot, session]);
 
 	useLayoutEffect(() => navigation.setOptions({ title: title ? `Review · ${title}` : "Reviewer chat" }), [navigation, title]);
 
@@ -73,7 +78,7 @@ function CloudReviewerChat({ reviewId, sessionId, title }: { reviewId: string; s
 
 	return <KeyboardAvoidingView style={[styles.screen, { paddingTop: glassInset }, chatKeyboard.rootStyle]} behavior={chatKeyboard.behavior} keyboardVerticalOffset={chatKeyboard.keyboardVerticalOffset}>
 		{conversation.error ? <Text accessibilityRole="alert" style={styles.error}>{conversation.error}</Text> : null}
-		<ChatTimeline snapshot={conversation.snapshot} loadingOlder={false} onLoadOlder={() => {}} approvalPending={false} inputPending={false} onDecide={noop} onResolveInput={noop} />
+		<ChatTimeline snapshot={timeline?.snapshot ?? conversation.snapshot} loadingOlder={false} onLoadOlder={() => {}} approvalPending={false} inputPending={false} onDecide={noop} onResolveInput={noop} nextTurnId={timeline?.nextTurnId} />
 		<ReviewerComposer
 			attachmentKey={`reviewer.cloud.${reviewId}`}
 			attachmentsEnabled={false}

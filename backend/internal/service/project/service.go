@@ -2,19 +2,21 @@ package project
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -88,6 +90,7 @@ type Service struct {
 	telemetry      ports.EventSink
 	milestones     ports.InstallMilestones
 	defaultHarness domain.AgentHarness
+	preferredAgent func(context.Context) domain.AgentHarness
 	logger         *slog.Logger
 	githubRepos    ports.GitHubRepositoryResolver
 	// addMu serialises the whole body of Add. Workspace registration performs
@@ -106,6 +109,13 @@ type Deps struct {
 	// DefaultHarness is the daemon's configured default agent (AO_AGENT).
 	// When empty, the service falls back to config.DefaultAgent.
 	DefaultHarness domain.AgentHarness
+	// PreferredAgent ranks this machine's agents the way the desktop does
+	// (installed and signed in first, then AO's priority) and returns the top
+	// one, or "" when AO has found no launchable agent installed. A new project
+	// gets it for any role it names no agent for; when it returns "", those
+	// roles stay empty so session start can fill them once an agent is
+	// installed. Left nil, DefaultHarness is used.
+	PreferredAgent func(context.Context) domain.AgentHarness
 	Store          Store
 	Sessions       SessionTeardowner
 	Clock          func() time.Time
@@ -139,6 +149,7 @@ func NewWithDeps(d Deps) *Service {
 		telemetry:      d.Telemetry,
 		milestones:     d.Milestones,
 		defaultHarness: defaultHarness,
+		preferredAgent: d.PreferredAgent,
 		logger:         d.Logger,
 		githubRepos:    d.GitHubRepos,
 	}
@@ -360,6 +371,21 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		}
 		projectConfig = *in.Config
 	}
+	// Two project IDs that share their first 12 characters (orch-setup-test,
+	// orch-setup-test2) would otherwise display the same derived prefix. Only a
+	// new project is given an explicit prefix, so existing projects keep the
+	// prefix their orchestrator branch and worktree were named after.
+	// Re-registering a known id (an archived project coming back) keeps the
+	// prefix it already had, which its branches and worktrees still carry.
+	if strings.TrimSpace(projectConfig.SessionPrefix) == "" {
+		if prior, known, err := m.store.GetProject(ctx, string(id)); err == nil && known {
+			if p := strings.TrimSpace(prior.Config.SessionPrefix); p != "" {
+				projectConfig.SessionPrefix = p
+			}
+		} else if prefix := uniqueSessionPrefix(string(id), append(slices.Clone(activeProjects), m.archivedProjects(ctx)...)); prefix != sessionPrefix(string(id)) {
+			projectConfig.SessionPrefix = prefix
+		}
+	}
 
 	registeredAt := time.Now()
 	row := domain.ProjectRecord{
@@ -379,6 +405,11 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 		row.RepoOriginURL = resolveGitOriginURL(path)
 		if err := row.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 			return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
+		}
+		// Fill empty roles only after path and config validation succeed so
+		// rejected adds never wait on readiness checks.
+		if row.Config.MissingRoleAgent() {
+			row.Config.FillRoleAgents(m.PreferredAgent(ctx))
 		}
 		if err := m.store.UpsertWorkspaceProject(ctx, row, repos); err != nil {
 			return Project{}, apierr.Internal("PROJECT_ADD_FAILED", "Failed to register workspace project")
@@ -427,6 +458,11 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	row.RepoOriginURL = originURL
 	if err := row.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
+	}
+	// Fill empty roles only after repository and config validation succeed so
+	// rejected adds never wait on readiness checks.
+	if row.Config.MissingRoleAgent() {
+		row.Config.FillRoleAgents(m.PreferredAgent(ctx))
 	}
 	if err := m.store.UpsertProject(ctx, row); err != nil {
 		return Project{}, apierr.Internal("PROJECT_ADD_FAILED", "Failed to register project")
@@ -863,8 +899,15 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if !updated {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
-	row.DisplayName = inDisplayName
-	row.Config = in.Config
+	// Storage retains the current Chat-owned orchestrator selection, which may
+	// have advanced since this request was prepared. Return the stored config.
+	row, ok, err = m.store.GetProject(ctx, string(id))
+	if err != nil {
+		return Project{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load project")
+	}
+	if !ok || !row.ArchivedAt.IsZero() {
+		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
 	return m.projectFromRow(ctx, row), nil
 }
 
@@ -1231,6 +1274,54 @@ func resolveSessionPrefix(row domain.ProjectRecord) string {
 	return sessionPrefix(row.ID)
 }
 
+// archivedProjectLister is the optional store read behind archivedProjects.
+type archivedProjectLister interface {
+	ListArchivedProjects(ctx context.Context) ([]domain.ProjectRecord, error)
+}
+
+// archivedProjects returns the archived project rows, whose session prefixes a
+// new project must not reuse: their branches and worktrees still carry them.
+// A failed read only weakens that check, so it never fails an add.
+func (m *Service) archivedProjects(ctx context.Context) []domain.ProjectRecord {
+	lister, ok := m.store.(archivedProjectLister)
+	if !ok {
+		return nil
+	}
+	rows, err := lister.ListArchivedProjects(ctx)
+	if err != nil {
+		m.logger.Warn("project: list archived projects for the session prefix check", "error", err)
+		return nil
+	}
+	return rows
+}
+
+// uniqueSessionPrefix returns the derived prefix for a new project id, or,
+// when an existing project (active or archived) already uses that prefix, the full id (unique
+// among project ids), suffixed with -2, -3, ... in the rare case an explicit
+// prefix already took it.
+func uniqueSessionPrefix(id string, existing []domain.ProjectRecord) string {
+	taken := make(map[string]bool, len(existing))
+	for _, row := range existing {
+		if row.ID == id {
+			continue
+		}
+		taken[resolveSessionPrefix(row)] = true
+	}
+	prefix := sessionPrefix(id)
+	if !taken[prefix] {
+		return prefix
+	}
+	if !taken[id] {
+		return id
+	}
+	for i := 2; ; i++ {
+		candidate := id + "-" + strconv.Itoa(i)
+		if !taken[candidate] {
+			return candidate
+		}
+	}
+}
+
 func sessionPrefix(id string) string {
 	if id == "" {
 		return "ao"
@@ -1239,6 +1330,18 @@ func sessionPrefix(id string) string {
 		return id
 	}
 	return id[:12]
+}
+
+// PreferredAgent is the agent a project gets for a role it names none for.
+// When a ranker is wired, only an installed launchable agent is returned (""
+// when none is found, so empty roles remain eligible for spawn-time filling
+// once an agent is installed). When no ranker is wired, the daemon's default
+// agent is returned.
+func (m *Service) PreferredAgent(ctx context.Context) domain.AgentHarness {
+	if m.preferredAgent != nil {
+		return m.preferredAgent(ctx)
+	}
+	return m.defaultHarness
 }
 
 // SetPermissions remembers the approval policy for future sessions of either role.
@@ -1254,11 +1357,7 @@ func (m *Service) SetPermissions(ctx context.Context, id domain.ProjectID, in Se
 	}
 	// Codex default grants full access; remember its portable equivalent so
 	// another harness does not interpret it as its own manual baseline.
-	permissions := in.Permissions
-	if in.SourceHarness == domain.HarnessCodex && permissions == domain.PermissionModeDefault {
-		permissions = domain.PermissionModeBypassPermissions
-	}
-	return m.storePermissions(ctx, id, permissions)
+	return m.storePermissions(ctx, id, domain.PortablePermissionMode(in.SourceHarness, in.Permissions))
 }
 
 // ForgetPermissions clears the remembered approval policy. Existing sessions keep theirs.

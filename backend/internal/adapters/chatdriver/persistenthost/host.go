@@ -40,6 +40,9 @@ const (
 	providerStdinGrace   = time.Second
 	providerQuickGrace   = 300 * time.Millisecond
 	providerStopDeadline = 3 * time.Second
+	// After the provider exits, its output gets this long before the pipes are
+	// closed on a descendant that still holds them.
+	providerPipeDrainDelay = 2 * time.Second
 )
 
 // Protocol selects the provider-wire behavior owned by the host.
@@ -78,6 +81,10 @@ const (
 	// `/steer` command is. Its answer is never the turn's result: the turn
 	// ends with the answer of its last other prompt, success or failure.
 	ACPSteerKeepsTurnMetaKey = "ao.steerKeepsTurn"
+	// ACPChildSessionMetaKey marks a session/load of a subagent's own session,
+	// which AO opens beside the conversation's to follow the child's work. The
+	// host's session stays the conversation's, so a reattach resumes the parent.
+	ACPChildSessionMetaKey = "ao.childSession"
 	// ACPSteerTurnEndedDataKey is set in the error data of a steer prompt the
 	// host refused because the turn it was meant for had already ended. The
 	// agent never saw it, so the guidance can go as a new turn.
@@ -87,6 +94,11 @@ const (
 	// a running prompt handing the turn to a steer prompt. The reattached
 	// controller has no request of its own to match it to.
 	ACPPromptHandoffMethod = "_ao/persistent_prompt_handoff"
+	// ACPClientStateMethod is an AO-private notification asking the host to
+	// keep a controller's state for a session (params: sessionId, state). The
+	// host hands the latest one to the next controller in ACPState.ClientState
+	// and never forwards it to the agent.
+	ACPClientStateMethod = "_ao/persistent_client_state"
 )
 
 var (
@@ -152,6 +164,14 @@ type ACPState struct {
 	// SessionID. Adapters announce it once, as a notification after session
 	// setup, so a controller that reattaches later would otherwise never see it.
 	AvailableCommands json.RawMessage `json:"availableCommands,omitempty"`
+	// KeepsClientState says the host keeps ACPClientStateMethod. A host from
+	// before it forwards the notification to the agent, so a controller sends
+	// it only when this is set.
+	KeepsClientState bool `json:"keepsClientState,omitempty"`
+	// ClientState is the latest state a controller asked the host to keep for
+	// SessionID: what it learned from the agent's frames and needs to read
+	// later ones, such as the subagents the agent announced.
+	ClientState json.RawMessage `json:"clientState,omitempty"`
 }
 
 // Transport is one authenticated attachment to a persistent provider host.
@@ -389,7 +409,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		return nil, errors.New("chat host start requires provider argv")
 	}
 	if err := spawnDetached(ctx, cfg); err != nil {
-		return nil, err
+		return nil, hostStartError{err: err}
 	}
 	deadline := time.Now().Add(startupTimeout)
 	var lastErr error
@@ -415,8 +435,17 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	if d, readErr := readDescriptor(cfg.DataDir, cfg.SessionID); readErr == nil && processalive.Alive(d.PID) {
 		return nil, fmt.Errorf("%w: %w", ErrOwnershipInconclusive, lastErr)
 	}
-	return nil, fmt.Errorf("start chat host: %w", lastErr)
+	return nil, hostStartError{err: fmt.Errorf("start chat host: %w", lastErr)}
 }
+
+// hostStartError marks a detached chat host that could not be launched or
+// never published a reachable descriptor. Spawn telemetry reads FailureCause;
+// the error reads and unwraps like err.
+type hostStartError struct{ err error }
+
+func (e hostStartError) Error() string        { return e.err.Error() }
+func (e hostStartError) Unwrap() error        { return e.err }
+func (e hostStartError) FailureCause() string { return "host_failed" }
 
 // Reconcile terminates compatible authenticated hosts whose durable session no
 // longer exists. Live-session hosts, incompatible hosts, and inconclusive probes
@@ -672,6 +701,12 @@ func Run(ctx context.Context, cfg Config) error {
 	child := aoprocess.Command(cfg.Argv[0], cfg.Argv[1:]...) //nolint:gosec // provider argv is constructed by AO's driver.
 	child.Dir = cfg.Workdir
 	child.Env = cfg.Env
+	// A helper the provider starts in its own session (Codex's npx MCP servers)
+	// escapes the group signal and keeps the output pipes open, which held the
+	// final Wait, and the host, forever: the host kept Codex's thread writer, so
+	// a hibernated chat could not wake (#8632). Once the provider has exited,
+	// Wait gives its output this long, then closes the pipes.
+	child.WaitDelay = providerPipeDrainDelay
 	configureProviderProcess(child)
 	stdin, err := child.StdinPipe()
 	if err != nil {

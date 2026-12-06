@@ -78,7 +78,7 @@ type SettingsEntry = {
 	label: MessageKey;
 	keywords: string[];
 	/** Shown only where the settings page shows the row. */
-	when?: "developerMode" | "mac";
+	when?: "developerMode" | "mac" | "notWindows";
 };
 
 /**
@@ -105,9 +105,11 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "theme", section: "general", label: "settings.theme", keywords: ["dark mode", "light mode", "system"] },
 	{ id: "color-theme", section: "general", label: "settings.colorTheme", keywords: ["colors", "accent", "palette", "scheme"] },
 	{ id: "transparency", section: "general", label: "settings.windowTranslucency", keywords: ["translucency", "vibrancy", "blur"], when: "mac" },
+	{ id: "interface-v2", section: "general", label: "settings.newDesktopUi", keywords: ["interface", "v2", "desktop ui", "layout"] },
 	{ id: "project-avatars", section: "general", label: "settings.projectAvatars", keywords: ["repo icons", "project icons", "github avatars"] },
 	{ id: "language", section: "general", label: "settings.language", keywords: ["locale", "translation", "chinese", "japanese", "spanish"] },
 	{ id: "render-math", section: "general", label: "settings.renderMath", keywords: ["latex", "katex", "equations", "formulas", "tex"] },
+	{ id: "open-orchestrator-on-project-click", section: "general", label: "settings.openOrchestratorOnProjectClick", keywords: ["project click", "orchestrator", "board", "kanban", "sidebar", "default"] },
 	{ id: "navigation-gestures", section: "general", label: "settings.navigationGestures", keywords: ["swipe", "trackpad", "back gesture"] },
 	{ id: "session-interface", section: "general", label: "settings.sessionInterface.label", keywords: ["chat or terminal", "default view"] },
 	{ id: "default-editor", section: "general", label: "settings.defaultEditor.label", keywords: ["preferred editor", "ide", "vscode"] },
@@ -122,10 +124,11 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "analytics", section: "general", label: "settings.analytics.label", keywords: ["telemetry", "tracking", "opt out", "posthog"] },
 	{ id: "error-events", section: "general", label: "settings.telemetryEvents.label", keywords: ["crash reports", "sentry", "telemetry"] },
 	{ id: "developer-mode", section: "general", label: "settings.developerMode", keywords: ["advanced", "debug", "experimental"] },
-	{ id: "cli-link", section: "general", label: "settings.cliLink.label", keywords: ["cli", "terminal command", "install"], when: "developerMode" },
+	{ id: "cli-link", section: "general", label: "settings.cliLink.label", keywords: ["cli", "terminal command", "install"], when: "notWindows" },
 	{ id: "split-panes", section: "general", label: "settings.splitPanes", keywords: ["split", "side by side", "panes", "drag tabs"], when: "developerMode" },
 	{ id: "harness", section: "harness", label: "settings.harness", keywords: [] },
 	{ id: "harness-logins", section: "harness", label: "settings.harness.viewLabel", keywords: ["login", "agent login", "api key", "provider key", "environment variable", "anthropic", "openai", "openrouter"] },
+	{ id: "connectors", section: "connectors", label: "settings.connectors", keywords: ["mcp", "mcp servers", "tools", "integrations"], when: "developerMode" },
 	{ id: "remote-hosts", section: "remoteHosts", label: "settings.remoteHosts", keywords: [] },
 	{ id: "remote-enable", section: "remoteHosts", label: "remote.enable", keywords: ["remote access"] },
 	{ id: "saved-hosts", section: "remoteHosts", label: "remote.savedHosts", keywords: ["servers", "ssh"] },
@@ -164,8 +167,10 @@ export type PalettePreferences = {
 /** Switch rows: Enter flips them and the palette stays open to show the new state. */
 const TOGGLES = {
 	transparency: (on: boolean) => useUiStore.getState().setWindowTranslucency(on),
+	"interface-v2": (on: boolean) => useUiStore.getState().setNewDesktopUi(on),
 	"project-avatars": (on: boolean) => useUiStore.getState().setProjectAvatars(on),
 	"render-math": (on: boolean) => useUiStore.getState().setRenderMath(on),
+	"open-orchestrator-on-project-click": (on: boolean) => useUiStore.getState().setOpenOrchestratorOnProjectClick(on),
 	"navigation-gestures": (on: boolean) => useUiStore.getState().setNavigationGestures(on),
 	"copy-on-select": (on: boolean) => useUiStore.getState().setTerminalCopyOnSelect(on),
 	sound: (on: boolean) => void useSoundNotificationsStore.getState().setEnabled(on),
@@ -225,13 +230,14 @@ export function choiceValue(itemId: string): string | undefined {
 	return itemId.startsWith("choice:") ? itemId.split(":").slice(2).join(":") : undefined;
 }
 
-type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: boolean; prefs?: PalettePreferences };
+type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: boolean; windows?: boolean; prefs?: PalettePreferences };
 
 /** Mirrors the settings catalog's and General page's visibility rules for the entries here. */
-function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false }: SettingsVisibility): boolean {
+function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false, windows = false }: SettingsVisibility): boolean {
 	if (entry.section === "diagnostics" && !(developerMode && diagnostics)) return false;
 	if (entry.when === "developerMode") return developerMode;
 	if (entry.when === "mac") return mac;
+	if (entry.when === "notWindows") return !windows;
 	return true;
 }
 

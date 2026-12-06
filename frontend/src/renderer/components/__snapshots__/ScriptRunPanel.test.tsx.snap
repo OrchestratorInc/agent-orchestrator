@@ -29,19 +29,19 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
   >
     <svg
       aria-hidden="true"
-      class="lucide lucide-check icon icon-check size-3.5 shrink-0 text-success"
+      class="icon icon-check size-3.5 shrink-0 text-success"
       fill="none"
-      height="24"
+      height="20"
       stroke="currentColor"
       stroke-linecap="round"
       stroke-linejoin="round"
-      stroke-width="1.5"
-      viewBox="0 0 24 24"
-      width="24"
+      stroke-width="1.35"
+      viewBox="1.5 1.5 17 17"
+      width="20"
       xmlns="http://www.w3.org/2000/svg"
     >
       <path
-        d="M20 6 9 17l-5-5"
+        d="M4.6 10.5L8.2 14.1L15.6 6.2"
       />
     </svg>
     <span
@@ -68,17 +68,17 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
       aria-hidden="true"
       class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-run:text-muted-foreground rotate-90"
       fill="none"
-      height="24"
+      height="20"
       stroke="currentColor"
       stroke-linecap="round"
       stroke-linejoin="round"
-      stroke-width="1.5"
-      viewBox="0 0 24 24"
-      width="24"
+      stroke-width="1.35"
+      viewBox="1.5 1.5 17 17"
+      width="20"
       xmlns="http://www.w3.org/2000/svg"
     >
       <path
-        d="m9 18 6-6-6-6"
+        d="M7.8 5.6L12.2 10L7.8 14.4"
       />
     </svg>
   </button>
@@ -99,19 +99,19 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-check icon icon-check size-3.5 shrink-0 text-success"
+          class="icon icon-check size-3.5 shrink-0 text-success"
           fill="none"
-          height="24"
+          height="20"
           stroke="currentColor"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="1.5"
-          viewBox="0 0 24 24"
-          width="24"
+          stroke-width="1.35"
+          viewBox="1.5 1.5 17 17"
+          width="20"
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="M20 6 9 17l-5-5"
+            d="M4.6 10.5L8.2 14.1L15.6 6.2"
           />
         </svg>
         <span
@@ -134,17 +134,17 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
           aria-hidden="true"
           class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground"
           fill="none"
-          height="24"
+          height="20"
           stroke="currentColor"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="1.5"
-          viewBox="0 0 24 24"
-          width="24"
+          stroke-width="1.35"
+          viewBox="1.5 1.5 17 17"
+          width="20"
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="m9 18 6-6-6-6"
+            d="M7.8 5.6L12.2 10L7.8 14.4"
           />
         </svg>
       </button>
@@ -162,19 +162,19 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-check icon icon-check size-3.5 shrink-0 text-success"
+          class="icon icon-check size-3.5 shrink-0 text-success"
           fill="none"
-          height="24"
+          height="20"
           stroke="currentColor"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="1.5"
-          viewBox="0 0 24 24"
-          width="24"
+          stroke-width="1.35"
+          viewBox="1.5 1.5 17 17"
+          width="20"
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="M20 6 9 17l-5-5"
+            d="M4.6 10.5L8.2 14.1L15.6 6.2"
           />
         </svg>
         <span
@@ -197,17 +197,17 @@ exports[`ScriptRunPanel > collapses a succeeded run in the timeline and keeps it
           aria-hidden="true"
           class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground"
           fill="none"
-          height="24"
+          height="20"
           stroke="currentColor"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="1.5"
-          viewBox="0 0 24 24"
-          width="24"
+          stroke-width="1.35"
+          viewBox="1.5 1.5 17 17"
+          width="20"
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="m9 18 6-6-6-6"
+            d="M7.8 5.6L12.2 10L7.8 14.4"
           />
         </svg>
       </button>
@@ -247,17 +247,20 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
       aria-hidden="true"
       class="icon icon-x size-3.5 shrink-0 text-error"
       fill="none"
-      height="24"
+      height="20"
       stroke="currentColor"
       stroke-linecap="round"
       stroke-linejoin="round"
-      stroke-width="1.5"
-      viewBox="0 0 24 24"
-      width="24"
+      stroke-width="1.35"
+      viewBox="1.5 1.5 17 17"
+      width="20"
       xmlns="http://www.w3.org/2000/svg"
     >
       <path
-        d="M18 6 6 18M6 6l12 12"
+        d="M5.2 5.2L14.8 14.8"
+      />
+      <path
+        d="M14.8 5.2L5.2 14.8"
       />
     </svg>
     <span
@@ -284,17 +287,17 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
       aria-hidden="true"
       class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-run:text-muted-foreground rotate-90"
       fill="none"
-      height="24"
+      height="20"
       stroke="currentColor"
       stroke-linecap="round"
       stroke-linejoin="round"
-      stroke-width="1.5"
-      viewBox="0 0 24 24"
-      width="24"
+      stroke-width="1.35"
+      viewBox="1.5 1.5 17 17"
+      width="20"
       xmlns="http://www.w3.org/2000/svg"
     >
       <path
-        d="m9 18 6-6-6-6"
+        d="M7.8 5.6L12.2 10L7.8 14.4"
       />
     </svg>
   </button>
@@ -315,19 +318,19 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-check icon icon-check size-3.5 shrink-0 text-success"
+          class="icon icon-check size-3.5 shrink-0 text-success"
           fill="none"
-          height="24"
+          height="20"
           stroke="currentColor"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="1.5"
-          viewBox="0 0 24 24"
-          width="24"
+          stroke-width="1.35"
+          viewBox="1.5 1.5 17 17"
+          width="20"
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="M20 6 9 17l-5-5"
+            d="M4.6 10.5L8.2 14.1L15.6 6.2"
           />
         </svg>
         <span
@@ -350,17 +353,17 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
           aria-hidden="true"
           class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground"
           fill="none"
-          height="24"
+          height="20"
           stroke="currentColor"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="1.5"
-          viewBox="0 0 24 24"
-          width="24"
+          stroke-width="1.35"
+          viewBox="1.5 1.5 17 17"
+          width="20"
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="m9 18 6-6-6-6"
+            d="M7.8 5.6L12.2 10L7.8 14.4"
           />
         </svg>
       </button>
@@ -380,17 +383,20 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
           aria-hidden="true"
           class="icon icon-x size-3.5 shrink-0 text-error"
           fill="none"
-          height="24"
+          height="20"
           stroke="currentColor"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="1.5"
-          viewBox="0 0 24 24"
-          width="24"
+          stroke-width="1.35"
+          viewBox="1.5 1.5 17 17"
+          width="20"
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="M18 6 6 18M6 6l12 12"
+            d="M5.2 5.2L14.8 14.8"
+          />
+          <path
+            d="M14.8 5.2L5.2 14.8"
           />
         </svg>
         <span
@@ -413,17 +419,17 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
           aria-hidden="true"
           class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground rotate-90"
           fill="none"
-          height="24"
+          height="20"
           stroke="currentColor"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="1.5"
-          viewBox="0 0 24 24"
-          width="24"
+          stroke-width="1.35"
+          viewBox="1.5 1.5 17 17"
+          width="20"
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="m9 18 6-6-6-6"
+            d="M7.8 5.6L12.2 10L7.8 14.4"
           />
         </svg>
       </button>
@@ -444,34 +450,33 @@ exports[`ScriptRunPanel > opens a failed step with its hint, who ran it and wher
           </pre>
           <button
             aria-label="Copy output"
-            class="group/button inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-clip-padding text-sm font-normal transition-[background-color,border-color,color,box-shadow,opacity] duration-[200ms] ease-out outline-none select-none motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [:where(&_svg:not([class*='size-']))]:size-4 border-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground isolate hover:bg-transparent data-[state=open]:bg-transparent before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 before:transition-none hover:before:transition-[inset] focus-visible:before:transition-[inset] active:before:transition-[inset] before:duration-normal before:ease-[var(--ease-out)] motion-reduce:before:inset-0 motion-reduce:before:transition-none! hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active aria-pressed:before:inset-0 aria-pressed:before:opacity-100 aria-pressed:before:bg-interactive-active aria-pressed:text-foreground data-[state=open]:before:inset-0 data-[state=open]:before:opacity-100 data-[state=open]:before:bg-interactive-active data-[state=open]:text-foreground data-[active=true]:before:inset-0 data-[active=true]:before:opacity-100 data-[active=true]:before:bg-interactive-active data-[active=true]:text-foreground size-control-sm absolute right-1 top-1 bg-background"
+            class="group/button inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-(--radius-control) bg-clip-padding text-sm font-normal transition-[background-color,border-color,color,box-shadow,opacity] duration-moderate ease-out outline-none select-none motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [:where(&_svg:not([class*='size-']))]:size-4 border-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground isolate hover:bg-transparent data-[state=open]:bg-transparent before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 before:transition-none hover:before:transition-[inset] focus-visible:before:transition-[inset] active:before:transition-[inset] before:duration-normal before:ease-out motion-reduce:before:inset-0 motion-reduce:before:transition-none! hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active aria-pressed:before:inset-0 aria-pressed:before:opacity-100 aria-pressed:before:bg-interactive-active aria-pressed:text-foreground data-[state=open]:before:inset-0 data-[state=open]:before:opacity-100 data-[state=open]:before:bg-interactive-active data-[state=open]:text-foreground data-[active=true]:before:inset-0 data-[active=true]:before:opacity-100 data-[active=true]:before:bg-interactive-active data-[active=true]:text-foreground size-control-sm absolute right-1 top-1 bg-background"
             data-slot="tooltip-trigger"
             data-state="closed"
             type="button"
           >
             <svg
               aria-hidden="true"
-              class="lucide lucide-copy icon icon-copy size-3.5"
+              class="icon icon-copy size-3.5"
               fill="none"
-              height="24"
+              height="20"
               stroke="currentColor"
               stroke-linecap="round"
               stroke-linejoin="round"
-              stroke-width="1.5"
-              viewBox="0 0 24 24"
-              width="24"
+              stroke-width="1.35"
+              viewBox="1.5 1.5 17 17"
+              width="20"
               xmlns="http://www.w3.org/2000/svg"
             >
               <rect
-                height="14"
-                rx="2"
-                ry="2"
-                width="14"
-                x="8"
-                y="8"
+                height="9.6"
+                rx="2.3"
+                width="9.6"
+                x="7.1"
+                y="7.1"
               />
               <path
-                d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"
+                d="M7.1 12.9H5.6C4.35 12.9 3.3 11.85 3.3 10.6V5.6C3.3 4.35 4.35 3.3 5.6 3.3H10.6C11.85 3.3 12.9 4.35 12.9 5.6V7.1"
               />
             </svg>
           </button>
@@ -583,17 +588,17 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
       aria-hidden="true"
       class="icon icon-loader-circle size-3.5 shrink-0 animate-spin text-status-working"
       fill="none"
-      height="24"
+      height="20"
       stroke="currentColor"
       stroke-linecap="round"
       stroke-linejoin="round"
       stroke-width="1.35"
-      viewBox="1.2 1.2 21.6 21.6"
-      width="24"
+      viewBox="1.5 1.5 17 17"
+      width="20"
       xmlns="http://www.w3.org/2000/svg"
     >
       <path
-        d="M12 3v3m6.366-.366-2.12 2.12M21 12h-3m.366 6.366-2.12-2.12M12 21v-3m-6.366.366 2.12-2.12M3 12h3m-.366-6.366 2.12 2.12"
+        d="M 10.00 3.60 A 6.40 6.40 0 1 1 3.70 11.11"
       />
     </svg>
     <span
@@ -634,19 +639,19 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-check icon icon-check size-3.5 shrink-0 text-success"
+          class="icon icon-check size-3.5 shrink-0 text-success"
           fill="none"
-          height="24"
+          height="20"
           stroke="currentColor"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="1.5"
-          viewBox="0 0 24 24"
-          width="24"
+          stroke-width="1.35"
+          viewBox="1.5 1.5 17 17"
+          width="20"
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="M20 6 9 17l-5-5"
+            d="M4.6 10.5L8.2 14.1L15.6 6.2"
           />
         </svg>
         <span
@@ -669,17 +674,17 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
           aria-hidden="true"
           class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground"
           fill="none"
-          height="24"
+          height="20"
           stroke="currentColor"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="1.5"
-          viewBox="0 0 24 24"
-          width="24"
+          stroke-width="1.35"
+          viewBox="1.5 1.5 17 17"
+          width="20"
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="m9 18 6-6-6-6"
+            d="M7.8 5.6L12.2 10L7.8 14.4"
           />
         </svg>
       </button>
@@ -699,17 +704,17 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
           aria-hidden="true"
           class="icon icon-loader-circle size-3.5 shrink-0 animate-spin text-status-working"
           fill="none"
-          height="24"
+          height="20"
           stroke="currentColor"
           stroke-linecap="round"
           stroke-linejoin="round"
           stroke-width="1.35"
-          viewBox="1.2 1.2 21.6 21.6"
-          width="24"
+          viewBox="1.5 1.5 17 17"
+          width="20"
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="M12 3v3m6.366-.366-2.12 2.12M21 12h-3m.366 6.366-2.12-2.12M12 21v-3m-6.366.366 2.12-2.12M3 12h3m-.366-6.366 2.12 2.12"
+            d="M 10.00 3.60 A 6.40 6.40 0 1 1 3.70 11.11"
           />
         </svg>
         <span
@@ -738,17 +743,17 @@ exports[`ScriptRunPanel > shows a running run with the live step open, its outpu
           aria-hidden="true"
           class="icon icon-chevron-right size-3 shrink-0 text-muted-foreground/60 transition-transform group-hover/script-step:text-muted-foreground rotate-90"
           fill="none"
-          height="24"
+          height="20"
           stroke="currentColor"
           stroke-linecap="round"
           stroke-linejoin="round"
-          stroke-width="1.5"
-          viewBox="0 0 24 24"
-          width="24"
+          stroke-width="1.35"
+          viewBox="1.5 1.5 17 17"
+          width="20"
           xmlns="http://www.w3.org/2000/svg"
         >
           <path
-            d="m9 18 6-6-6-6"
+            d="M7.8 5.6L12.2 10L7.8 14.4"
           />
         </svg>
       </button>
@@ -770,34 +775,33 @@ Pulling cache
           </pre>
           <button
             aria-label="Copy output"
-            class="group/button inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-clip-padding text-sm font-normal transition-[background-color,border-color,color,box-shadow,opacity] duration-[200ms] ease-out outline-none select-none motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [:where(&_svg:not([class*='size-']))]:size-4 border-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground isolate hover:bg-transparent data-[state=open]:bg-transparent before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 before:transition-none hover:before:transition-[inset] focus-visible:before:transition-[inset] active:before:transition-[inset] before:duration-normal before:ease-[var(--ease-out)] motion-reduce:before:inset-0 motion-reduce:before:transition-none! hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active aria-pressed:before:inset-0 aria-pressed:before:opacity-100 aria-pressed:before:bg-interactive-active aria-pressed:text-foreground data-[state=open]:before:inset-0 data-[state=open]:before:opacity-100 data-[state=open]:before:bg-interactive-active data-[state=open]:text-foreground data-[active=true]:before:inset-0 data-[active=true]:before:opacity-100 data-[active=true]:before:bg-interactive-active data-[active=true]:text-foreground size-control-sm absolute right-1 top-1 bg-background"
+            class="group/button inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-(--radius-control) bg-clip-padding text-sm font-normal transition-[background-color,border-color,color,box-shadow,opacity] duration-moderate ease-out outline-none select-none motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [:where(&_svg:not([class*='size-']))]:size-4 border-0 text-muted-foreground hover:text-foreground focus-visible:text-foreground isolate hover:bg-transparent data-[state=open]:bg-transparent before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 before:transition-none hover:before:transition-[inset] focus-visible:before:transition-[inset] active:before:transition-[inset] before:duration-normal before:ease-out motion-reduce:before:inset-0 motion-reduce:before:transition-none! hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active aria-pressed:before:inset-0 aria-pressed:before:opacity-100 aria-pressed:before:bg-interactive-active aria-pressed:text-foreground data-[state=open]:before:inset-0 data-[state=open]:before:opacity-100 data-[state=open]:before:bg-interactive-active data-[state=open]:text-foreground data-[active=true]:before:inset-0 data-[active=true]:before:opacity-100 data-[active=true]:before:bg-interactive-active data-[active=true]:text-foreground size-control-sm absolute right-1 top-1 bg-background"
             data-slot="tooltip-trigger"
             data-state="closed"
             type="button"
           >
             <svg
               aria-hidden="true"
-              class="lucide lucide-copy icon icon-copy size-3.5"
+              class="icon icon-copy size-3.5"
               fill="none"
-              height="24"
+              height="20"
               stroke="currentColor"
               stroke-linecap="round"
               stroke-linejoin="round"
-              stroke-width="1.5"
-              viewBox="0 0 24 24"
-              width="24"
+              stroke-width="1.35"
+              viewBox="1.5 1.5 17 17"
+              width="20"
               xmlns="http://www.w3.org/2000/svg"
             >
               <rect
-                height="14"
-                rx="2"
-                ry="2"
-                width="14"
-                x="8"
-                y="8"
+                height="9.6"
+                rx="2.3"
+                width="9.6"
+                x="7.1"
+                y="7.1"
               />
               <path
-                d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"
+                d="M7.1 12.9H5.6C4.35 12.9 3.3 11.85 3.3 10.6V5.6C3.3 4.35 4.35 3.3 5.6 3.3H10.6C11.85 3.3 12.9 4.35 12.9 5.6V7.1"
               />
             </svg>
           </button>

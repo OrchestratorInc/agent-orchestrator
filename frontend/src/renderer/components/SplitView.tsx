@@ -1,3 +1,4 @@
+import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import {
 	Fragment,
 	useCallback,
@@ -344,6 +345,8 @@ export function SplitPaneHeader({
 	onPress?: () => void;
 }) {
 	const { t } = useTranslation();
+	// Pane headers exist only while the window is split.
+	useTelemetrySurface("split_view");
 	useShellAgentStream(Boolean(member.agentHandleId));
 	const agents = useShellAgentStore((state) => state.agents);
 	const shown = withMemberAgent(member, agents);
@@ -355,6 +358,7 @@ export function SplitPaneHeader({
 			)}
 			data-focused={focused || undefined}
 			data-split-pane-header={member.key}
+			data-telemetry-surface="split_view"
 			onPointerDown={(event) => {
 				if (event.button !== 0) return;
 				member.onSelect();
@@ -366,7 +370,7 @@ export function SplitPaneHeader({
 			title={t("splitPane.dragHint", { name: shown.label })}
 		>
 			<span
-				className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-none"
+				className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-4"
 				data-pane-drag-chip
 			>
 				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 opacity-50" />
@@ -441,7 +445,7 @@ export function SplitGroupTab({
 						aria-label={stateLabel ? `${member.label} · ${stateLabel}` : member.label}
 						aria-selected={active && focused}
 						className={cn(
-							"inline-flex h-full min-w-0 cursor-pointer items-center gap-2 leading-none",
+							"inline-flex h-full min-w-0 cursor-pointer items-center gap-2 leading-4",
 							// The focused member has every tab's width floor, so a short name keeps its icon clear of the close's fade.
 							focused ? cn("min-w-shell-tab-min max-w-shell-tab-max px-2 text-control", active ? tabFadeClassName : tabHoverFadeClassName) : "max-w-40 px-2 text-control",
 							active && focused ? "text-foreground" : active ? "text-muted-foreground hover:text-foreground" : "hover:text-foreground",

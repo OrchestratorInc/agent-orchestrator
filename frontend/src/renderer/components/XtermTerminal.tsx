@@ -38,6 +38,7 @@ import { TERMINAL_FONT_SIZE_DEFAULT } from "../lib/design-tokens";
 import { isWebLink, openLinkInSystemBrowser } from "../lib/external-link-policy";
 import { findSessionLinks } from "../lib/session-links";
 import { droppedPathsText } from "../lib/terminal-drop";
+import { terminalUrlRegex } from "../lib/terminal-web-link";
 import {
 	forcesTerminalSelection,
 	isForwardableMouseReport,
@@ -62,6 +63,7 @@ import {
 import { buildTerminalThemes } from "../lib/terminal-themes";
 import { leaseWebglRenderer, type WebglLease } from "../lib/terminal-webgl-pool";
 import { useUiStore, type Theme, type ThemeStyle } from "../stores/ui-store";
+import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { TerminalSearch } from "./TerminalSearch";
 import { useLinkPreview } from "../hooks/useLinkPreview";
 import { LinkPreviewHoverCard } from "./LinkPreviewCard";
@@ -83,6 +85,9 @@ type DropNotice = { kind: "placing"; names: string[] } | { kind: "failed"; failu
 const LOCAL_DROP_NOTICE_DELAY_MS = 400;
 /** How long a drop failure stays unless dismissed first. */
 const DROP_FAILURE_NOTICE_MS = 10_000;
+
+const WHEEL_ZOOM_THRESHOLD = 80;
+const WHEEL_ZOOM_RESET_MS = 250;
 
 export type XtermTerminalProps = {
 	ariaLabel?: string;
@@ -126,6 +131,8 @@ export type XtermTerminalProps = {
 	isVisible?: boolean;
 	/** Cursor Agent understands AO's terminal color protocol; generic terminals do not. */
 	supportsCursorColorScheme?: boolean;
+	/** Keep Cline's device-auth instructions readable across theme changes. */
+	suppressLoginDim?: boolean;
 	/** Move keyboard focus into xterm when a controller needs human input. */
 	focusRequested?: boolean;
 	/**
@@ -552,6 +559,8 @@ export function XtermTerminal(props: XtermTerminalProps) {
 	const { t } = useTranslation();
 	const themeStyle = useUiStore((state) => state.themeStyle);
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
+	// Interface v2 sets the terminal plate (the centre panel's colour in opaque dark).
+	const newDesktopUi = useUiStore(newDesktopUiEnabled);
 	const macPlatform = isMacPlatform();
 	const translucent = macPlatform && windowTranslucency;
 	const shellRef = useRef<HTMLDivElement | null>(null);
@@ -773,6 +782,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// A theme preview owns data-style-theme while it lasts: re-applying the
 		// saved theme here would end it, so the palette is rebuilt once it ends.
 		applyDocumentTheme(props.theme);
+		applyNewDesktopUi(newDesktopUi);
 		const previewing = isThemeStylePreviewActive();
 		if (!previewing) applyDocumentThemeStyle(themeStyle);
 		const syncPalette = () => {
@@ -787,13 +797,14 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			colorSchemeReporterRef.current?.(props.theme, themeStyle);
 		}
 		return previewing ? onThemeStylePreviewEnd(syncPalette) : undefined;
-	}, [props.theme, themeStyle, translucent]);
+	}, [props.theme, themeStyle, translucent, newDesktopUi]);
 
 	useEffect(() => {
 		if (!termRef.current || !props.supportsCursorColorScheme) return;
 		announcedCursorSchemeRef.current = null;
 		notifyCursorSchemeRef.current(props.theme, true, true);
-	}, [props.theme, props.supportsCursorColorScheme]);
+		// Interface v2 changes the plate, so Cursor hears the new background too.
+	}, [props.theme, props.supportsCursorColorScheme, newDesktopUi]);
 
 	useEffect(() => {
 		const term = termRef.current;
@@ -936,7 +947,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// passed to it (main.ts setWindowOpenHandler), so the default handlers'
 		// empty open is dropped and clicks silently no-op. Pass the matched URL to
 		// window.open directly so the main process routes it to shell.openExternal.
-		term.loadAddon(new WebLinksAddon(activateLink, { hover: trackHover, leave: clearHover }));
+		term.loadAddon(new WebLinksAddon(activateLink, { hover: trackHover, leave: clearHover, urlRegex: terminalUrlRegex }));
 		term.registerLinkProvider(
 			sessionLinkProvider(term, activateLink, {
 				hover: () => {
@@ -1141,6 +1152,14 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		const hasCsiMode = (params: (number | number[])[], mode: number) =>
 			params.some((param) => param === mode);
 		colorSchemeReporterRef.current = reportColorScheme;
+		// Cline 3.0.75 wraps its device code and URL in standalone SGR 2. xterm
+		// renders that as 50% opacity, which drops the light terminal's default
+		// text below 4.5:1. Parse-time attributes survive theme changes, so
+		// consume it in either theme for the Cline login pane only.
+		const readableLoginDim = term.parser.registerCsiHandler({ final: "m" }, (params) =>
+			callbacksRef.current.suppressLoginDim === true &&
+			params.length === 1 && params[0] === 2,
+		);
 		const setColorSchemeUpdates = term.parser.registerCsiHandler(
 			{ prefix: "?", final: "h" },
 			(params) => {
@@ -1792,6 +1811,34 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		});
 		const keyInput = term.onKey(({ key }) => emitUserInput(key, "keyboard"));
 
+		// Handle zoom on the terminal's DOM so it follows cached xterms as they
+		// move between panes. Capture the gesture before xterm handles scrolling.
+		let lastWheelZoomAt = 0;
+		let wheelZoomRemainder = 0;
+		const handleFontSizeWheel = (event: WheelEvent) => {
+			const { isVisible, onChangeFontSize } = callbacksRef.current;
+			if ((!event.ctrlKey && !event.metaKey) || !onChangeFontSize || isVisible === false) return;
+			event.preventDefault();
+			event.stopPropagation();
+
+			// Line and page deltas are scroll units. Each event is one zoom step.
+			if (event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) {
+				const direction = Math.sign(event.deltaY);
+				if (direction !== 0) onChangeFontSize(-direction);
+				return;
+			}
+
+			if (event.timeStamp - lastWheelZoomAt > WHEEL_ZOOM_RESET_MS) wheelZoomRemainder = 0;
+			lastWheelZoomAt = event.timeStamp;
+			wheelZoomRemainder += event.deltaY;
+
+			const steps = Math.trunc(wheelZoomRemainder / WHEEL_ZOOM_THRESHOLD);
+			if (steps === 0) return;
+			wheelZoomRemainder -= steps * WHEEL_ZOOM_THRESHOLD;
+			onChangeFontSize(-steps);
+		};
+		shell.addEventListener("wheel", handleFontSizeWheel, { capture: true, passive: false });
+
 		// Translate wheel motion into SGR wheel reports for the pane (see
 		// sgrWheelReport), one report per scrolled line. WheelEvent.deltaMode
 		// varies by platform/device: trackpads and normalized wheels report
@@ -1799,8 +1846,8 @@ export function XtermTerminal(props: XtermTerminalProps) {
 		// report whole lines (mode 1) or pages (mode 2). Mirror xterm's native
 		// getLinesScrolled across all three so scroll works everywhere; pixel
 		// deltas accumulate so a full cell-height emits one line. Returning false
-		// suppresses xterm's arrow-key wheel fallback. Ctrl/Cmd wheel is the
-		// font-size zoom (CenterPane), so leave it for that handler.
+		// suppresses xterm's arrow-key wheel fallback. Modified wheel events that
+		// reach xterm still skip PTY scrolling.
 		let wheelAccumPx = 0;
 		term.attachCustomWheelEventHandler((event) => {
 			if (event.ctrlKey || event.metaKey) return false;
@@ -2100,6 +2147,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			synchronizedFrames.dispose();
 			synchronizedCapability.dispose();
 			paintedResizeFrame.dispose();
+			shell.removeEventListener("wheel", handleFontSizeWheel, true);
 			host.removeEventListener("wheel", cancelResizeCover);
 			host.removeEventListener("keydown", cancelResizeCover);
 			host.removeEventListener("pointerdown", cancelResizeCover);
@@ -2132,6 +2180,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 			clearSuppressNativePaste();
 			if (colorSchemeReporterRef.current === reportColorScheme) colorSchemeReporterRef.current = null;
 			setColorSchemeUpdates.dispose();
+			readableLoginDim.dispose();
 			resetColorSchemeUpdates.dispose();
 			queryColorSchemeCapability.dispose();
 			queryColorScheme.dispose();
@@ -2312,7 +2361,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 							className="absolute left-1/2 top-3 z-10 flex w-max max-w-[min(36rem,calc(100%-1.5rem))] -translate-x-1/2 items-start gap-2 rounded-md border border-(--color-border-overlay) bg-[var(--color-bg-import-modal)] py-1.5 pl-3 pr-1.5 text-xs text-[var(--color-text-import-title)] shadow-[var(--shadow-import-modal)]"
 							role="alert"
 						>
-							<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-error" />
+							<TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-error" />
 							<ul className="min-w-0 space-y-0.5">
 								{dropNotice.failures.map((failure, index) => (
 									<li key={`${failure.name}-${index}`} className="break-words">

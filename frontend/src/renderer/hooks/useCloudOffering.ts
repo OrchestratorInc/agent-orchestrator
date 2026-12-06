@@ -11,8 +11,10 @@
 import { useQuery } from "@tanstack/react-query";
 import type { CloudCpBillingSummary, CloudCpMeResponse, CloudCpOrganization } from "../lib/cloud-cp/types";
 import {
+	BYO_COMPUTE_FEATURE,
 	CODER_PROVIDER,
 	canManageBilling,
+	cloudBillingQueryKey,
 	cloudMeQueryKey,
 	offersProviderChoice,
 	resolveCloudOffering,
@@ -21,7 +23,7 @@ import {
 import { useCloudCp } from "./useCloudCp";
 import { useCloudOrg } from "./useCloudOrg";
 
-export const cloudBillingQueryKey = ["cloud-billing"] as const;
+export { cloudBillingQueryKey };
 
 export interface UseCloudOfferingResult extends Omit<ResolvedCloudOffering, "source"> {
 	source: ResolvedCloudOffering["source"] | undefined;
@@ -41,6 +43,10 @@ export interface UseCloudOfferingResult extends Omit<ResolvedCloudOffering, "sou
 	agentAccounts: boolean;
 	/** Cloud browsers keep the person's sign-ins across sessions (`/me` browserProfiles). */
 	browserProfiles: boolean;
+	/** The org may run sessions on its own compute accounts (offering feature byo_compute). */
+	byoCompute: boolean;
+	/** The compute provider types the org may connect; empty without byoCompute. */
+	computeProviders: string[];
 	org: CloudCpOrganization | undefined;
 	/** Mirrors useCloudCp().ready so callers can gate on one hook. */
 	ready: boolean;
@@ -105,6 +111,8 @@ export function useCloudOffering(enabled = true, forOrgId?: string): UseCloudOff
 		agentSwitchHarnesses: me.data?.agentSwitchHarnesses ?? [],
 		agentAccounts: me.data?.agentAccounts === true,
 		browserProfiles: me.data?.browserProfiles === true,
+		byoCompute: resolved.features.includes(BYO_COMPUTE_FEATURE),
+		computeProviders: resolved.features.includes(BYO_COMPUTE_FEATURE) ? resolved.computeProviders ?? [] : [],
 		org,
 		ready,
 		loaded,
