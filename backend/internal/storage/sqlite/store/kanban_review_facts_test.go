@@ -682,3 +682,43 @@ func TestListPRFactsReportsUnresolvedThreadsBotsWrote(t *testing.T) {
 	}
 	check("batch", batch[r.ID])
 }
+
+// HasChecks follows the checks recorded for the PR, so the board can tell a
+// repository with no checks from a run that lists its checks (a cancelled one).
+func TestListPRFactsReportsWhetherChecksExist(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
+	now := time.Now().UTC().Truncate(time.Second)
+	write := func(url string, number int, checks []domain.PullRequestCheck) {
+		t.Helper()
+		if err := s.WriteSCMObservation(ctx, domain.PullRequest{
+			URL: url, SessionID: r.ID, Number: number, CI: domain.CIUnknown,
+			HeadSHA: "head1", UpdatedAt: now, ObservedAt: now,
+		}, checks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			t.Fatalf("write %s: %v", url, err)
+		}
+	}
+	write("pr/none", 1, nil)
+	write("pr/cancelled", 2, []domain.PullRequestCheck{{Name: "build", CommitHash: "head1", Status: domain.PRCheckCancelled, CreatedAt: now}})
+	for name, read := range map[string]func() ([]domain.PRFacts, error){
+		"single": func() ([]domain.PRFacts, error) { return s.ListPRFactsForSession(ctx, r.ID) },
+		"batch": func() ([]domain.PRFacts, error) {
+			facts, err := s.ListPRFactsForSessions(ctx, []domain.SessionID{r.ID})
+			return facts[r.ID], err
+		},
+	} {
+		facts, err := read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, f := range facts {
+			got[f.URL] = f.HasChecks
+		}
+		if got["pr/none"] || !got["pr/cancelled"] {
+			t.Fatalf("%s: has checks = %v, want only the cancelled run", name, got)
+		}
+	}
+}
