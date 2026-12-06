@@ -452,6 +452,42 @@ func TestMissingListsWhatTheSessionLacksWithoutCopying(t *testing.T) {
 	}
 }
 
+func TestRefreshIndexLegacySkillDoesNotShadowAProjectFolder(t *testing.T) {
+	root, project, data := t.TempDir(), t.TempDir(), t.TempDir()
+	target := writeSkill(t, t.TempDir(), "actual", "shared", "")
+	symlink(t, target, filepath.Join(root, "deploy"))
+	ctx := context.Background()
+	sources := []string{root}
+	skills, err := Missing(ctx, sources, nil)
+	if err != nil || len(skills) != 1 || skills[0].SourceFolder != "deploy" || filepath.Base(skills[0].Path) != "actual" {
+		t.Fatalf("initial skills = %+v, %v", skills, err)
+	}
+	skills[0].SourceRoot, skills[0].SourceFolder = "", ""
+	if err := os.Chmod(root, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
+	if _, err := os.ReadDir(root); !errors.Is(err, fs.ErrPermission) {
+		t.Skipf("directory permissions do not deny reads: %v", err)
+	}
+	if err := WriteIndex(data, "s-1", skills); err != nil {
+		t.Fatal(err)
+	}
+	if err := Scan(ctx, sources, nil).RefreshIndex(data, "s-1"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("refresh without a project skill = %v", err)
+	}
+	if got := ReadIndex(data, "s-1"); !reflect.DeepEqual(got, skills) {
+		t.Fatalf("index without a project skill = %+v, want %+v", got, skills)
+	}
+	writeSkill(t, project, "deploy", "local", "")
+	if err := Scan(ctx, sources, []string{project}).RefreshIndex(data, "s-1"); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("refresh with a project skill = %v", err)
+	}
+	if got := ReadIndex(data, "s-1"); len(got) != 0 {
+		t.Fatalf("index with a project skill = %+v, want no conflicting legacy entry", got)
+	}
+}
+
 func TestInstructionsTooLongToHandOver(t *testing.T) {
 	dir := writeSkill(t, t.TempDir(), "long", "long", strings.Repeat("x", instructionsLimit))
 	if _, whole := (Skill{Path: dir}).Instructions(); whole {

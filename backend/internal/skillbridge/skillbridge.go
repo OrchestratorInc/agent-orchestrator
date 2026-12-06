@@ -437,7 +437,9 @@ func (s nameSet) has(skill skill) bool {
 }
 
 func (s nameSet) add(skill skill) {
-	s[strings.ToLower(skill.folder)] = struct{}{}
+	if skill.folder != "" {
+		s[strings.ToLower(skill.folder)] = struct{}{}
+	}
 	if skill.name != "" {
 		s[strings.ToLower(skill.name)] = struct{}{}
 	}

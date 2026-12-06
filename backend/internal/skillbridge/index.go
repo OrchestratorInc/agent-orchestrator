@@ -94,12 +94,12 @@ func (c *Catalog) missing(previous []Skill) ([]Skill, error) {
 			SourceRoot: candidate.sourceRoot, SourceFolder: candidate.folder,
 		})
 	}
+	allowUnknownFolders := len(taken) == 0
 	for _, earlier := range previous {
-		folder := earlier.SourceFolder
-		if folder == "" {
-			folder = filepath.Base(earlier.Path)
+		if earlier.SourceFolder == "" && !allowUnknownFolders {
+			continue
 		}
-		candidate := skill{folder: folder, name: earlier.Name}
+		candidate := skill{folder: earlier.SourceFolder, name: earlier.Name}
 		if _, duplicate := seen[earlier.Path]; duplicate || taken.has(candidate) || !c.canKeepFromRoot(earlier.SourceRoot) {
 			continue
 		}
