@@ -56,6 +56,8 @@ export type BrowserTransportHandlers = {
 	/** The host closed the page's dialog itself, as when the page navigated. */
 	onDialogClosed?(): void;
 	onDownload?(download: BrowserDownload): void;
+	/** Something for the person to know, even from a stream that has since been replaced: their files didn't arrive. */
+	onNotice?(text: string): void;
 	/** What made the transport ask to be held in the background is over (holdsInBackground). */
 	onHoldEnded?(): void;
 	// Also used when an older desktop does not support browser streaming.
