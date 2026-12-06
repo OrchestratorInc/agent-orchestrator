@@ -8,12 +8,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 )
 
-type fakeBridge struct{ enabled bool }
+type fakeBridge struct {
+	enabled      bool
+	tailscaleErr error
+}
 
 func (f *fakeBridge) Status() MobileStatusResponse {
 	return MobileStatusResponse{Enabled: f.enabled, Host: "192.168.1.42", Port: 3011}
@@ -48,6 +52,36 @@ func (f *fakeBridge) SetSecurePairing(on bool) (MobileStatusResponse, error) {
 	r := f.Status()
 	r.SecurePairing.Enabled = on
 	return r, nil
+}
+func (f *fakeBridge) SetUseTailscale(on bool) (MobileStatusResponse, error) {
+	if f.tailscaleErr != nil {
+		return MobileStatusResponse{}, f.tailscaleErr
+	}
+	r := f.Status()
+	r.UseTailscale = on
+	return r, nil
+}
+func (f *fakeBridge) SetBrowserRemoteAccess(on bool) (MobileStatusResponse, error) {
+	r := f.Status()
+	r.BrowserRemoteAccess = on
+	return r, nil
+}
+
+func TestMobileBrowserRemoteAccess(t *testing.T) {
+	c := &MobileController{Bridge: &fakeBridge{}}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/mobile/browser-control", strings.NewReader(`{"enabled":true}`))
+	rr := httptest.NewRecorder()
+	c.BrowserRemoteAccess(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	var got MobileStatusResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.BrowserRemoteAccess {
+		t.Fatal("browser remote access was not enabled")
+	}
 }
 
 // fakeLAN is a minimal LANController for exercising BridgeService directly.
@@ -103,6 +137,10 @@ func TestIssueAccountTokenRequiresPairingPasswordAndPersistsHash(t *testing.T) {
 	}
 	if issued.HostID != "h_test" || len(issued.Token) != 64 {
 		t.Fatalf("bad token: %+v", issued)
+	}
+	// The listing gets the machine's host key with the token.
+	if want, err := mobilebridge.HostPublicKey(path); err != nil || issued.HostKey != want || len(want) != 43 {
+		t.Fatalf("host key = %q, want %q (%v)", issued.HostKey, want, err)
 	}
 	state, err := mobilebridge.Load(path)
 	if err != nil {
@@ -321,6 +359,61 @@ func TestSecurePairingStatusActive(t *testing.T) {
 	}
 }
 
+func TestSecurePairingAdvertisesMagicDNSEndpoint(t *testing.T) {
+	const host = "prasads-macbook-pro.tail057d04.ts.net"
+	secure := mobilebridge.Endpoint{Kind: mobilebridge.KindTailscale, Host: host, Port: 443, Secure: true}
+	raw := mobilebridge.Endpoint{Kind: mobilebridge.KindTailscale, Host: "100.72.46.7", Port: 3011}
+	lan := mobilebridge.Endpoint{Kind: mobilebridge.KindLAN, Host: "192.0.2.1", Port: 3011}
+
+	setup := func(t *testing.T, secureOn bool) *BridgeService {
+		b := newSecureBridge(t, tsUp, func() int { return 3011 })
+		b.PickLANHosts = func() []string { return []string{"192.0.2.1"} }
+		b.PickTailscaleHosts = func() []string { return []string{"100.72.46.7"} }
+		if secureOn {
+			if _, err := b.SetSecurePairing(true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := b.Enable(); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	equal := func(t *testing.T, got, want []mobilebridge.Endpoint) {
+		t.Helper()
+		if len(got) != len(want) {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("endpoint %d: got %+v, want %+v", i, got[i], want[i])
+			}
+		}
+	}
+
+	t.Run("active", func(t *testing.T) {
+		b := setup(t, true)
+		want := []mobilebridge.Endpoint{lan, secure, raw}
+		equal(t, b.AdvertisedEndpoints(), want)
+		st := b.Status()
+		equal(t, st.Endpoints, want)
+		if st.TailscaleHost != host {
+			t.Errorf("TailscaleHost = %q, want %q", st.TailscaleHost, host)
+		}
+	})
+
+	t.Run("inactive", func(t *testing.T) {
+		b := setup(t, false)
+		want := []mobilebridge.Endpoint{lan, raw}
+		equal(t, b.AdvertisedEndpoints(), want)
+		st := b.Status()
+		equal(t, st.Endpoints, want)
+		if st.TailscaleHost != "100.72.46.7" {
+			t.Errorf("TailscaleHost = %q, want the raw Tailscale IP", st.TailscaleHost)
+		}
+	})
+}
+
 func TestSecurePairingReasons(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -328,7 +421,7 @@ func TestSecurePairingReasons(t *testing.T) {
 		target func() int
 		want   string
 	}{
-		{"no cli", mobilebridge.TailscaleInfo{}, func() int { return 0 }, "no_cli"},
+		{"no cli", mobilebridge.TailscaleInfo{}, func() int { return 0 }, "not_installed"},
 		{"no certs", mobilebridge.TailscaleInfo{Name: "h.tail1.ts.net"}, func() int { return 0 }, "no_certs"},
 		{"port mismatch", tsUp, func() int { return 9999 }, "port_mismatch"},
 	}
@@ -1056,6 +1149,43 @@ func TestStartRemoteAccessWhileDisabledDoesNothing(t *testing.T) {
 	}
 }
 
+// The daemon downloads cloudflared itself when an enable finds none. Once it
+// lands, remote access must come up without another click, on the same
+// password, and only where the user asked for a public tunnel.
+func TestConnectorInstalledStartsTheTunnelTheBridgeWanted(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		enable    func(*BridgeService) (MobileStatusResponse, error)
+		wantStart bool
+	}{
+		{name: "public", enable: (*BridgeService).Enable, wantStart: true},
+		{name: "lan only", enable: (*BridgeService).EnableLANOnly},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tun TunnelController // no connector yet, as at the first enable
+			b := &BridgeService{
+				ConfigPath: filepath.Join(t.TempDir(), "mobile.json"), LAN: &fakeLAN{}, DefaultPort: 3011,
+				ResolveTunnel: func() TunnelController { return tun },
+			}
+			before, err := tc.enable(b)
+			if err != nil {
+				t.Fatalf("enable: %v", err)
+			}
+
+			landed := &fakeTunnel{}
+			tun = landed
+			b.ConnectorInstalled()
+
+			if started := landed.startedOn == 3011; started != tc.wantStart {
+				t.Fatalf("connector started on %d, want started=%v", landed.startedOn, tc.wantStart)
+			}
+			if b.Status().Password != before.Password {
+				t.Fatal("password rotated: the phone paired a moment ago can no longer authenticate")
+			}
+		})
+	}
+}
+
 type startErrorLAN struct {
 	fakeLAN
 	err error
@@ -1077,5 +1207,46 @@ func TestMobileRestoreOnBootRollsBackHashWhenStartFails(t *testing.T) {
 	}
 	if got := lan.AccountTokenHash(); got != "previous-account-hash" {
 		t.Fatalf("account token hash after failed restore = %q, want previous-account-hash", got)
+	}
+}
+
+// A bridge with no connector says when one is being installed, so a client
+// waits for it rather than offering to install one.
+func TestTunnelStatusSaysWhenAConnectorIsOnItsWay(t *testing.T) {
+	installing := true
+	b := &BridgeService{LAN: &fakeLAN{}, ConfigPath: filepath.Join(t.TempDir(), "mobile", "config.json"), ConnectorInstalling: func() bool { return installing }}
+	if st := b.tunnelStatus(); st.Supported || !st.Installing {
+		t.Fatalf("installing: %+v", st)
+	}
+	installing = false
+	if st := b.tunnelStatus(); st.Installing {
+		t.Fatalf("not installing: %+v", st)
+	}
+}
+
+// A held account token is not proof AO Cloud accepts the link: once AO Cloud
+// refuses the machine's address under it, status says so (#7976).
+func TestStatusReportsAnAccountLinkAOCloudRefuses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mobile.json")
+	if err := mobilebridge.Save(path, mobilebridge.State{Enabled: true, Password: "secret12", AccountTokenHash: "hash-a"}); err != nil {
+		t.Fatal(err)
+	}
+	bridge := &BridgeService{LAN: &fakeLAN{running: true}, ConfigPath: path, HostID: "h_test"}
+	if st := bridge.Status(); !st.AccountLinked || st.AccountLinkRefused {
+		t.Fatalf("before any publish: linked=%v refused=%v, want linked and not known refused", st.AccountLinked, st.AccountLinkRefused)
+	}
+	bridge.NoteAccountListing("hash-a", false)
+	if !bridge.Status().AccountLinkRefused {
+		t.Fatal("a refused publish under the current token was not reported")
+	}
+	// A refusal of an earlier token says nothing about the current one.
+	bridge.NoteAccountListing("hash-old", false)
+	if bridge.Status().AccountLinkRefused {
+		t.Fatal("a refusal of another token marked the current one refused")
+	}
+	bridge.NoteAccountListing("hash-a", false)
+	bridge.NoteAccountListing("hash-a", true)
+	if bridge.Status().AccountLinkRefused {
+		t.Fatal("an accepted publish left the link refused")
 	}
 }

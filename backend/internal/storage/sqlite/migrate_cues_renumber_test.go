@@ -23,18 +23,9 @@ VALUES ('command', 'scratch', 'Check status', 'Old description', 'command', '  g
 			t.Fatal(err)
 		}
 	}
-	var count int
-	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('cues') WHERE name = 'description'`).Scan(&count); err != nil || count != 0 {
-		t.Fatalf("description column count=%d err=%v", count, err)
-	}
-	if err := db.QueryRow(`SELECT COUNT(*) FROM cues WHERE project_id = 'scratch'
-AND created_at = '2026-09-24T00:00:00Z' AND updated_at = '2026-09-25T00:00:00Z'
-AND ((id = 'command' AND name = 'Check status' AND type = 'command' AND command = '  git status' AND prompt = '')
-OR (id = 'agent' AND name = 'Review' AND type = 'agent' AND command = '' AND prompt = 'Review changes'))`).Scan(&count); err != nil || count != 2 {
-		t.Fatalf("preserved definition count=%d err=%v", count, err)
-	}
-	if _, err := db.Exec(`INSERT INTO cues SELECT 'duplicate', project_id, name, type, command, prompt, created_at, updated_at FROM cues WHERE id = 'command'`); err == nil {
-		t.Fatal("migration lost project/name uniqueness")
+	var tableCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'cues'`).Scan(&tableCount); err != nil || tableCount != 0 {
+		t.Fatalf("cues table count=%d err=%v, want 0 after remove_cues migration", tableCount, err)
 	}
 }
 
@@ -109,12 +100,12 @@ func assertPreviewCueMigration(t *testing.T, db *sql.DB) {
 			t.Fatalf("migrate preview cue database (pass %d): %v", i+1, err)
 		}
 	}
-	var name, command string
-	if err := db.QueryRow(`SELECT name, command FROM cues WHERE id = 'cue-1'`).Scan(&name, &command); err != nil {
-		t.Fatalf("read preserved cue: %v", err)
+	var cuesTable int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'cues'`).Scan(&cuesTable); err != nil {
+		t.Fatalf("check cues table: %v", err)
 	}
-	if name != "Check status" || command != "git status" {
-		t.Fatalf("preserved cue = (%q, %q)", name, command)
+	if cuesTable != 0 {
+		t.Fatalf("cues table count = %d, want 0 after remove_cues migration", cuesTable)
 	}
 	var reviewerColumn int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('review') WHERE name = 'interface_mode'`).Scan(&reviewerColumn); err != nil {

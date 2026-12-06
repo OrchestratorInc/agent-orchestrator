@@ -7,6 +7,11 @@ import {
 	APP_STATE_FILE_NAME,
 	writeAppStateMarker,
 	readMigrationState,
+	readFirstRunProjectPrompt,
+	markFirstRunProjectPromptSeen,
+	claimFirstRunExperimentExposure,
+	cliLinkFirstLaunchPending,
+	spendCliLinkFirstLaunch,
 	updateMigration,
 	type AppStateMarker,
 } from "./app-state";
@@ -47,6 +52,60 @@ describe("writeAppStateMarker", () => {
 		expect(m.installedAt).toBe("2026-06-26T10:00:00.000Z");
 		expect(m.lastReconciledAt).toBe("2026-06-26T10:00:00.000Z");
 		expect(m.installSource).toBe("npm-bootstrap");
+		expect(m.firstRunProjectPrompt).toBe("pending");
+	});
+
+	it("offers the first launch ao link once, and only to a new install", async () => {
+		const options = { stateDir: dir, appPath: "/AO.app", version: "1", now: () => new Date() };
+		await writeAppStateMarker(options);
+		await writeAppStateMarker(options);
+		expect(await cliLinkFirstLaunchPending(dir)).toBe(true);
+		await spendCliLinkFirstLaunch(dir);
+		await spendCliLinkFirstLaunch(dir);
+		await writeAppStateMarker(options);
+		expect(await cliLinkFirstLaunchPending(dir)).toBe(false);
+		expect((await readMarker(dir)).cliLinkFirstLaunch).toBe("eligible");
+	});
+
+	it("leaves an install from an earlier build, or one with a damaged marker, out of the first launch ao link", async () => {
+		const options = { stateDir: dir, appPath: "/AO.app", version: "1", now: () => new Date() };
+		await writeAppStateMarker(options);
+		const { cliLinkFirstLaunch: _dropped, ...older } = await readMarker(dir);
+		await writeFile(path.join(dir, APP_STATE_FILE_NAME), JSON.stringify(older));
+		await writeAppStateMarker(options);
+		expect((await readMarker(dir)).cliLinkFirstLaunch).toBe("skip");
+		expect(await cliLinkFirstLaunchPending(dir)).toBe(false);
+
+		await writeFile(path.join(dir, APP_STATE_FILE_NAME), "{");
+		await writeAppStateMarker(options);
+		expect((await readMarker(dir)).cliLinkFirstLaunch).toBe("skip");
+		expect(await cliLinkFirstLaunchPending(dir)).toBe(false);
+	});
+
+	it("keeps the first run prompt seen across later launch writes", async () => {
+		const options = { stateDir: dir, appPath: "/AO.app", version: "1", now: () => new Date() };
+		await writeAppStateMarker(options);
+		expect(await readFirstRunProjectPrompt(dir)).toBe("pending");
+		await markFirstRunProjectPromptSeen(dir);
+		await markFirstRunProjectPromptSeen(dir);
+		await writeAppStateMarker(options);
+		expect(await readFirstRunProjectPrompt(dir)).toBe("seen");
+	});
+
+	it("reserves exposure once across concurrent requests and later launches", async () => {
+		const options = { stateDir: dir, appPath: "/AO.app", version: "1", now: () => new Date() };
+		await writeAppStateMarker(options);
+		const claims = await Promise.all([claimFirstRunExperimentExposure(dir), claimFirstRunExperimentExposure(dir)]);
+		expect(claims.filter(Boolean)).toHaveLength(1);
+		await writeAppStateMarker(options);
+		expect(await claimFirstRunExperimentExposure(dir)).toBe(false);
+		expect(await readFirstRunProjectPrompt(dir)).toBe("pending");
+	});
+
+	it("treats a marker from an older build as an existing user", async () => {
+		await writeFile(path.join(dir, APP_STATE_FILE_NAME), JSON.stringify({ schemaVersion: 2, installedAt: "2025-01-01T00:00:00Z" }));
+		await writeAppStateMarker({ stateDir: dir, appPath: "/AO.app", version: "1", now: () => new Date() });
+		expect(await readFirstRunProjectPrompt(dir)).toBe("seen");
 	});
 
 	it("records the current build's restart protocol without preserving a newer build's capability", async () => {
@@ -97,7 +156,7 @@ describe("writeAppStateMarker", () => {
 
 		const raw = await readFile(path.join(dir, APP_STATE_FILE_NAME), "utf8");
 		const keys = Object.keys(JSON.parse(raw) as Record<string, unknown>);
-		expect(keys.sort()).toEqual([...GO_READER_KEYS].sort());
+		expect(keys.sort()).toEqual([...GO_READER_KEYS, "firstRunProjectPrompt", "cliLinkFirstLaunch"].sort());
 		// Trailing newline, mirroring runfile.Write.
 		expect(raw.endsWith("}\n")).toBe(true);
 	});
@@ -112,6 +171,62 @@ describe("writeAppStateMarker", () => {
 
 		const m = await readMarker(dir);
 		expect(m.installSource).toBe("unknown");
+	});
+
+	it("carries keys owned by other writers through a launch write", async () => {
+		const options = { stateDir: dir, appPath: "/Applications/AO.app", version: "1.2.3", now: () => new Date() };
+		await writeAppStateMarker(options);
+		const file = path.join(dir, APP_STATE_FILE_NAME);
+		await writeFile(file, JSON.stringify({ ...(await readMarker(dir)), acq_channel_self_reported: "x" }));
+		await writeAppStateMarker({ ...options, version: "1.2.4" });
+		const m = await readMarker(dir);
+		expect(m.acq_channel_self_reported).toBe("x");
+		expect(m.version).toBe("1.2.4");
+	});
+
+	it("records a detected installer on first creation, and installedVia wins over it", async () => {
+		const options = { appPath: "/Applications/AO.app", version: "1.2.3", now: () => new Date() };
+		await writeAppStateMarker({ ...options, stateDir: dir, detectedInstallSource: "dmg" });
+		expect((await readMarker(dir)).installSource).toBe("dmg");
+
+		const viaDir = await mkdtemp(path.join(os.tmpdir(), "ao-app-state-via-"));
+		try {
+			await writeAppStateMarker({ ...options, stateDir: viaDir, installedVia: "npm-bootstrap", detectedInstallSource: "dmg" });
+			expect((await readMarker(viaDir)).installSource).toBe("npm-bootstrap");
+			// Sticky: a later launch with a detected format keeps the recorded source.
+			await writeAppStateMarker({ ...options, stateDir: viaDir, detectedInstallSource: "dmg" });
+			expect((await readMarker(viaDir)).installSource).toBe("npm-bootstrap");
+		} finally {
+			await rm(viaDir, { recursive: true, force: true });
+		}
+	});
+
+	it("records a Homebrew cask install as brew-cask even when opened with --installed-via=npm-bootstrap", async () => {
+		const options = { appPath: "/Applications/AO.app", version: "1.2.3", now: () => new Date() };
+		// First launch through `ao start` (or the frozen npm ao) on a cask install.
+		await writeAppStateMarker({ ...options, stateDir: dir, installedVia: "npm-bootstrap", detectedInstallSource: "brew-cask" });
+		expect((await readMarker(dir)).installSource).toBe("brew-cask");
+
+		// A marker an older build already wrote as npm-bootstrap is corrected.
+		const oldDir = await mkdtemp(path.join(os.tmpdir(), "ao-app-state-cask-"));
+		try {
+			await writeAppStateMarker({ ...options, stateDir: oldDir, installedVia: "npm-bootstrap", detectedInstallSource: "dmg" });
+			expect((await readMarker(oldDir)).installSource).toBe("npm-bootstrap");
+			await writeAppStateMarker({ ...options, stateDir: oldDir, detectedInstallSource: "brew-cask" });
+			expect((await readMarker(oldDir)).installSource).toBe("brew-cask");
+		} finally {
+			await rm(oldDir, { recursive: true, force: true });
+		}
+	});
+
+	it("refines a recorded 'unknown' with a detected installer", async () => {
+		const options = { stateDir: dir, appPath: "/Applications/AO.app", version: "1.2.3", now: () => new Date() };
+		await writeAppStateMarker(options);
+		expect((await readMarker(dir)).installSource).toBe("unknown");
+		await writeAppStateMarker({ ...options, detectedInstallSource: null });
+		expect((await readMarker(dir)).installSource).toBe("unknown");
+		await writeAppStateMarker({ ...options, detectedInstallSource: "appimage" });
+		expect((await readMarker(dir)).installSource).toBe("appimage");
 	});
 
 	it("atomic write leaves no temp file behind", async () => {

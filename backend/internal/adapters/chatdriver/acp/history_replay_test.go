@@ -261,6 +261,45 @@ func TestACPReplayDrainReconstructsTurnsWithoutMessageIDs(t *testing.T) {
 	}
 }
 
+// pi-acp replays each user message as one id-less chunk and a reply that failed
+// as nothing. Two prompts whose replies both failed stay two turns, with the same
+// ids a replay with replies gives them, so earlier imports still match.
+func TestACPReplayKeepsWholeChunkUserMessagesApart(t *testing.T) {
+	conv := replayConversation()
+	conv.historyUserChunkIsMessage = true
+	conv.beginHistoryReplay("session-1")
+	for _, update := range []acpsdk.SessionNotification{
+		replayUserChunk("session-1", "", "What is the code word? Reply with only the code word."),
+		replayUserChunk("session-1", "", "What is the code word?"),
+	} {
+		if err := conv.SessionUpdate(context.Background(), update); err != nil {
+			t.Fatalf("SessionUpdate: %v", err)
+		}
+	}
+	if err := conv.drainAndFinishReplay(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	history, err := conv.ReadHistory(context.Background())
+	if err != nil {
+		t.Fatalf("ReadHistory: %v", err)
+	}
+	var userTexts, started []string
+	for _, event := range history {
+		switch event.Kind {
+		case ports.ChatEventUserMessageCompleted:
+			userTexts = append(userTexts, event.Text)
+		case ports.ChatEventTurnStarted:
+			started = append(started, event.ProviderTurnID)
+		}
+	}
+	if len(userTexts) != 2 || userTexts[0] != "What is the code word? Reply with only the code word." || userTexts[1] != "What is the code word?" {
+		t.Fatalf("user texts = %q, want the two prompts apart", userTexts)
+	}
+	if len(started) != 2 || !strings.HasSuffix(started[0], "user-1") || !strings.HasSuffix(started[1], "user-2") {
+		t.Fatalf("turns = %q, want user-1 then user-2", started)
+	}
+}
+
 // Block normalization while a second burst arrives. Delivery must keep making
 // progress, and the second batch must follow the first in the history snapshot.
 func TestACPReplayAcceptsUpdatesDuringDrain(t *testing.T) {
@@ -341,6 +380,11 @@ func TestACPReplayAcceptsUpdatesDuringDrain(t *testing.T) {
 	}
 	if err := conv.SessionUpdate(context.Background(), replayAgentChunk("session-1", "live", "after replay")); err != nil {
 		t.Fatal(err)
+	}
+	// Output with no AO turn is the agent's own cycle, which first reports the
+	// agent as working.
+	if event := <-conv.events; event.Kind != ports.ChatEventProviderState {
+		t.Fatalf("live event = %+v, want provider.state", event)
 	}
 	select {
 	case event := <-conv.events:
@@ -473,5 +517,50 @@ func assertReplayHistoryEqual(t *testing.T, want, got []ports.ChatEvent) {
 	}
 	if !bytes.Equal(expected, actual) {
 		t.Fatal("replay history or event identities changed")
+	}
+}
+
+// A retry or limit notice is live status, settled with its turn when it ran.
+// Replayed on every agent restart it used to return as a new running row (a fresh
+// id per replay on direct connections) on a turn that had long ended.
+func TestACPReplayDropsLiveFailureNotices(t *testing.T) {
+	conv := replayConversation()
+	conv.beginHistoryReplay("session-1")
+	limit := acpsdk.SessionNotification{
+		SessionId: acpsdk.SessionId("session-1"),
+		Update: acpsdk.SessionUpdate{SessionInfoUpdate: &acpsdk.SessionSessionInfoUpdate{
+			SessionUpdate: "session_info_update",
+			Meta: testPromptFailureMeta(map[string]any{
+				"id": "claude-turn:error", "category": "limit", "severity": "error",
+				"title": "You've hit your 5-hour limit · resets 4:50pm (Asia/Calcutta)",
+			}),
+		}},
+	}
+	for _, update := range []acpsdk.SessionNotification{
+		replayUserChunk("session-1", "u1", "hello"),
+		limit,
+		replayAgentChunk("session-1", "a1", "hi"),
+	} {
+		if err := conv.SessionUpdate(context.Background(), update); err != nil {
+			t.Fatalf("SessionUpdate: %v", err)
+		}
+	}
+	if err := conv.drainAndFinishReplay(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	history, err := conv.ReadHistory(context.Background())
+	if err != nil {
+		t.Fatalf("ReadHistory: %v", err)
+	}
+	for _, event := range history {
+		if event.Kind == ports.ChatEventActivityStarted || event.Kind == ports.ChatEventActivityCompleted {
+			t.Fatalf("replay produced an activity from a live failure notice: %+v", event)
+		}
+	}
+	conv.mu.Lock()
+	failure := conv.providerFailure
+	conv.mu.Unlock()
+	if failure != nil {
+		t.Fatalf("replay left a live failure episode open: %+v", failure)
 	}
 }

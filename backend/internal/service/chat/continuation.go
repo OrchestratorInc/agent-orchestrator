@@ -3,16 +3,17 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 const continuationTextBudget = 8 * 1024
+const continuationPrompt = "Continue from where you stopped."
 const continuationContextMarker = "Interrupted task context (JSON):\n"
 
 // ErrContinuationUnavailable refuses a stale Continue intent without starting
@@ -34,7 +35,7 @@ func prepareContinuation(ctx context.Context, store Store, reader SnapshotReader
 	if msg.ClientMessageID != "" {
 		_, found, err := store.ConversationMessageByClientID(ctx, conversationID, msg.ClientMessageID)
 		if err != nil {
-			return msg, fmt.Errorf("read continuation delivery: %w", err)
+			return msg, errors.Errorf("read continuation delivery: %w", err)
 		}
 		if found {
 			// AppendUserMessage performs the fingerprint/conflict check. A duplicate
@@ -43,15 +44,15 @@ func prepareContinuation(ctx context.Context, store Store, reader SnapshotReader
 		}
 	}
 	if reader == nil {
-		return msg, fmt.Errorf("prepare continuation: history reader is unavailable")
+		return msg, errors.Errorf("prepare continuation: history reader is unavailable")
 	}
 	// Continue only runs while the agent is idle, so one full read is acceptable
 	// and guarantees the stopped turn's request is present.
 	rows, err := reader.LoadConversationSnapshot(ctx, conversationID)
 	if err != nil {
-		return msg, fmt.Errorf("read interrupted conversation: %w", err)
+		return msg, errors.Errorf("read interrupted conversation: %w", err)
 	}
-	reminder := stoppedContinuationContext(rows)
+	reminder := continuationContext(rows, ContinuableTurnID(rows.Turns), "", "")
 	if reminder == "" {
 		return msg, ErrContinuationUnavailable
 	}
@@ -82,11 +83,10 @@ func continuationRelevantTurn(turn domain.ConversationTurn) bool {
 		(turn.State != domain.TurnStateInterrupted || turn.StartedAt != nil || turn.ProviderTurnID != "")
 }
 
-// stoppedContinuationContext consumes the active-lineage snapshot, never another
+// continuationContext consumes the active-lineage snapshot, never another
 // session's history. It supplies a task reminder, not a replacement transcript or
 // an execution checkpoint. Reasoning and tool outputs are deliberately omitted.
-func stoppedContinuationContext(rows ConversationRows) string {
-	stoppedID := ContinuableTurnID(rows.Turns)
+func continuationContext(rows ConversationRows, stoppedID, startID, request string) string {
 	if stoppedID == "" {
 		return ""
 	}
@@ -106,14 +106,24 @@ func stoppedContinuationContext(rows ConversationRows) string {
 		}
 	}
 	if cutoff == 0 {
+		// The provider started this turn itself (for example a Codex thread-goal
+		// continuation), so it has no user message. Its task is the latest real
+		// request in the visible history.
+		for _, message := range rows.Messages {
+			if _, visible := turns[message.TurnID]; visible && message.Sequence > cutoff {
+				cutoff = message.Sequence
+			}
+		}
+	}
+	if cutoff == 0 {
 		return ""
 	}
 	for _, message := range rows.Messages {
 		_, visible := turns[message.TurnID]
-		if !visible || message.Sequence > cutoff {
+		if !visible || message.Role != domain.MessageRoleUser {
 			continue
 		}
-		if message.Role == domain.MessageRoleUser && !message.Continuation {
+		if message.TurnID == startID || (startID == "" && message.Sequence <= cutoff && !message.Continuation) {
 			original = message
 		}
 	}
@@ -156,12 +166,13 @@ func stoppedContinuationContext(rows ConversationRows) string {
 		}
 	}
 
-	request := original.Text
-	requestTruncated := len(request) > continuationTextBudget
+	requestTruncated := request == "" && len(original.Text) > continuationTextBudget
 	if requestTruncated {
-		request = truncateUTF8Head(request, continuationTextBudget/2) +
+		request = truncateUTF8Head(original.Text, continuationTextBudget/2) +
 			"\n[Middle of original request omitted]\n" +
-			continuationTail(request, continuationTextBudget/2)
+			continuationTail(original.Text, continuationTextBudget/2)
+	} else if request == "" {
+		request = original.Text
 	}
 	encodedContext, _ := json.Marshal(struct {
 		OriginalRequest   string `json:"originalRequest"`

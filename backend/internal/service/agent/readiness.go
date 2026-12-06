@@ -2,10 +2,10 @@ package agent
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sort"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -104,6 +104,11 @@ func (s *Service) InvalidateAgentInstallation(agentID string) {
 
 // InvalidateAgentAuthentication marks an agent's authentication observation stale.
 func (s *Service) InvalidateAgentAuthentication(agentID string) {
+	if item, ok := s.agent(agentID); ok {
+		if cache, ok := item.Agent.(ports.AgentAuthCacheInvalidator); ok {
+			cache.InvalidateAuthCache()
+		}
+	}
 	s.readiness.Invalidate(agentID, readinessInvalidateAuthentication)
 	s.InvalidateModelCatalogs(agentID)
 	if agentID == string(domain.HarnessCodex) && s.codexAccounts != nil {
@@ -123,8 +128,21 @@ func (s *Service) RecheckAgent(agentID string) {
 }
 
 // WarmReadiness starts the coordinator's bounded asynchronous warm-up and
-// signals after its installation and authentication passes finish.
-func (s *Service) WarmReadiness() <-chan struct{} { return s.readiness.Warm() }
+// signals after its installation and authentication passes finish. Model
+// catalog updates wait for the first pass; the saved catalog is served before it.
+func (s *Service) WarmReadiness() <-chan struct{} {
+	done := s.readiness.Warm()
+	if s.readinessWarm == nil {
+		return done
+	}
+	out := make(chan struct{})
+	go func() {
+		<-done
+		s.readinessWarmOnce.Do(func() { close(s.readinessWarm) })
+		close(out)
+	}()
+	return out
+}
 
 func (s *Service) withReadinessUsage(ctx context.Context, snapshots []domain.AgentReadinessSnapshot) (Readiness, error) {
 	if s.sessions == nil {
@@ -132,7 +150,7 @@ func (s *Service) withReadinessUsage(ctx context.Context, snapshots []domain.Age
 	}
 	records, err := s.sessions.ListAllSessions(ctx)
 	if err != nil {
-		return Readiness{}, fmt.Errorf("list sessions for agent usage: %w", err)
+		return Readiness{}, errors.Errorf("list sessions for agent usage: %w", err)
 	}
 	usageByAgent := make(map[string]sessionUsage)
 	for _, record := range records {
@@ -185,20 +203,35 @@ func (s *Service) RefreshFresh(ctx context.Context) (Inventory, error) {
 	return s.Refresh(ctx)
 }
 
+// Presence says how a startup search for an installed agent CLI ended.
+type Presence uint8
+
+const (
+	// PresenceFound means a supported agent CLI is installed.
+	PresenceFound Presence = iota + 1
+	// PresenceMissing means every installation check finished and none found an
+	// agent CLI. Only this result proves that the machine has no agent.
+	PresenceMissing
+	// PresenceUnconfirmed means no agent was confirmed, but at least one check
+	// timed out, failed, or was still running when the wait ended, so the
+	// absence of an agent is not proven.
+	PresenceUnconfirmed
+)
+
 // FindInstalledBinary returns one installed agent CLI without running any
 // agent process or authentication probe. It is used by the desktop's startup
 // prerequisite gate.
-func (s *Service) FindInstalledBinary(ctx context.Context) (Info, bool) {
+func (s *Service) FindInstalledBinary(ctx context.Context) (Info, Presence) {
 	if ctx.Err() != nil {
-		return Info{}, false
+		return Info{}, PresenceUnconfirmed
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, startupBinaryProbeTimeout)
 	defer cancel()
-	snapshot, ok := s.readiness.FindInstalled(waitCtx, domain.AgentReadinessPurposeLaunch)
-	if !ok {
-		return Info{}, false
+	snapshot, search := s.readiness.FindInstalled(waitCtx, domain.AgentReadinessPurposeLaunch)
+	if search != PresenceFound {
+		return Info{}, search
 	}
-	return readinessInfo(snapshot), true
+	return readinessInfo(snapshot), PresenceFound
 }
 
 type sessionUsage struct {

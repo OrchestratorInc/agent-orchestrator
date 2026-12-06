@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { createListenPortScanner, defaultRunFilePath, parseDaemonListenPort, parseRunFile } from "./daemon-discovery";
 
@@ -85,6 +86,12 @@ describe("parseRunFile", () => {
 				browserRuntimeAddress: String.raw`\\.\pipe\ao-browser-dev`,
 			}),
 		);
+	});
+
+	it("parses the backend-published browser stream locator without a token", () => {
+		expect(
+			parseRunFile(JSON.stringify({ pid: 4242, port: 3037, browserStreamAddress: "/tmp/ao-browser-stream.sock" })),
+		).toEqual(expect.objectContaining({ browserStreamAddress: "/tmp/ao-browser-stream.sock" }));
 	});
 
 	it("parses the app run that owns the daemon browser credential", () => {

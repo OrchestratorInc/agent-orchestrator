@@ -94,6 +94,16 @@ func (f *fakeAgentCatalog) RevalidateModels(_ context.Context, agentID, projectI
 	return f.models, f.err
 }
 
+func (f *fakeAgentCatalog) RefreshModels(ctx context.Context, agentID, projectID string, catalogOnly, revalidate bool) (ports.AgentModelCatalog, error) {
+	if catalogOnly {
+		return f.ModelCatalog(ctx, agentID, projectID, true)
+	}
+	if revalidate {
+		return f.RevalidateModels(ctx, agentID, projectID)
+	}
+	return f.Models(ctx, agentID, projectID, true)
+}
+
 func TestListAgents(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	catalog := &fakeAgentCatalog{inventory: agentsvc.Inventory{

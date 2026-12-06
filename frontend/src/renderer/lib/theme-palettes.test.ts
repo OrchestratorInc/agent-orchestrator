@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { contrastRatio, lightness } from "./theme-color";
 import { THEMES, type ThemePalette } from "./theme-palettes";
