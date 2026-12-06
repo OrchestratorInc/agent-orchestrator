@@ -154,11 +154,11 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 			_ = m.store.UpdateSession(ctx, source)
 			return &domain.ProviderSwitchError{
 				Kind:   domain.ProviderSwitchRefusalRecoveryRequired,
-				Detail: fmt.Sprintf("%s and source restoration also failed: %v; %v", what, cause, restoreErr),
+				Detail: fmt.Sprintf("%s and source restoration also failed: %s; %s", what, causeDetail(cause), causeDetail(restoreErr)),
 				Cause:  errors.Join(cause, restoreErr),
 			}
 		}
-		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable, Detail: what + ": " + cause.Error(), Cause: cause}
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable, Detail: what + ": " + causeDetail(cause), Cause: cause}
 	}
 
 	targetRecord := source
@@ -332,6 +332,14 @@ func preflightTUISwitchTarget(ctx context.Context, harness domain.AgentHarness, 
 	if resolver, ok := target.(ports.AgentBinaryResolver); ok {
 		if _, err := resolver.ResolveBinary(ctx); errors.Is(err, ports.ErrAgentBinaryNotFound) {
 			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable, Detail: fmt.Sprintf("%s is not installed", harness), Cause: err}
+		}
+	}
+	// An installed release the terminal refuses (a Hermes line newer than the
+	// qualified ones) would otherwise stop the source only to restore it.
+	if checker, ok := target.(ports.AgentTerminalLaunchChecker); ok {
+		var refused *ports.LaunchRefusedError
+		if err := checker.CheckTerminalLaunch(ctx); errors.As(err, &refused) {
+			return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnavailable, Detail: refused.Message, Cause: err}
 		}
 	}
 	status := ports.AgentAuthStatusUnknown
