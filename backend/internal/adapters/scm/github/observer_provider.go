@@ -1164,10 +1164,49 @@ func reviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeReviews,
 	return fmt.Sprintf(`query{
 viewer{ id }
 repo: repository(owner:%s,name:%s){ viewerPermission pullRequest(number:%d){ id reviewDecision%s reviewThreads(last:%d, before:%s){ nodes{
-  id isResolved path line diffSide
-  comments(first:%d){ nodes{ id%s url createdAt pullRequestReview{ databaseId } author{ login __typename } updatedAt lastEditedAt isMinimized } }
+  %s
 } pageInfo{ hasPreviousPage startCursor } } } }
-}`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, githubReviewCommentLimitPerThread, body)
+}`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, reviewThreadFields(includeBodies))
+}
+
+// reviewThreadFields selects what scmThreadFromGraphQL reads from a thread.
+// Without bodies it reads only what readReviewPage checks a cached body against.
+func reviewThreadFields(includeBodies bool) string {
+	body := ""
+	if includeBodies {
+		body = " body"
+	}
+	return fmt.Sprintf(`id isResolved path line diffSide
+  comments(first:%d){ nodes{ id%s url createdAt pullRequestReview{ databaseId } author{ login __typename } updatedAt lastEditedAt isMinimized } }`, githubReviewCommentLimitPerThread, body)
+}
+
+// githubNodesBatch is how many ids one nodes() lookup takes.
+const githubNodesBatch = 100
+
+// FetchReviewThreadsByID re-reads review threads by their node ids, in batches
+// of githubNodesBatch. A deleted thread comes back null and is left out.
+func (p *Provider) FetchReviewThreadsByID(ctx context.Context, _ ports.SCMPRRef, ids []string) ([]ports.SCMReviewThreadObservation, error) {
+	var out []ports.SCMReviewThreadObservation
+	for start := 0; start < len(ids); start += githubNodesBatch {
+		data, err := p.client.doGraphQL(ctx, buildReviewThreadsByIDQuery(ids[start:min(start+githubNodesBatch, len(ids))]), nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, th := range nodes(data["nodes"]) {
+			if str(th["id"]) != "" {
+				out = append(out, scmThreadFromGraphQL(th))
+			}
+		}
+	}
+	return out, nil
+}
+
+func buildReviewThreadsByIDQuery(ids []string) string {
+	quoted := make([]string, len(ids))
+	for i, id := range ids {
+		quoted[i] = graphQLString(id)
+	}
+	return fmt.Sprintf("query{ nodes(ids:[%s]){ ... on PullRequestReviewThread { %s } } }", strings.Join(quoted, ","), reviewThreadFields(true))
 }
 
 func scmReviewSummaryFromGraphQL(review map[string]any) ports.SCMReviewSummaryObservation {
