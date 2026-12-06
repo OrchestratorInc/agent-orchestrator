@@ -437,7 +437,11 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 		default:
 		}
 		cancelCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		if outcome, err := b.writeFrame(cancelCtx, conn, wireMessage{Type: "cancel", RequestID: requestID}); err != nil && outcome == writePartial {
+		// Once the command frame was delivered, failing to deliver its cancel
+		// (even with writeNone, e.g. occupied writeGate timeout or zero-byte
+		// write error) would leave the desktop running after Stop, so drop the
+		// connection to force cancellation.
+		if _, err := b.writeFrame(cancelCtx, conn, wireMessage{Type: "cancel", RequestID: requestID}); err != nil {
 			b.disconnect(conn, fmt.Errorf("write browser cancel: %w", err))
 		}
 		cancel()

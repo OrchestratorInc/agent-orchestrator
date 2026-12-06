@@ -1492,3 +1492,112 @@ func TestBrokerExecuteRunRequiresProtocolV4UnderLock(t *testing.T) {
 		})
 	}
 }
+
+func TestBrokerCancelWriteFailureDisconnects(t *testing.T) {
+	t.Run("occupied writeGate times out cancel frame with writeNone", func(t *testing.T) {
+		broker := New(slog.Default())
+		serverConn, clientConn := net.Pipe()
+		defer func() { _ = clientConn.Close() }()
+
+		cmdDelivered := make(chan struct{})
+		var deliveredOnce sync.Once
+		var mu sync.Mutex
+		closed := false
+		conn := &lockedCloseConn{
+			writeDetectConn: &writeDetectConn{
+				Conn: serverConn,
+				writeFn: func(p []byte) (int, error) {
+					deliveredOnce.Do(func() { close(cmdDelivered) })
+					return len(p), nil
+				},
+			},
+			onClose: func() {
+				mu.Lock()
+				closed = true
+				mu.Unlock()
+			},
+		}
+		broker.mu.Lock()
+		broker.conn = conn
+		broker.protocolVersion = ProtocolVersion
+		broker.mu.Unlock()
+
+		cmdCtx, cmdCancel := context.WithCancel(context.Background())
+		execErrCh := make(chan error, 1)
+		go func() {
+			_, err := broker.Execute(cmdCtx, "session-1", "tabs", nil)
+			execErrCh <- err
+		}()
+
+		<-cmdDelivered
+		// Hold writeGate across the 1s cancel write timeout so writeFrame returns
+		// (writeNone, context.DeadlineExceeded).
+		<-broker.writeGate
+		defer func() { broker.writeGate <- struct{}{} }()
+
+		cmdCancel()
+		err := <-execErrCh
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Execute error = %v, want context.Canceled", err)
+		}
+		mu.Lock()
+		gotClosed := closed
+		mu.Unlock()
+		if broker.Status().Connected || !gotClosed {
+			t.Fatalf("expected disconnect and close when cancel writeGate timed out (connected=%v, closed=%v)", broker.Status().Connected, gotClosed)
+		}
+	})
+
+	t.Run("zero-byte socket write error on cancel frame disconnects", func(t *testing.T) {
+		broker := New(slog.Default())
+		serverConn, clientConn := net.Pipe()
+		defer func() { _ = clientConn.Close() }()
+
+		cmdDelivered := make(chan struct{})
+		var writes int
+		var mu sync.Mutex
+		closed := false
+		conn := &lockedCloseConn{
+			writeDetectConn: &writeDetectConn{
+				Conn: serverConn,
+				writeFn: func(p []byte) (int, error) {
+					writes++
+					if writes == 1 {
+						close(cmdDelivered)
+						return len(p), nil
+					}
+					return 0, errors.New("broken pipe")
+				},
+			},
+			onClose: func() {
+				mu.Lock()
+				closed = true
+				mu.Unlock()
+			},
+		}
+		broker.mu.Lock()
+		broker.conn = conn
+		broker.protocolVersion = ProtocolVersion
+		broker.mu.Unlock()
+
+		cmdCtx, cmdCancel := context.WithCancel(context.Background())
+		execErrCh := make(chan error, 1)
+		go func() {
+			_, err := broker.Execute(cmdCtx, "session-1", "tabs", nil)
+			execErrCh <- err
+		}()
+
+		<-cmdDelivered
+		cmdCancel()
+		err := <-execErrCh
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Execute error = %v, want context.Canceled", err)
+		}
+		mu.Lock()
+		gotClosed := closed
+		mu.Unlock()
+		if broker.Status().Connected || !gotClosed {
+			t.Fatalf("expected disconnect and close on zero-byte cancel write error (connected=%v, closed=%v)", broker.Status().Connected, gotClosed)
+		}
+	})
+}
