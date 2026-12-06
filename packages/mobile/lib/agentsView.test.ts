@@ -32,8 +32,15 @@ describe("kanbanColumnOf", () => {
 	// AO's review pass is mid-run, whether auto-inject is configured — so its
 	// placement wins over anything re-derived here.
 	it("trusts the daemon's column over the local fallback", () => {
-		expect(kanbanColumnOf(session({ status: "working", kanbanColumn: "needs_review" }))).toBe("needs_review");
 		expect(kanbanColumnOf(session({ status: "mergeable", kanbanColumn: "validating" }))).toBe("validating");
+		expect(kanbanColumnOf(session({ status: "ci_failed", kanbanColumn: "needs_attention" }))).toBe("needs_attention");
+	});
+
+	// An older daemon's needs_review is a lane the board no longer has.
+	it("places an older daemon's needs_review by status", () => {
+		expect(kanbanColumnOf(session({ status: "ci_failed", kanbanColumn: "needs_review" }))).toBe("needs_attention");
+		expect(kanbanColumnOf(session({ status: "review_pending", kanbanColumn: "needs_review" }))).toBe("validating");
+		expect(kanbanColumnOf(session({ status: "mergeable", kanbanColumn: "needs_review" }))).toBe("ready");
 	});
 
 	// Only for a daemon too old to send the field.

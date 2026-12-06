@@ -482,12 +482,13 @@ func displayStatusInColumn(
 }
 
 // workingNow reports an agent working right now, or one that has just started
-// and not reported yet.
+// and not reported yet. An agent known to have exited is neither, even inside
+// the grace for its first report.
 func workingNow(session SessionFacts, now time.Time, noSignalGrace time.Duration) bool {
 	if session.Activity == ActivityActive {
 		return true
 	}
-	return session.SignalExpected && !session.HasSignal && !silentPastGrace(session, now, noSignalGrace)
+	return session.Activity != ActivityExited && session.SignalExpected && !session.HasSignal && !silentPastGrace(session, now, noSignalGrace)
 }
 
 // workingDisplayStatus names what a working agent was handed, when AO handed
@@ -578,7 +579,8 @@ func validatingDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now t
 		return DisplayRetryingReview
 	case pr.ReviewRun.Cancelled:
 		return DisplayReviewCancelled
-	case session.AutoReview && !approvedByAO(pr):
+	// A person's approval overrides AO's own review, as it does for the lane.
+	case session.AutoReview && !approvedByAO(pr) && !externallyApproved(pr):
 		return DisplayReviewScheduled
 	case pr.UnresolvedThreads:
 		return DisplayCommented

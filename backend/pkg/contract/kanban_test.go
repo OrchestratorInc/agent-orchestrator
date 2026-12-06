@@ -43,6 +43,11 @@ func TestDeriveKanbanColumnSessionLevelRules(t *testing.T) {
 			want:    contract.KanbanBuilding,
 		},
 		{
+			name:    "an agent that exited before its first report needs attention",
+			session: contract.KanbanSessionFacts{SessionFacts: contract.SessionFacts{SignalExpected: true, Activity: contract.ActivityExited}},
+			want:    contract.KanbanNeedsAttention,
+		},
+		{
 			name:    "a working agent takes its session out of its pr's lane",
 			session: contract.KanbanSessionFacts{SessionFacts: contract.SessionFacts{Activity: contract.ActivityActive}},
 			prs:     []contract.KanbanPRFacts{{URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeMergeable}},
@@ -919,6 +924,16 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			pr:         contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPending},
 			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayReviewScheduled,
+		},
+		{
+			name:    "a person's approval on a head ci is still checking is waiting on ci, not on ao's review",
+			session: contract.KanbanSessionFacts{AutoReview: true},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPending, Review: contract.ReviewApproved,
+				ExternalReview: contract.KanbanExternalReviewFacts{Approved: true},
+			},
+			wantColumn: contract.KanbanValidating,
+			want:       contract.DisplayWaitingOnCI,
 		},
 		{
 			name:       "unresolved threads nobody is resolving are validating and commented",
