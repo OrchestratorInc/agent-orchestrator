@@ -638,6 +638,18 @@ describe("live browser frames", () => {
 		await act(async () => { image.props.onLoad({ nativeEvent: { source: { uri } } }); });
 	};
 
+	it("moves on when a frame repeats one whose image failed to load", async () => {
+		await render();
+		await open();
+		await showFrame();
+		const first = sources()[0]!;
+		// The first image fails; the same frame comes again, then a new one.
+		await act(async () => { nodes("Image").find((node) => node.props.source.uri === first)!.props.onError(); });
+		await act(async () => { client().handlers.onFrame({ sequence: 2n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xff]).buffer }); });
+		await act(async () => { client().handlers.onFrame({ sequence: 3n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: jpeg(3) }); });
+		expect(sources()).toContain(encoded(3));
+	});
+
 	it("moves on when a frame is already decoded in the layer behind (A, B, A)", async () => {
 		await render();
 		await open();

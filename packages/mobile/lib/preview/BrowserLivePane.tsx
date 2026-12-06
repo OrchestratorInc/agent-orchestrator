@@ -21,7 +21,7 @@ import { useReducedMotion } from "../useReducedMotion";
 import { useToast } from "../useToast";
 import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, type BrowserControls, type BrowserTab } from "./browserControls";
 import { FRAME_ZOOM_SNAP, pinchZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
-import { emptyFrameLayers, frameFailed, frameLoaded, frameReady, isLive, reconnected, withFrame, type FrameLayers } from "../frameLayers";
+import { emptyFrameLayers, frameFailed, frameLoaded, isLive, reconnected, withFrame, type FrameLayers } from "../frameLayers";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
 import { FrameQueue } from "./frameQueue";
@@ -256,11 +256,16 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				}
 				shownURI.current = uri;
 				setFrameURI(uri);
-				const next = withFrame(layersRef.current, uri);
+				const current = layersRef.current;
+				const next = withFrame(current, uri);
 				showLayers(next);
-				// Already decoded (the same source again, or A, B, A from the layer
-				// behind): no onLoad will come, so the queue moves on now.
-				if (frameReady(next, uri)) frameDone(uri);
+				// An Image loads only a source newly given to its layer. One a layer
+				// already holds (decoded: the same frame again, or A, B, A from the
+				// layer behind; or one that failed to load) starts no request, so no
+				// onLoad or onError will come: the queue moves on now. The queue lets
+				// one frame through at a time, so that layer's request has finished.
+				const requested = ([0, 1] as const).some((layer) => next.uris[layer] === uri && current.uris[layer] !== uri);
+				if (!requested) frameDone(uri);
 			} catch {
 				setStatus("error");
 				setError("This mobile build couldn't display the browser frame.");
