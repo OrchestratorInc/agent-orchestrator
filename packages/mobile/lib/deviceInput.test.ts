@@ -70,6 +70,13 @@ describe("frame layers", () => {
 		expect(layers.uris[layers.front]).toBe("a");
 	});
 
+	it("a frame that is already in front drops an older frame still loading behind it (A shown, B loading, A again)", () => {
+		let layers = withFrame(frameLoaded(withFrame(emptyFrameLayers, "a"), 0), "b");
+		layers = withFrame(layers, "a");
+		// B must not come forward over the newer A when its load finishes.
+		expect(frameLoaded(layers, 1).uris[frameLoaded(layers, 1).front]).toBe("a");
+	});
+
 	it("a frame still loading in the back layer waits for its load", () => {
 		const layers = withFrame(frameLoaded(withFrame(emptyFrameLayers, "a"), 0), "b");
 		expect(withFrame(layers, "b").front).toBe(0);
@@ -77,8 +84,9 @@ describe("frame layers", () => {
 
 	it("ignores a frame that is already showing or loading, and a load of an empty layer", () => {
 		const layers = withFrame(withFrame(emptyFrameLayers, "a"), "b");
-		expect(withFrame(layers, "a")).toBe(layers);
 		expect(withFrame(layers, "b")).toBe(layers);
+		const shown = frameLoaded(withFrame(emptyFrameLayers, "a"), 0);
+		expect(withFrame(shown, "a")).toBe(shown);
 		expect(frameLoaded(withFrame(emptyFrameLayers, "a"), 1).front).toBe(0);
 	});
 });

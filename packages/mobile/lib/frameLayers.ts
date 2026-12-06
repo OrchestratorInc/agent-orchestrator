@@ -23,8 +23,15 @@ export const emptyFrameLayers: FrameLayers = { uris: [null, null], front: 0, dec
  */
 export function withFrame(layers: FrameLayers, uri: string): FrameLayers {
 	const { uris, front, decoded } = layers;
-	if (uris[front] === uri) return layers;
 	const back: 0 | 1 = front === 0 ? 1 : 0;
+	if (uris[front] === uri) {
+		// The newest frame is the one showing: an older one still loading behind
+		// must not come forward over it when its load finishes.
+		if (uris[back] === null || decoded[back]) return layers;
+		const nextURIs: [string | null, string | null] = [uris[0], uris[1]];
+		nextURIs[back] = null;
+		return { ...layers, uris: nextURIs };
+	}
 	if (uris[back] === uri) return decoded[back] ? { ...layers, front: back } : layers;
 	// The first frame fills the front layer; later ones load behind it.
 	const target: 0 | 1 = uris[front] === null ? front : back;
