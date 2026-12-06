@@ -3164,7 +3164,6 @@ const SessionRow = memo(function SessionRow({
 						"hover:text-foreground",
 						active && "text-foreground",
 					)}
-					data-active={active ? "" : undefined}
 					data-session-row=""
 					data-dragging={reorder?.isDragging ? "true" : undefined}
 					data-preview-open={preview.open ? "" : undefined}
@@ -3254,7 +3253,7 @@ const SessionRow = memo(function SessionRow({
 										active || isUrgentMarker(marker)
 											? "text-foreground"
 											: "text-muted-foreground group-hover/session-row:text-foreground",
-										shimmer && "relative sidebar-working-title",
+										shimmer && "relative",
 									)}
 									data-session-name=""
 									ref={titleRef}
