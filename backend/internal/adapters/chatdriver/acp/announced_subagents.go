@@ -60,6 +60,10 @@ type AnnouncedSubagents struct {
 	// Notifications are the agent's notification methods that carry the
 	// announcements.
 	Notifications []string
+	// SessionUpdates is set for an agent that announces its children with
+	// ACP's subagent_update session updates, sent only to a client that
+	// advertises clientCapabilities.subagents (see session_subagents.go).
+	SessionUpdates bool
 }
 
 // AnnouncedCall is what a binding reads of a tool call to tell a launch.
@@ -243,30 +247,38 @@ func (c *conversation) announcedSubagentNotification(raw json.RawMessage) bool {
 		c.mu.Unlock()
 		return true
 	}
-	status := announcedEndStatus(update.Status)
-	report := strings.TrimSpace(update.Output)
+	events := c.finishAnnouncedChildLocked(child, update.Child, announcedEndStatus(update.Status), update.Status, update.Output)
+	c.mu.Unlock()
+	for _, event := range events {
+		c.emit(event)
+	}
+	return true
+}
+
+// finishAnnouncedChildLocked ends a child's run with its report, else what it
+// said last, else how it ended in the agent's words, and returns the events to
+// emit once the caller lets go of mu: none for a child announced outside a
+// turn. The caller holds mu.
+func (c *conversation) finishAnnouncedChildLocked(child *announcedChild, session string, status domain.ActivityStatus, ended, report string) []ports.ChatEvent {
+	report = strings.TrimSpace(report)
 	if report == "" {
 		report = strings.TrimSpace(child.said)
 	}
 	if status != domain.ActivityStatusCompleted && report == "" {
-		report = "The subagent " + update.Status + "."
+		report = "The subagent " + ended + "."
 	}
-	events := c.settleAnnouncedToolsLocked(child, update.Child, status)
+	events := c.settleAnnouncedToolsLocked(child, session, status)
 	if !child.finished {
-		events = append(events, c.closeAnnouncedRunLocked(child, update.Child, status)...)
+		events = append(events, c.closeAnnouncedRunLocked(child, session, status)...)
 	}
-	events = append(events, c.announcedHandback(child, update.Child, status, report))
+	events = append(events, c.announcedHandback(child, session, status, report))
 	child.tools, child.message, child.said = nil, "", ""
 	child.finished = true
 	c.announcedChangedLocked()
-	turn := child.turn
-	c.mu.Unlock()
-	if turn != "" {
-		for _, event := range events {
-			c.emit(event)
-		}
+	if child.turn == "" {
+		return nil
 	}
-	return true
+	return events
 }
 
 // settleAnnouncedToolsLocked ends the tools a child left open when its run
