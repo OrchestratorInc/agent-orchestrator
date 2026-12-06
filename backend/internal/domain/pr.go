@@ -23,6 +23,9 @@ type PRFacts struct {
 	// ConflictNudgedAt is when Lifecycle told the agent about the merge
 	// conflict on the PR's current head; zero when it has not.
 	ConflictNudgedAt time.Time
+	// FollowUpsExhausted reports work on the PR's current head the agent was
+	// reminded about domain.PRFollowUpLimit times and still left.
+	FollowUpsExhausted bool
 	// UnresolvedThreads reports any unresolved review thread, bots' included:
 	// ReviewComments leaves out threads only bots wrote, but those still block
 	// a merge and still need someone's decision.

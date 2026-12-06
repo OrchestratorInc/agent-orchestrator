@@ -1971,7 +1971,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}()
 		go func() {
 			defer sentryobs.RecoverBackground()
-			runMergeConflictSweep(ctx, lcStack.LCM, sessMgr, log)
+			runPRFollowUpSweep(ctx, lcStack.LCM, sessMgr, log)
 		}()
 	})
 

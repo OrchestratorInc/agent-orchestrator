@@ -82,12 +82,13 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 			Mergeability: pr.Mergeability,
 			// Bots' threads count too; ReviewComments covers legacy rows with
 			// no thread record.
-			UnresolvedThreads: pr.UnresolvedThreads || pr.ReviewComments,
-			HasChecks:         pr.HasChecks,
-			ConflictNudgedAt:  pr.ConflictNudgedAt,
-			UpdatedAt:         pr.UpdatedAt,
-			SettledAt:         prSettledAt(pr),
-			ReviewRun:         byPR[pr.URL],
+			UnresolvedThreads:  pr.UnresolvedThreads || pr.ReviewComments,
+			ConflictNudgedAt:   pr.ConflictNudgedAt,
+			FollowUpsExhausted: pr.FollowUpsExhausted,
+			HasChecks:          pr.HasChecks,
+			UpdatedAt:          pr.UpdatedAt,
+			SettledAt:          prSettledAt(pr),
+			ReviewRun:          byPR[pr.URL],
 			ExternalReview: contract.KanbanExternalReviewFacts{
 				Approved:         pr.ExternalApproved,
 				ChangesRequested: pr.ExternalChangesRequested,

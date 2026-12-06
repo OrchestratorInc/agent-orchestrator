@@ -329,8 +329,10 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 		m.feedbackDelivered(ctx, rec, key, sig, fb)
 	}
 	delivered, _, readErr := chatReviewFeedbackState(ctx, chat, id, key, sig, attempts)
+	head := m.prHead(ctx, prURL)
 	m.react.mu.Lock()
 	m.react.attempts[key] = attempts + 1
+	m.recordSentLocked(key, head)
 	if delivered && readErr == nil {
 		m.react.seen[key] = sig
 	}

@@ -919,6 +919,35 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			want:       contract.DisplayWorking,
 		},
 		{
+			name:    "review threads the agent left after every follow-up need attention",
+			session: contract.KanbanSessionFacts{AutoInjectCI: true, AutoInjectReview: true},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeMergeable,
+				UnresolvedThreads: true, FollowUpsExhausted: true,
+			},
+			wantColumn: contract.KanbanNeedsAttention,
+			want:       contract.DisplayCommented,
+		},
+		{
+			name:    "failing ci the agent left after every follow-up needs attention",
+			session: contract.KanbanSessionFacts{AutoInjectCI: true},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIFailing, FollowUpsExhausted: true,
+			},
+			wantColumn: contract.KanbanNeedsAttention,
+			want:       contract.DisplayCIFailing,
+		},
+		{
+			name:    "follow-ups that ran out on work since done do not hold the pr",
+			session: contract.KanbanSessionFacts{AutoInjectCI: true},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeMergeable,
+				FollowUpsExhausted: true,
+			},
+			wantColumn: contract.KanbanReady,
+			want:       contract.DisplayMergeable,
+		},
+		{
 			name: "an approved pr with green ci is ready to merge and approved",
 			pr: contract.KanbanPRFacts{
 				URL: "pr/1", CI: contract.CIPassing, Review: contract.ReviewApproved,

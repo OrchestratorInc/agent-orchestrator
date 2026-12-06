@@ -1,0 +1,373 @@
+package lifecycle
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+	out := make([]domain.SessionRecord, 0, len(f.sessions))
+	for _, rec := range f.sessions {
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+func conflictingPR(head string) domain.PullRequest {
+	return domain.PullRequest{URL: "pr1", SessionID: "mer-1", Number: 7, Title: "fix it", Author: "agent-bot", HeadSHA: head, Mergeability: domain.MergeConflicting}
+}
+
+func openPR(head string) domain.PullRequest {
+	return domain.PullRequest{URL: "pr1", SessionID: "mer-1", Number: 7, Title: "fix it", Author: "agent-bot", HeadSHA: head, Mergeability: domain.MergeMergeable}
+}
+
+func withActivity(rec domain.SessionRecord, state domain.ActivityState) domain.SessionRecord {
+	rec.Activity.State = state
+	return rec
+}
+
+func botComment(id, thread string, at time.Time) domain.PullRequestComment {
+	return domain.PullRequestComment{
+		ID: id, ThreadID: thread, Author: "wopr-review", IsBot: true, File: "a.go", Line: 3,
+		Body: "<!-- meta -->Check for nil here.", URL: "pr1#" + id, CreatedAt: at, AutoInjectReview: true,
+	}
+}
+
+// delivered writes the nudge record the reactions left on the ImmyBot PRs:
+// each comment raised once, with no send time or head recorded.
+func delivered(t *testing.T, st *fakeStore, comments ...domain.PullRequestComment) {
+	t.Helper()
+	log := domain.NudgeLog{Seen: map[string]string{}, Attempts: map[string]int{}}
+	for _, c := range comments {
+		observed := prCommentObservations([]domain.PullRequestComment{c})
+		key := commentNudgeKey("pr1", observed[0])
+		log.Seen[key] = reviewCommentsSignature(observed)
+		log.Attempts[key] = 1
+	}
+	raw, err := json.Marshal(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.signatures["pr1"] = string(raw)
+}
+
+type sweepFixture struct {
+	m     *Manager
+	st    *fakeStore
+	msg   *fakeMessenger
+	now   time.Time
+	calls []domain.SessionID
+}
+
+// idleWithDeliveredThread is #11824's state: an idle agent whose open PR has a
+// bot thread AO delivered once, long ago, and nobody answered.
+func idleWithDeliveredThread(t *testing.T) *sweepFixture {
+	t.Helper()
+	m, st, msg := newManager()
+	f := &sweepFixture{m: m, st: st, msg: msg, now: time.Date(2026, 12, 6, 15, 0, 0, 0, time.UTC)}
+	m.clock = func() time.Time { return f.now }
+	st.sessions["mer-1"] = withActivity(working("mer-1"), domain.ActivityIdle)
+	st.prs["mer-1"] = []domain.PullRequest{openPR("head-1")}
+	thread := botComment("c1", "T1", f.now.Add(-48*time.Hour))
+	st.comments["pr1"] = []domain.PullRequestComment{thread}
+	delivered(t, st, thread)
+	return f
+}
+
+func (f *sweepFixture) sweep(t *testing.T) {
+	t.Helper()
+	resume := func(_ context.Context, id domain.SessionID) error {
+		f.calls = append(f.calls, id)
+		f.st.sessions[id] = withActivity(f.st.sessions[id], domain.ActivityIdle)
+		return nil
+	}
+	if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *sweepFixture) log() domain.NudgeLog { return domain.ParseNudgeLog(f.st.signatures["pr1"]) }
+
+func TestSweepPRFollowUpsRemindsAnIdleAgentOfADeliveredThread(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 {
+		t.Fatalf("want one reminder, got %v", f.msg.msgs)
+	}
+	got := f.msg.msgs[0]
+	for _, want := range []string{"Still outstanding", "PR #7", "Review thread from @wopr-review on a.go:3: Check for nil here.", "pr1#c1", "PR: pr1"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("reminder lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "meta") {
+		t.Fatalf("reminder carries the comment's markup:\n%s", got)
+	}
+
+	f.now = f.now.Add(followUpAfter - time.Minute)
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 {
+		t.Fatalf("reminded again before %v: %v", followUpAfter, f.msg.msgs)
+	}
+	f.now = f.now.Add(time.Minute)
+	f.sweep(t)
+	if len(f.msg.msgs) != 2 {
+		t.Fatalf("want a second reminder %v later, got %v", followUpAfter, f.msg.msgs)
+	}
+}
+
+// An agent that answered a thread, even to decline it, is not asked again.
+func TestSweepPRFollowUpsLeavesAThreadTheAgentAnswered(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	f.st.comments["pr1"] = append(f.st.comments["pr1"], domain.PullRequestComment{
+		ID: "c2", ThreadID: "T1", Author: "agent-bot", File: "a.go", Line: 3, Body: "Leaving this: nil is impossible here.",
+		CreatedAt: f.now.Add(-time.Hour), AutoInjectReview: true,
+	})
+	f.sweep(t)
+	if len(f.msg.msgs) != 0 {
+		t.Fatalf("reminded about an answered thread: %v", f.msg.msgs)
+	}
+}
+
+func TestSweepPRFollowUpsLeavesAWorkingAgentAlone(t *testing.T) {
+	for _, state := range []domain.ActivityState{domain.ActivityActive, domain.ActivityWaitingInput} {
+		f := idleWithDeliveredThread(t)
+		f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], state)
+		f.sweep(t)
+		if len(f.msg.msgs) != 0 || len(f.calls) != 0 {
+			t.Fatalf("%s: msgs=%v resumes=%v", state, f.msg.msgs, f.calls)
+		}
+	}
+}
+
+// After domain.PRFollowUpLimit reminders on one head AO stops, and the record
+// says so for the board.
+func TestSweepPRFollowUpsStopsAtTheLimit(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	for range domain.PRFollowUpLimit + 2 {
+		f.sweep(t)
+		f.now = f.now.Add(followUpAfter)
+	}
+	if len(f.msg.msgs) != domain.PRFollowUpLimit {
+		t.Fatalf("sent %d reminders, want %d", len(f.msg.msgs), domain.PRFollowUpLimit)
+	}
+	if !f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatalf("record does not say follow-ups ran out: %s", f.st.signatures["pr1"])
+	}
+}
+
+// A push is the agent acting: the count starts again on the new head, after a
+// fresh wait.
+func TestSweepPRFollowUpsStartsAgainOnANewHead(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	for range domain.PRFollowUpLimit {
+		f.sweep(t)
+		f.now = f.now.Add(followUpAfter)
+	}
+	f.st.prs["mer-1"] = []domain.PullRequest{openPR("head-2")}
+	f.sweep(t)
+	if len(f.msg.msgs) != domain.PRFollowUpLimit {
+		t.Fatalf("reminded right after a push: %v", f.msg.msgs)
+	}
+	if f.log().FollowUpsExhausted("pr1", "head-2") {
+		t.Fatal("a new head is still counted as exhausted")
+	}
+	f.now = f.now.Add(followUpAfter)
+	f.sweep(t)
+	if len(f.msg.msgs) != domain.PRFollowUpLimit+1 {
+		t.Fatalf("no reminder on the new head after %v: %d msgs", followUpAfter, len(f.msg.msgs))
+	}
+}
+
+// A session a restart left stopped is started on the first pass, then told
+// about all of its open work in one message.
+func TestSweepPRFollowUpsResumesAStoppedAgentThenListsEverything(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityExited)
+	pr := openPR("head-1")
+	pr.CI = domain.CIFailing
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	log := f.log()
+	log.Seen["ci:pr1"] = "failing:head-1"
+	raw, _ := json.Marshal(log)
+	f.st.signatures["pr1"] = string(raw)
+
+	f.sweep(t)
+	if len(f.calls) != 1 || len(f.msg.msgs) != 0 {
+		t.Fatalf("first pass should only start the agent: resumes=%v msgs=%v", f.calls, f.msg.msgs)
+	}
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 {
+		t.Fatalf("want one combined reminder, got %v", f.msg.msgs)
+	}
+	for _, want := range []string{"CI is failing.", "Review thread from @wopr-review"} {
+		if !strings.Contains(f.msg.msgs[0], want) {
+			t.Fatalf("reminder lacks %q:\n%s", want, f.msg.msgs[0])
+		}
+	}
+}
+
+// #11723's last thread: a bot comment whose line GitHub dropped once the code
+// moved past it was never delivered. It is now, by the sweep if not before.
+func TestSweepPRFollowUpsDeliversAnOutdatedBotThread(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	outdated := botComment("c1", "T1", f.now.Add(-time.Hour))
+	outdated.Line = 0
+	f.st.comments["pr1"] = []domain.PullRequestComment{outdated}
+	f.st.signatures["pr1"] = ""
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "on a.go: Check for nil here.") {
+		t.Fatalf("outdated bot thread not delivered: %v", f.msg.msgs)
+	}
+	f.now = f.now.Add(time.Minute)
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 {
+		t.Fatalf("delivered twice: %v", f.msg.msgs)
+	}
+}
+
+// A stored thread the provider has since resolved is not raised, and is not
+// re-read from the provider on every pass.
+func TestSweepPRFollowUpsSkipsAThreadResolvedSinceThePoll(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	reader := &fakeReviewThreads{review: ports.SCMReviewObservation{Threads: []ports.SCMReviewThreadObservation{{ID: "T1", Resolved: true}}}}
+	f.m.SetReviewThreadReader(reader)
+	f.sweep(t)
+	f.now = f.now.Add(time.Minute)
+	f.sweep(t)
+	if len(f.msg.msgs) != 0 || reader.calls != 1 {
+		t.Fatalf("msgs=%v reads=%d, want no reminder and one read", f.msg.msgs, reader.calls)
+	}
+}
+
+// A conflict first seen while the agent was stopped got no nudge, and the
+// observer never reacts again to an unchanged PR. The sweep starts the agent,
+// and once it is back, tells it about the conflict, once.
+func TestSweepPRFollowUpsResumesAStoppedAgentThenRaisesTheConflict(t *testing.T) {
+	m, st, msg := newManager()
+	now := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	m.clock = func() time.Time { return now }
+	st.sessions["mer-1"] = withActivity(working("mer-1"), domain.ActivityExited)
+	st.prs["mer-1"] = []domain.PullRequest{conflictingPR("head-1")}
+	var resumed []domain.SessionID
+	resume := func(_ context.Context, id domain.SessionID) error {
+		resumed = append(resumed, id)
+		st.sessions[id] = withActivity(st.sessions[id], domain.ActivityIdle)
+		return nil
+	}
+
+	if err := m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if len(resumed) != 1 || len(msg.msgs) != 0 {
+		t.Fatalf("first pass should only start the agent: resumed=%v msgs=%v", resumed, msg.msgs)
+	}
+	if err := m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "merge conflicts on PR #7") {
+		t.Fatalf("second pass should nudge the resumed agent once, got %v", msg.msgs)
+	}
+	// The record says when, for the board.
+	got := domain.ParseNudgeLog(st.signatures["pr1"]).MergeConflictNudgedAt("pr1", "head-1")
+	if !got.Equal(now) {
+		t.Fatalf("conflict nudged at %v, want %v", got, now)
+	}
+
+	if err := m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if len(resumed) != 1 || len(msg.msgs) != 1 {
+		t.Fatalf("a later pass repeated itself: resumed=%v msgs=%v", resumed, msg.msgs)
+	}
+}
+
+// A conflict the agent was told about and then stopped on is picked up again
+// once it has waited followUpAfter: the agent is started, then reminded.
+func TestSweepPRFollowUpsPicksUpAConflictTheAgentLeft(t *testing.T) {
+	m, st, msg := newManager()
+	now := time.Date(2026, 12, 5, 17, 28, 0, 0, time.UTC)
+	m.clock = func() time.Time { return now }
+	st.sessions["mer-1"] = working("mer-1")
+	st.prs["mer-1"] = []domain.PullRequest{conflictingPR("head-1")}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Mergeability: domain.MergeConflicting}); err != nil {
+		t.Fatal(err)
+	}
+	st.sessions["mer-1"] = withActivity(st.sessions["mer-1"], domain.ActivityExited)
+	resumes := 0
+	resume := func(_ context.Context, id domain.SessionID) error {
+		resumes++
+		st.sessions[id] = withActivity(st.sessions[id], domain.ActivityIdle)
+		return nil
+	}
+	if err := m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if resumes != 0 || len(msg.msgs) != 1 {
+		t.Fatalf("resumes=%d msgs=%v, want only the reaction's nudge before %v", resumes, msg.msgs, followUpAfter)
+	}
+	now = now.Add(followUpAfter)
+	for range 2 {
+		if err := m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if resumes != 1 || len(msg.msgs) != 2 || !strings.Contains(msg.msgs[1], "Merge conflicts with the base branch") {
+		t.Fatalf("resumes=%d msgs=%v, want a resume then a reminder", resumes, msg.msgs)
+	}
+}
+
+// The sweep follows the reaction's rules: nothing with the CI auto-fix switch
+// off, and a stopped agent that will not stay up is started a few times only.
+func TestSweepPRFollowUpsHonoursTheSwitchAndBoundsResumes(t *testing.T) {
+	m, st, msg := newManager()
+	st.sessions["mer-1"] = withActivity(working("mer-1"), domain.ActivityExited)
+	st.prs["mer-1"] = []domain.PullRequest{conflictingPR("head-1")}
+	resumes := 0
+	resume := func(context.Context, domain.SessionID) error { resumes++; return nil }
+
+	st.prPolicies["pr1"] = false
+	if err := m.SweepPRFollowUps(ctx, resume); err != nil || resumes != 0 || len(msg.msgs) != 0 {
+		t.Fatalf("switch off: err=%v resumes=%d msgs=%v", err, resumes, msg.msgs)
+	}
+	st.prPolicies["pr1"] = true
+	for range 5 {
+		if err := m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if resumes != followUpResumeAttempts {
+		t.Fatalf("resumes = %d, want %d for an agent that never comes back", resumes, followUpResumeAttempts)
+	}
+}
+
+// Failing CI the reaction never raised is raised by the sweep once, then
+// followed up like any other item, not resent every pass.
+func TestSweepPRFollowUpsRaisesUnraisedCIOnce(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	f.st.comments["pr1"] = nil
+	pr := openPR("head-1")
+	pr.CI = domain.CIFailing
+	pr.CIObservedAt = f.now.Add(-time.Hour)
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	f.st.signatures["pr1"] = ""
+	f.sweep(t)
+	f.now = f.now.Add(time.Minute)
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "CI is failing.") {
+		t.Fatalf("want CI raised once, got %v", f.msg.msgs)
+	}
+	for range domain.PRFollowUpLimit + 1 {
+		f.now = f.now.Add(followUpAfter)
+		f.sweep(t)
+	}
+	if len(f.msg.msgs) != 1+domain.PRFollowUpLimit || !f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatalf("sent %d, exhausted=%v", len(f.msg.msgs), f.log().FollowUpsExhausted("pr1", "head-1"))
+	}
+}
