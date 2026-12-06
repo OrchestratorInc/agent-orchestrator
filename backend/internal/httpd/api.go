@@ -250,6 +250,13 @@ func NewAPI(cfg config.Config, deps APIDeps) *API {
 // newAPIWithLogger carries the daemon logger to controllers that emit service
 // errors, so their logs use the same configured handler as the rest of HTTP.
 func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
+	api := newAPIControllers(cfg, deps, log)
+	// The event stream pushes chat rows built by the conversation page's own read.
+	api.events.ChatPages = api.conversations
+	return api
+}
+
+func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 	return &API{
 		cfg:  cfg,
 		deps: deps,

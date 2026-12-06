@@ -6,7 +6,7 @@ import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
-import { conversationQueryKey, conversationQueryRoot, conversationSettled, forgetRemoteConversationRereads, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { applyConversationRows, conversationQueryKey, conversationQueryRoot, conversationRowsHave, conversationSettled, forgetRemoteConversationRereads, refreshLocalConversationTail, refreshRemoteConversationOnce, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT, type ConversationRowsFrame } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
@@ -59,6 +59,16 @@ const CDC_EVENT_TYPES = [
 	"review_run_created",
 	"review_run_updated",
 ] as const;
+// A remote stream also routes its own frames: the first one says whether the
+// host pushes chat rows (backend/internal/httpd/chat_rows.go), and every one
+// carries the event id a planned reopen resumes from.
+const REMOTE_EVENT_TYPES = [...CDC_EVENT_TYPES, "cursor", "heartbeat", "chat_rows_ready", "chat_rows"] as const;
+// The most chats one remote stream follows (the daemon's own cap), how long a
+// closed chat stays followed in case it opens again, and how long a change in
+// the open chats waits before the stream reopens to follow them.
+const REMOTE_FOLLOWED_CHATS_MAX = 8;
+const REMOTE_FOLLOW_GRACE_MS = 2 * 60_000;
+const REMOTE_FOLLOW_DEBOUNCE_MS = 300;
 
 /**
  * Wires live server state into the TanStack Query cache. Three sources feed it:
@@ -118,6 +128,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			const stopPersistingRemoteCache = persistRemoteCache(queryClient);
 			const stopPersistingLocalChats = persistLocalChats(queryClient);
 			let disposed = false;
+			// One remote stream: the chats it asked for, whether its first frame has
+			// arrived, and the chats it pushes rows for (set only by a ready first
+			// frame; a chat it stopped following leaves it).
+			type RemoteStream = { requested: string[]; sawFirst: boolean; pushed?: Set<string> };
 			type RemoteConnection = {
 				base: string;
 				close?: () => void;
@@ -127,8 +141,62 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				// Stream failures since it last delivered a frame, and the pending reopen.
 				failures: number;
 				reopenTimer?: ReturnType<typeof setTimeout>;
+				stream?: RemoteStream;
+				// The last event id any of its streams delivered, which a planned reopen resumes from.
+				lastEventId?: string;
+				// When each chat the stream followed closed, kept for REMOTE_FOLLOW_GRACE_MS.
+				closedAt: Map<string, number>;
+				graceTimers: Set<ReturnType<typeof setTimeout>>;
+				planTimer?: ReturnType<typeof setTimeout>;
+				planFollow?: () => void;
 			};
 			const remoteSources = new Map<string, RemoteConnection>();
+			const stopRemoteTimers = (connection: RemoteConnection) => {
+				if (connection.planTimer !== undefined) clearTimeout(connection.planTimer);
+				for (const timer of connection.graceTimers) clearTimeout(timer);
+				connection.graceTimers.clear();
+			};
+			// The chats a host's stream should follow: the open ones, then those closed
+			// within the grace period, up to the daemon's cap.
+			const followedRemoteChats = (hostId: string, connection: RemoteConnection): string[] => {
+				const chats: string[] = [];
+				for (const query of queryClient.getQueryCache().findAll({ queryKey: ["remote-conversation", hostId], type: "active" })) {
+					const sessionId = query.queryKey[2];
+					if (typeof sessionId === "string" && !chats.includes(sessionId) && chats.length < REMOTE_FOLLOWED_CHATS_MAX) chats.push(sessionId);
+				}
+				const now = Date.now();
+				for (const [sessionId, closedAt] of connection.closedAt) {
+					if (now - closedAt >= REMOTE_FOLLOW_GRACE_MS) connection.closedAt.delete(sessionId);
+					else if (!chats.includes(sessionId) && chats.length < REMOTE_FOLLOWED_CHATS_MAX) chats.push(sessionId);
+				}
+				return chats;
+			};
+			const remoteEventsUrl = (hostId: string, base: string, after: string, chats: string[]) => {
+				const query = new URLSearchParams({ after, chatRows: "1", chatPageSize: String(REMOTE_LIVE_PAGE_SIZE), outputLimit: String(REMOTE_OUTPUT_LIMIT) });
+				if (chats.length) query.set("chatSessions", chats.join(","));
+				const have = chats.flatMap((sessionId) => conversationRowsHave(queryClient, sessionId, hostId) ?? []);
+				if (have.length) query.set("chatHave", have.join(","));
+				return `${base.replace(/\/+$/, "")}/api/v1/events?${query}`;
+			};
+			// A chat opening or closing changes what a host's stream should follow.
+			const stopWatchingRemoteChats = queryClient.getQueryCache().subscribe((event) => {
+				if (event.type !== "observerAdded" && event.type !== "observerRemoved") return;
+				const [root, hostId, sessionId] = event.query.queryKey;
+				if (root !== "remote-conversation" || typeof hostId !== "string" || typeof sessionId !== "string") return;
+				const connection = remoteSources.get(hostId);
+				if (!connection) return;
+				if (event.query.isActive()) {
+					connection.closedAt.delete(sessionId);
+				} else if (event.type === "observerRemoved" && connection.stream?.requested.includes(sessionId)) {
+					connection.closedAt.set(sessionId, Date.now());
+					const timer = setTimeout(() => {
+						connection.graceTimers.delete(timer);
+						connection.planFollow?.();
+					}, REMOTE_FOLLOW_GRACE_MS);
+					connection.graceTimers.add(timer);
+				}
+				connection.planFollow?.();
+			});
 			// Only a chat someone is looking at is read over the tunnel. A closed one
 			// reads what changed when it opens again.
 			const refreshOpenRemoteChat = (hostId: string, sessionId: string) => {
@@ -246,15 +314,51 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const base = baseUrlForHost(hostId);
 				if (!base) return;
 				if (remoteSources.get(hostId)?.base === base) return;
-				const connection: RemoteConnection = { base, lastRefreshAt: Number.NEGATIVE_INFINITY, failures: 0 };
+				const connection: RemoteConnection = { base, lastRefreshAt: Number.NEGATIVE_INFINITY, failures: 0, closedAt: new Map(), graceTimers: new Set() };
 				remoteSources.set(hostId, connection);
 				refreshRemote(hostId, true);
 				connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
-				const openStream = () => { connection.close = probeRemoteSse(
-					`${base.replace(/\/+$/, "")}/api/v1/events?after=latest`,
-					CDC_EVENT_TYPES,
+				// A planned reopen follows other chats: it resumes after the last event the
+				// old stream delivered, so it misses nothing and refreshes nothing.
+				const openStream = (planned = false) => {
+					const stream: RemoteStream = { requested: followedRemoteChats(hostId, connection), sawFirst: false };
+					connection.stream = stream;
+					const after = planned && connection.lastEventId ? connection.lastEventId : "latest";
+					connection.close = probeRemoteSse(
+					remoteEventsUrl(hostId, base, after, stream.requested),
+					REMOTE_EVENT_TYPES,
 					(event) => {
-						if (disposed || remoteSources.get(hostId) !== connection) return;
+						if (disposed || remoteSources.get(hostId) !== connection || connection.stream !== stream) return;
+						const lastEventId = (event as MessageEvent).lastEventId;
+						if (lastEventId) connection.lastEventId = lastEventId;
+						const first = !stream.sawFirst;
+						stream.sawFirst = true;
+						if (event.type === "chat_rows_ready") {
+							// Only a first frame says the host pushes rows; the chats it lists are the ones it accepted.
+							if (!first) return;
+							try {
+								const ready = JSON.parse(String((event as MessageEvent).data)) as { sessions?: unknown };
+								stream.pushed = new Set(Array.isArray(ready.sessions) ? ready.sessions.filter((id): id is string => typeof id === "string") : []);
+							} catch {
+								return;
+							}
+							connection.planFollow?.();
+							return;
+						}
+						if (event.type === "chat_rows") {
+							let frame: ConversationRowsFrame | undefined;
+							try {
+								frame = JSON.parse(String((event as MessageEvent).data)) as ConversationRowsFrame;
+							} catch {
+								return;
+							}
+							if (!stream.pushed || typeof frame?.sessionId !== "string" || !stream.pushed.has(frame.sessionId)) return;
+							// A chat the daemon stopped following goes back to notices on this stream.
+							if (frame.mode === "error") stream.pushed.delete(frame.sessionId);
+							applyConversationRows(queryClient, hostId, frame);
+							return;
+						}
+						if (event.type === "cursor" || event.type === "heartbeat") return;
 						// The same routing as the local stream: a conversation event refreshes
 						// only that chat, and an id-only session update is rate limited.
 						let conversationOnly = false;
@@ -272,7 +376,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									invalidate(["reviewer-conversation", hostId, payload.reviewId]);
 									conversationOnly = typeof payload.conversationId === "string";
 								} else if (sessionId && typeof payload?.conversationId === "string") {
-									refreshOpenRemoteChat(hostId, sessionId);
+									// A chat whose rows the stream pushes learns every change from its frames.
+									if (!stream.pushed?.has(sessionId)) refreshOpenRemoteChat(hostId, sessionId);
 									conversationOnly = true;
 								} else if (typeof payload?.shellTerminalHandleId === "string") {
 									invalidate(shellTerminalsQueryKeyForHost(hostId));
@@ -281,7 +386,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									idOnlySessionUpdate = payload !== undefined && Object.keys(payload).every((key) => key === "id" || key === "sessionId");
 									// A chat that is starting or waking leaves "connecting" on a
 									// session update; a ready chat learns nothing from an id-only one.
-									if (!idOnlySessionUpdate || !conversationSettled(queryClient, sessionId, hostId)) refreshOpenRemoteChat(hostId, sessionId);
+									if (!stream.pushed?.has(sessionId) && (!idOnlySessionUpdate || !conversationSettled(queryClient, sessionId, hostId))) refreshOpenRemoteChat(hostId, sessionId);
 								}
 							} catch {
 								// A malformed event still refreshes the host's lists below.
@@ -292,17 +397,18 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						else refreshRemote(hostId);
 					},
 					() => {
-						if (remoteSources.get(hostId) !== connection) return;
+						if (remoteSources.get(hostId) !== connection || connection.stream !== stream) return;
 						connection.failures = 0;
 						if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 						connection.pollTimer = undefined;
+						if (planned) return;
 						refreshRemote(hostId, true);
 						// Only a live-page read clears a failed read's alert, and an idle chat
 						// has no event to prompt one.
 						refreshOpenRemoteChats(hostId);
 					},
 					() => {
-						if (remoteSources.get(hostId) !== connection) return;
+						if (remoteSources.get(hostId) !== connection || connection.stream !== stream) return;
 						if (connection.pollTimer === undefined) connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
 						refreshRemote(hostId);
 						// A host that stays connected never rebuilds its stream, so without a
@@ -314,6 +420,22 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						}, computeSseRetryDelayMs(connection.failures));
 					},
 				); };
+				// Reopens the stream when the chats it should follow changed, once the
+				// open chats settle. Only a delivering stream that pushes rows is worth
+				// reopening; until a stream's ready frame, notices keep every chat current.
+				connection.planFollow = () => {
+					if (connection.planTimer !== undefined) return;
+					connection.planTimer = setTimeout(() => {
+						connection.planTimer = undefined;
+						if (disposed || remoteSources.get(hostId) !== connection) return;
+						const stream = connection.stream;
+						if (!stream?.pushed || connection.pollTimer !== undefined || connection.reopenTimer !== undefined) return;
+						const wanted = followedRemoteChats(hostId, connection);
+						if (wanted.length === stream.requested.length && wanted.every((sessionId) => stream.requested.includes(sessionId))) return;
+						connection.close?.();
+						openStream(true);
+					}, REMOTE_FOLLOW_DEBOUNCE_MS);
+				};
 				openStream();
 			};
 			const syncRemoteSources = () => {
@@ -323,6 +445,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					connection.close?.();
 					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
+					stopRemoteTimers(connection);
 					remoteSources.delete(hostId);
 				}
 				for (const hostId of active) connectRemote(hostId);
@@ -721,8 +844,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					connection.close?.();
 					if (connection.pollTimer !== undefined) clearInterval(connection.pollTimer);
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
+					stopRemoteTimers(connection);
 				}
 				remoteSources.clear();
+				stopWatchingRemoteChats();
 				stopPersistingRemoteCache();
 				stopPersistingLocalChats();
 				setEventsConnectionState("idle");
