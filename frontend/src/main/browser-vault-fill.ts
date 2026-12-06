@@ -154,9 +154,11 @@ export const FIND = `/*ao-vault:find*/(() => {
     // bare email field also needs sign-in evidence (a Next/Sign in button or a
     // password input waiting in its form), so a newsletter box never counts.
     const named = inputs.filter((el) => ["text", "email", ""].includes(el.type) && (el.autocomplete === "username" || el.autocomplete === "email" || el.type === "email"));
-    const signInButton = [...document.querySelectorAll("button, input[type=submit], [role=button]")]
-      .some((b) => visible(b) && /^(next|continue|sign in|log in)$/i.test((b.innerText || b.textContent || b.value || "").trim()));
-    const evidence = (el) => el.autocomplete === "username" || signInButton || Boolean(el.form && el.form.querySelector("input[type=password]"));
+    // A field in a form counts only its own form's buttons, so a Next button
+    // elsewhere on the page never vouches for a newsletter form.
+    const signInButton = (el) => [...document.querySelectorAll("button, input[type=submit], [role=button]")]
+      .some((b) => visible(b) && (!el.form || b.form === el.form || el.form.contains(b)) && /^(next|continue|sign in|log in)$/i.test((b.innerText || b.textContent || b.value || "").trim()));
+    const evidence = (el) => el.autocomplete === "username" || signInButton(el) || Boolean(el.form && el.form.querySelector("input[type=password]"));
     if (named.length === 1 && evidence(named[0])) roles.username = inputs.indexOf(named[0]);
   }
   window.__aoVaultFields = inputs;

@@ -105,11 +105,13 @@ describe("login field finder", () => {
     });
 
     it("never submits a form that may not be a sign-in through its only button", () => {
-      // Found via a Next button elsewhere on the page; this form is a newsletter.
+      // A Next button elsewhere on the page does not make this newsletter form a
+      // sign-in: the finder takes no username, and advancing refuses it too.
       document.body.innerHTML = `<form><input type="email" name="news"><button>Subscribe</button></form><button type="button">Next</button>`;
       const submitted = vi.fn((e: Event) => e.preventDefault());
       document.querySelector("form")!.addEventListener("submit", submitted);
-      expect(advance()).toBe(false);
+      expect(runFind()).toEqual({});
+      expect((0, eval)(advanceFrom(0)) as boolean).toBe(false);
       expect(submitted).not.toHaveBeenCalled();
     });
 
