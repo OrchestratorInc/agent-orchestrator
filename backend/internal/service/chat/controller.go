@@ -2180,7 +2180,7 @@ func (c *Controller) dispatch(
 	// deferred start crosses the provider boundary only after binding succeeds.
 	if !hasDeferredStart && !claimed {
 		if err := c.store.MarkTurnDispatching(ctx, turnID); err != nil {
-			return domain.ConversationTurn{}, errors.Errorf("mark turn dispatching: %w", err)
+			return domain.ConversationTurn{}, errors.Errorf("%w: %w", errMarkTurnDispatching, err)
 		}
 	}
 
@@ -2540,12 +2540,19 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 	}
 	followers := queuedBatchIDs(batch[1:])
 	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), false, followers); err != nil {
+		if errors.Is(err, errMarkTurnDispatching) {
+			if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {
+				return errors.Join(err, releaseErr)
+			}
+		}
 		c.log.Error("failed to dispatch queued batch", "session", c.sessionID,
 			"firstTurn", batch[0].TurnID, "count", len(batch), "error", err)
 		return err
 	}
 	return nil
 }
+
+var errMarkTurnDispatching = errors.New("mark turn dispatching")
 
 type sessionAutoInjectStore interface {
 	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)

@@ -167,6 +167,8 @@ type failAfterClaimStore struct {
 	*store.Store
 	failNextGetSession bool
 	armed              bool
+	awaitRelease       bool
+	released           chan struct{}
 }
 
 func (s *failAfterClaimStore) ClaimQueuedBatch(ctx context.Context, conversationID string, dispatch bool, limit int, now time.Time) ([]domain.QueuedTurn, error) {
@@ -181,9 +183,19 @@ func (s *failAfterClaimStore) ClaimQueuedBatch(ctx context.Context, conversation
 func (s *failAfterClaimStore) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
 	if s.failNextGetSession {
 		s.failNextGetSession = false
+		s.awaitRelease = true
 		return domain.SessionRecord{}, false, errors.New("transient session lookup failure")
 	}
 	return s.Store.GetSession(ctx, id)
+}
+
+func (s *failAfterClaimStore) ReleaseQueuedBatch(ctx context.Context, conversationID string, turnIDs []string) error {
+	err := s.Store.ReleaseQueuedBatch(ctx, conversationID, turnIDs)
+	if err == nil && s.awaitRelease {
+		s.awaitRelease = false
+		close(s.released)
+	}
+	return err
 }
 
 func TestDrainReleasesClaimedBatchWhenReviewFilterErrors(t *testing.T) {
@@ -191,7 +203,7 @@ func TestDrainReleasesClaimedBatchWhenReviewFilterErrors(t *testing.T) {
 	conv := newFakeConversation()
 	var wrapped *failAfterClaimStore
 	h := newHarnessWithConversationAndStore(t, conv, func(st *store.Store) chatsvc.Store {
-		wrapped = &failAfterClaimStore{Store: st}
+		wrapped = &failAfterClaimStore{Store: st, released: make(chan struct{})}
 		return wrapped
 	})
 
@@ -219,6 +231,13 @@ func TestDrainReleasesClaimedBatchWhenReviewFilterErrors(t *testing.T) {
 	// Complete the active turn; preview passes, ClaimQueuedBatch reserves both
 	// queued turns, and the claimed-batch filter errors on GetSession.
 	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+
+	// Wait deterministically for the injected GetSession failure to trigger ReleaseQueuedBatch.
+	select {
+	case <-wrapped.released:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for ReleaseQueuedBatch after filter error")
+	}
 
 	// Both queued turns must be released back to queued (lead not stuck running).
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
