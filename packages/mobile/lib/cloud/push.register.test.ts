@@ -1,13 +1,17 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
-const fixtures = vi.hoisted(() => ({ installId: undefined as undefined | (() => Promise<string>), mutedHosts: [] as string[] }));
+const fixtures = vi.hoisted(() => ({
+	installId: undefined as undefined | (() => Promise<string>),
+	mutedHosts: [] as string[],
+	token: { token: "ExponentPushToken[lab]" } as { token: string } | { reason: string },
+}));
 vi.mock("../notificationPreferences", () => ({
 	loadNotificationPreferences: async () => {},
 	notificationPreferences: () => ({ mutedKinds: [], mutedHosts: fixtures.mutedHosts }),
 }));
 vi.mock("expo-device", () => ({ deviceName: "Lab phone" }));
 vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
-vi.mock("../push", () => ({ expoPushToken: async () => "ExponentPushToken[lab]" }));
+vi.mock("../push", () => ({ expoPushToken: async () => fixtures.token }));
 vi.mock("../installId", () => ({ getInstallId: () => fixtures.installId!() }));
 
 import { CloudError } from "./errors";
@@ -15,7 +19,18 @@ import { registerCloudPush, registerCloudPushUntilTaken, type CloudPushResult } 
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 
-beforeEach(() => { fixtures.installId = async () => "install-1"; fixtures.mutedHosts = []; });
+beforeEach(() => { fixtures.installId = async () => "install-1"; fixtures.mutedHosts = []; fixtures.token = { token: "ExponentPushToken[lab]" }; });
+
+// A token that could not be minted this time is tried again; one this phone
+// can never have (no permission, no device) is not.
+it("retries a token that could not be minted, not one the phone can't have", async () => {
+	const putPushDevice = vi.fn(async () => {});
+	fixtures.token = { reason: "token-failed" };
+	await expect(registerCloudPush({ putPushDevice } as never, { ask: false })).resolves.toEqual({ ok: false, reason: "failed" });
+	fixtures.token = { reason: "denied" };
+	await expect(registerCloudPush({ putPushDevice } as never, { ask: false })).resolves.toEqual({ ok: false, reason: "unavailable" });
+	expect(putPushDevice).not.toHaveBeenCalled();
+});
 
 it("says the registration is sent just before the PUT goes", async () => {
 	const order: string[] = [];

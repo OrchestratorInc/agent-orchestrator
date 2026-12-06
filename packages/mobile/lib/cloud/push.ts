@@ -33,8 +33,11 @@ export async function registerCloudPush(client: Pick<CloudClient, "putPushDevice
 		// A removal that failed leaves Cloud pushing: "failed", so it is retried.
 		return (await unregisterCloudPush(client)) ? { ok: false, reason: "muted" } : { ok: false, reason: "failed" };
 	}
-	const token = await expoPushToken({ ask });
-	if (!token) return { ok: false, reason: "unavailable" };
+	const minted = await expoPushToken({ ask });
+	// Permission granted but no token this time (FCM/APNs slow or down): tried
+	// again like a PUT Cloud didn't take. Anything else won't change by retrying.
+	if (!("token" in minted)) return { ok: false, reason: minted.reason === "token-failed" ? "failed" : "unavailable" };
+	const { token } = minted;
 	// Signing out while the token was on its way: registering now would undo it.
 	if (cancelled?.()) return { ok: false, reason: "unavailable" };
 	try {

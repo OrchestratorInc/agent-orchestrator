@@ -452,7 +452,10 @@ function useNotificationsRow(): ReactElement | null {
 				await unregisterFromPush(config);
 				haptics.tap();
 			} else if (cloudOnly) {
-				registered = (await expoPushToken({ ask: true })) !== null;
+				// Allowed is what counts: Cloud registers the phone, and tries again
+				// if the token could not be minted this time.
+				const minted = await expoPushToken({ ask: true });
+				registered = "token" in minted || minted.reason === "token-failed";
 				if (registered) {
 					haptics.success();
 					void cloud.refresh();
