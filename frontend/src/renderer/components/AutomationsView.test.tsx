@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 	automations: [] as Array<Record<string, unknown>>,
 	create: vi.fn(),
 	update: vi.fn(),
+	runLocal: vi.fn(),
 	runsError: null as Error | null,
 	runs: [] as unknown[],
 	capture: vi.fn(),
@@ -92,6 +93,7 @@ vi.mock("../hooks/useAutomations", async (importOriginal) => ({
 	useCreateAutomation: () => ({ mutateAsync: mocks.create, isPending: false, error: null }),
 	useUpdateAutomation: () => ({ mutateAsync: mocks.update, isPending: false, error: null }),
 	useDeleteAutomation: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+	useRunAutomation: () => ({ mutateAsync: mocks.runLocal, isPending: false }),
 	useAutomationRuns: () => ({ data: mocks.runs, isLoading: false, error: mocks.runsError }),
 }));
 vi.mock("../hooks/useProviderConnections", () => ({ useProviderConnections: () => ({ data: mocks.providerConnections }) }));
@@ -131,7 +133,7 @@ vi.mock("../hooks/useCloudAutomations", async (importOriginal) => ({
 beforeEach(() => {
 	mocks.cloudAvailable = false; mocks.cloudCatalogGap = undefined; mocks.cloudAutomations = []; mocks.cloudRuns = []; mocks.cloudUserId = "u1"; mocks.providerConnections = undefined; mocks.cloudProjectsLoaded = false; mocks.cloudProjects = undefined;
 	mocks.createCloudError = null; mocks.createCloudVariables = undefined; mocks.updateCloudError = null;
-	for (const mock of [mocks.createCloud, mocks.updateCloud, mocks.removeCloud, mocks.runNow, mocks.subscribe, mocks.navigate]) mock.mockReset();
+	for (const mock of [mocks.createCloud, mocks.updateCloud, mocks.removeCloud, mocks.runNow, mocks.runLocal, mocks.subscribe, mocks.navigate]) mock.mockReset();
 });
 
 function renderView(ui: ReactNode = <AutomationsView />) {
@@ -1192,6 +1194,46 @@ describe("AutomationsView", () => {
 		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "worker-7" } });
 	});
 
+	it("runs a paused automation now from its details and marks Run now runs", async () => {
+		const user = userEvent.setup();
+		mocks.automations = [{ id: "a1", projectId: "demo", displayName: "Morning triage", prompt: "Review", kind: "worker", harness: "codex", rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=30;BYSECOND=0", timezone: "UTC", enabled: false, trigger: "schedule" }];
+		const run = { automationId: "a1", attemptCount: 1, createdAt: "2026-11-13T09:15:00Z", updatedAt: "2026-11-14T09:20:00Z" };
+		mocks.runs = [
+			{ ...run, id: "r2", status: "completed", scheduledFor: "2026-11-14T10:02:00Z", startedAt: "2026-11-14T10:02:00Z", finishedAt: "2026-11-14T10:03:00Z", manual: true },
+			{ ...run, id: "r1", status: "completed", scheduledFor: "2026-11-13T09:30:00Z", startedAt: "2026-11-13T09:30:00Z", finishedAt: "2026-11-13T09:31:00Z" },
+		];
+		mocks.runLocal.mockRejectedValueOnce(new Error("This automation already has a run in progress (r3)"));
+		renderView();
+		await openDetails(user, "Morning triage");
+		const details = screen.getByRole("complementary", { name: "Morning triage" });
+		expect(within(details).getAllByText("Run now")).toHaveLength(2);
+		const runNow = within(details).getByRole("button", { name: "Run Morning triage now" });
+		await user.click(runNow);
+		expect(mocks.runLocal).toHaveBeenCalledWith("a1");
+		expect(screen.getByRole("alert")).toHaveTextContent("This automation already has a run in progress (r3)");
+		await user.click(runNow);
+		expect(mocks.runLocal).toHaveBeenCalledTimes(2);
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+	});
+
+	it("holds Run now while a run is open and offers none for a when-called automation", async () => {
+		const user = userEvent.setup();
+		const base = { projectId: "demo", prompt: "Review", kind: "worker", harness: "codex", rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=30;BYSECOND=0", timezone: "UTC", enabled: true };
+		const waiting = { id: "r1", status: "pending", scheduledFor: "2026-11-14T09:30:00Z" };
+		mocks.automations = [
+			{ ...base, id: "a1", displayName: "Morning triage", trigger: "schedule", latestRun: waiting },
+			{ ...base, id: "a2", displayName: "Issue triage", trigger: "call", hookKey: "hook-1" },
+			{ ...base, id: "a3", displayName: "Night triage", trigger: "schedule", enabled: false, latestRun: waiting },
+		];
+		renderView();
+		await openDetails(user, "Morning triage");
+		expect(within(screen.getByRole("complementary", { name: "Morning triage" })).getByRole("button", { name: "Run Morning triage now" })).toBeDisabled();
+		await openDetails(user, "Night triage");
+		expect(within(screen.getByRole("complementary", { name: "Night triage" })).getByRole("button", { name: "Run Night triage now" })).toBeEnabled();
+		await openDetails(user, "Issue triage");
+		expect(within(screen.getByRole("complementary", { name: "Issue triage" })).queryByRole("button", { name: "Run Issue triage now" })).not.toBeInTheDocument();
+	});
+
 	it("surfaces run-history fetch failures instead of an empty list", async () => {
 		mocks.automations = [{ id: "automation-1", projectId: "demo", displayName: "Morning triage", prompt: "Review", kind: "worker", harness: "codex", rrule: "FREQ=DAILY", timezone: "UTC", enabled: true, nextRunAt: "2026-08-27T09:00:00Z", createdAt: "2026-08-26T09:00:00Z", updatedAt: "2026-08-26T09:00:00Z" }];
 		mocks.runsError = new Error("daemon unavailable");
@@ -1321,7 +1363,7 @@ describe("AO Cloud automations", () => {
 	/** Picks Runs on: AO Cloud in an open create form. */
 	async function runOnCloud(user: User, dialog: HTMLElement) {
 		await user.click(within(dialog).getByRole("combobox", { name: "Runs on" }));
-		await user.click(await screen.findByRole("option", { name: "Orchestrator Cloud" }));
+		await user.click(await screen.findByRole("option", { name: "Cloud" }));
 	}
 
 	/** Picks a project from the form's project picker. */
@@ -1367,7 +1409,7 @@ describe("AO Cloud automations", () => {
 		const runsOn = within(screen.getByRole("dialog")).getByRole("combobox", { name: "Runs on" });
 		expect(runsOn).toHaveTextContent("This computer");
 		await user.click(runsOn);
-		expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["This computer", "Orchestrator Cloud"]);
+		expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["This computer", "Cloud"]);
 	});
 
 	it("creates a cloud automation in a cloud project with its rule and timezone", async () => {
@@ -1378,7 +1420,7 @@ describe("AO Cloud automations", () => {
 		await openBlankCreate(user);
 		const dialog = screen.getByRole("dialog", { name: "New automation" });
 		await runOnCloud(user, dialog);
-		expect(within(dialog).getByText("Runs in Orchestrator Cloud with your agent account, whether or not this computer is on. Everyone in your workspace can see it.")).toBeInTheDocument();
+		expect(within(dialog).getByText("Runs in the cloud with your agent account, whether or not this computer is on. Everyone in your workspace can see it.")).toBeInTheDocument();
 		await user.click(within(dialog).getByRole("button", { name: /^Project:/ }));
 		// Only the organization's cloud projects run in AO Cloud: no local project, and no Sessions (the Scratchpad is this computer's).
 		expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Cloud app"]);
@@ -1752,7 +1794,7 @@ describe("AO Cloud automations", () => {
 		mocks.cloudAutomations = [cloudAutomation];
 		mocks.runNow.mockResolvedValue({});
 		renderView();
-		expect(within(automationRow("Nightly debt")).getByText("Orchestrator Cloud")).toBeInTheDocument();
+		expect(within(automationRow("Nightly debt")).getByText("Cloud")).toBeInTheDocument();
 		const details = await openCloudDetails(user, "Nightly debt");
 		expect(within(details).getByText("Runs as Priya")).toBeInTheDocument();
 		expect(within(details).getByRole("alert")).toHaveTextContent("Skipped: your workspace is at its session limit.");

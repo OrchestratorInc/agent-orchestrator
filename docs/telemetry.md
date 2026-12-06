@@ -207,6 +207,15 @@ Orchestrator.inc sends structured events in a few broad categories:
   starting a task or agent session
 - Feature outcomes, such as whether creating a project, starting an agent,
   creating an automation, connecting the mobile app, or installing an update succeeded
+- CLI and agent tool use: `ao.cli.invoked` sends the `ao` command path (only
+  the words of `ao`'s own commands, never arguments; any other word is sent as
+  a hash), `actor_type` (`agent` or `user`) and `caller`: `session` for an
+  agent inside an Orchestrator session, `token` for a caller with an agent
+  token, `none` otherwise. `ao.mcp_tools.called` sends the name of the
+  Orchestrator tool an agent called through `ao mcp` (`other` for a name that
+  is not one of its tools), `outcome` (`ok` or `error`), `actor_type` and
+  `caller`, never the tool's arguments or result. Each is sent at most once per
+  installation per UTC day for each combination of its values
 - The GitHub organization or account that owns a project's configured remote,
   recorded on project-add events. Only the owner segment is sent, never the
   repository name, path, or URL. For a personal repository this owner is the
@@ -770,7 +779,8 @@ New (`historical: false`) PR outcomes add:
   they also carry `$os`, `platform` and `arch`, whichever client launched the
   daemon.
 - `surface` is `desktop`, `mobile`, or `cli`, as above.
-- `created_by` is `user`, `orchestrator` (an orchestrator ran `ao spawn`),
+- `created_by` is `user` (including an automation a person ran with Run
+  now), `orchestrator` (an orchestrator ran `ao spawn`),
   `scheduled` (an automation's schedule), or `automation` (issue intake, or a
   worker session starting another session). It is stored in the local
   database next to the session. Sessions created before this was recorded
@@ -1921,11 +1931,12 @@ that waitlist as described in the [privacy policy](https://orchestrator.inc/priv
   `count`. At most 20 of those events are sent per day. The minute rate limit
   does not apply to this event, because each one is already a summary. Paths
   that are not a known `ao` command are reported as `other`. No raw arguments
-  are included. On other events, `command` and `command_path` keep only words
-  from a fixed list of `ao` command names, including `browser` and every
-  `ao browser` subcommand (for example `ao browser run`); any path with another
-  word is sent as a short one-way hash instead. Each event is stamped at the last millisecond of that UTC day.
+  are included. Each event is stamped at the last millisecond of that UTC day.
   The on-disk summary is removed on opt-out and when the install ID is retired.
+  On other events, `command` and `command_path` keep only words from a fixed
+  list of `ao` command names, including `browser` and every `ao browser`
+  subcommand (for example `ao browser run`); any path with another word is sent
+  as a short one-way hash instead.
 - Renderer errors in Sentry carry diagnostic tags beyond their scrubbed title.
   An API error has `route` (the normalized route above, as `GET
   /api/v1/sessions/:id`) and `http_status`, and untyped 5xx issues are grouped

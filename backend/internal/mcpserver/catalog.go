@@ -287,8 +287,8 @@ func each(value any, pick func(map[string]any) map[string]any) []any {
 }
 
 func sessionSummary(session map[string]any) map[string]any {
-	out := keep(session, "id", "displayName", "status", "kind", "harness", "mode", "model", "projectId", "branch",
-		"isTerminated", "provisionState", "provisionError", "lastEventAt")
+	out := keep(session, "id", "url", "displayName", "status", "kind", "harness", "mode", "model", "projectId", "branch",
+		"isTerminated", "provisionState", "provisionError", "lastTurnError", "lastEventAt")
 	if readiness, _ := session["statusReadiness"].(string); readiness != "" && readiness != "ready" {
 		out["statusReadiness"] = readiness
 	}

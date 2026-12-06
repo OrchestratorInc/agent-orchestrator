@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -23,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentauth"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/agentmcp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/githubpat"
 	importsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/importer"
 	projectsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/project"
@@ -51,6 +53,7 @@ func Build() ([]byte, error) {
 	r.DefaultOptions = append(r.DefaultOptions,
 		func(rc *jsonschema.ReflectContext) { rc.EnvelopNullability = true },
 		jsonschema.InterceptProp(requiredFromJSONTag),
+		jsonschema.InterceptProp(itemLengthFromTags),
 		jsonschema.InterceptNullability(nonNullableSlices),
 		jsonschema.InterceptNullability(validNullableReferenceUnions),
 		// Clean component schema names (which become the generated TS type names):
@@ -312,6 +315,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersConversationThreadStatePayload":            "ConversationThreadStatePayload",
 	"ControllersConversationMCPServerPayload":              "ConversationMCPServerPayload",
 	"ControllersReloadConversationMCPServersResponse":      "ReloadConversationMCPServersResponse",
+	"ControllersSetConversationMCPServerEnabledRequest":    "SetConversationMCPServerEnabledRequest",
 	"ControllersConversationMCPSignInRequest":              "ConversationMCPSignInRequest",
 	"ControllersConversationMCPSignInResponse":             "ConversationMCPSignInResponse",
 	"ControllersFinishConversationMCPSignInRequest":        "FinishConversationMCPSignInRequest",
@@ -372,6 +376,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersListAutomationsResponse":                   "ListAutomationsResponse",
 	"ControllersAutomationRunResponse":                     "AutomationRunResponse",
 	"ControllersListAutomationRunsResponse":                "ListAutomationRunsResponse",
+	"ControllersAutomationRunEnvelope":                     "AutomationRunEnvelope",
 	// httpd/envelope
 	"EnvelopeAPIError": "APIError",
 	// observe/ownership
@@ -658,6 +663,13 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"AgentauthPlan":                               "AgentAuthPlan",
 	"ControllersListAgentAuthPlansResponse":       "ListAgentAuthPlansResponse",
 	"ControllersStartAgentAuthResponse":           "StartAgentAuthResponse",
+	"ControllersAgentMCPServersResponse":          "AgentMCPServersResponse",
+	"ControllersAddAgentMCPServerRequest":         "AddAgentMCPServerRequest",
+	"ControllersAgentMCPServerRequest":            "AgentMCPServerRequest",
+	"ControllersSetAgentMCPServerEnabledRequest":  "SetAgentMCPServerEnabledRequest",
+	"ControllersFinishAgentMCPSignInRequest":      "FinishAgentMCPSignInRequest",
+	"AgentmcpServer":                              "AgentMCPServer",
+	"AgentmcpSignIn":                              "AgentMCPSignIn",
 	"ControllersAgentEndpointResponse":            "AgentEndpointResponse",
 	"HarnessendpointStatus":                       "AgentEndpointStatus",
 	"HarnessendpointInput":                        "SetAgentEndpointRequest",
@@ -876,6 +888,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"DevimportConflict": "DevImportProjectsConflict",
 	// httpd/controllers: push-device wire envelopes
 	"ControllersRegisterPushDeviceRequest":    "RegisterPushDeviceRequest",
+	"ControllersReportAttentionRequest":       "ReportAttentionRequest",
+	"ControllersAttentionNotifications":       "AttentionNotifications",
 	"ControllersPushDeviceEnvelope":           "PushDeviceEnvelope",
 	"ControllersPushDeviceResponse":           "PushDeviceResponse",
 	"ControllersUnregisterPushDeviceResponse": "UnregisterPushDeviceResponse",
@@ -991,6 +1005,40 @@ func requiredFromJSONTag(p jsonschema.InterceptPropParams) error {
 	return nil
 }
 
+// itemLengthFromTags publishes the length limits on each string of a []string
+// field from its itemMinLength and itemMaxLength tags. swaggest's own
+// minLength/maxLength tags describe the field itself, which for a slice is the
+// array, so they cannot say this.
+func itemLengthFromTags(p jsonschema.InterceptPropParams) error {
+	if !p.Processed || p.PropertySchema == nil {
+		return nil
+	}
+	minTag, maxTag := p.Field.Tag.Get("itemMinLength"), p.Field.Tag.Get("itemMaxLength")
+	if minTag == "" && maxTag == "" {
+		return nil
+	}
+	items := p.PropertySchema.Items
+	if items == nil || items.SchemaOrBool == nil || items.SchemaOrBool.TypeObject == nil {
+		return fmt.Errorf("%s: itemMinLength and itemMaxLength need a slice of strings", p.Name)
+	}
+	item := items.SchemaOrBool.TypeObject
+	if minTag != "" {
+		n, err := strconv.ParseInt(minTag, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%s: itemMinLength: %w", p.Name, err)
+		}
+		item.WithMinLength(n)
+	}
+	if maxTag != "" {
+		n, err := strconv.ParseInt(maxTag, 10, 64)
+		if err != nil {
+			return fmt.Errorf("%s: itemMaxLength: %w", p.Name, err)
+		}
+		item.WithMaxLength(n)
+	}
+	return nil
+}
+
 // --- operation registry -----------------------------------------------------
 
 type respUnit struct {
@@ -1023,6 +1071,7 @@ func operations() []operation {
 	ops = append(ops, reportOperations()...)
 	ops = append(ops, usageOperations()...)
 	ops = append(ops, pushOperations()...)
+	ops = append(ops, attentionOperations()...)
 	ops = append(ops, importOperations()...)
 	ops = append(ops, fsOperations()...)
 	ops = append(ops, devOperations()...)
@@ -1085,6 +1134,7 @@ func automationOperations() []operation {
 		{method: http.MethodGet, path: "/api/v1/automations/{automationId}", id: "getAutomation", tag: "automations", summary: "Get one recurring automation", pathParams: id, resps: append([]respUnit{{http.StatusOK, controllers.AutomationEnvelope{}}}, commonErrors...)},
 		{method: http.MethodPatch, path: "/api/v1/automations/{automationId}", id: "updateAutomation", tag: "automations", summary: "Update a recurring automation", pathParams: id, reqBody: controllers.UpdateAutomationRequest{}, resps: append([]respUnit{{http.StatusOK, controllers.AutomationEnvelope{}}}, commonErrors...)},
 		{method: http.MethodDelete, path: "/api/v1/automations/{automationId}", id: "deleteAutomation", tag: "automations", summary: "Delete an automation and its run history", pathParams: id, resps: append([]respUnit{{http.StatusNoContent, nil}}, commonErrors...)},
+		{method: http.MethodPost, path: "/api/v1/automations/{automationId}/run", id: "runAutomation", tag: "automations", summary: "Queue one manual run of an automation now", pathParams: id, resps: append([]respUnit{{http.StatusAccepted, controllers.AutomationRunEnvelope{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}}, commonErrors...)},
 		{method: http.MethodGet, path: "/api/v1/automations/{automationId}/runs", id: "listAutomationRuns", tag: "automations", summary: "List durable automation run history", pathParams: []any{controllers.AutomationIDParam{}, controllers.ListAutomationRunsQuery{}}, resps: append([]respUnit{{http.StatusOK, controllers.ListAutomationRunsResponse{}}}, commonErrors...)},
 	}
 }
@@ -2424,6 +2474,20 @@ func shellTerminalOperations() []operation {
 			},
 		},
 		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/mcp/enabled", id: "setSessionConversationMcpServerEnabled", tag: "conversations",
+			summary:    "Turn one of the agent's own tool servers on or off for this session's project",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.SetConversationMCPServerEnabledRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/conversation/mcp/sign-in", id: "signInSessionConversationMcpServer", tag: "conversations",
 			summary:    "Start the agent's own sign-in for one of its tool servers",
 			pathParams: []any{controllers.SessionIDParam{}},
@@ -2998,6 +3062,14 @@ func connectorOperations() []operation {
 }
 
 func agentOperations() []operation {
+	agentMCPErrors := []respUnit{
+		{http.StatusBadRequest, envelope.APIError{}},
+		{http.StatusNotFound, envelope.APIError{}},
+		{http.StatusConflict, envelope.APIError{}},
+		{http.StatusUnprocessableEntity, envelope.APIError{}},
+		{http.StatusInternalServerError, envelope.APIError{}},
+		{http.StatusNotImplemented, envelope.APIError{}},
+	}
 	return []operation{
 		{
 			method: http.MethodPost, path: "/api/v1/agents/{agent}/auth/operations/{operationId}/actions", id: "actOnAgentUILogin", tag: "agents",
@@ -3133,6 +3205,66 @@ func agentOperations() []operation {
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/{agent}/mcp-servers", id: "listAgentMCPServers", tag: "agents",
+			summary:    "List the tool servers an agent configures for itself",
+			pathParams: []any{controllers.AgentIDParam{}},
+			resps:      append([]respUnit{{http.StatusOK, controllers.AgentMCPServersResponse{}}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/{agent}/mcp-servers", id: "addAgentMCPServer", tag: "agents",
+			summary:    "Declare a tool server for an agent: a URL or the command that starts it",
+			pathParams: []any{controllers.AgentIDParam{}},
+			reqBody:    controllers.AddAgentMCPServerRequest{},
+			resps:      append([]respUnit{{http.StatusNoContent, nil}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/{agent}/mcp-servers/remove", id: "removeAgentMCPServer", tag: "agents",
+			summary:    "Remove a tool server the user declared for an agent",
+			pathParams: []any{controllers.AgentIDParam{}},
+			reqBody:    controllers.AgentMCPServerRequest{},
+			resps:      append([]respUnit{{http.StatusNoContent, nil}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/{agent}/mcp-servers/sign-out", id: "signOutAgentMCPServer", tag: "agents",
+			summary:    "Forget the default account's sign-in to an agent's tool server",
+			pathParams: []any{controllers.AgentIDParam{}},
+			reqBody:    controllers.AgentMCPServerRequest{},
+			resps:      append([]respUnit{{http.StatusNoContent, nil}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/{agent}/mcp-servers/enabled", id: "setAgentMCPServerEnabled", tag: "agents",
+			summary:    "Turn an agent's tool server on or off for every session",
+			pathParams: []any{controllers.AgentIDParam{}},
+			reqBody:    controllers.SetAgentMCPServerEnabledRequest{},
+			resps:      append([]respUnit{{http.StatusNoContent, nil}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/{agent}/mcp-servers/sign-in", id: "startAgentMCPSignIn", tag: "agents",
+			summary:    "Start the agent's own sign-in to a tool server as the default account",
+			pathParams: []any{controllers.AgentIDParam{}},
+			reqBody:    controllers.AgentMCPServerRequest{},
+			resps:      append([]respUnit{{http.StatusOK, agentmcp.SignIn{}}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}/finish", id: "finishAgentMCPSignIn", tag: "agents",
+			summary:    "Give an open sign-in the page the browser opened after approval",
+			pathParams: []any{controllers.AgentMCPSignInIDParam{}},
+			reqBody:    controllers.FinishAgentMCPSignInRequest{},
+			resps:      append([]respUnit{{http.StatusOK, agentmcp.SignIn{}}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}", id: "getAgentMCPSignIn", tag: "agents",
+			summary:    "Report whether an open tool server sign-in still waits for the browser",
+			pathParams: []any{controllers.AgentMCPSignInIDParam{}},
+			resps:      append([]respUnit{{http.StatusOK, agentmcp.SignIn{}}}, agentMCPErrors...),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/agents/{agent}/mcp-servers/sign-ins/{signInId}", id: "cancelAgentMCPSignIn", tag: "agents",
+			summary:    "Stop an open tool server sign-in",
+			pathParams: []any{controllers.AgentMCPSignInIDParam{}},
+			resps:      append([]respUnit{{http.StatusNoContent, nil}}, agentMCPErrors...),
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/agents/{agent}/auth", id: "startAgentAuth", tag: "agents",
@@ -3816,6 +3948,36 @@ func notificationOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, controllers.ClearNotificationsResponse{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+	}
+}
+
+// attentionOperations declares the /attention operations. Must stay 1:1 with
+// the routes AttentionController.Register mounts (enforced by the parity test).
+func attentionOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodPut, path: "/api/v1/attention/{clientId}", id: "reportAttention", tag: "push",
+			summary:    "Report whether the person is using this desktop app, holding back phone pushes while they are",
+			pathParams: []any{controllers.AttentionClientIDParam{}},
+			reqBody:    controllers.ReportAttentionRequest{},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/attention/{clientId}", id: "forgetAttention", tag: "push",
+			summary:    "End this desktop app's attention lease, as when it quits",
+			pathParams: []any{controllers.AttentionClientIDParam{}},
+			resps: []respUnit{
+				{http.StatusNoContent, nil},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},

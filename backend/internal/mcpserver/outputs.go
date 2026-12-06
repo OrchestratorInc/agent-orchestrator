@@ -20,7 +20,7 @@ var (
 	sessionFields = map[string]any{
 		"id": textOut, "displayName": textOut, "status": textOut, "statusReadiness": textOut, "activity": textOut,
 		"kind": textOut, "harness": textOut, "mode": textOut, "model": textOut, "projectId": textOut, "branch": textOut,
-		"isTerminated": boolOut, "provisionState": textOut, "provisionError": textOut, "lastEventAt": textOut,
+		"isTerminated": boolOut, "provisionState": textOut, "provisionError": textOut, "lastTurnError": textOut, "lastEventAt": textOut,
 	}
 	sessionOut = object(sessionFields)
 )

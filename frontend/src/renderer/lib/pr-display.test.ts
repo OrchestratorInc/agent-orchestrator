@@ -27,6 +27,7 @@ import {
 	sessionBranchPR,
 	sessionPRDisplaySummaries,
 	prDisplayTitle,
+	prChecksBreakdownLabel,
 	prQuickStatus,
 } from "./pr-display";
 
@@ -1448,11 +1449,11 @@ describe("samePRUrl", () => {
 describe("prQuickStatus", () => {
 	const checks = (...statuses: SessionPRSummary["ci"]["checks"][number]["status"][]) => statuses.map((status) => ({ status }));
 
-	it("counts failing checks out of the ones that count", () => {
+	it("says how many checks fail, and how many still run, as GitHub does", () => {
 		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("failed", "passed", "passed", "in_progress", "skipped"));
-		expect(status.label).toBe("1/4 checks failing");
+		expect(status.label).toBe("1 failing · 1 running");
 		expect(status.className).toBe("text-error");
-		expect(status.checks).toEqual({ state: "failed", count: 1, total: 4 });
+		expect(status.checks).toEqual({ state: "failed", count: 1, total: 4, breakdown: { passed: 2, failed: 1, running: 1, skipped: 1 } });
 	});
 
 	it("says how many checks passed while they run", () => {
@@ -1461,12 +1462,24 @@ describe("prQuickStatus", () => {
 
 	it("does not count cancelled checks as failures", () => {
 		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("failed", "cancelled", "passed", "passed"));
-		expect(status.label).toBe("1/3 checks failing");
+		expect(status.label).toBe("1 failing");
+	});
+
+	it("reads a run the provider still calls pending as failing once a check fails", () => {
+		const status = prQuickStatus({ state: "open", ci: "pending", review: "changes_requested" }, checks("failed", "passed", "queued", "queued", "skipped"));
+		expect(status).toEqual({ label: "1 failing · 2 running", className: "text-error", dotClassName: "bg-error", checks: { state: "failed", count: 1, total: 4, breakdown: { passed: 1, failed: 1, running: 2, skipped: 1 } } });
+	});
+
+	it("keeps a pending run neutral while the listed checks are still the last commit's", () => {
+		// Just after a push the facts say pending while the summary still lists the old run's failure.
+		const listed = checks("failed", "passed", "passed");
+		expect(prQuickStatus({ state: "open", ci: "pending" }, listed, "failing")).toEqual({ label: "Checks running", className: "text-muted-foreground" });
+		expect(prQuickStatus({ state: "open", ci: "pending" }, listed, "pending").label).toBe("1 failing");
 	});
 
 	it("shows green when every check that ran passed and the rest were cancelled", () => {
 		const status = prQuickStatus({ state: "open", ci: "failing", mergeability: "blocked" }, checks("passed", "passed", "cancelled", "skipped"));
-		expect(status).toEqual({ label: "2/2 checks passed", className: "text-success", checks: { state: "passed", count: 2, total: 2 } });
+		expect(status).toEqual({ label: "2/2 checks passed", className: "text-success", checks: { state: "passed", count: 2, total: 2, breakdown: { passed: 2, failed: 0, running: 0, skipped: 2 } } });
 		expect(prQuickStatus({ state: "open", ci: "failing", mergeability: "mergeable" }, checks("passed", "cancelled")).label).toBe("Ready to merge");
 	});
 
@@ -1476,7 +1489,14 @@ describe("prQuickStatus", () => {
 
 	it("keeps a run with cancellations running while other checks still run", () => {
 		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("passed", "cancelled", "in_progress"));
-		expect(status).toEqual({ label: "1/2 checks passed", className: "text-muted-foreground", checks: { state: "running", count: 1, total: 2 } });
+		expect(status).toEqual({ label: "1/2 checks passed", className: "text-muted-foreground", checks: { state: "running", count: 1, total: 2, breakdown: { passed: 1, failed: 0, running: 1, skipped: 1 } } });
+	});
+
+	it("splits every listed check the way GitHub colours them", () => {
+		const status = prQuickStatus({ state: "open", ci: "pending" }, checks("passed", "queued", "in_progress", "unknown", "failed", "skipped", "cancelled"));
+		expect(status.checks?.breakdown).toEqual({ passed: 1, failed: 1, running: 3, skipped: 2 });
+		expect(prChecksBreakdownLabel(status.checks!.breakdown)).toBe("1 failing · 3 running · 1 passed · 2 skipped");
+		expect(prChecksBreakdownLabel({ passed: 4, failed: 0, running: 0, skipped: 0 })).toBe("4 passed");
 	});
 
 	it("keeps the plain wording when the checks are not listed", () => {

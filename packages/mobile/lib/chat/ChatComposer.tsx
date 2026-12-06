@@ -176,6 +176,7 @@ function Composer({
 	restingInset,
 	dockRiseOverride,
 	openDeficit,
+	openDeficitMeasured,
 	fieldGrowth,
 	onOpenUsage,
 	request,
@@ -293,6 +294,8 @@ function Composer({
 	dockRiseOverride?: number;
 	/** How much shorter the pill is than open, so a screen can always pad for it open. */
 	openDeficit?: SharedValue<number>;
+	/** Turns true once `openDeficit` is worked out: the field row has laid out, or a request card stands in for the pill. */
+	openDeficitMeasured?: SharedValue<boolean>;
 	/** How much taller the field row is than one empty line, on the UI thread. */
 	fieldGrowth?: SharedValue<number>;
 	/** Opens the context & usage sheet, from the quota chip. */
@@ -948,7 +951,10 @@ function Composer({
 	}, (deficit) => {
 		const next = pillShown ? deficit : 0;
 		if (openDeficit && openDeficit.value !== next) openDeficit.value = next;
-	}, [openDeficit, pillShown, rideKeyboard, dockRiseOverride]);
+		// Before the field row lays out the deficit reads 0 for want of it, not
+		// because the pill is open. Raised after the deficit is written.
+		if (openDeficitMeasured && !openDeficitMeasured.value && (!pillShown || pillBase.value > 0)) openDeficitMeasured.value = true;
+	}, [openDeficit, openDeficitMeasured, pillShown, rideKeyboard, dockRiseOverride]);
 	const controlsOpening = useAnimatedStyle(() => {
 		const open = shownOpenness(openness.value, keyboard.progress.value, closedByBlur.value && focusedInput.value === null && !heldOpen.value);
 		return {
