@@ -13,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -30,8 +31,15 @@ import (
 // APIDeps bundles every service the API layer's controllers depend on.
 type APIDeps struct {
 	// SessionForks serves the experimental fork routes. Nil refuses them.
-	SessionForks       controllers.SessionForkService
-	UsageFlush         func(context.Context)
+	SessionForks controllers.SessionForkService
+	UsageFlush   func(context.Context)
+	// SessionStateCounts is the live-session display-status breakdown added to
+	// the daily heartbeats. Nil omits it.
+	SessionStateCounts func(context.Context) map[string]any
+	// SessionStatesQuit sends ao.sessions.state_snapshot and the open
+	// ao.sessions.state_rollup for a desktop quit, or for a close to the menu
+	// bar when hidden is true. Nil sends nothing.
+	SessionStatesQuit  func(ctx context.Context, method string, hidden bool)
 	Awake              controllers.AwakeService
 	Agents             controllers.AgentCatalog
 	CodexAccounts      controllers.CodexAccountService
@@ -60,14 +68,15 @@ type APIDeps struct {
 	Reports            controllers.ReportService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
-	Import             controllers.ImportService
-	SessionImport      controllers.SessionImportService
-	Directories        controllers.DirectoryBrowserService
-	ShellTerminals     controllers.ShellTerminalService
-	Cues               controllers.CueService
-	Bots               controllers.BotService
-	BotFolders         controllers.BotFolderService
-	Connectors         controllers.ConnectorService
+	// Attention records whether the person is at a desktop app; nil answers 501.
+	Attention      controllers.AttentionReporter
+	Import         controllers.ImportService
+	SessionImport  controllers.SessionImportService
+	Directories    controllers.DirectoryBrowserService
+	ShellTerminals controllers.ShellTerminalService
+	Bots           controllers.BotService
+	BotFolders     controllers.BotFolderService
+	Connectors     controllers.ConnectorService
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
@@ -95,6 +104,8 @@ type APIDeps struct {
 	Approvals controllers.ApprovalService
 	// Panes relays split-pane requests from agents to the desktop window.
 	Panes controllers.PaneService
+	// CloudSuggestions relays cloud suggestions between agents and the desktop app.
+	CloudSuggestions controllers.CloudSuggestionService
 	// PaneTerminals lets an agent type into and read its session's shell terminals.
 	PaneTerminals controllers.PaneTerminalService
 	// Devices serves simulators and emulators to sessions; nil answers 501.
@@ -194,12 +205,12 @@ type API struct {
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
 	push          *controllers.PushController
+	attention     *controllers.AttentionController
 	imports       *controllers.ImportController
 	sessionImport *controllers.SessionImportController
 	sessionMoves  *controllers.SessionMovesController
 	fs            *controllers.FSController
 	shellTerms    *controllers.ShellTerminalsController
-	cues          *controllers.CuesController
 	bots          *controllers.BotsController
 	botFolders    *controllers.BotFoldersController
 	connectors    *controllers.ConnectorsController
@@ -209,6 +220,7 @@ type API struct {
 	devices       *controllers.DevicesController
 	browser       *controllers.BrowserController
 	panes         *controllers.PanesController
+	cloudSuggest  *controllers.CloudSuggestionsController
 	system        *controllers.SystemController
 	identity      *controllers.IdentityController
 	endpoints     *controllers.EndpointsController
@@ -248,7 +260,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		projects: &controllers.ProjectsController{
 			Mgr: deps.Projects,
 		},
-		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks},
+		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks, HostID: deps.HostID},
 		sessions: &controllers.SessionsController{
 			Svc:                      deps.Sessions,
 			Projects:                 deps.Projects,
@@ -262,9 +274,11 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			PreviewServer:            deps.PreviewServer,
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
+			Canvas:                   canvas.NewStore(cfg.DataDir),
 			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
 			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
 			AgentBrowserToken:        cfg.AgentBrowserToken,
+			HostID:                   deps.HostID,
 		},
 		automations:   &controllers.AutomationsController{Svc: deps.Automations},
 		desktop:       &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
@@ -274,12 +288,12 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
 		push:          &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
+		attention:     &controllers.AttentionController{Tracker: deps.Attention},
 		imports:       &controllers.ImportController{Svc: deps.Import},
 		sessionImport: &controllers.SessionImportController{Svc: deps.SessionImport},
-		sessionMoves:  &controllers.SessionMovesController{Svc: deps.SessionMoves},
+		sessionMoves:  &controllers.SessionMovesController{Svc: deps.SessionMoves, HostID: deps.HostID},
 		fs:            &controllers.FSController{Svc: deps.Directories},
 		shellTerms:    &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
-		cues:          &controllers.CuesController{Svc: deps.Cues},
 		bots:          &controllers.BotsController{Svc: deps.Bots},
 		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
 		connectors:    &controllers.ConnectorsController{Svc: deps.Connectors},
@@ -290,6 +304,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		browser:       &controllers.BrowserController{Svc: deps.Browser, Chrome: deps.BrowserChrome},
 		devices:       &controllers.DevicesController{Svc: deps.Devices, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		panes:         &controllers.PanesController{Svc: deps.Panes, Terminals: deps.PaneTerminals, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
+		cloudSuggest:  &controllers.CloudSuggestionsController{Svc: deps.CloudSuggestions, Sessions: deps.Sessions, Capabilities: deps.SessionCapabilities},
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
@@ -486,12 +501,12 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.push.Register(r)
+			a.attention.Register(r)
 			a.imports.Register(r)
 			a.sessionImport.Register(r)
 			a.sessionMoves.Register(r)
 			a.fs.Register(r)
 			a.shellTerms.Register(r)
-			a.cues.Register(r)
 			a.bots.Register(r)
 			a.botFolders.Register(r)
 			a.connectors.Register(r)
@@ -501,6 +516,7 @@ func (a *API) Register(root chi.Router) {
 			a.browser.Register(r)
 			a.devices.Register(r)
 			a.panes.Register(r)
+			a.cloudSuggest.Register(r)
 			a.system.Register(r)
 			a.identity.Register(r)
 			a.endpoints.Register(r)

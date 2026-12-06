@@ -1,4 +1,6 @@
+import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { apiErrorException } from "../lib/api-error-exception";
+import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
 import { SessionApprovalDock } from "./approvals/ApprovalHost";
 import { DeviceRevealWatcher } from "./DeviceRevealWatcher";
 import { useDevicesEnabled } from "../lib/devices-enabled";
@@ -82,10 +84,15 @@ import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
+import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
 import { FilesTopbarHostContext } from "./files-topbar-host";
 import { CloudFileContentPane, CloudWorkspaceDiff } from "./CloudWorkspaceDiff";
 import { CloudSessionStartupError } from "./CloudSessionStartupError";
+import { FreeCloudUsedDock, useFreeCloudUsedSession } from "./FreeCloud";
 import { CloudSessionStartupLoader } from "./CloudSessionStartupLoader";
+import { DirtyFileCloseDialog } from "./DirtyFileCloseDialog";
+import { setUnsavedFileQuitGuard } from "../lib/unsaved-file-guard";
+import type { ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
@@ -482,8 +489,10 @@ function startupEventProgress(events: readonly CloudCpClientEvent[], cutoff: num
 	return latest;
 }
 
-function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedState, workerConnected, terminalOnly, completed = false, startupNote, coderWorkspaceUrl, eventsFromChat = false, queuedMessage }: {
+function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedState, workerConnected, terminalOnly, completed = false, startupNote, coderWorkspaceUrl, eventsFromChat = false, queuedMessage, onArchive }: {
 	sessionId: string; orgId: string; createdAt?: string; observedState?: string; workerConnected: boolean; terminalOnly: boolean; completed?: boolean; startupNote?: string; coderWorkspaceUrl?: string; queuedMessage?: string;
+	/** Archives the session: the way out of a start that does not finish. */
+	onArchive?: () => void;
 	/**
 	 * The session's events are the chat's to read: its Chat surface is mounted
 	 * under this screen (it reads them as it opens, then polls only as a safety
@@ -615,7 +624,10 @@ function CloudSessionLifecycleLoader({ sessionId, orgId, createdAt, observedStat
 	}, [client, orgId, pollEvents, queryClient, sessionId]);
 	const confirmedFacts = remoteProgress.index > factProgress.index ? remoteProgress : factProgress;
 	const target = confirmedFacts.index > progress.index ? confirmedFacts : progress;
-	return <CloudSessionStartupLoader activeIndex={target.index} completed={completed} startupNote={startupNote} coderWorkspaceUrl={polledWorkspaceUrl ?? coderWorkspaceUrl} setupRun={setupRun} queuedMessage={terminalOnly ? undefined : queuedMessage} />;
+	// A new session's start runs from its creation; a resume or a reconnect from when this screen came up.
+	const created = createdAt ? Date.parse(createdAt) : Number.NaN;
+	const startedAt = Number.isFinite(created) ? created : mountedAt.current;
+	return <CloudSessionStartupLoader activeIndex={target.index} completed={completed} startupNote={startupNote} coderWorkspaceUrl={polledWorkspaceUrl ?? coderWorkspaceUrl} setupRun={setupRun} queuedMessage={terminalOnly ? undefined : queuedMessage} startedAt={terminalOnly ? undefined : startedAt} onArchive={onArchive} />;
 }
 
 function CloudInterfaceSwitchLoader({ target, agent }: { target: "chat" | "tui"; agent?: string }) {
@@ -672,6 +684,11 @@ function nextArtifactRequestKey(): number {
 	artifactRequestSeq += 1;
 	return artifactRequestSeq;
 }
+
+/** A Save, Discard or Cancel question about edited Cloud files: one tab being closed, or all of them before leaving the session or quitting. */
+type PendingFileClose =
+	| { kind: "close"; sessionId: string; path: string }
+	| { kind: "leave" | "quit"; sessionId: string; paths: readonly string[]; resolve: (proceed: boolean) => void };
 
 export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: SessionViewProps) {
 	const { t } = useTranslation();
@@ -773,9 +790,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			return false;
 		},
 	});
-	useEffect(() => {
-		aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
-	}, [chatDraftBoundaries, t]);
 	useEffect(
 		() => () => aoBridge.app.setChatDraftRisk?.([]),
 		[sessionId],
@@ -930,16 +944,20 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const [fileTabsBySession, setFileTabsBySession] = useState<Record<string, SessionFileTabState>>({});
 	const fileTabs = fileTabsBySession[uiSessionId] ?? EMPTY_SESSION_FILE_TABS;
 	// PRs opened from the inspector's card, as tabs beside the chat and file tabs.
-	// They belong to the PR view, a Developer mode preview: off, none show.
+	// The classic layout opens them here; the modular sidebar keeps them in its
+	// own PR tab, so there only the PR view preview shows them.
 	const prView = usePRViewEnabled();
+	const modularSidebarOn = useModularSidebarEnabled();
+	const centerPRTabs = prView || !modularSidebarOn;
 	const prTabState = usePRTabs(uiSessionId);
-	const prTabs = prView ? prTabState : NO_PR_TABS;
+	const prTabs = centerPRTabs ? prTabState : NO_PR_TABS;
 	const activePRUrl = prTabs.active ?? undefined;
 	// A PR that left the session (moved to another session) takes its tab with it.
 	// The PRs are the ones the inspector shows, its summary as well as the
 	// session's facts, so a PR the summary found first keeps the tab it opened.
-	// Nothing closes until the summary has loaded.
-	const prSummaryQuery = useSessionScmSummary(session?.id, prView && Boolean(session) && !session?.cloud, undefined, false, hostId);
+	// Nothing closes until the summary has loaded, and nothing asks for it while
+	// no PR tab is open.
+	const prSummaryQuery = useSessionScmSummary(session?.id, prTabs.open.length > 0 && Boolean(session) && !session?.cloud, undefined, false, hostId);
 	const prSummaries = prSummaryQuery.data?.prs;
 	const sessionPRUrls = session && prSummaries ? sessionPRDisplaySummaries(session, prSummaries).map((pr) => pr.url).join("\n") : undefined;
 	useEffect(() => {
@@ -1116,7 +1134,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	if (freestyleChat && (isCloudPausedStage(cloudStage) || cloudStage === "resuming_workspace")) chatWakingRef.current = sessionId;
 	else if (!chatStartingInPlace) chatWakingRef.current = "";
 	const chatWaking = chatWakingRef.current === sessionId && chatStartingInPlace;
-	const showLifecycleLoader = !startupFailure && !chatStartingInPlace && ((!session && cloudSessionResolving) || (hasConnectedOnce
+	// Paused because the free hour is used, or its wake was refused for it: the
+	// free-hour-used card says so under the topbar, and nothing is starting.
+	const freeCloudReason = useFreeCloudUsedSession(session, hostId);
+	const showLifecycleLoader = !freeCloudReason && !startupFailure && !chatStartingInPlace && ((!session && cloudSessionResolving) || (hasConnectedOnce
 		? (cloudReconnecting || workspaceRestarting)
 		: (cloudReconnecting || (cloudStage != null && !isCloudPausedStage(cloudStage) && !sessionReady))));
 	const loaderVisibleLongEnoughRef = useRef("");
@@ -1679,7 +1700,70 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	}, [setActiveShellTerminal, uiSessionId]);
 	// Closed file tabs, newest last, so ⌘⇧T can bring them back.
 	const closedFilePathsRef = useRef<Record<string, string[]>>({});
-	const closeCenterFile = useCallback((path: string) => {
+	const [pendingFileClose, setPendingFileClose] = useState<PendingFileClose | null>(null);
+	const pendingFileCloseRef = useRef(pendingFileClose);
+	pendingFileCloseRef.current = pendingFileClose;
+	// Edited Cloud files, by tab key. A local file's edits are this computer's
+	// own and keep their existing behavior.
+	const cloudDirtyPaths = useMemo(() => (session?.cloud ? Object.keys(dirtyFiles) : []), [dirtyFiles, session?.cloud]);
+	const cloudDirtyPathsRef = useRef(cloudDirtyPaths);
+	cloudDirtyPathsRef.current = cloudDirtyPaths;
+	// Quitting, closing the window or reloading goes through the main process,
+	// which asks before it lets a renderer with unsafe state go.
+	const draftRisks = useMemo<readonly ChatDraftBoundaryKind[]>(
+		() => (cloudDirtyPaths.length > 0 ? [...chatDraftBoundaries, "unsaved-files"] : chatDraftBoundaries),
+		[chatDraftBoundaries, cloudDirtyPaths.length],
+	);
+	useEffect(() => {
+		aoBridge.app.setChatDraftRisk?.(draftRisks, chatDraftDialogCopy(draftRisks));
+	}, [draftRisks, t]);
+	// Opens Save, Discard or Cancel for every edited Cloud file and resolves
+	// whether the person may go on (saved, or discarded on purpose).
+	const askAboutDirtyFiles = useCallback((intent: "leave" | "quit") => new Promise<boolean>((resolve) => {
+		const paths = cloudDirtyPathsRef.current;
+		if (paths.length === 0) {
+			resolve(true);
+			return;
+		}
+		const previous = pendingFileCloseRef.current;
+		if (previous && previous.kind !== "close") previous.resolve(false);
+		const request: PendingFileClose = { kind: intent, sessionId: uiSessionId, paths, resolve };
+		pendingFileCloseRef.current = request;
+		setPendingFileClose(request);
+	}), [uiSessionId]);
+	// Switching to another session or page unmounts this session's file views,
+	// and their drafts with them.
+	// Read when the window is about to unload, not when this rendered: a quit
+	// that just saved or discarded the files must not be held by stale state.
+	const dirtyFilesBlockUnload = useCallback(() => cloudDirtyPathsRef.current.length > 0, []);
+	const blockLeavingDirtyFiles = useCallback(async ({ current, next }: { current: { pathname: string }; next: { pathname: string } }) => {
+		if (current.pathname === next.pathname) return false;
+		return !(await askAboutDirtyFiles("leave"));
+	}, [askAboutDirtyFiles]);
+	useBlocker({
+		disabled: cloudDirtyPaths.length === 0,
+		enableBeforeUnload: dirtyFilesBlockUnload,
+		shouldBlockFn: blockLeavingDirtyFiles,
+	});
+	// macOS ⌘Q asks in the window before quitting; with edited files that ask
+	// is this one, so Save is offered there too.
+	useEffect(() => {
+		if (cloudDirtyPaths.length === 0) return;
+		return setUnsavedFileQuitGuard(() => askAboutDirtyFiles("quit"));
+	}, [askAboutDirtyFiles, cloudDirtyPaths.length]);
+	const fileSavesRef = useRef(new Map<string, () => Promise<true | CloudErrorCopy>>());
+	const registerFileSave = useCallback((path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => {
+		const key = `${uiSessionId}:${path}`;
+		if (save) fileSavesRef.current.set(key, save);
+		else fileSavesRef.current.delete(key);
+	}, [uiSessionId]);
+	useEffect(() => {
+		const pending = pendingFileCloseRef.current;
+		if (pending && pending.kind !== "close") pending.resolve(false);
+		pendingFileCloseRef.current = null;
+		setPendingFileClose(null);
+	}, [uiSessionId]);
+	const finishCloseCenterFile = useCallback((path: string) => {
 		const closed = (closedFilePathsRef.current[uiSessionId] ??= []);
 		closed.push(path);
 		if (closed.length > 20) closed.shift();
@@ -1692,6 +1776,20 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		}
 		removeAuxiliaryTab(`file:${path}`);
 	}, [activateAuxiliaryTab, adjacentAuxiliaryTab, fileTabs.activePath, removeAuxiliaryTab, uiSessionId]);
+	const closeCenterFile = useCallback((path: string) => {
+		if (session?.cloud && dirtyFiles[path]) {
+			// ⌘W while a Save/Discard/Cancel question is open must not replace it:
+			// that question already covers this file, and a leave or quit waits
+			// on its answer.
+			if (pendingFileCloseRef.current) return;
+			activateCenterFile(path);
+			const request: PendingFileClose = { kind: "close", sessionId: uiSessionId, path };
+			pendingFileCloseRef.current = request;
+			setPendingFileClose(request);
+			return;
+		}
+		finishCloseCenterFile(path);
+	}, [activateCenterFile, dirtyFiles, finishCloseCenterFile, session?.cloud, uiSessionId]);
 	// The shell layout owns opening (it is mounted on every route, so the button
 	// and ⌘T / Ctrl+T work everywhere); this view only follows the result. When a new
 	// shell becomes active while a session is on screen, switch the pane to it —
@@ -2230,6 +2328,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const sibling = selectedTabKey === key ? (members[index - 1] ?? members[index + 1]) : undefined;
 		if (key.startsWith("file:")) {
 			const path = key.slice("file:".length);
+			// An edited Cloud file asks first, whichever control closed it. Cloud
+			// files are never split (see splittableKeys), so no sibling waits on it.
+			if (session?.cloud && dirtyFiles[path]) {
+				closeCenterFile(path);
+				return;
+			}
 			const closed = (closedFilePathsRef.current[uiSessionId] ??= []);
 			closed.push(path);
 			if (closed.length > 20) closed.shift();
@@ -3088,7 +3192,43 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		return () => observer.disconnect();
 	}, [hasInspector]);
 	const modularSidebar = useModularSidebarEnabled();
-	const isQuickDetailsVisible = quickDetailsShown;
+	// A new chat hands over to this view with Quick Details already on, and the
+	// card (in the rail, which waits for the session's record) would appear all at
+	// once. For a session the new chat page marked, or one whose record arrives
+	// while this view is open, the card is held closed for its first frames, so it
+	// slides in as a toggle does, with the chat making room in step. A switch to a
+	// loaded session still shows it in place.
+	const quickDetailsEntryWanted = !session || quickDetailsEntryPending(uiSessionId);
+	const [quickDetailsEntry, setQuickDetailsEntry] = useState<{ id: string; arrived: boolean } | null>(() =>
+		quickDetailsEntryWanted ? { id: uiSessionId, arrived: Boolean(session) } : null);
+	if (quickDetailsEntryWanted && quickDetailsEntry?.id !== uiSessionId) setQuickDetailsEntry({ id: uiSessionId, arrived: Boolean(session) });
+	if (session && quickDetailsEntry?.id === uiSessionId && !quickDetailsEntry.arrived) setQuickDetailsEntry({ id: uiSessionId, arrived: true });
+	if (!quickDetailsEntryWanted && quickDetailsEntry && quickDetailsEntry.id !== uiSessionId) setQuickDetailsEntry(null);
+	useEffect(() => {
+		if (!quickDetailsEntry?.arrived) return;
+		// The closed card paints first, so the slide has a start. The session's first
+		// render keeps the main thread busy for a few hundred ms, and a slide begun
+		// in it froze halfway with the chat's padding jumping after; so it opens once
+		// that work settles, or after half a second at most.
+		const { id } = quickDetailsEntry;
+		let idle = 0;
+		let frame = requestAnimationFrame(() => {
+			const open = () => {
+				frame = requestAnimationFrame(() => {
+					clearQuickDetailsEntry(id);
+					setQuickDetailsEntry(null);
+				});
+			};
+			if (typeof requestIdleCallback === "function") idle = requestIdleCallback(open, { timeout: 500 });
+			else open();
+		});
+		return () => {
+			cancelAnimationFrame(frame);
+			if (idle && typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
+		};
+	}, [quickDetailsEntry]);
+	const quickDetailsEntering = quickDetailsEntry?.id === uiSessionId;
+	const isQuickDetailsVisible = quickDetailsShown && Boolean(session) && !quickDetailsEntering;
 
 	const handleToggleQuickDetails = useCallback(() => {
 		toggleQuickDetails(uiSessionId, { closeInspector: true });
@@ -3376,7 +3516,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							className="relative z-chrome flex h-toolbar w-full shrink-0 overflow-hidden"
 							data-testid="session-topbar-host"
 						/>
+						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
+						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
+						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
 						{!session?.cloud && !chatShowsApprovals ? <SessionApprovalDock sessionId={sessionId} hostId={hostId} /> : null}
+						{session && freeCloudReason ? <FreeCloudUsedDock session={session} reason={freeCloudReason} /> : null}
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
 							data-slot="session-content"
@@ -3397,10 +3541,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								ref={splitScreenRef}
 								style={shownLayout?.vars as CSSProperties | undefined}
 							>
-							{isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatStartingInPlace && waitingOnProvider ? <CloudPausedStatus stage="waiting_on_provider" /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
+							{freeCloudReason ? null : isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatStartingInPlace && waitingOnProvider ? <CloudPausedStatus stage="waiting_on_provider" /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
 							{/* In Chat, a failed checkout or Setup shows in the conversation, as a failed local start does. */}
 							{startupFailure && session?.cloud && !(showChatSurface && isWorkspaceFailure(startupFailure)) ? (
-								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} ended={terminated} orgId={session.cloud.orgId} problem={startupFailure} sessionId={session.id} />
+								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} compute={session.cloud.compute} startupError={session.cloud.startupError} ended={terminated} orgId={session.cloud.orgId} problem={startupFailure} sessionId={session.id} />
 							) : null}
 							{/* The committed mode owns the agent surface. Auxiliary shell and
 							    reviewer targets remain terminal surfaces in either mode. */}
@@ -3632,11 +3776,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 														active={visible && !filesPoppedOut}
 														annotation={fileAnnotation}
 														commitSha={request?.commitSha}
+														fileKey={fileKey}
 														initialEditing={Boolean(request?.editing && !consumedCenterEditingRequestsRef.current.has(token))}
 														initialLine={request?.line != null && !consumedCenterLineRequestsRef.current.has(token) ? request.line : undefined}
 														initialMode={request?.mode ?? "file"}
 														initialRequestKey={request?.key ?? 0}
 														onDirtyChange={setCenterFileDirty}
+														onSaveReady={registerFileSave}
 														path={request?.path ?? fileKey}
 														source={request?.source}
 														annotationRange={request?.annotationRange}
@@ -3874,8 +4020,57 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						coderWorkspaceUrl={session?.cloud?.coderWorkspaceUrl}
 						eventsFromChat={!session || Boolean(showChatSurface && session.cloud)}
 						queuedMessage={startupQueuedMessage}
+						onArchive={session && !browserOnly && canArchiveWorkerSession(session) ? () => setQuickDetailsArchiveOpen(true) : undefined}
 					/>
 					: null}
+			{pendingFileClose?.sessionId === uiSessionId ? <DirtyFileCloseDialog
+				key={pendingFileClose.kind === "close" ? `${uiSessionId}:${pendingFileClose.path}` : `${uiSessionId}:${pendingFileClose.kind}`}
+				intent={pendingFileClose.kind}
+				paths={(pendingFileClose.kind === "close" ? [pendingFileClose.path] : pendingFileClose.paths).map((key) => centerFileRequestsBySession[uiSessionId]?.[key]?.path ?? key)}
+				onCancel={() => {
+					const request = pendingFileCloseRef.current;
+					if (request && request.kind !== "close") request.resolve(false);
+					pendingFileCloseRef.current = null;
+					setPendingFileClose(null);
+				}}
+				onDiscard={() => {
+					const request = pendingFileClose;
+					pendingFileCloseRef.current = null;
+					setPendingFileClose(null);
+					if (request.kind === "close") {
+						setCenterFileDirty(request.path, false);
+						finishCloseCenterFile(request.path);
+						return;
+					}
+					for (const path of request.paths) setCenterFileDirty(path, false);
+					// The main process must not ask again about files the person chose to drop.
+					cloudDirtyPathsRef.current = [];
+					if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
+					request.resolve(true);
+				}}
+				onSave={async () => {
+					const request = pendingFileClose;
+					const paths = request.kind === "close" ? [request.path] : request.paths;
+					for (const path of paths) {
+						// A retry after a partial failure skips the files that already saved.
+						if (request.kind !== "close" && !cloudDirtyPathsRef.current.includes(path)) continue;
+						const saved = await fileSavesRef.current.get(`${uiSessionId}:${path}`)?.();
+						if (saved !== true) return saved ?? { summary: t("files.saveUnavailable"), retryable: false };
+						setCenterFileDirty(path, false);
+					}
+					if (pendingFileCloseRef.current !== request) return { summary: t("files.closeDirtySaveFailed"), retryable: false };
+					pendingFileCloseRef.current = null;
+					setPendingFileClose(null);
+					if (request.kind === "close") {
+						finishCloseCenterFile(request.path);
+					} else {
+						cloudDirtyPathsRef.current = [];
+						if (request.kind === "quit") aoBridge.app.setChatDraftRisk?.(chatDraftBoundaries, chatDraftDialogCopy(chatDraftBoundaries));
+						request.resolve(true);
+					}
+					return true;
+				}}
+			/> : null}
 			{interfaceUi.dialogs}
 			{session && !browserOnly && canArchiveWorkerSession(session) ? (
 				<SessionArchiveDialog

@@ -630,10 +630,10 @@ func TestSendNamesWhoSentIt(t *testing.T) {
 		env  map[string]string
 		want sendAPIRequest
 	}{
-		{"unknown caller", nil, sendAPIRequest{Message: "[via ao send] continue", UserAuthored: true}},
+		{"unknown caller", nil, sendAPIRequest{Message: "[via ao send] continue", SenderName: "ao send", UserAuthored: true}},
 		{"agent session", map[string]string{"AO_SESSION_ID": "project-1"}, sendAPIRequest{Message: "[from project-1] continue", SenderSessionID: "project-1"}},
-		{"terminal tab", map[string]string{"AO_SESSION_ID": "project-1", "AO_SHELL_TERMINAL": "1"}, sendAPIRequest{Message: "[via ao send] continue", UserAuthored: true}},
-		{"outside agent", map[string]string{"CLAUDECODE": "1"}, sendAPIRequest{Message: "[via claude-code] continue", UserAuthored: true}},
+		{"terminal tab", map[string]string{"AO_SESSION_ID": "project-1", "AO_SHELL_TERMINAL": "1"}, sendAPIRequest{Message: "[via ao send] continue", SenderName: "ao send", UserAuthored: true}},
+		{"outside agent", map[string]string{"CLAUDECODE": "1"}, sendAPIRequest{Message: "[via claude-code] continue", SenderName: "claude-code", UserAuthored: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "")
@@ -673,7 +673,7 @@ func TestSendLeavesAnOutsideSlashCommandBare(t *testing.T) {
 	if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
 		t.Fatal(err)
 	}
-	if want := (sendAPIRequest{Message: "/compact", UserAuthored: true}); req != want {
+	if want := (sendAPIRequest{Message: "/compact", SenderName: "ao send", UserAuthored: true}); req != want {
 		t.Fatalf("request = %+v, want %+v", req, want)
 	}
 }

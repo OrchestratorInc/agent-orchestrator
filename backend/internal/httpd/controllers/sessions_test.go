@@ -1318,6 +1318,38 @@ func TestSessionsAPI_ListRejectsBadPagingQuery(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_URLOpensTheSessionOnThisMachine(t *testing.T) {
+	svc := newFakeSessionService()
+	solo := svc.sessions["ao-1"]
+	solo.ID, solo.ProjectID = "solo 1", ""
+	svc.sessions[solo.ID] = solo
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc, HostID: "h_1"}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+
+	for _, tc := range []struct{ method, path, body, want string }{
+		{"GET", "/api/v1/sessions/ao-1", "", "https://orchestrator.inc/open/session/ao/ao-1?host=h_1"},
+		{"GET", "/api/v1/sessions/solo%201", "", "https://orchestrator.inc/open/session/__standalone__/solo%201?host=h_1"},
+		{"POST", "/api/v1/sessions/ao-1/send", `{"message":"go"}`, "https://orchestrator.inc/open/session/ao/ao-1?host=h_1"},
+	} {
+		body, status, _ := doRequest(t, srv, tc.method, tc.path, tc.body)
+		var got struct {
+			URL     string `json:"url"`
+			Session struct {
+				URL string `json:"url"`
+			} `json:"session"`
+		}
+		mustJSON(t, body, &got)
+		link := got.Session.URL
+		if tc.method == "POST" {
+			link = got.URL
+		}
+		if status != http.StatusOK || link != tc.want {
+			t.Fatalf("%s %s = %d url %q, want %q; body=%s", tc.method, tc.path, status, link, tc.want, body)
+		}
+	}
+}
+
 func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	svc := newFakeSessionService()
 	s := svc.sessions["ao-1"]
@@ -6075,39 +6107,23 @@ func TestSessionsAPI_ListFiltersByBotAndParent(t *testing.T) {
 	}
 }
 
-func TestSessionsAPI_SpawnPassesBotRepoNames(t *testing.T) {
+// A bot's worker names only the session that starts it: no repos (it gets
+// every one of the bot's) and never a bot.
+func TestSessionsAPI_SpawnPassesBotParent(t *testing.T) {
 	svc := newFakeSessionService()
 	srv := newSessionTestServer(t, svc)
 
 	body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions",
-		`{"kind":"worker","parentSessionId":"home-1","repos":["web","api"],"prompt":"ship it"}`)
+		`{"kind":"worker","parentSessionId":"home-1","prompt":"ship it"}`)
 	if status != http.StatusCreated {
 		t.Fatalf("spawn = %d, want 201; body=%s", status, body)
 	}
 	got := svc.lastSpawn
-	if got.ParentSessionID != "home-1" || len(got.BotRepoNames) != 2 || got.BotRepoNames[0] != "web" || got.BotRepoNames[1] != "api" {
-		t.Fatalf("spawn config = parent %q repos %v, want home-1 [web api]", got.ParentSessionID, got.BotRepoNames)
+	if got.ParentSessionID != "home-1" || got.Prompt == "" {
+		t.Fatalf("spawn config = %+v, want parent home-1", got)
 	}
 	if got.BotID != "" {
 		t.Fatalf("spawn config BotID = %q; the API never names a bot", got.BotID)
-	}
-}
-
-func TestSessionsAPI_SpawnReposNeedsParent(t *testing.T) {
-	svc := newFakeSessionService()
-	srv := newSessionTestServer(t, svc)
-
-	for _, raw := range []string{
-		`{"kind":"worker","repos":["web"],"prompt":"ship it"}`,
-		`{"kind":"worker","parentSessionId":"  ","repos":["web"],"prompt":"ship it"}`,
-	} {
-		body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/sessions", raw)
-		if status != http.StatusBadRequest || !strings.Contains(string(body), "BOT_PARENT_REQUIRED") || !strings.Contains(string(body), "parentSessionId") {
-			t.Fatalf("spawn %s = %d; body=%s; want 400 BOT_PARENT_REQUIRED", raw, status, body)
-		}
-	}
-	if svc.lastSpawn.Prompt != "" {
-		t.Fatalf("spawn reached the service without a parent: %+v", svc.lastSpawn)
 	}
 }
 

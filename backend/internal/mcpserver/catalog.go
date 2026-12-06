@@ -11,6 +11,10 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
 const (
@@ -37,7 +41,7 @@ type routeTool struct {
 	pick         func(map[string]any) any
 }
 
-func (t catalogTool) definition() map[string]any {
+func (t catalogTool) definition() *mcp.Tool {
 	props := t.props
 	if props == nil {
 		props = map[string]any{}
@@ -46,40 +50,33 @@ func (t catalogTool) definition() map[string]any {
 	if len(t.required) > 0 {
 		schema["required"] = t.required
 	}
-	return map[string]any{
-		"name": t.name, "title": t.title, "description": t.desc, "inputSchema": schema,
-		"annotations": map[string]any{"title": t.title, "readOnlyHint": !t.act, "destructiveHint": t.destructive, "openWorldHint": false},
+	tool := &mcp.Tool{
+		Name: t.name, Title: t.title, Description: t.desc, InputSchema: schema,
+		Annotations: &mcp.ToolAnnotations{
+			Title: t.title, ReadOnlyHint: !t.act, DestructiveHint: &t.destructive, OpenWorldHint: new(false),
+		},
 	}
+	if output, ok := toolOutputs[t.name]; ok {
+		tool.OutputSchema = output
+	}
+	return tool
 }
 
-func (s *server) catalogOn(ctx context.Context) bool {
-	var out struct {
-		Enabled *bool `json:"enabled"`
-	}
-	if s.daemon.GetJSON(ctx, "connectors/availability", &out) != nil || out.Enabled == nil {
-		return true
-	}
-	return *out.Enabled
-}
-
-func catalogDefinitions() []map[string]any {
-	defs := make([]map[string]any, 0, len(catalog))
+// addCatalogTools lists the catalog tools. The SDK passes their arguments
+// through unchecked; callCatalog validates them against props itself.
+func (s *server) addCatalogTools() {
 	for _, t := range catalog {
-		defs = append(defs, t.definition())
+		s.mcp.AddTool(t.definition(), func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return s.callCatalog(ctx, t, req.Params.Arguments), nil
+		})
 	}
-	return defs
 }
 
-func findCatalogTool(name string) (catalogTool, bool) {
-	for _, t := range catalog {
-		if t.name == name {
-			return t, true
-		}
-	}
-	return catalogTool{}, false
+func isCatalogTool(name string) bool {
+	return slices.ContainsFunc(catalog, func(t catalogTool) bool { return t.name == name })
 }
 
-func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMessage) map[string]any {
+func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMessage) *mcp.CallToolResult {
 	args := map[string]any{}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
@@ -144,15 +141,26 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 	if err != nil {
 		return mcpToolError(err)
 	}
+	write := t.act
+	if read, ok := result.(readOnly); ok {
+		result, write = read.result, false
+	}
 	encoded, err := encodeResult(result)
 	if err != nil {
 		return mcpToolError(err)
 	}
-	text := string(encoded)
-	if len(text) > maxToolResultChars {
-		text = strings.ToValidUTF8(text[:maxToolResultChars], "") + fmt.Sprintf("\n[cut: %d of %d bytes shown, so this is not complete JSON; narrow the request]", maxToolResultChars, len(encoded))
+	if len(encoded) > maxToolResultChars && write {
+		encoded = fitWrite(encoded)
 	}
-	return map[string]any{"content": []any{mcpText(text)}}
+	if len(encoded) > maxToolResultChars {
+		text := strings.ToValidUTF8(string(encoded[:maxToolResultChars]), "") + fmt.Sprintf("\n[cut: %d of %d bytes shown, so this is not complete JSON; narrow the request]", maxToolResultChars, len(encoded))
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{mcpText(text)}}
+	}
+	out := &mcp.CallToolResult{Content: []mcp.Content{mcpText(string(encoded))}}
+	if bytes.HasPrefix(encoded, []byte("{")) {
+		out.StructuredContent = json.RawMessage(encoded)
+	}
+	return out
 }
 
 func (s *server) requireFullAccess(ctx context.Context) error {
@@ -164,6 +172,7 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 		return errors.New("this tool must run inside an Orchestrator session, or with an agent token in " + agentTokenEnv)
 	}
 	var conversation struct {
+		Harness  string `json:"harness"`
 		Settings struct {
 			ApprovalMode string `json:"approvalMode"`
 			PlanMode     bool   `json:"planMode"`
@@ -172,7 +181,8 @@ func (s *server) requireFullAccess(ctx context.Context) error {
 	if err := s.daemon.DoJSON(ctx, http.MethodGet, "sessions/"+url.PathEscape(caller)+"/conversation?limit=1", nil, &conversation); err != nil {
 		return fmt.Errorf("could not read this session's permission mode: %w", err)
 	}
-	if mode := conversation.Settings.ApprovalMode; mode != fullAccessMode {
+	// Codex's default is full access, and the mode picker shows it as such.
+	if mode := conversation.Settings.ApprovalMode; string(domain.PortablePermissionMode(domain.AgentHarness(conversation.Harness), domain.PermissionMode(mode))) != fullAccessMode {
 		if mode == "" {
 			mode = "not set"
 		}
@@ -277,7 +287,7 @@ func each(value any, pick func(map[string]any) map[string]any) []any {
 }
 
 func sessionSummary(session map[string]any) map[string]any {
-	out := keep(session, "id", "displayName", "status", "kind", "harness", "mode", "model", "projectId", "branch",
+	out := keep(session, "id", "url", "displayName", "status", "kind", "harness", "mode", "model", "projectId", "branch",
 		"isTerminated", "provisionState", "provisionError", "lastEventAt")
 	if readiness, _ := session["statusReadiness"].(string); readiness != "" && readiness != "ready" {
 		out["statusReadiness"] = readiness
@@ -295,6 +305,85 @@ func clip(text string, limit int) string {
 		return text
 	}
 	return strings.ToValidUTF8(text[:limit], "") + fmt.Sprintf(" [cut: %d more bytes]", len(text)-limit)
+}
+
+type readOnly struct{ result any }
+
+func fitWrite(encoded []byte) []byte {
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return encoded
+	}
+	note := fmt.Sprintf("The action completed. Its %d-byte result is cut to fit.", len(encoded))
+	for limit := maxTurnTextChars; limit >= 64 && len(encoded) > maxToolResultChars; limit /= 2 {
+		encoded = encodeCut(clipStrings(value, limit), note)
+	}
+	if len(encoded) > maxToolResultChars {
+		encoded = encodeCut(acknowledgement(value), note)
+	}
+	if len(encoded) > maxToolResultChars {
+		encoded = encodeCut(map[string]any{}, note)
+	}
+	return encoded
+}
+
+func encodeCut(value any, note string) []byte {
+	if object, ok := value.(map[string]any); ok {
+		object["cut"] = note
+	}
+	encoded, _ := encodeResult(value)
+	return encoded
+}
+
+func clipStrings(value any, limit int) any {
+	switch v := value.(type) {
+	case string:
+		return clip(v, limit)
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			out[i] = clipStrings(item, limit)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			if isID(key) {
+				out[key] = item
+			} else {
+				out[key] = clipStrings(item, limit)
+			}
+		}
+		return out
+	}
+	return value
+}
+
+func isID(key string) bool {
+	return key == "id" || strings.HasSuffix(key, "Id")
+}
+
+func acknowledgement(value any) map[string]any {
+	ack := map[string]any{}
+	object, _ := value.(map[string]any)
+	for key, item := range object {
+		switch v := item.(type) {
+		case string:
+			if !isID(key) {
+				v = clip(v, 64)
+			}
+			ack[key] = v
+		case json.Number, bool:
+			ack[key] = v
+		case map[string]any:
+			if id, ok := v["id"].(string); ok {
+				ack[key] = map[string]any{"id": id}
+			}
+		}
+	}
+	return ack
 }
 
 func stringProp(desc string) map[string]any {
@@ -451,7 +540,8 @@ var catalog = []catalogTool{
 		desc: "Starts a new session with its own worktree and sends it the prompt. It returns as soon as the session exists; " +
 			"call session_wait, then session_read, to get the result. The new session knows only the prompt: write a complete brief. " +
 			"Pass requestId, so that a retry of this call does not start a second session. " +
-			"The project, agent and model default to this session's project and that project's settings.",
+			"The project, agent and model default to this session's project and that project's settings. " +
+			"Inside a bot's session, which has no project, it starts one of the bot's workers; leave projectId out there.",
 		props: map[string]any{
 			"prompt":      stringProp("The task, as a complete brief."),
 			"projectId":   stringProp("Project id. Defaults to this session's project."),

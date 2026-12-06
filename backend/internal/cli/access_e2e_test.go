@@ -246,7 +246,7 @@ func TestSessionWaitExitCodes(t *testing.T) {
 		}
 		state := sequence[min(polls[id], len(sequence)-1)]
 		polls[id]++
-		session := map[string]any{"id": id, "status": "working", "createdAt": created, "activity": map[string]any{"state": state}}
+		session := map[string]any{"id": id, "url": "https://orchestrator.inc/open/session/p/" + id, "status": "working", "createdAt": created, "activity": map[string]any{"state": state}}
 		switch {
 		case id == "broken":
 			session["provisionState"] = "failed"
@@ -295,11 +295,11 @@ func TestSessionWaitExitCodes(t *testing.T) {
 	}
 	clock = created.Add(time.Hour)
 	if out, _, err = executeCLI(t, deps(), "session", "wait", "api-3", "--timeout", "3s", "--interval", "1h", "--json"); ExitCode(err) != exitTimedOut ||
-		json.Unmarshal([]byte(out), &result) != nil || !result.TimedOut || result.WaitedSeconds != 3 {
+		json.Unmarshal([]byte(out), &result) != nil || !result.TimedOut || result.WaitedSeconds != 3 || result.URL != "https://orchestrator.inc/open/session/p/api-3" {
 		t.Errorf("an interval above the timeout must not outlast it: exit %d, out %s", ExitCode(err), out)
 	}
 	if out, _, err = executeCLI(t, deps(), "session", "wait", "api-3", "api-4", "--timeout", "6s", "--json"); ExitCode(err) != exitTimedOut ||
-		json.Unmarshal([]byte(out), &result) != nil || result.SessionID != "api-3, api-4" {
+		json.Unmarshal([]byte(out), &result) != nil || result.SessionID != "api-3, api-4" || strings.Contains(out, `"url"`) {
 		t.Errorf("a timeout on two sessions must name both: exit %d, out %s", ExitCode(err), out)
 	}
 	if out, _, err = executeCLI(t, deps(), "session", "wait", "broken"); ExitCode(err) != 1 || !strings.Contains(out, "broken: failed") {
@@ -489,7 +489,7 @@ func TestMalformedTokenIsRefusedBeforeAnyRequest(t *testing.T) {
 }
 
 func TestCallGivesSetupActionsNoClientTimeout(t *testing.T) {
-	for action, want := range map[string]time.Duration{"session.spawn": 0, "orchestrator.spawn": 0, "session.restore": 0, "session.send": commandTimeout, "project.list": commandTimeout} {
+	for action, want := range map[string]time.Duration{"session.spawn": 0, "orchestrator.spawn": 0, "orchestrator.delegate": 0, "session.restore": 0, "session.send": commandTimeout, "project.list": commandTimeout} {
 		if got := callTimeout(action); got != want {
 			t.Errorf("%s: client timeout %s, want %s", action, got, want)
 		}

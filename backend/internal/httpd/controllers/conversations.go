@@ -3,7 +3,6 @@ package controllers
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -837,7 +837,8 @@ type chatPermissionModesLister interface {
 }
 
 // chatPermissionModes lists the modes each asked agent runs a chat in, so a
-// picker can show the one a switch starts it in. Agents with no chat are left out.
+// picker can show the one a switch starts it in. Agents with no chat are left
+// out; one whose Chat check failed is named in Unavailable with the reason.
 func (c *ConversationsController) chatPermissionModes(w http.ResponseWriter, r *http.Request) {
 	lister, ok := c.Svc.(chatPermissionModesLister)
 	if c.Svc == nil || !ok {
@@ -847,6 +848,9 @@ func (c *ConversationsController) chatPermissionModes(w http.ResponseWriter, r *
 	response := ChatPermissionModesResponse{Agents: []ChatAgentPermissionModes{}}
 	for _, harness := range queryHarnesses(r) {
 		modes, err := lister.PermissionModes(r.Context(), harness)
+		if err != nil && !errors.Is(err, ports.ErrChatUnsupported) && r.Context().Err() == nil {
+			response.Unavailable = append(response.Unavailable, UnavailableChatAgent{Agent: string(harness), Reason: err.Error()})
+		}
 		if err != nil || len(modes) == 0 {
 			continue
 		}
@@ -1072,7 +1076,7 @@ func optionalPositiveInt64(raw string) (int64, error) {
 	}
 	value, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || value < 1 {
-		return 0, fmt.Errorf("beforeSequence must be a positive integer")
+		return 0, errors.Errorf("beforeSequence must be a positive integer")
 	}
 	return value, nil
 }
@@ -1086,10 +1090,18 @@ func (c *ConversationsController) send(w http.ResponseWriter, r *http.Request) {
 	if !decodeConversationBody(w, r, &req) {
 		return
 	}
+	_, token := relayed(r, "")
+	if token && strings.TrimSpace(req.Text) == "" {
+		req.Text = ""
+	}
 	message, invalid := chatUserMessage(req, chi.URLParam(r, "sessionId"))
 	if invalid != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", invalid.code, invalid.message, nil)
 		return
+	}
+	if token {
+		message.Text, _ = relayed(r, message.Text)
+		message.Origin = domain.MessageOriginAutomation
 	}
 	turn, err := c.Svc.Send(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), message)
 	if err != nil {
@@ -1558,6 +1570,19 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	}
 }
 
+// releasedTurnAnchor places a turn a provider switch released from a held queue just
+// after the switch row: after + rank/(rank+1), below the next row and in queue order.
+// It reads only the turn, because a history page carries only the turns with rows in
+// it, and a turn must sort the same on every page.
+func releasedTurnAnchor(turn domain.ConversationTurn) *float64 {
+	if turn.ReleasedAfterSequence <= 0 || turn.ReleasedRank <= 0 {
+		return nil
+	}
+	rank := float64(turn.ReleasedRank)
+	anchor := float64(turn.ReleasedAfterSequence) + rank/(rank+1)
+	return &anchor
+}
+
 // conversationSnapshotResponse maps the service snapshot onto the wire shape.
 // Items arrive already ordered by sequence, so nothing is re-sorted here.
 func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotResponse {
@@ -1599,6 +1624,7 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 			State:           string(turn.State),
 			ProviderTurnID:  turn.ProviderTurnID,
 			RetryOfTurnID:   turn.RetryOfTurnID,
+			AnchorSequence:  releasedTurnAnchor(turn),
 			HasRetryAttempt: turn.HasRetryAttempt,
 			HasHumanPrompt:  turn.HasHumanPrompt,
 			HasEventPrompt:  turn.HasEventPrompt,
@@ -1826,6 +1852,7 @@ func turnPlanPayload(plan *domain.ConversationPlan) *ConversationPlanResponse {
 		out.Steps = append(out.Steps, ConversationPlanStepResponse{
 			Text:   step.Text,
 			Status: string(step.Status),
+			Worked: step.Worked,
 		})
 	}
 	return out

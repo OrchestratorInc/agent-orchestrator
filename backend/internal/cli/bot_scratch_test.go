@@ -11,14 +11,15 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
-// Inside a bot's session, `ao spawn` without --repo starts a scratch worker
-// for the bot: no project is resolved and no repo is named.
-func TestSpawnInsideABotWithoutRepoStartsAScratchWorker(t *testing.T) {
+// Inside a bot's session, `ao spawn` starts the bot's worker: no project is
+// resolved and no repo is named. The daemon gives it every one of the bot's
+// repos, or a scratch folder when the bot has none.
+func TestSpawnInsideABotStartsABotWorker(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "home-1")
 	t.Setenv(sessionenv.EnvBotID, "bot-1")
 	t.Setenv("AO_PROJECT_ID", "")
 	var requests []string
-	var req spawnRequest
+	var req map[string]any
 	botDaemon(t, &requests, func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/sessions" {
 			return false
@@ -33,21 +34,25 @@ func TestSpawnInsideABotWithoutRepoStartsAScratchWorker(t *testing.T) {
 	out, stderr, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
 		"spawn", "--name", "Research", "--prompt", "Compare the three queue libraries")
 	if err != nil {
-		t.Fatalf("scratch spawn: %v stderr=%s", err, stderr)
+		t.Fatalf("bot worker spawn: %v stderr=%s", err, stderr)
 	}
 	if want := []string{"POST /api/v1/sessions"}; !reflect.DeepEqual(requests, want) {
 		t.Fatalf("requests = %v, want %v", requests, want)
 	}
-	if req.ParentSessionID != "home-1" || len(req.Repos) != 0 || req.Kind != "worker" ||
-		req.ProjectID != "" || req.Harness != "" || req.Async || req.Prompt != "Compare the three queue libraries" {
+	if req["parentSessionId"] != "home-1" || req["kind"] != "worker" || req["prompt"] != "Compare the three queue libraries" {
 		t.Fatalf("spawn request = %#v", req)
+	}
+	for _, key := range []string{"repos", "projectId", "harness", "async"} {
+		if _, ok := req[key]; ok {
+			t.Fatalf("spawn request has %q: %#v", key, req)
+		}
 	}
 	if !strings.Contains(out, "spawned session w-1") {
 		t.Fatalf("output = %q", out)
 	}
 }
 
-func TestSpawnInsideABotScratchUsageErrors(t *testing.T) {
+func TestSpawnInsideABotUsageErrors(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "home-1")
 	t.Setenv(sessionenv.EnvBotID, "bot-1")
 	t.Setenv("AO_PROJECT_ID", "")
@@ -57,9 +62,8 @@ func TestSpawnInsideABotScratchUsageErrors(t *testing.T) {
 		want string
 	}{
 		{"orchestrator", []string{"--kind", "orchestrator"}, "a bot's session starts worker sessions only"},
-		{"with branch", []string{"--branch", "feat/x"}, "a scratch worker has no repo"},
-		{"with base", []string{"--base", "main"}, "a scratch worker has no repo"},
-		{"with issue", []string{"--issue", "12"}, "a scratch worker has no repo"},
+		{"with branch", []string{"--branch", "feat/x"}, "a bot's worker does not support --branch or --issue"},
+		{"with issue", []string{"--issue", "12"}, "a bot's worker does not support --branch or --issue"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,7 +82,7 @@ func TestSpawnInsideABotScratchUsageErrors(t *testing.T) {
 }
 
 // --standalone inside a bot's session keeps its usual meaning: no bot route.
-func TestSpawnInsideABotWithStandaloneIsNotAScratchWorker(t *testing.T) {
+func TestSpawnInsideABotWithStandaloneIsNotABotWorker(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "home-1")
 	t.Setenv(sessionenv.EnvBotID, "bot-1")
 	t.Setenv("AO_PROJECT_ID", "")

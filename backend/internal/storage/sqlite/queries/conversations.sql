@@ -1313,6 +1313,21 @@ WHERE conversations.id = sqlc.arg(conversation_id)
 UPDATE conversations SET queue_held_turn_id = NULL
 WHERE id = ? AND queue_held_turn_id IS NOT NULL;
 
+-- name: MarkQueuedTurnsReleasedAfter :exec
+-- A provider switch that keeps the queue: the queued turns run on the new agent,
+-- after the switch row at sequence, though their prompts were recorded before it.
+-- Each also gets its place in that queue (1 = first), in the order the queue runs.
+UPDATE conversation_turns SET released_after_sequence = sqlc.arg(sequence),
+    released_rank = (
+        SELECT COUNT(*) FROM conversation_turns AS earlier
+        WHERE earlier.conversation_id = conversation_turns.conversation_id
+          AND earlier.state = 'queued' AND earlier.rolled_back_at IS NULL
+          AND (earlier.requested_at < conversation_turns.requested_at
+               OR (earlier.requested_at = conversation_turns.requested_at AND earlier.rowid <= conversation_turns.rowid))
+    )
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued' AND conversation_turns.rolled_back_at IS NULL;
+
 -- name: ReleaseConversationQueueHeldByTurn :exec
 UPDATE conversations SET queue_held_turn_id = NULL
 WHERE id = sqlc.arg(conversation_id) AND queue_held_turn_id = sqlc.arg(turn_id);
@@ -1392,7 +1407,8 @@ SELECT conversation_turns.id,
        conversation_messages.client_message_id,
        conversation_messages.origin,
        conversation_messages.authored_by_user,
-       conversation_messages.delivery_content_json
+       conversation_messages.delivery_content_json,
+       conversation_messages.sender_display_name
 FROM conversation_turns
 JOIN conversation_messages
     ON conversation_messages.turn_id = conversation_turns.id
@@ -1547,6 +1563,27 @@ WHERE id = ?
   AND conversation_id = ?
   AND state = 'queued'
   AND promotion_started_at IS NULL;
+
+-- name: RerankReleasedQueuedTurns :exec
+-- After a reorder, renumber the queued turns a provider switch released so they show in
+-- the order they now run: after every sibling that already left the queue (dispatched or
+-- cancelled), then by their new place in it.
+UPDATE conversation_turns SET released_rank = (
+        SELECT COALESCE(MAX(gone.released_rank), 0) FROM conversation_turns AS gone
+        WHERE gone.conversation_id = conversation_turns.conversation_id
+          AND gone.released_after_sequence = conversation_turns.released_after_sequence
+          AND (gone.state <> 'queued' OR gone.rolled_back_at IS NOT NULL)
+    ) + (
+        SELECT COUNT(*) FROM conversation_turns AS earlier
+        WHERE earlier.conversation_id = conversation_turns.conversation_id
+          AND earlier.released_after_sequence = conversation_turns.released_after_sequence
+          AND earlier.state = 'queued' AND earlier.rolled_back_at IS NULL
+          AND (earlier.requested_at < conversation_turns.requested_at
+               OR (earlier.requested_at = conversation_turns.requested_at AND earlier.rowid <= conversation_turns.rowid))
+    )
+WHERE conversation_turns.conversation_id = sqlc.arg(conversation_id)
+  AND conversation_turns.state = 'queued' AND conversation_turns.rolled_back_at IS NULL
+  AND conversation_turns.released_after_sequence IS NOT NULL;
 
 -- name: InsertConversationMessage :exec
 INSERT INTO conversation_messages (
@@ -2460,3 +2497,16 @@ WHERE member.conversation_id = sqlc.arg(conversation_id)
         AND loaded.promoted_to_turn_id IS NOT NULL
         AND loaded.batch_delivery_kind != ''
   );
+
+-- name: SelectAssistantMessageTextsForTurn :many
+-- The texts of a turn's assistant messages, newest first, used as a fallback
+-- failure detail when the turn's error_message is empty (e.g. the reviewer
+-- settled as completed without submitting a review). Newer messages can be
+-- blank or whitespace-only, so the caller picks the first one that is still
+-- usable after sanitizing and folding.
+SELECT text FROM conversation_messages
+WHERE turn_id = sqlc.arg(turn_id)
+  AND role = 'assistant'
+  AND text != ''
+ORDER BY sequence DESC
+LIMIT 10;
