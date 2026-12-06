@@ -20,34 +20,35 @@ func resumeMarked(t *testing.T, m *Manager, id domain.SessionID) bool {
 }
 
 // Only an agent stopped mid-turn is resumed after the next launch: one that
-// had finished its turn or was waiting on a person stays as it was left.
+// had finished its turn or was waiting on a person stays as it was left, and
+// loses a marker an earlier quit left behind. One session per manager: the
+// quit stops sessions concurrently and the fakes are not synchronized.
 func TestStopAgentsForQuitMarksOnlyMidTurnSessionsForResume(t *testing.T) {
-	manager, store, runtime, _ := newManager()
-	manager.dataDir = t.TempDir()
-	for id, state := range map[domain.SessionID]domain.ActivityState{
-		"mer-active": domain.ActivityActive, "mer-idle": domain.ActivityIdle, "mer-asking": domain.ActivityWaitingInput,
+	for state, want := range map[domain.ActivityState]bool{
+		domain.ActivityActive: true, domain.ActivityIdle: false, domain.ActivityWaitingInput: false,
 	} {
-		handle := "tmux-" + string(id)
-		store.sessions[id] = domain.SessionRecord{
-			ID: id, ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
-			Activity: domain.Activity{State: state},
-			Metadata: domain.SessionMetadata{WorkspacePath: "/ws/" + string(id), RuntimeHandleID: handle, RuntimeLaunchID: "launch-current"},
-		}
-		if runtime.aliveByHandle == nil {
-			runtime.aliveByHandle = map[string]bool{}
-		}
-		runtime.aliveByHandle[handle] = true
-	}
-	manager.SetShellTerminalCloser(&fakeShellTerminalCloser{})
+		t.Run(string(state), func(t *testing.T) {
+			manager, store, runtime, _ := newManager()
+			manager.dataDir = t.TempDir()
+			store.sessions["mer-1"] = domain.SessionRecord{
+				ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+				Activity: domain.Activity{State: state},
+				Metadata: domain.SessionMetadata{WorkspacePath: "/ws/mer-1", RuntimeHandleID: "tmux-mer-1", RuntimeLaunchID: "launch-current"},
+			}
+			runtime.aliveByHandle = map[string]bool{"tmux-mer-1": true}
+			manager.SetShellTerminalCloser(&fakeShellTerminalCloser{})
+			// An earlier quit's marker.
+			if err := manager.noteResumeAfterQuit("mer-1"); err != nil {
+				t.Fatal(err)
+			}
 
-	if err := manager.StopAgentsForQuit(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if !resumeMarked(t, manager, "mer-active") {
-		t.Fatal("the session stopped mid-turn was not recorded for resume")
-	}
-	if resumeMarked(t, manager, "mer-idle") || resumeMarked(t, manager, "mer-asking") {
-		t.Fatal("a session that was not mid-turn was recorded for resume")
+			if err := manager.StopAgentsForQuit(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := resumeMarked(t, manager, "mer-1"); got != want {
+				t.Fatalf("recorded for resume = %v, want %v", got, want)
+			}
+		})
 	}
 }
 
@@ -133,5 +134,43 @@ func TestResumeAfterQuitDropsAStaleMarker(t *testing.T) {
 	}
 	if resumeMarked(t, m, "mer-1") || st.sessions["mer-1"].Activity.State != domain.ActivityExited {
 		t.Fatalf("stale marker resumed the session: %+v", st.sessions["mer-1"].Activity)
+	}
+}
+
+// The ask is owed to the launch the sweep started, and only until a person
+// prompts the session: one who did since, or who started the agent
+// themselves, has taken it over.
+func TestResumeAfterQuitDoesNotAskOnceAPersonHasTheSession(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, m *Manager, st *fakeStore){
+		"prompted since the sweep started it": func(t *testing.T, m *Manager, st *fakeStore) {
+			if err := m.ResumeAfterQuit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			rec := st.sessions["mer-1"]
+			rec.Metadata.LatestUserPromptAt = m.clock().Add(time.Second)
+			st.sessions["mer-1"] = rec
+		},
+		"started by a person": func(t *testing.T, m *Manager, st *fakeStore) {
+			rec := st.sessions["mer-1"]
+			rec.Activity.State = domain.ActivityIdle
+			st.sessions["mer-1"] = rec
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+			agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+			messenger := &fakeMessenger{}
+			m, st, _ := newExitedResumeManagerWith(t, runtime, agent, messenger)
+			if err := m.noteResumeAfterQuit("mer-1"); err != nil {
+				t.Fatal(err)
+			}
+			setup(t, m, st)
+			if err := m.ResumeAfterQuit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if len(messenger.msgs) != 0 || resumeMarked(t, m, "mer-1") {
+				t.Fatalf("asked anyway: msgs=%q marker=%v", messenger.msgs, resumeMarked(t, m, "mer-1"))
+			}
+		})
 	}
 }
