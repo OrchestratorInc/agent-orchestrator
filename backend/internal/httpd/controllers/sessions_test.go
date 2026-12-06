@@ -6173,3 +6173,15 @@ func TestSessionsAPI_FileReadsKeepBoundarySpacesInPath(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionsAPI_FileRevisionKeepsBoundarySpacesInPath(t *testing.T) {
+	svc := newFakeSessionService()
+	srv := newSessionTestServer(t, svc)
+	body, status, _ := doRequest(t, srv, http.MethodGet, "/api/v1/sessions/ao-1/workspace/file/revision?side=after&path="+url.QueryEscape("notes.txt "), "")
+	if status != http.StatusOK {
+		t.Fatalf("GET revision = %d; body=%s", status, body)
+	}
+	if svc.workspaceRevisionPath != "notes.txt " {
+		t.Fatalf("revision read %q, want %q", svc.workspaceRevisionPath, "notes.txt ")
+	}
+}

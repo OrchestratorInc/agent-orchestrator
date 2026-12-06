@@ -1584,8 +1584,8 @@ func (c *SessionsController) getPRFileRevision(w http.ResponseWriter, r *http.Re
 		return
 	}
 	query := r.URL.Query()
-	relPath := strings.TrimSpace(query.Get("path"))
-	if relPath == "" {
+	relPath := query.Get("path")
+	if strings.TrimSpace(relPath) == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_PATH_REQUIRED", "path is required", nil)
 		return
 	}
@@ -1641,8 +1641,8 @@ func (c *SessionsController) getWorkspaceFileRevision(w http.ResponseWriter, r *
 		return
 	}
 	query := r.URL.Query()
-	relPath := strings.TrimSpace(query.Get("path"))
-	if relPath == "" {
+	relPath := query.Get("path")
+	if strings.TrimSpace(relPath) == "" {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "WORKSPACE_PATH_REQUIRED", "path is required", nil)
 		return
 	}
