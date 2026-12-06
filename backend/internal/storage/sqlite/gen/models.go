@@ -195,6 +195,8 @@ type AppSetting struct {
 	LimitHistory         bool
 	CommitAttribution    bool
 	SkillSharing         bool
+	BotsExperience       bool
+	Canvas               bool
 }
 
 type Automation struct {
@@ -222,6 +224,7 @@ type Automation struct {
 	HookSignatureHeader string
 	HookFilters         string
 	HookDedupeKey       string
+	ContinueSession     bool
 }
 
 type AutomationRun struct {
@@ -240,6 +243,7 @@ type AutomationRun struct {
 	UpdatedAt      time.Time
 	Prompt         sql.NullString
 	DedupeKey      sql.NullString
+	Manual         bool
 }
 
 type AwakeState struct {
@@ -252,7 +256,6 @@ type Bot struct {
 	OwnerID       string
 	Name          string
 	Color         string
-	Objective     string
 	Settings      string
 	Runtime       domain.BotRuntime
 	HomeSessionID *domain.SessionID
@@ -493,17 +496,8 @@ type ConversationTurn struct {
 	BatchDeliveryKind     string
 	BatchDeliverySteerID  string
 	ArtifactsJson         string
-}
-
-type Cue struct {
-	ID        domain.CueID
-	ProjectID domain.ProjectID
-	Name      string
-	Type      domain.CueType
-	Command   string
-	Prompt    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ReleasedAfterSequence sql.NullInt64
+	ReleasedRank          sql.NullInt64
 }
 
 type DeletedSessionAccountUsage struct {
@@ -897,7 +891,6 @@ type Session struct {
 	MovedTo                          string
 	MoveConversationPlaced           int64
 	MoveStarted                      string
-	ProvisionErrorID                 string
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
@@ -936,6 +929,12 @@ type SessionArtifactVersion struct {
 	Source       string
 	Harness      string
 	RestoredFrom int64
+}
+
+type SessionBotRepo struct {
+	SessionID domain.SessionID
+	BotRepoID domain.BotRepoID
+	Position  int64
 }
 
 type SessionCleanupFact struct {
@@ -1108,6 +1107,11 @@ type TelemetryLifetimeSession struct {
 type TelemetryLifetimeWorkSession struct {
 	Singleton int64
 	Count     int64
+}
+
+type TelemetrySessionStateRollup struct {
+	Singleton int64
+	State     string
 }
 
 type TimestampRepairControl struct {
