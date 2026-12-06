@@ -1049,6 +1049,7 @@ type SessionTerminalTurn struct {
 	AgentResponse   string
 	RequestedAt     time.Time
 	RespondedAt     sql.NullTime
+	TurnError       string
 }
 
 type SessionVersionMove struct {

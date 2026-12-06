@@ -160,3 +160,59 @@ func TestTerminalTurnStopsGrowingPastItsCap(t *testing.T) {
 		t.Fatalf("turns = %d, %v; want the first two joined and the third on its own", len(turns), err)
 	}
 }
+
+// A failed turn keeps the agent's error until a newer turn starts; an answered
+// or still-open newest turn reads no error.
+func TestTerminalTurnFailureKeepsTheErrorOfTheNewestTurn(t *testing.T) {
+	s, session := newTerminalTurnSession(t, "turn-errors")
+	ctx := context.Background()
+	at := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
+	latest := func() string {
+		t.Helper()
+		got, err := s.LatestTerminalTurnError(ctx, session.ID)
+		if err != nil {
+			t.Fatalf("latest terminal turn error: %v", err)
+		}
+		return got
+	}
+	request := func(text string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		if err := s.RecordTerminalTurnRequest(ctx, domain.TerminalTurn{
+			SessionID: session.ID, Harness: domain.HarnessClaudeCode, UserRequest: text, RequestedAt: at,
+		}); err != nil {
+			t.Fatalf("record request: %v", err)
+		}
+	}
+	if got := latest(); got != "" {
+		t.Fatalf("no turns: error = %q, want none", got)
+	}
+	request("say ok")
+	if err := s.RecordTerminalTurnFailure(ctx, session.ID, " model_not_found: no such model ", at.Add(time.Second)); err != nil {
+		t.Fatalf("record failure: %v", err)
+	}
+	if got := latest(); got != "model_not_found: no such model" {
+		t.Fatalf("after the failure: error = %q", got)
+	}
+	turns, err := s.ListTerminalTurns(ctx, session.ID)
+	if err != nil || len(turns) != 1 || turns[0].AgentResponse != "" {
+		t.Fatalf("turns = %+v, %v; want one unanswered turn", turns, err)
+	}
+	request("say ok again")
+	if got := latest(); got != "" {
+		t.Fatalf("a newer open turn: error = %q, want none", got)
+	}
+	if err := s.RecordTerminalTurnResponse(ctx, session.ID, "ok", at.Add(time.Second)); err != nil {
+		t.Fatalf("record response: %v", err)
+	}
+	if got := latest(); got != "" {
+		t.Fatalf("an answered newest turn: error = %q, want none", got)
+	}
+	// A failure with no open turn changes nothing.
+	if err := s.RecordTerminalTurnFailure(ctx, session.ID, "late failure", at.Add(2*time.Second)); err != nil {
+		t.Fatalf("record late failure: %v", err)
+	}
+	if got := latest(); got != "" {
+		t.Fatalf("a failure with no open turn: error = %q, want none", got)
+	}
+}

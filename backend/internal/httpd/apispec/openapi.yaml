@@ -26532,6 +26532,12 @@ components:
           type:
           - "null"
           - string
+        lastTerminalTurnError:
+          description: 'Error a Terminal UI session''s latest turn ended on, as the
+            agent reported it (for example an unknown model); absent once a newer
+            turn starts. Set on a single-session read only. Best effort: its absence
+            does not prove the latest turn succeeded.'
+          type: string
         lastTurnError:
           description: 'Error of the session''s latest Chat turn when that turn failed;
             absent once a newer turn starts. Best effort: also absent when the turn
@@ -33262,6 +33268,11 @@ components:
         transcriptPath:
           description: Read-only provider-native transcript path exposed by the hook.
           maxLength: 4096
+          type: string
+        turnError:
+          description: The provider's error on a failed turn (a stop-failure event),
+            kept for terminal turn history only.
+          maxLength: 16384
           type: string
         turnUserRequest:
           description: The user's request for the turn, kept for terminal turn history

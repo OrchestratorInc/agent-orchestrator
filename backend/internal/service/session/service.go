@@ -2579,7 +2579,34 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	}
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
 	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionID{rec.ID})[rec.ID]
+	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
+		sess.LastTerminalTurnError = s.latestTerminalTurnError(ctx, rec.ID)
+	}
 	return sess, nil
+}
+
+// terminalTurnErrorReader is the optional store read behind
+// LastTerminalTurnError.
+type terminalTurnErrorReader interface {
+	LatestTerminalTurnError(ctx context.Context, id domain.SessionID) (string, error)
+}
+
+// latestTerminalTurnError is the error a terminal session's newest turn ended
+// on. Like LastTurnError it only annotates the read model: a failed read
+// leaves it empty.
+func (s *Service) latestTerminalTurnError(ctx context.Context, id domain.SessionID) string {
+	reader, ok := s.store.(terminalTurnErrorReader)
+	if !ok {
+		return ""
+	}
+	turnError, err := reader.LatestTerminalTurnError(ctx, id)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("latest terminal turn error", "session", id, "err", err)
+		}
+		return ""
+	}
+	return turnError
 }
 
 // failedLatestTurnLister is the optional store read behind LastTurnError.

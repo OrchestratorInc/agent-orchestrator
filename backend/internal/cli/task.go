@@ -1106,6 +1106,10 @@ type taskSession struct {
 	IsTerminated   bool      `json:"isTerminated"`
 	ProvisionState string    `json:"provisionState"`
 	ProvisionError string    `json:"provisionError"`
+	// LastTerminalTurnError is the error a terminal session's newest turn
+	// ended on, as the agent reported it ("model_not_found: ..."). An older
+	// daemon does not send it.
+	LastTerminalTurnError string `json:"lastTerminalTurnError"`
 	// Status is the daemon's derived status; "no_signal" marks a terminal
 	// session whose agent has reported no activity since it started.
 	Status   string `json:"status"`
@@ -2133,6 +2137,8 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		res.Fix = c.signInFix(ctx, sess.Harness)
 	case "provider_key_missing":
 		res.Fix = fmt.Sprintf("set up the API key that %s needs in the Orchestrator app's Agent Harnesses settings, then retry", sess.Harness)
+	case "model_not_found":
+		res.Fix = switchModelFix(id.session, sess.Harness, c.usableModels(ctx, sess, sess.Model))
 	}
 	if res.Status == taskStatusFailed {
 		if model, ok := codexagent.ParseUnavailableModel(res.Reason); ok {
@@ -2892,7 +2898,11 @@ func evaluateTerminalHistory(sess taskSession, hist *taskTerminalHistory, id tas
 	switch terminalTurnStop(sess, turn, now) {
 	case terminalStopSettled:
 		// The agent is back at its prompt and the turn recorded no reply: it
-		// ended on an error (a usage limit, a failed request).
+		// ended on an error (a usage limit, a failed request). The daemon
+		// keeps the error the agent reported for the session's newest turn.
+		if turnError := strings.TrimSpace(sess.LastTerminalTurnError); turnError != "" && hist.newerTurns(idx) == 0 {
+			return terminalTurnFailed(sess, turnError)
+		}
 		return terminalTurnEndedWithoutReply(sess, "the agent stopped without replying to the task (terminal session); its turn likely ended on an error such as a usage limit or a failed request. It was submitted, so do not start it again")
 	case terminalStopSettling:
 		// Either the reply is still being recorded or the turn failed. Not
@@ -2913,6 +2923,23 @@ func terminalTurnEndedWithoutReply(sess taskSession, reason string) taskEvaluati
 		reason: reason,
 		fix:    fmt.Sprintf("check the session with `ao session get %s` or open it in the Orchestrator app, then resolve the error there", sess.ID),
 	}
+}
+
+// terminalTurnFailed is the result for a terminal task whose turn ended on
+// an error the agent reported. A model the agent cannot use never ran the
+// brief, so the task failed and the fix moves the session to another model;
+// any other error (a usage limit mid-turn) may have come after the agent
+// acted, so a person still has to look.
+func terminalTurnFailed(sess taskSession, turnError string) taskEvaluation {
+	if code, message, ok := strings.Cut(turnError, ": "); ok && code == "model_not_found" {
+		reason := fmt.Sprintf("the agent could not use its model %s and did not run the task (terminal session): %s", sess.Model, message)
+		if strings.TrimSpace(sess.Model) == "" {
+			reason = "the agent could not use its model and did not run the task (terminal session): " + message
+		}
+		return taskEvaluation{status: taskStatusFailed, reason: reason, failureCode: "model_not_found"}
+	}
+	eval := terminalTurnEndedWithoutReply(sess, fmt.Sprintf("the agent's turn on the task ended on an error (terminal session): %s. It was submitted, so do not start it again", turnError))
+	return eval
 }
 
 type terminalStop int
@@ -3178,6 +3205,17 @@ func unavailableModelResult(model, session string, usable []string) (reason, fix
 	}
 	fix = fmt.Sprintf("switch this session to a model this account can use with `ao session switch %s --model %s`, %s", session, usable[0], resend)
 	return reason, fix
+}
+
+// switchModelFix moves a session whose agent refused its model to one the
+// account can use, then resends the brief: a new task would start on the same
+// model. usable names the models the agent lists, best first.
+func switchModelFix(session, agent string, usable []string) string {
+	resend := fmt.Sprintf("then send the brief again with `ao send --session %s --message \"<brief>\"`", session)
+	if len(usable) == 0 {
+		return fmt.Sprintf("switch this session to a model this account can use with `ao session switch %s --model <model>` (`ao agent models %s` lists them), %s", session, agent, resend)
+	}
+	return fmt.Sprintf("switch this session to a model this account can use with `ao session switch %s --model %s` (`ao agent models %s` lists them), %s", session, usable[0], agent, resend)
 }
 
 // usableModels reads the models the session's agent can start a session on

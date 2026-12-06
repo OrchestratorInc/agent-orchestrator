@@ -174,8 +174,13 @@ If a terminal agent's turn records no reply and the agent has been back at its
 prompt for about 20 seconds, the task reads `needs_input` (exit `3`): the turn
 most likely ended on an error, such as a usage limit or a failed request, that
 the agent shows only in its own session. Until then the task reads `starting`,
-so a wait does not report it as started. Open that session (`fix` names it),
-resolve the error there, and do not start the task again. The task keeps
+so a wait does not report it as started. When the agent reported the error
+(Claude Code does), `reason` quotes it. A model the agent can't use means the
+brief never ran: the task reads `failed` (exit `1`), and `fix` names
+`ao session switch <id> --model <model>` (`ao agent models <agent>` lists the
+models) and the `ao send` that resends the brief. For any other error, open
+that session (`fix` names it), resolve the error there, and do not start the
+task again. The task keeps
 reading `needs_input` after the session records later work (for example a
 "continue" typed after the error): that later turn is not proof the task was
 done, so check the session and decide.

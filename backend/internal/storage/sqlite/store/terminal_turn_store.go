@@ -55,6 +55,31 @@ func (s *Store) RecordTerminalTurnResponse(ctx context.Context, id domain.Sessio
 	return nil
 }
 
+// RecordTerminalTurnFailure closes the session's newest turn unanswered with
+// the provider's error. A failure with no open turn has nothing to close and
+// is ignored.
+func (s *Store) RecordTerminalTurnFailure(ctx context.Context, id domain.SessionID, turnError string, at time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.FailTerminalTurn(ctx, gen.FailTerminalTurnParams{
+		TurnError: strings.TrimSpace(turnError), RespondedAt: sql.NullTime{Time: at, Valid: true}, SessionID: string(id),
+	}); err != nil {
+		return fmt.Errorf("record terminal turn failure: %w", err)
+	}
+	return nil
+}
+
+// LatestTerminalTurnError returns the error the session's newest terminal turn
+// ended on: ” when that turn answered, is still open, or failed without a
+// reported error, and when the session has no terminal turns.
+func (s *Store) LatestTerminalTurnError(ctx context.Context, id domain.SessionID) (string, error) {
+	turnError, err := s.qr.LatestTerminalTurnError(ctx, string(id))
+	if err != nil {
+		return "", fmt.Errorf("latest terminal turn error: %w", err)
+	}
+	return turnError, nil
+}
+
 // ListTerminalTurns returns a session's stored terminal turns, oldest first.
 func (s *Store) ListTerminalTurns(ctx context.Context, id domain.SessionID) ([]domain.HandoffTurn, error) {
 	rows, err := s.qr.ListTerminalTurns(ctx, string(id))

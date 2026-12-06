@@ -82,6 +82,26 @@ func (q *Queries) DeleteTerminalTurnsForThread(ctx context.Context, arg DeleteTe
 	return err
 }
 
+const failTerminalTurn = `-- name: FailTerminalTurn :exec
+UPDATE session_terminal_turns
+SET agent_response = '', turn_error = ?1, responded_at = ?2
+WHERE session_terminal_turns.id = (SELECT MAX(t.id) FROM session_terminal_turns AS t WHERE t.session_id = ?3)
+  AND session_terminal_turns.responded_at IS NULL
+`
+
+type FailTerminalTurnParams struct {
+	TurnError   string
+	RespondedAt sql.NullTime
+	SessionID   string
+}
+
+// Closes the session's newest turn unanswered with the provider's error. A
+// failure with no open turn changes nothing.
+func (q *Queries) FailTerminalTurn(ctx context.Context, arg FailTerminalTurnParams) error {
+	_, err := q.db.ExecContext(ctx, failTerminalTurn, arg.TurnError, arg.RespondedAt, arg.SessionID)
+	return err
+}
+
 const insertTerminalTurn = `-- name: InsertTerminalTurn :exec
 INSERT INTO session_terminal_turns (session_id, harness, native_session_id, user_request, requested_at)
 VALUES (?1, ?2, ?3, ?4, ?5)
@@ -104,6 +124,19 @@ func (q *Queries) InsertTerminalTurn(ctx context.Context, arg InsertTerminalTurn
 		arg.RequestedAt,
 	)
 	return err
+}
+
+const latestTerminalTurnError = `-- name: LatestTerminalTurnError :one
+SELECT CAST(COALESCE((SELECT t.turn_error FROM session_terminal_turns AS t WHERE t.session_id = ?1 ORDER BY t.id DESC LIMIT 1), '') AS TEXT) AS turn_error
+`
+
+// The error the session's newest turn ended on, ” when it answered or is
+// still open.
+func (q *Queries) LatestTerminalTurnError(ctx context.Context, sessionID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, latestTerminalTurnError, sessionID)
+	var turn_error string
+	err := row.Scan(&turn_error)
+	return turn_error, err
 }
 
 const listTerminalTurns = `-- name: ListTerminalTurns :many

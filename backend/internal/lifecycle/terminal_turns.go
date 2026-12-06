@@ -16,6 +16,11 @@ type terminalTurnRecorder interface {
 	RecordTerminalTurnResponse(context.Context, domain.SessionID, string, time.Time) error
 }
 
+// terminalTurnFailureRecorder keeps the provider's error on a failed turn.
+type terminalTurnFailureRecorder interface {
+	RecordTerminalTurnFailure(context.Context, domain.SessionID, string, time.Time) error
+}
+
 // recordTerminalTurn keeps AO's own record of a Terminal UI turn: the request
 // from the prompt hook and the agent's final message from the stop hook. Chat
 // turns live in the conversation tables, so the caller records only in terminal
@@ -52,7 +57,11 @@ func (m *Manager) recordTerminalTurn(ctx context.Context, rec domain.SessionReco
 		// without an answer. Closing it unanswered keeps the user's retry from
 		// joining the failed request.
 		if s.SubagentID == "" && !staleTerminalStop(rec, s) {
-			err = recorder.RecordTerminalTurnResponse(ctx, rec.ID, "", at)
+			if failures, ok := m.store.(terminalTurnFailureRecorder); ok && strings.TrimSpace(s.TurnError) != "" {
+				err = failures.RecordTerminalTurnFailure(ctx, rec.ID, s.TurnError, at)
+			} else {
+				err = recorder.RecordTerminalTurnResponse(ctx, rec.ID, "", at)
+			}
 		}
 	}
 	if err != nil {

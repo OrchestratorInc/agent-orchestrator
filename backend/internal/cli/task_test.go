@@ -1813,6 +1813,53 @@ func TestTaskStatusTerminalTaskIgnoresTurnsBeforeTheSend(t *testing.T) {
 	}
 }
 
+// A terminal turn that ended on an error the agent reported names it. A model
+// the agent cannot use never ran the brief, so the task fails with the command
+// that moves the session to another model; any other error still needs a
+// person. An older daemon sends no error and keeps the generic reason.
+func TestTaskStatusTerminalTurnErrorNamesIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		turnError string
+		exit      int
+		status    string
+		reason    []string
+		fix       []string
+	}{
+		"model": {`,"lastTerminalTurnError":"model_not_found: There's an issue with the selected model (claude-nonexistent-9)."`, 1, "failed",
+			[]string{"could not use its model claude-nonexistent-9", "There's an issue with the selected model"},
+			[]string{"ao session switch repo-2 --model claude-haiku-5-5", "ao agent models claude-code", "ao send --session repo-2"}},
+		"usage limit": {`,"lastTerminalTurnError":"rate_limit: You've hit your limit."`, 3, "needs_input",
+			[]string{"ended on an error (terminal session): rate_limit: You've hit your limit.", "do not start it again"},
+			[]string{"ao session get repo-2"}},
+		"older daemon": {``, 3, "needs_input",
+			[]string{"the agent stopped without replying"}, []string{"ao session get repo-2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newTaskDaemon(t)
+			d.set("GET /api/v1/sessions/repo-2", 200, `{"session":{"id":"repo-2","projectId":"repo","harness":"claude-code","model":"claude-nonexistent-9","mode":"tui","provisionState":"ready"`+tc.turnError+`,"activity":{"state":"idle","lastActivityAt":"`+fakeNowRFC3339(-time.Minute)+`"}}}`)
+			d.set("GET /api/v1/sessions/repo-2/history", 200, `{"total":1,"offset":0,"turns":[{"userRequest":"say ok","agentResponse":"","at":"`+fakeNowRFC3339(-2*time.Minute)+`"}]}`)
+			d.set("GET /api/v1/agents/claude-code/models", 200, `{"models":[{"id":"claude-haiku-5-5","label":"Haiku","default":true}]}`)
+			out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-2", "--json")
+			res := decodeTaskResult(t, out)
+			reason, _ := res["reason"].(string)
+			fix, _ := res["fix"].(string)
+			if ExitCode(err) != tc.exit || res["status"] != tc.status {
+				t.Fatalf("exit = %d, result = %v", ExitCode(err), res)
+			}
+			for _, want := range tc.reason {
+				if !strings.Contains(reason, want) {
+					t.Fatalf("reason %q lacks %q", reason, want)
+				}
+			}
+			for _, want := range tc.fix {
+				if !strings.Contains(fix, want) {
+					t.Fatalf("fix %q lacks %q", fix, want)
+				}
+			}
+		})
+	}
+}
+
 // A --worker task on a terminal session reads done after it finishes, and
 // running while its turn is active without a reply.
 func TestTaskStatusTerminalWorkerFromHistory(t *testing.T) {

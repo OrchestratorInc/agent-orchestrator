@@ -329,6 +329,7 @@ var shippedMigrations = map[int64]string{
 	20261205090000000: "20261205090000000_session_state_rollup.sql",
 	20261205071720950: "20261205071720950_turn_released_after_sequence.sql",
 	20261205125655954: "20261205125655954_automation_run_manual.sql",
+	20261206070146105: "20261206070146105_terminal_turn_error.sql",
 }
 
 // burnedVersion reports version numbers that must never be (re)used: they
