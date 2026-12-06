@@ -506,6 +506,7 @@ describe("a shared session's owner-set settings", () => {
 		const saved = new Map<string, string>([
 			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })],
 			["ao.cloud.turnSettings.org.s1.claimedBy", "claude-code"],
+			["ao.cloud.turnSettings.org.s1.claude-code", JSON.stringify({ model: "opus" })],
 		]);
 		storage.getItem = async (key) => saved.get(key) ?? null;
 		storage.setItem = async (key, value) => { saved.set(key, value); };
@@ -515,6 +516,37 @@ describe("a shared session's owner-set settings", () => {
 		expect(chat.settings).toEqual({});
 		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
 		expect(saved.has("ao.cloud.turnSettings.org.s1.cursor")).toBe(false);
+	});
+
+	// A move whose copy failed after its claim left the older choice as its only copy, and the next agent deleted it.
+	it("keeps an older choice another agent claimed but never copied", async () => {
+		const saved = new Map<string, string>([
+			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })],
+			["ao.cloud.turnSettings.org.s1.claimedBy", "claude-code"],
+			["ao.cloud.turnSettings.org.s1.cursor", JSON.stringify({ model: "composer" })],
+		]);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		expect(chat.settings).toEqual({ model: "composer" });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1") ?? "{}")).toEqual({ model: "opus" });
+	});
+
+	it("keeps an older choice another agent claimed but never copied, for an agent with no choice of its own", async () => {
+		const saved = new Map<string, string>([
+			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })],
+			["ao.cloud.turnSettings.org.s1.claimedBy", "claude-code"],
+		]);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		expect(chat.settings).toEqual({});
+		expect(saved.has("ao.cloud.turnSettings.org.s1.cursor")).toBe(false);
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1") ?? "{}")).toEqual({ model: "opus" });
 	});
 
 	// The old agent's move, still before its claim when the session switched, let the new agent's read copy the same choice.
