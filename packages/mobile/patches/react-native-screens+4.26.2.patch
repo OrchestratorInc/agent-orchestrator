@@ -1,8 +1,60 @@
+diff --git a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfig.kt b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfig.kt
+index f9648bc..6b0a8c2 100644
+--- a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfig.kt
++++ b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/ScreenStackHeaderConfig.kt
+@@ -7,6 +7,7 @@ import android.text.TextUtils
+ import android.util.TypedValue
+ import android.view.Gravity
+ import android.view.View.OnClickListener
++import android.view.ViewParent
+ import android.widget.ImageView
+ import android.widget.TextView
+ import androidx.appcompat.app.ActionBar
+@@ -228,11 +229,29 @@ class ScreenStackHeaderConfig(
+             return null
+         }
+ 
++    // A screen leaving its stack holds every view under it for the exit animation
++    // (Screen.startTransitionRecursive), the toolbars of nested stacks included. A
++    // subview taken off such a toolbar keeps it as its parent, so adding it back
++    // throws "The specified child already has a parent". The leaving screen can be
++    // an ancestor of this header's own screen (a nested stack), and that screen's
++    // own removal is posted separately (NativeProxy.notifyScreenRemoved), so it can
++    // land after Fabric starts removing this header's subviews. Checking only our
++    // own screen missed that window.
++    private val isInRemovedSubtree: Boolean
++        get() {
++            var view: ViewParent? = parent
++            while (view != null) {
++                if (view is Screen && view.isBeingRemoved) return true
++                view = view.parent
++            }
++            return false
++        }
++
+     fun onUpdate() {
+         val stack = screenStack
+         val isTop = stack == null || stack.topScreen == parent
+ 
+-        if (!isAttachedToWindow || !isTop || isDestroyed) {
++        if (!isAttachedToWindow || !isTop || isDestroyed || isInRemovedSubtree) {
+             return
+         }
+ 
+@@ -399,7 +418,7 @@ class ScreenStackHeaderConfig(
+     }
+ 
+     private fun maybeUpdate() {
+-        if (parent != null && !isDestroyed && screen?.isBeingRemoved == false) {
++        if (parent != null && !isDestroyed && screen != null && !isInRemovedSubtree) {
+             onUpdate()
+         }
+     }
 diff --git a/node_modules/react-native-screens/ios/tabs/host/RNSTabBarController.mm b/node_modules/react-native-screens/ios/tabs/host/RNSTabBarController.mm
 index 481a9e6..f355270 100644
 --- a/node_modules/react-native-screens/ios/tabs/host/RNSTabBarController.mm
 +++ b/node_modules/react-native-screens/ios/tabs/host/RNSTabBarController.mm
-@@ -447,6 +447,22 @@ static void rns_pushViewController(__unsafe_unretained id self,
+@@ -447,6 +447,22 @@ - (BOOL)tabBarController:(UITabBarController *)tabBarController
    return YES;
  }
  
