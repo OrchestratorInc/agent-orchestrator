@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { shell } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { providerAuthFlow } from "./provider-auth-flow";
+import { providerAuthAvailable, providerAuthFlow } from "./provider-auth-flow";
 
 vi.mock("electron", () => ({ app: { isPackaged: false }, shell: { openExternal: vi.fn().mockResolvedValue(undefined) } }));
 vi.mock("node:http", () => ({ createServer: vi.fn() }));
@@ -86,5 +86,28 @@ describe("Antigravity authentication lifecycle", () => {
 		expect(exchangeSignal?.aborted).toBe(true);
 		expect(response.writeHead).toHaveBeenCalledWith(400, expect.any(Object));
 		expect(response.writeHead).not.toHaveBeenCalledWith(200, expect.any(Object));
+	});
+});
+
+
+describe("Antigravity browser login availability", () => {
+	afterEach(() => vi.unstubAllEnvs());
+
+	it.each([undefined, "", "   "])("does not offer login without configured OAuth (%s)", (secret) => {
+		vi.stubEnv("AO_AGY_OAUTH_CLIENT_SECRET", secret);
+		expect(providerAuthAvailable("agy")).toBe(false);
+	});
+
+	it("offers login when the main process has OAuth configuration", () => {
+		vi.stubEnv("AO_AGY_OAUTH_CLIENT_SECRET", " test-secret ");
+		expect(providerAuthAvailable("agy")).toBe(true);
+	});
+
+	it("keeps other browser flows available without Antigravity configuration", () => {
+		vi.stubEnv("AO_AGY_OAUTH_CLIENT_SECRET", undefined);
+		expect(providerAuthAvailable("claude-code")).toBe(true);
+		expect(providerAuthAvailable("codex")).toBe(true);
+		expect(providerAuthAvailable("github")).toBe(true);
+		expect(providerAuthAvailable("unknown")).toBe(false);
 	});
 });

@@ -922,6 +922,7 @@
 	"cloudCredential.cancel": "İptal",
 	"cloudCredential.chatgptLoginDescription": "Tarayıcıda Codex aboneliğinizin bulunduğu ChatGPT hesabıyla oturum açın.",
 	"cloudCredential.googleLoginDescription": "Tarayıcıda Antigravity ile kullandığınız Google hesabıyla oturum açın.",
+	"cloudCredential.googleLoginUnavailable": "Bu sürümde Antigravity ile oturum açma kullanılamıyor.",
 	"cloudCredential.connect": "Bağlan",
 	"cloudCredential.connecting": "Bağlanıyor...",
 	"cloudCredential.failed": "Kimlik bilgisi bağlanamadı. Lütfen yeniden deneyin.",

@@ -565,6 +565,7 @@
 	"cloudCredential.cancel": "取消",
 	"cloudCredential.chatgptLoginDescription": "在浏览器中使用拥有 Codex 订阅的 ChatGPT 账号登录。",
 	"cloudCredential.googleLoginDescription": "在浏览器中使用你在 Antigravity 中使用的 Google 账号登录。",
+	"cloudCredential.googleLoginUnavailable": "此版本暂不支持 Antigravity 登录。",
 	"cloudCredential.chatgptLoginUnavailable": "将打开浏览器窗口，以便您使用拥有 Codex 订阅的 ChatGPT 帐户登录。无需粘贴或显示访问令牌。",
 	"cloudCredential.connect": "连接",
 	"cloudCredential.connecting": "连接中...",

@@ -946,6 +946,7 @@
 	"cloudCredential.cancel": "Отмена",
 	"cloudCredential.chatgptLoginDescription": "Войдите через браузер в аккаунт ChatGPT с подпиской Codex.",
 	"cloudCredential.googleLoginDescription": "Войдите через браузер в аккаунт Google, который вы используете в Antigravity.",
+	"cloudCredential.googleLoginUnavailable": "В этой сборке вход в Antigravity недоступен.",
 	"cloudCredential.connect": "Подключить",
 	"cloudCredential.connecting": "Подключение...",
 	"cloudCredential.failed": "Не удалось подключить учётные данные. Повторите попытку.",

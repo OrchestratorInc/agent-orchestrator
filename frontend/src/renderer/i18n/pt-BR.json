@@ -576,6 +576,7 @@
 	"cloudCredential.cancel": "Cancelar",
 	"cloudCredential.chatgptLoginDescription": "Entre no navegador com a conta do ChatGPT que tem sua assinatura do Codex.",
 	"cloudCredential.googleLoginDescription": "Entre no navegador com a conta do Google que você usa com o Antigravity.",
+	"cloudCredential.googleLoginUnavailable": "O login no Antigravity não está disponível nesta versão.",
 	"cloudCredential.chatgptLoginUnavailable": "Uma janela do navegador será aberta para que você entre com a conta do ChatGPT que tem sua assinatura do Codex. Nenhum token de acesso é colado ou exibido.",
 	"cloudCredential.connect": "Conectar",
 	"cloudCredential.connecting": "Conectando...",

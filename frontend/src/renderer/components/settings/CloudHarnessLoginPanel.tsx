@@ -93,6 +93,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose }: { agent: Clo
 	const [credentialType, setCredentialType] = useState<string>(methods[0].value);
 	const [secret, setSecret] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [agyLoginAvailable, setAgyLoginAvailable] = useState<boolean | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	// Set when the user cancels the browser login, so the resulting rejection is
 	// treated as a cancellation rather than shown as an error.
@@ -119,6 +120,17 @@ export function CloudHarnessLoginPanel({ agent, account, onClose }: { agent: Clo
 	useEffect(() => {
 		panelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
 	}, []);
+
+	useEffect(() => {
+		if (agent !== "agy") return;
+		let current = true;
+		setAgyLoginAvailable(null);
+		void aoBridge.cloud.providerAuthAvailable(agent).then(
+			(available) => { if (current) setAgyLoginAvailable(available === true); },
+			() => { if (current) setAgyLoginAvailable(false); },
+		);
+		return () => { current = false; };
+	}, [agent]);
 
 	const cancelBrowserLogin = () => {
 		loginCancelledRef.current = true;
@@ -166,7 +178,7 @@ export function CloudHarnessLoginPanel({ agent, account, onClose }: { agent: Clo
 	};
 
 	const loginWithBrowser = async () => {
-		if (busy) return;
+		if (busy || (agent === "agy" && agyLoginAvailable !== true)) return;
 		setBusy(true);
 		setError(null);
 		loginCancelledRef.current = false;
@@ -263,18 +275,20 @@ export function CloudHarnessLoginPanel({ agent, account, onClose }: { agent: Clo
 						{agent === "claude-code"
 							? t("cloudCredential.anthropicLoginDescription")
 							: agent === "agy"
-								? t("cloudCredential.googleLoginDescription")
+								? t(agyLoginAvailable === false ? "cloudCredential.googleLoginUnavailable" : "cloudCredential.googleLoginDescription")
 								: t("cloudCredential.chatgptLoginDescription")}
 					</p>
 					<div className="flex shrink-0 items-center gap-2">
 						{cancelButton}
-						<Button type="button" size="sm" disabled={busy} onClick={() => void loginWithBrowser()}>
-							{busy
-								? t("cloudCredential.waitingForBrowser")
-								: selectedMethod.kind === "browser"
-									? browserLoginLabel(selectedMethod.provider)
-									: t("cloudCredential.loginWithChatGPT")}
-						</Button>
+						{agent !== "agy" || agyLoginAvailable === true ? (
+							<Button type="button" size="sm" disabled={busy} onClick={() => void loginWithBrowser()}>
+								{busy
+									? t("cloudCredential.waitingForBrowser")
+									: selectedMethod.kind === "browser"
+										? browserLoginLabel(selectedMethod.provider)
+										: t("cloudCredential.loginWithChatGPT")}
+							</Button>
+						) : null}
 					</div>
 				</div>
 			)}

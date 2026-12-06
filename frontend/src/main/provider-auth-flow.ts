@@ -835,6 +835,11 @@ const flows = new Map<string, ProviderAuthFlow>([
 	[agyAuthFlow.provider, agyAuthFlow],
 ]);
 
+// Only availability crosses IPC; OAuth client configuration stays in main.
+export function providerAuthAvailable(provider: string): boolean {
+	return flows.has(provider) && (provider !== "agy" || Boolean(process.env.AO_AGY_OAUTH_CLIENT_SECRET?.trim()));
+}
+
 export function providerAuthFlow(provider: string): ProviderAuthFlow {
 	const flow = flows.get(provider);
 	if (!flow) throw new Error(`No browser authentication flow is available for ${provider}.`);
