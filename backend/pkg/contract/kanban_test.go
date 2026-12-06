@@ -885,6 +885,27 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			want:       contract.DisplayMergeConflicts,
 		},
 		{
+			name:    "a conflict the agent left needs attention even while ci is failing",
+			session: contract.KanbanSessionFacts{AutoInjectCI: true},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIFailing, Mergeability: contract.MergeConflicting,
+				ConflictNudgedAt: time.Unix(3600-20*60, 0),
+			},
+			wantColumn: contract.KanbanNeedsAttention,
+			want:       contract.DisplayCIFailing,
+		},
+		{
+			name:    "a person's approval overrides ao's settled request for changes",
+			session: contract.KanbanSessionFacts{AutoInjectReview: true},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeMergeable, Review: contract.ReviewApproved,
+				ReviewRun:      contract.KanbanReviewRunFacts{Present: true, Outcome: true, ChangesRequested: true},
+				ExternalReview: contract.KanbanExternalReviewFacts{Approved: true},
+			},
+			wantColumn: contract.KanbanReady,
+			want:       contract.DisplayApproved,
+		},
+		{
 			name: "an agent working on a conflict it was told about long ago is working",
 			session: contract.KanbanSessionFacts{
 				SessionFacts: contract.SessionFacts{Activity: contract.ActivityActive},
