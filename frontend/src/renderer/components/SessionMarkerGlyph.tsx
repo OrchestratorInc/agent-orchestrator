@@ -1,20 +1,21 @@
-import { CircleAlert, GitMerge, GitPullRequest, LoaderCircle, QuestionMark } from "@/components/app-icons";
+import { CircleAlert, GitMerge, GitPullRequest, GitPullRequestDraft, LoaderCircle, QuestionMark } from "@/components/app-icons";
 import type { SessionRowMarker } from "../lib/session-presentation";
 import { cn } from "../lib/utils";
 
 // The icons a row or a collapsed project can show, plus the working
 // spinner. 12px with a -2px side margin, so the slot is the 8px the old dot used.
-// Each state has a clear cue: an amber question mark is the agent asking you
-// something, a red alert is something to fix (CI, conflicts, changes
-// requested), an amber pull request is awaiting review, a green pull request is
-// ready to merge, and a muted purple merge is merged. A question is not an
-// error, so it never takes the red. A row's blue spinner (working) and its dot
-// are drawn by SessionActivityGlyph.
+// Each state has its own glyph, so colour is never the only difference: an
+// amber question mark is the agent asking you something, a red alert is
+// something to fix (CI, conflicts, changes requested), an amber dotted-branch
+// pull request is awaiting review, a green pull request is ready to merge, and
+// a muted purple merge is merged. A question is not an error, so it never takes
+// the red. A row's blue spinner (working) and its dot are drawn by
+// SessionActivityGlyph.
 export const SESSION_MARKER_ICONS = {
 	input: { Icon: QuestionMark, tone: "text-status-in-review" },
 	attention: { Icon: CircleAlert, tone: "text-destructive" },
 	ready: { Icon: GitPullRequest, tone: "text-status-ready" },
-	review: { Icon: GitPullRequest, tone: "text-status-in-review" },
+	review: { Icon: GitPullRequestDraft, tone: "text-status-in-review" },
 	// Done, so it sits a step below the colours that ask something of you.
 	merged: { Icon: GitMerge, tone: "text-status-merged opacity-70" },
 } as const satisfies Record<SessionRowMarker, { Icon: unknown; tone: string }>;

@@ -119,7 +119,6 @@ import {
 	Folders as LucideFolders,
 	GitFork as LucideGitFork,
 	GitPullRequestClosed as LucideGitPullRequestClosed,
-	GitPullRequestDraft as LucideGitPullRequestDraft,
 	Import as LucideImport,
 	Laptop as LucideLaptop,
 	ListChevronsDownUp as LucideListChevronsDownUp,
@@ -330,7 +329,7 @@ export const GitMerge = fromEditorial(editorialIcons.GitMerge, "git-merge");
 export const GitPullRequest = fromEditorial(editorialIcons.GitPullRequest, "git-pull-request");
 export const GitPullRequestArrow = fromMyna(MynaGitPullRequest, "git-pull-request-arrow");
 export const GitPullRequestClosed = fromLucide(LucideGitPullRequestClosed, "git-pull-request-closed");
-export const GitPullRequestDraft = fromLucide(LucideGitPullRequestDraft, "git-pull-request-draft");
+export const GitPullRequestDraft = fromEditorial(editorialIcons.GitPullRequestDraft, "git-pull-request-draft");
 export const Globe = fromEditorial(editorialIcons.Globe, "globe");
 export const GripVertical = fromLucide(LucideGripVertical, "grip-vertical");
 export const GripVerticalIcon = fromLucide(LucideGripVertical, "grip-vertical");
