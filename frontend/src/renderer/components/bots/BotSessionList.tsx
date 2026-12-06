@@ -267,9 +267,9 @@ function LocalSessionActions({ session, child, ...row }: SessionActionsProps) {
 		<>
 			<SessionRowActions {...row} child={child} killLabel={t("shell.archiveSession")} onKill={() => setArchiving(true)} onSend={sendMessage.mutateAsync} sending={sendMessage.isPending} />
 			<SessionArchiveDialog
-				onConfirm={({ deleteArtifacts }) => {
+				onConfirm={(choice) => {
 					setArchiving(false);
-					terminate.mutate({ ...session, deleteArtifacts });
+					terminate.mutate({ ...session, ...choice });
 				}}
 				onOpenChange={setArchiving}
 				open={archiving}
