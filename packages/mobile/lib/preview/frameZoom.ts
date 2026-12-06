@@ -74,14 +74,40 @@ export function toggleZoom(zoom: FrameZoom, point: FramePoint, size: FrameSize, 
 	return pinchZoom(zoom, point, point, reading / zoom.scale, size);
 }
 
+export type FrameRect = { left: number; top: number; width: number; height: number };
+
 /**
- * One finger moving a zoomed view. The view moves as far as its zoom lets it;
- * what the edge stops is left over, for the page itself to scroll.
+ * Keeps the zoomed frame, not the pane, in view: an image wider than the pane
+ * covers it edge to edge, a narrower one stays wholly inside. The letterbox
+ * around a fitted desktop page is never panned into.
  */
-export function panZoom(zoom: FrameZoom, dx: number, dy: number, size: FrameSize): { zoom: FrameZoom; restX: number; restY: number } {
+export function clampToFrame(zoom: FrameZoom, size: FrameSize, frame: FrameRect): FrameZoom {
+	"worklet";
+	const axis = (offset: number, centre: number, start: number, length: number, pane: number) => {
+		const from = centre + zoom.scale * (start - centre);
+		const to = centre + zoom.scale * (start + length - centre);
+		// Bounds on the offset: the frame's edges against the pane's.
+		const low = to - from >= pane ? pane - to : -from;
+		const high = to - from >= pane ? -from : pane - to;
+		return Math.min(high, Math.max(low, offset));
+	};
+	return {
+		scale: zoom.scale,
+		x: axis(zoom.x, size.width / 2, frame.left, frame.width, size.width),
+		y: axis(zoom.y, size.height / 2, frame.top, frame.height, size.height),
+	};
+}
+
+/**
+ * One finger moving a zoomed view. The view moves as far as the image's edges
+ * let it; what they stop is left over, for the page itself to scroll. At the
+ * reading zoom a fitted desktop page exactly fills the pane's height, so an
+ * up or down drag scrolls the page straight away.
+ */
+export function panZoom(zoom: FrameZoom, dx: number, dy: number, size: FrameSize, frame: FrameRect): { zoom: FrameZoom; restX: number; restY: number } {
 	"worklet";
 	if (zoom.scale <= 1) return { zoom, restX: dx, restY: dy };
-	const next = clampZoom({ scale: zoom.scale, x: zoom.x + dx, y: zoom.y + dy }, size);
+	const next = clampToFrame({ scale: zoom.scale, x: zoom.x + dx, y: zoom.y + dy }, size, frame);
 	return { zoom: next, restX: dx - (next.x - zoom.x), restY: dy - (next.y - zoom.y) };
 }
 

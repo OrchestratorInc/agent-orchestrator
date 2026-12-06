@@ -525,10 +525,12 @@ describe("reading a desktop page on the phone", () => {
 		client().sent.length = 0;
 		await act(async () => gesture("doubleTap").onEnd({ x: 100, y: 250 }, true));
 		await act(async () => gesture("tap").onEnd({ x: 100, y: 250 }, true));
-		expect(sent()[0]).toEqual(atFit);
-		// Zoomed in: a drag pans instead of scrolling.
+		// Sideways the tapped spot stays under the finger; up and down the image
+		// now fills the pane, so it is held to the image's edges.
+		expect((sent()[0] as { payload: { x: number } }).payload.x).toBeCloseTo((atFit as { payload: { x: number } }).payload.x);
+		// Zoomed in: a sideways drag pans instead of scrolling.
 		client().sent.length = 0;
-		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -10 }));
+		await act(async () => gesture("pan").onChange({ changeX: -10, changeY: 0 }));
 		expect(sent()).toEqual([]);
 		// Double-tap again: back to fit, where a drag scrolls the page.
 		await act(async () => gesture("doubleTap").onEnd({ x: 100, y: 250 }, true));
@@ -554,10 +556,13 @@ describe("reading a desktop page on the phone", () => {
 		const first = sent()[0] as { payload: { x: number; y: number } };
 		expect(first.payload.x).toBeLessThan(0.05);
 		expect(first.payload.y).toBeLessThan(0.05);
-		// Zoomed in, a drag pans instead of scrolling.
+		// Zoomed in, a sideways drag pans across the page instead of scrolling it.
 		client().sent.length = 0;
-		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -10 }));
+		await act(async () => gesture("pan").onChange({ changeX: -10, changeY: 0 }));
 		expect(sent()).toEqual([]);
+		// The image fills the pane's height, so an up-drag scrolls the page at once: no letterbox to pan into.
+		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -10 }));
+		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
 		// Go to fit, then navigate: the next page opens readable again.
 		await toFit();
 		await open({ ...page, url: "http://localhost:3000/other" });

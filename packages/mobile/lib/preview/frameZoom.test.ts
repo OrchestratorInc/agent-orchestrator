@@ -71,10 +71,12 @@ describe("reading the page on a phone", () => {
 	it("a drag pans the zoomed view; what the edge stops is left over to scroll the page", () => {
 		const zoom = { scale: 2, x: 0, y: 0 };
 		// Reach at 2x: 200 sideways, 350 up or down.
-		expect(panZoom(zoom, 50, -30, pane)).toEqual({ zoom: { scale: 2, x: 50, y: -30 }, restX: 0, restY: 0 });
-		expect(panZoom({ ...zoom, y: -340 }, 0, -30, pane)).toEqual({ zoom: { scale: 2, x: 0, y: -350 }, restX: 0, restY: -20 });
+		// A frame filling the whole pane: it can move as far as the zoom has grown it.
+		const whole = { left: 0, top: 0, width: 400, height: 700 };
+		expect(panZoom(zoom, 50, -30, pane, whole)).toEqual({ zoom: { scale: 2, x: 50, y: -30 }, restX: 0, restY: 0 });
+		expect(panZoom({ ...zoom, y: -340 }, 0, -30, pane, whole)).toEqual({ zoom: { scale: 2, x: 0, y: -350 }, restX: 0, restY: -20 });
 		// At fit nothing pans: the whole drag scrolls the page.
-		expect(panZoom(unzoomed, 10, 20, pane)).toEqual({ zoom: unzoomed, restX: 10, restY: 20 });
+		expect(panZoom(unzoomed, 10, 20, pane, whole)).toEqual({ zoom: unzoomed, restX: 10, restY: 20 });
 	});
 
 	it("lifts a tapped field above the keyboard while zoomed, and leaves a fitted page alone", () => {
@@ -83,6 +85,33 @@ describe("reading the page on a phone", () => {
 		const lifted = liftAboveKeyboard(zoom, { x: 200, y: 500 }, pane, 300, 16);
 		expect(350 + lifted.y + 2.8 * (500 - 350)).toBeLessThanOrEqual(700 - 300 - 16 + 0.001);
 		expect(liftAboveKeyboard(unzoomed, { x: 200, y: 500 }, pane, 300, 16)).toEqual(unzoomed);
+	});
+});
+
+describe("panning a letterboxed desktop page", () => {
+	// 1280×800 fitted into a 400×700 pane: a 400×250 strip at top 225.
+	const pane = { width: 400, height: 700 };
+	const frame = { left: 0, top: 225, width: 400, height: 250 };
+	const start = readingTopLeft(pane, frame, 2.8);
+
+	it("never pans into the letterbox: at the reading zoom an up-drag scrolls the page and the image stays put", () => {
+		const moved = panZoom(start, 0, -300, pane, frame);
+		expect(moved.restY).toBeCloseTo(-300);
+		expect(moved.zoom.y).toBeCloseTo(start.y);
+	});
+
+	it("pans sideways across the image and stops at its edges", () => {
+		// The top-left start is at the image's left edge: further right is page scroll, left pans.
+		const right = panZoom(start, 100, 0, pane, frame);
+		expect(right.restX).toBeCloseTo(100);
+		expect(right.zoom.x).toBeCloseTo(start.x);
+		const left = panZoom(start, -100, 0, pane, frame);
+		expect(left.restX).toBeCloseTo(0);
+		expect(left.zoom.x).toBeCloseTo(start.x - 100);
+		// The image's right edge: 2.8 × 400 = 1120 wide, so 720 of travel in all.
+		const far = panZoom(start, -5000, 0, pane, frame);
+		expect(far.zoom.x).toBeCloseTo(start.x - 720);
+		expect(far.restX).toBeCloseTo(-5000 + 720);
 	});
 });
 

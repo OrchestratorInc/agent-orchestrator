@@ -20,7 +20,7 @@ import { Button, EmptyState } from "../ui";
 import { useReducedMotion } from "../useReducedMotion";
 import { useToast } from "../useToast";
 import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, type BrowserControls, type BrowserTab } from "./browserControls";
-import { FRAME_ZOOM_SNAP, liftAboveKeyboard, panZoom, pinchZoom, readingTopLeft, readingZoom, toggleZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
+import { clampToFrame, FRAME_ZOOM_SNAP, liftAboveKeyboard, panZoom, pinchZoom, readingTopLeft, readingZoom, toggleZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
 
@@ -304,6 +304,9 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	// The zoom a double-tap goes to: the page filling the pane's height, which
 	// makes a desktop page readable on a portrait phone.
 	const readingScale = useSharedValue(1);
+	// The fitted image's rectangle, for the UI thread: a pan or a zoom never
+	// shows the letterbox around it.
+	const frameBox = useSharedValue({ left: 0, top: 0, width: 1, height: 1 });
 	// Where the last tap landed on the unzoomed page, so a field it focused can
 	// be kept above the keyboard.
 	const lastTap = useSharedValue<FramePoint>({ x: 0, y: 0 });
@@ -321,7 +324,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const holdingFrame = (status === "connecting" || status === "open" || status === "reconnecting") && Boolean(frameURI) && !frameIsLive && !blank;
 	useEffect(() => {
 		readingScale.value = readingZoom(viewportSize, { width: frameRect.width, height: frameRect.height });
-	}, [frameRect.height, frameRect.width, readingScale, viewportSize]);
+		frameBox.value = { left: frameRect.left, top: frameRect.top, width: frameRect.width, height: frameRect.height };
+	}, [frameBox, frameRect.height, frameRect.left, frameRect.top, frameRect.width, readingScale, viewportSize]);
 	// Another session's page, or a new page in this one, starts whole.
 	const pageURL = page?.url;
 	useEffect(() => {
@@ -384,7 +388,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			.minDistance(DRAG_SLOP)
 			.onChange((event) => {
 				// Zoomed, the finger moves the view; what its edge stops scrolls the page.
-				const moved = panZoom({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, event.changeX, event.changeY, viewport.value);
+				const moved = panZoom({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, event.changeX, event.changeY, viewport.value, frameBox.value);
 				zoomX.value = moved.zoom.x;
 				zoomY.value = moved.zoom.y;
 				if (moved.restX !== 0 || moved.restY !== 0) scheduleOnRN(scrollBy, moved.restX, moved.restY, zoomScale.value);
@@ -395,7 +399,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			.maxDistance(DRAG_SLOP * 3)
 			.onEnd((event, success) => {
 				if (!success) return;
-				const next = toggleZoom({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, { x: event.x, y: event.y }, viewport.value, readingScale.value);
+				const toggled = toggleZoom({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, { x: event.x, y: event.y }, viewport.value, readingScale.value);
+				const next = toggled.scale > 1 ? clampToFrame(toggled, viewport.value, frameBox.value) : toggled;
 				zoomScale.value = reduceMotion ? next.scale : withTiming(next.scale, { duration: duration.base });
 				zoomX.value = reduceMotion ? next.x : withTiming(next.x, { duration: duration.base });
 				zoomY.value = reduceMotion ? next.y : withTiming(next.y, { duration: duration.base });
@@ -420,7 +425,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			});
 		// A single tap waits briefly for a second one: two taps zoom, not click.
 		return Gesture.Race(pinch, pan, Gesture.Exclusive(doubleTap, tap));
-	}, [interactive, lastTap, markOpacity, markScale, markX, markY, pinchFocal, pinchFrom, readingScale, reduceMotion, scrollBy, tapAt, viewport, zoomScale, zoomX, zoomY]);
+	}, [frameBox, interactive, lastTap, markOpacity, markScale, markX, markY, pinchFocal, pinchFrom, readingScale, reduceMotion, scrollBy, tapAt, viewport, zoomScale, zoomX, zoomY]);
 
 	const zoomStyle = useAnimatedStyle(() => ({
 		transform: [{ translateX: zoomX.value }, { translateY: zoomY.value }, { scale: zoomScale.value }],
