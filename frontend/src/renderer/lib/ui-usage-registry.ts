@@ -61,8 +61,25 @@ export const UI_CONTROLS = [
 	"inspector.tab_subagents",
 	"inspector.tab_background_tasks",
 	"inspector.tab_pr",
+	// Inspector contents
+	"inspector.pr_link",
+	"inspector.comment_send_to_agent",
+	"inspector.comment_resolve",
+	"inspector.comment_view_in_file",
+	"inspector.review_send_to_agent",
+	"inspector.review_rerequest",
+	"inspector.review_open_in_browser",
 	// Board
 	"board.card",
+	"board.pr_link",
+	"board.pr_comments",
+	"board.issue_link",
+	"board.artifact_link",
+	"board.artifact_list_toggle",
+	"board.open_artifacts",
+	// New task and artifacts
+	"task.start",
+	"artifacts.open",
 	// Toasts and banners
 	"toast.action",
 	"toast.dismiss",

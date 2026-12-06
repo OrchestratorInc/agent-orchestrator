@@ -16,6 +16,7 @@ export function SessionCardLink(props: ExternalLinkProps) {
 		<AppLink
 			aria-label={props.ariaLabel}
 			className={props.className}
+			data-telemetry-id={props.telemetryId}
 			href={props.href}
 			noHoverPreview
 			onClick={(event) => {

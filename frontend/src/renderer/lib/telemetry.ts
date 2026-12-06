@@ -20,6 +20,7 @@ import { ORCHESTRATOR_SPAWN_SOURCES } from "./orchestrator-spawn-sources";
 import { IMPORTABLE_AGENTS } from "./session-import-agents";
 import { TOPBAR_ACTIONS, TOPBAR_VIEWS } from "./topbar-actions";
 import { isUiControl, isUiUsageEvent, sanitizeUiUsageProperties } from "./ui-usage-registry";
+import { isUiSurface } from "./ui-surfaces";
 import { isCloudSuggestionEvent, sanitizeCloudSuggestionProperties } from "./cloud-suggestions/telemetry";
 import { isNudgeEvent, sanitizeNudgeProperties } from "./nudges/telemetry-schema";
 import { isWebDistinctId } from "../../shared/cloud-account";
@@ -1749,6 +1750,9 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 				const target = globalThis.event?.target;
 				const id = target instanceof Element ? target.closest("[data-telemetry-id]")?.getAttribute("data-telemetry-id") : undefined;
 				if (isUiControl(id)) event.properties.control_id = id;
+				// The nearest marked UI area, so an unnamed click still says where.
+				const surface = target instanceof Element ? target.closest("[data-telemetry-surface]")?.getAttribute("data-telemetry-surface") : undefined;
+				if (isUiSurface(surface)) event.properties.surface = surface;
 			}
 			const safe = sanitizePostHogCaptureResult(event);
 			return handOffExitFeedbackEvent(safe as unknown as Record<string, unknown>) ? null : safe;

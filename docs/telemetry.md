@@ -53,7 +53,9 @@ the existing `data-telemetry-id` click summaries; replay adds no `ao_action`
 identifier system. Masked autocapture events strip clicked link URLs. When
 the clicked element is a registered control, the event carries that control's
 fixed `data-telemetry-id` as `control_id`, from the same closed list as
-`ao.ui.usage_summary`.
+`ao.ui.usage_summary`. The event also carries the nearest UI area as
+`surface`, from the closed list of surfaces below; a click outside any listed
+area carries none.
 
 Privacy-policy disclosure for the policy owner to publish before rollout:
 
@@ -1177,7 +1179,14 @@ label:
   `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_computer_use`, `inspector.tab_files`, `inspector.tab_artifacts`, `inspector.tab_canvas`,
   `inspector.tab_side_chat`, `inspector.tab_subagents`,
   `inspector.tab_background_tasks`, `inspector.tab_pr`
-- Board: `board.card`
+- Inspector contents: `inspector.pr_link`,
+  `inspector.comment_send_to_agent`, `inspector.comment_resolve`,
+  `inspector.comment_view_in_file`, `inspector.review_send_to_agent`,
+  `inspector.review_rerequest`, `inspector.review_open_in_browser`
+- Board: `board.card`, `board.pr_link`, `board.pr_comments`,
+  `board.issue_link`, `board.artifact_link`, `board.artifact_list_toggle`,
+  `board.open_artifacts`
+- New task and artifacts: `task.start`, `artifacts.open`
 - Toasts and banners: `toast.action`, `toast.dismiss`, `daemon_banner.retry`
 
 Hover counts are kept for `sidebar.session_row`, `tab.select`, and

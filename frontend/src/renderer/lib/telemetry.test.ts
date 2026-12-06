@@ -392,7 +392,13 @@ describe("telemetry sanitizers", () => {
 		button.append(icon);
 		const unknown = document.createElement("button");
 		unknown.setAttribute("data-telemetry-id", "private-made-up-id");
-		document.body.append(button, unknown);
+		const area = document.createElement("div");
+		area.setAttribute("data-telemetry-surface", "settings_billing");
+		area.append(button);
+		const madeUpArea = document.createElement("div");
+		madeUpArea.setAttribute("data-telemetry-surface", "private-made-up-area");
+		madeUpArea.append(unknown);
+		document.body.append(area, madeUpArea);
 		const config = buildPostHogConfig("ins_test");
 		const send = config.before_send as (event: unknown) => { properties: Record<string, unknown> };
 		const captured: { properties: Record<string, unknown> }[] = [];
@@ -409,11 +415,13 @@ describe("telemetry sanitizers", () => {
 			unknown.click();
 		} finally {
 			document.removeEventListener("click", onClick, true);
-			button.remove();
-			unknown.remove();
+			area.remove();
+			madeUpArea.remove();
 		}
 		expect(captured[0].properties.control_id).toBe("sidebar.home");
+		expect(captured[0].properties.surface).toBe("settings_billing");
 		expect(captured[1].properties.control_id).toBeUndefined();
+		expect(captured[1].properties.surface).toBeUndefined();
 		expect(JSON.stringify(captured)).not.toContain("private-");
 	});
 
