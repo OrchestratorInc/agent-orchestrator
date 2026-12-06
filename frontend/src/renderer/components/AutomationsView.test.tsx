@@ -1660,13 +1660,15 @@ describe("AO Cloud automations", () => {
 
 	it.each([
 		{ missing: "Chat capability", chatHarnesses: ["codex"], validationState: "valid" },
+		{ missing: "reported Chat capabilities", chatHarnesses: [], validationState: "valid" },
+		{ missing: "loaded accounts", chatHarnesses: ["codex", "agy"], validationState: "loading" },
 		{ missing: "connected account", chatHarnesses: ["codex", "agy"], validationState: undefined },
 		{ missing: "valid account", chatHarnesses: ["codex", "agy"], validationState: "invalid" },
 	])("hides Antigravity without $missing", async ({ chatHarnesses, validationState }) => {
 		const user = userEvent.setup();
 		mocks.cloudAvailable = true;
 		mocks.cloudChatHarnesses = chatHarnesses;
-		mocks.providerConnections = [
+		mocks.providerConnections = validationState === "loading" ? undefined : [
 			{ provider: "codex", validationState: "valid" },
 			...(validationState ? [{ provider: "agy", validationState }] : []),
 		];
