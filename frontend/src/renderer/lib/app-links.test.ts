@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { anchorSpells, findAnchorTarget, flashHighlight, parseAppLink, planAppLink, revealAnchor } from "./app-links";
+import { anchorSpells, findAnchorTarget, flashHighlight, parseAppLink, planAppLink, quoted, revealAnchor } from "./app-links";
 import { findSessionLinks, isAoLink, parseSessionLink } from "./session-links";
 
 describe("parseAppLink", () => {
@@ -66,6 +66,14 @@ describe("planAppLink", () => {
 	});
 });
 
+describe("quoted", () => {
+	it("bounds agent text shown in a notice", () => {
+		expect(quoted("mobile")).toBe("\"mobile\"");
+		expect([...quoted("x".repeat(200))]).toHaveLength(42);
+		expect(quoted("a\n\nb")).toBe("\"a b\"");
+	});
+});
+
 describe("section anchors", () => {
 	afterEach(() => {
 		document.body.innerHTML = "";
@@ -103,6 +111,11 @@ describe("section anchors", () => {
 		await vi.advanceTimersByTimeAsync(200);
 		await expect(found).resolves.toBe(true);
 		expect(scrolled).toHaveBeenCalledWith({ block: "start" });
+		// Focus follows, so a screen reader announces the section; the temporary tabindex goes when focus leaves.
+		expect(document.activeElement).toBe(section);
+		expect(section.getAttribute("tabindex")).toBe("-1");
+		section.blur();
+		expect(section.hasAttribute("tabindex")).toBe(false);
 		const ring = document.querySelector<HTMLElement>("[data-ao-link-highlight]");
 		expect(ring?.style.boxShadow).toBe("0 0 0 2px var(--color-accent)");
 		expect(ring?.style.pointerEvents).toBe("none");

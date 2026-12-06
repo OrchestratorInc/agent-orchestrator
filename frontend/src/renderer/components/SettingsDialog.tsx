@@ -200,7 +200,11 @@ function useSettingsLayer(settingsModal: SettingsModal | null, defaultHarnessVie
 	if (canShareProject) projectSections.push({ id: "sharing", label: t("settings.project.sharing"), icon: Share2 });
 	// A page this project does not offer (an in-app link to Sharing on a project
 	// that cannot share) shows General, not another page's form under its name.
-	const activeProjectSection: ProjectSettingsSection = projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
+	// The list is final only once the Cloud lookup and, for a Cloud project, its
+	// offering (Sharing) have loaded; until then the requested page stands, so a
+	// Cloud page never flashes General while it loads.
+	const projectSectionsKnown = !cloudProjectsPending && (!isCloudProjectSettings || offering.loaded);
+	const activeProjectSection: ProjectSettingsSection = !projectSectionsKnown || projectSections.some((section) => section.id === requestedProjectSection) ? requestedProjectSection : "general";
 	useEffect(() => {
 		if (pendingProjectSection && projectSaveState.phase === "saved" && !projectSaveState.dirty) {
 			pendingProjectSection.navigate();

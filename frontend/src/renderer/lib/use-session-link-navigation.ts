@@ -1,14 +1,14 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { useRestoreSession } from "../hooks/useRestoreSession";
-import { useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
+import { cloudProjectsQueryKey, sharedCloudWorkspacesQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, remoteWorkspaceQueryKey, toCloudWorkspace, useWorkspaceQuery, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useUiStore } from "../stores/ui-store";
 import { LOCAL_HOST } from "./hosts";
 import { appI18n } from "../i18n/instance";
 import { CLOUD_PROJECT_KIND, type WorkspaceSummary } from "../types/workspace";
-import { anchorSpells, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkTarget } from "./app-links";
+import { anchorSpells, missingAnchorNotice, parseAppLink, planAppLink, revealAnchor, type AppLinkProject, type AppLinkTarget } from "./app-links";
 import { projectNavigateTarget, useNavigateToSession } from "./navigate-to-session";
 import { parseArtifactLink, parseSessionLink, resolveSessionLink } from "./session-links";
 
@@ -71,7 +71,7 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 	const requestWorkspaceFileOpen = useUiStore((state) => state.requestWorkspaceFileOpen);
 	const restoreSession = useRestoreSession();
 	const queryClient = useQueryClient();
-	const openAppLink = useAppLinkNavigation(source, remoteHostId, sourceKind);
+	const openAppLink = useAppLinkNavigation(remoteHostId);
 	return useCallback((url: string) => {
 		const place = parseAppLink(url);
 		if (place) return openAppLink(place);
@@ -129,58 +129,63 @@ export function useSessionLinkNavigation(sourceHostId?: string, sourceKind?: "cl
 	}, [navigateToSession, openAppLink, queryClient, remoteHostId, requestWorkspaceFileOpen, restoreSession, showGlobalToast, source, sourceKind]);
 }
 
+type KnownProjects = { find: (id: string) => AppLinkProject | undefined; complete: boolean };
+
+/**
+ * The projects a link may name, read from the caches when it is clicked, so
+ * no chat subscribes to project lists just in case. A remote host's chat names
+ * that host's projects; any other chat names local, own Cloud and shared Cloud
+ * projects. `complete` is true only when every list a project could be in has
+ * loaded: only then is an unlisted project gone.
+ */
+function knownProjects(queryClient: QueryClient, remoteHostId: string | undefined, cloudSignedIn: boolean): KnownProjects {
+	if (remoteHostId) {
+		const state = queryClient.getQueryState<WorkspaceSummary[]>(remoteWorkspaceQueryKey(remoteHostId));
+		const workspaces = state?.data ?? [];
+		return { find: (id) => workspaces.some((workspace) => workspace.id === id) ? { cloud: false } : undefined, complete: state?.status === "success" };
+	}
+	const cache = queryClient.getQueryCache();
+	const local = queryClient.getQueryState<WorkspaceSummary[]>(workspaceQueryOptions.queryKey);
+	const cloud = cache.findAll({ queryKey: cloudProjectsQueryKey });
+	const shared = cache.findAll({ queryKey: sharedCloudWorkspacesQueryKey });
+	const loaded = (queries: typeof cloud) => queries.some((query) => query.state.status === "success");
+	const ids = (queries: typeof cloud) => queries.flatMap((query) => ((query.state.data ?? []) as Array<{ id: string }>).map((project) => project.id));
+	const cloudIds = new Set([...ids(cloud), ...ids(shared)]);
+	const localProjects = local?.data ?? [];
+	return {
+		find: (id) => {
+			const project = localProjects.find((workspace) => workspace.id === id);
+			if (project) return { cloud: project.kind === CLOUD_PROJECT_KIND };
+			return cloudIds.has(id) ? { cloud: true } : undefined;
+		},
+		complete: local?.status === "success" && (!cloudSignedIn || (loaded(cloud) && loaded(shared))),
+	};
+}
+
 /**
  * Opens an in-app place link (app-links.ts) in this window: Settings and
  * project settings as their dialog, the rest as routes, then its section
  * anchor. A missing project or section lands on the nearest page and says so.
+ * A project not yet known (its lists still loading) opens at once rather than
+ * waiting: the link is trusted, as when a list fails to load.
  */
-type AppLinkProjects = Pick<SessionLinkSource, "ready" | "isError" | "workspaces">;
-
-/**
- * The projects a local chat's links can name: local and Cloud alike. A Cloud
- * project would read as deleted until Cloud lists load, so it waits for them.
- */
-function useLocalAppLinkProjects(): AppLinkProjects {
-	const allProjects = useWorkspaceQuery();
-	const cloudProjects = useCloudProjectsQuery();
-	// Projects shared from other organizations merge in from their own list.
-	const sharedProjects = useSharedCloudWorkspacesQuery();
-	const cloudOrg = useCloudOrg();
-	// Signed out there are no Cloud projects; signed in, wait for the org, then its own and shared projects.
-	// A failed org lookup or project list is not "no Cloud projects": the link is then trusted.
-	const signedInOrg = Boolean(cloudOrg.org?.id);
-	const cloudFailed = cloudOrg.ready && (Boolean(cloudOrg.error) || (signedInOrg && (cloudProjects.isError || sharedProjects.isError)));
-	const cloudSettled = !cloudOrg.ready || (!cloudOrg.isLoading && !cloudOrg.error && (!signedInOrg || (cloudProjects.isSuccess && sharedProjects.isSuccess)));
-	return { ready: allProjects.isSuccess && cloudSettled, isError: allProjects.isError || cloudFailed, workspaces: allProjects.data ?? [] };
-}
-
-function useAppLinkNavigation(source: SessionLinkSource, remoteHostId: string | undefined, sourceKind: "cloud" | undefined): (target: AppLinkTarget) => boolean {
+function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLinkTarget) => boolean {
 	const navigate = useNavigate();
 	const router = useRouter();
+	const queryClient = useQueryClient();
+	const { ready: cloudSignedIn } = useCloudOrg();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	// A remote host's or a Cloud chat's links name that source's own projects,
-	// which the chat's link source already lists; only a local chat looks further.
-	// The source kind is fixed for a chat, so the hook chosen never changes.
-	const useProjects = remoteHostId || sourceKind === "cloud" ? () => source : useLocalAppLinkProjects;
-	const projects: AppLinkProjects = useProjects();
-	// A project link clicked before projects are known waits for them, so a deleted one still lands on Home with its notice.
-	const [pending, setPending] = useState<AppLinkTarget | null>(null);
 	// Only the latest link's anchor may report that it was not found.
 	const latest = useRef(0);
 
-	const open = useCallback((target: AppLinkTarget) => {
+	return useCallback((target: AppLinkTarget) => {
 		const request = ++latest.current;
 		const notify = (title: string) => showGlobalToast(title, undefined, { tone: "info", placement: "top-center", dismissible: true, dedupeKey: "app-link:notice" });
-		const lookup = (id: string) => {
-			const project = projects.workspaces.find((workspace) => workspace.id === id);
-			return project ? { cloud: project.kind === CLOUD_PROJECT_KIND } : undefined;
-		};
-		// A listed project is known now; an unlisted one is gone only once every list has settled.
-		const listed = "projectId" in target && lookup(target.projectId) !== undefined;
-		const findProject = projects.ready || listed ? lookup : undefined;
-		const plan = planAppLink(target, findProject, Boolean(remoteHostId));
+		const projects = knownProjects(queryClient, remoteHostId, cloudSignedIn);
+		const listed = "projectId" in target && projects.find(target.projectId) !== undefined;
+		const plan = planAppLink(target, projects.complete || listed ? projects.find : undefined, Boolean(remoteHostId));
 		if ("notice" in plan && plan.notice) notify(plan.notice);
 		const anchor = "anchor" in plan ? plan.anchor : undefined;
 		// Scroll to the section once its page is on screen, and only while it stays there
@@ -213,28 +218,8 @@ function useAppLinkNavigation(source: SessionLinkSource, remoteHostId: string | 
 			const destination = router.buildLocation(to).pathname;
 			void navigate(to).then(() => reveal(destination));
 		}
-	}, [navigate, openGlobalSettings, openProjectSettings, projects, remoteHostId, router, showGlobalToast]);
-
-	useEffect(() => {
-		if (!pending) return;
-		// Its project listed opens it at once; an unlisted one waits for every list to settle.
-		const listed = "projectId" in pending && projects.workspaces.some((workspace) => workspace.id === pending.projectId);
-		if (!listed && !projects.ready && !projects.isError) return;
-		setPending(null);
-		open(pending);
-	}, [open, pending, projects.isError, projects.ready, projects.workspaces]);
-
-	return useCallback((target: AppLinkTarget) => {
-		const needsProject = target.kind === "project" || target.kind === "projectSettings";
-		const listed = "projectId" in target && projects.workspaces.some((workspace) => workspace.id === target.projectId);
-		// A newer link always replaces one still waiting for the project list.
-		if (needsProject && !listed && !projects.ready && !projects.isError) setPending(target);
-		else {
-			setPending(null);
-			open(target);
-		}
 		return true;
-	}, [open, projects.isError, projects.ready, projects.workspaces]);
+	}, [cloudSignedIn, navigate, openGlobalSettings, openProjectSettings, queryClient, remoteHostId, router, showGlobalToast]);
 }
 
 /**
