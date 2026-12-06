@@ -12,11 +12,14 @@
 export type PullRequestRef = { number: number; title?: string; url?: string; repository?: string };
 export type FailedCheck = { name: string; url?: string; log?: string };
 export type ReviewComment = { path?: string; line?: number; author: string; body: string };
+// A changes-requested review sent in the same message as its inline comments.
+export type ReviewSummary = { author: string; body: string; url?: string; at?: string };
 
 export type PullRequestAutomation =
 	| { kind: "ciFailing"; pr: PullRequestRef; checks: FailedCheck[] }
 	// `at` is when the event happened on the forge; absent when AO does not know it.
-	| { kind: "reviewComments"; pr: PullRequestRef; comments: ReviewComment[]; at?: string }
+	// `reviews` is present only when the message carried changes-requested reviews.
+	| { kind: "reviewComments"; pr: PullRequestRef; comments: ReviewComment[]; at?: string; reviews?: ReviewSummary[] }
 	| { kind: "changesRequested"; pr: PullRequestRef; author?: string; body: string; at?: string }
 	| { kind: "mergeConflict"; pr: PullRequestRef };
 
