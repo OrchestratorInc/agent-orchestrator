@@ -7,11 +7,11 @@ package gateway
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 	"path/filepath"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
@@ -159,15 +159,15 @@ func scopeValue(env map[string]string) ScopeValue {
 // refreshed config for the same scope.
 func (s *Service) Set(ctx context.Context, in SetInput) (Config, error) {
 	if in.Scope != ScopeApp && in.Scope != ScopeProject {
-		return Config{}, fmt.Errorf("gateway: unknown scope %q", in.Scope)
+		return Config{}, errors.Errorf("gateway: unknown scope %q", in.Scope)
 	}
 	if in.Scope == ScopeProject && strings.TrimSpace(in.ProjectID) == "" {
-		return Config{}, fmt.Errorf("gateway: projectId is required for the project scope")
+		return Config{}, errors.Errorf("gateway: projectId is required for the project scope")
 	}
 	if in.BaseURL != nil && strings.TrimSpace(*in.BaseURL) != "" {
 		parsed, err := url.Parse(strings.TrimSpace(*in.BaseURL))
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return Config{}, fmt.Errorf("gateway: base URL must be an http(s) URL")
+			return Config{}, errors.Errorf("gateway: base URL must be an http(s) URL")
 		}
 	}
 	// The empty string means "clear the key": a written empty value would
@@ -213,10 +213,10 @@ func (s *Service) Probe(ctx context.Context, baseURL, token string) (ProbeResult
 	baseURL = strings.TrimSpace(baseURL)
 	token = strings.TrimSpace(token)
 	if baseURL == "" || token == "" {
-		return ProbeResult{}, fmt.Errorf("gateway: base URL and token are required to probe")
+		return ProbeResult{}, errors.Errorf("gateway: base URL and token are required to probe")
 	}
 	if parsed, err := url.Parse(baseURL); err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return ProbeResult{}, fmt.Errorf("gateway: base URL must be an http(s) URL")
+		return ProbeResult{}, errors.Errorf("gateway: base URL must be an http(s) URL")
 	}
 	result := agentcreds.New(nil).Validate(ctx, agentcreds.Credential{
 		Kind:     agentcreds.KindAuthToken,

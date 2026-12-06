@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { PlugZap } from "lucide-react";
 import type { components } from "../../../api/schema";
 import { apiClient, apiErrorMessage } from "../../lib/api-client";
+import { apiErrorException } from "../../lib/api-error-exception";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { SettingsRow } from "./SettingsRow";
@@ -62,7 +63,7 @@ export function GatewayProvidersSection({
 			const { data, error } = await apiClient.GET("/api/v1/settings/gateway", {
 				params: projectId ? { query: { projectId } } : undefined,
 			});
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 			return data satisfies GatewayConfig;
 		},
 	});
@@ -100,7 +101,7 @@ export function GatewayProvidersSection({
 						: {}),
 				},
 			});
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 		},
 		onSuccess: () => {
 			void refresh();
@@ -118,7 +119,7 @@ export function GatewayProvidersSection({
 					body: { baseUrl: input.form.baseUrl, token: input.form.token },
 				},
 			);
-			if (error) throw new Error(apiErrorMessage(error));
+			if (error) throw apiErrorException(error);
 			return data satisfies GatewayProbeResponse;
 		},
 		onSuccess: (result, input) => setProbe({ scope: input.scope, result }),

@@ -2,11 +2,11 @@ package gateway
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // readSettingsEnv reads just the gateway keys from one Claude settings file.
@@ -42,14 +42,14 @@ func applyToSettingsFile(path, key string, update *string) error {
 	raw, err := os.ReadFile(path) //nolint:gosec // documented Claude settings location
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("gateway: read %s: %w", path, err)
+			return errors.Errorf("gateway: read %s: %w", path, err)
 		}
 		raw = nil
 	}
 	var doc map[string]any
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &doc); err != nil {
-			return fmt.Errorf("gateway: %s is not valid JSON: %w", path, err)
+			return errors.Errorf("gateway: %s is not valid JSON: %w", path, err)
 		}
 	}
 	if doc == nil {
@@ -91,7 +91,7 @@ func writeSettingsFile(path string, content []byte) error {
 	// A fresh machine may not have the settings directory yet; the reader
 	// treats a missing file as unconfigured, so the writer creates it.
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("gateway: create %s: %w", dir, err)
+		return errors.Errorf("gateway: create %s: %w", dir, err)
 	}
 	mode := os.FileMode(0o644)
 	if info, err := os.Stat(path); err == nil {
@@ -99,7 +99,7 @@ func writeSettingsFile(path string, content []byte) error {
 	}
 	temp, err := os.CreateTemp(dir, ".settings-*.json")
 	if err != nil {
-		return fmt.Errorf("gateway: create temp next to %s: %w", path, err)
+		return errors.Errorf("gateway: create temp next to %s: %w", path, err)
 	}
 	tempName := temp.Name()
 	defer func() {
@@ -109,22 +109,22 @@ func writeSettingsFile(path string, content []byte) error {
 	}()
 	if _, err := temp.Write(content); err != nil {
 		_ = temp.Close()
-		return fmt.Errorf("gateway: write %s: %w", tempName, err)
+		return errors.Errorf("gateway: write %s: %w", tempName, err)
 	}
 	if err := temp.Close(); err != nil {
 		return err
 	}
 	if err := os.Chmod(tempName, mode); err != nil {
-		return fmt.Errorf("gateway: chmod %s: %w", tempName, err)
+		return errors.Errorf("gateway: chmod %s: %w", tempName, err)
 	}
 	if err := os.Rename(tempName, path); err != nil {
 		// Some platforms refuse to rename over an existing target; remove the
 		// target and retry once.
 		if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-			return fmt.Errorf("gateway: replace %s: %w", path, err)
+			return errors.Errorf("gateway: replace %s: %w", path, err)
 		}
 		if err := os.Rename(tempName, path); err != nil {
-			return fmt.Errorf("gateway: replace %s: %w", path, err)
+			return errors.Errorf("gateway: replace %s: %w", path, err)
 		}
 	}
 	tempName = ""
