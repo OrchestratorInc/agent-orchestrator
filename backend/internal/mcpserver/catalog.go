@@ -300,6 +300,24 @@ func sessionSummary(session map[string]any) map[string]any {
 	return out
 }
 
+func fitTurnErrors(page map[string]any) {
+	sessions, _ := page["sessions"].([]any)
+	full := map[int]string{}
+	for i, session := range sessions {
+		if text, ok := session.(map[string]any)["lastTurnError"].(string); ok {
+			full[i] = text
+		}
+	}
+	for limit := 512; len(full) > 0 && limit >= 32; limit /= 2 {
+		if encoded, err := encodeResult(page); err != nil || len(encoded) <= maxToolResultChars {
+			return
+		}
+		for i, text := range full {
+			sessions[i].(map[string]any)["lastTurnError"] = clip(text, limit)
+		}
+	}
+}
+
 func clip(text string, limit int) string {
 	if len(text) <= limit {
 		return text
@@ -470,6 +488,7 @@ var catalog = []catalogTool{
 			pick: func(m map[string]any) any {
 				out := keep(m, "nextCursor", "total")
 				out["sessions"] = each(m["sessions"], sessionSummary)
+				fitTurnErrors(out)
 				return out
 			}}),
 	routed("session_get", "Get a session", "Returns one session's status, activity, agent, model and branch.", false,

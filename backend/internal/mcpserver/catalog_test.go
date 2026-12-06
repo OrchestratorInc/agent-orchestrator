@@ -297,6 +297,25 @@ func TestReadToolCallsItsRouteAndTrimsTheAnswer(t *testing.T) {
 	}
 }
 
+func TestSessionListFitsAPageOfFailedTurns(t *testing.T) {
+	sessions := make([]map[string]any, 100)
+	for i := range sessions {
+		sessions[i] = map[string]any{"id": fmt.Sprintf("ao-%d", i), "displayName": strings.Repeat("n", 60), "branch": strings.Repeat("b", 60),
+			"activity": map[string]any{"state": "idle"}, "lastTurnError": strings.Repeat("e", 600)}
+	}
+	page, _ := json.Marshal(map[string]any{"total": 300, "nextCursor": "c2", "sessions": sessions})
+	startFakeDaemon(t, map[string]func() (int, string){"GET /api/v1/sessions": fixed(200, string(page))})
+	text, isError := callTool(t, "session_list", map[string]any{"limit": 100})
+	var out struct {
+		NextCursor string           `json:"nextCursor"`
+		Sessions   []map[string]any `json:"sessions"`
+	}
+	if isError || json.Unmarshal([]byte(text), &out) != nil || out.NextCursor != "c2" || len(out.Sessions) != 100 ||
+		!strings.Contains(out.Sessions[99]["lastTurnError"].(string), "[cut: ") {
+		t.Fatalf("isError = %v, %d bytes: %.300s", isError, len(text), text)
+	}
+}
+
 func TestActToolNeedsFullAccess(t *testing.T) {
 	for _, tc := range []struct {
 		name, conversation string
