@@ -600,14 +600,18 @@ export function CloudProvider({ children }: { children: ReactNode }) {
 		const expired = getAccountState().kind === "expired";
 		const removed = !expired && await unregisterCloudPush(client);
 		if (!removed && !keepPush) {
-			// Still signed in: a later connect may register again.
 			signingOut.current = false;
 			// The removal's token refresh may have found the session ended.
-			throw new CloudPushRemovalError({ expired: expired || getAccountState().kind === "expired" });
+			const now = getAccountState().kind;
+			// Still signed in: the sync sign-out stopped starts again, so a Cloud
+			// mute keeps being tried until Cloud takes it. An expired session has
+			// no token to send it with; signing in again starts it.
+			if (now === "signed-in" || now === "refreshing") syncCloudPush();
+			throw new CloudPushRemovalError({ expired: expired || now === "expired" });
 		}
 		await signOutOfAccount();
 		await clearAccountHosts().catch(() => {});
-	}, [client]);
+	}, [client, syncCloudPush]);
 
 	const statusRef = useRef(status);
 	statusRef.current = status;

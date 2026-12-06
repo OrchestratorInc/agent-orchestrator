@@ -308,6 +308,25 @@ describe("CloudProvider", () => {
 		expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
 	});
 
+	// Sign-out stopped the Cloud sync; staying signed in, it starts again, so a
+	// mute the removal didn't land is still tried until Cloud takes it.
+	it("starts the Cloud sync again when sign-out couldn't remove the registration", async () => {
+		await mount();
+		const before = fixtures.register.mock.calls.length;
+		fixtures.unregister.mockImplementation(async () => false);
+		await act(async () => { await expect(latest!.signOut()).rejects.toBeInstanceOf(CloudPushRemovalError); await flush(); });
+		expect(fixtures.register.mock.calls.length).toBe(before + 1);
+	});
+
+	it("doesn't start the Cloud sync again for an expired session, or after signing out", async () => {
+		await mount();
+		const before = fixtures.register.mock.calls.length;
+		fixtures.accountState = { kind: "expired", account: { id: "u1", email: "u@example.com" } };
+		await act(async () => { await expect(latest!.signOut()).rejects.toBeInstanceOf(CloudPushRemovalError); await flush(); });
+		await act(async () => { await latest!.signOut({ keepPush: true }); await flush(); });
+		expect(fixtures.register.mock.calls.length).toBe(before);
+	});
+
 	// Connecting registers the phone without waiting for it. Were that request
 	// to land after sign-out removed the registration, the phone would be
 	// registered again and keep getting the old account's notifications.
