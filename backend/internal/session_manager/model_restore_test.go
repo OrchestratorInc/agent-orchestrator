@@ -28,8 +28,8 @@ type modelRestoreSelection struct {
 
 // Use the production lifecycle and reopen SQLite: the fake lifecycle copies
 // metadata wholesale and cannot catch fields dropped by the real reducer.
-// Cover every harness, kind, selection tier, and restore/resume operation via
-// pairwise combinations instead of a ~300-case Cartesian product that reopens
+// Cover every harness, kind, selection tier, and restore/resume operation with
+// representative cases instead of a ~300-case Cartesian product that reopens
 // SQLite hundreds of times.
 func TestSessionModelSurvivesRestore(t *testing.T) {
 	selections := map[string]modelRestoreSelection{
