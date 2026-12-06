@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -104,6 +105,64 @@ func grokStoredAuthStatus(ctx context.Context) (ports.AgentAuthStatus, bool, err
 	}
 	return ports.AgentAuthStatusUnknown, false, nil
 }
+
+// AccountEmail returns the address Grok recorded beside the computer's xAI
+// login in auth.json, or "" when there is none. It decodes the email field
+// only and never touches a token.
+func AccountEmail() string {
+	grokHome, err := grokConfigDir()
+	if err != nil || grokHome == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(grokHome, "auth.json")) //nolint:gosec // Grok's own auth file under GROK_HOME.
+	if err != nil {
+		return ""
+	}
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(data, &entries) != nil {
+		return ""
+	}
+	keys := make([]string, 0, len(entries))
+	for key := range entries {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	// Prefer the x.ai issuer's OIDC entry, which the CLI bills with, then any
+	// other OIDC login. Legacy sign-in and API-key scopes never name the account.
+	fallback := ""
+	for _, key := range keys {
+		scope := strings.ToLower(strings.TrimSpace(key))
+		if strings.HasPrefix(scope, grokLegacySignInScope) || strings.HasSuffix(scope, "api_key") {
+			continue
+		}
+		var entry struct {
+			Email        string `json:"email"`
+			AccessToken  string `json:"access_token"`
+			RefreshToken string `json:"refresh_token"`
+		}
+		if json.Unmarshal(entries[key], &entry) != nil {
+			continue
+		}
+		email := strings.TrimSpace(entry.Email)
+		if email == "" {
+			continue
+		}
+		if strings.HasPrefix(scope, grokIssuerScope) {
+			return email
+		}
+		if fallback == "" && (strings.TrimSpace(entry.AccessToken) != "" || strings.TrimSpace(entry.RefreshToken) != "") {
+			fallback = email
+		}
+	}
+	return fallback
+}
+
+const (
+	// grokIssuerScope prefixes auth.json's x.ai OIDC entries ("https://auth.x.ai::<client-id>").
+	grokIssuerScope = "https://auth.x.ai"
+	// grokLegacySignInScope is the legacy sign-in entry Grok Build no longer bills with.
+	grokLegacySignInScope = "https://accounts.x.ai/sign-in"
+)
 
 // grokConfigDir follows Grok Build's GROK_HOME override for all local state.
 func grokConfigDir() (string, error) {

@@ -578,7 +578,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Claude Code, Codex, and Agy accounts with their limits */
+        /** List Claude Code, Codex, Agy, and Grok Build accounts with their limits */
         get: operations["listAgentAccounts"];
         put?: never;
         post?: never;
@@ -7285,7 +7285,7 @@ export interface components {
             /** @enum {string} */
             problemKind?: "slow" | "rate_limited" | "unavailable" | "cli_missing" | "other_login" | "other_org";
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "grok";
             sameLoginAs?: string;
             signedIn: boolean;
         };
@@ -12849,7 +12849,7 @@ export interface components {
             organizationUnknown?: boolean;
             plan?: string;
             /** @enum {string} */
-            provider: "claude" | "codex" | "agy";
+            provider: "claude" | "codex" | "agy" | "grok";
             windows: components["schemas"]["UsageLimitSpan"][];
         };
         UsageLimitPoint: {
