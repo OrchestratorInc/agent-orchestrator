@@ -3,8 +3,6 @@ package controllers
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactversions"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -324,7 +323,7 @@ func (c *SessionsController) restoreArtifactContent(ctx context.Context, sess do
 	case errors.Is(err, artifactversions.ErrTooLarge):
 		return apierr.Invalid("ARTIFACT_FILE_TOO_LARGE", "The current file is too large to keep a copy of, so it cannot be replaced", map[string]any{"limitBytes": artifactversions.MaxFileBytes})
 	case err != nil:
-		return fmt.Errorf("keep the current content before restoring: %w", err)
+		return errors.Errorf("keep the current content before restoring: %w", err)
 	}
 	if err := writeArtifactFile(sess.Metadata.ArtifactDir, relPath, kept, content); err != nil {
 		return err

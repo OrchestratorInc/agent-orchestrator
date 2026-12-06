@@ -28,6 +28,7 @@ import { sessionBranchPresentation } from "../lib/session-branch";
 import { BranchNamingLabel } from "./BranchNamingLabel";
 import { formatTimeCompact } from "../lib/format-time";
 import { prBrowserUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
+import type { PRTabSection } from "../lib/pr-tabs";
 import { sessionPRMix } from "../lib/session-pr-mix";
 import { agentLabel } from "../lib/agent-options";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
@@ -44,6 +45,7 @@ import { cn } from "../lib/utils";
 import { appI18n } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
 import { ProductExternalLink } from "./ProductExternalLink";
+import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionContextMenuItems } from "./SessionContextMenuItems";
@@ -63,6 +65,7 @@ import { SessionOwnerTag } from "./SessionOwnerTag";
 import { MovedHereNote } from "./MovedHereNote";
 import { MovedToCloudNote } from "./MovedToCloudNote";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 export function toBoardSessionPresentation(
 	session: WorkspaceSession,
@@ -168,9 +171,17 @@ export function BoardSessionCardAdapter({
 }
 
 /** The board card for a session, rendered static for a sidebar hover preview. */
-export function SessionPreviewCardAdapter({ session }: { session: WorkspaceSession }) {
-	return <DesktopSessionCard interactive={false} session={session} still />;
+export function SessionPreviewCardAdapter({
+	onOpenPR,
+	session,
+}: {
+	/** Opens one of the session's PRs in the app's PR view instead of the browser. */
+	onOpenPR?: (url: string, section?: PRTabSection) => void;
+	session: WorkspaceSession;
+}) {
+	return <DesktopSessionCard interactive={false} onOpenPR={onOpenPR} session={session} still />;
 }
+
 
 export function ArchivedSessionCardAdapter({
 	compact = false,
@@ -272,6 +283,7 @@ function DesktopSessionCard({
 	onOpen,
 	onOpenArtifact,
 	onOpenArtifacts,
+	onOpenPR,
 	onShare,
 	onTerminate,
 	selected,
@@ -292,6 +304,8 @@ function DesktopSessionCard({
 	onOpen?: () => void;
 	onOpenArtifact?: (path: string) => void;
 	onOpenArtifacts?: () => void;
+	/** Opens a PR in the app's PR view; without it the card's PR links open in the browser. */
+	onOpenPR?: (url: string, section?: PRTabSection) => void;
 	onShare?: () => void;
 	onTerminate?: (choice: SessionArchiveChoice) => void;
 	selected?: boolean;
@@ -312,6 +326,13 @@ function DesktopSessionCard({
 		useSessionScmSummary(session.id, live, session.cloud?.orgId, session.cloud?.orgId ? session.autoInjectCI === true : false, session.hostId).data?.prs,
 	);
 	const termination = useTerminateSessionState(session.id, session.hostId, live);
+	// The card links PRs by their browser URL; the PR view keys them by the session's PR URL.
+	const openPRFor = onOpenPR
+		? (href: string) => {
+			const pr = summaries.find((candidate) => prBrowserUrl(candidate) === href);
+			return pr ? (section?: PRTabSection) => onOpenPR(pr.url, section) : undefined;
+		}
+		: null;
 	// Archiving is the owner workspace's; a guest's archive would always be refused.
 	const showTerminate = interactive && session.isTerminated !== true && !session.cloud?.shared && onTerminate;
 	const keepTerminateVisible = session.status === "merged";
@@ -395,7 +416,7 @@ function DesktopSessionCard({
 	) : null;
 	const people = participants && participants.length > 0 ? participants : undefined;
 
-	const card = (
+	const sessionCard = (
 		<SessionCardView
 			action={action}
 			artifacts={
@@ -408,7 +429,7 @@ function DesktopSessionCard({
 			branchIcon={<GitBranch aria-hidden="true" className="size-icon-2xs shrink-0" />}
 			compact={compact}
 			error={termination.error ?? undefined}
-			externalLink={ProductExternalLink}
+			externalLink={openPRFor ? SessionCardLink : ProductExternalLink}
 			footer={
 				<>
 					{footer}
@@ -459,6 +480,7 @@ function DesktopSessionCard({
 			translate={translate}
 		/>
 	);
+	const card = openPRFor ? <CardPRLinkContext.Provider value={openPRFor}>{sessionCard}</CardPRLinkContext.Provider> : sessionCard;
 	if (!interactive) return card;
 	return (
 		<>
@@ -554,8 +576,8 @@ function SessionRenameDialog({
 	);
 }
 
-const BOARD_ARTIFACT_LIMIT = 2;
-const BOARD_ARTIFACT_EXPANDED_LIMIT = 10;
+export const BOARD_ARTIFACT_LIMIT = 2;
+export const BOARD_ARTIFACT_EXPANDED_LIMIT = 10;
 const BOARD_ARTIFACT_HOVER_DELAY = 300;
 
 /** The session's most recently updated artifacts, newest first. */
@@ -613,7 +635,7 @@ function BoardArtifactLinks({
 							initial={{ height: 0, opacity: 0 }}
 							animate={{ height: "auto", opacity: 1 }}
 							exit={{ height: 0, opacity: 0 }}
-							transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+							transition={{ duration: reduceMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 							className="flex min-w-0 flex-col overflow-hidden"
 						>
 							<HoverCard
@@ -651,7 +673,7 @@ function BoardArtifactLinks({
 										type="button"
 									>
 										<File aria-hidden="true" className="size-icon-2xs shrink-0 text-muted-foreground" />
-										<span className="truncate leading-none">{artifact.name}</span>
+										<span className="-my-[0.15em] truncate py-[0.15em] leading-none">{artifact.name}</span>
 									</Pressable>
 								</HoverCardTrigger>
 								<ArtifactPreviewCard artifact={artifact} session={session} />

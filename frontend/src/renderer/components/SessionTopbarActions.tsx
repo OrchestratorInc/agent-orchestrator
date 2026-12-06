@@ -1,19 +1,20 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { ChevronDown, Code2, LayoutDashboard, Play, Plus } from "@/components/app-icons";
+import { LayoutDashboard, Plus } from "@/components/app-icons";
 import { useState, type ReactNode } from "react";
+import type { OpenTargetId } from "../../shared/editor-handoff";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
+import { useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
+import { useUiStore } from "../stores/ui-store";
 import {
 	isOrchestratorSession,
 	resolveNextNavigationAfterSessionKill,
 	canArchiveWorkerSession,
-	sessionCueTargetAvailable,
 	CLOUD_PROJECT_KIND,
 	isScratchpadWorkspace,
 	STANDALONE_WORKSPACE_ID,
-	toProjectKind,
 	type WorkspaceSession,
 	type WorkspaceSummary,
 } from "../types/workspace";
@@ -27,23 +28,22 @@ import {
 } from "../hooks/useTerminateSession";
 import { OrchestratorReplyIcon, orchestratorReplyLabel } from "./OrchestratorReplyIcon";
 import { CoderWorkspaceTopbarButton } from "./CoderWorkspaceLinkButton";
-import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
+import { useAppMenuAction, useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { noDragStyle, PageTopbarActions } from "./PageTopbar";
-import { Button, GHOST_PILL_CLASS } from "./ui/button";
+import { Button } from "./ui/button";
 import { TopbarActionError } from "./TopbarActionError";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
-import { TopbarOpenEditorButton } from "./TopbarOpenEditorButton";
+import { ContinueInCloudButton } from "./cloud-suggestions/ContinueInCloudButton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { CueRunMenu } from "./chat/CueRunMenu";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { SessionOwnerTag } from "./SessionOwnerTag";
+import { FreeCloudChip } from "./FreeCloud";
 
-// The action cluster a session's tab strip hosts: open-in-editor, cues, and
-// the orchestrator / board / new-task launchers. The page frame itself is
-// SessionTabsTopbar (PageTopbar.tsx); this renders only the actions, so it has
-// no frame of its own. Orchestrators open the Kanban board and workers open
-// their orchestrator.
+// The action cluster a session's tab strip hosts: the orchestrator / board /
+// new-task launchers. The page frame itself is SessionTabsTopbar (PageTopbar.tsx);
+// this renders only the actions, so it has no frame of its own. Orchestrators
+// open the Kanban board and workers open their orchestrator.
 type SessionTopbarRoute = { hostId?: string; projectId?: string; sessionId?: string };
 type SessionTopbarActionsProps = {
 	sessionAction?: ReactNode;
@@ -76,7 +76,6 @@ export function SessionTopbarActions({
 	// /sessions/$sessionId route still resolves its project.
 	const projectId = session?.workspaceId ?? params.projectId;
 	const project = workspaceScope?.project;
-	const supportsLocalCues = Boolean(!hostId && project && toProjectKind(project.kind));
 	const orchestrator = workspaceScope?.orchestrator;
 	// A scratchpad session, local or a Cloud standalone agent, has no orchestrator or board.
 	const supportsProjectActions = !isScratchpadWorkspace(project) && projectId !== STANDALONE_WORKSPACE_ID;
@@ -115,17 +114,19 @@ export function SessionTopbarActions({
 	};
 	const archiveTarget = !isOrchestrator && session && canArchiveWorkerSession(session) ? session : undefined;
 
-	// Reading order, left to right. Workers: Orchestrator (quiet, labeled), then
-	// the editor and cue icons; no emphasized action, the session is the focus.
-	// Orchestrators: the utility icons, Board, then New task, the one emphasized
-	// action. Archive lives in the inspector's Summary and the sidebar menu;
-	// here only its ⌘⇧A shortcut stays.
+	// Reading order, left to right. Workers: Orchestrator (quiet, labeled); no
+	// emphasized action, the session is the focus. Orchestrators: Board, then
+	// New task, the one emphasized action. Open-in and Archive live in the
+	// session context / three-dot menus; here only their shortcuts (⌘O and ⌘⇧A)
+	// stay.
 	return (
 		<PageTopbarActions
 			data-compact-actions={compactActions ? "true" : "false"}
 			data-testid="workspace-topbar-actions"
 		>
 			{session ? <SessionOwnerTag session={session} /> : null}
+			{/* While the org runs on the free hour, the minutes it has left. */}
+			{session?.cloud && !hostId ? <FreeCloudChip session={session} /> : null}
 			{isOrchestrator ? <ProjectTerminationFeedback projectId={projectId} hostId={hostId} /> : null}
 			{/* A worker's way back to its orchestrator leads the row. */}
 			{!isOrchestrator && supportsProjectActions ? (
@@ -156,42 +157,19 @@ export function SessionTopbarActions({
 					{sessionAction}
 				</div>
 			) : null}
-			{/* The session's own controls take their space while it starts, so the
-			    cluster keeps its width and nothing slides when the session lands.
-			    Each placeholder follows its real control's rule below: no editor on
-			    a remote host or cloud project, no cues on a remote host. */}
-			{startingOrchestrator && !hostId ? (
-				<>
-					{project?.kind !== CLOUD_PROJECT_KIND ? <div aria-hidden="true" className={`${GHOST_PILL_CLASS} inline-flex items-center gap-0 rounded-(--radius-control) before:hidden`} style={noDragStyle}>
-						<Button type="button" size="icon-sm" variant="quiet" className="before:hidden" aria-label={t("editor.chooseEditor")} disabled tabIndex={-1}>
-							<Code2 className="size-icon-md" aria-hidden="true" />
-						</Button>
-						<Button type="button" size="icon-sm" variant="quiet" className="before:hidden" aria-label={t("editor.openOptionsAria")} disabled tabIndex={-1}>
-							<ChevronDown className="size-icon-sm" aria-hidden="true" />
-						</Button>
-					</div> : null}
-					<span className="inline-flex" style={noDragStyle}>
-						<Button type="button" size="icon-sm" variant="quiet" aria-label={t("cues.run")} data-priority="secondary" disabled tabIndex={-1}>
-							<Play className="size-icon-md" aria-hidden="true" />
-						</Button>
-					</span>
-				</>
-			) : null}
+			{/* A running local worker moves to Orchestrator Cloud in one click. */}
+			{session && !hostId && !isOrchestrator && project?.kind !== CLOUD_PROJECT_KIND ? <ContinueInCloudButton session={session} /> : null}
 			{/* Cloud sessions have no local workspace to hand off to an editor: the
 			    local daemon has never heard of them, so querying it just surfaces
 			    its 404 as a confusing "Unknown session" error (see workspace.ts's
 			    `kind` doc). */}
 			{session && !hostId && project?.kind !== CLOUD_PROJECT_KIND ? (
-				// Keyed per session so a stale launch error does not carry over
-				// when switching sessions.
-				<TopbarOpenEditorButton
+				<SessionOpenEditorShortcut
 					key={`open-workspace-${session.id}`}
 					sessionId={session.id}
 					projectId={session.workspaceId}
 					sessionCreatedAt={session.createdAt}
 					sessionTerminated={session.isTerminated}
-					style={noDragStyle}
-					telemetryView={view}
 				/>
 			) : null}
 			{/* A bring-your-own Coder session names the workspace it runs in, so
@@ -202,18 +180,6 @@ export function SessionTopbarActions({
 					url={session.cloud.coderWorkspaceUrl}
 					style={noDragStyle}
 				/>
-			) : null}
-			{/* Cues run from the topbar into the selected session. */}
-			{session && (supportsLocalCues || (!hostId && session.cloud)) ? (
-				<span className="inline-flex" style={noDragStyle}>
-					<CueRunMenu
-						projectId={session.workspaceId}
-						sessionId={session.id}
-						cloudOrgId={session.cloud?.orgId}
-						disabled={!sessionCueTargetAvailable(session)}
-						onRun={() => captureTopbarAction("run_cue", view)}
-					/>
-				</span>
 			) : null}
 			{archiveTarget ? (
 				<SessionArchiveShortcut
@@ -283,6 +249,55 @@ export function SessionTopbarActions({
 			{session || startingOrchestrator ? <span aria-hidden="true" className="topbar-divider" data-testid="session-actions-divider" /> : null}
 		</PageTopbarActions>
 	);
+}
+
+// The keyboard shortcut (⌘O) and native Session menu commands ("Open in Editor",
+// "Open in Finder") for local sessions. The visible Open-in menu lives in the
+// session right-click and three-dot menus (SessionContextMenuItems).
+export function SessionOpenEditorShortcut({
+	sessionId,
+	projectId,
+	sessionCreatedAt,
+	sessionTerminated,
+}: {
+	sessionId: string;
+	projectId: string;
+	sessionCreatedAt?: string;
+	sessionTerminated?: boolean;
+}) {
+	const { t } = useTranslation();
+	const stateQuery = useEditorHandoffState(sessionId, { sessionCreatedAt, sessionTerminated });
+	const open = useOpenSessionTarget();
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
+	const state = stateQuery.data;
+	const targets = state?.targets ?? [];
+	const editors = targets.filter((target) => target.kind === "editor");
+	const preferred = editors.find((target) => target.id === state?.preferredEditorId);
+	const fileManager = targets.find((target) => target.kind === "file_manager");
+	const mainTarget = preferred ?? fileManager;
+	const workspaceAvailable = state?.workspaceAvailable === true;
+	const busy = stateQuery.isPending || open.isPending;
+	const mainDisabled = busy || !workspaceAvailable || !mainTarget;
+
+	const launch = (targetId?: OpenTargetId) => {
+		const target = targetId ? targets.find((entry) => entry.id === targetId) : preferred;
+		open.mutateAsync({ sessionId, projectId, ...(targetId ? { targetId } : {}) }).catch((error: unknown) => {
+			showGlobalToast(t("editor.openInTarget", { name: target?.name ?? "" }), error instanceof Error ? error.message : undefined, "error");
+		});
+	};
+	const launchMain = () => (preferred ? launch() : mainTarget && launch(mainTarget.id));
+
+	useSessionShortcut("open-in-editor", () => {
+		if (busy || !workspaceAvailable) return;
+		launchMain();
+	});
+	useSessionMenuAvailable("open-in-editor", !mainDisabled);
+	useSessionMenuAvailable("open-in-file-manager", !busy && workspaceAvailable && Boolean(fileManager));
+	useAppMenuAction("open-in-file-manager", () => {
+		if (fileManager) launch(fileManager.id);
+	});
+
+	return null;
 }
 
 // The archive confirmation behind ⌘⇧A. The visible Archive controls live in the

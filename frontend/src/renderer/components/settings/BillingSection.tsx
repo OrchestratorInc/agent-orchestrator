@@ -7,18 +7,22 @@ import { useCloudBilling, cloudBillingQueryKey } from "../../hooks/useCloudBilli
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { aoBridge } from "../../lib/bridge";
+import { formatMoney } from "../../lib/cloud-billing-format";
+import { freeCloudFromSummary, freeCloudOffered } from "../../lib/cloud-free";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import type { CloudCpBillingInterval, CloudCpBillingSummary, CloudCpPlanLimits, CloudCpPlanOffer } from "../../lib/cloud-cp/types";
 import { useCloudSession } from "../../lib/cloud-session";
-import { reportUpgradeViewed } from "../../lib/cloud-telemetry";
+import { reportUpgradeViewed, takeUpgradeSource } from "../../lib/cloud-telemetry";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { BayerVortex } from "./BayerVortex";
+import { CreditsSection } from "./CreditsSection";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
+import { SettingsUpgradeNudge, useUpgradeNudge } from "../nudges/Nudges";
 
 export { cloudBillingQueryKey };
 
@@ -63,9 +67,12 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	// Until they pick one, and in another org, the cards follow that org's own subscription
 	// (or monthly) while it loads and changes.
 	const [chosen, setChosen] = useState<{ orgId: string; interval: CloudCpBillingInterval } | null>(null);
+	// An org that keeps reaching its limits: the row says why and the next plan's card is Recommended.
+	const upgradeNudge = useUpgradeNudge("settings");
 	// The Upgrade page is the paywall's landing: count each visit once mounted.
 	useEffect(() => {
-		if (status === "authenticated") reportUpgradeViewed("settings");
+		// Where it was opened from: a refusal, a limit notice, the free hour, or the Settings rail.
+		if (status === "authenticated") reportUpgradeViewed(takeUpgradeSource());
 	}, [status]);
 
 	const title = t("settings.billing.title");
@@ -170,12 +177,16 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 		: "";
 	const limits = summary.limits;
 	const usage = summary.usage;
+	// The free first hour, while this person can still use it here.
+	const freeCloud = freeCloudFromSummary(summary);
+	const freeMinutesLeft = freeCloudOffered(freeCloud) ? freeCloud.minutesLeft : 0;
 	const resetsLeft = usage ? Math.max(0, usage.manualResetsAllowed - usage.manualResetsUsed) : 0;
 	const spinner = <Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />;
 
 	return (
 		<>
 			<SettingsSection title={title} sectionId="billing" titleHidden={titleHidden}>
+				<SettingsUpgradeNudge shown={upgradeNudge} />
 				{summary.exempt ? <p className="settings-row-bar text-sm text-settings-muted">{t("settings.billing.exempt")}</p> : null}
 				{endsAt ? (
 					<div className="settings-row-bar">
@@ -249,8 +260,10 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							t("settings.billing.freeOrchestrator"),
 							t("settings.billing.freeDevices"),
 							t("settings.billing.freeNetwork"),
+							// Free includes the free hour in Orchestrator Cloud while it is left.
+							...(freeMinutesLeft > 0 ? [t("cloudFree.planFeature", { minutes: freeMinutesLeft })] : []),
 						]}
-						excluded={[t("settings.billing.freeNoCloud")]}
+						excluded={freeMinutesLeft > 0 ? [] : [t("settings.billing.freeNoCloud")]}
 						current={currentPlan === "free"}
 						action={endsAt ? (
 							<span className="text-control text-settings-muted">{t("settings.billing.freeStarts", { date: endsAt })}</span>
@@ -270,7 +283,7 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						// The org's plan at the period it pays. A plan no longer sold yearly has only its
 						// monthly price to show, so a yearly subscription to it is still current there.
 						const isCurrent = onPlan && (shownInterval === subscribedInterval || !offer.yearly);
-						const recommended = !subscribed && offer.name === RECOMMENDED_PLAN;
+						const recommended = upgradeNudge ? offer.name === upgradeNudge.nudge.next.name : !subscribed && offer.name === RECOMMENDED_PLAN;
 						const busy = pending === `checkout:${offer.name}` || (pending === "portal" && portalFor === offer.name);
 						const openPlanPortal = () => {
 							setPortalFor(offer.name);
@@ -378,8 +391,10 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t("settings.billing.usageNote")}</p>
 					</SettingsSection>
 			) : null}
+			{/* Running on credits is the owners' and admins' to change; a role the renderer does not know leaves it to the control plane. */}
+			<CreditsSection orgId={orgId} summary={summary} canChangeOverflow={offering.org?.role === undefined || manage} onCheckoutOpened={() => setPollUntil(Date.now() + POLL_WINDOW_MS)} />
 			<Dialog open={confirmReset} onOpenChange={(open) => { if (pending !== "reset") setConfirmReset(open); }}>
-				<DialogContent>
+				<DialogContent showCloseButton={false}>
 					<DialogHeader>
 						<DialogTitle>{t("settings.billing.resetConfirmTitle")}</DialogTitle>
 						<DialogDescription>{t("settings.billing.resetConfirmBody")}</DialogDescription>
@@ -704,24 +719,6 @@ function offerPrice(offer: Pick<CloudCpPlanOffer, "unitAmount" | "currency" | "i
 		amount: formatMoney(offer.unitAmount, offer.currency),
 		interval: offer.interval === "year" ? t("settings.billing.intervalYear") : t("settings.billing.intervalMonth"),
 	};
-}
-
-/**
- * Stripe's zero-decimal currencies, whose amounts are whole units rather than hundredths
- * (Stripe's "Zero-decimal currencies" list). ISK and UGX are left out: Stripe still writes
- * their amounts in hundredths.
- */
-const ZERO_DECIMAL_CURRENCIES = new Set(["bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "vnd", "vuv", "xaf", "xof", "xpf"]);
-
-/** A Stripe amount, in the currency's smallest unit, as money: 2000 usd is $20, 3000 jpy is ¥3,000. */
-function formatMoney(minorUnits: number, currency: string): string {
-	const scale = ZERO_DECIMAL_CURRENCIES.has(currency.toLowerCase()) ? 1 : 100;
-	const units = minorUnits / scale;
-	try {
-		return new Intl.NumberFormat(undefined, { style: "currency", currency: currency.toUpperCase(), maximumFractionDigits: minorUnits % scale === 0 ? 0 : 2 }).format(units);
-	} catch {
-		return `${scale === 1 ? String(units) : units.toFixed(2)} ${currency.toUpperCase()}`;
-	}
 }
 
 /** Session-minutes as hours with at most one decimal: 252 → "4.2". */

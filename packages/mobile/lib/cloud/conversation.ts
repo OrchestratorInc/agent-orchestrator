@@ -15,7 +15,7 @@ import type {
 } from "../chat/types";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
-import { cloudLifecycleStage } from "./lifecycle";
+import { cloudDelivery } from "./turnLifecycle";
 import type { CloudClientEvent, CloudSession } from "./types";
 
 // Projects a cloud session's durable chat events onto the phone's conversation
@@ -208,7 +208,20 @@ export type CloudSnapshotOptions = {
 	 * demand), so the first of them is not the session's first.
 	 */
 	partial?: boolean;
+	/** The reader's control-plane user id: a prompt someone else sent in a shared session names them. */
+	viewerUserId?: string;
 };
+
+function authorOf(payload: Payload, viewerUserId: string | undefined): { authorName?: string } {
+	const name = promptAuthorName(payload as Record<string, unknown>, viewerUserId);
+	return name ? { authorName: name } : {};
+}
+
+/** The name to show on a prompt in a shared session: another participant's, never the reader's own. */
+export function promptAuthorName(payload: Record<string, unknown>, viewerUserId: string | undefined): string | undefined {
+	if (!viewerUserId || typeof payload.authorUserId !== "string" || payload.authorUserId === viewerUserId) return undefined;
+	return typeof payload.authorName === "string" && payload.authorName.trim() !== "" ? payload.authorName.trim() : undefined;
+}
 
 /**
  * The model a cloud session runs now, for its chat to name with nothing picked
@@ -473,6 +486,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 				...(quotes ? { content: quotes } : {}),
 				...(files.length ? { files } : {}),
 				senderLabel: automation ? str(payload.senderLabel) : undefined,
+				...(automation ? {} : authorOf(payload, options.viewerUserId)),
 				senderSessionId: automation ? str(payload.senderSessionId) : undefined,
 				senderProjectId: automation ? str(payload.senderProjectId) : undefined,
 				senderDisplayName: automation ? str(payload.senderDisplayName) : undefined,
@@ -531,15 +545,10 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			return match ? { ...file, patch: file.patch ?? match.patch } : file;
 		}) as FileChange[];
 	}
+	// Each turn's state is the control plane's (see turnLifecycle.ts): a message
+	// stays queued until a worker takes it, however the session looks.
 	const ordered = [...turns.values()];
-	const stage = cloudLifecycleStage(session);
-	// A paused or starting sandbox runs nothing yet: its queued turn waits, it is not working.
-	const live = !stage || stage === "connected";
-	// The first durable send may wait for a worker to claim it; it is the active request.
-	if (live && !ordered.some((turn) => turn.state === "running") && !session.isTerminated) {
-		const next = ordered.find((turn) => turn.state === "queued");
-		if (next) next.state = "running";
-	}
+	const delivery = cloudDelivery(session);
 	const running = new Set(ordered.filter((turn) => turn.state === "running").map((turn) => turn.id));
 	for (const activity of activities.values()) {
 		if (activity.status === "running" && activity.turnId && !running.has(activity.turnId)) { activity.status = "cancelled"; activity.revision++; }
@@ -568,9 +577,9 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		controller: {
 			state: session.isTerminated ? "stopped"
 				: active ? "busy"
-					: stage === "paused" ? "hibernated"
-						: !live ? "connecting"
-							: "ready",
+					: delivery.state === "open" ? "ready"
+						: delivery.reason === "paused" ? "hibernated"
+							: "connecting",
 		},
 		turns: ordered,
 		items: items.filter((item) => !echoesLimit(item)),
