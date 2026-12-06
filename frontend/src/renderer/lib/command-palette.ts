@@ -31,6 +31,8 @@ import { renderedSnippetText } from "./chat-annotation-navigation";
 import { getSessionRowMarker, getSessionStatusDotView } from "./session-presentation";
 import { importableProject } from "./session-import";
 import type { ReactNode } from "react";
+import type { ArtifactRow } from "./artifacts";
+import type { PickerArtifact } from "./artifact-picker";
 import type { MenuEntry } from "../components/menu-model";
 
 export type CommandGroupId =
@@ -45,6 +47,8 @@ export type CommandGroupId =
 	| "prs"
 	| "settings"
 	| "global"
+	/** The person's artifacts, by name; listed only while searching. */
+	| "artifacts"
 	/** Session-text matches from the local search index. */
 	| "search";
 
@@ -91,6 +95,8 @@ export type CommandAction =
 	| { kind: "resume-session"; projectId: string; sessionId: string }
 	| { kind: "copy-branch"; branch: string }
 	| { kind: "open-pr"; url: string }
+	/** Opens an artifact's preview on the Artifacts page. */
+	| { kind: "open-artifact"; row: ArtifactRow; projectName: string }
 	| { kind: "copy-pr-url"; url: string }
 	| { kind: "trigger-review"; sessionId: string }
 	| { kind: "toggle-theme" }
@@ -196,7 +202,7 @@ export type CommandPaletteContext = {
 
 // Sessions sit above Projects, as in the sidebar. The palette places
 // session-text matches itself (see CommandPalette's groups).
-export const commandGroupOrder: CommandGroupId[] = ["session", "current", "attention", "search", "files", "content", "messages", "sessions", "projects", "prs", "settings", "global"];
+export const commandGroupOrder: CommandGroupId[] = ["session", "current", "attention", "search", "files", "content", "messages", "sessions", "projects", "artifacts", "prs", "settings", "global"];
 
 const commandGroupLabelKeys: Record<CommandGroupId, MessageKey> = {
 	// The palette draws this heading as the session itself.
@@ -208,6 +214,7 @@ const commandGroupLabelKeys: Record<CommandGroupId, MessageKey> = {
 	content: "command.group.content",
 	messages: "command.group.messages",
 	projects: "command.group.projects",
+	artifacts: "command.group.artifacts",
 	sessions: "command.group.sessions",
 	prs: "command.group.prs",
 	settings: "command.group.settings",
@@ -1136,7 +1143,7 @@ export function displayGroups(
 	return [...groups, ...searchGroups];
 }
 
-const SEARCH_GROUP_ORDER: CommandGroupId[] = ["session", "current", "global", "settings", "attention", "sessions", "projects", "prs"];
+const SEARCH_GROUP_ORDER: CommandGroupId[] = ["session", "current", "global", "settings", "attention", "sessions", "projects", "artifacts", "prs"];
 
 function searchGroupRank(id: string): number {
 	const rank = SEARCH_GROUP_ORDER.indexOf(id as CommandGroupId);
@@ -1338,3 +1345,27 @@ const SEARCH_KIND_LABELS: Record<string, string> = {
 	command: "command",
 	path: "file",
 };
+
+/** Artifact rows a search lists at most, so a large library never crowds out commands. */
+export const PALETTE_ARTIFACT_ROWS = 5;
+
+/**
+ * Palette rows for artifacts a search matched (best first, see
+ * searchArtifacts): each opens the artifact's preview. They only show while
+ * searching, under their own heading.
+ */
+export function buildArtifactCommands(matches: readonly PickerArtifact[]): CommandItem[] {
+	return matches.slice(0, PALETTE_ARTIFACT_ROWS).map((item) => {
+		const { row } = item;
+		const place = row.sessionTitle && !row.shared ? `${row.sessionTitle} · ${item.groupName}` : item.groupName;
+		return {
+			id: `artifact:${item.key}`,
+			group: "artifacts",
+			title: row.name,
+			...(place ? { subtitle: place } : {}),
+			keywords: [row.path, item.groupName, row.sessionTitle].filter(Boolean),
+			searchOnly: true,
+			action: { kind: "open-artifact", row, projectName: item.groupName },
+		};
+	});
+}
