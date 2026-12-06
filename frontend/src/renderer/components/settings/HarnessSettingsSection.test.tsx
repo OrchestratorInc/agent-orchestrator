@@ -860,6 +860,32 @@ describe("HarnessSettingsSection", () => {
 		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("Latest version: 1.3.0"));
 	});
 
+	it("opens a failed update without a job of its own in the Account tab's update diagnostics", async () => {
+		mockInstalledOperations("npm");
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<TooltipProvider>
+					<HarnessSettingsSection focusAgentId="codex" showDiagnostics={{ error: "npm ERR! EACCES" }} />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const page = await waitFor(() => {
+			const detail = document.querySelector<HTMLElement>('div[data-agent="codex"]');
+			if (!detail) throw new Error("harness page codex has not opened");
+			return detail;
+		});
+		await waitFor(() => expect(within(page).getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true"));
+		const diagnostics = await waitFor(() => {
+			const panel = page.querySelector<HTMLElement>("[data-harness-diagnostics]");
+			if (!panel) throw new Error("update diagnostics are not open");
+			return panel;
+		});
+		expect(within(diagnostics).getByText("npm ERR! EACCES")).toBeInTheDocument();
+		expect(within(page).getByRole("button", { name: "Hide diagnostics" })).toHaveAttribute("aria-expanded", "true");
+		await userEvent.click(within(diagnostics).getByRole("button", { name: "Copy diagnostics" }));
+		await waitFor(() => expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("Codex update diagnostics\nError: npm ERR! EACCES")));
+	});
+
 	it("keeps auth attempt details in the report instead of the Health UI", async () => {
 		const readiness = readyCatalog();
 		Object.assign(readiness.agents[1].authentication, {

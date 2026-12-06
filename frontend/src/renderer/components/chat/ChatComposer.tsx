@@ -1,4 +1,5 @@
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
+import { CloudErrorDetails } from "../CloudErrorDetails";
 import type { SendInput } from "../../lib/ui-usage-registry";
 import { surfaceOf } from "../../lib/ui-surfaces";
 import { excerptSizeError, fitExcerptContext, LOCAL_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
@@ -73,8 +74,6 @@ import { UnsentMessageStrip } from "./UnsentMessageStrip";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
-import { errorIdOf } from "../../../../../packages/shared/telemetry/error-id";
-import { ErrorIdNote } from "../ErrorIdNote";
 import { AGENT_SWITCH_FAILED, SEND_REJECTION_CODES, sendRejectionCode, type ComposerErrorCode } from "../../lib/composer-send-failure";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import {
@@ -124,6 +123,7 @@ import {
 	parkChatComposerDelivery,
 	prepareChatComposerDelivery,
 	readChatSessionDraft,
+	chatDraftCanvasCommentIds,
 	restoreUnsentChatComposerDelivery,
 	reviveUnsentChatComposerDelivery,
 	subscribeChatDraftRuntime,
@@ -139,7 +139,9 @@ import {
 	type DraftClearResult,
 } from "../../lib/chat-drafts";
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
-import { ComposerAttachmentTile, ComposerPendingTile } from "./ComposerAttachmentTile";
+import { CanvasCommentTile, ComposerAttachmentTile, ComposerPendingTile } from "./ComposerAttachmentTile";
+import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
+import { confirmCanvasCommentsSent, holdCanvasComments as holdComments, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, useHeldCanvasComments, type SessionCanvas } from "../../hooks/useSessionCanvas";
 import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
@@ -198,9 +200,9 @@ function ComposerBand({ band }: { band?: ReactNode }) {
 	return (
 		<AnimatePresence initial={false}>
 			{band ? (
-				<div key="band" className="overflow-hidden">
+				<div key="band" className="pointer-events-none overflow-hidden">
 					<motion.div
-						className="chat-composer-band-tray"
+						className="chat-composer-band-tray pointer-events-auto"
 						initial={{ y: "100%" }}
 						// --duration-normal (150ms), DESIGN.md's small panel movement.
 						animate={{ y: 0, transition: { duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT } }}
@@ -232,6 +234,9 @@ type HeldSubmit = {
  * message it just queued.
  */
 const STEER_NEXT_AFTER_SEND_MS = 1000;
+
+/** The idle composer teaches its two shortcuts: `/` opens skills, `@` adds context. */
+const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
 
 /** How long a discarded unsent message can be brought back. */
 const UNSENT_UNDO_MS = 5000;
@@ -355,6 +360,7 @@ export const ChatComposer = memo(function ChatComposer({
 	savingQueuedEditPending,
 	queuedEditRecovery,
 	commandError,
+	commandErrorDetail,
 	notice,
 	trayBand,
 	contextChip,
@@ -539,6 +545,8 @@ export const ChatComposer = memo(function ChatComposer({
 	queuedEditRecovery?: boolean;
 	/** A failed send, approval, interrupt, or settings mutation. */
 	commandError?: string;
+	/** The raw failure behind commandError, shown folded under it. */
+	commandErrorDetail?: string;
 	/** A notice attached to the form, below queued messages and input requests. */
 	notice?: ReactNode;
 	/** A band hung on top of the chat box (a refused login's); the box itself is not moved or recolored. */
@@ -596,6 +604,32 @@ export const ChatComposer = memo(function ChatComposer({
 		[draftSessionId, draftSessionIncarnation],
 	);
 	const draftScopeKey = draftScope ? chatDraftScopeKey(draftScope) : undefined;
+	// Comments pinned on the design canvas wait here as tiles until a message
+	// takes them to the agent. Only a local session's own composer offers them.
+	const canvasSessionId = assetSessionId ?? draftSessionId;
+	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, !remoteHost && !queuedDraftScope && !editingQueuedTurnId);
+	const heldCanvasIds = useHeldCanvasComments(canvasSessionId);
+	const pendingCanvasComments = useMemo(() => {
+		const unsent = (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent && !heldCanvasIds.has(comment.id));
+		if (unsent.length === 0 || !draftScope) return unsent;
+		// A saved message (in the composer or parked unsent) still carries these.
+		const saved = new Set(chatDraftCanvasCommentIds(draftScope));
+		return saved.size > 0 ? unsent.filter((comment) => !saved.has(comment.id)) : unsent;
+	}, [canvasQuery.data, draftScope, heldCanvasIds]);
+	const canvasFrames = canvasQuery.data?.frames ?? [];
+	const setCanvas = useCallback((update: (canvas: SessionCanvas) => SessionCanvas) => {
+		if (!canvasSessionId) return;
+		queryClient.setQueryData<SessionCanvas>(sessionCanvasQueryKey(canvasSessionId), (current) => (current ? update(current) : current));
+	}, [canvasSessionId, queryClient]);
+	// Canvas comments a message carries are held (useHeldCanvasComments) until
+	// the daemon accepts it: their tiles are hidden meanwhile, recorded as sent
+	// only on acceptance, and shown again when the message is refused or never goes.
+	const holdCanvasComments = useCallback((ids: readonly string[], held: boolean) => {
+		if (canvasSessionId) holdComments(canvasSessionId, ids, held);
+	}, [canvasSessionId]);
+	const confirmCanvasComments = useCallback((ids: readonly string[]) => {
+		if (canvasSessionId) confirmCanvasCommentsSent(queryClient, canvasSessionId, ids);
+	}, [canvasSessionId, queryClient]);
 	const attachmentScopeKey = queuedDraftScope
 		? chatQueuedAttachmentScopeKey(queuedDraftScope, draftSeed?.id ?? "undefined")
 		: draftScopeKey;
@@ -621,8 +655,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const enterSends = chatSendKeyMode === "enter";
 	const [dragging, setDragging] = useState(false);
 	// The code says why, for telemetry; the message is what the composer shows.
-	// errorId is the daemon's error ID for a refused start, shown under the message.
-	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode; errorId?: string } | null>(null);
+	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode } | null>(null);
 	const [steerOutcomeNotice, setSteerOutcomeNotice] = useState<string | null>(null);
 	const [deliveryRecoveryNotice, setDeliveryRecoveryNotice] = useState<string | null>(null);
 	const [deliveryUncertain, setDeliveryUncertain] = useState(
@@ -1081,7 +1114,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const composerImages: ComposerImage[] = stripAttachments.flatMap(({ file, path, preview }) =>
 		path && IMAGE_ATTACHMENT_PATH.test(path) ? [{ path, name: file.name, src: preview }] : []);
 	const controlsDisabled = Boolean(disabled || submitting);
-	const hasDraft = hasText || staged || contextReferences.length > 0;
+	const hasDraft = hasText || staged || contextReferences.length > 0 || pendingCanvasComments.length > 0;
 	useEffect(() => {
 		onDraftEmptyChange?.(!hasDraft);
 	}, [hasDraft, onDraftEmptyChange]);
@@ -1263,6 +1296,8 @@ export const ChatComposer = memo(function ChatComposer({
 			// address bar, a terminal) before this fires; taking focus would send the
 			// user's typing into the composer instead.
 			if (isTextEntryFocused()) return;
+			// A keyboard user returning to an open error disclosure keeps their place in it.
+			if (document.activeElement?.closest("details")) return;
 			autoFocusEditor();
 		};
 		const onVisibilityChange = () => {
@@ -2099,6 +2134,17 @@ export const ChatComposer = memo(function ChatComposer({
 				recordSentComposerTokens(boundarySessionId ? sessionTokenScope(boundarySessionId) : messageTokenScope(body), tokens);
 			}
 		}
+		// Canvas comments waiting as tiles go as an artifact comment batch with
+		// what was typed after it, as many as fit; the rest wait for the next
+		// message. A retry already carries the ones it was first sent with.
+		let sentCanvasIds: string[] = [];
+		if (!recoveringDelivery && !savingQueuedEdit && pendingCanvasComments.length > 0) {
+			const carried = formatCanvasCommentsWithMessage(pendingCanvasComments, canvasFrames, body, LOCAL_CHAT_MESSAGE_BYTES);
+			if (carried) {
+				body = carried.message;
+				sentCanvasIds = carried.ids;
+			}
+		}
 		const hasAttachments = settledAttachments.length > 0 || visibleRetainedAttachments.length > 0;
 		// Files this chat cannot take stay with their reason (attachmentError);
 		// nothing new goes until they are removed. A send already under way
@@ -2217,6 +2263,7 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 		if (!draftScope || savingQueuedEdit) {
 			setSubmitting(true);
+			holdCanvasComments(sentCanvasIds, true);
 			// A plain-text send has a local timeline echo — clear the editor immediately
 			// so the user sees one acknowledgement rather than their draft stranded until
 			// the daemon round-trip completes. Attachments retain the retry path.
@@ -2230,6 +2277,7 @@ export const ChatComposer = memo(function ChatComposer({
 						? await onSteer(message, nativePayloads)
 						: await onSteer(message);
 					if (outcome?.status === "not-accepted") {
+						holdCanvasComments(sentCanvasIds, false);
 						setSteerOutcomeNotice(outcome.reason);
 						return;
 					}
@@ -2249,9 +2297,11 @@ export const ChatComposer = memo(function ChatComposer({
 					await onSend(message);
 				}
 				submitAccepted.current = true;
+				confirmCanvasComments(sentCanvasIds);
 				if (!clearForLocalEcho) clearEditorView();
 				fileAttachments.clear();
 			} catch (error) {
+				holdCanvasComments(sentCanvasIds, false);
 				if (clearForLocalEcho && !textRef.current) {
 					textRef.current = currentText;
 					hasTextRef.current = currentText.trim().length > 0;
@@ -2320,6 +2370,7 @@ export const ChatComposer = memo(function ChatComposer({
 			excerpts: capturedReferences,
 			fileReferences: capturedFiles,
 			mentions: sendMentions,
+			canvasCommentIds: sentCanvasIds,
 			requestText,
 			clientMessageId: recoveringDelivery?.clientMessageId ?? crypto.randomUUID(),
 		});
@@ -2330,6 +2381,14 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 		const delivery = prepared.mutation;
+		// The saved delivery carries its comments' text and ids: a retry, even
+		// from a remounted composer, sends them with it and marks them sent.
+		const carriedCanvasIds = delivery.canvasCommentIds ?? [];
+		holdCanvasComments(carriedCanvasIds, true);
+		const settleCanvasComments = (accepted: boolean) => {
+			if (accepted) confirmCanvasComments(carriedCanvasIds);
+			else holdCanvasComments(carriedCanvasIds, false);
+		};
 		if (!prepared.recovered && delivery.draft) clearEditorView();
 		synchronouslyClearedDeliveryRevision.current = undefined;
 		setDeliveryUncertain(false);
@@ -2345,6 +2404,7 @@ export const ChatComposer = memo(function ChatComposer({
 				: null,
 		);
 		if (delivery.state === "accepted") {
+			settleCanvasComments(true);
 			acceptAndClearDurableDelivery(delivery);
 			submitAccepted.current = true;
 			return;
@@ -2365,6 +2425,7 @@ export const ChatComposer = memo(function ChatComposer({
 					? await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered, sentMentions)
 					: await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered);
 				if (outcome?.status === "not-accepted") {
+					settleCanvasComments(false);
 					const cleared = clearRejectedChatComposerDelivery(
 						draftScope,
 						delivery.clientMessageId,
@@ -2403,6 +2464,7 @@ export const ChatComposer = memo(function ChatComposer({
     }
 			}
 			acceptAndClearDurableDelivery(delivery, mutationToken);
+			settleCanvasComments(true);
 			mutationFinished = true;
 			submitAccepted.current = true;
 		} catch (error) {
@@ -2424,6 +2486,7 @@ export const ChatComposer = memo(function ChatComposer({
 				if (draftScopeKey) writeDraftMentions(draftScopeKey, delivery.mentions ?? []);
 			}
 			if (refused) {
+				settleCanvasComments(false);
 				const cleared = unsavedText.current
 					? { ok: false, draft: readChatSessionDraft(draftScope) }
 					: clearRejectedChatComposerDelivery(draftScope, delivery.clientMessageId, delivery.revision);
@@ -2444,8 +2507,6 @@ export const ChatComposer = memo(function ChatComposer({
 				setSendError(code === AGENT_SWITCH_FAILED ? null : {
 					message: code === "CHAT_OPEN_ELSEWHERE" ? "chat.draft.openElsewhere" : apiErrorMessage(error),
 					code: sendRejectionCode(code),
-					// A refused start from the new chat page carries the daemon's error ID.
-					errorId: code === "TASK_CREATE_FAILED" ? errorIdOf(error) : undefined,
 				});
 				return;
 			}
@@ -2770,34 +2831,58 @@ export const ChatComposer = memo(function ChatComposer({
 	) : null;
 	const elicitationEnters = useDockEntrance(elicitation ? String((isValidElement(elicitation) && elicitation.key) || "elicitation") : null);
 	const unsentEnters = useDockEntrance(unsentStrip ? (stripDelivery?.draft ? "unsent" : "discarded") : null);
+	const floatingStackRef = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const stack = floatingStackRef.current;
+		if (!stack) return;
+		const placement = stack.closest<HTMLElement>("[data-composer-placement]");
+		if (!placement) return;
+		const sync = () => {
+			const h = Math.ceil(stack.getBoundingClientRect().height);
+			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
+			else placement.style.removeProperty("--composer-float-height");
+		};
+		sync();
+		if (typeof ResizeObserver === "undefined") {
+			return () => { placement.style.removeProperty("--composer-float-height"); };
+		}
+		const observer = new ResizeObserver(sync);
+		observer.observe(stack);
+		return () => {
+			observer.disconnect();
+			placement.style.removeProperty("--composer-float-height");
+		};
+	}, []);
 	const withQueueStack = (form: ReactElement) =>
 		(
-			<div className="relative mx-auto flex w-full max-w-3xl flex-col">
-				{queuedDock ? (
-				<div
-					// The queue appears at once, like its rows: no entrance fade.
-					className="cursor-chat-composer-queue relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]"
-					data-testid="queued-composer-dock"
-				>
-					{queuedDockWithSteer}
+			<div className="relative mx-auto flex w-full max-w-3xl flex-col" data-chat-composer-stack="">
+				<div ref={floatingStackRef} className="chat-composer-floating-stack">
+					{queuedDock ? (
+						<div
+							// The queue appears at once, like its rows: no entrance fade.
+							className="cursor-chat-composer-queue relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]"
+							data-testid="queued-composer-dock"
+						>
+							{queuedDockWithSteer}
+						</div>
+					) : null}
+					{elicitation ? (
+						<div
+							className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
+							data-testid="elicitation-composer-dock"
+							data-dock-quiet={elicitationEnters ? undefined : ""}
+						>
+							{elicitation}
+						</div>
+					) : null}
+					{unsentStrip ? (
+						<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")}>
+							{unsentStrip}
+						</div>
+					) : null}
+					<ComposerBand band={trayBand} />
+					{notice}
 				</div>
-				) : null}
-				{elicitation ? (
-					<div
-						className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
-						data-testid="elicitation-composer-dock"
-						data-dock-quiet={elicitationEnters ? undefined : ""}
-					>
-						{elicitation}
-					</div>
-				) : null}
-				{unsentStrip ? (
-					<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")}>
-						{unsentStrip}
-					</div>
-				) : null}
-				<ComposerBand band={trayBand} />
-				{notice}
 				{form}
 			</div>
 		);
@@ -2814,6 +2899,7 @@ export const ChatComposer = memo(function ChatComposer({
 						{commandError}
 					</p>
 				) : null}
+				{commandError ? <CloudErrorDetails className="px-1.5" detail={commandErrorDetail} /> : null}
 			</form>,
 		);
 	}
@@ -2846,7 +2932,7 @@ export const ChatComposer = memo(function ChatComposer({
 					// The focusable context tooltip must keep its focus on click.
 					if (
 						e.target === e.currentTarget ||
-						!(e.target as HTMLElement).closest("button, a, [role='option'], [data-context-meter], ul")
+						!(e.target as HTMLElement).closest("button, a, details, [role='option'], [data-context-meter], ul")
 					) {
 						// Preserve the live caret before the browser selects the padding.
 						e.preventDefault();
@@ -2882,12 +2968,12 @@ export const ChatComposer = memo(function ChatComposer({
 						</Button>
 					</div>
 				) : null}
-				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 ? (
+				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 || pendingCanvasComments.length > 0 ? (
 					<AttachmentStrip
 						// The top and right padding leave room for each tile's corner remove control and its focus ring.
 						// The top is pulled back by as much, so the tiles keep the composer's own padding above them.
 						className="-mr-1 -mt-2.5 max-w-none pr-2.5 pt-2.5"
-						itemCount={stripAttachments.length + pendingAttachments.length}
+						itemCount={stripAttachments.length + pendingAttachments.length + pendingCanvasComments.length}
 						data-testid="composer-attachments-and-annotations"
 					>
 						{contextChip}
@@ -2939,6 +3025,33 @@ export const ChatComposer = memo(function ChatComposer({
 								))}
 							</ul>
 						) : null}
+						{pendingCanvasComments.length > 0 ? (
+							<ul className="contents" aria-label="Canvas comments">
+								{pendingCanvasComments.map((comment) => {
+									const tile = canvasCommentTile(comment, canvasFrames);
+									return (
+										<CanvasCommentTile
+											key={comment.id}
+											text={tile.text}
+											frame={tile.frame}
+											target={tile.target}
+											removeLabel={`Remove comment “${tile.text}”`}
+											onRemove={() => {
+												// A send in progress has already taken this comment's text with it.
+												if (!canvasSessionId || submitInFlight.current) return;
+												// Removing it here deletes the comment from the canvas too.
+												setCanvas((canvas) => ({ ...canvas, comments: canvas.comments.filter((item) => item.id !== comment.id) }));
+												void resolveCanvasComments(canvasSessionId, [comment.id]).then(
+													(canvas) => storeCanvas(queryClient, canvasSessionId, canvas),
+													() => void queryClient.invalidateQueries({ queryKey: sessionCanvasQueryKey(canvasSessionId) }),
+												);
+												editor.current?.focus();
+											}}
+										/>
+									);
+								})}
+							</ul>
+						) : null}
 						{contextReferences.length > 0 ? (
 							<ChatAnnotationSummary
 								appearance="card"
@@ -2988,7 +3101,7 @@ export const ChatComposer = memo(function ChatComposer({
 							? "The controller is not connected"
 							: nextMessageQueues
 								? (queuePlaceholder ?? "Next message you send will be queued")
-								: emptyPlaceholder ?? "Message the agent")
+								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
 					menuOpen={menuOpen}
 					menuId={menuId}
@@ -3006,8 +3119,9 @@ export const ChatComposer = memo(function ChatComposer({
 						{translateDraft(attachmentError)}
 					</p>
 				) : null}
-				{/* Only under the refusal it belongs to, not under another notice shown in its place. */}
-				{sendError && attachmentError === sendError.message ? <ErrorIdNote errorId={sendError.errorId} className="px-1.5" /> : null}
+				{/* One alert at a time: commandError is the last fallback of attachmentError,
+				    and its raw details fold under it only while it is the one shown. */}
+				{commandError && attachmentError === commandError ? <CloudErrorDetails className="px-1.5" detail={commandErrorDetail} /> : null}
 				{canAbandonUncertainSteer ? (
 					<div className="px-1.5">
 						<Button

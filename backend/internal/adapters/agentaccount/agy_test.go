@@ -268,6 +268,49 @@ exit 1
 		}
 	})
 
+	t.Run("a token renewal that cannot reach Google is a failed check, not a sign-out", func(t *testing.T) {
+		bin := writeStub(t, `
+if [ "$1" = "--version" ]; then echo "1.5.24"; exit 0; fi
+if [ "$1" = "--log-file" ] && [ -n "$2" ]; then
+  cat > "$2" <<'EOF'
+I1205 13:49:38.000000 1 printmode.go:410] Print mode: not authenticated, trying silent auth
+W1205 13:49:38.100000 84 browser.go:256] token refresh failed due to network error: Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host
+EOF
+fi
+echo "Error: authentication required. Run 'agy' to log in." >&2
+printf '%s\n' '{"status":"ERROR","error":"authentication failed or timed out"}'
+exit 1
+`)
+		a := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+		probe := a.ReadAccount(context.Background(), "")
+		if probe.IdentityErr == nil || !strings.Contains(probe.IdentityErr.Error(), "no such host") {
+			t.Fatalf("offline probe = %+v, want a network error, not a sign-out", probe)
+		}
+		if strings.Contains(probe.IdentityErr.Error(), "timed out") {
+			t.Fatalf("offline probe error %q must not read as a slow check", probe.IdentityErr)
+		}
+	})
+
+	t.Run("signed out stays signed out when only unrelated calls fail offline", func(t *testing.T) {
+		bin := writeStub(t, `
+if [ "$1" = "--version" ]; then echo "1.5.24"; exit 0; fi
+if [ "$1" = "--log-file" ] && [ -n "$2" ]; then
+  cat > "$2" <<'EOF'
+E1205 13:49:38.000000 16 client.go:148] Post "https://play.googleapis.com/log": dial tcp: lookup play.googleapis.com: no such host
+E1205 13:49:38.100000 82 errorreport.go:282] error getting token source: You are not logged into Antigravity.
+EOF
+fi
+echo "Error: authentication required. Run 'agy' to log in." >&2
+printf '%s\n' '{"status":"ERROR","error":"authentication failed or timed out"}'
+exit 1
+`)
+		a := &Agy{Binary: func(context.Context) (string, error) { return bin, nil }}
+		probe := a.ReadAccount(context.Background(), "")
+		if probe.IdentityErr != nil || probe.Identity.SignedIn || probe.Identity.LoggedIn {
+			t.Fatalf("signed-out offline probe = %+v, want clean signed-out", probe)
+		}
+	})
+
 	t.Run("api key exit 2 reports metered logged-in without subscription", func(t *testing.T) {
 		bin := writeStub(t, `
 if [ "$1" = "--version" ]; then echo "1.5.20"; exit 0; fi

@@ -9,6 +9,7 @@ import { AppLink } from "./AppLink";
 import { isWebImageUrl, linksOnlyImages, PRDescriptionImage } from "./PRDescriptionImage";
 import { PRImageGallery } from "./PRImageGallery";
 import { descriptionMarkdown, descriptionMedia } from "../lib/pr-description";
+import { prDetailsStatus, prDetailsStatusMessage } from "../lib/pr-display";
 
 // Reading type for the whole body, shared by the tab and the drawer.
 const readingBaseClass = cn(
@@ -83,9 +84,10 @@ export function PRDescriptionBody({ cloud, detailsFailed, narrow = false, pr }: 
 	}), [images]);
 
 	let empty: string | undefined;
-	if (!pr.detailsObservedAt) {
+	const detailsStatus = prDetailsStatus(pr, { cloud, failed: detailsFailed });
+	if (detailsStatus) {
 		// Only the local GitHub observer fetches details; elsewhere they never arrive.
-		empty = detailsFailed ? t("pr.description.unavailable") : pr.provider === "github" && !cloud ? t("pr.description.pending") : t("pr.description.unsupported");
+		empty = t(prDetailsStatusMessage[detailsStatus]);
 	} else if (!markdown) {
 		empty = t("pr.description.none");
 	}

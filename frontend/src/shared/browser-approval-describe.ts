@@ -36,6 +36,8 @@ export function describeApprovalTarget(
 	doc: Document,
 	request: ApprovalDescribeRequest,
 	element?: Element | null,
+	/** For "match": how many reachable, visible controls carry the name (0: none reachable; 2+: ambiguous). */
+	report?: { matches?: number },
 ): ApprovalElementFacts | null {
 	const clean = (value: string | null | undefined, limit = 120): string =>
 		(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
@@ -66,7 +68,8 @@ export function describeApprovalTarget(
 	// out the field's own content, which is what the agent typed.
 	const labelText = (el: Element): string => {
 		const id = el.id;
-		const byFor = id ? doc.querySelector(`label[for="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&")}"]`) : null;
+		const scope = el.getRootNode() as Document | ShadowRoot;
+		const byFor = id ? scope.querySelector(`label[for="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, "\\$&")}"]`) : null;
 		if (byFor) return clean(byFor.textContent);
 		const wrap = el.closest("label");
 		if (!wrap) return "";
@@ -82,7 +85,7 @@ export function describeApprovalTarget(
 		if (labelled) {
 			const text = labelled
 				.split(/\s+/)
-				.map((id) => doc.getElementById(id)?.textContent ?? "")
+				.map((id) => (el.getRootNode() as Document | ShadowRoot).getElementById(id)?.textContent ?? "")
 				.join(" ");
 			if (clean(text)) return clean(text);
 		}
@@ -129,11 +132,18 @@ export function describeApprovalTarget(
 	if (request.mode === "match") {
 		const wantName = normalized(request.name);
 		const wantRole = request.role.toLowerCase();
-		const candidates = Array.from(
-			doc.querySelectorAll(
-				"button, a[href], input, textarea, select, summary, [role], [contenteditable=''], [contenteditable='true']",
-			),
-		);
+		// Open shadow roots too: web-component dashboards keep their controls
+		// there, and the accessibility tree the agent addressed includes them.
+		const selector = "button, a[href], input, textarea, select, summary, [role], [contenteditable=''], [contenteditable='true']";
+		const candidates: Element[] = [];
+		const collect = (root: Document | ShadowRoot, depth: number) => {
+			candidates.push(...Array.from(root.querySelectorAll(selector)));
+			if (depth >= 8) return;
+			for (const host of Array.from(root.querySelectorAll("*"))) {
+				if (host.shadowRoot) collect(host.shadowRoot, depth + 1);
+			}
+		};
+		collect(doc, 0);
 		// The exact accessible name first. A normalized match ("Continue!" vs
 		// "Continue") is used only when it is the only one: picking the first of
 		// several could describe another control's form.
@@ -145,7 +155,9 @@ export function describeApprovalTarget(
 			return null;
 		};
 		const exact = visibleCandidates.filter((candidate) => accessibleName(candidate) === clean(request.name));
-		target = exact.length > 0 ? pick(exact) : pick(visibleCandidates.filter((candidate) => normalized(accessibleName(candidate)) === wantName));
+		const loose = exact.length > 0 ? exact : visibleCandidates.filter((candidate) => normalized(accessibleName(candidate)) === wantName);
+		if (report) report.matches = loose.length;
+		target = pick(loose);
 	}
 	if (!target) return null;
 
@@ -168,7 +180,10 @@ export function describeApprovalTarget(
 		// that includes fields outside the form tag that join it with
 		// form="id" and image buttons (which form.elements leaves out), and a
 		// field named "elements" or "action" cannot shadow the lookup.
-		const controls = Array.from(doc.querySelectorAll("input, select, textarea, button")).filter(
+		// A form owns controls only in its own tree, so a form inside a shadow
+		// root is read from that root: the document cannot see its fields.
+		const formRoot = form.getRootNode() as Document | ShadowRoot;
+		const controls = Array.from(formRoot.querySelectorAll("input, select, textarea, button")).filter(
 			(el) => (el as HTMLInputElement).form === form,
 		);
 		const submitControl = (el: Element) =>
@@ -221,7 +236,8 @@ export function approvalDescribeScript(request: ApprovalDescribeRequest): string
 	// so APPROVAL_FOCUS_SCRIPT can confirm at dispatch that focus did not move.
 	const markFocus = request.mode === "focused";
 	return `(() => {
-	const facts = (${describeApprovalTarget.toString()})(document, ${JSON.stringify(request)});
+	const report = {};
+	const facts = (${describeApprovalTarget.toString()})(document, ${JSON.stringify(request)}, null, report);
 	let focus;
 	const el = document.activeElement;
 	if (${markFocus} && el && el !== document.body) {
@@ -232,7 +248,7 @@ export function approvalDescribeScript(request: ApprovalDescribeRequest): string
 			marks.set(el, focus);
 		}
 	}
-	return { facts, viewport: { width: window.innerWidth, height: window.innerHeight }, ...(focus ? { focus } : {}) };
+	return { facts, matches: report.matches, viewport: { width: window.innerWidth, height: window.innerHeight }, ...(focus ? { focus } : {}) };
 })()`;
 }
 

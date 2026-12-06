@@ -6,8 +6,14 @@ import { GitHubIcon } from "./GitHubIcon";
 import { artifactFileIcon } from "./artifact-file-icon";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
-import { Chat, CheckWaves, Folder, List, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
-import { DevicePanel } from "./DevicePanel";
+import { Chat, CheckWaves, Folder, Frame, List, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { SessionCanvasView } from "./SessionCanvasView";
+import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
+import { ComputerUsePanel } from "./ComputerUsePanel";
+import { localComputerUseSessionId, pollsComputerUseTimeline, useComputerUseTimeline } from "../hooks/useComputerUseTimeline";
+import { useComputerUseRunsElsewhere } from "../hooks/useComputerUseRunsElsewhere";
+import { useSettings } from "../hooks/useSettings";
+import { DevicePanel, useSessionDeviceOn } from "./DevicePanel";
 import { useDevicesEnabled } from "../lib/devices-enabled";
 import { AppLink } from "./AppLink";
 import { buildReviewBlocks, type ReviewComment, type ReviewPRBlock } from "../lib/review-comments";
@@ -45,6 +51,7 @@ import {
 	MoreVertical,
 } from "@/components/app-icons";
 import { InfoRow, InfoRowLabelButton, InfoRowLink } from "./InspectorInfoRow";
+import { InspectorPolicyRow } from "./InspectorPolicyRow";
 import type { components } from "../../api/schema";
 import { usePRDetailsLoad } from "../hooks/usePRDetailsLoad";
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
@@ -66,7 +73,8 @@ import { SessionArtifactsView, type ArtifactOpenRequest } from "./SessionArtifac
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { openPR, prSidebarUrl, prSidebarView, usePRTabs } from "../lib/pr-tabs";
+import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
+import { openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
@@ -79,7 +87,7 @@ import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from ".
 import { SessionAccountSummary } from "./SessionAccountSummary";
 import { CloudPRGitStepButton, PRActionButton, PRMaintainerMergeNotice, PRMergeOutsideAO } from "./PRActions";
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
-import { PRChecksGroups, PRConflictFiles, PRLabels } from "./PRCardDetails";
+import { listedChecks, PRChecksGroups, PRConflictFiles, PRLabels } from "./PRCardDetails";
 import {
 	sessionScmSummaryQueryKey,
 	useSessionScmSummary,
@@ -94,7 +102,7 @@ import { sessionWorkerMessageMaxBytes, useSendToSessionWorker } from "../hooks/u
 import { pendingMergeRequestFor, useMergeRequestActions, useProjectMergeRequests } from "../hooks/useProjectMergeRequests";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { clearTerminateSessionState, useTerminateSession } from "../hooks/useTerminateSession";
-import { prBrowserUrl, prCanMerge, prCardPresentation, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
+import { prBrowserUrl, prCanMerge, prCardPresentation, prCommitCount, prHasNoChecks, prMergeRoute, prNounKeys, prRepositoryFromUrl, prsSpanRepositories, sessionBranchPR, sessionPRDisplaySummaries, prRepositoryShortName, samePRUrl, prQuickStatus } from "../lib/pr-display";
 import type { SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import {
 	openPRs,
@@ -110,6 +118,9 @@ import type { BrowserViewModel } from "../hooks/useBrowserView";
 import { useTabScrollEdges } from "../hooks/useTabScrollEdges";
 import { FilesActionsHostContext, FilesTopbarHostContext } from "./files-topbar-host";
 import { mergeVisibleInspectorTabOrder, normalizeInspectorOpenTabs, useUiStore } from "../stores/ui-store";
+import { aoBridge } from "../lib/bridge";
+import { isSettingsPageOpen, onDedicatedShortcut, useSessionShortcut } from "../hooks/useAppShortcut";
+import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { isMacPlatform } from "../lib/platform";
 import { useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
@@ -119,11 +130,9 @@ import { Pressable } from "./ui/pressable";
 import { cn } from "../lib/utils";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
-import { ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
+import { CloudReviewerPicker, ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
 import { agentLabel } from "../lib/agent-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
-import { Switch } from "./ui/switch";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { appI18n } from "../i18n";
@@ -151,7 +160,9 @@ const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	subagents: "inspector_subagents",
 	files: "inspector_files",
 	artifacts: "inspector_artifacts",
+	canvas: "inspector_canvas",
 	task: "inspector_background_tasks",
+	computerUse: "inspector_computer_use",
 	pr: "pr_tab",
 };
 
@@ -161,11 +172,12 @@ type ReviewerSurface = components["schemas"]["DomainReviewerSurface"];
 
 export type { InspectorView } from "@aoagents/product-ui";
 
-const LAUNCHER_ORDER: readonly InspectorPanel[] = ["browser", "files", "reviews", "pr", "device", "artifacts", "sideChat", "subagents", "task"];
+// Computer use is listed only once the session has made a call (availableViewDefs).
+const LAUNCHER_ORDER: readonly InspectorPanel[] = ["summary", "browser", "files", "reviews", "pr", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: InspectorPanel;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "backgroundTasks.title" | "inspector.pullRequest";
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
@@ -173,9 +185,11 @@ const VIEW_DEFS: {
 	{ id: "reviews", labelKey: "inspector.reviewTab", icon: <CheckWaves /> },
 	{ id: "browser", labelKey: "inspector.browser", icon: <BrowserIcon aria-hidden="true" /> },
 	{ id: "device", labelKey: "inspector.device", icon: <Smartphone aria-hidden="true" /> },
+	{ id: "computerUse", labelKey: "inspector.computerUse", icon: <MousePointerClick aria-hidden="true" /> },
 	{ id: "sideChat", labelKey: "inspector.sideChat", icon: <Chat /> },
 	{ id: "subagents", labelKey: "inspector.subagents", icon: <SubagentIcon aria-hidden="true" /> },
 	{ id: "artifacts", labelKey: "artifacts.title", icon: <Package /> },
+	{ id: "canvas", labelKey: "inspector.canvas", icon: <Frame aria-hidden="true" /> },
 	{ id: "task", labelKey: "backgroundTasks.title", icon: <SquareTerminal /> },
 	{ id: "pr", labelKey: "inspector.pullRequest", icon: <GitPullRequest /> },
 ];
@@ -195,7 +209,7 @@ const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
 export const InspectorPanelVisibleContext = createContext(true);
 
 /**
- * Tabbed inspector rail beside the terminal (Summary · Files · Reviews · Browser · Side chat · Artifacts).
+ * Tabbed inspector rail beside the terminal (Summary · Files · Reviews · Browser · Computer use · Side chat · Artifacts).
  */
 export const SessionInspector = memo(function SessionInspector({
 	orchestrator = false,
@@ -268,6 +282,15 @@ export const SessionInspector = memo(function SessionInspector({
 	const [internalView, setInternalView] = useState<InspectorView>("summary");
 	const [internalOpenTabs, setInternalOpenTabs] = useState<InspectorView[]>(["summary"]);
 	const [newTabOpen, setNewTabOpen] = useState(false);
+	// The last tab was closed and the New tab page stands in for it, alone.
+	const [tabsCleared, setTabsClearedState] = useState(false);
+	// Mirrored in a ref: a pick from the page closes the New tab right after
+	// opening its tab, in the same event, before state has re-rendered.
+	const tabsClearedRef = useRef(false);
+	const setTabsCleared = useCallback((next: boolean) => {
+		tabsClearedRef.current = next;
+		setTabsClearedState(next);
+	}, []);
 	const [launcherOpen, setLauncherOpen] = useState(false);
 	const [browserTopbarHost, setBrowserTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
@@ -285,6 +308,18 @@ export const SessionInspector = memo(function SessionInspector({
 	// Badge the Artifacts tab when an artifact was registered while Browser or Files was in use.
 	const artifactsUnseen = useUiStore((state) =>
 		uiSessionId ? Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen) : false,
+	);
+	// The design canvas is served by this computer's daemon, so only local sessions have one.
+	const canvasEnabled = useCanvasEnabled(!hostId);
+	const canvasAvailable = canvasEnabled && session !== undefined && !session.cloud && !hostId;
+	const canvasQuery = useSessionCanvas(session?.id, canvasAvailable);
+	const canvas = canvasAvailable ? canvasQuery.data : undefined;
+	const canvasFrameCount = canvas?.frames.length ?? 0;
+	const canvasUnseen = useUiStore((state) =>
+		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.canvasUnseen) : false,
+	);
+	const computerUseUnseen = useUiStore((state) =>
+		session ? Boolean(state.inspectorSessions[sessionUiKey(session.id, hostId)]?.computerUseUnseen) : false,
 	);
 	// The Background tasks tab: every task this chat ran, and one at a time when opened.
 	const uiKey = session ? sessionUiKey(session.id, hostId) : "";
@@ -314,14 +349,16 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [onLauncherOpenChange]);
 	useEffect(() => {
 		setNewTabOpen(false);
+		setTabsCleared(false);
 		updateLauncherOpen(false);
-	}, [modularSidebar, uiSessionId, updateLauncherOpen]);
+	}, [modularSidebar, setTabsCleared, uiSessionId, updateLauncherOpen]);
 	useEffect(() => {
 		if (!isInspectorVisible) {
 			setNewTabOpen(false);
+			setTabsCleared(false);
 			updateLauncherOpen(false);
 		}
-	}, [isInspectorVisible, updateLauncherOpen]);
+	}, [isInspectorVisible, setTabsCleared, updateLauncherOpen]);
 	// An explicit reveal closes the launcher: a newly requested view, each new
 	// artifact link (its key covers the already-selected panel), or a shortcut.
 	// Data refreshes leave it open, including the availability fallback below,
@@ -331,6 +368,18 @@ export const SessionInspector = memo(function SessionInspector({
 	const prTabState = usePRTabs(uiSessionId ?? "");
 	const revealSignalKey = `${artifactRequest?.key ?? ""}:${prTabState.sidebar?.key ?? ""}:${launcherDismissSignal ?? 0}`;
 	const lastRevealRef = useRef({ view: viewProp, signal: revealSignalKey });
+	// Uncontrolled, the inspector owns its selection: a PR asked for selects its tab.
+	const sidebarRequestKey = prTabState.sidebar?.key;
+	const lastSidebarRequestRef = useRef(sidebarRequestKey);
+	useEffect(() => {
+		if (lastSidebarRequestRef.current === sidebarRequestKey) return;
+		lastSidebarRequestRef.current = sidebarRequestKey;
+		const url = prTabState.sidebar?.url;
+		if (viewProp !== undefined || !url) return;
+		const next = prSidebarView(url);
+		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
+		setInternalView(next);
+	}, [prTabState.sidebar?.url, sidebarRequestKey, viewProp]);
 	useEffect(() => {
 		const last = lastRevealRef.current;
 		if (last.view === viewProp && last.signal === revealSignalKey) return;
@@ -340,9 +389,23 @@ export const SessionInspector = memo(function SessionInspector({
 		const explicitView = last.view !== viewProp && viewProp !== fallbackView;
 		if (!explicitView && last.signal === revealSignalKey) return;
 		setNewTabOpen(false);
+		setTabsCleared(false);
 		updateLauncherOpen(false);
-	}, [revealSignalKey, updateLauncherOpen, viewProp]);
+	}, [revealSignalKey, setTabsCleared, updateLauncherOpen, viewProp]);
 	const inspectorQueryClient = useQueryClient();
+	// Computer use runs on this machine only, so only a local session has a
+	// timeline. The tab appears once the session has made a call.
+	const computerUseSessionId = localComputerUseSessionId(session, hostId);
+	const { settings: localSettings } = useSettings(undefined, computerUseSessionId !== undefined);
+	// Calls also come while computer use runs on another computer, even with it
+	// off here or no Cua Driver on this one; the tab then holds the Runs on picker.
+	const computerUseRunsElsewhere = useComputerUseRunsElsewhere(computerUseSessionId !== undefined);
+	const computerUseTimeline = useComputerUseTimeline(computerUseSessionId, {
+		live: pollsComputerUseTimeline(session, localSettings?.computerUse === true || computerUseRunsElsewhere),
+		open: requestedView === "computerUse" && isInspectorVisible,
+	});
+	const computerUseEntries = computerUseTimeline.data ?? [];
+	const hasComputerUse = computerUseEntries.length > 0;
 	// An imported chat has no AO workspace until it is opened and resumes.
 	const localFilesChangedCount = useSessionWorkspaceFilesChangedCount(
 		orchestrator || session?.cloud || session?.needsResume || (session && !sessionWorkspaceReady(session)) ? undefined : session?.id,
@@ -376,15 +439,50 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [artifactRequest, session?.artifactFiles]);
 	const setView = useCallback((next: InspectorView) => {
 		updateLauncherOpen(false);
+		setTabsCleared(false);
 		setInternalView(next);
 		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
 		if (uiSessionId) openInspectorTab(uiSessionId, next);
 		onViewChange?.(next);
 		if (next === "files") onOpenFiles?.();
 		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
-	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, uiSessionId, updateLauncherOpen]);
+	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, setTabsCleared, uiSessionId, updateLauncherOpen]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
+	const openArtifactsView = useCallback(() => setView("artifacts"), [setView]);
+	// The agent's first frame opens the canvas beside the chat, as a preview opens
+	// Browser; later drawing while another tab shows badges Canvas instead.
+	const seenCanvasRevision = useRef<{ key: string; revision: number; frames: number } | undefined>(undefined);
+	const canvasWatchedSince = useRef<{ key: string; at: number } | undefined>(undefined);
+	if (uiKey && canvasWatchedSince.current?.key !== uiKey) canvasWatchedSince.current = { key: uiKey, at: Date.now() };
+	useEffect(() => {
+		if (!uiKey || !canvas) return;
+		const previous = seenCanvasRevision.current?.key === uiKey ? seenCanvasRevision.current : undefined;
+		seenCanvasRevision.current = { key: uiKey, revision: canvas.revision, frames: canvas.frames.length };
+		const watching = isInspectorVisible && requestedView === "canvas";
+		if (!previous) {
+			// The first reading after a mount or session switch is history, unless
+			// every frame on it was written since then (the agent's first frame
+			// landed while the canvas was loading). A frame's revision does not
+			// tell: a new frame on a canvas with history starts past 1.
+			const since = canvasWatchedSince.current?.at ?? Date.now();
+			const allNew = canvas.frames.length > 0
+				&& canvas.frames.every((frame) => Date.parse(frame.updatedAt) >= since);
+			if (allNew && !watching) {
+				useUiStore.getState().setInspectorOpen(uiKey, true);
+				setView("canvas");
+			}
+			return;
+		}
+		if (canvas.revision <= previous.revision) return;
+		if (watching) return;
+		if (previous.frames === 0 && canvas.frames.length > 0) {
+			useUiStore.getState().setInspectorOpen(uiKey, true);
+			setView("canvas");
+			return;
+		}
+		useUiStore.getState().setCanvasUnseen(uiKey, true);
+	}, [canvas, isInspectorVisible, requestedView, setView, uiKey]);
 	// A persisted/controlled Reviews selection can outlive the last reviewable PR.
 	// Keep the shell on a real, visible tab instead of rendering an empty, unlabelled body.
 	const reviewsAvailable = reviewsTabVisible(session);
@@ -420,24 +518,32 @@ export const SessionInspector = memo(function SessionInspector({
 	// local worker sessions only until remote and cloud providers exist, and
 	// only with Developer mode on.
 	const deviceAvailable = devicesEnabled && session !== undefined && !session.cloud && !hostId && !orchestrator;
+	// A device the session holds is running: the Device tab keeps its dot, so
+	// it shows from any tab (and on + while the tab is closed).
+	const deviceOn = useSessionDeviceOn(session?.id ?? "", deviceAvailable);
 	// The orchestrator's rail also offers its chat's Side chat and Subagents panels
 	// while the host passes them, and Background tasks once its composer strip has
 	// opened one. Its chat accepts /btw, so Side chat must be able to open here.
 	const availableViewDefs = orchestrator ? VIEW_DEFS.filter((entry) =>
 		entry.id === "summary" || entry.id === "browser"
+		|| (entry.id === "computerUse" && hasComputerUse)
 		|| (entry.id === "sideChat" && sideChatView !== undefined)
 		|| (entry.id === "subagents" && subagentsView !== undefined)
 		|| (entry.id === "task" && Boolean(taskTabs?.length))
-		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)))
+		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending))
+		|| (entry.id === "canvas" && canvasFrameCount > 0))
 		: VIEW_DEFS.filter((entry) => (!hostId || entry.id !== "browser" || browserView) && (reviewsAvailable || entry.id !== "reviews")
 			// The host passes a side chat view only where side chats can run.
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
 			&& (entry.id !== "device" || deviceAvailable)
+			&& (entry.id !== "computerUse" || hasComputerUse)
 			&& (entry.id !== "pr" || sidebarPRs.length > 0)
 			// Artifacts shows whenever the session lists files, or while an artifact
 			// link waits for the list to refresh.
 			&& (entry.id !== "artifacts" || (session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending)
+			// Canvas shows once the agent has drawn on it.
+			&& (entry.id !== "canvas" || canvasFrameCount > 0)
 			// Background tasks shows once the chat has run one.
 			&& (entry.id !== "task" || Boolean(taskTabs?.length)));
 	const viewAvailable = (target: InspectorView) => prSidebarUrl(target) !== undefined
@@ -445,6 +551,11 @@ export const SessionInspector = memo(function SessionInspector({
 		: target !== "pr" && availableViewDefs.some((entry) => entry.id === target);
 	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : "summary";
 	const activePR = sidebarPRFor(view);
+	// Canvas on screen has been seen, however it got there. The tab is only
+	// shown once a reading has frames, so a pending or failed load keeps the badge.
+	useEffect(() => {
+		if (uiKey && canvasUnseen && isInspectorVisible && view === "canvas") useUiStore.getState().setCanvasUnseen(uiKey, false);
+	}, [canvasUnseen, isInspectorVisible, uiKey, view]);
 	useTelemetrySurface(INSPECTOR_SURFACES[inspectorViewKind(view)], Boolean(isInspectorVisible));
 	// A failure shown in its tab has been seen: the composer strip stops raising it.
 	const shownFailure = view === "task" && isInspectorVisible && activeTaskTab && !activeTaskTab.ended && activeTaskTab.task.state === "failed"
@@ -458,21 +569,51 @@ export const SessionInspector = memo(function SessionInspector({
 	// session the Subagents tab is briefly missing. Show Summary through that gap but
 	// keep the reader's choice, so the tab comes back selected.
 	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || awaitingPR;
+	// Likewise the Canvas tab is missing until its first reading arrives.
+	const awaitingCanvas = requestedView === "canvas" && canvasAvailable && canvasQuery.isPending;
+	// Likewise keep a Computer Use selection while the session's timeline loads.
+	const awaitingComputerUse = requestedView === "computerUse" && computerUseSessionId !== undefined && computerUseTimeline.isPending;
 	useEffect(() => {
 		// Until the session loads, its tabs are unknown: keep the requested view.
-		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents) return;
+		if (view === requestedView || (!sessionLoaded && !orchestrator) || awaitingSubagents || awaitingCanvas || awaitingComputerUse) return;
 		fallbackViewRef.current = view;
 		setInternalView(view);
 		onViewChange?.(view);
-	}, [awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
+	}, [awaitingCanvas, awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
-	const openTabIds = normalizeInspectorOpenTabs(storedTabIds, view)
+	const openTabIds = tabsCleared ? [] : normalizeInspectorOpenTabs(storedTabIds, view)
 		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && availableById.has(id as InspectorPanel)));
 	const openTabSet = new Set(openTabIds);
+	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
+	const closedTabsRef = useRef<InspectorView[]>([]);
 	const handleCloseTab = useCallback((target: InspectorView) => {
-		if (target === "summary") return;
 		const index = openTabIds.indexOf(target);
+		if (index === -1) return;
 		const nextTabIds = openTabIds.filter((id) => id !== target);
+		closedTabsRef.current = [...closedTabsRef.current.filter((id) => id !== target), target].slice(-20);
+		// Every tab can close, Summary too. Closing the last one leaves the New
+		// tab page in its place (closing that too closes the sidebar); the
+		// classic layout closes the sidebar at once. Either way the sidebar
+		// opens on Summary next time.
+		if (nextTabIds.length === 0) {
+			// Empty in the modular layout, so a pick from the New tab page opens alone.
+			setInternalOpenTabs(modularSidebar ? [] : ["summary"]);
+			setInternalView("summary");
+			if (uiSessionId) {
+				closeInspectorTab(uiSessionId, target);
+				if (!modularSidebar) useUiStore.getState().setInspectorOpen(uiSessionId, false);
+			}
+			// A controlled parent hands "summary" back as viewProp; mark it ours so
+			// the reveal effect doesn't take it for a reveal and drop the New tab page.
+			if (modularSidebar && viewProp !== undefined && viewProp !== "summary") fallbackViewRef.current = "summary";
+			onViewChange?.("summary");
+			if (modularSidebar) {
+				setTabsCleared(true);
+				setNewTabOpen(true);
+				updateLauncherOpen(true);
+			}
+			return;
+		}
 		const nextView = target === view
 			? (nextTabIds[Math.min(Math.max(index - 1, 0), nextTabIds.length - 1)] ?? "summary")
 			: view;
@@ -482,7 +623,15 @@ export const SessionInspector = memo(function SessionInspector({
 			setInternalView(nextView);
 			onViewChange?.(nextView);
 		}
-	}, [closeInspectorTab, onViewChange, openTabIds, uiSessionId, view]);
+	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, setTabsCleared, uiSessionId, updateLauncherOpen, view, viewProp]);
+	// The New tab page standing alone is the last tab: closing it closes the sidebar.
+	const handleNewTabOpenChange = useCallback((open: boolean) => {
+		setNewTabOpen(open);
+		if (open || !tabsClearedRef.current) return;
+		setTabsCleared(false);
+		updateLauncherOpen(false);
+		if (uiSessionId) useUiStore.getState().setInspectorOpen(uiSessionId, false);
+	}, [setTabsCleared, uiSessionId, updateLauncherOpen]);
 	const handleReorderTabs = useCallback((orderedVisible: InspectorView[]) => {
 		setInternalOpenTabs((prev) => mergeVisibleInspectorTabOrder(prev, orderedVisible));
 		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
@@ -491,8 +640,8 @@ export const SessionInspector = memo(function SessionInspector({
 		const label = t(entry.labelKey);
 		return {
 			...entry,
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen),
-			closable: modularSidebar && entry.id !== "summary",
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
+			closable: modularSidebar,
 			count: entry.id === "files" ? filesChangedCount : undefined,
 			displayLabel:
 				entry.id === "files" && filesChangedCount !== undefined && (filesChangedCount > 0 || hasWorkspaceInventory)
@@ -509,7 +658,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const facts = session ? sortedPRs(session).find((candidate) => samePRUrl(candidate.url, pr.url)) : undefined;
 		// The shown summary's state wins: just after a merge the session's facts can
 		// still say open and mergeable. The facts add checks, review and conflicts.
-		const status = prQuickStatus({ ...facts, state: pr.state });
+		const status = prQuickStatus({ ...facts, state: pr.state }, pr.ci.checks, pr.ci.state);
 		const state = prStateIcon[pr.state];
 		const Icon = state.icon;
 		return {
@@ -529,6 +678,58 @@ export const SessionInspector = memo(function SessionInspector({
 			return entry ? [buildTab(entry)] : [];
 		})
 		: availableViewDefs.filter((entry) => entry.id !== "pr").map(buildTab);
+	// The tab shortcuts act on these tabs while the person works in the sidebar
+	// (lib/inspector-shortcut-scope); the centre pane's own handlers stand aside.
+	const tabShortcutsLive = modularSidebar && Boolean(isInspectorVisible) && session !== undefined;
+	const inspectorScoped = useTabShortcutsTargetInspector();
+	const tabShortcuts = useRef({ cycle: (_step: number) => {}, close: () => {}, reopen: () => {} });
+	tabShortcuts.current = {
+		cycle: (step) => {
+			const ids = tabs.map((tab) => tab.id);
+			if (ids.length < 2) return;
+			const index = ids.indexOf(view);
+			setView(ids[(Math.max(index, 0) + step + ids.length) % ids.length]!);
+		},
+		close: () => {
+			if (activeNewTabOpen) {
+				updateLauncherOpen(false);
+				handleNewTabOpenChange(false);
+			} else handleCloseTab(view);
+		},
+		reopen: () => {
+			const id = closedTabsRef.current.pop();
+			if (id) setView(id);
+		},
+	};
+	useEffect(() => {
+		if (!tabShortcutsLive) return;
+		const when = (run: () => void) => () => {
+			if (!isSettingsPageOpen() && tabShortcutsTargetInspector()) run();
+		};
+		const disposers = [
+			onDedicatedShortcut("previous-tab", (handler) => aoBridge.app.onPreviousTabShortcut(handler), when(() => tabShortcuts.current.cycle(-1))),
+			onDedicatedShortcut("next-tab", (handler) => aoBridge.app.onNextTabShortcut(handler), when(() => tabShortcuts.current.cycle(1))),
+			onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), when(() => tabShortcuts.current.close())),
+		];
+		return () => {
+			for (const dispose of disposers) dispose();
+		};
+	}, [tabShortcutsLive]);
+	useSessionShortcut("reopen-closed-tab", () => {
+		if (tabShortcutsTargetInspector()) tabShortcuts.current.reopen();
+	}, tabShortcutsLive);
+	// A closed sidebar hands the tab shortcuts straight back to the centre pane.
+	const wasVisibleRef = useRef(isInspectorVisible);
+	useEffect(() => {
+		if (wasVisibleRef.current && !isInspectorVisible) leaveInspectorShortcutScope();
+		wasVisibleRef.current = isInspectorVisible;
+	}, [isInspectorVisible]);
+	// Working in the sidebar, Close tab is ours to handle (every tab can close).
+	useEffect(() => {
+		if (!tabShortcutsLive || !inspectorScoped) return;
+		aoBridge.app.setCloseShellTerminalShortcutEnabled(true);
+		return () => aoBridge.app.setCloseShellTerminalShortcutEnabled(false);
+	}, [inspectorScoped, tabShortcutsLive]);
 	const totalModularTabs = modularSidebar ? tabs.length + (activeNewTabOpen ? 1 : 0) : 0;
 	const {
 		scrollRef: modularTabScrollRef,
@@ -558,7 +759,7 @@ export const SessionInspector = memo(function SessionInspector({
 		.map((id) => availableById.get(id))
 		.filter((entry): entry is (typeof VIEW_DEFS)[number] => entry !== undefined)
 		.map((entry) => ({
-			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen),
+			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
 			count:
 				entry.id === "files"
 					? filesChangedCount
@@ -614,7 +815,17 @@ export const SessionInspector = memo(function SessionInspector({
 					) : undefined
 				}
 				browserPoppedOut={browserPoppedOut}
+				canvasView={
+					session && canvasAvailable ? (
+						<SessionCanvasView canvas={canvas} hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} sessionId={session.id} />
+					) : undefined
+				}
 				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible && !activeLauncherOpen} key={session.id} sessionId={session.id} /> : undefined}
+				computerUseView={
+					computerUseSessionId && hasComputerUse ? (
+						<ComputerUsePanel entries={computerUseEntries} key={computerUseSessionId} sessionId={computerUseSessionId} />
+					) : undefined
+				}
 				browserView={
 					session && (!hostId || browserView) ? (
 						<BrowserView
@@ -648,7 +859,7 @@ export const SessionInspector = memo(function SessionInspector({
 				newTabOpen={activeNewTabOpen}
 				onCloseTab={modularSidebar ? handleCloseTab : undefined}
 				onLauncherOpenChange={modularSidebar ? updateLauncherOpen : undefined}
-				onNewTabOpenChange={modularSidebar ? setNewTabOpen : undefined}
+				onNewTabOpenChange={modularSidebar ? handleNewTabOpenChange : undefined}
 				onOpenLauncherTab={modularSidebar ? (next) => {
 					setNewTabOpen(false);
 					setView(next === "pr" && launcherPRView ? launcherPRView : next);
@@ -964,56 +1175,6 @@ const ReviewsView = memo(function ReviewsView({
 		</div>
 	);
 });
-
-function InspectorPolicyRow({
-	id,
-	label,
-	ariaLabel = label,
-	description,
-	tooltipClassName,
-	checked,
-	disabled,
-	onCheckedChange,
-}: {
-	id: string;
-	label: string;
-	ariaLabel?: string;
-	description?: string;
-	tooltipClassName?: string;
-	checked: boolean;
-	disabled: boolean;
-	onCheckedChange: (checked: boolean) => void;
-}) {
-	return (
-		<div className="flex min-h-8 items-center justify-between gap-3 py-1" data-slot="inspector-policy-row">
-			<div className="flex min-w-0 items-center gap-1.5">
-				<label className="min-w-0 text-sm text-settings-label" htmlFor={id}>
-					{label}
-				</label>
-				{description ? (
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<Pressable
-								aria-label={description}
-								className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-							>
-								<Info aria-hidden="true" className="size-icon-2xs" />
-							</Pressable>
-						</TooltipTrigger>
-						<TooltipContent className={cn("leading-normal", tooltipClassName)}>{description}</TooltipContent>
-					</Tooltip>
-				) : null}
-			</div>
-			<Switch
-				aria-label={ariaLabel}
-				checked={checked}
-				disabled={disabled}
-				id={id}
-				onCheckedChange={onCheckedChange}
-			/>
-		</div>
-	);
-}
 
 function projectRepositoryUrls(project: components["schemas"]["Project"] | undefined): Array<string | undefined> | undefined {
 	if (!project) return undefined;
@@ -1472,6 +1633,8 @@ function PRViewSummaryCard({
 		card: presentation,
 		href: prBrowserUrl(pr),
 		stateLabel: t(prStateLabelKeys[pr.state]),
+		// The provider's count, once the PR's details are read; the branch rows count local commits.
+		commitCount: prCommitCount(pr),
 		repositoryLabel: showRepository ? pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) : undefined,
 	};
 	const cardView = (
@@ -1531,7 +1694,7 @@ function PRViewSummaryCard({
 			pullRequestIcon={<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />}
 			details={<PRLabels pr={pr} />}
 			readinessDetails={{
-				...((pr.ci.checks ?? []).length > 0 ? { ci: <PRChecksGroups pr={pr} /> } : {}),
+				...(listedChecks(pr).checks.length > 0 ? { ci: <PRChecksGroups pr={pr} /> } : {}),
 				...(pr.mergeability.state === "conflicting" ? { merge: <PRConflictFiles pr={pr} /> } : {}),
 			}}
 		/>
@@ -1644,6 +1807,8 @@ function ClassicPRSummaryCard({
 	const queryClient = useQueryClient();
 	const workspaceKey = workspaceQueryKeyForHost(hostId);
 	const { client: cloudClient, baseUrl: cloudBaseUrl } = useCloudCp();
+	// The commit count is one of the PR's details; the observer reads them only for open PRs it follows.
+	usePRDetailsLoad(pr, sessionId, hostId, !cloudOrgId);
 	const presentation = prCardPresentation(pr);
 	const canMerge = prCanMerge(pr) && Boolean(pr.url && pr.headSha);
 	const mergeOutsideAO = cloudMergeOutsideAO(pr, canMerge, cloudOrgId);
@@ -1699,6 +1864,8 @@ function ClassicPRSummaryCard({
 		card: presentation,
 		href: prBrowserUrl(pr),
 		stateLabel: t(prStateLabelKeys[pr.state]),
+		// The provider's count, once the PR's details are read; the branch rows count local commits.
+		commitCount: prCommitCount(pr),
 		repositoryLabel: showRepository ? pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) : undefined,
 		reviewDetailsAction: canOpenReviews && pr.review.decision !== "none" ? (
 			<Button className="whitespace-nowrap text-settings-muted" onClick={onOpenReviews} type="button" variant="link">
@@ -1706,11 +1873,18 @@ function ClassicPRSummaryCard({
 			</Button>
 		) : undefined,
 	};
+	// A local PR's card links open it in its own tab beside the chat; a modified
+	// click, AO Cloud and a guest still leave for the provider.
+	const opensInApp = !cloudOrgId && !guest && Boolean(pr.url);
+	const openPRFor = (href: string) => opensInApp && href === viewModel.href
+		? (section?: PRTabSection) => openPR(sessionUiKey(sessionId, hostId), pr.url, section)
+		: undefined;
 	return (
+		<CardPRLinkContext.Provider value={openPRFor}>
 		<InspectorPullRequestCardView
 			countNounLabel={(count, noun) => `${count} ${t(prNounKeys[noun], { count })}`}
 			externalIcon={<ArrowUpRight aria-hidden="true" className="size-icon-2xs shrink-0" strokeWidth={2} />}
-			externalLink={ProductExternalLink}
+			externalLink={opensInApp ? SessionCardLink : ProductExternalLink}
 			mergeAction={
 				mergeOutsideAO ? mergeOutsideAO : canMerge && asksToMerge ? (
 					<Button
@@ -1755,6 +1929,7 @@ function ClassicPRSummaryCard({
 			pr={viewModel}
 			pullRequestIcon={<GitPullRequest className="size-icon-sm shrink-0" aria-hidden="true" />}
 		/>
+		</CardPRLinkContext.Provider>
 	);
 }
 
@@ -2506,6 +2681,17 @@ function CloudReviewsSection({
 		queryFn: () => client.listSessionPullRequests(orgId, session.id),
 		retry: 1,
 	});
+	// The board and Summary hear of a pull request from the session's own facts.
+	// This list is read once, so it is read again when those facts change: a
+	// draft the agent opened after the panel mounted counts for reviews at once.
+	const prFactsKey = session.prs.map((pr) => `${pr.url} ${pr.state}`).join("\n");
+	const lastPrFactsKey = useRef(prFactsKey);
+	const refetchPullRequests = pullRequestsQuery.refetch;
+	useEffect(() => {
+		if (lastPrFactsKey.current === prFactsKey) return;
+		lastPrFactsKey.current = prFactsKey;
+		if (ready) void refetchPullRequests();
+	}, [prFactsKey, ready, refetchPullRequests]);
 	const reviewsQuery = useQuery({
 		queryKey: ["cloud-session-reviews", baseUrl, orgId, session.id],
 		enabled: ready,
@@ -2602,9 +2788,11 @@ function CloudReviewsSection({
 	const selectedCredentialReady =
 		credentialHarnesses.includes(selectedReviewerHarness) ||
 		(credentialHarnesses.length === 0 && selectedReviewerHarness === session.provider);
+	const listedPRs = (pullRequestsQuery.data?.pullRequests ?? []).map(cloudPullRequestFacts);
 	const cloudSession = {
 		...session,
-		prs: (pullRequestsQuery.data?.pullRequests ?? []).map(cloudPullRequestFacts),
+		// A pull request the session's facts already show counts while the list catches up.
+		prs: [...listedPRs, ...session.prs.filter((pr) => !listedPRs.some((listed) => listed.url === pr.url))],
 	};
 	const reviewState = cloudReviewsToLocal(reviewsQuery.data, effectiveReviewerHarness);
 	const guest = session.cloud?.shared === true;
@@ -3041,31 +3229,19 @@ function ReviewPanel({
 				{readOnly ? null : (
 					<>
 						{cloud ? (
+							// The same pill as a local session's; Cloud picks only the agent.
 							<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
-								<span className="min-w-0 text-sm text-settings-label">{t("inspector.agent")}</span>
+								<span className="shrink-0 text-sm text-settings-label">{t("inspector.agent")}</span>
 								<div className="flex min-w-0 items-center justify-end gap-1.5">
-									<Select
-										disabled={reviewRunning || isTriggering || isCancelling || isInstallingCloudHarness}
-										onValueChange={(harness) => onCloudReviewerHarnessChange?.(harness)}
+									<CloudReviewerPicker
+										ariaLabel={t("inspector.selectReviewerAgent")}
+										credentialHarnesses={cloudReviewerHarnesses}
+										workerHarness={session.provider}
+										disabled={reviewerControlsLocked || isInstallingCloudHarness}
+										harnessStatuses={cloudHarnessStatuses}
+										onAgentChange={(harness) => onCloudReviewerHarnessChange?.(harness)}
 										value={cloudReviewerHarness}
-									>
-										<SelectTrigger
-											aria-label={t("inspector.selectReviewerAgent")}
-											data-field="compact"
-											className="h-control-md max-w-[11rem] text-xs"
-											size="sm"
-										>
-											<SelectValue placeholder={t("inspector.selectReviewerAgent")} />
-										</SelectTrigger>
-										<SelectContent align="end">
-											{["claude-code", "codex", "cursor"].map((harness) => (
-												<SelectItem key={harness} value={harness}>
-													{agentLabel(harness)}
-													{cloudReviewerHarnesses.includes(harness) ? "" : " · Connect credential"}
-												</SelectItem>
-											))}
-										</SelectContent>
-									</Select>
+									/>
 									{cloudHarnessStatuses.some(
 										(entry) => entry.harness === cloudReviewerHarness && entry.status !== "ready",
 									) ? (
@@ -3076,7 +3252,7 @@ function ReviewPanel({
 											type="button"
 											variant="secondary"
 										>
-											{isInstallingCloudHarness ? "Installing…" : "Install"}
+											{isInstallingCloudHarness ? t("settings.harness.installing") : t("settings.harness.install")}
 										</Button>
 									) : null}
 								</div>

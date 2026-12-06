@@ -2,9 +2,10 @@ package report
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -112,6 +113,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	}
 	if session.Kind != domain.KindWorker {
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_WORKER_REQUIRED", "Reports can only be created by worker sessions", nil)
+	}
+	// A bot's workers have no project orchestrator to report to, and bot
+	// report delivery is not built yet. Refuse rather than store a report no
+	// one would receive.
+	if session.ProjectID == "" && session.BotID != "" {
+		return domain.ReportRecord{}, apierr.Invalid("REPORT_BOT_WORKER_UNSUPPORTED", "Bot workers can't send reports yet", nil)
 	}
 
 	now := s.now().UTC()
