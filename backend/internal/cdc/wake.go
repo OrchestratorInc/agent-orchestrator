@@ -11,9 +11,12 @@ import (
 )
 
 // OpenSessionWakes reads the stream open returns with SessionWakes. It returns
-// nil when open fails or has not returned within handshake; an open stream
-// lasts until ctx ends.
+// nil when open fails or has not returned within handshake, or within half the
+// time left before ctx's deadline; an open stream lasts until ctx ends.
 func OpenSessionWakes(ctx context.Context, handshake time.Duration, ids []string, open func(context.Context) (io.ReadCloser, error)) <-chan struct{} {
+	if deadline, ok := ctx.Deadline(); ok {
+		handshake = min(handshake, time.Until(deadline)/2)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	timer := time.AfterFunc(handshake, cancel)
 	stream, err := open(ctx)

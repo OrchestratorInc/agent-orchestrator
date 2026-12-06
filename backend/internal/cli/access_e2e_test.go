@@ -400,10 +400,12 @@ func TestSessionWaitReadsSessionsWhileTheStreamHangs(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	writeRunFileFor(t, cfg, server)
-	started := time.Now()
-	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "session", "wait", "api-1", "--interval", "100ms", "--timeout", "30s")
-	if err != nil || !strings.Contains(out, "api-1: idle") || time.Since(started) > 5*time.Second {
-		t.Errorf("out %q, err %v after %s: a stream that never answers must not hold the first check", out, err, time.Since(started))
+	for _, limits := range [][]string{{"--interval", "100ms", "--timeout", "30s"}, {"--interval", "1h", "--timeout", "3s"}} {
+		started := time.Now()
+		out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, append([]string{"session", "wait", "api-1"}, limits...)...)
+		if err != nil || !strings.Contains(out, "api-1: idle") || time.Since(started) > 5*time.Second {
+			t.Errorf("%v: out %q, err %v after %s: a stream that never answers must not hold the first check", limits, out, err, time.Since(started))
+		}
 	}
 }
 
