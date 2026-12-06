@@ -157,7 +157,7 @@ export function SessionsBoardGridView<TSession extends BoardSessionPresentation>
 }: SessionsBoardGridViewProps<TSession>) {
 	const byColumn = new Map<KanbanColumn, TSession[]>();
 	for (const session of sessions) {
-		const column = toKanbanColumn(session.kanbanColumn, session.status);
+		const column = toKanbanColumn(session.kanbanColumn, session.status, session.displayStatus);
 		const sessionsForColumn = byColumn.get(column);
 		if (sessionsForColumn) sessionsForColumn.push(session);
 		else byColumn.set(column, [session]);
@@ -310,7 +310,7 @@ export function SessionCardView({
 	const statusPresentation = session.statusPresentation;
 	const needsAttention = boardSessionNeedsAttention(session);
 	const needsAttentionChip = needsAttention;
-	const column = getKanbanColumnView(toKanbanColumn(session.kanbanColumn, session.status), translate);
+	const column = getKanbanColumnView(toKanbanColumn(session.kanbanColumn, session.status, session.displayStatus), translate);
 	const statusClassName =
 		session.displayStatus === "Closed without merge"
 			? "text-status-exited"

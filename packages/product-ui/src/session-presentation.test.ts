@@ -156,6 +156,14 @@ describe("session presentation", () => {
 		expect(toKanbanColumn("needs_review", status)).toBe(column);
 	});
 
+	// An older daemon left a session whose only PR closed without merge in
+	// ready, with the agent's own status: its display status says it settled.
+	it("moves an older daemon's settled ready session to finished", () => {
+		expect(toKanbanColumn("ready", "idle", "Closed without merge")).toBe("finished");
+		expect(toKanbanColumn("ready", "idle", "Merged")).toBe("finished");
+		expect(toKanbanColumn("ready", "idle", "Needs approval")).toBe("ready");
+	});
+
 	it("keeps lifecycle predicates independent of presentation labels", () => {
 		expect(isAgentActivityWorking({ state: "active", lastActivityAt: "" })).toBe(true);
 		expect(isAgentActivityWorking(undefined)).toBe(false);

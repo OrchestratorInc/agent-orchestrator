@@ -532,3 +532,191 @@ func TestSweepPRFollowUpsForgetsFollowUpsOfWorkThatIsDone(t *testing.T) {
 		t.Fatalf("the resolved thread still counts as given up on: %s", f.st.signatures["pr1"])
 	}
 }
+
+// sweepThreadReader is a provider re-read for the sweep: a window, the
+// threads a by-id read returns, and a hook run during the window read.
+type sweepThreadReader struct {
+	review ports.SCMReviewObservation
+	byID   []ports.SCMReviewThreadObservation
+	onRead func()
+}
+
+func (r *sweepThreadReader) ReviewThreads(context.Context, ports.SCMObservation) (ports.SCMReviewObservation, error) {
+	if r.onRead != nil {
+		r.onRead()
+	}
+	return r.review, nil
+}
+
+func (r *sweepThreadReader) ReviewThreadsByID(context.Context, ports.SCMObservation, []string) ([]ports.SCMReviewThreadObservation, error) {
+	return r.byID, nil
+}
+
+// stoppedWithDeliveredThread is idleWithDeliveredThread with the agent stopped,
+// and a resume that counts and leaves it stopped.
+func stoppedWithDeliveredThread(t *testing.T) (*sweepFixture, func(context.Context, domain.SessionID) error, *int) {
+	t.Helper()
+	f := idleWithDeliveredThread(t)
+	f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityExited)
+	resumes := 0
+	return f, func(context.Context, domain.SessionID) error { resumes++; return nil }, &resumes
+}
+
+// A stopped agent is not started for a stored thread the provider has since
+// resolved: the threads are checked before the resume, not after.
+func TestSweepPRFollowUpsDoesNotStartAStoppedAgentForAResolvedThread(t *testing.T) {
+	f, resume, resumes := stoppedWithDeliveredThread(t)
+	f.m.SetReviewThreadReader(&sweepThreadReader{review: ports.SCMReviewObservation{Threads: []ports.SCMReviewThreadObservation{{ID: "T1", Resolved: true}}}})
+	if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if *resumes != 0 {
+		t.Fatalf("resumes = %d, want the agent left stopped", *resumes)
+	}
+}
+
+// Each item has its own resume budget: a thread raised after another ran out
+// starts the agent again, and the one that ran out stays given up on.
+func TestSweepPRFollowUpsBudgetsResumesPerItem(t *testing.T) {
+	f, resume, resumes := stoppedWithDeliveredThread(t)
+	for range followUpResumeAttempts + 1 {
+		if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if *resumes != followUpResumeAttempts || !f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatalf("setup: resumes = %d, exhausted = %v", *resumes, f.log().FollowUpsExhausted("pr1", "head-1"))
+	}
+	second := botComment("c2", "T2", f.now.Add(-time.Hour))
+	f.st.comments["pr1"] = append(f.st.comments["pr1"], second)
+	log := f.log()
+	observed := prCommentObservations([]domain.PullRequestComment{second})
+	log.Seen[commentNudgeKey("pr1", observed[0])] = reviewCommentsSignature(observed)
+	raw, _ := json.Marshal(log)
+	f.st.signatures["pr1"] = string(raw)
+	f.m.react = newReactionState()
+	if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if *resumes != followUpResumeAttempts+1 {
+		t.Fatalf("resumes = %d, want the new thread to start the agent", *resumes)
+	}
+	first := commentNudgeKey("pr1", prCommentObservations([]domain.PullRequestComment{botComment("c1", "T1", time.Time{})})[0])
+	if got := f.log().FollowUps[first].Count; got != domain.PRFollowUpLimit {
+		t.Fatalf("first thread's count = %d, want it still given up on", got)
+	}
+}
+
+// Failing CI reads unstable, and every unstable poll re-arms the conflict
+// nudge. That must not hand the CI work a fresh resume budget each time.
+func TestSweepPRFollowUpsKeepsTheCIResumeBudgetThroughUnstablePolls(t *testing.T) {
+	f, resume, resumes := stoppedWithDeliveredThread(t)
+	f.st.comments["pr1"] = nil
+	pr := openPR("head-1")
+	pr.CI = domain.CIFailing
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	f.st.signatures["pr1"] = `{"seen":{"ci:pr1":"failing:head-1"}}`
+	for range followUpResumeAttempts + 2 {
+		if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing, Mergeability: domain.MergeUnstable}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if *resumes != followUpResumeAttempts {
+		t.Fatalf("resumes = %d, want %d", *resumes, followUpResumeAttempts)
+	}
+}
+
+// Work given up on before it was ever raised (the agent would not stay up)
+// stays given up on after a restart.
+func TestSweepPRFollowUpsKeepsUnraisedWorkGivenUpOnAfterARestart(t *testing.T) {
+	f, resume, resumes := stoppedWithDeliveredThread(t)
+	f.st.comments["pr1"] = nil
+	pr := openPR("head-1")
+	pr.CI = domain.CIFailing
+	pr.CIObservedAt = f.now.Add(-time.Hour)
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	f.st.signatures["pr1"] = ""
+	for range followUpResumeAttempts + 1 {
+		if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.m.followUpResumes = followUpResumes{}
+	f.m.react = newReactionState()
+	f.now = f.now.Add(2 * followUpAfter)
+	if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if *resumes != followUpResumeAttempts {
+		t.Fatalf("resumes = %d, want no start after the restart", *resumes)
+	}
+}
+
+// A partial review read can leave out a thread that is still open: it is read
+// by id, not taken as resolved.
+func TestSweepPRFollowUpsReadsAThreadAPartialReadLeftOutByID(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	f.m.SetReviewThreadReader(&sweepThreadReader{
+		review: ports.SCMReviewObservation{Partial: true},
+		byID:   []ports.SCMReviewThreadObservation{{ID: "T1"}},
+	})
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 {
+		t.Fatalf("want the open thread reminded, got %v", f.msg.msgs)
+	}
+}
+
+// An agent that started a turn while the sweep re-read its threads is not
+// reminded mid-turn.
+func TestSweepPRFollowUpsDoesNotRemindAnAgentThatJustStarted(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	f.m.SetReviewThreadReader(&sweepThreadReader{
+		review: ports.SCMReviewObservation{Threads: []ports.SCMReviewThreadObservation{{ID: "T1"}}},
+		onRead: func() { f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityActive) },
+	})
+	f.sweep(t)
+	if len(f.msg.msgs) != 0 {
+		t.Fatalf("reminded a working agent: %v", f.msg.msgs)
+	}
+}
+
+// A reminder that failed to send is not counted against the limit.
+func TestSweepPRFollowUpsDoesNotCountAFailedSend(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	f.msg.err = errors.New("pane gone")
+	if err := f.m.SweepPRFollowUps(ctx, nil); err == nil {
+		t.Fatal("want the failed send reported")
+	}
+	for key, followUp := range f.log().FollowUps {
+		if followUp.Count != 0 {
+			t.Fatalf("%s counted %d reminders for a failed send", key, followUp.Count)
+		}
+	}
+}
+
+// pushingMessenger stands for a push that lands while a nudge is sent.
+type pushingMessenger struct{ st *fakeStore }
+
+func (p pushingMessenger) Send(context.Context, domain.SessionID, string) error {
+	p.st.prs["mer-1"] = []domain.PullRequest{conflictingPR("head-2")}
+	return nil
+}
+
+// A nudge records the head it was checked against, not one a push moved the
+// PR to during the send.
+func TestSendOnceRecordsTheHeadItChecked(t *testing.T) {
+	st := newFakeStore()
+	m := New(st, pushingMessenger{st})
+	st.sessions["mer-1"] = withActivity(working("mer-1"), domain.ActivityIdle)
+	st.prs["mer-1"] = []domain.PullRequest{conflictingPR("head-1")}
+	sig := mergeConflictSignature(domain.MergeConflicting, "head-1")
+	if _, err := m.sendOnce(ctx, "mer-1", "pr1", mergeConflictKey("pr1"), sig, "rebase", 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.sentHead(mergeConflictKey("pr1")); got != "head-1" {
+		t.Fatalf("sent head = %q, want head-1", got)
+	}
+}

@@ -366,13 +366,14 @@ export const boardKanbanColumnOrder: KanbanColumn[] = [
  * collapsing every live session into the leftmost lane, and an older daemon's
  * needs_review, no longer a lane, splits the same way.
  */
-export function toKanbanColumn(column: string | undefined, status: SessionStatus): KanbanColumn {
+export function toKanbanColumn(column: string | undefined, status: SessionStatus, displayStatus?: string): KanbanColumn {
 	// An older daemon's needs_review is no longer a lane. Something a person
 	// has to fix needs attention; otherwise its status places it like a
 	// session with no column (pending work validates, a working agent works).
 	if (column === "needs_review") return attentionZone(status) === "action" ? "needs_attention" : toKanbanColumn(undefined, status);
-	// An older daemon left merged PRs in "ready"; they belong in Finished.
-	if (column === "ready" && status === "merged") return "finished";
+	// An older daemon left settled PRs in "ready"; they belong in Finished. A
+	// PR closed without merge leaves its session's status as the agent's.
+	if (column === "ready" && (status === "merged" || isSettledDisplayStatus(displayStatus))) return "finished";
 	if (column && isKanbanColumn(column)) return column;
 	switch (attentionZone(status)) {
 		case "merge":
@@ -386,6 +387,10 @@ export function toKanbanColumn(column: string | undefined, status: SessionStatus
 		case "working":
 			return "building";
 	}
+}
+
+function isSettledDisplayStatus(displayStatus: string | undefined): boolean {
+	return displayStatus === "Merged" || displayStatus === "Closed without merge";
 }
 
 export type KanbanColumnView = {

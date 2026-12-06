@@ -4517,18 +4517,25 @@ func TestReviewHashUnchangedForThreadsWithoutASide(t *testing.T) {
 // updatedAt nor its review decision, so the review read never ran again and
 // the stored thread stayed unresolved. A PR with stored unresolved threads is
 // re-read every staleThreadReread, and on a partial read the stored threads
-// outside the window are re-read by id; the resolved ones are written.
+// outside the window are re-read by id; the resolved ones are written, and so
+// are open ones with a new reply, which tells the follow-up sweep the agent
+// answered them.
 func TestPoll_RereadsStoredUnresolvedThreadsAPartialReadNoLongerReaches(t *testing.T) {
 	store := testStoreWithSession()
 	local := knownPR(1)
 	local.ReviewPartial = true
 	store.prs["p-1"] = []domain.PullRequest{local}
-	store.reviewThreads = map[string][]domain.PullRequestReviewThread{local.URL: {
-		{ThreadID: "old-resolved"}, {ThreadID: "old-open"}, {ThreadID: "t1"}, {ThreadID: "done", Resolved: true},
-	}}
 	comment := func(id string) []ports.SCMReviewCommentObservation {
 		return []ports.SCMReviewCommentObservation{{ID: id, Author: "wopr-review", IsBot: true, Body: "check this"}}
 	}
+	oldOpen := ports.SCMReviewThreadObservation{ID: "old-open", Path: "b.go", IsBot: true, Comments: comment("c-open")}
+	asked := ports.SCMReviewThreadObservation{ID: "old-replied", Path: "c.go", IsBot: true, Comments: comment("c-ask")}
+	answered := asked
+	answered.Comments = append(comment("c-ask"), ports.SCMReviewCommentObservation{ID: "c-reply", Author: "author", Body: "Fixed in abc123."})
+	store.reviewThreads = map[string][]domain.PullRequestReviewThread{local.URL: {
+		{ThreadID: "old-resolved"}, {ThreadID: "old-open", SemanticHash: threadSemanticHash(oldOpen)},
+		{ThreadID: "old-replied", SemanticHash: threadSemanticHash(asked)}, {ThreadID: "t1"}, {ThreadID: "done", Resolved: true},
+	}}
 	provider := &fakeProvider{
 		repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "repo", NotModified: true}},
 		reviews: map[string]ports.SCMReviewObservation{prKey(testRepo, 1): {
@@ -4537,7 +4544,8 @@ func TestPoll_RereadsStoredUnresolvedThreadsAPartialReadNoLongerReaches(t *testi
 		}},
 		threadsByID: map[string]ports.SCMReviewThreadObservation{
 			"old-resolved": {ID: "old-resolved", Path: "a.go", Resolved: true, IsBot: true, Comments: comment("c-old")},
-			"old-open":     {ID: "old-open", Path: "b.go", IsBot: true, Comments: comment("c-open")},
+			"old-open":     oldOpen,
+			"old-replied":  answered,
 		},
 	}
 	now := time.Unix(10_000, 0).UTC()
@@ -4546,8 +4554,8 @@ func TestPoll_RereadsStoredUnresolvedThreadsAPartialReadNoLongerReaches(t *testi
 	if err := obs.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if provider.reviewCalls != 1 || !reflect.DeepEqual(provider.byIDCalls, [][]string{{"old-resolved", "old-open"}}) {
-		t.Fatalf("review reads = %d, by id = %v; want one read and the two stored threads outside the window", provider.reviewCalls, provider.byIDCalls)
+	if provider.reviewCalls != 1 || !reflect.DeepEqual(provider.byIDCalls, [][]string{{"old-resolved", "old-open", "old-replied"}}) {
+		t.Fatalf("review reads = %d, by id = %v; want one read and the three stored threads outside the window", provider.reviewCalls, provider.byIDCalls)
 	}
 	if len(store.writes) != 1 || store.writes[0].reviewMode != ports.ReviewWriteMerge {
 		t.Fatalf("writes = %#v, want one merge write", store.writes)
@@ -4560,7 +4568,10 @@ func TestPoll_RereadsStoredUnresolvedThreadsAPartialReadNoLongerReaches(t *testi
 		t.Fatalf("written threads = %#v, want old-resolved resolved", store.writes[0].threads)
 	}
 	if _, ok := resolved["old-open"]; ok {
-		t.Fatalf("a thread still unresolved was written: %#v", store.writes[0].threads)
+		t.Fatalf("an unchanged unresolved thread was written: %#v", store.writes[0].threads)
+	}
+	if done, ok := resolved["old-replied"]; !ok || done {
+		t.Fatalf("written threads = %#v, want old-replied written unresolved with its new reply", store.writes[0].threads)
 	}
 
 	obs.clock = func() time.Time { return now.Add(staleThreadReread - time.Minute) }

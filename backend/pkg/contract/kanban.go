@@ -611,14 +611,15 @@ func validatingDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now t
 		return DisplayChangesRequested
 	case pr.Draft:
 		return DisplayDraft
-	case pr.ReviewRun.Failed && !pr.ReviewRun.Outcome:
+	// A person's approval overrides AO's own review, as it does for the lane,
+	// so what is left (CI, threads) speaks instead.
+	case pr.ReviewRun.Failed && !pr.ReviewRun.Outcome && !externallyApproved(pr):
 		if pr.ReviewRun.RetryExhausted {
 			return DisplayReviewFailed
 		}
 		return DisplayRetryingReview
-	case pr.ReviewRun.Cancelled:
+	case pr.ReviewRun.Cancelled && !externallyApproved(pr):
 		return DisplayReviewCancelled
-	// A person's approval overrides AO's own review, as it does for the lane.
 	case session.AutoReview && !approvedByAO(pr) && !externallyApproved(pr):
 		return DisplayReviewScheduled
 	case pr.UnresolvedThreads:

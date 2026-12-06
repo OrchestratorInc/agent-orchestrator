@@ -56,13 +56,17 @@ const NEEDS_ACTION = new Set(["needs_input", "exited", "no_signal", "ci_failed",
 
 export function kanbanColumnOf(session: DashboardSession): KanbanColumn {
 	// needs_review is a lane an older daemon sent and the board no longer has.
-	// Something a person has to fix needs attention, as on desktop, before the
-	// status fallback below can read a mergeable PR as ready; the rest is placed
-	// by its status, like a session with no column.
-	if (session.kanbanColumn === "needs_review" && NEEDS_ACTION.has(session.status ?? "")) return "needs_attention";
-	// An older daemon left merged PRs in "ready"; they belong in Finished.
-	if (session.kanbanColumn === "ready" && session.status === "merged") return "finished";
-	if (session.kanbanColumn && session.kanbanColumn !== "needs_review") return session.kanbanColumn;
+	// Its session status places it, as on desktop: a mergeable PR on a working
+	// agent's card must not read as ready.
+	if (session.kanbanColumn === "needs_review") return columnOfStatus(session.status ?? "");
+	// An older daemon left settled PRs in "ready"; they belong in Finished. A
+	// PR closed without merge leaves its session's status as the agent's.
+	if (
+		session.kanbanColumn === "ready" &&
+		(session.status === "merged" || session.displayStatus === "Merged" || session.displayStatus === "Closed without merge")
+	)
+		return "finished";
+	if (session.kanbanColumn) return session.kanbanColumn;
 	switch (attentionOf(session)) {
 		case "merge":
 			return "ready";
@@ -75,6 +79,26 @@ export function kanbanColumnOf(session: DashboardSession): KanbanColumn {
 			return "needs_attention";
 		case "done":
 			return session.status === "merged" ? "finished" : "archive";
+		default:
+			return "building";
+	}
+}
+
+/** Desktop's status fallback (product-ui toKanbanColumn with no column). */
+function columnOfStatus(status: string): KanbanColumn {
+	if (NEEDS_ACTION.has(status)) return "needs_attention";
+	switch (status) {
+		case "merged":
+			return "finished";
+		case "approved":
+		case "mergeable":
+			return "ready";
+		case "review_pending":
+		case "pr_open":
+		case "draft":
+			return "validating";
+		case "terminated":
+			return "archive";
 		default:
 			return "building";
 	}

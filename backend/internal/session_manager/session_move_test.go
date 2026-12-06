@@ -126,3 +126,47 @@ func TestResumeAgentAutomaticallyNeverStartsAFreshConversation(t *testing.T) {
 		t.Fatalf("created = %d, want nothing launched", rt.created)
 	}
 }
+
+// A start that failed is a person's to retry: the retry may begin the task
+// over from its opening brief, so an automatic resume refuses it.
+func TestResumeAgentAutomaticallyLeavesAFailedStart(t *testing.T) {
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+	m, st, _ := newExitedResumeManager(t, runtime, agent)
+	rec := st.sessions["mer-1"]
+	rec.ProvisionState = domain.SessionProvisionFailed
+	st.sessions["mer-1"] = rec
+
+	if _, err := m.ResumeAgentAutomatically(ctx, "mer-1"); !errors.Is(err, ErrNotResumable) {
+		t.Fatalf("err = %v, want ErrNotResumable", err)
+	}
+	if runtime.created != 0 || st.sessions["mer-1"].ProvisionState != domain.SessionProvisionFailed {
+		t.Fatalf("created = %d, provision = %q; want the failed start left alone", runtime.created, st.sessions["mer-1"].ProvisionState)
+	}
+}
+
+// A move export holds the session from its stopped check through the push:
+// an automatic resume meanwhile starts nothing, and once the export is done
+// the next one sees the move.
+func TestMoveExportHoldsOffAnAutomaticResume(t *testing.T) {
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
+	m, st, _ := newExitedResumeManager(t, runtime, agent)
+	release, err := m.BeginMoveExport(ctx, "mer-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.ResumeAgentAutomatically(ctx, "mer-1"); !errors.Is(err, ErrResumeInProgress) {
+		t.Fatalf("err = %v, want ErrResumeInProgress during the export", err)
+	}
+	rec := st.sessions["mer-1"]
+	rec.MoveStarted = "m-1"
+	st.sessions["mer-1"] = rec
+	release()
+	if _, err := m.ResumeAgentAutomatically(ctx, "mer-1"); !errors.Is(err, ErrMovePending) {
+		t.Fatalf("err = %v, want ErrMovePending after the export", err)
+	}
+	if runtime.created != 0 {
+		t.Fatalf("created = %d, want nothing started", runtime.created)
+	}
+}

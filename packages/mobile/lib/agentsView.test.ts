@@ -41,6 +41,9 @@ describe("kanbanColumnOf", () => {
 		expect(kanbanColumnOf(session({ status: "merged", kanbanColumn: "ready" }))).toBe("finished");
 		expect(kanbanColumnOf(session({ status: "merged" }))).toBe("finished");
 		expect(kanbanColumnOf(session({ status: "mergeable", kanbanColumn: "ready" }))).toBe("ready");
+		// A PR closed without merge leaves the session's status as the agent's.
+		expect(kanbanColumnOf(session({ status: "idle", kanbanColumn: "ready", displayStatus: "Closed without merge" }))).toBe("finished");
+		expect(kanbanColumnOf(session({ status: "idle", kanbanColumn: "ready", displayStatus: "Needs approval" }))).toBe("ready");
 	});
 
 	// An older daemon's needs_review is a lane the board no longer has.
@@ -50,6 +53,8 @@ describe("kanbanColumnOf", () => {
 		expect(kanbanColumnOf(session({ status: "ci_failed", kanbanColumn: "needs_review", pr: pr({ ciStatus: "failing", mergeability: { mergeable: true, blockers: [] } }) }))).toBe("needs_attention");
 		expect(kanbanColumnOf(session({ status: "review_pending", kanbanColumn: "needs_review" }))).toBe("validating");
 		expect(kanbanColumnOf(session({ status: "mergeable", kanbanColumn: "needs_review" }))).toBe("ready");
+		// The status places it, as on desktop, not the PR git could merge.
+		expect(kanbanColumnOf(session({ status: "working", kanbanColumn: "needs_review", pr: pr({ mergeability: { mergeable: true, blockers: [] } }) }))).toBe("building");
 	});
 
 	// Only for a daemon too old to send the field.

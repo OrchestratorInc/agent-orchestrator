@@ -829,6 +829,28 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayReviewCancelled,
 		},
+		{
+			name:    "a person's approval overrides a cancelled pass, so pending CI speaks",
+			session: contract.KanbanSessionFacts{AutoReview: true},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPending, Review: contract.ReviewApproved,
+				ExternalReview: contract.KanbanExternalReviewFacts{Approved: true},
+				ReviewRun:      contract.KanbanReviewRunFacts{Present: true, Cancelled: true},
+			},
+			wantColumn: contract.KanbanValidating,
+			want:       contract.DisplayWaitingOnCI,
+		},
+		{
+			name:    "a person's approval overrides a failed pass, so pending CI speaks",
+			session: contract.KanbanSessionFacts{AutoReview: true},
+			pr: contract.KanbanPRFacts{
+				URL: "pr/1", CI: contract.CIPending, Review: contract.ReviewApproved,
+				ExternalReview: contract.KanbanExternalReviewFacts{Approved: true},
+				ReviewRun:      contract.KanbanReviewRunFacts{Present: true, Failed: true, RetryExhausted: true},
+			},
+			wantColumn: contract.KanbanValidating,
+			want:       contract.DisplayWaitingOnCI,
+		},
 
 		// Needs attention, waiting on review feedback, and ready to merge.
 		{
