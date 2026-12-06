@@ -18,25 +18,19 @@ async function openIntroChat(page: import("@playwright/test").Page) {
 	await expect(page.getByText("Hi. What do you want Orchestrator to help with?")).toBeVisible();
 }
 
-test("renderer: the onboarding chat answers a tap and points at the add-project button", async ({ page }) => {
+test("renderer: the onboarding chat is the app's chat box with a question ready to send", async ({ page }) => {
 	await openIntroChat(page);
-	for (const answer of ["Run more than one coding agent at a time", "Check on my agents from my phone", "Spend less time watching agents", "Not sure yet, show me what it does"]) {
-		await expect(page.getByRole("button", { name: answer })).toBeVisible();
-	}
-	await page.getByRole("button", { name: "Spend less time watching agents" }).click();
-	await expect(page.getByText(/Agents here keep going without you/)).toBeVisible();
-	await expect(page.getByRole("button", { name: "Run more than one coding agent at a time" })).toHaveCount(0);
-	// No buttons of its own: it outlines the sidebar's add-project button, with a note.
-	await expect(page.getByRole("button", { name: "Open a folder" })).toHaveCount(0);
-	await expect(page.locator('[data-ao-highlight="add-project"]')).toContainText("Add your first project here");
-	// The app's own chat box, not a copy of it.
+	// The app's own chat box, not a copy of it, prefilled and with no answer chips.
 	await expect(page.locator("[data-chat-composer-box]")).toBeVisible();
-	await page.screenshot({ path: process.env.AO_SMOKE_SHOTS ? `${process.env.AO_SMOKE_SHOTS}/intro-chat-replied.png` : undefined });
+	await expect(page.locator("[data-chat-composer-box]")).toContainText("What can Orchestrator do?");
+	await expect(page.locator(".welcome-prompt-suggestion")).toHaveCount(0);
+	await page.screenshot({ path: process.env.AO_SMOKE_SHOTS ? `${process.env.AO_SMOKE_SHOTS}/intro-chat-prefilled.png` : undefined });
 });
 
 test("renderer: the outlined add-project button opens Add Project", async ({ page }) => {
 	await openIntroChat(page);
-	await page.getByRole("button", { name: "Not sure yet, show me what it does" }).click();
+	// What `ao app highlight add-project` does through the desktop runtime.
+	await page.evaluate(() => (window as unknown as Record<string, (t: string, n: string, s: string) => string>).__aoAppHighlight("add-project", "Add your first project here", ""));
 	await expect(page.locator('[data-ao-highlight="add-project"]')).toBeAttached();
 	await page.locator('[data-ao-target="add-project"]:visible').first().click();
 	await expect(page.locator('[data-ao-highlight="add-project"]')).toHaveCount(0);

@@ -833,11 +833,6 @@ export interface ChatWorkspaceProps {
 	welcomeLead?: ReactNode;
 	/** Off where the empty chat should offer no sample prompts, such as a bot's first page. */
 	welcomePrompts?: boolean;
-	/**
-	 * Answers that stand in for the sample prompts, in the same chips; picking
-	 * one runs it instead of filling the composer (the onboarding chat).
-	 */
-	welcomeChoices?: readonly WelcomeChoice[];
 	/** The project has a setup script, so the start-up checklist lists that step. */
 	showSetupStep?: boolean;
 	/** Keep files the workspace cannot take yet in the composer, sent with the message. */
@@ -1102,7 +1097,6 @@ function ChatWorkspaceContent({
 	welcomeHeading,
 	welcomeLead,
 	welcomePrompts = true,
-	welcomeChoices,
 	showSetupStep = true,
 	holdAttachments,
 	onHeldAttachmentsChange,
@@ -2753,7 +2747,6 @@ function ChatWorkspaceContent({
 											// pop in at the handoff. Other fenced chats keep them hidden.
 											promptsOpen={composerEmpty && (!newWorkDisabled || pendingInPlaceStart || orchestratorStarting)}
 											kind={welcomeKind}
-											choices={welcomeChoices}
 											unavailable={newWorkDisabled || pendingInPlaceStart}
 											onPick={(text) => { if (!newWorkDisabled && !pendingInPlaceStart) composerFocusRef.current?.setDraft(text); }}
 											onRoom={setWelcomeRoom}
@@ -9443,7 +9436,6 @@ const WELCOME_PROMPTS = {
 	orchestrator: { label: "chat.welcome.orchestratorPrompts", prompts: ORCHESTRATOR_PROMPTS },
 } as const;
 type WelcomeKind = keyof typeof WELCOME_PROMPTS;
-export type WelcomeChoice = { id: string; label: string; onPick: () => void };
 
 /** The heading settling into the space the sample prompts leave: a soft deceleration. */
 const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
@@ -9458,7 +9450,7 @@ const WELCOME_SETTLE = { duration: MOTION_S.panel, ease: EASE_DRAWER } as const;
  * an opacity, so the animation that starts on the first keystroke never relays out
  * the page while the user types.
  */
-function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsOpen: promptsWanted, kind, choices, unavailable = false, onPick, onRoom }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; choices?: readonly WelcomeChoice[]; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
+function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsOpen: promptsWanted, kind, unavailable = false, onPick, onRoom }: { heading: string; pageHeading: boolean; lead?: ReactNode; showPrompts?: boolean; promptsOpen: boolean; kind: WelcomeKind; unavailable?: boolean; onPick: (text: string) => void; onRoom: (height: number) => void }) {
 	const promptsOpen = showPrompts && promptsWanted;
 	const hasLead = Boolean(lead);
 	const { t } = useTranslation();
@@ -9496,21 +9488,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 		if (leadBox) observer.observe(leadBox);
 		return () => observer.disconnect();
 	}, [hasLead, onRoom, showPrompts]);
-	const chips = (onClick?: (text: string) => void) => choices ? choices.map((choice) => (
-		<li key={choice.id}>
-			<Button
-				type="button"
-				variant="quiet"
-				shape="pill"
-				tabIndex={onClick ? undefined : -1}
-				className="welcome-prompt-suggestion border-border"
-				disabled={unavailable}
-				onClick={onClick ? choice.onPick : undefined}
-			>
-				<span className="whitespace-nowrap">{choice.label}</span>
-			</Button>
-		</li>
-	)) : prompts.map(({ prompt, chip, icon: Icon }) => (
+	const chips = (onClick?: (text: string) => void) => prompts.map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>
 			<Button
 				type="button"
@@ -9562,7 +9540,7 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 						// Sink with the heading; the fade finishes before they reach the composer.
 						exit={{ opacity: 0, y: promptsHeight, transition: reducedMotion ? { duration: 0 } : { y: WELCOME_SETTLE, opacity: { duration: MOTION_S.moderate, ease: EASE_OUT } } }}
 					>
-						<ul aria-label={choices ? heading : t(label)} className="flex flex-wrap justify-center gap-2 pb-4">
+						<ul aria-label={t(label)} className="flex flex-wrap justify-center gap-2 pb-4">
 							{chips(onPick)}
 						</ul>
 					</motion.div>

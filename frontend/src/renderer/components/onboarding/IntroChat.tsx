@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../api/schema";
 import { useAgentReadinessQuery } from "../../hooks/useAgentReadinessQuery";
@@ -8,10 +8,10 @@ import { seedOpeningLocalEcho } from "../../hooks/useConversation";
 import { workspaceQueryKey, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import { buildRankedAgentOptions, DEFAULT_AGENT_PRIORITY_RANK, isReadyAgent } from "../../lib/agent-select-options";
 import { apiClient, apiErrorCode } from "../../lib/api-client";
-import { useCloudSession } from "../../lib/cloud-session";
 import { showAppHighlight } from "../../lib/app-highlight";
+import { writeChatComposerText } from "../../lib/chat-drafts";
 import { appendIntroChatMessage, closeIntroChat, getIntroChat, noteIntroChatMounted, setIntroChatHighlightHandler, updateIntroChat, useIntroChat, type IntroChatMessage } from "../../lib/intro-chat";
-import { recordOnboardingProblem, type OnboardingProblem } from "../../lib/onboarding-experiment";
+import { recordOnboardingProblem } from "../../lib/onboarding-experiment";
 import { typedLengthBucket } from "../../lib/onboarding-telemetry-schema";
 import { reportOnboardingStep, skipOnboardingStep } from "../../lib/onboarding-telemetry";
 import { readProjectDefaults } from "../../lib/project-defaults";
@@ -22,7 +22,7 @@ import type { ConversationItem, ConversationSnapshot } from "../../types/convers
 import { CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND } from "../../types/workspace";
 import { ChatMarkdown } from "../chat/ChatMarkdown";
 import { humanBubbleClass } from "../chat/ChatTimelineItems";
-import { ChatWorkspace, type WelcomeChoice } from "../chat/ChatWorkspace";
+import { ChatWorkspace } from "../chat/ChatWorkspace";
 import { startingConversationSnapshot } from "../chat/OrchestratorStartingChat";
 import { SessionChatSurface } from "../chat/SessionChatSurface";
 import { Button } from "../ui/button";
@@ -30,35 +30,20 @@ import { openAddProjectForFunnel, setFunnelEntry } from "./FirstTaskFunnel";
 
 // The chat-first onboarding test's chat (docs/onboarding.md): Home after setup,
 // for installs in the `chat` variant, drawn with the app's own chat. Before
-// anything is typed it is the New chat surface: the opening question as its
-// heading and the four answers as its chips; a tapped answer and its fixed
-// reply sit in the real timeline. The first typed message starts a standalone
+// anything is sent it is the New chat surface: the opening question as its
+// heading and a prefilled question in the chat box. The first message starts a standalone
 // agent on the onboarding guide (backend session_manager/onboarding_guide.md),
 // and from then the page is that session's real chat. Instead of buttons of its
 // own, the chat points at the app: it outlines the sidebar's add-project button
 // (`ao app highlight`), and its agent does the same when it suggests starting.
 
 type Harness = components["schemas"]["SpawnSessionRequest"]["harness"];
-type TappedProblem = Exclude<OnboardingProblem, "typed">;
-
-const ANSWERS = [
-	{ problem: "parallel", label: "introChat.answer.parallel" },
-	{ problem: "mobile", label: "introChat.answer.mobile" },
-	{ problem: "hands_off", label: "introChat.answer.handsOff" },
-	{ problem: "exploring", label: "introChat.answer.exploring" },
-] as const satisfies readonly { problem: TappedProblem; label: string }[];
-const FIXED_REPLY = {
-	parallel: "introChat.reply.parallel",
-	hands_off: "introChat.reply.handsOff",
-	exploring: "introChat.reply.exploring",
-} as const;
-
-/** No reply by then shows the fixed "Not sure yet" reply (the person is never stuck). */
+/** No reply by then shows a fixed reply (the person is never stuck). */
 export const INTRO_CHAT_REPLY_TIMEOUT_MS = 15_000;
 const POLL_MS = 1_200;
 const DRAFT_ID = "intro-chat";
 
-/** The fixed exchange as conversation items, so the real timeline draws it. */
+/** The pre-agent exchange as conversation items, so the real timeline draws it. */
 function preludeItems(messages: readonly Pick<IntroChatMessage, "from" | "text">[]): ConversationItem[] {
 	return messages.map((message, index) => ({
 		kind: "message",
@@ -77,8 +62,6 @@ export function IntroChat() {
 	const chat = useIntroChat();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
-	const cloud = useCloudSession();
-	const signedIn = cloud.status === "authenticated";
 	const workspaces = useWorkspaceQuery().data;
 	const agents = useAgentReadinessQuery().data?.agents;
 
@@ -92,6 +75,10 @@ export function IntroChat() {
 	);
 	const knownProjects = useRef<Set<string> | null>(null);
 
+	// The chat box starts with a question to send, written before it mounts so it reads it.
+	useState(() => {
+		if (getIntroChat().messagesSent === 0) writeChatComposerText({ sessionId: DRAFT_ID, incarnation: DRAFT_ID }, t("introChat.prefill"));
+	});
 	useEffect(() => noteIntroChatMounted(), []);
 	// A click on the add-project button the chat (or its agent) outlined starts the first project from the chat.
 	useEffect(() => {
@@ -138,31 +125,14 @@ export function IntroChat() {
 		return buildRankedAgentOptions({ agents, priorityRank: DEFAULT_AGENT_PRIORITY_RANK, fallbackAgents: [] }).find(isReadyAgent)?.id ?? "";
 	};
 
-	// Points at the part of the app the reply talks about, once the reply has drawn.
-	const pointAt = (target: "add-project" | "cloud-sign-in") => {
-		const note = t(target === "add-project" ? "introChat.highlight.addProject" : "introChat.highlight.signIn");
+	// Points at the add-project button once the fallback reply has drawn.
+	const pointAtAddProject = () => {
 		window.requestAnimationFrame(() => {
-			if (getIntroChat().open) showAppHighlight(target, note, "", { fromChat: true });
+			if (getIntroChat().open) showAppHighlight("add-project", t("introChat.highlight.addProject"), "", { fromChat: true });
 		});
 	};
 
-	const tap = (problem: TappedProblem, label: (typeof ANSWERS)[number]["label"]) => {
-		if (getIntroChat().messagesSent > 0) return;
-		recordOnboardingProblem(problem);
-		void captureRendererEvent("ao.onboarding.chat_problem_picked", { problem, input: "tap" });
-		appendIntroChatMessage({ from: "user", text: t(label) });
-		updateIntroChat({ messagesSent: 1 });
-		if (problem === "mobile") {
-			appendIntroChatMessage({ from: "ao", text: t(signedIn ? "introChat.reply.mobileSignedIn" : "introChat.reply.mobileSignedOut") });
-			// Signed out, the reply asks for a sign-in first.
-			pointAt(signedIn || !cloud.configured ? "add-project" : "cloud-sign-in");
-			return;
-		}
-		appendIntroChatMessage({ from: "ao", text: t(FIXED_REPLY[problem]) });
-		pointAt("add-project");
-	};
-
-	// The first typed message starts the agent; later ones go through its own chat box.
+	// The first message starts the agent; later ones go through its own chat box.
 	const startAgent = async (text: string, clientMessageId: string = crypto.randomUUID()) => {
 		const current = getIntroChat();
 		if (current.sessionId || current.starting) return;
@@ -184,7 +154,7 @@ export function IntroChat() {
 			settled = true;
 			window.clearTimeout(timer);
 			void captureRendererEvent("ao.onboarding.chat_reply_failed", { error_code: errorCode, harness: agent, duration_ms: Date.now() - started });
-			pointAt("add-project");
+			pointAtAddProject();
 			if (getIntroChat().sessionId) {
 				updateIntroChat({ fallback: true });
 				return;
@@ -261,7 +231,7 @@ export function IntroChat() {
 		</div>
 	) : null;
 
-	// The tapped answer and its reply, above the agent's chat once it has one.
+	// A message whose agent failed to start, and its fixed reply.
 	const prelude = chat.messages.length > 0 ? (
 		<div className="flex flex-col gap-4 pb-4">
 			{chat.messages.map((message, index) =>
@@ -274,7 +244,6 @@ export function IntroChat() {
 		</div>
 	) : undefined;
 
-	const choices: WelcomeChoice[] = ANSWERS.map(({ problem, label }) => ({ id: problem, label: t(label), onPick: () => tap(problem, label) }));
 	const agentId = chat.harness || harness() || "claude-code";
 	const snapshot = useMemo<ConversationSnapshot>(() => {
 		const items = preludeItems(chat.starting ? [...chat.messages, { from: "user", text: chat.starting }] : chat.messages);
@@ -301,8 +270,7 @@ export function IntroChat() {
 					centerInWindow
 					parkUnsentSends={false}
 					welcomeHeading={t("introChat.opening")}
-					welcomeChoices={chat.messagesSent === 0 ? choices : undefined}
-					welcomePrompts={chat.messagesSent === 0}
+					welcomePrompts={false}
 					composerTray={answered ? undefined : <div className="flex px-1">{skipLink}</div>}
 					composerNotice={noticeRow}
 					busy={Boolean(chat.starting || chat.sessionId)}

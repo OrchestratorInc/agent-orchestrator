@@ -17,8 +17,6 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({ useWorkspaceQuery: () => ({ da
 vi.mock("../../hooks/useAgentReadinessQuery", () => ({ useAgentReadinessQuery: () => ({ data: { agents: [] } }) }));
 const seedEcho = vi.hoisted(() => vi.fn());
 vi.mock("../../hooks/useConversation", () => ({ seedOpeningLocalEcho: seedEcho }));
-const cloud = vi.hoisted(() => ({ configured: true, status: "unauthenticated" as string, signIn: vi.fn() }));
-vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => cloud }));
 const navigate = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ invalidateQueries: vi.fn(async () => undefined) }) }));
@@ -27,13 +25,12 @@ vi.mock("../../lib/spawn-orchestrator", () => ({ spawnOrchestrator: vi.fn(async 
 vi.mock("../chat/ChatMarkdown", () => ({ ChatMarkdown: ({ text }: { text: string }) => <div>{text}</div> }));
 vi.mock("../chat/ChatTimelineItems", () => ({ humanBubbleClass: () => "bubble" }));
 // The app's own chat surfaces: stubs that draw what the onboarding chat hands them.
-type Choice = { id: string; label: string; onPick: () => void };
 type Item = { role: string; text: string };
 vi.mock("../chat/ChatWorkspace", () => ({
-	ChatWorkspace: (props: { welcomeHeading?: string; welcomeChoices?: Choice[]; snapshot: { items: Item[] }; composerNotice?: ReactNode; composerTray?: ReactNode; onSend: (text: string, attachments?: unknown, id?: string) => Promise<unknown> }) => (
+	ChatWorkspace: (props: { welcomeHeading?: string; welcomePrompts?: boolean; snapshot: { items: Item[] }; composerNotice?: ReactNode; composerTray?: ReactNode; onSend: (text: string, attachments?: unknown, id?: string) => Promise<unknown> }) => (
 		<div data-testid="new-chat">
 			<h1>{props.welcomeHeading}</h1>
-			{props.welcomeChoices?.map((choice) => <button key={choice.id} type="button" onClick={choice.onPick}>{choice.label}</button>)}
+			{props.welcomePrompts === false ? null : <p>sample prompts</p>}
 			{props.snapshot.items.map((item, index) => <p key={index} data-role={item.role}>{item.text}</p>)}
 			{props.composerNotice}
 			<button type="button" onClick={() => void props.onSend("what does this do with my repo?", undefined, "c-1")}>Send typed</button>
@@ -49,6 +46,7 @@ vi.mock("../chat/SessionChatSurface", () => ({
 vi.mock("../chat/OrchestratorStartingChat", () => ({ startingConversationSnapshot: () => ({ items: [] }) }));
 
 import { apiClient } from "../../lib/api-client";
+import { readChatSessionDraft } from "../../lib/chat-drafts";
 import { closeIntroChat, getIntroChat, noteIntroChatHighlightClicked, openIntroChat } from "../../lib/intro-chat";
 import { resetOnboardingExperimentMemory } from "../../lib/onboarding-experiment";
 import { spawnOrchestrator } from "../../lib/spawn-orchestrator";
@@ -69,7 +67,6 @@ beforeEach(() => {
 	window.localStorage.clear();
 	resetOnboardingExperimentMemory();
 	workspaces.data = [];
-	cloud.status = "unauthenticated";
 	useUiStore.setState({ createProjectNonce: 0, projectCreationPending: false });
 	startFirstTaskFunnel();
 	openIntroChat();
@@ -82,48 +79,18 @@ afterEach(async () => {
 });
 
 describe("IntroChat", () => {
-	it("opens on the New chat surface with the question and the four answers", () => {
+	it("opens on the New chat surface with the question, no chips, and a question ready to send", async () => {
 		render(<IntroChat />);
 		expect(screen.getByRole("heading", { name: "Hi. What do you want Orchestrator to help with?" })).toBeInTheDocument();
-		for (const answer of ["Run more than one coding agent at a time", "Check on my agents from my phone", "Spend less time watching agents", "Not sure yet, show me what it does"]) {
-			expect(screen.getByRole("button", { name: answer })).toBeInTheDocument();
-		}
-		expect(highlight).not.toHaveBeenCalled();
-		expect(screen.getByRole("button", { name: "Skip, set up a project myself" })).toBeInTheDocument();
-	});
-
-	it("answers a tap in the timeline with its fixed reply, then points at the add-project button", async () => {
-		render(<IntroChat />);
-		fireEvent.click(screen.getByRole("button", { name: "Run more than one coding agent at a time" }));
-		expect(screen.getByText("Run more than one coding agent at a time").dataset.role).toBe("user");
-		expect(screen.getByText(/That's the main thing Orchestrator does/).dataset.role).toBe("assistant");
-		expect(screen.queryByRole("button", { name: "Spend less time watching agents" })).toBeNull();
-		expect(screen.queryByRole("button", { name: "Open a folder" })).toBeNull();
-		expect(await pointedAt()).toEqual([{ target: "add-project", note: "Add your first project here", opts: { fromChat: true } }]);
-		expect(sent("ao.onboarding.chat_problem_picked")).toEqual([{ problem: "parallel", input: "tap" }]);
+		expect(screen.queryByText("sample prompts")).toBeNull();
+		expect(readChatSessionDraft({ sessionId: "intro-chat", incarnation: "intro-chat" }).composer.text).toBe("What can Orchestrator do?");
+		expect(await pointedAt()).toEqual([]);
 		expect(apiClient.POST).not.toHaveBeenCalled();
-	});
-
-	it("points a signed-out person at Sign in for the phone app, and a signed-in one at add project", async () => {
-		const view = render(<IntroChat />);
-		fireEvent.click(screen.getByRole("button", { name: "Check on my agents from my phone" }));
-		expect(screen.getByText(/so sign in first/)).toBeInTheDocument();
-		expect((await pointedAt()).map(({ target }) => target)).toEqual(["cloud-sign-in"]);
-		view.unmount();
-
-		highlight.mockClear();
-		closeIntroChat();
-		openIntroChat();
-		cloud.status = "authenticated";
-		render(<IntroChat />);
-		fireEvent.click(screen.getByRole("button", { name: "Check on my agents from my phone" }));
-		expect(screen.getByText(/You're signed in/)).toBeInTheDocument();
-		expect((await pointedAt()).map(({ target }) => target)).toEqual(["add-project"]);
+		expect(screen.getByRole("button", { name: "Skip, set up a project myself" })).toBeInTheDocument();
 	});
 
 	it("counts a click on the outlined add-project button as a project from the chat", () => {
 		render(<IntroChat />);
-		fireEvent.click(screen.getByRole("button", { name: "Not sure yet, show me what it does" }));
 		noteIntroChatHighlightClicked("add-project");
 		expect(JSON.parse(window.localStorage.getItem("ao.guidedTour") ?? "null")).toMatchObject({ entry: "chat" });
 	});

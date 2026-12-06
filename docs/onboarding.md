@@ -4,13 +4,13 @@ After first-run setup (Welcome, Sign in, Your tools, the defaults page), a new
 desktop install lands on one of two things:
 
 - `chat`: a short chat on Home, drawn with the app's own chat. Before
-  anything is typed it is the New chat surface: the opening question as its
-  heading, four answers as its chips, the normal chat box, and "Skip, set up a
-  project myself". The chat has no buttons of its own: after a reply it
-  outlines the sidebar's add project (+) button with `ao app highlight` (Sign
-  in first after the phone answer when signed out), and its agent does the
-  same when it suggests starting. The first typed message starts the
-  onboarding agent and the page becomes that session's real chat.
+  anything is sent it is the New chat surface: the opening question as its
+  heading, the normal chat box prefilled with "What can Orchestrator do?"
+  (`introChat.prefill`), and "Skip, set up a project myself". There are no
+  answer chips and no buttons of its own. The first message starts the
+  onboarding agent and the page becomes that session's real chat; the agent
+  outlines the sidebar's add project (+) button with `ao app highlight` when
+  it suggests starting.
 - `control`: Home with the Add Project dialog open (the old landing).
 
 Skip in the chat lands exactly where control does. The chat shows once per
@@ -47,13 +47,13 @@ onboarding test".
 
 ## How the chat answers
 
-- **A tapped answer** gets a fixed reply from the app (`introChat.*` in
-  `frontend/src/renderer/i18n/en.json`). No agent, no tokens.
-- **Typed text** starts a standalone chat session on the default agent picked
-  during setup, with `requestedOutput: "onboarding"`. Follow-ups go to the
-  same session, which stays in the sidebar like any standalone chat. If the
-  agent does not start or reply within 15 seconds, the fixed "Not sure yet"
-  reply shows (`ao.onboarding.chat_reply_failed`); a later reply still shows.
+- **The first message** (the prefilled question or anything typed) starts a
+  standalone chat session on the default agent picked during setup, with
+  `requestedOutput: "onboarding"`. Follow-ups go to the same session, which
+  stays in the sidebar like any standalone chat. If the agent does not start
+  or reply within 15 seconds, a fixed reply (`introChat.reply.exploring` in `frontend/src/renderer/i18n/en.json`)
+  shows and the add project (+) button is outlined
+  (`ao.onboarding.chat_reply_failed`); a later reply still shows.
 
 ## What the agent reads
 

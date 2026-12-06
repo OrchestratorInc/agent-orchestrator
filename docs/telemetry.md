@@ -1643,7 +1643,7 @@ The chat's typed text is never sent: only closed values, counts and buckets.
 | Event | When it is sent | Properties |
 | --- | --- | --- |
 | `ao.onboarding.experiment_exposed` | Setup finishes and the chat or Add Project is about to show. Once per installation | `experiment` (`chat_first`), `variant` (`chat`, `control`), `assigned_by` (`cohort`, `kill_switch`) |
-| `ao.onboarding.chat_problem_picked` | The first answer in the chat, tapped or typed. Once per installation | `problem` (`parallel`, `mobile`, `hands_off`, `exploring`, `typed`), `input` (`tap`, `typed`), `typed_length_bucket` (typed only) |
+| `ao.onboarding.chat_problem_picked` | The first answer in the chat, tapped or typed. Once per installation. The chat has no answer chips today, so it is always `typed` | `problem` (`parallel`, `mobile`, `hands_off`, `exploring`, `typed`), `input` (`tap`, `typed`), `typed_length_bucket` (typed only) |
 | `ao.onboarding.chat_message_sent` | Each later message the person types | `message_index` (2 for the second message), `typed_length_bucket` |
 | `ao.onboarding.chat_reply_failed` | The chat's agent did not start, or sent no reply within 15 seconds; the fixed "Not sure yet" reply shows instead | `error_code` (an API code, or `REPLY_TIMEOUT`), `harness`, `duration_ms` |
 | `ao.onboarding.chat_skipped` | The chat's Skip link: Home with Add Project, as control | `messages_sent`, `answered`, `time_on_step_ms` |

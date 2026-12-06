@@ -15,9 +15,9 @@ export type IntroChatMessage = {
 export type IntroChatState = {
 	open: boolean;
 	openedAt: number;
-	/** Before the agent: the tapped answer, its fixed reply, and a typed message whose agent failed to start. */
+	/** Before the agent: a message whose agent failed to start, and its fixed reply. */
 	messages: IntroChatMessage[];
-	/** Messages the person sent: the first answer, tapped or typed, and every later one. */
+	/** Messages the person sent, the first one included. */
 	messagesSent: number;
 	/** The standalone chat the first typed message started; the page shows its real chat from then. */
 	sessionId?: string;
