@@ -2895,6 +2895,7 @@ const SessionRow = memo(function SessionRow({
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
 	const working = indicator === "working";
+	const unread = useSessionUnread(session);
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -3134,9 +3135,10 @@ const SessionRow = memo(function SessionRow({
 										// One line that fades at its cut edge instead of an ellipsis and
 										// scrolls to its end while the row is hovered (see .session-title).
 										"session-title min-w-0 flex-1",
-										// Only a session that needs you reads at full brightness; the
-										// rest sit back, so the list has a clear lead.
-										active || isUrgentMarker(marker)
+										// Sessions that are open, need you, or have unread activity read at
+										// full brightness; read and working (shimmering) rows sit back so the
+										// list has a clear lead.
+										active || isUrgentMarker(marker) || (unread && !working)
 											? "text-foreground"
 											: "text-muted-foreground group-hover/session-row:text-foreground",
 										shimmer && "relative",
