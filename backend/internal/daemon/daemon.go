@@ -1927,7 +1927,7 @@ func Run(buildVersion string) (retErr error) {
 		}()
 		go func() {
 			defer sentryobs.RecoverBackground()
-			runMergeConflictSweep(ctx, lcStack.LCM, sessMgr, log)
+			runPRFollowUpSweep(ctx, lcStack.LCM, sessMgr, log)
 		}()
 	})
 

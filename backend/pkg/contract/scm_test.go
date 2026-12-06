@@ -181,19 +181,20 @@ func TestReviewFeedbackActionability(t *testing.T) {
 		resolved bool
 		isBot    bool
 		file     string
-		line     int
 		want     bool
 	}{
-		{"human inline", false, false, "a.go", 3, true},
-		{"human unanchored", false, false, "", 0, true},
-		{"bot inline", false, true, "a.go", 3, true},
-		{"bot summary", false, true, "", 0, false},
-		{"bot file without line", false, true, "a.go", 0, false},
-		{"bot blank path", false, true, "  ", 3, false},
-		{"resolved human", true, false, "a.go", 3, false},
-		{"resolved bot inline", true, true, "a.go", 3, false},
+		{"human inline", false, false, "a.go", true},
+		{"human unanchored", false, false, "", true},
+		{"bot inline", false, true, "a.go", true},
+		{"bot summary", false, true, "", false},
+		// GitHub drops the line of a thread the code moved past; a bot's
+		// thread on a file is still the agent's to answer.
+		{"bot file without line", false, true, "a.go", true},
+		{"bot blank path", false, true, "  ", false},
+		{"resolved human", true, false, "a.go", false},
+		{"resolved bot inline", true, true, "a.go", false},
 	} {
-		if got := contract.IsActionableReviewComment(tc.resolved, tc.isBot, tc.file, tc.line); got != tc.want {
+		if got := contract.IsActionableReviewComment(tc.resolved, tc.isBot, tc.file); got != tc.want {
 			t.Errorf("%s: IsActionableReviewComment = %v, want %v", tc.name, got, tc.want)
 		}
 	}

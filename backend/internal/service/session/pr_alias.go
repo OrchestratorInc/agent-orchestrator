@@ -124,6 +124,7 @@ func mergePRFacts(current, next domain.PRFacts) domain.PRFacts {
 		next.ReviewComments = current.ReviewComments || next.ReviewComments
 		next.UnresolvedThreads = current.UnresolvedThreads || next.UnresolvedThreads
 		next.HasChecks = current.HasChecks || next.HasChecks
+		next.FollowUpsExhausted = current.FollowUpsExhausted || next.FollowUpsExhausted
 		if current.ConflictNudgedAt.After(next.ConflictNudgedAt) {
 			next.ConflictNudgedAt = current.ConflictNudgedAt
 		}
@@ -152,6 +153,7 @@ func mergePRFacts(current, next domain.PRFacts) domain.PRFacts {
 	current.ReviewComments = current.ReviewComments || next.ReviewComments
 	current.UnresolvedThreads = current.UnresolvedThreads || next.UnresolvedThreads
 	current.HasChecks = current.HasChecks || next.HasChecks
+	current.FollowUpsExhausted = current.FollowUpsExhausted || next.FollowUpsExhausted
 	if next.ConflictNudgedAt.After(current.ConflictNudgedAt) {
 		current.ConflictNudgedAt = next.ConflictNudgedAt
 	}
