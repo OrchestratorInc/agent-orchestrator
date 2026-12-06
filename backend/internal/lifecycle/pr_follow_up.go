@@ -275,10 +275,14 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 	ident := prIdentity(ports.PRObservation{URL: pr.URL, Number: pr.Number, Title: pr.Title, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch})
 	var conflict *conflictToRaise
 	var items []followUpItem
+	// open holds the keys of the work still open, so the follow-ups of work
+	// that is done can be forgotten.
+	open := map[string]bool{}
 	// Only the bottom of a stack: a PR stacked on an open parent, whichever
 	// session owns that parent, conflicts with it until the parent lands.
 	if pr.AutoInjectCI && pr.Mergeability == domain.MergeConflicting && !parents.stacked(pr) {
 		key, sig := mergeConflictKey(pr.URL), mergeConflictSignature(domain.MergeConflicting, pr.HeadSHA)
+		open[key] = true
 		switch {
 		case m.followUpsRanOut(key, pr.HeadSHA):
 			// Left to a person on this head.
@@ -294,6 +298,7 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 	}
 	if pr.AutoInjectCI && pr.CI == domain.CIFailing {
 		key := "ci:" + pr.URL
+		open[key] = true
 		sig := m.seenSig(key)
 		// The CI signature names the head its checks ran on, when they say.
 		raised := sig != "" && (pr.HeadSHA == "" || strings.Contains(sig, pr.HeadSHA)) || pr.HeadSHA != "" && m.sentHead(key) == pr.HeadSHA
@@ -311,6 +316,7 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 		for _, last := range openThreads(comments, pr.Author) {
 			observed := prCommentObservations([]domain.PullRequestComment{last})
 			key := commentNudgeKey(pr.URL, observed[0])
+			open[key] = true
 			sig := reviewCommentsSignature(observed)
 			item, err := m.followUpItemFor(ctx, pr, key, sig, threadFollowUpText(last), m.seenSig(key) == sig, last.CreatedAt, last.ThreadID)
 			if err != nil {
@@ -319,7 +325,29 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 			items = append(items, item)
 		}
 	}
+	if err := m.forgetFinishedFollowUps(ctx, pr.URL, open); err != nil {
+		return nil, nil, err
+	}
 	return conflict, items, nil
+}
+
+// forgetFinishedFollowUps drops the follow-up counts of the PR's work that is
+// no longer open (a thread resolved or answered, CI passing, a conflict gone),
+// so the board's "AO stopped following this up" reads only work still left.
+func (m *Manager) forgetFinishedFollowUps(ctx context.Context, prURL string, open map[string]bool) error {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	dropped := false
+	for key := range m.react.followUps {
+		if !open[key] && reactionKeyTargetsPR(key, prURL) {
+			delete(m.react.followUps, key)
+			dropped = true
+		}
+	}
+	if !dropped {
+		return nil
+	}
+	return m.persistPRSignaturesLocked(ctx, prURL)
 }
 
 // followUpItemFor reads an item's follow-up state. appeared is when a
