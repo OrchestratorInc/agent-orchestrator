@@ -139,12 +139,7 @@ export function summaryShellCommand(activity: ConversationActivity): string | un
  * with the shell's own quoting, is what ran and what copy should give.
  */
 export function ranCommand(detail: { command?: string; rawCommand?: string } | undefined): string | undefined {
-	const raw = detail?.rawCommand?.trim();
-	if (raw) {
-		const script = unwrapShellCommand(raw);
-		if (script !== raw) return script;
-	}
-	const command = detail?.command?.trim();
+	const command = detail?.rawCommand?.trim() || detail?.command?.trim();
 	return command ? unwrapShellCommand(command) : undefined;
 }
 
@@ -155,15 +150,16 @@ export function ranCommand(detail: { command?: string; rawCommand?: string } | u
 export function unwrapShellCommand(command: string): string {
 	let text = command.trim();
 	for (let depth = 0; depth < 2; depth += 1) {
-		const wrapped = /^(?:\S*\/)?(?:ba|z|da|k|fi)?sh\s+-[A-Za-z]*c\s+(['"])([\s\S]*)\1$/.exec(text);
-		if (!wrapped) break;
-		const [, quote, script] = wrapped as unknown as [string, string, string];
+		const wrapped = /^(?:\S*\/)?(?<shell>(?:ba|z|da|k|fi)?sh)[ \t]+-[A-Za-z]*c[ \t]+(?<terminator>--[ \t]+)?(?<quote>['"])(?<script>[\s\S]*)\k<quote>$/.exec(text);
+		if (!wrapped?.groups) break;
+		const { shell, terminator, quote, script } = wrapped.groups;
+		if (terminator && shell === "fish") break;
 		if (quote === "'") {
 			// A single-quoted script can only hold a quote as '\''.
 			if (script.replace(/'\\''/g, "").includes("'")) break;
 			text = script.replace(/'\\''/g, "'").trim();
 		} else {
-			if (/(?<!\\)"/.test(script)) break;
+			if (!/^(?:[^"\\]|\\[\s\S])*$/.test(script)) break;
 			text = script.replace(/\\(["\\$`])/g, "$1").trim();
 		}
 	}

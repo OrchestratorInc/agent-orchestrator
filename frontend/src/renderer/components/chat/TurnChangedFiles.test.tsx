@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { aoBridge } from "../../lib/bridge";
 import { ActivityRow, TurnChangedFiles, TurnResults } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import { ActivityRun } from "./ActivityRun";
@@ -639,19 +640,27 @@ describe("ActivityRow command labels", () => {
 		expect(screen.queryByText(/sed -n/)).not.toBeInTheDocument();
 	});
 
-	it("summarizes a command with its human label and reveals the full command on expand", async () => {
+	it.each([
+		{ detail: { command: "/bin/zsh -lc 'go test ./...'" }, label: "Ran tests", script: "go test ./..." },
+		{ detail: { command: '-- "printf ok"', rawCommand: 'bash -c -- "printf ok"' }, label: "Ran printf", script: "printf ok" },
+		{ detail: { command: "pwd", rawCommand: "/bin/zsh -lc pwd" }, label: "Ran pwd", script: "pwd" },
+	])("reveals and copies the script from a shell wrapper ($script)", async ({ detail, label, script }) => {
 		const user = userEvent.setup();
+		const clipboard = vi.spyOn(aoBridge.clipboard, "writeText");
 		const { container } = render(
 			<ActivityRow
-				activity={commandActivity({ command: "/bin/zsh -lc 'go test ./...'", output: "ok" }, "completed")}
+				activity={commandActivity({ ...detail, output: "ok" }, "completed")}
 			/>,
 		);
-		expect(screen.getByText("Ran tests")).toBeInTheDocument();
+		const row = screen.getByRole("button", { name: new RegExp(`^${label}`), expanded: false });
 		expect(container.querySelector("[data-command-title]")).toBeNull();
 
-		await user.click(container.querySelector(".activity-row-toggle")!);
-		expect(container.querySelector("[data-command-line]")).toHaveTextContent("$ go test ./...");
+		await user.click(row);
+		expect(container.querySelector("[data-command-line]")).toHaveTextContent(`$ ${script}`);
 		expect(screen.getByText("ok")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Copy command" }));
+		expect(clipboard).toHaveBeenCalledWith(script);
+		clipboard.mockRestore();
 	});
 
 	it("opens a command row onto its full command even when it printed no output", async () => {
