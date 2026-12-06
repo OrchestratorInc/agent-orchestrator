@@ -450,6 +450,14 @@ const SIDEBAR_SESSIONS_LIMIT = 5;
 const SECTION_SCROLLER_CLASS =
 	"scrollbar-none overflow-y-auto overflow-x-hidden overscroll-contain group-data-[collapsible=icon]:overflow-visible";
 
+/**
+ * How many rows the list needs to show every pinned session. Pins lead a list;
+ * as a tree, the sessions that started them can come first.
+ */
+function rowsThroughLastPin(sessions: readonly WorkspaceSession[]): number {
+	return sessions.findLastIndex(isPinnedWorker) + 1;
+}
+
 /** Caps a sidebar list at `limit` behind Show more/less. The cap lifts on its
  *  own when the active item sits past it, until the user collapses it again. */
 function useShowMoreCap<T extends { id: string }>(
@@ -1859,6 +1867,8 @@ const ProjectItem = memo(function ProjectItem({
 		}
 		return { ...treeRows(ordered, workspace.sessions, newestActiveOrchestrator(workspace.sessions)?.id), stackPlacement: undefined };
 	}, [ordered, sessionTree, workspace.sessions]);
+	// As a tree, a pin can sit below the session that started it: show through the last one.
+	const rowLimit = sessionTree ? Math.max(sessionLimit, rowsThroughLastPin(sessions)) : sessionLimit;
 	// Publish the order shown here so keyboard navigation follows it.
 	useEffect(() => {
 		const sessionIds = sessions.map((session) => session.id);
@@ -1871,7 +1881,7 @@ const ProjectItem = memo(function ProjectItem({
 		hiddenCount: hiddenSessionCount,
 		showAll: showAllSessions,
 		toggleShowAll: toggleShowAllSessions,
-	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId);
+	} = useShowMoreCap(sessions, rowLimit, selection.activeSessionId);
 	useLayoutEffect(() => {
 		const header = projectHeaderRef.current;
 		const content = projectSessionsRef.current;
@@ -1912,9 +1922,9 @@ const ProjectItem = memo(function ProjectItem({
 		recordManualWorkerOpen(sessionId);
 		selection.goSession(workspace.id, sessionId);
 	});
-	const handleSessionKilled = useLatestCallback((killedSession: WorkspaceSession) => {
+	const handleSessionKilled = useLatestCallback((killedSession: WorkspaceSession & Partial<SessionArchiveChoice>) => {
 		if (selection.activeSessionId !== killedSession.id) return;
-		const nextRoute = resolveNextNavigationAfterSessionKill(workspace, killedSession.id, sessions);
+		const nextRoute = resolveNextNavigationAfterSessionKill(workspace, killedSession.id, sessions, killedSession.children === "archive");
 		if (nextRoute.target === "session") {
 			selection.goSession(workspace.id, nextRoute.sessionId);
 		} else if (workspace.id === STANDALONE_WORKSPACE_ID || isAgent) {
@@ -2794,6 +2804,8 @@ function ScratchpadSection({
 		() => (sessionTree ? treeRows(ordered, workspace.sessions) : { sessions: ordered, sessionDepths: undefined }),
 		[ordered, sessionTree, workspace.sessions],
 	);
+	// As a tree, a pin can sit below the session that started it: show through the last one.
+	const rowLimit = sessionTree ? Math.max(sessionLimit, rowsThroughLastPin(sessions)) : sessionLimit;
 	// Publish the order shown here so keyboard navigation follows it.
 	const scratchpadKey = sessionUiKey(workspace.id, workspace.hostId);
 	useEffect(() => {
@@ -2807,7 +2819,7 @@ function ScratchpadSection({
 		hiddenCount: hiddenSessionCount,
 		showAll,
 		toggleShowAll,
-	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId, isCollapsed);
+	} = useShowMoreCap(sessions, rowLimit, selection.activeSessionId, isCollapsed);
 	// Stable while the ids are: a rebuilt array would invalidate every sortable row.
 	const listedSessionIds = useStableArray(useMemo(() => listedSessions.map((session) => session.id), [listedSessions]));
 	// With every session archived, the section keeps one row: the way to them,
@@ -2834,9 +2846,9 @@ function ScratchpadSection({
 		recordManualWorkerOpen(sessionId);
 		selection.goSession(scratchpadRouteOf(sessionId), sessionId);
 	});
-	const handleSessionKilled = useLatestCallback((killedSession: WorkspaceSession) => {
+	const handleSessionKilled = useLatestCallback((killedSession: WorkspaceSession & Partial<SessionArchiveChoice>) => {
 		if (selection.activeSessionId !== killedSession.id) return;
-		const nextRoute = resolveNextNavigationAfterSessionKill(workspace, killedSession.id, sessions);
+		const nextRoute = resolveNextNavigationAfterSessionKill(workspace, killedSession.id, sessions, killedSession.children === "archive");
 		// An ad hoc agent has no project board to fall back to.
 		if (nextRoute.target === "session") {
 			selection.goSession(scratchpadRouteOf(nextRoute.sessionId), nextRoute.sessionId);
