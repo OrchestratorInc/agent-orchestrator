@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { buildSidebarSessionOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "./sidebar-order";
+import { sessionUiKey } from "./hosts";
 
 function row(id: string, pinnedAt?: string, kind: WorkspaceSession["kind"] = "worker"): WorkspaceSession {
 	return {
@@ -84,6 +85,16 @@ describe("buildSidebarSessionOrder with pins", () => {
 			includeHidden: true,
 		});
 		expect(order.map((entry) => entry.sessionId)).toEqual(["bravo-1", "alpha-1", "alpha-2"]);
+	});
+
+	it("walks a tree in the order its rows show, a pinned child after the session that started it", () => {
+		const sessions = [row("parent"), { ...row("child-pin", "2026-06-30T01:00:00Z"), parentSessionId: "parent" }];
+		const input = {
+			workspaces: [{ id: "alpha", name: "alpha", path: "/alpha", sessions }],
+			sessionOrders: { [sessionUiKey("alpha")]: ["parent", "child-pin"] },
+		};
+		expect(buildSidebarSessionOrder({ ...input, tree: true }).map((entry) => entry.sessionId)).toEqual(["parent", "child-pin"]);
+		expect(buildSidebarSessionOrder(input).map((entry) => entry.sessionId)).toEqual(["child-pin", "parent"]);
 	});
 });
 
