@@ -774,7 +774,7 @@ func TestScrubTelemetryEnvKeepsLoadedConfigAndClearsProcessEnv(t *testing.T) {
 	}
 	ScrubTelemetryEnv()
 
-	if !cfg.Telemetry.RemoteExplicit || cfg.Telemetry.Remote != TelemetryRemotePostHog || cfg.Telemetry.AppVersion != "0.13.7" || cfg.Telemetry.PostHogKey != "phc_test" || cfg.Telemetry.SentryDSN == "" {
+	if cfg.Telemetry.Remote != TelemetryRemotePostHog || cfg.Telemetry.AppVersion != "0.13.7" || cfg.Telemetry.PostHogKey != "phc_test" || cfg.Telemetry.SentryDSN == "" {
 		t.Fatalf("loaded config lost telemetry settings: %+v", cfg.Telemetry)
 	}
 	for _, key := range telemetryEnvKeys {

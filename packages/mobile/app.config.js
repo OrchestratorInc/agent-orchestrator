@@ -24,14 +24,8 @@
 const fs = require("fs");
 const path = require("path");
 
-// Production builds and the documented OTA command require both bundled values.
-if (process.env.EAS_BUILD_PROFILE === "production" || process.env.AO_MOBILE_PRODUCTION_UPDATE === "1") {
-	if (!process.env.EXPO_PUBLIC_POSTHOG_KEY?.trim()) {
-		throw new Error("EXPO_PUBLIC_POSTHOG_KEY is required in the EAS production environment");
-	}
-	if (process.env.EXPO_PUBLIC_AO_OFFICIAL_BUILD !== "true") {
-		throw new Error("EXPO_PUBLIC_AO_OFFICIAL_BUILD=true is required in the EAS production environment");
-	}
+if (process.env.EAS_BUILD_PROFILE === "production") {
+	require("./scripts/check-production-telemetry.cjs")();
 }
 
 const target = path.join(__dirname, "google-services.json");

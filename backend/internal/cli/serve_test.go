@@ -1443,3 +1443,23 @@ func TestServeSourceBuildDefaultsToLocalTelemetry(t *testing.T) {
 		}
 	}
 }
+
+func TestServeReleaseDefaultsToLocalTelemetryInCIAndContainers(t *testing.T) {
+	previousKey := servePostHogKey
+	servePostHogKey = "phc_test"
+	t.Cleanup(func() { servePostHogKey = previousKey })
+	t.Setenv("AO_TELEMETRY_REMOTE", "")
+	for _, tc := range []struct{ name, ci, container string }{
+		{"CI", "1", ""},
+		{"container", "0", "podman"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AO_TELEMETRY_CI", tc.ci)
+			t.Setenv("container", tc.container)
+			env := envMap(serveEnv(nil, 0, false, "1.2.3"))
+			if env["AO_TELEMETRY_REMOTE"] != "off" || env["AO_TELEMETRY_EVENTS"] != "on" {
+				t.Fatalf("want local-only telemetry in %s, got remote=%q events=%q", tc.name, env["AO_TELEMETRY_REMOTE"], env["AO_TELEMETRY_EVENTS"])
+			}
+		})
+	}
+}

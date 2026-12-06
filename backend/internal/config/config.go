@@ -99,12 +99,11 @@ type TelemetryConfig struct {
 	EventsExplicit bool
 	Metrics        bool
 	// Export environment facts are captured before telemetry env is scrubbed.
-	IsCI           bool
-	IsContainer    bool
-	RemoteExplicit bool
-	Remote         TelemetryRemote
-	PostHogKey     string
-	PostHogHost    string
+	IsCI        bool
+	IsContainer bool
+	Remote      TelemetryRemote
+	PostHogKey  string
+	PostHogHost string
 	// DisabledEvents names event streams that must never reach the remote
 	// (billed) sink. This is the kill switch: a stream that turns out to be
 	// noisy or expensive can be silenced by configuration, without waiting for
@@ -485,7 +484,6 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("invalid AO_TELEMETRY_REMOTE %q: %w", raw, err)
 		}
 		cfg.Telemetry.Remote = remote
-		cfg.Telemetry.RemoteExplicit = true
 	}
 	if raw := os.Getenv("AO_TELEMETRY_POSTHOG_KEY"); raw != "" {
 		cfg.Telemetry.PostHogKey = raw

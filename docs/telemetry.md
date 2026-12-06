@@ -28,7 +28,11 @@ It sets `VITE_AO_POSTHOG_KEY` and `VITE_AO_OFFICIAL_BUILD=true` for Electron
 main and renderer, and links `cli.servePostHogKey` and `cli.officialBuild=true`
 into the bundled daemon and CLI. The arm64 host release uses the same injection.
 Release jobs for refs with release telemetry support require the key and verify
-it in compiled output. Older refs can still build their historical artifacts.
+it in compiled output. Injection requires the same stamped version format as
+Sentry. Other versions build without PostHog injection, and older refs can still
+build their historical artifacts.
+The official stamp records the release build configuration. An artifact can
+carry it before the release is published.
 The legacy npm binary build script supports the same release ldflags; it does
 not publish anything or enable analytics without the supplied key.
 
@@ -50,9 +54,12 @@ publishing a production update. Development, preview and simulator
 builds do not export. No source fallback key is included.
 
 Official desktop, daemon and CLI builds suppress automatic PostHog export in
-CI and containers. Local daemon event capture remains enabled. The desktop
+CI and detected containers, including dev containers, toolbox/distrobox,
+Codespaces, and containerized arm64 remote hosts when detected. Local daemon
+event capture remains enabled. The desktop
 passes its own CI classification as `AO_TELEMETRY_CI` so a login shell's CI
-variable does not reclassify the spawned daemon. For deliberate exporter tests,
+variable does not reclassify the spawned daemon. The launcher sends `1` for CI
+and `0` otherwise. For deliberate exporter tests,
 `AO_TELEMETRY_REMOTE=posthog` overrides the automatic environment gate; supply
 `AO_TELEMETRY_POSTHOG_KEY` for the daemon or `VITE_AO_POSTHOG_KEY` when building
 the desktop. Missing keys still prevent export. Existing opt-outs remain effective.

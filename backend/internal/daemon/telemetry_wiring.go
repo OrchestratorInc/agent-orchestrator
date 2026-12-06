@@ -59,7 +59,7 @@ func newTelemetrySink(cfg config.Config, store *sqlite.Store, log *slog.Logger) 
 		return telemetryadapter.NoopSink{}, standaloneIdentity(cfg, log), false
 	}
 	local := telemetryadapter.NewLocalSQLiteSink(store, log, cfg.Telemetry.LocalRetention)
-	if cfg.Telemetry.Remote != config.TelemetryRemotePostHog || ((cfg.Telemetry.IsCI || cfg.Telemetry.IsContainer) && !cfg.Telemetry.RemoteExplicit) {
+	if cfg.Telemetry.Remote != config.TelemetryRemotePostHog {
 		return local, standaloneIdentity(cfg, log), false
 	}
 	remote, err := telemetryadapter.NewPostHogSink(cfg.DataDir, cfg.Telemetry.PostHogKey, cfg.Telemetry.PostHogHost,

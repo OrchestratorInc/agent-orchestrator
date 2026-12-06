@@ -21,24 +21,27 @@ it("selects production environment for store and TestFlight builds", () => {
 		expect(config.build[profile].env.EXPO_PUBLIC_POSTHOG_KEY).toBeUndefined();
 	}
 });
-it.each([{ EAS_BUILD_PROFILE: "production" }, { AO_MOBILE_PRODUCTION_UPDATE: "1" }])(
-	"requires both inputs for a production export (%j)",
-	(selection) => {
-		const script = `require(${JSON.stringify(resolve("app.config.js"))})({ config: {} })`;
-		const run = (key: string, official: string, production = true) => spawnSync(process.execPath, ["-e", script], {
-			env: {
-				...process.env,
-				EAS_BUILD_PROFILE: "preview",
-				AO_MOBILE_PRODUCTION_UPDATE: "",
-				...(production ? selection : {}),
-				EXPO_PUBLIC_POSTHOG_KEY: key,
-				EXPO_PUBLIC_AO_OFFICIAL_BUILD: official,
-				GOOGLE_SERVICES_JSON: "",
-			},
-		});
-		expect(run("", "true").stderr.toString()).toContain("EXPO_PUBLIC_POSTHOG_KEY is required");
-		expect(run("phc_test", "").stderr.toString()).toContain("EXPO_PUBLIC_AO_OFFICIAL_BUILD=true is required");
-		expect(run("phc_test", "true").status).toBe(0);
-		expect(run("", "", false).status).toBe(0);
-	},
-);
+it.each(["native build", "OTA preflight"])("requires both inputs for a production %s", (target) => {
+	const args = target === "native build"
+		? ["-e", 'require("./app.config.js")({ config: {} })']
+		: ["scripts/check-production-telemetry.cjs"];
+	const run = (key: string, official: string) => spawnSync(process.execPath, args, {
+		env: {
+			...process.env,
+			EAS_BUILD_PROFILE: target === "native build" ? "production" : "",
+			EXPO_PUBLIC_POSTHOG_KEY: key,
+			EXPO_PUBLIC_AO_OFFICIAL_BUILD: official,
+			GOOGLE_SERVICES_JSON: "",
+		},
+	});
+	expect(run("", "true").stderr.toString()).toContain("EXPO_PUBLIC_POSTHOG_KEY is required");
+	expect(run("phc_test", "").stderr.toString()).toContain("EXPO_PUBLIC_AO_OFFICIAL_BUILD=true is required");
+	expect(run("phc_test", "true").status).toBe(0);
+});
+
+it("allows preview config evaluation without release credentials", () => {
+	const result = spawnSync(process.execPath, ["-e", 'require("./app.config.js")({ config: {} })'], {
+		env: { ...process.env, EAS_BUILD_PROFILE: "preview", EXPO_PUBLIC_POSTHOG_KEY: "", EXPO_PUBLIC_AO_OFFICIAL_BUILD: "", GOOGLE_SERVICES_JSON: "" },
+	});
+	expect(result.status).toBe(0);
+});

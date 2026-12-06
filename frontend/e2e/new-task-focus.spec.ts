@@ -144,8 +144,7 @@ for (const animated of [false, true]) {
 	}) => {
 		await setup(page, { animated });
 		await page.goto(`/#/projects/${projectId}/sessions/${sessionA}`);
-		// A cold renderer can still be showing its startup loader after 5 seconds.
-		await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible({ timeout: 15_000 });
+		await expect(page.getByRole("combobox", { name: "Message the agent" })).toBeVisible();
 		await openProjectMenu(page);
 		await page.getByRole("menuitem", { name: /New task/ }).click();
 		await expectPromptTakesTyping(page);
