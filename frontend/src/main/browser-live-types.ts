@@ -18,6 +18,19 @@ export type BrowserLiveState = {
 	tabs: BrowserLiveTab[];
 	width: number;
 	height: number;
+	/** Who may type into the page: the agent while it acts, else a person. */
+	/** Who may act on the page now: the agent, a person at the desktop, or the person on the phone. */
+	control: "agent" | "desktop" | "human";
+	/** The page's focused text field, or null. */
+	focusedEditable: BrowserFocusedEditable | null;
+};
+
+export type BrowserFocusedEditable = {
+	kind: "text" | "password" | "email" | "number" | "url" | "search" | "tel" | "textarea" | "contenteditable";
+	/** The field's text. Never sent for a password field. */
+	value?: string;
+	/** Opaque, and the same only while the same field keeps focus. */
+	field?: string;
 };
 
 export type BrowserLiveSink = {
