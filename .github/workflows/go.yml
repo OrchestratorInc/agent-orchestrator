@@ -71,6 +71,53 @@ jobs:
         with:
           name: storage-race
 
+      # Pre-build the immutable SQLite test snapshots once without -race (~5s)
+      # into an ephemeral directory shared across all 16 parallel -race test
+      # processes below, avoiding 16 redundant 0001->head migration replays under
+      # -race while keeping 100% of test execution under -race.
+      - name: Pre-warm SQLite test snapshots
+        run: |
+          cache_dir="$(mktemp -d)"
+          echo "AO_TEST_SQLITE_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
+          AO_TEST_SQLITE_CACHE_DIR="$cache_dir" go test -count=1 -run '^TestMigrationSnapshotsMatchTheRequestedVersion$' ./internal/storage/sqlite
+          AO_TEST_SQLITE_CACHE_DIR="$cache_dir" go test -count=1 -run '^TestOpenReturnsCurrentIsolatedStores$' ./internal/storage/sqlite/sqlitetest
+
+      # Historical SQL migration tests are strictly single-threaded (enforced by
+      # TestNonRaceSQLiteTestsAreSingleThreaded) and tagged //go:build !race so
+      # they run in ~25s here instead of spending ~15 worker-minutes under
+      # modernc.org/sqlite -race/checkptr. Core migration and concurrency tests
+      # still run under -race in the step below.
+      - name: Test historical SQLite migrations (single-threaded)
+        run: |
+          set -euo pipefail
+          bindir="$(mktemp -d)"
+          trap 'rm -rf "$bindir"' EXIT
+          go test -c -o "$bindir/sqlite-all.test" ./internal/storage/sqlite
+          go test -race -c -o "$bindir/sqlite-race.test" ./internal/storage/sqlite
+          mapfile -t tests < <(comm -23 \
+            <("$bindir/sqlite-all.test" -test.list '.*' | grep -E '^(Test|Example|Fuzz)' | sort) \
+            <("$bindir/sqlite-race.test" -test.list '.*' | grep -E '^(Test|Example|Fuzz)' | sort))
+          if [ "${#tests[@]}" -eq 0 ]; then
+            echo "no !race migration tests found" >&2
+            exit 1
+          fi
+          groups=()
+          for ((p = 0; p < 4; p++)); do
+            group=()
+            for ((i = p; i < ${#tests[@]}; i += 4)); do
+              group+=("${tests[i]}")
+            done
+            [ "${#group[@]}" -gt 0 ] || continue
+            groups+=("sqlite-migrations.$p $bindir/sqlite-all.test ^($(IFS='|'; echo "${group[*]}"))\$")
+          done
+          printf '%s\n' "${groups[@]}" | xargs -P 4 -L 1 bash -c '
+            set -o pipefail
+            label=$1 bin=$2 run=$3
+            cd internal/storage/sqlite && "$bin" -test.timeout=5m -test.run "$run" 2>&1 | sed -u "s/^/[$label] /" && exit
+            echo "FAIL [$label]"
+            exit 1
+          ' _
+
       - name: Test SQLite, chat, session manager and SQLite store
         run: ../.github/scripts/go-test-parallel.sh 4 ./internal/storage/sqlite ./internal/service/chat ./internal/session_manager ./internal/storage/sqlite/store
 

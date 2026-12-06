@@ -96,9 +96,47 @@ func MustCreateNewerSchemaAt(t testing.TB, dataDir string) {
 
 func templateDatabase() ([]byte, error) {
 	databaseTemplate.Do(func() {
+		if cacheDir := os.Getenv("AO_TEST_SQLITE_CACHE_DIR"); cacheDir != "" {
+			cachePath := filepath.Join(filepath.Clean(cacheDir), "template.db")
+			if data, err := os.ReadFile(cachePath); err == nil {
+				databaseTemplate.data = data
+				return
+			}
+			data, err := buildTemplateDatabase()
+			databaseTemplate.data, databaseTemplate.err = data, err
+			if err == nil {
+				_ = writeAtomicCacheFile(cachePath, data)
+			}
+			return
+		}
 		databaseTemplate.data, databaseTemplate.err = buildTemplateDatabase()
 	})
 	return databaseTemplate.data, databaseTemplate.err
+}
+
+func writeAtomicCacheFile(dst string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".tmp-template-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }
 
 func buildTemplateDatabase() ([]byte, error) {

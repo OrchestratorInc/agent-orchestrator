@@ -27,7 +27,7 @@ func buildSpecOnce(t *testing.T) []byte {
 	if cachedSpecErr != nil {
 		t.Fatalf("Build: %v", cachedSpecErr)
 	}
-	return cachedSpec
+	return bytes.Clone(cachedSpec)
 }
 
 type openAPISchemaNode struct {

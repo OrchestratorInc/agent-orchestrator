@@ -1,10 +1,20 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/build/constraint"
+	"go/parser"
+	"go/token"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -34,7 +44,8 @@ const noForeignKeysDSN = "?_pragma=busy_timeout(5000)"
 
 // migratedDatabaseSnapshot returns a copy of a database migrated through
 // version. Versions below the highest one built are served from the cache, so
-// requests may arrive in any order.
+// requests may arrive in any order. When AO_TEST_SQLITE_CACHE_DIR is set (e.g.
+// by CI pre-warming), immutable snapshots are shared across test processes.
 func migratedDatabaseSnapshot(t *testing.T, version int64) []byte {
 	t.Helper()
 	migrationSnapshots.Lock()
@@ -42,31 +53,108 @@ func migratedDatabaseSnapshot(t *testing.T, version int64) []byte {
 	if snapshot, ok := migrationSnapshots.images[version]; ok {
 		return append([]byte(nil), snapshot...)
 	}
-	return append([]byte(nil), buildMigrationSnapshots(t, version, migrationsFS)...)
+	if cacheDir := os.Getenv("AO_TEST_SQLITE_CACHE_DIR"); cacheDir != "" {
+		if snapshot, ok := loadCachedMigrationSnapshot(cacheDir, version); ok {
+			if migrationSnapshots.images == nil {
+				migrationSnapshots.images = map[int64][]byte{}
+			}
+			migrationSnapshots.images[version] = snapshot
+			return append([]byte(nil), snapshot...)
+		}
+	}
+	snapshot := buildMigrationSnapshots(t, version, migrationsFS)
+	if cacheDir := os.Getenv("AO_TEST_SQLITE_CACHE_DIR"); cacheDir != "" {
+		saveCachedMigrationSnapshots(t, cacheDir, migrationSnapshots.images)
+	}
+	return append([]byte(nil), snapshot...)
+}
+
+func loadCachedMigrationSnapshot(cacheDir string, version int64) ([]byte, bool) {
+	snapDir := filepath.Join(cacheDir, "snapshots")
+	if data, err := os.ReadFile(filepath.Join(snapDir, fmt.Sprintf("%d.db", version))); err == nil {
+		return data, true
+	}
+	manifest, err := os.ReadFile(filepath.Join(snapDir, "versions.txt"))
+	if err != nil {
+		return nil, false
+	}
+	var target int64
+	for _, line := range strings.Split(strings.TrimSpace(string(manifest)), "\n") {
+		if line == "" {
+			continue
+		}
+		v, err := strconv.ParseInt(line, 10, 64)
+		if err != nil {
+			return nil, false
+		}
+		if v <= version {
+			target = v
+		}
+	}
+	if target == 0 {
+		return nil, false
+	}
+	data, err := os.ReadFile(filepath.Join(snapDir, fmt.Sprintf("%d.db", target)))
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
+func saveCachedMigrationSnapshots(t *testing.T, cacheDir string, images map[int64][]byte) {
+	t.Helper()
+	snapDir := filepath.Join(cacheDir, "snapshots")
+	if err := os.MkdirAll(snapDir, 0o750); err != nil {
+		t.Fatalf("create snapshot cache dir: %v", err)
+	}
+	versions := make([]int64, 0, len(images))
+	for v, data := range images {
+		versions = append(versions, v)
+		dst := filepath.Join(snapDir, fmt.Sprintf("%d.db", v))
+		if _, err := os.Stat(dst); err == nil {
+			continue
+		}
+		writeFileAtomic(t, dst, data)
+	}
+	slices.Sort(versions)
+	var b strings.Builder
+	for _, v := range versions {
+		b.WriteString(strconv.FormatInt(v, 10))
+		b.WriteByte('\n')
+	}
+	writeFileAtomic(t, filepath.Join(snapDir, "versions.txt"), []byte(b.String()))
+}
+
+func writeFileAtomic(t *testing.T, dst string, data []byte) {
+	t.Helper()
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".tmp-*")
+	if err != nil {
+		t.Fatalf("create temp cache file: %v", err)
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		t.Fatalf("write temp cache file: %v", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		t.Fatalf("close temp cache file: %v", err)
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		_ = os.Remove(tmpPath)
+		t.Fatalf("rename temp cache file: %v", err)
+	}
 }
 
 func buildMigrationSnapshots(t *testing.T, version int64, fsys fs.FS) []byte {
 	t.Helper()
-	gooseMu.Lock()
-	defer gooseMu.Unlock()
-	goose.SetBaseFS(fsys)
-	defer goose.SetBaseFS(migrationsFS)
-	goose.SetLogger(goose.NopLogger())
-	if err := goose.SetDialect("sqlite3"); err != nil {
-		t.Fatalf("set dialect: %v", err)
-	}
-	migrations, err := goose.CollectMigrations("migrations", 0, version)
+	subFS, err := fs.Sub(fsys, "migrations")
 	if err != nil {
-		t.Fatalf("collect migration checkpoints through %d: %v", version, err)
+		t.Fatalf("sub migrations fs: %v", err)
 	}
 	if migrationSnapshots.images == nil {
 		migrationSnapshots.images = map[int64][]byte{}
-	}
-	// Missing IDs mean the preceding schema, including existing callers that
-	// request latest-1 when the latest migration has a timestamp ID.
-	if snapshot, ok := migrationSnapshots.images[migrations[len(migrations)-1].Version]; ok {
-		migrationSnapshots.images[version] = snapshot
-		return snapshot
 	}
 	databasePath := filepath.Join(t.TempDir(), "ao.db")
 	if migrationSnapshots.highest > 0 {
@@ -79,14 +167,35 @@ func buildMigrationSnapshots(t *testing.T, version int64, fsys fs.FS) []byte {
 		t.Fatalf("open migration checkpoint: %v", err)
 	}
 	defer func() { _ = db.Close() }()
-	for _, migration := range migrations {
-		next := migration.Version
-		if next <= migrationSnapshots.highest {
-			continue
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, subFS, goose.WithLogger(goose.NopLogger()))
+	if err != nil {
+		t.Fatalf("create goose provider: %v", err)
+	}
+	var target int64
+	for _, src := range provider.ListSources() {
+		if src.Version <= version {
+			target = src.Version
 		}
-		if err := goose.UpTo(db, "migrations", next); err != nil {
-			t.Fatalf("migrate to %d: %v", next, err)
+	}
+	if target == 0 {
+		t.Fatalf("no migrations found at or below version %d", version)
+	}
+	// Missing IDs mean the preceding schema, including existing callers that
+	// request latest-1 when the latest migration has a timestamp ID.
+	if snapshot, ok := migrationSnapshots.images[target]; ok {
+		migrationSnapshots.images[version] = snapshot
+		return snapshot
+	}
+	ctx := context.Background()
+	for migrationSnapshots.highest < target {
+		res, err := provider.UpByOne(ctx)
+		if errors.Is(err, goose.ErrNoNextVersion) {
+			break
 		}
+		if err != nil {
+			t.Fatalf("migrate step after %d: %v", migrationSnapshots.highest, err)
+		}
+		next := res.Source.Version
 		snapshot, err := os.ReadFile(databasePath)
 		if err != nil {
 			t.Fatalf("read migration checkpoint %d: %v", next, err)
@@ -157,6 +266,72 @@ func downTo(t *testing.T, db *sql.DB, version int64) {
 	if err := goose.DownTo(db, "migrations", version); err != nil {
 		t.Fatalf("down to %d: %v", version, err)
 	}
+}
+
+// TestNonRaceSQLiteTestsAreSingleThreaded guards the //go:build !race split
+// used for historical SQL migration tests: only strictly single-threaded tests
+// (no goroutines, no t.Parallel, no sync imports) may opt out of -race, since
+// CI runs them in a dedicated non-race step beside storage-race.
+func TestNonRaceSQLiteTestsAreSingleThreaded(t *testing.T) {
+	matches, err := filepath.Glob("*_test.go")
+	if err != nil {
+		t.Fatalf("glob test files: %v", err)
+	}
+	fset := token.NewFileSet()
+	checked := 0
+	for _, path := range matches {
+		src, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		if !fileExcludesRaceBuildTag(src) {
+			continue
+		}
+		checked++
+		file, err := parser.ParseFile(fset, path, src, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		for _, imp := range file.Imports {
+			if imp.Path != nil && strings.Trim(imp.Path.Value, `"`) == "sync" {
+				t.Errorf("%s: //go:build !race test file must not import sync", path)
+			}
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.GoStmt:
+				t.Errorf("%s:%d: //go:build !race test file must not spawn goroutines", path, fset.Position(node.Pos()).Line)
+			case *ast.CallExpr:
+				if sel, ok := node.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Parallel" {
+					t.Errorf("%s:%d: //go:build !race test file must not call Parallel()", path, fset.Position(node.Pos()).Line)
+				}
+			}
+			return true
+		})
+	}
+	if checked == 0 {
+		t.Fatal("expected at least one //go:build !race test file in storage/sqlite")
+	}
+}
+
+func fileExcludesRaceBuildTag(src []byte) bool {
+	for _, line := range strings.Split(string(src), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "package ") {
+			return false
+		}
+		if !constraint.IsGoBuild(trimmed) {
+			continue
+		}
+		expr, err := constraint.Parse(trimmed)
+		if err != nil {
+			continue
+		}
+		if expr.Eval(func(string) bool { return false }) && !expr.Eval(func(tag string) bool { return tag == "race" }) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestMigrationSnapshotsWithSparseTimestampVersions(t *testing.T) {
