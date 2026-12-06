@@ -369,6 +369,7 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 		if (!pendingMove) return;
 		const checkMoved = () => {
 			const store = useCloudSuggestionsStore.getState();
+			if (store.pendingMove !== pendingMove) return;
 			const workspaces = queryClient.getQueryData<WorkspaceSummary[]>(workspaceQueryOptions.queryKey);
 			const moved = new Set(
 				(workspaces ?? []).flatMap((workspace) => workspace.sessions).filter((session) => session.movedTo || session.cloud).map((session) => session.id),
