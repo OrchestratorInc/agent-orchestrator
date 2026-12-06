@@ -374,6 +374,8 @@ export function toKanbanColumn(column: string | undefined, status: SessionStatus
 		if (attentionZone(status) === "action") return "needs_attention";
 		return status === "draft" ? "validating" : "ready";
 	}
+	// An older daemon left merged PRs in "ready"; they belong in Finished.
+	if (column === "ready" && status === "merged") return "finished";
 	if (column && isKanbanColumn(column)) return column;
 	switch (attentionZone(status)) {
 		case "merge":

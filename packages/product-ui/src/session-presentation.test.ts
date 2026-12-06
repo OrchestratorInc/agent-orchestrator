@@ -110,6 +110,12 @@ describe("session presentation", () => {
 		expect(toKanbanColumn("building", "changes_requested")).toBe("building");
 	});
 
+	// An older daemon left merged PRs in Ready to merge; they are finished.
+	it("moves an older daemon's merged ready session to Finished", () => {
+		expect(toKanbanColumn("ready", "merged")).toBe("finished");
+		expect(toKanbanColumn("ready", "mergeable")).toBe("ready");
+	});
+
 	// A daemon that predates kanbanColumn still sends status, so the fallback
 	// lands each session on the current lane its status implies rather than
 	// collapsing every live session into the first lane: a person-action status
