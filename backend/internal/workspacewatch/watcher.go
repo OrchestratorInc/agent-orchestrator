@@ -7,10 +7,12 @@ package workspacewatch
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -49,6 +51,11 @@ type dirWatchLimiter struct {
 	used      int
 	skipped   int
 	lastError error
+
+	// Only the watch loop uses parked: it remembers which directories lost
+	// a watch to an ignore rule, even if they go empty before unignoring.
+	// The map is bounded by limit independently of the active watch budget.
+	parked map[string]fs.FileInfo
 }
 
 func newDirWatchLimiter(watcher *fsnotify.Watcher, limit int) *dirWatchLimiter {
@@ -386,8 +393,8 @@ func addDirectories(ctx context.Context, limiter *dirWatchLimiter, root string, 
 }
 
 // refreshGitDirectories reconciles worktree watches without replacing the watcher
-// or touching Git metadata watches. An empty directory created at runtime may
-// not appear in ls-files; keep that watch unless Git now ignores the directory.
+// or touching Git metadata watches. The Git file list does not include empty
+// directories; reconsider previously watched ones that were parked on ignore.
 func refreshGitDirectories(ctx context.Context, limiter *dirWatchLimiter, root string, git gitWorkspace) {
 	files, err := listWorkspaceFiles(ctx, root)
 	if err != nil {
@@ -395,31 +402,67 @@ func refreshGitDirectories(ctx context.Context, limiter *dirWatchLimiter, root s
 	}
 	dirs := gitWatchDirectories(root, files, git.metadataFiles)
 	var candidates strings.Builder
-	for _, dir := range limiter.watcher.WatchList() {
-		if _, keep := dirs[dir]; keep || !isWithin(root, dir) || hasGitMetadataComponent(root, dir) {
-			continue
+	queue := func(dir string) {
+		if _, keep := dirs[dir]; keep {
+			return
 		}
-		rel, err := filepath.Rel(root, dir)
-		if err == nil {
+		if rel, err := filepath.Rel(root, dir); err == nil {
 			candidates.WriteString(filepath.ToSlash(rel))
 			candidates.WriteByte(0)
 		}
 	}
+	active := limiter.watcher.WatchList()
+	for _, dir := range active {
+		if isWithin(root, dir) && !hasGitMetadataComponent(root, dir) {
+			queue(dir)
+		}
+	}
+	for dir, before := range limiter.parked {
+		if now, err := os.Lstat(dir); err != nil || !os.SameFile(before, now) || git.skips(root, dir) {
+			delete(limiter.parked, dir)
+			continue
+		}
+		queue(dir)
+	}
+
 	if candidates.Len() > 0 {
 		cmd := aoprocess.CommandContext(ctx, "git", "-C", root, "check-ignore", "-z", "--stdin")
 		cmd.Stdin = strings.NewReader(candidates.String())
-		ignored, err := cmd.Output()
-		// Exit 1 means no matches. On any error, keep existing watches;
-		// the separate file listing can still identify directories to add.
-		if err == nil {
-			for rel := range strings.SplitSeq(string(ignored), "\x00") {
+		raw, err := cmd.Output()
+		var exit *exec.ExitError
+		// Exit 1 is a successful classification with no ignored paths.
+		if err == nil || (errors.As(err, &exit) && exit.ExitCode() == 1) {
+			ignored := make(map[string]struct{})
+			for rel := range strings.SplitSeq(string(raw), "\x00") {
 				if rel != "" {
-					limiter.release(filepath.Join(root, filepath.FromSlash(rel)))
+					ignored[filepath.Join(root, filepath.FromSlash(rel))] = struct{}{}
+				}
+			}
+			for dir := range limiter.parked {
+				if _, skip := ignored[dir]; !skip {
+					dirs[dir] = struct{}{}
+				}
+			}
+			for _, dir := range active {
+				if _, skip := ignored[dir]; !skip || len(limiter.parked) >= limiter.limit {
+					continue
+				}
+				if info, err := os.Lstat(dir); err == nil && info.IsDir() {
+					if limiter.parked == nil {
+						limiter.parked = make(map[string]fs.FileInfo)
+					}
+					limiter.parked[dir] = info
+					limiter.release(dir)
 				}
 			}
 		}
 	}
 	_ = addDirectories(ctx, limiter, root, git, dirs)
+	if len(limiter.parked) > 0 {
+		for _, dir := range limiter.watcher.WatchList() {
+			delete(limiter.parked, dir)
+		}
+	}
 }
 
 func directoryDepth(root, dir string) int {

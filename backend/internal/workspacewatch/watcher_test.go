@@ -608,4 +608,87 @@ func TestRefreshGitDirectoriesReusesBudgetAndKeepsExistingCoverageOnError(t *tes
 
 	refreshGitDirectories(ctx, limiter, root, git)
 	check(next)
+	if len(limiter.parked) != 1 || limiter.parked[old] == nil {
+		t.Fatalf("want only the old directory parked, got %v", limiter.parked)
+	}
+
+	// A parked directory can lose its last file while unwatched. Returning
+	// its slot must work even though it no longer appears in the Git list.
+	if err := os.Remove(filepath.Join(old, "file.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ignore, []byte("/next ü/\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refreshGitDirectories(ctx, limiter, root, git)
+	check(old)
+	if len(limiter.parked) != 1 || limiter.parked[next] == nil {
+		t.Fatalf("want only the next directory parked, got %v", limiter.parked)
+	}
+}
+
+func TestWatchRestoresDirectoryUnignoredWhileEmpty(t *testing.T) {
+	root := t.TempDir()
+	runGit(t, root, "init")
+	ignore := filepath.Join(root, ".gitignore")
+	write := func(path, value string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(ignore, "# no ignored paths\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	changes, err := Watch(ctx, root)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		for range changes {
+		}
+	})
+	next := func(stage string) {
+		t.Helper()
+		select {
+		case _, ok := <-changes:
+			if !ok {
+				t.Fatalf("watch closed: %s", stage)
+			}
+			t.Logf("same watch saw %s", stage)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("watch missed %s", stage)
+		}
+	}
+	settle := func() {
+		t.Helper()
+		idle := time.NewTimer(200 * time.Millisecond)
+		defer idle.Stop()
+		for {
+			select {
+			case _, ok := <-changes:
+				if !ok {
+					t.Fatal("watch closed while settling")
+				}
+				idle.Reset(200 * time.Millisecond)
+			case <-idle.C:
+				return
+			}
+		}
+	}
+	dir := filepath.Join(root, "scratch folder")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	next("empty directory creation")
+	settle()
+	write(ignore, "/scratch folder/\n")
+	next("ignore rule added")
+	settle()
+	write(ignore, "# directory is visible again\n")
+	next("ignore rule removed")
+	settle()
+	write(filepath.Join(dir, "first.txt"), "first child\n")
+	next("first file creation after the directory was unignored")
 }
