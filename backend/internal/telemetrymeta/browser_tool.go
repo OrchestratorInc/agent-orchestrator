@@ -128,13 +128,117 @@ func executableName(word string) string {
 	return strings.ToLower(word)
 }
 
+// stripHeredocBodies removes here-document bodies (the lines after `<<WORD`
+// or `<<-WORD` up to the line holding WORD), which are text fed to a command,
+// not commands. The line with the operator stays. Here-strings (`<<<`) and
+// `<<` inside quotes are left alone.
+func stripHeredocBodies(command string) string {
+	lines := strings.Split(command, "\n")
+	out := make([]string, 0, len(lines))
+	var queue []heredocDelimiter
+	for _, line := range lines {
+		if len(queue) > 0 {
+			candidate := line
+			if queue[0].stripTabs {
+				candidate = strings.TrimLeft(candidate, "\t")
+			}
+			if candidate == queue[0].word {
+				queue = queue[1:]
+			}
+			continue
+		}
+		out = append(out, line)
+		queue = append(queue, heredocDelimiters(line)...)
+	}
+	return strings.Join(out, "\n")
+}
+
+// heredocDelimiter is one here-document's closing word; stripTabs is `<<-`,
+// whose closing line may be indented with tabs.
+type heredocDelimiter struct {
+	word      string
+	stripTabs bool
+}
+
+// heredocDelimiters finds the here-document operators on one line, outside
+// quotes, in order.
+func heredocDelimiters(line string) []heredocDelimiter {
+	var found []heredocDelimiter
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			} else if c == '\\' && quote == '"' {
+				i++
+			}
+			continue
+		case c == '\\':
+			i++
+			continue
+		case c == '\'' || c == '"':
+			quote = c
+			continue
+		case c == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t'):
+			return found
+		case c != '<' || i+1 >= len(line) || line[i+1] != '<':
+			continue
+		}
+		if i+2 < len(line) && line[i+2] == '<' {
+			// A here-string; skip all three.
+			i += 2
+			continue
+		}
+		j := i + 2
+		stripTabs := false
+		if j < len(line) && line[j] == '-' {
+			stripTabs = true
+			j++
+		}
+		for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
+			j++
+		}
+		var word strings.Builder
+		var q byte
+		for ; j < len(line); j++ {
+			ch := line[j]
+			if q != 0 {
+				if ch == q {
+					q = 0
+				} else {
+					word.WriteByte(ch)
+				}
+				continue
+			}
+			if ch == '\'' || ch == '"' {
+				q = ch
+				continue
+			}
+			if ch == '\\' {
+				continue
+			}
+			if ch == ' ' || ch == '\t' || ch == ';' || ch == '&' || ch == '|' || ch == '<' || ch == '>' || ch == ')' {
+				break
+			}
+			word.WriteByte(ch)
+		}
+		if word.Len() > 0 {
+			found = append(found, heredocDelimiter{word: word.String(), stripTabs: stripTabs})
+		}
+		i = j - 1
+	}
+	return found
+}
+
 // shellBrowserFamilies lists the families a shell command runs, in order and
 // without repeats, by what each simple command runs, never by text inside its
 // arguments. `ao browser` is listed like any other, so a command that also
 // runs Playwright counts both.
 func shellBrowserFamilies(command string) []string {
 	var families []string
-	for _, segment := range shellSegments(command) {
+	for _, segment := range shellSegments(stripHeredocBodies(command)) {
 		words := commandWords(segment)
 		if len(words) == 0 {
 			continue
