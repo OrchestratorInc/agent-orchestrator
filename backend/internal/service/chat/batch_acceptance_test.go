@@ -162,3 +162,89 @@ func TestQueuedReviewTurnsCancelledWhenAutoInjectDisabled(t *testing.T) {
 		}
 	}
 }
+
+type failAfterClaimStore struct {
+	*store.Store
+	failNextGetSession bool
+	armed              bool
+}
+
+func (s *failAfterClaimStore) ClaimQueuedBatch(ctx context.Context, conversationID string, dispatch bool, limit int, now time.Time) ([]domain.QueuedTurn, error) {
+	batch, err := s.Store.ClaimQueuedBatch(ctx, conversationID, dispatch, limit, now)
+	if err == nil && s.armed {
+		s.armed = false
+		s.failNextGetSession = true
+	}
+	return batch, err
+}
+
+func (s *failAfterClaimStore) GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	if s.failNextGetSession {
+		s.failNextGetSession = false
+		return domain.SessionRecord{}, false, errors.New("transient session lookup failure")
+	}
+	return s.Store.GetSession(ctx, id)
+}
+
+func TestDrainReleasesClaimedBatchWhenReviewFilterErrors(t *testing.T) {
+	ctx := context.Background()
+	conv := newFakeConversation()
+	var wrapped *failAfterClaimStore
+	h := newHarnessWithConversationAndStore(t, conv, func(st *store.Store) chatsvc.Store {
+		wrapped = &failAfterClaimStore{Store: st}
+		return wrapped
+	})
+
+	if ok, err := h.st.SetSessionAutoInjectReview(ctx, testSession, true, time.Now().UTC()); err != nil || !ok {
+		t.Fatalf("enable SetSessionAutoInjectReview: ok=%v err=%v", ok, err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "active", Origin: domain.MessageOriginHuman}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text:            "queued review feedback",
+		ClientMessageID: "review-feedback:abc:0",
+		Origin:          domain.MessageOriginAutomation,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text:   "queued human follow-up",
+		Origin: domain.MessageOriginHuman,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wrapped.armed = true
+	// Complete the active turn; preview passes, ClaimQueuedBatch reserves both
+	// queued turns, and the claimed-batch filter errors on GetSession.
+	conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnCompleted, ProviderTurnID: "provider-turn-1", TurnState: domain.TurnStateCompleted})
+
+	// Both queued turns must be released back to queued (lead not stuck running).
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		states := turnStateByText(t, s)
+		return states["active"] == domain.TurnStateCompleted &&
+			states["queued review feedback"] == domain.TurnStateQueued &&
+			states["queued human follow-up"] == domain.TurnStateQueued
+	})
+
+	// Now disable AutoInjectReview and drain again: the review turn is cancelled
+	// and the released human turn still dispatches.
+	if ok, err := h.st.SetSessionAutoInjectReview(ctx, testSession, false, time.Now().UTC()); err != nil || !ok {
+		t.Fatalf("disable SetSessionAutoInjectReview: ok=%v err=%v", ok, err)
+	}
+	if err := h.svc.DrainQueued(ctx, testSession); err != nil {
+		t.Fatalf("DrainQueued: %v", err)
+	}
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		cancelled := 0
+		for _, turn := range s.Turns {
+			if turn.State == domain.TurnStateCancelled {
+				cancelled++
+			}
+		}
+		states := turnStateByText(t, s)
+		return cancelled == 1 &&
+			(states["queued human follow-up"] == domain.TurnStateRunning || states["queued human follow-up"] == domain.TurnStateCompleted)
+	})
+}

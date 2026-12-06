@@ -2509,7 +2509,7 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 			}
 			break
 		}
-		claimed, err := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, true, take, c.now())
+		claimed, err := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, take, c.now())
 		if errors.Is(err, domain.ErrNoQueuedTurn) {
 			return nil
 		}
@@ -2539,7 +2539,7 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		return err
 	}
 	followers := queuedBatchIDs(batch[1:])
-	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), true, followers); err != nil {
+	if _, err := c.dispatch(ctx, batch[0].TurnID, msg, c.now(), false, followers); err != nil {
 		c.log.Error("failed to dispatch queued batch", "session", c.sessionID,
 			"firstTurn", batch[0].TurnID, "count", len(batch), "error", err)
 		return err
