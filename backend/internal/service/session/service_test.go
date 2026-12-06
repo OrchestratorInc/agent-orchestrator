@@ -4188,11 +4188,11 @@ func TestToAPIErrorMapsWorkspaceBranchSentinels(t *testing.T) {
 	}
 }
 
-// The launch probe checks the session's bound account credential, which the
-// account service injects over any project value, so the message names the
-// account, not the project.
-func TestAgentAuthRequiredNamesTheSessionAccount(t *testing.T) {
-	const want = "The agent is installed but this session's account credential was rejected"
+// The launch probe checks whichever credential the agent launched with: the
+// session's account, a project's gateway key or an exported API key. The
+// message names none of them, so it never points at the wrong one.
+func TestAgentAuthRequiredBlamesNoParticularCredential(t *testing.T) {
+	const want = "The agent is installed but its credential was rejected"
 	cases := []struct {
 		name string
 		err  error
