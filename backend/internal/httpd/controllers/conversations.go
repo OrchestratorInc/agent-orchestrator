@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -142,6 +143,7 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/side-chats/launch/retire", c.retireSideLaunch)
 	r.Post("/sessions/{sessionId}/chat-view", c.setChatView)
 	r.Get("/sessions/{sessionId}/conversation", c.snapshot)
+	r.Get("/sessions/{sessionId}/conversation/output", c.activityOutput)
 	r.Post("/sessions/{sessionId}/conversation/messages", c.send)
 	r.Post("/sessions/{sessionId}/conversation/prompt-suggestion", c.promptSuggestion)
 	r.Post("/sessions/{sessionId}/conversation/approvals/{requestId}/resolve", c.resolve)
@@ -1087,6 +1089,40 @@ func (c *ConversationsController) ReadPage(ctx context.Context, session domain.S
 	response.SupportsExcerpts = true
 	response.SupportsFileReferences = true
 	return response, nil
+}
+
+// activityOutput serves the whole output of the activity at one sequence, for
+// a client whose page cut it to its head and tail. It reads the same one-row
+// page a client would read for it, and answers with only the output: the rest
+// of that page is metadata the client already holds.
+func (c *ConversationsController) activityOutput(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/sessions/{sessionId}/conversation/output")
+		return
+	}
+	sequence, err := strconv.ParseInt(r.URL.Query().Get("sequence"), 10, 64)
+	if err != nil || sequence < 1 || sequence == math.MaxInt64 {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONVERSATION_CURSOR_INVALID", "sequence must be a positive integer", nil)
+		return
+	}
+	var after int64
+	if sequence > 1 {
+		after = sequence - 1
+	}
+	page, err := c.ReadPage(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), sequence+1, after, 1, 0)
+	if err != nil {
+		writeConversationErrorWithCode(w, r, err, "CONVERSATION_READ_FAILED", "Conversation read failed")
+		return
+	}
+	for _, activity := range page.Activities {
+		if activity.Sequence != sequence {
+			continue
+		}
+		output, _ := activity.Detail["output"].(string)
+		envelope.WriteJSON(w, http.StatusOK, ConversationOutputResponse{ID: activity.ID, Revision: activity.Revision, Output: output})
+		return
+	}
+	envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "CONVERSATION_OUTPUT_NOT_FOUND", "no activity at that sequence", nil)
 }
 
 // outputElision joins the head and tail of a cut command output.
