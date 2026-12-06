@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -457,5 +458,56 @@ func TestAttachmentCloseClosesPTYBeforeCancel(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("run must return after close")
+	}
+}
+
+// gatedResizePTY holds its first Resize until released, and records each size
+// only once applied, so resizeCalls is the order sizes reached the PTY.
+type gatedResizePTY struct {
+	*fakePTY
+	started chan struct{}
+	release chan struct{}
+	gated   atomic.Bool
+}
+
+func (p *gatedResizePTY) Resize(rows, cols uint16) error {
+	// Only the first call waits; a later one goes straight through, as it
+	// would on a real PTY.
+	if p.gated.CompareAndSwap(false, true) {
+		close(p.started)
+		<-p.release
+	}
+	return p.fakePTY.Resize(rows, cols)
+}
+
+// A resize that lands while setPTY is replaying the size it read must not be
+// overwritten by that older replay: the PTY ends at the newest size.
+func TestSetPTYReplayNeverOverwritesANewerResize(t *testing.T) {
+	a := newAttachment("t1", ports.RuntimeHandle{ID: "t1"}, nil, nil, nil, nil, testLogger())
+	_ = a.resize(40, 120)
+	p := &gatedResizePTY{fakePTY: newFakePTY(), started: make(chan struct{}), release: make(chan struct{})}
+	published := make(chan bool, 1)
+	go func() { published <- a.setPTY(p) }()
+	<-p.started
+
+	resized := make(chan struct{})
+	go func() {
+		_ = a.resize(48, 55)
+		close(resized)
+	}()
+	// Give the newer resize the chance to reach the PTY ahead of the replay,
+	// which is what used to happen.
+	select {
+	case <-resized:
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(p.release)
+	<-resized
+	if !<-published {
+		t.Fatal("setPTY did not publish the stream")
+	}
+	calls := p.resizeCalls()
+	if len(calls) == 0 || calls[len(calls)-1] != [2]uint16{48, 55} {
+		t.Fatalf("PTY sizes in order = %v, want the newer 48x55 last", calls)
 	}
 }
