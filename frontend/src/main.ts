@@ -3353,12 +3353,16 @@ function scheduleDaemonAutoRestart(
 	}, plan.delayMs);
 }
 
+function shouldPreserveAgentsOnQuit(): boolean {
+	return preserveAgentsOnQuit || isUpdateRestartRequested();
+}
+
 async function shutdownDaemonForDesktopQuit(): Promise<void> {
 	const accepted = await requestDesktopShutdown({
 		keepAlive: keepDaemonAlive(process.env),
 		appRunId,
 		status: daemonStatus,
-		preserveAgents: () => preserveAgentsOnQuit || isUpdateRestartRequested(),
+		preserveAgents: shouldPreserveAgentsOnQuit,
 		readRunInfo: async () => {
 			const handshakePath = runFilePath();
 			if (!handshakePath) throw new Error("Daemon ownership record is unavailable");
@@ -4067,6 +4071,8 @@ async function flushDaemonUsage(): Promise<void> {
 }
 
 async function retireSideChatsOnQuit(): Promise<void> {
+	// Retirement stops side-chat hosts, so match the daemon's preserve policy.
+	if (shouldPreserveAgentsOnQuit()) return;
 	if (daemonStatus.state !== "ready" || !daemonStatus.port) return;
 	try {
 		const response = await fetch(`http://127.0.0.1:${daemonStatus.port}/api/v1/side-chats/launch/retire`, {

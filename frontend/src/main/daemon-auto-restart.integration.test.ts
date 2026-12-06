@@ -18,7 +18,7 @@ const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts",
 const functions = new Set([
 	"startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
 	"scheduleDaemonAutoRestart", "daemonAutoRestartMarkerMatches", "stopDaemon", "reportDaemonRestartFailure", "startDaemonForRestart", "restartDaemon",
-	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit",
+	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit", "shouldPreserveAgentsOnQuit",
 ]);
 const controllerSource = source.statements.filter((node) => {
 	if (ts.isFunctionDeclaration(node)) return functions.has(node.name?.text ?? "");
@@ -124,7 +124,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		telemetryPolicyController: null,
 		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
 		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
-		isUpdateRestartRequested: () => updateRestart, systemSessionEnding: false,
+		isUpdateRestartRequested: () => updateRestart, preserveAgentsOnQuit: false, systemSessionEnding: false,
 		quitTelemetry,
 	});
 	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
@@ -138,6 +138,7 @@ function setup(platform: "linux" | "win32" = "linux") {
 		setMarker(value: string | Error) { marker = value; },
 		quitTelemetry, shutdownDaemonForDesktopQuit,
 		setUpdateRestart(value: boolean) { updateRestart = value; },
+		markPreserveAgentsOnQuit: () => vm.runInContext("preserveAgentsOnQuit = true", context),
 		markSystemSessionEnding: () => vm.runInContext("systemSessionEnding = true", context),
 		holdQuitEvent(promise: Promise<void>) { quitEventHeld = promise; },
 		start: () => ipc.get("daemon:start")!(), stop: () => ipc.get("daemon:stop")!(), restart: () => ipc.get("daemon:restart")!(),
@@ -245,6 +246,25 @@ describe("main.ts desktop quit daemon cleanup", () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(h.fetch).toHaveBeenCalledTimes(2);
 		expect(h.app.quit).toHaveBeenCalledTimes(2);
+	});
+
+	it.each(["update restart", "explicit preserve"] as const)("flushes usage but does not retire side chats on %s", async (transition) => {
+		const h = setup();
+		h.enableQuitCleanup();
+		if (transition === "update restart") h.setUpdateRestart(true);
+		else h.markPreserveAgentsOnQuit();
+		const flushed = deferred<Response>();
+		h.fetch.mockImplementation(() => flushed.promise);
+
+		h.quit();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+			"/internal/telemetry/usage-flush",
+		]);
+		expect(h.shutdownDaemonForDesktopQuit).not.toHaveBeenCalled();
+		flushed.resolve(new Response(null, { status: 204 }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(h.shutdownDaemonForDesktopQuit).toHaveBeenCalledOnce();
 	});
 
 	it("does not wait for quit telemetry on OS shutdown", async () => {
