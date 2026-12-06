@@ -2889,7 +2889,7 @@ export function createBrowserViewHost(
   const checkedBrowserURL = (url: string): string => {
     const normalized = normalizeBrowserURL(url);
     if (!isAllowedBrowserURL(normalized.href, options.rendererOrigin)) {
-      throw new Error("Unsupported browser URL");
+      throw browserError("NAVIGATION_FAILED", "Unsupported browser URL");
     }
     return normalized.href;
   };
