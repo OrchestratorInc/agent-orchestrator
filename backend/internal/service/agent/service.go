@@ -1028,6 +1028,20 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		_ = s.persistCatalogState(ctx, cached, hasCached, "refreshing", "", time.Time{}, generation)
 	}
 	discovered, discoverErr := s.discoverer.Discover(ctx, request)
+	if discoverErr == nil && confirmsShortListings(agentID) && hasCached && cached.BinaryVersion == version &&
+		!catalogLastSuccess(cached.Catalog).IsZero() && listingOmitsModels(discovered.Models, cached.Catalog.Models) {
+		// A successful listing that drops models from the last good catalog for
+		// the same discovery inputs may be a transient short answer. Confirm it
+		// with one more listing: a model disappears only when both omit it. If
+		// the confirmation fails, the error path below keeps the last good
+		// catalog and schedules a retry instead of trusting the short list.
+		relisted, relistErr := s.discoverer.Discover(ctx, request)
+		if relistErr != nil {
+			discovered, discoverErr = relisted, relistErr
+		} else {
+			discovered = mergeModelListings(relisted, discovered.Models)
+		}
+	}
 	discovered = applyCustomModelEntryPolicy(discovered, policy)
 	discovered.BinaryVersion = version
 	if errors.Is(discoverErr, ports.ErrAgentModelDiscoverySignInRequired) {
@@ -1120,6 +1134,53 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		discovered.Warning = appendCacheWarning(discovered.Warning)
 	}
 	return discovered, nil
+}
+
+// confirmsShortListings names agents whose listing command can succeed with an
+// incomplete catalog: `agy models` has answered with a shortened list while
+// its backend was still loading or signing in.
+func confirmsShortListings(agentID string) bool {
+	return agentID == "agy"
+}
+
+// listingOmitsModels reports whether listed lacks any model ID in previous.
+func listingOmitsModels(listed, previous []ports.AgentModelInfo) bool {
+	ids := make(map[string]struct{}, len(listed))
+	for _, model := range listed {
+		ids[model.ID] = struct{}{}
+	}
+	for _, model := range previous {
+		if _, ok := ids[model.ID]; !ok {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeModelListings keeps latest's models and order, then appends models only
+// the earlier listing reported. An appended model never becomes a second
+// default.
+func mergeModelListings(latest ports.AgentModelCatalog, earlier []ports.AgentModelInfo) ports.AgentModelCatalog {
+	ids := make(map[string]struct{}, len(latest.Models))
+	hasDefault := false
+	for _, model := range latest.Models {
+		ids[model.ID] = struct{}{}
+		hasDefault = hasDefault || model.IsDefault
+	}
+	models := append([]ports.AgentModelInfo{}, latest.Models...)
+	for _, model := range earlier {
+		if _, ok := ids[model.ID]; ok {
+			continue
+		}
+		ids[model.ID] = struct{}{}
+		if hasDefault {
+			model.IsDefault = false
+		}
+		hasDefault = hasDefault || model.IsDefault
+		models = append(models, model)
+	}
+	latest.Models = models
+	return latest
 }
 
 // keepCatalogUntilSignIn handles discovery skipped because the agent is
