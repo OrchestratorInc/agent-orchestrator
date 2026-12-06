@@ -17,6 +17,25 @@ export const CLOUD_CHAT_LATEST_PAGE = 150;
 export const CLOUD_CHAT_RECENT_MS = 30 * 60_000;
 /** Events in a page read on demand, as the reader scrolls up. */
 export const CLOUD_CHAT_OLDER_PAGE = 200;
+/**
+ * Older pages read, beyond the newest page and its recent half hour, while the
+ * held events still hold no chat: a paused session's newest events can all be
+ * pull request updates. Past it, "Load earlier messages" reads the rest.
+ */
+export const CLOUD_CHAT_READ_BACK_PAGES = 5;
+/**
+ * How long the read back waits, in all, for older pages another read has in
+ * flight. A read that never settles (a hung request) ends the read back
+ * there, and "Load earlier messages" reads on, instead of waiting forever.
+ */
+export const CLOUD_CHAT_READ_BACK_WAIT_MS = 30_000;
+/**
+ * How long a closed chat keeps its events: reopened within it, the
+ * conversation shows at once and only what is newer is read. React Query's
+ * default (5 min) made a chat reopened after a short break read its whole
+ * history again behind a blank screen.
+ */
+export const CHAT_EVENTS_CACHE_MS = 60 * 60_000;
 /** Events a read after the newest cached one, or of the recent half hour, takes at most. */
 const CLOUD_CHAT_WIDE_PAGE = 500;
 
@@ -38,6 +57,13 @@ export interface CloudChatHistory {
 	loadingOlder: boolean;
 	/** Changes each time the list starts over, so a page read for an earlier list is dropped. */
 	generation: number;
+	/**
+	 * This list's read back to the conversation (readBackToCloudChat): under
+	 * way, or ended. Absent until it starts. Kept with the list, not a view, so
+	 * a chat shown again (or in another view) never reads back twice; a list
+	 * that starts over has none, so its newest page reads back on its own.
+	 */
+	readBack?: "running" | "ended";
 }
 
 export function cloudChatEventsKey(orgId: string, sessionId: string) {
@@ -48,9 +74,55 @@ export function cloudChatHistoryKey(orgId: string, sessionId: string) {
 	return ["cloud-chat-history", orgId, sessionId] as const;
 }
 
-/** Drops every Cloud chat's cached events, history window and step log: on sign-out or an account switch. */
+/**
+ * Reads older pages while the held events show none of the conversation
+ * (`holdsConversation`: none of it would show) and older ones remain, at most
+ * `pages` of them, once per list: a paused session's newest events can all be
+ * pull request updates (or comments, or an edit whose message is older), and a
+ * chat showing none of its messages would read as a new one. The list's
+ * history records the read (readBack) while it runs and once it ends. A page
+ * another read already has in flight (the chat filling its view) is waited
+ * for, not counted.
+ */
+export async function readBackToCloudChat(
+	queryClient: QueryClient,
+	client: ChatEventsClient,
+	orgId: string,
+	sessionId: string,
+	{ holdsConversation, pages = CLOUD_CHAT_READ_BACK_PAGES, waitMs = CLOUD_CHAT_READ_BACK_WAIT_MS }: { holdsConversation: (events: CloudCpClientEvent[]) => boolean; pages?: number; waitMs?: number },
+): Promise<void> {
+	const eventsKey = cloudChatEventsKey(orgId, sessionId);
+	const historyKey = cloudChatHistoryKey(orgId, sessionId);
+	const started = queryClient.getQueryData<CloudChatHistory>(historyKey);
+	if (!started || started.readBack) return;
+	const { generation } = started;
+	queryClient.setQueryData<CloudChatHistory>(historyKey, { ...started, readBack: "running" });
+	let waited = 0;
+	try {
+		for (let read = 0; read < pages;) {
+			const history = queryClient.getQueryData<CloudChatHistory>(historyKey);
+			const events = queryClient.getQueryData<CloudCpClientEvent[]>(eventsKey);
+			// A list that started over reads back on its own.
+			if (history?.generation !== generation || !history.hasOlder || !events || holdsConversation(events)) return;
+			if (history.loadingOlder) {
+				if (waited >= waitMs) return;
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				waited += 50;
+				continue;
+			}
+			read++;
+			await loadOlderCloudChatEvents(queryClient, client, orgId, sessionId);
+		}
+	} finally {
+		// After the last page's own update, so no view shows the list settled before it.
+		queryClient.setQueryData<CloudChatHistory>(historyKey, (current) =>
+			current?.generation === generation ? { ...current, readBack: "ended" } : current);
+	}
+}
+
+/** Drops every Cloud chat's cached events, history window, step log and asides: on sign-out or an account switch. */
 export function clearCloudChatCaches(queryClient: QueryClient): void {
-	for (const key of ["cloud-chat-events", "cloud-chat-history", "cloud-script-steps"]) queryClient.removeQueries({ queryKey: [key] });
+	for (const key of ["cloud-chat-events", "cloud-chat-history", "cloud-script-steps", "cloud-asides", "cloud-aside"]) queryClient.removeQueries({ queryKey: [key] });
 }
 
 /** The cached list lacks the session's oldest events. */

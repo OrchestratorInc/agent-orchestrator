@@ -129,6 +129,12 @@ describe("SessionFileExplorer", () => {
 		hostBGetMock.mockReset();
 	});
 
+	it("waits for a starting session's worktree instead of reading it and showing an error", () => {
+		renderWithQuery(<SessionFileExplorer sessionId="starting-session" workspacePending />);
+		expect(screen.getByText("Setting up this session's workspace…")).toBeTruthy();
+		expect(getMock).not.toHaveBeenCalled();
+	});
+
 	it("warms the exact file query on hover so opening it needs no second request", async () => {
 		useUiStore.getState().setFilesChangedOnly("hover-session", false);
 		const detail = { sessionId: "hover-session", path: "src/App.tsx", content: "ready before click" };
@@ -358,6 +364,27 @@ describe("SessionFileExplorer", () => {
 		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
 		expect(container.querySelector("header")).toBeNull();
 		titlebar.remove();
+	});
+
+	it("hands a View in diff request back when there is nothing to review", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-clean",
+				files: [],
+				sections: { committed: [], staged: [], unstaged: [], untracked: [] },
+				commits: [],
+				summary: { additions: 0, deletions: 0, files: 0 },
+				truncated: false,
+				workspaceVersion: "clean-1",
+			},
+		});
+		const onThreadRequestHandled = vi.fn();
+		const onThreadRequestMissed = vi.fn();
+		renderWithQuery(<SessionFileExplorer onOpenFile={vi.fn()} onThreadRequestHandled={onThreadRequestHandled} onThreadRequestMissed={onThreadRequestMissed} sessionId="sess-clean" threadRequest={{ threadId: "T1", key: 1 }} />);
+		await waitFor(() => expect(onThreadRequestMissed).toHaveBeenCalledWith(1));
+		expect(await screen.findByTestId("tree-changed-only")).toHaveTextContent("false");
+		expect(onThreadRequestMissed).toHaveBeenCalledOnce();
+		expect(onThreadRequestHandled).toHaveBeenCalledOnce();
 	});
 
 	it("shows only the tree beside the preview when a maximized session has nothing to review", async () => {

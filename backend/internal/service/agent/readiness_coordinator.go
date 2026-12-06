@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -10,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
@@ -23,6 +24,9 @@ const (
 	defaultLaunchReadinessTTL   = 30 * time.Second
 	defaultInstallCheckTimeout  = 2 * time.Second
 	opencodeInstallCheckTimeout = 12 * time.Second
+	// Gemini's --version probe runs Node through the npm launcher; the adapter
+	// allows it 10s, and on Windows a warm probe alone takes several seconds.
+	geminiInstallCheckTimeout = 12 * time.Second
 	// Hermes is a Python CLI: a warm --version identity probe takes about two
 	// seconds, and the first run after an install compiles its bytecode.
 	hermesInstallCheckTimeout = 60 * time.Second
@@ -212,7 +216,7 @@ func (c *readinessCoordinator) Force(ctx context.Context, agentIDs []string, pur
 		return nil, err
 	}
 	if !purpose.Valid() {
-		return nil, fmt.Errorf("invalid readiness purpose %q", purpose)
+		return nil, errors.Errorf("invalid readiness purpose %q", purpose)
 	}
 	ids, err := c.normalizeIDs(agentIDs)
 	if err != nil {
@@ -320,7 +324,7 @@ func (c *readinessCoordinator) ensureMode(ctx context.Context, agentIDs []string
 		return nil, err
 	}
 	if !purpose.Valid() {
-		return nil, fmt.Errorf("invalid readiness purpose %q", purpose)
+		return nil, errors.Errorf("invalid readiness purpose %q", purpose)
 	}
 	ids, err := c.normalizeIDs(agentIDs)
 	if err != nil {
@@ -589,6 +593,8 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 		switch item.Harness {
 		case domain.HarnessOpenCode, domain.HarnessOpenCodeV2:
 			timeout = opencodeInstallCheckTimeout
+		case domain.HarnessGemini:
+			timeout = geminiInstallCheckTimeout
 		case domain.HarnessHermes:
 			timeout = hermesInstallCheckTimeout
 		}

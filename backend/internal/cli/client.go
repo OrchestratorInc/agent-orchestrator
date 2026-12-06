@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,9 +11,11 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -27,6 +30,12 @@ const commandTimeout = 2 * time.Minute
 // maxDrainedBodyBytes bounds how much of an unused response body the CLI
 // discards for keep-alive reuse without an unbounded read.
 const maxDrainedBodyBytes = 4 << 10
+
+const agentTokenEnv = "AO_TOKEN"
+
+type rawResponse struct{ body []byte }
+
+const maxRawResponseBytes = 64 << 20
 
 // apiError is the subset of the daemon's JSON error envelope the CLI surfaces.
 // RequestID is surfaced so a failed command can be correlated with daemon logs.
@@ -143,11 +152,88 @@ func (c *commandContext) doJSON(ctx context.Context, method, path string, body, 
 }
 
 func (c *commandContext) postLoopbackJSON(ctx context.Context, path string, body any) error {
-	return c.doJSONPath(ctx, http.MethodPost, path, body, nil)
+	return (&commandContext{deps: c.deps}).doJSONPath(ctx, http.MethodPost, path, body, nil)
 }
 
 func (c *commandContext) doJSONPath(ctx context.Context, method, path string, body, out any) error {
 	return c.doJSONPathWithHeaders(ctx, method, path, body, out, nil)
+}
+
+const accessCheckPath = "/api/v1/access/check"
+
+// accessCheckRequest and accessCheckResponse mirror the daemon's access check
+// DTOs. The CLI keeps its own copy so it need not import httpd.
+type accessCheckRequest struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Body   any    `json:"body,omitempty"`
+}
+
+type accessCheckResponse struct {
+	Action string `json:"action"`
+	Level  string `json:"level"`
+	Grant  string `json:"grant"`
+	Target struct {
+		Session string `json:"session"`
+		Project string `json:"project"`
+	} `json:"target"`
+	Allowed bool   `json:"allowed"`
+	Message string `json:"message"`
+}
+
+// dryRunResult ends a --dry-run command at its first changing call.
+type dryRunResult struct {
+	allowed bool
+	message string
+}
+
+func (d dryRunResult) Error() string { return cmp.Or(d.message, "dry run") }
+
+func (c *commandContext) checkAccess(ctx context.Context, method, path string, body any, headers map[string]string) error {
+	if c.dry != nil {
+		return *c.dry
+	}
+	verdict, err := c.accessVerdict(ctx, method, path, body, headers)
+	if err != nil {
+		return err
+	}
+	return c.reportVerdict(method, path, verdict)
+}
+
+func (c *commandContext) accessVerdict(ctx context.Context, method, path string, body any, headers map[string]string) (accessCheckResponse, error) {
+	var verdict accessCheckResponse
+	err := c.doJSONPathWithHeaders(ctx, http.MethodPost, accessCheckPath, accessCheckRequest{Method: method, Path: path, Body: body}, &verdict, headers)
+	var responseErr apiResponseError
+	if errors.As(err, &responseErr) && responseErr.StatusCode == http.StatusNotFound && responseErr.ErrorBody.Code != "CHECK_ROUTE_NOT_FOUND" {
+		responseErr.ErrorBody.Message = "--dry-run needs a newer Orchestrator on the machine it checks; update it and run this again. Nothing was changed"
+		err = responseErr
+	}
+	return verdict, err
+}
+
+func (c *commandContext) reportVerdict(method, path string, verdict accessCheckResponse) error {
+	what := cmp.Or(verdict.Action, method+" "+path)
+	if verdict.Target.Session != "" {
+		what += " on " + verdict.Target.Session
+	}
+	_, _ = fmt.Fprintf(c.deps.Out, "Would run %s\n", what)
+	if verdict.Target.Project != "" {
+		_, _ = fmt.Fprintf(c.deps.Out, "  project  %s\n", verdict.Target.Project)
+	}
+	if verdict.Level != "" {
+		_, _ = fmt.Fprintf(c.deps.Out, "  needs    %s\n", verdict.Level)
+	}
+	_, _ = fmt.Fprintf(c.deps.Out, "  you have %s\n", cmp.Or(verdict.Grant, "no limit"))
+	outcome, nothing := "Refused.", "Nothing was changed."
+	if verdict.Allowed {
+		outcome = "Allowed."
+	}
+	if verdict.Action == "session.send" || verdict.Action == "session.steer" {
+		nothing = "Nothing was sent."
+	}
+	_, _ = fmt.Fprintln(c.deps.Out, outcome, nothing)
+	c.dry = &dryRunResult{allowed: verdict.Allowed, message: verdict.Message}
+	return *c.dry
 }
 
 func (c *commandContext) doJSONPathWithHeaders(
@@ -166,54 +252,25 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	headers map[string]string,
 	timeout time.Duration,
 ) error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
+	if c.dryRun && method != http.MethodGet && path != accessCheckPath {
+		return c.checkAccess(ctx, method, path, body, headers)
 	}
-	info, err := runfile.Read(cfg.RunFilePath)
-	if err != nil {
-		return err
-	}
-	if info == nil {
-		return daemonUnavailableError{message: "Orchestrator daemon is not running — start it with `ao start`", cause: errDaemonNotRunning}
-	}
-	if !c.daemonAlive(ctx, info) {
-		return daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s) — start it with `ao start`", cfg.RunFilePath), cause: errDaemonNotRunning}
-	}
-
-	var reader io.Reader = http.NoBody
+	var payload []byte
 	if body != nil {
-		payload, err := json.Marshal(body)
-		if err != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
 			return err
 		}
-		reader = bytes.NewReader(payload)
 	}
-	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
-	req, err := http.NewRequestWithContext(ctx, method, url, reader) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
+	send := c.sendToDaemon
+	if c.onCloud() {
+		send = c.sendToCloud
+	} else if c.host != "" {
+		send = c.sendToHost
+	}
+	resp, err := send(ctx, method, path, payload, headers, timeout)
 	if err != nil {
 		return err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for name, value := range headers {
-		req.Header.Set(name, value)
-	}
-	if callerID := callerSession(); callerID != "" {
-		req.Header.Set(caller.Header, callerID)
-	}
-	if sideID := os.Getenv("AO_SIDE_CONVERSATION_ID"); sideID != "" {
-		req.Header.Set("X-AO-Side-Conversation", sideID)
-	}
-
-	// Reuse the injected client's transport (keeps it stubbable in tests) but
-	// give daemon API calls far more headroom than the 2s status-probe timeout.
-	client := *c.deps.HTTPClient
-	client.Timeout = timeout
-	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
-	if err != nil {
-		return daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
 	}
 	resp.Body = daemonResponseBody{ReadCloser: resp.Body}
 	defer func() { _ = resp.Body.Close() }()
@@ -222,6 +279,13 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 		var e apiError
 		_ = json.NewDecoder(resp.Body).Decode(&e)
 		return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: e}
+	}
+	if raw, ok := out.(*rawResponse); ok {
+		raw.body, err = io.ReadAll(io.LimitReader(resp.Body, maxRawResponseBytes+1))
+		if err == nil && len(raw.body) > maxRawResponseBytes {
+			return fmt.Errorf("the response is over %d MiB; narrow the request", maxRawResponseBytes>>20)
+		}
+		return err
 	}
 	if out == nil {
 		// Explicitly bodyless call (telemetry/activity hooks, fire-and-forget
@@ -268,6 +332,223 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 			return fmt.Errorf("decode response: missing required response body (HTTP %d %s %s): %w", resp.StatusCode, method, path, err)
 		}
 		return fmt.Errorf("decode response: %w", err)
+	}
+	return nil
+}
+
+func (c *commandContext) sendToDaemon(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	info, err := runfile.Read(cfg.RunFilePath)
+	if err != nil {
+		return nil, err
+	}
+	if info == nil {
+		return nil, daemonUnavailableError{message: "Orchestrator daemon is not running — start it with `ao start`", cause: errDaemonNotRunning}
+	}
+	if !c.daemonAlive(ctx, info) {
+		return nil, daemonUnavailableError{message: fmt.Sprintf("Orchestrator daemon is not running (stale run-file at %s) — start it with `ao start`", cfg.RunFilePath), cause: errDaemonNotRunning}
+	}
+	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
+	req, err := newJSONRequest(ctx, method, url, payload, headers) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
+	if err != nil {
+		return nil, err
+	}
+	if err := identifyCaller(req); err != nil {
+		return nil, err
+	}
+	if sideID := os.Getenv("AO_SIDE_CONVERSATION_ID"); sideID != "" {
+		req.Header.Set("X-AO-Side-Conversation", sideID)
+	}
+
+	// Reuse the injected client's transport (keeps it stubbable in tests) but
+	// give daemon API calls far more headroom than the 2s status-probe timeout.
+	client := *c.deps.HTTPClient
+	client.Timeout = timeout
+	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
+	if err != nil {
+		return nil, daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
+	}
+	return resp, nil
+}
+
+var errNotDelivered = errors.New("nothing was sent")
+
+// sendToHost calls --host's daemon at the address and token the account lists
+// for it. A refused token, another machine at the address, or an address that
+// stopped answering is retried once if the account now lists it differently.
+func (c *commandContext) sendToHost(ctx context.Context, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+	host, err := c.pinHost(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.callHost(ctx, host, method, path, payload, headers, timeout)
+	if err == nil && resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusMisdirectedRequest {
+		return resp, nil
+	}
+	if err != nil && method != http.MethodGet && !errors.Is(err, errNotDelivered) {
+		return nil, err
+	}
+	fresh, refreshErr := c.pinHost(ctx, true)
+	if refreshErr != nil || (fresh.URL == host.URL && (err != nil || fresh.Token == host.Token)) {
+		return resp, err
+	}
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	return c.callHost(ctx, fresh, method, path, payload, headers, timeout)
+}
+
+func (c *commandContext) callHost(ctx context.Context, host accountHost, method, path string, payload []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
+	base := strings.TrimRight(host.URL, "/")
+	client := *c.deps.HTTPClient
+	client.Timeout = timeout
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	if err := c.checkHostIdentity(ctx, &client, host, base); err != nil {
+		return nil, err
+	}
+	req, err := newJSONRequest(ctx, method, base+path, payload, headers)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+host.Token)
+	req.Header.Set("X-AO-Expected-Host-ID", host.HostID)
+	resp, err := client.Do(req) // #nosec G704 -- the address is one the signed-in account lists for this machine.
+	if err != nil {
+		return nil, daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, err), cause: err}
+	}
+	if resp.StatusCode == 530 {
+		_ = resp.Body.Close()
+		return nil, daemonUnavailableError{message: host.Label + " is offline", cause: errNotDelivered}
+	}
+	return resp, nil
+}
+
+func (c *commandContext) checkHostIdentity(ctx context.Context, client *http.Client, host accountHost, base string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/identity", http.NoBody)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req) // #nosec G704 -- the address is one the signed-in account lists for this machine.
+	if err != nil {
+		return daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, err), cause: errors.Join(errNotDelivered, err)}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == 530 {
+		return daemonUnavailableError{message: host.Label + " is offline", cause: errNotDelivered}
+	}
+	var identity struct {
+		HostID     string `json:"hostId"`
+		APIVersion int    `json:"apiVersion"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, maxDrainedBodyBytes)).Decode(&identity) != nil || identity.HostID != host.HostID {
+		return fmt.Errorf("%s's address now reaches another machine; %w", host.Label, errNotDelivered)
+	}
+	if identity.APIVersion != 1 {
+		return fmt.Errorf("%s runs an Orchestrator version this ao cannot talk to; update both to the same release", host.Label)
+	}
+	return nil
+}
+
+var aoCommandHint = regexp.MustCompile("`ao [^`]+`")
+
+func (c *commandContext) onHost(hint string) string {
+	c.hostMu.Lock()
+	id := cmp.Or(c.hostID, c.host)
+	flags := " --host " + id
+	if c.onCloud() {
+		flags = c.hostFlags()
+	}
+	c.hostMu.Unlock()
+	if id == "" {
+		return hint
+	}
+	return aoCommandHint.ReplaceAllStringFunc(hint, func(cmd string) string {
+		cmd = strings.TrimSuffix(cmd, "`")
+		if name, _, _ := strings.Cut(strings.TrimPrefix(cmd, "`ao "), " "); !hostCommands[name] {
+			return cmd + "` on that machine"
+		}
+		return cmd + flags + "`"
+	})
+}
+
+func (c *commandContext) pinHost(ctx context.Context, refresh bool) (accountHost, error) {
+	c.hostMu.Lock()
+	defer c.hostMu.Unlock()
+	host, err := c.resolveHost(ctx, refresh)
+	if err == nil {
+		c.hostID = host.HostID
+	}
+	return host, err
+}
+
+// resolveHost finds --host among the account's machines by ID or name, reading
+// the account again when the saved list has no usable match.
+func (c *commandContext) resolveHost(ctx context.Context, refresh bool) (accountHost, error) {
+	var login *cliLogin
+	var err error
+	if refresh {
+		login, err = c.refreshAccountHosts(ctx)
+	} else if login, err = readCLILogin(); err == nil && login == nil {
+		err = errNotSignedIn
+	}
+	if err != nil {
+		return accountHost{}, err
+	}
+	var named []accountHost
+	for _, host := range login.Hosts {
+		if host.HostID == cmp.Or(c.hostID, c.host) {
+			named = []accountHost{host}
+			break
+		}
+		if c.hostID == "" && strings.EqualFold(host.Label, c.host) {
+			named = append(named, host)
+		}
+	}
+	switch {
+	case len(named) > 1:
+		return accountHost{}, fmt.Errorf("%d machines on your account are named %q; pass its ID from `ao hosts`", len(named), c.host)
+	case len(named) == 1 && named[0].URL != "":
+		return named[0], nil
+	case !refresh:
+		return c.resolveHost(ctx, true)
+	case len(named) == 1:
+		return accountHost{}, fmt.Errorf("%s has no address yet; run `ao remote` on it", named[0].Label)
+	}
+	return accountHost{}, fmt.Errorf("no machine named %q on your account; run `ao hosts`", c.host)
+}
+
+func newJSONRequest(ctx context.Context, method, target string, payload []byte, headers map[string]string) (*http.Request, error) {
+	var reader io.Reader = http.NoBody
+	if payload != nil {
+		reader = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, reader)
+	if err != nil {
+		return nil, err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	return req, nil
+}
+
+func identifyCaller(req *http.Request) error {
+	callerID := callerSession()
+	if raw := os.Getenv(agentTokenEnv); raw != "" && callerID == "" && req.Header.Get("Authorization") == "" {
+		token := strings.TrimSpace(raw)
+		if !strings.HasPrefix(token, access.TokenPrefix) {
+			return exitError{code: exitRefused, err: fmt.Errorf("%s is not an agent token: it must start with %s", agentTokenEnv, access.TokenPrefix)}
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if callerID != "" {
+		req.Header.Set(caller.Header, callerID)
 	}
 	return nil
 }

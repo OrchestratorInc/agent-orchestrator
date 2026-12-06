@@ -6,6 +6,7 @@ vi.mock("./config", () => ({}));
 vi.mock("./hosts", () => ({
 	findHost: vi.fn(),
 	updateHostEndpoints: vi.fn(),
+	endpointRevisionOf: vi.fn(() => 0),
 	adoptHostIdentity: vi.fn(),
 	touchHost: vi.fn(),
 }));
@@ -82,7 +83,7 @@ describe("runtimeConnectDeps", () => {
 		);
 		vi.stubGlobal("fetch", fetch);
 		const refresh = runtimeConnectDeps().refreshEndpoints(config);
-		const settled = expect(refresh).rejects.toThrow("aborted");
+		const settled = expect(refresh).rejects.toThrow("timed out");
 		await vi.advanceTimersByTimeAsync(ENDPOINT_REFRESH_TIMEOUT_MS);
 		await settled;
 	});

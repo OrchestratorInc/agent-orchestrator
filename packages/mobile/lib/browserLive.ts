@@ -1,6 +1,7 @@
 import { ApiError, apiRequest } from "./api";
 import { authHeaders, type ServerConfig } from "./config";
-import { browserLiveURL, decodeBrowserFrame, type BrowserLiveFrame } from "./browserLiveProtocol";
+import { browserLiveURL, decodeBrowserFrame } from "./browserLiveProtocol";
+import { commandSupported, toViewState, type BrowserCapabilities, type BrowserCommand, type BrowserTransport, type BrowserTransportHandlers } from "./browserTransport";
 
 export { browserLiveURL, decodeBrowserFrame, type BrowserLiveFrame } from "./browserLiveProtocol";
 
@@ -21,10 +22,7 @@ export type BrowserLiveState = {
 export type BrowserLiveCommand =
 	| { type: "input"; payload: Record<string, unknown> }
 	| { type: "navigate"; payload: { action: "open" | "back" | "forward" | "reload" | "stop"; url?: string } }
-	| { type: "tab"; payload: { action: "new" | "select" | "close"; tabId?: string; url?: string } }
-	// Sent only to a desktop whose state lists capabilities.quality: an older
-	// daemon closes the stream on a command it does not know.
-	| { type: "quality"; payload: { quality: number; maxFps: number } };
+	| { type: "tab"; payload: { action: "new" | "select" | "close"; tabId?: string; url?: string } };
 
 /**
  * Host errors that refuse one command and leave the stream healthy: the page
@@ -43,22 +41,21 @@ const RECOVERABLE_ERRORS = new Map<string, string | null>([
 	["TAB_ID_REQUIRED", "That tab has already closed."],
 ]);
 
-type BrowserLiveHandlers = {
-	onStatus(status: "connecting" | "open" | "closed" | "error", message?: string): void;
-	onState(state: BrowserLiveState): void;
-	onFrame(frame: BrowserLiveFrame): void;
-	// Also used when an older desktop does not support browser streaming.
-	onDisabled?(): void;
-};
-
-export class BrowserLiveClient {
+/** The desktop's browser, streamed through the daemon's live socket. */
+export class LocalBrowserTransport implements BrowserTransport {
+	// The desktop accepts key and text input; the rest arrive in later releases.
+	// Quality only once its state says so: an older daemon closes the stream on
+	// a command it does not know.
+	capabilities: BrowserCapabilities = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };
 	private socket: WebSocket | null = null;
 	private closed = false;
 	private reportedError = false;
+	private handlers: BrowserTransportHandlers = { onStatus() {}, onState() {}, onFrame() {} };
 
-	constructor(private readonly config: ServerConfig, private readonly sessionID: string, private readonly handlers: BrowserLiveHandlers) {}
+	constructor(private readonly config: ServerConfig, private readonly sessionID: string) {}
 
-	connect(): void {
+	connect(handlers: BrowserTransportHandlers): void {
+		this.handlers = handlers;
 		this.closed = false;
 		this.reportedError = false;
 		this.handlers.onStatus("connecting");
@@ -98,15 +95,17 @@ export class BrowserLiveClient {
 			// OTA mobile updates can reach desktops that predate this route.
 			// Keep their selected app preview accessible without enabling streaming.
 			if (error.status === 404) {
-				this.handlers.onStatus("error", "Update the desktop app to view its browser from your phone.");
-				this.handlers.onDisabled?.();
+				const reason = "Update the desktop app to view its browser from your phone.";
+				this.handlers.onStatus("error", reason);
+				this.handlers.onDisabled?.(reason);
 			} else if (error.code === "BROWSER_REMOTE_DISABLED") {
 				this.handlers.onDisabled?.();
 			}
 		}
 	}
 
-	send(command: BrowserLiveCommand): void {
+	send(command: BrowserCommand): void {
+		if (!commandSupported(this.capabilities, command)) return;
 		if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(command));
 	}
 
@@ -119,7 +118,13 @@ export class BrowserLiveClient {
 	private async handleMessage(data: unknown): Promise<void> {
 		if (typeof data === "string") {
 			const message = JSON.parse(data) as { type?: string; payload?: BrowserLiveState; code?: string; message?: string };
-			if (message.type === "state" && message.payload) this.handlers.onState(message.payload);
+			// Newer daemons say they are there every 2 s, so a still page's
+			// silence can be told apart from a dead stream.
+			this.handlers.onAlive?.({ heartbeat: message.type === "heartbeat" });
+			if (message.type === "state" && message.payload) {
+				this.capabilities = { ...this.capabilities, quality: message.payload.capabilities?.quality === true };
+				this.handlers.onState(toViewState(message.payload));
+			}
 			if (message.type === "error") {
 				const detail = message.message ?? message.code ?? "Browser host error";
 				if (message.code && RECOVERABLE_ERRORS.has(message.code)) {
@@ -137,6 +142,7 @@ export class BrowserLiveClient {
 				: null;
 		if (buffer) {
 			const frame = decodeBrowserFrame(buffer);
+			this.handlers.onAlive?.({ heartbeat: false });
 			// Host errors can be recoverable while the WebSocket remains connected.
 			// A later valid frame proves the stream is healthy again, so remove the
 			// blocking error state without forcing the user to reconnect.

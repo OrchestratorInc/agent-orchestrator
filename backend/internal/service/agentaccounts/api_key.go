@@ -2,12 +2,12 @@ package agentaccounts
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -63,13 +63,20 @@ func (s *Service) checkKey(ctx context.Context, p domain.AgentAccountProvider, k
 	case err == nil, errors.Is(err, ports.ErrAgentAccountKeyRejected):
 		return err
 	default:
-		return fmt.Errorf("%w: %w", ports.ErrAgentAccountKeyUnchecked, err)
+		return errors.Errorf("%w: %w", ports.ErrAgentAccountKeyUnchecked, err)
 	}
 }
 
-// AddAPIKeyAccount saves key as a new account of p, named name, once the
-// provider accepts it.
-func (s *Service) AddAPIKeyAccount(ctx context.Context, p domain.AgentAccountProvider, name, key string) (AccountView, error) {
+// AddAPIKeyAccount saves key as a new account of p, named name and tinted
+// color, once the provider accepts it. An empty color takes the first free
+// one; a color another account of p uses is ErrAgentAccountColorTaken.
+func (s *Service) AddAPIKeyAccount(ctx context.Context, p domain.AgentAccountProvider, name, key, color string) (AccountView, error) {
+	if color != "" && !domain.ValidAgentAccountColor(color) {
+		return AccountView{}, ports.ErrAgentAccountColorInvalid
+	}
+	if err := s.colorFree(ctx, p, color); err != nil {
+		return AccountView{}, err
+	}
 	provider := s.providers[p]
 	approver, ok := provider.(apiKeyApprover)
 	if provider == nil || !ok || apiKeyEnv[p] == "" {
@@ -85,7 +92,7 @@ func (s *Service) AddAPIKeyAccount(ctx context.Context, p domain.AgentAccountPro
 	id := uuid.NewString()
 	home := filepath.Join(s.root, string(p), id)
 	if err := os.MkdirAll(home, 0o700); err != nil {
-		return AccountView{}, fmt.Errorf("create account folder: %w", err)
+		return AccountView{}, errors.Errorf("create account folder: %w", err)
 	}
 	keep := false
 	defer func() {
@@ -101,19 +108,97 @@ func (s *Service) AddAPIKeyAccount(ctx context.Context, p domain.AgentAccountPro
 		return AccountView{}, err
 	}
 	if err := approver.ApproveAPIKey(home, key); err != nil {
-		return AccountView{}, fmt.Errorf("approve api key: %w", err)
+		return AccountView{}, errors.Errorf("approve api key: %w", err)
 	}
 	account := domain.AgentAccount{
 		ID: id, Provider: p, Home: home, Kind: domain.AgentAccountKindAPIKey,
 		Name: cleanAPIKeyName(name), KeyHint: apiKeyHint(key), CreatedAt: s.now(),
 	}
-	if err := s.store.CreateAgentAccount(ctx, account); err != nil {
+	if err := s.createColored(ctx, &account, color); err != nil {
 		return AccountView{}, err
 	}
 	keep = true
 	s.read(ctx, account)
 	s.notifyDefaultChanged(p)
 	return s.view(ctx, id)
+}
+
+// UpdateIdentity renames an account and sets its color. A nil field is left as
+// it is; an empty name falls back to the account's email in the app, and an
+// empty color takes the first free one. A color another account of the
+// provider uses is ErrAgentAccountColorTaken.
+func (s *Service) UpdateIdentity(ctx context.Context, id string, name, color *string) (AccountView, error) {
+	if color != nil && *color != "" && !domain.ValidAgentAccountColor(*color) {
+		return AccountView{}, ports.ErrAgentAccountColorInvalid
+	}
+	if err := s.writeIdentity(ctx, id, name, color); err != nil {
+		return AccountView{}, err
+	}
+	return s.view(ctx, id)
+}
+
+// writeIdentity reads the account and writes its merged name and color under
+// identityMu, so two partial updates never write back a field the other just
+// changed. The slower view refresh runs after the lock is released.
+func (s *Service) writeIdentity(ctx context.Context, id string, name, color *string) error {
+	s.identityMu.Lock()
+	defer s.identityMu.Unlock()
+	accounts, err := s.accounts(ctx)
+	if err != nil {
+		return err
+	}
+	account, ok := accountByID(accounts, id)
+	if !ok {
+		return ports.ErrAgentAccountUnknown
+	}
+	newName, newColor := account.Name, account.Color
+	if name != nil {
+		newName = cleanAPIKeyName(*name)
+	}
+	if color != nil && *color != account.Color {
+		if newColor, err = pickColor(accounts, account.Provider, id, *color); err != nil {
+			return err
+		}
+	}
+	return s.saveIdentity(ctx, account, newName, newColor)
+}
+
+// colorFree checks a new account of p can take color before any work to add
+// it; createColored checks again as it saves.
+func (s *Service) colorFree(ctx context.Context, p domain.AgentAccountProvider, color string) error {
+	if color == "" {
+		return nil
+	}
+	accounts, err := s.accounts(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = pickColor(accounts, p, "", color)
+	return err
+}
+
+// createColored saves a new account with color, or the first free one when
+// color is empty, under identityMu so no other account takes it meanwhile.
+func (s *Service) createColored(ctx context.Context, account *domain.AgentAccount, color string) error {
+	s.identityMu.Lock()
+	defer s.identityMu.Unlock()
+	accounts, err := s.accounts(ctx)
+	if err != nil {
+		return err
+	}
+	if account.Color, err = pickColor(accounts, account.Provider, account.ID, color); err != nil {
+		return err
+	}
+	return s.store.CreateAgentAccount(ctx, *account)
+}
+
+func accountByID(accounts []domain.AgentAccount, id string) (domain.AgentAccount, bool) {
+	for _, account := range accounts {
+		if account.ID == id {
+			return account, true
+		}
+	}
+	return domain.AgentAccount{}, false
 }
 
 // ReplaceAPIKey saves key in place of an API key account's key, once the
@@ -152,7 +237,7 @@ func (s *Service) ReplaceAPIKey(ctx context.Context, accountID, key string) (Acc
 	previous, previousErr := readAPIKey(account.Home)
 	// Approving the new key first leaves the current one working if this fails.
 	if err := approver.ApproveAPIKey(account.Home, key); err != nil {
-		return AccountView{}, fmt.Errorf("approve api key: %w", err)
+		return AccountView{}, errors.Errorf("approve api key: %w", err)
 	}
 	if err := writeAPIKey(account.Home, key); err != nil {
 		return AccountView{}, err
@@ -273,19 +358,19 @@ func writeAPIKey(home, key string) error {
 	// CreateTemp makes the file readable by the user only (0600).
 	tmp, err := os.CreateTemp(home, apiKeyFile+".*")
 	if err != nil {
-		return fmt.Errorf("save api key: %w", err)
+		return errors.Errorf("save api key: %w", err)
 	}
 	// Gone after the rename; removed here only when saving failed.
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	if _, err := tmp.WriteString(key); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("save api key: %w", err)
+		return errors.Errorf("save api key: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("save api key: %w", err)
+		return errors.Errorf("save api key: %w", err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("save api key: %w", err)
+		return errors.Errorf("save api key: %w", err)
 	}
 	return nil
 }
@@ -296,7 +381,7 @@ func readAPIKey(home string) (string, error) {
 	}
 	data, err := os.ReadFile(filepath.Join(home, apiKeyFile))
 	if err != nil {
-		return "", fmt.Errorf("read api key: %w", err)
+		return "", errors.Errorf("read api key: %w", err)
 	}
 	key, err := cleanAPIKey(string(data))
 	if err != nil {

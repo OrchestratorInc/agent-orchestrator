@@ -2,12 +2,12 @@ package chat
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
@@ -76,7 +76,7 @@ func (s *Service) RollbackPreview(ctx context.Context, id domain.SessionID, turn
 		return RollbackPreview{}, err
 	}
 	if turn.ConversationID != conversation.ID {
-		return RollbackPreview{}, fmt.Errorf("%w: turn %s is not in this session's conversation",
+		return RollbackPreview{}, errors.Errorf("%w: turn %s is not in this session's conversation",
 			domain.ErrNoConversationTurn, turnID)
 	}
 	restore, unavailable, err := planFileRestore(ctx, record.Metadata.WorkspacePath, id, turnID)
@@ -96,7 +96,7 @@ func (c *Controller) restoreFiles(ctx context.Context, turnID, planID string) (f
 		return filesnapshot.Restore{}, err
 	}
 	if unavailable != "" {
-		return filesnapshot.Restore{}, fmt.Errorf("%w: %s", ErrFilesNotRestorable, unavailable)
+		return filesnapshot.Restore{}, errors.Errorf("%w: %s", ErrFilesNotRestorable, unavailable)
 	}
 	if restore.PlanID != planID {
 		return filesnapshot.Restore{}, ErrFilesChanged
@@ -105,10 +105,10 @@ func (c *Controller) restoreFiles(ctx context.Context, turnID, planID string) (f
 		return restore, nil
 	}
 	if err := restore.Save(ctx, filesnapshot.BeforeRollbackRef(c.sessionID, turnID)); err != nil {
-		return filesnapshot.Restore{}, fmt.Errorf("save files before restoring %s: %w", turnID, err)
+		return filesnapshot.Restore{}, errors.Errorf("save files before restoring %s: %w", turnID, err)
 	}
 	if err := restore.Apply(ctx); err != nil {
-		return filesnapshot.Restore{}, c.undoFileRestore(ctx, restore, fmt.Errorf("restore files for %s: %w", turnID, err))
+		return filesnapshot.Restore{}, c.undoFileRestore(ctx, restore, errors.Errorf("restore files for %s: %w", turnID, err))
 	}
 	return restore, nil
 }
@@ -136,7 +136,7 @@ func planFileRestore(ctx context.Context, workspace string, session domain.Sessi
 	case errors.Is(err, filesnapshot.ErrTooLarge):
 		return restore, "the worktree has too many or too large untracked files to restore safely", nil
 	case err != nil:
-		return restore, "", fmt.Errorf("plan file restore for %s: %w", turnID, err)
+		return restore, "", errors.Errorf("plan file restore for %s: %w", turnID, err)
 	}
 	return restore, "", nil
 }
@@ -191,7 +191,7 @@ func (c *Controller) undoFileRestore(ctx context.Context, restore filesnapshot.R
 	if err := restore.Undo(context.WithoutCancel(ctx)); err != nil {
 		c.log.Error("chat rollback: files were restored but could not be put back after a failure",
 			"session", c.sessionID, "error", err, "cause", cause)
-		return errors.Join(cause, fmt.Errorf("put restored files back: %w", err))
+		return errors.Join(cause, errors.Errorf("put restored files back: %w", err))
 	}
 	return cause
 }
