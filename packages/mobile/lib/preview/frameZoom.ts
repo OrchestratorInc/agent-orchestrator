@@ -99,6 +99,16 @@ export function clampToFrame(zoom: FrameZoom, size: FrameSize, frame: FrameRect)
 }
 
 /**
+ * The one rule every gesture ends with: the transform stays on the fitted
+ * image. At fit (scale 1 or less) the page shows whole and centred.
+ */
+export function boundToImage(zoom: FrameZoom, size: FrameSize, frame: FrameRect): FrameZoom {
+	"worklet";
+	if (zoom.scale <= 1) return unzoomed;
+	return clampToFrame(zoom, size, frame);
+}
+
+/**
  * One finger moving a zoomed view. The view moves as far as the image's edges
  * let it; what they stop is left over, for the page itself to scroll. At the
  * reading zoom a fitted desktop page exactly fills the pane's height, so an
@@ -151,16 +161,6 @@ export function readingTopCentre(size: FrameSize, frame: FrameRect, reading: num
 		x: -reading * (frame.left + frame.width / 2 - centreX),
 		y: reading * (centreY - frame.top) - centreY,
 	}, size, frame);
-}
-
-/**
- * The one rule every gesture ends with: the transform stays on the fitted
- * image. At fit (scale 1 or less) the page shows whole and centred.
- */
-export function boundToImage(zoom: FrameZoom, size: FrameSize, frame: FrameRect): FrameZoom {
-	"worklet";
-	if (zoom.scale <= 1) return unzoomed;
-	return clampToFrame(zoom, size, frame);
 }
 
 /** A pinch's transform, held to the image. */

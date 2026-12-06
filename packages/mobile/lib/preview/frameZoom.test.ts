@@ -212,3 +212,24 @@ describe("zoom and pan under any sequence of gestures", () => {
 		}
 	}, 30_000);
 });
+
+describe("worklet definition order", () => {
+	// The worklets Babel plugin turns each "worklet" function into a closure
+	// made where it is defined, so a function that calls one defined further
+	// down captures undefined and throws on device (vitest doesn't run the
+	// plugin, so only this check catches it).
+	it("defines every function before any function in this file that calls it", async () => {
+		const { readFileSync } = await import("node:fs");
+		const source = readFileSync(new URL("./frameZoom.ts", import.meta.url), "utf8");
+		const starts = [...source.matchAll(/^export function (\w+)\(/gm)].map((match) => ({ name: match[1], at: match.index ?? 0 }));
+		const names = starts.map((fn) => fn.name);
+		const late: string[] = [];
+		starts.forEach((fn, i) => {
+			const body = source.slice(fn.at + fn.name.length + 17, starts[i + 1]?.at ?? source.length);
+			for (const callee of names) {
+				if (callee !== fn.name && new RegExp(`\\b${callee}\\(`).test(body) && names.indexOf(callee) > i) late.push(`${fn.name} calls ${callee}, defined later`);
+			}
+		});
+		expect(late).toEqual([]);
+	});
+});
