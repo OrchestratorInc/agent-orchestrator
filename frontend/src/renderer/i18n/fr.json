@@ -6454,6 +6454,7 @@
 	"settings.apiKeys.editComputersLabel": "Modifier les ordinateurs de {{name}}",
 	"settings.apiKeys.computersTitle": "Ordinateurs de {{name}}",
 	"settings.apiKeys.computersDescription": "Autoriser aussi cette clé à utiliser ces ordinateurs",
+	"settings.apiKeys.computersLimit": "Vous pouvez sélectionner jusqu’à {{limit}} ordinateurs.",
 	"settings.apiKeys.computersEmpty": "Aucun ordinateur associé.",
 	"settings.apiKeys.needsFixedAddress": "Adresse fixe requise",
 	"settings.apiKeys.computersSave": "Enregistrer",

@@ -78,18 +78,42 @@ describe("ApiKeysSection", () => {
 		mocks.listServiceKeys
 			.mockResolvedValueOnce({ keys: [key({ computerIds: ["h_air"] })], computers })
 			.mockResolvedValue({ keys: [key({ computerIds: ["h_office"] })], computers });
-		mocks.setServiceKeyComputers.mockResolvedValue(undefined);
+		mocks.setServiceKeyComputers.mockRejectedValueOnce(new Error("Service unavailable")).mockResolvedValue(undefined);
 		renderSection();
 
 		expect(await screen.findByTestId("api-key")).toHaveTextContent("Computers: Air");
 		await user.click(screen.getByRole("button", { name: "Edit computers for CI deploys" }));
 		expect(screen.getByRole("checkbox", { name: "Air" })).toBeChecked();
 		expect(screen.getByRole("checkbox", { name: "Quick Mac" })).toBeDisabled();
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Service unavailable");
 		await user.click(screen.getByRole("checkbox", { name: "Air" }));
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("checkbox", { name: "Office VM" }));
 		await user.click(screen.getByRole("button", { name: "Save" }));
 		expect(mocks.setServiceKeyComputers).toHaveBeenCalledWith("org-1", "k1", { computerIds: ["h_office"] });
 		await waitFor(() => expect(screen.getByTestId("api-key")).toHaveTextContent("Computers: Office VM"));
+	});
+
+	it("keeps the selection within the API limit even if more fixed addresses are listed", async () => {
+		const user = userEvent.setup();
+		const computers = Array.from({ length: 11 }, (_, i) => ({ id: `h_${i + 1}`, name: `Computer ${i + 1}`, fixedAddress: true }));
+		mocks.listServiceKeys.mockResolvedValue({
+			keys: [key({ computerIds: [...computers.slice(0, 10).map((computer) => computer.id), "h_removed"] })],
+			computers,
+		});
+		mocks.setServiceKeyComputers.mockResolvedValue(undefined);
+		renderSection();
+
+		await user.click(await screen.findByRole("button", { name: "Edit computers for CI deploys" }));
+		const extra = screen.getByRole("checkbox", { name: "Computer 11" });
+		expect(extra).toBeDisabled();
+		expect(extra).toHaveAccessibleDescription("You can select up to 10 computers.");
+		await user.click(screen.getByRole("checkbox", { name: "Computer 1" }));
+		expect(extra).toBeEnabled();
+		await user.click(extra);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(mocks.setServiceKeyComputers).toHaveBeenCalledWith("org-1", "k1", { computerIds: computers.slice(1).map((computer) => computer.id) });
 	});
 
 	it("makes an operate key for 30 days by default and shows its secret once", async () => {

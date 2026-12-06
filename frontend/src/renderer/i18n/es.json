@@ -6454,6 +6454,7 @@
 	"settings.apiKeys.editComputersLabel": "Editar los equipos de {{name}}",
 	"settings.apiKeys.computersTitle": "Equipos de {{name}}",
 	"settings.apiKeys.computersDescription": "Permitir que esta clave use también estos equipos",
+	"settings.apiKeys.computersLimit": "Puedes seleccionar hasta {{limit}} equipos.",
 	"settings.apiKeys.computersEmpty": "No hay equipos vinculados.",
 	"settings.apiKeys.needsFixedAddress": "Necesita una dirección fija",
 	"settings.apiKeys.computersSave": "Guardar",

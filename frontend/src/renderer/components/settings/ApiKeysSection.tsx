@@ -30,6 +30,7 @@ import { SettingsSection } from "./SettingsSection";
 const serviceKeysQueryKey = ["cloud-service-keys"] as const;
 const LEVELS: CloudCpServiceKeyLevel[] = ["read", "operate", "manage"];
 const EXPIRY = ["30", "90", "365", "Never"] as const;
+const MAX_KEY_COMPUTERS = 10;
 
 export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 	const { t, i18n } = useTranslation();
@@ -188,13 +189,16 @@ function EditKeyComputersDialog({
 	const [selected, setSelected] = useState(() => new Set(apiKey.computerIds));
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
+	const fixedComputers = computers.filter((computer) => computer.fixedAddress);
+	const selectedIds = fixedComputers.filter((computer) => selected.has(computer.id)).map((computer) => computer.id);
+	const atLimit = selectedIds.length >= MAX_KEY_COMPUTERS;
+	const canSave = !busy && selectedIds.length <= MAX_KEY_COMPUTERS;
+	const limitHintId = `${listId}-limit`;
 	const save = async () => {
 		setBusy(true);
 		setError("");
 		try {
-			await client.setServiceKeyComputers(orgId, apiKey.id, {
-				computerIds: computers.filter((computer) => computer.fixedAddress && selected.has(computer.id)).map((computer) => computer.id),
-			});
+			await client.setServiceKeyComputers(orgId, apiKey.id, { computerIds: selectedIds });
 			onSaved();
 			onClose();
 		} catch (caught) {
@@ -224,38 +228,47 @@ function EditKeyComputersDialog({
 					id={listId}
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (!busy) void save();
+						if (canSave) void save();
 					}}
 				>
 					{computers.length === 0 ? <p className="text-sm text-settings-muted">{t("settings.apiKeys.computersEmpty")}</p> : null}
 					{computers.map((computer) => {
 						const id = `${listId}-${computer.id}`;
+						const checked = computer.fixedAddress && selected.has(computer.id);
+						const limited = computer.fixedAddress && !checked && atLimit;
+						const descriptionId = computer.fixedAddress ? (limited ? limitHintId : undefined) : `${id}-hint`;
 						return (
 							<div className="flex min-h-control-sm items-center gap-2" key={computer.id}>
 								<Checkbox
-									aria-describedby={computer.fixedAddress ? undefined : `${id}-hint`}
-									checked={computer.fixedAddress && selected.has(computer.id)}
-									disabled={busy || !computer.fixedAddress}
+									aria-describedby={descriptionId}
+									checked={checked}
+									disabled={busy || !computer.fixedAddress || limited}
 									id={id}
-									onCheckedChange={(checked) => setSelected((previous) => {
-										const next = new Set(previous);
-										if (checked === true) next.add(computer.id);
-										else next.delete(computer.id);
-										return next;
-									})}
+									onCheckedChange={(value) => {
+										setError("");
+										setSelected((previous) => {
+											const next = new Set(previous);
+											if (value === true) next.add(computer.id);
+											else next.delete(computer.id);
+											return next;
+										});
+									}}
 								/>
 								<Label className={computer.fixedAddress ? "min-w-0 break-words" : "min-w-0 break-words text-settings-muted"} htmlFor={id}>{computer.name}</Label>
 								{!computer.fixedAddress ? <span className="text-xs text-settings-muted" id={`${id}-hint`}>{t("settings.apiKeys.needsFixedAddress")}</span> : null}
 							</div>
 						);
 					})}
+					{atLimit && fixedComputers.length > MAX_KEY_COMPUTERS
+						? <p className="text-xs text-settings-muted" id={limitHintId}>{t("settings.apiKeys.computersLimit", { limit: MAX_KEY_COMPUTERS })}</p>
+						: null}
 					{error ? <p className="text-xs text-error" role="alert">{error}</p> : null}
 				</form>
 				<div className={settingsDialogFooterClass}>
 					<DialogClose asChild>
 						<Button disabled={busy} type="button" variant="secondary">{t("confirm.cancel")}</Button>
 					</DialogClose>
-					<Button disabled={busy} form={listId} type="submit" variant="primary">{t("settings.apiKeys.computersSave")}</Button>
+					<Button disabled={!canSave} form={listId} type="submit" variant="primary">{t("settings.apiKeys.computersSave")}</Button>
 				</div>
 			</DialogContent>
 		</Dialog>

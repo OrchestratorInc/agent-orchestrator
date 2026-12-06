@@ -6577,6 +6577,7 @@
 	"settings.apiKeys.editComputersLabel": "Изменить список компьютеров для {{name}}",
 	"settings.apiKeys.computersTitle": "Компьютеры для {{name}}",
 	"settings.apiKeys.computersDescription": "Разрешить этому ключу доступ и к этим компьютерам",
+	"settings.apiKeys.computersLimit": "Можно выбрать не более {{limit}} компьютеров.",
 	"settings.apiKeys.computersEmpty": "Нет привязанных компьютеров.",
 	"settings.apiKeys.needsFixedAddress": "Требуется постоянный адрес",
 	"settings.apiKeys.computersSave": "Сохранить",

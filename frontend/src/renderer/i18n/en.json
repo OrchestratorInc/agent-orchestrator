@@ -6247,6 +6247,7 @@
 	"settings.apiKeys.editComputersLabel": "Edit computers for {{name}}",
 	"settings.apiKeys.computersTitle": "Computers for {{name}}",
 	"settings.apiKeys.computersDescription": "Also let it use these computers",
+	"settings.apiKeys.computersLimit": "You can select up to {{limit}} computers.",
 	"settings.apiKeys.computersEmpty": "No linked computers.",
 	"settings.apiKeys.needsFixedAddress": "Needs a fixed address",
 	"settings.apiKeys.computersSave": "Save",

@@ -6267,6 +6267,7 @@
 	"settings.apiKeys.editComputersLabel": "{{name}}에서 사용할 컴퓨터 편집",
 	"settings.apiKeys.computersTitle": "{{name}}에서 사용할 컴퓨터",
 	"settings.apiKeys.computersDescription": "이 키로 다음 컴퓨터도 사용할 수 있도록 허용",
+	"settings.apiKeys.computersLimit": "컴퓨터는 최대 {{limit}}대까지 선택할 수 있습니다.",
 	"settings.apiKeys.computersEmpty": "연결된 컴퓨터가 없습니다.",
 	"settings.apiKeys.needsFixedAddress": "고정 주소가 필요합니다",
 	"settings.apiKeys.computersSave": "저장",

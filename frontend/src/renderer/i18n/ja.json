@@ -6267,6 +6267,7 @@
 	"settings.apiKeys.editComputersLabel": "{{name}} で使用できるコンピューターを編集",
 	"settings.apiKeys.computersTitle": "{{name}} で使用できるコンピューター",
 	"settings.apiKeys.computersDescription": "このキーに次のコンピューターの使用も許可する",
+	"settings.apiKeys.computersLimit": "コンピューターは最大 {{limit}} 台まで選択できます。",
 	"settings.apiKeys.computersEmpty": "リンク済みのコンピューターはありません。",
 	"settings.apiKeys.needsFixedAddress": "固定アドレスが必要",
 	"settings.apiKeys.computersSave": "保存",

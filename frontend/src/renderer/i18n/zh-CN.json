@@ -6249,6 +6249,7 @@
 	"settings.apiKeys.editComputersLabel": "编辑 {{name}} 的电脑访问权限",
 	"settings.apiKeys.computersTitle": "{{name}} 可访问的电脑",
 	"settings.apiKeys.computersDescription": "同时允许此密钥使用以下电脑",
+	"settings.apiKeys.computersLimit": "最多可以选择 {{limit}} 台电脑。",
 	"settings.apiKeys.computersEmpty": "没有已关联的电脑。",
 	"settings.apiKeys.needsFixedAddress": "需要固定地址",
 	"settings.apiKeys.computersSave": "保存",

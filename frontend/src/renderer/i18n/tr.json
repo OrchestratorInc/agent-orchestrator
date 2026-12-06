@@ -6209,6 +6209,7 @@
 	"settings.apiKeys.editComputersLabel": "{{name}} anahtarının bilgisayarlarını düzenle",
 	"settings.apiKeys.computersTitle": "{{name}} anahtarının bilgisayarları",
 	"settings.apiKeys.computersDescription": "Bu anahtara şu bilgisayarları kullanma izni de ver",
+	"settings.apiKeys.computersLimit": "En fazla {{limit}} bilgisayar seçebilirsiniz.",
 	"settings.apiKeys.computersEmpty": "Bağlı bilgisayar yok.",
 	"settings.apiKeys.needsFixedAddress": "Sabit adres gerekiyor",
 	"settings.apiKeys.computersSave": "Kaydet",
