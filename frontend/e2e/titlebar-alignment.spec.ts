@@ -163,7 +163,8 @@ for (const mode of ["chat", "tui"] as const) {
 			latestSequence: 0, oldestSequence: 0, hasMoreBefore: false, turns: [], messages: [], activities: [], settings: {},
 		} }));
 		await page.goto("/#/projects/fake-proj/sessions/motion-worker");
-		await expect(page.getByRole("tab").first()).toBeVisible();
+		// A cold renderer on CI can take several seconds to show the page, as in chat-turn-settle.
+		await expect(page.getByRole("tab").first()).toBeVisible({ timeout: 15_000 });
 		const nav = page.locator('[data-slot="titlebar-nav"]');
 		if (await nav.getByRole("button", { name: "Expand sidebar", exact: true }).count()) {
 			await nav.getByRole("button", { name: "Expand sidebar", exact: true }).click();
