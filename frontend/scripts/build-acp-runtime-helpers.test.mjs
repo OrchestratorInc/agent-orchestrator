@@ -21,7 +21,7 @@ import {
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
 	patchClaudeHibernationCheck,
-	patchClaudeMcpSignIn,
+	patchClaudeMcpServers,
 	patchClaudeBackgroundTasks,
 	patchClaudeCompactionStatus,
 	patchClaudeRetryDetails,
@@ -532,15 +532,15 @@ describe("patchClaudeBackgroundTasks output", () => {
 	});
 });
 
-describe("patchClaudeMcpSignIn", () => {
+describe("patchClaudeMcpServers", () => {
 	const marker = "connection.onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params));";
 
 	it("returns Claude's sign-in page and reports the servers once it connects", async () => {
 		vi.useFakeTimers();
 		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
 		writeFileSync(adapterPath, marker);
-		expect(patchClaudeMcpSignIn(adapterPath)).toBe(true);
-		expect(patchClaudeMcpSignIn(adapterPath)).toBe(false);
+		expect(patchClaudeMcpServers(adapterPath)).toBe(true);
+		expect(patchClaudeMcpServers(adapterPath)).toBe(false);
 		const handlers = new Map();
 		const connection = { onRequest: (method, parser, handler) => {
 			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
@@ -592,10 +592,42 @@ describe("patchClaudeMcpSignIn", () => {
 		vi.useRealTimers();
 	});
 
+	it("turns a server off through Claude and reports the servers it now has", async () => {
+		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
+		writeFileSync(adapterPath, marker);
+		patchClaudeMcpServers(adapterPath);
+		const handlers = new Map();
+		const connection = { onRequest: (method, parser, handler) => {
+			handlers.set(method, (ctx) => handler({ params: parser.parse(ctx.params) }));
+			return connection;
+		} };
+		const query = {
+			toggleMcpServer: vi.fn(async () => {}),
+			mcpServerStatus: vi.fn(async () => [{ name: "tracker", status: "disabled", scope: "user" }]),
+		};
+		const notifications = [];
+		const agent = {
+			sessions: { native: { query } },
+			client: { extNotification: async (method, params) => { notifications.push({ method, params }); } },
+		};
+		new Function("connection", "agent", "GOAL_CONTROL_METHOD", "parseGoalRequest", "RequestError", readFileSync(adapterPath, "utf8"))(
+			connection, agent, "goal", params => params, { invalidParams: (_, message) => new Error(message) },
+		);
+		const toggle = handlers.get("_ao/session/mcp_toggle");
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: false } })).resolves.toEqual({});
+		expect(query.toggleMcpServer).toHaveBeenCalledWith("tracker", false);
+		expect(notifications).toEqual([{ method: "_ao/session/mcp_servers", params: { sessionId: "native", mcp_servers: [{ name: "tracker", status: "disabled" }] } }]);
+		query.mcpServerStatus.mockRejectedValueOnce(new Error("status unavailable"));
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: true } })).resolves.toEqual({});
+		expect(notifications).toHaveLength(1);
+		await expect(toggle({ params: { sessionId: "native", server: "tracker", enabled: "no" } })).rejects.toThrow("Name the server");
+		await expect(toggle({ params: { sessionId: "missing", server: "tracker", enabled: true } })).rejects.toThrow("Live Claude session unavailable.");
+	});
+
 	it("fails packaging if the pinned extension registration changes", () => {
 		const adapterPath = join(temporaryDirectory(), "acp-agent.js");
 		writeFileSync(adapterPath, "connection.connect(stream);");
-		expect(() => patchClaudeMcpSignIn(adapterPath)).toThrow("MCP sign-in patch");
+		expect(() => patchClaudeMcpServers(adapterPath)).toThrow("MCP server patch");
 	});
 });
 

@@ -278,7 +278,8 @@ func TestCatalogToolsAreListedWithValidSchemas(t *testing.T) {
 
 func TestReadToolCallsItsRouteAndTrimsTheAnswer(t *testing.T) {
 	daemon := startFakeDaemon(t, map[string]func() (int, string){
-		"GET /api/v1/sessions": fixed(200, `{"total":1,"sessions":[{"id":"ao-2","status":"working","activity":{"state":"active"},"artifactFiles":["big"],"provisionSteps":[1,2]}]}`),
+		"GET /api/v1/sessions": fixed(200, `{"total":2,"sessions":[{"id":"ao-2","status":"working","activity":{"state":"active"},"artifactFiles":["big"],"provisionSteps":[1,2]},`+
+			`{"id":"ao-3","status":"idle","activity":{"state":"idle"},"lastTurnError":"Insufficient balance"}]}`),
 	})
 	text, isError := callTool(t, "session_list", map[string]any{"projectId": "proj", "active": true})
 	if isError {
@@ -287,7 +288,8 @@ func TestReadToolCallsItsRouteAndTrimsTheAnswer(t *testing.T) {
 	if got := daemon.last(t, "GET", "/api/v1/sessions").query; got != "active=true&limit=50&project=proj" {
 		t.Errorf("query = %q", got)
 	}
-	if strings.Contains(text, "artifactFiles") || !strings.Contains(text, `"activity":"active"`) || !strings.Contains(text, `"id":"ao-2"`) {
+	if strings.Contains(text, "artifactFiles") || !strings.Contains(text, `"activity":"active"`) || !strings.Contains(text, `"id":"ao-2"`) ||
+		!strings.Contains(text, `"lastTurnError":"Insufficient balance"`) {
 		t.Errorf("answer = %s", text)
 	}
 	if len(daemon.seen()) != 1 {
