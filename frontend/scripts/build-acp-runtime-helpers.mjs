@@ -611,6 +611,84 @@ export function patchClaudeBackgroundTasks(adapterPath) {
 	return true;
 }
 
+async function aoWatchMcpSignIn(client, sessionId, session, query, server) {
+	const deadline = Date.now() + 600000;
+	const report = servers => client.extNotification("_ao/session/mcp_servers", {
+		sessionId,
+		mcp_servers: servers.map(({ name, status, error, failureReason }) => ({ name, status, error, failureReason })),
+	}).catch(() => {});
+	const others = statuses => statuses.filter(item => item.name !== server);
+	const waiting = statuses => ["needs-auth", "pending"].includes(statuses.find(item => item.name === server)?.status);
+	const live = () => !session.queryClosed && session.query === query;
+	let statuses;
+	try {
+		statuses = await query.mcpServerStatus();
+	} catch {
+		return;
+	}
+	if (!waiting(statuses)) {
+		await report(statuses);
+		return;
+	}
+	await report([...others(statuses), { name: server, status: "pending" }]);
+	let error = "The sign-in timed out. Start again.";
+	while (Date.now() < deadline && live()) {
+		await new Promise(resolve => setTimeout(resolve, 1000));
+		try {
+			statuses = await query.mcpServerStatus();
+		} catch {
+			error = "Could not check the sign-in. Start again.";
+			break;
+		}
+		if (waiting(statuses)) continue;
+		await report(statuses);
+		return;
+	}
+	if (!live()) return;
+	await report([...others(statuses), { name: server, status: "needs-auth", error, failureReason: "signInFailed" }]);
+}
+
+export function patchClaudeMcpServers(adapterPath) {
+	const source = readFileSync(adapterPath, "utf8");
+	const method = '"_ao/session/mcp_sign_in"';
+	if (source.includes(method)) return false;
+	const marker = ".onRequest(GOAL_CONTROL_METHOD, { parse: parseGoalRequest }, (ctx) => agent.goal(ctx.params))";
+	if (!source.includes(marker)) {
+		throw new Error("claude-agent-acp no longer matches AO's MCP server patch");
+	}
+	const registration = `.onRequest(${method}, { parse: params => params }, async (ctx) => {
+            const id = ctx.params?.sessionId;
+            const server = ctx.params?.server;
+            const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
+            if (!session || session.queryClosed) throw RequestError.invalidParams(undefined, "Live Claude session unavailable.");
+            if (typeof server !== "string" || !server) throw RequestError.invalidParams(undefined, "Name the server to sign in to.");
+            const query = session.query;
+            const login = await query.mcpAuthenticate(server);
+            void aoWatchMcpSignIn(agent.client, id, session, query, server);
+            if (!login.requiresUserAction || !login.authUrl) return { authorizationUrl: "" };
+            return { authorizationUrl: login.authUrl };
+        })
+        .onRequest("_ao/session/mcp_toggle", { parse: params => params }, async (ctx) => {
+            const id = ctx.params?.sessionId;
+            const server = ctx.params?.server;
+            const enabled = ctx.params?.enabled;
+            const session = typeof id === "string" && Object.hasOwn(agent.sessions, id) ? agent.sessions[id] : undefined;
+            if (!session || session.queryClosed) throw RequestError.invalidParams(undefined, "Live Claude session unavailable.");
+            if (typeof server !== "string" || !server || typeof enabled !== "boolean") throw RequestError.invalidParams(undefined, "Name the server and whether to turn it on.");
+            await session.query.toggleMcpServer(server, enabled);
+            let statuses;
+            try { statuses = await session.query.mcpServerStatus(); } catch { return {}; }
+            await agent.client.extNotification("_ao/session/mcp_servers", {
+                sessionId: id,
+                mcp_servers: statuses.map(({ name, status, error }) => ({ name, status, error })),
+            }).catch(() => {});
+            return {};
+        })
+        `;
+	writeFileSync(adapterPath, `${aoWatchMcpSignIn}\n${source.replace(marker, registration + marker)}`);
+	return true;
+}
+
 // Reuse the pinned bridge's native task registry. Ending its process loses the
 // task monitor even when a background shell's process group survives. Claude
 // Code also starts cycles on its own after an AO turn, for example to answer a

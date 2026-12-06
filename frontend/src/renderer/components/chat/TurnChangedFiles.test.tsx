@@ -634,7 +634,8 @@ describe("ActivityRow command labels", () => {
 			/>,
 		);
 		expect(screen.getByText("Read 2 files")).toBeInTheDocument();
-		expect(screen.getByText("SKILL.md, SKILL.md")).toBeInTheDocument();
+		// Each file the step read is its own chip.
+		expect(screen.getAllByText("SKILL.md")).toHaveLength(2);
 		expect(screen.queryByText(/sed -n/)).not.toBeInTheDocument();
 	});
 

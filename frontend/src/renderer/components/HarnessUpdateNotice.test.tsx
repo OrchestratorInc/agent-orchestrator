@@ -723,6 +723,24 @@ describe("harness updates while sessions run", () => {
 		expect(screen.queryByText(/Waiting for s1/)).toBeNull();
 	});
 
+	it("shows a running update's progress and how long it has run", async () => {
+		jobs = [{ target: "claude-code", status: "installing", startedAt: new Date(Date.now() - 125_000).toISOString(), progress: { phase: "downloading", percent: 45 } }];
+		mountNotice();
+		const bar = await screen.findByRole("progressbar", { name: "Claude Code update progress" });
+		expect(bar).toHaveAttribute("aria-valuenow", "45");
+		expect(screen.getByText("Downloading 45%")).toBeInTheDocument();
+		expect(screen.getByText("2m so far")).toBeInTheDocument();
+	});
+
+	it("sweeps the bar when the installer states no percentage", async () => {
+		jobs = [{ target: "claude-code", status: "running", startedAt: new Date(Date.now() - 9_000).toISOString() }];
+		mountNotice();
+		const bar = await screen.findByRole("progressbar", { name: "Claude Code update progress" });
+		expect(bar).not.toHaveAttribute("aria-valuenow");
+		expect(screen.getByText("Downloading…")).toBeInTheDocument();
+		expect(screen.getByText("9s so far")).toBeInTheDocument();
+	});
+
 	it("keeps a finished update busy until its advisory has refreshed", async () => {
 		const refresh = deferred<void>();
 		const post = vi.mocked(apiClient.POST);

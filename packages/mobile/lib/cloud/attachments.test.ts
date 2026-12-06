@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { cloudConversationSnapshot } from "./conversation";
 import { createCloudClient } from "./client";
-import { attachmentSizeLabel, cloudAttachmentLimit, cloudAttachmentName, hexDigest, uploadCloudFile } from "./attachments";
+import { attachmentSizeLabel, cloudAttachmentLimit, cloudAttachmentName, hexDigest, sessionAttachmentLimit, uploadCloudFile } from "./attachments";
 import type { CloudClientEvent, CloudSession } from "./types";
 
 const session: CloudSession = {
@@ -12,6 +12,20 @@ const session: CloudSession = {
 const event = (sequence: number, type: string, payload: Record<string, unknown>): CloudClientEvent => ({ sessionId: "s1", sequence, type, payload, createdAt: "2026-11-05T00:00:00Z" });
 
 describe("cloud attachments", () => {
+	// A member opening a session in organization B while the phone works in A
+	// was held to A's plan: no files where B takes them, or files B refuses.
+	it("follow the plan of the organization the session lives in", () => {
+		const offering = (maxAttachmentBytes?: number) => ({ providers: [], defaultProvider: "", billingMode: "off" as const, kind: "b2b" as const, features: [], ...(maxAttachmentBytes ? { maxAttachmentBytes } : {}) });
+		const a = { id: "a", offering: offering() };
+		const b = { id: "b", offering: offering(10 << 20) };
+		expect(sessionAttachmentLimit({ shared: false, orgId: "b", activeOrg: a, organizations: [a, b] })).toBe(10 << 20);
+		expect(sessionAttachmentLimit({ shared: false, orgId: "a", activeOrg: { id: "a", offering: offering(5 << 20) }, organizations: [a, b] })).toBe(5 << 20);
+		expect(sessionAttachmentLimit({ shared: false, orgId: "a", activeOrg: b, organizations: [a, b] })).toBeUndefined();
+		// Someone else's plan, which the person can't read: no files.
+		expect(sessionAttachmentLimit({ shared: true, orgId: "b", activeOrg: a, organizations: [a, b] })).toBeUndefined();
+		expect(sessionAttachmentLimit({ shared: false, orgId: "c", activeOrg: a, organizations: [a, b] })).toBeUndefined();
+	});
+
 	it("are offered only where the organization's control plane takes them", () => {
 		expect(cloudAttachmentLimit({ offering: { providers: [], defaultProvider: "", billingMode: "off", kind: "b2b", features: ["attachments"], maxAttachmentBytes: 25 << 20 } })).toBe(25 << 20);
 		expect(cloudAttachmentLimit({ offering: { providers: [], defaultProvider: "", billingMode: "off", kind: "b2b", features: [] } })).toBeUndefined();
