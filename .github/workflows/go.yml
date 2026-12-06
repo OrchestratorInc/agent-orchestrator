@@ -94,6 +94,9 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
+      - name: Test workspace path classification
+        run: go test -race -count=1 -v -run '^TestResolveWorkspacePathClassifiesPaths$' ./internal/service/session
+
       # Scoped to teardown and kill by name rather than running these packages
       # whole: running them on Windows for the first time surfaced ten
       # pre-existing failures (agent switching, handoff artifacts, spawn PATH
@@ -110,9 +113,6 @@ jobs:
 
       - name: Test workspace teardown and session kill
         run: go test -race -count=1 -v -run 'Destroy|Discard|Sweep|Kill|RunPostCreate|TaskNaming|RenameTaskBranch' ./internal/adapters/workspace/... ./internal/session_manager/
-
-      - name: Test workspace path classification
-        run: go test -race -count=1 -v -run '^TestResolveWorkspacePathClassifiesPaths$' ./internal/service/session
 
       - name: Test Windows Chat environment precedence
         run: go test -race -count=1 ./internal/adapters/chatdriver/processenv/ ./internal/agentlaunch/
