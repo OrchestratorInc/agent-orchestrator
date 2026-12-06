@@ -1344,7 +1344,13 @@ export function createReplSessionManager(
 
     const approvalCheck = async (request: ApprovalRequest) => {
       const activeRun = managed.activeRun;
-      if (!activeRun?.requestApproval) {
+      // The engine drops sandbox calls made outside a run, but a call already
+      // in progress when its run timed out or was cancelled can still get
+      // here: nobody can answer for it, so refuse.
+      if (!activeRun) {
+        return { approved: false, reason: "no active run" };
+      }
+      if (!activeRun.requestApproval) {
         return { approved: true };
       }
       const base: BrowserRuntimeApprovalCheckRequest = {

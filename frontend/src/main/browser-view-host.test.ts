@@ -40,7 +40,19 @@ const hasBrowserEngine = isBrowserEngineAvailable();
 // Lets engine-free tests stand in for a browser_run: with `fakeRun` on, a run
 // fits the active tab (or, with reset, releases every tab) through the same
 // dependencies the host hands the real REPL session manager.
-const replTestHooks = vi.hoisted(() => ({ fakeRun: false }));
+const replTestHooks = vi.hoisted(() => ({ fakeRun: false, replOptions: [] as unknown[] }));
+
+// Records the options each REPL session is built with (e.g. its approvalCheck).
+vi.mock("@ao/browser-engine-optional/repl", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@ao/browser-engine-optional/repl")>();
+	class CapturingBrowserReplSession extends actual.BrowserReplSession {
+		constructor(options: ConstructorParameters<typeof actual.BrowserReplSession>[0]) {
+			replTestHooks.replOptions.push(options);
+			super(options);
+		}
+	}
+	return { ...actual, BrowserReplSession: CapturingBrowserReplSession };
+});
 
 vi.mock("./browser-host/repl-sessions", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("./browser-host/repl-sessions")>();
@@ -9867,6 +9879,59 @@ describe("browser view host REPL runner (action: run)", () => {
 					(payload as { error?: string } | undefined)?.error === "Unsupported browser URL",
 			);
 			expect(mainErrors.length).toBeGreaterThanOrEqual(1);
+		} finally {
+			await host.dispose();
+		}
+	});
+
+	it.runIf(hasBrowserEngine)("denies approval checks that arrive after their run ended, and keeps them working during a run", async () => {
+		type ApprovalCheck = (request: Record<string, unknown>) => Promise<{ approved: boolean; reason?: string }>;
+		const request = { category: "dom", action: "locator.click", url: "https://shop.example.test/checkout" };
+		let check: ApprovalCheck | undefined;
+		let duringRun: { approved: boolean; reason?: string } | undefined;
+		const { host } = setupReplHost({
+			debuggerCommand: async (method, params) => {
+				if (method === "Runtime.evaluate" && String(params?.expression ?? "").includes("trigger-approval")) {
+					duringRun = await check!(request);
+					return { result: { value: "checked" } };
+				}
+				return undefined;
+			},
+		});
+		try {
+			replTestHooks.replOptions.length = 0;
+			const requestApproval = vi.fn(async () => ({ approved: true }));
+			const first = (await host.execute("repl-late-approval", "run", { code: "console.log(1)" }, undefined, {
+				requestApproval,
+			})) as { ok: boolean; output: string };
+			expect(first.ok, first.output).toBe(true);
+			check = (replTestHooks.replOptions.at(-1) as { approvalCheck?: ApprovalCheck }).approvalCheck;
+			expect(check).toBeTypeOf("function");
+
+			// After the run ended (e.g. a call still in progress when its run timed out): refused,
+			// and the finished run's approval channel is not asked.
+			await expect(check!(request)).resolves.toEqual({ approved: false, reason: "no active run" });
+			expect(requestApproval).not.toHaveBeenCalled();
+
+			// During a run with an approval channel, the check is forwarded to it.
+			const withChannel = (await host.execute(
+				"repl-late-approval",
+				"run",
+				{ code: 'await page.evaluate("trigger-approval"); console.log("ok");' },
+				undefined,
+				{ requestApproval },
+			)) as { ok: boolean; output: string };
+			expect(withChannel.ok, withChannel.output).toBe(true);
+			expect(requestApproval).toHaveBeenCalledOnce();
+			expect(duringRun).toMatchObject({ approved: true });
+
+			// During a run without an approval channel, behaviour is unchanged (approved).
+			duringRun = undefined;
+			const withoutChannel = (await host.execute("repl-late-approval", "run", {
+				code: 'await page.evaluate("trigger-approval"); console.log("ok");',
+			})) as { ok: boolean; output: string };
+			expect(withoutChannel.ok, withoutChannel.output).toBe(true);
+			expect(duringRun).toEqual({ approved: true });
 		} finally {
 			await host.dispose();
 		}
