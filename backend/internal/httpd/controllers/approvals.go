@@ -23,6 +23,7 @@ type ApprovalService interface {
 	Pending() []approval.Pending
 	Subscribe() (<-chan approval.Event, func())
 	Decide(id string, decision approval.Decision) error
+	DecideLoginSaved(id, itemID string) error
 	Audit(limit int) ([]approval.AuditEntry, error)
 	SessionMode(sessionID string) approval.Mode
 	SetSessionMode(sessionID string, mode approval.Mode) error
@@ -102,7 +103,12 @@ func (c *ApprovalsController) decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := chi.URLParam(r, "id")
-	err := c.Svc.Decide(id, approval.Decision(in.Decision))
+	var err error
+	if in.Decision == string(approval.DecisionLoginSaved) && in.ItemID != "" {
+		err = c.Svc.DecideLoginSaved(id, in.ItemID)
+	} else {
+		err = c.Svc.Decide(id, approval.Decision(in.Decision))
+	}
 	switch {
 	case errors.Is(err, approval.ErrInvalidDecision):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_DECISION", err.Error(), nil)

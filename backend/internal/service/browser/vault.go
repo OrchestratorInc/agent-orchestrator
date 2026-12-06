@@ -64,13 +64,14 @@ func (s *Service) credentialPreflight(
 	if err != nil {
 		return nil, nil, err
 	}
-	// The user saved a login for this origin from the login request just now,
-	// for this fill: asking again whether to use it would be a second prompt
-	// for one decision. Any other origin (the page moved meanwhile) still asks.
-	consentedOrigin := ""
+	// The user saved a login from the login request just now, for this fill:
+	// asking again whether to use it would be a second prompt for one
+	// decision. Only that exact item on that origin skips the prompt; any
+	// other item, or a page that moved, still asks.
+	consentedOrigin, consentedItem := "", ""
 	if description.Item == nil && len(description.Candidates) == 0 {
 		missing := description
-		answer, err := s.requestMissingLogin(ctx, session, missing)
+		answer, savedItem, err := s.requestMissingLogin(ctx, session, missing)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -86,14 +87,14 @@ func (s *Service) credentialPreflight(
 		if description.Item == nil && len(description.Candidates) == 0 {
 			return nil, nil, apierr.Invalid("BROWSER_VAULT_NO_MATCH", fmt.Sprintf("The login the user saved for %s does not match this page now (it may have navigated). Ask the user how to proceed.", missing.Origin), nil)
 		}
-		consentedOrigin = missing.Origin
+		consentedOrigin, consentedItem = missing.Origin, savedItem
 	}
 	if description.Item == nil {
 		return nil, &browserruntime.Result{RequestID: requestID, Value: map[string]interface{}{
 			"filled": []interface{}{}, "origin": description.Origin, "candidates": description.Candidates,
 		}}, nil
 	}
-	if consentedOrigin != "" && description.Origin == consentedOrigin {
+	if consentedItem != "" && description.Origin == consentedOrigin && description.Item.ID == consentedItem {
 		stamped["approvedOrigin"] = description.Origin
 		stamped["itemId"] = description.Item.ID
 		return stamped, nil, nil
@@ -162,13 +163,14 @@ func describeCredential(ctx context.Context, session domain.Session, rt runtime,
 // requestMissingLogin asks the user for a login the vault does not have for
 // the page. The prompt saves it straight into the desktop vault, or lets the
 // user sign in in the Browser panel; the daemon and the agent only learn
-// which. It returns DecisionLoginSaved or DecisionSignedIn, or the error the
-// agent gets when the user declines or does not answer in time.
-func (s *Service) requestMissingLogin(ctx context.Context, session domain.Session, description vaultDescription) (approval.Decision, error) {
+// which, and for a save the id of the item saved. It returns
+// DecisionLoginSaved or DecisionSignedIn, or the error the agent gets when the
+// user declines or does not answer in time.
+func (s *Service) requestMissingLogin(ctx context.Context, session domain.Session, description vaultDescription) (approval.Decision, string, error) {
 	origin := description.Origin
 	noLogin := apierr.Invalid("BROWSER_VAULT_NO_MATCH", "No saved credential matches this page", nil)
 	if origin == "" {
-		return "", noLogin
+		return "", "", noLogin
 	}
 	outcome, err := s.approvals.Request(ctx, approval.Request{
 		Kind:      approval.KindLoginRequest,
@@ -184,15 +186,15 @@ func (s *Service) requestMissingLogin(ctx context.Context, session domain.Sessio
 		Timeout:   s.approvalTimeout,
 	})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	switch outcome.Decision {
 	case approval.DecisionLoginSaved, approval.DecisionSignedIn:
-		return outcome.Decision, nil
+		return outcome.Decision, outcome.ItemID, nil
 	case approval.DecisionTimeout:
-		return "", apierr.Invalid("BROWSER_VAULT_NO_MATCH", fmt.Sprintf("No saved credential for %s, and the user did not provide one within %s. Ask the user how to proceed.", origin, s.approvalTimeout), nil)
+		return "", "", apierr.Invalid("BROWSER_VAULT_NO_MATCH", fmt.Sprintf("No saved credential for %s, and the user did not provide one within %s. Ask the user how to proceed.", origin, s.approvalTimeout), nil)
 	default:
-		return "", apierr.Invalid("BROWSER_VAULT_NO_MATCH", fmt.Sprintf("No saved credential for %s, and the user declined to provide one. Do not retry; ask the user how to proceed.", origin), nil)
+		return "", "", apierr.Invalid("BROWSER_VAULT_NO_MATCH", fmt.Sprintf("No saved credential for %s, and the user declined to provide one. Do not retry; ask the user how to proceed.", origin), nil)
 	}
 }
 

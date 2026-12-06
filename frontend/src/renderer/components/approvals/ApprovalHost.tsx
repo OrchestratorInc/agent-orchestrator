@@ -23,12 +23,12 @@ function useDecide(request: PendingApproval | undefined) {
 	const queryClient = useQueryClient();
 	const [busyId, setBusyId] = useState<string>();
 	const [error, setError] = useState<{ id: string; message: string }>();
-	const decide = async (decision: ApprovalDecision) => {
+	const decide = async (decision: ApprovalDecision, itemId?: string) => {
 		if (!request || busyId) return;
 		setBusyId(request.id);
 		setError(undefined);
 		try {
-			await decideApproval(request.id, decision, queryClient, request.hostId);
+			await decideApproval(request.id, decision, queryClient, request.hostId, ...(itemId ? [itemId] : []));
 		} catch (reason) {
 			setError({ id: request.id, message: reason instanceof Error ? reason.message : String(reason) });
 		} finally {
@@ -159,7 +159,13 @@ function GlobalApprovalCardContent() {
 				error={error}
 				sessionLabel={title || request.sessionId}
 				provider={provider}
-				onOpenSession={() => navigateToSession(projectId, request.sessionId, request.hostId)}
+				onOpenSession={() => {
+					// Global Settings hides the routed session; a login request is
+					// answered in its session's form, so it must be visible.
+					const ui = useUiStore.getState();
+					if (ui.settingsModal?.scope === "global") ui.closeSettings();
+					navigateToSession(projectId, request.sessionId, request.hostId);
+				}}
 				more={elsewhere.length - 1}
 			/>
 		</div>

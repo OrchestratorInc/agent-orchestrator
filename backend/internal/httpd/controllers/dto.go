@@ -5539,6 +5539,7 @@ type ApprovalIDParam struct {
 // ApprovalDecisionRequest is the user's answer to an approval request.
 type ApprovalDecisionRequest struct {
 	Decision string `json:"decision" enum:"allow-once,allow-site,deny,login-saved,signed-in" required:"true" description:"login-saved and signed-in answer only a login request (kind credential-request)."`
+	ItemID   string `json:"itemId,omitempty" description:"With login-saved, the vault item the user saved; the fill then uses only that item without asking again."`
 }
 
 // ApprovalDecisionResponse confirms how a request ended.

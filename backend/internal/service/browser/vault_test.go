@@ -364,8 +364,11 @@ func describedNothingSaved() map[string]interface{} {
 	}
 }
 
+// savedAs is the login-saved answer naming the vault item the user saved.
+const savedAs = approval.DecisionLoginSaved + ":"
+
 // answerEach decides the next len(decisions) prompts in order and returns
-// what each asked.
+// what each asked. "login-saved:<item>" answers with that saved item.
 func answerEach(t *testing.T, gate *approval.Gate, decisions ...approval.Decision) <-chan approval.Pending {
 	t.Helper()
 	events, stop := gate.Subscribe()
@@ -376,7 +379,11 @@ func answerEach(t *testing.T, gate *approval.Gate, decisions ...approval.Decisio
 		for ev := range events {
 			if ev.Type == approval.EventRequested && ev.Pending != nil {
 				asked <- *ev.Pending
-				_ = gate.Decide(ev.Pending.ID, decisions[next])
+				if item, ok := strings.CutPrefix(string(decisions[next]), string(savedAs)); ok {
+					_ = gate.DecideLoginSaved(ev.Pending.ID, item)
+				} else {
+					_ = gate.Decide(ev.Pending.ID, decisions[next])
+				}
 				if next++; next == len(decisions) {
 					return
 				}
@@ -389,7 +396,7 @@ func answerEach(t *testing.T, gate *approval.Gate, decisions ...approval.Decisio
 func TestMissingLoginAsksTheUserAndFillsTheLoginTheySaved(t *testing.T) {
 	rt := &vaultRuntime{describe: describedNothingSaved(), then: describedDemo()}
 	svc, gate, token := gatedVaultService(t, rt)
-	asked := answerEach(t, gate, approval.DecisionLoginSaved)
+	asked := answerEach(t, gate, savedAs+"i1")
 	if _, _, err := svc.Execute(context.Background(), "s1", token, "login", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +422,7 @@ func TestMissingLoginStillAsksWhenThePageMovedAfterTheSave(t *testing.T) {
 	moved["origin"] = "https://other.example.test"
 	rt := &vaultRuntime{describe: describedNothingSaved(), then: moved}
 	svc, gate, token := gatedVaultService(t, rt)
-	asked := answerEach(t, gate, approval.DecisionLoginSaved, approval.DecisionDeny)
+	asked := answerEach(t, gate, savedAs+"i1", approval.DecisionDeny)
 	_, _, err := svc.Execute(context.Background(), "s1", token, "login", nil)
 	if apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
 		t.Fatalf("err = %v", err)
@@ -453,6 +460,29 @@ func TestMissingLoginAnswers(t *testing.T) {
 		// Nothing is filled either way.
 		if got := strings.Join(rt.calls, ","); got != "vault-describe" {
 			t.Fatalf("%s: calls = %s", tc.decision, got)
+		}
+	}
+}
+
+// The shortcut is bound to the item the user saved: if a different login is
+// the one that matches now (the saved one was removed, another remains), the
+// usual saved-login approval asks before it is filled. A login-saved answer
+// that names no item never skips that approval either.
+func TestMissingLoginAsksAgainForAnItemTheUserDidNotSave(t *testing.T) {
+	for _, saved := range []approval.Decision{savedAs + "some-other-item", approval.DecisionLoginSaved} {
+		rt := &vaultRuntime{describe: describedNothingSaved(), then: describedDemo()}
+		svc, gate, token := gatedVaultService(t, rt)
+		asked := answerEach(t, gate, saved, approval.DecisionDeny)
+		_, _, err := svc.Execute(context.Background(), "s1", token, "login", nil)
+		if apiErrorCode(err) != "BROWSER_ACTION_DENIED" {
+			t.Fatalf("%s: err = %v", saved, err)
+		}
+		<-asked
+		if second := <-asked; second.Kind != approval.KindSavedLogin {
+			t.Fatalf("%s: second prompt = %+v", saved, second.Request)
+		}
+		if got := strings.Join(rt.calls, ","); got != "vault-describe,vault-describe" {
+			t.Fatalf("%s: calls = %s", saved, got)
 		}
 	}
 }

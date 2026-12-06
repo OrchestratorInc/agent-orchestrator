@@ -7629,6 +7629,8 @@ export interface components {
              * @enum {string}
              */
             decision: "allow-once" | "allow-site" | "deny" | "login-saved" | "signed-in";
+            /** @description With login-saved, the vault item the user saved; the fill then uses only that item without asking again. */
+            itemId?: string;
         };
         ApprovalDecisionResponse: {
             /** @enum {string} */

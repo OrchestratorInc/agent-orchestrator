@@ -53,7 +53,7 @@ export function LoginRequestCard({
 	more = 0,
 }: {
 	request: PendingApproval;
-	onDecide: (decision: ApprovalDecision) => void;
+	onDecide: (decision: ApprovalDecision, itemId?: string) => void;
 	busy?: boolean;
 	error?: string;
 	/** Further requests queued behind this one. */
@@ -69,6 +69,9 @@ export function LoginRequestCard({
 	const [password, setPassword] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState<string>();
+	// The vault item saved for this request. If sending the decision fails,
+	// the retry sends only the decision, so the vault never gets a duplicate.
+	const [savedId, setSavedId] = useState<string>();
 	const setInspectorView = useUiStore((state) => state.setInspectorView);
 	const setInspectorOpen = useUiStore((state) => state.setInspectorOpen);
 	const origin = request.origin || originOf(request.url);
@@ -110,11 +113,17 @@ export function LoginRequestCard({
 
 	const save = async (event: FormEvent) => {
 		event.preventDefault();
-		if (!vault || !username || !password || pending) return;
+		if (pending) return;
+		if (savedId) {
+			onDecide("login-saved", savedId);
+			return;
+		}
+		// A username is optional: some sites sign in with a password alone.
+		if (!vault || !password) return;
 		setSaving(true);
 		setSaveError(undefined);
 		try {
-			await vault.save({
+			const saved = await vault.save({
 				origins: [origin],
 				username,
 				password,
@@ -122,8 +131,9 @@ export function LoginRequestCard({
 				// only logins every project may use.
 				allowedProjects: request.projectId ? [request.projectId] : [],
 			});
+			setSavedId(saved.id);
 			setPassword("");
-			onDecide("login-saved");
+			onDecide("login-saved", saved.id);
 		} catch (reason) {
 			setSaveError(vaultError(reason, t("approvals.loginRequest.saveFailed")));
 		} finally {
@@ -170,7 +180,7 @@ export function LoginRequestCard({
 							autoComplete="off"
 							spellCheck={false}
 							value={username}
-							disabled={pending}
+							disabled={pending || Boolean(savedId)}
 							onChange={(event) => setUsername(event.target.value)}
 						/>
 					</div>
@@ -181,7 +191,7 @@ export function LoginRequestCard({
 							type="password"
 							autoComplete="off"
 							value={password}
-							disabled={pending}
+							disabled={pending || Boolean(savedId)}
 							onChange={(event) => setPassword(event.target.value)}
 						/>
 					</div>
@@ -193,10 +203,10 @@ export function LoginRequestCard({
 					<div className="flex flex-wrap items-center gap-1.5">
 						<Countdown expiresAt={request.expiresAt} now={now} more={more} />
 						<span className="flex-1" />
-						<Button type="button" variant="secondary" size="sm" shape="pill" disabled={pending} onClick={back}>
+						<Button type="button" variant="secondary" size="sm" shape="pill" disabled={pending || Boolean(savedId)} onClick={back}>
 							{t("approvals.loginRequest.back")}
 						</Button>
-						<Button type="submit" variant="primary" size="sm" shape="pill" disabled={pending || !username || !password}>
+						<Button type="submit" variant="primary" size="sm" shape="pill" disabled={pending || (!savedId && !password)}>
 							{t("approvals.loginRequest.save")}
 						</Button>
 					</div>

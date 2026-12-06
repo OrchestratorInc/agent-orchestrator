@@ -22824,6 +22824,10 @@ components:
           - login-saved
           - signed-in
           type: string
+        itemId:
+          description: With login-saved, the vault item the user saved; the fill then
+            uses only that item without asking again.
+          type: string
       required:
       - decision
       type: object

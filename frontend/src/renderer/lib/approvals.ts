@@ -46,11 +46,13 @@ export async function decideApproval(
 	decision: ApprovalDecision,
 	queryClient: QueryClient,
 	hostId?: string,
+	/** With login-saved: the vault item the user saved, so only it fills without a second prompt. */
+	itemId?: string,
 ): Promise<void> {
 	const client = hostId ? clientForHost(hostId) : apiClient;
 	const { error } = await client.POST("/api/v1/approvals/{id}/decision", {
 		params: { path: { id } },
-		body: { decision },
+		body: { decision, ...(itemId ? { itemId } : {}) },
 	});
 	// The request may have ended (timed out, or the agent gave up) while the
 	// prompt was open; either way the list is stale now.

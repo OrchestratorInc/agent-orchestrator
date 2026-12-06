@@ -205,11 +205,28 @@ describe("approval hosts", () => {
 		fireEvent.change(screen.getByLabelText("Username or email"), { target: { value: "tomsmith" } });
 		fireEvent.change(screen.getByLabelText("Password"), { target: { value: "s3cret!" } });
 		fireEvent.click(submit);
-		await waitFor(() => expect(state.decide).toHaveBeenCalledWith("l", "login-saved", expect.anything(), undefined));
+		await waitFor(() => expect(state.decide).toHaveBeenCalledWith("l", "login-saved", expect.anything(), undefined, "v1"));
 		expect(save).toHaveBeenCalledWith({
 			origins: ["https://login.example"], username: "tomsmith", password: "s3cret!", allowedProjects: ["proj"],
 		});
 		expect(JSON.stringify(state.decide.mock.calls)).not.toContain("s3cret!");
+		save.mockRestore();
+	});
+
+	it("saves a password-only login and, if the answer fails to send, retries the answer without saving twice", async () => {
+		const save = vi.spyOn(aoBridge.vault, "save").mockResolvedValue({ id: "v2" } as never);
+		state.decide.mockRejectedValueOnce(new Error("offline"));
+		state.pending = [loginRequest("l", "ao-1")];
+		renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "Save a login" }));
+		fireEvent.change(screen.getByLabelText("Password"), { target: { value: "s3cret!" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }));
+		expect(await screen.findByText(/The decision could not be sent/)).toBeInTheDocument();
+		expect(save).toHaveBeenCalledWith(expect.objectContaining({ username: "", password: "s3cret!" }));
+		fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }));
+		await waitFor(() => expect(state.decide).toHaveBeenCalledTimes(2));
+		expect(state.decide).toHaveBeenLastCalledWith("l", "login-saved", expect.anything(), undefined, "v2");
+		expect(save).toHaveBeenCalledTimes(1);
 		save.mockRestore();
 	});
 
@@ -247,8 +264,11 @@ describe("approval hosts", () => {
 		renderWith(<GlobalApprovalCard />);
 		expect(screen.getByTestId("global-approval-card")).toHaveTextContent("Login needed");
 		expect(screen.queryByRole("button", { name: "Allow once" })).not.toBeInTheDocument();
+		useUiStore.setState({ settingsModal: { scope: "global" } as never });
 		fireEvent.click(screen.getByRole("button", { name: "Open session" }));
 		expect(state.navigate).toHaveBeenCalledWith("proj", "ao-2", undefined);
+		// Global Settings hid the session the login is answered in.
+		expect(useUiStore.getState().settingsModal).toBeNull();
 	});
 });
 
