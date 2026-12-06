@@ -1916,7 +1916,7 @@ export interface CloudCpSessionReviewState {
 }
 
 export interface CloudCpHarnessStatus {
-	harness: "claude-code" | "codex" | "cursor";
+	harness: import("../../../../../packages/cloud-client/src/schema").components["schemas"]["CloudReviewerHarness"];
 	status: "missing" | "ready" | "failed";
 	version?: string;
 	error?: string;

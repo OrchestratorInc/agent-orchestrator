@@ -99,6 +99,7 @@ describe("Cloud project settings", () => {
 		["worker", "Worker", "codex"], ["worker", "Worker", "claude-code"],
 		["orchestrator", "Orchestrator", "codex"], ["orchestrator", "Orchestrator", "claude-code"],
 		["reviewer", "Reviewer", "codex"], ["reviewer", "Reviewer", "claude-code"],
+		["reviewer", "Reviewer", "agy"],
 	] as const)("edits the %s agent's model, effort and approval for %s with %s", async (role, label, agent) => {
 		const agentConfig = { effort: "high" as const, permissions: "auto" as const };
 		if (role === "reviewer") project.config.reviewers = [{ harness: agent, agentConfig }];
@@ -135,7 +136,7 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(screen.getByRole("button", { name: `${label} model` })).toHaveTextContent("Other model"));
 		expect(screen.getByRole("button", { name: effort })).toHaveTextContent("Low");
 		expect(screen.getByRole("button", { name: approval })).toHaveTextContent("Bypass permissions");
-		expect(screen.getByRole("button", { name: `${label} agent` })).toHaveTextContent(agent === "codex" ? "Codex" : "Claude Code");
+		expect(screen.getByRole("button", { name: `${label} agent` })).toHaveTextContent(agent === "agy" ? "AGY" : agent === "codex" ? "Codex" : "Claude Code");
 	});
 
 	it("shows the agent each role runs with and lets each change, as local projects do", async () => {
