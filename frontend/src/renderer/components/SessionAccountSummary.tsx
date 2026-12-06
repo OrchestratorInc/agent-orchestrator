@@ -178,8 +178,17 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 	const current = useCloudSessionAgentAccount(shown ? orgId : undefined, shown ? session.id : undefined);
 	const actions = useCloudAgentAccountActions();
 	const { transition } = useSessionInterfaceTransitionStatus(shown ? session.id : undefined, orgId ? { orgId } : undefined);
-	const [message, setMessage] = useState("");
-	const [confirming, setConfirming] = useState<string | null>(null);
+	const owner = JSON.stringify([orgId, session.id]);
+	const currentOwner = useRef(owner);
+	currentOwner.current = owner;
+	const [failure, setFailure] = useState<{ owner: string; message: string }>();
+	const [confirmation, setConfirmation] = useState<{ owner: string; accountId: string }>();
+	const message = failure?.owner === owner ? failure.message : "";
+	const confirming = confirmation?.owner === owner ? confirmation.accountId : undefined;
+	useEffect(() => {
+		setFailure(undefined);
+		setConfirmation(undefined);
+	}, [owner]);
 	const accountMove = shown && transition?.targetAccountId ? transition : undefined;
 	const moving = interfaceTransitionIsActive(accountMove);
 	const settledPhase = accountMove && !moving ? accountMove.phase : undefined;
@@ -232,19 +241,21 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 		Date.parse(session.lastUserMessageAt) > Date.parse(accountMove.updatedAt));
 
 	const move = async (accountId: string, stopTurn = false) => {
-		if (accountId === currentId || !orgId) return;
+		if (accountId === currentId || !orgId || !shown || currentOwner.current !== owner) return;
 		// A working agent may only be waiting on the old account's limit; moving
 		// stops that turn, so ask first.
 		if (working && !stopTurn) {
-			setConfirming(accountId);
+			setConfirmation({ owner, accountId });
 			return;
 		}
-		setConfirming(null);
-		setMessage("");
+		setConfirmation(undefined);
+		setFailure(undefined);
 		try {
 			await actions.switchSession(orgId, session.id, accountId, stopTurn, session.mode !== "chat");
 		} catch (err) {
-			setMessage(err instanceof Error ? err.message : String(err));
+			if (currentOwner.current === owner) {
+				setFailure({ owner, message: err instanceof Error ? err.message : String(err) });
+			}
 		}
 	};
 	const moveRef = useRef(move);
@@ -272,10 +283,10 @@ export function useCloudSessionAccountSwitch(session: WorkspaceSession) {
 			: t("settings.agentAccounts.stopAndMoveWorking", { email: label(confirming) })}
 		confirmLabel={t("settings.agentAccounts.stopAndMove")}
 		onConfirm={() => void move(confirming, true)}
-		onOpenChange={(open) => { if (!open) setConfirming(null); }}
+		onOpenChange={(open) => { if (!open) setConfirmation(undefined); }}
 	/> : null;
 
-	return { shown, choice, label, moving, status, dialog, error: message, clearError: () => setMessage("") };
+	return { shown, choice, label, moving, status, dialog, error: message, clearError: () => setFailure((current) => current?.owner === owner ? undefined : current) };
 }
 
 function CloudSessionAccountSummary({ session }: { session: WorkspaceSession }) {

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -137,6 +137,55 @@ describe("SessionAccountSummary on a Cloud session", () => {
 		// The chat's agent picker memoizes on it; a new one each render would re-render the composer.
 		expect(result.current.choice).toBe(choice);
 		expect(result.current.choice?.options).toBe(choice?.options);
+	});
+
+	it.each(["session", "organization"] as const)("discards a pending confirmation when the %s changes", async (scope) => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+		const first = session({ activity: { state: "active", lastActivityAt: "2026-12-01T00:00:00Z" } });
+		const { result, rerender } = renderHook(({ value }) => useCloudSessionAccountSwitch(value), { initialProps: { value: first }, wrapper });
+		await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
+		act(() => result.current.choice!.onPick("a-2"));
+		const oldDialog = result.current.dialog!;
+		expect(oldDialog).not.toBeNull();
+		rerender({ value: { ...first } });
+		expect(result.current.dialog).not.toBeNull();
+		const second = scope === "session" ? { ...first, id: "s-2" } : { ...first, cloud: { ...first.cloud!, orgId: "org-2" } };
+		rerender({ value: second });
+		expect(result.current.dialog).toBeNull();
+		// Even a callback retained by the old dialog cannot move the new session.
+		await act(async () => { await oldDialog.props.onConfirm(); });
+		expect(cloud.switchSessionAgentAccount).not.toHaveBeenCalled();
+		rerender({ value: first });
+		expect(result.current.dialog).toBeNull();
+	});
+
+	it("hides an earlier session's switch error after navigation", async () => {
+		cloud.switchSessionAgentAccount.mockRejectedValue(new Error("Session A failed"));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+		const first = session();
+		const { result, rerender } = renderHook(({ value }) => useCloudSessionAccountSwitch(value), { initialProps: { value: first }, wrapper });
+		await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
+		act(() => result.current.choice!.onPick("a-2"));
+		await waitFor(() => expect(result.current.error).toBe("Session A failed"));
+		rerender({ value: { ...first, id: "s-2" } });
+		expect(result.current.error).toBe("");
+	});
+
+	it("ignores a late switch failure from the session that was left", async () => {
+		let rejectMove!: (reason: Error) => void;
+		cloud.switchSessionAgentAccount.mockReturnValue(new Promise((_, reject) => { rejectMove = reject; }));
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+		const first = session();
+		const { result, rerender } = renderHook(({ value }) => useCloudSessionAccountSwitch(value), { initialProps: { value: first }, wrapper });
+		await waitFor(() => expect(result.current.choice?.value).toBe("a-1"));
+		act(() => result.current.choice!.onPick("a-2"));
+		expect(cloud.switchSessionAgentAccount).toHaveBeenCalled();
+		rerender({ value: { ...first, id: "s-2" } });
+		await act(async () => { rejectMove(new Error("Session A failed late")); });
+		expect(result.current.error).toBe("");
 	});
 
 	it("stays hidden for anyone but the creator, and without accounts", () => {
