@@ -54,7 +54,10 @@ func TestCloudKeyCommands(t *testing.T) {
 		}
 	}
 	if _, err := f.run(t, "token", "revoke", "old"); err == nil {
-		t.Fatal("revoking an already revoked key succeeded")
+		t.Fatal("revoking an already revoked key by name succeeded")
+	}
+	if len(f.find(http.MethodDelete, keysPath+"/k5")) != 0 {
+		t.Fatal("retrying a revoke by id revoked the key named after that id")
 	}
 
 	t.Setenv(cloudKeyEnv, "aok_test")

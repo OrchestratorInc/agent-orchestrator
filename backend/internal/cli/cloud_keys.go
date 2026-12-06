@@ -77,21 +77,20 @@ func (c *commandContext) createCloudKey(ctx context.Context, out io.Writer, name
 	return err
 }
 
-func (c *commandContext) liveCloudKeys(ctx context.Context) ([]cloudServiceKey, error) {
+func (c *commandContext) cloudKeys(ctx context.Context) ([]cloudServiceKey, error) {
 	var res struct {
 		Keys []cloudServiceKey `json:"keys"`
 	}
-	if err := c.cloudCall(ctx, http.MethodGet, cloudKeysPath, nil, "", &res); err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(res.Keys, func(k cloudServiceKey) bool { return k.RevokedAt != nil }), nil
+	err := c.cloudCall(ctx, http.MethodGet, cloudKeysPath, nil, "", &res)
+	return res.Keys, err
 }
 
 func (c *commandContext) listCloudKeys(ctx context.Context, out io.Writer, asJSON bool) error {
-	keys, err := c.liveCloudKeys(ctx)
+	keys, err := c.cloudKeys(ctx)
 	if err != nil {
 		return err
 	}
+	keys = slices.DeleteFunc(keys, func(k cloudServiceKey) bool { return k.RevokedAt != nil })
 	if asJSON {
 		return writeJSON(out, struct {
 			Keys []cloudServiceKey `json:"keys"`
@@ -118,13 +117,13 @@ func (c *commandContext) listCloudKeys(ctx context.Context, out io.Writer, asJSO
 }
 
 func (c *commandContext) revokeCloudKey(ctx context.Context, out io.Writer, idOrName string, asJSON bool) error {
-	keys, err := c.liveCloudKeys(ctx)
+	keys, err := c.cloudKeys(ctx)
 	if err != nil {
 		return err
 	}
 	matches := slices.DeleteFunc(slices.Clone(keys), func(k cloudServiceKey) bool { return k.ID != idOrName })
 	if len(matches) == 0 {
-		matches = slices.DeleteFunc(keys, func(k cloudServiceKey) bool { return k.Name != idOrName })
+		matches = slices.DeleteFunc(keys, func(k cloudServiceKey) bool { return k.Name != idOrName || k.RevokedAt != nil })
 	}
 	switch {
 	case len(matches) == 0:

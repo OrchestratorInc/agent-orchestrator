@@ -140,6 +140,11 @@ func (f *cloudFake) cloud(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && orgPath == "/service-keys":
 		write(map[string]any{"key": map[string]any{"id": "k2", "name": req.body["name"], "level": req.body["level"], "last4": "new1", "createdAt": "2026-12-05T10:00:00Z", "expiresAt": nil}, "secret": "aok_new"})
 	case r.Method == http.MethodDelete && len(parts) == 2 && parts[0] == "service-keys":
+		for _, key := range f.keys {
+			if key["id"] == parts[1] && key["revokedAt"] == nil {
+				key["revokedAt"] = "2026-12-05T11:00:00Z"
+			}
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && orgPath == "/projects":
 		write(map[string]any{"items": f.projects, "page": map[string]any{"hasMore": false}})
