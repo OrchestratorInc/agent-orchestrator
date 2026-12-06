@@ -904,6 +904,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 		var comments []ports.SCMReviewCommentObservation
 		filePath := ""
 		line := 0
+		side := ""
 
 		for j, n := range d.Notes {
 			if n.System {
@@ -919,6 +920,11 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			if j == 0 && n.Position != nil {
 				filePath = n.Position.NewPath
 				line = n.Position.NewLine
+				if line == 0 && n.Position.OldLine != 0 {
+					filePath = n.Position.OldPath
+					line = n.Position.OldLine
+					side = "LEFT"
+				}
 			}
 			if j < reviewCommentLimitPerThread {
 				comments = append(comments, ports.SCMReviewCommentObservation{
@@ -936,6 +942,7 @@ func (p *Provider) FetchReviewThreads(ctx context.Context, ref ports.SCMPRRef) (
 			ID:       d.ID,
 			Path:     filePath,
 			Line:     line,
+			Side:     side,
 			Resolved: resolved,
 			IsBot:    allBot,
 			Comments: comments,
@@ -1010,6 +1017,8 @@ type restNote struct {
 type restNotePosition struct {
 	NewPath string `json:"new_path"`
 	NewLine int    `json:"new_line"`
+	OldPath string `json:"old_path"`
+	OldLine int    `json:"old_line"`
 }
 
 func (n *restNote) noteURL(ref ports.SCMPRRef) string {
