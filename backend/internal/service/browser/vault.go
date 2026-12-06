@@ -60,27 +60,43 @@ func (s *Service) credentialPreflight(
 	}
 	stamped["projectId"] = string(session.ProjectID)
 
-	describeArgs := make(map[string]interface{}, len(stamped)+1)
-	for key, value := range stamped {
-		describeArgs[key] = value
-	}
-	describeArgs["action"] = action
-	described, err := rt.Execute(ctx, session.ID, vaultDescribeAction, describeArgs)
+	description, requestID, err := describeCredential(ctx, session, rt, action, stamped)
 	if err != nil {
 		return nil, nil, err
 	}
-	var description vaultDescription
-	raw, err := json.Marshal(described.Value)
-	if err != nil || json.Unmarshal(raw, &description) != nil {
-		return nil, nil, apierr.Invalid("BROWSER_VAULT_UNAVAILABLE", "The browser could not describe the saved credential", nil)
-	}
-	if description.Item == nil {
-		if len(description.Candidates) > 0 {
-			return nil, &browserruntime.Result{RequestID: described.RequestID, Value: map[string]interface{}{
-				"filled": []interface{}{}, "origin": description.Origin, "candidates": description.Candidates,
+	// The user saved a login for this origin from the login request just now,
+	// for this fill: asking again whether to use it would be a second prompt
+	// for one decision. Any other origin (the page moved meanwhile) still asks.
+	consentedOrigin := ""
+	if description.Item == nil && len(description.Candidates) == 0 {
+		missing := description
+		answer, err := s.requestMissingLogin(ctx, session, missing)
+		if err != nil {
+			return nil, nil, err
+		}
+		if answer == approval.DecisionSignedIn {
+			return nil, &browserruntime.Result{RequestID: requestID, Value: map[string]interface{}{
+				"filled": []interface{}{}, "origin": missing.Origin, "signedInByUser": true,
 			}}, nil
 		}
-		return nil, nil, apierr.Invalid("BROWSER_VAULT_NO_MATCH", "No saved credential matches this page", nil)
+		description, requestID, err = describeCredential(ctx, session, rt, action, stamped)
+		if err != nil {
+			return nil, nil, err
+		}
+		if description.Item == nil && len(description.Candidates) == 0 {
+			return nil, nil, apierr.Invalid("BROWSER_VAULT_NO_MATCH", fmt.Sprintf("The login the user saved for %s does not match this page now (it may have navigated). Ask the user how to proceed.", missing.Origin), nil)
+		}
+		consentedOrigin = missing.Origin
+	}
+	if description.Item == nil {
+		return nil, &browserruntime.Result{RequestID: requestID, Value: map[string]interface{}{
+			"filled": []interface{}{}, "origin": description.Origin, "candidates": description.Candidates,
+		}}, nil
+	}
+	if consentedOrigin != "" && description.Origin == consentedOrigin {
+		stamped["approvedOrigin"] = description.Origin
+		stamped["itemId"] = description.Item.ID
+		return stamped, nil, nil
 	}
 
 	summary := fmt.Sprintf("Sign in to %s as %s with saved %q", description.Origin, description.Item.Username, description.Item.Label)
@@ -121,6 +137,63 @@ func (s *Service) credentialPreflight(
 	stamped["approvedOrigin"] = description.Origin
 	stamped["itemId"] = description.Item.ID
 	return stamped, nil, nil
+}
+
+// describeCredential asks the panel which saved credential a fill would use,
+// without any secret.
+func describeCredential(ctx context.Context, session domain.Session, rt runtime, action string, stamped map[string]interface{}) (vaultDescription, string, error) {
+	describeArgs := make(map[string]interface{}, len(stamped)+1)
+	for key, value := range stamped {
+		describeArgs[key] = value
+	}
+	describeArgs["action"] = action
+	described, err := rt.Execute(ctx, session.ID, vaultDescribeAction, describeArgs)
+	if err != nil {
+		return vaultDescription{}, "", err
+	}
+	var description vaultDescription
+	raw, err := json.Marshal(described.Value)
+	if err != nil || json.Unmarshal(raw, &description) != nil {
+		return vaultDescription{}, "", apierr.Invalid("BROWSER_VAULT_UNAVAILABLE", "The browser could not describe the saved credential", nil)
+	}
+	return description, described.RequestID, nil
+}
+
+// requestMissingLogin asks the user for a login the vault does not have for
+// the page. The prompt saves it straight into the desktop vault, or lets the
+// user sign in in the Browser panel; the daemon and the agent only learn
+// which. It returns DecisionLoginSaved or DecisionSignedIn, or the error the
+// agent gets when the user declines or does not answer in time.
+func (s *Service) requestMissingLogin(ctx context.Context, session domain.Session, description vaultDescription) (approval.Decision, error) {
+	origin := description.Origin
+	noLogin := apierr.Invalid("BROWSER_VAULT_NO_MATCH", "No saved credential matches this page", nil)
+	if origin == "" {
+		return "", noLogin
+	}
+	outcome, err := s.approvals.Request(ctx, approval.Request{
+		Kind:      approval.KindLoginRequest,
+		SessionID: string(session.ID),
+		// No site: a login request is never "always allowed".
+		URL:       description.PageURL,
+		PageTitle: description.PageTitle,
+		Action:    fmt.Sprintf("Sign in to %s", origin),
+		Category:  approval.CategoryCredential,
+		Reason:    "An agent needs to sign in and no login is saved for this site. Save one to Orchestrator's vault (the agent never sees it), or sign in yourself in the Browser panel.",
+		Origin:    origin,
+		ProjectID: string(session.ProjectID),
+		Timeout:   s.approvalTimeout,
+	})
+	if err != nil {
+		return "", err
+	}
+	switch outcome.Decision {
+	case approval.DecisionLoginSaved, approval.DecisionSignedIn:
+		return outcome.Decision, nil
+	case approval.DecisionTimeout:
+		return "", apierr.Invalid("BROWSER_VAULT_NO_MATCH", fmt.Sprintf("No saved credential for %s, and the user did not provide one within %s. Ask the user how to proceed.", origin, s.approvalTimeout), nil)
+	default:
+		return "", apierr.Invalid("BROWSER_VAULT_NO_MATCH", fmt.Sprintf("No saved credential for %s, and the user declined to provide one. Do not retry; ask the user how to proceed.", origin), nil)
+	}
 }
 
 // savedLoginSite is the approval rule key for one saved login on one origin.

@@ -22774,6 +22774,8 @@ components:
           - timeout
           - cancelled
           - site-allowed
+          - login-saved
+          - signed-in
           type: string
         id:
           type: string
@@ -22813,10 +22815,14 @@ components:
     ApprovalDecisionRequest:
       properties:
         decision:
+          description: login-saved and signed-in answer only a login request (kind
+            credential-request).
           enum:
           - allow-once
           - allow-site
           - deny
+          - login-saved
+          - signed-in
           type: string
       required:
       - decision
@@ -22831,6 +22837,8 @@ components:
           - timeout
           - cancelled
           - site-allowed
+          - login-saved
+          - signed-in
           type: string
         id:
           type: string
@@ -22872,13 +22880,21 @@ components:
           description: Base64 PNG of the element in its page.
           type: string
         kind:
-          description: 'What is asking: a browser action, or the first use of a saved
-            login.'
+          description: 'What is asking: a browser action, the first use of a saved
+            login, or a login the vault does not have.'
           enum:
           - browser-action
           - credential-use
+          - credential-request
+          type: string
+        origin:
+          description: For a login request, the page origin to save a login for.
           type: string
         pageTitle:
+          type: string
+        projectId:
+          description: For a login request, the project a saved login is scoped to;
+            empty means every project.
           type: string
         reason:
           description: Why it was flagged.

@@ -16,10 +16,13 @@ import (
 )
 
 // Request kinds. KindSavedLogin is the credential vault's first use of a
-// saved login on a site.
+// saved login on a site. KindLoginRequest asks the user for a login the vault
+// does not have: they save one, sign in in the Browser panel themselves, or
+// decline. Nothing the user types reaches the daemon or the agent.
 const (
 	KindBrowserAction = "browser-action"
 	KindSavedLogin    = "credential-use"
+	KindLoginRequest  = "credential-request"
 )
 
 // DefaultTimeout is how long a request waits for the user before denying.
@@ -56,6 +59,12 @@ const (
 	// DecisionSiteAllowed means an earlier "always allow on this site" let it
 	// through without asking.
 	DecisionSiteAllowed Decision = "site-allowed"
+	// DecisionLoginSaved answers a login request: the user saved a login for
+	// the page in the vault, so the fill can be retried.
+	DecisionLoginSaved Decision = "login-saved"
+	// DecisionSignedIn answers a login request: the user signed in in the
+	// Browser panel themselves, so there is nothing to fill.
+	DecisionSignedIn Decision = "signed-in"
 )
 
 // Allowed reports whether the action may run.
@@ -72,6 +81,11 @@ var ErrSiteRuleNotAllowed = errors.New("this kind of action cannot be always all
 
 // ErrInvalidDecision reports a decision the user cannot make.
 var ErrInvalidDecision = errors.New("decision must be allow-once, allow-site, or deny")
+
+// ErrDecisionNotForKind reports a decision this kind of request does not take:
+// a login request is answered with login-saved, signed-in or deny, and only a
+// login request takes those first two.
+var ErrDecisionNotForKind = errors.New("this decision does not answer this kind of request")
 
 // Request is what a caller asks the user to approve.
 type Request struct {
@@ -90,8 +104,13 @@ type Request struct {
 	Element string `json:"element,omitempty"`
 	// Image is an optional base64 PNG of the element in its page. It is shown
 	// in the prompt and never written to the audit log.
-	Image   string        `json:"image,omitempty"`
-	Timeout time.Duration `json:"-"`
+	Image string `json:"image,omitempty"`
+	// Origin and ProjectID tell a login request's prompt where to save the
+	// login: the page's origin, scoped to the session's project (empty for a
+	// session with no project, whose fills accept only all-project logins).
+	Origin    string        `json:"origin,omitempty"`
+	ProjectID string        `json:"projectId,omitempty"`
+	Timeout   time.Duration `json:"-"`
 }
 
 // Pending is a request waiting for the user.
@@ -268,7 +287,8 @@ func (g *Gate) resolve(w *waiting, decision Decision) Decision {
 
 // Decide answers a pending request with the user's choice.
 func (g *Gate) Decide(id string, decision Decision) error {
-	if decision != DecisionAllowOnce && decision != DecisionAllowSite && decision != DecisionDeny {
+	loginAnswer := decision == DecisionLoginSaved || decision == DecisionSignedIn
+	if decision != DecisionAllowOnce && decision != DecisionAllowSite && decision != DecisionDeny && !loginAnswer {
 		return ErrInvalidDecision
 	}
 	g.mu.Lock()
@@ -276,6 +296,9 @@ func (g *Gate) Decide(id string, decision Decision) error {
 	w, ok := g.waiting[id]
 	if !ok {
 		return ErrNotPending
+	}
+	if decision != DecisionDeny && loginAnswer != (w.pending.Kind == KindLoginRequest) {
+		return ErrDecisionNotForKind
 	}
 	if decision == DecisionAllowSite {
 		if w.pending.Category == CategoryScript {

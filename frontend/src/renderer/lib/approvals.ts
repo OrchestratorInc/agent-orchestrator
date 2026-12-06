@@ -20,7 +20,7 @@ export type PendingApproval = components["schemas"]["ApprovalPendingResponse"] &
 };
 export type ApprovalAuditEntry = components["schemas"]["ApprovalAuditEntryResponse"];
 export type ApprovalPolicy = components["schemas"]["ApprovalPolicyResponse"];
-export type ApprovalDecision = "allow-once" | "allow-site" | "deny";
+export type ApprovalDecision = "allow-once" | "allow-site" | "deny" | "login-saved" | "signed-in";
 export type ApprovalMode = ApprovalPolicy["mode"];
 
 export const pendingApprovalsQueryKey = ["approvals", "pending"] as const;

@@ -17,6 +17,7 @@ import type { AgentAvatarProps } from "../AgentAvatar";
 import { ApprovalChatCard } from "./ApprovalChatCard";
 import { ApprovalNoticeCard } from "./ApprovalNoticeCard";
 import { ApprovalPrompt } from "./ApprovalPrompt";
+import { LoginRequestCard } from "./LoginRequestCard";
 
 function useDecide(request: PendingApproval | undefined) {
 	const queryClient = useQueryClient();
@@ -63,7 +64,11 @@ export function SessionApprovalDock({ sessionId, hostId }: { sessionId: string; 
 	return (
 		<div className="relative z-chrome shrink-0 px-3 pt-2" data-testid="session-approval-dock">
 			<div className="animate-in fade-in-0 slide-in-from-top-1 duration-moderate rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface">
-				<ApprovalPrompt key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
+				{request.kind === "credential-request" ? (
+					<LoginRequestCard key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
+				) : (
+					<ApprovalPrompt key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
+				)}
 			</div>
 		</div>
 	);
@@ -80,7 +85,11 @@ export function SessionChatApprovalCard({ sessionId, hostId }: { sessionId: stri
 	if (!request) return null;
 	return (
 		<div className="animate-in fade-in-0 duration-moderate" data-testid="session-approval-card">
-			<ApprovalChatCard key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
+			{request.kind === "credential-request" ? (
+				<LoginRequestCard key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
+			) : (
+				<ApprovalChatCard key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
+			)}
 		</div>
 	);
 }

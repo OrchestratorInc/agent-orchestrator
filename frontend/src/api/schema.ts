@@ -7610,7 +7610,7 @@ export interface components {
             /** Format: date-time */
             decidedAt: string;
             /** @enum {string} */
-            decision: "allow-once" | "allow-site" | "deny" | "timeout" | "cancelled" | "site-allowed";
+            decision: "allow-once" | "allow-site" | "deny" | "timeout" | "cancelled" | "site-allowed" | "login-saved" | "signed-in";
             id: string;
             kind: string;
             reason?: string;
@@ -7624,12 +7624,15 @@ export interface components {
             entries: components["schemas"]["ApprovalAuditEntryResponse"][];
         };
         ApprovalDecisionRequest: {
-            /** @enum {string} */
-            decision: "allow-once" | "allow-site" | "deny";
+            /**
+             * @description login-saved and signed-in answer only a login request (kind credential-request).
+             * @enum {string}
+             */
+            decision: "allow-once" | "allow-site" | "deny" | "login-saved" | "signed-in";
         };
         ApprovalDecisionResponse: {
             /** @enum {string} */
-            decision: "allow-once" | "allow-site" | "deny" | "timeout" | "cancelled" | "site-allowed";
+            decision: "allow-once" | "allow-site" | "deny" | "timeout" | "cancelled" | "site-allowed" | "login-saved" | "signed-in";
             id: string;
         };
         ApprovalListResponse: {
@@ -7653,11 +7656,15 @@ export interface components {
             /** @description Base64 PNG of the element in its page. */
             image?: string;
             /**
-             * @description What is asking: a browser action, or the first use of a saved login.
+             * @description What is asking: a browser action, the first use of a saved login, or a login the vault does not have.
              * @enum {string}
              */
-            kind: "browser-action" | "credential-use";
+            kind: "browser-action" | "credential-use" | "credential-request";
+            /** @description For a login request, the page origin to save a login for. */
+            origin?: string;
             pageTitle?: string;
+            /** @description For a login request, the project a saved login is scoped to; empty means every project. */
+            projectId?: string;
             /** @description Why it was flagged. */
             reason: string;
             sessionId: string;
