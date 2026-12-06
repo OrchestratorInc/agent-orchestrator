@@ -5,6 +5,7 @@ import type { ApprovalDecision, PendingApproval } from "../../lib/approvals";
 import type { AoBridge } from "../../../preload";
 import { aoBridge } from "../../lib/bridge";
 import { sessionUiKey } from "../../lib/hosts";
+import { rememberSavedLogin, savedLoginFor } from "../../lib/login-request-saves";
 import { useUiStore } from "../../stores/ui-store";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -64,14 +65,16 @@ export function LoginRequestCard({
 	const id = useId();
 	const ref = useRef<HTMLDivElement>(null);
 	const usernameRef = useRef<HTMLInputElement>(null);
-	const [step, setStep] = useState<Step>("choose");
+	// A card remounted after a save reopens on the locked form, ready to resend.
+	const [step, setStep] = useState<Step>(() => (savedLoginFor(request.id) ? "save" : "choose"));
 	const [username, setUsername] = useState("");
 	const [password, setPassword] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState<string>();
 	// The vault item saved for this request. If sending the decision fails,
-	// the retry sends only the decision, so the vault never gets a duplicate.
-	const [savedId, setSavedId] = useState<string>();
+	// the retry sends only the decision, so the vault never gets a duplicate,
+	// even when the card remounts in another host meanwhile.
+	const [savedId, setSavedId] = useState<string | undefined>(() => savedLoginFor(request.id));
 	const setInspectorView = useUiStore((state) => state.setInspectorView);
 	const setInspectorOpen = useUiStore((state) => state.setInspectorOpen);
 	const origin = request.origin || originOf(request.url);
@@ -131,6 +134,7 @@ export function LoginRequestCard({
 				// only logins every project may use.
 				allowedProjects: request.projectId ? [request.projectId] : [],
 			});
+			rememberSavedLogin(request.id, saved.id);
 			setSavedId(saved.id);
 			setPassword("");
 			onDecide("login-saved", saved.id);

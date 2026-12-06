@@ -37,6 +37,7 @@ vi.mock("../../hooks/useWorkspaceQuery", () => ({
 }));
 
 import { aoBridge } from "../../lib/bridge";
+import { pruneSavedLogins } from "../../lib/login-request-saves";
 import { useUiStore } from "../../stores/ui-store";
 import { GlobalApprovalCard, SessionApprovalDock, SessionChatApprovalCard } from "./ApprovalHost";
 
@@ -59,6 +60,8 @@ describe("approval hosts", () => {
 		state.routedHostId = undefined;
 		state.decide.mockClear();
 		state.navigate.mockClear();
+		// Every request from an earlier test has ended.
+		pruneSavedLogins([]);
 	});
 
 	it("shows a session's oldest request in that session only", async () => {
@@ -226,6 +229,25 @@ describe("approval hosts", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }));
 		await waitFor(() => expect(state.decide).toHaveBeenCalledTimes(2));
 		expect(state.decide).toHaveBeenLastCalledWith("l", "login-saved", expect.anything(), undefined, "v2");
+		expect(save).toHaveBeenCalledTimes(1);
+		save.mockRestore();
+	});
+
+	it("keeps the saved item across a remount, so the retry never saves twice", async () => {
+		const save = vi.spyOn(aoBridge.vault, "save").mockResolvedValue({ id: "v3" } as never);
+		state.decide.mockRejectedValueOnce(new Error("offline"));
+		state.pending = [loginRequest("l3", "ao-1")];
+		const first = renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "Save a login" }));
+		fireEvent.change(screen.getByLabelText("Password"), { target: { value: "s3cret!" } });
+		fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }));
+		expect(await screen.findByText(/The decision could not be sent/)).toBeInTheDocument();
+		first.unmount();
+		// Opening a file hands the request over to the session dock.
+		renderWith(<SessionApprovalDock sessionId="ao-1" />);
+		expect(screen.getByLabelText("Password")).toHaveValue("");
+		fireEvent.click(screen.getByRole("button", { name: "Save and sign in" }));
+		await waitFor(() => expect(state.decide).toHaveBeenLastCalledWith("l3", "login-saved", expect.anything(), undefined, "v3"));
 		expect(save).toHaveBeenCalledTimes(1);
 		save.mockRestore();
 	});

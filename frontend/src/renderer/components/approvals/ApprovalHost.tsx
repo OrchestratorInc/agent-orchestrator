@@ -1,6 +1,6 @@
 import { QueryClientContext, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
-import { useContext, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useState, type CSSProperties } from "react";
 import { useCenterPanelBox } from "../../hooks/useCenterPanelBox";
 import { useHarnessUpdateNoticeRect } from "../../hooks/useHarnessUpdateNoticeClearance";
 import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
@@ -18,6 +18,7 @@ import { ApprovalChatCard } from "./ApprovalChatCard";
 import { ApprovalNoticeCard } from "./ApprovalNoticeCard";
 import { ApprovalPrompt } from "./ApprovalPrompt";
 import { LoginRequestCard } from "./LoginRequestCard";
+import { pruneSavedLogins } from "../../lib/login-request-saves";
 
 function useDecide(request: PendingApproval | undefined) {
 	const queryClient = useQueryClient();
@@ -132,6 +133,11 @@ function GlobalApprovalCardContent() {
 	const routed = useRoutedSessionKey();
 	const workspaces = useWorkspaceQuery();
 	const navigateToSession = useNavigateToSession();
+	// Forget a login request's saved item once the request ends (this card is
+	// always mounted and holds the live list; only this computer's vault saves).
+	useEffect(() => {
+		if (pending.data) pruneSavedLogins(pending.data.map((request) => request.id));
+	}, [pending.data]);
 	const elsewhere = [...(pending.data ?? []), ...remote].filter((request) => requestKey(request) !== routed);
 	const request = elsewhere[0];
 	const { decide, busy, error } = useDecide(request);
