@@ -720,3 +720,56 @@ func TestSendOnceRecordsTheHeadItChecked(t *testing.T) {
 		t.Fatalf("sent head = %q, want head-1", got)
 	}
 }
+
+// Failing CI AO stopped following up stays given up on while a rerun is
+// pending, and while the CI switch is off: neither says the CI passed, so a
+// failure on the same head does not get a fresh set of reminders.
+func TestSweepPRFollowUpsKeepsTheCICountWhileARerunIsPendingOrTheSwitchIsOff(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	f.st.comments["pr1"] = nil
+	failing := openPR("head-1")
+	failing.CI = domain.CIFailing
+	f.st.prs["mer-1"] = []domain.PullRequest{failing}
+	f.st.signatures["pr1"] = `{"seen":{"ci:pr1":"failing:head-1"}}`
+	for range domain.PRFollowUpLimit + 1 {
+		f.sweep(t)
+		f.now = f.now.Add(followUpAfter)
+	}
+	if len(f.msg.msgs) != domain.PRFollowUpLimit || !f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatalf("setup: sent %d, exhausted = %v", len(f.msg.msgs), f.log().FollowUpsExhausted("pr1", "head-1"))
+	}
+	pending := failing
+	pending.CI = domain.CIPending
+	f.st.prs["mer-1"] = []domain.PullRequest{pending}
+	f.sweep(t)
+	f.st.prs["mer-1"] = []domain.PullRequest{failing}
+	f.st.prPolicies["pr1"] = false
+	f.sweep(t)
+	f.st.prPolicies["pr1"] = true
+	f.now = f.now.Add(followUpAfter)
+	f.sweep(t)
+	if len(f.msg.msgs) != domain.PRFollowUpLimit {
+		t.Fatalf("sent %d reminders, want no more after the rerun failed again on the same head", len(f.msg.msgs))
+	}
+}
+
+// A thread AO stopped following up stays given up on while the review switch
+// is off: turning it off does not answer the thread.
+func TestSweepPRFollowUpsKeepsAThreadCountWhileTheSwitchIsOff(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	for range domain.PRFollowUpLimit {
+		f.sweep(t)
+		f.now = f.now.Add(followUpAfter)
+	}
+	rec := f.st.sessions["mer-1"]
+	rec.AutoInjectReview = false
+	f.st.sessions["mer-1"] = rec
+	f.sweep(t)
+	rec.AutoInjectReview = true
+	f.st.sessions["mer-1"] = rec
+	f.now = f.now.Add(followUpAfter)
+	f.sweep(t)
+	if len(f.msg.msgs) != domain.PRFollowUpLimit || !f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatalf("sent %d, exhausted = %v; want the thread still given up on", len(f.msg.msgs), f.log().FollowUpsExhausted("pr1", "head-1"))
+	}
+}
