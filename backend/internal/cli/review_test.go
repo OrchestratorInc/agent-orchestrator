@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -40,8 +41,19 @@ func reviewServer(t *testing.T, status int, respBody string) (*httptest.Server, 
 
 func aliveDeps() Deps { return Deps{ProcessAlive: func(int) bool { return true }} }
 
-func TestReviewSubmitReadsBodyFile(t *testing.T) {
+// setReviewEnv is setConfigEnv for review commands, which default to the
+// calling AO session: it clears inherited session ids so the suite stays
+// hermetic when it runs inside an AO worker or reviewer.
+func setReviewEnv(t *testing.T) testConfig {
+	t.Helper()
 	cfg := setConfigEnv(t)
+	t.Setenv("AO_SESSION_ID", "")
+	t.Setenv("AO_REVIEW_SESSION_ID", "")
+	return cfg
+}
+
+func TestReviewSubmitReadsBodyFile(t *testing.T) {
+	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{"review":{"id":"run-1","verdict":"changes_requested"}}`)
 	writeRunFileFor(t, cfg, srv)
 
@@ -68,7 +80,7 @@ func TestReviewSubmitReadsBodyFile(t *testing.T) {
 }
 
 func TestReviewSubmitReadsBodyFromStdin(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{"review":{"id":"run-1","verdict":"changes_requested"}}`)
 	writeRunFileFor(t, cfg, srv)
 
@@ -89,7 +101,7 @@ func TestReviewSubmitReadsBodyFromStdin(t *testing.T) {
 }
 
 func TestReviewSubmitAcceptsUnderscoreFlags(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{"review":{"id":"run-1","verdict":"changes_requested"}}`)
 	writeRunFileFor(t, cfg, srv)
 
@@ -109,7 +121,7 @@ func TestReviewSubmitAcceptsUnderscoreFlags(t *testing.T) {
 }
 
 func TestReviewSubmitBatchReadsReviewsFromStdin(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{"reviews":[{"id":"run-1","verdict":"changes_requested"},{"id":"run-2","verdict":"approved"}]}`)
 	writeRunFileFor(t, cfg, srv)
 
@@ -135,7 +147,7 @@ func TestReviewSubmitBatchReadsReviewsFromStdin(t *testing.T) {
 }
 
 func TestReviewSubmitBatchRetriesAcrossDaemonRestart(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{"reviews":[{"id":"run-1","verdict":"changes_requested"}]}`)
 
 	deps := aliveDeps()
@@ -175,7 +187,7 @@ func TestReviewSubmitRetriesUncertainTransportFailureWithIdenticalPayload(t *tes
 		{name: "closed pipe in response body", bodyErr: io.ErrClosedPipe},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := setConfigEnv(t)
+			cfg := setReviewEnv(t)
 			srv, _ := reviewServer(t, http.StatusOK, `{}`)
 			writeRunFileFor(t, cfg, srv)
 
@@ -234,7 +246,7 @@ func TestReviewSubmitDoesNotRetryInvalidJSONResponse(t *testing.T) {
 		`{"reviews":[{"createdAt":"invalid timestamp"}]}`,
 	} {
 		t.Run(body, func(t *testing.T) {
-			cfg := setConfigEnv(t)
+			cfg := setReviewEnv(t)
 			srv, _ := reviewServer(t, http.StatusOK, body)
 			writeRunFileFor(t, cfg, srv)
 
@@ -249,7 +261,7 @@ func TestReviewSubmitDoesNotRetryInvalidJSONResponse(t *testing.T) {
 }
 
 func TestReviewRestartDoesNotRetryResponseBodyFailure(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, _ := reviewServer(t, http.StatusOK, `{}`)
 	writeRunFileFor(t, cfg, srv)
 
@@ -278,7 +290,7 @@ func TestReviewRestartDoesNotRetryResponseBodyFailure(t *testing.T) {
 }
 
 func TestReviewSubmitDoesNotRetryDaemonAPIRejection(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, _ := reviewServer(t, http.StatusConflict, `{"message":"review run already recorded a different body","code":"REVIEW_INVALID"}`)
 	writeRunFileFor(t, cfg, srv)
 
@@ -295,7 +307,7 @@ func TestReviewSubmitDoesNotRetryDaemonAPIRejection(t *testing.T) {
 }
 
 func TestReviewSubmitCancellationStopsUnavailableRetry(t *testing.T) {
-	setConfigEnv(t)
+	setReviewEnv(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	deps := aliveDeps()
 	waits := 0
@@ -316,7 +328,7 @@ func TestReviewSubmitCancellationStopsUnavailableRetry(t *testing.T) {
 }
 
 func TestReviewSubmitUsesSessionFlag(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{"review":{"id":"run-7","verdict":"approved"}}`)
 	writeRunFileFor(t, cfg, srv)
 
@@ -329,7 +341,7 @@ func TestReviewSubmitUsesSessionFlag(t *testing.T) {
 }
 
 func TestReviewSubmitTooManyArgsIsUsageError(t *testing.T) {
-	setConfigEnv(t)
+	setReviewEnv(t)
 	_, _, err := executeCLI(t, aliveDeps(), "review", "submit", "mer-1", "mer-2")
 	if got := ExitCode(err); got != 2 {
 		t.Fatalf("exit code = %d, want 2 (usage); err=%v", got, err)
@@ -337,7 +349,7 @@ func TestReviewSubmitTooManyArgsIsUsageError(t *testing.T) {
 }
 
 func TestReviewSubmitMissingVerdictIsUsageError(t *testing.T) {
-	setConfigEnv(t)
+	setReviewEnv(t)
 	_, _, err := executeCLI(t, aliveDeps(), "review", "submit", "mer-1", "--run", "run-1")
 	if got := ExitCode(err); got != 2 {
 		t.Fatalf("exit code = %d, want 2 (usage); err=%v", got, err)
@@ -345,7 +357,7 @@ func TestReviewSubmitMissingVerdictIsUsageError(t *testing.T) {
 }
 
 func TestReviewSubmitMissingWorkerIsUsageError(t *testing.T) {
-	setConfigEnv(t)
+	setReviewEnv(t)
 	_, _, err := executeCLI(t, aliveDeps(), "review", "submit", "--run", "run-1", "--verdict", "approved")
 	if got := ExitCode(err); got != 2 {
 		t.Fatalf("exit code = %d, want 2 (usage); err=%v", got, err)
@@ -353,7 +365,7 @@ func TestReviewSubmitMissingWorkerIsUsageError(t *testing.T) {
 }
 
 func TestReviewSubmitMissingRunIsUsageError(t *testing.T) {
-	setConfigEnv(t)
+	setReviewEnv(t)
 	_, _, err := executeCLI(t, aliveDeps(), "review", "submit", "mer-1", "--verdict", "approved")
 	if got := ExitCode(err); got != 2 {
 		t.Fatalf("exit code = %d, want 2 (usage); err=%v", got, err)
@@ -361,7 +373,7 @@ func TestReviewSubmitMissingRunIsUsageError(t *testing.T) {
 }
 
 func TestReviewStopPostsCancel(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{}`)
 	writeRunFileFor(t, cfg, srv)
 
@@ -378,7 +390,7 @@ func TestReviewStopPostsCancel(t *testing.T) {
 }
 
 func TestReviewStopUsesSessionFlag(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{}`)
 	writeRunFileFor(t, cfg, srv)
 
@@ -391,7 +403,7 @@ func TestReviewStopUsesSessionFlag(t *testing.T) {
 }
 
 func TestReviewStopMissingSessionIsUsageError(t *testing.T) {
-	setConfigEnv(t)
+	setReviewEnv(t)
 	_, _, err := executeCLI(t, aliveDeps(), "review", "stop")
 	if got := ExitCode(err); got != 2 {
 		t.Fatalf("exit code = %d, want 2 (usage); err=%v", got, err)
@@ -399,7 +411,7 @@ func TestReviewStopMissingSessionIsUsageError(t *testing.T) {
 }
 
 func TestReviewStopTooManyArgsIsUsageError(t *testing.T) {
-	setConfigEnv(t)
+	setReviewEnv(t)
 	_, _, err := executeCLI(t, aliveDeps(), "review", "stop", "mer-1", "mer-2")
 	if got := ExitCode(err); got != 2 {
 		t.Fatalf("exit code = %d, want 2 (usage); err=%v", got, err)
@@ -412,7 +424,7 @@ func TestReviewStopTooManyArgsIsUsageError(t *testing.T) {
 }
 
 func TestReviewRestartTooManyArgsIsUsageError(t *testing.T) {
-	setConfigEnv(t)
+	setReviewEnv(t)
 	_, _, err := executeCLI(t, aliveDeps(), "review", "restart", "mer-1", "mer-2")
 	if got := ExitCode(err); got != 2 {
 		t.Fatalf("exit code = %d, want 2 (usage); err=%v", got, err)
@@ -425,7 +437,7 @@ func TestReviewRestartTooManyArgsIsUsageError(t *testing.T) {
 }
 
 func TestReviewRestartPostsTriggerCreated(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	// 201 with created:true means a new review pass was started.
 	srv, capture := reviewServer(t, http.StatusCreated, `{"created":true}`)
 	writeRunFileFor(t, cfg, srv)
@@ -443,7 +455,7 @@ func TestReviewRestartPostsTriggerCreated(t *testing.T) {
 }
 
 func TestReviewRestartPostsTriggerReused(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	// 200 with created:false means an existing run for the same commit was reused.
 	srv, capture := reviewServer(t, http.StatusOK, `{"created":false}`)
 	writeRunFileFor(t, cfg, srv)
@@ -461,7 +473,7 @@ func TestReviewRestartPostsTriggerReused(t *testing.T) {
 }
 
 func TestReviewRestartUsesSessionFlag(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{}`)
 	writeRunFileFor(t, cfg, srv)
 
@@ -474,7 +486,7 @@ func TestReviewRestartUsesSessionFlag(t *testing.T) {
 }
 
 func TestReviewRestartMissingSessionIsUsageError(t *testing.T) {
-	setConfigEnv(t)
+	setReviewEnv(t)
 	_, _, err := executeCLI(t, aliveDeps(), "review", "restart")
 	if got := ExitCode(err); got != 2 {
 		t.Fatalf("exit code = %d, want 2 (usage); err=%v", got, err)
@@ -482,7 +494,7 @@ func TestReviewRestartMissingSessionIsUsageError(t *testing.T) {
 }
 
 func TestReviewListGetsReviews(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, capture := reviewServer(t, http.StatusOK, `{
 		"reviewerHandleId":"handle-1",
 		"reviews":[{
@@ -510,8 +522,86 @@ func TestReviewListGetsReviews(t *testing.T) {
 	}
 }
 
+// A review done message that failed to reach the worker is shown with its
+// last error, so a missed notice can be diagnosed without daemon logs.
+func TestReviewListShowsUndeliveredReviewDoneMessage(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, _ := reviewServer(t, http.StatusOK, `{
+		"reviews":[{
+			"prUrl":"https://github.com/example/repo/pull/42",
+			"prNumber":42,
+			"title":"Fix session resume",
+			"status":"approved",
+			"latestRun":{"id":"run-1","verdict":"approved","workerNotice":"pending","workerNoticeAttempts":3,"workerNoticeError":"guard mer-1: send: no chat controller"}
+		},{
+			"prUrl":"https://github.com/example/repo/pull/43",
+			"prNumber":43,
+			"status":"approved",
+			"latestRun":{"id":"run-2","verdict":"approved","workerNotice":"sent","workerNoticeAttempts":1,"workerNoticeError":"earlier failure"}
+		},{
+			"prUrl":"https://github.com/example/repo/pull/44",
+			"prNumber":44,
+			"status":"approved",
+			"latestRun":{"id":"run-3","verdict":"approved","workerNotice":"failed","workerNoticeAttempts":5,"workerNoticeError":"bad \u001b[31merror"}
+		}]
+	}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, aliveDeps(), "review", "ls", "mer-1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	if want := "#42: review done message for run run-1 not delivered yet after 3 failed attempt(s): guard mer-1: send: no chat controller"; !strings.Contains(out, want) {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+	if want := "#44: review done message for run run-3 not delivered, gave up after 5 failed attempt(s): bad [31merror"; !strings.Contains(out, want) {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Fatalf("control characters from the error reached the terminal: %q", out)
+	}
+	if strings.Contains(out, "earlier failure") {
+		t.Fatalf("a delivered message was reported as undelivered: %q", out)
+	}
+}
+
+func TestReviewListShowsFailedRunDetails(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, _ := reviewServer(t, http.StatusOK, `{
+		"reviews":[{
+			"prUrl":"https://github.com/example/repo/pull/50",
+			"prNumber":50,
+			"title":"Add CI workflow",
+			"status":"failed",
+			"latestRun":{
+				"id":"run-fail-1",
+				"status":"failed",
+				"failureReason":"turn_ended_without_submit",
+				"body":"Claude Code turn failed: token limit exceeded \u001b[31merror\u001b[0m"
+			}
+		}]
+	}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, aliveDeps(), "review", "ls", "mer-1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	for _, want := range []string{"#50", "failed", "failed (turn_ended_without_submit)", "Add CI workflow"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("table missing expected element %q: %q", want, out)
+		}
+	}
+	if want := "#50: review run run-fail-1 failed: Claude Code turn failed: token limit exceeded [31merror[0m"; !strings.Contains(out, want) {
+		t.Fatalf("diagnostic detail missing or incorrect: %q, want %q", out, want)
+	}
+	if strings.Contains(out, "\x1b") {
+		t.Fatalf("raw control characters leaked in output: %q", out)
+	}
+}
+
 func TestReviewListJSONPreservesResponse(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, _ := reviewServer(t, http.StatusOK, `{
 		"reviewerHandleId":"handle-1",
 		"reviews":[{
@@ -546,7 +636,7 @@ func TestReviewListJSONPreservesResponse(t *testing.T) {
 }
 
 func TestReviewListEmpty(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, _ := reviewServer(t, http.StatusOK, `{"reviewerHandleId":"","reviews":[]}`)
 	writeRunFileFor(t, cfg, srv)
 
@@ -560,7 +650,7 @@ func TestReviewListEmpty(t *testing.T) {
 }
 
 func TestReviewListRequiresExactlyOneArgument(t *testing.T) {
-	setConfigEnv(t)
+	setReviewEnv(t)
 
 	for _, args := range [][]string{
 		{"review", "ls"},
@@ -574,7 +664,7 @@ func TestReviewListRequiresExactlyOneArgument(t *testing.T) {
 }
 
 func TestReviewListSurfacesDaemonError(t *testing.T) {
-	cfg := setConfigEnv(t)
+	cfg := setReviewEnv(t)
 	srv, _ := reviewServer(t, http.StatusNotFound, `{"message":"session not found","code":"SESSION_NOT_FOUND","requestId":"req-2"}`)
 	writeRunFileFor(t, cfg, srv)
 
@@ -601,7 +691,7 @@ func TestReviewActionCommandNames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := setConfigEnv(t)
+			cfg := setReviewEnv(t)
 			srv, capture := reviewServer(t, http.StatusOK, `{}`)
 			writeRunFileFor(t, cfg, srv)
 
@@ -610,6 +700,241 @@ func TestReviewActionCommandNames(t *testing.T) {
 			}
 			if capture.method != http.MethodPost || capture.path != tt.path {
 				t.Fatalf("request = %s %s", capture.method, capture.path)
+			}
+		})
+	}
+}
+
+func TestReviewTriggerDefaultsToCallingSessionAsAgent(t *testing.T) {
+	cfg := setReviewEnv(t)
+	t.Setenv("AO_SESSION_ID", "mer-9")
+	srv, capture := reviewServer(t, http.StatusCreated, `{"created":true,"autoInjectEnabled":true,"reviews":[{"prUrl":"https://github.com/acme/app/pull/4","prNumber":4,"status":"running","latestRun":{"id":"run-4","harness":"codex","prUrl":"https://github.com/acme/app/pull/4","targetSha":"0123456789abcdef","status":"running"}}]}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, aliveDeps(), "review", "trigger")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	if capture.path != "/api/v1/sessions/mer-9/reviews/trigger" {
+		t.Fatalf("path = %q, want the calling session", capture.path)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(capture.body), &body); err != nil {
+		t.Fatalf("decode body %q: %v", capture.body, err)
+	}
+	if body["requesterSessionId"] != "mer-9" || body["source"] != "agent" || body["rejectReviewedHead"] != true || body["enableAutoInject"] != true {
+		t.Fatalf("body = %v, want source=agent, rejectReviewedHead and enableAutoInject", body)
+	}
+	if _, ok := body["rerun"]; ok {
+		t.Fatalf("body = %v, want no rerun by default", body)
+	}
+	for _, want := range []string{"started a new review for mer-9", "codex reviewing https://github.com/acme/app/pull/4 at 0123456789ab (run run-4)", "turned on review auto-inject for mer-9"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("stdout = %q, want %q", out, want)
+		}
+	}
+}
+
+func TestReviewTriggerForwardsReviewerAndPolicyFlags(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, capture := reviewServer(t, http.StatusCreated, `{"created":true}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1", "--agent", "codex", "--model", "gpt-5.5", "--effort", "high", "--rerun", "--no-inject", "--pr", "https://github.com/o/r/pull/4")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(capture.body), &body); err != nil {
+		t.Fatalf("decode body %q: %v", capture.body, err)
+	}
+	cfgBody, _ := body["agentConfig"].(map[string]any)
+	if body["harness"] != "codex" || cfgBody["model"] != "gpt-5.5" || cfgBody["effort"] != "high" {
+		t.Fatalf("body = %v, want codex/gpt-5.5/high", body)
+	}
+	if body["rerun"] != true {
+		t.Fatalf("body = %v, want rerun", body)
+	}
+	if body["prUrl"] != "https://github.com/o/r/pull/4" {
+		t.Fatalf("body = %v, want the --pr URL as prUrl", body)
+	}
+	for _, key := range []string{"rejectReviewedHead", "enableAutoInject", "source"} {
+		if _, ok := body[key]; ok {
+			t.Fatalf("body = %v, want no %s", body, key)
+		}
+	}
+	if !strings.Contains(out, "left review auto-inject unchanged for mer-1") {
+		t.Fatalf("stdout = %q, want the unchanged-inject note", out)
+	}
+}
+
+func TestReviewTriggerRefusesInsideReviewer(t *testing.T) {
+	cfg := setReviewEnv(t)
+	t.Setenv("AO_REVIEW_SESSION_ID", "review-1")
+	srv, capture := reviewServer(t, http.StatusCreated, `{"created":true}`)
+	writeRunFileFor(t, cfg, srv)
+
+	_, _, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1")
+	if got := ExitCode(err); got != 2 {
+		t.Fatalf("exit code = %d, want 2; err=%v", got, err)
+	}
+	if !strings.Contains(err.Error(), "cannot run inside a reviewer") {
+		t.Fatalf("err = %v, want the reviewer refusal", err)
+	}
+	if strings.Contains(capture.path, "/reviews/") {
+		t.Fatalf("a reviewer must not start a review, got %s", capture.path)
+	}
+}
+
+func TestReviewTriggerSurfacesAlreadyReviewedConflict(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, _ := reviewServer(t, http.StatusConflict, `{"message":"review: conflict: head already reviewed: PR #4 head 0123456789ab was already reviewed (approved); push new commits, or pass --rerun to review this commit again","code":"REVIEW_HEAD_ALREADY_REVIEWED","requestId":"req-9"}`)
+	writeRunFileFor(t, cfg, srv)
+
+	_, _, err := executeCLI(t, aliveDeps(), "review", "trigger", "mer-1")
+	if got := ExitCode(err); got != 1 {
+		t.Fatalf("exit code = %d, want 1; err=%v", got, err)
+	}
+	for _, want := range []string{"REVIEW_HEAD_ALREADY_REVIEWED", "pass --rerun", "req-9"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %q, want %q", err, want)
+		}
+	}
+}
+
+func TestReviewListDefaultsToCallingSession(t *testing.T) {
+	cfg := setReviewEnv(t)
+	t.Setenv("AO_SESSION_ID", "mer-3")
+	srv, capture := reviewServer(t, http.StatusOK, `{"reviews":[]}`)
+	writeRunFileFor(t, cfg, srv)
+
+	if _, errOut, err := executeCLI(t, aliveDeps(), "review", "ls"); err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	if capture.path != "/api/v1/sessions/mer-3/reviews" {
+		t.Fatalf("path = %q, want the calling session", capture.path)
+	}
+}
+
+func TestReviewPostGitHubEndpoint(t *testing.T) {
+	for _, endpoint := range []string{"repos/o/r/pulls/1?extra/reviews", "repos/o/r/pulls/1/more/reviews", "repos/o/../pulls/1/reviews", "repos/o/r/pulls/1 --extra/reviews"} {
+		input := `{"endpoint":"` + endpoint + `","review":{"event":"COMMENT"}}`
+		_, _, err := executeCLI(t, Deps{In: strings.NewReader(input)}, "review", "post-github")
+		if err == nil || !strings.Contains(err.Error(), "expected a GitHub pull request reviews endpoint") {
+			t.Fatalf("endpoint %q: %v", endpoint, err)
+		}
+	}
+}
+
+func TestReviewPostGitHubForwardsReview(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX gh fixture")
+	}
+	bin := t.TempDir()
+	// Echo the argv and stdin so the test checks the exact provider call.
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\ncat\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const review = `{"event":"COMMENT","body":"summary","comments":[{"path":"main.go","line":2,"body":"check this"}]}`
+	input := `{"endpoint":"repos/o/r/pulls/1/reviews","review":` + review + `}`
+	out, _, err := executeCLI(t, Deps{In: strings.NewReader(input)}, "review", "post-github")
+	want := "api\n--method\nPOST\nrepos/o/r/pulls/1/reviews\n--input\n-\n--jq\n.id\n" + review
+	if err != nil || out != want {
+		t.Fatalf("got %q, %v; want %q", out, err, want)
+	}
+}
+
+func TestCodexReviewPostGitHubChecksRunBeforeProviderCall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX gh fixture")
+	}
+	cfg := setReviewEnv(t)
+	t.Setenv("AO_REVIEW_HARNESS", "codex")
+	t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "mer-1")
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "provider-calls")
+	t.Setenv("REVIEW_POST_MARKER", marker)
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nprintf '%s\n' \"$@\" >> \"$REVIEW_POST_MARKER\"\ncat >> \"$REVIEW_POST_MARKER\"\necho 42\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const active = `{"id":"retry","sessionId":"mer-1","status":"running","prUrl":"https://github.com/o/r/pull/1","targetSha":"sha1"}`
+	const failed = `{"id":"original","sessionId":"mer-1","status":"failed","prUrl":"https://github.com/o/r/pull/1","targetSha":"sha1"}`
+	const runs = `{"runs":[` + active + "," + failed + `]}`
+	for _, tc := range []struct {
+		name, run, endpoint, commit, response, wantError string
+		status                                           int
+		session                                          []string
+		noReviewerEnv                                    bool
+	}{
+		{"failed old run beside an active retry", "original", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active; skip this task", 200, nil, false},
+		{"unknown run", "missing", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active", 200, nil, false},
+		{"missing run id", "", "repos/o/r/pulls/1/reviews", "sha1", runs, "runId and commit_id are required", 200, nil, false},
+		{"missing worker", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "review worker, runId and commit_id are required", 200, nil, false},
+		{"wrong commit", "retry", "repos/o/r/pulls/1/reviews", "sha2", runs, "does not match the PR and commit", 200, nil, false},
+		{"wrong PR", "retry", "repos/o/r/pulls/2/reviews", "sha1", runs, "does not match the PR and commit", 200, nil, false},
+		{"run lookup fails", "retry", "repos/o/r/pulls/1/reviews", "sha1", `{"message":"unavailable"}`, "check review run before posting", 503, nil, false},
+		{"active retry", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "", 200, nil, false},
+		{"fast reviewer still launching", "retry", "repos/o/r/pulls/1/reviews", "sha1", strings.Replace(runs, "running", "launching", 1), "", 200, nil, false},
+		{"explicit worker with restricted env", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "", 200, []string{"--session", "mer-1"}, true},
+		{"explicit worker rejects stale run", "original", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active; skip this task", 200, []string{"--session", "mer-1"}, true},
+		{"explicit worker rejects wrong worker", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "is not active; skip this task", 200, []string{"--session", "other-worker"}, true},
+		{"explicit worker rejects wrong repository", "retry", "repos/o/other/pulls/1/reviews", "sha1", runs, "does not match the PR and commit", 200, []string{"--session", "mer-1"}, true},
+		{"explicit worker still requires run id", "", "repos/o/r/pulls/1/reviews", "sha1", runs, "runId and commit_id are required", 200, []string{"--session", "mer-1"}, true},
+		{"explicit empty worker triggers guard", "", "repos/o/r/pulls/1/reviews", "sha1", runs, "review worker, runId and commit_id are required", 200, []string{"--session="}, true},
+		{"explicit worker conflicts with ambient", "retry", "repos/o/r/pulls/1/reviews", "sha1", runs, "does not match the reviewer worker", 200, []string{"--session", "other-worker"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "missing worker" || tc.noReviewerEnv {
+				t.Setenv("AO_REVIEW_WORKER_SESSION_ID", "")
+			}
+			daemonCfg := cfg
+			if tc.noReviewerEnv {
+				t.Setenv("AO_REVIEW_HARNESS", "")
+				// A tight allowlist also strips AO's daemon location overrides.
+				// Use a new fake home and the normal run-file discovery path.
+				home := t.TempDir()
+				t.Setenv("HOME", home)
+				t.Setenv("AO_PORT", "")
+				t.Setenv("AO_DATA_DIR", "")
+				t.Setenv("AO_RUN_FILE", "")
+				daemonCfg.runFile = filepath.Join(home, ".ao", "running.json")
+			}
+			srv, capture := reviewServer(t, tc.status, tc.response)
+			writeRunFileFor(t, daemonCfg, srv)
+			if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			input, err := json.Marshal(map[string]any{
+				"runId":    tc.run,
+				"endpoint": tc.endpoint,
+				"review":   map[string]string{"event": "COMMENT", "commit_id": tc.commit, "body": "summary"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			deps := aliveDeps()
+			deps.In = strings.NewReader(string(input))
+			out, _, err := executeCLI(t, deps, append([]string{"review", "post-github"}, tc.session...)...)
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("got %q, %v; want %q", out, err, tc.wantError)
+				}
+				if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+					t.Fatalf("blocked run reached GitHub: %v", statErr)
+				}
+				return
+			}
+			if err != nil || out != "42\n" {
+				t.Fatalf("post = %q, %v; want review ID 42", out, err)
+			}
+			if capture.method != http.MethodGet || capture.path != "/api/v1/sessions/mer-1/reviews" {
+				t.Fatalf("run lookup = %s %s", capture.method, capture.path)
+			}
+			payload, err := os.ReadFile(marker)
+			if err != nil || strings.Count(string(payload), "repos/o/r/pulls/1/reviews") != 1 {
+				t.Fatalf("expected one provider call: %q, %v", payload, err)
 			}
 		})
 	}

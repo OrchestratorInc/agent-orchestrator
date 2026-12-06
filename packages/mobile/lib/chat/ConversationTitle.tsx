@@ -1,8 +1,40 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { agentLabel } from "../../../product-ui/src/agents";
 import { AgentLogo } from "../AgentLogo";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
-import { space, type } from "../tokens";
+import { fontScaleCap, space, type } from "../tokens";
+
+/**
+ * What the bar leaves the title between its back button and actions menu: two
+ * 44pt glass buttons, their 16pt margins and the gaps beside them. Another
+ * button in the bar has to come out of this, or the title runs under it.
+ */
+const BAR_CHROME = 180;
+const MAX_TITLE_WIDTH = 260;
+const DOT = 7;
+
+/** The agent's state in a word: the dot shows it, screen readers hear this. */
+export function conversationStateLabel(state: string): string {
+	switch (state) {
+		case "busy": return "Working";
+		case "ready": return "Ready";
+		case "stopped": return "Stopped";
+		case "connecting": return "Connecting";
+		case "recovering": return "Reconnecting";
+		case "hibernated": return "Hibernated";
+		default: return state ? state[0].toUpperCase() + state.slice(1) : state;
+	}
+}
+
+/**
+ * What screen readers hear for the header: the title, the project line, the
+ * agent by name (the logo inside is not announced, and an unknown harness's
+ * logo is only an initial) and the state the dot shows.
+ */
+export function conversationTitleAccessibilityLabel(title: string, subtitle: string, harness?: string | null, state?: string): string {
+	return [title, subtitle, harness ? agentLabel(harness) : undefined, state ? conversationStateLabel(state) : undefined].filter(Boolean).join(", ");
+}
 
 export function ConversationTitle({
 	title,
@@ -17,16 +49,29 @@ export function ConversationTitle({
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	// Sized to the window, not fixed: a set width wider than the space between
+	// the bar's buttons ran the title under the actions menu.
+	const { width: windowWidth } = useWindowDimensions();
+	const maxWidth = Math.min(MAX_TITLE_WIDTH, windowWidth - BAR_CHROME);
 	const stateColor = state === "busy" ? t.orange : state === "ready" ? t.green : state === "stopped" ? t.red : t.amber;
+	const stateLabel = state ? conversationStateLabel(state) : undefined;
 
 	return (
-		<View style={styles.header}>
+		<View
+			accessible
+			accessibilityRole="header"
+			accessibilityLabel={conversationTitleAccessibilityLabel(title, subtitle, harness, state)}
+			style={[styles.header, { maxWidth }]}
+		>
 			<AgentLogo harness={harness} size={22} />
 			<View style={styles.copy}>
-				<Text numberOfLines={1} style={styles.title}>{title}</Text>
+				{/* Capped: past them the title grew out of the bar into the status bar. */}
+				<Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.title} style={styles.title}>{title}</Text>
+				{/* Always laid out, a line tall: a row that appeared with the first
+				    state or project shifted the title up. */}
 				<View style={styles.subtitleRow}>
-					<Text numberOfLines={1} style={styles.subtitle}>{subtitle}</Text>
-					{state ? <View style={[styles.dot, { backgroundColor: stateColor }]} /> : null}
+					{stateLabel ? <View style={[styles.dot, { backgroundColor: stateColor }]} /> : null}
+					{subtitle ? <Text numberOfLines={1} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.subtitle}>{subtitle}</Text> : null}
 				</View>
 			</View>
 		</View>
@@ -34,10 +79,11 @@ export function ConversationTitle({
 }
 
 const makeStyles = (t: Theme) => StyleSheet.create({
-	header: { maxWidth: 240, flexDirection: "row", alignItems: "center", gap: space.sm },
+	header: { flexDirection: "row", alignItems: "center", gap: space.sm },
 	copy: { minWidth: 0, flexShrink: 1, alignItems: "flex-start", justifyContent: "center" },
-	title: { fontFamily: "Geist_600SemiBold", maxWidth: "100%", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
-	subtitleRow: { maxWidth: "100%", flexDirection: "row", alignItems: "center", gap: space.xs },
-	subtitle: { fontFamily: "Geist_400Regular", flexShrink: 1, color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	dot: { width: 7, height: 7, borderRadius: 4, borderCurve: "continuous"},
+	title: { fontFamily: "DMSans_600SemiBold", maxWidth: "100%", color: t.textPrimary, fontSize: type.subheadline.fontSize, lineHeight: type.subheadline.lineHeight, fontWeight: "600" },
+	subtitleRow: { maxWidth: "100%", minHeight: type.footnote.lineHeight, flexDirection: "row", alignItems: "center", gap: space.xs },
+	subtitle: { fontFamily: "DMSans_400Regular", flexShrink: 1, color: t.textTertiary, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
+	// A squircle, not a circle: a softened square with the continuous corner curve.
+	dot: { flexShrink: 0, width: DOT, height: DOT, borderRadius: DOT * 0.32, borderCurve: "continuous" },
 });

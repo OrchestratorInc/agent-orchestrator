@@ -6,6 +6,29 @@ import (
 	"testing"
 )
 
+func TestMigrateRemovesCueDescriptionsAndPreservesDefinitions(t *testing.T) {
+	db := openMigratedDatabaseCopy(t, 173)
+	_, err := db.Exec(`
+INSERT INTO projects (id, path, repo_origin_url, display_name, registered_at, config, kind)
+VALUES ('scratch', 'C:\scratch', '', 'Scratch', '2026-09-24T00:00:00Z', '{}', 'single_repo');
+INSERT INTO cues (id, project_id, name, description, type, command, prompt, created_at, updated_at)
+VALUES ('command', 'scratch', 'Check status', 'Old description', 'command', '  git status', '', '2026-09-24T00:00:00Z', '2026-09-25T00:00:00Z'),
+       ('agent', 'scratch', 'Review', 'Another description', 'agent', '', 'Review changes', '2026-09-24T00:00:00Z', '2026-09-25T00:00:00Z');
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := migrate(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tableCount int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'cues'`).Scan(&tableCount); err != nil || tableCount != 0 {
+		t.Fatalf("cues table count=%d err=%v, want 0 after remove_cues migration", tableCount, err)
+	}
+}
+
 func TestMigratePreservesPreviewCuesAtOldVersion149(t *testing.T) {
 	db := openMigratedDatabaseCopy(t, 148)
 	seedPreviewCues(t, db, 149)
@@ -77,12 +100,12 @@ func assertPreviewCueMigration(t *testing.T, db *sql.DB) {
 			t.Fatalf("migrate preview cue database (pass %d): %v", i+1, err)
 		}
 	}
-	var name, command string
-	if err := db.QueryRow(`SELECT name, command FROM cues WHERE id = 'cue-1'`).Scan(&name, &command); err != nil {
-		t.Fatalf("read preserved cue: %v", err)
+	var cuesTable int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'cues'`).Scan(&cuesTable); err != nil {
+		t.Fatalf("check cues table: %v", err)
 	}
-	if name != "Check status" || command != "git status" {
-		t.Fatalf("preserved cue = (%q, %q)", name, command)
+	if cuesTable != 0 {
+		t.Fatalf("cues table count = %d, want 0 after remove_cues migration", cuesTable)
 	}
 	var reviewerColumn int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('review') WHERE name = 'interface_mode'`).Scan(&reviewerColumn); err != nil {

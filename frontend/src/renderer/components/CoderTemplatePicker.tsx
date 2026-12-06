@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, X } from "@/components/app-icons";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -6,9 +6,11 @@ import type { CloudCpSessionRepo } from "../lib/cloud-cp/types";
 import { type CoderSize, useCoderSessionOptionsStore } from "../stores/coder-session-options-store";
 import { useCoderTemplates } from "../hooks/useCoderTemplates";
 import { Button } from "./ui/button";
+import { Pressable } from "./ui/pressable";
 import { Input } from "./ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { SearchablePicker } from "./SearchablePicker";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 const SIZES: CoderSize[] = ["small", "medium", "large"];
 
@@ -30,25 +32,28 @@ export function CoderTemplatePicker({ orgId }: { orgId: string | undefined }) {
 	// Parameter controls appear only when the selected template declares them.
 	const supportsSize = supportedParams.includes("size");
 	const supportsStartup = supportedParams.includes("startup_script");
-	const templateOptions = [
-		{ id: "", name: t("coder.template.default", { defaultValue: "Organization workspace" }), description: t("coder.template.defaultHint", { defaultValue: "The workspace configured for your org." }), parameters: [] as string[] },
-		...templates.map((tpl) => ({
-			id: tpl.id,
-			name: tpl.displayName || tpl.name,
-			description: tpl.description,
-			parameters: tpl.parameters ?? [],
-		})),
-	];
+	// Every project must choose a concrete template: there is no implicit
+	// "organization default" option, because a bring-your-own-Coder org may have
+	// no deployment-default template, in which case an empty choice fails only
+	// later at session start (HTTP 422 coder_template_required). The picker lists
+	// every template the deployment or org connection exposes, as-is; curation
+	// (e.g. hiding an internal template) is done by removing it in Coder, not here.
+	const templateOptions = templates.map((tpl) => ({
+		id: tpl.id,
+		name: tpl.displayName || tpl.name,
+		description: tpl.description,
+		parameters: tpl.parameters ?? [],
+	}));
 
 	return (
 		<div className="flex flex-col gap-4 text-sm">
-			<div className={`flex items-end transition-[gap] duration-300 motion-reduce:transition-none ${supportsSize ? "gap-3" : "gap-0"}`}>
+			<div className={`flex items-end transition-[gap] duration-slow motion-reduce:transition-none ${supportsSize ? "gap-3" : "gap-0"}`}>
 				<div className="min-w-0 flex-1">
 					<div className="flex flex-col gap-2">
 						<span className="font-medium text-foreground">{t("coder.template.label", { defaultValue: "Template" })}</span>
 						<SearchablePicker
 							ariaLabel={t("coder.template.label", { defaultValue: "Template" })}
-							placeholder={t("coder.template.default", { defaultValue: "Organization workspace" })}
+							placeholder={t("coder.template.select", { defaultValue: "Select a template" })}
 							searchPlaceholder={t("coder.template.search", { defaultValue: "Search templates" })}
 							value={templateId}
 							onChange={(id) => {
@@ -66,7 +71,7 @@ export function CoderTemplatePicker({ orgId }: { orgId: string | undefined }) {
 							initial={reduceMotion ? false : { opacity: 0, width: 0, x: 12 }}
 							animate={{ opacity: 1, width: "48%", x: 0 }}
 							exit={reduceMotion ? undefined : { opacity: 0, width: 0, x: 12 }}
-							transition={{ duration: reduceMotion ? 0 : 0.28, ease: "easeOut" }}
+							transition={{ duration: reduceMotion ? 0 : MOTION_S.panel, ease: EASE_OUT }}
 							className="min-w-0 overflow-hidden"
 						>
 							<div className="flex flex-col gap-2">
@@ -93,15 +98,14 @@ export function CoderTemplatePicker({ orgId }: { orgId: string | undefined }) {
 
 			{supportsStartup ? (
 				<div className="flex flex-col gap-2">
-					<button
-						type="button"
+					<Pressable
 						className="w-fit text-xs font-medium text-muted-foreground hover:text-foreground"
 						onClick={() => setAdvancedOpen(!advancedOpen)}
 					>
 						{advancedOpen
 							? t("coder.startup.hide", { defaultValue: "Hide startup script" })
 							: t("coder.startup.show", { defaultValue: "Add startup script" })}
-					</button>
+					</Pressable>
 					{advancedOpen ? (
 						<textarea
 							value={startupScript}
@@ -109,6 +113,7 @@ export function CoderTemplatePicker({ orgId }: { orgId: string | undefined }) {
 							rows={4}
 							spellCheck={false}
 							placeholder={t("coder.startup.placeholder", { defaultValue: "# runs once the workspace is ready\nmake dev" })}
+							data-field="textarea"
 							className="w-full rounded-md border border-border bg-transparent px-3 py-2 font-mono text-xs text-foreground outline-none focus-visible:ring-1 focus-visible:ring-primary"
 						/>
 					) : null}
@@ -146,13 +151,13 @@ export function AdditionalRepositoriesPicker({ repos = [] }: { repos?: { label: 
 					initial={reduceMotion ? false : { opacity: 0, height: 0, y: -6 }}
 					animate={{ opacity: 1, height: "auto", y: 0 }}
 					exit={reduceMotion ? undefined : { opacity: 0, height: 0, y: -6 }}
-					transition={{ duration: reduceMotion ? 0 : 0.25, ease: "easeOut" }}
+					transition={{ duration: reduceMotion ? 0 : MOTION_S.slow, ease: EASE_OUT }}
 					className="min-w-0 overflow-hidden"
 				>
 					<div className="space-y-2 pt-2">
 						<span className="font-medium text-foreground">{t("coder.repos.label", { defaultValue: "Additional repositories" })}</span>
 						<div className="overflow-hidden rounded-md" aria-label={t("coder.repos.label", { defaultValue: "Additional repositories" })}>
-							<div className="flex transition-transform duration-300 ease-out motion-reduce:transition-none" style={{ transform: `translateX(-${activeRepoIndex * 100}%)` }}>
+							<div className="flex transition-transform duration-slow ease-out motion-reduce:transition-none" style={{ transform: `translateX(-${activeRepoIndex * 100}%)` }}>
 								{extraRepos.map((repo, index) => (
 									// eslint-disable-next-line react/no-array-index-key
 									<div key={index} className="flex w-full shrink-0 items-center gap-2 rounded-md border border-border bg-[var(--color-bg-import-card)] p-2">
@@ -178,7 +183,8 @@ export function AdditionalRepositoriesPicker({ repos = [] }: { repos?: { label: 
 										)}
 										<Button
 											type="button"
-											variant="ghost"
+											variant="destructive-ghost"
+											size="icon"
 											aria-label={t("coder.repos.remove", { defaultValue: "Remove repository" })}
 											onClick={() => setExtraRepos(extraRepos.filter((_, i) => i !== index))}
 										>
@@ -195,13 +201,13 @@ export function AdditionalRepositoriesPicker({ repos = [] }: { repos?: { label: 
 									initial={reduceMotion ? false : { opacity: 0, height: 0, y: -6 }}
 									animate={{ opacity: 1, height: "auto", y: 0 }}
 									exit={reduceMotion ? undefined : { opacity: 0, height: 0, y: -6 }}
-									transition={{ duration: reduceMotion ? 0 : 0.22, ease: "easeOut" }}
+									transition={{ duration: reduceMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 									className="overflow-hidden"
 								>
 									<div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">
 										<span aria-live="polite">{activeRepoIndex + 1} / {extraRepos.length}</span>
-										<Button type="button" variant="ghost" aria-label={t("coder.repo.previous", { defaultValue: "Previous repository" })} disabled={activeRepoIndex === 0} onClick={() => setActiveRepoIndex((index) => index - 1)}><ChevronLeft className="size-4" aria-hidden="true" /></Button>
-										<Button type="button" variant="ghost" aria-label={t("coder.repo.next", { defaultValue: "Next repository" })} disabled={activeRepoIndex === extraRepos.length - 1} onClick={() => setActiveRepoIndex((index) => index + 1)}><ChevronRight className="size-4" aria-hidden="true" /></Button>
+										<Button type="button" variant="quiet" size="icon" aria-label={t("coder.repo.previous", { defaultValue: "Previous repository" })} disabled={activeRepoIndex === 0} onClick={() => setActiveRepoIndex((index) => index - 1)}><ChevronLeft className="size-4" aria-hidden="true" /></Button>
+										<Button type="button" variant="quiet" size="icon" aria-label={t("coder.repo.next", { defaultValue: "Next repository" })} disabled={activeRepoIndex === extraRepos.length - 1} onClick={() => setActiveRepoIndex((index) => index + 1)}><ChevronRight className="size-4" aria-hidden="true" /></Button>
 									</div>
 								</motion.div>
 							) : null}

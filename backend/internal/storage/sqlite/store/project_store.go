@@ -199,25 +199,75 @@ func (s *Store) ListProjects(ctx context.Context) ([]domain.ProjectRecord, error
 	return out, nil
 }
 
+// ListArchivedProjects returns archived projects ordered by id. A new
+// project's session prefix is checked against them too, because an archived
+// project's branches and worktrees still carry its prefix.
+func (s *Store) ListArchivedProjects(ctx context.Context) ([]domain.ProjectRecord, error) {
+	rows, err := s.qr.ListArchivedProjects(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list archived projects: %w", err)
+	}
+	out := make([]domain.ProjectRecord, 0, len(rows))
+	for _, p := range rows {
+		out = append(out, projectRowFromGen(p))
+	}
+	return out, nil
+}
+
 // UpdateProjectSettings atomically updates the user-facing display name and
 // config for an active project. It returns ok=false when the project is missing
 // or archived.
 func (s *Store) UpdateProjectSettings(ctx context.Context, id, displayName string, config domain.ProjectConfig) (bool, error) {
-	encodedConfig, err := marshalProjectConfig(config)
-	if err != nil {
-		return false, err
-	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{
-		ID:          domain.ProjectID(id),
-		DisplayName: displayName,
-		Config:      encodedConfig,
+	var updated bool
+	err := s.inTx(ctx, "update project settings", func(q *gen.Queries) error {
+		if err := preserveChatOrchestratorSelection(ctx, q, domain.ProjectID(id), &config); err != nil {
+			return err
+		}
+		encodedConfig, err := marshalProjectConfig(config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{
+			ID: domain.ProjectID(id), DisplayName: displayName, Config: encodedConfig,
+		})
+		updated = rows > 0
+		return err
 	})
-	if err != nil {
-		return false, fmt.Errorf("update project settings %s: %w", id, err)
-	}
-	return rows > 0, nil
+	return updated, err
+}
+
+// FillProjectRoleAgents gives agent to the project's worker and orchestrator
+// roles that name none, in one transaction so a concurrent settings save is
+// never overwritten. Roles that already name an agent are kept. It returns the
+// stored row and whether anything changed.
+func (s *Store) FillProjectRoleAgents(ctx context.Context, id string, agent domain.AgentHarness) (domain.ProjectRecord, bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var row domain.ProjectRecord
+	var changed bool
+	err := s.inTx(ctx, "fill project role agents", func(q *gen.Queries) error {
+		stored, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		row = projectRowFromGen(stored)
+		if !row.ArchivedAt.IsZero() || !row.Config.FillRoleAgents(agent) {
+			return nil
+		}
+		config, err := marshalProjectConfig(row.Config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{ID: domain.ProjectID(id), DisplayName: row.DisplayName, Config: config})
+		changed = rows > 0
+		return err
+	})
+	return row, changed, err
 }
 
 // CountProjectsIncludingArchived returns all registry rows, including projects
@@ -291,6 +341,19 @@ func unmarshalProjectConfig(s sql.NullString) domain.ProjectConfig {
 	return cfg
 }
 
+// unmarshalProjectConfigStrict decodes stored config for read-modify-write paths
+// that must fail rather than overwrite damaged JSON with a zero config.
+func unmarshalProjectConfigStrict(s sql.NullString) (domain.ProjectConfig, error) {
+	if !s.Valid || s.String == "" {
+		return domain.ProjectConfig{}, nil
+	}
+	var cfg domain.ProjectConfig
+	if err := json.Unmarshal([]byte(s.String), &cfg); err != nil {
+		return domain.ProjectConfig{}, fmt.Errorf("decode stored project config: %w", err)
+	}
+	return cfg, nil
+}
+
 func nullTime(t time.Time) sql.NullTime {
 	if t.IsZero() {
 		return sql.NullTime{}
@@ -339,6 +402,47 @@ func (s *Store) SetProjectPermissions(ctx context.Context, id string, permission
 		row.Config.AgentConfig.Permissions = permissions
 		row.Config.Worker.AgentConfig.Permissions = ""
 		row.Config.Orchestrator.AgentConfig.Permissions = ""
+		config, err := marshalProjectConfig(row.Config)
+		if err != nil {
+			return err
+		}
+		rows, err := q.UpdateProjectSettings(ctx, gen.UpdateProjectSettingsParams{ID: domain.ProjectID(id), DisplayName: row.DisplayName, Config: config})
+		updated = rows > 0
+		return err
+	})
+	return row, updated, err
+}
+
+// SetProjectInstructions serializes a focused read-modify-write of worker
+// and/or orchestrator instructions so concurrent config updates are preserved.
+func (s *Store) SetProjectInstructions(ctx context.Context, id string, agentRules, orchestratorRules *string) (domain.ProjectRecord, bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var row domain.ProjectRecord
+	var updated bool
+	err := s.inTx(ctx, "set project instructions", func(q *gen.Queries) error {
+		stored, err := q.GetProject(ctx, domain.ProjectID(id))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		row = projectRowFromGen(stored)
+		if !row.ArchivedAt.IsZero() {
+			return nil
+		}
+		cfg, err := unmarshalProjectConfigStrict(stored.Config)
+		if err != nil {
+			return err
+		}
+		row.Config = cfg
+		if agentRules != nil {
+			row.Config.AgentRules = *agentRules
+		}
+		if orchestratorRules != nil {
+			row.Config.OrchestratorRules = *orchestratorRules
+		}
 		config, err := marshalProjectConfig(row.Config)
 		if err != nil {
 			return err

@@ -7,12 +7,15 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type fakeSubscriber struct {
@@ -109,7 +112,7 @@ func TestDispatcherSendsToAllDevicesWithDataBlob(t *testing.T) {
 		{Token: "ExponentPushToken[b]"},
 	}}
 	sender := newFakeSender([]Ticket{{Status: "ok"}, {Status: "ok"}})
-	d := NewDispatcher(sub, store, sender, nil)
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -132,16 +135,40 @@ func TestDispatcherSendsToAllDevicesWithDataBlob(t *testing.T) {
 		t.Fatalf("messages = %d, want 2", len(sender.gotMsgs))
 	}
 	m := sender.gotMsgs[0]
-	if m.Title != "sess needs input" || m.Body == "" {
+	if m.Title != "h_machine_ · sess needs input" || m.Body == "" {
 		t.Fatalf("message copy = %+v", m)
 	}
 	if m.Priority != "high" || m.Sound != "default" || m.ChannelID != "default" {
 		t.Fatalf("channel/priority/sound = %+v", m)
 	}
-	if m.Data["type"] != "needs_input" || m.Data["sessionId"] != "sess_9" ||
+	if m.Data["type"] != "needs_input" || m.Data["hostId"] != "h_machine_a" || m.Data["sessionId"] != "sess_9" ||
 		m.Data["projectId"] != "proj_7" || m.Data["prUrl"] != "https://example.com/pr/3" ||
 		m.Data["notificationId"] != "ntf_1" {
 		t.Fatalf("data blob = %+v", m.Data)
+	}
+}
+
+func TestMessageForLabelsEachHost(t *testing.T) {
+	rec := domain.NotificationRecord{Title: "Todo needs input"}
+	a := messageFor(rec, "ExponentPushToken[phone]", "h_a", "Host A")
+	b := messageFor(rec, "ExponentPushToken[phone]", "h_b", "Host B")
+	if a.Title != "Host A · Todo needs input" || b.Title != "Host B · Todo needs input" {
+		t.Fatalf("titles = %q, %q", a.Title, b.Title)
+	}
+	if a.Data["hostId"] != "h_a" || b.Data["hostId"] != "h_b" {
+		t.Fatalf("host data = %v, %v", a.Data, b.Data)
+	}
+	old := messageFor(rec, "ExponentPushToken[phone]", "h_1234567890", "")
+	if old.Title != "h_12345678 · Todo needs input" {
+		t.Fatalf("old registration title = %q", old.Title)
+	}
+	unsafe := messageFor(rec, "ExponentPushToken[phone]", "h_a", "Host\nA\x1b[0m\u202e")
+	if unsafe.Title != "Host A [0m · Todo needs input" {
+		t.Fatalf("unsafe host name in title = %q", unsafe.Title)
+	}
+	long := messageFor(rec, "ExponentPushToken[phone]", "h_a", strings.Repeat("a", 41))
+	if long.Title != strings.Repeat("a", 40)+"… · Todo needs input" {
+		t.Fatalf("unbounded host name in title = %q", long.Title)
 	}
 }
 
@@ -155,7 +182,7 @@ func TestDispatcherPrunesDeadTokens(t *testing.T) {
 	dead := Ticket{Status: "error"}
 	dead.Details.Error = "DeviceNotRegistered"
 	sender := newFakeSender([]Ticket{{Status: "ok"}, dead})
-	d := NewDispatcher(sub, store, sender, nil)
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -186,7 +213,7 @@ func TestDispatcherNoDevicesIsNoop(t *testing.T) {
 	sub := &fakeSubscriber{ch: make(chan domain.NotificationEvent, 1)}
 	store := &fakeDeviceStore{}
 	sender := newFakeSender(nil)
-	d := NewDispatcher(sub, store, sender, nil)
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -202,13 +229,37 @@ func TestDispatcherNoDevicesIsNoop(t *testing.T) {
 	}
 }
 
+func TestDispatcherWithoutHostIdentityDoesNotSend(t *testing.T) {
+	sub := &fakeSubscriber{ch: make(chan domain.NotificationEvent, 1)}
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender(nil)
+	d := NewDispatcher(sub, store, sender, "", nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		d.Run(ctx)
+		close(done)
+	}()
+
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	close(sub.ch)
+	<-done
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if sender.sent {
+		t.Fatal("sent a push with no host identity")
+	}
+}
+
 // Resolution events exist so open dashboards can drop a row. Nothing new
 // happened for the user, so a phone must not buzz for one.
 func TestDispatcherIgnoresResolvedEvents(t *testing.T) {
 	sub := &fakeSubscriber{ch: make(chan domain.NotificationEvent, 1)}
 	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
 	sender := newFakeSender([]Ticket{{Status: "ok"}})
-	d := NewDispatcher(sub, store, sender, nil)
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -232,7 +283,7 @@ func TestDispatcherSweepPrunesOnReceipt(t *testing.T) {
 	dead := Receipt{Status: "error"}
 	dead.Details.Error = "DeviceNotRegistered"
 	sender.receipts = map[string]Receipt{"tk1": dead}
-	d := NewDispatcher(&fakeSubscriber{ch: make(chan domain.NotificationEvent)}, store, sender, nil)
+	d := NewDispatcher(&fakeSubscriber{ch: make(chan domain.NotificationEvent)}, store, sender, "h_machine_a", nil)
 
 	base := time.Now()
 	d.clock = func() time.Time { return base }
@@ -253,56 +304,55 @@ func TestDispatcherSweepPrunesOnReceipt(t *testing.T) {
 	}
 }
 
-func TestDispatchSkipsMutedDevices(t *testing.T) {
+// Every paired phone with a push token gets the notification; there is no
+// per-device opt-out on the daemon side any more.
+func TestDispatchSendsToEveryTokenedDevice(t *testing.T) {
 	now := time.Now().UTC()
 	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{
-		{InstallID: "i1", Token: "ExponentPushToken[live]", CreatedAt: now, LastSeenAt: now},
-		{InstallID: "i2", Token: "ExponentPushToken[muted]", Muted: true, CreatedAt: now, LastSeenAt: now},
+		{InstallID: "i1", Token: "ExponentPushToken[a]", CreatedAt: now, LastSeenAt: now},
+		{InstallID: "i2", Token: "ExponentPushToken[b]", CreatedAt: now, LastSeenAt: now},
 	}}
-	sender := newFakeSender([]Ticket{{Status: "ok"}})
-	d := NewDispatcher(nil, store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	sender := newFakeSender([]Ticket{{Status: "ok"}, {Status: "ok"}})
+	d := NewDispatcher(nil, store, sender, "h_machine_a", slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	d.dispatch(context.Background(), domain.NotificationRecord{ID: "n1", Title: "hi"})
 
 	sender.mu.Lock()
 	defer sender.mu.Unlock()
-	if len(sender.gotMsgs) != 1 {
-		t.Fatalf("messages = %d, want 1 (the muted device must be skipped)", len(sender.gotMsgs))
-	}
-	if sender.gotMsgs[0].To != "ExponentPushToken[live]" {
-		t.Fatalf("sent to %q, want the unmuted device", sender.gotMsgs[0].To)
+	if len(sender.gotMsgs) != 2 {
+		t.Fatalf("messages = %d, want 2 (one per tokened device)", len(sender.gotMsgs))
 	}
 }
 
-// TestDispatchAllMutedNeverCallsSend pins the early return in dispatch: when
-// every registered device is muted, the filtered messages slice is empty and
-// Send must never be called at all (not called-with-empty-slice, which would
-// draw a 400 from Expo). TestDispatchSkipsMutedDevices only covers the mixed
-// case, so a regression that dropped the `len(messages) == 0` guard would slip
-// past it silently.
-func TestDispatchAllMutedNeverCallsSend(t *testing.T) {
+// TestDispatchAllTokenlessNeverCallsSend pins the early return in dispatch:
+// when no registered device has a push token, the filtered messages slice is
+// empty and Send must never be called at all (not called-with-empty-slice,
+// which would draw a 400 from Expo). TestDispatchSkipsDevicesWithoutToken only
+// covers the mixed case, so a regression that dropped the `len(messages) == 0`
+// guard would slip past it silently.
+func TestDispatchAllTokenlessNeverCallsSend(t *testing.T) {
 	now := time.Now().UTC()
 	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{
-		{InstallID: "i1", Token: "ExponentPushToken[muted1]", Muted: true, CreatedAt: now, LastSeenAt: now},
-		{InstallID: "i2", Token: "ExponentPushToken[muted2]", Muted: true, CreatedAt: now, LastSeenAt: now},
+		{InstallID: "i1", Token: "", CreatedAt: now, LastSeenAt: now},
+		{InstallID: "i2", Token: "", CreatedAt: now, LastSeenAt: now},
 	}}
 	sender := newFakeSender(nil)
-	d := NewDispatcher(nil, store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d := NewDispatcher(nil, store, sender, "h_machine_a", slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	d.dispatch(context.Background(), domain.NotificationRecord{ID: "n1", Title: "hi"})
 
 	sender.mu.Lock()
 	defer sender.mu.Unlock()
 	if sender.sent {
-		t.Fatal("Send was called despite every device being muted")
+		t.Fatal("Send was called despite no device having a push token")
 	}
 }
 
-// TestDispatchSkipsDevicesWithoutToken pins the third dispatcher-side guard: a
-// row can now represent a paired phone that never minted a push token (no
-// permission granted, or a build that can't mint one). Sending to an empty
-// token would be a wasted/erroring Expo call, so those rows must be filtered
-// out exactly like muted ones, and the survivor must still be the tokened one.
+// TestDispatchSkipsDevicesWithoutToken pins the dispatcher-side guard: a row
+// can represent a paired phone that never minted a push token (no permission
+// granted, or a build that can't mint one). Sending to an empty token would be
+// a wasted/erroring Expo call, so those rows must be filtered out, and the
+// survivor must still be the tokened one.
 func TestDispatchSkipsDevicesWithoutToken(t *testing.T) {
 	now := time.Now().UTC()
 	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{
@@ -310,7 +360,7 @@ func TestDispatchSkipsDevicesWithoutToken(t *testing.T) {
 		{InstallID: "i2", Token: "ExponentPushToken[live]", CreatedAt: now, LastSeenAt: now},
 	}}
 	sender := newFakeSender([]Ticket{{Status: "ok"}})
-	d := NewDispatcher(nil, store, sender, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	d := NewDispatcher(nil, store, sender, "h_machine_a", slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	d.dispatch(context.Background(), domain.NotificationRecord{ID: "n1", Title: "hi"})
 
@@ -327,7 +377,7 @@ func TestDispatchSkipsDevicesWithoutToken(t *testing.T) {
 func TestDispatcherSweepSkipsFreshAndDropsExpired(t *testing.T) {
 	store := &fakeDeviceStore{}
 	sender := newFakeSender(nil)
-	d := NewDispatcher(&fakeSubscriber{ch: make(chan domain.NotificationEvent)}, store, sender, nil)
+	d := NewDispatcher(&fakeSubscriber{ch: make(chan domain.NotificationEvent)}, store, sender, "h_machine_a", nil)
 
 	base := time.Now()
 	d.clock = func() time.Time { return base }
@@ -354,7 +404,6 @@ func TestDispatcherSweepSkipsFreshAndDropsExpired(t *testing.T) {
 func TestDispatcherPartialSendTracksAcceptedPrefix(t *testing.T) {
 	now := time.Unix(10000, 0)
 	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{
-		{Token: "muted", Muted: true},
 		{Token: ""},
 		{Token: "accepted"},
 		{Token: "dead"},
@@ -364,7 +413,7 @@ func TestDispatcherPartialSendTracksAcceptedPrefix(t *testing.T) {
 	dead.Details.Error = "DeviceNotRegistered"
 	sender := newFakeSender([]Ticket{{Status: "ok", ID: "accepted-ticket"}, dead})
 	sender.sendErr = errors.New("later batch failed")
-	d := NewDispatcher(nil, store, sender, nil)
+	d := NewDispatcher(nil, store, sender, "h_machine_a", nil)
 	d.clock = func() time.Time { return now }
 
 	d.dispatch(t.Context(), domain.NotificationRecord{ID: "notification"})
@@ -413,7 +462,7 @@ func TestDispatcherReceiptRetryPreservesPartialResults(t *testing.T) {
 			store := &fakeDeviceStore{}
 			sender := newFakeSender(nil)
 			sender.receipts, sender.receiptErr = tt.receipts, tt.err
-			d := NewDispatcher(nil, store, sender, nil)
+			d := NewDispatcher(nil, store, sender, "h_machine_a", nil)
 			d.clock = func() time.Time { return now }
 			first := sentTicket{id: "first", token: "first-token", sentAt: now.Add(-20 * time.Minute)}
 			retry := sentTicket{id: "retry", token: "retry-token", sentAt: now.Add(-16 * time.Minute)}
@@ -465,7 +514,7 @@ func TestDispatcherReceiptRetryPreservesPartialResults(t *testing.T) {
 func TestDispatcherReceiptExpiryUsesOriginalSendTime(t *testing.T) {
 	now := time.Unix(10000, 0)
 	sender := newFakeSender(nil)
-	d := NewDispatcher(nil, &fakeDeviceStore{}, sender, nil)
+	d := NewDispatcher(nil, &fakeDeviceStore{}, sender, "h_machine_a", nil)
 	d.clock = func() time.Time { return now }
 	original := sentTicket{id: "retry", token: "token", sentAt: now.Add(-receiptDelay)}
 	d.trackAccepted([]sentTicket{original})
@@ -487,7 +536,7 @@ func TestDispatcherReceiptExpiresDuringFetch(t *testing.T) {
 			now := time.Unix(10000, 0)
 			store := &fakeDeviceStore{}
 			sender := newFakeSender(nil)
-			d := NewDispatcher(nil, store, sender, nil)
+			d := NewDispatcher(nil, store, sender, "h_machine_a", nil)
 			d.clock = func() time.Time { return now }
 			d.trackAccepted([]sentTicket{{id: "expires", token: "token", sentAt: now.Add(-receiptMaxAge + time.Minute)}})
 			sender.receiptHook = func() { now = now.Add(time.Minute) }
@@ -512,7 +561,7 @@ func TestDispatcherReceiptRetriesPreserveCapacityOrder(t *testing.T) {
 		t.Run(fmt.Sprintf("new ticket during fetch %t", duringFetch), func(t *testing.T) {
 			now := time.Unix(10000, 0)
 			sender := newFakeSender(nil)
-			d := NewDispatcher(nil, &fakeDeviceStore{}, sender, nil)
+			d := NewDispatcher(nil, &fakeDeviceStore{}, sender, "h_machine_a", nil)
 			d.clock = func() time.Time { return now }
 			tickets := []sentTicket{{id: "old-retry", token: "old-token", sentAt: now.Add(-receiptDelay)}}
 			for i := 1; i < maxPendingReceipts; i++ {
@@ -558,7 +607,7 @@ func TestDispatcherReceiptDuplicatesDoNotMisattributeTokens(t *testing.T) {
 			dead := Receipt{Status: "error"}
 			dead.Details.Error = "DeviceNotRegistered"
 			sender.receipts = map[string]Receipt{"duplicate": dead, "unsolicited": dead, "": dead}
-			d := NewDispatcher(nil, store, sender, nil)
+			d := NewDispatcher(nil, store, sender, "h_machine_a", nil)
 			d.clock = func() time.Time { return now }
 			second := sentTicket{id: "duplicate", token: tt.token, sentAt: now.Add(-receiptDelay)}
 			if tt.fresh {
@@ -590,7 +639,7 @@ func TestDispatcherReceiptAmbiguitySurvivesConflictingTicketExpiry(t *testing.T)
 	now := time.Unix(10000, 0)
 	store := &fakeDeviceStore{}
 	sender := newFakeSender(nil)
-	d := NewDispatcher(nil, store, sender, nil)
+	d := NewDispatcher(nil, store, sender, "h_machine_a", nil)
 	d.clock = func() time.Time { return now }
 	d.trackAccepted([]sentTicket{
 		{id: "duplicate", token: "old-token", sentAt: now.Add(-receiptMaxAge + time.Minute)},
@@ -617,7 +666,7 @@ func TestDispatcherReceiptIgnoresUnqueriedPendingTickets(t *testing.T) {
 			now := time.Unix(10000, 0)
 			store := &fakeDeviceStore{}
 			sender := newFakeSender(nil)
-			d := NewDispatcher(nil, store, sender, nil)
+			d := NewDispatcher(nil, store, sender, "h_machine_a", nil)
 			d.clock = func() time.Time { return now }
 			d.trackAccepted([]sentTicket{{id: "queried", token: "queried-token", sentAt: now.Add(-receiptDelay)}})
 			fresh := sentTicket{id: "unqueried", token: "fresh-token", sentAt: now}
@@ -641,7 +690,7 @@ func TestDispatcherReceiptAmbiguitySurvivesCapacityEviction(t *testing.T) {
 	now := time.Unix(10000, 0)
 	store := &fakeDeviceStore{}
 	sender := newFakeSender(nil)
-	d := NewDispatcher(nil, store, sender, nil)
+	d := NewDispatcher(nil, store, sender, "h_machine_a", nil)
 	d.clock = func() time.Time { return now }
 	tickets := []sentTicket{{id: "duplicate", token: "old-token", sentAt: now.Add(-receiptDelay)}}
 	for i := 1; i < maxPendingReceipts; i++ {
@@ -660,5 +709,160 @@ func TestDispatcherReceiptAmbiguitySurvivesCapacityEviction(t *testing.T) {
 	}
 	if len(d.pending) != maxPendingReceipts-1 {
 		t.Errorf("pending = %d, want %d unresolved fresh tickets", len(d.pending), maxPendingReceipts-1)
+	}
+}
+
+// An approval push names the approval so the phone can open its card, and
+// carries the category whose Deny button acts from the notification.
+func TestMessageForBrowserApproval(t *testing.T) {
+	rec := domain.NotificationRecord{
+		ID: "ntf_1", SessionID: "sess-1", Type: domain.NotificationBrowserApproval,
+		Title: "Approval needed", Body: "x wants to click", SourceKey: "browser_approval:apr_1",
+	}
+	msg := messageFor(rec, "tok", "host-1", "Mac")
+	if msg.Data["approvalId"] != "apr_1" || msg.CategoryID != "browser_approval" {
+		t.Fatalf("message = %+v", msg)
+	}
+	other := messageFor(domain.NotificationRecord{ID: "n", SessionID: "s", Type: domain.NotificationNeedsInput, Title: "t"}, "tok", "host-1", "Mac")
+	if _, ok := other.Data["approvalId"]; ok || other.CategoryID != "" {
+		t.Fatalf("needs-input message = %+v", other)
+	}
+}
+
+type fakeAttention struct {
+	mu       sync.Mutex
+	attended bool
+	muted    string // a kind the desktop does not show
+}
+
+func (f *fakeAttention) Showing(kind string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.attended && kind != f.muted
+}
+
+func (f *fakeAttention) set(attended bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.attended = attended
+}
+
+// While the person is at a desktop, it shows the notification already, so the
+// phone stays quiet. Once they leave, the next notification buzzes it again.
+func TestDispatcherHoldsBackPushWhileDesktopAttended(t *testing.T) {
+	sub := &fakeSubscriber{ch: make(chan domain.NotificationEvent)}
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender([]Ticket{{Status: "ok"}})
+	desk := &fakeAttention{attended: true}
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil).WithAttention(desk)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.Run(ctx)
+
+	// An unbuffered channel: the second send returns only after the loop has
+	// finished dispatching the first.
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	sub.ch <- domain.NotificationEvent{Kind: domain.NotificationResolved}
+	sender.mu.Lock()
+	sent := sender.sent
+	sender.mu.Unlock()
+	if sent {
+		t.Fatal("pushed while a desktop was attended")
+	}
+
+	desk.set(false)
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_2", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	sender.waitSent(t)
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.gotMsgs) != 1 || sender.gotMsgs[0].Data["notificationId"] != "ntf_2" {
+		t.Fatalf("messages = %+v, want only ntf_2", sender.gotMsgs)
+	}
+}
+
+// A kind muted on the desktop is not shown there, so the phone still gets it
+// while the person is at the desktop.
+func TestDispatcherPushesWhatTheAttendedDesktopDoesNotShow(t *testing.T) {
+	sub := &fakeSubscriber{ch: make(chan domain.NotificationEvent)}
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender([]Ticket{{Status: "ok"}})
+	desk := &fakeAttention{attended: true, muted: domain.NotificationKindPRMerged}
+	d := NewDispatcher(sub, store, sender, "h_machine_a", nil).WithAttention(desk)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.Run(ctx)
+
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_shown", Type: domain.NotificationNeedsInput, Title: "t", Body: "b"})
+	sub.ch <- created(domain.NotificationRecord{ID: "ntf_muted", Type: domain.NotificationPRMerged, Title: "t", Body: "b"})
+	sender.waitSent(t)
+	sender.mu.Lock()
+	defer sender.mu.Unlock()
+	if len(sender.gotMsgs) != 1 || sender.gotMsgs[0].Data["notificationId"] != "ntf_muted" {
+		t.Fatalf("messages = %+v, want only ntf_muted", sender.gotMsgs)
+	}
+}
+
+type telemetrySink struct {
+	mu     sync.Mutex
+	events []ports.TelemetryEvent
+}
+
+func (s *telemetrySink) Emit(_ context.Context, ev ports.TelemetryEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.events = append(s.events, ev)
+}
+func (s *telemetrySink) Close(context.Context) error { return nil }
+
+func TestDispatchEmitsMobilePushSentOncePerNotification(t *testing.T) {
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}, {Token: "ExponentPushToken[b]"}}}
+	sender := newFakeSender([]Ticket{{Status: "ok", ID: "t1"}, {Status: "ok", ID: "t2"}})
+	d := NewDispatcher(&fakeSubscriber{}, store, sender, "h_machine_a", nil)
+	sink := &telemetrySink{}
+	d.SetTelemetry(notifytelemetry.New(sink, 50, true))
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationPRMerged, Title: "t"})
+	if len(sink.events) != 1 {
+		t.Fatalf("events = %d, want 1 per notification", len(sink.events))
+	}
+	p := sink.events[0].Payload
+	if p["channel"] != notifytelemetry.ChannelMobilePush || p["held_out"] != false || p["type"] != "pr_merged" {
+		t.Fatalf("payload = %+v", p)
+	}
+}
+
+func TestDispatchWithoutDevicesEmitsNothing(t *testing.T) {
+	d := NewDispatcher(&fakeSubscriber{}, &fakeDeviceStore{}, newFakeSender(nil), "h", nil)
+	sink := &telemetrySink{}
+	d.SetTelemetry(notifytelemetry.New(sink, 0, true))
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationPRMerged})
+	if len(sink.events) != 0 {
+		t.Fatalf("events = %+v", sink.events)
+	}
+}
+
+func TestDispatchErrorOnlyBatchEmitsNoSent(t *testing.T) {
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	d := NewDispatcher(&fakeSubscriber{}, store, newFakeSender([]Ticket{{Status: "error"}}), "h", nil)
+	sink := &telemetrySink{}
+	d.SetTelemetry(notifytelemetry.New(sink, 0, true))
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationPRMerged})
+	if len(sink.events) != 0 {
+		t.Fatalf("an error-only batch sent %+v", sink.events)
+	}
+}
+
+// A push held back for an attended desktop was never sent, so it is not
+// counted as a mobile push.
+func TestDispatchHeldBackForDesktopEmitsNoTelemetry(t *testing.T) {
+	store := &fakeDeviceStore{devices: []mobilebridge.PushDevice{{Token: "ExponentPushToken[a]"}}}
+	sender := newFakeSender([]Ticket{{Status: "ok", ID: "t1"}})
+	d := NewDispatcher(&fakeSubscriber{}, store, sender, "h", nil).WithAttention(&fakeAttention{attended: true})
+	sink := &telemetrySink{}
+	d.SetTelemetry(notifytelemetry.New(sink, 0, true))
+	d.dispatch(context.Background(), domain.NotificationRecord{ID: "ntf_1", Type: domain.NotificationNeedsInput, Title: "t"})
+	if sender.sent || len(sink.events) != 0 {
+		t.Fatalf("sent = %v, events = %+v; want neither for a held-back push", sender.sent, sink.events)
 	}
 }

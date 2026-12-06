@@ -14,7 +14,7 @@ vi.mock("./cloud-workspace/CloudWorkspaceExplorer", () => ({ CloudWorkspaceExplo
 vi.mock("./cloud-workspace/CloudFileContentPane", () => ({ CloudFileContentPane: (props: unknown) => { contentProps(props); return <div>cloud content</div>; } }));
 
 const session: WorkspaceSession = { branch: "ao/cloud", cloud: { orgId: "org-1", sandboxProvider: "coder" }, id: "session-1", prs: [], provider: "codex", status: "working", title: "Cloud", updatedAt: "2026-09-20T00:00:00Z", workspaceId: "workspace-1", workspaceName: "Cloud workspace" };
-const annotation: FileAnnotationModel = { target: null, draft: "", status: "idle", error: "", begin: vi.fn(), setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn() };
+const annotation: FileAnnotationModel = { targets: [], status: "idle", error: "", begin: vi.fn(), draftFor: () => "", statusFor: () => "idle", setDraft: vi.fn(), cancel: vi.fn(), submit: vi.fn() };
 
 describe("Cloud workspace compatibility exports", () => {
 	it("delegates review and preserves file-open options", async () => {
@@ -30,6 +30,15 @@ describe("Cloud workspace compatibility exports", () => {
 		expect(screen.getByText("cloud content")).toBeInTheDocument();
 		expect(container.querySelector(".overflow-y-auto")).toContainElement(screen.getByText("cloud content"));
 		expect(contentProps).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: "https://cloud.test", client, orgId: "org-1", sessionId: "session-1", path: "README.md", scope: "committed", commitSha: "abc", initialEditing: true, initialMode: "rendered", initialRequestKey: 4, split: true }));
+	});
+
+	// A sibling repository's file is opened as ../<repository>/<path> and shown
+	// with its repository-relative path, which would not name it in the chat.
+	it("offers Add to chat in the main repository's diffs only", () => {
+		render(<CloudFileContentPane annotation={annotation} path="README.md" session={session} />);
+		expect(contentProps).toHaveBeenLastCalledWith(expect.objectContaining({ path: "README.md", chatReferences: true }));
+		render(<CloudFileContentPane annotation={annotation} path="../api/README.md" session={session} />);
+		expect(contentProps).toHaveBeenLastCalledWith(expect.objectContaining({ path: "README.md", chatReferences: false }));
 	});
 
 	it("keeps the dirty-state callback stable across parent renders", () => {

@@ -1,17 +1,20 @@
 "use client";
 
+import { useSidebarChromeGeometry } from "../../hooks/useSidebarChromeGeometry";
+
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-import { PanelLeftIcon } from "lucide-react";
+import { PanelLeftIcon } from "@/components/app-icons";
 import { motion, useReducedMotion } from "motion/react";
 import { Slot } from "radix-ui";
 import { useTranslation } from "react-i18next";
 
 import { useIsMobile } from "@/hooks/use-mobile";
-import { SHELL_PANEL_SPRING } from "@/lib/motion-spring";
+import { shellPanelTransition } from "@/lib/motion-spring";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Pressable } from "@/components/ui/pressable";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -70,12 +73,11 @@ function SidebarProvider({
 
 	const [isReady, setIsReady] = React.useState(false);
 	React.useEffect(() => {
-		// Only arm animations after the sidebar has been open at least once.
-		// This keeps the startup open (from isStartupLoading=false) instant
-		// while subsequent open/close transitions use the spring.
-		if (!open) return;
+		// Arm animations once mounted, open or not: the mount itself is instant
+		// (Motion's initial={false}), and a sidebar that launches collapsed must
+		// spring on its first expand like every later one.
 		setIsReady(true);
-	}, [open]);
+	}, []);
 	const setOpen = React.useCallback(
 		(value: boolean | ((value: boolean) => boolean)) => {
 			const openState = typeof value === "function" ? value(open) : value;
@@ -159,12 +161,39 @@ function Sidebar({
 }: React.ComponentProps<"div"> & {
 	side?: "left" | "right";
 	variant?: "sidebar" | "floating" | "inset";
-	collapsible?: "offcanvas" | "icon" | "none";
+	collapsible?: "offcanvas" | "icon" | "rail" | "none";
 	resizeScopeRef?: React.RefObject<HTMLDivElement | null>;
 }) {
 	const { t } = useTranslation();
 	const prefersReducedMotion = useReducedMotion();
 	const { isMobile, state, openMobile, setOpenMobile, isReady } = useSidebar();
+	const gapRef = React.useRef<HTMLDivElement>(null);
+	const containerRef = React.useRef<HTMLDivElement>(null);
+	useSidebarChromeGeometry(!isMobile && side === "left" && collapsible !== "none", gapRef, containerRef, collapsible === "rail");
+	// A rail's clip rides the gap's spring in the same frame, so a toggle that
+	// reverses mid-flight turns both together; a CSS clip transition would
+	// replay its reversal in a fraction of its duration and snap ahead.
+	const followRailClip = React.useCallback((latest: { width?: string | number }) => {
+		const container = containerRef.current;
+		if (!container) return;
+		let width = Number.parseFloat(String(latest.width));
+		if (!Number.isFinite(width)) width = gapRef.current?.getBoundingClientRect().width ?? Number.NaN;
+		if (!Number.isFinite(width)) return;
+		const covered = container.offsetWidth - width;
+		if (covered > 0.5) container.style.clipPath = `inset(0 ${covered}px 0 0)`;
+		else container.style.removeProperty("clip-path");
+	}, []);
+	const releaseRailClip = React.useCallback(() => {
+		containerRef.current?.style.removeProperty("clip-path");
+	}, []);
+	const animatesToggle = isReady && !prefersReducedMotion;
+	// Only a spring needs the clip to follow the gap. An instant toggle reports
+	// the gap's old width, which pinned an open sidebar to the rail's clip, so
+	// it leaves the settled clip to styles.css and drops any inline one.
+	const followsRailClip = collapsible === "rail" && animatesToggle;
+	React.useLayoutEffect(() => {
+		if (!animatesToggle) releaseRailClip();
+	}, [animatesToggle, state, releaseRailClip]);
 
 	if (collapsible === "none") {
 		return (
@@ -205,15 +234,22 @@ function Sidebar({
 
 	const isOffcanvasCollapsed = state === "collapsed" && collapsible === "offcanvas";
 	const isIconCollapsed = state === "collapsed" && collapsible === "icon";
+	// A rail keeps the container's full width and layout and clips it to the
+	// rail (styles.css), so nothing inside reflows or moves while it narrows.
+	const isRailCollapsed = state === "collapsed" && collapsible === "rail";
 	const containerX = isOffcanvasCollapsed ? (side === "left" ? "-100%" : "100%") : "0%";
-	const activeTransition: typeof SHELL_PANEL_SPRING | { duration: number } =
-		!isReady || prefersReducedMotion ? { duration: 0 } : SHELL_PANEL_SPRING;
+	// Only Interface v2 collapses to a rail, so the rail takes v2's drawer ease.
+	const activeTransition: ReturnType<typeof shellPanelTransition> | { duration: number } = animatesToggle
+		? shellPanelTransition(collapsible === "rail")
+		: { duration: 0 };
 
 	// Target width for the gap placeholder. Animating the actual width lets the
 	// flex sibling <main> follow in real time instead of snapping separately.
 	const gapTargetWidth =
 		isOffcanvasCollapsed
 			? 0
+			: isRailCollapsed
+				? "var(--sidebar-width-rail)"
 			: isIconCollapsed
 				? variant === "floating" || variant === "inset"
 					? "calc(var(--sidebar-width-icon) + 1rem)"
@@ -224,6 +260,9 @@ function Sidebar({
 	// Cast once so callers can keep passing through plain div props.
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const motionSafeProps = props as any;
+	const childList = React.Children.toArray(children);
+	const rail = childList.filter((child) => React.isValidElement(child) && child.type === SidebarRail);
+	const rest = childList.filter((child) => !rail.includes(child));
 
 	return (
 		<div
@@ -239,15 +278,19 @@ function Sidebar({
 			    smoothly with the shell instead of snapping on a separate CSS timer. */}
 			<motion.div
 				data-slot="sidebar-gap"
+				ref={gapRef}
 				initial={false}
 				animate={{ width: gapTargetWidth }}
 				transition={activeTransition}
+				onUpdate={followsRailClip ? followRailClip : undefined}
+				onAnimationComplete={followsRailClip ? releaseRailClip : undefined}
 				className="relative shrink-0 bg-transparent"
 			/>
 			{/* Offcanvas open/close rides a Motion x-transform so the whole shell
 			    uses the same curve as the section animations. */}
 			<motion.div
 				data-slot="sidebar-container"
+				ref={containerRef}
 				initial={false}
 				animate={{ x: containerX }}
 				transition={activeTransition}
@@ -256,6 +299,7 @@ function Sidebar({
 					// with `top-(--sidebar-chrome-offset)` without fighting inset-y-0.
 					// DO NOT restore `inset-y-0` + `h-svh` — under-topbar offset then clips wrong.
 					"fixed top-0 bottom-0 z-chrome hidden w-(--ao-sidebar-w,var(--sidebar-width)) md:flex",
+					collapsible === "rail" && "sidebar-rail-clip",
 					side === "left" ? "left-0" : "right-0",
 					// Adjust the padding for floating and inset variants.
 					variant === "floating" || variant === "inset"
@@ -270,7 +314,13 @@ function Sidebar({
 					data-slot="sidebar-inner"
 					className="flex h-full w-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:border group-data-[variant=floating]:border-sidebar-border group-data-[variant=floating]:shadow-sm"
 				>
-					{children}
+					{/* The expand rail stays live while the rest is off-screen: a collapsed
+					    sidebar's controls must not be tabbable or readable, but its edge
+					    strip is how the pointer reopens it. */}
+					{rail}
+					<div aria-hidden={isOffcanvasCollapsed ? true : undefined} className="contents" inert={isOffcanvasCollapsed}>
+						{rest}
+					</div>
 				</div>
 			</motion.div>
 		</div>
@@ -286,8 +336,8 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
 			data-sidebar="trigger"
 			data-slot="sidebar-trigger"
 			variant="ghost"
-			size="icon"
-			className={cn("size-7", className)}
+			size="icon-sm"
+			className={className}
 			onClick={(event) => {
 				onClick?.(event);
 				toggleSidebar();
@@ -305,7 +355,7 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
 	const { toggleSidebar } = useSidebar();
 
 	return (
-		<button
+		<Pressable
 			data-sidebar="rail"
 			data-slot="sidebar-rail"
 			aria-label={t("shortcut.toggle-sidebar")}
@@ -420,7 +470,7 @@ function SidebarGroupLabel({
 			data-slot="sidebar-group-label"
 			data-sidebar="group-label"
 			className={cn(
-				"flex h-control-form shrink-0 items-center rounded-md px-2 text-xs font-medium text-sidebar-foreground/70 outline-hidden transition-[margin,opacity] duration-200 ease-linear [&>svg]:size-icon-base [&>svg]:shrink-0",
+				"flex h-control-form shrink-0 items-center rounded-md px-2 text-xs font-medium text-sidebar-foreground/70 outline-hidden transition-[margin,opacity] duration-moderate ease-linear [&>svg]:size-icon-base [&>svg]:shrink-0",
 				"group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0",
 				className,
 			)}
@@ -486,7 +536,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-	"peer/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-hidden transition-[width,height,padding] group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-control-form! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground [&>span:last-child]:truncate [&>svg]:size-icon-base [&>svg]:shrink-0",
+	"peer/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-sm outline-hidden transition-[width,height,padding] [[data-sidebar=menu-item]:has(>[data-sidebar=menu-action])>&]:pr-8 group-data-[collapsible=icon]:size-control-form! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-[active=true]:bg-sidebar-accent data-[active=true]:font-medium data-[active=true]:text-sidebar-accent-foreground data-[state=open]:hover:bg-sidebar-accent data-[state=open]:hover:text-sidebar-accent-foreground [&>span:last-child]:truncate [&>svg]:size-icon-base [&>svg]:shrink-0",
 	{
 		variants: {
 			variant: {
@@ -521,7 +571,6 @@ function SidebarMenuButton({
 	tooltip?: string | React.ComponentProps<typeof TooltipContent>;
 } & VariantProps<typeof sidebarMenuButtonVariants>) {
 	const Comp = asChild ? Slot.Root : "button";
-	const { isMobile, state } = useSidebar();
 
 	const button = (
 		<Comp
@@ -547,9 +596,17 @@ function SidebarMenuButton({
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>{button}</TooltipTrigger>
-			<TooltipContent side="right" align="center" hidden={state !== "collapsed" || isMobile} {...tooltip} />
+			<SidebarMenuButtonTooltipContent {...tooltip} />
 		</Tooltip>
 	);
+}
+
+// Reads the sidebar state here rather than in SidebarMenuButton, so collapsing
+// or expanding the sidebar re-renders only each tooltip's content, not every
+// row button with its trigger.
+function SidebarMenuButtonTooltipContent(props: React.ComponentProps<typeof TooltipContent>) {
+	const { isMobile, state } = useSidebar();
+	return <TooltipContent side="right" align="center" hidden={state !== "collapsed" || isMobile} {...props} />;
 }
 
 function SidebarMenuAction({

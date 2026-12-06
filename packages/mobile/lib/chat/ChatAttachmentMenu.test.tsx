@@ -1,55 +1,219 @@
-import { describe, expect, it, vi } from "vitest";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import type { ReactNode } from "react";
+const View = "View" as unknown as (props: { children?: ReactNode }) => ReactNode;
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { MenuView, Feather, View } = vi.hoisted(() => ({
-	MenuView: vi.fn(),
-	Feather: vi.fn(),
-	View: vi.fn(),
+const fixtures = vi.hoisted(() => ({
+	backHandlers: [] as Array<() => boolean>,
+	dismissKeyboard: vi.fn(),
 }));
-
-vi.mock("@expo/ui/community/menu", () => ({ MenuView }));
-// The icon is a Lucide component now (see lib/icons), and Lucide's React Native
-// build is ESM that Vitest cannot parse in this environment — the component is
-// all this test needs to know about.
-vi.mock("../icons", () => ({ Feather }));
 vi.mock("react-native", () => ({
-	StyleSheet: { create: (styles: unknown) => styles },
-	View,
+	BackHandler: {
+		addEventListener: (_event: string, handler: () => boolean) => {
+			fixtures.backHandlers.push(handler);
+			return { remove: () => { fixtures.backHandlers = fixtures.backHandlers.filter((item) => item !== handler); } };
+		},
+	},
+	Keyboard: { dismiss: fixtures.dismissKeyboard },
+	PixelRatio: { getFontScale: () => 1 },
+	Platform: { OS: "android" },
+	Pressable: "Pressable",
+	StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 0.5 },
+	View: "View",
 }));
-vi.mock("../haptics", () => ({ haptics: { tap: vi.fn() } }));
+vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { dismiss: fixtures.dismissKeyboard } }));
+vi.mock("@expo/ui/community/menu", async () => {
+	const { createElement } = await import("react");
+	return { MenuView: (props: { children?: ReactNode }) => createElement("MenuView", props, props.children) };
+});
+vi.mock("@expo/ui/jetpack-compose", async () => {
+	const { createElement } = await import("react");
+	const host = (name: string) => ({ children, ...props }: { children?: ReactNode }) => createElement(name, props, children);
+	return {
+		Box: host("Box"),
+		Button: host("Button"),
+		DropdownMenu: Object.assign(host("DropdownMenu"), { Trigger: host("MenuTrigger"), Items: host("MenuItems") }),
+		DropdownMenuItem: Object.assign(host("DropdownMenuItem"), { Text: host("ItemText"), LeadingIcon: host("ItemLeadingIcon"), TrailingIcon: host("ItemTrailingIcon") }),
+		Host: host("ComposeHost"),
+		Icon: host("Icon"),
+		RNHostView: host("RNHostView"),
+		Row: host("Row"),
+		Text: host("ComposeText"),
+	};
+});
+vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({ fillMaxSize: () => "fillMaxSize" }));
+vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("../harnessLogoAssets", () => ({ logoFor: () => undefined }));
+vi.mock("../toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
 vi.mock("../ThemeProvider", () => ({
-	useTheme: () => ({ textFaint: "dim", textSecondary: "label" }),
-	useThemedStyles: (factory: (theme: Record<string, string>) => unknown) => factory({
-		textFaint: "dim",
-		textSecondary: "label",
-	}),
+	useTheme: () => ({ bgElevated: "card", textPrimary: "ink", textSecondary: "label", accent: "accent" }),
+	useThemeState: () => ({ scheme: "dark" }),
 }));
 
-import { ChatAttachmentMenu } from "./ChatAttachmentMenu";
+import { KEEP_KEYBOARD } from "../composeMenu.android";
+import { ChatAttachmentMenu, COMPOSER_MENU_GAP, ComposerMenuAnchor } from "./ChatAttachmentMenu";
+import { ChatAttachmentMenu as IOSChatAttachmentMenu } from "./ChatAttachmentMenu.ios";
 
-describe("ChatAttachmentMenu", () => {
+let renderer: ReactTestRenderer | undefined;
+beforeEach(() => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	fixtures.backHandlers = [];
+	fixtures.dismissKeyboard.mockClear();
+	const error = console.error;
+	vi.spyOn(console, "error").mockImplementation((...args) => {
+		if (String(args[0]).startsWith("react-test-renderer is deprecated")) return;
+		error(...args);
+	});
+});
+afterEach(() => {
+	act(() => renderer?.unmount());
+	renderer = undefined;
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+});
+
+type Props = Parameters<typeof ChatAttachmentMenu>[0];
+function render(Menu: (props: Props) => ReactNode, props: Partial<Props> = {}) {
+	const handlers = { onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
+	act(() => { renderer = create(<Menu disabled={false} canAttachFile {...handlers} {...props} />); });
+	return handlers;
+}
+
+describe("ChatAttachmentMenu on Android", () => {
+	const dropdown = () => renderer!.root.findByType("DropdownMenu" as never);
+	const rows = () => renderer!.root.findAllByType("DropdownMenuItem" as never);
+	const open = () => act(() => renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.onPress());
+
+	// A focusable popup takes the window's focus from the prompt, and Android put
+	// the keyboard away: the menu opened at the bottom of the screen and the
+	// composer folded under it, where Grok's stays above the keyboard.
+	it("opens a popup that leaves the keyboard up", () => {
+		render(ChatAttachmentMenu);
+		expect(dropdown().props.properties).toBe(KEEP_KEYBOARD);
+		expect(dropdown().props.expanded).toBe(false);
+		open();
+		expect(dropdown().props.expanded).toBe(true);
+		expect(fixtures.dismissKeyboard).not.toHaveBeenCalled();
+	});
+
+	// The menu opening answers the tap; a ripple spreading out of the disc under
+	// it read as a stray click effect.
+	it("draws no ripple on the plus", () => {
+		render(ChatAttachmentMenu);
+		expect(renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.android_ripple).toBeUndefined();
+	});
+
+	it("offers a photo and, when supported, a file", () => {
+		render(ChatAttachmentMenu);
+		open();
+		expect(rows()).toHaveLength(2);
+		act(() => renderer!.unmount());
+		render(ChatAttachmentMenu, { canAttachFile: false });
+		open();
+		expect(rows()).toHaveLength(1);
+	});
+
+	// Anchored to the plus, which sits inside the panel, the menu opened over
+	// the composer's top edge (keyboard down) or its field (keyboard up).
+	it("opens from the composer's panel, a gap above its top edge", () => {
+		const handlers = { onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
+		act(() => { renderer = create(<View><ComposerMenuAnchor><View><ChatAttachmentMenu disabled={false} canAttachFile {...handlers} /></View></ComposerMenuAnchor></View>); });
+		// One anchor: the panel's, not a second one of the plus's own.
+		expect(renderer!.root.findAllByType("DropdownMenu" as never)).toHaveLength(1);
+		const anchor = renderer!.root.findByProps({ testID: "composer-menu-anchor" });
+		expect(anchor.props.pointerEvents).toBe("none");
+		expect(anchor.props.style).toMatchObject({ position: "absolute", top: -COMPOSER_MENU_GAP, left: 0, right: 0, bottom: 0 });
+		expect(COMPOSER_MENU_GAP).toBeGreaterThan(0);
+		open();
+		expect(dropdown().props.expanded).toBe(true);
+		expect(rows()).toHaveLength(2);
+	});
+
+	it("closes the menu and opens the chosen picker", () => {
+		const { onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
+		open();
+		act(() => rows()[1].props.onClick());
+		expect(onChooseFile).toHaveBeenCalledOnce();
+		expect(onChoosePhoto).not.toHaveBeenCalled();
+		expect(dropdown().props.expanded).toBe(false);
+	});
+
+	// The rows are built when the menu opens; the composer's attachment key, and
+	// with it its pickers, can change while they are up.
+	it("calls the latest pickers when a row is chosen", () => {
+		const first = render(ChatAttachmentMenu);
+		open();
+		const latest = { onChoosePhoto: vi.fn(), onChooseFile: vi.fn() };
+		act(() => renderer!.update(<ChatAttachmentMenu disabled={false} canAttachFile {...latest} />));
+		act(() => rows()[0].props.onClick());
+		expect(latest.onChoosePhoto).toHaveBeenCalledOnce();
+		expect(first.onChoosePhoto).not.toHaveBeenCalled();
+	});
+
+	// A reviewer that stops turns attachments off with the menu possibly up.
+	it("closes when attachments turn off, and its fading rows open nothing", () => {
+		const { onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
+		open();
+		act(() => renderer!.update(<ChatAttachmentMenu disabled canAttachFile onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />));
+		expect(dropdown().props.expanded).toBe(false);
+		act(() => rows()[0].props.onClick());
+		act(() => rows()[1].props.onClick());
+		expect(onChoosePhoto).not.toHaveBeenCalled();
+		expect(onChooseFile).not.toHaveBeenCalled();
+	});
+
+	// The agent's capabilities can withdraw files with the menu up.
+	it("closes when files can no longer be attached, and its fading file row opens nothing", () => {
+		const { onChoosePhoto, onChooseFile } = render(ChatAttachmentMenu);
+		open();
+		act(() => renderer!.update(<ChatAttachmentMenu disabled={false} canAttachFile={false} onChoosePhoto={onChoosePhoto} onChooseFile={onChooseFile} />));
+		expect(dropdown().props.expanded).toBe(false);
+		act(() => rows()[1].props.onClick());
+		expect(onChooseFile).not.toHaveBeenCalled();
+	});
+
+	// A popup without focus never hears back, so the screen closes it.
+	it("closes on back while open, and leaves back to the screen otherwise", () => {
+		render(ChatAttachmentMenu);
+		expect(fixtures.backHandlers).toHaveLength(0);
+		open();
+		let handled = false;
+		act(() => { handled = fixtures.backHandlers[0](); });
+		expect(handled).toBe(true);
+		expect(dropdown().props.expanded).toBe(false);
+		expect(fixtures.backHandlers).toHaveLength(0);
+	});
+
+	it("shows a disabled button that opens nothing while attachments are off", () => {
+		render(ChatAttachmentMenu, { disabled: true });
+		expect(renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.onPress).toBeUndefined();
+		expect(renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.accessibilityState).toEqual({ disabled: true });
+	});
+});
+
+describe("ChatAttachmentMenu on iOS", () => {
+	const menu = () => renderer!.root.findByType("MenuView" as never);
+
 	it("offers only native photo and supported file actions", () => {
-		const element = ChatAttachmentMenu({
-			disabled: false,
-			canAttachFile: true,
-			onChoosePhoto: vi.fn(),
-			onChooseFile: vi.fn(),
-		});
-
-		expect(element.type).toBe(MenuView);
-		expect(element.props.actions).toEqual([
+		render(IOSChatAttachmentMenu);
+		expect(menu().props.actions).toEqual([
 			{ id: "photo", title: "Choose Photo", image: "photo" },
 			{ id: "file", title: "Choose File", image: "doc" },
 		]);
+		act(() => renderer!.update(<IOSChatAttachmentMenu disabled={false} canAttachFile={false} onChoosePhoto={vi.fn()} onChooseFile={vi.fn()} />));
+		expect(menu().props.actions.map((action: { id: string }) => action.id)).toEqual(["photo"]);
 	});
 
 	it("routes the selected native action to its picker", () => {
-		const onChoosePhoto = vi.fn();
-		const onChooseFile = vi.fn();
-		const element = ChatAttachmentMenu({ disabled: false, canAttachFile: true, onChoosePhoto, onChooseFile });
-
-		element.props.onPressAction({ nativeEvent: { event: "file" } });
-
+		const { onChoosePhoto, onChooseFile } = render(IOSChatAttachmentMenu);
+		act(() => menu().props.onPressAction({ nativeEvent: { event: "file" } }));
 		expect(onChooseFile).toHaveBeenCalledOnce();
 		expect(onChoosePhoto).not.toHaveBeenCalled();
+	});
+
+	it("shows a disabled button and no menu while attachments are off", () => {
+		render(IOSChatAttachmentMenu, { disabled: true });
+		expect(renderer!.root.findAllByType("MenuView" as never)).toHaveLength(0);
+		expect(renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.accessibilityState).toEqual({ disabled: true });
 	});
 });

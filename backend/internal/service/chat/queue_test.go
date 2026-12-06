@@ -99,10 +99,11 @@ func TestQueuedEditAttachmentChanges(t *testing.T) {
 func TestQueuedEditRetryAfterCommittedResponseIsLost(t *testing.T) {
 	h, provider := steerHarness(t)
 	ctx := context.Background()
-	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+	originalMessage := ports.ChatUserMessage{
 		Text: "original", ClientMessageID: "queue-original", Origin: domain.MessageOriginHuman,
 		Content: []ports.ChatContent{{Type: "image", MIMEType: "image/png", Data: "b2xk"}},
-	})
+	}
+	turn, err := h.svc.Send(ctx, testSession, originalMessage)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +127,14 @@ func TestQueuedEditRetryAfterCommittedResponseIsLost(t *testing.T) {
 	}
 	if committed.Revision != 1 {
 		t.Fatalf("committed revision = %d, want 1", committed.Revision)
+	}
+	if duplicate, err := h.svc.Send(ctx, testSession, originalMessage); err != nil || duplicate.ID != "" {
+		t.Fatalf("retry original send after queue edit = %+v, err = %v", duplicate, err)
+	}
+	changedMessage := originalMessage
+	changedMessage.Text = "another request"
+	if _, err := h.svc.Send(ctx, testSession, changedMessage); !errors.Is(err, domain.ErrClientMessageConflict) {
+		t.Fatalf("changed original send after queue edit = %v, want conflict", err)
 	}
 	// The renderer retries the identical request with its original revision.
 	if err := h.svc.EditQueuedTurn(ctx, testSession, turn.ID, edit); err != nil {
@@ -171,5 +180,24 @@ func TestQueuedEditRetryAfterCommittedResponseIsLost(t *testing.T) {
 	calls := provider.steers()
 	if len(calls) != 1 || calls[0].msg.Text != "updated" || len(calls[0].msg.Content) != 2 || calls[0].msg.Content[0].Data != "b2xk" || calls[0].msg.Content[1].Data != "bmV3" {
 		t.Fatalf("provider must receive the edited text and attachments exactly once: %+v", calls)
+	}
+}
+
+func TestPromotedQueuedTurnKeepsItsSenderName(t *testing.T) {
+	h, provider := steerHarness(t)
+	ctx := context.Background()
+	turn, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "/compact", ClientMessageID: "named", Origin: domain.MessageOriginAutomation,
+		AuthoredByUser: true, SenderDisplayName: "ao send on mac-pro",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.PromoteQueuedTurn(ctx, testSession, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	calls := provider.steers()
+	if len(calls) != 1 || calls[0].msg.SenderDisplayName != "ao send on mac-pro" {
+		t.Fatalf("the promoted steer lost its sender name: %+v", calls)
 	}
 }

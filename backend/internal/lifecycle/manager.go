@@ -6,15 +6,14 @@ package lifecycle
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
-	"github.com/aoagents/agent-orchestrator/backend/internal/observe/ownership"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
@@ -25,9 +24,15 @@ type sessionStore interface {
 	UpdateSession(ctx context.Context, rec domain.SessionRecord) error
 	GetProject(ctx context.Context, id string) (domain.ProjectRecord, bool, error)
 	// UpdateSessionFromActivitySignal is a narrow, owner-generation-fenced
-	// write. It returns false when a concurrent lifecycle/agent-switch boundary
+	// write. It returns false when a concurrent lifecycle/controller boundary
 	// made the reducer's previously read session stale.
 	UpdateSessionFromActivitySignal(ctx context.Context, rec domain.SessionRecord, expectedRevision int64) (bool, error)
+	// UpdateSessionArtifactOutput is a narrow write touching only
+	// artifact_dir and session_output_type. ReconcileSessionOutputType uses
+	// it instead of a read-modify-write UpdateSession so a stale in-memory
+	// read can never replay is_terminated, activity, runtime identity, or
+	// preview state backwards over a newer concurrent write.
+	UpdateSessionArtifactOutput(ctx context.Context, id domain.SessionID, artifactDir string, outputType domain.SessionOutputType) (bool, error)
 	// ListSessions returns every session in a project. The dispatcher reads it
 	// to resolve the current orchestrator at delivery time.
 	ListSessions(ctx context.Context, project domain.ProjectID) ([]domain.SessionRecord, error)
@@ -47,12 +52,29 @@ type sessionStore interface {
 	UpdatePRLastNudgeSignature(ctx context.Context, prURL, payload string) error
 }
 
+type semanticDeliveryActivityStore interface {
+	UpdateSessionFromActivitySignalAndAcceptSemanticDelivery(
+		context.Context,
+		domain.SessionRecord,
+		int64,
+		string,
+	) (bool, error)
+}
+
 // controllerEpochStore is the atomic persistence primitive used by
 // CommitControllerEpoch. It stays optional on the broad lifecycle store so
 // focused reducer fakes do not need controller-transition methods; production
 // SQLite implements it.
 type controllerEpochStore interface {
 	CommitSessionControllerEpoch(
+		context.Context,
+		domain.SessionID,
+		domain.SessionMode,
+		domain.SessionMode,
+		string,
+		time.Time,
+	) (bool, error)
+	CommitSessionControllerEpochArchivedChat(
 		context.Context,
 		domain.SessionID,
 		domain.SessionMode,
@@ -101,22 +123,6 @@ type preparedChatSpawnStore interface {
 	) error
 }
 
-// agentSwitchSourceStopStore and agentSwitchTargetActivationStore are the
-// atomic persistence primitives used at the two agent-switch ownership
-// boundaries. They remain optional so focused lifecycle reducer fakes do not
-// need to implement the agent-switch saga; production SQLite implements both.
-type agentSwitchSourceStopStore interface {
-	ConfirmAgentSwitchSourceStopped(context.Context, domain.AgentSwitchSourceStopConfirmation) (bool, error)
-}
-
-type agentSwitchTargetActivationStore interface {
-	ActivateAgentSwitchTarget(context.Context, domain.AgentSwitchTargetActivation) (bool, error)
-}
-
-type agentSwitchChatTargetActivationStore interface {
-	ActivateChatAgentSwitchTarget(context.Context, domain.AgentSwitchChatTargetActivation) (bool, error)
-}
-
 // notificationSink is the optional lifecycle-to-notification-producer boundary.
 type notificationSink interface {
 	Notify(ctx context.Context, intent ports.NotificationIntent) error
@@ -135,6 +141,12 @@ type projectConfigLoader interface {
 
 type sessionTerminator interface {
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+}
+
+// reviewThreadReader re-reads an observed PR's review threads from its
+// provider. The SCM observer implements it.
+type reviewThreadReader interface {
+	ReviewThreads(ctx context.Context, o ports.SCMObservation) (ports.SCMReviewObservation, error)
 }
 
 type sessionUsageFinalizer interface {
@@ -167,9 +179,22 @@ func WithNotificationSink(sink notificationSink) Option {
 	return func(m *Manager) { m.notifications = sink }
 }
 
+// WithDeliveryTelemetry reports ao.sessions.ended for the terminations lifecycle
+// itself decides (runtime death, merge and issue-close teardown).
+func WithDeliveryTelemetry(r *deliverytelemetry.Recorder) Option {
+	return func(m *Manager) { m.delivery = r }
+}
+
 // WithTelemetry wires lifecycle activity transitions to the shared telemetry sink.
 func WithTelemetry(sink ports.EventSink) Option {
 	return func(m *Manager) { m.telemetry = sink }
+}
+
+// WithDataDir supplies AO's data directory so ReconcileSessionOutputType can
+// derive a session's artifact directory when its stored value is empty (a
+// row created before that column existed).
+func WithDataDir(dir string) Option {
+	return func(m *Manager) { m.dataDir = dir }
 }
 
 // WithContainerReaper wires the container leg of #2652: MarkTerminated will
@@ -221,14 +246,22 @@ func WithUrgentNudgeGate(pred func(domain.AgentHarness) bool) Option {
 // It also owns agent nudges caused by PR observations, including merge-conflict, CI-failure, and review-feedback prompts.
 type Manager struct {
 	store sessionStore
+	// reconcileMu serializes ReconcileSessionOutputType calls so an older scan
+	// can never persist over a newer one. It is separate from mu, so a slow
+	// artifact walk never blocks lifecycle mutations.
+	reconcileMu sync.Mutex
 	// guard is the shared pane-write primitive every reaction nudge goes
 	// through (see sessionguard). Nil when no messenger was wired: reaction
 	// nudges become no-ops but the reducer still runs.
 	guard         *sessionguard.Guard
 	notifications notificationSink
+	agentEvents   ports.AgentEvents
 	// completionTerminator is late-bound because Session Manager itself depends
 	// on this lifecycle reducer. It is required before the SCM observer starts.
 	completionTerminator sessionTerminator
+	// reviewThreads is late-bound because the SCM observer itself depends on
+	// this lifecycle reducer. Nil relays review feedback from the stored threads.
+	reviewThreads reviewThreadReader
 	// usageFinalizer is late-bound because the usage pipeline is optional. It
 	// receives terminal intent before is_terminated makes the session ineligible
 	// for normal source discovery.
@@ -238,21 +271,31 @@ type Manager struct {
 	projects         projectConfigLoader
 	operationGateMu  sync.RWMutex
 	operationGate    sessionOperationGate
+	// dataDir backs ReconcileSessionOutputType's artifact-dir fallback for
+	// sessions rows created before session_output_type/artifact_dir existed.
+	dataDir string
 
 	mu        sync.Mutex
 	window    time.Duration
 	clock     func() time.Time
 	react     reactionState
 	telemetry ports.EventSink
+	delivery  *deliverytelemetry.Recorder
 	// flights tracks, per session, the in-flight tool executions and the
 	// pending permission dialog's identity (see toolFlight). Guarded by mu.
 	flights map[domain.SessionID]*toolFlight
+	// steps is each session's recent tool calls for the memory window, from
+	// tool-use hooks (see steps.go). Guarded by mu.
+	steps map[domain.SessionID][]domain.SessionStep
 	// pendingLaunches closes the small ordering gap between starting a supervised
 	// process and durably recording its generation in MarkSpawned. A hook from
 	// that exact generation waits on ready instead of being discarded as stale.
 	// This coordination is intentionally memory-only: a daemon crash leaves the
 	// durable session exited, so the user can safely retry the resume.
 	pendingLaunches map[domain.SessionID]pendingLaunch
+	// kimiChildren counts each Kimi session's open child agents (see
+	// kimiChildSignalLocked). Guarded by mu.
+	kimiChildren map[domain.SessionID]kimiChildState
 	// steerActive reports whether a harness can safely receive a write during an
 	// active turn (input steers the run) rather than only while idle. Supplied by
 	// the agent adapter via WithActiveSteering; the default answers false, so an
@@ -265,6 +308,9 @@ type Manager struct {
 	// adapter via WithUrgentNudgeGate; the default answers false, so an unknown
 	// harness never takes an urgent write while waiting_input.
 	urgentNudgeWaitingInputSafe func(domain.AgentHarness) bool
+	// reviewNoticeMu serializes "review done" deliveries so the submit path,
+	// a PR observation, and the sweep can never send the same notice twice.
+	reviewNoticeMu sync.Mutex
 }
 
 // New builds a Lifecycle Manager over the session store it writes and the messenger it uses for agent nudges.
@@ -280,7 +326,9 @@ func New(store sessionStore, messenger ports.AgentMessenger, opts ...Option) *Ma
 		clock:                       clock,
 		react:                       newReactionState(),
 		flights:                     map[domain.SessionID]*toolFlight{},
+		steps:                       map[domain.SessionID][]domain.SessionStep{},
 		pendingLaunches:             map[domain.SessionID]pendingLaunch{},
+		kimiChildren:                map[domain.SessionID]kimiChildState{},
 		steerActive:                 func(domain.AgentHarness) bool { return false },
 		startupSignalGatesInput:     func(domain.AgentHarness) bool { return false },
 		urgentNudgeWaitingInputSafe: func(domain.AgentHarness) bool { return false },
@@ -305,6 +353,14 @@ func (m *Manager) SetCompletionTerminator(terminator sessionTerminator) {
 	m.completionTerminator = terminator
 }
 
+// SetReviewThreadReader wires the provider read that re-checks review threads
+// right before review feedback is relayed.
+func (m *Manager) SetReviewThreadReader(reader reviewThreadReader) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reviewThreads = reader
+}
+
 // SetUsageFinalizer wires termination and relaunches to usage collection.
 // Telemetry failures never block the lifecycle transition.
 func (m *Manager) SetUsageFinalizer(finalizer sessionUsageFinalizer) {
@@ -312,15 +368,6 @@ func (m *Manager) SetUsageFinalizer(finalizer sessionUsageFinalizer) {
 	defer m.mu.Unlock()
 	m.usageFinalizer = finalizer
 	m.usageReactivator, _ = finalizer.(sessionUsageReactivator)
-}
-
-// SetSessionInputLease late-binds Session Manager's pane-input authority into
-// lifecycle's guarded reaction writes. Lifecycle is constructed first during
-// daemon boot, so constructor injection would create a dependency cycle.
-func (m *Manager) SetSessionInputLease(lease sessionguard.InputLease) {
-	if m.guard != nil {
-		m.guard.SetInputLease(lease)
-	}
 }
 
 // SetSessionOperationGate prevents observation-driven terminal facts from
@@ -352,7 +399,7 @@ func (m *Manager) PrepareLaunch(id domain.SessionID, launchID string) error {
 		if pending.launchID == launchID {
 			return nil
 		}
-		return fmt.Errorf("lifecycle: session %q already has launch %q in progress", id, pending.launchID)
+		return errors.Errorf("lifecycle: session %q already has launch %q in progress", id, pending.launchID)
 	}
 	m.pendingLaunches[id] = pendingLaunch{launchID: launchID, ready: make(chan struct{})}
 	return nil
@@ -369,8 +416,7 @@ func (m *Manager) CancelLaunch(id domain.SessionID, launchID string) {
 // ReleaseLaunch publishes that the caller has durably committed the prepared
 // generation. Hooks waiting behind PrepareLaunch may now re-read the session
 // row and pass normal generation fencing. Unlike MarkSpawned, this does not
-// rewrite session ownership; agent switching commits that ownership together
-// with its saga state in the AgentSwitchStore transaction.
+// rewrite session ownership.
 func (m *Manager) ReleaseLaunch(id domain.SessionID, launchID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -460,6 +506,11 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 			delete(m.flights, id)
 			return next, true
 		}
+		// AO destroyed this launch's terminal on purpose and kept the session
+		// (an agent exit); Resume builds a new one. Its death is not a crash.
+		if cur.RuntimeReleased() {
+			return cur, false
+		}
 		if !runtimeClearlyDead(f, cur.Activity, now, m.window) {
 			return cur, false
 		}
@@ -478,6 +529,7 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 	finalizeSessionUsage(ctx, id, terminationLaunch, terminationRevision, finalizer)
 
 	terminated := false
+	var beforeEnd domain.SessionRecord
 	err := m.mutate(ctx, id, func(cur domain.SessionRecord, now time.Time) (domain.SessionRecord, bool) {
 		if cur.IsTerminated || cur.Revision != terminationRevision ||
 			cur.Metadata.RuntimeLaunchID != terminationLaunch || !matchesLaunch(cur) ||
@@ -493,13 +545,20 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 		// (later observations return early on cur.IsTerminated). Runs under
 		// m.mu — mutate holds it across this callback.
 		delete(m.flights, id)
+		delete(m.steps, id)
+		delete(m.kimiChildren, id)
 		terminated = true
+		beforeEnd = cur
 		return next, true
 	})
 	if err != nil {
 		return err
 	}
 	if terminated {
+		m.delivery.SessionEnded(ctx, beforeEnd, deliverytelemetry.EndRuntimeDied)
+		if m.agentEvents != nil && beforeEnd.Activity.State != domain.ActivityExited {
+			m.agentEvents.SessionDied(beforeEnd)
+		}
 		// Route reaper-observed death through the same container-reap hook as
 		// every other terminal path (#2652): a crash/SIGKILL detected by the
 		// runtime reaper must not leave the session's Docker containers behind
@@ -515,13 +574,28 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 // instead of overwriting them with a stale full projection.
 const maxActivitySignalProjectionRetries = 3
 
+// nonInteractiveNativeEntrypoint reports whether a hook came from a headless
+// Claude process. Claude forces CLAUDE_CODE_ENTRYPOINT to sdk-cli for -p runs,
+// even when the parent interactive session exported "cli", while SDK hosts set
+// sdk-ts/sdk-py. Other values, including unset, keep today's semantics.
+func nonInteractiveNativeEntrypoint(entrypoint string) bool {
+	switch strings.TrimSpace(entrypoint) {
+	case "sdk-cli", "sdk-ts", "sdk-py":
+		return true
+	}
+	return false
+}
+
 // ApplyActivitySignal records an authoritative agent activity signal and any
 // native agent session id carried alongside it. Metadata-only hooks leave the
 // existing activity and first-signal facts untouched.
 func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, s ports.ActivitySignal) error {
 	// Subagent answers, including prompt suggestions, are not root-conversation
 	// facts. Their usage is collected independently from lifecycle metadata.
-	if s.Event == "subagent-stop" {
+	s.SubagentID = strings.TrimSpace(s.SubagentID)
+	// Kimi's subagent-stop names no child; kimiChildSignalLocked consumes it
+	// after the launch fence.
+	if s.Event == "subagent-stop" && s.SubagentID == "" && s.ExpectedHarness != domain.HarnessKimi {
 		return nil
 	}
 	s.AgentSessionID = strings.TrimSpace(s.AgentSessionID)
@@ -530,11 +604,34 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 	s.TranscriptPath = strings.TrimSpace(s.TranscriptPath)
 	s.LaunchID = strings.TrimSpace(s.LaunchID)
 	s.ControllerGeneration = strings.TrimSpace(s.ControllerGeneration)
+	// A non-interactive provider process (e.g. a summarizer's `claude -p` run in
+	// the session worktree) inherits AO_SESSION_ID and AO_RUNTIME_LAUNCH_ID, so
+	// the launch-generation fence below cannot reject it. AO never launches such
+	// a process as a hook-reporting session runtime, and Chat controllers report
+	// through ControllerGeneration rather than hooks. Its identity, transcript,
+	// and SessionEnd must not replace the live runtime's facts (#6454).
+	if s.ControllerGeneration == "" && nonInteractiveNativeEntrypoint(s.NativeEntrypoint) {
+		return nil
+	}
 	s.ProviderTurnID = strings.TrimSpace(s.ProviderTurnID)
 	s.SubmissionID = strings.TrimSpace(s.SubmissionID)
+	s.CoordinationID = strings.TrimSpace(s.CoordinationID)
+	if s.SubagentID != "" {
+		// Child hook identity and transcript are not the root conversation's
+		// resumable identity or history checkpoint.
+		s.AgentSessionID = ""
+		s.TranscriptPath = ""
+		s.LatestUserPrompt = ""
+		s.LatestAssistantUpdate = ""
+		s.FinalAssistantMessage = ""
+		s.TurnUserRequest = ""
+		s.ProviderTurnID = ""
+	}
 	if !s.ConversationCheckpointOrigin.Valid() {
 		s.ConversationCheckpointOrigin = domain.ConversationCheckpointOriginUnknown
 	}
+	var semanticDeliveryStore semanticDeliveryActivityStore
+	semanticDeliverySignal := s.Event == "user-prompt-submit" && s.SubagentID == "" && s.CoordinationID != ""
 	// The hook event is the provenance boundary for provider text. Native hook
 	// payloads repeat similarly named aliases on tool, lifecycle, and subagent
 	// events, so accepting a field merely because it is non-empty can promote an
@@ -551,39 +648,8 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 		s.LatestAssistantUpdate = ""
 		s.ProviderTurnID = ""
 	}
-	// A response or Stop hook produced by AO's optional source handoff request
-	// may contain last_assistant_message without echoing the internal prompt.
-	// From collection through source teardown, do not let that coordination
-	// response replace the latest user-facing assistant update used by the
-	// target continuation. The semantic outcome may already be received,
-	// rejected, timed out, or failed before the provider emits its final Stop
-	// hook. not_attempted/unavailable do not prove an internal request landed,
-	// so a legitimate source update remains user-facing in those states.
-	if s.LatestAssistantUpdate != "" {
-		if switchStore, ok := m.store.(ports.AgentSwitchStore); ok {
-			if active, found, err := switchStore.GetActiveAgentSwitch(ctx, id); err == nil && found {
-				internalRequestMayHaveLanded := false
-				switch active.AgentHandoffStatus {
-				case domain.AgentHandoffRequested, domain.AgentHandoffReceived, domain.AgentHandoffTimedOut,
-					domain.AgentHandoffFailed, domain.AgentHandoffRejected:
-					internalRequestMayHaveLanded = true
-				}
-				if internalRequestMayHaveLanded {
-					switch active.State {
-					case domain.AgentSwitchPreparingHandoff, domain.AgentSwitchStoppingSource:
-						s.LatestAssistantUpdate = ""
-					}
-				}
-			}
-		}
-	}
-	if !s.Valid && s.AgentSessionID == "" && s.LatestUserPrompt == "" && s.LatestAssistantUpdate == "" && s.TranscriptPath == "" {
+	if !s.Valid && s.SubagentID == "" && s.AgentSessionID == "" && s.LatestUserPrompt == "" && s.LatestAssistantUpdate == "" && s.TranscriptPath == "" {
 		return nil
-	}
-	if s.LaunchID != "" {
-		if err := m.stagePendingAgentSwitchNativeMetadata(ctx, id, s); err != nil {
-			return err
-		}
 	}
 	var intent *ports.NotificationIntent
 	m.mu.Lock()
@@ -602,6 +668,7 @@ func (m *Manager) ApplyActivitySignal(ctx context.Context, id domain.SessionID, 
 		}
 	}
 	projectionAttempts := 0
+	terminalTurnRecorded := false
 	originalSignal := s
 retryProjection:
 	s = originalSignal
@@ -612,12 +679,14 @@ retryProjection:
 	}
 	if !ok {
 		m.mu.Unlock()
-		return fmt.Errorf("%w: %s", ports.ErrSessionNotFound, id)
+		return errors.Errorf("%w: %s", ports.ErrSessionNotFound, id)
 	}
 	observedRevision := rec.Revision
 	now := m.clock()
 	if rec.IsTerminated {
 		delete(m.flights, id)
+		delete(m.steps, id)
+		delete(m.kimiChildren, id)
 		m.mu.Unlock()
 		return nil
 	}
@@ -636,7 +705,7 @@ retryProjection:
 			_, active, transitionErr := reader.GetActiveSessionInterfaceTransition(ctx, id)
 			if transitionErr != nil {
 				m.mu.Unlock()
-				return fmt.Errorf("lifecycle: read active interface transition: %w", transitionErr)
+				return errors.Errorf("lifecycle: read active interface transition: %w", transitionErr)
 			}
 			if active {
 				m.mu.Unlock()
@@ -664,6 +733,12 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
+	// Acceptance is scoped to a runtime launch. Without one, or without a store
+	// that records it, the projection below still applies; SendSemantic refuses
+	// sessions that have no launch, so nothing waits on that acceptance.
+	if semanticDeliverySignal && mode != domain.SessionModeChat && s.LaunchID != "" {
+		semanticDeliveryStore, _ = m.store.(semanticDeliveryActivityStore)
+	}
 	if s.ExpectedRevision != nil && rec.Revision != *s.ExpectedRevision {
 		m.mu.Unlock()
 		return nil
@@ -676,11 +751,32 @@ retryProjection:
 	if previousNativeID == "" {
 		previousNativeID = rec.Metadata.ProviderConversationID
 	}
+	// Claude Code stopped before its --resume loads reports SessionEnd under a
+	// fresh id it never wrote a transcript for; the resumed conversation stays.
+	if rec.Harness == domain.HarnessClaudeCode && s.Event == "session-end" && previousNativeID != "" && s.AgentSessionID != previousNativeID {
+		s.AgentSessionID, s.TranscriptPath = "", ""
+	}
 	nativeIdentityChanged := s.AgentSessionID != "" && previousNativeID != "" && s.AgentSessionID != previousNativeID
 	if nativeIdentityChanged && !s.Timestamp.IsZero() &&
 		!rec.Metadata.NativeIdentityObservedAt.IsZero() && !s.Timestamp.After(rec.Metadata.NativeIdentityObservedAt) {
 		m.mu.Unlock()
 		return nil
+	}
+	kimiBeforeProjection, kimiTracked := m.kimiChildren[id]
+	kimiChild := m.kimiChildSignalLocked(rec, s, now)
+	if kimiChild.consumed {
+		m.mu.Unlock()
+		return nil
+	}
+	// Every ownership fence, the native thread's included, has accepted the
+	// signal. A revision retry reduces the same signal again, so the turn is
+	// recorded once.
+	if !terminalTurnRecorded && mode == domain.SessionModeTUI {
+		terminalTurnRecorded = true
+		m.recordTerminalTurn(ctx, rec, s, now)
+		if kimiChild.endsFailedTurn {
+			m.closeFailedTerminalTurn(ctx, rec, s, now)
+		}
 	}
 	resetConversationCheckpoint :=
 		nativeIdentityChanged ||
@@ -823,6 +919,16 @@ retryProjection:
 			checkpoint.LatestAssistantUpdateAt = timeOr(s.Timestamp, now)
 			checkpoint.ConversationCheckpointState = domain.ConversationCheckpointComplete
 		} else if ownerGeneration != "" && checkpointNativeID != "" {
+			if rec.Harness == domain.HarnessAgy && mode == domain.SessionModeTUI {
+				// Antigravity's documented PreInvocation and Stop hooks carry the
+				// conversation id but no user prompt or turn identity. Its Stop
+				// cannot prove a new AO checkpoint boundary, so retain the previous
+				// coherent checkpoint and let Agy's native ACP history replay prove
+				// the complete conversation at handoff. Marking this as an unresolved
+				// boundary would permanently reject every TUI-to-Chat resume.
+				s.LatestAssistantUpdate = ""
+				break
+			}
 			// A scoped Stop without its prompt boundary proves some completed turn
 			// exists, but neither text nor arrival order can identify it safely in a
 			// provider replay: repeated answers collide, and a delayed prior Stop may
@@ -847,13 +953,29 @@ retryProjection:
 			s.LatestAssistantUpdate = ""
 		}
 	}
-	// An explicit prompt submission is proof that an agent was relaunched in the
-	// preserved shell. Other same-generation callbacks may have been delayed
-	// behind the process-exit report and cannot resurrect an exited workload.
-	if rec.Activity.State == domain.ActivityExited && s.Valid && s.State != domain.ActivityExited &&
-		(s.State != domain.ActivityActive || s.Event != "user-prompt-submit") && !currentChatController {
+	// An explicit prompt submission or authoritative liveness probe is proof
+	// that an agent remains alive in the preserved shell. Other same-generation
+	// callbacks may have been delayed behind the process-exit report and cannot
+	// resurrect an exited workload.
+	if rec.Activity.State == domain.ActivityExited && (s.Valid || s.SubagentID != "") && s.State != domain.ActivityExited &&
+		(s.State != domain.ActivityActive || s.Event != "user-prompt-submit") && !currentChatController &&
+		s.Event != "liveness-probe" {
 		m.mu.Unlock()
 		return nil
+	}
+	s, subagentFacts, parentEnd, err := reduceSubagentActivity(rec, s, now)
+	if err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	storedSubagentFacts := ""
+	switch rec.Harness {
+	case domain.HarnessClaudeCode:
+		storedSubagentFacts = rec.Metadata.ClaudeActivityFacts
+		checkpoint.ClaudeActivityFacts = subagentFacts
+	case domain.HarnessCodex:
+		storedSubagentFacts = rec.Metadata.CodexActivityFacts
+		checkpoint.CodexActivityFacts = subagentFacts
 	}
 	// Event-tagged signals fold through the session's tool-flight state first:
 	// they may be suppressed (state write skipped) by the blocked-precedence
@@ -874,21 +996,103 @@ retryProjection:
 		(s.AgentSessionID != "" && s.Timestamp.After(rec.Metadata.NativeIdentityObservedAt)) ||
 		(s.AgentSessionID != "" && rec.Metadata.AgentSessionIDLaunchID != s.LaunchID) ||
 		(s.TranscriptPath != "" && rec.Metadata.NativeTranscriptPath != s.TranscriptPath) ||
-		checkpointChanged
+		checkpointChanged || subagentFacts != storedSubagentFacts
 	toolFlightBeforeProjection := cloneToolFlight(m.flights[id])
+	nativeSessionChanged := s.AgentSessionID != "" &&
+		(rec.Metadata.AgentSessionID != s.AgentSessionID || rec.Metadata.AgentSessionIDLaunchID != s.LaunchID)
+	var usageReactivator sessionUsageReactivator
+	if nativeSessionChanged {
+		usageReactivator = m.usageReactivator
+	}
+	// Hooks post from their own processes and are stamped when they fire, so one
+	// can reach AO after a later one: a delivered prompt's user-prompt-submit
+	// landing after the Stop that ended its turn left the session active for
+	// good (#6686). Once a signal has made the session idle, one that fired
+	// before that idle keeps its metadata but cannot change the state. The
+	// spawn's seeded idle is not a signal, so an early first hook still lands,
+	// and an exited session stays resumable.
+	//
+	// A claude-family needs-input notification is decided here on affirmative
+	// current-launch evidence rather than idle alone (#3738): those CLIs also
+	// fire Notification(agent_needs_input) on a ~60s client-side idle timer
+	// even when the finished turn asked no question. FirstSignalAt is the
+	// receipt this launch has proved — spawn/restore seed idle with it unset
+	// and markSpawned clears it per launch — so a seeded idle never suppresses
+	// and one launch's turn end cannot silence the next launch's input
+	// request. With a receipt stamped, emission order separates the artifact
+	// from a real ask: the timer fires only once idle, so a notification
+	// stamped at or after the Stop that entered idle (LastActivityAt) is the
+	// phantom and is dropped, while one stamped before it is a mid-turn
+	// question whose delivery arrived late and still lands. A notification
+	// without a timestamp stays ambiguous and keeps the existing behavior.
+	lateSignal := false
+	if s.Valid && !s.Timestamp.IsZero() && rec.Activity.State == domain.ActivityIdle &&
+		!rec.FirstSignalAt.IsZero() {
+		if s.Event == "notification" && s.State == domain.ActivityWaitingInput &&
+			claudeHookFamily(rec.Harness) {
+			if !s.Timestamp.Before(rec.Activity.LastActivityAt) {
+				slog.Default().Debug("lifecycle: dropped phantom needs-input notification",
+					"session", id, "harness", string(rec.Harness), "fired_at", s.Timestamp)
+				s.Valid = false
+			}
+		} else if s.State != domain.ActivityExited &&
+			s.Timestamp.Before(rec.Activity.LastActivityAt) {
+			s.Valid, lateSignal = false, true
+		}
+	}
 	if s.Valid {
 		s = m.applyToolPrecedenceLocked(id, rec.Harness, rec.Activity.State, s)
 	}
-	if !s.Valid && !metadataChanged {
+	// A late prompt was still submitted: its metadata-only projection is what
+	// records its delivery as accepted, so it is not skipped.
+	if !s.Valid && !metadataChanged && (!lateSignal || semanticDeliveryStore == nil) {
+		// The state write was suppressed (a tool event while a dialog is open, or
+		// while the session is waiting on the user), but the tool really ran: the
+		// step ring must still see the event, or a step opened by a pre would
+		// never be closed by its post. No store write follows, so there is no
+		// projection to restore against.
+		if isToolUseEvent(s.Event) && (!lateSignal || isPostToolUseEvent(s.Event)) {
+			m.recordStepLocked(id, s, now)
+		}
 		m.mu.Unlock()
 		return nil
 	}
+	// Every fence has accepted the signal, so its tool step may land. A
+	// projection that loses its revision race puts the steps back below, and
+	// the retry records the step again against the fresh row.
+	stepsBeforeProjection := m.stepsSnapshotLocked(id)
+	// A late post still closes its step: the tool finished. A late pre opens none.
+	if !lateSignal || isPostToolUseEvent(s.Event) {
+		m.recordStepLocked(id, s, now)
+	}
 	project := func(next domain.SessionRecord) (applied, retry bool, err error) {
-		applied, err = m.store.UpdateSessionFromActivitySignal(ctx, next, observedRevision)
+		if semanticDeliveryStore != nil {
+			applied, err = semanticDeliveryStore.UpdateSessionFromActivitySignalAndAcceptSemanticDelivery(
+				ctx, next, observedRevision, s.CoordinationID,
+			)
+		} else {
+			applied, err = m.store.UpdateSessionFromActivitySignal(ctx, next, observedRevision)
+		}
 		if applied {
+			if parentEnd.held != "" {
+				ended := next
+				ended.Activity.LastActivityAt = parentEnd.heldAt
+				m.reportTurnEnd(ended, parentEnd.held, false)
+			}
+			if lateSignal && parentEnd.event != "" {
+				ended := next
+				ended.Activity.LastActivityAt = timeOr(s.Timestamp, now)
+				m.reportTurnEnd(ended, parentEnd.event, false)
+			}
 			return applied, false, err
 		}
 		m.restoreToolFlightLocked(id, toolFlightBeforeProjection)
+		m.restoreStepsLocked(id, stepsBeforeProjection)
+		if kimiTracked {
+			m.kimiChildren[id] = kimiBeforeProjection
+		} else {
+			delete(m.kimiChildren, id)
+		}
 		if err != nil {
 			return false, false, err
 		}
@@ -900,7 +1104,7 @@ retryProjection:
 		}
 		if projectionAttempts >= maxActivitySignalProjectionRetries {
 			slog.Default().Warn("lifecycle: activity projection contention", "session", id, "event", s.Event, "attempts", projectionAttempts+1)
-			return false, false, fmt.Errorf("%w for %s: concurrent session writes exhausted %d attempts", ports.ErrActivityProjectionContention, id, projectionAttempts+1)
+			return false, false, errors.Errorf("%w for %s: concurrent session writes exhausted %d attempts", ports.ErrActivityProjectionContention, id, projectionAttempts+1)
 		}
 		projectionAttempts++
 		return false, true, nil
@@ -918,6 +1122,9 @@ retryProjection:
 			goto retryProjection
 		}
 		m.mu.Unlock()
+		if nativeSessionChanged {
+			reactivateSessionUsage(ctx, id, rec.Metadata.RuntimeLaunchID, usageReactivator)
+		}
 		return nil
 	}
 	if metadataChanged {
@@ -935,7 +1142,19 @@ retryProjection:
 	// no_signal display status). Hook deliveries are best-effort, so the
 	// first to ARRIVE may match the seeded state — e.g. a turn's "active"
 	// POST is lost and its Stop hook lands idle on the idle-seeded row.
-	if sameState && !rec.FirstSignalAt.IsZero() {
+	// Some native CLIs only emit a post-agent boundary for tool-free turns.
+	// A scoped, newer completion is fresh idle proof even when the durable
+	// state stayed idle; otherwise terminal input permanently outlives it.
+	// Keep ordinary same-state notifications and unowned callbacks deduplicated.
+	// A Claude Stop is the same proof: recording a later turn end on an already
+	// idle row is what lets the ordering fence above reject that turn's
+	// late-arriving prompt.
+	turnEnd := s.Event == "post-agent" || s.Event == "stop" || s.Event == "stop-failure"
+	completedIdleTurn := s.State == domain.ActivityIdle && turnEnd &&
+		s.LaunchID != "" && s.LaunchID == rec.Metadata.RuntimeLaunchID &&
+		s.AgentSessionID != "" && s.AgentSessionID == rec.Metadata.AgentSessionID &&
+		act.LastActivityAt.After(rec.Activity.LastActivityAt)
+	if sameState && !rec.FirstSignalAt.IsZero() && !completedIdleTurn {
 		if metadataChanged || s.Event == "user-prompt-submit" {
 			rec.UpdatedAt = now
 			applied, retry, err := project(rec)
@@ -951,7 +1170,10 @@ retryProjection:
 				return nil
 			}
 			m.mu.Unlock()
-			return m.acknowledgeAgentSwitchTarget(ctx, id, s, now)
+			if nativeSessionChanged {
+				reactivateSessionUsage(ctx, id, rec.Metadata.RuntimeLaunchID, usageReactivator)
+			}
+			return nil
 		}
 		m.mu.Unlock()
 		return nil
@@ -997,9 +1219,32 @@ retryProjection:
 	// that pinged them has nothing left to resolve.
 	resolutions := needsInputResolutions(rec, next, now)
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
+	died := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
+		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
 	m.mu.Unlock()
-	if err := m.acknowledgeAgentSwitchTarget(ctx, id, s, now); err != nil {
-		return err
+	if nativeSessionChanged {
+		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
+	}
+	if prevState != domain.ActivityIdle && next.Activity.State == domain.ActivityIdle {
+		m.operationGateMu.RLock()
+		gate := m.operationGate
+		m.operationGateMu.RUnlock()
+		// A session manager that moves sessions to a new release hears of every
+		// turn that ends. It must not block.
+		if ender, ok := gate.(interface{ SessionTurnEnded(domain.SessionRecord) }); ok {
+			ender.SessionTurnEnded(next)
+		}
+	}
+	if next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
+		switch {
+		case !parentEnd.reduced:
+			m.reportTurnEnd(next, s.Event, kimiChild.endsFailedTurn)
+		case parentEnd.event != "":
+			m.reportTurnEnd(next, parentEnd.event, false)
+		}
+	}
+	if died {
+		m.agentEvents.SessionDied(next)
 	}
 	for _, ev := range waitingEvents {
 		m.emitTelemetry(ctx, ev)
@@ -1009,98 +1254,6 @@ retryProjection:
 	return nil
 }
 
-// stagePendingAgentSwitchNativeMetadata persists provider-assigned startup
-// identity while a target hook is waiting behind PrepareLaunch. It deliberately
-// updates only the switch's retained native-session row, never the source-owned
-// session row. Once ownership transfers, ReleaseLaunch lets the same hook apply
-// its normal activity/metadata update. If the daemon crashes first, recovery
-// can still prove the target conversation is resumable.
-func (m *Manager) stagePendingAgentSwitchNativeMetadata(ctx context.Context, id domain.SessionID, s ports.ActivitySignal) error {
-	if s.AgentSessionID == "" && s.TranscriptPath == "" {
-		return nil
-	}
-	store, ok := m.store.(ports.AgentSwitchStore)
-	if !ok {
-		return nil
-	}
-	sw, found, err := store.GetActiveAgentSwitch(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !found || sw.State != domain.AgentSwitchStartingTarget || string(sw.TargetGenerationID) != s.LaunchID || sw.TargetNativeSessionRef == nil {
-		return nil
-	}
-	if s.ExpectedHarness != "" && s.ExpectedHarness != sw.TargetHarness {
-		return nil
-	}
-	native, found, err := store.GetAgentNativeSession(ctx, *sw.TargetNativeSessionRef)
-	if err != nil {
-		return err
-	}
-	if !found || native.AOSessionID != id || native.Harness != sw.TargetHarness || native.LastGenerationID != sw.TargetGenerationID {
-		return nil
-	}
-	changed := false
-	if s.AgentSessionID != "" && native.NativeSessionID != s.AgentSessionID {
-		if native.NativeSessionID != "" {
-			return fmt.Errorf("lifecycle: target native session identity changed from %q to %q", native.NativeSessionID, s.AgentSessionID)
-		}
-		native.NativeSessionID = s.AgentSessionID
-		changed = true
-	}
-	if s.TranscriptPath != "" && native.TranscriptPath != s.TranscriptPath {
-		native.TranscriptPath = s.TranscriptPath
-		changed = true
-	}
-	if !changed {
-		return nil
-	}
-	updated, err := store.UpdateAgentNativeSession(ctx, native, sw.TargetGenerationID)
-	if err != nil {
-		return err
-	}
-	if !updated {
-		return errors.New("lifecycle: target native session metadata changed concurrently")
-	}
-	return nil
-}
-
-func (m *Manager) acknowledgeAgentSwitchTarget(ctx context.Context, id domain.SessionID, signal ports.ActivitySignal, at time.Time) error {
-	if !signal.Valid || signal.State != domain.ActivityActive || signal.Event != "user-prompt-submit" || signal.LaunchID == "" {
-		return nil
-	}
-	store, ok := m.store.(ports.AgentSwitchStore)
-	if !ok {
-		return nil
-	}
-	sw, found, err := store.GetActiveAgentSwitch(ctx, id)
-	if err != nil {
-		return fmt.Errorf("lifecycle: read active agent switch acknowledgement for %s: %w", id, err)
-	}
-	if !found || sw.State != domain.AgentSwitchDelivering {
-		return nil
-	}
-	changed, ackErr := store.AcknowledgeAgentSwitchTarget(ctx, sw.ID, id, domain.AgentGenerationID(signal.LaunchID), at)
-	if changed && ackErr == nil {
-		return nil
-	}
-	current, found, readErr := store.GetAgentSwitch(ctx, sw.ID)
-	if readErr != nil {
-		return ownership.Own(fmt.Errorf("lifecycle: read back agent switch %s acknowledgement: %w", sw.ID, readErr), ownership.OwnerAgentSwitchSaga)
-	}
-	if !found || current.State.Terminal() || current.State != domain.AgentSwitchDelivering ||
-		current.TargetGenerationID != domain.AgentGenerationID(signal.LaunchID) || current.TargetAcknowledgedAt != nil {
-		return nil
-	}
-	if ackErr != nil {
-		return ownership.Own(fmt.Errorf("lifecycle: acknowledge agent switch %s target: %w", sw.ID, ackErr), ownership.OwnerAgentSwitchSaga)
-	}
-	if changed {
-		return ownership.Own(fmt.Errorf("lifecycle: acknowledge agent switch %s target: commit was not observable", sw.ID), ownership.OwnerAgentSwitchSaga)
-	}
-	return ownership.Own(fmt.Errorf("lifecycle: acknowledge agent switch %s target: changed=false with unchanged durable predicate", sw.ID), ownership.OwnerAgentSwitchSaga)
-}
-
 // toolFlight tracks one session's in-flight tool executions and the pending
 // permission dialog's identity, so a sticky `blocked` is cleared by the post
 // of the exact approved tool — and by nothing else tool-shaped. Answering a
@@ -1108,26 +1261,36 @@ func (m *Manager) acknowledgeAgentSwitchTarget(ctx context.Context, id domain.Se
 // post-tool-use is the earliest observable "the decision was resolved"
 // signal; but tool hooks also fire for parallel subagents on the same
 // session, whose traffic must never clear a dialog that is still on screen.
-// In-memory only: a daemon restart loses it and the session degrades to
-// clearing at the next turn boundary — fail-safe staleness, never a spurious
-// clear.
+// In-memory only: a daemon restart loses correlation evidence. Provider-specific
+// compatibility paths and the limits of Kimi's bounded cache are documented below.
 type toolFlight struct {
 	// inflight maps toolUseID -> toolName for pre-tool-use signals whose post
 	// has not arrived yet.
 	inflight map[string]string
-	// blockedCandidate is the tool-use id of the UNIQUE in-flight tool bearing
-	// the dialog's tool_name when it appeared — the tool whose post proves the
-	// dialog was answered. Empty when no in-flight tool matched, or when the
-	// match was ambiguous (two same-name tools in flight: the permission
-	// payload carries no tool_use_id to disambiguate, so a sibling's post must
-	// NOT be mistaken for the approval). Either way, empty means nothing
-	// tool-shaped may clear the block and it lifts only at a turn boundary.
-	blockedCandidate string
+	// blockedCandidates holds the tool-use id of EVERY in-flight tool currently
+	// holding an open dialog. Several dialogs can be open at once (a batch of
+	// bash calls, for example), and each ask adds its own id: tracking only the
+	// latest would let that tool's post release the block while an older dialog
+	// is still on screen, and keystrokes meant for the agent would then type
+	// into it. The block lifts when the last tracked tool's post arrives, at a
+	// turn boundary, or on a permission resolution. Nil means nothing
+	// tool-shaped may clear the block.
+	blockedCandidates map[string]struct{}
+	// An uncorrelated OpenCode ask remains pending until an explicit boundary.
+	blockedUnknown bool
 	// cursorPending counts native Cursor permission dialogs by execution family
 	// and bounded tool name. Cursor does not provide tool-use ids, so a matching
 	// after-execution event can clear only its own key, and the session remains
 	// blocked until every observed dialog has completed.
 	cursorPending map[string]int
+	// kimiApprovals retains pending (false) and completed (true) native approval
+	// identities. Completion must survive an empty pending set and turn boundaries
+	// because Kimi's independent hook processes may deliver a result first.
+	// kimiApprovalOrder is FIFO by first observation; duplicates never refresh it.
+	// See kimi_approvals.go for the bound, overflow and cleanup contract.
+	kimiApprovals        map[string]bool
+	kimiApprovalOrder    []string
+	kimiApprovalOverflow bool
 }
 
 func cloneToolFlight(flight *toolFlight) *toolFlight {
@@ -1135,15 +1298,27 @@ func cloneToolFlight(flight *toolFlight) *toolFlight {
 		return nil
 	}
 	clone := &toolFlight{
-		inflight:         make(map[string]string, len(flight.inflight)),
-		blockedCandidate: flight.blockedCandidate,
-		cursorPending:    make(map[string]int, len(flight.cursorPending)),
+		inflight:             make(map[string]string, len(flight.inflight)),
+		cursorPending:        make(map[string]int, len(flight.cursorPending)),
+		kimiApprovals:        make(map[string]bool, len(flight.kimiApprovals)),
+		kimiApprovalOrder:    append([]string(nil), flight.kimiApprovalOrder...),
+		kimiApprovalOverflow: flight.kimiApprovalOverflow,
+		blockedUnknown:       flight.blockedUnknown,
 	}
 	for id, name := range flight.inflight {
 		clone.inflight[id] = name
 	}
+	for id := range flight.blockedCandidates {
+		if clone.blockedCandidates == nil {
+			clone.blockedCandidates = make(map[string]struct{}, len(flight.blockedCandidates))
+		}
+		clone.blockedCandidates[id] = struct{}{}
+	}
 	for key, count := range flight.cursorPending {
 		clone.cursorPending[key] = count
+	}
+	for id, completed := range flight.kimiApprovals {
+		clone.kimiApprovals[id] = completed
 	}
 	return clone
 }
@@ -1209,8 +1384,10 @@ func cursorResolvedExecutionKey(s ports.ActivitySignal) (string, bool) {
 // gone: a definitive permission reply, a new prompt, or the end of the turn or
 // session. Generic active/tool events remain insufficient to clear blocked.
 func isTurnBoundaryEvent(event string) bool {
-	return event == "user-prompt-submit" || event == "stop" || event == "session-end" ||
-		event == "process-exited" || event == "chat.controller.stopped" || event == "permission-resolved"
+	return event == "user-prompt-submit" || event == "stop" || event == "stop-failure" || event == "interrupt" || event == "session-end" ||
+		event == "process-exited" || event == "process-failed" || event == "chat.controller.stopped" || event == "chat.controller.failed" ||
+		event == "permission-resolved" ||
+		event == "liveness-probe"
 }
 
 // claudeHookFamily reports harnesses whose CLIs speak Claude Code's hook
@@ -1254,6 +1431,21 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 		}
 		return fl
 	}
+	if harness == domain.HarnessKimi {
+		if s.Event == "permission-request" || s.Event == "permission-resolved" {
+			return ensure().applyKimiApproval(s)
+		}
+		if isTurnBoundaryEvent(s.Event) && fl != nil {
+			// Settle observed requests, but keep completion evidence so delayed
+			// callbacks cannot re-arm a wait or revive a finished turn.
+			fl.settleKimiApprovals()
+			fl.inflight = map[string]string{}
+			fl.blockedCandidates = nil
+			fl.blockedUnknown = false
+			fl.cursorPending = nil
+			return s
+		}
+	}
 
 	// Tracking side effects happen regardless of what the state decision is.
 	switch s.Event {
@@ -1275,57 +1467,87 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 	case s.State == domain.ActivityBlocked:
 		if key, ok := cursorBeforeExecutionKey(s); ok {
 			f := ensure()
-			f.blockedCandidate = ""
+			f.blockedCandidates = nil
+			f.blockedUnknown = false
 			if f.cursorPending == nil {
 				f.cursorPending = map[string]int{}
 			}
 			f.cursorPending[key]++
 			return s
 		}
-		// Entering (or re-asserting) blocked: snapshot the dialog's identity.
-		// permission-request carries the blocking tool_name; the Notification
-		// duplicate does not and must not wipe an existing snapshot.
+		// Entering (or re-asserting) blocked: track the dialog's identity.
 		//
-		// The permission hook payload does not carry the blocking tool's
-		// tool_use_id (only its name), so we can only identify the blocking
-		// tool unambiguously when EXACTLY ONE in-flight tool bears that name.
-		// With two same-name tools in flight (a batch of Bash calls, one of
-		// them the one at the dialog), a sibling's post could otherwise clear
-		// a still-open dialog — the exact permission-bypass this change exists
-		// to prevent. So we correlate only in the unique case; otherwise no
-		// candidate is recorded and the block clears only at a turn boundary
-		// (fail-closed).
+		// OpenCode's plugin forwards the blocked call's tool_use_id, and OpenCode
+		// really can hold several dialogs at once (a batch of bash calls), so its
+		// asks accumulate: the block waits for the LAST of them, and liveness is
+		// preserved by the plugin's permission-resolved report on the last reply.
+		// Every other ask keeps the single-candidate snapshot this path always
+		// had — a fresh ask replaces the candidate — so a dialog whose tool never
+		// posts (a denial that emits no post, or a lost post) cannot strand a
+		// non-OpenCode session blocked past the next dialog.
+		//
+		// The permission payload of some adapters does not carry the blocking
+		// tool's tool_use_id (only its name), so the tool can only be identified
+		// unambiguously when EXACTLY ONE in-flight tool bears that name. With two
+		// same-name tools in flight, a sibling's post could otherwise clear a
+		// still-open dialog — the exact permission-bypass this change exists to
+		// prevent.
 		f := ensure()
 		f.cursorPending = nil
-		// Recompute only when this signal identifies a dialog. Claude can emit an
-		// identity-less Notification duplicate after permission-request; that
-		// duplicate must not erase the candidate captured by the first signal.
-		if s.ToolUseID != "" || s.ToolName != "" {
-			f.blockedCandidate = ""
+		isOpenCode := harness == domain.HarnessOpenCode || harness == domain.HarnessOpenCodeV2
+		accumulate := isOpenCode && s.Event == "permission-blocked"
+		if cur != domain.ActivityBlocked || !isOpenCode {
+			f.blockedUnknown = false
 		}
+		correlated := false
 		if s.ToolUseID != "" {
-			// If the blocking signal carries a tool_use_id that is in the
-			// inflight map, use it directly — this is more precise than a
-			// name match and handles adapters whose notification payloads
-			// use a different tool_name casing than their PreToolUse/PostToolUse
-			// payloads (e.g. Kimchi: "bash" in notification vs "Bash" in hooks).
+			// An id in the inflight map identifies the blocked tool directly —
+			// more precise than a name match, and it handles adapters whose
+			// payloads use a different tool_name casing than their hooks
+			// (e.g. Kimchi: "bash" in notifications vs "Bash" in hooks).
 			if _, ok := f.inflight[s.ToolUseID]; ok {
-				f.blockedCandidate = s.ToolUseID
+				if !accumulate {
+					f.blockedCandidates = nil
+				}
+				if f.blockedCandidates == nil {
+					f.blockedCandidates = map[string]struct{}{}
+				}
+				f.blockedCandidates[s.ToolUseID] = struct{}{}
+				correlated = true
 			}
 		}
-		if f.blockedCandidate == "" && s.ToolName != "" {
+		if !correlated && s.ToolName != "" && (!accumulate || s.ToolUseID == "") {
+			matches, matchID := 0, ""
 			for useID, name := range f.inflight {
 				if name != s.ToolName {
 					continue
 				}
-				if f.blockedCandidate != "" {
-					// A second same-name tool: ambiguous, fail closed by
-					// leaving no candidate (only a turn boundary clears).
-					f.blockedCandidate = ""
+				matches, matchID = matches+1, useID
+				if matches > 1 {
 					break
 				}
-				f.blockedCandidate = useID
 			}
+			if matches == 1 {
+				if !accumulate {
+					f.blockedCandidates = nil
+				}
+				if f.blockedCandidates == nil {
+					f.blockedCandidates = map[string]struct{}{}
+				}
+				f.blockedCandidates[matchID] = struct{}{}
+				correlated = true
+			}
+		}
+		if !correlated && accumulate {
+			f.blockedUnknown = true
+		} else if !correlated && (s.ToolUseID != "" || s.ToolName != "") {
+			// A dialog carrying identity that matches nothing tracked — a child
+			// session's ask, or an ask whose tool was never seen — cannot be
+			// resolved by any post, so fail closed: no post clears this block and
+			// only a turn boundary (including a permission resolution) can. An
+			// identity-less Notification duplicate (Claude) carries neither field
+			// and leaves already-tracked candidates alone.
+			f.blockedCandidates = nil
 		}
 		return s
 
@@ -1350,12 +1572,19 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 					}
 					return suppressed
 				}
-				if isPostToolUseEvent(s.Event) && fl.blockedCandidate != "" && s.ToolUseID == fl.blockedCandidate {
-					// The single unambiguous blocking tool finished: the dialog was
-					// answered. Clear the candidate so a later dialog in the same turn
-					// starts from a clean slate.
-					fl.blockedCandidate = ""
-					return s
+				if _, tracked := fl.blockedCandidates[s.ToolUseID]; tracked && isPostToolUseEvent(s.Event) {
+					// One of the tracked blocking tools finished. The dialog was
+					// answered only when the LAST of them is done — an earlier
+					// dialog may still be on screen, and keystrokes meant for the
+					// agent would type into it.
+					delete(fl.blockedCandidates, s.ToolUseID)
+					if len(fl.blockedCandidates) == 0 && !fl.blockedUnknown {
+						// Start from a clean slate so a later dialog in the same
+						// turn begins fresh.
+						fl.blockedCandidates = nil
+						return s
+					}
+					return suppressed
 				}
 			}
 			// Subagent/sibling tool traffic (including a same-name sibling when
@@ -1368,19 +1597,6 @@ func (m *Manager) applyToolPrecedenceLocked(id domain.SessionID, harness domain.
 	case cur.IsSticky() && isToolUseEvent(s.Event):
 		// waiting_input: background tool traffic must not clear the "waiting
 		// on the user" marker; only an explicit user/turn signal does.
-		return suppressed
-	case cur == domain.ActivityIdle && claudeHookFamily(harness) &&
-		s.Event == "notification" && s.State == domain.ActivityWaitingInput:
-		// Claude Code fires Notification(agent_needs_input) on a ~60s
-		// client-side idle timer even when the finished turn asked no question
-		// (#3738). While the durable state is idle, AO has already observed
-		// the turn's Stop and no user-prompt-submit has followed, so no turn
-		// is in flight and no question can be pending: the notification is a
-		// timer artifact contradicting AO's own record, not a question. It
-		// must not promote a known-idle session into sticky waiting_input,
-		// which suppresses automated delivery until a human intervenes. A
-		// genuine agent_needs_input arrives mid-turn (cur active) and still
-		// lands; re-assertions over waiting_input are same-state no-ops.
 		return suppressed
 
 	default:
@@ -1404,7 +1620,7 @@ func (m *Manager) waitingInputEvents(next domain.SessionRecord, prevState domain
 	// transition emits neither event so dwell covers the whole pause.
 	if !prevState.NeedsInput() && next.Activity.State.NeedsInput() && !next.IsTerminated {
 		events = append(events, ports.TelemetryEvent{
-			Name:       "ao.session.waiting_input_entered",
+			Name:       "ao.sessions.input_wait_started",
 			Source:     "lifecycle",
 			OccurredAt: now.UTC(),
 			Level:      ports.TelemetryLevelInfo,
@@ -1422,7 +1638,7 @@ func (m *Manager) waitingInputEvents(next domain.SessionRecord, prevState domain
 			"exited_to": string(next.Activity.State),
 		}
 		events = append(events, ports.TelemetryEvent{
-			Name:       "ao.session.waiting_input_exited",
+			Name:       "ao.sessions.input_wait_ended",
 			Source:     "lifecycle",
 			OccurredAt: now.UTC(),
 			Level:      ports.TelemetryLevelInfo,
@@ -1440,6 +1656,9 @@ func (m *Manager) emitTelemetry(ctx context.Context, ev ports.TelemetryEvent) {
 	}
 	if ev.RequestID == "" {
 		ev.RequestID = reqid.FromContext(ctx)
+	}
+	if ev.Name == "ao.sessions.input_wait_started" && ev.SessionID != nil {
+		m.countWaitingInput(ctx, *ev.SessionID)
 	}
 	m.telemetry.Emit(ctx, ev)
 }
@@ -1483,7 +1702,7 @@ func (m *Manager) MarkChatReconnected(ctx context.Context, id domain.SessionID, 
 	if !ok || rec.IsTerminated || rec.Mode != domain.SessionModeChat ||
 		metadata.ProviderConversationID == "" || metadata.ProviderConversationID != rec.Metadata.ProviderConversationID ||
 		metadata.ControllerGeneration == "" || metadata.ControllerGeneration != rec.Metadata.ControllerGeneration {
-		return fmt.Errorf("lifecycle: live Chat reconnect for %q no longer owns the session", id)
+		return errors.Errorf("lifecycle: live Chat reconnect for %q no longer owns the session", id)
 	}
 	// There are no new lifecycle facts to persist. In particular, avoid a full
 	// record write that could overwrite activity arriving during reconnection.
@@ -1507,7 +1726,7 @@ func (m *Manager) MarkChatSpawned(
 		boundary.ProviderConversationID == "" || boundary.ProviderScopeID != boundary.ID ||
 		metadata.ProviderConversationID != boundary.ProviderConversationID ||
 		strings.TrimSpace(metadata.ControllerGeneration) == "" {
-		return fmt.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
+		return errors.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
 	}
 	return m.markSpawned(ctx, id, metadata, &boundary, nil, nil)
 }
@@ -1531,7 +1750,7 @@ func (m *Manager) MarkChatSpawnedPrepared(
 		boundary.ProviderConversationID == "" || boundary.ProviderScopeID != boundary.ID ||
 		metadata.ProviderConversationID != boundary.ProviderConversationID ||
 		strings.TrimSpace(metadata.ControllerGeneration) == "" {
-		return fmt.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
+		return errors.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
 	}
 	return m.markSpawned(ctx, id, metadata, &boundary, handoff, prepare)
 }
@@ -1554,9 +1773,12 @@ func (m *Manager) markSpawned(
 			return nil, err
 		}
 		if !ok {
-			return nil, fmt.Errorf("lifecycle: MarkSpawned for unknown session %q", id)
+			return nil, errors.Errorf("lifecycle: MarkSpawned for unknown session %q", id)
 		}
 		now := m.clock()
+		if rec.IsTerminated {
+			rec.CleanupGeneration++
+		}
 		rec.IsTerminated = false
 		rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
 		// Each spawn/restore must re-prove its hook pipeline: clear the receipt so
@@ -1594,6 +1816,11 @@ func (m *Manager) markSpawned(
 				return nil, err
 			}
 		}
+		if rec.Harness == domain.HarnessKimi {
+			// A successful spawn commits a new provider process generation. Its
+			// approval callbacks must not inherit the prior launch's cache.
+			delete(m.flights, id)
+		}
 		return m.usageReactivator, nil
 	}()
 	if err != nil {
@@ -1617,7 +1844,22 @@ func (m *Manager) CommitControllerEpoch(
 	startFresh bool,
 ) (bool, error) {
 	return m.changeControllerEpoch(
-		ctx, id, source, target, nativeConversationID, startFresh, false,
+		ctx, id, source, target, nativeConversationID, startFresh, false, false,
+	)
+}
+
+// CommitControllerEpochArchivedChat is CommitControllerEpoch for a degraded
+// identity-reset handoff: the source Chat may carry real messages and stays
+// archived instead of proving its root untouched (upstream issue #7724).
+func (m *Manager) CommitControllerEpochArchivedChat(
+	ctx context.Context,
+	id domain.SessionID,
+	source, target domain.SessionMode,
+	nativeConversationID string,
+	startFresh bool,
+) (bool, error) {
+	return m.changeControllerEpoch(
+		ctx, id, source, target, nativeConversationID, startFresh, false, true,
 	)
 }
 
@@ -1632,7 +1874,7 @@ func (m *Manager) RestoreControllerEpoch(
 	startFresh bool,
 ) (bool, error) {
 	return m.changeControllerEpoch(
-		ctx, id, source, target, nativeConversationID, startFresh, true,
+		ctx, id, source, target, nativeConversationID, startFresh, true, false,
 	)
 }
 
@@ -1641,21 +1883,21 @@ func (m *Manager) changeControllerEpoch(
 	id domain.SessionID,
 	source, target domain.SessionMode,
 	nativeConversationID string,
-	startFresh, restore bool,
+	startFresh, restore, archivedChat bool,
 ) (bool, error) {
 	if !source.Valid() || !target.Valid() || source == target {
-		return false, fmt.Errorf("lifecycle: invalid controller epoch %q -> %q", source, target)
+		return false, errors.Errorf("lifecycle: invalid controller epoch %q -> %q", source, target)
 	}
 	nativeConversationID = strings.TrimSpace(nativeConversationID)
 	if nativeConversationID == "" && !startFresh {
-		return false, fmt.Errorf("lifecycle: controller epoch for %q has no native conversation id", id)
+		return false, errors.Errorf("lifecycle: controller epoch for %q has no native conversation id", id)
 	}
 	if nativeConversationID != "" && startFresh {
-		return false, fmt.Errorf("lifecycle: fresh controller epoch for %q also supplied a native conversation id", id)
+		return false, errors.Errorf("lifecycle: fresh controller epoch for %q also supplied a native conversation id", id)
 	}
 	writer, ok := m.store.(controllerEpochStore)
 	if !ok {
-		return false, fmt.Errorf("lifecycle: controller epoch persistence is unavailable")
+		return false, errors.Errorf("lifecycle: controller epoch persistence is unavailable")
 	}
 
 	m.mu.Lock()
@@ -1666,7 +1908,7 @@ func (m *Manager) changeControllerEpoch(
 	}
 	if !found {
 		m.mu.Unlock()
-		return false, fmt.Errorf("%w: %s", ports.ErrSessionNotFound, id)
+		return false, errors.Errorf("%w: %s", ports.ErrSessionNotFound, id)
 	}
 	if previous.IsTerminated || domain.NormalizeSessionMode(previous.Mode) != source {
 		m.mu.Unlock()
@@ -1676,6 +1918,10 @@ func (m *Manager) changeControllerEpoch(
 	var changed bool
 	if restore {
 		changed, err = writer.RestoreSessionControllerEpoch(
+			ctx, id, source, target, nativeConversationID, now,
+		)
+	} else if archivedChat {
+		changed, err = writer.CommitSessionControllerEpochArchivedChat(
 			ctx, id, source, target, nativeConversationID, now,
 		)
 	} else {
@@ -1716,6 +1962,9 @@ func (m *Manager) changeControllerEpoch(
 	next.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: now}
 	next.UpdatedAt = now
 	delete(m.flights, id)
+	// The old runtime's open step never gets its post-hook; left in place it
+	// would show as the new controller's current tool.
+	delete(m.steps, id)
 	resolutions := needsInputResolutions(previous, next, now)
 	waitingEvents := m.waitingInputEvents(
 		next, previous.Activity.State, previous.Activity.LastActivityAt, now,
@@ -1727,55 +1976,6 @@ func (m *Manager) changeControllerEpoch(
 	}
 	m.resolveNotifications(ctx, resolutions...)
 	return true, nil
-}
-
-// ConfirmAgentSwitchSourceStopped records that the source process is gone and
-// moves the switch saga across the source-stop boundary in the same store
-// transaction. Session Manager coordinates the process; Lifecycle Manager owns
-// the durable activity-state write.
-func (m *Manager) ConfirmAgentSwitchSourceStopped(
-	ctx context.Context,
-	confirmation domain.AgentSwitchSourceStopConfirmation,
-) (bool, error) {
-	writer, ok := m.store.(agentSwitchSourceStopStore)
-	if !ok {
-		return false, fmt.Errorf("lifecycle: agent-switch source-stop persistence is unavailable")
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return writer.ConfirmAgentSwitchSourceStopped(ctx, confirmation)
-}
-
-// ActivateAgentSwitchTarget atomically transfers the session owner to the
-// target process and advances the switch saga. Keeping this command on
-// Lifecycle Manager preserves the canonical write boundary without splitting
-// the store's all-or-nothing transaction.
-func (m *Manager) ActivateAgentSwitchTarget(
-	ctx context.Context,
-	activation domain.AgentSwitchTargetActivation,
-) (bool, error) {
-	writer, ok := m.store.(agentSwitchTargetActivationStore)
-	if !ok {
-		return false, fmt.Errorf("lifecycle: agent-switch target activation persistence is unavailable")
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return writer.ActivateAgentSwitchTarget(ctx, activation)
-}
-
-// ActivateChatAgentSwitchTarget atomically transfers a stopped Chat session
-// from the fenced source generation to the structured target controller.
-func (m *Manager) ActivateChatAgentSwitchTarget(
-	ctx context.Context,
-	activation domain.AgentSwitchChatTargetActivation,
-) (bool, error) {
-	writer, ok := m.store.(agentSwitchChatTargetActivationStore)
-	if !ok {
-		return false, fmt.Errorf("lifecycle: Chat agent-switch target activation persistence is unavailable")
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return writer.ActivateChatAgentSwitchTarget(ctx, activation)
 }
 
 // MarkTerminated marks a session terminated. Runtime/workspace teardown is the
@@ -1824,6 +2024,8 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 				cur.IsTerminated = true
 				cur.Activity = domain.Activity{State: domain.ActivityExited, LastActivityAt: now}
 				delete(m.flights, id) // runs under m.mu (mutate holds it)
+				delete(m.steps, id)
+				delete(m.kimiChildren, id)
 				outcome = terminationApplied
 				return cur, true
 			}
@@ -1833,10 +2035,13 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 		}
 		switch outcome {
 		case terminationApplied, terminationAlreadyApplied:
+			if outcome == terminationApplied && m.agentEvents != nil && ports.StopReported(ctx) {
+				m.agentEvents.SessionStopped(rec)
+			}
 			m.reapSessionContainers(ctx, id)
 			return nil
 		case terminationLaunchChanged:
-			return fmt.Errorf("lifecycle: runtime launch changed while terminating session %q", id)
+			return errors.Errorf("lifecycle: runtime launch changed while terminating session %q", id)
 		default:
 			// A same-launch session write changed revision after usage was
 			// finalized. Retry from a fresh snapshot so termination and usage
@@ -1927,6 +2132,10 @@ func sameActivity(a, b domain.Activity) bool {
 }
 
 func mergeMetadata(base, in domain.SessionMetadata) domain.SessionMetadata {
+	if in.ImportSource != nil {
+		source := *in.ImportSource
+		base.ImportSource = &source
+	}
 	set := func(dst *string, v string) {
 		if v != "" {
 			*dst = v

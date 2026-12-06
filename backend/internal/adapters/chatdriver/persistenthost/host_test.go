@@ -78,6 +78,10 @@ func TestProviderHelper(t *testing.T) {
 	if os.Getenv("AO_CHAT_HOST_DELAY_EXIT") == "1" {
 		time.Sleep(300 * time.Millisecond)
 	}
+	if os.Getenv("AO_CHAT_HOST_IGNORE_STDIN") == "1" {
+		// Like Cursor and Grok: only a signal ends it.
+		time.Sleep(10 * time.Second)
+	}
 	os.Exit(0)
 }
 
@@ -201,6 +205,7 @@ func TestACPHostPreservesPromptCorrelationAndJournal(t *testing.T) {
 	_ = readFrame(t, reader)
 	sendFrame(t, first, `{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp","mcpServers":[]}}`)
 	_ = readFrame(t, reader)
+	sendFrame(t, first, `{"jsonrpc":"2.0","method":"`+ACPClientStateMethod+`","params":{"sessionId":"acp-session-live","state":{"children":1}}}`)
 	pid := requestProviderPID(t, first, 3, "pid")
 	sendFrame(t, first, `{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"acp-session-live","prompt":[]}}`)
 	update := readFrame(t, reader)
@@ -214,6 +219,9 @@ func TestACPHostPreservesPromptCorrelationAndJournal(t *testing.T) {
 		len(second.ACPState.InitializeResult) == 0 ||
 		(!second.ACPState.ActivePrompt && second.ACPState.PendingResultEventID == "") {
 		t.Fatalf("reconnect state = %+v", second.ACPState)
+	}
+	if !second.ACPState.KeepsClientState || string(second.ACPState.ClientState) != `{"children":1}` {
+		t.Fatalf("reconnect client state = keeps %v, %s", second.ACPState.KeepsClientState, second.ACPState.ClientState)
 	}
 	secondReader := bufio.NewReader(second.Stdout)
 	replayedUpdate := readFrame(t, secondReader)
@@ -589,6 +597,7 @@ func TestConnectOrStartPreparesOnlyWhenLaunchingProvider(t *testing.T) {
 			_ = Shutdown(context.Background(), dataDir, cfg.SessionID)
 			<-done
 		})
+		cfg.ReconnectOnly = true
 		prepareCalls := 0
 		cfg.Prepare = func(context.Context) (PreparedProvider, error) {
 			prepareCalls++
@@ -986,4 +995,18 @@ func requestProviderPID(t *testing.T, transport *Transport, id int64, method str
 		t.Fatalf("provider response = id:%d pid:%s", response.ID, strconv.Itoa(response.Result.PID))
 	}
 	return response.Result.PID
+}
+
+func TestReconnectOnlyNeverPreparesOrStartsMissingHost(t *testing.T) {
+	cfg := Config{SessionID: "missing", DataDir: t.TempDir(), Workdir: t.TempDir(), ReconnectOnly: true}
+	cfg.Prepare = func(context.Context) (PreparedProvider, error) {
+		t.Fatal("health check prepared a provider launch")
+		return PreparedProvider{}, nil
+	}
+	if _, err := ConnectOrStart(context.Background(), cfg); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("error = %v, want stopped host", err)
+	}
+	if _, err := readDescriptor(cfg.DataDir, cfg.SessionID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("health check wrote a descriptor: %v", err)
+	}
 }

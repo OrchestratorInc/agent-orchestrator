@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -13,6 +14,15 @@ import (
 
 // CreateAutomation persists a validated automation definition.
 func (s *Store) CreateAutomation(ctx context.Context, rec domain.Automation) (domain.Automation, error) {
+	if rec.TemplateID == "" {
+		rec.TemplateID = domain.AutomationTemplateCustom
+	}
+	if rec.UseCase == "" {
+		rec.UseCase = domain.AutomationUseCaseUnknown
+	}
+	if rec.Trigger == "" {
+		rec.Trigger = domain.AutomationTriggerSchedule
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.InsertAutomation(ctx, automationToInsert(rec)); err != nil {
@@ -29,6 +39,18 @@ func (s *Store) GetAutomation(ctx context.Context, id domain.AutomationID) (doma
 	}
 	if err != nil {
 		return domain.Automation{}, false, fmt.Errorf("get automation %s: %w", id, err)
+	}
+	return automationFromGen(row), true, nil
+}
+
+// GetAutomationByHookKey returns the call automation that owns key.
+func (s *Store) GetAutomationByHookKey(ctx context.Context, key string) (domain.Automation, bool, error) {
+	row, err := s.qr.GetAutomationByHookKey(ctx, nullableString(key))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Automation{}, false, nil
+	}
+	if err != nil {
+		return domain.Automation{}, false, fmt.Errorf("get automation by hook key: %w", err)
 	}
 	return automationFromGen(row), true, nil
 }
@@ -86,22 +108,46 @@ func (s *Store) ListLatestAutomationRuns(ctx context.Context, ids []domain.Autom
 	return out, nil
 }
 
-// UpdateAutomation persists a complete validated mutable definition.
+// UpdateAutomation persists a complete validated mutable definition. Turning
+// off an automation that runs when called fails its queued calls in the same
+// transaction.
 func (s *Store) UpdateAutomation(ctx context.Context, rec domain.Automation) (bool, error) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	rows, err := s.qw.UpdateAutomation(ctx, gen.UpdateAutomationParams{
-		DisplayName: rec.DisplayName,
-		Prompt:      rec.Prompt,
-		Kind:        rec.Kind,
-		Harness:     rec.Harness,
-		RruleText:   rec.RRuleText,
-		Timezone:    rec.Timezone,
-		Enabled:     rec.Enabled,
-		NextRunAt:   rec.NextRunAt,
-		LastRunAt:   timePtrToNullTime(rec.LastRunAt),
-		UpdatedAt:   rec.UpdatedAt,
-		ID:          rec.ID,
+	var rows int64
+	err := s.inTx(ctx, "update automation", func(q *gen.Queries) error {
+		var err error
+		rows, err = q.UpdateAutomation(ctx, gen.UpdateAutomationParams{
+			DisplayName: rec.DisplayName,
+			Prompt:      rec.Prompt,
+			UseCase:     rec.UseCase,
+			Kind:        rec.Kind,
+			Harness:     rec.Harness,
+			Model:       rec.Model,
+			Mode:        rec.Mode,
+			Effort:      rec.Effort,
+			RruleText:   rec.RRuleText,
+			Timezone:    rec.Timezone,
+			Enabled:     rec.Enabled,
+			NextRunAt:   rec.NextRunAt,
+			LastRunAt:   timePtrToNullTime(rec.LastRunAt),
+			UpdatedAt:   rec.UpdatedAt,
+			ID:          rec.ID,
+
+			HookSecret:          rec.HookSecret,
+			HookSignatureHeader: rec.HookSignatureHeader,
+			HookFilters:         strings.Join(rec.HookFilters, "\n"),
+			HookDedupeKey:       rec.HookDedupeKey,
+			ContinueSession:     rec.ContinueSession,
+		})
+		if err != nil || rows == 0 || rec.Enabled || rec.Trigger != domain.AutomationTriggerCall {
+			return err
+		}
+		_, err = q.FailPendingAutomationRuns(ctx, gen.FailPendingAutomationRunsParams{
+			FinishedAt: timePtrToNullTime(&rec.UpdatedAt), ErrorMessage: nullableString("The automation was paused before this call ran"),
+			UpdatedAt: rec.UpdatedAt, AutomationID: rec.ID,
+		})
+		return err
 	})
 	if err != nil {
 		return false, fmt.Errorf("update automation %s: %w", rec.ID, err)
@@ -122,6 +168,7 @@ func (s *Store) DeleteAutomation(ctx context.Context, id domain.AutomationID) (b
 }
 
 // ListDueAutomations returns enabled definitions whose durable cursor is due.
+// Definitions owned by an archived (removed) project are never due.
 func (s *Store) ListDueAutomations(ctx context.Context, now time.Time, limit int64) ([]domain.Automation, error) {
 	rows, err := s.qr.ListDueAutomations(ctx, gen.ListDueAutomationsParams{NextRunAt: now, Limit: limit})
 	if err != nil {
@@ -174,7 +221,8 @@ func (s *Store) MaterializeAutomationRuns(
 	return applied, nil
 }
 
-// ClaimNextAutomationRun leases the globally oldest eligible pending run.
+// ClaimNextAutomationRun supersedes stale pending occurrences, then leases
+// the globally oldest eligible run among each definition's newest due work.
 // The transaction and active-sibling predicate are the durable non-overlap
 // boundary for one automation definition.
 func (s *Store) ClaimNextAutomationRun(ctx context.Context, now, leaseExpiresAt time.Time) (domain.AutomationRun, bool, error) {
@@ -183,6 +231,9 @@ func (s *Store) ClaimNextAutomationRun(ctx context.Context, now, leaseExpiresAt 
 	var claimed domain.AutomationRun
 	found := false
 	err := s.inTx(ctx, "claim automation run", func(q *gen.Queries) error {
+		if err := q.SupersedePendingAutomationRuns(ctx, timePtrToNullTime(&now)); err != nil {
+			return err
+		}
 		candidate, err := q.GetNextClaimableAutomationRun(ctx)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -212,12 +263,17 @@ func (s *Store) ClaimNextAutomationRun(ctx context.Context, now, leaseExpiresAt 
 
 func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 	return gen.InsertAutomationParams{
+		TemplateID:  rec.TemplateID,
 		ID:          rec.ID,
-		ProjectID:   rec.ProjectID,
+		ProjectID:   optionalProjectID(rec.ProjectID),
 		DisplayName: rec.DisplayName,
 		Prompt:      rec.Prompt,
+		UseCase:     rec.UseCase,
 		Kind:        rec.Kind,
 		Harness:     rec.Harness,
+		Model:       rec.Model,
+		Mode:        rec.Mode,
+		Effort:      rec.Effort,
 		RruleText:   rec.RRuleText,
 		Timezone:    rec.Timezone,
 		Enabled:     rec.Enabled,
@@ -225,17 +281,30 @@ func automationToInsert(rec domain.Automation) gen.InsertAutomationParams {
 		LastRunAt:   timePtrToNullTime(rec.LastRunAt),
 		CreatedAt:   rec.CreatedAt,
 		UpdatedAt:   rec.UpdatedAt,
+
+		TriggerKind:         rec.Trigger,
+		HookKey:             nullableString(rec.HookKey),
+		HookSecret:          rec.HookSecret,
+		HookSignatureHeader: rec.HookSignatureHeader,
+		HookFilters:         strings.Join(rec.HookFilters, "\n"),
+		HookDedupeKey:       rec.HookDedupeKey,
+		ContinueSession:     rec.ContinueSession,
 	}
 }
 
 func automationFromGen(row gen.Automation) domain.Automation {
 	return domain.Automation{
 		ID:          row.ID,
-		ProjectID:   row.ProjectID,
+		ProjectID:   projectIDValue(row.ProjectID),
 		DisplayName: row.DisplayName,
 		Prompt:      row.Prompt,
+		TemplateID:  row.TemplateID,
+		UseCase:     row.UseCase,
 		Kind:        row.Kind,
 		Harness:     row.Harness,
+		Model:       row.Model,
+		Mode:        row.Mode,
+		Effort:      row.Effort,
 		RRuleText:   row.RruleText,
 		Timezone:    row.Timezone,
 		Enabled:     row.Enabled,
@@ -243,7 +312,123 @@ func automationFromGen(row gen.Automation) domain.Automation {
 		LastRunAt:   nullTimeToTimePtr(row.LastRunAt),
 		CreatedAt:   row.CreatedAt,
 		UpdatedAt:   row.UpdatedAt,
+
+		Trigger:             row.TriggerKind,
+		HookKey:             row.HookKey.String,
+		HookSecret:          row.HookSecret,
+		HookSignatureHeader: row.HookSignatureHeader,
+		HookFilters:         splitLines(row.HookFilters),
+		HookDedupeKey:       row.HookDedupeKey,
+		ContinueSession:     row.ContinueSession,
 	}
+}
+
+func splitLines(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}
+
+// InsertCalledAutomationRun queues one hook-called run unless a run with the
+// same dedupe key was created since dedupeSince, maxPending runs already
+// wait, or the automation is off.
+func (s *Store) InsertCalledAutomationRun(ctx context.Context, run domain.AutomationRun, dedupeSince time.Time, maxPending int64) (domain.AutomationCallStatus, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	status := domain.AutomationCallAccepted
+	err := s.inTx(ctx, "insert called automation run", func(q *gen.Queries) error {
+		a, err := q.GetAutomation(ctx, run.AutomationID)
+		if err != nil {
+			return err
+		}
+		if !a.Enabled {
+			status = domain.AutomationCallDisabled
+			return nil
+		}
+		if run.DedupeKey != "" {
+			dup, err := q.AutomationRunDedupeExists(ctx, gen.AutomationRunDedupeExistsParams{
+				AutomationID: run.AutomationID, DedupeKey: nullableString(run.DedupeKey), CreatedAt: dedupeSince,
+			})
+			if err != nil {
+				return err
+			}
+			if dup {
+				status = domain.AutomationCallDuplicate
+				return nil
+			}
+		}
+		pending, err := q.CountPendingAutomationRuns(ctx, run.AutomationID)
+		if err != nil {
+			return err
+		}
+		if pending >= maxPending {
+			status = domain.AutomationCallQueueFull
+			return nil
+		}
+		for range 8 {
+			rows, err := q.InsertAutomationRun(ctx, automationRunToInsert(run))
+			if err != nil || rows > 0 {
+				return err
+			}
+			run.ScheduledFor = run.ScheduledFor.Add(time.Microsecond)
+		}
+		return fmt.Errorf("no free occurrence slot near %s", run.ScheduledFor)
+	})
+	if err != nil {
+		return "", fmt.Errorf("insert called automation run %s: %w", run.AutomationID, err)
+	}
+	return status, nil
+}
+
+// InsertManualAutomationRun queues one Run now run unless the automation
+// already has a run waiting, starting or running. It then returns that run
+// with inserted=false. The check and the insert share one transaction, so two
+// Run now requests cannot both queue.
+func (s *Store) InsertManualAutomationRun(ctx context.Context, run domain.AutomationRun) (domain.AutomationRun, bool, error) {
+	run.Manual = true
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var open domain.AutomationRun
+	inserted := false
+	err := s.inTx(ctx, "insert manual automation run", func(q *gen.Queries) error {
+		row, err := q.GetOpenAutomationRun(ctx, run.AutomationID)
+		if err == nil {
+			open = automationRunFromGen(row)
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		// A scheduled occurrence may already hold this instant; take the next free one.
+		for range 8 {
+			rows, err := q.InsertAutomationRun(ctx, automationRunToInsert(run))
+			if err != nil {
+				return err
+			}
+			if rows > 0 {
+				open, inserted = run, true
+				return nil
+			}
+			run.ScheduledFor = run.ScheduledFor.Add(time.Microsecond)
+		}
+		return fmt.Errorf("no free occurrence slot near %s", run.ScheduledFor)
+	})
+	if err != nil {
+		return domain.AutomationRun{}, false, fmt.Errorf("insert manual automation run %s: %w", run.AutomationID, err)
+	}
+	return open, inserted, nil
+}
+
+// MarkAutomationRunManual turns a waiting scheduled run into a Run now.
+func (s *Store) MarkAutomationRunManual(ctx context.Context, id domain.AutomationRunID, now time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.MarkAutomationRunManual(ctx, gen.MarkAutomationRunManualParams{UpdatedAt: now, ID: id})
+	if err != nil {
+		return false, fmt.Errorf("mark automation run %s manual: %w", id, err)
+	}
+	return rows > 0, nil
 }
 
 // CreateAutomationRun inserts one logical occurrence. When the occurrence was
@@ -311,6 +496,18 @@ func (s *Store) MarkAutomationRunRunning(ctx context.Context, id domain.Automati
 	return rows > 0, nil
 }
 
+// RecordAutomationRunOutcome stores, on a running run, the failure it takes
+// when its session ends. An empty failure means the run completes.
+func (s *Store) RecordAutomationRunOutcome(ctx context.Context, id domain.AutomationRunID, failure string, now time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.RecordAutomationRunOutcome(ctx, gen.RecordAutomationRunOutcomeParams{ErrorMessage: nullableString(failure), UpdatedAt: now, ID: id})
+	if err != nil {
+		return false, fmt.Errorf("record automation run %s outcome: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
 // CompleteAutomationRun projects durable session termination into run history.
 func (s *Store) CompleteAutomationRun(ctx context.Context, id domain.AutomationRunID, now time.Time) (bool, error) {
 	s.writeMu.Lock()
@@ -361,6 +558,9 @@ func automationRunToInsert(rec domain.AutomationRun) gen.InsertAutomationRunPara
 		ErrorMessage:   nullableString(rec.ErrorMessage),
 		CreatedAt:      rec.CreatedAt,
 		UpdatedAt:      rec.UpdatedAt,
+		Prompt:         nullableString(rec.Prompt),
+		DedupeKey:      nullableString(rec.DedupeKey),
+		Manual:         rec.Manual,
 	}
 }
 
@@ -379,6 +579,9 @@ func automationRunFromGen(row gen.AutomationRun) domain.AutomationRun {
 		ErrorMessage:   row.ErrorMessage.String,
 		CreatedAt:      row.CreatedAt,
 		UpdatedAt:      row.UpdatedAt,
+		Prompt:         row.Prompt.String,
+		DedupeKey:      row.DedupeKey.String,
+		Manual:         row.Manual,
 	}
 }
 
@@ -409,4 +612,28 @@ func (s *Store) ListAutomationRuns(ctx context.Context, filter domain.Automation
 		items = append(items, automationRunFromGen(row))
 	}
 	return domain.AutomationRunPage{Items: items, Total: total}, nil
+}
+
+// AutomationSessionReadyToComplete reads durable completion evidence. Idle
+// workers with no successful outcome, unsettled turns, or open PRs stay active.
+// A Chat run that sent its prompt under its own id is judged by that turn.
+// turnOnly asks only whether the turn finished.
+func (s *Store) AutomationSessionReadyToComplete(ctx context.Context, id domain.SessionID, runID domain.AutomationRunID, turnOnly bool, now time.Time) (bool, error) {
+	ready, err := s.qr.AutomationSessionReadyToComplete(ctx, gen.AutomationSessionReadyToCompleteParams{SessionID: id, RunID: string(runID), TurnOnly: turnOnly, Now: timePtrToNullTime(&now)})
+	if err != nil {
+		return false, fmt.Errorf("read automation session completion: %w", err)
+	}
+	return ready, nil
+}
+
+// LatestAutomationRunSessionID returns the session of the newest run that has one.
+func (s *Store) LatestAutomationRunSessionID(ctx context.Context, id domain.AutomationID) (domain.SessionID, bool, error) {
+	sessionID, err := s.qr.GetLatestAutomationRunSessionID(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && sessionID == nil) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("latest automation run session %s: %w", id, err)
+	}
+	return *sessionID, true, nil
 }

@@ -27,22 +27,83 @@ const (
 // Automation is the durable user-authored recurring definition. RRuleText is
 // canonical; Timezone preserves the wall-clock intent used to advance it.
 type Automation struct {
-	ID          AutomationID `json:"id"`
-	ProjectID   ProjectID    `json:"projectId"`
-	DisplayName string       `json:"displayName"`
-	Prompt      string       `json:"prompt"`
-	Kind        SessionKind  `json:"kind"`
-	Harness     AgentHarness `json:"harness,omitempty"`
-	RRuleText   string       `json:"rrule"`
-	Timezone    string       `json:"timezone"`
-	Enabled     bool         `json:"enabled"`
-	NextRunAt   time.Time    `json:"nextRunAt"`
-	LastRunAt   *time.Time   `json:"lastRunAt,omitempty"`
-	CreatedAt   time.Time    `json:"createdAt"`
-	UpdatedAt   time.Time    `json:"updatedAt"`
-	// LatestRun is populated by list/get service reads for API projection. It is
-	// derived from automation_runs and never persisted on the definition row.
+	ID                  AutomationID `json:"id"`
+	ProjectID           ProjectID    `json:"projectId"`
+	DisplayName         string       `json:"displayName"`
+	Prompt              string       `json:"prompt"`
+	TemplateID          string       `json:"templateId"`
+	UseCase             string       `json:"useCase"`
+	Kind                SessionKind  `json:"kind"`
+	Harness             AgentHarness `json:"harness,omitempty"`
+	Model               string       `json:"model,omitempty"`
+	Mode                string       `json:"mode,omitempty"`
+	Effort              string       `json:"effort,omitempty"`
+	RRuleText           string       `json:"rrule"`
+	Timezone            string       `json:"timezone"`
+	Enabled             bool         `json:"enabled"`
+	NextRunAt           time.Time    `json:"nextRunAt"`
+	LastRunAt           *time.Time   `json:"lastRunAt,omitempty"`
+	CreatedAt           time.Time    `json:"createdAt"`
+	UpdatedAt           time.Time    `json:"updatedAt"`
+	Trigger             string       `json:"trigger"`
+	HookKey             string       `json:"hookKey,omitempty"`
+	HookSecret          string       `json:"-"`
+	HookSignatureHeader string       `json:"hookSignatureHeader,omitempty"`
+	HookFilters         []string     `json:"hookFilters,omitempty"`
+	HookDedupeKey       string       `json:"hookDedupeKey,omitempty"`
+	ContinueSession     bool         `json:"continueSession"`
+	// LatestRun and ActiveRun are populated by list/get service reads for API
+	// projection. They are derived from automation_runs and never persisted on
+	// the definition row. ActiveRun is the spawning or running run, if any,
+	// that later occurrences wait behind.
 	LatestRun *AutomationRun `json:"-"`
+	ActiveRun *AutomationRun `json:"-"`
+}
+
+// AutomationTriggerSchedule runs on its schedule; AutomationTriggerCall runs
+// when a request reaches /hooks/<HookKey>.
+const (
+	AutomationTriggerSchedule = "schedule"
+	AutomationTriggerCall     = "call"
+)
+
+// AutomationCallStatus is the outcome of one hook call.
+type AutomationCallStatus string
+
+// Hook call outcomes.
+const (
+	AutomationCallAccepted  AutomationCallStatus = "accepted"
+	AutomationCallIgnored   AutomationCallStatus = "ignored"
+	AutomationCallDuplicate AutomationCallStatus = "duplicate"
+	AutomationCallQueueFull AutomationCallStatus = "queue_full"
+	AutomationCallDisabled  AutomationCallStatus = "disabled"
+)
+
+// AutomationTemplateCustom and AutomationUseCaseUnknown preserve compatibility
+// for definitions created before optional origin and purpose metadata existed.
+const (
+	AutomationTemplateCustom = "custom"
+	AutomationUseCaseUnknown = "unknown"
+)
+
+// ValidAutomationTemplateID accepts only bundled origins and custom definitions.
+func ValidAutomationTemplateID(value string) bool {
+	switch value {
+	case AutomationTemplateCustom, "daily_pr_review_v1", "daily_issue_triage_v1", "weekly_release_notes_v1":
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidAutomationUseCase accepts the closed vocabulary of declared purposes.
+func ValidAutomationUseCase(value string) bool {
+	switch value {
+	case "pr_review", "issue_triage", "repo_digest", "ci_triage", "release_notes", "security_audit", "dependency_maintenance", "docs_maintenance", "other", AutomationUseCaseUnknown:
+		return true
+	default:
+		return false
+	}
 }
 
 // AutomationFilter is the storage/service list contract. Nil filters mean all;
@@ -75,6 +136,13 @@ type AutomationRun struct {
 	ErrorMessage   string              `json:"errorMessage,omitempty"`
 	CreatedAt      time.Time           `json:"createdAt"`
 	UpdatedAt      time.Time           `json:"updatedAt"`
+	Prompt         string              `json:"-"`
+	DedupeKey      string              `json:"-"`
+	// Manual marks a run a person started now (Run now) instead of the
+	// schedule. It runs even while its automation is paused, is never
+	// superseded by a scheduled occurrence, and is a manual start for the
+	// automatic-start pause.
+	Manual bool `json:"manual,omitempty"`
 }
 
 // AutomationRunFilter selects a stable page of one automation's history.
