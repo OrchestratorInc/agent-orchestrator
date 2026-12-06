@@ -356,3 +356,16 @@ it("marks a first load the machine answered with an error as a load failure", as
 	expect(conversation.error).toBeTruthy();
 	expect(conversation.errorUnreachable).toBe(false);
 });
+
+// The screen reads an unanswered first load again on its own: a chat found
+// gone must stop that.
+it("stops marking a first load unanswered once the machine says the chat is gone", async () => {
+	request.mockImplementation(async () => { throw new UnreachableError("offline"); });
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "gone-later"); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.errorUnreachable).toBe(true);
+	request.mockImplementation(async () => { throw new ApiError(404, "gone", "SESSION_NOT_FOUND"); });
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.unavailable).toBeTruthy();
+	expect(conversation.errorUnreachable).toBe(false);
+});

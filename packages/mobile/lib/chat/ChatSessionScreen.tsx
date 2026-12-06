@@ -181,8 +181,15 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const loadFailed = !conversation.snapshot && Boolean(conversation.error);
 	// The status line's Retry: asks the machine again, then the chat. A machine
 	// that is off (shut down, asleep) fails it, and the line stays to say so.
+	// The screen stays mounted across chats: moved to another one during the
+	// machine check, it does not read the chat Retry was tapped in, whose page
+	// would land in the one now shown.
+	const shownSessionId = useRef(session.id);
+	shownSessionId.current = session.id;
 	const { retry: retryMachine, retrying: retryingMachine } = useRefreshActions(async () => {
+		const tappedIn = session.id;
 		if (currentHostId) await refreshHost(currentHostId);
+		if (shownSessionId.current !== tappedIn) return;
 		await conversation.refresh();
 	});
 	const refreshConversation = conversation.refresh;

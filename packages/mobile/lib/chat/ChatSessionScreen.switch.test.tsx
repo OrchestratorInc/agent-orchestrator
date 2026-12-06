@@ -678,6 +678,24 @@ describe("Chat never opened on this phone, whose machine does not answer", () =>
 		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
 	});
 
+	// The screen stays mounted when it moves to another chat: a read of the
+	// chat Retry was tapped in would land in the next one.
+	it("does not read the previous chat when the screen moved on during Retry's machine check", async () => {
+		unanswered();
+		let hostChecked!: () => void;
+		fixtures.refreshHost.mockImplementation(() => new Promise<void>((resolve) => { hostChecked = resolve; }));
+		await mount();
+		const previous = fixtures.conversation.refresh;
+		previous.mockClear();
+		const retry = find("EmptyState")[0].props.action as { props: { onPress: () => Promise<void> } };
+		let retried!: Promise<void>;
+		await act(async () => { retried = retry.props.onPress(); });
+		fixtures.conversation = fixtures.freshConversation();
+		await act(async () => renderer!.update(<ChatSessionScreen session={{ ...(session as object), id: "worker-2" } as never} />));
+		await act(async () => { hostChecked(); await retried; });
+		expect(previous).not.toHaveBeenCalled();
+	});
+
 	// A slow first page or a stalled body times out while the board still
 	// reaches the machine, so no reconnect comes along to retry the read.
 	it("reads the chat again on its own while the app still reaches the machine", async () => {

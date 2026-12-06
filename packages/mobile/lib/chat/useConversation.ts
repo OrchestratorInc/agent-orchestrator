@@ -384,11 +384,9 @@ export function useMobileConversation(
 				const unanswered = isUnreachableError(cause);
 				if (unanswered && newestPages.current.length) return;
 				const classified = classifyConversationError(cause, Boolean(options?.reviewId));
+				setErrorUnreachable(unanswered && !classified.permanent);
 				if (classified.permanent) setUnavailable({ code: classified.code, message: classified.message });
-				else {
-					setError(classified.message);
-					setErrorUnreachable(unanswered);
-				}
+				else setError(classified.message);
 			} finally {
 				if (mounted.current && isCurrent()) setLoading(false);
 			}
