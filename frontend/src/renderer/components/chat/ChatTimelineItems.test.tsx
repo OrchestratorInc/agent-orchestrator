@@ -740,7 +740,11 @@ describe("AssistantMessage streaming", () => {
 		const thisYear = at(2026, 10, 28);
 		expect(thisYear).toMatch(/\b28\b.* 09:30$/);
 		expect(thisYear).not.toContain("2026");
-		expect(at(2025, 10, 28)).toMatch(/\b28\b.*2025.* 09:30$/);
+		// Year-first locales (ja, zh) put the year before the day, so check the parts separately.
+		const priorYear = at(2025, 10, 28);
+		expect(priorYear).toMatch(/\b28\b/);
+		expect(priorYear).toContain("2025");
+		expect(priorYear).toMatch(/09:30$/);
 	});
 
 	it("survives StrictMode effect cleanup and keeps draining", () => {
