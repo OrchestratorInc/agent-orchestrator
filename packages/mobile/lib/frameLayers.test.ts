@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyFrameLayers, frameFailed, frameLoaded, isLive, reconnected, withFrame, type FrameLayers } from "./frameLayers";
+import { emptyFrameLayers, frameFailed, frameLoaded, frameReady, isLive, reconnected, withFrame, type FrameLayers } from "./frameLayers";
 
 // A seeded property test: random interleavings of frames, Image loads and
 // errors, and reconnects, as React Native can deliver them (a load can land
@@ -70,6 +70,17 @@ function check(seed: number, length: number) {
 describe("frame layers under any order of frames, loads, errors and reconnects", () => {
 	it("holds its invariants over 2000 seeded random interleavings", () => {
 		for (let seed = 1; seed <= 2000; seed++) check(seed, 40);
+	});
+
+	it("says when a frame needs no load to be done, so a frame queue can release it (A, B, A)", () => {
+		let layers = frameLoaded(withFrame(emptyFrameLayers, "A"), 0, "A");
+		layers = withFrame(layers, "B");
+		// B is new: its Image will load, and onLoad releases it.
+		expect(frameReady(layers, "B")).toBe(false);
+		layers = frameLoaded(layers, 1, "B");
+		layers = withFrame(layers, "A");
+		// A was already decoded: no onLoad will come, so the caller releases it now.
+		expect(frameReady(layers, "A")).toBe(true);
 	});
 
 	it("A, B decoded, then A again comes forward with no new load", () => {

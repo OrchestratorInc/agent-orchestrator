@@ -110,3 +110,13 @@ export function reconnected(layers: FrameLayers): FrameLayers {
 export function isLive(layers: FrameLayers): boolean {
 	return layers.uris[layers.front] !== null && layers.gens[layers.front] === layers.gen;
 }
+
+/**
+ * Whether the frame just passed to `withFrame` is already decoded in a layer,
+ * so no onLoad will come for it (its Image kept the same source). A caller
+ * that paces frames on each load completing (a frame queue's frameDone) must
+ * release this frame now, or wait for ever.
+ */
+export function frameReady(layers: FrameLayers, uri: string): boolean {
+	return (layers.uris[0] === uri && layers.decoded[0]) || (layers.uris[1] === uri && layers.decoded[1]);
+}
