@@ -69,10 +69,11 @@ func TestSessionsListAnswersAnUnchangedListWithNotModified(t *testing.T) {
 		`W/"a,b" , W/` + etag:    http.StatusNotModified,
 		`"unterminated`:          http.StatusOK,
 		// Malformed lists match nothing.
-		`"other"*`:          http.StatusOK,
-		etag + `garbage`:    http.StatusOK,
-		`"a", *`:            http.StatusOK,
-		etag + ` , "other"`: http.StatusNotModified,
+		`"other"*`:           http.StatusOK,
+		etag + `garbage`:     http.StatusOK,
+		`"a", *`:             http.StatusOK,
+		`"bad tag", ` + etag: http.StatusOK,
+		etag + ` , "other"`:  http.StatusNotModified,
 	} {
 		if resp, _ := getSessionList(t, srv, sent); resp.StatusCode != want {
 			t.Fatalf("If-None-Match %s = %d, want %d", sent, resp.StatusCode, want)

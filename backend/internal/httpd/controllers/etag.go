@@ -61,7 +61,8 @@ func etagMatches(values []string, etag string) bool {
 // parseIfNoneMatch splits one If-None-Match field line into its members: "*"
 // on its own, or a comma-separated list of entity-tags, each returned with its
 // quotes and without a W/ prefix. It reports false for anything else, such as
-// text between tags or a "*" inside a list.
+// text between tags, a "*" inside a list, or a character no entity-tag may
+// hold, like a space.
 func parseIfNoneMatch(value string) ([]string, bool) {
 	if strings.Trim(value, " \t") == "*" {
 		return []string{"*"}, true
@@ -82,7 +83,7 @@ func parseIfNoneMatch(value string) ([]string, bool) {
 			return nil, false
 		}
 		end := strings.IndexByte(rest[1:], '"')
-		if end < 0 {
+		if end < 0 || strings.IndexFunc(rest[1:end+1], notETagChar) >= 0 {
 			return nil, false
 		}
 		tags = append(tags, rest[:end+2])
@@ -91,4 +92,10 @@ func parseIfNoneMatch(value string) ([]string, bool) {
 			return nil, false
 		}
 	}
+}
+
+// notETagChar reports a rune RFC 9110's etagc does not allow inside an
+// entity-tag: anything but '!', '#' through '~', and bytes from 0x80 up.
+func notETagChar(r rune) bool {
+	return r != 0x21 && (r < 0x23 || r > 0x7e) && r < 0x80
 }
