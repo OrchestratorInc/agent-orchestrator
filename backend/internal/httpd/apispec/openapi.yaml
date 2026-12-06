@@ -2986,6 +2986,82 @@ paths:
       summary: Stream a file to disk for a later attachment to name by uploadId
       tags:
       - sessions
+  /api/v1/attention/{clientId}:
+    delete:
+      operationId: forgetAttention
+      parameters:
+      - description: Random id the desktop app picks per launch, 1 to 128 characters.
+        in: path
+        name: clientId
+        required: true
+        schema:
+          description: Random id the desktop app picks per launch, 1 to 128 characters.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: End this desktop app's attention lease, as when it quits
+      tags:
+      - push
+    put:
+      operationId: reportAttention
+      parameters:
+      - description: Random id the desktop app picks per launch, 1 to 128 characters.
+        in: path
+        name: clientId
+        required: true
+        schema:
+          description: Random id the desktop app picks per launch, 1 to 128 characters.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportAttentionRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Report whether the person is using this desktop app, holding back phone
+        pushes while they are
+      tags:
+      - push
   /api/v1/automations:
     get:
       operationId: listAutomations
@@ -22339,6 +22415,24 @@ components:
       - uploadId
       - bytes
       type: object
+    AttentionNotifications:
+      properties:
+        enabled:
+          description: 'False when the desktop shows none of this daemon''s notifications:
+            its notifications are off, or this machine is muted there.'
+          type: boolean
+        mutedKinds:
+          description: Notification kinds the desktop does not show, such as pr_merged
+            or other. Unknown kinds are ignored. At most 32, each at most 64 characters.
+          items:
+            maxLength: 64
+            minLength: 1
+            type: string
+          maxItems: 32
+          type: array
+      required:
+      - enabled
+      type: object
     AttributionConfig:
       properties:
         disableCommitTrailer:
@@ -31379,6 +31473,25 @@ components:
       - needsGitInit
       - requiredActions
       - blockingErrors
+      type: object
+    ReportAttentionRequest:
+      properties:
+        attended:
+          description: 'True while the person is using the desktop app: its window
+            is focused and the computer has had recent input. False ends the lease
+            at once.'
+          type: boolean
+        notifications:
+          $ref: '#/components/schemas/AttentionNotifications'
+          description: 'Which of this daemon''s notifications the desktop shows, following
+            its notification settings. Phone pushes are held back only for those.
+            Omitted: it shows every one.'
+        ttlSeconds:
+          description: How long an attended lease lasts without renewal. Defaults
+            to 75 and is capped at 120.
+          type: integer
+      required:
+      - attended
       type: object
     ReportOutputRequest:
       properties:
