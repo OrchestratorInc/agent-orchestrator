@@ -933,6 +933,50 @@ async function run(): Promise<void> {
 			await nativeCommand(replSameRunSession, "__destroy-session");
 			process.stdout.write(`browser panel REPL offscreen goto+click integration passed (${replSameRunMs}ms)\n`);
 
+			// Regression: an open JS alert() must not freeze later browser_run calls.
+			// Later page actions fail fast with BROWSER_DIALOG_OPEN, page.handleDialog(false)
+			// recovers the tab, and an active page.on("dialog") listener still works cleanly.
+			const replDialogSession = "panel-repl-dialog";
+			const dialogOpenRun = (await liveHost.execute(replDialogSession, "run", {
+				code: `
+					await page.goto(${JSON.stringify(replChildURL)});
+					await page.evaluate(() => { setTimeout(() => alert("boom"), 10); });
+					await sleep(150);
+					console.log("OPENED");
+				`,
+				timeoutMs: 5000,
+			})) as { ok: boolean; output: string; error?: unknown };
+			assert.equal(dialogOpenRun.ok, true, `REPL dialog setup failed: ${JSON.stringify(dialogOpenRun.error)}`);
+
+			const blockedStart = Date.now();
+			const blockedRun = (await liveHost.execute(replDialogSession, "run", {
+				code: `console.log(await page.title());`,
+				timeoutMs: 5000,
+			})) as { ok: boolean; error?: { code?: string; message?: string } };
+			const blockedMs = Date.now() - blockedStart;
+			assert.equal(blockedRun.ok, false, "Expected BROWSER_DIALOG_OPEN failure while alert is open");
+			assert.equal(blockedRun.error?.code, "BROWSER_DIALOG_OPEN", `Unexpected error: ${JSON.stringify(blockedRun.error)}`);
+			assert.ok(blockedMs < 2000, `Expected fast BROWSER_DIALOG_OPEN failure, took ${blockedMs}ms`);
+
+			const recoverRun = (await liveHost.execute(replDialogSession, "run", {
+				code: `
+					const handled = await page.handleDialog(false);
+					const title = await page.title();
+					let listenerSaw = "";
+					page.on("dialog", async (d) => { listenerSaw = d.type + ":" + d.message; await d.dismiss(); });
+					await page.evaluate(() => alert("handled-by-listener"));
+					console.log(JSON.stringify({ handled: handled.handled, hasTitle: typeof title === "string", listenerSaw }));
+				`,
+				timeoutMs: 5000,
+			})) as { ok: boolean; output: string; error?: unknown };
+			assert.equal(recoverRun.ok, true, `REPL dialog recovery failed: ${JSON.stringify(recoverRun.error)}`);
+			assert.ok(
+				recoverRun.output.includes('"handled":true') && recoverRun.output.includes('"listenerSaw":"alert:handled-by-listener"'),
+				`Unexpected dialog recovery output: ${recoverRun.output}`,
+			);
+			await nativeCommand(replDialogSession, "__destroy-session");
+			process.stdout.write(`browser panel REPL dialog guard & recovery integration passed (blocked in ${blockedMs}ms)\n`);
+
 			// End-to-end Electron auto desktop-fit verification on a narrow visible panel (500x600 < 960px):
 			// verifies ~1280px desktop layout width across page.goto(), accurate CDP click hit-testing
 			// on a far-right button (left: 1080px), snapshot title+url header, explicit page.setViewportSize

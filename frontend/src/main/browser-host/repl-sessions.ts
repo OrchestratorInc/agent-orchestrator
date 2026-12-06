@@ -828,6 +828,35 @@ export async function cleanupStagedDownloadRecord(
   await rm(rec.stageDir, { recursive: true, force: true }).catch(() => undefined);
 }
 
+/**
+ * CDP methods that execute on the page's renderer main thread and hang until
+ * timeout while a JavaScript modal dialog (`alert`, `confirm`, `prompt`,
+ * `beforeunload`) is open. Kept as an explicit set so dialog resolution
+ * (`Page.handleJavaScriptDialog`), attach/bookkeeping (`Page.enable`,
+ * `DOM.enable`, `Page.getFrameTree`), and browser-process cleanup commands
+ * continue working while a dialog is open.
+ */
+const DIALOG_BLOCKED_CDP_METHODS = new Set([
+  "Runtime.evaluate",
+  "Runtime.callFunctionOn",
+  "Page.navigate",
+  "Page.reload",
+  "Page.navigateToHistoryEntry",
+  "Page.captureScreenshot",
+  "Page.printToPDF",
+  "Page.getLayoutMetrics",
+  "Page.createIsolatedWorld",
+  "DOM.describeNode",
+  "DOM.getContentQuads",
+  "DOM.resolveNode",
+  "DOM.getFrameOwner",
+  "DOM.setFileInputFiles",
+  "Input.dispatchMouseEvent",
+  "Input.dispatchKeyEvent",
+  "Input.dispatchTouchEvent",
+  "Input.insertText",
+]);
+
 type ManagedReplSession = {
   sessionId: string;
   session: BrowserSessionEntry;
@@ -839,6 +868,9 @@ type ManagedReplSession = {
   queuedPopupAdopted: boolean;
   explicitViewportTabs: Set<string>;
   downloadListeners: Set<string>;
+  dialogListeners: Set<string>;
+  pendingDialogRuns: Map<string, { run: ActiveReplRun | null; hasListener: boolean }>;
+  dialogTrackerDisposers: Map<string, () => void>;
   tabInterceptorDisposers: Map<string, () => void>;
   stagedDownloads: Map<string, StagedDownloadRecord>;
   disposed: boolean;
@@ -1005,9 +1037,112 @@ export function createReplSessionManager(
       queuedPopupAdopted: false,
       explicitViewportTabs: new Set(),
       downloadListeners: new Set(),
+      dialogListeners: new Set(),
+      pendingDialogRuns: new Map(),
+      dialogTrackerDisposers: new Map(),
       tabInterceptorDisposers: new Map(),
       stagedDownloads: new Map(),
       disposed: false,
+    };
+
+    type ReplTarget = ReturnType<AgentBrowserTargetProvider["listTargets"]>[number];
+    type ReplDebugger = ReplTarget["debugger"];
+    const frameManager = runtime.getFrameManager();
+    const wrappedDebuggers = new WeakMap<object, ReplDebugger>();
+
+    const cleanupDialogTrackingForTab = (targetId: string): void => {
+      managed.dialogListeners.delete(targetId);
+      managed.pendingDialogRuns.delete(targetId);
+      const disposer = managed.dialogTrackerDisposers.get(targetId);
+      if (disposer) {
+        managed.dialogTrackerDisposers.delete(targetId);
+        disposer();
+      }
+    };
+
+    const ensureDialogTracker = (
+      targetId: string,
+      rawDebugger: ReplDebugger,
+    ): void => {
+      if (managed.dialogTrackerDisposers.has(targetId)) return;
+      const onMessage = (...args: unknown[]) => {
+        const method = typeof args[1] === "string" ? args[1] : "";
+        if (method === "Page.javascriptDialogOpening") {
+          managed.pendingDialogRuns.set(targetId, {
+            run: managed.activeRun,
+            hasListener: managed.dialogListeners.has(targetId),
+          });
+        } else if (method === "Page.javascriptDialogClosed") {
+          managed.pendingDialogRuns.delete(targetId);
+        }
+      };
+      const onDetach = () => {
+        managed.pendingDialogRuns.delete(targetId);
+      };
+      rawDebugger.on("message", onMessage);
+      rawDebugger.on("detach", onDetach);
+      managed.dialogTrackerDisposers.set(targetId, () => {
+        if (typeof rawDebugger.off === "function") {
+          rawDebugger.off("message", onMessage);
+          rawDebugger.off("detach", onDetach);
+        }
+      });
+    };
+
+    const wrapTargetForDialogGuard = <T extends ReplTarget | undefined>(
+      target: T,
+    ): T => {
+      if (!target) return target;
+      const rawDebugger = target.debugger;
+      ensureDialogTracker(target.id, rawDebugger);
+      let guarded = wrappedDebuggers.get(rawDebugger);
+      if (!guarded) {
+        const targetId = target.id;
+        guarded = {
+          attach: (protocolVersion?: string) => rawDebugger.attach(protocolVersion),
+          detach: () => rawDebugger.detach(),
+          isAttached: () => rawDebugger.isAttached(),
+          on: (
+            event: Parameters<ReplDebugger["on"]>[0],
+            listener: (...args: unknown[]) => void,
+          ) => rawDebugger.on(event, listener),
+          ...(typeof rawDebugger.off === "function"
+            ? {
+                off: (
+                  event: Parameters<ReplDebugger["on"]>[0],
+                  listener: (...args: unknown[]) => void,
+                ) => rawDebugger.off!(event, listener),
+              }
+            : {}),
+          sendCommand: async (method: string, params?: Record<string, unknown>) => {
+            if (DIALOG_BLOCKED_CDP_METHODS.has(method)) {
+              const pending = frameManager.getPendingDialog(targetId);
+              if (pending) {
+                const state = managed.pendingDialogRuns.get(targetId);
+                const activelyHandledInCurrentRun = Boolean(
+                  state &&
+                    state.hasListener &&
+                    managed.activeRun !== null &&
+                    state.run === managed.activeRun,
+                );
+                if (!activelyHandledInCurrentRun) {
+                  throw browserError(
+                    "BROWSER_DIALOG_OPEN",
+                    `A ${pending.type} dialog is open (${pending.message}); resolve it with page.handleDialog(true|false) before acting on the page`,
+                  );
+                }
+              }
+            }
+            const result = await rawDebugger.sendCommand(method, params);
+            if (method === "Page.handleJavaScriptDialog") {
+              managed.pendingDialogRuns.delete(targetId);
+            }
+            return result;
+          },
+        };
+        wrappedDebuggers.set(rawDebugger, guarded);
+      }
+      return { ...target, debugger: guarded } as T;
     };
 
     const currentSession = () => managed.activeRun?.session ?? managed.session;
@@ -1112,6 +1247,11 @@ export function createReplSessionManager(
       event: PageEventName,
       count: number,
     ): void => {
+      if (event === "dialog") {
+        if (count > 0) managed.dialogListeners.add(targetId);
+        else managed.dialogListeners.delete(targetId);
+        return;
+      }
       if (event !== "download") return;
       if (count > 0) {
         managed.downloadListeners.add(targetId);
@@ -1214,7 +1354,10 @@ export function createReplSessionManager(
     };
 
     const targetProvider: AgentBrowserTargetProvider = {
-      listTargets: () => agentBrowserTargets(currentSession()).listTargets(),
+      listTargets: () =>
+        agentBrowserTargets(currentSession())
+          .listTargets()
+          .map((t) => wrapTargetForDialogGuard(t)),
       listOpenTabs: () => {
         const liveSession = currentSession();
         const out: OpenBrowserTab[] = [];
@@ -1249,7 +1392,7 @@ export function createReplSessionManager(
           if (entry) {
             await prepareEntryForRepl(liveSession, entry);
           }
-          return created;
+          return wrapTargetForDialogGuard(created);
         } finally {
           liveSession.agentOpeningTab = false;
         }
@@ -1279,9 +1422,11 @@ export function createReplSessionManager(
         liveSession.nativeActiveTabId = targetId;
         onAgentActivityTabChange?.(liveSession, targetId);
         await prepareEntryForRepl(liveSession, entry);
-        return agentBrowserTargets(liveSession)
-          .listTargets()
-          .find((t) => t.id === targetId);
+        return wrapTargetForDialogGuard(
+          agentBrowserTargets(liveSession)
+            .listTargets()
+            .find((t) => t.id === targetId),
+        );
       },
       attachActiveTab: async () => {
         const liveSession = currentSession();
@@ -1295,9 +1440,11 @@ export function createReplSessionManager(
         onAgentActivityTabChange?.(liveSession, entry.tabId);
         await prepareEntryForRepl(liveSession, entry);
         return (
-          agentBrowserTargets(liveSession)
-            .listTargets()
-            .find((t) => t.id === entry.tabId) ?? null
+          wrapTargetForDialogGuard(
+            agentBrowserTargets(liveSession)
+              .listTargets()
+              .find((t) => t.id === entry.tabId),
+          ) ?? null
         );
       },
       detachTarget: (targetId) => {
@@ -1307,6 +1454,7 @@ export function createReplSessionManager(
           if (entry) setExplicitViewport(liveSession, entry, false);
         }
         managed.downloadListeners.delete(targetId);
+        cleanupDialogTrackingForTab(targetId);
         const disposer = managed.tabInterceptorDisposers.get(targetId);
         if (disposer) {
           managed.tabInterceptorDisposers.delete(targetId);
@@ -1332,6 +1480,7 @@ export function createReplSessionManager(
           const entry = liveSession.tabs.get(targetId);
           if (entry) setExplicitViewport(liveSession, entry, false);
         }
+        cleanupDialogTrackingForTab(targetId);
         agentBrowserTargets(liveSession).closeTarget(targetId);
         if (liveSession.agentTargetTabId === targetId) {
           liveSession.agentTargetTabId = undefined;
@@ -1871,6 +2020,13 @@ export function createReplSessionManager(
     const managed = sessions.get(session.sessionId);
     if (!managed || managed.disposed) return;
     managed.downloadListeners.delete(tabId);
+    managed.dialogListeners.delete(tabId);
+    managed.pendingDialogRuns.delete(tabId);
+    const dialogDisposer = managed.dialogTrackerDisposers.get(tabId);
+    if (dialogDisposer) {
+      managed.dialogTrackerDisposers.delete(tabId);
+      dialogDisposer();
+    }
     const disposer = managed.tabInterceptorDisposers.get(tabId);
     if (disposer) {
       managed.tabInterceptorDisposers.delete(tabId);
@@ -1880,6 +2036,12 @@ export function createReplSessionManager(
   };
 
   const clearManagedDownloads = async (managed: ManagedReplSession): Promise<void> => {
+    for (const disposer of managed.dialogTrackerDisposers.values()) {
+      disposer();
+    }
+    managed.dialogTrackerDisposers.clear();
+    managed.dialogListeners.clear();
+    managed.pendingDialogRuns.clear();
     for (const disposer of managed.tabInterceptorDisposers.values()) {
       disposer();
     }
