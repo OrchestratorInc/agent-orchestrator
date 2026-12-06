@@ -6,12 +6,14 @@ export function ProductExternalLink({
 	children,
 	section: _section,
 	stopPropagation,
+	telemetryId,
 	...props
 }: ExternalLinkProps) {
 	return (
 		<AppLink
 			{...props}
 			aria-label={ariaLabel}
+			data-telemetry-id={telemetryId}
 			onClick={stopPropagation ? (event) => event.stopPropagation() : undefined}
 			onPointerDown={stopPropagation ? (event) => event.stopPropagation() : undefined}
 			rel="noopener noreferrer"

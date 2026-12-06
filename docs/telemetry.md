@@ -19,6 +19,59 @@ also enables telemetry for the daemon it starts.
 Development builds and daemons started directly do not send remote telemetry by
 default.
 
+## Masked desktop replay (default off)
+
+Share usage analytics does **not** automatically enable session replay. The
+recorder starts disabled and stays disabled while feature flags load. A
+production renderer must receive the explicit `ao-masked-session-replay` flag
+and usage analytics must remain enabled. A missing, false or unavailable flag
+leaves recording off; withdrawing the flag stops it. Do not enable this flag
+for an install without an explicit replay rollout decision and the published
+privacy-policy disclosure. The flag is a rollout gate, not a new user consent
+control, and must not be presented as one.
+
+Eligible sessions are sampled at 10% by the client; starting a recording never
+overrides that sampling. The feature flag controls recording volume independently
+of the PostHog project recording toggle. Minimum recording duration remains a
+project setting, not a client guarantee. Replay stays off until the flag is
+explicitly enabled, even if recording is enabled in the dashboard.
+
+Replay describes the structure and timing of interactions with a masked desktop
+page. Text nodes, inputs, contenteditable editors, terminal DOM text and DOM
+string attributes (including `title` and `aria-label`) are masked before leaving
+the renderer. Same-origin iframe DOM is subject to the same masking. Cross-origin
+iframe recording, canvas pixels, console output, network performance capture,
+request headers and bodies are disabled. Masking rendering attributes reduces
+replay fidelity. Snapshot page metadata is replaced with `app://renderer/`,
+without its route, query or fragment. The generic event string sanitizer does
+not traverse replay DOM or CSS payloads.
+
+Turning off Share usage analytics immediately disables and stops the recorder,
+as well as ordinary event capture and feature-flag requests. The `$snapshot`
+remote kill switch also prevents replay upload. Named clicks continue to use
+the existing `data-telemetry-id` click summaries; replay adds no `ao_action`
+identifier system. Masked autocapture events strip clicked link URLs. When
+the clicked element is a registered control, the event carries that control's
+fixed `data-telemetry-id` as `control_id`, from the same closed list as
+`ao.ui.usage_summary`. The event also carries the nearest UI area as
+`surface`, from the closed list of surfaces below; a click outside any listed
+area carries none.
+
+Privacy-policy disclosure for the policy owner to publish before rollout:
+
+> With usage analytics enabled, selected desktop installations may participate
+> in a separately controlled, default-off masked session replay rollout.
+> Recordings describe interface structure and interaction timing. Interface
+> text, typed input and element attributes are masked. Canvas images, console
+> output, network requests and cross-origin iframe contents are not recorded.
+> We use PostHog to process these recordings to understand product usability.
+> You can stop recording at any time by turning off Share usage analytics in
+> Settings. Ordinary usage analytics being enabled does not itself start replay.
+
+The public policy is maintained at https://orchestrator.inc/privacy outside this
+repository. This proposed disclosure must be published there before rollout;
+including the wording here does not change the published policy.
+
 ## Sentry projects
 
 The packaged desktop app gives its spawned Go daemon the daemon Sentry project
@@ -970,8 +1023,9 @@ control ids, counts and durations. Like every desktop event, they also carry
 the shared context described under What Orchestrator.inc sends, such as
 `install_id` and `days_since_install`. They never include text you typed or
 clicked, a file name, path, URL, session or project name, chat content, error
-message, click position, window size, DOM path, or screenshot. There is no
-heatmap and no session replay.
+message, click position, window size, DOM path, or screenshot. These summary
+events are separate from the default-off masked desktop replay rollout described
+above.
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
@@ -1134,7 +1188,14 @@ label:
   `inspector.tab_browser`, `inspector.tab_device`, `inspector.tab_computer_use`, `inspector.tab_files`, `inspector.tab_artifacts`, `inspector.tab_canvas`,
   `inspector.tab_side_chat`, `inspector.tab_subagents`,
   `inspector.tab_background_tasks`, `inspector.tab_pr`
-- Board: `board.card`
+- Inspector contents: `inspector.pr_link`,
+  `inspector.comment_send_to_agent`, `inspector.comment_resolve`,
+  `inspector.comment_view_in_file`, `inspector.review_send_to_agent`,
+  `inspector.review_rerequest`, `inspector.review_open_in_browser`
+- Board: `board.card`, `board.pr_link`, `board.pr_comments`,
+  `board.issue_link`, `board.artifact_link`, `board.artifact_list_toggle`,
+  `board.open_artifacts`
+- New task and artifacts: `task.start`, `artifacts.open`
 - Toasts and banners: `toast.action`, `toast.dismiss`, `daemon_banner.retry`
 
 Hover counts are kept for `sidebar.session_row`, `tab.select`, and
@@ -1876,8 +1937,9 @@ Product telemetry is designed not to include:
 - API keys, access tokens, passwords, or other credentials
 - Names, or email addresses other than the one on your signed-in AO Cloud
   account (invitee emails are never sent)
-- Screen recordings, session replays, screenshots, pointer coordinates, or
-  the text of anything you click or hover
+- Unmasked screen recordings or screenshots, and the text of anything you
+  click or hover. The separate default-off masked desktop replay rollout can
+  include masked DOM snapshots and interaction coordinates as described above.
 - Text you type, with one exception: the optional box in the first-day exit
   feedback prompt, sent with your answer (see "Exit feedback prompt")
 
