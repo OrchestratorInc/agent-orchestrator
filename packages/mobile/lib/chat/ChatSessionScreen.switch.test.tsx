@@ -50,6 +50,7 @@ const fixtures = vi.hoisted(() => {
 		conversation: conversation(),
 		freshConversation: conversation,
 		refreshBoard: vi.fn(async () => {}),
+		refreshHost: vi.fn(async (_hostId: string) => {}),
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
 		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
@@ -82,6 +83,7 @@ vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
+vi.mock("../FreshnessLine", async () => ({ FreshnessLine: await host("FreshnessLine") }));
 vi.mock("../approvals/LocalSessionApprovals", async () => ({ LocalSessionApprovals: await host("LocalSessionApprovals") }));
 vi.mock("../store", () => ({
 	useApp: () => ({
@@ -94,6 +96,7 @@ vi.mock("../store", () => ({
 		projects: [],
 		sessions: [],
 		refresh: fixtures.refreshBoard,
+		refreshHost: fixtures.refreshHost,
 		setWorkerPinned: vi.fn(),
 		kill: vi.fn(),
 	}),
@@ -627,5 +630,19 @@ describe("A send waiting for the machine's connection", () => {
 		await rerender();
 		expect(bannerTitles()).toEqual([]);
 		expect(waitingCopy()).toBe(false);
+	});
+});
+
+describe("Chat whose machine is down", () => {
+	// A machine that is off (a shut-down Mac mini) cannot be read: the chat keeps
+	// the saved transcript and says why it is not updating, as the board does.
+	it("shows the machine's status line over the transcript, and Retry checks the machine and reads the chat again", async () => {
+		await mount();
+		const [line] = find("FreshnessLine");
+		expect(line?.props.hostId).toBe("host-1");
+		fixtures.conversation.refresh.mockClear();
+		await act(async () => { await (line.props.onRetry as () => Promise<void>)(); });
+		expect(fixtures.refreshHost).toHaveBeenCalledWith("host-1");
+		expect(fixtures.conversation.refresh).toHaveBeenCalledTimes(1);
 	});
 });

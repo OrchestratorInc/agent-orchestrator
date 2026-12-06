@@ -15,6 +15,8 @@ import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from 
 import { useAgentSwitchMenu } from "./useAgentSwitchMenu";
 import { prewarmChatAgent } from "./api";
 import { useApp } from "../store";
+import { FreshnessLine } from "../FreshnessLine";
+import { useRefreshActions } from "../useRefreshActions";
 import {
 	mobileInterfaceTransitionIsActive,
 	mobileInterfaceTransitionIsBusy,
@@ -145,7 +147,7 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const openPage = useOpenPage();
 	// `config` makes requests and drops on every app switch; `machine` keys what
 	// this screen shows and keeps it across one (see viewMachine.ts).
-	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, setWorkerPinned, kill, waitForConnection } = useApp();
+	const { config, machine, currentHostId, connection, unreachable, linkHealth, projects, sessions, refresh: refreshBoard, refreshHost, setWorkerPinned, kill, waitForConnection } = useApp();
 	// The board's row, with its provisioning facts re-read every second while it starts.
 	const session = useStartupSession(config, boardSession);
 	// Actions taken while the machine's route is checked again (after a return
@@ -174,6 +176,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// Keyed on a failed load, not a missing one, so the first mount doesn't send a
 	// second request alongside the hook's own initial load.
 	const loadFailed = !conversation.snapshot && Boolean(conversation.error);
+	// The status line's Retry: asks the machine again, then the chat. A machine
+	// that is off (shut down, asleep) fails it, and the line stays to say so.
+	const { retry: retryMachine } = useRefreshActions(async () => {
+		if (currentHostId) await refreshHost(currentHostId);
+		await conversation.refresh();
+	});
 	const refreshConversation = conversation.refresh;
 	useEffect(() => {
 		if (connection === "open" && loadFailed) void refreshConversation();
@@ -1116,6 +1124,10 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	const heldFailedSend = conversation.pendingSends.find((item) => item.state === "failed" && !failedSendBanner(item));
 	const statusBanners = switchCardShown ? null : (
 		<>
+			{/* The machine's status, as on the board: hidden while it answers; "Can't
+			    reach <machine>" with Retry while it is off, over the saved transcript.
+			    A read it did not answer raises nothing else (see useConversation). */}
+			<FreshnessLine hostId={currentHostId ?? undefined} onRetry={retryMachine} />
 			{interfaceTransitionActive ? (
 				<InlineBanner
 					tone="warning"
