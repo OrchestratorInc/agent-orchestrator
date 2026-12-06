@@ -578,7 +578,7 @@ func TestBadInstallOrLaunchLeavesASleepingDeviceOff(t *testing.T) {
 	if err := os.WriteFile(apk, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Install(ctx, "s-1", "", "/no/such/App.app"); apiCode(err) != "ARTIFACT_NOT_FOUND" {
+	if _, err := svc.Install(ctx, "s-1", "", filepath.Join(t.TempDir(), "missing.app")); apiCode(err) != "ARTIFACT_NOT_FOUND" {
 		t.Fatalf("missing build err = %v, want ARTIFACT_NOT_FOUND", err)
 	}
 	if _, err := svc.Install(ctx, "s-1", "", apk); apiCode(err) != "ARTIFACT_WRONG_PLATFORM" {
