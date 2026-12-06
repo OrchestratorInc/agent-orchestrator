@@ -341,7 +341,7 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 		"types": {"chat.turn_started,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_requested"}}
 	for {
 		var page cloudEventPage
-		if c.cloudCall(ctx, http.MethodGet, rel+"/chat-events?"+query.Encode(), nil, "", &page) != nil || len(page.Events) == 0 || page.NextBefore <= 0 {
+		if c.cloudCall(ctx, http.MethodGet, rel+"/chat-events?"+query.Encode(), nil, "", &page) != nil || len(page.Events) == 0 || page.NextBefore <= 0 && page.HasMore {
 			break
 		}
 		for _, e := range slices.Backward(page.Events) {

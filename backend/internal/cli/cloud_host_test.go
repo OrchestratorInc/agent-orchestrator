@@ -795,6 +795,14 @@ func TestCloudSendAndWait(t *testing.T) {
 		t.Fatalf("a control plane that reads forward ends its first page on an older failure: %v %q", err, out)
 	}
 	wantOutput(t, out, "s1: idle")
+	f.sessions["s2"] = cloudSessionJSON("s2", "p1", "worker", nil)
+	f.events["s2"] = []cloudFakeEvent{
+		{1, "chat.turn_started", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:01Z"},
+		{2, "chat.turn_aborted", map[string]any{"turnId": "t1", "error": "quota"}, "2026-12-05T09:00:02Z"},
+	}
+	if out, err = f.run(t, "session", "wait", "s2"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "failed: quota") {
+		t.Fatalf("a complete forward page still shows its failure: exit %d, out %q, err %v", ExitCode(err), out, err)
+	}
 }
 
 func TestCloudRefusesWhatItCannotRun(t *testing.T) {
