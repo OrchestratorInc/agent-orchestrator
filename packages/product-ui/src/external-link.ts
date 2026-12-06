@@ -1,5 +1,8 @@
 import type { ComponentType, ReactNode } from "react";
 
+/** The control ids links in this package use. The host checks each against its registry at compile time. */
+export type ExternalLinkTelemetryId = "board.issue_link" | "board.pr_link" | "board.pr_comments" | "inspector.pr_link";
+
 export type ExternalLinkProps = {
 	ariaLabel?: string;
 	children: ReactNode;
@@ -9,7 +12,7 @@ export type ExternalLinkProps = {
 	section?: "comments";
 	stopPropagation?: boolean;
 	/** A registered control id, rendered as `data-telemetry-id` so clicks on the link are counted. */
-	telemetryId?: string;
+	telemetryId?: ExternalLinkTelemetryId;
 	title?: string;
 };
 

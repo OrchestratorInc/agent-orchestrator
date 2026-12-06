@@ -71,12 +71,38 @@ active installs carry `official_build = true`, then apply that property only to
 dates after the cutover. Historical dates retain the earlier filters.
 PostHog-side filter changes and ingestion drops are separate rollout actions.
 
+## Desktop autocapture (on with usage analytics)
+
+While Share usage analytics is on, the desktop app sends a PostHog
+`$autocapture` event for each click, form submit and field change, and a
+`$rageclick` event for repeated rapid clicks on one spot. This is on for every
+install that shares usage analytics; it is not part of the replay rollout below.
+
+Each event describes the element and its ancestors as a DOM path
+(`$elements_chain` or `$elements`): tag names, CSS class names, and each
+element's position among its siblings. Class names are styling classes from
+the app's own code, such as layout and colour utilities or the language label
+of a code block. The event never carries element
+text, attribute values (including `title`, `aria-label`, `id` and `value`),
+typed input, copied text or a clicked link's address.
+
+When the clicked element is a registered control, the event carries that
+control's fixed `data-telemetry-id` as `control_id`, from the same closed list
+as `ao.ui.usage_summary`. It also carries the nearest UI area as `surface`,
+from the closed list of surfaces; a click outside any listed area carries
+none. There is no separate `ao_action` identifier system.
+
+`$autocapture` and `$rageclick` obey the remote disabled-events list, so either
+can be stopped without a release.
+
 ## Masked desktop replay (default off)
 
 Share usage analytics does **not** automatically enable session replay. The
-recorder starts disabled and stays disabled while feature flags load. A
-production renderer must receive the explicit `ao-masked-session-replay` flag
-and usage analytics must remain enabled. A missing, false or unavailable flag
+recorder starts disabled and stays disabled while feature flags load. An
+official release build (one stamped `VITE_AO_OFFICIAL_BUILD=true` by the
+release pipeline; local, fork and development builds never record) must
+receive the explicit `ao-masked-session-replay` flag and usage analytics must
+remain enabled. A missing, false or unavailable flag
 leaves recording off; withdrawing the flag stops it. Do not enable this flag
 for an install without an explicit replay rollout decision and the published
 privacy-policy disclosure. The flag is a rollout gate, not a new user consent
@@ -85,7 +111,9 @@ control, and must not be presented as one.
 Eligible sessions are sampled at 10% by the client; starting a recording never
 overrides that sampling. The feature flag controls recording volume independently
 of the PostHog project recording toggle. Minimum recording duration remains a
-project setting, not a client guarantee. Replay stays off until the flag is
+project setting, not a client guarantee: posthog-js 1.413 reads it only from
+the project's remote configuration and has no client option for it. It can
+only reduce what is uploaded, never add to it. Replay stays off until the flag is
 explicitly enabled, even if recording is enabled in the dashboard.
 
 Replay describes the structure and timing of interactions with a masked desktop
@@ -100,14 +128,7 @@ not traverse replay DOM or CSS payloads.
 
 Turning off Share usage analytics immediately disables and stops the recorder,
 as well as ordinary event capture and feature-flag requests. The `$snapshot`
-remote kill switch also prevents replay upload. Named clicks continue to use
-the existing `data-telemetry-id` click summaries; replay adds no `ao_action`
-identifier system. Masked autocapture events strip clicked link URLs. When
-the clicked element is a registered control, the event carries that control's
-fixed `data-telemetry-id` as `control_id`, from the same closed list as
-`ao.ui.usage_summary`. The event also carries the nearest UI area as
-`surface`, from the closed list of surfaces below; a click outside any listed
-area carries none.
+remote kill switch also prevents replay upload.
 
 Privacy-policy disclosure for the policy owner to publish before rollout:
 

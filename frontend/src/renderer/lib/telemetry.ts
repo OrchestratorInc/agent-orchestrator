@@ -1699,7 +1699,7 @@ export function buildPostHogConfig(distinctId: string, identified = false): Post
 		// list in the app (chat, sidebar, menus).
 		disable_scroll_properties: true,
 		// Default off, including while flags load. Only the explicit replay flag
-		// can start the recorder in a production renderer with analytics enabled.
+		// can start the recorder, in an official release build with analytics enabled.
 		disable_session_recording: true,
 		enable_recording_console_log: false,
 		// Feature flags load (the SDK default) so experiments can target
@@ -1859,7 +1859,7 @@ export async function initTelemetry(): Promise<boolean> {
 		// source of truth and the bootstrap is only handed out when it is absent.
 		posthog.opt_in_capturing({ captureEventName: false });
 		posthogReady = true;
-		bindSessionReplay(posthog, import.meta.env.PROD, () => !analyticsOptedOut && !isDeniedEvent("$snapshot"));
+		bindSessionReplay(posthog, import.meta.env.VITE_AO_OFFICIAL_BUILD === "true", () => !analyticsOptedOut && !isDeniedEvent("$snapshot"));
 		registerBaseProperties();
 		void syncGithubLogin();
 		if (bootstrap.lifetimeSessions === undefined) void syncLifetimeSessions();

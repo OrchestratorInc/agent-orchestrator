@@ -12,7 +12,7 @@ export function stopSessionReplay(client: ReplayControls): void {
 	client.stopSessionRecording();
 }
 
-/** Missing/unloaded flags and non-release renderers fail closed. Never override sampling. */
+/** Missing/unloaded flags and builds without the official release stamp (local, fork, dev) fail closed. Never override sampling. */
 export function bindSessionReplay(client: ReplayClient, release: boolean, analyticsEnabled: () => boolean): () => void {
 	const update = () => {
 		if (release && analyticsEnabled() && client.isFeatureEnabled(SESSION_REPLAY_FLAG, { send_event: false }) === true) {
