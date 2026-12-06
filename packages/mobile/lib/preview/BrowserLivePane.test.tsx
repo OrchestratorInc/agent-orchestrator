@@ -383,6 +383,35 @@ describe("an about:blank page", () => {
 		expect(nodes("Image")).toHaveLength(1);
 	});
 
+	it("shows the new page's first frame even when it is the same white as the blank one", async () => {
+		await render();
+		await open({ ...page, url: "about:blank", title: "" });
+		await showFrame();
+		await act(async () => nodes("OpenURLPrompt")[0].props.onSubmit("example.com/blank-white"));
+		await open({ ...page, url: "https://example.com/blank-white", title: "", loading: true });
+		expect(nodes("Image")).toHaveLength(0);
+		await showFrame();
+		expect(nodes("Image")).toHaveLength(1);
+		expect(nodes("EmptyState").some((node) => node.props.busy)).toBe(false);
+	});
+
+	it("times the wait from Open URL, not from the URL arriving", async () => {
+		vi.useFakeTimers();
+		try {
+			await render();
+			await open({ ...page, url: "about:blank", title: "" });
+			await showFrame();
+			await act(async () => nodes("OpenURLPrompt")[0].props.onSubmit("wikipedia.org"));
+			await act(async () => { vi.advanceTimersByTime(10_000); });
+			await open({ ...page, url: "https://www.wikipedia.org/", title: "Wikipedia", loading: true });
+			expect(nodes("EmptyState").some((node) => node.props.busy)).toBe(true);
+			await act(async () => { vi.advanceTimersByTime(5_000); });
+			expect(nodes("EmptyState").some((node) => node.props.busy)).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("stops waiting when another tab is picked before the page opens", async () => {
 		const tabA = { id: "a", title: "", url: "about:blank", active: true };
 		const tabB = { id: "b", title: "", url: "about:blank", active: false };

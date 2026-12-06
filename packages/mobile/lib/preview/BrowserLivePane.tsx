@@ -139,15 +139,30 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	// Open URL again or showing that white frame. It belongs to the tab it was
 	// sent from: another tab picked meanwhile shows as it is.
 	const activeTabId = page?.tabs.find((tab) => tab.active)?.id;
-	const [openingFrom, setOpeningFrom] = useState<{ frame: string | null; tab: string | undefined }>();
+	// A frame counts by its arrival, not its bytes: a new page can draw the same
+	// white as the blank one.
+	const [framesSeen, setFramesSeen] = useState(0);
+	const [openingFrom, setOpeningFrom] = useState<{ id: number; frame: string | null; tab: string | undefined; leftBlankAt?: number }>();
 	const opening = openingFrom !== undefined;
+	const openings = useRef(0);
 	useEffect(() => {
 		if (openingFrom === undefined) return;
-		if (activeTabId !== openingFrom.tab || (!blankURL && frameURI !== openingFrom.frame)) { setOpeningFrom(undefined); return; }
-		// A navigation the host never makes ends in the empty state again.
+		if (activeTabId !== openingFrom.tab) { setOpeningFrom(undefined); return; }
+		if (blankURL) return;
+		if (openingFrom.leftBlankAt === undefined && frameURI === openingFrom.frame) {
+			setOpeningFrom({ ...openingFrom, leftBlankAt: framesSeen });
+			return;
+		}
+		if (frameURI !== openingFrom.frame || framesSeen > (openingFrom.leftBlankAt ?? framesSeen)) setOpeningFrom(undefined);
+	}, [activeTabId, blankURL, frameURI, framesSeen, openingFrom]);
+	// A navigation the host never makes ends in the empty state again, timed
+	// from the Open URL itself.
+	const openingId = openingFrom?.id;
+	useEffect(() => {
+		if (openingId === undefined) return;
 		const timer = setTimeout(() => setOpeningFrom(undefined), OPENING_TIMEOUT_MS);
 		return () => clearTimeout(timer);
-	}, [activeTabId, blankURL, frameURI, openingFrom]);
+	}, [openingId]);
 
 	// The last frame is kept only for the session that drew it.
 	const frameSession = useRef(sessionID);
@@ -229,6 +244,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					setFrameSize({ width: frame.width, height: frame.height });
 					setFrameCrop(frame.crop);
 					setFrameURI(browserJPEGDataURI(frame.jpeg));
+					setFramesSeen((count) => count + 1);
 					setFrameIsLive(true);
 				} catch {
 					setStatus("error");
@@ -261,7 +277,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const navigate = useCallback((action: NavigateAction) => send({ type: "navigate", payload: { action } }), [send]);
 	const [prompting, setPrompting] = useState(false);
 	const openURL = useCallback((url: string) => {
-		if (blankURL) setOpeningFrom({ frame: frameURI ?? null, tab: activeTabId });
+		if (blankURL) setOpeningFrom({ id: ++openings.current, frame: frameURI ?? null, tab: activeTabId });
 		send({ type: "navigate", payload: { action: "open", url } });
 	}, [activeTabId, blankURL, frameURI, send]);
 	const closePrompt = useCallback(() => setPrompting(false), []);
