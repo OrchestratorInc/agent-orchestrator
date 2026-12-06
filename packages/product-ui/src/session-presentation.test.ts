@@ -140,13 +140,17 @@ describe("session presentation", () => {
 		expect(toKanbanColumn("bogus", status)).toBe(column);
 	});
 
-	// needs_review is no longer a lane: an older daemon's card in it was a
-	// person's turn, either something to fix or a review to give.
+	// needs_review is no longer a lane: an older daemon's card in it needs
+	// attention when a person has something to fix, and otherwise goes where
+	// its status puts a card with no column.
 	it.each([
 		["ci_failed", "needs_attention"],
 		["changes_requested", "needs_attention"],
-		["review_pending", "ready"],
+		["review_pending", "validating"],
+		["pr_open", "validating"],
+		["working", "building"],
 		["mergeable", "ready"],
+		["approved", "ready"],
 		["draft", "validating"],
 	] as const)("moves an older daemon's needs_review %s session to %s", (status, column) => {
 		expect(toKanbanColumn("needs_review", status)).toBe(column);
