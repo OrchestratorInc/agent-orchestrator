@@ -34,6 +34,7 @@ import {
 	inspectorEmptyClass,
 	type InspectorLauncherItem,
 	type InspectorTab,
+	type InspectorTabDragStart,
 	type InspectorPullRequest,
 	type InspectorTimelineEvent,
 	inspectorViewKind,
@@ -123,6 +124,8 @@ import { isSettingsPageOpen, onDedicatedShortcut, useSessionShortcut } from "../
 import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { isMacPlatform } from "../lib/platform";
 import { useModularSidebarEnabled } from "../lib/modular-sidebar";
+import { beginPaneTabDrag } from "../lib/pane-drag";
+import { sidebarDragKey } from "../lib/tab-dock";
 import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { Button } from "./ui/button";
@@ -636,6 +639,11 @@ export const SessionInspector = memo(function SessionInspector({
 		setInternalOpenTabs((prev) => mergeVisibleInspectorTabOrder(prev, orderedVisible));
 		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
 	}, [reorderInspectorTabs, uiSessionId]);
+	// A tab pulled out of the strip follows the pointer as the same ghost a
+	// center tab does, and can land in the center pane.
+	const startSidebarTabDrag = useCallback<InspectorTabDragStart>((event, id, element, settle) => {
+		beginPaneTabDrag(event, sidebarDragKey(id), element, settle);
+	}, []);
 	const buildTab = (entry: (typeof VIEW_DEFS)[number]) => {
 		const label = t(entry.labelKey);
 		return {
@@ -865,6 +873,7 @@ export const SessionInspector = memo(function SessionInspector({
 					setView(next === "pr" && launcherPRView ? launcherPRView : next);
 				} : undefined}
 				onReorderTabs={modularSidebar ? handleReorderTabs : undefined}
+				onTabDragStart={modularSidebar ? startSidebarTabDrag : undefined}
 				onViewChange={setView}
 				prView={
 					session && activePR ? (

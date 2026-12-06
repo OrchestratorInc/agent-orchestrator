@@ -7822,6 +7822,36 @@ body.is-pane-dragging webview {
 	white-space: nowrap;
 }
 
+/* Dropping between two tabs of a strip: the preview is a slim caret in the gap. */
+.pane-drop-preview[data-kind="insert"] {
+	border-radius: var(--radius-full, 999px);
+	background: var(--primary);
+	box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 16%, transparent);
+	contain: layout style;
+	transition:
+		opacity var(--duration-fast) var(--ease-out),
+		left var(--duration-fast) var(--ease-out),
+		top var(--duration-fast) var(--ease-out),
+		height var(--duration-fast) var(--ease-out);
+}
+
+.pane-drop-preview[data-kind="insert"]::after {
+	content: none;
+}
+
+/* The dropped ghost glides onto the caret while it fades. */
+.pane-drag-ghost[data-landing] {
+	transform-origin: left center;
+	transition:
+		opacity var(--duration-fast) var(--ease-out),
+		transform var(--duration-fast) var(--ease-out);
+}
+
+/* The strip a dragged tab would join. */
+[data-pane-drop-over] {
+	background-image: linear-gradient(color-mix(in oklch, var(--primary) 6%, transparent), color-mix(in oklch, var(--primary) 6%, transparent));
+}
+
 /* The title bar of one pane in a split: the pane's handle, name and exits. */
 .pane-split-header {
 	z-index: 5;
@@ -7936,7 +7966,9 @@ body.is-pane-dragging webview {
 
 @media (prefers-reduced-motion: reduce) {
 	.pane-drag-ghost,
+	.pane-drag-ghost[data-landing],
 	.pane-drop-preview,
+	.pane-drop-preview[data-kind="insert"],
 	.pane-split-divider::after,
 	.pane-split-junction::after {
 		transition: none;

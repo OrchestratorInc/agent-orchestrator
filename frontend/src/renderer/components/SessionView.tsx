@@ -112,8 +112,8 @@ import { useTerminateSession } from "../hooks/useTerminateSession";
 import { useNavigate } from "@tanstack/react-router";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { PRTabChip, PRTabPane } from "./PRTabPane";
-import { activatePRTab, closePRTab, deactivatePRTab, prTabKey, prTabUrl, usePRTabs, type PRTabsState } from "../lib/pr-tabs";
-import { usePRViewEnabled } from "../lib/pr-view";
+import { activatePRTab, closePRTab, deactivatePRTab, movePRTabToCenter, movePRTabToSidebar, prTabKey, prTabUrl, usePRTabs } from "../lib/pr-tabs";
+import { createDockDropTarget, registerDockMover } from "../lib/tab-dock";
 import { modularSidebarEnabled, useModularSidebarEnabled } from "../lib/modular-sidebar";
 import { sessionPRDisplaySummaries } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
@@ -943,14 +943,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const [artifactRequestsBySession, setArtifactRequestsBySession] = useState<Record<string, ArtifactOpenRequest>>({});
 	const [fileTabsBySession, setFileTabsBySession] = useState<Record<string, SessionFileTabState>>({});
 	const fileTabs = fileTabsBySession[uiSessionId] ?? EMPTY_SESSION_FILE_TABS;
-	// PRs opened from the inspector's card, as tabs beside the chat and file tabs.
-	// The classic layout opens them here; the modular sidebar keeps them in its
-	// own PR tab, so there only the PR view preview shows them.
-	const prView = usePRViewEnabled();
+	// PRs open as tabs beside the chat and file tabs. The classic layout opens
+	// them here from the inspector's card; the modular sidebar opens them in
+	// its own PR tab, and one comes here when its tab is dragged across.
 	const modularSidebarOn = useModularSidebarEnabled();
-	const centerPRTabs = prView || !modularSidebarOn;
-	const prTabState = usePRTabs(uiSessionId);
-	const prTabs = centerPRTabs ? prTabState : NO_PR_TABS;
+	const prTabs = usePRTabs(uiSessionId);
 	const activePRUrl = prTabs.active ?? undefined;
 	// A PR that left the session (moved to another session) takes its tab with it.
 	// The PRs are the ones the inspector shows, its summary as well as the
@@ -2253,6 +2250,47 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			}),
 		[splitPanes],
 	);
+	// The tab dock: with the modular sidebar, a PR's tab drags between this
+	// strip and the sidebar's. Each kind of tab that can cross registers a
+	// mover; the dock's drop target asks them, so it knows nothing about PRs.
+	const dockStateRef = useRef<TabDockState | null>(null);
+	dockStateRef.current = {
+		order: mainAuxiliaryTabOrder,
+		setOrder: setMainAuxiliaryTabOrder,
+		closeCenterPR,
+		labels: { toSidebar: t("tabDock.toSidebar"), toCenter: t("tabDock.toCenter") },
+	};
+	useEffect(() => {
+		if (!modularSidebarOn) return undefined;
+		const removeTarget = registerPaneDropTarget(createDockDropTarget({
+			sidebarOpen: () => inspectorIsOpen(useUiStore.getState().inspectorSessions, uiSessionId),
+			labels: () => dockStateRef.current!.labels,
+		}));
+		const removeMover = registerDockMover({
+			canMove: (tabId) => Boolean(prTabUrl(tabId)),
+			move: ({ tabId, to, before }) => {
+				const url = prTabUrl(tabId);
+				const state = dockStateRef.current;
+				if (!url || !state) return;
+				if (to === "sidebar") {
+					// Steps the center pane to the tab's neighbour before it leaves.
+					state.closeCenterPR(url);
+					movePRTabToSidebar(uiSessionId, url, before);
+					return;
+				}
+				movePRTabToCenter(uiSessionId, url);
+				const key = prTabKey(url);
+				const order = state.order.filter((candidate) => candidate !== key);
+				const at = before === null ? -1 : order.indexOf(before);
+				order.splice(at === -1 ? order.length : at, 0, key);
+				state.setOrder(order);
+			},
+		});
+		return () => {
+			removeTarget();
+			removeMover();
+		};
+	}, [modularSidebarOn, uiSessionId]);
 	const shownGroupId = shownGroup?.id;
 	const resizeSplit = useCallback(
 		(path: string, ratio: number) => {
@@ -3511,7 +3549,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 					data-panel=""
 					id="terminal"
 				>
-					<div className="relative flex h-full min-h-0 flex-col" ref={centerColumnRef}>
+					<div className="relative flex h-full min-h-0 flex-col" data-tab-dock-body="center" ref={centerColumnRef}>
 						<SessionTopbarHost
 							className="relative z-chrome flex h-toolbar w-full shrink-0 overflow-hidden"
 							data-testid="session-topbar-host"
@@ -4152,9 +4190,15 @@ function terminalTabKey(target: TerminalTarget): string {
 
 const EMPTY_TAB_GROUPS: TabGroup[] = [];
 /** The PR tabs while the PR view is off: none. */
-const NO_PR_TABS: PRTabsState = { open: [], active: null };
 const PENDING_SHELL_KEY_PREFIX = "pending-shell:";
 const FULL_PANE_STYLE: CSSProperties = { position: "absolute", left: 0, top: 0, width: "100%", height: "100%" };
+
+type TabDockState = {
+	order: string[];
+	setOrder: (order: string[]) => void;
+	closeCenterPR: (url: string) => void;
+	labels: { toSidebar: string; toCenter: string };
+};
 
 type SplitDropState = {
 	groups: TabGroup[];

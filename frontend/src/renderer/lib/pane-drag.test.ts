@@ -98,4 +98,62 @@ describe("pane tab drag completion", () => {
 		expect(commit).toHaveBeenCalledTimes(1);
 		expect(select).not.toHaveBeenCalled();
 	});
+
+	it("asks several targets by priority and skips one that cannot take the tab", () => {
+		const dockCommit = vi.fn();
+		const dock = vi.fn((_key: string, x: number) => (x > 500 ? { rect: { left: 500, top: 0, width: 2, height: 30 }, commit: dockCommit } : null));
+		const deaf = vi.fn(() => ({ rect: { left: 0, top: 0, width: 1, height: 1 }, commit: vi.fn() }));
+		const removeDock = registerPaneDropTarget({ canDrag: () => true, resolve: dock, priority: 10 });
+		const removeDeaf = registerPaneDropTarget({ canDrag: () => false, resolve: deaf, priority: 20 });
+		holdTab();
+		// Past the dock's edge the higher-priority dock takes the drop.
+		window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 600, clientY: 10 }));
+		vi.runAllTimers();
+		expect(dockCommit).toHaveBeenCalledTimes(1);
+		expect(commit).not.toHaveBeenCalled();
+		expect(deaf).not.toHaveBeenCalled();
+		// Where the dock has nothing to say, the next target answers.
+		holdTab();
+		window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 300, clientY: 200 }));
+		vi.runAllTimers();
+		expect(commit).toHaveBeenCalledTimes(1);
+		removeDock();
+		removeDeaf();
+	});
+
+	it("draws a strip insert as a caret, marks the strip while over it, and lets go of the mark after", () => {
+		const strip = document.createElement("div");
+		document.body.appendChild(strip);
+		const insertCommit = vi.fn();
+		const removeInsert = registerPaneDropTarget({
+			canDrag: () => true,
+			priority: 10,
+			resolve: (_key, x) => (x > 500 ? { rect: { left: 520, top: 4, width: 2, height: 24 }, kind: "insert", over: strip, commit: insertCommit } : null),
+		});
+		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
+		holdTab();
+		window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 600, clientY: 10 }));
+		vi.advanceTimersByTime(1);
+		const preview = document.body.querySelector<HTMLElement>(".pane-drop-preview")!;
+		expect(preview.dataset.kind).toBe("insert");
+		// A caret sits exactly where it was measured, with no pane inset.
+		expect(preview.style.left).toBe("520px");
+		expect(preview.style.width).toBe("2px");
+		expect(strip.hasAttribute("data-pane-drop-over")).toBe(true);
+		// Back over a pane the mark comes off and the box is a pane again.
+		window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 300, clientY: 200 }));
+		vi.advanceTimersByTime(1);
+		expect(preview.dataset.kind).toBe("pane");
+		expect(strip.hasAttribute("data-pane-drop-over")).toBe(false);
+		window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 600, clientY: 10 }));
+		vi.advanceTimersByTime(1);
+		window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 600, clientY: 10 }));
+		expect(document.body.querySelector(".pane-drag-ghost")?.hasAttribute("data-landing")).toBe(true);
+		expect(strip.hasAttribute("data-pane-drop-over")).toBe(false);
+		vi.runAllTimers();
+		expect(insertCommit).toHaveBeenCalledTimes(1);
+		removeInsert();
+		strip.remove();
+		vi.unstubAllGlobals();
+	});
 });

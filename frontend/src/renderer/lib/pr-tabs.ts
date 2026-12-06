@@ -70,6 +70,35 @@ export function openPR(sessionKey: string, url: string, section: PRTabSection = 
 	ui.setInspectorOpen(sessionKey, true);
 }
 
+/**
+ * Moves a PR's tab from beside the chat into the right sidebar, in front of
+ * the sidebar tab `before` (last when null), and opens the sidebar on it.
+ */
+export function movePRTabToSidebar(sessionKey: string, url: string, before: string | null = null): void {
+	const ui = useUiStore.getState();
+	const view = ui.inspectorSessions[sessionKey]?.openTabs?.find((tab) => samePRUrl(prSidebarUrl(tab), url)) ?? prSidebarView(url);
+	closePRTab(sessionKey, url);
+	showPRInSidebar(sessionKey, prSidebarUrl(view)!);
+	ui.openInspectorTab(sessionKey, view);
+	if (before !== null && before !== view) {
+		const tabs = (useUiStore.getState().inspectorSessions[sessionKey]?.openTabs ?? []).filter((tab) => tab !== view);
+		const at = tabs.indexOf(before as InspectorView);
+		if (at !== -1) {
+			tabs.splice(at, 0, view);
+			ui.reorderInspectorTabs(sessionKey, tabs);
+		}
+	}
+	ui.setInspectorOpen(sessionKey, true);
+}
+
+/** Moves a PR's tab out of the right sidebar to a tab beside the chat, in front. */
+export function movePRTabToCenter(sessionKey: string, url: string): void {
+	const ui = useUiStore.getState();
+	const view = ui.inspectorSessions[sessionKey]?.openTabs?.find((tab) => samePRUrl(prSidebarUrl(tab), url));
+	if (view) ui.closeInspectorTab(sessionKey, view);
+	openPRTab(sessionKey, url);
+}
+
 /** The right sidebar's tab id for a PR: each PR opens in a tab of its own. */
 export function prSidebarView(url: string): InspectorView {
 	return `pr:${url}`;
