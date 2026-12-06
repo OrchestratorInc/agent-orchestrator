@@ -24,7 +24,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }
 vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
-import { LOST_SEND_RESEND_DELAYS_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
+import { LOST_SEND_RESEND_DELAYS_MS, QUIET_READ_RETRY_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
 import { attachmentFingerprint, pendingSendKey } from "./pendingSend";
 
 const config = {} as ServerConfig;
@@ -330,6 +330,22 @@ it("keeps a shown conversation quiet when a read fails because the machine did n
 	await act(async () => { await conversation.refresh(); });
 	expect(conversation.error).toBeUndefined();
 	expect(conversation.snapshot).toBeTruthy();
+});
+
+// No banner, and no event may follow (an agent's last reply): the quiet read
+// must not leave the transcript behind with nothing that reads again.
+it("reads a shown conversation again on its own after a quiet failure, until one lands", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	const reads = () => request.mock.calls.filter((call) => call[2]?.method !== "POST" && /\/conversation(\?|$)/.test(String(call[1]))).length;
+	await act(async () => { await conversation.refresh(); });
+	const afterFailure = reads();
+	request.mockImplementation(async () => ({ json: async () => ({ controller: "ready", capabilities: [], messages: [] }) }));
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	expect(reads()).toBe(afterFailure + 1);
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * 3); });
+	expect(reads()).toBe(afterFailure + 1);
+	expect(conversation.error).toBeUndefined();
 });
 
 it("still says so when the machine answered a read with an error", async () => {

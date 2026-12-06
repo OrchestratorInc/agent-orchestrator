@@ -61,6 +61,12 @@ import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/conn
 import { excerptDraftText } from "./responseQuotes";
 import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, type PendingSendRecord } from "./pendingSend";
 
+/**
+ * How long after a read the machine did not answer, with the transcript shown,
+ * the conversation reads again by itself (see `refresh`).
+ */
+export const QUIET_READ_RETRY_MS = 10_000;
+
 // The base pace lives with the pacing rule; tests read it from here.
 export { REFRESH_INTERVAL_MS };
 const conversationPageCache = createMobileConversationPageCache();
@@ -289,6 +295,8 @@ export function useMobileConversation(
 	const turnOptionsRequest = useRef(0);
 	const turnOptionsInFlight = useRef<Promise<unknown> | undefined>(undefined);
 	const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	// The read again after one the machine did not answer (see `refresh`).
+	const quietRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	// When the last read started (monotonicNow); unset until the first, which is read at once.
 	const lastRefreshAt = useRef<number | null>(null);
 	// What showing a read costs (render, commit and layout), which paces the
@@ -370,6 +378,8 @@ export function useMobileConversation(
 						setPages((state) => state === old ? next : withLivePage(state, live));
 					}
 				}
+				if (quietRetryTimer.current) clearTimeout(quietRetryTimer.current);
+				quietRetryTimer.current = null;
 				setSavedShown(false);
 				setUnavailable(undefined);
 				setError(undefined);
@@ -382,7 +392,17 @@ export function useMobileConversation(
 				// did not answer. A send waiting to go again says so in its own bubble.
 				// A first load still reports it: the offline states need it.
 				const unanswered = isUnreachableError(cause);
-				if (unanswered && newestPages.current.length) return;
+				if (unanswered && newestPages.current.length) {
+					// No banner offers Retry, and no event may follow (the agent's last
+					// reply), so the next read is not left to one: it comes by itself.
+					if (!quietRetryTimer.current) {
+						quietRetryTimer.current = setTimeout(() => {
+							quietRetryTimer.current = null;
+							void refresh();
+						}, QUIET_READ_RETRY_MS);
+					}
+					return;
+				}
 				const classified = classifyConversationError(cause, Boolean(options?.reviewId));
 				setErrorUnreachable(unanswered && !classified.permanent);
 				if (classified.permanent) setUnavailable({ code: classified.code, message: classified.message });
@@ -475,6 +495,10 @@ export function useMobileConversation(
 			refreshQueue.invalidate();
 			if (refreshTimer.current) clearTimeout(refreshTimer.current);
 			refreshTimer.current = null;
+			// It reads the chat and connection it was set for: another chat, or a
+			// new connection (which reads at once), does not take it over.
+			if (quietRetryTimer.current) clearTimeout(quietRetryTimer.current);
+			quietRetryTimer.current = null;
 		};
 	}, [refresh, refreshQueue]);
 
