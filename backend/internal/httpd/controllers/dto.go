@@ -4490,6 +4490,19 @@ type ConversationActivityResponse struct {
 	CreatedAt      string `json:"createdAt"`
 }
 
+// ConversationOutputQuery names the activity whose whole output is read.
+type ConversationOutputQuery struct {
+	Sequence int64 `query:"sequence" required:"true" minimum:"1" description:"The activity's conversation sequence, as its page row carries it."`
+}
+
+// ConversationOutputResponse is the whole command output of one activity: what
+// a page without outputLimit carries for it, without the rest of the page.
+type ConversationOutputResponse struct {
+	ID       string `json:"id" description:"The activity at that sequence. A client checks it is the row it asked about."`
+	Revision int64  `json:"revision"`
+	Output   string `json:"output,omitempty" description:"The whole output. Absent when the activity has no text output."`
+}
+
 // ConversationSnapshotResponse is the durable read model a client bootstraps from.
 type ConversationSnapshotResponse struct {
 	ContinueTurnID string `json:"continueTurnId"`
