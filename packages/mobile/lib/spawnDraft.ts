@@ -4,6 +4,7 @@ import { loadAccount } from "./account";
 import { isCloudHost } from "./cloud/mapping";
 import { loadHosts } from "./hosts";
 import type { SpawnAttachment } from "./spawn-attachments";
+import { SPAWN_DRAFT_KEEP_MS } from "./spawnDraftKeep";
 
 // The New task page's draft: the prompt and its attachments, saved on the
 // phone so they survive the phone closing the app in the background (cheaper
@@ -16,8 +17,7 @@ import type { SpawnAttachment } from "./spawn-attachments";
 // signed out (or another signed in), and it is deleted when either happens.
 
 export const SPAWN_DRAFT_KEY = "ao.spawn.draft.v1";
-/** A draft untouched for this long is not restored. */
-export const SPAWN_DRAFT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+export { SPAWN_DRAFT_KEEP_MS };
 
 /** Who a draft was written for: the machine (or Orchestrator Cloud) picked, and the account signed in. */
 export type SpawnDraftOwner = { hostId: string | null; accountId: string | null };
@@ -31,8 +31,10 @@ export type SpawnDraftOwner = { hostId: string | null; accountId: string | null 
  * A Start's identity, kept with the draft. `model` is the model it sent when
  * that was not the person's pick (the default row's, the catalog's default), so
  * a retry sends the same body even if the catalog's default changed meanwhile.
+ * `effort` is the level it sent, for the same reason: on Cloud an unpicked
+ * level is the catalog's default.
  */
-export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string };
+export type SpawnDraftRequest = { id: string; payload: string; attachments: string; model?: string; effort?: string };
 /**
  * What was picked on the page besides the prompt: the project, an agent, a
  * model, a level, an approval mode, the session mode. Each goes into a Start,
@@ -128,28 +130,48 @@ export function startRefused(error: unknown): boolean {
 
 /** Whether a Start would send exactly what `request` sent: then it reuses its id. */
 export function requestMatches(request: SpawnDraftRequest | undefined, payload: string, attachments: readonly SpawnAttachment[]): request is SpawnDraftRequest {
-	return Boolean(request && request.payload === payload && request.attachments === attachmentsKey(attachments));
+	return Boolean(request && request.attachments === attachmentsKey(attachments) &&
+		(request.payload === payload || request.payload === withoutSentUnpickedEffort(request, payload)));
 }
 
 /**
- * The model a request saved before `model` was kept sent: then a picked model
- * went only in the payload. Its retry matches that payload and reuses the id,
- * so it must send that model again: the daemon fingerprints the body.
+ * `payload` without its effort when the request already sent that level
+ * unpicked (Cloud sends the level its gauge shows): picking the level shown
+ * changes nothing the server receives, so it must not change the request id.
  */
-function payloadModel(payload: string): string | undefined {
+function withoutSentUnpickedEffort(request: SpawnDraftRequest, payload: string): string | undefined {
+	const picked = payloadField(payload, "effort");
+	if (!picked || picked !== request.effort || payloadField(request.payload, "effort")) return undefined;
+	const { effort: _, ...rest } = JSON.parse(payload) as Record<string, unknown>;
+	return JSON.stringify(rest);
+}
+
+/**
+ * The model or effort a request saved before that field was kept sent: then it
+ * went only in the payload. Its retry matches that payload and reuses the id,
+ * so it must send it again: the daemon fingerprints the body.
+ */
+function payloadField(payload: string, key: "model" | "effort"): string | undefined {
 	try {
-		const parsed = JSON.parse(payload) as { model?: unknown } | null;
-		return parsed && typeof parsed.model === "string" && parsed.model ? parsed.model : undefined;
+		const parsed = JSON.parse(payload) as Record<string, unknown> | null;
+		const value = parsed?.[key];
+		return typeof value === "string" && value ? value : undefined;
 	} catch {
 		return undefined;
 	}
 }
 
+function keptField(request: Partial<SpawnDraftRequest>, key: "model" | "effort"): string | undefined {
+	const value = request[key];
+	return typeof value === "string" && value ? value : value === undefined ? payloadField(request.payload ?? "", key) : undefined;
+}
+
 function readRequest(value: unknown): SpawnDraftRequest | undefined {
 	const request = value as Partial<SpawnDraftRequest> | null | undefined;
 	if (!(request && typeof request.id === "string" && typeof request.payload === "string" && typeof request.attachments === "string")) return undefined;
-	const model = typeof request.model === "string" && request.model ? request.model : request.model === undefined ? payloadModel(request.payload) : undefined;
-	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}) };
+	const model = keptField(request, "model");
+	const effort = keptField(request, "effort");
+	return { id: request.id, payload: request.payload, attachments: request.attachments, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
 function readSelections(value: unknown): SpawnDraftSelections | undefined {

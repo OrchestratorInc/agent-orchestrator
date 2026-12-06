@@ -19,7 +19,7 @@ import { autoSpawnHostId, connectedSpawnHosts, selectSpawnHost, spawnHostNeedsRe
 import { rememberLastProject, useLastProject } from "../lib/lastProject";
 import { ALL_PROJECTS, STANDALONE_PROJECT, resolveSpawnProject } from "../lib/projectFilter";
 import { claudeAliasModel, defaultEffortModel, defaultRowModelToSend, menuModelName, menuModels, modelOverride, resolveSpawnAgent, resolveSpawnModel, spawnModelSourceChanged } from "../lib/spawnModel";
-import { appendSpawnAttachments, joinAttachmentErrors, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
+import { appendSpawnAttachments, joinAttachmentErrors, MAX_FILE_BYTES, MAX_SPAWN_ATTACHMENTS, pastedSpawnAttachments, photoPickerAttachment, readSpawnAttachments, spawnAttachmentPreview, type PickedSpawnAttachment, type SpawnAttachment } from "../lib/spawn-attachments";
 import { ComposerAttachmentTray } from "../lib/chat/ComposerAttachmentTray";
 import type { ComposerImageAsset, PasteOverflow } from "../lib/chat/composerImages";
 import { SpawnComposerControls } from "../lib/spawn-composer-controls";
@@ -30,7 +30,9 @@ import { loadSpawnSkills } from "../lib/spawnSkills";
 import { spawnEffortChoices, spawnEffortToSend } from "../lib/modelEffort";
 import { useApp } from "../lib/store";
 import { useCloud } from "../lib/cloud/CloudProvider";
+import { attachmentSizeLabel, cloudAttachmentLimit } from "../lib/cloud/attachments";
 import { connectedAgents } from "../lib/cloud/agents";
+import { keepCloudFileStart } from "../lib/cloud/fileStartDeps";
 import { CLOUD_HOST_ID, CLOUD_HOST_NAME, isCloudHost } from "../lib/cloud/mapping";
 import { cloudPlanBlock, cloudSessionBilled, planBlocksCloudSetup } from "../lib/cloud/plan";
 import { useCloudPlan } from "../lib/cloud/planStore";
@@ -243,6 +245,8 @@ function SpawnPage() {
 	// A paste that came in while a pick was loading, said again when it ends.
 	const missedPaste = useRef(false);
 	const [attachmentError, setAttachmentError] = useState<string>();
+	// A Cloud task's files going up, shown while a slow link sends them.
+	const [uploadProgress, setUploadProgress] = useState<{ uploaded: number; total: number }>();
 	// Keyed by place and name: picked files carry no id of their own, and the
 	// same file can be picked twice.
 	const trayItems = useMemo(() => attachments.map((item, index) => ({ key: `${index}-${item.name}`, name: item.name, previewUri: spawnAttachmentPreview(item) })), [attachments]);
@@ -316,6 +320,8 @@ function SpawnPage() {
 			? { ...draftOwner, hostId: restoredHostId.current }
 			: draftOwner;
 		draftSaver.schedule({ prompt, attachments, owner, selections: draftSelections, ...(current ? { request: current } : {}) });
+		// A Cloud start with files kept for this request id lives as long as the draft that can send it again.
+		if (current) keepCloudFileStart(current.id);
 	}, [accountKnown, attachments, draftOwner, draftRestored, draftSaver, draftSelections, prompt, selectedHostId]);
 	// Puts back what a restored draft had picked. The machine is picked once the
 	// list of machines is known (above); a model or agent picked stays picked.
@@ -551,9 +557,12 @@ function SpawnPage() {
 	const effortModel = aliasModel ?? runningModel ?? (displayedModel ? undefined : defaultEffortModel(harness, currentModels));
 	const effortChoices = useMemo(() => spawnEffortChoices(effortModel, effort), [effort, effortModel]);
 	// A level picked here is sent; so is the fallback shown for a model that
-	// names no default. Not a stand-in's fallback: no model is sent with it.
+	// names no default, and on Cloud any level shown. Not a stand-in's
+	// fallback: no model is sent with it.
 	const usingStandIn = !runningModel && effortModel !== undefined;
-	const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn);
+	const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);
+	// The level the person picked, of the one sent: what a Start's identity compares.
+	const pickedEffort = effort !== undefined && effort === chosenEffort ? effort : undefined;
 	// Each agent's menu list, built once per change rather than per keystroke:
 	// some catalogs run to thousands of models.
 	const agentMenuModels = useMemo(() => Object.fromEntries(agents.filter((agent) => agent.selectable).map((agent) => [
@@ -566,8 +575,22 @@ function SpawnPage() {
 	// On Free the plan is the only thing to say: the project and agent hints
 	// point at entries Free hides, so they would send the person nowhere.
 	const setupBlocked = planBlocksCloudSetup(planBlock);
+	// Cloud takes files where the organization's plan does, on the task's first
+	// Chat message; elsewhere attaching is off rather than refused after a pick.
+	const cloudFileLimit = cloudSelected ? cloudAttachmentLimit(cloudState.org) : undefined;
+	const takesFiles = !cloudSelected || (cloudFileLimit !== undefined && mode === "chat");
+	const fileLimit = cloudFileLimit !== undefined ? Math.min(cloudFileLimit, MAX_FILE_BYTES) : MAX_FILE_BYTES;
+	// Files picked for a machine, then Cloud chosen: one line says what holds Start.
+	const oversizeFile = cloudSelected ? attachments.find((item) => item.bytes > fileLimit) : undefined;
+	// Unsaid until the organization is read, so a restored draft's files don't flash a refusal.
+	const cloudFileNotice = !cloudSelected || attachments.length === 0 || !cloudState.org ? undefined
+		: cloudFileLimit === undefined ? "Cloud doesn't take files on this plan. Remove them to start."
+		: mode !== "chat" ? "Files start a Cloud task in Chat only. Remove them to start."
+		: oversizeFile ? `${oversizeFile.name} must be under ${attachmentSizeLabel(fileLimit)} for Cloud.`
+		: undefined;
 	const cloudNotices = [
 		...(planBlock ? [planBlock.message] : []),
+		...(cloudFileNotice ? [cloudFileNotice] : []),
 		...(!setupBlocked && cloudSelected && !cloudStandaloneOffered && projectsKnown && projects.length === 0 ? ["Create a cloud project first: choose New cloud project from the project menu."] : []),
 	];
 	const notices = [...hostNotices, ...cloudNotices, ...(setupBlocked ? [] : spawnNotices({
@@ -582,8 +605,10 @@ function SpawnPage() {
 		agentCount: agents.length,
 		modelError,
 	}))];
+	const uploading = busy && uploadProgress !== undefined && uploadProgress.uploaded < uploadProgress.total;
 	const hasComposerMessage = Boolean(
-		notices.length > 0
+		uploading
+		|| notices.length > 0
 		|| attachmentError
 		|| listening
 		|| voice.error
@@ -901,10 +926,8 @@ function SpawnPage() {
 	/** Adds picks to the task; resolves to how many were added. `notice` says what a paste left out. */
 	const addAttachments = async (pick: () => Promise<PickedSpawnAttachment[] | null>, fallback: string, notice?: string): Promise<number> => {
 		if (pickingAttachments.current) return 0;
-		if (cloudSelected) {
-			setAttachmentError("Cloud tasks can't take attachments yet. Start the task, then add files in its chat.");
-			return 0;
-		}
+		// The attach button is off where these files can't go; a paste lands nowhere.
+		if (!takesFiles) return 0;
 		pickingAttachments.current = true;
 		setAttachmentError(undefined);
 		// The pick's own result would replace the paste-again notice, so it is
@@ -922,9 +945,9 @@ function SpawnPage() {
 			if (draftAccountRef.current !== pickedFor) return 0;
 			if (!picked) { setAttachmentError(missed()); return 0; }
 			const before = attachmentsRef.current;
-			const next = await readSpawnAttachments(before, picked);
+			const next = await readSpawnAttachments(before, picked, fileLimit);
 			if (draftAccountRef.current !== pickedFor) return 0;
-			const merged = appendSpawnAttachments(attachmentsRef.current, next.attachments.slice(before.length));
+			const merged = appendSpawnAttachments(attachmentsRef.current, next.attachments.slice(before.length), fileLimit);
 			const added = merged.attachments.length - attachmentsRef.current.length;
 			attachmentsRef.current = merged.attachments;
 			setAttachments(merged.attachments);
@@ -1003,6 +1026,7 @@ function SpawnPage() {
 		holding.current = true;
 		setError(null);
 		setOfferTUI(false);
+		setUploadProgress(undefined);
 		try {
 			const request = {
 				hostId: selectedHostId,
@@ -1017,19 +1041,20 @@ function SpawnPage() {
 				// picker names the project's mode, which the daemon applies anyway.
 				approvalMode: approvalChoice === approvalMode ? approvalChoice : undefined,
 				mode,
-				attachments: attachmentsRef.current.map(({ mimeType, data }) => ({ mimeType, data })),
+				attachments: attachmentsRef.current.map(({ mimeType, data, name }) => ({ mimeType, data, name })),
 			};
 			const { attachments: _, ...requestFields } = request;
 			// A request is what the person chose. The default row's model is the
 			// catalog's, which a re-read can change between a Start whose answer
 			// was lost and its retry: the retry keeps the id, and the model it
 			// went with, so the server matches it instead of starting a second worker.
-			const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched) });
+			// So does an unpicked effort, the catalog's default on Cloud.
+			const payload = JSON.stringify({ ...requestFields, model: modelOverride(displayedModel, modelTouched), effort: pickedEffort });
 			// Compared by content, not by object: attachments read back from a
 			// restored draft are the same files the last Start sent.
 			const sent: SpawnDraftRequest = requestMatches(requestRef.current, payload, attachmentsRef.current)
 				? requestRef.current
-				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`, ...(request.model ? { model: request.model } : {}) };
+				: { payload, attachments: attachmentsKey(attachmentsRef.current), id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`, ...(request.model ? { model: request.model } : {}), ...(request.effort ? { effort: request.effort } : {}) };
 			requestRef.current = sent;
 			// The request id is on the phone before the request leaves: closed
 			// after the daemon took the task but before the draft is cleared, the
@@ -1047,7 +1072,7 @@ function SpawnPage() {
 				setBusy(false);
 				return;
 			}
-			const session = await spawn({ ...request, model: sent.model, clientRequestId: sent.id });
+			const session = await spawn({ ...request, model: sent.model, effort: sent.effort, clientRequestId: sent.id, onUploadProgress: setUploadProgress });
 			// Started: the draft goes, so the next New task opens empty. Only this
 			// Start's: another open page's draft saved meanwhile stays.
 			startedDraft.current = { prompt, attachments: attachmentsRef.current };
@@ -1082,6 +1107,7 @@ function SpawnPage() {
 			if (startRefused(e)) requestRef.current = undefined;
 			setError(spawnErrorCopy(e));
 			setOfferTUI(mode === "chat" && isChatPreflightError(e));
+			setUploadProgress(undefined);
 			setBusy(false);
 		}
 	};
@@ -1101,7 +1127,7 @@ function SpawnPage() {
 	// The sheet follows the accounts while it is up, so the reload it starts
 	// (fresh usage, an account signed out) reaches the rows it shows.
 	const accountPicker = useMemo<AccountPickerState>(() => ({
-		options: agentAccountOptions(spawnAccounts.accounts, (account) => <AccountUsageAvatar account={account} size={28} />),
+		options: agentAccountOptions(spawnAccounts.accounts, shownAccountId, (account) => <AccountUsageAvatar account={account} size={28} />),
 		selected: shownAccountId ?? "",
 	}), [shownAccountId, spawnAccounts.accounts]);
 	const subscribeAccountPicker = useValueFeed(accountPicker);
@@ -1144,6 +1170,7 @@ function SpawnPage() {
 				{hasComposerMessage ? <View style={styles.messages}>
 					{notices.map((notice) => <Text key={notice} style={styles.warn}>{notice}</Text>)}
 					{attachmentError ? <Text style={styles.warn}>{attachmentError}</Text> : null}
+					{uploading ? <Text accessibilityLiveRegion="polite" style={styles.status}>{uploadProgress.total > 1 ? `Uploading ${uploadProgress.uploaded + 1} of ${uploadProgress.total}…` : "Uploading…"}</Text> : null}
 					{voice.error ? <Text accessibilityRole="alert" style={styles.warn}>{voice.error}</Text> : null}
 					{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
 					{offerTUI ? <Button title="Create as Terminal UI instead" variant="secondary" icon="terminal" onPress={() => { selectMode("tui"); setOfferTUI(false); setError(null); }} /> : null}
@@ -1182,7 +1209,8 @@ function SpawnPage() {
 					onSelectEffort={edited(selectEffort)}
 					onChoosePhoto={edited(() => { void pickPhotos(); })}
 					onChooseFile={edited(() => { void pickFiles(); })}
-					onPasteImages={busy ? null : edited(pasteImages)}
+					onPasteImages={busy || !takesFiles ? null : edited(pasteImages)}
+					attachDisabled={!takesFiles}
 					voice={{ state: voice.state, partial: voice.partial, subscribeLevel: voice.subscribeLevel, onToggleLatched: voice.toggleLatched }}
 					prompt={prompt}
 					onChangePrompt={edited(setPrompt)}
@@ -1199,7 +1227,7 @@ function SpawnPage() {
 					/>}
 					onSpawn={() => { void onSpawn(); }}
 					busy={busy}
-					disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock)}
+					disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock) || Boolean(cloudFileNotice)}
 				/>
 			</Animated.View>
 			</SpawnSuggestionHost.Provider>
@@ -1245,6 +1273,7 @@ const makeStyles = (t: Theme) =>
 		// The chat composer's dock: its side margin and the gap to the keyboard.
 		dock: { paddingHorizontal: space.sm, paddingTop: space.xs, gap: space.xs },
 		messages: { gap: space.xs, paddingHorizontal: space.xs },
+		status: { fontFamily: "DMSans_400Regular", color: t.textFaint, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		warn: { fontFamily: "DMSans_400Regular", color: t.amber, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 		error: { fontFamily: "DMSans_400Regular", color: t.red, fontSize: type.footnote.fontSize, lineHeight: type.footnote.lineHeight },
 	});

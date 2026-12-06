@@ -143,6 +143,8 @@ export type CloudSession = {
 	 * one leaves it out (read `model` then).
 	 */
 	currentModel?: string;
+	/** The effort its turns run at now: its owner's Chat pick, else the one it launched with. Absent for the model's default. */
+	currentReasoningEffort?: string;
 	interfaceMode: CloudInterfaceMode;
 	activityState: string;
 	status: string;
@@ -410,6 +412,8 @@ export type CloudSendMessageInput = {
 	reasoningEffort?: string;
 	mode?: "read-only" | "standard" | "trusted";
 	approvalMode?: CloudApprovalMode;
+	/** The composer lease's grant, when someone else has the session open (CloudComposerLease). */
+	composerEpoch?: number;
 };
 
 export type CloudChatModel = {
@@ -548,4 +552,129 @@ export type CloudInterfaceTransitionStatus = {
 	reasonCode?: string;
 	reason?: string;
 	transition?: CloudInterfaceTransition;
+};
+
+// ---- Shared with the caller (share_handlers.go, session_participants_handlers.go)
+
+/** What a share grant lets its holder do: watch, or also write to the agent. */
+export type CloudShareRole = "viewer" | "editor";
+
+/** A project or one session of it that someone in another organization shared with the caller. */
+export type CloudSharedProject = {
+	grant: {
+		id: string;
+		role: CloudShareRole;
+		status: string;
+		modeCap?: string;
+		deniedCommands: string[];
+		redeemedAt: string;
+	};
+	project: CloudProject;
+	/** The caller already belongs to the project's organization: no grant was made. */
+	member?: boolean;
+	/** Set when one session was shared rather than the whole project. */
+	sessionId?: string;
+	sessionName?: string;
+	sharedByName?: string;
+	/** The team this reaches the caller through, when not shared with them directly. */
+	viaTeamId?: string;
+	viaTeamName?: string;
+	/** How the caller got it: from a link, shared directly, or through a team. */
+	source?: "link" | "direct" | "team";
+};
+
+/** One person in a shared session, with the role the control plane gives them there. */
+export type CloudSessionParticipant = {
+	userId: string;
+	name: string;
+	avatarUrl?: string;
+	/** "owner" is the session's creator; editor and viewer are share grants. */
+	role: "owner" | "member" | "editor" | "viewer";
+	/** Whether they have the session open now. */
+	present: boolean;
+	/** working while they hold the composer, waiting while in line for it. */
+	state: "working" | "waiting" | "idle";
+};
+
+export type CloudSharedSessionParticipants = {
+	sessionId: string;
+	participants: CloudSessionParticipant[];
+};
+
+// ---- A session's live state (the session.live frames of a live=1 event
+// stream) and its composer lease, as the desktop reads them
+// (frontend/src/renderer/lib/cloud-cp/types.ts).
+
+/** A person the composer lease names: a display name, never an email. */
+export type CloudComposerParticipant = { userId: string; name: string };
+
+/** The holder's draft, read-only for everyone else; cursor is the caret's offset into text. */
+export type CloudComposerDraft = { text: string; cursor: number };
+
+/** A shared session's hard lock on talking to its agent: only the holder may send or steer. */
+export type CloudComposerLease = {
+	/** null while nobody holds the lease. */
+	holder: CloudComposerParticipant | null;
+	/** Increases with every grant; a holder presents it to send, steer, renew or release. */
+	epoch: number;
+	/** Everyone waiting for the lease, first in line first. */
+	waitlist: CloudComposerParticipant[];
+	draft?: CloudComposerDraft | null;
+};
+
+/** The answer to every composer request; a refusal is this answer with `granted` false. */
+export type CloudComposerAnswer = {
+	composer: CloudComposerLease & { expiresInMs: number };
+	granted: boolean;
+};
+
+/** Someone with the session open right now. */
+export type CloudSessionViewer = {
+	userId: string;
+	name: string;
+	avatarUrl?: string;
+	/** member: in the session's organization; editor/viewer: a share grant's role. */
+	role: "member" | "editor" | "viewer";
+};
+
+/** A session's owner-set turn settings; an absent field means the default. */
+export type CloudSessionChatSettings = {
+	model?: string;
+	reasoningEffort?: string;
+	mode?: "read-only" | "standard" | "trusted";
+	approvalMode?: CloudApprovalMode;
+};
+
+/** A session.live frame: the session's current live state, replacing the last one. */
+export type CloudSessionLive = {
+	type: "session.live";
+	viewers: CloudSessionViewer[];
+	composer: CloudComposerLease;
+	/** Whether the reader may take the lease from its holder. */
+	canTakeOver: boolean;
+	/** The user the stream is authenticated as. */
+	you: string;
+	/** What the session's turns run with, set by its owner. */
+	chatSettings: CloudSessionChatSettings;
+	/** Whether the reader owns the session and may change chatSettings. */
+	canConfigure: boolean;
+	/** Changes whenever a merge request in the project is asked for or decided. */
+	mergeRequestsVersion?: string;
+};
+
+/** A person the control plane names. */
+export type CloudPersonRef = { userId: string; name: string };
+
+/** A guest's request that a shared project's owner merge a pull request. */
+export type CloudMergeRequest = {
+	id: string;
+	projectId: string;
+	sessionId: string;
+	sessionName: string;
+	pullRequest: { id: string; number: number; url: string; title: string; repository: string };
+	requestedBy: CloudPersonRef;
+	status: "pending" | "merged" | "rejected";
+	decidedBy?: CloudPersonRef;
+	decidedAt?: string;
+	createdAt: string;
 };

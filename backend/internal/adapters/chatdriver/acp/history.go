@@ -105,12 +105,16 @@ func (c *refreshableConversation) loadHistory(ctx context.Context) (acpsdk.LoadS
 // watermark is a lower bound on delivery, not an exact replay/live boundary.
 // As before, history capture stays active until finishHistoryReplay.
 func (c *conversation) captureReplayUpdate(params acpsdk.SessionNotification) bool {
+	return c.captureReplayUpdateFrom(params, nil)
+}
+
+func (c *conversation) captureReplayUpdateFrom(params acpsdk.SessionNotification, eventIndex *int) bool {
 	c.replayMu.Lock()
 	defer c.replayMu.Unlock()
 	if !c.replaying {
 		return false
 	}
-	c.replayUpdates = append(c.replayUpdates, params)
+	c.replayUpdates = append(c.replayUpdates, replayUpdate{params: params, eventIndex: eventIndex})
 	return true
 }
 
@@ -136,10 +140,10 @@ func (c *conversation) drainAndFinishReplay(ctx context.Context) error {
 				return err
 			}
 			// SDK handler errors are log-only; preserve that behavior.
-			if err := c.processUpdate(raw[i]); err != nil {
+			if err := c.processUpdateFrom(raw[i].params, raw[i].eventIndex); err != nil {
 				c.log.Warn("failed to handle replayed notification", "err", err)
 			}
-			raw[i] = acpsdk.SessionNotification{}
+			raw[i] = replayUpdate{}
 		}
 	}
 }
@@ -193,11 +197,7 @@ func (c *conversation) beginHistoryReplay(sessionID string) {
 	c.mu.Lock()
 	c.sessionID = sessionID
 	c.activeTurn = ""
-	c.messages = make(map[string]string)
-	c.steerSegment = 0
-	c.thoughts = make(map[string]string)
-	c.nestedMessages = make(map[string]nestedMessageState)
-	c.tools = make(map[string]*toolState)
+	c.resetTurnItemsLocked()
 	c.mu.Unlock()
 
 	c.historyMu.Lock()
@@ -473,11 +473,7 @@ func (c *conversation) finishHistoryTurn(state domain.TurnState) {
 func (c *conversation) resetHistoryItems(turnID string) {
 	c.mu.Lock()
 	c.activeTurn = turnID
-	c.messages = make(map[string]string)
-	c.steerSegment = 0
-	c.thoughts = make(map[string]string)
-	c.nestedMessages = make(map[string]nestedMessageState)
-	c.tools = make(map[string]*toolState)
+	c.resetTurnItemsLocked()
 	c.mu.Unlock()
 }
 
@@ -487,6 +483,12 @@ func (c *conversation) resetHistoryItems(turnID string) {
 func (c *conversation) captureHistoryEvent(event ports.ChatEvent) bool {
 	c.historyMu.Lock()
 	defer c.historyMu.Unlock()
+	return c.captureHistoryEventLocked(event)
+}
+
+// captureHistoryEventLocked is captureHistoryEvent for a caller that holds
+// historyMu.
+func (c *conversation) captureHistoryEventLocked(event ports.ChatEvent) bool {
 	if c.history == nil {
 		return false
 	}

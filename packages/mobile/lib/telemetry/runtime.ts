@@ -6,7 +6,8 @@ import { Platform } from "react-native";
 import PostHog from "posthog-react-native";
 import { getTelemetryIdentity, type SessionMode } from "../api";
 import type { ServerConfig } from "../config";
-import { cachedInstallId } from "../installId";
+import { cachedInstallId, installIdCreatedThisLaunch, primeInstallId } from "../installId";
+import { cachedFirstAppVersion, primeFirstAppVersion } from "./firstAppVersion";
 import { setMobileDaemonVersions, setMobileSentryConsent, setMobileSentryPairedInstallId } from "../sentry";
 import { buildMobileContext } from "./context";
 import { ACTIVE_STORAGE_KEY, type ActiveStorage } from "./dailyActive";
@@ -17,12 +18,15 @@ import {
 	MOBILE_TELEMETRY_DISABLED,
 } from "./config";
 import { MOBILE_EVENTS } from "./events";
+import { accountTelemetry } from "./accountEvents";
+import type { AccountEvent } from "../account";
 import { checkRateLimit, mergeRateState, type RateLimitState } from "./rateLimit";
 import { createDesktopIdentitySync } from "./identitySync";
 import { createMobileTelemetry, type MobileTelemetry } from "./telemetry";
 import { launchKind, launchProperties, LAUNCH_TIMEOUT_MS, type LaunchOutcome, type StartupMarks } from "./launchTiming";
 import { createUiUsageTracker, type PersistedUiUsage, type UiUsageTracker } from "./uiUsage";
 import { setUiUsageTracker } from "./uiUsageRegistry";
+import { setConnectionWaitSink } from "./connectionWaits";
 
 // The one file that touches the SDK and the native runtime. Everything else in
 // telemetry/ is pure and unit-tested; this wires the real PostHog client and is
@@ -109,15 +113,19 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 		isPhysicalDevice: Device.isDevice === true,
 		dev: __DEV__,
 		appVersion: version,
+		totalMemoryBytes: Device.totalMemory,
 		update: Updates.isEnabled
 			? { id: Updates.updateId, embedded: Updates.isEmbeddedLaunch, channel: Updates.channel }
 			: undefined,
 	});
 
 	loadRateState();
+	// After the install ID is read or created, so a fresh install is known.
+	void primeInstallId().then(() => primeFirstAppVersion(version, installIdCreatedThisLaunch, AsyncStorage), () => undefined);
 	telemetry = createMobileTelemetry(client, context, {
 		disabledEvents: MOBILE_DISABLED_EVENTS,
 		phoneInstallId: cachedInstallId,
+		firstAppVersion: cachedFirstAppVersion,
 		awaitIdentityMigration: true,
 		allow: allowEvent,
 		// Nothing is captured until loadMobileOptOut() has read the saved preference.
@@ -148,6 +156,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 		clear: () => void AsyncStorage.removeItem(UI_USAGE_STORAGE_KEY).catch(() => {}),
 	});
 	setUiUsageTracker(uiUsageTracker);
+	setConnectionWaitSink((event, properties) => live.capture(event, properties));
 	launchTimer = setTimeout(() => void sendLaunch("timeout"), LAUNCH_TIMEOUT_MS);
 	return telemetry;
 }
@@ -238,6 +247,12 @@ export async function trackFeature<T>(
 		telemetry?.capture(MOBILE_EVENTS.featureUsed, { feature, outcome: "failed", ...context });
 		throw error;
 	}
+}
+
+/** Reports a sign-in outcome or a sign-out with its reason (see accountEvents.ts). */
+export function trackAccountEvent(event: AccountEvent): void {
+	const { name, properties } = accountTelemetry(event);
+	telemetry?.capture(name, properties);
 }
 
 // ---- Launch timing ----------------------------------------------------------
