@@ -2862,10 +2862,9 @@ const commandFileRead = cachedRead((activity) => {
 	let numbered = false;
 	// How many lines a range asked for (`head -N`, `sed -n 'A,Bp'`), to check its numbers by.
 	let expected: number | undefined;
-	if (binary === "cat" && (flags === "" || flags === "-n")) {
-		start = 1;
-		numbered = flags === "-n";
-	}
+	// A plain `cat` stays unnumbered: the harness trims an output's leading blank
+	// lines, so counting from 1 would number every line after them wrong.
+	if (binary === "cat" && (flags === "" || flags === "-n")) numbered = flags === "-n";
 	// `nl -ba` numbers every line, so its numbers are the file's. A bare `nl` skips blank
 	// lines, so its numbers are not: it keeps the Shell card.
 	else if (binary === "nl" && /^(?:-ba|-b a)$/.test(flags)) numbered = true;
@@ -2881,6 +2880,10 @@ const commandFileRead = cachedRead((activity) => {
 	} else return undefined;
 	let lines = readFileLines(detail.output, { numbered, start });
 	if (!lines) return undefined;
+	// Numbered output is the file only when every row carries the next number. `nl -ba`
+	// restarts at a `\:\:` section delimiter (and drops that line), so a gap or a restart
+	// keeps the Shell card.
+	if (numbered && !lines.lines.every((line, index) => line.no !== undefined && (index === 0 || line.no === lines!.lines[index - 1]!.no! + 1))) return undefined;
 	// A harness trims the blank lines an output starts and ends with, so a range that
 	// came back short may have lost its first lines, and counting from its start would
 	// number every line after them wrong. Without all its lines, it shows unnumbered.

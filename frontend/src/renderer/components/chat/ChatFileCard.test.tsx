@@ -235,6 +235,18 @@ describe("file cards in the timeline", () => {
 		const numbered = "     1\talpha\n     2\t\n     3\tbeta\n";
 		expect(open("nl -ba notes.txt", numbered)).toContain("1alpha2 3beta");
 		expect(open("nl -b a notes.txt", numbered)).toContain("1alpha2 3beta");
+		// A `\:\:` section delimiter restarts nl's numbering and drops that line: the Shell card stays.
+		expect(open("nl -ba notes.txt", "     1\talpha\n\n     1\tbeta\n")).toBeUndefined();
+	});
+
+	it("shows a plain cat unnumbered, since its leading blank lines may have been trimmed", () => {
+		// notes.txt is a blank line, then "alpha"; the harness trimmed the blank line.
+		render(<ActivityRow activity={activity({ summary: "cat", detail: { command: "cat notes.txt", output: "alpha\nbeta\n", exitCode: 0 } })} />);
+		fireEvent.click(screen.getAllByRole("button")[0]!);
+		const card = document.querySelector('[data-chat-file-card="read"]');
+		expect(card).toHaveTextContent("alpha");
+		// No line numbers: "1alpha" would claim the file's first line.
+		expect(card?.textContent).not.toMatch(/1alpha/);
 	});
 
 	it("keeps a literal system-reminder a command printed", () => {
