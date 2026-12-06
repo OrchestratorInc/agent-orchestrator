@@ -502,6 +502,32 @@ func TestInspectSessionTracksAndSanitizesDecisions(t *testing.T) {
 	if err != nil || !ok || d.Code != "already_approved" || !d.EvaluatedAt.Equal(t2) {
 		t.Fatalf("sha4 approved decision = (%+v, %v, %v), want EvaluatedAt=%v", d, ok, err, t2)
 	}
+
+	// 10. switching reviewer harness mid-trigger does not attach old trigger failure to new harness
+	now = t2.Add(10 * time.Second)
+	store.prs = []domain.PullRequest{{URL: "pr1", Number: 1, HeadSHA: "sha5"}}
+	store.runs = nil
+	store.session.ReviewerHarness = domain.ReviewerCodex
+	switchingTrigger := &harnessSwitchingTrigger{store: store, nextHarness: domain.ReviewerClaudeCode, err: errors.New("codex failed")}
+	coord3 := New(store, switchingTrigger, Config{Clock: clock, IdleThreshold: time.Minute})
+	if _, err := coord3.EvaluateSession(context.Background(), "s1"); err == nil {
+		t.Fatal("expected trigger error")
+	}
+	d, ok, err = coord3.InspectSession(context.Background(), "s1")
+	if err != nil || !ok || d.Code != "eligible_pending_sweep" || d.IsError {
+		t.Fatalf("post-harness-switch decision = (%+v, %v, %v), want eligible_pending_sweep (not old codex failure)", d, ok, err)
+	}
+}
+
+type harnessSwitchingTrigger struct {
+	store       *fakeStore
+	nextHarness domain.ReviewerHarness
+	err         error
+}
+
+func (h *harnessSwitchingTrigger) TriggerAuto(_ context.Context, _ domain.SessionID, _ domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
+	h.store.session.ReviewerHarness = h.nextHarness
+	return reviewcore.TriggerResult{}, h.err
 }
 
 type runInsertingTrigger struct {
