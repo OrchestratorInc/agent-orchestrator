@@ -92,6 +92,11 @@ export type PlanStepStatus = "pending" | "in_progress" | "completed";
 export interface PlanStep {
 	text: string;
 	status: PlanStepStatus;
+	/**
+	 * A step of a list that spans turns that this turn saw unfinished: added, carried
+	 * in unfinished, or reopened. Unset on a step it only carried along already done.
+	 */
+	worked?: boolean;
 }
 
 /**
@@ -172,7 +177,9 @@ export interface ConversationTurn {
 	 * Where the turn's group sorts when that is not its first loaded item: a
 	 * turn whose prompt is above the loaded part of a history began before
 	 * every prompt in it, so it sorts ahead of them (between the sequence
-	 * before the loaded events and their first).
+	 * before the loaded events and their first). The daemon sets it for a
+	 * message a provider switch released from a held queue: its prompt was
+	 * recorded before the "Switched" row, but it ran on the new agent after it.
 	 */
 	anchorSequence?: number;
 	/**
@@ -446,6 +453,11 @@ export interface CommandDetail {
 	subagentType?: string;
 	/** A subagent launch that settles as soon as the child starts; its hand-back says when it finished. */
 	background?: boolean;
+	/**
+	 * A row a grandchild filed under its parent child's launch (Grok): a step of that
+	 * child's, never its report or a sign it is working again.
+	 */
+	nestedChild?: boolean;
 	subagentRetry?: unknown;
 	terminalId?: string;
 	signal?: string;
@@ -671,6 +683,8 @@ export interface SystemEventDetail {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** steer: the label an AO Cloud automation steer carries in place of a sender. */
+	senderLabel?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
@@ -951,21 +965,6 @@ export interface ConversationUsage {
 }
 
 /**
- * The account's quota position, which is why a turn can fail for reasons that
- * have nothing to do with what the user asked.
- */
-export interface ConversationRateLimits {
-	/** Percentages in 0..100. Negative means the provider did not report that
-	 *  window, which is not the same as reporting it empty. */
-	primaryUsedPercent: number;
-	secondaryUsedPercent: number;
-	/** Seconds remaining, not an absolute instant. */
-	primaryResetsInSeconds?: number;
-	secondaryResetsInSeconds?: number;
-	planLabel?: string;
-}
-
-/**
  * The provider answering with a model other than the one that was asked for.
  *
  * Deliberately separate from `settings`: settings say what the user chose, this says
@@ -1058,7 +1057,6 @@ export interface ConversationSnapshot {
 	/** Undefined until the provider reports. Distinct from a conversation using
 	 *  nothing, so the meter is withheld rather than drawn empty. */
 	usage?: ConversationUsage;
-	rateLimits?: ConversationRateLimits;
 	/**
 	 * When history was last summarized to reclaim context, or absent if never.
 	 *

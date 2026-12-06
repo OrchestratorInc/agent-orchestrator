@@ -2,15 +2,15 @@
 
 import { msg } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react";
-import { buttonVariants } from "fumadocs-ui/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "fumadocs-ui/components/ui/popover";
-import { Check, ChevronDown, Copy, ExternalLink } from "lucide-react";
+import { Check, ChevronDown, Copy, ExternalLink } from "./icons";
 import { useEffect, useRef, useState } from "react";
 import { COMPANY } from "@/lib/constants";
 
-const BUTTON = buttonVariants({ color: "secondary", size: "sm", className: "gap-2 [&_svg]:size-3.5" });
-const MENU_ITEM =
-  "flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-fd-foreground hover:bg-fd-accent hover:text-fd-accent-foreground [&_svg]:size-3.5";
+// The app's secondary button and menu rows; see `.docs-button` and
+// `.docs-menu` in global.css.
+const BUTTON = "docs-button";
+const MENU_ITEM = "docs-menu-item";
 
 /**
  * Copies the article as Markdown, opens it in a chat assistant, or shows its
@@ -58,7 +58,7 @@ export function PageActions({ markdownPath, sourceUrl }: { markdownPath: string;
   ];
 
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b pb-6">
+    <div className="flex flex-wrap items-center gap-2 border-b border-border pb-8">
       <button type="button" className={BUTTON} onClick={() => void copyMarkdown()}>
         {copied ? <Check /> : <Copy />}
         {copied ? i18n._(msg({ message: "Copied", context: "page actions" })) : i18n._(msg`Copy Markdown`)}
@@ -68,11 +68,11 @@ export function PageActions({ markdownPath, sourceUrl }: { markdownPath: string;
           {i18n._(msg`Open in`)}
           <ChevronDown />
         </PopoverTrigger>
-        <PopoverContent align="start" className="flex w-auto min-w-44 flex-col p-1">
+        <PopoverContent align="start" className="docs-menu w-auto min-w-44">
           {assistants.map(({ name, href }) => (
             <a key={name} href={href} target="_blank" rel="noreferrer noopener" className={MENU_ITEM}>
               {i18n._(msg`Open in ${name}`)}
-              <ExternalLink className="ms-auto text-fd-muted-foreground" />
+              <ExternalLink className="ms-auto" />
             </a>
           ))}
         </PopoverContent>

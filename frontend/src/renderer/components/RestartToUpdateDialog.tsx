@@ -212,7 +212,7 @@ function RestartToUpdateDialogBody() {
 					{releaseNotes ? (
 						<DesktopReleaseNotes
 							notes={releaseNotes}
-							textClassName="settings-thin-scrollbar min-h-0 max-h-[min(26rem,50svh)] overflow-y-auto text-pretty text-control leading-5 text-settings-label"
+							textClassName="harness-list-scrollbar min-h-0 max-h-[min(26rem,55svh)] overflow-y-auto overscroll-contain pr-2 pb-1 [--edge-fade-size:32px] text-pretty text-control leading-5 text-settings-label"
 						/>
 					) : null}
 

@@ -48,8 +48,6 @@ export type MenuEntry =
 			destructive?: boolean;
 			title?: string;
 			ariaLabel?: string;
-			/** Fixed action category only; never include names, IDs or paths. */
-			telemetryAction?: string;
 			onSelect?: () => void;
 	  }
 	| {
@@ -65,8 +63,6 @@ export type MenuEntry =
 	| { kind: "custom"; id: string; label: string; render: () => ReactNode };
 
 type ItemProps = {
-	asChild?: boolean;
-	"data-ph-capture-attribute-ao_action"?: string;
 	className?: string;
 	disabled?: boolean;
 	title?: string;
@@ -200,8 +196,22 @@ export function MenuEntries({ entries }: { entries: MenuEntry[] }) {
 						);
 					case "item": {
 						const accelerator = lettersOn ? entry.accelerator : undefined;
-						const content = (
-							<>
+						return (
+							<kit.Item
+								key={entry.id}
+								aria-label={entry.ariaLabel}
+								aria-keyshortcuts={accelerator?.toUpperCase()}
+								data-menu-accelerator={accelerator?.toLowerCase()}
+								className={cn(
+									entry.destructive && actionMenuDestructiveItemClass,
+									// A disabled row normally ignores the pointer; one that explains why
+									// takes it back so its tooltip shows. Radix still won't select it.
+									entry.disabled && entry.title && "data-[disabled]:pointer-events-auto",
+								)}
+								disabled={entry.disabled || !entry.onSelect}
+								onSelect={entry.onSelect ? () => entry.onSelect?.() : undefined}
+								title={entry.title}
+							>
 								{entry.icon}
 								{entry.description ? (
 									<span className="flex min-w-0 flex-col">
@@ -216,26 +226,6 @@ export function MenuEntries({ entries }: { entries: MenuEntry[] }) {
 								{!entry.shortcut && entry.shortcutId ? <AppShortcutHint id={entry.shortcutId} /> : null}
 								{!entry.shortcut && !entry.shortcutId && accelerator ? <kit.Shortcut aria-hidden="true">{accelerator.toUpperCase()}</kit.Shortcut> : null}
 								{entry.count !== undefined ? <kit.Shortcut aria-hidden="true">{entry.count}</kit.Shortcut> : null}
-							</>
-						);
-						return (
-							<kit.Item
-								key={entry.id}
-								{...(entry.telemetryAction ? { asChild: true, "data-ph-capture-attribute-ao_action": entry.telemetryAction } : {})}
-								aria-label={entry.ariaLabel}
-								aria-keyshortcuts={accelerator?.toUpperCase()}
-								data-menu-accelerator={accelerator?.toLowerCase()}
-								className={cn(
-									entry.destructive && actionMenuDestructiveItemClass,
-									// A disabled row normally ignores the pointer; one that explains why
-									// takes it back so its tooltip shows. Radix still won't select it.
-									entry.disabled && entry.title && "data-[disabled]:pointer-events-auto",
-								)}
-								disabled={entry.disabled || !entry.onSelect}
-								onSelect={entry.onSelect ? () => entry.onSelect?.() : undefined}
-								title={entry.title}
-							>
-								{entry.telemetryAction ? <button className="w-full" type="button">{content}</button> : content}
 							</kit.Item>
 						);
 					}

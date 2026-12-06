@@ -37,9 +37,10 @@ for (const mixed of [false, true]) {
 		expect(sent.text).toBe(text);
 		expect(sent.snapshot.rawText).toBe(mixed ? "Open `src/app.ts` here" : "src/app.ts");
 		expect(sent.snapshot.turn.messages[1].text).toBe("Open `src/app.ts` here");
-		await page.locator('[data-chat-message-id="sent"]').getByRole("button", { name: "1 annotation" }).click();
-		await expect(page.getByRole("dialog").locator("pre")).toHaveText(text);
-		await page.getByRole("dialog").locator("pre").click();
+		// The sent message shows the quote itself, the way back to it.
+		const quote = page.locator('[data-chat-message-id="sent"]').getByRole("button", { name: text, exact: true });
+		await expect(quote).toHaveText(`“${text}”`);
+		await quote.click();
 		await expect(page.getByRole("dialog")).toHaveCount(0);
 	});
 }
@@ -96,14 +97,12 @@ test("diagram annotations navigate to the selected repeated block and fall back 
 	const positions = await target.evaluate(element => ({ start: Number((element as HTMLElement).dataset.excerptStart), end: Number((element as HTMLElement).dataset.excerptEnd), offsetUnit: "utf-16" }));
 	expect(sent[0].snapshot.diagramRange).toEqual(positions);
 	await scrollAway();
-	await page.locator('[data-chat-message-id="sent"]').getByRole("button", { name: "1 annotation" }).click();
-	await page.getByRole("button", { name: "Flowchart attached", exact: true }).click();
+	await page.locator('[data-chat-message-id="sent"]').getByRole("button", { name: "Flowchart attached", exact: true }).click();
 	await expect.poll(targetVisible).toBe(true);
 	await page.screenshot({ path: test.info().outputPath("diagram-navigation.png") });
 	await page.getByRole("button", { name: "Change source revision" }).click();
 	await scrollAway();
-	await page.locator('[data-chat-message-id="sent"]').getByRole("button", { name: "1 annotation" }).click();
-	await page.getByRole("button", { name: "Flowchart attached", exact: true }).click();
+	await page.locator('[data-chat-message-id="sent"]').getByRole("button", { name: "Flowchart attached", exact: true }).click();
 	await expect.poll(targetVisible).toBe(false);
 	await expect(page.locator('[data-chat-message-id="source"]')).toBeInViewport();
 	expect(await page.evaluate(() => CSS.highlights.has("chat-annotation"))).toBe(false);
@@ -139,8 +138,7 @@ test("diagram source stays hidden behind the flowchart badge @T0", async ({ page
 	expect(sent[0].text).toBe("");
 	expect(sent[0].snapshot.rawText).toContain("flowchart LR");
 	expect(sent[0].snapshot.badgeOnly).toBe(true);
-	await page.locator('[data-chat-message-id="sent"]').getByRole("button", { name: "1 annotation" }).click();
-	await expect(page.getByRole("dialog").getByText("Flowchart attached", { exact: true })).toBeVisible();
+	await expect(page.locator('[data-chat-message-id="sent"]').getByText("Flowchart attached", { exact: true })).toBeVisible();
 });
 
 test("reply controls keep their own line under the bubble on hover and focus @T0", async ({ page }) => {
@@ -203,8 +201,7 @@ test("captured excerpts span formatting and code and survive source deletion @T0
 	expect(sent[0].text).not.toContain("Copy code");
 	expect(sent[0].snapshot.rawText).toContain("```ts");
 	expect(sent[0].snapshot.turn.messages).toHaveLength(2);
-	await page.locator('[data-chat-message-id="sent"]').getByRole("button", { name: "1 annotation" }).click();
 	await page.screenshot({ path: test.info().outputPath("sent-excerpt.png") });
-	await page.getByRole("button", { name: sent[0].text, exact: true }).click();
+	await page.locator('[data-chat-message-id="sent"]').getByRole("button", { name: sent[0].text, exact: true }).click();
 	await expect(page.getByText("The referenced message is no longer available in this chat.")).toBeVisible();
 });

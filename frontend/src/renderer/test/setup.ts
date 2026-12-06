@@ -13,10 +13,15 @@ for (const [locale, catalog] of Object.entries(appCatalogs)) {
 }
 import { appShortcutBus } from "./app-shortcut-bus";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
+import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 
 // Login lifecycle state is module-wide; a retained disposal must not leak into
 // the next test.
 beforeEach(() => resetAgentLoginLifecycle());
+
+// The Add Project Cloud tile's copy is a per-install experiment drawn at random:
+// tests see the control copy unless one pins another bucket.
+beforeEach(() => resetTileCopyBucketForTest(99));
 
 // Vitest 4 can load the convenience entry against a different matcher
 // instance. Register the matchers on the active test runtime as well.
@@ -126,9 +131,9 @@ if (typeof window !== "undefined") {
 		});
 	};
 	installLocalStorage();
-	// Interface v2 is on by default in Developer mode. Tests that turn Developer
-	// mode on expect the current UI, so start with it off; a test that wants it
-	// sets `newDesktopUi: true` on the store.
+	// Interface v2 is on by default. Existing tests expect the classic UI unless
+	// they opt in, so start with it off; a test that wants it sets
+	// `newDesktopUi: true` on the store (or clears localStorage before booting).
 	localStorageStub.setItem("ao.newDesktopUi", "false");
 	// A test can spy on the getter and return a Storage that has no clear().
 	// The next file's beforeEach calls clear(). Put the stub back first.
@@ -321,6 +326,8 @@ if (typeof window !== "undefined") {
 			setPlan: async () => false,
 			getGithubLogin: async () => null,
 			getLifetimeSessions: async () => null,
+			getDaemonVersion: async () => null,
+			getSessionStates: async () => null,
 			takeLaunchStart: async () => null,
 			takeResourceSummary: async () => null,
 			launchSteps: async () => null,
@@ -481,6 +488,10 @@ if (typeof window !== "undefined") {
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
 		},
+		attention: {
+			get: async () => false,
+			onChange: () => () => undefined,
+		},
 		notifications: {
 			show: async () => undefined,
 			setBadge: async () => undefined,
@@ -517,6 +528,9 @@ if (typeof window !== "undefined") {
 			get: async () => ({ enabled: false, channel: "latest", nightlyAck: false, feature: null, macDifferentialUpdates: false }),
 			set: async () => undefined,
 			setMacDifferentialUpdates: async () => undefined,
+		},
+		systemLoad: {
+			read: async () => ({ memory: { usedPct: 40, source: "free" as const }, onBattery: false, readAt: 0 }),
 		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),

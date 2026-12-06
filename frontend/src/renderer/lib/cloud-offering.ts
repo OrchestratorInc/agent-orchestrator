@@ -38,6 +38,12 @@ export const QUEUED_STEER_FEATURE = "queued-steer";
 /** Offering feature of a control plane that schedules cloud automations (/orgs/{orgId}/automations). */
 export const AUTOMATIONS_FEATURE = "automations";
 /**
+ * Offering feature of a control plane that takes createSession's nameFromPrompt
+ * and titles such a session from its prompt once it starts. Only then may a
+ * create send the field: an older control plane rejects it.
+ */
+export const NAME_FROM_PROMPT_FEATURE = "session.nameFromPrompt";
+/**
  * Offering feature the control plane sends when a project whose sessions run on
  * Coder may run its orchestrator on Coder too (config.orchestratorSandboxProvider
  * "coder") instead of the instant VM it gets by default: the deployment offers
@@ -51,6 +57,13 @@ export const ORCHESTRATOR_ON_CODER_FEATURE = "orchestrator-on-coder";
  * mention and thread notifications. Without it none of them show.
  */
 export const MENTIONS_FEATURE = "mentions";
+/**
+ * Offering feature the control plane sends when the org may run sessions on
+ * its own compute accounts (bring-your-own compute): Settings > Compute, the
+ * compute picker on a new task, a project's default compute and the session's
+ * compute badge. Without it none of them show.
+ */
+export const BYO_COMPUTE_FEATURE = "byo_compute";
 /** The largest Cloud attachment when the control plane takes files but names no limit. */
 export const CLOUD_MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
@@ -83,6 +96,17 @@ export interface ResolvedCloudOffering {
 	 * a working folder then applies only with the workspace user.
 	 */
 	coderWorkerWorkingFolder: boolean;
+	/**
+	 * The compute provider types the org may connect its own account of; sent
+	 * with the byo_compute feature, empty or absent without it.
+	 */
+	computeProviders?: string[];
+	/**
+	 * The compute connection that is the org's default cloud sandbox, null for
+	 * a built-in provider, undefined when the control plane cannot make a
+	 * connection the default.
+	 */
+	defaultComputeConnectionId?: string | null;
 	/** "server" when `/me` carried an offering, "fallback" when it was derived. */
 	source: "server" | "fallback";
 }
@@ -159,6 +183,8 @@ export function resolveCloudOffering(
 			customCoder: offering.customCoder ?? providers.includes(CODER_PROVIDER),
 			artifacts: offering.artifacts ?? false,
 			coderWorkerWorkingFolder: offering.coderWorkerWorkingFolder === true,
+			computeProviders: offering.features?.includes(BYO_COMPUTE_FEATURE) ? offering.computeProviders ?? [] : [],
+			...(offering.defaultComputeConnectionId !== undefined ? { defaultComputeConnectionId: offering.defaultComputeConnectionId } : {}),
 			source: "server",
 		};
 	}
@@ -214,7 +240,9 @@ export function projectSandboxProvider(
 }
 
 export const cloudMeQueryKey = ["cloud-me"] as const;
-const cloudBillingQueryPrefix = ["cloud-billing"] as const;
+/** The billing summary's query key prefix; the org id follows it. */
+export const cloudBillingQueryKey = ["cloud-billing"] as const;
+const cloudBillingQueryPrefix = cloudBillingQueryKey;
 
 /**
  * The billing mode from the query cache, for code outside React (the plan

@@ -284,6 +284,8 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					setPlan: async () => false,
 					getGithubLogin: async () => null,
 					getLifetimeSessions: async () => null,
+					getDaemonVersion: async () => null,
+					getSessionStates: async () => null,
 					takeLaunchStart: async () => null,
 					takeResourceSummary: async () => null,
 					launchSteps: async () => null,
@@ -429,6 +431,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					import: async () => ({ sourceName: "", entries: [] }),
 					onImportProgress: () => () => undefined,
 				},
+				attention: {
+					get: async () => false,
+					onChange: () => () => undefined,
+				},
 				notifications: {
 					show: async () => undefined,
 					setBadge: async (_count: number) => undefined,
@@ -550,6 +556,10 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 						throw new Error("local auth is unavailable in e2e");
 					},
 					onSessionChanged: unsubscribe,
+				},
+				// A calm computer: on AC power with memory to spare, so no cloud suggestion shows unless a spec asks.
+				systemLoad: {
+					read: async () => ({ memory: { usedPct: 40, source: "free" as const }, onBattery: false, readAt: Date.now() }),
 				},
 				cloudCp: {
 					request: async () => ({ status: 401, headers: {}, body: "" }),
@@ -1356,6 +1366,8 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					setPlan: async () => false,
 					getGithubLogin: async () => null,
 					getLifetimeSessions: async () => null,
+					getDaemonVersion: async () => null,
+					getSessionStates: async () => null,
 					takeLaunchStart: async () => null,
 					takeResourceSummary: async () => null,
 					launchSteps: async () => null,
@@ -1502,6 +1514,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					import: async () => ({ sourceName: "", entries: [] }),
 					onImportProgress: () => () => undefined,
 				},
+				attention: {
+					get: async () => false,
+					onChange: () => () => undefined,
+				},
 				notifications: {
 					show: async () => undefined,
 					setBadge: async (_count: number) => undefined,
@@ -1610,6 +1626,10 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 						throw new Error("local auth is unavailable in e2e");
 					},
 					onSessionChanged: unsubscribe,
+				},
+				// A calm computer: on AC power with memory to spare, so no cloud suggestion shows unless a spec asks.
+				systemLoad: {
+					read: async () => ({ memory: { usedPct: 40, source: "free" as const }, onBattery: false, readAt: Date.now() }),
 				},
 				cloudCp: {
 					request: async () => ({ status: 401, headers: {}, body: "" }),

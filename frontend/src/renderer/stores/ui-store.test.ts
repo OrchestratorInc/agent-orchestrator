@@ -196,6 +196,127 @@ describe("theme preference", () => {
 		expect(set).toHaveBeenCalledWith("dark");
 		expect(useUiStore.getState().themePreference).toBe("dark");
 	});
+
+	it("shows the appearance main reports while System is on, even when the media query has not moved", () => {
+		// The test media query reports dark; main says the window material is light.
+		useUiStore.setState({ themePreference: "system", resolvedTheme: "dark" });
+		useUiStore.getState().syncSystemTheme("light");
+
+		expect(useUiStore.getState().resolvedTheme).toBe("light");
+		expect(document.documentElement.dataset.theme).toBe("light");
+		expect(window.localStorage.getItem("ao.theme")).toBeNull();
+	});
+
+	it("does not read the OS appearance while a Light or Dark choice is on its way", async () => {
+		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
+		useUiStore.getState().setThemePreference("system");
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		let runUpdate: (() => void) | undefined;
+		Object.defineProperty(document, "startViewTransition", {
+			configurable: true,
+			writable: true,
+			value: (update: () => void) => {
+				runUpdate = update;
+				return { ready: Promise.resolve(), finished: Promise.resolve() };
+			},
+		});
+		try {
+			// Dark is sent to main, but the store still says System until the update runs.
+			useUiStore.getState().setThemePreference("dark");
+			expect(useUiStore.getState().themePreference).toBe("system");
+			lookup.mockClear();
+			useUiStore.getState().recheckSystemTheme();
+
+			// On Windows and Linux the lookup itself would put main back on System.
+			expect(lookup).not.toHaveBeenCalled();
+			runUpdate?.();
+			expect(useUiStore.getState().themePreference).toBe("dark");
+		} finally {
+			Reflect.deleteProperty(document, "startViewTransition");
+		}
+	});
+
+	it("drops a System update still queued in its transition when the appearance changes again", async () => {
+		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
+		useUiStore.getState().setThemePreference("system");
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		let runUpdate: (() => void) | undefined;
+		Object.defineProperty(document, "startViewTransition", {
+			configurable: true,
+			writable: true,
+			value: (update: () => void) => {
+				runUpdate = update;
+				return { ready: Promise.resolve(), finished: Promise.resolve() };
+			},
+		});
+		try {
+			lookup.mockResolvedValue("light");
+			useUiStore.getState().recheckSystemTheme();
+			await vi.waitFor(() => expect(runUpdate).toBeDefined());
+			// The media query reports dark, which the store still shows, before the
+			// queued light update runs.
+			useUiStore.getState().syncSystemTheme();
+			runUpdate?.();
+
+			expect(useUiStore.getState().resolvedTheme).toBe("dark");
+		} finally {
+			Reflect.deleteProperty(document, "startViewTransition");
+		}
+	});
+
+	it("replaces a queued System update that choosing System again cancels", async () => {
+		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
+		useUiStore.getState().setThemePreference("system");
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		const updates: Array<() => void> = [];
+		Object.defineProperty(document, "startViewTransition", {
+			configurable: true,
+			writable: true,
+			value: (update: () => void) => {
+				updates.push(update);
+				return { ready: Promise.resolve(), finished: Promise.resolve() };
+			},
+		});
+		try {
+			lookup.mockResolvedValue("light");
+			useUiStore.getState().recheckSystemTheme();
+			await vi.waitFor(() => expect(updates).toHaveLength(1));
+			// A toggle that lands back on System, before the queued light update runs.
+			useUiStore.getState().setThemePreference("system");
+			await vi.waitFor(() => expect(updates).toHaveLength(2));
+			for (const update of updates) update();
+
+			expect(useUiStore.getState().themePreference).toBe("system");
+			expect(useUiStore.getState().resolvedTheme).toBe("light");
+		} finally {
+			Reflect.deleteProperty(document, "startViewTransition");
+		}
+	});
+
+	it("drops a re-check that resolves after a newer appearance change", async () => {
+		const lookup = vi.spyOn(aoBridge.theme, "systemAppearance").mockResolvedValue("dark");
+		useUiStore.getState().setThemePreference("system");
+		await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+		let resolveLookup: (theme: "light" | "dark") => void = () => undefined;
+		lookup.mockReturnValue(new Promise((resolve) => {
+			resolveLookup = resolve;
+		}));
+
+		useUiStore.getState().recheckSystemTheme();
+		// The media query moves (it reports dark) before the read comes back light.
+		useUiStore.getState().syncSystemTheme();
+		resolveLookup("light");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		expect(useUiStore.getState().resolvedTheme).toBe("dark");
+	});
+
+	it("ignores a System re-check once Light or Dark is chosen", () => {
+		useUiStore.getState().syncSystemTheme("light");
+
+		expect(useUiStore.getState().themePreference).toBe("dark");
+		expect(useUiStore.getState().resolvedTheme).toBe("dark");
+	});
 });
 
 describe("color theme selection", () => {
@@ -486,6 +607,45 @@ describe("navigation gestures", () => {
 	});
 });
 
+describe("open orchestrator on project click", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+		useUiStore.setState({ openOrchestratorOnProjectClick: false, projectClickOrchestratorNoticeSeen: false });
+	});
+
+	it("is on by default and persists changes across restarts", async () => {
+		let store = await bootStore();
+		expect(store.getState().openOrchestratorOnProjectClick).toBe(true);
+		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(false);
+
+		store.getState().setOpenOrchestratorOnProjectClick(false);
+		store.getState().markProjectClickOrchestratorNoticeSeen();
+		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
+		expect(window.localStorage.getItem("ao.projectClickOrchestratorNoticeSeen")).toBe("true");
+
+		vi.resetModules();
+		store = await bootStore();
+		expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
+		expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+	});
+
+	it("still updates in-memory state when localStorage.setItem throws", async () => {
+		const store = await bootStore();
+		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new DOMException("QuotaExceededError");
+		});
+		try {
+			expect(() => store.getState().setOpenOrchestratorOnProjectClick(false)).not.toThrow();
+			expect(() => store.getState().markProjectClickOrchestratorNoticeSeen()).not.toThrow();
+			expect(store.getState().openOrchestratorOnProjectClick).toBe(false);
+			expect(store.getState().projectClickOrchestratorNoticeSeen).toBe(true);
+		} finally {
+			setItemSpy.mockRestore();
+		}
+	});
+});
+
 describe("terminalCopyOnSelect flag", () => {
 	beforeEach(() => {
 		window.localStorage.clear();
@@ -658,24 +818,23 @@ describe("Interface v2 default", () => {
 		vi.resetModules();
 	});
 
-	it("is on in Developer mode for someone who never touched the switch", async () => {
-		window.localStorage.setItem("ao.developerMode", "true");
+	it("is on by default for someone who never touched the switch, even outside Developer mode", async () => {
+		window.localStorage.setItem("ao.developerMode", "false");
 		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
 
 		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(true);
 		expect(readStoredNewDesktopUi()).toBe(true);
 	});
 
-	it("stays off for someone who switched it off, and outside Developer mode", async () => {
-		window.localStorage.setItem("ao.developerMode", "true");
+	it("stays off for someone who explicitly switched it off", async () => {
+		window.localStorage.setItem("ao.developerMode", "false");
 		window.localStorage.setItem("ao.newDesktopUi", "false");
 		const { newDesktopUiEnabled, readStoredNewDesktopUi } = await import("../lib/new-desktop-ui");
 
 		expect(newDesktopUiEnabled((await bootStore()).getState())).toBe(false);
 		expect(readStoredNewDesktopUi()).toBe(false);
 
-		window.localStorage.removeItem("ao.newDesktopUi");
-		window.localStorage.setItem("ao.developerMode", "false");
+		window.localStorage.setItem("ao.developerMode", "true");
 		expect(readStoredNewDesktopUi()).toBe(false);
 	});
 });

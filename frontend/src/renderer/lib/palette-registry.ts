@@ -105,9 +105,11 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "theme", section: "general", label: "settings.theme", keywords: ["dark mode", "light mode", "system"] },
 	{ id: "color-theme", section: "general", label: "settings.colorTheme", keywords: ["colors", "accent", "palette", "scheme"] },
 	{ id: "transparency", section: "general", label: "settings.windowTranslucency", keywords: ["translucency", "vibrancy", "blur"], when: "mac" },
+	{ id: "interface-v2", section: "general", label: "settings.newDesktopUi", keywords: ["interface", "v2", "desktop ui", "layout"] },
 	{ id: "project-avatars", section: "general", label: "settings.projectAvatars", keywords: ["repo icons", "project icons", "github avatars"] },
 	{ id: "language", section: "general", label: "settings.language", keywords: ["locale", "translation", "chinese", "japanese", "spanish"] },
 	{ id: "render-math", section: "general", label: "settings.renderMath", keywords: ["latex", "katex", "equations", "formulas", "tex"] },
+	{ id: "open-orchestrator-on-project-click", section: "general", label: "settings.openOrchestratorOnProjectClick", keywords: ["project click", "orchestrator", "board", "kanban", "sidebar", "default"] },
 	{ id: "navigation-gestures", section: "general", label: "settings.navigationGestures", keywords: ["swipe", "trackpad", "back gesture"] },
 	{ id: "session-interface", section: "general", label: "settings.sessionInterface.label", keywords: ["chat or terminal", "default view"] },
 	{ id: "default-editor", section: "general", label: "settings.defaultEditor.label", keywords: ["preferred editor", "ide", "vscode"] },
@@ -165,8 +167,10 @@ export type PalettePreferences = {
 /** Switch rows: Enter flips them and the palette stays open to show the new state. */
 const TOGGLES = {
 	transparency: (on: boolean) => useUiStore.getState().setWindowTranslucency(on),
+	"interface-v2": (on: boolean) => useUiStore.getState().setNewDesktopUi(on),
 	"project-avatars": (on: boolean) => useUiStore.getState().setProjectAvatars(on),
 	"render-math": (on: boolean) => useUiStore.getState().setRenderMath(on),
+	"open-orchestrator-on-project-click": (on: boolean) => useUiStore.getState().setOpenOrchestratorOnProjectClick(on),
 	"navigation-gestures": (on: boolean) => useUiStore.getState().setNavigationGestures(on),
 	"copy-on-select": (on: boolean) => useUiStore.getState().setTerminalCopyOnSelect(on),
 	sound: (on: boolean) => void useSoundNotificationsStore.getState().setEnabled(on),

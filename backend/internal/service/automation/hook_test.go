@@ -30,6 +30,14 @@ func (p *promptSpawner) RequestKill(context.Context, domain.SessionID) (sessionm
 	return sessionmanager.KillResult{}, nil
 }
 
+func (p *promptSpawner) ResumeAgent(context.Context, domain.SessionID) error {
+	return nil
+}
+
+func (p *promptSpawner) SendWithClientMessageID(context.Context, domain.SessionID, string, string) error {
+	return nil
+}
+
 func TestCallChecksSignatureFiltersDedupesAndCaps(t *testing.T) {
 	ctx := context.Background()
 	store := sqlitetest.MustOpen(t)
