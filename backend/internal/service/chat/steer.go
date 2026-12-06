@@ -510,7 +510,18 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	if len(batch) > 0 {
 		batch, err = c.cancelDisabledReviewTurnsInClaimedBatch(ctx, batch)
 		if err != nil {
-			return SteerResult{}, errors.Errorf("%w: filter disabled review turns: %w", ErrSteerDeliveryUncertain, err)
+			if len(batch) > 0 {
+				if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {
+					return SteerResult{}, errors.Join(err, releaseErr)
+				}
+			}
+			if msg.ClientMessageID != "" {
+				if rejectErr := c.store.RejectSteerDelivery(context.WithoutCancel(ctx), c.conversation.ID,
+					msg.ClientMessageID, domain.ConversationSteerRejectedContentUnsupported, err.Error(), c.now()); rejectErr != nil {
+					return SteerResult{}, errors.Errorf("%w: reject filtered batch: %w", ErrSteerDeliveryUncertain, rejectErr)
+				}
+			}
+			return SteerResult{}, err
 		}
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
@@ -674,6 +685,11 @@ func (c *Controller) SteerOrSend(
 	if len(batch) > 0 {
 		batch, batchErr = c.cancelDisabledReviewTurnsInClaimedBatch(ctx, batch)
 		if batchErr != nil {
+			if len(batch) > 0 {
+				if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {
+					return SteerOrSendResult{}, errors.Join(batchErr, releaseErr)
+				}
+			}
 			return SteerOrSendResult{}, batchErr
 		}
 	}

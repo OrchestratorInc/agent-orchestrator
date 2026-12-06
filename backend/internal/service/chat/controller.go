@@ -2478,48 +2478,57 @@ func (c *Controller) drainLockedWithLimit(ctx context.Context, allowDispatch boo
 		return err
 	}
 
-	take := limit
+	var batch []domain.QueuedTurn
 	for {
-		preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, limit)
+		take := limit
+		for {
+			preview, err := c.store.ListQueuedBatch(ctx, c.conversation.ID, limit)
+			if errors.Is(err, domain.ErrNoQueuedTurn) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if limit == 0 {
+				preview = preview[:drainRun(preview)]
+				take = len(preview)
+			}
+			if cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview); err != nil {
+				return err
+			} else if cancelled {
+				continue
+			}
+			if _, err := c.queuedBatchInput(ctx, preview, nil); err != nil {
+				if id, ok := invalidBatchTurn(err); ok {
+					if settleErr := c.store.SettleTurnByID(ctx, id, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
+						return settleErr
+					}
+					continue
+				}
+				return err
+			}
+			break
+		}
+		claimed, err := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, true, take, c.now())
 		if errors.Is(err, domain.ErrNoQueuedTurn) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if limit == 0 {
-			preview = preview[:drainRun(preview)]
-			take = len(preview)
-		}
-		if cancelled, err := c.cancelDisabledReviewTurnsInPreview(ctx, preview); err != nil {
-			return err
-		} else if cancelled {
-			continue
-		}
-		if _, err := c.queuedBatchInput(ctx, preview, nil); err != nil {
-			if id, ok := invalidBatchTurn(err); ok {
-				if settleErr := c.store.SettleTurnByID(ctx, id, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
-					return settleErr
+		batch, err = c.cancelDisabledReviewTurnsInClaimedBatch(ctx, claimed)
+		if err != nil {
+			if len(batch) > 0 {
+				if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {
+					return errors.Join(err, releaseErr)
 				}
-				continue
 			}
 			return err
 		}
+		if len(batch) == 0 {
+			continue
+		}
 		break
-	}
-	batch, err := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, true, take, c.now())
-	if errors.Is(err, domain.ErrNoQueuedTurn) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	batch, err = c.cancelDisabledReviewTurnsInClaimedBatch(ctx, batch)
-	if err != nil {
-		return err
-	}
-	if len(batch) == 0 {
-		return nil
 	}
 	msg, err := c.queuedBatchInput(ctx, batch, nil)
 	if err != nil {
@@ -2594,13 +2603,13 @@ func (c *Controller) cancelDisabledReviewTurnsInClaimedBatch(ctx context.Context
 		return batch, err
 	}
 	kept := make([]domain.QueuedTurn, 0, len(batch))
-	for _, q := range batch {
+	for i, q := range batch {
 		if !isAutoInjectReviewClientMessage(q.ClientMessageID) {
 			kept = append(kept, q)
 			continue
 		}
 		if err := c.store.SettleTurnByID(ctx, q.TurnID, domain.TurnStateCancelled, "", c.now()); err != nil {
-			return nil, err
+			return append(kept, batch[i:]...), err
 		}
 	}
 	return kept, nil

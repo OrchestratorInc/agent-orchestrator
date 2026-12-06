@@ -107,6 +107,11 @@ func TestQueuedReviewTurnsCancelledWhenAutoInjectDisabled(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
 
+	// Start with AutoInjectReview enabled before queueing review turns.
+	if ok, err := h.st.SetSessionAutoInjectReview(ctx, testSession, true, time.Now().UTC()); err != nil || !ok {
+		t.Fatalf("enable SetSessionAutoInjectReview: ok=%v err=%v", ok, err)
+	}
+
 	// Start an active turn so subsequent sends are queued.
 	if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "active", Origin: domain.MessageOriginHuman}); err != nil {
 		t.Fatal(err)
