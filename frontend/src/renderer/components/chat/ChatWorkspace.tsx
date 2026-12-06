@@ -7906,7 +7906,7 @@ const TurnGroup = memo(function TurnGroup({
 					open={keys.some((key) => activityDisclosureOverrides[key])}
 					onOpenChange={(open) => keys.forEach((key) => onActivityDisclosureChange(key, open))}
 				>
-					<WorkerUpdateRows updates={sent.flatMap((run) => sentUpdates(run)!)} />
+					<WorkerUpdateRows updates={sent.flatMap((run) => sentUpdates(run)!)} timeOnly />
 				</BackgroundUpdates>,
 			);
 			start = end;

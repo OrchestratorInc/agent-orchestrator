@@ -375,7 +375,7 @@ function AgentProse({ text, muted, className }: { text: string; muted?: boolean;
 	return <ChatMarkdown text={text} muted={muted} safeOrigin remarkPlugins={references} className={className} />;
 }
 
-function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false }: { update: WorkerUpdate; initiallyOpen?: boolean; threaded?: boolean }) {
+function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false, timeOnly = false }: { update: WorkerUpdate; initiallyOpen?: boolean; threaded?: boolean; timeOnly?: boolean }) {
 	const [open, setOpen] = useState(initiallyOpen);
 	const session = useWorkerSession(update.sessionId, update.projectId);
 	const index = useContext(WorkerUpdateIndexContext);
@@ -477,7 +477,7 @@ function WorkerUpdateRow({ update, initiallyOpen = false, threaded = false }: { 
 						<span className={cn("shrink-0", attention && "font-medium text-status-needs-you")}>{state.label}</span>
 					) : null}
 					<span className="min-w-0 flex-1 truncate transition-colors group-hover:text-foreground">{headline}</span>
-					<span className="shrink-0 tabular-nums">{formatMessageTimestamp(update.createdAt)}</span>
+					<span className="shrink-0 tabular-nums">{(timeOnly ? formatTime : formatMessageTimestamp)(update.createdAt)}</span>
 					<ChevronRight
 						aria-hidden="true"
 						className={cn("size-icon-xs shrink-0 transition-transform motion-reduce:transition-none", open && "rotate-90")}
@@ -495,11 +495,12 @@ function artifactReference(path: string, sessionId: string | undefined): string 
 	return absolute || !sessionId ? path : `${sessionId}/${path}`;
 }
 
-export function WorkerUpdateRows({ updates, initiallyOpen }: { updates: readonly WorkerUpdate[]; initiallyOpen?: boolean }) {
+/** `timeOnly` is for rows under a header that already shows their date (BackgroundUpdates). */
+export function WorkerUpdateRows({ updates, initiallyOpen, timeOnly }: { updates: readonly WorkerUpdate[]; initiallyOpen?: boolean; timeOnly?: boolean }) {
 	return (
 		<div className="flex min-w-0 flex-col">
 			{updates.map((update) => (
-				<WorkerUpdateRow key={update.key} update={update} initiallyOpen={initiallyOpen} />
+				<WorkerUpdateRow key={update.key} update={update} initiallyOpen={initiallyOpen} timeOnly={timeOnly} />
 			))}
 		</div>
 	);
@@ -704,7 +705,7 @@ export function BackgroundTurnRow({ items, open, onOpenChange, children }: {
 			</Pressable>
 			{open ? (
 				<div className="mb-2 ml-[22px] mt-1 flex min-w-0 flex-col gap-2.5">
-					{updates.length > 0 ? <WorkerUpdateRows updates={updates} initiallyOpen /> : null}
+					{updates.length > 0 ? <WorkerUpdateRows updates={updates} initiallyOpen timeOnly /> : null}
 					{children}
 				</div>
 			) : null}
