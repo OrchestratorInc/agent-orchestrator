@@ -572,31 +572,38 @@ describe("reading a desktop page on the phone", () => {
 		expect((sent()[0] as { payload: { x: number } }).payload.x).toBeLessThan(0.05);
 	});
 
-	it("the keyboard for this app's own Open URL prompt, or with no recent tap on the page, scrolls nothing", async () => {
-		vi.useFakeTimers();
-		try {
-			await render();
-			await open();
-			await showFrame();
-			await act(async () => gesture("tap").onEnd({ x: 195, y: 560 }, true));
-			// Open URL: the prompt's own field brings the keyboard up.
-			await act(async () => menuAction(tabsMenu(), "Open URL…").props.onPress());
-			client().sent.length = 0;
-			await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
-			expect(sent()).toEqual([]);
-			await act(async () => nodes("OpenURLPrompt")[0].props.onDismiss());
-			// Long after the last tap on the page: not the page's field.
-			await act(async () => { vi.advanceTimersByTime(5_000); });
-			await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
-			expect(sent()).toEqual([]);
-		} finally {
-			vi.useRealTimers();
-		}
+	it("the keyboard for this app's own Open URL prompt scrolls nothing, even with a page field focused", async () => {
+		await render();
+		await open({ ...page, focusedEditable: { kind: "email" } } as never);
+		await showFrame();
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 560 }, true));
+		await act(async () => menuAction(tabsMenu(), "Open URL…").props.onPress());
+		client().sent.length = 0;
+		await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+		expect(sent()).toEqual([]);
 	});
 
-	it("when the keyboard opens for a tapped field, a zoomed view moves it above the keyboard", async () => {
+	it("a keyboard with no page field focused, or while the stream is stale, scrolls nothing", async () => {
 		await render();
 		await open();
+		await showFrame();
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 560 }, true));
+		client().sent.length = 0;
+		// The host reports no focused field: the keyboard is something else's.
+		await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+		expect(sent()).toEqual([]);
+		// A focused field, but the stream dropped: no input to the page.
+		await open({ ...page, focusedEditable: { kind: "text" } } as never);
+		await act(async () => gesture("tap").onEnd({ x: 195, y: 560 }, true));
+		await act(async () => { client().handlers.onStatus("closed"); });
+		client().sent.length = 0;
+		await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+		expect(sent()).toEqual([]);
+	});
+
+	it("when the keyboard opens for a tapped field the host reports focused, the page moves it above the keyboard, once", async () => {
+		await render();
+		await open({ ...page, focusedEditable: { kind: "email" } } as never);
 		await showFrame();
 		await toFit();
 		await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
@@ -609,6 +616,10 @@ describe("reading a desktop page on the phone", () => {
 		// The same direction as a finger dragging the page up.
 		expect(wheel?.payload.deltaY).toBeLessThan(0);
 		void before;
+		// The tap is used up: a later keyboard with no new tap does nothing.
+		client().sent.length = 0;
+		await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+		expect(sent()).toEqual([]);
 	});
 });
 
