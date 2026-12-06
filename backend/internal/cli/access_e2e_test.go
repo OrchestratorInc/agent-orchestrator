@@ -493,6 +493,9 @@ func TestSendWaitExitsOneWhenTheTurnFails(t *testing.T) {
 	if out, _, err = executeCLI(t, deps, "session", "wait", "api-1"); ExitCode(err) != 1 || !strings.Contains(out, "api-1: turn_failed after 0s") {
 		t.Errorf("session wait on a session whose latest turn failed: exit %d, out %q", ExitCode(err), out)
 	}
+	if got := settledState(sessionDTO{Mode: "tui", LastTurnError: "a Chat turn from before the switch", Activity: sessionActivity{State: "idle"}}); got != "idle" {
+		t.Errorf("a Terminal session must settle idle even when an older daemon still reports a Chat failure: %q", got)
+	}
 }
 
 func TestTokenIsNotPresentedFromInsideASession(t *testing.T) {

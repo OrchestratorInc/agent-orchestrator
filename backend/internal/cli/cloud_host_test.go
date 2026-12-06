@@ -41,6 +41,7 @@ type cloudFake struct {
 	access    string
 	refreshes int
 	reject401 int
+	forward   bool
 	requests  []cloudFakeRequest
 }
 
@@ -200,7 +201,7 @@ func (f *cloudFake) chatEvents(session string, q url.Values) map[string]any {
 			matched = append(matched, e)
 		}
 	}
-	if before := q.Get("before"); before != "" {
+	if before := q.Get("before"); before != "" && !f.forward {
 		limitSeq, _ := strconv.ParseInt(before, 10, 64)
 		var below []cloudFakeEvent
 		for _, e := range matched {
@@ -782,6 +783,18 @@ func TestCloudSendAndWait(t *testing.T) {
 		got.Session.LastTurnError != "model refused" || got.Session.Activity.LastActivityAt.Format("15:04:05") != "09:00:04" {
 		t.Fatalf("the failure must carry its own time, not the withdrawn turn's: %v %s", err, out)
 	}
+	f.forward = true
+	for seq := int64(6); seq <= 23; seq++ {
+		e := cloudFakeEvent{seq, "chat.turn_completed", map[string]any{"turnId": "t" + strconv.FormatInt(seq, 10)}, "2026-12-05T09:01:00Z"}
+		if seq == 22 {
+			e.Type, e.Payload["error"] = "chat.turn_aborted", "an older failure"
+		}
+		f.events["s1"] = append(f.events["s1"], e)
+	}
+	if out, err = f.run(t, "session", "wait", "s1"); err != nil {
+		t.Fatalf("a control plane that reads forward ends its first page on an older failure: %v %q", err, out)
+	}
+	wantOutput(t, out, "s1: idle")
 }
 
 func TestCloudRefusesWhatItCannotRun(t *testing.T) {

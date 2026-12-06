@@ -310,12 +310,18 @@ func fitTurnErrors(page map[string]any) {
 			failed, full = append(failed, session), append(full, text)
 		}
 	}
-	for limit := 512; len(failed) > 0 && limit >= 32; limit /= 2 {
-		if encoded, err := encodeResult(page); err != nil || len(encoded) <= maxToolResultChars {
-			return
-		}
+	fits := func() bool {
+		encoded, err := encodeResult(page)
+		return err != nil || len(encoded) <= maxToolResultChars
+	}
+	for limit := 512; len(failed) > 0 && limit >= 32 && !fits(); limit /= 2 {
 		for i, session := range failed {
 			session["lastTurnError"] = clip(full[i], limit)
+		}
+	}
+	if len(failed) > 0 && !fits() {
+		for _, session := range failed {
+			delete(session, "lastTurnError")
 		}
 	}
 }

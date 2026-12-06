@@ -51,7 +51,7 @@ func settledState(session sessionDTO) string {
 		return ""
 	case session.Activity.State == "waiting_input" || session.Activity.State == "blocked":
 		return "needs_input"
-	case session.Activity.State == "idle" && session.LastTurnError != "":
+	case session.Activity.State == "idle" && session.LastTurnError != "" && session.Mode != "tui":
 		return "turn_failed"
 	default:
 		return session.Activity.State

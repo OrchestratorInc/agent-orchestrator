@@ -341,7 +341,7 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 		"types": {"chat.turn_started,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_requested"}}
 	for {
 		var page cloudEventPage
-		if c.cloudCall(ctx, http.MethodGet, rel+"/chat-events?"+query.Encode(), nil, "", &page) != nil || len(page.Events) == 0 {
+		if c.cloudCall(ctx, http.MethodGet, rel+"/chat-events?"+query.Encode(), nil, "", &page) != nil || len(page.Events) == 0 || page.NextBefore <= 0 {
 			break
 		}
 		for _, e := range slices.Backward(page.Events) {
@@ -353,7 +353,7 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 				return sessionResponse{Session: dto}, nil
 			}
 		}
-		if sent, _ := strconv.ParseInt(query.Get("before"), 10, 64); !page.HasOlder || page.NextBefore <= 0 || page.NextBefore >= sent {
+		if sent, _ := strconv.ParseInt(query.Get("before"), 10, 64); !page.HasOlder || page.NextBefore >= sent {
 			break
 		}
 		query.Set("before", strconv.FormatInt(page.NextBefore, 10))
