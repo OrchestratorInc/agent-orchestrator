@@ -1020,6 +1020,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.observeRecordedLaunch(tool)
 		c.observeSubagentLaunch(turnID, tool, emit)
 		c.noteAnnouncedLaunch(tool, turnID)
+		c.observeStoredLaunch(tool, turnID, update.ToolCall.Content)
 		c.noteLaunchTurn(tool, turnID)
 		c.observeJournalLaunch(tool)
 	case update.ToolCallUpdate != nil:
@@ -1041,6 +1042,7 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		c.observeRecordedLaunch(tool)
 		c.observeSubagentLaunch(turnID, tool, emit)
 		c.noteAnnouncedLaunch(tool, turnID)
+		c.observeStoredLaunch(tool, turnID, update.ToolCallUpdate.Content)
 		c.noteLaunchTurn(tool, turnID)
 		c.observeJournalLaunch(tool)
 	case update.Plan != nil:
@@ -1506,6 +1508,7 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 		}
 	}
 	c.decorateAnnouncedLaunch(tool, detailMap)
+	c.decorateStoredLaunch(tool, detailMap)
 	if name := c.launchToolName(tool); name != "" {
 		detailMap["providerToolName"] = name
 	}
