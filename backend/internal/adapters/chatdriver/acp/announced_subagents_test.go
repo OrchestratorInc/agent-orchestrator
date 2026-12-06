@@ -961,6 +961,16 @@ func TestKimchiSubagentStatesEndAndReopenItsRun(t *testing.T) {
 		t.Fatalf("announcement = %+v; want the child's run opened", first)
 	}
 	frame(kimchiState("parent", "child-k", map[string]any{"state": "requires_action"}))
+	// A directed chunk whose content is one item, not a list, is dropped too.
+	frame(kimchiUpdate("parent", map[string]any{
+		"sessionUpdate": "session_message_chunk", "content": map[string]any{"type": "text", "text": "Do: Read the docs"},
+	}))
+	// Cancelled after it started talking, it reports the cancel, not its
+	// unfinished words.
+	conv.routeAnnouncedChild(acpsdk.SessionNotification{SessionId: "child-k", Update: acpsdk.UpdateAgentMessageText("Reading the setup page")})
+	if said := nextEvent(t, conv.events); said.Summary != announcedResponseSummary {
+		t.Fatalf("child message = %+v", said)
+	}
 	frame(kimchiState("parent", "child-k", map[string]any{"state": "idle", "stopReason": "cancelled"}))
 	if ended := nextEvent(t, conv.events); ended.ProviderItemID != first.ProviderItemID || ended.ActivityStatus != domain.ActivityStatusCancelled {
 		t.Fatalf("run end = %+v; want the run stopped", ended)

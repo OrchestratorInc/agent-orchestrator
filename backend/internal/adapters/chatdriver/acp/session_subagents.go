@@ -49,8 +49,7 @@ const (
 func (c *conversation) sessionSubagentFrame(raw json.RawMessage) (json.RawMessage, bool) {
 	var notification struct {
 		Update struct {
-			Type    string            `json:"sessionUpdate"`
-			Content []json.RawMessage `json:"content"`
+			Type string `json:"sessionUpdate"`
 		} `json:"update"`
 	}
 	if json.Unmarshal(raw, &notification) != nil {
@@ -63,7 +62,17 @@ func (c *conversation) sessionSubagentFrame(raw json.RawMessage) (json.RawMessag
 	case sessionMessage, sessionMessageChunk:
 		return nil, true
 	case "tool_call", "tool_call_update":
-		return withoutSessionLinks(raw, notification.Update.Content), false
+		// Only a tool call's content is read as a list: a message's content is
+		// a single item.
+		var toolCall struct {
+			Update struct {
+				Content []json.RawMessage `json:"content"`
+			} `json:"update"`
+		}
+		if json.Unmarshal(raw, &toolCall) != nil {
+			return raw, false
+		}
+		return withoutSessionLinks(raw, toolCall.Update.Content), false
 	}
 	return raw, false
 }
@@ -146,7 +155,12 @@ func (c *conversation) sessionSubagentUpdate(raw json.RawMessage) {
 	case "idle":
 		if child != nil && !child.finished {
 			status, ended := sessionSubagentEndStatus(update.State.StopReason)
-			events = c.finishAnnouncedChildLocked(child, update.Child, status, ended, update.State.Error.Message)
+			report := update.State.Error.Message
+			if status == domain.ActivityStatusCancelled {
+				// What a cancelled child said last is unfinished, not its report.
+				report = "The subagent " + ended + "."
+			}
+			events = c.finishAnnouncedChildLocked(child, update.Child, status, ended, report)
 		}
 	}
 	c.mu.Unlock()
