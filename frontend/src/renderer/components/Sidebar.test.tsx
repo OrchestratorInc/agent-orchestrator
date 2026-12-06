@@ -5839,7 +5839,7 @@ describe("Sidebar pins in their home group", () => {
 		expect(useViewPreferencesStore.getState().sessionTree).toBe(false);
 	});
 
-	it("shows a tree under the project row, which stands for its live orchestrator, with archived parents dimmed", () => {
+	it("shows a tree under the project row, which stands for its live orchestrator, with archived parents dimmed", async () => {
 		act(() => useViewPreferencesStore.getState().setSessionTree(true));
 		renderSidebar({
 			workspaces: [{
@@ -5865,6 +5865,10 @@ describe("Sidebar pins in their home group", () => {
 		// The archived parent is shown for its live child, with nothing to pin or archive.
 		const leadRow = screen.getByRole("button", { name: "Open archived lead" }).closest("li")!;
 		expect(within(leadRow).queryByLabelText("Archive session")).not.toBeInTheDocument();
+		// The daemon does not rename an orchestrator, so its archived row offers no rename.
+		fireEvent.contextMenu(screen.getByRole("button", { name: "Open old orchestrator" }));
+		expect(await screen.findByRole("menuitem", { name: /^Rename/ })).toHaveAttribute("aria-disabled", "true");
+		fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
 		act(() => useViewPreferencesStore.getState().setSessionTree(false));
 	});
 });

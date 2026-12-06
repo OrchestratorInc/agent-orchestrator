@@ -3331,8 +3331,9 @@ const SessionRow = memo(function SessionRow({
 				void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id) });
 			});
 	};
-	// A session shared from another organization is the sharer's to name.
-	const renamable = !session.cloud?.shared;
+	// A session shared from another organization is the sharer's to name, and
+	// the daemon does not rename an orchestrator (the tree shows archived ones).
+	const renamable = !session.cloud?.shared && !isOrchestratorSession(session);
 	const beginRename = useCallback(() => {
 		if (!renamable) return;
 		// The editor replaces the row, unmounting a context menu that is still
@@ -3584,7 +3585,7 @@ const SessionRow = memo(function SessionRow({
 			{contextMenuOpen ? (
 				<ContextMenuContent className="w-48">
 					{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
-					<SessionContextMenuItems onArchive={session.cloud?.shared || session.isTerminated || isOrchestratorSession(session) ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
+					<SessionContextMenuItems onArchive={session.cloud?.shared || session.isTerminated || isOrchestratorSession(session) ? undefined : () => setArchiveOpen(true)} onRename={renamable ? beginRename : undefined} session={session} />
 				</ContextMenuContent>
 			) : null}
 		</ContextMenu>
