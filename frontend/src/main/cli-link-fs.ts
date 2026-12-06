@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { access, lstat, mkdir, readFile, readlink, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { access, appendFile, lstat, mkdir, readFile, readlink, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -49,6 +49,13 @@ export function nodeCliLinkIo(): CliLinkIo {
 		},
 		symlink,
 		rename,
+		async mkdir(value) {
+			await mkdir(value, { recursive: true });
+		},
+		async appendText(value, text) {
+			await mkdir(path.dirname(value), { recursive: true });
+			await appendFile(value, text);
+		},
 		async canWrite(value) {
 			try {
 				await access(value, constants.W_OK);

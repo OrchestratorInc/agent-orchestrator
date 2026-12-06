@@ -2,10 +2,10 @@ package agent
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sort"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -150,7 +150,7 @@ func (s *Service) withReadinessUsage(ctx context.Context, snapshots []domain.Age
 	}
 	records, err := s.sessions.ListAllSessions(ctx)
 	if err != nil {
-		return Readiness{}, fmt.Errorf("list sessions for agent usage: %w", err)
+		return Readiness{}, errors.Errorf("list sessions for agent usage: %w", err)
 	}
 	usageByAgent := make(map[string]sessionUsage)
 	for _, record := range records {

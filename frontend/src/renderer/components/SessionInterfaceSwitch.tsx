@@ -297,13 +297,13 @@ export function SessionInterfaceSwitchDialog({
 						</span>
 					</Pressable>
 					{waitingForInput && !requireExplicitTerminalStop ? (
-						<p className="text-[11px] leading-4 text-warning">
+						<p className="text-caption leading-4 text-warning">
 							This turn is waiting for your input. “Finish work” will wait until you answer it; use “Stop
 							now” to switch immediately.
 						</p>
 					) : null}
 					{target === "tui" ? (
-						<p className="text-[11px] leading-4 text-warning">
+						<p className="text-caption leading-4 text-warning">
 							Any unsent Chat draft or staged attachments are discarded when the switch completes.
 						</p>
 					) : null}
@@ -433,7 +433,7 @@ export function SessionInterfaceTransitionNotice({
 				style={placement}
 				className="absolute left-1/2 top-3 z-20 flex w-[min(34rem,calc(100%-1.5rem))] -translate-x-1/2 items-start gap-2 rounded-lg border border-border bg-popover px-3 py-2.5 shadow-md"
 			>
-				<SquareTerminal aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+				<SquareTerminal aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
 				<div className="min-w-0 flex-1">
 					<strong className="block text-xs font-medium text-foreground">
 						{t("session.interfaceStartFallbackTitle")}
@@ -472,7 +472,7 @@ export function SessionInterfaceTransitionNotice({
 			)}
 		>
 			{!recovered ? (
-				<TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
+				<TriangleAlert aria-hidden="true" className="size-4 shrink-0 text-warning" />
 			) : null}
 			<div className="min-w-0 flex-1">
 				<strong className="block text-xs font-medium text-foreground">

@@ -121,6 +121,12 @@ func rendererOnlyArea(path string) string {
 			return "agent credential management"
 		}
 	}
+	// Moving a session reads its whole conversation, pushes its branch, places
+	// a conversation from AO Cloud and archives the session: the desktop app's
+	// move dialogs only. A paired phone has no move feature.
+	if isSessionMoveRoute(path) {
+		return "session moves"
+	}
 	for _, area := range []struct {
 		name     string
 		prefixes []string
@@ -136,10 +142,12 @@ func rendererOnlyArea(path string) string {
 			"/api/v1/agents/provider-keys",
 		}},
 		// Cua Driver operates native apps with the user's OS permissions, and
-		// the settings toggle decides whether agents are told to use it.
+		// the settings toggle decides whether agents are told to use it. The
+		// remote routes drive it for the user's other computers.
 		{"computer use", []string{
 			"/api/v1/computer-use",
 			"/api/v1/settings/computer-use",
+			"/api/v1/remote-computer-use",
 		}},
 	} {
 		for _, prefix := range area.prefixes {
@@ -149,6 +157,21 @@ func rendererOnlyArea(path string) string {
 		}
 	}
 	return ""
+}
+
+// isSessionMoveRoute matches the move routes that read or change a session:
+// /api/v1/sessions/move/import and /api/v1/sessions/{id}/move/{transcript,export,complete,abandon}.
+func isSessionMoveRoute(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/api/v1/sessions/")
+	if !ok {
+		return false
+	}
+	if rest == "move/import" {
+		return true
+	}
+	parts := strings.Split(rest, "/")
+	return len(parts) == 3 && parts[0] != "" && parts[0] != "move" && parts[1] == "move" &&
+		(parts[2] == "transcript" || parts[2] == "export" || parts[2] == "complete" || parts[2] == "abandon")
 }
 
 // browserRequestAllowed guards browser access to REST routes. Local HTTP
@@ -164,7 +187,7 @@ func browserRequestAllowed(r *http.Request, allowed map[string]struct{}) bool {
 		return true
 	}
 	if origin == "" {
-		return r.Header.Get("Sec-Fetch-Site") == "" || isPreviewHost(r.Host) || isPreviewFileRequest(r) || isRenderDocumentRequest(r) || authenticatedLANBearer(r)
+		return r.Header.Get("Sec-Fetch-Site") == "" || isPreviewHost(r.Host) || isPreviewFileRequest(r) || isRenderDocumentRequest(r) || isConnectorSignInReturn(r) || authenticatedLANBearer(r)
 	}
 	if _, ok := allowed[origin]; ok {
 		return true
@@ -209,6 +232,10 @@ func isPreviewFileRequest(r *http.Request) bool {
 	}
 	parts := strings.SplitN(rest, "/", 4)
 	return len(parts) == 4 && parts[0] != "" && parts[1] == "preview" && (parts[2] == "files" || parts[2] == "artifacts")
+}
+
+func isConnectorSignInReturn(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.Path == "/oauth/mcp/callback"
 }
 
 // Render documents are always served with an opaque-origin CSP sandbox. Allow

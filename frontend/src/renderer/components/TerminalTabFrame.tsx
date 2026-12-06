@@ -18,6 +18,8 @@ type TerminalTabFrameProps = {
 	action?: ReactNode;
 	/** Show the action at rest on unselected tabs too (unsaved dot, Browser pages). */
 	actionPinned?: boolean;
+	/** The action holds two controls side by side (a Browser page's mute and close): the title stops short of them with an ellipsis. */
+	actionWide?: boolean;
 	/** Give the action its own room after the title, always showing: the session tab's ⋮. */
 	actionInline?: boolean;
 	/** Closes the tab; a middle-click runs it, as the close button does. */
@@ -44,6 +46,15 @@ export const tabFadeClassName = "[mask-image:linear-gradient(to_left,transparent
 export const tabHoverFadeClassName =
 	"group-hover:[mask-image:linear-gradient(to_left,transparent_24px,black_36px)] focus-visible-in-group:[mask-image:linear-gradient(to_left,transparent_24px,black_36px)] in-data-dragging:[mask-image:linear-gradient(to_left,transparent_24px,black_36px)]";
 
+/**
+ * Room for two controls side by side (a Browser page's mute and close): two
+ * 16px boxes 4px apart, 8px from the edge, plus 4px clear. The title ends
+ * there with an ellipsis instead of running under a fade, which two controls
+ * leave too little of to read.
+ */
+export const tabWideActionTitleClassName =
+	"pr-[calc(2*var(--size-icon-base)+var(--space-2)+2*var(--space-1))]";
+
 /** A tab's close button or menu, shared so they match. A pure ghost: hover only brightens the glyph, never a fill. */
 export const terminalTabActionClassName =
 	"relative grid size-icon-base cursor-pointer place-items-center text-passive before:absolute before:-inset-1.5 before:content-[''] hover:text-foreground focus-visible:text-foreground";
@@ -51,7 +62,7 @@ export const terminalTabActionClassName =
 // Laid over the label's own box, growing outward by its padding so the text
 // stays exactly where the label drew it. The ring takes no layout space.
 export const terminalTabRenameInputClassName =
-	"absolute -left-1 -top-0.5 h-[calc(100%+4px)] w-[calc(100%+8px)] rounded-xs bg-background px-1 text-control leading-none text-foreground outline-none ring-1 ring-accent";
+	"absolute -left-1 -top-0.5 h-[calc(100%+4px)] w-[calc(100%+8px)] rounded-xs bg-background px-1 text-control leading-4 text-foreground outline-none ring-1 ring-accent";
 
 /**
  * A tab's ghost close button, for the frame's `action` slot at the tab's
@@ -88,6 +99,7 @@ export function TerminalTabFrame({
 	label,
 	action,
 	actionPinned = false,
+	actionWide = false,
 	actionInline = false,
 	onClose,
 	buttonRef,
@@ -123,7 +135,7 @@ export function TerminalTabFrame({
 			} : undefined}
 		>
 			{editingContent ? (
-				<span className={cn("flex h-full min-w-0 flex-1 items-center gap-2 text-control leading-none", slotted ? "pl-2 pr-1.5" : "px-2")}>
+				<span className={cn("flex h-full min-w-0 flex-1 items-center gap-2 text-control leading-4", slotted ? "pl-2 pr-1.5" : "px-2")}>
 					{icon ? <span className="grid size-icon-base shrink-0 place-items-center">{icon}</span> : null}
 					<span className="relative flex min-w-0 flex-1">
 						<span aria-hidden="true" className="invisible min-w-0 truncate whitespace-pre">{editingValue || "\u200b"}</span>
@@ -135,10 +147,14 @@ export function TerminalTabFrame({
 					ref={buttonRef}
 					// On the select button only: the rename field and the action slot are not a selection.
 					data-telemetry-id="tab.select"
+					data-terminal-tab-select=""
 					className={cn(
-						"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-none in-data-dragging:cursor-grabbing!",
+						"inline-flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-control leading-4 in-data-dragging:cursor-grabbing!",
 						slotted ? "pl-2 pr-1.5" : "px-2",
-						overlaid && (shownAtRest ? tabFadeClassName : tabHoverFadeClassName),
+						overlaid &&
+							(actionWide
+								? tabWideActionTitleClassName
+								: shownAtRest ? tabFadeClassName : tabHoverFadeClassName),
 					)}
 					{...buttonProps}
 				>
@@ -149,7 +165,9 @@ export function TerminalTabFrame({
 			{action ? (
 				<span
 					className={cn(
-						"grid size-icon-base shrink-0 place-items-center",
+						"grid shrink-0 place-items-center",
+						// One control is a fixed box; two grow it to fit them side by side.
+						actionWide ? "h-icon-base w-auto" : "size-icon-base",
 						slotted ? "mr-2" : cn("absolute right-2 top-1/2 -translate-y-1/2", !shownAtRest && tabHoverRevealClassName),
 						// Renaming hides the control (keeping the ⋮'s room, so the tab holds its width).
 						editingContent && "invisible",

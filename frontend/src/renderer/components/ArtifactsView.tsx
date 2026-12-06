@@ -1,6 +1,7 @@
 import { artifactFileIcon } from "./artifact-file-icon";
-import { ChevronDown, File, Filter, List, Loader2, Package, Pin, Plus, SelectMultiple, Trash2 } from "@/components/app-icons";
-import { useProjectAvatars } from "../hooks/useProjectAvatars";
+import { ChevronDown, ChevronRight, File, Filter, List, Loader2, Package, Pin, Plus, SelectMultiple, Trash2, X } from "@/components/app-icons";
+import { sharedArtifactLinkId } from "../../../../packages/shared/artifacts/shared-artifact-link";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { ProjectIcon } from "./ProjectIcon";
 import { ScrollArea } from "radix-ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -44,6 +45,12 @@ import {
 	type ArtifactType,
 } from "../lib/artifacts";
 import { formatTimeCompact } from "../lib/format-time";
+import type { ArtifactRecentSource } from "../lib/artifact-telemetry";
+import type { CloudCpArtifactShareView } from "../lib/cloud-cp";
+import { recentFromView, recentStorageKey } from "../lib/recently-opened-artifacts";
+import { captureRendererEvent } from "../lib/telemetry";
+import { useRecentlyOpenedStore } from "../stores/recently-opened-store";
+import type { SharedViewAccount } from "./SharedArtifactFrame";
 import { LOCAL_HOST } from "../lib/hosts";
 import { useShellMaybe } from "../lib/shell-context";
 import { useNavigateToSession } from "../lib/navigate-to-session";
@@ -87,6 +94,19 @@ const ARTIFACT_GRID_CLASS = "grid grid-cols-1 gap-4 @lg:grid-cols-2 @2xl:grid-co
 const MAX_LIVE_PREVIEWS = 4;
 /** How many selected names the bulk delete confirmation lists before "+N more". */
 const MAX_CONFIRM_NAMES = 5;
+/**
+ * At most two rows of Recently opened: the gallery's columns are 1, 2 or 3 by
+ * the panel's width, so six cards are built and the ones past two rows hidden.
+ */
+const MAX_RECENT_GALLERY = 6;
+const MAX_RECENT_LIST = 2;
+/** The Artifacts page's sections under All, as collapsedSections names them. */
+const RECENT_SECTION_ID = "recent";
+const LIBRARY_SECTION_ID = "library";
+const NO_RECENT: never[] = [];
+
+/** Where the open preview came from, for Recently opened and its telemetry. */
+type PreviewSource = "page" | ArtifactRecentSource | "recently_opened";
 
 /**
  * A project's icon as the sidebar draws it: its repository owner's avatar or
@@ -146,13 +166,14 @@ export function ArtifactsView() {
 	const [sharings, setSharings] = useState<readonly ArtifactSharing[]>([]);
 	const [owner, setOwner] = useState<ArtifactOwner | undefined>();
 	const [pinnedOnly, setPinnedOnly] = useState(false);
-	const [preview, setPreview] = useState<{ row: ArtifactRow; projectName: string } | null>(null);
-	const openPreview = useCallback((row: ArtifactRow, projectName: string) => setPreview({ row, projectName }), []);
+	const [preview, setPreview] = useState<{ row: ArtifactRow; projectName: string; source: PreviewSource } | null>(null);
+	// Someone else's link opened from the list came through Shared with me.
+	const openPreview = useCallback((row: ArtifactRow, projectName: string) => setPreview({ row, projectName, source: row.shared ? "shared_with_me" : "page" }), []);
 	// A shared link opened from outside the app (ao-app://shared-artifact) opens here once.
 	const openSharedArtifact = useArtifactsViewStore((state) => state.openSharedArtifact);
 	useEffect(() => {
 		if (!openSharedArtifact) return;
-		setPreview({ row: sharedArtifactRow(openSharedArtifact), projectName: t("artifacts.owner.shared") });
+		setPreview({ row: sharedArtifactRow(openSharedArtifact), projectName: t("artifacts.owner.shared"), source: "link" });
 		useArtifactsViewStore.getState().requestOpenSharedArtifact(null);
 	}, [openSharedArtifact, t]);
 	// The open preview follows its row as the list refreshes, so a file an
@@ -202,19 +223,10 @@ export function ArtifactsView() {
 					: (Date.parse(right.row.updatedAt) || 0) - (Date.parse(left.row.updatedAt) || 0)));
 	}, [visibleGroups, pinnedArtifactIds, hostLabels, cloudUserId, sort, t]);
 	// Only the cards on screen and near it are built; a long list would otherwise build every card at once.
-	const grid = useVirtualGridRows(cards.length, scrollElement);
-	// Only the first few pages and PDFs render live; the rest show their thumbnail.
-	const livePreviews = useMemo(() => {
-		const live = new Set<string>();
-		for (const { row } of cards) {
-			if (live.size >= MAX_LIVE_PREVIEWS) break;
-			const remote = row.hostId && row.hostId !== LOCAL_HOST;
-			const page = row.kind === "html" && (row.cloud || (row.rawUrl && (row.inlineUrl || remote)));
-			const pdf = /\.pdf$/i.test(row.path) && (row.cloud || row.rawUrl);
-			if (page || pdf) live.add(artifactKey(row));
-		}
-		return live;
-	}, [cards]);
+	// Recently opened sits above the list under All; when it folds or grows the list moves.
+	const recentLayoutKey = useArtifactsViewStore((state) => String(state.collapsedSections.includes(RECENT_SECTION_ID)));
+	const recentCount = useRecentlyOpenedStore((state) => state.entries.length);
+	const grid = useVirtualGridRows(cards.length, scrollElement, `${recentLayoutKey}:${recentCount}:${view}`);
 	const createArtifact = useCreateArtifactSession();
 	const clearFilters = () => {
 		setQuery("");
@@ -361,6 +373,166 @@ export function ArtifactsView() {
 			onToggle: () => toggleSelected(id),
 		};
 	};
+
+	// Recently opened: other people's links this person opened here, kept per
+	// account, with their own artifacts that changed lately.
+	const sharedCp = useCloudCp();
+	const recentKey = sharedCp.ready ? recentStorageKey(sharedCp.baseUrl, sharedCp.userId) : null;
+	useEffect(() => {
+		useRecentlyOpenedStore.getState().load(recentKey);
+	}, [recentKey]);
+	// Only the signed-in account's: until its list loads, another account's never shows.
+	const recentEntries = useRecentlyOpenedStore((state) => state.key === recentKey ? state.entries : NO_RECENT);
+	// Links published from this computer: opening one is opening a file listed in
+	// Library already, so it is not listed again. Hidden, never deleted: another
+	// account signed in here may have opened it as someone else's link.
+	const ownLinkIds = useMemo(() => new Set(groups
+		.filter((group) => group.id !== SHARED_WITH_ME_GROUP_ID)
+		.flatMap((group) => group.rows.flatMap((row) => {
+			const linkId = row.shareUrl ? sharedArtifactLinkId(row.shareUrl) : null;
+			return linkId ? [linkId] : [];
+		}))), [groups]);
+	const recentOthers = useMemo(() => recentEntries.filter((entry) => !ownLinkIds.has(entry.linkId)), [recentEntries, ownLinkIds]);
+	// Sections only on the plain All view: a search, filter or location shows the one list as before.
+	// Selecting keeps them, so the cards under the pointer do not move.
+	const showSections = location === undefined && !filtering && query.trim() === "";
+	const collapsedSections = useArtifactsViewStore((state) => state.collapsedSections);
+	const toggleSection = useArtifactsViewStore((state) => state.toggleSection);
+	const recentFolded = collapsedSections.includes(RECENT_SECTION_ID);
+	const untitled = t("artifacts.recentlyOpened.untitled");
+	const recentCards = useMemo(() => {
+		if (!showSections) return [];
+		const others = recentOthers.map((entry) => ({
+			entry,
+			// A link stored without a name reads as untitled; it opens like any shared row.
+			row: sharedArtifactRow({ ...entry, name: entry.name.trim() ? entry.name : untitled }),
+			time: Date.parse(entry.openedAt) || 0,
+		}));
+		const own = cards
+			.filter((card) => card.owner === "mine" && !card.row.shared)
+			.map((card) => ({ card, time: Date.parse(card.row.updatedAt) || 0 }));
+		return [...others, ...own]
+			.sort((left, right) => right.time - left.time)
+			.slice(0, view === "gallery" ? MAX_RECENT_GALLERY : MAX_RECENT_LIST);
+	}, [showSections, recentOthers, cards, view, untitled]);
+	// Only the first few pages and PDFs render live; the rest show their thumbnail.
+	// Someone else's page in the first two Recently opened cards (shown at every
+	// width) comes first: it has no snapshot to fall back on.
+	const livePreviews = useMemo(() => {
+		const live = new Set<string>();
+		// A folded Recently opened draws nothing, so it takes no slot.
+		for (const [index, item] of recentFolded ? [] : recentCards.entries()) {
+			if (index < 2 && "entry" in item && item.row.kind === "html") live.add(artifactKey(item.row));
+		}
+		for (const { row } of cards) {
+			if (live.size >= MAX_LIVE_PREVIEWS) break;
+			const remote = row.hostId && row.hostId !== LOCAL_HOST;
+			const page = row.kind === "html" && (row.cloud || (row.rawUrl && (row.inlineUrl || remote)));
+			const pdf = /\.pdf$/i.test(row.path) && (row.cloud || row.rawUrl);
+			if (page || pdf) live.add(artifactKey(row));
+		}
+		return live;
+	}, [recentCards, recentFolded, cards]);
+	const [confirmingRecentClear, setConfirmingRecentClear] = useState(false);
+	// Stable, so the memoized cards it is passed to redraw only when their own props change.
+	const removeRecent = useCallback((linkId: string) => {
+		if (!useRecentlyOpenedStore.getState().remove(linkId)) return;
+		void captureRendererEvent("ao.artifacts.recent_removed", { action: "remove", count: 1 });
+	}, []);
+	const clearRecent = () => {
+		// Only the links shown: hidden ones (published from this computer) stay, as everywhere else.
+		const count = useRecentlyOpenedStore.getState().clear(new Set(recentOthers.map((entry) => entry.linkId)));
+		setConfirmingRecentClear(false);
+		if (count > 0) void captureRendererEvent("ao.artifacts.recent_removed", { action: "clear", count });
+	};
+	const openRecentShared = useCallback((row: ArtifactRow) => {
+		setPreview({ row, projectName: t("artifacts.owner.shared"), source: "recently_opened" });
+		void captureRendererEvent("ao.artifacts.recent_opened", { owner: "shared" });
+	}, [t]);
+	const openRecentOwn = useCallback((row: ArtifactRow, projectName: string) => {
+		setPreview({ row, projectName, source: "page" });
+		void captureRendererEvent("ao.artifacts.recent_opened", { owner: "mine" });
+	}, []);
+	const previewSource = preview?.source;
+	// Someone else's link opened for this account: listed under Recently opened,
+	// for the account it opened for. Their own link, wherever they published it, is not.
+	const recordSharedView = (shareView: CloudCpArtifactShareView, account: SharedViewAccount) => {
+		if (shareView.you?.owner) return;
+		const entry = recentFromView(shareView, new Date().toISOString());
+		if (!entry) return;
+		const result = useRecentlyOpenedStore.getState().record(recentStorageKey(account.baseUrl, account.userId), entry);
+		if (result?.added && (previewSource === "link" || previewSource === "shared_with_me")) {
+			void captureRendererEvent("ao.artifacts.recent_recorded", { source: previewSource, access: entry.access, evicted: result.evicted });
+		}
+	};
+	const sharedOpenFailed = (reason: "not_found" | "error") => {
+		if (previewSource === "recently_opened") void captureRendererEvent("ao.artifacts.recent_open_failed", { reason });
+	};
+	const previewLinkId = preview?.row.shared?.linkId;
+	const unavailableAction = previewSource === "recently_opened" && previewLinkId && recentEntries.some((entry) => entry.linkId === previewLinkId) ? (
+		<Button type="button" size="sm" variant="quiet" onClick={() => {
+			removeRecent(previewLinkId);
+			setPreview(null);
+		}}>
+			{t("artifacts.recentlyOpened.remove")}
+		</Button>
+	) : undefined;
+	const showRecent = recentCards.length > 0;
+	const listClass = view === "gallery" ? ARTIFACT_GRID_CLASS : "grid grid-cols-[minmax(0,1fr)] gap-1.5";
+	const libraryList = (
+		<ul ref={grid.listRef} aria-label={t("artifacts.title")} className={listClass}>
+			<GridSpacer height={grid.before} />
+			{cards.slice(grid.start, grid.end).map(({ row, projectName, placeName, owner: rowOwner, pinned }) => (
+				<ArtifactCard key={artifactKey(row)} row={row} projectName={projectName} placeName={placeName} owner={rowOwner} pinned={pinned} view={view} previewLive={livePreviews.has(artifactKey(row))} onPreview={openPreview} selection={selectionFor(row, projectName)} />
+			))}
+			<GridSpacer height={grid.after} />
+		</ul>
+	);
+	const recentList = (
+		<ul aria-label={t("artifacts.recentlyOpened.title")} className={listClass}>
+			{recentCards.map((item, index) => {
+				// Past two rows at the gallery's 1, 2 or 3 columns.
+				const hiddenClass = view !== "gallery" ? undefined : index >= 4 ? "hidden @2xl:block" : index >= 2 ? "hidden @lg:block" : undefined;
+				if ("entry" in item) {
+					return (
+						<ArtifactCard
+							key={`recent:${item.entry.linkId}`}
+							className={hiddenClass}
+							row={item.row}
+							projectName={t("artifacts.owner.shared")}
+							placeName={t("artifacts.locationCloud")}
+							owner="shared"
+							pinned={false}
+							view={view}
+							previewLive={livePreviews.has(artifactKey(item.row))}
+							sharedPreview
+							onPreview={openRecentShared}
+							selection={selectionFor(item.row, t("artifacts.owner.shared"))}
+							openedAt={item.entry.openedAt}
+							onRemove={removeRecent}
+						/>
+					);
+				}
+				const { card } = item;
+				return (
+					<ArtifactCard
+						key={`recent:${artifactKey(card.row)}`}
+						className={hiddenClass}
+						row={card.row}
+						projectName={card.projectName}
+						placeName={card.placeName}
+						owner={card.owner}
+						pinned={card.pinned}
+						view={view}
+						// Its live preview, if any, is in Library below: the four-preview cap counts once.
+						previewLive={false}
+						onPreview={openRecentOwn}
+						selection={selectionFor(card.row, card.projectName)}
+					/>
+				);
+			})}
+		</ul>
+	);
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
@@ -572,8 +744,33 @@ export function ArtifactsView() {
 								<p role="status" className="px-3 py-8 text-center text-sm text-muted-foreground">{t("artifacts.loading")}</p>
 							) : workspaceQuery.error ? (
 								<p role="alert" className="px-3 py-8 text-center text-sm text-destructive">{workspaceQuery.error.message}</p>
-							) : !hasArtifacts ? (
+							) : !hasArtifacts && !showRecent ? (
 								<EmptyArtifacts workspaces={workspaces ?? []} />
+							) : showSections && showRecent ? (
+								<>
+									<ArtifactsSection
+										title={t("artifacts.recentlyOpened.title")}
+										collapsed={recentFolded}
+										onToggle={() => toggleSection(RECENT_SECTION_ID)}
+										action={recentOthers.length > 0 ? (
+											<Button type="button" size="sm" variant="quiet" onClick={() => setConfirmingRecentClear(true)}>
+												{t("artifacts.recentlyOpened.clear")}
+											</Button>
+										) : null}
+									>
+										{recentList}
+									</ArtifactsSection>
+									{cards.length > 0 ? (
+										<ArtifactsSection
+											className="mt-6"
+											title={t("artifacts.library.title")}
+											collapsed={collapsedSections.includes(LIBRARY_SECTION_ID)}
+											onToggle={() => toggleSection(LIBRARY_SECTION_ID)}
+										>
+											{libraryList}
+										</ArtifactsSection>
+									) : null}
+								</>
 							) : visibleGroups.length === 0 && location !== undefined && failedHosts.length > 0 ? null : visibleGroups.length === 0 ? (
 								<div className="flex flex-col items-center gap-1 py-16 text-center">
 									<p className="text-control font-medium text-foreground">{t("artifacts.noMatches")}</p>
@@ -582,13 +779,7 @@ export function ArtifactsView() {
 									</Button>
 								</div>
 							) : (
-								<ul ref={grid.listRef} aria-label={t("artifacts.title")} className={view === "gallery" ? ARTIFACT_GRID_CLASS : "grid grid-cols-[minmax(0,1fr)] gap-1.5"}>
-									<GridSpacer height={grid.before} />
-									{cards.slice(grid.start, grid.end).map(({ row, projectName, placeName, owner: rowOwner, pinned }) => (
-										<ArtifactCard key={artifactKey(row)} row={row} projectName={projectName} placeName={placeName} owner={rowOwner} pinned={pinned} view={view} previewLive={livePreviews.has(artifactKey(row))} onPreview={openPreview} selection={selectionFor(row, projectName)} />
-									))}
-									<GridSpacer height={grid.after} />
-								</ul>
+								libraryList
 							)}
 						</div>
 					</ScrollArea.Viewport>
@@ -597,7 +788,22 @@ export function ArtifactsView() {
 					</ScrollArea.Scrollbar>
 				</main>
 			</ScrollArea.Root>
-			<ArtifactPreviewModal artifact={previewRow} projectName={preview?.projectName ?? ""} onClose={() => setPreview(null)} />
+			<ArtifactPreviewModal
+				artifact={previewRow}
+				projectName={preview?.projectName ?? ""}
+				onClose={() => setPreview(null)}
+				onSharedViewed={recordSharedView}
+				onSharedFailed={sharedOpenFailed}
+				sharedUnavailableAction={unavailableAction}
+			/>
+			<ConfirmDialog
+				confirmLabel={t("artifacts.recentlyOpened.clear")}
+				description={t("artifacts.recentlyOpened.clearConfirmDescription")}
+				onConfirm={clearRecent}
+				onOpenChange={setConfirmingRecentClear}
+				open={confirmingRecentClear}
+				title={t("artifacts.recentlyOpened.clearConfirmTitle")}
+			/>
 			<ConfirmDialog
 				busy={bulkDelete.isPending}
 				confirmLabel={t("artifacts.bulkDeleteConfirm", { count: selectedRows.length })}
@@ -619,6 +825,42 @@ export function ArtifactsView() {
 				</ul>
 			</ConfirmDialog>
 		</div>
+	);
+}
+
+/**
+ * One section of the All view: a quiet sentence-case title that folds it
+ * away (remembered with collapsedSections), and an optional action at the end
+ * of its line.
+ */
+function ArtifactsSection({ title, collapsed, onToggle, action, className, children }: {
+	title: string;
+	collapsed: boolean;
+	onToggle: () => void;
+	action?: ReactNode;
+	className?: string;
+	children: ReactNode;
+}) {
+	const contentId = useId();
+	return (
+		<section aria-label={title} className={className}>
+			<div className="mb-2 flex min-h-control-sm items-center gap-2">
+				<Button
+					type="button"
+					size="sm"
+					variant="quiet"
+					aria-controls={contentId}
+					aria-expanded={!collapsed}
+					className="-ms-2 gap-1 text-muted-foreground"
+					onClick={onToggle}
+				>
+					{collapsed ? <ChevronRight aria-hidden="true" className="size-icon-sm" /> : <ChevronDown aria-hidden="true" className="size-icon-sm" />}
+					<span className="text-control font-medium">{title}</span>
+				</Button>
+				{action ? <div className="ms-auto flex shrink-0 items-center">{action}</div> : null}
+			</div>
+			<div id={contentId} hidden={collapsed}>{collapsed ? null : children}</div>
+		</section>
 	);
 }
 
@@ -660,7 +902,24 @@ function FilterOption({ checked, onToggle, children }: { checked: boolean; onTog
  * Opening it previews the file on this page; while selecting it toggles.
  */
 // Memoized: a row scrolling into view re-renders the list, and only the new cards need to render.
-const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, owner, pinned, view, previewLive = true, onPreview, selection }: { row: ArtifactRow; projectName: string; placeName: string; owner: ArtifactOwner; pinned: boolean; view: ArtifactViewMode; previewLive?: boolean; onPreview: (row: ArtifactRow, projectName: string) => void; selection?: ArtifactCardSelection }) {
+const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, owner, pinned, view, previewLive = true, onPreview, selection, className, openedAt, onRemove, sharedPreview }: {
+	row: ArtifactRow;
+	projectName: string;
+	placeName: string;
+	owner: ArtifactOwner;
+	pinned: boolean;
+	view: ArtifactViewMode;
+	previewLive?: boolean;
+	onPreview: (row: ArtifactRow, projectName: string) => void;
+	selection?: ArtifactCardSelection;
+	className?: string;
+	/** Someone else's link under Recently opened: when it was last opened here, shown instead of its last change. */
+	openedAt?: string;
+	/** Takes someone else's link off Recently opened, by its link ID. */
+	onRemove?: (linkId: string) => void;
+	/** Someone else's link drawn live from its file host in the gallery (Recently opened). */
+	sharedPreview?: boolean;
+}) {
 	const { t } = useTranslation();
 	const id = artifactKey(row);
 	const togglePinnedArtifact = useArtifactsViewStore((state) => state.togglePinnedArtifact);
@@ -671,6 +930,25 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	const KindIcon = artifactFileIcon(row);
 	const selectionDescriptionId = useId();
 	const context = artifactContext(t, row, placeName, owner);
+	const sharedLinkId = row.shared?.linkId;
+	const removeButton = onRemove && sharedLinkId ? (
+		<Tooltip>
+			<TooltipTrigger asChild>
+				<Button
+					type="button"
+					size="icon-sm"
+					variant="quiet"
+					aria-label={t("artifacts.recentlyOpened.remove")}
+					className="bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] hover:bg-[var(--solid-accent,var(--accent))] dark:hover:bg-[var(--solid-accent,var(--accent))] transition-none duration-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-hover/artifact:opacity-100 group-focus-within/artifact:opacity-100"
+					onClick={() => onRemove(sharedLinkId)}
+				>
+					<X aria-hidden="true" className="size-icon-sm" />
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{t("artifacts.recentlyOpened.remove")}</TooltipContent>
+		</Tooltip>
+	) : null;
+	const time = openedAt ?? row.updatedAt;
 
 	const open = () => {
 		onPreview(row, projectName);
@@ -688,7 +966,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	if (view === "list") {
 		const toggle = selection && !selection.disabledReason ? selection.onToggle : undefined;
 		return (
-			<li>
+			<li className={className}>
 				{/* Name and context truncate; the Published mark, the time and the
 				    actions never shrink, so the time stays visible in a narrow
 				    panel. The actions keep their space while hidden, so hovering
@@ -742,12 +1020,13 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 						</span>
 						{/* "14h ago", and "Updated 14h ago" while the row is hovered or focused.
 						    A title, not a Tooltip: one per row costs too much to mount in a long list. */}
-						<time dateTime={row.updatedAt} title={new Date(row.updatedAt).toLocaleString()} className="min-w-14 whitespace-nowrap text-right text-xs tabular-nums text-passive group-hover/artifact:text-foreground group-focus-within/artifact:text-foreground">
-							<span className="@lg:group-hover/artifact:hidden @lg:group-focus-within/artifact:hidden">{formatTimeCompact(row.updatedAt)}</span>
-							<span className="hidden @lg:group-hover/artifact:inline @lg:group-focus-within/artifact:inline">{t("shell.updatedAt", { time: formatTimeCompact(row.updatedAt) })}</span>
+						<time dateTime={time} title={new Date(time).toLocaleString()} className="min-w-14 whitespace-nowrap text-right text-xs tabular-nums text-passive group-hover/artifact:text-foreground group-focus-within/artifact:text-foreground">
+							<span className="@lg:group-hover/artifact:hidden @lg:group-focus-within/artifact:hidden">{formatTimeCompact(time)}</span>
+							<span className="hidden @lg:group-hover/artifact:inline @lg:group-focus-within/artifact:inline">{openedAt ? t("artifacts.recentlyOpened.openedAgo", { time: formatTimeCompact(time) }) : t("shell.updatedAt", { time: formatTimeCompact(time) })}</span>
 						</time>
 					</div>
-					{selection ? null : <div className="relative z-[2] flex shrink-0 items-center gap-1 @max-lg:[&>button]:hidden">
+					{selection ? null : <div className={cn("relative z-[2] flex shrink-0 items-center gap-1", !removeButton && "@max-lg:[&>button]:hidden")}>
+						{removeButton}
 						{row.bundle || row.shared ? null : <DeferredArtifactActionsMenu
 							artifact={row}
 							hostId={row.hostId}
@@ -769,11 +1048,14 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 	return (
 		<ArtifactGalleryCard
 			row={row}
+			className={className}
 			previewLive={previewLive}
 			context={context}
 			onPreview={open}
 			selection={selection}
-			actions={selection || row.bundle || row.shared ? null : (
+			openedAt={openedAt}
+			sharedPreview={sharedPreview}
+			actions={selection ? null : removeButton ?? (row.bundle || row.shared ? null : (
 				<DeferredArtifactActionsMenu
 					artifact={row}
 					hostId={row.hostId}
@@ -786,7 +1068,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, projectName, placeName, o
 					onTogglePin={() => togglePinnedArtifact(id)}
 					className="bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] hover:bg-[var(--solid-accent,var(--accent))] dark:hover:bg-[var(--solid-accent,var(--accent))] transition-none duration-0 [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100"
 				/>
-			)}
+			))}
 		/>
 	);
 });
@@ -920,7 +1202,7 @@ function CreateArtifactMenu({
 						disabled={localBlocked && project.kind !== CLOUD_PROJECT_KIND}
 						onSelect={() => void create(project.id, project.kind === CLOUD_PROJECT_KIND ? project.cloudOrgId : undefined)}
 					>
-						<ArtifactProjectIcon avatarUrl={projectAvatars.get(project.id)} workspace={project} />
+						<ArtifactProjectIcon avatarUrl={projectAvatars.get(projectAvatarKey(project))} workspace={project} />
 						<span className="truncate">{project.name}</span>
 					</DropdownMenuItem>
 				))}

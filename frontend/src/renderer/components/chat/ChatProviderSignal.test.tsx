@@ -197,19 +197,19 @@ describe("auto review", () => {
 	it("reads as a decision taken for the user, not one they made", async () => {
 		render(<ActivityRow activity={review} />);
 		expect(screen.getByText("Auto-approved")).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		expect(screen.getByText(/You were not asked/)).toBeInTheDocument();
 	});
 
 	it("makes the rationale reachable", async () => {
 		render(<ActivityRow activity={review} />);
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		expect(screen.getByText("Read-only request to an allow-listed host.")).toBeInTheDocument();
 	});
 
 	it("carries the provider's own word for who decided", async () => {
 		render(<ActivityRow activity={review} />);
-		await userEvent.click(screen.getByRole("button"));
+		await userEvent.click(screen.getByRole("button", { expanded: false }));
 		// "agent" means a model made the call, which is materially different from a
 		// policy rule matching — so it is not flattened to "automatically".
 		expect(screen.getByText("agent · 812ms")).toBeInTheDocument();
@@ -217,7 +217,35 @@ describe("auto review", () => {
 
 	it("shows the risk the provider assessed", () => {
 		render(<ActivityRow activity={review} />);
-		expect(screen.getByTitle("Risk assessed as low")).toBeInTheDocument();
+		expect(screen.getByTitle("Risk assessed as low")).toHaveTextContent("low risk");
+	});
+
+	it("names what it allowed while closed", () => {
+		render(<ActivityRow activity={review} />);
+		expect(screen.getByRole("button")).toHaveTextContent("curl -s https://proxy.golang.org/…");
+	});
+
+	it("opens onto the command it allowed", async () => {
+		render(<ActivityRow activity={review} />);
+		expect(screen.queryByText("curl -s https://proxy.golang.org/")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button"));
+		expect(screen.getByText("curl -s https://proxy.golang.org/")).toBeInTheDocument();
+	});
+
+	it("shows the command it allowed as typed, not read as Markdown", async () => {
+		const command = "echo '**done**' > /Users/me/notes_v2_final.md";
+		render(<ActivityRow activity={activity({ activityKind: "auto_review", summary: command, detail: { status: "approved", command } })} />);
+		await userEvent.click(screen.getByRole("button"));
+		expect(screen.getByText(command).textContent).toBe(command);
+	});
+
+	it("shows a long, multi-line command whole, wrapped rather than cut", async () => {
+		const command = "cd frontend\nnpm run build -- --mode production";
+		render(<ActivityRow activity={activity({ activityKind: "auto_review", summary: "cd frontend", detail: { status: "approved", command } })} />);
+		await userEvent.click(screen.getByRole("button"));
+		const body = screen.getByText((_, element) => element?.tagName === "P" && element.textContent === command);
+		expect(body).toHaveClass("whitespace-pre-wrap", "break-all");
+		expect(body).not.toHaveClass("truncate");
 	});
 
 	it("calls a denial a denial", () => {
@@ -246,7 +274,8 @@ describe("auto review", () => {
 			/>,
 		);
 		await userEvent.click(screen.getByRole("button"));
-		expect(screen.getByText("src/a.ts, src/b.ts")).toBeInTheDocument();
+		expect(screen.getByText("src/a.ts").closest("[data-step-file-chip]")).toHaveAttribute("data-step-file-chip", "file");
+		expect(screen.getByText("src/b.ts").closest("[data-step-file-chip]")).toHaveAttribute("data-step-file-chip", "file");
 	});
 });
 
@@ -301,8 +330,7 @@ describe("steer message", () => {
 		expect(screen.getByText(/Steered/i)).toBeInTheDocument();
 	});
 
-	it("draws a steered chat excerpt as an annotation chip, without the placeholder message", async () => {
-		const user = userEvent.setup();
+	it("draws a steered chat excerpt as its quote, without the placeholder message", () => {
 		render(
 			<SteerMessage
 				sessionId="ao-1"
@@ -323,12 +351,10 @@ describe("steer message", () => {
 		);
 		expect(screen.queryByText(/Use the attached/)).not.toBeInTheDocument();
 		expect(screen.queryByText("excerpt")).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "1 annotation" }));
-		expect(await screen.findByText("Split across two pastes")).toBeInTheDocument();
+		expect(screen.getByText("“Split across two pastes”")).toBeInTheDocument();
 	});
 
-	it("keeps an automation steer's annotation and comment", async () => {
-		const user = userEvent.setup();
+	it("keeps an automation steer's annotation and comment", () => {
 		render(
 			<SteerMessage
 				sessionId="target-1"
@@ -349,8 +375,7 @@ describe("steer message", () => {
 			/>,
 		);
 		expect(screen.getByText("look at this")).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "1 annotation" }));
-		expect(await screen.findByText("Split across two pastes")).toBeInTheDocument();
+		expect(screen.getByText("“Split across two pastes”")).toBeInTheDocument();
 		expect(screen.getByText("Why twice?")).toBeInTheDocument();
 	});
 
@@ -435,6 +460,30 @@ describe("steer message", () => {
 			"href",
 			"ao://sessions/project-2/worker-2",
 		);
+	});
+
+	it("loads an automation steer's image only once its report is opened", async () => {
+		const user = userEvent.setup();
+		const steer = (body: string) => (
+			<SteerMessage
+				sessionId="target-1"
+				activity={activity({
+					activityKind: "system",
+					summary: `[from worker-2] ${body}`,
+					detail: { event: "steer", text: `[from worker-2] ${body}`, origin: "human", senderSessionId: "worker-2", senderProjectId: "project-1" },
+				})}
+			/>
+		);
+		const pixel = 'img[src="https://example.org/pixel.png"]';
+		const short = render(steer("![status](https://example.org/pixel.png) all green"));
+		expect(document.querySelector(pixel)).toBeNull();
+		expect(screen.getByText("status")).toBeInTheDocument();
+		short.unmount();
+
+		render(steer(`![status](https://example.org/pixel.png) ${"A long steering report. ".repeat(30)}`));
+		expect(document.querySelector(pixel)).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Show full report" }));
+		expect(document.querySelector(pixel)).not.toBeNull();
 	});
 });
 
@@ -762,11 +811,12 @@ describe("file changes", () => {
 		expect(screen.getByText("modified")).toBeInTheDocument();
 	});
 
-	it("shows the full path when hovering an edited basename", async () => {
+	it("shows an edited file's whole path in a tooltip on its chip", async () => {
 		const user = userEvent.setup();
 		render(<ActivityRow activity={edit} />);
 		await user.click(screen.getByRole("button", { name: /Edited 2 files/ }));
 		await user.hover(screen.getByText("a.ts"));
+		// The chip shows the base name; the tooltip tells same-named files apart.
 		expect(await screen.findByRole("tooltip")).toHaveTextContent("src/a.ts");
 	});
 });

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -151,8 +153,14 @@ describe("composer tab", () => {
 		const { container, rerender } = render(<SessionBackgroundTasks session={session} />);
 		expect(container).toBeEmptyDOMElement();
 		queryMock.mockReturnValue({ data: reading });
-		rerender(<SessionBackgroundTasks session={{ ...session, hostId: "another-host" }} />);
+		rerender(<SessionBackgroundTasks session={{ ...session, cloud: { orgId: "org" } as WorkspaceSession["cloud"] }} />);
 		expect(container).toBeEmptyDOMElement();
+	});
+
+	it("reads a remote chat's tasks from its own host", () => {
+		render(<SessionBackgroundTasks session={session} hostId="another-host" />);
+		expect(queryMock).toHaveBeenLastCalledWith(session.id, true, false, "another-host");
+		expect(screen.getByText("Dev server")).toBeVisible();
 	});
 
 	it("folds several tasks into a count and opens them as rows", async () => {
@@ -431,4 +439,18 @@ describe("opening a task in the side panel", () => {
 		rerender(<ComposerBackgroundTasks sessionId="s" reading={reading} />);
 		expect(screen.getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Stop Dev server"]);
 	});
+});
+
+it("floats the above-composer stack without taking flow space when docked, with opaque task and band fills", () => {
+	const css = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf8");
+	const stackRule = css.match(/\[data-composer-placement="dock"\]\s+\.chat-composer-floating-stack\s*\{([^}]*)\}/)?.[1] ?? "";
+	expect(stackRule).toMatch(/position:\s*absolute;/);
+	expect(stackRule).toMatch(/bottom:\s*100%;/);
+	expect(stackRule).toMatch(/pointer-events:\s*none;/);
+
+	const taskRule = css.match(/\.chat-composer-tasks\s*\{([^}]*)\}/)?.[1] ?? "";
+	expect(taskRule).toMatch(/var\(--solid-bg-primary,\s*var\(--color-bg-primary\)\)/);
+
+	const bandRule = css.match(/\.chat-composer-band-tray\s*\{([^}]*)\}/)?.[1] ?? "";
+	expect(bandRule).toMatch(/var\(--solid-bg-primary,\s*var\(--color-bg-primary\)\)/);
 });
