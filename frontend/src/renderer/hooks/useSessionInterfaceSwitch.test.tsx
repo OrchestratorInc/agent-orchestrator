@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
 	context: vi.fn(),
 	status: undefined as SessionInterfaceTransitionStatus | undefined,
 	settling: false,
+	starting: false,
+	startingPolicy: undefined as "drain" | "interrupt" | undefined,
 	meUserId: "user-1" as string | undefined,
 }));
 
@@ -31,8 +33,8 @@ vi.mock("./useSessionInterfaceTransition", async (importOriginal) => ({
 			isLoading: false,
 			statusError: undefined,
 			start: mocks.start,
-			starting: false,
-			startingPolicy: undefined,
+			starting: mocks.starting,
+			startingPolicy: mocks.startingPolicy,
 			settling: mocks.settling,
 			startError: undefined,
 			resetStartError: mocks.resetStartError,
@@ -79,6 +81,8 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		mocks.context.mockReset();
 		mocks.status = { supported: true, targetMode: "chat" };
 		mocks.settling = false;
+		mocks.starting = false;
+		mocks.startingPolicy = undefined;
 		mocks.meUserId = "user-1";
 	});
 
@@ -210,6 +214,14 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		expect(result.current.renderedMode).toBe(mode);
 		expect(result.current.accountMoveTarget).toBe("acct-b");
 		expect((result.current.switchControl as SwitchControl)?.props.children.props.transition).toBeDefined();
+	});
+
+	it("shows the loader for a new interface switch after a completed account move", () => {
+		mocks.status = accountMove("tui", "completed");
+		mocks.starting = true;
+		mocks.startingPolicy = "interrupt";
+		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", cloudSession, { orgId: "org-1" }));
+		expect(result.current.cloudLoader).toBe(true);
 	});
 
 	it("shows a shared Cloud session's guest a running account move, without cancel or a switch", () => {
