@@ -10,10 +10,13 @@ import (
 	"time"
 )
 
+const streamHandshake = 500 * time.Millisecond
+
 // OpenSessionWakes reads the stream open returns with SessionWakes. It returns
-// nil when open fails or has not returned within handshake, or within half the
-// time left before ctx's deadline; an open stream lasts until ctx ends.
-func OpenSessionWakes(ctx context.Context, handshake time.Duration, ids []string, open func(context.Context) (io.ReadCloser, error)) <-chan struct{} {
+// nil when open fails or has not returned within 0.5 s, or within half the time
+// left before ctx's deadline; an open stream lasts until ctx ends.
+func OpenSessionWakes(ctx context.Context, ids []string, open func(context.Context) (io.ReadCloser, error)) <-chan struct{} {
+	handshake := streamHandshake
 	if deadline, ok := ctx.Deadline(); ok {
 		handshake = min(handshake, time.Until(deadline)/2)
 	}

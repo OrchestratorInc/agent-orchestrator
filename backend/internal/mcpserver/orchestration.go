@@ -172,7 +172,7 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 	defer cancel()
 
 	recheck := waitPollInterval
-	wake := cdc.OpenSessionWakes(ctx, waitPollInterval, ids, func(ctx context.Context) (io.ReadCloser, error) {
+	wake := cdc.OpenSessionWakes(ctx, ids, func(ctx context.Context) (io.ReadCloser, error) {
 		return s.daemon.Stream(ctx, "events?after=latest")
 	})
 	if wake != nil {

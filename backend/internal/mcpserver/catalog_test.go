@@ -1024,6 +1024,29 @@ func TestSessionWaitWakesOnASessionChangeBeforeTheFallback(t *testing.T) {
 	}
 }
 
+func TestSessionWaitDoesNotLetAStalledStreamUseTheQuietWindow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/events":
+			<-r.Context().Done()
+		case "/api/v1/sessions/ao-2":
+			_, _ = io.WriteString(w, `{"session":{"id":"ao-2","provisionState":"ready","activity":{"state":"blocked"}}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, setConfigEnv(t), srv)
+	t.Setenv("AO_SESSION_ID", "ao-1")
+	t.Setenv("AO_TOKEN", "")
+	t.Setenv("AO_SHELL_TERMINAL", "")
+
+	text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2"}, "timeoutSec": 3})
+	if isError || !strings.Contains(text, `"timedOut":false`) {
+		t.Fatalf("isError = %v, text = %s: a stream that never answers must leave the 2 s quiet window inside a 3 s wait", isError, text)
+	}
+}
+
 func TestSessionWaitRechecksAnIdleChatWithATurnInFlightAtThePollInterval(t *testing.T) {
 	fastWait(t, 200*time.Millisecond)
 	saved := waitStreamFallback
