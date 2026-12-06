@@ -1,6 +1,6 @@
 import { Plus, Trash2 } from "@/components/app-icons";
 import { useId, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { CloudCpServiceKey, CloudCpServiceKeyComputer, CloudCpServiceKeyLevel } from "../../lib/cloud-cp";
 import { formatRelativeTime } from "../../lib/usage-format";
@@ -37,11 +37,12 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 	const { client, ready, baseUrl, userId } = useCloudCp();
 	const orgId = useCloudOrg().org?.id ?? "";
 	const queryClient = useQueryClient();
-	const keys = useQuery({
+	const keyList = queryOptions({
 		queryKey: [...serviceKeysQueryKey, baseUrl, userId, orgId],
 		enabled: ready && orgId !== "",
 		queryFn: () => client.listServiceKeys(orgId),
 	});
+	const keys = useQuery(keyList);
 	const identity = `${baseUrl}|${userId}|${orgId}`;
 	const [editing, setEditing] = useState<{ key: CloudCpServiceKey; identity: string; trigger: HTMLButtonElement } | null>(null);
 	const [creatingFor, setCreatingFor] = useState<string | null>(null);
@@ -68,7 +69,12 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 	const now = new Date();
 	const date = new Intl.DateTimeFormat(i18n.language, { day: "numeric", month: "short", year: "numeric" });
 	const live = (keys.data?.keys ?? []).filter((key) => !key.revokedAt);
-	const computers = keys.data?.computers;
+	const computers = keys.data?.computers?.map((computer, _, linked) => ({
+		...computer,
+		name: linked.some((other) => other.id !== computer.id && other.name === computer.name)
+			? `${computer.name} (${computer.id})`
+			: computer.name,
+	}));
 	const listFormat = new Intl.ListFormat(i18n.language, { type: "unit" });
 	const describe = (key: CloudCpServiceKey) => [
 		t(`settings.apiKeys.level.${key.level}`),
@@ -149,7 +155,15 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 					computers={computers}
 					orgId={orgId}
 					onClose={() => setEditing((current) => current === editing ? null : current)}
-					onSaved={() => void refresh()}
+					onSaved={async (computerIds) => {
+						const query = { queryKey: keyList.queryKey, exact: true };
+						await queryClient.cancelQueries(query);
+						queryClient.setQueryData(keyList.queryKey, (data) => data && {
+							...data,
+							keys: data.keys.map((key) => key.id === editing.key.id ? { ...key, computerIds } : key),
+						});
+						void queryClient.invalidateQueries(query);
+					}}
 					trigger={editing.trigger}
 				/>
 			) : null}
@@ -180,7 +194,7 @@ function EditKeyComputersDialog({
 	computers: CloudCpServiceKeyComputer[];
 	orgId: string;
 	onClose: () => void;
-	onSaved: () => void;
+	onSaved: (computerIds: string[]) => Promise<void>;
 	trigger: HTMLButtonElement;
 }) {
 	const { t } = useTranslation();
@@ -199,7 +213,7 @@ function EditKeyComputersDialog({
 		setError("");
 		try {
 			await client.setServiceKeyComputers(orgId, apiKey.id, { computerIds: selectedIds });
-			onSaved();
+			await onSaved(selectedIds);
 			onClose();
 		} catch (caught) {
 			setError(caught instanceof Error ? caught.message : t("settings.apiKeys.computersSaveFailed"));

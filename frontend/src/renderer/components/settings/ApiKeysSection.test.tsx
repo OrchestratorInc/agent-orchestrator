@@ -116,6 +116,64 @@ describe("ApiKeysSection", () => {
 		expect(mocks.setServiceKeyComputers).toHaveBeenCalledWith("org-1", "k1", { computerIds: computers.slice(1).map((computer) => computer.id) });
 	});
 
+	it("keeps a saved removal when Edit reopens before the list refresh", async () => {
+		const user = userEvent.setup();
+		const computers = [
+			{ id: "h_air", name: "Air", fixedAddress: true },
+			{ id: "h_office", name: "Office VM", fixedAddress: true },
+		];
+		type KeysResponse = { keys: CloudCpServiceKey[]; computers: typeof computers };
+		let finishRefresh: (response: KeysResponse) => void = () => {};
+		const refresh = new Promise<KeysResponse>((resolve) => { finishRefresh = resolve; });
+		mocks.listServiceKeys
+			.mockResolvedValue({ keys: [key({ computerIds: ["h_office"] })], computers })
+			.mockResolvedValueOnce({ keys: [key({ computerIds: ["h_air"] })], computers })
+			.mockReturnValueOnce(refresh);
+		mocks.setServiceKeyComputers.mockResolvedValue(undefined);
+		renderSection();
+
+		const edit = await screen.findByRole("button", { name: "Edit computers for CI deploys" });
+		await user.click(edit);
+		await user.click(screen.getByRole("checkbox", { name: "Air" }));
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(mocks.setServiceKeyComputers).toHaveBeenLastCalledWith("org-1", "k1", { computerIds: [] });
+		expect(mocks.listServiceKeys).toHaveBeenCalledTimes(2);
+
+		await user.click(edit);
+		expect(screen.getByRole("checkbox", { name: "Air" })).not.toBeChecked();
+		finishRefresh({ keys: [key({ computerIds: [] })], computers });
+		await user.click(screen.getByRole("checkbox", { name: "Office VM" }));
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(mocks.setServiceKeyComputers).toHaveBeenLastCalledWith("org-1", "k1", { computerIds: ["h_office"] });
+	});
+
+	it("distinguishes same-name computers in the picker and saved row", async () => {
+		const user = userEvent.setup();
+		const computers = [
+			{ id: "h_left", name: "Mac mini", fixedAddress: true },
+			{ id: "h_right", name: "Mac mini", fixedAddress: true },
+		];
+		mocks.listServiceKeys
+			.mockResolvedValue({ keys: [key({ computerIds: ["h_right"] })], computers })
+			.mockResolvedValueOnce({ keys: [key({ computerIds: ["h_left"] })], computers });
+		mocks.setServiceKeyComputers.mockResolvedValue(undefined);
+		renderSection();
+
+		const row = await screen.findByTestId("api-key");
+		expect(row).toHaveTextContent("Computers: Mac mini (h_left)");
+		await user.click(screen.getByRole("button", { name: "Edit computers for CI deploys" }));
+		const left = screen.getByRole("checkbox", { name: "Mac mini (h_left)" });
+		const right = screen.getByRole("checkbox", { name: "Mac mini (h_right)" });
+		expect(left).toBeChecked();
+		expect(right).not.toBeChecked();
+		await user.click(left);
+		await user.click(right);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(mocks.setServiceKeyComputers).toHaveBeenLastCalledWith("org-1", "k1", { computerIds: ["h_right"] });
+		await waitFor(() => expect(row).toHaveTextContent("Computers: Mac mini (h_right)"));
+	});
+
 	it("makes an operate key for 30 days by default and shows its secret once", async () => {
 		const user = userEvent.setup();
 		mocks.listServiceKeys.mockResolvedValue({ keys: [] });
