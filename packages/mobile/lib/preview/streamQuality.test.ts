@@ -25,10 +25,10 @@ describe("stream quality", () => {
 		expect(q).toEqual({ quality: 40, maxFps: 5 });
 	});
 
-	it("keeps the frame rate of a host that applies only JPEG quality", () => {
+	it("lowers quality further, not the frame rate, on a host that applies only JPEG quality", () => {
 		let q = initialStreamQuality("cellular");
 		for (let i = 0; i < 5; i++) q = adjustStreamQuality(q, 400, "cellular", { fps: false });
-		expect(q).toEqual({ quality: 40, maxFps: 15 });
+		expect(q).toEqual({ quality: 20, maxFps: 15 });
 		for (let i = 0; i < 5; i++) q = adjustStreamQuality(q, 10, "cellular", { fps: false });
 		expect(q).toEqual({ quality: 60, maxFps: 15 });
 	});

@@ -22,6 +22,9 @@ const CEILING: Record<StreamLink, StreamQuality> = {
 // cannot carry (a LAN at q70 measured ~5.8 MB/s on a constantly repainting page).
 const BUDGET_KBPS: Record<StreamLink, number> = { cellular: 150, wifi: 6_000, unknown: 1_500 };
 const MIN_QUALITY = 40;
+// A host that can't lower its frame rate (the Cloud viewer, which takes 10-100)
+// has only quality left to give: it goes lower than a desktop's floor.
+const MIN_QUALITY_WITHOUT_FPS = 20;
 const MIN_FPS = 5;
 
 /** expo-network's NetworkStateType, as the stream sees it. */
@@ -39,14 +42,15 @@ export function initialStreamQuality(link: StreamLink): StreamQuality {
  * The next quality for a stream using `kbps` on `link`; the same object when
  * nothing changes. A host that applies only JPEG quality (`fps: false`) keeps
  * its frame rate: stepping a cap it ignores would end at the floor with the
- * stream still over budget.
+ * stream still over budget. It lowers quality further instead.
  */
 export function adjustStreamQuality(current: StreamQuality, kbps: number, link: StreamLink, { fps = true }: { fps?: boolean } = {}): StreamQuality {
 	const ceiling = CEILING[link];
 	const budget = BUDGET_KBPS[link];
 	let { quality, maxFps } = current;
 	if (kbps > budget) {
-		if (quality > MIN_QUALITY) quality = Math.max(MIN_QUALITY, quality - 10);
+		const floor = fps ? MIN_QUALITY : MIN_QUALITY_WITHOUT_FPS;
+		if (quality > floor) quality = Math.max(floor, quality - 10);
 		else if (fps) maxFps = Math.max(MIN_FPS, maxFps - 5);
 	} else if (kbps < budget / 2) {
 		if (fps && maxFps < ceiling.maxFps) maxFps = Math.min(ceiling.maxFps, maxFps + 5);

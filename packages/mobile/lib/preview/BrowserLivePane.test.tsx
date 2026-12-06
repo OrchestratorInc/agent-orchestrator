@@ -883,7 +883,7 @@ describe("transport contract", () => {
 				fake.record.handlers!.onState(page);
 			});
 			// Over cellular's budget for several intervals.
-			for (let round = 0; round < 3; round++) {
+			for (let round = 0; round < 5; round++) {
 				await act(async () => {
 					vi.advanceTimersByTime(1_500);
 					for (let i = 0; i < 4; i++) fake.record.handlers!.onFrame({ sequence: BigInt(round * 4 + i + 1), capturedAtMs: 1n, width: 1280, height: 800, jpeg: new Uint8Array(102_400).fill(i).buffer });
@@ -891,7 +891,8 @@ describe("transport contract", () => {
 				});
 			}
 			const sent = fake.record.sent.filter((command) => (command as { type: string }).type === "quality").map((command) => (command as { payload: unknown }).payload);
-			expect(sent.at(-1)).toEqual({ quality: 40, maxFps: 15 });
+			// Quality goes below the desktop's floor instead.
+			expect(sent.at(-1)).toEqual({ quality: 20, maxFps: 15 });
 			expect(sent.every((payload) => (payload as { maxFps: number }).maxFps === 15)).toBe(true);
 		} finally {
 			vi.useRealTimers();
