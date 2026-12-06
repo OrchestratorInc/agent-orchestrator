@@ -86,10 +86,10 @@ export function clampToFrame(zoom: FrameZoom, size: FrameSize, frame: FrameRect)
 	const axis = (offset: number, centre: number, start: number, length: number, pane: number) => {
 		const from = centre + zoom.scale * (start - centre);
 		const to = centre + zoom.scale * (start + length - centre);
-		// Bounds on the offset: the frame's edges against the pane's.
-		const low = to - from >= pane ? pane - to : -from;
-		const high = to - from >= pane ? -from : pane - to;
-		return Math.min(high, Math.max(low, offset));
+		// Wider than the pane: its edges may not come inside the pane's. Narrower:
+		// centred, so it never drifts and a drag along that axis scrolls the page.
+		if (to - from < pane) return pane / 2 - (from + to) / 2;
+		return Math.min(-from, Math.max(pane - to, offset));
 	};
 	return {
 		scale: zoom.scale,
@@ -106,24 +106,33 @@ export function clampToFrame(zoom: FrameZoom, size: FrameSize, frame: FrameRect)
  */
 export function panZoom(zoom: FrameZoom, dx: number, dy: number, size: FrameSize, frame: FrameRect): { zoom: FrameZoom; restX: number; restY: number } {
 	"worklet";
-	if (zoom.scale <= 1) return { zoom, restX: dx, restY: dy };
-	const next = clampToFrame({ scale: zoom.scale, x: zoom.x + dx, y: zoom.y + dy }, size, frame);
-	return { zoom: next, restX: dx - (next.x - zoom.x), restY: dy - (next.y - zoom.y) };
+	// Measured from where the image may be, so a bounds correction is never
+	// mistaken for movement and turned into a scroll the person didn't make.
+	const base = boundToImage(zoom, size, frame);
+	if (base.scale <= 1) return { zoom: base, restX: dx, restY: dy };
+	const next = boundToImage({ scale: base.scale, x: base.x + dx, y: base.y + dy }, size, frame);
+	const movedX = next.x - base.x, movedY = next.y - base.y;
+	return { zoom: next, restX: dx - movedX, restY: dy - movedY };
 }
 
 /**
  * Keeps a tapped field visible when the keyboard opens: moves a zoomed view up
  * until the tap point (in unzoomed viewport points) sits `margin` above the
- * keyboard. A fitted page shows whole and is not moved.
+ * keyboard. The view stays on the image, so what it can't move is returned as
+ * `restY`, a drag for the page itself to scroll. A fitted page shows whole and
+ * is not moved.
  */
-export function liftAboveKeyboard(zoom: FrameZoom, point: FramePoint, size: FrameSize, keyboardHeight: number, margin: number): FrameZoom {
+export function liftAboveKeyboard(zoom: FrameZoom, point: FramePoint, size: FrameSize, keyboardHeight: number, margin: number, frame: FrameRect): { zoom: FrameZoom; restY: number } {
 	"worklet";
-	if (zoom.scale <= 1 || keyboardHeight <= 0) return zoom;
+	const base = boundToImage(zoom, size, frame);
+	if (base.scale <= 1 || keyboardHeight <= 0) return { zoom: base, restY: 0 };
 	const centreY = size.height / 2;
-	const drawnY = centreY + zoom.y + zoom.scale * (point.y - centreY);
+	const drawnY = centreY + base.y + base.scale * (point.y - centreY);
 	const limit = size.height - keyboardHeight - margin;
-	if (drawnY <= limit) return zoom;
-	return clampZoom({ ...zoom, y: zoom.y - (drawnY - limit) }, size);
+	if (drawnY <= limit) return { zoom: base, restY: 0 };
+	const lift = drawnY - limit;
+	const next = boundToImage({ ...base, y: base.y - lift }, size, frame);
+	return { zoom: next, restY: -(lift - (base.y - next.y)) };
 }
 
 /**
@@ -131,14 +140,36 @@ export function liftAboveKeyboard(zoom: FrameZoom, point: FramePoint, size: Fram
  * navigation, a sign-in or search field) in the pane's top-left, readable
  * without a gesture. `frame` is the fitted frame in unzoomed pane points.
  */
-export function readingTopLeft(size: FrameSize, frame: { left: number; top: number; width: number; height: number }, reading: number): FrameZoom {
+export function readingTopLeft(size: FrameSize, frame: FrameRect, reading: number): FrameZoom {
 	"worklet";
 	if (reading < FRAME_ZOOM_SNAP) return unzoomed;
 	const centreX = size.width / 2;
 	const centreY = size.height / 2;
-	return clampZoom({
+	return boundToImage({
 		scale: reading,
 		x: reading * (centreX - frame.left) - centreX,
 		y: reading * (centreY - frame.top) - centreY,
-	}, size);
+	}, size, frame);
+}
+
+/**
+ * The one rule every gesture ends with: the transform stays on the fitted
+ * image. At fit (scale 1 or less) the page shows whole and centred.
+ */
+export function boundToImage(zoom: FrameZoom, size: FrameSize, frame: FrameRect): FrameZoom {
+	"worklet";
+	if (zoom.scale <= 1) return unzoomed;
+	return clampToFrame(zoom, size, frame);
+}
+
+/** A pinch's transform, held to the image. */
+export function pinchTo(start: FrameZoom, startFocal: FramePoint, focal: FramePoint, pinchScale: number, size: FrameSize, frame: FrameRect): FrameZoom {
+	"worklet";
+	return boundToImage(pinchZoom(start, startFocal, focal, pinchScale, size), size, frame);
+}
+
+/** Double-tap: reading zoom at the tap, or back to fit, held to the image. */
+export function doubleTapTo(zoom: FrameZoom, point: FramePoint, size: FrameSize, frame: FrameRect, reading: number): FrameZoom {
+	"worklet";
+	return boundToImage(toggleZoom(zoom, point, size, reading), size, frame);
 }

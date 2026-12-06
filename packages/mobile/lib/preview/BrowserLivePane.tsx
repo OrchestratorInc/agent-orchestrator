@@ -20,7 +20,7 @@ import { Button, EmptyState } from "../ui";
 import { useReducedMotion } from "../useReducedMotion";
 import { useToast } from "../useToast";
 import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, type BrowserControls, type BrowserTab } from "./browserControls";
-import { clampToFrame, FRAME_ZOOM_SNAP, liftAboveKeyboard, panZoom, pinchZoom, readingTopLeft, readingZoom, toggleZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
+import { boundToImage, doubleTapTo, FRAME_ZOOM_SNAP, liftAboveKeyboard, panZoom, pinchTo, readingTopLeft, readingZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
 
@@ -325,7 +325,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	useEffect(() => {
 		readingScale.value = readingZoom(viewportSize, { width: frameRect.width, height: frameRect.height });
 		frameBox.value = { left: frameRect.left, top: frameRect.top, width: frameRect.width, height: frameRect.height };
-	}, [frameBox, frameRect.height, frameRect.left, frameRect.top, frameRect.width, readingScale, viewportSize]);
+		// A new pane or frame size: the view stays on the image.
+		const held = boundToImage({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, viewportSize, frameBox.value);
+		zoomScale.value = held.scale;
+		zoomX.value = held.x;
+		zoomY.value = held.y;
+	}, [frameBox, frameRect.height, frameRect.left, frameRect.top, frameRect.width, readingScale, viewportSize, zoomScale, zoomX, zoomY]);
 	// Another session's page, or a new page in this one, starts whole.
 	const pageURL = page?.url;
 	useEffect(() => {
@@ -351,11 +356,13 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	// that spot stays in sight above it.
 	useEffect(() => {
 		const subscription = Keyboard.addListener("keyboardDidShow", (event) => {
-			const next = liftAboveKeyboard({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, lastTap.value, viewport.value, event.endCoordinates.height, space.lg);
-			zoomY.value = next.y;
+			const lifted = liftAboveKeyboard({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, lastTap.value, viewport.value, event.endCoordinates.height, space.lg, frameBox.value);
+			zoomY.value = lifted.zoom.y;
+			// What the view can't move without leaving the image, the page scrolls.
+			if (lifted.restY !== 0) scrollBy(0, lifted.restY, zoomScale.value);
 		});
 		return () => subscription.remove();
-	}, [lastTap, viewport, zoomScale, zoomX, zoomY]);
+	}, [frameBox, lastTap, scrollBy, viewport, zoomScale, zoomX, zoomY]);
 
 	// One finger taps (a click on the page) or drags (pans a zoomed page, else
 	// scrolls it); two taps zoom to read and back; two fingers pinch to magnify
@@ -399,8 +406,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			.maxDistance(DRAG_SLOP * 3)
 			.onEnd((event, success) => {
 				if (!success) return;
-				const toggled = toggleZoom({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, { x: event.x, y: event.y }, viewport.value, readingScale.value);
-				const next = toggled.scale > 1 ? clampToFrame(toggled, viewport.value, frameBox.value) : toggled;
+				const next = doubleTapTo({ scale: zoomScale.value, x: zoomX.value, y: zoomY.value }, { x: event.x, y: event.y }, viewport.value, frameBox.value, readingScale.value);
 				zoomScale.value = reduceMotion ? next.scale : withTiming(next.scale, { duration: duration.base });
 				zoomX.value = reduceMotion ? next.x : withTiming(next.x, { duration: duration.base });
 				zoomY.value = reduceMotion ? next.y : withTiming(next.y, { duration: duration.base });
@@ -412,7 +418,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				pinchFocal.value = { x: event.focalX, y: event.focalY };
 			})
 			.onUpdate((event) => {
-				const next = pinchZoom(pinchFrom.value, pinchFocal.value, { x: event.focalX, y: event.focalY }, event.scale, viewport.value);
+				const next = pinchTo(pinchFrom.value, pinchFocal.value, { x: event.focalX, y: event.focalY }, event.scale, viewport.value, frameBox.value);
 				zoomScale.value = next.scale;
 				zoomX.value = next.x;
 				zoomY.value = next.y;

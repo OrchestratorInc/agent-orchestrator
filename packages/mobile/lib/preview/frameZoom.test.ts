@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampZoom, liftAboveKeyboard, readingTopLeft, MAX_FRAME_ZOOM, panZoom, pinchZoom, readingZoom, toggleZoom, unzoomed, unzoomPoint } from "./frameZoom";
+import { boundToImage, clampZoom, doubleTapTo, liftAboveKeyboard, pinchTo, readingTopLeft, MAX_FRAME_ZOOM, panZoom, pinchZoom, readingZoom, toggleZoom, unzoomed, unzoomPoint } from "./frameZoom";
 
 const size = { width: 400, height: 600 };
 
@@ -82,9 +82,17 @@ describe("reading the page on a phone", () => {
 	it("lifts a tapped field above the keyboard while zoomed, and leaves a fitted page alone", () => {
 		const zoom = { scale: 2.8, x: 0, y: 0 };
 		// The field was tapped at viewport y 500, drawn at 350 + 2.8 × 150 = 770 at this zoom.
-		const lifted = liftAboveKeyboard(zoom, { x: 200, y: 500 }, pane, 300, 16);
+		// A page filling the pane, so the lift has room within the image.
+		const whole = { left: 0, top: 0, width: 400, height: 700 };
+		const lifted = liftAboveKeyboard(zoom, { x: 200, y: 500 }, pane, 300, 16, whole).zoom;
 		expect(350 + lifted.y + 2.8 * (500 - 350)).toBeLessThanOrEqual(700 - 300 - 16 + 0.001);
-		expect(liftAboveKeyboard(unzoomed, { x: 200, y: 500 }, pane, 300, 16)).toEqual(unzoomed);
+		expect(liftAboveKeyboard(unzoomed, { x: 200, y: 500 }, pane, 300, 16, whole)).toEqual({ zoom: unzoomed, restY: 0 });
+		// A page filling the height can't move up without showing the letterbox: the page scrolls instead.
+		const strip = { left: 0, top: 225, width: 400, height: 250 };
+		const reading = readingTopLeft(pane, strip, 2.8);
+		const scrolled = liftAboveKeyboard(reading, { x: 200, y: 400 }, pane, 300, 16, strip);
+		expect(scrolled.zoom).toEqual(reading);
+		expect(scrolled.restY).toBeLessThan(0);
 	});
 });
 
@@ -130,5 +138,78 @@ describe("opening a page", () => {
 
 	it("a page that already fills the pane opens at fit", () => {
 		expect(readingTopLeft({ width: 400, height: 700 }, { left: 0, top: 0, width: 400, height: 700 }, 1)).toEqual(unzoomed);
+	});
+});
+
+describe("zoom and pan under any sequence of gestures", () => {
+	function random(seed: number) {
+		let state = seed >>> 0;
+		return () => { state = (state * 1664525 + 1013904223) >>> 0; return state / 2 ** 32; };
+	}
+	// The pane's fitted frame for a 1280×800 page, as containBrowserFrame lays it out.
+	const fitted = (size: { width: number; height: number }) => {
+		const scale = Math.min(size.width / 1280, size.height / 800);
+		const width = 1280 * scale, height = 800 * scale;
+		return { left: (size.width - width) / 2, top: (size.height - height) / 2, width, height };
+	};
+	const PANES = [{ width: 400, height: 700 }, { width: 390, height: 600 }, { width: 700, height: 400 }, { width: 1024, height: 700 }];
+	const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+	// Checked from the image's drawn edges, not with the code under test: an
+	// axis the image overfills is covered edge to edge; a narrower one is centred.
+	const inBounds = (zoom: { scale: number; x: number; y: number }, size: { width: number; height: number }, frame: ReturnType<typeof fitted>) => {
+		const axis = (offset: number, centre: number, start: number, length: number, pane: number) => {
+			const from = centre + offset + zoom.scale * (start - centre);
+			const to = centre + offset + zoom.scale * (start + length - centre);
+			return to - from >= pane - 1e-6 ? from <= 1e-6 && to >= pane - 1e-6 : near((from + to) / 2, pane / 2);
+		};
+		return zoom.scale >= 1 - 1e-9
+			&& axis(zoom.x, size.width / 2, frame.left, frame.width, size.width)
+			&& axis(zoom.y, size.height / 2, frame.top, frame.height, size.height);
+	};
+
+	it("keeps the transform on the image, and scrolls only by drag the image can't absorb, on the drag's own axes (2000 seeds)", () => {
+		for (let seed = 1; seed <= 2000; seed++) {
+			const next = random(seed);
+			let size = PANES[Math.floor(next() * PANES.length)];
+			let frame = fitted(size);
+			let zoom = readingTopLeft(size, frame, readingZoom(size, frame));
+			for (let i = 0; i < 30; i++) {
+				const roll = next();
+				const point = () => ({ x: next() * size.width, y: next() * size.height });
+				const where = `seed ${seed}, step ${i}, roll ${roll.toFixed(3)}, zoom ${JSON.stringify(zoom)}`;
+				if (roll < 0.3) {
+					zoom = pinchTo(zoom, point(), point(), 0.5 + next() * 2.5, size, frame);
+				} else if (roll < 0.7) {
+					const axis = next();
+					const dx = axis < 0.33 ? 0 : (next() - 0.5) * 800;
+					const dy = axis > 0.66 ? 0 : (next() - 0.5) * 800;
+					// The pane may just have resized: the transform can be off the image
+					// until something bounds it. A pan must not turn that into scroll.
+					const stale = next() < 0.2;
+					if (stale) { size = PANES[Math.floor(next() * PANES.length)]; frame = fitted(size); }
+					const from = boundToImage(zoom, size, frame);
+					const moved = panZoom(zoom, dx, dy, size, frame);
+					// (b) Movement plus scroll is exactly the drag, never a bounds correction.
+					expect(near(moved.zoom.x - from.x + moved.restX, dx), where).toBe(true);
+					expect(near(moved.zoom.y - from.y + moved.restY, dy), where).toBe(true);
+					// (c) No scroll on an axis the drag didn't move.
+					if (dx === 0) expect(near(moved.restX, 0), where).toBe(true);
+					if (dy === 0) expect(near(moved.restY, 0), where).toBe(true);
+					zoom = moved.zoom;
+				} else if (roll < 0.8) {
+					zoom = doubleTapTo(zoom, point(), size, frame, readingZoom(size, frame));
+				} else if (roll < 0.88) {
+					size = PANES[Math.floor(next() * PANES.length)];
+					frame = fitted(size);
+					zoom = boundToImage(zoom, size, frame);
+				} else if (roll < 0.94) {
+					zoom = readingTopLeft(size, frame, readingZoom(size, frame));
+				} else {
+					zoom = liftAboveKeyboard(zoom, point(), size, next() * size.height * 0.6, 16, frame).zoom;
+				}
+				// (a) Every gesture leaves the transform on the image.
+				expect(inBounds(zoom, size, frame), where).toBe(true);
+			}
+		}
 	});
 });

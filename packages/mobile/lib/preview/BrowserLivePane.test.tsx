@@ -504,13 +504,13 @@ describe("live browser gestures", () => {
 			gesture("pinch").onUpdate({ focalX: 195, focalY: 300, scale: 2 });
 			gesture("pinch").onEnd();
 		});
-		// Zoomed, a drag pans the view instead of scrolling the page.
+		// At 2x this page is still shorter than the pane, so it stays centred: an
+		// up-drag scrolls the page instead of moving the image into the letterbox.
 		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -30 }));
-		expect(sent()).toEqual([]);
+		expect(sent()[0]).toEqual({ type: "input", payload: { kind: "wheel", deltaX: 0, deltaY: -30 / (fitted * 2) } });
+		client().sent.length = 0;
 		await act(async () => gesture("tap").onEnd({ x: 195 + 97.5, y: 300 }, true));
-		// The tap maps through the zoom and the pan: 30 pt up at 2x is 15 pt on the page.
-		expect(sent()[0]).toMatchObject({ type: "input", payload: { kind: "pointer", phase: "down", x: 0.625, button: "left" } });
-		expect((sent()[0] as { payload: { y: number } }).payload.y).toBeCloseTo((315 - 178.125) / 243.75);
+		expect(sent()[0]).toEqual({ type: "input", payload: { kind: "pointer", phase: "down", x: 0.625, y: 0.5, button: "left" } });
 	});
 });
 
@@ -580,11 +580,13 @@ describe("reading a desktop page on the phone", () => {
 		await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
 		await act(async () => gesture("tap").onEnd({ x: 195, y: 400 }, true));
 		const before = sent().at(-1);
-		await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
 		client().sent.length = 0;
-		// The same page point now sits higher: tapping where it was lands lower on the page.
-		await act(async () => gesture("tap").onEnd({ x: 195, y: 400 }, true));
-		expect((sent()[0] as { payload: { y: number } }).payload.y).toBeGreaterThan((before as { payload: { y: number } }).payload.y);
+		await act(async () => fixtures.keyboard.keyboardDidShow?.({ endCoordinates: { height: 300 } }));
+		// The image already fills the pane's height, so the page scrolls the field up instead.
+		const wheel = sent().find((command) => (command as { payload: { kind: string } }).payload.kind === "wheel") as { payload: { deltaY: number } } | undefined;
+		// The same direction as a finger dragging the page up.
+		expect(wheel?.payload.deltaY).toBeLessThan(0);
+		void before;
 	});
 });
 
