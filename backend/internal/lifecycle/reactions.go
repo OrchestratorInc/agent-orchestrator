@@ -544,6 +544,11 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 		return nil
 	}
 	key := mergeConflictKey(prURL)
+	// The PR follow-up sweep's resume budget for the head goes with the
+	// conflict: one that comes back gets a fresh one.
+	if !m.followUpResumes.empty() {
+		m.followUpResumes.forgetHead(m.prHead(ctx, prURL))
+	}
 	defer m.react.lockKey(key)()
 	m.react.mu.Lock()
 	defer m.react.mu.Unlock()
@@ -556,7 +561,10 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 	}
 	_, seen := m.react.seen[key]
 	_, attempted := m.react.attempts[key]
-	if !seen && !attempted && !m.react.pendingRearm[prURL] {
+	// The follow-up sweep may have given up on a conflict it never got to
+	// raise (the agent would not stay up); that record goes with it too.
+	_, followedUp := m.react.followUps[key]
+	if !seen && !attempted && !followedUp && !m.react.pendingRearm[prURL] {
 		// Nothing is armed and no earlier re-arm is still owed a durable write,
 		// so skip the store write: a steadily mergeable PR must not re-persist
 		// an unchanged payload on every poll.
@@ -1183,6 +1191,13 @@ func (m *Manager) sendOnce(ctx context.Context, id domain.SessionID, prURL, key,
 		return sendOnceAccounted, nil
 	}
 	defer m.react.lockKey(key)()
+	// A conflict nudge built from an older read of the PR (the sweep's) must
+	// not replace the record of the head the PR is on now.
+	if key == mergeConflictKey(prURL) && prURL != "" {
+		if head := m.prHead(ctx, prURL); head != "" && sig != mergeConflictSignature(domain.MergeConflicting, head) {
+			return sendOnceAccounted, nil
+		}
+	}
 	due, attempts, err := m.nudgeDue(ctx, prURL, key, sig, maxAttempts)
 	if err != nil {
 		return sendOnceAccounted, err
