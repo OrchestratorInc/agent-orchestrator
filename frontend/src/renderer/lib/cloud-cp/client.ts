@@ -66,6 +66,8 @@ import type { CloudCpCreditLedger,
 	CloudCpBillingInterval,
 	CloudCpBillingLinkResponse,
 	CloudCpBillingSummary,
+	CloudCpBrowserProfileStatus,
+	CloudCpBrowserProfileWiped,
 	CloudCpPublicFreeCloud,
 	CloudCpPutOrgCoderConfigRequest,
 	CloudCpProjectDeletedResponse,
@@ -454,6 +456,10 @@ export interface CloudCpClient {
 	getOrgCoderConfig(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpOrgCoderConfigResponse>;
 	/** The org's plan, its limits, and usage against them. */
 	getBilling(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBillingSummary>;
+	/** Whether the caller has saved Cloud browser sign-ins in the org (`/me` browserProfiles). */
+	getMyBrowserProfile(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBrowserProfileStatus>;
+	/** Wipes the caller's saved Cloud browser sign-ins in the org: the next session starts signed out. */
+	wipeMyBrowserProfile(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpBrowserProfileWiped>;
 	/** The account's usage credits and its ledger (404 CREDITS_DISABLED on a control plane without credits). */
 	getCredits(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpCreditLedger>;
 	/** A Stripe Checkout URL that buys `credits` whole credits at the current price. */
@@ -1374,6 +1380,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		getOrgCoderConfig: (orgId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/coder-config`, { signal: o?.signal }),
 		getBilling: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing`, { signal: o?.signal }),
+		getMyBrowserProfile: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/browser-profile`, { signal: o?.signal }),
+		wipeMyBrowserProfile: (orgId, o) => requestJson("DELETE", `/orgs/${seg(orgId)}/browser-profile`, { signal: o?.signal }),
 		getCredits: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/billing/credits`, { signal: o?.signal }),
 		createCreditCheckout: (orgId, credits, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/billing/credits/checkout`, { body: { credits }, signal: o?.signal }),

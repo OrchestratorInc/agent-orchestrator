@@ -9,6 +9,7 @@ import { cloudProjectsQueryKey, cloudSessionsQueryKey } from "../hooks/useWorksp
 import { providerConnectionsQueryKey } from "../hooks/useProviderConnections";
 import { CloudLocalSignInDialog } from "./CloudLocalSignInDialog";
 import { clearCloudChatCaches } from "../lib/cloud-chat-history";
+import { cloudBrowserProfileQueryKey } from "../hooks/useCloudBrowserProfile";
 
 // Mounted once at the app root. Clears cached cloud data on sign-out and renders
 // the local sign-in dialog. Signing in never prompts for a harness login: that
@@ -29,6 +30,7 @@ export function CloudOnboardingGate() {
 		queryClient.removeQueries({ queryKey: cloudMeQueryKey });
 		queryClient.removeQueries({ queryKey: cloudBillingQueryKey });
 		queryClient.removeQueries({ queryKey: providerConnectionsQueryKey });
+		queryClient.removeQueries({ queryKey: cloudBrowserProfileQueryKey });
 		// A chat's events (kept an hour after it closes) and what they hold of
 		// its history: the next account must read its own, which the control
 		// plane may serve differently (a guest gets Setup output stripped).
