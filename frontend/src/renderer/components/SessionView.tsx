@@ -2929,8 +2929,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[handleOpenArtifact, hostId, queryClient, refreshWorkspaces, session?.artifactFiles, sessionId],
 	);
 
-	const activeSessionKeyRef = useRef(`${hostId ?? ""}:${sessionId}`);
-	activeSessionKeyRef.current = `${hostId ?? ""}:${sessionId}`;
+	const activeSessionKeyRef = useRef<string | null>(null);
+	useLayoutEffect(() => {
+		activeSessionKeyRef.current = `${hostId ?? ""}:${sessionId}`;
+		return () => {
+			activeSessionKeyRef.current = null;
+		};
+	}, [hostId, sessionId]);
 
 	// Only links and review actions call these, never a render: a permanent
 	// identity keeps the memoized inspector and chat links from redrawing each

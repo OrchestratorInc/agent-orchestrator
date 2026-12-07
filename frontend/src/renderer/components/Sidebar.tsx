@@ -1091,13 +1091,13 @@ export const Sidebar = memo(function Sidebar({
 						return;
 					}
 					projectDragGeometryRef.current = null;
-					projectDropTargetRef.current = null;
+					clearProjectDropIndicator();
 				});
 				observer.observe(menu);
 				projectDragObserverRef.current = observer;
 			}
 		}
-	}, [captureProjectDragGeometry, projectIds]);
+	}, [captureProjectDragGeometry, clearProjectDropIndicator, projectIds]);
 
 	const handleProjectDragEnd = useCallback(() => {
 		const projectId = draggingProjectIdRef.current;
@@ -1115,11 +1115,12 @@ export const Sidebar = memo(function Sidebar({
 		clearProjectDropIndicator();
 	}, [clearProjectDropIndicator, projectDragClickGuard]);
 
+	const projectIdsKey = projectIds.join("\u0000");
 	useEffect(() => {
 		if (!draggingProjectIdRef.current) return;
 		projectDragGeometryRef.current = null;
-		projectDropTargetRef.current = null;
-	}, [projectIds]);
+		clearProjectDropIndicator();
+	}, [clearProjectDropIndicator, projectIdsKey]);
 
 	useEffect(() => () => {
 		projectDragObserverRef.current?.disconnect();
@@ -1196,8 +1197,26 @@ export const Sidebar = memo(function Sidebar({
 
 	const handleProjectDrop = useCallback((event: ReactDragEvent<HTMLElement>) => {
 		const activeId = draggingProjectIdRef.current;
-		const target = projectDropTargetRef.current;
-		if (!activeId || !target) return;
+		if (!activeId) return;
+		const row = event.currentTarget;
+		const rowOverId = row.dataset.projectId;
+		const rect = row.getBoundingClientRect();
+		const target =
+			rowOverId && rowOverId !== activeId && rect.height > 0
+				? {
+						overId: rowOverId,
+						placement: (event.clientY <= rect.top + rect.height / 2 ? "before" : "after") as ProjectDropPlacement,
+					}
+				: projectDropTargetRef.current;
+		if (!target) {
+			handleProjectDragEnd();
+			return;
+		}
+		const pinned = useSidebarOrderStore.getState().pinnedProjectIds;
+		if (pinned.includes(activeId) !== pinned.includes(target.overId)) {
+			handleProjectDragEnd();
+			return;
+		}
 		event.preventDefault();
 		const next = reorderAtProjectBoundary(projectIds, activeId, target.overId, target.placement);
 		if (next) setProjectOrder(next);

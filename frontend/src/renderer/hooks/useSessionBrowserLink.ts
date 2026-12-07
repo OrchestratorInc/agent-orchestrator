@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { getApiBaseUrl } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
@@ -33,8 +33,13 @@ export function useSessionBrowserLink(
 	const active = session ? sessionIsActive(session) : false;
 	const hostId = session?.hostId;
 	const cloud = Boolean(session?.cloud);
-	const activeSessionKeyRef = useRef(`${hostId ?? ""}:${session?.id ?? ""}`);
-	activeSessionKeyRef.current = `${hostId ?? ""}:${session?.id ?? ""}`;
+	const activeSessionKeyRef = useRef<string | null>(null);
+	useLayoutEffect(() => {
+		activeSessionKeyRef.current = `${hostId ?? ""}:${session?.id ?? ""}`;
+		return () => {
+			activeSessionKeyRef.current = null;
+		};
+	}, [hostId, session?.id]);
 
 	return useCallback(
 		(uri: string) => {
