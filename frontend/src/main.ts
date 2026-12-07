@@ -272,6 +272,10 @@ import { vaultPlatformSupported } from "./main/browser-vault";
 import { createWindowComposition, type WindowComposition } from "./main/window-composition";
 import { captureWindowState, readWindowState, resolveRestoredWindowState, writeWindowState } from "./main/window-state";
 import { AgentBrowserRuntime } from "./main/agent-browser-runtime";
+import { PanelBrowserRuntime } from "@ao/browser-engine-optional/cdp";
+import type { BrowserAutomationRuntime } from "./main/browser-host/engine-contract";
+import { isBrowserEngineAvailable } from "./main/browser-host/repl-sessions";
+import { annotatePanelPng } from "./main/browser-panel-annotate";
 import { sameBrowserRuntimeIdentity, type BrowserRuntimeIdentity } from "./main/browser-runtime-identity";
 import { connectSupervisor, type SupervisorLinkHandle } from "./main/supervisor-link";
 import {
@@ -1248,14 +1252,20 @@ let cachedUiLocale = DEFAULT_UI_SETTINGS.locale;
 
 async function createWindowInternal(): Promise<void> {
 	await disposeAllBrowserViewHosts();
-	const agentBrowserRuntime = new AgentBrowserRuntime({
-		binaryPath: resolveAgentBrowserBinaryPath(),
-		// Agent Browser creates Unix sockets below each run root. Keep this base
-		// deliberately short so the namespace/session suffix stays below macOS's
-		// 103-byte sockaddr_un limit; all AO state remains under ~/.ao.
-		dataDir: path.join(os.homedir(), ".ao", ...(app.isPackaged ? ["br"] : ["dev", "br"])),
-		log: (message) => console.log(`AO: ${message}`),
-	});
+	const agentBrowserRuntime: BrowserAutomationRuntime =
+		!isBrowserEngineAvailable() || process.env.AO_BROWSER_ENGINE === "legacy"
+			? new AgentBrowserRuntime({
+					binaryPath: resolveAgentBrowserBinaryPath(),
+					// Agent Browser creates Unix sockets below each run root. Keep this base
+					// deliberately short so the namespace/session suffix stays below macOS's
+					// 103-byte sockaddr_un limit; all AO state remains under ~/.ao.
+					dataDir: path.join(os.homedir(), ".ao", ...(app.isPackaged ? ["br"] : ["dev", "br"])),
+					log: (message) => console.log(`AO: ${message}`),
+				})
+			: new PanelBrowserRuntime({
+					log: (message) => console.log(`AO: ${message}`),
+					annotatePng: annotatePanelPng,
+				});
 	// Stale socket/dir scavenging runs in the background; run() awaits it if still in flight.
 	void agentBrowserRuntime.prepare().catch((error: unknown) => {
 		if (!browserQuitRequested) console.warn("AO: browser runtime cleanup failed:", error);
@@ -2269,7 +2279,7 @@ function establishBrowserRuntimeLink(): void {
 	if (browserRuntimeLink) dropBrowserRuntimeLink();
 	browserRuntimeLink = connectBrowserRuntime(address, {
 		token,
-		execute: (command, signal) => {
+		execute: (command, signal, context) => {
 			if (command.action === REMOTE_APP_UPDATE_ACTION) {
 				return runRemoteAppUpdate({
 					packaged: app.isPackaged,
@@ -2295,7 +2305,7 @@ function establishBrowserRuntimeLink(): void {
 			if (command.action === "__render-measure") {
 				return measureRender({ BrowserWindow }, command.args ?? {}, signal);
 			}
-			return host.execute(command.sessionId, command.action, command.args, signal);
+			return host.execute(command.sessionId, command.action, command.args, signal, context);
 		},
 		log: (message) => console.log(`AO: ${message}`),
 		onStateChange: publishBrowserRuntimeState,

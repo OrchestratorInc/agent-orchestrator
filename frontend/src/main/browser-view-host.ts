@@ -154,6 +154,13 @@ import {
   ensureDebugger,
 } from "./browser-host/network-capture";
 import { createAgentCommandExecutor } from "./browser-host/agent-commands";
+import { createReplSessionManager } from "./browser-host/repl-sessions";
+import {
+  initAgentTabZoom,
+  markUserZoomOverride,
+  reconcileTabZoom,
+  setTabExplicitViewport,
+} from "./browser-host/tab-zoom";
 import { registerBrowserIpcHandlers } from "./browser-host/ipc-handlers";
 import {
   hardenWebContents,
@@ -219,6 +226,15 @@ export function createBrowserViewHost(
   const rendererOwnersByViewId = new Map<string, Set<number>>();
   const tabsByWebContentsId = new Map<number, BrowserEntry>();
   const pendingTemporaryPartitionClears = new Set<Promise<void>>();
+  const pendingReplDisposes = new Set<Promise<void>>();
+  const trackReplDispose = (cleanup: Promise<void>): Promise<void> => {
+    const tracked = cleanup.catch((error) => {
+      console.warn("browser REPL session disposal failed:", error);
+    });
+    pendingReplDisposes.add(tracked);
+    void tracked.finally(() => pendingReplDisposes.delete(tracked));
+    return tracked;
+  };
   // Workers whose human explicitly picked the temporary profile this run.
   const explicitTemporarySessionIds = new Set<string>();
   // Workers whose project is always Temporary and that made no choice of their own.
@@ -419,12 +435,60 @@ export function createBrowserViewHost(
       };
       void promise.then(settle, settle);
     });
+  const lastActivityTabId = new WeakMap<BrowserSessionEntry, string | undefined>();
+  const resolveAgentActivityTabId = (
+    session: BrowserSessionEntry,
+    explicitTabId?: string,
+  ): string | undefined => {
+    if (explicitTabId && session.tabs.has(explicitTabId)) return explicitTabId;
+    if (session.agentTargetTabId && session.tabs.has(session.agentTargetTabId)) {
+      return session.agentTargetTabId;
+    }
+    if (session.activeTabId && session.tabs.has(session.activeTabId)) {
+      return session.activeTabId;
+    }
+    return undefined;
+  };
+  const emitAgentBrowserActivity = (
+    session: BrowserSessionEntry,
+    action: string,
+    commandId?: string,
+    phase?: BrowserAgentActivityState["phase"],
+    targetTabId?: string,
+  ): void => {
+    const tabId = resolveAgentActivityTabId(session, targetTabId);
+    if (session.agentBrowserCommands > 0) {
+      lastActivityTabId.set(session, tabId);
+    } else {
+      lastActivityTabId.delete(session);
+    }
+    shellWebContents.send("browser:agentActivity", {
+      viewId: session.viewId,
+      active: session.agentBrowserCommands > 0,
+      action,
+      ...(phase ? { phase } : {}),
+      ...(commandId ? { commandId } : {}),
+      ...(tabId ? { tabId } : {}),
+    } satisfies BrowserAgentActivityState);
+  };
+  const updateAgentBrowserActivityTab = (
+    session: BrowserSessionEntry,
+    tabId: string | undefined,
+    action = "run",
+    commandId?: string,
+  ): void => {
+    if (session.agentBrowserCommands <= 0) return;
+    const nextTabId = resolveAgentActivityTabId(session, tabId);
+    if (nextTabId === lastActivityTabId.get(session)) return;
+    emitAgentBrowserActivity(session, action, commandId, undefined, nextTabId);
+  };
   const setAgentBrowserActivity = (
     session: BrowserSessionEntry,
     action: string,
     active: boolean,
     commandId?: string,
     phase?: BrowserAgentActivityState["phase"],
+    targetTabId?: string,
   ): void => {
     session.agentBrowserCommands = Math.max(
       0,
@@ -445,13 +509,7 @@ export function createBrowserViewHost(
     }
     syncBackgroundThrottling(session);
     if (!active) wakeIfIdle(session);
-    shellWebContents.send("browser:agentActivity", {
-      viewId: session.viewId,
-      active: session.agentBrowserCommands > 0,
-      action,
-      ...(phase ? { phase } : {}),
-      ...(commandId ? { commandId } : {}),
-    } satisfies BrowserAgentActivityState);
+    emitAgentBrowserActivity(session, action, commandId, phase, targetTabId);
   };
   const liveViewportOverrides = new WeakMap<BrowserEntry, string>();
   const applyBrowserViewBounds = (
@@ -632,8 +690,14 @@ export function createBrowserViewHost(
         })
         .catch(() => undefined);
     };
-    view.webContents.on("dom-ready", applyScrollbarStyle);
-    view.webContents.on("zoom-changed", applyScrollbarStyle);
+    view.webContents.on("dom-ready", () => {
+      if (isCurrentEntry()) reconcileTabZoom(session, entry);
+      applyScrollbarStyle();
+    });
+    view.webContents.on("zoom-changed", () => {
+      markUserZoomOverride(entry);
+      applyScrollbarStyle();
+    });
 
     const state: BrowserNavState = emptyNavState(session.viewId);
     const entry: BrowserEntry = {
@@ -656,6 +720,7 @@ export function createBrowserViewHost(
       documentGeneration: 0,
       navigationGeneration: 0,
       blockedNavigationGeneration: 0,
+      ...(popupOptions ? { isPopup: true } : {}),
     };
     session.tabs.set(tabId, entry);
     tabsByWebContentsId.set(view.webContents.id, entry);
@@ -680,6 +745,11 @@ export function createBrowserViewHost(
         return;
       }
       closeTab(session, tabId, undefined, true, closedContents);
+    });
+    view.webContents.on("render-process-gone", () => {
+      if (!isCurrentEntry()) return;
+      clearPaintedSurface(entry);
+      replSessions.onTabCrashed(session, entry);
     });
     view.webContents.on("found-in-page", (_event, result) => {
       if (
@@ -717,6 +787,12 @@ export function createBrowserViewHost(
       });
     });
     view.webContents.on("did-navigate", () => {
+      if (isCurrentEntry()) {
+        if (hasSwappedPaintedSurface(entry)) {
+          clearPaintedSurface(entry);
+        }
+        reconcileTabZoom(session, entry);
+      }
       if (entry.agentTab !== undefined) return;
       sendNavigationUsage(
         navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: false }),
@@ -776,6 +852,14 @@ export function createBrowserViewHost(
           session, false, false, undefined,
           windowOptions.webContents ? windowOptions : undefined,
         );
+        popup.isPopup = true;
+        const ownedByAgent =
+          entry.openedByAgent === true ||
+          (session.agentTargetTabId === entry.tabId && session.agentBrowserCommands > 0);
+        if (ownedByAgent) {
+          popup.openedByAgent = true;
+          initAgentTabZoom(popup);
+        }
         // OpenURLFromTab (e.g. a target=_blank link) may have no native guest.
         // In that case the main process must perform the original navigation.
         if (!windowOptions.webContents && details.url !== "about:blank") {
@@ -798,9 +882,13 @@ export function createBrowserViewHost(
           // front unless the agent opened it from a tab the person is not
           // looking at.
           const fromAgent = session.agentTargetTabId === entry.tabId;
-          if (fromAgent) session.agentTargetTabId = popup.tabId;
+          if (fromAgent) {
+            session.agentTargetTabId = popup.tabId;
+            updateAgentBrowserActivityTab(session, popup.tabId);
+          }
           if (!fromAgent || session.activeTabId === entry.tabId)
             activateTab(session, popup.tabId, false);
+          replSessions.onPopupCreated(session, entry, popup);
           queueNativeActiveTabSync(session);
           pushTabsState(options, session, { kind: "popup", tabId: popup.tabId });
         });
@@ -1290,10 +1378,50 @@ export function createBrowserViewHost(
     entry.agentTab === undefined &&
     entry.painted === true;
 
-  // Visible, at its size, outside the window, with the keepalive running.
+  const paintedSurfaceOrigin = (rawUrl: string | undefined): string | undefined => {
+    if (!rawUrl || rawUrl === "about:blank") return undefined;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.origin;
+      }
+    } catch {
+      // Ignore malformed URLs while the guest is transitioning.
+    }
+    return undefined;
+  };
+  const recordPaintedSurface = (entry: BrowserEntry): void => {
+    entry.painted = true;
+    const wc = entry.view.webContents;
+    entry.paintedOrigin = paintedSurfaceOrigin(wc?.getURL?.());
+    entry.paintedProcessId = typeof wc?.getOSProcessId === "function" ? wc.getOSProcessId() : undefined;
+  };
+  const clearPaintedSurface = (entry: BrowserEntry): void => {
+    entry.painted = false;
+    entry.paintedOrigin = undefined;
+    entry.paintedProcessId = undefined;
+  };
+  const hasSwappedPaintedSurface = (entry: BrowserEntry): boolean => {
+    if (!entry.painted) return false;
+    const wc = entry.view.webContents;
+    const currentOrigin = paintedSurfaceOrigin(wc?.getURL?.());
+    const currentPid = typeof wc?.getOSProcessId === "function" ? wc.getOSProcessId() : undefined;
+    if (
+      entry.paintedProcessId !== undefined &&
+      currentPid !== undefined &&
+      currentPid > 0 &&
+      currentPid !== entry.paintedProcessId
+    ) {
+      return true;
+    }
+    return Boolean(entry.paintedOrigin && currentOrigin && currentOrigin !== entry.paintedOrigin);
+  };
+
+  // Visible, at its size, outside the window, with keepalive running.
   const parkAgentTabDrawing = (session: BrowserSessionEntry, entry: BrowserEntry): void => {
     // Show before moving, so Chromium takes the new bounds.
     entry.view.setVisible?.(true);
+    reconcileTabZoom(session, entry, { parked: true });
     applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS);
     // The live stream's screencast still runs on it until it moves to the new
     // tab, and stopping that would end a keepalive started now: the agent's
@@ -1385,6 +1513,10 @@ export function createBrowserViewHost(
     };
     // Show before moving, so Chromium takes the new bounds.
     entry.view.setVisible?.(true);
+    reconcileTabZoom(session, entry, { parked: true });
+    if (hasSwappedPaintedSurface(entry)) {
+      clearPaintedSurface(entry);
+    }
     if (!entry.painted) {
       const underShell = primeOutOfSight(session, entry, parked);
       session.primingTabId = entry.tabId;
@@ -1394,8 +1526,13 @@ export function createBrowserViewHost(
       } finally {
         if (session.primingTabId === entry.tabId) session.primingTabId = undefined;
       }
-      entry.painted = true;
+      recordPaintedSurface(entry);
       const open = session.tabs.get(entry.tabId) === entry;
+      // Move offscreen BEFORE bringing the view back above the shell so it
+      // never flashes over the app chrome when re-added to the top of the stack.
+      if (open && !isTabOnScreen(session, entry)) {
+        entry.view.setBounds(parked);
+      }
       // Back above the shell, where every tab's view lives, also when the
       // person brought it forward meanwhile.
       if (underShell && open) {
@@ -1403,7 +1540,10 @@ export function createBrowserViewHost(
         options.onNativeViewAdded?.();
       }
       // The person may have brought it forward, or closed it, meanwhile.
-      if (!open || isTabOnScreen(session, entry)) return;
+      if (!open || isTabOnScreen(session, entry)) {
+        if (open) reconcileTabZoom(session, entry);
+        return;
+      }
     }
     entry.view.setBounds(parked);
     startKeepalive(entry);
@@ -1536,9 +1676,17 @@ export function createBrowserViewHost(
       // A tab the session's terminal opens (`ao preview`, a link clicked in
       // it) is the agent's from the start, before its page can open popups.
       if (preview) session.previewTabId = entry.tabId;
-      if (preview || forAgent) session.agentTargetTabId = entry.tabId;
+      if (forAgent) {
+        entry.openedByAgent = true;
+        initAgentTabZoom(entry);
+      }
+      if (preview || forAgent) {
+        session.agentTargetTabId = entry.tabId;
+        updateAgentBrowserActivityTab(session, entry.tabId);
+      }
       registerBrowserSignalWatcher(session);
       await entry.ready;
+      reconcileTabZoom(session, entry);
       if (normalizedURL) {
         const navigation = navigateEntry(entry, normalizedURL);
         pushTabsState(options, session, { kind: reason, tabId: entry.tabId });
@@ -1914,6 +2062,7 @@ export function createBrowserViewHost(
       unregisterBrowserSignalWatcher(session, closedContents?.session);
     session.tabs.delete(tabId);
     tabsByWebContentsId.delete(closedContents?.id ?? tab.view.webContents.id);
+    replSessions.onTabClosed(session, tabId);
     if (closedContents) {
       options.mainWindow.contentView.removeChildView?.(tab.view);
       if (session.nativeActiveTabId === tabId)
@@ -2097,6 +2246,16 @@ export function createBrowserViewHost(
   ): void {
     contents.on("before-input-event", (event, input) => {
       if (input.type !== "keyDown" || options.isKeybindingRecording?.()) return;
+      if (
+        isNativePage &&
+        (options.isMac ? input.meta : input.control) &&
+        !input.alt &&
+        ["+", "=", "-", "_", "0"].includes(input.key)
+      ) {
+        const session = getSession();
+        const entry = session?.tabs.get(session.activeTabId);
+        if (entry) markUserZoomOverride(entry);
+      }
       const action = browserShortcutAction(input, Boolean(options.isMac));
       if (!action) {
         // Cmd+Shift+R (Ctrl+Shift+R) in an agent tab reloads its viewer
@@ -2207,17 +2366,31 @@ export function createBrowserViewHost(
   function agentBrowserTargets(
     session: BrowserSessionEntry,
   ): AgentBrowserTargetProvider {
-    const target = (entry: BrowserEntry): AgentBrowserTarget => ({
-      id: entry.tabId,
-      url: entry.view.webContents.getURL() || "about:blank",
-      title: entry.view.webContents.getTitle(),
-      debugger: entry.view.webContents.debugger,
-    });
+    const target = (entry: BrowserEntry): AgentBrowserTarget => {
+      const wc = entry.view.webContents;
+      const bounds = entry.view.getBounds?.();
+      const zoom = typeof wc.getZoomFactor === "function" ? wc.getZoomFactor() : 1;
+      const safeZoom = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+      const viewportSize =
+        bounds && bounds.width > 0 && bounds.height > 0
+          ? {
+              width: Math.max(1, Math.round(bounds.width / safeZoom)),
+              height: Math.max(1, Math.round(bounds.height / safeZoom)),
+            }
+          : null;
+      return {
+        id: entry.tabId,
+        url: wc.getURL() || "about:blank",
+        title: wc.getTitle(),
+        viewportSize,
+        debugger: wc.debugger,
+      };
+    };
     return {
       // The agent's own browser is not local automation's to drive.
       listTargets: () =>
         [...session.tabs.values()]
-          .filter((entry) => entry.agentTab === undefined)
+          .filter((entry) => entry.agentTab === undefined && !entry.view.webContents.isDestroyed?.())
           .map(target),
       createTarget: async (url) => {
         // The agent's own `tab new` opens behind the person's tab (in front
@@ -2451,6 +2624,7 @@ export function createBrowserViewHost(
     syncLiveViewport(session, entry);
     if (!session.visible) {
       if (session.live) {
+        reconcileTabZoom(session, entry);
         // A never-shown hidden WebContentsView has no compositor surface:
         // screencast emits nothing and captureScreenshot can wait forever.
         // Show the native view before moving it so Chromium updates its bounds,
@@ -2467,6 +2641,7 @@ export function createBrowserViewHost(
         // The panel closing must not stop the agent's tab drawing mid-command.
         parkAgentTabDrawing(session, entry);
       } else {
+        reconcileTabZoom(session, entry);
         applyBrowserViewBounds(entry.view, OFFSCREEN_BOUNDS, false);
       }
       return;
@@ -2477,13 +2652,15 @@ export function createBrowserViewHost(
     // `webContents` undefined until the "destroyed" handler drops the tab.
     const currentURL = entry.view.webContents?.getURL();
     if (!currentURL || currentURL === "about:blank") {
+      reconcileTabZoom(session, entry);
       applyBrowserViewBounds(entry.view, session.bounds, false);
       return;
     }
     const drawn = session.bounds.width > 0 && session.bounds.height > 0;
+    reconcileTabZoom(session, entry);
     applyBrowserViewBounds(entry.view, session.bounds, drawn);
     if (drawn) {
-      entry.painted = true;
+      recordPaintedSurface(entry);
       // In the panel it draws anyway, and reports its real focus; the live
       // stream may run its own screencast on this tab.
       releaseAgentTab(entry);
@@ -2553,8 +2730,12 @@ export function createBrowserViewHost(
     if (!visible) {
       session.bounds = OFFSCREEN_BOUNDS;
       session.visible = false;
-      if (!session.profileSwitching && session.tabs.size > 0)
+      if (!session.profileSwitching && session.tabs.size > 0) {
+        for (const tab of session.tabs.values()) {
+          reconcileTabZoom(session, tab);
+        }
         applySessionBounds(session, activeEntry(session));
+      }
       syncBackgroundThrottling(session);
       // Hiding the native surface (blank tab, transient measure) must not drop
       // the browser shortcut target — the panel chrome is still the context.
@@ -2624,7 +2805,7 @@ export function createBrowserViewHost(
   const checkedBrowserURL = (url: string): string => {
     const normalized = normalizeBrowserURL(url);
     if (!isAllowedBrowserURL(normalized.href, options.rendererOrigin)) {
-      throw new Error("Unsupported browser URL");
+      throw browserError("NAVIGATION_FAILED", "Unsupported browser URL");
     }
     return normalized.href;
   };
@@ -2831,6 +3012,7 @@ export function createBrowserViewHost(
     unregisterBrowserSignalWatcher(session);
     if (options.mainWindow.isDestroyed?.()) session.devtools = undefined;
     else destroyDevTools(session);
+    void trackReplDispose(replSessions.dispose(session.sessionId));
     void options.agentBrowserRuntime?.closeSession(session.sessionId);
     entries.delete(viewId);
     viewIdsBySessionId.delete(session.sessionId);
@@ -3087,6 +3269,7 @@ export function createBrowserViewHost(
       destroyDevTools(session);
       for (const entry of session.tabs.values())
         cancelAnnotation(options, entry, "navigation");
+      await replSessions.dispose(session.sessionId);
       await options.agentBrowserRuntime?.closeSession(session.sessionId);
       assertCurrentSession();
       await store.bindSession(session.sessionId, normalizedRequestedProfileId);
@@ -3458,6 +3641,16 @@ export function createBrowserViewHost(
     entry.view.webContents.send("browser:annotation:action", input.action);
   };
 
+  const replSessions = createReplSessionManager({
+    options,
+    agentBrowserTargets,
+    keepAgentTabPainted,
+    reconcileZoom: reconcileTabZoom,
+    setExplicitViewport: setTabExplicitViewport,
+    onAgentActivityTabChange: (session, tabId) =>
+      updateAgentBrowserActivityTab(session, tabId),
+  });
+
   registerBrowserIpcHandlers({
     options,
     entries,
@@ -3608,6 +3801,7 @@ export function createBrowserViewHost(
 		);
 		live.screencast = cast;
 		live.tabId = entry.tabId;
+		reconcileTabZoom(session, entry);
 		await cast.start();
 		if (session.live !== live || live.screencast !== cast) {
 			await cast.stop();
@@ -3643,12 +3837,14 @@ export function createBrowserViewHost(
 	function detachLiveStream(session: BrowserSessionEntry): Promise<void> | undefined {
 		if (!session.live) return undefined;
 		const live = session.live;
+		const previousLiveTab = live.tabId ? session.tabs.get(live.tabId) : undefined;
 		session.live = undefined;
 		live.tabId = undefined;
 		const screencast = live.screencast;
 		live.screencast = undefined;
 		syncBackgroundThrottling(session);
-		if (!session.visible) applySessionBounds(session, activeEntry(session));
+		if (previousLiveTab) reconcileTabZoom(session, previousLiveTab);
+		if (!session.visible && session.tabs.size > 0) applySessionBounds(session, activeEntry(session));
 		return screencast?.stop();
 	}
 
@@ -3807,6 +4003,7 @@ export function createBrowserViewHost(
   return {
     execute: createAgentCommandExecutor({
       options,
+      replSessions,
       sessionTeardowns,
       viewIdsBySessionId,
       destroy,
@@ -3814,6 +4011,7 @@ export function createBrowserViewHost(
       agentProfileResult,
       ensureSessionReady,
       setAgentBrowserActivity,
+      updateAgentBrowserActivityTab,
       openUserTab,
       openTab,
       queueNativeOperation,
@@ -3831,6 +4029,10 @@ export function createBrowserViewHost(
         options.browserDownloadManager?.dispose();
         for (const viewId of [...entries.keys()]) {
           destroy(viewId);
+        }
+        if (replSessions.hasSessions()) await replSessions.disposeAll();
+        while (pendingReplDisposes.size > 0) {
+          await Promise.all([...pendingReplDisposes]);
         }
         if (options.browserHistoryStore)
           await options.browserHistoryStore.drain();

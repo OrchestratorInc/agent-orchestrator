@@ -19,7 +19,7 @@ import type {
 } from "../../shared/browser-profiles";
 import type { KeybindingOverrides } from "../../shared/shortcuts";
 import type { RemoteTabReport } from "../../shared/remote-tab";
-import type { AgentBrowserRuntime } from "../agent-browser-runtime";
+import type { BrowserAutomationRuntime } from "./engine-contract";
 import type { CredentialFiller } from "../browser-vault-fill";
 import type { BrowserProfileStore } from "../browser-profile-store";
 import type { BrowserHistoryStore } from "../browser-history-store";
@@ -34,6 +34,7 @@ import type {
   BrowserRemoteTabAction,
 } from "../browser-live-types";
 import type { BrowserScreencast } from "../browser-screencast";
+import type { BrowserRuntimeExecuteContext } from "../browser-runtime-link";
 import type { NavigationUsageState } from "./navigation-usage";
 
 export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
@@ -105,6 +106,7 @@ export type BrowserAgentActivityState = {
   action: string;
   phase?: "started" | "finished";
   commandId?: string;
+  tabId?: string;
 };
 
 export type BrowserRuntimeState = {
@@ -264,7 +266,9 @@ export type BrowserWebContents = Pick<
     | "setCertificateVerifyProc"
     | "webRequest"
   >;
-};
+} & Partial<
+  Pick<WebContents, "off" | "removeListener" | "setZoomFactor" | "getZoomMode" | "setZoomMode" | "getOSProcessId">
+>;
 
 export type BrowserElectronSession = NonNullable<BrowserWebContents["session"]>;
 
@@ -360,7 +364,7 @@ export type BrowserViewHostOptions = {
   isMac?: boolean;
   getKeybindingOverrides?: () => KeybindingOverrides;
   isKeybindingRecording?: () => boolean;
-  agentBrowserRuntime?: AgentBrowserRuntime;
+  agentBrowserRuntime?: BrowserAutomationRuntime;
   // Fills vault credentials at the edge and scrubs filled secrets from every
   // result returned to the agent.
   credentialFiller?: CredentialFiller;
@@ -395,6 +399,9 @@ export type BrowserViewHostOptions = {
   // Test hook: how long the agent's queue stays idle before its tab stops
   // drawing out of sight. See releaseIdleAgentTabs.
   agentIdleReleaseMs?: number;
+  // Enable browser REPL approval-check round-trips for consequential DOM/dialog/fetch actions.
+  // Enabled by default (true); pass false to disable approval round-trips.
+  enableApprovals?: boolean;
 };
 
 export type BrowserViewHost = {
@@ -406,6 +413,7 @@ export type BrowserViewHost = {
     action: string,
     args?: Record<string, unknown>,
     signal?: AbortSignal,
+    context?: BrowserRuntimeExecuteContext,
   ) => Promise<unknown>;
   // webContents of the most recently focused browser panel (or null); the titlebar menu targets it for Edit/Reload/Zoom/DevTools.
   getLastFocusedPanelContents: () => WebContents | null;
@@ -472,6 +480,8 @@ export type TabDriver = {
   close: (signal?: AbortSignal) => Promise<BrowserTabsState>;
 };
 
+export type TabZoomPolicy = "desktop-fit" | "explicit-viewport" | "user-override";
+
 export type BrowserEntry = {
   sessionId: string;
   tabId: string;
@@ -480,14 +490,27 @@ export type BrowserEntry = {
   // agent page after it is made.
   driver: () => TabDriver;
   ready: Promise<void>;
-  // Drawn on screen at least once. Chromium routes CDP input to a view only
-  // after that, so an agent tab that never was is shown briefly first.
+  // Drawn on screen at least once for its current renderer/origin. Chromium
+  // routes CDP input to a RenderWidgetHostView only after that, so an agent
+  // tab that never was (or swapped processes offscreen) is shown briefly first.
   painted?: boolean;
+  paintedOrigin?: string;
+  paintedProcessId?: number;
   // Stops the keepalive screencast that keeps this tab drawing while the agent
   // works on it parked offscreen (keepAgentTabPainted).
   stopKeepalive?: () => void;
   // Focus emulation is on (emulateAgentFocus); releaseAgentTab turns it off.
   focusEmulated?: boolean;
+  // Opened via window.open / target=_blank popup flow (may legitimately
+  // redirect through about:blank or blob: URLs).
+  isPopup?: boolean;
+  // True when opened by the agent (openTab with forAgent=true or a popup from
+  // an agent-owned opener). User-opened tabs leave this falsy and are treated
+  // as "borrowed" by the REPL so closeTab detaches instead of closing them.
+  openedByAgent?: boolean;
+  // Zoom policy for agent-opened tabs (managed by tab-zoom.ts). Undefined for
+  // user-opened / borrowed tabs so desktop-fit never touches them.
+  zoomPolicy?: TabZoomPolicy;
   state: BrowserNavState;
   // Set on a tab that shows the agent's own browser: the agent browser tab it
   // shows, for life ("" until its viewer first reports).
@@ -593,6 +616,9 @@ export type BrowserSessionEntry = {
   layoutRevision: number;
   networkTabId?: string;
   agentBrowserCommands: number;
+  lastAgentActivityTabId?: string;
+  lastAgentActivityAction?: string;
+  lastAgentActivityCommandId?: string;
   browserOperations: number;
   // Woken when no agent command or renderer operation is in flight.
   idleWaiters: Array<() => void>;
@@ -627,6 +653,8 @@ export type BrowserSessionEntry = {
   snapshotDeltaBaseline?: {
     tabId: string;
     interactive: boolean;
+    selector?: string;
+    ref?: string;
     revision: number;
   };
   nativeOperationQueue: Promise<void>;
@@ -825,7 +853,8 @@ export type SnapshotDelta =
       revision: number;
       baseRevision: number;
       changes: unknown[];
-      treeChange: unknown;
+      unifiedDiff?: string;
+      treeChange?: unknown;
     };
 
 // Curved pointer movement needs painted frames: an offscreen panel would take
