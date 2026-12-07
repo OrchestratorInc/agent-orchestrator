@@ -1,4 +1,5 @@
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
+import { replaceMarkdownFences, unwrapUnderscoreEmphasis } from "../../lib/markdown-code";
 import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import { bottomAnchorOffset, bottomAnchorProbe, scrollTopForBottomAnchor } from "../../lib/chat-resize-anchor";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
@@ -222,6 +223,7 @@ import {
 import { cssEase, EASE_DRAWER, EASE_OUT, MOTION_MS, MOTION_S } from "@/lib/motion";
 import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequestFeedbackOf, ReplacedNotice, reviewBursts, SteeredBrowserFeedback, steeredBrowserFeedback, SteeredPullRequestEvent, type PullRequestRef } from "./AutomationMessage";
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
+import { markdownLinkLabels } from "../../../../../packages/shared/chat/markdown-preview";
 import { accountFailure, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
@@ -9040,10 +9042,8 @@ export function currentScrollMarker(
 }
 
 function previewText(value: string, limit: number): string {
-	const plain = value
-		.replace(/```[\s\S]*?```/g, " code sample ")
-		.replace(/\[([^\]]+)]\([^)]*\)/g, "$1")
-		.replace(/[*_`#>~]+/g, " ")
+	const plain = unwrapUnderscoreEmphasis(markdownLinkLabels(replaceMarkdownFences(value, " code sample ")))
+		.replace(/[*`#>~]+/g, " ")
 		.replace(/\s+/g, " ")
 		.trim();
 	return plain.length > limit ? `${plain.slice(0, limit - 1).trimEnd()}…` : plain;
