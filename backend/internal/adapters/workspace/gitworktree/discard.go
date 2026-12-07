@@ -154,12 +154,23 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	// Clear checked-out submodules only after the registration probe ruled out
 	// an operator lock: a locked worktree must stay exactly as it was when
 	// Destroy refuses it.
-	if err := w.deinitSubmodules(ctx, path); err != nil {
+	checkedOut, err := w.deinitSubmodules(ctx, path)
+	if err != nil {
 		return true, err
+	}
+	// A refusal after this point must restore the submodule working trees, or
+	// the caller would preserve a worktree whose submodules were cleared.
+	restoreSubmodules := func(cause error) error {
+		if len(checkedOut) == 0 {
+			return cause
+		}
+		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), submoduleRestoreTimeout)
+		defer cancel()
+		return errors.Join(cause, w.restoreSubmoduleCheckouts(restoreCtx, path, checkedOut))
 	}
 	discarded, moved := w.discard(path)
 	if !moved {
-		return false, nil
+		return false, restoreSubmodules(nil)
 	}
 	// Dirtiness is judged AFTER the move, deliberately. Checking first and
 	// deleting afterwards leaves a window: teardown stops the agent and gates
@@ -174,16 +185,16 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 		dirty, conclusive := w.worktreeDirty(ctx, discarded)
 		if !conclusive {
 			w.undiscard(discarded, path)
-			return false, nil
+			return false, restoreSubmodules(nil)
 		}
 		if dirty {
 			w.undiscard(discarded, path)
-			return true, fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
+			return true, restoreSubmodules(fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty))
 		}
 	}
 	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
 		w.undiscard(discarded, path)
-		return false, nil //nolint:nilerr // the git-driven path re-runs prune and reports the failure
+		return false, restoreSubmodules(nil) //nolint:nilerr // the git-driven path re-runs prune and reports the failure
 	}
 	// Past this point the registration is gone, so restoring the directory is
 	// no longer a safe undo: it would put a de-registered worktree back on disk,
@@ -198,7 +209,7 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	}
 	if stillRegistered {
 		w.undiscard(discarded, path)
-		return true, fmt.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune", path)
+		return true, restoreSubmodules(fmt.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune", path))
 	}
 	w.removeInBackground(discarded)
 	return true, nil

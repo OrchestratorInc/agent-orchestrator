@@ -861,40 +861,59 @@ func (w *Workspace) DeletePreparedBranch(ctx context.Context, info ports.Workspa
 // working tree is touched. If a writer lands a file between the probe and
 // deinit, the unforced deinit refuses as well; that refusal is classified as
 // dirty below.
-func (w *Workspace) deinitSubmodules(ctx context.Context, path string) error {
+//
+// The returned paths are the submodules that were checked out before deinit.
+// Callers must pass them to restoreSubmoduleCheckouts if a later step refuses
+// the teardown, so a preserved worktree keeps its checked-out submodules.
+func (w *Workspace) deinitSubmodules(ctx context.Context, path string) ([]string, error) {
 	if _, err := os.Stat(filepath.Join(path, ".gitmodules")); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil
+			return nil, nil
 		}
-		return fmt.Errorf("gitworktree: inspect submodules in %q: %w", path, err)
+		return nil, fmt.Errorf("gitworktree: inspect submodules in %q: %w", path, err)
 	}
 	dirty, err := w.isDirty(ctx, path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if dirty {
-		return fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
+		return nil, fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
 	}
 	shared, err := w.localSubmoduleConfig(ctx, path)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	checkedOut, err := w.initializedSubmodules(ctx, path)
+	if err != nil {
+		return nil, err
 	}
 	_, deinitErr := w.run(ctx, w.binary, submoduleDeinitArgs(path)...)
-	restoreErr := w.restoreSubmoduleConfig(ctx, path, shared)
+	// Restoration must outlive a teardown context that expired mid-deinit;
+	// otherwise the shared config is left incomplete and a retry cannot recover
+	// it because the snapshot is taken after the loss.
+	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), submoduleRestoreTimeout)
+	defer cancel()
+	restoreErr := w.restoreSubmoduleConfig(restoreCtx, path, shared)
 	if deinitErr != nil {
-		if restoreErr != nil {
-			return fmt.Errorf("gitworktree: deinit submodules in %q: %w", path, errors.Join(deinitErr, restoreErr))
+		// Deinit can clear some working trees before refusing; put them back so
+		// a preserved workspace is left as it was.
+		checkoutErr := w.restoreSubmoduleCheckouts(restoreCtx, path, checkedOut)
+		joined := errors.Join(restoreErr, checkoutErr)
+		if dirtyNow, probeErr := w.isDirty(restoreCtx, path); probeErr == nil && dirtyNow {
+			return checkedOut, errors.Join(fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty), joined)
 		}
-		if dirtyNow, probeErr := w.isDirty(ctx, path); probeErr == nil && dirtyNow {
-			return fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
-		}
-		return fmt.Errorf("gitworktree: deinit submodules in %q: %w", path, deinitErr)
+		return checkedOut, fmt.Errorf("gitworktree: deinit submodules in %q: %w", path, errors.Join(deinitErr, joined))
 	}
 	if restoreErr != nil {
-		return restoreErr
+		checkoutErr := w.restoreSubmoduleCheckouts(restoreCtx, path, checkedOut)
+		return checkedOut, errors.Join(restoreErr, checkoutErr)
 	}
-	return nil
+	return checkedOut, nil
 }
+
+// submoduleRestoreTimeout bounds config and checkout restoration. It is detached
+// from the teardown context so a cancelled request does not strand shared state.
+const submoduleRestoreTimeout = 30 * time.Second
 
 type submoduleConfigEntry struct {
 	key   string
@@ -938,12 +957,50 @@ func (w *Workspace) localSubmoduleConfig(ctx context.Context, path string) ([]su
 			continue
 		}
 		key, value, ok := strings.Cut(record, "\n")
-		if !ok || !strings.HasPrefix(key, "submodule.") {
+		if !ok {
+			// A bare key is a valueless boolean (true). Restore it as the
+			// equivalent explicit true so its meaning survives deinit.
+			value = "true"
+		}
+		if !strings.HasPrefix(key, "submodule.") {
 			continue
 		}
 		entries = append(entries, submoduleConfigEntry{key: key, value: value})
 	}
 	return entries, nil
+}
+
+// initializedSubmodules lists the submodules currently checked out in path.
+// submodule foreach only visits initialized submodules, so it reports exactly
+// the working trees deinit will clear.
+func (w *Workspace) initializedSubmodules(ctx context.Context, path string) ([]string, error) {
+	out, err := w.run(ctx, w.binary, "-C", path, "submodule", "foreach", "--quiet", `printf '%s\n' "$displaypath"`)
+	if err != nil {
+		return nil, fmt.Errorf("gitworktree: list checked-out submodules in %q: %w", path, err)
+	}
+	var submodules []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			submodules = append(submodules, line)
+		}
+	}
+	return submodules, nil
+}
+
+// restoreSubmoduleCheckouts rechecks out the submodules deinit cleared. The
+// gitlinks and shared config are already back, so a checkout update without
+// --force restores the indexed commits, never runs a custom update command, and
+// never discards local work.
+func (w *Workspace) restoreSubmoduleCheckouts(ctx context.Context, path string, submodules []string) error {
+	if len(submodules) == 0 {
+		return nil
+	}
+	args := []string{"-C", path, "submodule", "update", "--init", "--checkout", "--"}
+	args = append(args, submodules...)
+	if _, err := w.run(ctx, w.binary, args...); err != nil {
+		return fmt.Errorf("gitworktree: restore submodule checkouts in %q: %w", path, err)
+	}
+	return nil
 }
 
 func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (ports.WorkspaceReclaim, error) {

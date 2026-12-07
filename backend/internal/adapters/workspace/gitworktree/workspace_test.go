@@ -1244,3 +1244,59 @@ func TestGitWorktreeExitStatusOneHelper(t *testing.T) {
 	}
 	os.Exit(1)
 }
+
+// A teardown deadline can expire after deinit removed the shared submodule
+// config. Restoration must run on a detached context or a retry captures the
+// incomplete config and cannot recover it for surviving worktrees.
+func TestDeinitSubmodulesRestoresConfigAfterContextCancellation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "proj", "sess")
+	if err := os.MkdirAll(path, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, ".gitmodules"), []byte("[submodule \"sm\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	configReads := 0
+	var restoreCtxErr error
+	var restoreArgs []string
+	ws := &Workspace{
+		binary: "git",
+		run: func(callCtx context.Context, _ string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "status --porcelain"):
+				return nil, nil
+			case strings.Contains(joined, "submodule foreach"):
+				return nil, nil
+			case strings.Contains(joined, "config --local --null --list"):
+				configReads++
+				if configReads == 1 {
+					return []byte("submodule.sm.url\n/remote\x00"), nil
+				}
+				return nil, nil
+			case strings.Contains(joined, "submodule deinit"):
+				cancel()
+				return nil, nil
+			case strings.Contains(joined, "config --local --add"):
+				restoreCtxErr = callCtx.Err()
+				restoreArgs = append([]string(nil), args...)
+				return nil, nil
+			default:
+				return nil, nil
+			}
+		},
+	}
+
+	if _, err := ws.deinitSubmodules(ctx, path); err != nil {
+		t.Fatalf("deinitSubmodules: %v", err)
+	}
+	if restoreCtxErr != nil {
+		t.Fatalf("restoration ran on a canceled context: %v", restoreCtxErr)
+	}
+	if got := strings.Join(restoreArgs, " "); !strings.Contains(got, "submodule.sm.url /remote") {
+		t.Fatalf("restore args = %q, want submodule.sm.url /remote", got)
+	}
+}

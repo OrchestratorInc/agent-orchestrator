@@ -696,6 +696,19 @@ func TestWorkspaceIntegrationDestroySubmoduleKeepsSiblingWorktreeUsable(t *testi
 	repo, oldTip, newTip := setupOriginCloneWithSubmodule(t, git, tmp)
 	// Deinit unsets the whole submodule.<name> section, not only url/active.
 	runGit(t, git, repo, "config", "submodule.sm.update", "checkout")
+	// Make the valueless boolean form matter: submodule.active excludes sm, so
+	// only a bare `active` entry keeps it enabled for submodule updates.
+	runGit(t, git, repo, "config", "submodule.active", "not-sm")
+	runGit(t, git, repo, "config", "--unset-all", "submodule.sm.active")
+	configPath := filepath.Join(repo, ".git", "config")
+	configBytes, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read repo config: %v", err)
+	}
+	configBytes = append(configBytes, []byte("\n[submodule \"sm\"]\n\tactive\n")...)
+	if err := os.WriteFile(configPath, configBytes, 0o600); err != nil {
+		t.Fatalf("write repo config: %v", err)
+	}
 
 	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
 	if err != nil {
@@ -721,7 +734,10 @@ func TestWorkspaceIntegrationDestroySubmoduleKeepsSiblingWorktreeUsable(t *testi
 		t.Fatalf("destroy first: %v", err)
 	}
 	if got := gitOutput(t, git, repo, "config", "--get", "submodule.sm.update"); got != "checkout" {
-		t.Fatalf("shared submodule config = %q, want checkout", got)
+		t.Fatalf("shared submodule update config = %q, want checkout", got)
+	}
+	if got := gitOutput(t, git, repo, "config", "--get", "--bool", "submodule.sm.active"); got != "true" {
+		t.Fatalf("shared submodule active config = %q, want true", got)
 	}
 	runGit(t, git, second.Path, "-c", "protocol.file.allow=always", "submodule", "update")
 	if got := gitOutput(t, git, filepath.Join(second.Path, "sm"), "rev-parse", "HEAD"); got != newTip {
