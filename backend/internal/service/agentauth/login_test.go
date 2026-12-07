@@ -200,7 +200,7 @@ func TestNativePromptRecognizesNumberedMenus(t *testing.T) {
 	}
 }
 
-func TestCopilotAndKimiLoginLinksStayOnTheirHosts(t *testing.T) {
+func TestLoginLinksStayOnTheirHosts(t *testing.T) {
 	for _, tc := range []struct {
 		agent, url string
 		ok         bool
@@ -211,6 +211,9 @@ func TestCopilotAndKimiLoginLinksStayOnTheirHosts(t *testing.T) {
 		{"kimi", "https://auth.kimi.ai/device?user_code=ABCD-1234", true},
 		{"kimi", "https://auth.kimi.com/device?user_code=ABCD-1234", true},
 		{"kimi", "https://kimi.example.com/device", false},
+		{"zcode", "https://chat.z.ai/oauth/authorize?state=abc", true},
+		{"zcode", "https://chat.z.ai/oauth/authorize", false},
+		{"zcode", "https://evil.example/oauth/authorize?state=abc", false},
 	} {
 		if got := safeLoginURL(tc.agent, tc.url); got != tc.ok {
 			t.Errorf("safeLoginURL(%s, %s) = %v", tc.agent, tc.url, got)

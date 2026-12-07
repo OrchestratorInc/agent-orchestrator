@@ -121,7 +121,7 @@ type commander interface {
 // configs. Keeping it separate avoids widening every focused session-service
 // fake while production can expose it through the concrete Session Manager.
 type reviewerFallbackResolver interface {
-	ResolveSessionReviewer(ctx context.Context, id domain.SessionID) (domain.ReviewerHarness, error)
+	ResolveSessionReviewer(ctx context.Context, id domain.SessionID) (domain.ReviewerHarness, bool, error)
 }
 
 // interfaceTransitionCommander is an optional command capability. Keeping it
@@ -1804,13 +1804,18 @@ func (s *Service) SetReviewerHarness(ctx context.Context, id domain.SessionID, h
 	// a nonempty override is validated against that fallback: a mode it drops
 	// (Amp ignoring yolo) must fail here instead of silently disappearing at
 	// review time. The resolved harness is only the validation target — the
-	// stored preference stays empty so it keeps delegating.
+	// stored preference stays empty so it keeps delegating. A missing session
+	// keeps its typed not-found error and operational failures propagate
+	// instead of masquerading as invalid input.
 	validateAgainst := harness
 	if harness == "" && !config.IsZero() {
 		if resolver, ok := s.manager.(reviewerFallbackResolver); ok {
-			fallback, err := resolver.ResolveSessionReviewer(ctx, id)
+			fallback, found, err := resolver.ResolveSessionReviewer(ctx, id)
 			if err != nil {
-				return domain.Session{}, apierr.Invalid("INVALID_REVIEWER_CONFIG", "Reviewer fallback could not be resolved", map[string]any{"detail": err.Error()})
+				return domain.Session{}, errors.Errorf("resolve session reviewer: %w", err)
+			}
+			if !found {
+				return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 			}
 			validateAgainst = fallback
 		}

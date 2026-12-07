@@ -55,7 +55,7 @@ func (m *Manager) startTaskNaming(cfg ports.SpawnConfig, rec domain.SessionRecor
 	case slots <- struct{}{}:
 		config := cfg.AgentConfig
 		if !cfg.AgentConfigResolved {
-			config = applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), config)
+			config = applySpawnAgentConfig(cfg.Harness, effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), config)
 		}
 		// Chat has already resolved model/effort; TUI callers carry their resolved
 		// config below. This temporary call never owns the worker's conversation.

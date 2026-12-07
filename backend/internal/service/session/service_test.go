@@ -989,8 +989,8 @@ type fixedReviewerFallback struct {
 	*fakeCommander
 }
 
-func (fixedReviewerFallback) ResolveSessionReviewer(context.Context, domain.SessionID) (domain.ReviewerHarness, error) {
-	return domain.ReviewerAmp, nil
+func (fixedReviewerFallback) ResolveSessionReviewer(context.Context, domain.SessionID) (domain.ReviewerHarness, bool, error) {
+	return domain.ReviewerAmp, true, nil
 }
 
 func TestSessionSetReviewerHarnessValidatesOverrideAgainstFallback(t *testing.T) {
