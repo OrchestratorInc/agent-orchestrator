@@ -181,8 +181,10 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 	if appOwned {
 		return pointAtApp(opts, rec, version)
 	}
-	if !opts.AllowDowngrade && rec.Owner == OwnerHost && older(version, rec.Version) {
-		return Result{}, fmt.Errorf("ao %s is older than the installed ao %s; pass --allow-downgrade to install it anyway", version, rec.Version)
+	if !opts.AllowDowngrade {
+		if installed, err := aoVersion(ctx, opts.Run, filepath.Join(currentLink, "resources", "daemon", "ao")); err == nil && older(version, installed) {
+			return Result{}, fmt.Errorf("ao %s is older than the installed ao %s; pass --allow-downgrade to install it anyway", version, installed)
+		}
 	}
 
 	realRoot, err := filepath.EvalSymlinks(root)
@@ -535,13 +537,9 @@ func preflight(ctx context.Context, resources string, run func(context.Context, 
 			return "", fmt.Errorf("the package is broken: resources/%s is not executable", file)
 		}
 	}
-	out, err := run(ctx, filepath.Join(resources, "daemon", "ao"), "version")
+	version, err := aoVersion(ctx, run, filepath.Join(resources, "daemon", "ao"))
 	if err != nil {
-		return "", fmt.Errorf("the packaged ao does not run on this machine: %w", err)
-	}
-	version, _, _ := strings.Cut(strings.TrimSpace(out), " ")
-	if version == "" {
-		return "", errors.New("the packaged ao did not report a version")
+		return "", fmt.Errorf("the packaged ao: %w", err)
 	}
 	var exitErr *exec.ExitError
 	for _, check := range [][]string{{"acp-runtime/node/bin/node", "--version"}, {"tmux/bin/tmux", "-V"}, {"daemon/ao-mcp"}, {"daemon/ao-chat-host"}} {
@@ -549,6 +547,18 @@ func preflight(ctx context.Context, resources string, run func(context.Context, 
 		if err != nil && !(check[0] == "daemon/ao-chat-host" && errors.As(err, &exitErr)) {
 			return "", fmt.Errorf("the packaged %s does not run on this machine: %w", check[0], err)
 		}
+	}
+	return version, nil
+}
+
+func aoVersion(ctx context.Context, run func(context.Context, string, ...string) (string, error), ao string) (string, error) {
+	out, err := run(ctx, ao, "version")
+	if err != nil {
+		return "", fmt.Errorf("does not run on this machine: %w", err)
+	}
+	version, _, _ := strings.Cut(strings.TrimSpace(out), " ")
+	if version == "" {
+		return "", errors.New("did not report a version")
 	}
 	return version, nil
 }

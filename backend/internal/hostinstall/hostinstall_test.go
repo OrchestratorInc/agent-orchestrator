@@ -415,15 +415,21 @@ func TestInstallRecordsOwnerAndRefusesDowngrade(t *testing.T) {
 		t.Fatalf("record = %+v, result = %+v", rec, res)
 	}
 
+	if err := os.Remove(RecordPath(home)); err != nil {
+		t.Fatal(err)
+	}
 	opts.Now = func() time.Time { return installTime.Add(time.Minute) }
 	opts.Run = func(_ context.Context, name string, _ ...string) (string, error) {
-		if strings.HasSuffix(name, "/daemon/ao") {
+		switch {
+		case strings.Contains(name, ".stage-") && strings.HasSuffix(name, "/daemon/ao"):
 			return "1.2.3-nightly.1", nil
+		case strings.HasSuffix(name, "/daemon/ao"):
+			return "1.2.3", nil
 		}
 		return "ok", nil
 	}
-	if _, err := Install(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "older") {
-		t.Fatalf("err = %v", err)
+	if _, err := Install(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "older than the installed ao 1.2.3") {
+		t.Fatalf("a host with no record accepted a downgrade: err = %v", err)
 	}
 	if names := remaining(t, home); len(names) != 1 {
 		t.Fatalf("a refused downgrade left releases %v", names)
