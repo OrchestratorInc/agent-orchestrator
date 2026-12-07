@@ -59,8 +59,10 @@ type Status struct {
 	FailureCode string
 	Reply       string
 	// Asks is set when the session itself waits on an approval or a question.
-	Asks    bool
-	Workers []Worker
+	Asks bool
+	// FailedWorker is the worker whose failure failed the task.
+	FailedWorker domain.SessionID
+	Workers      []Worker
 	// Watch lists the sessions whose changes can change this reading.
 	Watch []domain.SessionID
 }
@@ -275,7 +277,6 @@ type workerWindow struct {
 	id        domain.SessionID
 	from      time.Time
 	lastOwn   time.Time
-	assigned  []time.Time
 	release   time.Time
 	spans     []span
 	current   bool
@@ -399,7 +400,7 @@ func (r *reading) windows(assignments []domain.TaskAssignment) {
 		return cmp.Compare(a.ParentTurnID, b.ParentTurnID)
 	})
 	for _, w := range r.workers {
-		w.from, w.lastOwn, w.assigned, w.release, w.spans, w.current = time.Time{}, time.Time{}, nil, time.Time{}, nil, false
+		w.from, w.lastOwn, w.release, w.spans, w.current = time.Time{}, time.Time{}, time.Time{}, nil, false
 		open := false
 		for _, a := range assignments {
 			if a.Worker != w.id {
@@ -415,7 +416,6 @@ func (r *reading) windows(assignments []domain.TaskAssignment) {
 				w.from = a.AssignedAt
 			}
 			w.lastOwn = a.AssignedAt
-			w.assigned = append(w.assigned, a.AssignedAt)
 			if r.latestAttempt(a.ParentTurnID) == a.ParentTurnID {
 				w.current = true
 			}
@@ -517,12 +517,13 @@ func (r *reading) withWorkers(ctx context.Context, out Status) (Status, error) {
 	}
 	var asks, stopped, active, failed []string
 	var failReason string
+	var failedWorker domain.SessionID
 	for i, id := range r.workerList {
 		w, worker := r.workers[id], read[i]
 		switch {
 		case w.failed != "":
 			worker = Worker{SessionID: id, State: StateFailed, Reason: w.failed}
-		case len(w.reporting) > 0 && !worker.Asks:
+		case len(w.reporting) > 0 && worker.State != StateNeedsInput:
 			worker = Worker{SessionID: id, State: StateRunning, Reason: "its report has not reached the orchestrator yet"}
 		}
 		out.Workers = append(out.Workers, worker)
@@ -540,7 +541,7 @@ func (r *reading) withWorkers(ctx context.Context, out Status) (Status, error) {
 			if w.current {
 				failed = append(failed, string(id))
 				if failReason == "" {
-					failReason = fmt.Sprintf("worker %s failed: %s", id, worker.Reason)
+					failReason, failedWorker = fmt.Sprintf("worker %s failed: %s", id, worker.Reason), id
 				}
 			}
 		case StateDone:
@@ -585,7 +586,7 @@ func (r *reading) withWorkers(ctx context.Context, out Status) (Status, error) {
 	case turnFailed != "" && turnsEnded:
 		out.State, out.Reason = StateFailed, "the orchestrator's turn answering its workers failed: "+turnFailed
 	case len(failed) > 0 && orchestratorDone && turnsEnded:
-		out.State, out.Reason = StateFailed, failReason
+		out.State, out.Reason, out.FailedWorker = StateFailed, failReason, failedWorker
 	case !orchestratorDone:
 		out.State, out.Reason = StateRunning, "the agent is working on it"
 		if len(r.workerList) > 0 {
@@ -711,10 +712,14 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 		}
 		last = t
 	}
+	withdrawn, err := r.withdrawn(ctx, conv.ID, turns, w.from)
+	if err != nil {
+		return Worker{}, err
+	}
 	switch {
 	case last == nil && sess.IsTerminated:
 		out.State, out.Reason = StateFailed, "archived before it started the work"
-	case withdrawn(turns, w.assigned):
+	case withdrawn:
 		out.State, out.Reason = StateFailed, "the work sent to it was cancelled before it started"
 	case last == nil && conv.Account != nil && conv.Account.ReauthRequiredAt != nil:
 		out.State, out.Reason, out.FailureCode = StateFailed, "it needs to sign in again (auth_required)", "auth_required"
@@ -736,26 +741,34 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 	return out, nil
 }
 
-// withdrawn reports whether a prompt sent by one of the assignments was
-// cancelled and no other turn started between that assignment and the next.
-func withdrawn(turns []domain.TaskTurn, assigned []time.Time) bool {
-	for i, from := range assigned {
-		cancelled, ran := false, false
-		for _, t := range turns {
-			if t.PromotedTo != "" || t.RequestedAt.Before(from) || i+1 < len(assigned) && !t.RequestedAt.Before(assigned[i+1]) {
-				continue
-			}
-			if t.State == domain.TurnStateCancelled {
-				cancelled = true
-			} else {
-				ran = true
-			}
-		}
-		if cancelled && !ran {
-			return true
+// withdrawn reports whether the newest prompt this task's session sent the
+// worker since from was cancelled before it ran.
+func (r *reading) withdrawn(ctx context.Context, conv string, turns []domain.TaskTurn, from time.Time) (bool, error) {
+	var ids []string
+	for _, t := range turns {
+		if t.PromotedTo == "" && !t.RequestedAt.Before(from) {
+			ids = append(ids, t.ID)
 		}
 	}
-	return false
+	if len(ids) == 0 {
+		return false, nil
+	}
+	senders, err := r.svc.store.TaskTurnSenders(ctx, conv, ids)
+	if err != nil {
+		return false, err
+	}
+	sent := map[string]bool{}
+	for _, m := range senders {
+		if m.SenderSessionID == string(r.sess.ID) {
+			sent[m.TurnID] = true
+		}
+	}
+	for i := len(turns) - 1; i >= 0; i-- {
+		if t := turns[i]; sent[t.ID] {
+			return t.State == domain.TurnStateCancelled, nil
+		}
+	}
+	return false, nil
 }
 
 func (r *reading) terminalWorker(out Worker, sess domain.SessionRecord, from time.Time) Worker {

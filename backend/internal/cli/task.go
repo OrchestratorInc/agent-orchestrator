@@ -1180,13 +1180,14 @@ func (c *commandContext) readTaskStatus(ctx context.Context, id taskID, sess tas
 		turn = "latest"
 	}
 	var st struct {
-		Status      string `json:"status"`
-		TurnID      string `json:"turnId"`
-		Phase       string `json:"phase"`
-		Reason      string `json:"reason"`
-		FailureCode string `json:"failureCode"`
-		Asks        bool   `json:"asks"`
-		Workers     []struct {
+		Status       string `json:"status"`
+		TurnID       string `json:"turnId"`
+		Phase        string `json:"phase"`
+		Reason       string `json:"reason"`
+		FailureCode  string `json:"failureCode"`
+		Asks         bool   `json:"asks"`
+		FailedWorker string `json:"failedWorker"`
+		Workers      []struct {
 			SessionID   string `json:"sessionId"`
 			Harness     string `json:"harness"`
 			Status      string `json:"status"`
@@ -1220,7 +1221,7 @@ func (c *commandContext) readTaskStatus(ctx context.Context, id taskID, sess tas
 			asks = append(asks, w.SessionID)
 		case w.Status == taskStatusNeedsInput:
 			stalled = append(stalled, w.SessionID)
-		case fix == "" && st.Status == taskStatusFailed && w.Status == taskStatusFailed && w.FailureCode != "":
+		case fix == "" && w.SessionID == st.FailedWorker:
 			fix = c.failureFix(ctx, w.FailureCode, w.Harness)
 		}
 	}

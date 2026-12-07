@@ -36328,6 +36328,9 @@ components:
         asks:
           description: The session itself waits on an approval or a question.
           type: boolean
+        failedWorker:
+          description: The worker whose failure failed the task.
+          type: string
         failureCode:
           type: string
         phase:

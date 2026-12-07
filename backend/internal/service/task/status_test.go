@@ -89,6 +89,11 @@ func personMessage() func(*fakeTurn) {
 		t.senders = append(t.senders, domain.TaskTurnSender{TurnID: t.ID, Origin: domain.MessageOriginHuman, AuthoredByUser: true})
 	}
 }
+func sentBy(id domain.SessionID) func(*fakeTurn) {
+	return func(t *fakeTurn) {
+		t.senders = append(t.senders, domain.TaskTurnSender{TurnID: t.ID, Origin: domain.MessageOriginAutomation, SenderSessionID: string(id)})
+	}
+}
 func reportBatch() func(*fakeTurn) {
 	return func(t *fakeTurn) {
 		t.senders = append(t.senders, domain.TaskTurnSender{TurnID: t.ID, Origin: domain.MessageOriginAutomation, ClientMessageID: domain.ReportBatchKeyPrefix + t.ID})
@@ -469,7 +474,11 @@ func TestWorkerFailures(t *testing.T) {
 		f := orchestrator()
 		f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
 		f.assign("T", "gone", 1)
-		want(t, read(t, f, nil, "orch", "T"), StateFailed, "no longer exists")
+		st := read(t, f, nil, "orch", "T")
+		want(t, st, StateFailed, "no longer exists")
+		if st.FailedWorker != "gone" {
+			t.Fatalf("failed worker = %q", st.FailedWorker)
+		}
 	})
 	t.Run("an undelivered report fails the task", func(t *testing.T) {
 		f := orchestrator()
@@ -764,7 +773,7 @@ func TestCancelledWorkFailsTheTask(t *testing.T) {
 		f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
 		f.turn("w1", "W0", domain.TurnStateCompleted, -1, func(t *fakeTurn) { t.endedAt = at(3) })
 		f.assign("T", "w1", 1)
-		f.turn("w1", "W1", domain.TurnStateCancelled, 1)
+		f.turn("w1", "W1", domain.TurnStateCancelled, 1, sentBy("orch"))
 		want(t, read(t, f, nil, "orch", "T"), StateFailed, "cancelled before it started")
 	})
 	t.Run("a cancelled follow-up after a finished first prompt", func(t *testing.T) {
@@ -773,16 +782,36 @@ func TestCancelledWorkFailsTheTask(t *testing.T) {
 		f.assign("T", "w1", 1)
 		f.turn("w1", "W1", domain.TurnStateCompleted, 1)
 		f.assign("T", "w1", 2)
-		f.turn("w1", "W2", domain.TurnStateCancelled, 2)
+		f.turn("w1", "W2", domain.TurnStateCancelled, 2, sentBy("orch"))
 		want(t, read(t, f, nil, "orch", "T"), StateFailed, "cancelled before it started")
 	})
 	t.Run("a withdrawn worker prompt", func(t *testing.T) {
 		f := orchestrator()
 		f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
 		f.assign("T", "w1", 1)
-		f.turn("w1", "W1", domain.TurnStateCancelled, 1)
+		f.turn("w1", "W1", domain.TurnStateCancelled, 1, sentBy("orch"))
 		want(t, read(t, f, nil, "orch", "T"), StateFailed, "cancelled before it started")
 	})
+	t.Run("a person's withdrawn prompt beside a steered turn", func(t *testing.T) {
+		f := orchestrator()
+		f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+		f.turn("w1", "W0", domain.TurnStateCompleted, -1, func(t *fakeTurn) { t.endedAt = at(3) })
+		f.assign("T", "w1", 1)
+		f.turn("w1", "P", domain.TurnStateCancelled, 2, personMessage())
+		want(t, read(t, f, nil, "orch", "T"), StateDone, "finished")
+	})
+}
+
+func TestTerminalPromptWhileItsReportWaits(t *testing.T) {
+	f := orchestrator()
+	f.session("tui", domain.KindWorker, domain.SessionModeTUI)
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.assign("T", "tui", 1)
+	rec := f.sessions["tui"]
+	rec.Activity = domain.Activity{State: domain.ActivityWaitingInput, LastActivityAt: at(3)}
+	f.sessions["tui"] = rec
+	f.report("r1", "tui", 2, domain.ReportPending, "")
+	want(t, read(t, f, nil, "orch", "T"), StateNeedsInput, "back at its prompt")
 }
 
 func TestWorkerAskingWhileItsReportWaits(t *testing.T) {
