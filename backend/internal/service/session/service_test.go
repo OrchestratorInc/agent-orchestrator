@@ -7122,3 +7122,65 @@ func TestResumeAgentShowsImportVersionMessage(t *testing.T) {
 		t.Fatalf("err = %#v, want SESSION_IMPORT_RESUME_FAILED with the version message", err)
 	}
 }
+
+// A spawn that names an archived session as its parent is refused: that
+// session's agent is gone, and an archive that settled its children must not
+// gain a live one afterwards.
+func TestSpawnRefusesAnArchivedParent(t *testing.T) {
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, IsTerminated: true}
+	cmd := &fakeCommander{}
+	_, _, _, err := NewWithDeps(Deps{Manager: cmd, Store: st}).Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, ParentSessionID: "mer-1"})
+	var e *apierr.Error
+	if !errors.As(err, &e) || e.Code != "PARENT_SESSION_ARCHIVED" || cmd.spawned {
+		t.Fatalf("spawn under an archived parent: err = %v, spawned = %v; want PARENT_SESSION_ARCHIVED and no spawn", err, cmd.spawned)
+	}
+}
+
+// Archive settlement waits for a spawn under way that names a parent, so the
+// child it commits is archived too instead of staying live.
+func TestSettleChildrenForArchiveWaitsForASpawnUnderWay(t *testing.T) {
+	ctx := context.Background()
+	st := newFakeStore()
+	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
+	st.sessions["lead"] = domain.SessionRecord{ID: "lead", ProjectID: "mer", Kind: domain.KindWorker}
+	st.sessions["b"] = domain.SessionRecord{ID: "b", ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "lead"}
+	entered, release := make(chan struct{}), make(chan struct{})
+	cmd := &fakeCommander{
+		spawnHook: func(context.Context) { close(entered); <-release },
+		spawnFunc: func(cfg ports.SpawnConfig) domain.SessionRecord {
+			rec := domain.SessionRecord{ID: "c", ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: cfg.ParentSessionID}
+			st.sessions[rec.ID] = rec
+			return rec
+		},
+	}
+	svc := NewWithDeps(Deps{Manager: cmd, Store: st})
+	spawned := make(chan error, 1)
+	go func() {
+		_, _, _, err := svc.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, ParentSessionID: "b"})
+		spawned <- err
+	}()
+	<-entered
+	settled := make(chan error, 1)
+	go func() { settled <- svc.SettleChildrenForArchive(ctx, "lead", ArchiveChildrenArchive) }()
+	select {
+	case err := <-settled:
+		t.Fatalf("settlement finished (err %v) while a child's spawn was under way", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	if err := <-spawned; err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if err := <-settled; err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	cmd.killMu.Lock()
+	killed := slices.Clone(cmd.killed)
+	cmd.killMu.Unlock()
+	slices.Sort(killed)
+	if want := []domain.SessionID{"b", "c"}; !slices.Equal(killed, want) {
+		t.Fatalf("archived = %v, want %v: the child spawned during settlement is archived too", killed, want)
+	}
+}

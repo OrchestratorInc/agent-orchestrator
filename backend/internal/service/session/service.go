@@ -258,7 +258,12 @@ type Service struct {
 	orchestratorLocksMu sync.Mutex
 	// parentMu holds a parent link's ancestry check and its write together, so
 	// two concurrent links cannot each pass the check and store a cycle.
-	parentMu           sync.Mutex
+	parentMu sync.Mutex
+	// spawnFence is held shared by a spawn that names a parent, and exclusively
+	// by archive settlement: settlement waits for those spawns to commit their
+	// rows, so it sees every child, and one that arrives after finds its parent
+	// archived and is refused.
+	spawnFence         sync.RWMutex
 	orchestratorLocks  map[domain.ProjectID]*sync.Mutex
 	workspaceCache     *workspaceCache
 	workspaceManifests *workspaceManifestIndex
@@ -602,6 +607,20 @@ func (s *Service) Spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	}
 	if cfg.ClientRequestID != "" && cfg.Kind != domain.KindWorker {
 		return domain.Session{}, 0, 0, apierr.Invalid("CLIENT_REQUEST_WORKER_REQUIRED", "clientRequestId is supported for worker sessions only", nil)
+	}
+	if cfg.ParentSessionID != "" {
+		s.spawnFence.RLock()
+		defer s.spawnFence.RUnlock()
+		parent, found, err := s.store.GetSession(ctx, cfg.ParentSessionID)
+		if err != nil {
+			return domain.Session{}, 0, 0, errors.Errorf("load parent session %s: %w", cfg.ParentSessionID, err)
+		}
+		// An archived session starts nothing: its agent is gone, and an archive
+		// that settled the sessions it started must not gain a live one after.
+		// An orchestrator is never recorded as a parent, so its spawns go on.
+		if found && parent.IsTerminated && parent.Kind != domain.KindOrchestrator {
+			return domain.Session{}, 0, 0, apierr.Conflict("PARENT_SESSION_ARCHIVED", "The session asking to start this one is archived, so it cannot start sessions", map[string]any{"parentSessionId": cfg.ParentSessionID})
+		}
 	}
 	// A bot's home session is the one project-less non-worker, and only the
 	// daemon names a bot: no API input sets BotID.
@@ -1885,6 +1904,10 @@ func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.Sessio
 	if err := CheckArchiveChildren(choice); err != nil || choice == "" {
 		return err
 	}
+	// Wait for spawns that name a parent to commit, and hold off new ones, so
+	// the snapshot below has every child; see spawnFence.
+	s.spawnFence.Lock()
+	defer s.spawnFence.Unlock()
 	if choice == ArchiveChildrenReparent {
 		// Read the links and move them under one lock, as SetParent does.
 		s.parentMu.Lock()
