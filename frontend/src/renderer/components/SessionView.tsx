@@ -1188,7 +1188,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// Paused because the free hour is used, or its wake was refused for it: the
 	// free-hour-used card says so under the topbar, and nothing is starting.
 	const freeCloudReason = useFreeCloudUsedSession(session, hostId);
-	const showLifecycleLoader = !freeCloudReason && !startupFailure && !chatStartingInPlace && ((!session && cloudSessionResolving) || (hasConnectedOnce
+	// The account handoff owns restart progress while the current surface stays visible.
+	const showLifecycleLoader = !interfaceUi.accountMoveTarget && !freeCloudReason && !startupFailure && !chatStartingInPlace && ((!session && cloudSessionResolving) || (hasConnectedOnce
 		? (cloudReconnecting || workspaceRestarting)
 		: (cloudReconnecting || (cloudStage != null && !isCloudPausedStage(cloudStage) && !sessionReady))));
 	const loaderVisibleLongEnoughRef = useRef("");
@@ -1200,7 +1201,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		const timer = window.setTimeout(() => { loaderVisibleLongEnoughRef.current = sessionId; }, 200);
 		return () => window.clearTimeout(timer);
 	}, [sessionId, showLifecycleLoader]);
-	const showCompletedLoader = !showLifecycleLoader && sessionReady && loaderVisibleLongEnoughRef.current === sessionId && !completionDismissed;
+	const showCompletedLoader = !interfaceUi.accountMoveTarget && !showLifecycleLoader && sessionReady && loaderVisibleLongEnoughRef.current === sessionId && !completionDismissed;
 	useEffect(() => {
 		if (!showCompletedLoader) return;
 		const timer = window.setTimeout(() => setCompletionDismissed(true), 360);
