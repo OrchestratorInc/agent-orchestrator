@@ -403,6 +403,8 @@ function measureSidebarMinWidth(
 		(cached.viewportWidth !== viewportWidth || cached.viewportHeight !== viewportHeight) &&
 		cached.key === sidebarMinWidthKey(cached.brand)
 	) {
+		cached.viewportWidth = viewportWidth;
+		cached.viewportHeight = viewportHeight;
 		return cached.value;
 	}
 	const brand = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-brand]")).find(
