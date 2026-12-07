@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -171,5 +172,44 @@ func TestStatusRunsOn(t *testing.T) {
 	local.UseLender(&fakeScreenLender{mac: "MacBook Pro", on: true})
 	if status, _ := local.Status(context.Background()); status.RunsOn != "MacBook Pro" {
 		t.Fatalf("RunsOn = %q, want the lending Mac", status.RunsOn)
+	}
+}
+
+func TestLentCallSkipsRemoteRows(t *testing.T) {
+	var sent map[string]any
+	mac := newTestService(t, recordingScreenshotDriver(&sent), "darwin")
+	result, err := mac.ServeLentCall(context.Background(), "host-1", RemoteCallRequest{Tool: "get_window_state", Arguments: map[string]any{"pid": 7, "window_id": 9}, SessionID: "ao-1"})
+	if err != nil {
+		t.Fatalf("ServeLentCall() error = %v", err)
+	}
+	if len(result.Images) != 1 {
+		t.Fatalf("Images = %+v", result.Images)
+	}
+	if _, err := newTestService(t, &fakeDriver{daemonUp: true}, "darwin").LentAgentTools(context.Background()); err != nil {
+		t.Fatalf("LentAgentTools() error = %v", err)
+	}
+}
+
+func TestLentCallNeedsComputerUseOn(t *testing.T) {
+	mac := newTestService(t, &fakeDriver{daemonUp: true}, "darwin")
+	mac.SetEnabled(func(context.Context) bool { return false })
+	_, err := mac.ServeLentCall(context.Background(), "host-1", RemoteCallRequest{Tool: "list_windows", SessionID: "ao-1"})
+	wantCode(t, err, "COMPUTER_USE_DISABLED")
+	_, err = mac.LentAgentTools(context.Background())
+	wantCode(t, err, "COMPUTER_USE_DISABLED")
+}
+
+func TestLentCallScope(t *testing.T) {
+	var sent map[string]any
+	mac := newTestService(t, recordingScreenshotDriver(&sent), "darwin")
+	if _, err := mac.ServeLentCall(context.Background(), "host-1", RemoteCallRequest{Tool: "get_window_state", Arguments: map[string]any{"pid": 7, "window_id": 9, "session": "mine"}, SessionID: "ao-1"}); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := sent["screenshot_out_file"].(string)
+	if folder := filepath.Base(filepath.Dir(path)); !strings.HasPrefix(folder, "remote-lend-host-1-ao-1-") {
+		t.Fatalf("screenshot folder = %q", folder)
+	}
+	if session, _ := sent["session"].(string); session == "mine" {
+		t.Fatal("caller picked the driver session")
 	}
 }

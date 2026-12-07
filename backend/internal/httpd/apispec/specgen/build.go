@@ -1572,6 +1572,32 @@ func remoteComputerUseOperations() []operation {
 				{http.StatusServiceUnavailable, envelope.APIError{}},
 			},
 		},
+		{
+			method: http.MethodGet, path: "/api/v1/computer-use/lent/tools", id: "listLentComputerUseAgentTools", tag: "computer-use",
+			summary: "List the computer-use tools this desktop offers to the computers it lends its screen to",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ComputerUseAgentToolsResponse{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/computer-use/lent/call", id: "callLentComputerUseTool", tag: "computer-use",
+			summary:    "Run one Cua Driver tool for an agent on a computer this desktop lends its screen to; screenshots come back inline",
+			pathParams: []any{lentComputerUseQuery{}},
+			reqBody:    controllers.RemoteComputerUseCallRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.RemoteComputerUseCallResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusTooManyRequests, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
+			},
+		},
 	}
 }
 
@@ -1954,6 +1980,10 @@ func approvalOperations() []operation {
 			},
 		},
 	}
+}
+
+type lentComputerUseQuery struct {
+	HostID string `query:"hostId" description:"The computer whose agent made the call."`
 }
 
 type terminalShellCheckQuery struct {

@@ -30,6 +30,8 @@ type ComputerUse interface {
 	RemoteOffer(ctx context.Context) (computeruse.RemoteOffer, error)
 	RemoteAgentTools(ctx context.Context) ([]computeruse.AgentTool, error)
 	ServeRemoteCall(ctx context.Context, request computeruse.RemoteCallRequest) (computeruse.RemoteCallResult, error)
+	LentAgentTools(ctx context.Context) ([]computeruse.AgentTool, error)
+	ServeLentCall(ctx context.Context, hostID string, request computeruse.RemoteCallRequest) (computeruse.RemoteCallResult, error)
 	SessionTarget(ctx context.Context, sessionID string) (string, error)
 
 	Timeline(ctx context.Context, sessionID string) ([]computeruse.TimelineEntry, error)
@@ -60,6 +62,8 @@ func (c *ComputerUseController) Register(r chi.Router) {
 	r.Put("/computer-use/remote/allow", c.setAllowRemote)
 	r.Put("/computer-use/remote/target", c.setRemoteTarget)
 	r.Delete("/computer-use/remote/target", c.clearRemoteTarget)
+	r.Get("/computer-use/lent/tools", c.lentAgentTools)
+	r.Post("/computer-use/lent/call", c.lentCall)
 	r.Get("/computer-use/sessions/{sessionId}/timeline", c.timeline)
 	r.Get("/computer-use/sessions/{sessionId}/target", c.sessionTarget)
 	r.Get("/computer-use/sessions/{sessionId}/screenshots/{name}", c.screenshot)
@@ -233,6 +237,39 @@ func (c *ComputerUseController) remoteCall(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	result, err := c.Svc.ServeRemoteCall(r.Context(), request)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, result)
+}
+
+func (c *ComputerUseController) lentAgentTools(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "GET", "/api/v1/computer-use/lent/tools")
+		return
+	}
+	tools, err := c.Svc.LentAgentTools(r.Context())
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, ComputerUseAgentToolsResponse{Tools: tools})
+}
+
+func (c *ComputerUseController) lentCall(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/computer-use/lent/call")
+		return
+	}
+	hostID := r.URL.Query().Get("hostId")
+	r.Body = http.MaxBytesReader(w, r.Body, computeruse.MaxRemoteCallBodyBytes)
+	var request RemoteComputerUseCallRequest
+	if err := decodeJSONStrict(r, &request); err != nil || hostID == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_COMPUTER_USE_CALL", "invalid computer-use call", nil)
+		return
+	}
+	result, err := c.Svc.ServeLentCall(r.Context(), hostID, request)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

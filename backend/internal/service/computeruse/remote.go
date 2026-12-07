@@ -695,6 +695,25 @@ func (s *Service) ServeRemoteCall(ctx context.Context, request RemoteCallRequest
 	if err := s.requireRemoteAllowed(); err != nil {
 		return RemoteCallResult{}, err
 	}
+	return s.serveCallFrom(ctx, request.Caller, request)
+}
+
+// LentAgentTools lists the tools for the computers this Mac's desktop lends
+// its screen to.
+func (s *Service) LentAgentTools(ctx context.Context) ([]AgentTool, error) {
+	if !s.computerUseEnabled(ctx) {
+		return nil, errDisabled
+	}
+	return s.localAgentTools(ctx)
+}
+
+// ServeLentCall runs one call from an agent on hostID, a computer this Mac's
+// desktop lends its screen to. The row on the desktop is its approval.
+func (s *Service) ServeLentCall(ctx context.Context, hostID string, request RemoteCallRequest) (RemoteCallResult, error) {
+	return s.serveCallFrom(ctx, "lend:"+hostID, request)
+}
+
+func (s *Service) serveCallFrom(ctx context.Context, caller string, request RemoteCallRequest) (RemoteCallResult, error) {
 	release, err := s.takeRemoteSlot()
 	if err != nil {
 		return RemoteCallResult{}, err
@@ -712,8 +731,8 @@ func (s *Service) ServeRemoteCall(ctx context.Context, request RemoteCallRequest
 	result, stepErr, err := s.callHereAdmitted(ctx, CallRequest{
 		Tool:      request.Tool,
 		Arguments: arguments,
-		SessionID: remoteScope(request.Caller, request.SessionID),
-	}, true, func() { s.noteRemoteCall(request.Caller, request.CallerName, time.Now()) })
+		SessionID: remoteScope(caller, request.SessionID),
+	}, true, func() { s.noteRemoteCall(caller, request.CallerName, time.Now()) })
 	if errors.Is(context.Cause(ctx), errRemoteOff) {
 		return RemoteCallResult{}, errRemoteOff
 	}

@@ -20,6 +20,7 @@ type remoteComputerUseService struct {
 	cleared    bool
 	call       *computeruse.RemoteCallRequest
 	callErr    error
+	lentHost   string
 }
 
 func (s *remoteComputerUseService) RemoteSettings(context.Context) (computeruse.RemoteSettings, error) {
@@ -51,6 +52,36 @@ func (s *remoteComputerUseService) ServeRemoteCall(_ context.Context, request co
 		return computeruse.RemoteCallResult{}, s.callErr
 	}
 	return computeruse.RemoteCallResult{Tool: request.Tool, Result: map[string]any{}, Images: []computeruse.RemoteImage{}}, nil
+}
+
+func (s *remoteComputerUseService) ServeLentCall(_ context.Context, hostID string, request computeruse.RemoteCallRequest) (computeruse.RemoteCallResult, error) {
+	s.lentHost = hostID
+	s.call = &request
+	return computeruse.RemoteCallResult{Tool: request.Tool, Result: map[string]any{}, Images: []computeruse.RemoteImage{}}, nil
+}
+
+func (s *remoteComputerUseService) LentAgentTools(context.Context) ([]computeruse.AgentTool, error) {
+	return []computeruse.AgentTool{{Name: "click"}}, nil
+}
+
+func TestLentComputerUseRoutes(t *testing.T) {
+	svc := &remoteComputerUseService{}
+	c := &ComputerUseController{Svc: svc}
+	w := httptest.NewRecorder()
+	c.lentCall(w, httptest.NewRequest(http.MethodPost, "/api/v1/computer-use/lent/call?hostId=host-1", strings.NewReader(`{"tool":"list_windows","sessionId":"ao-1"}`)))
+	if w.Code != http.StatusOK || svc.lentHost != "host-1" || svc.call == nil || svc.call.Tool != "list_windows" || svc.call.SessionID != "ao-1" {
+		t.Fatalf("status=%d host=%q call=%+v body=%s", w.Code, svc.lentHost, svc.call, w.Body)
+	}
+	w = httptest.NewRecorder()
+	c.lentCall(w, httptest.NewRequest(http.MethodPost, "/api/v1/computer-use/lent/call", strings.NewReader(`{"tool":"list_windows"}`)))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("missing hostId: status=%d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	c.lentAgentTools(w, httptest.NewRequest(http.MethodGet, "/api/v1/computer-use/lent/tools", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"click"`) {
+		t.Fatalf("tools status=%d body=%s", w.Code, w.Body)
+	}
 }
 
 func TestComputerUseRemoteAllowRequiresBoolean(t *testing.T) {

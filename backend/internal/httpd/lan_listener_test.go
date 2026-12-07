@@ -700,6 +700,8 @@ func TestLANServesOnlyTheRemoteComputerUseRoutes(t *testing.T) {
 		"/api/v1/computer-use/remote/allow":       true,
 		"/api/v1/computer-use/remote/target":      true,
 		"/api/v1/computer-use/call":               true,
+		"/api/v1/computer-use/lent/tools":         true,
+		"/api/v1/computer-use/lent/call":          true,
 	} {
 		reached = false
 		recorder := httptest.NewRecorder()
