@@ -3504,9 +3504,22 @@ func (s *Service) RelaySessionChatTurn(ctx context.Context, id domain.SessionID,
 // the turn was left in: queued behind a running turn or a sleeping session, or
 // running once handed to the provider. A duplicate of an already recorded
 // message returns no turn id and no state.
+//
+// A turn reported queued is read again: a send that found older messages
+// queued on an idle controller drains them, and the drain can hand this one to
+// the provider in the same batch, leaving it completed as part of the lead
+// turn. Only a turn still queued is reported queued. If the read fails, the
+// state is left empty, which reports no more than acceptance.
 func (s *Service) RelaySessionChatTurnState(ctx context.Context, id domain.SessionID, text, clientMessageID string, options ports.MessageDeliveryOptions) (string, domain.TurnState, error) {
 	turn, err := s.relayChatTurn(ctx, id, text, clientMessageID, options)
-	return turn.ID, turn.State, err
+	if err != nil || turn.ID == "" || turn.State != domain.TurnStateQueued {
+		return turn.ID, turn.State, err
+	}
+	current, readErr := s.store.TurnByID(ctx, turn.ID)
+	if readErr != nil {
+		return turn.ID, "", nil
+	}
+	return turn.ID, current.State, nil
 }
 
 func relayedTurnID(turn domain.ConversationTurn, err error) (string, error) {
