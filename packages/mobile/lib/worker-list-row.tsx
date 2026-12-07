@@ -268,6 +268,7 @@ export const WorkerListRow = memo(
 					indicator={indicator}
 					pr={pr}
 					updated={updated}
+					nextStep={session.nextStep}
 					harness={session.harness}
 					machine={machine}
 					unreachable={unreachable}
@@ -286,6 +287,7 @@ export const WorkerListRow = memo(
 					indicator={indicator}
 					pr={pr}
 					updated={updated}
+					nextStep={session.nextStep}
 					harness={session.harness}
 					machine={machine}
 					unreachable={unreachable}
@@ -322,6 +324,7 @@ function WorkerRowContents({
 	indicator,
 	pr,
 	updated,
+	nextStep,
 	harness,
 	machine,
 	unreachable = false,
@@ -340,6 +343,8 @@ function WorkerRowContents({
 	indicator: WorkerRowIndicator;
 	pr: WorkerRowPullRequest | null;
 	updated: string;
+	/** What happens next to the worker's PR work while its agent is not working. */
+	nextStep?: DashboardSession["nextStep"];
 	harness: DashboardSession["harness"];
 	machine?: { name: string; appearance: MachineAppearance };
 	unreachable?: boolean;
@@ -425,9 +430,9 @@ function WorkerRowContents({
 			</View>
 			{/* What happens next to its PR work while the agent is not working,
 			    so a loop that will pick it up reads differently from a stall. */}
-			{session.nextStep ? (
+			{nextStep ? (
 				<Text testID="worker-next-step" style={[styles.meta, styles.shrink]} numberOfLines={1}>
-					{session.nextStep}
+					{nextStep}
 				</Text>
 			) : null}
 		</View>
