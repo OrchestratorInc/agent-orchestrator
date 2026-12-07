@@ -132,7 +132,8 @@ func isLANControlBlockedRequest(method, path string) bool {
 // beneath it ("/api/v1/mobile/status") but must not catch unrelated siblings
 // such as "/api/v1/mobileapp".
 func isLANControlBlockedPath(path string) bool {
-	if strings.HasPrefix(path, "/api/v1/sessions/") && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/preview/server") {
+	// A move takes a credential for another computer, so only this computer may start one.
+	if strings.HasPrefix(path, "/api/v1/sessions/") && (strings.HasSuffix(strings.TrimSuffix(path, "/"), "/preview/server") || strings.HasSuffix(strings.TrimSuffix(path, "/"), "/move")) {
 		return true
 	}
 	for _, prefix := range lanControlBlockedPrefixes {

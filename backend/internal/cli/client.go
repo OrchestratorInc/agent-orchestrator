@@ -18,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
 )
 
@@ -426,30 +427,20 @@ func (c *commandContext) callHost(ctx context.Context, host accountHost, method,
 	return resp, nil
 }
 
-func (c *commandContext) checkHostIdentity(ctx context.Context, client *http.Client, host accountHost, base string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/identity", http.NoBody)
-	if err != nil {
-		return err
-	}
-	resp, err := client.Do(req) // #nosec G704 -- the address is one the signed-in account lists for this machine.
-	if err != nil {
-		return daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, err), cause: errors.Join(errNotDelivered, err)}
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == 530 {
+func (c *commandContext) checkHostIdentity(ctx context.Context, client *http.Client, host accountHost, _ string) error {
+	err := hostcall.CheckIdentity(ctx, client, hostcall.Host(host))
+	var unreachable *hostcall.UnreachableError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &unreachable) && unreachable.Offline:
 		return daemonUnavailableError{message: host.Label + " is offline", cause: errNotDelivered}
-	}
-	var identity struct {
-		HostID     string `json:"hostId"`
-		APIVersion int    `json:"apiVersion"`
-	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, maxDrainedBodyBytes)).Decode(&identity) != nil || identity.HostID != host.HostID {
-		return fmt.Errorf("%s's address now reaches another machine; %w", host.Label, errNotDelivered)
-	}
-	if identity.APIVersion != 1 {
+	case unreachable != nil:
+		return daemonUnavailableError{message: fmt.Sprintf("reach %s: %v", host.Label, unreachable.Err), cause: errors.Join(errNotDelivered, unreachable.Err)}
+	case errors.Is(err, hostcall.ErrIncompatible):
 		return fmt.Errorf("%s runs an Orchestrator version this ao cannot talk to; update both to the same release", host.Label)
 	}
-	return nil
+	return fmt.Errorf("%s's address now reaches another machine; %w", host.Label, errNotDelivered)
 }
 
 var aoCommandHint = regexp.MustCompile("`ao [^`]+`")

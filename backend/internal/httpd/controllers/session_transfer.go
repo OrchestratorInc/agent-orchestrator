@@ -10,8 +10,10 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/hostcall"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	sessionsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/session"
 	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
@@ -25,6 +27,27 @@ type sessionTransferService interface {
 	ReceiveTransfer(ctx context.Context, projectID domain.ProjectID, t domain.SessionTransfer) (domain.Session, bool, []string, error)
 	CommitTransfer(ctx context.Context, id domain.SessionID, transferID string, dest domain.SessionTransferDestination) (domain.SessionMovedTo, error)
 	SessionMovedTo(ctx context.Context, id domain.SessionID) (domain.SessionMovedTo, bool, error)
+}
+
+// hostMoveService runs a move to another computer from this daemon.
+type hostMoveService interface {
+	StartHostMove(ctx context.Context, id domain.SessionID, in sessionsvc.HostMoveRequest) (sessionsvc.HostMoveStatus, error)
+	HostMove(id domain.SessionID) (sessionsvc.HostMoveStatus, bool)
+	CancelHostMove(ctx context.Context, id domain.SessionID) error
+}
+
+// StartHostMoveRequest is the body of POST /sessions/{sessionId}/move.
+type StartHostMoveRequest struct {
+	Destination hostcall.Host    `json:"destination" description:"The computer to move to: its host ID, name, address, and a token it accepts. The token is kept for this move only and never returned."`
+	ProjectID   domain.ProjectID `json:"projectId" description:"The destination's project for this repository."`
+	TransferID  string           `json:"transferId,omitempty" maxLength:"64" description:"Names the move; empty picks one. Moving again to the same computer finishes an unfinished move."`
+	StopTurn    bool             `json:"stopTurn,omitempty" description:"End a turn in progress instead of refusing."`
+	AfterTurn   bool             `json:"afterTurn,omitempty" description:"Wait for a turn in progress to end, then move."`
+}
+
+// HostMoveResponse reports a move this daemon runs.
+type HostMoveResponse struct {
+	Move sessionsvc.HostMoveStatus `json:"move"`
 }
 
 // TransferIDParam names a transfer in a route.
@@ -231,4 +254,58 @@ func (c *SessionsController) transferState(w http.ResponseWriter, r *http.Reques
 		resp.MovedTo = &moved
 	}
 	envelope.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (c *SessionsController) hostMoves(w http.ResponseWriter, r *http.Request, method string) (hostMoveService, bool) {
+	svc, ok := c.Svc.(hostMoveService)
+	if c.Svc == nil || !ok {
+		apispec.NotImplemented(w, r, method, "/api/v1/sessions/{sessionId}/move")
+		return nil, false
+	}
+	return svc, true
+}
+
+func (c *SessionsController) startHostMove(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.hostMoves(w, r, "POST")
+	if !ok {
+		return
+	}
+	var in StartHostMoveRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	move, err := svc.StartHostMove(r.Context(), sessionID(r), sessionsvc.HostMoveRequest{
+		Destination: in.Destination, ProjectID: in.ProjectID, TransferID: strings.TrimSpace(in.TransferID), StopTurn: in.StopTurn, AfterTurn: in.AfterTurn,
+	})
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusAccepted, HostMoveResponse{Move: move})
+}
+
+func (c *SessionsController) getHostMove(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.hostMoves(w, r, "GET")
+	if !ok {
+		return
+	}
+	move, found := svc.HostMove(sessionID(r))
+	if !found {
+		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "NO_MOVE", "This session has no move run by this computer.", nil)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, HostMoveResponse{Move: move})
+}
+
+func (c *SessionsController) cancelHostMove(w http.ResponseWriter, r *http.Request) {
+	svc, ok := c.hostMoves(w, r, "DELETE")
+	if !ok {
+		return
+	}
+	if err := svc.CancelHostMove(r.Context(), sessionID(r)); err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, CancelTransferResponse{OK: true})
 }
