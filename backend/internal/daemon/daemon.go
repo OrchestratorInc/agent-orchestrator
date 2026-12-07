@@ -1098,6 +1098,7 @@ func Run(buildVersion string) (retErr error) {
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
 	browserService.UseLender(lender)
 	computerUse.UseLender(lender)
+	computerUse.SetHostID(hostIdentity.HostID)
 	go computerUse.RefreshRemoteTarget(ctx)
 	// Consequential agent browser actions wait for the user; the policy and
 	// audit log live under the data dir.

@@ -127,9 +127,7 @@ func remoteOffServer(t *testing.T, toolReads *atomic.Int32) *httptest.Server {
 
 func setNamedTarget(t *testing.T, s *Service, url, label string) {
 	t.Helper()
-	if _, err := s.SetRemoteTarget(context.Background(), SetRemoteTargetRequest{HostID: "host-mac", Label: label, URL: url, Credential: "aod_secret"}); err != nil {
-		t.Fatalf("SetRemoteTarget() error = %v", err)
-	}
+	setTargetAs(t, s, url, label, "")
 }
 
 func TestRemoteOffClearsTarget(t *testing.T) {

@@ -187,6 +187,7 @@ type Service struct {
 	// guarded by mu; remoteTLS overrides its TLS settings in tests.
 	remoteClients map[string]*http.Client
 	lender        Lender
+	hostID        string
 	remoteTLS     *tls.Config
 	// activity is which other computers' agents used this one recently, by
 	// caller ID; guarded by mu.
@@ -194,7 +195,7 @@ type Service struct {
 	// remoteCalls cancels the calls from other computers running now, by a
 	// sequence number; guarded by mu, as is remoteSweptAt, when other
 	// computers' screenshot folders were last swept.
-	remoteCalls   map[uint64]context.CancelCauseFunc
+	remoteCalls   map[uint64]trackedCall
 	remoteCallSeq uint64
 	remoteSweptAt time.Time
 	// remoteRunning counts the calls from other computers running now, which

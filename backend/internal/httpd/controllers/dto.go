@@ -2806,20 +2806,21 @@ type ComputerUseAgentToolsResponse struct {
 // of every change to it. It never carries the stored credential.
 type ComputerUseRemoteSettings = computeruse.RemoteSettings
 
-// UpdateComputerUseRemoteAllowRequest turns "Let agents on your other
-// computers use this computer" on or off.
-type UpdateComputerUseRemoteAllowRequest struct {
-	Enabled *bool `json:"enabled"`
+// UpdateComputerUseRemoteDeviceRequest turns one paired computer's row in
+// "Other computers" on or off.
+type UpdateComputerUseRemoteDeviceRequest struct {
+	On *bool `json:"on"`
 }
 
-// SetComputerUseRemoteTargetRequest is the body of PUT
-// /api/v1/computer-use/remote/target.
-type SetComputerUseRemoteTargetRequest = computeruse.SetRemoteTargetRequest
+// ComputerUseRemoteDevicePath names the paired device a row belongs to.
+type ComputerUseRemoteDevicePath struct {
+	DeviceID string `path:"deviceId" description:"The paired device's ID."`
+}
 
-// ClearComputerUseRemoteTargetQuery names the session computer use was moved
-// back to this computer from, for DELETE /api/v1/computer-use/remote/target.
-type ClearComputerUseRemoteTargetQuery struct {
-	SessionID string `query:"sessionId,omitempty" description:"The AO session the change was made from. That session's calls run on this computer from now on, though it started with computer use elsewhere."`
+// RemoteComputerUseToolsQuery names the calling computer's host, so its row
+// can be matched to the Mac that lends it a screen.
+type RemoteComputerUseToolsQuery struct {
+	CallerHostID string `query:"callerHostId,omitempty" description:"The calling computer's host ID."`
 }
 
 // RemoteComputerUseOfferResponse is the body of GET

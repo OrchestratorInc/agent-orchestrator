@@ -24,11 +24,9 @@ type ComputerUse interface {
 	Call(ctx context.Context, request computeruse.CallRequest) (computeruse.CallResult, error)
 
 	RemoteSettings(ctx context.Context) (computeruse.RemoteSettings, error)
-	SetAllowRemote(ctx context.Context, allow bool) (computeruse.RemoteSettings, error)
-	SetRemoteTarget(ctx context.Context, request computeruse.SetRemoteTargetRequest) (computeruse.RemoteSettings, error)
-	ClearRemoteTarget(ctx context.Context, sessionID string) (computeruse.RemoteSettings, error)
+	SetRemoteDevice(ctx context.Context, deviceID string, on bool) (computeruse.RemoteSettings, error)
 	RemoteOffer(ctx context.Context) (computeruse.RemoteOffer, error)
-	RemoteAgentTools(ctx context.Context) ([]computeruse.AgentTool, error)
+	RemoteAgentTools(ctx context.Context, deviceID, name, hostID string) ([]computeruse.AgentTool, error)
 	ServeRemoteCall(ctx context.Context, request computeruse.RemoteCallRequest) (computeruse.RemoteCallResult, error)
 	LentAgentTools(ctx context.Context) ([]computeruse.AgentTool, error)
 	ServeLentCall(ctx context.Context, hostID string, request computeruse.RemoteCallRequest) (computeruse.RemoteCallResult, error)
@@ -59,9 +57,7 @@ func (c *ComputerUseController) Register(r chi.Router) {
 	r.Get("/computer-use/agent-tools", c.agentTools)
 	r.Post("/computer-use/call", c.call)
 	r.Get("/computer-use/remote", c.remoteSettings)
-	r.Put("/computer-use/remote/allow", c.setAllowRemote)
-	r.Put("/computer-use/remote/target", c.setRemoteTarget)
-	r.Delete("/computer-use/remote/target", c.clearRemoteTarget)
+	r.Put("/computer-use/remote/devices/{deviceId}", c.setRemoteDevice)
 	r.Get("/computer-use/lent/tools", c.lentAgentTools)
 	r.Post("/computer-use/lent/call", c.lentCall)
 	r.Get("/computer-use/sessions/{sessionId}/timeline", c.timeline)
@@ -149,38 +145,17 @@ func (c *ComputerUseController) remoteSettings(w http.ResponseWriter, r *http.Re
 	writeRemoteSettings(w, r)(c.Svc.RemoteSettings(r.Context()))
 }
 
-func (c *ComputerUseController) setAllowRemote(w http.ResponseWriter, r *http.Request) {
+func (c *ComputerUseController) setRemoteDevice(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "PUT", "/api/v1/computer-use/remote/allow")
+		apispec.NotImplemented(w, r, "PUT", "/api/v1/computer-use/remote/devices/{deviceId}")
 		return
 	}
-	var request UpdateComputerUseRemoteAllowRequest
-	if err := decodeJSONStrict(r, &request); err != nil || request.Enabled == nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "COMPUTER_USE_REMOTE_INVALID", "enabled must be true or false", nil)
+	var request UpdateComputerUseRemoteDeviceRequest
+	if err := decodeJSONStrict(r, &request); err != nil || request.On == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "COMPUTER_USE_REMOTE_INVALID", "on must be true or false", nil)
 		return
 	}
-	writeRemoteSettings(w, r)(c.Svc.SetAllowRemote(r.Context(), *request.Enabled))
-}
-
-func (c *ComputerUseController) setRemoteTarget(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "PUT", "/api/v1/computer-use/remote/target")
-		return
-	}
-	var request SetComputerUseRemoteTargetRequest
-	if err := decodeJSONStrict(r, &request); err != nil {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "COMPUTER_USE_REMOTE_INVALID", "invalid remote computer-use target", nil)
-		return
-	}
-	writeRemoteSettings(w, r)(c.Svc.SetRemoteTarget(r.Context(), request))
-}
-
-func (c *ComputerUseController) clearRemoteTarget(w http.ResponseWriter, r *http.Request) {
-	if c.Svc == nil {
-		apispec.NotImplemented(w, r, "DELETE", "/api/v1/computer-use/remote/target")
-		return
-	}
-	writeRemoteSettings(w, r)(c.Svc.ClearRemoteTarget(r.Context(), r.URL.Query().Get("sessionId")))
+	writeRemoteSettings(w, r)(c.Svc.SetRemoteDevice(r.Context(), chi.URLParam(r, "deviceId"), *request.On))
 }
 
 func (c *ComputerUseController) remoteOffer(w http.ResponseWriter, r *http.Request) {
@@ -204,7 +179,8 @@ func (c *ComputerUseController) remoteAgentTools(w http.ResponseWriter, r *http.
 	if !remoteDeviceCaller(w, r) {
 		return
 	}
-	tools, err := c.Svc.RemoteAgentTools(r.Context())
+	credential := requestscope.CredentialFrom(r.Context())
+	tools, err := c.Svc.RemoteAgentTools(r.Context(), credential.DeviceID, c.deviceName(credential.DeviceID), r.URL.Query().Get("callerHostId"))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -231,10 +207,8 @@ func (c *ComputerUseController) remoteCall(w http.ResponseWriter, r *http.Reques
 	// a caller cannot pass for another or crowd the activity list.
 	credential := requestscope.CredentialFrom(r.Context())
 	request.Caller = credential.DeviceID
-	if c.DeviceName != nil {
-		if name, ok := c.DeviceName(credential.DeviceID); ok && name != "" {
-			request.CallerName = name
-		}
+	if name := c.deviceName(credential.DeviceID); name != "" {
+		request.CallerName = name
 	}
 	result, err := c.Svc.ServeRemoteCall(r.Context(), request)
 	if err != nil {
@@ -275,6 +249,14 @@ func (c *ComputerUseController) lentCall(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, result)
+}
+
+func (c *ComputerUseController) deviceName(deviceID string) string {
+	if c.DeviceName == nil {
+		return ""
+	}
+	name, _ := c.DeviceName(deviceID)
+	return name
 }
 
 // errRemoteDeviceRequired refuses a computer-use call that a pairing

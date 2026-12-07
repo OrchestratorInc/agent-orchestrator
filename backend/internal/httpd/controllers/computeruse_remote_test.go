@@ -3,10 +3,14 @@ package controllers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
@@ -15,31 +19,25 @@ import (
 
 type remoteComputerUseService struct {
 	ComputerUse
-	allowCalls []bool
-	target     *computeruse.SetRemoteTargetRequest
-	cleared    bool
-	call       *computeruse.RemoteCallRequest
-	callErr    error
-	lentHost   string
+	deviceCalls []string
+	toolsCaller []string
+	call        *computeruse.RemoteCallRequest
+	callErr     error
+	lentHost    string
 }
 
 func (s *remoteComputerUseService) RemoteSettings(context.Context) (computeruse.RemoteSettings, error) {
-	return computeruse.RemoteSettings{AllowRemote: true, Target: &computeruse.RemoteTarget{HostID: "h", Label: "Mac", URL: "https://h.useao.dev"}}, nil
+	return computeruse.RemoteSettings{Target: &computeruse.RemoteTarget{HostID: "h", Label: "Mac", URL: "https://h.useao.dev"}}, nil
 }
 
-func (s *remoteComputerUseService) SetAllowRemote(_ context.Context, allow bool) (computeruse.RemoteSettings, error) {
-	s.allowCalls = append(s.allowCalls, allow)
-	return computeruse.RemoteSettings{AllowRemote: allow}, nil
+func (s *remoteComputerUseService) SetRemoteDevice(_ context.Context, deviceID string, on bool) (computeruse.RemoteSettings, error) {
+	s.deviceCalls = append(s.deviceCalls, fmt.Sprintf("%s=%v", deviceID, on))
+	return computeruse.RemoteSettings{Devices: []computeruse.RemoteDevice{{DeviceID: deviceID, On: on}}}, nil
 }
 
-func (s *remoteComputerUseService) SetRemoteTarget(_ context.Context, request computeruse.SetRemoteTargetRequest) (computeruse.RemoteSettings, error) {
-	s.target = &request
-	return computeruse.RemoteSettings{Target: &computeruse.RemoteTarget{HostID: request.HostID, Label: request.Label, URL: request.URL}}, nil
-}
-
-func (s *remoteComputerUseService) ClearRemoteTarget(context.Context, string) (computeruse.RemoteSettings, error) {
-	s.cleared = true
-	return computeruse.RemoteSettings{}, nil
+func (s *remoteComputerUseService) RemoteAgentTools(_ context.Context, deviceID, name, hostID string) ([]computeruse.AgentTool, error) {
+	s.toolsCaller = []string{deviceID, name, hostID}
+	return []computeruse.AgentTool{}, nil
 }
 
 func (s *remoteComputerUseService) RemoteOffer(context.Context) (computeruse.RemoteOffer, error) {
@@ -84,42 +82,38 @@ func TestLentComputerUseRoutes(t *testing.T) {
 	}
 }
 
-func TestComputerUseRemoteAllowRequiresBoolean(t *testing.T) {
+func TestComputerUseRemoteDeviceRequiresBoolean(t *testing.T) {
 	svc := &remoteComputerUseService{}
 	c := &ComputerUseController{Svc: svc}
-	for _, body := range []string{`{}`, `{"enabled":null}`, `{"enabled":"yes"}`, `{"enabled":true,"other":1}`} {
+	put := func(body string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPut, "/api/v1/computer-use/remote/devices/dev-1", strings.NewReader(body))
+		routes := chi.NewRouteContext()
+		routes.URLParams.Add("deviceId", "dev-1")
 		w := httptest.NewRecorder()
-		c.setAllowRemote(w, httptest.NewRequest(http.MethodPut, "/api/v1/computer-use/remote/allow", strings.NewReader(body)))
-		if w.Code != http.StatusBadRequest || len(svc.allowCalls) != 0 {
-			t.Fatalf("body=%s status=%d calls=%v", body, w.Code, svc.allowCalls)
+		c.setRemoteDevice(w, request.WithContext(context.WithValue(request.Context(), chi.RouteCtxKey, routes)))
+		return w
+	}
+	for _, body := range []string{`{}`, `{"on":null}`, `{"on":"yes"}`, `{"on":true,"other":1}`} {
+		if w := put(body); w.Code != http.StatusBadRequest || len(svc.deviceCalls) != 0 {
+			t.Fatalf("body=%s status=%d calls=%v", body, w.Code, svc.deviceCalls)
 		}
 	}
-	w := httptest.NewRecorder()
-	c.setAllowRemote(w, httptest.NewRequest(http.MethodPut, "/api/v1/computer-use/remote/allow", strings.NewReader(`{"enabled":true}`)))
+	w := put(`{"on":false}`)
 	var got computeruse.RemoteSettings
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || !got.AllowRemote {
-		t.Fatalf("status=%d response=%s err=%v", w.Code, w.Body, err)
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || len(got.Devices) != 1 || !reflect.DeepEqual(svc.deviceCalls, []string{"dev-1=false"}) {
+		t.Fatalf("status=%d response=%s calls=%v err=%v", w.Code, w.Body, svc.deviceCalls, err)
 	}
 }
 
-// The credential goes in with the target and never comes back out.
-func TestComputerUseRemoteTargetTakesTheCredentialWithoutEchoingIt(t *testing.T) {
+// The tools read names the paired device, its registered name and the host
+// it says it is, so the used computer can add its row.
+func TestRemoteComputerUseToolsNameTheCaller(t *testing.T) {
 	svc := &remoteComputerUseService{}
-	c := &ComputerUseController{Svc: svc}
+	c := &ComputerUseController{Svc: svc, DeviceName: func(string) (string, bool) { return "Studio Mac", true }}
 	w := httptest.NewRecorder()
-	c.setRemoteTarget(w, httptest.NewRequest(http.MethodPut, "/api/v1/computer-use/remote/target",
-		strings.NewReader(`{"hostId":"h","label":"Mac","url":"https://h.useao.dev","credential":"aod_secret"}`)))
-	if w.Code != http.StatusOK || svc.target == nil || svc.target.Credential != "aod_secret" {
-		t.Fatalf("status=%d target=%+v", w.Code, svc.target)
-	}
-	if strings.Contains(w.Body.String(), "aod_secret") {
-		t.Fatalf("response echoes the credential: %s", w.Body)
-	}
-
-	w = httptest.NewRecorder()
-	c.clearRemoteTarget(w, httptest.NewRequest(http.MethodDelete, "/api/v1/computer-use/remote/target", nil))
-	if w.Code != http.StatusOK || !svc.cleared {
-		t.Fatalf("clear status=%d cleared=%v", w.Code, svc.cleared)
+	c.remoteAgentTools(w, asDevice(httptest.NewRequest(http.MethodGet, "/api/v1/remote-computer-use/agent-tools?callerHostId=host-1", nil), "dev-1"))
+	if w.Code != http.StatusOK || !reflect.DeepEqual(svc.toolsCaller, []string{"dev-1", "Studio Mac", "host-1"}) {
+		t.Fatalf("status=%d caller=%v", w.Code, svc.toolsCaller)
 	}
 }
 

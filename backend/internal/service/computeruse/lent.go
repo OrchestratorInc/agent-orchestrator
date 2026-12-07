@@ -25,6 +25,19 @@ func (s *Service) UseLender(l Lender) {
 	s.mu.Unlock()
 }
 
+// SetHostID names this computer's Orchestrator host to the Macs it uses.
+func (s *Service) SetHostID(id string) {
+	s.mu.Lock()
+	s.hostID = id
+	s.mu.Unlock()
+}
+
+func (s *Service) ownHostID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hostID
+}
+
 func (s *Service) lentScreen() (string, bool) {
 	s.mu.Lock()
 	l := s.lender
