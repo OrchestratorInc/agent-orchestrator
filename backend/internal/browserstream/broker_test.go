@@ -143,6 +143,11 @@ func TestBrokerDropsExpiredCommandWithoutDisconnecting(t *testing.T) {
 	if !b.Connected() {
 		t.Fatal("an expired command disconnected the host")
 	}
+	// A lifecycle command is never dropped that way: an expired stop still
+	// reaches the write, whose failure disconnects (stopping every capture).
+	if err := b.Send(expired, "session-1", "stop", map[string]string{}); errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Send(expired stop) = %v, want it not dropped as expired", err)
+	}
 }
 
 func TestBrokerRejectsBadToken(t *testing.T) {
