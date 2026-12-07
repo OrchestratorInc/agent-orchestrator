@@ -21,7 +21,7 @@ import {
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
 import { forgetShareLinkUrls, recallShareLinkUrls, rememberShareLinkUrl } from "./shareLinkUrls";
-import { LINK_EXPIRED, LinkRevokeError, MISSING_URL } from "./shareLinkErrors";
+import { LINK_EXPIRED, LINK_OFF, LinkRevokeError, MISSING_URL } from "./shareLinkErrors";
 import { recipientKey, type ShareRecipient } from "./sharePeople";
 import { createdShareLinkUrl } from "./shareLinks";
 import type { CloudShareAccess, CloudShareEntry, CloudShareLink } from "./types";
@@ -316,12 +316,19 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	 * Changes what the link allows. A link keeps the access it was made with, so
 	 * this makes a new one, ending no later than the broadest does, then turns
 	 * the old ones off. If an old one can't be turned off, the error says it
-	 * still works and carries the new URL.
+	 * still works and carries the new URL. With no live link left by then (it
+	 * expired, or was turned off elsewhere, while the owner confirmed), nothing
+	 * is made: a change never turns link access back on or starts a new expiry.
 	 */
 	const replace = (role: ShareRole, modeCap: ShareModeCap, removeJoined: boolean) => linkChange(async () => {
 		const old = await liveLinks();
 		const top = broadestLink(old);
-		const made = await make(role, modeCap, top ? hoursLeft(top) : EXPIRY_HOURS["168"]);
+		if (!top) {
+			// The link the page showed: hoursLeft says LINK_EXPIRED when it ran out.
+			if (broadest) hoursLeft(broadest);
+			throw new Error(LINK_OFF);
+		}
+		const made = await make(role, modeCap, hoursLeft(top));
 		try {
 			await revokeAll(old, removeJoined);
 		} catch (error) {

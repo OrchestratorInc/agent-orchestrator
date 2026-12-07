@@ -4,6 +4,8 @@
 export const MISSING_URL = "share-link-missing-url";
 /** Thrown instead of making a link to stand in for one that has already expired. */
 export const LINK_EXPIRED = "share-link-expired";
+/** Thrown instead of changing a link that was turned off elsewhere: a change must not turn link access back on. */
+export const LINK_OFF = "share-link-off";
 
 /** Some links could not be turned off, so they still work. After a replacement, the new link's URL is here. */
 export class LinkRevokeError extends Error {

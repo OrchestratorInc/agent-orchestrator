@@ -11,6 +11,7 @@ vi.mock("expo-secure-store", () => ({
 const { CloudError } = await import("./errors");
 const { forgetShareLinksMadeHere } = await import("./shareLinkUrls");
 const { useSessionSharing } = await import("./useSessionSharing");
+const { LINK_EXPIRED, LINK_OFF } = await import("./shareLinkErrors");
 type Sharing = ReturnType<typeof useSessionSharing>;
 
 const CODE = "AbCdEfGhIjKlMnOpQrStUv";
@@ -190,6 +191,27 @@ it("turns off the links Cloud has now, not only the ones the page showed", async
 	client.listShareLinks.mockResolvedValueOnce({ links: [link({ id: "a" }), link({ id: "b" })] });
 	await act(async () => { await sharing.turnOff(false); });
 	expect(client.revokeShareLink.mock.calls.map((call) => call[2]).sort()).toEqual(["a", "b"]);
+});
+
+it("makes no new link when changing a link that expired or was turned off while the owner confirmed", async () => {
+	const ends = Date.now() + 30 * 60_000;
+	const client = sharingClient({ links: [link({ id: "a", expiresAt: new Date(ends).toISOString() })] });
+	await mount(client);
+	expect(sharing.broadest?.id).toBe("a");
+	// It expires: Cloud's list no longer has it live.
+	const clock = vi.spyOn(Date, "now").mockReturnValue(ends + 1_000);
+	await act(async () => { await expect(sharing.replace("editor", "standard", false)).rejects.toThrow(LINK_EXPIRED); });
+	clock.mockRestore();
+	expect(client.createShareLink).not.toHaveBeenCalled();
+
+	// Turned off on another device instead, with time left.
+	const other = sharingClient({ links: [link({ id: "b" })] });
+	act(() => renderer?.unmount());
+	await mount(other);
+	other.listShareLinks.mockResolvedValueOnce({ links: [] });
+	await act(async () => { await expect(sharing.replace("editor", "standard", false)).rejects.toThrow(LINK_OFF); });
+	expect(other.createShareLink).not.toHaveBeenCalled();
+	expect(other.revokeShareLink).not.toHaveBeenCalled();
 });
 
 it("drops a revoked link and its URL at once, even when the next list read fails", async () => {
