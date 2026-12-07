@@ -104,8 +104,9 @@ function truncateToBytes(value: string, maxBytes: number): string {
 }
 
 function collisionSafePath(directory: string, fileName: string, unavailable: Set<string>): string {
-	const tarExtension = /\.tar\.(?:gz|bz2|xz|zst)$/iu.exec(fileName);
-	const ext = tarExtension && tarExtension.index > 0 ? tarExtension[0] : path.extname(fileName);
+	const tarMatch = /\.tar\.(?:gz|bz2|xz|zst)$/i.exec(fileName);
+	const tarExtension = tarMatch && tarMatch.index > 0 ? tarMatch[0] : undefined;
+	const ext = tarExtension ?? path.extname(fileName);
 	const name = fileName.slice(0, fileName.length - ext.length);
 	const candidateName = (suffix: string): string => {
 		// Keep the extension when it fits. An unusually long extension must also
@@ -113,7 +114,9 @@ function collisionSafePath(directory: string, fileName: string, unavailable: Set
 		const suffixBytes = Buffer.byteLength(suffix);
 		const firstStemBytes = Buffer.byteLength(filenameSegmenter.segment(name).containing(0)?.segment ?? "", "utf8");
 		const stemBytes = firstStemBytes <= MAX_FILENAME_BYTES - suffixBytes ? firstStemBytes : Buffer.byteLength("download");
-		const extension = truncateToBytes(ext, MAX_FILENAME_BYTES - suffixBytes - stemBytes);
+		// A tar suffix always fits alongside the fallback stem, even if the
+		// first grapheme of the original stem is too large to keep.
+		const extension = tarExtension ?? truncateToBytes(ext, MAX_FILENAME_BYTES - suffixBytes - stemBytes);
 		const stem = truncateToBytes(name, MAX_FILENAME_BYTES - suffixBytes - Buffer.byteLength(extension)) || "download";
 		return `${stem}${suffix}${extension}`.replace(/[. ]+$/u, "");
 	};
