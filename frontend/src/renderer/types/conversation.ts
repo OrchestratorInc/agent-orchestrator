@@ -401,6 +401,8 @@ export interface CommandDetail {
 	textTruncated?: boolean;
 	command?: string;
 	rawCommand?: string;
+	/** Full web-search query stored by Codex (the activity summary caps it at 120 chars). */
+	query?: string;
 	cwd?: string;
 	output?: string;
 	/**

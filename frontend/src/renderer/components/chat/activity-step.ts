@@ -79,6 +79,7 @@ export function activityCommandStep(activity: ConversationActivity): CommandStep
  * no command line, only a summary, so that case is read from the summary.
  */
 const CHAINED_OR_WRAPPED_SHELL = /(?:&&|\|\||\n)|^(?:\S*\/)?(?:ba|z|da|k|fi)?sh\s+-[A-Za-z]*c\s+/;
+const WEB_SEARCH_SUMMARY = /^Searched the web(?:\s+for\s+([\s\S]+))?$/i;
 
 function describeActivityCommandStep(activity: ConversationActivity): CommandStep {
 	const command = ranCommand(activity.detail);
@@ -98,8 +99,8 @@ function describeActivityCommandStep(activity: ConversationActivity): CommandSte
 
 	const title = activity.summary.trim();
 	const summary = title.replace(/^`+|`+$/g, "");
-	const web = /^Searched the web(?:\s+for\s+([\s\S]+))?$/i.exec(summary);
-	if (web) return webSearchStep(web[1]);
+	const web = WEB_SEARCH_SUMMARY.exec(summary);
+	if (web) return webSearchStep(activity.detail?.query?.trim() || web[1]);
 	// Without a command line the summary is the provider's title for the call. Claude
 	// Code titles a command with the command itself in backticks. Any other title may
 	// be prose that starts like one ("make the build pass", "touch up README"), so it
@@ -120,9 +121,10 @@ function describeActivityCommandStep(activity: ConversationActivity): CommandSte
 export function summaryShellCommand(activity: ConversationActivity): string | undefined {
 	if (activity.activityKind !== "command" || ranCommand(activity.detail)) return undefined;
 	const title = activity.summary.trim();
+	const stripped = title.replace(/^`+|`+$/g, "").trim();
+	if (WEB_SEARCH_SUMMARY.test(stripped)) return undefined;
 	if (title.length > 2 && title.startsWith("`") && title.endsWith("`")) {
-		const summary = title.replace(/^`+|`+$/g, "").trim();
-		return summary ? unwrapShellCommand(summary) : undefined;
+		return stripped ? unwrapShellCommand(stripped) : undefined;
 	}
 	if (title && CHAINED_OR_WRAPPED_SHELL.test(title)) {
 		return unwrapShellCommand(title);
@@ -1104,8 +1106,9 @@ function gitStep(args: string[]): CommandStep {
 			}
 			return { done: "Tagged", live: "Tagging", target, icon: "release" };
 		case "worktree": {
-			const action = positionals(subArgs)[0];
-			const path = positionals(subArgs)[1];
+			const values = positionals(subArgs, GIT_WORKTREE_VALUE_FLAGS);
+			const action = values[0];
+			const path = values[1];
 			if (action === "list") return { done: "Listed worktrees", live: "Listing worktrees", icon: "git" };
 			if (action === "add") return { done: "Created worktree", live: "Creating worktree", ...(path ? fileTarget(path) : {}), icon: "git" };
 			if (action === "remove") return { done: "Removed worktree", live: "Removing worktree", ...(path ? fileTarget(path) : {}), icon: "git" };
@@ -2184,6 +2187,7 @@ const SEARCH_VALUE_FLAGS = new Set([
 const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
 const AO_BROWSER_OBSERVERS = new Set(["console", "errors", "snapshot", "screenshot", "get", "eval", "text", "find", "wait"]);
 const DATABASE_CLIS = new Set(["psql", "sqlite3", "mysql", "mariadb", "redis-cli", "mongosh"]);
+const GIT_WORKTREE_VALUE_FLAGS = new Set(["-b", "-B", "--orphan", "--reason"]);
 const KUBECTL_VALUE_FLAGS = new Set(["-n", "--namespace", "-c", "--container", "-f", "--filename", "-l", "--selector", "-o", "--output", "--context", "--kubeconfig"]);
 const UV_RUN_VALUE_FLAGS = new Set(["--with", "-w", "--python", "-p", "--directory", "-C", "--project", "--group", "--extra", "--env-file", "-r", "--requirement"]);
 const GH_VALUE_FLAGS = new Set(["-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-L", "--limit", "-s", "--state", "-A", "--author", "-B", "--base", "-H", "--head", "-b", "--body", "--title", "-l", "--label", "-X", "--method", "-f", "--raw-field", "-F", "--field", "--input"]);

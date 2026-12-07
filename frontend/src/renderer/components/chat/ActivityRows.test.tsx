@@ -133,6 +133,29 @@ describe("step rows and their threads", () => {
 		expect(searchToggle.textContent).not.toContain(" OR ");
 		fireEvent.click(searchToggle);
 		expect(search.container.textContent).toContain(rawQuery);
+		search.unmount();
+
+		// A rawCommand-only row stays expandable onto the unwrapped command.
+		const rawOnly = render(<ActivityRow activity={activity({ summary: "npm", detail: { rawCommand: "bash -lc 'npm test'" } })} />);
+		const rawToggle = rawOnly.container.querySelector(".activity-row-toggle")!;
+		expect(rawToggle).not.toBeDisabled();
+		fireEvent.click(rawToggle);
+		expect(rawOnly.container.querySelector("[data-command-line]")).toHaveTextContent("$ npm test");
+		rawOnly.unmount();
+
+		// Non-command auto-review prose is kept intact rather than parsed as a shell command.
+		const netReview = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "auto_review",
+					summary: "Auto-approved network access to api.production.example.com (low risk)",
+					detail: { status: "approved", host: "api.production.example.com", riskLevel: "low" },
+				})}
+			/>,
+		);
+		expect(netReview.container.querySelector('[data-step-chip="target"]')).toHaveTextContent(
+			"Auto-approved network access to api.production.example.com (low risk)",
+		);
 	});
 
 	it("hangs a run's steps on one thread and an opened step's box under its icon, with no line of its own", () => {

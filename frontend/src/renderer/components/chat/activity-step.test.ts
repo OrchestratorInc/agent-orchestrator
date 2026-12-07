@@ -11,6 +11,7 @@ import {
 	runsAOSpawn,
 	isFileStepCommand,
 	ranCommand,
+	summaryShellCommand,
 	unwrapShellCommand,
 	type CommandStep,
 } from "./activity-step";
@@ -280,6 +281,7 @@ describe("describeCommandStep", () => {
 		expect(done("terraform plan")).toBe("Planned infrastructure");
 		expect(done("uv run --with pytest pytest tests/")).toBe("Ran tests");
 		expect(done("uv run --with ruff ruff format")).toBe("Formatted files");
+		expect(done("git worktree add -b feat ../wt main")).toBe("Created worktree wt");
 		expect(pastTenseHoldsOnFailure({ done: "Queried database" })).toBe(true);
 		expect(pastTenseHoldsOnFailure({ done: "Inspected cluster" })).toBe(true);
 		expect(done("node -e 'console.log(1)'")).toBe("Ran node");
@@ -501,6 +503,9 @@ describe("activityCommandStep", () => {
 		const step = activityCommandStep(commandActivity({ summary: "Searched the web for latest stable Node.js version" }));
 		expect(step).toMatchObject({ done: "Searched the web for", live: "Searching the web for", target: "latest stable Node.js version", icon: "web" });
 		expect(text(activityCommandStep(commandActivity({ summary: "Searched the web" })), "done")).toBe("Searched the web");
+		// A web search whose query contains `&&` is never recovered as a shell command.
+		const ampSearch = commandActivity({ summary: 'Searched the web for site:example.com "a && b"' });
+		expect(summaryShellCommand(ampSearch)).toBeUndefined();
 	});
 
 	it("reads a summary that is a known command line", () => {

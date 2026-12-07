@@ -630,30 +630,30 @@ export interface McpToolDisplay {
 
 const MCP_ACRONYMS = new Set(["pr", "prs", "mr", "mrs", "url", "urls", "id", "ids", "sql", "api", "ci", "ui", "html", "json", "mcp", "http", "https", "ssh", "db", "ai"]);
 
-const MCP_SERVER_BRANDS: Record<string, string> = {
-	github: "GitHub",
-	gitlab: "GitLab",
-	linear: "Linear",
-	slack: "Slack",
-	notion: "Notion",
-	figma: "Figma",
-	jira: "Jira",
-	confluence: "Confluence",
-	postgres: "Postgres",
-	postgresql: "Postgres",
-	sqlite: "SQLite",
-	mysql: "MySQL",
-	supabase: "Supabase",
-	sentry: "Sentry",
-	vercel: "Vercel",
-	stripe: "Stripe",
-	playwright: "Playwright",
-	context7: "Context7",
-	datadog: "Datadog",
-	cloudflare: "Cloudflare",
-	aws: "AWS",
-	gcp: "GCP",
-};
+const MCP_SERVER_BRANDS = new Map<string, string>([
+	["github", "GitHub"],
+	["gitlab", "GitLab"],
+	["linear", "Linear"],
+	["slack", "Slack"],
+	["notion", "Notion"],
+	["figma", "Figma"],
+	["jira", "Jira"],
+	["confluence", "Confluence"],
+	["postgres", "Postgres"],
+	["postgresql", "Postgres"],
+	["sqlite", "SQLite"],
+	["mysql", "MySQL"],
+	["supabase", "Supabase"],
+	["sentry", "Sentry"],
+	["vercel", "Vercel"],
+	["stripe", "Stripe"],
+	["playwright", "Playwright"],
+	["context7", "Context7"],
+	["datadog", "Datadog"],
+	["cloudflare", "Cloudflare"],
+	["aws", "AWS"],
+	["gcp", "GCP"],
+]);
 
 /** Humanize a raw MCP tool identifier (`create_issue`, `getPullRequest` → `Create issue`, `Get pull request`). */
 export function humanizeMcpTool(raw: string): string {
@@ -687,13 +687,13 @@ export function humanizeMcpServer(raw: string): string {
 		.replace(/(?:[_-]mcp|[_-]server)+$/i, "")
 		.trim();
 	const source = stripped || raw.trim();
-	const brand = MCP_SERVER_BRANDS[source.toLowerCase()];
+	const brand = MCP_SERVER_BRANDS.get(source.toLowerCase());
 	if (brand) return brand;
 	const words = source.replace(/[_-]+/g, " ").trim().split(/\s+/).filter(Boolean);
 	if (words.length === 0) return raw.trim();
 	return words
 		.map((word) => {
-			const known = MCP_SERVER_BRANDS[word.toLowerCase()];
+			const known = MCP_SERVER_BRANDS.get(word.toLowerCase());
 			if (known) return known;
 			if (MCP_ACRONYMS.has(word.toLowerCase())) return word.toUpperCase();
 			return word[0]!.toUpperCase() + word.slice(1);
@@ -702,7 +702,10 @@ export function humanizeMcpServer(raw: string): string {
 }
 
 function mcpIconKind(tool: string, server?: string): McpIconKind {
-	const name = tool.toLowerCase();
+	const name = tool
+		.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+		.replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+		.toLowerCase();
 	const srv = (server ?? "").toLowerCase();
 	if (/(?:^|[_-])(?:pr|pull.?request|merge.?request)(?:$|[_-])/.test(name)) return "pr";
 	if (/(?:^|[_-])(?:issue|issues|ticket|tickets|bug)(?:$|[_-])/.test(name)) return "issue";

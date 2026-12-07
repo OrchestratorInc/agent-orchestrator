@@ -1158,6 +1158,18 @@ describe("MCP tool rows", () => {
 		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_preview", detail: { providerToolName: "mcp__ao__html_preview" } })).toBe("Previewing the page");
 		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue", detail: { arguments: { title: "Fix login" } } })).toBe("Create issue Fix login");
 	});
+
+	it("classifies camelCase MCP tools semantically and ignores inherited prototype keys on server names", () => {
+		const { container, unmount } = render(
+			<ActivityRow activity={{
+				...base, id: "camel", status: "completed", summary: "Called __proto__/getPullRequest",
+				detail: { server: "__proto__", toolName: "getPullRequest", arguments: { pullNumber: 42 } },
+			}} />,
+		);
+		expect(container.querySelector(".icon-git-pull-request")).not.toBeNull();
+		expect(container.querySelector('[data-step-chip="server"]')).toHaveTextContent("Proto");
+		unmount();
+	});
 });
 
 describe("TurnActions", () => {

@@ -2791,8 +2791,10 @@ function GenericActivityRow({
 function expandedSearchQuery(activity: ConversationActivity): string | undefined {
 	if (activity.activityKind !== "command" || ranCommand(activity.detail)) return undefined;
 	const step = activityCommandStep(activity);
-	if (step.icon !== "web" || !step.targetTitle) return undefined;
-	return step.site || step.targetTitle !== step.target ? step.targetTitle : undefined;
+	if (step.icon !== "web") return undefined;
+	const fullQuery = activity.detail?.query?.trim() || step.targetTitle;
+	if (!fullQuery) return undefined;
+	return step.site || fullQuery !== step.target || fullQuery.length > 48 ? fullQuery : undefined;
 }
 
 /**
@@ -2809,6 +2811,7 @@ function genericActivityHasBody(activity: ConversationActivity): boolean {
 	return Boolean(
 		isSpawnFailure(activity) ||
 		detail?.command ||
+		ranCommand(detail) ||
 		summaryCommand(activity) ||
 		expandedSearchQuery(activity) ||
 		(!isFileChange && (detail?.output || detail?.reason || detail?.text || detail?.terminalInput)) || hasFileBody,
@@ -2838,7 +2841,7 @@ function GenericActivityBody({ activity, filesThreaded = false }: {
 	}
 	if (
 		activity.activityKind === "command" &&
-		(detail?.command || detail?.output || detail?.terminalInput || summaryCommand(activity))
+		(detail?.command || ranCommand(detail) || detail?.output || detail?.terminalInput || summaryCommand(activity))
 	) {
 		const read = commandFileRead(activity);
 		if (read) return <FileReadCard path={read.path} label={read.label} file={read.file} />;
@@ -4186,10 +4189,9 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 					{denied ? "Auto-declined" : "Auto-approved"}
 				</strong>
 				{activity.summary ? (() => {
-					const raw = activity.summary.trim();
-					const longOrChained = raw.length > 48 || /(?:&&|\|\||\||\n)/.test(raw);
-					const cmd = longOrChained ? (ranCommand(detail) ?? raw) : undefined;
-					const summarized = cmd ? describeCommandStep(cmd) : undefined;
+					const cmd = ranCommand(detail);
+					const longOrChained = Boolean(cmd && (cmd.length > 48 || /(?:&&|\|\||\||\n)/.test(cmd)));
+					const summarized = longOrChained && cmd ? describeCommandStep(cmd) : undefined;
 					const shown = summarized
 						? [summarized.done, summarized.site, summarized.target].filter(Boolean).join(" ")
 						: shortenPaths(activity.summary);
