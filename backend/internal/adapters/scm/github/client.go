@@ -453,7 +453,7 @@ func classifyError(resp *http.Response, body []byte) error {
 		// secondary/abuse sets Retry-After (often without the Remaining
 		// header); either case mentions "rate limit" / "abuse" in the body.
 		// Everything else is an auth/permission failure.
-		if isRateLimited(resp, msg) {
+		if isRateLimited(resp, string(body)) {
 			return rateLimited(resp, msg)
 		}
 		return fmt.Errorf("%w: %s", ErrAuthFailed, msg)

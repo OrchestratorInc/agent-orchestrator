@@ -2876,6 +2876,21 @@ func TestListPRsByRepoKeepsAProxyPageOutOfTheError(t *testing.T) {
 	}
 }
 
+func TestPlainTextSecondaryRateLimitStaysARateLimit(t *testing.T) {
+	f := newFakeGH(t)
+	f.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("You have exceeded a secondary rate limit."))
+	})
+	p := newProviderForTest(t, f)
+
+	_, err := p.ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, time.Time{})
+	var rl *RateLimitError
+	if !errors.As(err, &rl) || errors.Is(err, ErrAuthFailed) {
+		t.Fatalf("err = %v, want a rate limit", err)
+	}
+}
+
 // A branch lookup asks GitHub to filter by head owner:branch in one request,
 // so a repository's other open PRs are never paged through. It keeps each
 // PR's author, which decides whether AO may attach it.
