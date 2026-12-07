@@ -130,8 +130,8 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		}
 	}, [client, orgId, projectId, sessionId]);
 
-	/** Reads the links again; resolves to the session's live ones, fresh or (when the read fails) as they were. */
-	const readLinks = useCallback(async (): Promise<CloudShareLink[] | undefined> => {
+	/** Reads the links again; resolves to them, or undefined when the read fails (it throws instead with `strict`). */
+	const readLinks = useCallback(async (strict = false): Promise<CloudShareLink[] | undefined> => {
 		const read = ++reads.current.links;
 		setAllLinks((current) => ({ ...current, loading: current.data === undefined }));
 		try {
@@ -140,6 +140,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			return links;
 		} catch (error) {
 			if (read === reads.current.links) setAllLinks((current) => ({ data: current.data, error, loading: false }));
+			if (strict) throw error;
 			return undefined;
 		}
 	}, [client, orgId, projectId]);
@@ -301,6 +302,22 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		return fresh ? scopeLinks(fresh, "session", sessionId, Date.now()) : links;
 	};
 
+	/**
+	 * The session's live links as Cloud has them now, and the broadest of them,
+	 * for a change that makes a link. Only Cloud's answer will do: when it can't
+	 * be read the change fails, and with no live link left (it expired, or was
+	 * turned off elsewhere, since the page showed it) nothing is made, so making
+	 * a link never turns link access back on or starts a new expiry.
+	 */
+	const liveForNewLink = async (): Promise<{ live: CloudShareLink[]; top: CloudShareLink }> => {
+		const live = scopeLinks((await readLinks(true)) ?? [], "session", sessionId, Date.now());
+		const top = broadestLink(live);
+		if (top) return { live, top };
+		// The link the page showed: hoursLeft says LINK_EXPIRED when it ran out.
+		if (broadest) hoursLeft(broadest);
+		throw new Error(LINK_OFF);
+	};
+
 	/** Runs one link change at a time, then reads the links (and, when people may have lost access, the access list) again. */
 	const linkChange = <T,>(change: () => Promise<T>, accessToo: boolean) => async (): Promise<T> => {
 		setLinkBusy(true);
@@ -321,18 +338,11 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	 * Changes what the link allows. A link keeps the access it was made with, so
 	 * this makes a new one, ending no later than the broadest does, then turns
 	 * the old ones off. If an old one can't be turned off, the error says it
-	 * still works and carries the new URL. With no live link left by then (it
-	 * expired, or was turned off elsewhere, while the owner confirmed), nothing
-	 * is made: a change never turns link access back on or starts a new expiry.
+	 * still works and carries the new URL. It needs Cloud's live links first
+	 * (see liveForNewLink).
 	 */
 	const replace = (role: ShareRole, modeCap: ShareModeCap, removeJoined: boolean) => linkChange(async () => {
-		const old = await liveLinks();
-		const top = broadestLink(old);
-		if (!top) {
-			// The link the page showed: hoursLeft says LINK_EXPIRED when it ran out.
-			if (broadest) hoursLeft(broadest);
-			throw new Error(LINK_OFF);
-		}
+		const { live: old, top } = await liveForNewLink();
 		const made = await make(role, modeCap, hoursLeft(top));
 		try {
 			await revokeAll(old, removeJoined);
@@ -341,10 +351,16 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		}
 		return made;
 	}, true)();
-	/** A new link with the broadest link's access, for a phone that never saw its URL. Never a Trusted one. */
+	/**
+	 * A new link with the broadest live link's access, for a phone that never
+	 * saw its URL. Never a Trusted one. It needs Cloud's live links first (see
+	 * liveForNewLink).
+	 */
 	const copyNew = () => linkChange(async () => {
 		if (!broadest || isTrustedLink(broadest)) throw new Error(MISSING_URL);
-		return make(broadest.role, actualLinkCap(broadest.role, broadest.modeCap), hoursLeft(broadest));
+		const { top } = await liveForNewLink();
+		if (isTrustedLink(top)) throw new Error(MISSING_URL);
+		return make(top.role, actualLinkCap(top.role, top.modeCap), hoursLeft(top));
 	}, false)();
 	const revoke = (link: CloudShareLink, removeJoined: boolean) => linkChange(() => revokeAll([link], removeJoined), true)();
 
@@ -380,7 +396,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		/** Whether this Cloud reports, and so can remove, the people who joined by a link. */
 		canRemoveJoined: (allLinks.data ?? []).some((link) => typeof link.joinedCount === "number"),
 		linkBusy,
-		refreshLinks: readLinks,
+		refreshLinks: () => readLinks(),
 		refresh: () => { void readAccess(); void readLinks(); },
 		turnOn,
 		turnOff,

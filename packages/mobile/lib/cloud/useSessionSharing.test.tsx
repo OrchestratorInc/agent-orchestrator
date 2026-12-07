@@ -242,6 +242,21 @@ it("makes no new link when changing a link that expired or was turned off while 
 	await act(async () => { await expect(sharing.replace("editor", "standard", false)).rejects.toThrow(LINK_OFF); });
 	expect(other.createShareLink).not.toHaveBeenCalled();
 	expect(other.revokeShareLink).not.toHaveBeenCalled();
+	// Sharing a new link for it, too.
+	other.listShareLinks.mockResolvedValueOnce({ links: [] });
+	await act(async () => { await expect(sharing.copyNew()).rejects.toThrow(LINK_OFF); });
+	expect(other.createShareLink).not.toHaveBeenCalled();
+});
+
+it("makes no new link when Cloud's links can't be read first", async () => {
+	const client = sharingClient({ links: [link({ id: "a" })] });
+	await mount(client);
+	client.listShareLinks.mockRejectedValueOnce(new Error("offline"));
+	await act(async () => { await expect(sharing.replace("editor", "standard", false)).rejects.toThrow("offline"); });
+	client.listShareLinks.mockRejectedValueOnce(new Error("offline"));
+	await act(async () => { await expect(sharing.copyNew()).rejects.toThrow("offline"); });
+	expect(client.createShareLink).not.toHaveBeenCalled();
+	expect(client.revokeShareLink).not.toHaveBeenCalled();
 });
 
 it("drops a revoked link and its URL at once, even when the next list read fails", async () => {
