@@ -2886,7 +2886,7 @@ func TestPlainTextSecondaryRateLimitStaysARateLimit(t *testing.T) {
 
 	_, err := p.ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, time.Time{})
 	var rl *RateLimitError
-	if !errors.As(err, &rl) || errors.Is(err, ErrAuthFailed) {
+	if !errors.As(err, &rl) || errors.Is(err, ErrAuthFailed) || !strings.Contains(err.Error(), "secondary rate limit") {
 		t.Fatalf("err = %v, want a rate limit", err)
 	}
 }
