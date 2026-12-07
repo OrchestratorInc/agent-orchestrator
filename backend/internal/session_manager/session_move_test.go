@@ -128,9 +128,10 @@ func TestResumeAgentAutomaticallyNeverStartsAFreshConversation(t *testing.T) {
 }
 
 // A session whose status the daemon could not verify at startup is recovered
-// by its next resume. An automatic resume keeps its rule there too: without
-// the agent's own conversation it starts nothing.
-func TestResumeAgentAutomaticallyNeverStartsAFreshConversationThroughStatusRecovery(t *testing.T) {
+// by its next resume, on the restore path, which may start the task over. AO's
+// own sweeps leave that to a person: the automatic resume refuses and starts
+// nothing, and a person's resume still recovers it.
+func TestResumeAgentAutomaticallyLeavesASessionWhoseStatusIsUnverified(t *testing.T) {
 	a := &interactiveTestAgent{preflight: ports.ErrNativeHistoryUnavailable}
 	m, st, rt, _ := interactiveManager(t, false, a)
 	rec := st.sessions["mer-1"]
@@ -145,11 +146,42 @@ func TestResumeAgentAutomaticallyNeverStartsAFreshConversationThroughStatusRecov
 	if got := m.SessionStatusReadiness(rec); got != "unavailable" {
 		t.Fatalf("readiness = %s, want unavailable", got)
 	}
-	if _, err := m.ResumeAgentAutomatically(ctx, "mer-1"); err == nil {
-		t.Fatal("automatic resume through status recovery succeeded without a conversation")
+	if _, err := m.ResumeAgentAutomatically(ctx, "mer-1"); !errors.Is(err, ErrStatusUnverified) {
+		t.Fatalf("err = %v, want ErrStatusUnverified", err)
 	}
 	if rt.created != 0 {
 		t.Fatalf("created = %d, want nothing launched", rt.created)
+	}
+	if got := m.SessionStatusReadiness(st.sessions["mer-1"]); got != "unavailable" {
+		t.Fatalf("readiness = %s, want the recovery left to a person's resume", got)
+	}
+}
+
+// uncheckableConversationAgent cannot tell whether its conversation exists.
+type uncheckableConversationAgent struct{ *recordingAgent }
+
+func (uncheckableConversationAgent) NativeConversationExists(context.Context, ports.SessionRef, string, map[string]string) (bool, error) {
+	return false, errors.New("transcript root unreadable")
+}
+
+// An automatic resume whose conversation check fails starts nothing, and says
+// the check failed, so a sweep can try again; a conversation that is gone is
+// only not resumable.
+func TestResumeAgentAutomaticallyTellsAFailedConversationCheckFromALostConversation(t *testing.T) {
+	rt := &fakeRuntime{}
+	m, _, _ := newExitedResumeManager(t, rt, uncheckableConversationAgent{recordingAgent: &recordingAgent{}})
+	_, err := m.ResumeAgentAutomatically(ctx, "mer-1")
+	if !errors.Is(err, ErrNotResumable) || !errors.Is(err, ErrNativeHistoryUnchecked) {
+		t.Fatalf("err = %v, want ErrNotResumable marked as an unchecked conversation", err)
+	}
+	if rt.created != 0 {
+		t.Fatalf("created = %d, want nothing launched", rt.created)
+	}
+	rt = &fakeRuntime{}
+	m, _, _ = newExitedResumeManager(t, rt, lostConversationAgent{recordingAgent: &recordingAgent{}})
+	_, err = m.ResumeAgentAutomatically(ctx, "mer-1")
+	if !errors.Is(err, ErrNotResumable) || errors.Is(err, ErrNativeHistoryUnchecked) {
+		t.Fatalf("err = %v, want ErrNotResumable alone for a lost conversation", err)
 	}
 }
 
