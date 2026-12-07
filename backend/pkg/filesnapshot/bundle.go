@@ -16,11 +16,6 @@ import (
 // hold: an earlier link of its chain is missing, or was fetched out of order.
 var ErrChainBroken = errors.New("snapshot bundle chain is broken")
 
-// ErrEmptyLink means parentRef already contains ref. No bundle was written;
-// the caller must preserve this turn's ref-to-commit association separately
-// when reusing the parent's objects, or request a self-contained base.
-var ErrEmptyLink = errors.New("snapshot bundle link has no new commits")
-
 // BundleChain writes the snapshot under ref, from the git directory gitDir
 // (a repository's, or a plain folder's store), to the bundle file out, so it
 // can be kept away from the folder and fetched back into any store. With an
@@ -28,7 +23,9 @@ var ErrEmptyLink = errors.New("snapshot bundle link has no new commits")
 // parentRef, the previous snapshot of the same chain, it holds only what that
 // one lacks. A base intentionally includes repository history so an empty
 // store can restore it without remote access; later links are incremental.
-// It returns the commits the receiving store must already hold.
+// If parentRef already contains ref, the link is self-contained too, so
+// fetching it still records the destination ref. It returns the commits the
+// receiving store must already hold.
 func BundleChain(ctx context.Context, gitDir, ref, parentRef, out string) ([]string, error) {
 	if !strings.HasPrefix(ref, snapshotsPrefix) {
 		return nil, fmt.Errorf("snapshot ref %q is outside %s", ref, snapshotsPrefix)
@@ -47,15 +44,13 @@ func BundleChain(ctx context.Context, gitDir, ref, parentRef, out string) ([]str
 		if !strings.HasPrefix(parentRef, snapshotsPrefix) {
 			return nil, fmt.Errorf("snapshot ref %q is outside %s", parentRef, snapshotsPrefix)
 		}
-		if _, err := inGitDir(ctx, gitDir, nil, "merge-base", "--is-ancestor", ref, parentRef); err == nil {
-			return nil, ErrEmptyLink
-		} else {
+		if _, err := inGitDir(ctx, gitDir, nil, "merge-base", "--is-ancestor", ref, parentRef); err != nil {
 			var command *commandError
 			if !errors.As(err, &command) || command.code != 1 {
 				return nil, gitbundle.Failure(ctx, err)
 			}
+			args = append(args, "--not", parentRef)
 		}
-		args = append(args, "--not", parentRef)
 	}
 	if _, err := inGitDir(ctx, gitDir, nil, args...); err != nil {
 		return nil, err

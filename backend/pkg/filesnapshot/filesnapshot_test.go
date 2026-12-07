@@ -783,28 +783,46 @@ func TestBundleChainCarriesSnapshotsToAnotherStore(t *testing.T) {
 
 // A plain folder's detached store bundles the same way.
 
-func TestBundleChainRecognizesRedundantLinks(t *testing.T) {
+func TestBundleChainPreservesRedundantLinks(t *testing.T) {
 	ctx := context.Background()
 	repo := newRepo(t)
-	ref, parent := Ref("s1", "turn-2"), Ref("s1", "turn-3")
-	if err := Capture(ctx, repo, ref); err != nil {
+	first, next := Ref("s1", "turn-2"), Ref("s1", "turn-3")
+	write(t, repo, "notes.txt", "same snapshot\n")
+	// Capture's batch API deliberately points both turn refs at one commit.
+	if err := Capture(ctx, repo, first, next); err != nil {
 		t.Fatal(err)
 	}
-	// Alias two turns to the exact same snapshot, independent of wall-clock time.
-	runGit(t, repo, "update-ref", parent, gitOutput(t, repo, "rev-parse", ref))
-	for _, target := range []string{parent, ref} {
-		out := filepath.Join(t.TempDir(), "empty.bundle")
-		if _, err := BundleChain(ctx, filepath.Join(repo, ".git"), target, parent, out); !errors.Is(err, ErrEmptyLink) {
-			t.Fatalf("BundleChain of redundant ref = %v, want ErrEmptyLink", err)
+	gitDir := filepath.Join(repo, ".git")
+	store := bareStore(t)
+	var bundles []string
+	for _, pair := range [][2]string{{first, ""}, {next, first}, {next, next}} {
+		out := filepath.Join(t.TempDir(), "snapshot.bundle")
+		if prerequisites, err := BundleChain(ctx, gitDir, pair[0], pair[1], out); err != nil || len(prerequisites) != 0 {
+			t.Fatalf("BundleChain(%s, %s) = %v, %v; want self-contained link", pair[0], pair[1], prerequisites, err)
 		}
-		if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("empty link wrote a bundle: %v", err)
+		bundles = append(bundles, out)
+	}
+	if err := FetchChain(ctx, store, bundles); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{first, next} {
+		if got := showIn(t, store, ref+":notes.txt"); got != "same snapshot" {
+			t.Fatalf("%s: notes.txt = %q", ref, got)
 		}
 	}
-	// The first snapshot is also redundant when the parent contains it.
-	runGit(t, repo, "update-ref", ref, gitOutput(t, repo, "rev-parse", parent+"^1"))
-	if _, err := BundleChain(ctx, filepath.Join(repo, ".git"), ref, parent, filepath.Join(t.TempDir(), "ancestor.bundle")); !errors.Is(err, ErrEmptyLink) {
-		t.Fatalf("ancestor link = %v, want ErrEmptyLink", err)
+	// A strict ancestor must also be transferred under its own destination ref.
+	ancestor := Ref("s1", "turn-1")
+	commit := gitOutput(t, repo, "rev-parse", first+"^1")
+	runGit(t, repo, "update-ref", ancestor, commit)
+	out := filepath.Join(t.TempDir(), "ancestor.bundle")
+	if _, err := BundleChain(ctx, gitDir, ancestor, first, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := FetchChain(ctx, store, []string{out}); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOutput(t, store, "rev-parse", ancestor); got != commit {
+		t.Fatalf("ancestor ref = %q, want %q", got, commit)
 	}
 }
 
