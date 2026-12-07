@@ -5479,7 +5479,7 @@ export interface components {
         ProjectSandboxDocker: boolean;
         /** @description The project's agents may run commands as root with sudo. Defaults to off. Saved logins are turned off in a sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to sessions started after it; a running session keeps what it started with. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
         ProjectAgentsCanUseSudo: boolean;
-        /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches gets one worker session, started as the organization owner or admin who last saved the rule. Only issues opened by the repository's owners, members and collaborators are taken; an issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
+        /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches, and that carries label when one is set, gets one worker session, started as the organization owner or admin who last saved the rule. Issues the repository's owners, members and collaborators open are taken. An issue an AO agent opened is taken only when the rule has a label and the issue carries it. An issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
         ProjectTrackerIntake: {
             enabled?: boolean;
             /** @enum {string} */
@@ -5488,6 +5488,8 @@ export interface components {
             repo?: string;
             /** @description A GitHub login, "*" for any assigned issue, or "none" for unassigned issues. */
             assignee?: string;
+            /** @description A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too. */
+            label?: string;
         };
         ProjectEnvironment: {
             variables: components["schemas"]["ProjectEnvironmentVariable"][];
@@ -7099,6 +7101,10 @@ export interface components {
             kind: components["schemas"]["SessionKind"];
             harness: string;
             reviewerHarness?: string;
+            /** @description The model the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent. */
+            reviewerModel?: string;
+            /** @description The reasoning effort the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent. */
+            reviewerEffort?: string;
             autoReviewEnabled: boolean;
             autoInjectCI: boolean;
             autoInjectReview: boolean;
@@ -7889,6 +7895,10 @@ export interface components {
         };
         UpdateSessionPreferencesInput: {
             reviewerHarness?: components["schemas"]["CloudReviewerHarness"] | string;
+            /** @description The model the session's reviewer agent runs with. Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
+            reviewerModel?: string;
+            /** @description The reasoning effort the session's reviewer agent runs with (Claude Code low, medium, high or max; Codex also xhigh). Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
+            reviewerEffort?: string;
             autoReviewEnabled?: boolean;
             autoInjectCI?: boolean;
             autoInjectReview?: boolean;
@@ -8104,6 +8114,14 @@ export interface components {
             sessionId: string;
             reviewerHandleId?: string;
             reviewerHarness?: string;
+            /** @description The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer. */
+            reviewerModel?: string;
+            /** @description The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer. */
+            reviewerEffort?: string;
+            /** @description The model reviewerHarness runs with when reviewerModel is empty (the project's reviewer for that agent, or the session agent's own); empty is the agent's default. */
+            inheritedReviewerModel?: string;
+            /** @description The effort reviewerHarness runs with when reviewerEffort is empty; empty is the model's default. */
+            inheritedReviewerEffort?: string;
             availableReviewerHarnesses: components["schemas"]["CloudReviewerHarness"][];
             reviews: components["schemas"]["AOPullRequestReviewState"][];
             runs: components["schemas"]["AOReviewRun"][];
