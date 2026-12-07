@@ -158,10 +158,11 @@ func (c *refreshableConversation) RefreshHistory(ctx context.Context) ([]ports.C
 		// -32603 carrying the context error text. That is AO's deadline, not a
 		// provider verdict, so it must not be classified as a provider failure.
 		// A provider answer that arrives as the deadline passes keeps its own.
-		if contextErr := ctx.Err(); endedByContext(contextErr, err) {
+		contextErr := ctx.Err()
+		if endedByContext(contextErr, err) {
 			return nil, fmt.Errorf("refresh ACP session history: %w: %w", contextErr, err)
 		}
-		return nil, normalizeACPLoadError("refresh ACP session history", err)
+		return nil, normalizeACPLoadError("refresh ACP session history", markAnswered(contextErr, err))
 	}
 	return c.ReadHistory(ctx)
 }

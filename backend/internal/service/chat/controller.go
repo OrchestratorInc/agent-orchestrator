@@ -1034,7 +1034,8 @@ func (c *Controller) readNativeHistory(
 // deadline, a child of the settle context so parent cancellation still wins.
 // Only a timeout the attempt bound caused, while the settle budget is still
 // live, is reported as a load failure; the parent's own expiry keeps its
-// context error so the caller's settle-wait reporting is unchanged.
+// context error so the caller's settle-wait reporting is unchanged. An answer
+// the agent sent back keeps its meaning even if it arrived after the bound.
 func refreshNativeHistoryAttempt(
 	parent context.Context,
 	refresher ports.ChatHistoryRefresher,
@@ -1043,7 +1044,7 @@ func refreshNativeHistoryAttempt(
 		parent, nativeHistoryLoadAttemptLimit, errNativeHistoryLoadAttemptTimeout)
 	defer cancel()
 	events, err := refresher.RefreshHistory(attemptCtx)
-	if err != nil && parent.Err() == nil &&
+	if err != nil && parent.Err() == nil && !agentAnswered(err) &&
 		errors.Is(context.Cause(attemptCtx), errNativeHistoryLoadAttemptTimeout) {
 		return nil, errors.Errorf("%w: %w after %v: %w",
 			ports.ErrChatHistoryLoadFailed, errNativeHistoryLoadAttemptTimeout,

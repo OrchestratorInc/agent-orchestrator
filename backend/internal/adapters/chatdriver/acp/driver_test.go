@@ -2773,14 +2773,24 @@ func TestEndedByContextTellsTheSDKsDeadlineFromAnAgentReply(t *testing.T) {
 	if !endedByContext(context.Canceled, errors.New("write failed")) {
 		t.Fatal("a local failure after AO's context ended was not read as that context ending")
 	}
+	var answered agentAnsweredError
+	if errors.As(markAnswered(nil, reply), &answered) {
+		t.Fatal("an error of the SDK's shape was marked as an answer while the context was still live")
+	}
 	classifiers := map[string]func(contextErr, err error) error{
 		"session/load":   resumeLoadError,
 		"session/resume": resumeSessionError,
 		"initialize":     initializeError,
 	}
 	for name, classify := range classifiers {
-		if err := classify(context.DeadlineExceeded, reply); errors.Is(err, context.DeadlineExceeded) {
+		err := classify(context.DeadlineExceeded, reply)
+		if errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("%s: %v, an agent reply at the deadline must not read as a deadline", name, err)
+		}
+		// Marked, so the wake does not retry it once its own deadline has passed too.
+		var answered agentAnsweredError
+		if !errors.As(err, &answered) {
+			t.Errorf("%s: %v, want an agent reply at the deadline marked as the agent's answer", name, err)
 		}
 		if err := classify(context.DeadlineExceeded, sdk); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("%s: %v, want the SDK's deadline error read as a deadline", name, err)

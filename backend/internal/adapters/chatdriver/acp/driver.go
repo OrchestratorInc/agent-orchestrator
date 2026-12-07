@@ -1392,7 +1392,7 @@ func resumeLoadError(contextErr, err error) error {
 	if endedByContext(contextErr, err) {
 		return fmt.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
 	}
-	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", markAgentAnswered(err)))
+	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", markAnswered(contextErr, err)))
 }
 
 // initializeError classifies a failed initialize from the state of its context
@@ -1407,7 +1407,7 @@ func initializeError(contextErr, err error) error {
 	if isACPAuthRequired(err) {
 		return normalizeACPError("ACP initialize", err)
 	}
-	return markAgentAnswered(fmt.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err))
+	return markAnswered(contextErr, fmt.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err))
 }
 
 // resumeSessionError classifies a failed session/resume the same way
@@ -1417,9 +1417,9 @@ func resumeSessionError(contextErr, err error) error {
 		return fmt.Errorf("%w: ACP session/resume: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
 	}
 	if isACPAuthRequired(err) {
-		return normalizeACPError("ACP session/resume", markAgentAnswered(err))
+		return normalizeACPError("ACP session/resume", markAnswered(contextErr, err))
 	}
-	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, markAgentAnswered(err))
+	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, markAnswered(contextErr, err))
 }
 
 // endedByContext reports a request that failed because AO's own context ended
@@ -1440,6 +1440,19 @@ func endedByContext(contextErr, err error) bool {
 	}
 	data, _ := requestErr.Data.(map[string]any)
 	return data["error"] == contextErr.Error()
+}
+
+// markAnswered marks err as the agent's answer, like markAgentAnswered, using
+// what the request's context says about where it came from. A request that
+// returned after its context ended with an error not naming that context error
+// (endedByContext is false) was not given up on by the SDK, so the reply is the
+// agent's even when its shape matches one the SDK builds.
+func markAnswered(contextErr, err error) error {
+	var requestErr *acpsdk.RequestError
+	if contextErr != nil && errors.As(err, &requestErr) {
+		return agentAnsweredError{err: err}
+	}
+	return markAgentAnswered(err)
 }
 
 // agentAnsweredRequest reports an error the agent sent back, as opposed to one

@@ -98,3 +98,33 @@ func TestWakeTimedOutKeepsAnAgentAnswerThatArrivedWithADeadline(t *testing.T) {
 		t.Fatal("AO's own deadline was not retried")
 	}
 }
+
+type answeringRefresher struct {
+	ports.ChatHistoryReader
+	err error
+}
+
+// RefreshHistory replies only once the attempt's own limit has passed.
+func (r answeringRefresher) RefreshHistory(ctx context.Context) ([]ports.ChatEvent, error) {
+	<-ctx.Done()
+	return nil, r.err
+}
+
+// A history refusal that arrives after the refresh attempt's limit is still
+// the agent's answer: it is not turned into an attempt timeout, so the wake
+// does not load the history again. A refresh with no answer still is.
+func TestRefreshAttemptKeepsAnAgentAnswerThatArrivedAfterItsLimit(t *testing.T) {
+	defer SetNativeHistoryLoadAttemptLimit(10 * time.Millisecond)()
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := refreshNativeHistoryAttempt(context.Background(), answeringRefresher{err: agentAnswer{errors.New("history refused")}})
+	if errors.Is(err, errNativeHistoryLoadAttemptTimeout) || wakeTimedOut(expired, err) {
+		t.Fatalf("refresh error = %v, an answer after the attempt limit must not be retried as a timeout", err)
+	}
+
+	_, err = refreshNativeHistoryAttempt(context.Background(), answeringRefresher{err: errors.New("no reply")})
+	if !errors.Is(err, errNativeHistoryLoadAttemptTimeout) || !wakeTimedOut(expired, err) {
+		t.Fatalf("refresh error = %v, a refresh that hit its attempt limit must still be retried", err)
+	}
+}
