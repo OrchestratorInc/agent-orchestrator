@@ -32,6 +32,14 @@ const LEVELS: CloudCpServiceKeyLevel[] = ["read", "operate", "manage"];
 const EXPIRY = ["30", "90", "365", "Never"] as const;
 const MAX_KEY_COMPUTERS = 10;
 
+function computerLabels(linked: CloudCpServiceKeyComputer[]) {
+	const withId = (computer: CloudCpServiceKeyComputer) => ({ ...computer, name: `${computer.name} (${computer.id})` });
+	const labels = linked.map((computer) => linked.some((other) => other.id !== computer.id && other.name === computer.name)
+		? withId(computer)
+		: computer);
+	return new Set(labels.map((computer) => computer.name)).size === linked.length ? labels : linked.map(withId);
+}
+
 export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 	const { t, i18n } = useTranslation();
 	const { client, ready, baseUrl, userId } = useCloudCp();
@@ -69,12 +77,7 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 	const now = new Date();
 	const date = new Intl.DateTimeFormat(i18n.language, { day: "numeric", month: "short", year: "numeric" });
 	const live = (keys.data?.keys ?? []).filter((key) => !key.revokedAt);
-	const computers = keys.data?.computers?.map((computer, _, linked) => ({
-		...computer,
-		name: linked.some((other) => other.id !== computer.id && other.name === computer.name)
-			? `${computer.name} (${computer.id})`
-			: computer.name,
-	}));
+	const computers = keys.data?.computers && computerLabels(keys.data.computers);
 	const listFormat = new Intl.ListFormat(i18n.language, { type: "unit" });
 	const describe = (key: CloudCpServiceKey) => [
 		t(`settings.apiKeys.level.${key.level}`),
@@ -155,13 +158,17 @@ export function ApiKeysSection({ titleHidden }: { titleHidden?: boolean }) {
 					computers={computers}
 					orgId={orgId}
 					onClose={() => setEditing((current) => current === editing ? null : current)}
-					onSaved={async (computerIds) => {
+					onSaved={async (computerIds, form) => {
 						const query = { queryKey: keyList.queryKey, exact: true };
-						await queryClient.cancelQueries(query);
-						queryClient.setQueryData(keyList.queryKey, (data) => data && {
-							...data,
-							keys: data.keys.map((key) => key.id === editing.key.id ? { ...key, computerIds } : key),
-						});
+						if (form.isConnected) {
+							await queryClient.cancelQueries(query);
+							if (form.isConnected) {
+								queryClient.setQueryData(keyList.queryKey, (data) => data && {
+									...data,
+									keys: data.keys.map((key) => key.id === editing.key.id ? { ...key, computerIds } : key),
+								});
+							}
+						}
 						void queryClient.invalidateQueries(query);
 					}}
 					trigger={editing.trigger}
@@ -194,7 +201,7 @@ function EditKeyComputersDialog({
 	computers: CloudCpServiceKeyComputer[];
 	orgId: string;
 	onClose: () => void;
-	onSaved: (computerIds: string[]) => Promise<void>;
+	onSaved: (computerIds: string[], form: HTMLFormElement) => Promise<void>;
 	trigger: HTMLButtonElement;
 }) {
 	const { t } = useTranslation();
@@ -208,12 +215,12 @@ function EditKeyComputersDialog({
 	const atLimit = selectedIds.length >= MAX_KEY_COMPUTERS;
 	const canSave = !busy && selectedIds.length <= MAX_KEY_COMPUTERS;
 	const limitHintId = `${listId}-limit`;
-	const save = async () => {
+	const save = async (form: HTMLFormElement) => {
 		setBusy(true);
 		setError("");
 		try {
 			await client.setServiceKeyComputers(orgId, apiKey.id, { computerIds: selectedIds });
-			await onSaved(selectedIds);
+			await onSaved(selectedIds, form);
 			onClose();
 		} catch (caught) {
 			setError(caught instanceof Error ? caught.message : t("settings.apiKeys.computersSaveFailed"));
@@ -242,7 +249,7 @@ function EditKeyComputersDialog({
 					id={listId}
 					onSubmit={(event) => {
 						event.preventDefault();
-						if (canSave) void save();
+						if (canSave) void save(event.currentTarget);
 					}}
 				>
 					{computers.length === 0 ? <p className="text-sm text-settings-muted">{t("settings.apiKeys.computersEmpty")}</p> : null}
