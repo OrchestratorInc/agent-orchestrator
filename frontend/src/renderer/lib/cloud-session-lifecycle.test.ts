@@ -205,3 +205,53 @@ describe("requestCheckoutUntilWorkerAnswers", () => {
 		})).rejects.toEqual({ code: "SESSION_TERMINATED" });
 	});
 });
+
+describe("fork-copy recovery across lifecycle facts", () => {
+	it("keeps startup-retry available and messages held across 320 fact combinations", () => {
+		let cases = 0;
+		for (const code of ["fork_capture_failed", "fork_seed_apply_failed"]) {
+			for (const runtimeState of [undefined, "running", "failed", "terminated"]) {
+				for (const observedState of [undefined, "running", "failed", "stopped", "terminated"]) {
+					for (const runtimeConnected of [false, true]) {
+						for (const isTerminated of [false, true]) {
+							for (const desiredState of ["running", "paused"]) {
+								const facts: CloudSessionFacts = {
+									runtimeState,
+									observedState,
+									runtimeConnected,
+									isTerminated,
+									desiredState,
+									startupError: { code, message: "Fork copy failed.", detail: "Copy detail." },
+								};
+								const label = JSON.stringify(facts);
+								expect(cloudStartupProblem(facts), label).toMatchObject({
+									kind: "startup_failed",
+									code,
+									recovery: "startup_retry",
+									message: "Fork copy failed.",
+									detail: "Copy detail.",
+								});
+								expect(cloudCheckoutOnOpen(facts), label).toBe(false);
+								expect(cloudDelivery(facts), label).toEqual({ state: "held", reason: isTerminated ? "archived" : "start_failed" });
+								cases++;
+							}
+						}
+					}
+				}
+			}
+		}
+		expect(cases).toBe(320);
+		expect(
+			desktopProblem({
+				runtimeConnected: true,
+				cloud: {
+					orgId: "o",
+					runtimeState: "failed",
+					observedState: "running",
+					desiredState: "running",
+					startupError: { code: "fork_seed_apply_failed", message: "Fork copy failed.", at: "" },
+				},
+			}),
+		).toMatchObject({ phase: "failed", recovery: "startup_retry" });
+	});
+});

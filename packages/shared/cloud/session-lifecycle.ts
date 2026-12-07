@@ -65,8 +65,9 @@ export const CLOUD_STARTUP_STEPS: readonly CloudStartupStep[] = ["worktree", "se
  *   could not prepare its workspace or start its agent; only it can retry.
  * - startup_retry: POST /orgs/{orgId}/sessions/{sessionId}/startup-retry. The
  *   worker never checked in (or its compute stopped responding); the control
- *   plane re-runs its bootstrap. It answers 409 startup_retry_unavailable once a
- *   worker has checked in or the session is not meant to be running.
+ *   plane re-runs its bootstrap. It answers 409 startup_retry_unavailable if
+ *   the session is not meant to run, or the worker checked in, except that a
+ *   fork-copy failure can copy the original again after worker check-in.
  * - restore: POST /orgs/{orgId}/sessions/{sessionId}/restore, for an archived session.
  */
 export type CloudRecovery = "workspace_checkout" | "startup_retry" | "restore";
@@ -80,13 +81,16 @@ export const CLOUD_RECOVERY_ENDPOINTS: Readonly<Record<CloudRecovery, string>> =
 
 type StartupErrorClass =
 	| { reported: "worker"; step: CloudStartupStep; rerunOnOpen: boolean }
-	| { reported: "control_plane" };
+	| { reported: "control_plane" }
+	| { reported: "fork_copy" };
 
 /**
  * Every startup error code the contract lists (SessionStartupError.code). The
- * worker-reported ones arrive after the worker checked in, so they stay set
- * while it runs and are recovered by a workspace checkout; the rest are the
+ * Checkout-recovered worker codes arrive after check-in, so they stay set
+ * while the worker runs and are recovered by a workspace checkout; the rest are the
  * control plane's own, recovered by a startup retry once it stops trying.
+ * Fork-copy errors form their own class: startup-retry copies again even if
+ * the worker has connected or the runtime is still running or retrying.
  * Codes added later read as the control plane's (the contract asks clients to
  * tolerate them).
  */
@@ -99,8 +103,8 @@ export const CLOUD_STARTUP_ERROR_CODES: Readonly<Record<string, StartupErrorClas
 	agent_start_failed: { reported: "worker", step: "agent", rerunOnOpen: true },
 	conversation_restore_failed: { reported: "worker", step: "worktree", rerunOnOpen: true },
 	// Fork-copy failures are recovered by startup-retry, not a worker checkout.
-	fork_capture_failed: { reported: "control_plane" },
-	fork_seed_apply_failed: { reported: "control_plane" },
+	fork_capture_failed: { reported: "fork_copy" },
+	fork_seed_apply_failed: { reported: "fork_copy" },
 	workspace_not_ready: { reported: "control_plane" },
 	terminal_unavailable: { reported: "control_plane" },
 	unsupported_architecture: { reported: "control_plane" },
@@ -134,7 +138,8 @@ export function cloudFailedStartupSteps(step: CloudStartupStep): { id: CloudStar
  * - workspace_failed: the worker checked in but could not prepare the
  *   workspace, restore the conversation or start the agent. Final whatever the
  *   runtime does: the agent does not start until a workspace checkout.
- * - startup_failed: the worker never started and AO stopped trying (runtime terminated).
+ * - startup_failed: a fork copy failed (retry explicitly regardless of worker
+ *   connectivity), or the worker never started and AO stopped trying.
  * - unavailable: the runtime ended without a recorded startup reason (a
  *   sandbox that ran and went away, say). It did not fail to start, and no
  *   startup retry applies (a worker that checked in makes it 409), so it
@@ -155,6 +160,9 @@ export function cloudStartupProblem(session: CloudSessionFacts): CloudStartupPro
 	const final = (session.runtimeState || session.observedState) === "terminated";
 	if (error && message) {
 		const known = CLOUD_STARTUP_ERROR_CODES[error.code];
+		if (known?.reported === "fork_copy") {
+			return { kind: "startup_failed", code: error.code, message, detail, at: error.at, recovery: "startup_retry" };
+		}
 		// A worker-reported code on a runtime AO parked with no worker connected
 		// came from the bootstrap (a Coder one can report working_directory_unusable
 		// before any worker checks in): no worker is there to take a checkout, so
@@ -188,6 +196,7 @@ export function cloudStartFailed(problem: CloudStartupProblem | undefined): prob
 export function cloudCheckoutOnOpen(session: CloudSessionFacts): boolean {
 	const problem = cloudStartupProblem(session);
 	if (problem?.kind === "workspace_failed") return problem.rerunOnOpen;
+	if (problem?.kind === "startup_failed") return false;
 	return session.runtimeConnected === true;
 }
 

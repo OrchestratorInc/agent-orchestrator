@@ -99,8 +99,8 @@ export function cloudLifecycleStage(session?: WorkspaceSession): CloudLifecycleS
 /**
  * A cloud session's startup problem, as far as the session pane presents it:
  * - "failed": the worker reported a workspace failure after checking in (see
- *   isWorkspaceStartupError), or AO gave up starting the worker (runtime
- *   "terminated"); the server explains why and the user can retry.
+ *   isWorkspaceStartupError), a fork copy failed, or AO gave up starting the
+ *   worker (runtime "terminated"); the server explains why and the user can retry.
  * - "retrying": AO hit a startup problem but is still retrying in the
  *   background; the lifecycle loader stays up with the reason as a note. Its
  *   code says which: provider_unavailable is a wait for the sandbox provider
