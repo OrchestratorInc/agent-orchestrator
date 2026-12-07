@@ -49,7 +49,7 @@ const GITHUB_FAILURES: { test: RegExp; message: string }[] = [
 	},
 	{
 		test: /name (?:may only contain|is invalid|can only contain)|invalid repository name|expected the "\[HOST\/\]OWNER\/REPO" format/i,
-		message: "GitHub does not accept this repository name. Use only letters, digits, \".\", \"-\" and \"_\" (no spaces or commas), up to 100 characters.",
+		message: "GitHub does not accept this repository name. Use only A–Z, a–z, 0–9, \".\", \"-\" and \"_\" (no spaces or commas), up to 100 characters.",
 	},
 	{
 		test: /HTTP 403|Resource not accessible|permission to create|must have admin rights/i,
@@ -69,9 +69,10 @@ export function gitPreparationErrorText(event: { action: string; error?: string 
 		? GITHUB_FAILURES.find((failure) => failure.test.test(detail))
 		: undefined;
 	if (known) return { message: known.message, ...(detail ? { detail } : {}) };
-	// The repository exists by now; only the push of the first commit failed.
+	// Only the push failed. The repository may not exist: when origin already
+	// named it, gh repo create did not run.
 	if (event.action === "create_remote_repository" && /^push initial commit:/i.test(raw)) {
-		return { message: "The GitHub repository was created, but pushing the first commit to it failed. Try again to push it.", ...(detail ? { detail } : {}) };
+		return { message: "Pushing the first commit to GitHub failed. Check that the repository exists and that you can access it, then try again.", ...(detail ? { detail } : {}) };
 	}
 	return { message: ACTION_FAILED[event.action] ?? "A Git setup step failed for this folder.", ...(detail ? { detail } : {}) };
 }

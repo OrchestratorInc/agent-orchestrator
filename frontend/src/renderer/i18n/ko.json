@@ -1170,7 +1170,7 @@
 	"createProject.githubRepoChecking": "Checking repository name...",
 	"createProject.githubRepoReady": "Repository name will be checked before Orchestrator creates it.",
 	"createProject.githubRepoUnavailable": "Repository name is not available.",
-	"createProject.githubRepoNameNoValidCharacters": "GitHub 저장소 이름에는 영문자, 숫자, \".\", \"-\", \"_\"만 사용할 수 있습니다. 영문자나 숫자를 하나 이상 넣어 주세요.",
+	"createProject.githubRepoNameNoValidCharacters": "GitHub 저장소 이름에는 반각 A–Z, a–z, 0–9, \".\", \"-\", \"_\"만 사용할 수 있습니다. 영문자 A–Z 또는 a–z나 숫자 0–9를 하나 이상 넣어 주세요.",
 	"createProject.githubRepoWillCreate": "Will create `{{repo}}`",
 	"createProject.importFailedProject": "가져오기 실패 · 프로젝트가 등록되지 않음",
 	"createProject.importFailedWorkspace": "가져오기 실패 · 워크스페이스가 등록되지 않음",

@@ -52,7 +52,7 @@ describe("gitPreparationErrorText", () => {
 			action: "create_remote_repository",
 			error: "push initial commit: git -C /repo/notes push -u origin HEAD: exit status 1: remote: Repository not found.",
 		});
-		expect(text.message).toMatch(/created, but pushing the first commit/);
+		expect(text.message).toMatch(/Pushing the first commit to GitHub failed/);
 		expect(text.detail).toBe("remote: Repository not found.");
 	});
 

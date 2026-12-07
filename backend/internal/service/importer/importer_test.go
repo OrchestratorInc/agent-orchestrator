@@ -1189,7 +1189,7 @@ func TestPrepareGitEmptyCloneRecordsInitialBranchForWorkspaceResolution(t *testi
 }
 
 func TestPrepareGitRejectsInvalidGitHubRepositoryName(t *testing.T) {
-	for _, name := range []string{"notes, ideas", "notes,-ideas", "my notes", ".hidden", "notes.git"} {
+	for _, name := range []string{"notes, ideas", "notes,-ideas", "my notes", ".", "..", "notes.git", "notes.GIT", strings.Repeat("x", 101)} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			repo := gitRepoWithCommitWithOrigin(t, t.TempDir(), "")
@@ -1251,5 +1251,18 @@ func TestValidateProjectImportTrimsWhitespaceAroundPastedPath(t *testing.T) {
 	}
 	if !result.IsValid || result.Root.RepoPath != folder {
 		t.Fatalf("result = %#v, want valid %q", result, folder)
+	}
+}
+
+// The desktop dialog normalizes a repository name before sending it
+// (CreateProjectFlow.tsx normalizeGitHubRepositoryName); every name it can
+// produce must pass here, or the user gets IMPORT_GITHUB_REPOSITORY_NAME_INVALID
+// for a name the dialog just showed as "Will create ...". These are the
+// dialog's own test outputs.
+func TestValidGitHubRepositoryNameAcceptsDialogNormalizedNames(t *testing.T) {
+	for _, name := range []string{"AO-Desktop-App", "notes-ideas-drafts", "Q3-plan-v2", "notes.git-v2", "release", "repository", ".github", "a..b", strings.Repeat("x", 100)} {
+		if !validGitHubRepositoryName(name) {
+			t.Errorf("validGitHubRepositoryName(%q) = false, want true", name)
+		}
 	}
 }

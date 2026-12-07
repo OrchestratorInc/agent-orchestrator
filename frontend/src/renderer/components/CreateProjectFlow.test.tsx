@@ -1705,8 +1705,8 @@ describe("CreateProjectFlow project import validation", () => {
 		await user.clear(repoNameInput);
 		await user.type(repoNameInput, "日本, 🚀");
 
-		expect(await screen.findByRole("alert")).toHaveTextContent("Add at least one letter or digit.");
-		expect(repoNameInput).toHaveAccessibleDescription(/Add at least one letter or digit/);
+		expect(await screen.findByRole("alert")).toHaveTextContent("Add at least one of the letters A–Z or a–z, or a digit 0–9.");
+		expect(repoNameInput).toHaveAccessibleDescription(/letters A–Z or a–z, or a digit 0–9/);
 		expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeDisabled();
 	});
 
