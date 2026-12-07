@@ -1187,8 +1187,11 @@ func (c *commandContext) readTaskStatus(ctx context.Context, id taskID, sess tas
 		FailureCode string `json:"failureCode"`
 		Asks        bool   `json:"asks"`
 		Workers     []struct {
-			SessionID string `json:"sessionId"`
-			Asks      bool   `json:"asks"`
+			SessionID   string `json:"sessionId"`
+			Harness     string `json:"harness"`
+			Status      string `json:"status"`
+			FailureCode string `json:"failureCode"`
+			Asks        bool   `json:"asks"`
 		} `json:"workers"`
 	}
 	err := c.getJSON(ctx, "sessions/"+url.PathEscape(id.session)+"/task?turn="+url.QueryEscape(turn), &st)
@@ -1205,22 +1208,30 @@ func (c *commandContext) readTaskStatus(ctx context.Context, id taskID, sess tas
 			transient:  isTransientReadErr(err),
 		}, true
 	}
-	var asks []string
+	var asks, stalled []string
 	if st.Asks {
 		asks = append(asks, id.session)
 	}
+	fix := c.failureFix(ctx, st.FailureCode, sess.Harness)
 	for _, w := range st.Workers {
 		sessions = append(sessions, w.SessionID)
-		if w.Asks {
+		switch {
+		case w.Asks:
 			asks = append(asks, w.SessionID)
+		case w.Status == taskStatusNeedsInput:
+			stalled = append(stalled, w.SessionID)
+		case fix == "" && st.Status == taskStatusFailed && w.Status == taskStatusFailed && w.FailureCode != "":
+			fix = c.failureFix(ctx, w.FailureCode, w.Harness)
 		}
 	}
-	res := taskResult{Status: st.Status, TaskID: id.String(), SessionIDs: sessions, Reason: st.Reason, Fix: c.failureFix(ctx, st.FailureCode, sess.Harness), phase: st.Phase}
+	res := taskResult{Status: st.Status, TaskID: id.String(), SessionIDs: sessions, Reason: st.Reason, Fix: fix, phase: st.Phase}
 	if res.Status == taskStatusNeedsInput {
-		switch len(asks) {
-		case 0:
+		switch {
+		case len(asks) == 0 && len(stalled) > 0:
+			res.Fix = fmt.Sprintf("check session %s in the Orchestrator app (`ao session get <id>` shows each): it is at its prompt and may need an approval or its next instruction, then keep waiting with `ao task wait %s`", strings.Join(stalled, ", "), id.String())
+		case len(asks) == 0:
 			res.Fix = answerInSessionFix(id.session, id.String())
-		case 1:
+		case len(asks) == 1:
 			res.Fix = answerInSessionFix(asks[0], id.String())
 		default:
 			res.Fix = answerInSessionsFix(asks, id.String())

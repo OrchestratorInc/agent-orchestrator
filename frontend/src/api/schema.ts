@@ -12909,6 +12909,8 @@ export interface components {
         TaskWorkerResponse: {
             /** @description The worker waits on an approval or a question. */
             asks?: boolean;
+            failureCode?: string;
+            harness?: string;
             reason: string;
             sessionId: string;
             /** @enum {string} */

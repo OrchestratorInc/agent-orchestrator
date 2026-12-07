@@ -6238,8 +6238,10 @@ type TaskStatusResponse struct {
 
 // TaskWorkerResponse is one worker of a task.
 type TaskWorkerResponse struct {
-	SessionID domain.SessionID `json:"sessionId"`
-	Status    string           `json:"status" enum:"queued,starting,running,needs_input,failed,done"`
-	Reason    string           `json:"reason"`
-	Asks      bool             `json:"asks,omitempty" description:"The worker waits on an approval or a question."`
+	SessionID   domain.SessionID `json:"sessionId"`
+	Harness     string           `json:"harness,omitempty"`
+	Status      string           `json:"status" enum:"queued,starting,running,needs_input,failed,done"`
+	Reason      string           `json:"reason"`
+	FailureCode string           `json:"failureCode,omitempty"`
+	Asks        bool             `json:"asks,omitempty" description:"The worker waits on an approval or a question."`
 }

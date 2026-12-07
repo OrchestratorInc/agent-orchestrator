@@ -1539,7 +1539,7 @@ func Run(buildVersion string) (retErr error) {
 		GitHubRepos:        githubRepos,
 		Conversations:      sessionConversationService{Service: chatSvc, sessions: sessMgr},
 		ConversationSearch: store,
-		Tasks:              tasksvc.New(store, chatSvc),
+		Tasks:              tasksvc.New(store, chatSvc, agents),
 		Settings:           settingsSvc,
 		CDC:                store,
 		Events:             cdcPipe.Broadcaster,

@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	chatsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/chat"
 )
 
@@ -66,9 +67,11 @@ type Status struct {
 
 // Worker is one worker of the task.
 type Worker struct {
-	SessionID domain.SessionID
-	State     string
-	Reason    string
+	SessionID   domain.SessionID
+	Harness     domain.AgentHarness
+	State       string
+	Reason      string
+	FailureCode string
 	// Asks is set when the worker waits on an approval or a question.
 	Asks bool
 }
@@ -99,11 +102,24 @@ type BackgroundTasks interface {
 type Service struct {
 	store      Store
 	background BackgroundTasks
+	agents     ports.AgentResolver
 }
 
-// New builds a Service. background may be nil.
-func New(store Store, background BackgroundTasks) *Service {
-	return &Service{store: store, background: background}
+// New builds a Service. background and agents may be nil.
+func New(store Store, background BackgroundTasks, agents ports.AgentResolver) *Service {
+	return &Service{store: store, background: background, agents: agents}
+}
+
+func (s *Service) promptMeansFinished(harness domain.AgentHarness) bool {
+	if s.agents == nil {
+		return false
+	}
+	agent, ok := s.agents.Agent(harness)
+	if !ok {
+		return false
+	}
+	readiness, ok := agent.(ports.WaitingInputComposerReadiness)
+	return ok && readiness.EmptyComposerProvesWaitingInputReady()
 }
 
 const latestCandidates = 20
@@ -259,6 +275,7 @@ type workerWindow struct {
 	id        domain.SessionID
 	from      time.Time
 	lastOwn   time.Time
+	assigned  []time.Time
 	release   time.Time
 	spans     []span
 	current   bool
@@ -382,7 +399,7 @@ func (r *reading) windows(assignments []domain.TaskAssignment) {
 		return cmp.Compare(a.ParentTurnID, b.ParentTurnID)
 	})
 	for _, w := range r.workers {
-		w.from, w.lastOwn, w.release, w.spans, w.current = time.Time{}, time.Time{}, time.Time{}, nil, false
+		w.from, w.lastOwn, w.assigned, w.release, w.spans, w.current = time.Time{}, time.Time{}, nil, time.Time{}, nil, false
 		open := false
 		for _, a := range assignments {
 			if a.Worker != w.id {
@@ -398,6 +415,7 @@ func (r *reading) windows(assignments []domain.TaskAssignment) {
 				w.from = a.AssignedAt
 			}
 			w.lastOwn = a.AssignedAt
+			w.assigned = append(w.assigned, a.AssignedAt)
 			if r.latestAttempt(a.ParentTurnID) == a.ParentTurnID {
 				w.current = true
 			}
@@ -649,6 +667,7 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 		out.State, out.Reason = StateFailed, "the session no longer exists"
 		return out, nil
 	}
+	out.Harness = sess.Harness
 	switch sess.ProvisionState {
 	case domain.SessionProvisionFailed:
 		out.State, out.Reason = StateFailed, "failed to start: "+cmp.Or(strings.TrimSpace(sess.ProvisionError), "unknown error")
@@ -658,7 +677,7 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 		return out, nil
 	}
 	if domain.NormalizeSessionMode(sess.Mode) != domain.SessionModeChat {
-		return terminalWorker(out, sess, w.lastOwn), nil
+		return r.terminalWorker(out, sess, w.lastOwn), nil
 	}
 	conv, err := r.svc.store.ConversationForSession(ctx, w.id)
 	if errors.Is(err, domain.ErrNoConversation) {
@@ -673,17 +692,11 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 		return Worker{}, err
 	}
 	var last *domain.TaskTurn
-	cancelled, ranAfter := false, false
 	for i := range turns {
 		t := &turns[i]
-		if t.PromotedTo != "" {
+		if t.PromotedTo != "" || t.State == domain.TurnStateCancelled {
 			continue
 		}
-		if t.State == domain.TurnStateCancelled {
-			cancelled = cancelled || !t.RequestedAt.Before(w.from)
-			continue
-		}
-		ranAfter = ranAfter || !t.RequestedAt.Before(w.from)
 		if !ended(t.State) {
 			pending, err := r.svc.store.PendingRequestTurns(ctx, conv.ID)
 			if err != nil {
@@ -701,14 +714,14 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 	switch {
 	case last == nil && sess.IsTerminated:
 		out.State, out.Reason = StateFailed, "archived before it started the work"
-	case cancelled && !ranAfter:
+	case withdrawn(turns, w.assigned):
 		out.State, out.Reason = StateFailed, "the work sent to it was cancelled before it started"
 	case last == nil && conv.Account != nil && conv.Account.ReauthRequiredAt != nil:
-		out.State, out.Reason = StateFailed, "it needs to sign in again (auth_required)"
+		out.State, out.Reason, out.FailureCode = StateFailed, "it needs to sign in again (auth_required)", "auth_required"
 	case last == nil:
 		out.State, out.Reason = StateRunning, "has not picked up the work yet"
 	case turnFailure(*last) != "":
-		out.State, out.Reason = StateFailed, turnFailure(*last)
+		out.State, out.Reason, out.FailureCode = StateFailed, turnFailure(*last), last.FailureCode
 	default:
 		background, err := r.runningBackground(ctx, w.id, w.holds)
 		if err != nil {
@@ -723,16 +736,38 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 	return out, nil
 }
 
-func terminalWorker(out Worker, sess domain.SessionRecord, from time.Time) Worker {
+// withdrawn reports whether a prompt sent by one of the assignments was
+// cancelled and no other turn started between that assignment and the next.
+func withdrawn(turns []domain.TaskTurn, assigned []time.Time) bool {
+	for i, from := range assigned {
+		cancelled, ran := false, false
+		for _, t := range turns {
+			if t.PromotedTo != "" || t.RequestedAt.Before(from) || i+1 < len(assigned) && !t.RequestedAt.Before(assigned[i+1]) {
+				continue
+			}
+			if t.State == domain.TurnStateCancelled {
+				cancelled = true
+			} else {
+				ran = true
+			}
+		}
+		if cancelled && !ran {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *reading) terminalWorker(out Worker, sess domain.SessionRecord, from time.Time) Worker {
 	worked := sess.Activity.LastActivityAt.After(from)
 	switch {
 	case sess.Activity.State == domain.ActivityActive:
 		out.State, out.Reason = StateRunning, "working (terminal session)"
 	case sess.Activity.State == domain.ActivityBlocked:
 		out.State, out.Reason, out.Asks = StateNeedsInput, "waiting for an answer or approval", true
-	case worked && sess.Activity.State == domain.ActivityWaitingInput && !sess.IsTerminated:
+	case worked && sess.Activity.State == domain.ActivityWaitingInput && !sess.IsTerminated && !r.svc.promptMeansFinished(sess.Harness):
 		out.State, out.Reason = StateNeedsInput, "back at its prompt: waiting for its next instruction or an approval (terminal session)"
-	case worked && (sess.IsTerminated || sess.Activity.State == domain.ActivityIdle || sess.Activity.State == domain.ActivityExited):
+	case worked && (sess.IsTerminated || sess.Activity.State == domain.ActivityIdle || sess.Activity.State == domain.ActivityWaitingInput || sess.Activity.State == domain.ActivityExited):
 		out.State, out.Reason = StateDone, "finished"
 	case sess.IsTerminated || sess.Activity.State == domain.ActivityExited:
 		out.State, out.Reason = StateFailed, "the agent exited before it worked on the task"

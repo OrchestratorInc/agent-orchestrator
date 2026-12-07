@@ -36376,6 +36376,10 @@ components:
         asks:
           description: The worker waits on an approval or a question.
           type: boolean
+        failureCode:
+          type: string
+        harness:
+          type: string
         reason:
           type: string
         sessionId:

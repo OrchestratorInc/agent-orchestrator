@@ -33,8 +33,20 @@ type fakeStore struct {
 	turns             []fakeTurn
 	assignments       []domain.TaskAssignment
 	reports           []domain.ReportRecord
+	agents            fakeAgents
 	beforeWorkerTurns func()
 }
+
+type fakeAgents map[domain.AgentHarness]ports.Agent
+
+func (a fakeAgents) Agent(h domain.AgentHarness) (ports.Agent, bool) {
+	agent, ok := a[h]
+	return agent, ok
+}
+
+type promptReadyAgent struct{ ports.Agent }
+
+func (promptReadyAgent) EmptyComposerProvesWaitingInputReady() bool { return true }
 
 func newFake() *fakeStore {
 	return &fakeStore{sessions: map[domain.SessionID]domain.SessionRecord{}}
@@ -246,7 +258,7 @@ func orchestrator() *fakeStore {
 
 func read(t *testing.T, f *fakeStore, bg fakeBackground, session domain.SessionID, turn string) Status {
 	t.Helper()
-	st, err := New(f, bg).Status(context.Background(), session, turn)
+	st, err := New(f, bg, f.agents).Status(context.Background(), session, turn)
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
@@ -532,10 +544,10 @@ func TestLatestSkipsReportOnlyTurns(t *testing.T) {
 func TestNotStartedAndRefusals(t *testing.T) {
 	f := orchestrator()
 	f.session("tui", domain.KindWorker, domain.SessionModeTUI)
-	if _, err := New(f, nil).Status(context.Background(), "tui", TurnLatest); !errors.Is(err, ErrNotChat) {
+	if _, err := New(f, nil, nil).Status(context.Background(), "tui", TurnLatest); !errors.Is(err, ErrNotChat) {
 		t.Fatalf("terminal err = %v", err)
 	}
-	if _, err := New(f, nil).Status(context.Background(), "nope", TurnLatest); !errors.Is(err, ErrSessionNotFound) {
+	if _, err := New(f, nil, nil).Status(context.Background(), "nope", TurnLatest); !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("missing err = %v", err)
 	}
 	want(t, read(t, f, nil, "orch", TurnLatest), StateStarting, "pick up the task")
@@ -755,6 +767,15 @@ func TestCancelledWorkFailsTheTask(t *testing.T) {
 		f.turn("w1", "W1", domain.TurnStateCancelled, 1)
 		want(t, read(t, f, nil, "orch", "T"), StateFailed, "cancelled before it started")
 	})
+	t.Run("a cancelled follow-up after a finished first prompt", func(t *testing.T) {
+		f := orchestrator()
+		f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+		f.assign("T", "w1", 1)
+		f.turn("w1", "W1", domain.TurnStateCompleted, 1)
+		f.assign("T", "w1", 2)
+		f.turn("w1", "W2", domain.TurnStateCancelled, 2)
+		want(t, read(t, f, nil, "orch", "T"), StateFailed, "cancelled before it started")
+	})
 	t.Run("a withdrawn worker prompt", func(t *testing.T) {
 		f := orchestrator()
 		f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
@@ -801,6 +822,10 @@ func TestTerminalWorkerBackAtItsPrompt(t *testing.T) {
 	rec.Activity.State = domain.ActivityIdle
 	f.sessions["tui"] = rec
 	want(t, read(t, f, nil, "orch", "T"), StateDone, "finished")
+	rec.Activity.State, rec.Harness = domain.ActivityWaitingInput, "aider"
+	f.sessions["tui"] = rec
+	f.agents = fakeAgents{"aider": promptReadyAgent{}}
+	want(t, read(t, f, nil, "orch", "T"), StateDone, "finished")
 	rec.Activity.State = domain.ActivityBlocked
 	f.sessions["tui"] = rec
 	want(t, read(t, f, nil, "orch", "T"), StateNeedsInput, "worker tui is waiting")
@@ -813,5 +838,9 @@ func TestWorkerSignInRequiredBeforeItsFirstTurn(t *testing.T) {
 	acc := &domain.ConversationAccount{}
 	acc.RequireLogin("unauthorized", "f1", at(1))
 	f.accounts = map[domain.SessionID]*domain.ConversationAccount{"w1": acc}
-	want(t, read(t, f, nil, "orch", "T"), StateFailed, "worker w1 failed: it needs to sign in again")
+	st := read(t, f, nil, "orch", "T")
+	want(t, st, StateFailed, "worker w1 failed: it needs to sign in again")
+	if w := st.Workers[0]; w.FailureCode != "auth_required" {
+		t.Fatalf("worker = %+v", w)
+	}
 }

@@ -2730,6 +2730,8 @@ func TestTaskStatusReadsTheDaemonTaskStatus(t *testing.T) {
 		{"a worker asks", `{"status":"needs_input","turnId":"t1","reason":"worker repo-3 is waiting for your answer or approval","workers":[{"sessionId":"repo-3","status":"needs_input","asks":true}]}`, 3, "needs_input", "answer the pending request in session repo-3"},
 		{"signed out", `{"status":"failed","turnId":"t1","reason":"Not logged in (auth_required)","failureCode":"auth_required"}`, 1, "failed", "claude auth login"},
 		{"both ask", `{"status":"needs_input","turnId":"t1","reason":"the agent is waiting for your answer or approval","asks":true,"workers":[{"sessionId":"repo-3","status":"needs_input","asks":true}]}`, 3, "needs_input", "sessions repo-orchestrator, repo-3"},
+		{"a terminal worker at its prompt", `{"status":"needs_input","turnId":"t1","reason":"worker repo-3: back at its prompt","workers":[{"sessionId":"repo-3","status":"needs_input"}]}`, 3, "needs_input", "check session repo-3"},
+		{"a worker signed out", `{"status":"failed","turnId":"t1","reason":"worker repo-3 failed: it needs to sign in again (auth_required)","workers":[{"sessionId":"repo-3","harness":"codex","status":"failed","failureCode":"auth_required"}]}`, 1, "failed", "codex"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newTaskDaemon(t)

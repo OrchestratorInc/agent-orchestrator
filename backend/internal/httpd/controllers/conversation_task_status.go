@@ -40,7 +40,7 @@ func (c *ConversationsController) taskStatus(w http.ResponseWriter, r *http.Requ
 		Workers: make([]TaskWorkerResponse, len(status.Workers)), Watch: status.Watch,
 	}
 	for i, w := range status.Workers {
-		out.Workers[i] = TaskWorkerResponse{SessionID: w.SessionID, Status: w.State, Reason: w.Reason, Asks: w.Asks}
+		out.Workers[i] = TaskWorkerResponse{SessionID: w.SessionID, Harness: string(w.Harness), Status: w.State, Reason: w.Reason, FailureCode: w.FailureCode, Asks: w.Asks}
 	}
 	envelope.WriteJSON(w, http.StatusOK, out)
 }
