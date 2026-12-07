@@ -1,5 +1,6 @@
 import { AoError } from "../../../shared/telemetry/ao-error";
-import { toViewState, type BrowserCapabilities, type BrowserCommand, type BrowserControl, type BrowserDialog, type BrowserFrame, type BrowserTransport, type BrowserTransportHandlers, type BrowserViewState, type FocusedEditable, HEARTBEAT_INTERVAL_MS } from "../browserTransport";
+import { toViewState, type BrowserCapabilities, type BrowserCommand, type BrowserControl, type BrowserDialog, type BrowserFrame, type BrowserPickedFile, type BrowserTransport, type BrowserTransportHandlers, type BrowserViewState, type FocusedEditable, HEARTBEAT_INTERVAL_MS } from "../browserTransport";
+import { request } from "../request";
 import { CLOUD_API_PREFIX, cloudWebSocketBase } from "./config";
 
 /**
@@ -27,9 +28,33 @@ export type CloudBrowserTransportOptions = {
 	getToken(): Promise<string | null>;
 	/** Defaults to React Native's WebSocket, which takes headers as a third argument. */
 	createSocket?(url: string, headers: Record<string, string>): SocketLike;
-	/** App foreground/background changes; the stream closes in the background so the sandbox's browser can idle out. */
-	subscribeAppState?(listener: (state: string) => void): () => void;
+	/** Sends one picked file's bytes to the host; defaults to a streamed HTTP POST of the file. */
+	upload?(url: string, headers: Record<string, string>, file: BrowserPickedFile): Promise<void>;
+	/** Random bytes for an upload's folder name; defaults to expo-crypto (Hermes has no Web Crypto). */
+	randomBytes?(count: number): Uint8Array;
 };
+
+async function nativeRandomBytes(count: number): Promise<Uint8Array> {
+	const Crypto = await import("expo-crypto");
+	return Crypto.getRandomBytes(count);
+}
+
+/** A picked file's upload: long, but never forever on a stalled network. */
+const UPLOAD_TIMEOUT_MS = 5 * 60_000;
+
+// Through the request layer, like every network call: React Native's Android
+// networking has no timeout of its own. The phone's own file is read first.
+async function uploadFile(url: string, headers: Record<string, string>, file: BrowserPickedFile): Promise<void> {
+	const body = await request(file.uri, { lanes: false, timeoutMs: UPLOAD_TIMEOUT_MS }, (response) => response.blob());
+	const response = await request(url, {
+		method: "POST",
+		headers: { ...headers, ...(file.type ? { "Content-Type": file.type } : {}) },
+		body,
+		lanePriority: "upload",
+		timeoutMs: UPLOAD_TIMEOUT_MS,
+	});
+	if (!response.ok) throw new TypeError(`The upload was refused (${response.status}).`);
+}
 
 const OPEN = 1;
 // The host's own viewer pings every 2 s, and so does this one. Without
@@ -41,6 +66,20 @@ const PING_MS = HEARTBEAT_INTERVAL_MS;
 // The host's own defaults: the phone shows the desktop layout and doesn't
 // resize the agent's page to its own screen (phone layout is a later option).
 const HELLO = { t: "hello", w: 1280, h: 800, dpr: 1, quality: 60, maxInFlight: 0 };
+/**
+ * A navigation that draws no frame within this long gets the host to restart
+ * its screencast. The host sends frames only on paint, and its screencast does
+ * not survive the renderer swap of the first navigation from about:blank: the
+ * page stayed white until Reload.
+ */
+export const FRESH_FRAME_WAIT_MS = 1_000;
+/**
+ * When the host is asked again, from the navigation, while still no frame has
+ * come. One ask at a second could land before the new renderer painted, and
+ * the host then sent nothing: a first frame took 15-30 s (267's iOS run).
+ * Until the host captures a still on load (ao-control-plane #328).
+ */
+export const FRESH_FRAME_RETRY_MS = [FRESH_FRAME_WAIT_MS, 3_000, 6_000] as const;
 const KEY_CODES: Record<string, number> = {
 	Backspace: 8, Tab: 9, Enter: 13, Escape: 27, Space: 32, " ": 32,
 	PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Delete: 46,
@@ -52,7 +91,42 @@ const CDP_MODIFIERS: Record<string, number> = { alt: 1, control: 2, meta: 4, shi
 // and space types a space.
 const KEY_TEXT: Record<string, string> = { Enter: "\r", " ": " ", Space: " " };
 const EDITABLE_KINDS = new Set(["text", "password", "email", "number", "url", "search", "tel", "textarea", "contenteditable"]);
-const DIALOG_KINDS = new Set(["alert", "confirm", "prompt", "beforeunload", "auth"]);
+const DIALOG_KINDS = new Set(["alert", "confirm", "prompt", "beforeunload"]);
+// The page writes these: shown as plain text, never longer than this.
+const PAGE_TEXT_MAX = 1000;
+const OPTION_TEXT_MAX = 200;
+/** Far past any real origin; only the shown title is cut to OPTION_TEXT_MAX. */
+const ORIGIN_MAX = 4096;
+const OPTIONS_MAX = 1000;
+const pageText = (value: unknown, max = PAGE_TEXT_MAX) => String(value ?? "").slice(0, max);
+/** The picker's filter: whole, or none at all. A cut list would hide a file the page takes. */
+const pickerAccept = (value: unknown) => {
+	const accept = String(value ?? "");
+	return accept.length > OPTION_TEXT_MAX ? "" : accept;
+};
+
+/** "a", "a and b", "a, b and c". */
+function listed(names: string[]): string {
+	return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** Names for one upload folder: a repeated name gets " (2)", " (3)" before its extension. */
+function distinctNames(names: string[]): string[] {
+	const taken = new Set<string>();
+	return names.map((name) => {
+		const dot = name.lastIndexOf(".");
+		const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+		let candidate = name;
+		for (let count = 2; taken.has(candidate); count++) candidate = `${stem} (${count})${extension}`;
+		taken.add(candidate);
+		return candidate;
+	});
+}
+
+/** The session's agent browser over HTTP: uploads and downloads. */
+export function cloudBrowserHTTPBase(baseUrl: string, orgId: string, sessionId: string): string {
+	return `${baseUrl.replace(/\/+$/, "")}${CLOUD_API_PREFIX}/orgs/${encodeURIComponent(orgId)}/sessions/${encodeURIComponent(sessionId)}/agent-browser`;
+}
 
 export function cloudBrowserURL(baseUrl: string, orgId: string, sessionId: string): string {
 	return `${cloudWebSocketBase(baseUrl.replace(/\/+$/, ""))}${CLOUD_API_PREFIX}/orgs/${encodeURIComponent(orgId)}/sessions/${encodeURIComponent(sessionId)}/agent-browser/ws/cdp`;
@@ -114,15 +188,32 @@ export function parseViewerFrame(buffer: ArrayBuffer, fallback = { width: 1280, 
 type HostTab = { id: string; url: string; title: string };
 
 export class CloudBrowserTransport implements BrowserTransport {
-	readonly capabilities: BrowserCapabilities = { text: true, keys: true, viewport: true, quality: true, control: true, dialogs: true };
+	readonly capabilities: BrowserCapabilities = { text: true, keys: true, viewport: true, quality: true, control: true, dialogs: true, auth: true, select: true, files: true, downloads: true };
 	private socket: SocketLike | null = null;
 	private closed = false;
 	// Bumped by every connect, close and trip to the background: a dial that
 	// was waiting for the token gives up if its generation has passed.
 	private generation = 0;
 	private inputSeq = 0;
-	private unsubscribe: (() => void) | null = null;
+	// The page's file chooser waits for the person's files.
+	private chooserWaiting = false;
+	// Bumped by every file chooser the page opens: files picked for one it has
+	// since replaced must not answer the new one.
+	private chooserGeneration = 0;
+	// The connection the waiting chooser opened on. Only it can hand files to
+	// the page: the host's upload uses the file input of the viewer that saw the
+	// chooser open, and does nothing on any other connection.
+	private chooserSocket: SocketLike | null = null;
 	private pinger: ReturnType<typeof setInterval> | null = null;
+	// A stream opened here before: a failed dial is then a dropped connection,
+	// never a browser that hasn't started.
+	private everOpened = false;
+	// The quality the phone asked for: a fresh-frame nudge asks for it again.
+	private quality = HELLO.quality;
+	private freshFrameTimers: Array<ReturnType<typeof setTimeout>> = [];
+	// Whether a frame has come since the page last moved; loading ending
+	// without one asks again.
+	private framedSinceNavigation = false;
 	private handlers: BrowserTransportHandlers = { onStatus() {}, onState() {}, onFrame() {} };
 	private tabs: HostTab[] = [];
 	private state = {
@@ -137,14 +228,16 @@ export class CloudBrowserTransport implements BrowserTransport {
 		this.closed = false;
 		const generation = ++this.generation;
 		handlers.onStatus("connecting");
-		this.unsubscribe?.();
-		this.unsubscribe = this.options.subscribeAppState?.((next) => {
-			if (next !== "background" || this.closed) return;
-			this.generation++;
-			this.drop();
-			handlers.onStatus("error", "The browser stream paused while the app was in the background.");
-		}) ?? null;
 		void this.dial(generation);
+	}
+
+	/**
+	 * While the page's file chooser waits for its files, or they upload, this
+	 * stream is needed: the supervisor keeps it through a trip to the
+	 * background (the system picker's) and closes it once onHoldEnded says so.
+	 */
+	holdsInBackground(): boolean {
+		return this.chooserWaiting;
 	}
 
 	private async dial(generation: number): Promise<void> {
@@ -175,6 +268,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 		socket.onopen = () => {
 			if (this.socket !== socket) return;
 			opened = true;
+			this.everOpened = true;
 			socket.send(JSON.stringify(HELLO));
 			this.stopPinging();
 			this.pinger = setInterval(() => {
@@ -188,7 +282,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 		socket.onerror = () => {
 			if (this.socket !== socket) return;
 			failed = true;
-			this.handlers.onStatus("error", opened
+			this.handlers.onStatus("error", opened || this.everOpened
 				? "The connection to this session's browser dropped. Try reconnecting."
 				: "Couldn't reach this session's browser. It starts when the agent first uses it.");
 		};
@@ -203,6 +297,17 @@ export class CloudBrowserTransport implements BrowserTransport {
 	}
 
 	send(command: BrowserCommand): void {
+		if (command.type === "files") {
+			// The hold lasts until the files reach the host (or fail to): the
+			// upload needs this stream to hand them to the page.
+			const chooser = this.chooserGeneration;
+			// No chooser waits on this connection: the answer outlived the stream
+			// its chooser opened on (a picker trip long enough for the stream to be
+			// replaced). Sent anyway it would be lost without a word.
+			const target = this.chooserWaiting && this.chooserSocket === this.socket ? this.socket : null;
+			void this.sendFiles(command.payload.files, command.payload.folder, chooser, target).finally(() => this.chooserAnswered(chooser));
+			return;
+		}
 		const message = this.encode(command);
 		if (message && this.socket?.readyState === OPEN) this.socket.send(JSON.stringify(message));
 	}
@@ -210,9 +315,23 @@ export class CloudBrowserTransport implements BrowserTransport {
 	close(): void {
 		this.closed = true;
 		this.generation++;
-		this.unsubscribe?.();
-		this.unsubscribe = null;
 		this.drop();
+	}
+
+	// The page moved on: while no frame shows it, the host is asked to restart
+	// its screencast ("quality" does) at each of FRESH_FRAME_RETRY_MS, then not
+	// again. A frame ends the asking.
+	private expectFreshFrame(): void {
+		this.clearFreshFrame();
+		const socket = this.socket;
+		this.freshFrameTimers = FRESH_FRAME_RETRY_MS.map((ms) => setTimeout(() => {
+			if (this.socket === socket && socket?.readyState === OPEN) socket.send(JSON.stringify({ t: "quality", quality: this.quality }));
+		}, ms));
+	}
+
+	private clearFreshFrame(): void {
+		for (const timer of this.freshFrameTimers) clearTimeout(timer);
+		this.freshFrameTimers = [];
 	}
 
 	private stopPinging(): void {
@@ -220,8 +339,18 @@ export class CloudBrowserTransport implements BrowserTransport {
 		this.pinger = null;
 	}
 
+	// The chooser has its answer: the hold ends, and a trip to the background it
+	// delayed may close the stream now.
+	private chooserAnswered(chooser: number): void {
+		if (this.chooserGeneration !== chooser || !this.chooserWaiting) return;
+		this.chooserWaiting = false;
+		this.handlers.onHoldEnded?.();
+	}
+
 	private drop(): void {
 		this.stopPinging();
+		this.clearFreshFrame();
+		this.chooserWaiting = false;
 		const socket = this.socket;
 		this.socket = null;
 		socket?.close();
@@ -245,11 +374,73 @@ export class CloudBrowserTransport implements BrowserTransport {
 			case "viewport": return command.payload
 				? { t: "resize", w: command.payload.width, h: command.payload.height, dpr: command.payload.dpr }
 				: { t: "resize", w: HELLO.w, h: HELLO.h, dpr: HELLO.dpr };
-			case "quality": return { t: "quality", quality: command.payload.quality };
+			case "quality":
+				this.quality = command.payload.quality;
+				return { t: "quality", quality: command.payload.quality };
 			// The host has no explicit take: the person's input takes it.
 			case "control": return command.payload.action === "release" ? { t: "release" } : null;
 			case "dialog": return { t: "dialog", accept: command.payload.accept, promptText: command.payload.promptText ?? "" };
+			case "auth": return "cancel" in command.payload
+				? { t: "authResp", origin: command.payload.origin, cancel: true }
+				: { t: "authResp", origin: command.payload.origin, username: command.payload.username, password: command.payload.password };
+			case "select": return { t: "selectResp", id: command.payload.id, index: command.payload.index, ...(command.payload.ctx !== undefined ? { ctx: command.payload.ctx } : {}) };
+			// Sent over HTTP first (sendFiles); the host has no message for a cancel.
+			case "files": return null;
 		}
+	}
+
+	/** Where to fetch a download, with the person's sign-in. */
+	async downloadRequest(id: string): Promise<{ url: string; headers: Record<string, string> }> {
+		const token = await this.options.getToken();
+		return {
+			url: `${cloudBrowserHTTPBase(this.options.baseUrl, this.options.orgId, this.options.sessionId)}/download/${encodeURIComponent(id)}`,
+			headers: token ? { Authorization: `Bearer ${token}` } : {},
+		};
+	}
+
+	// Each file reaches the host over HTTP (any size), then the page's input
+	// gets them all at once. One that fails leaves the input as it was.
+	private async sendFiles(files: BrowserPickedFile[], folder: boolean, chooser: number, socket: SocketLike | null): Promise<void> {
+		if (!files.length) return;
+		const dropped = () => {
+			const names = files.map((file) => file.name);
+			this.notice(`The connection dropped before ${listed(names)} reached the page. Pick ${names.length === 1 ? "it" : "them"} again.`, true);
+		};
+		if (!socket || socket.readyState !== OPEN) {
+			dropped();
+			return;
+		}
+		// Every step, getting ready included, reports a failure: send() doesn't wait for this.
+		let current = files[0]!;
+		try {
+			const token = await this.options.getToken();
+			if (!token) throw new TypeError("Not signed in");
+			const bytes = this.options.randomBytes ? this.options.randomBytes(12) : await nativeRandomBytes(12);
+			const dir = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+			const base = cloudBrowserHTTPBase(this.options.baseUrl, this.options.orgId, this.options.sessionId);
+			const upload = this.options.upload ?? uploadFile;
+			const names = distinctNames(files.map((file) => file.name));
+			for (const [index, file] of files.entries()) {
+				current = file;
+				await upload(`${base}/upload?dir=${dir}&name=${encodeURIComponent(names[index]!)}`, { Authorization: `Bearer ${token}` }, file);
+			}
+			// The page may have opened another chooser while these uploaded, or the
+			// agent taken the page: neither gets the person's files.
+			if (this.chooserGeneration !== chooser || this.state.control === "agent") return;
+			// Only this socket's connection holds the page's chooser: a new one
+			// can't take these files, so the person is told to pick them again.
+			if (this.socket === socket && socket.readyState === OPEN) socket.send(JSON.stringify({ t: "upload", dir, names, folder }));
+			else this.notice(`The connection dropped before ${listed(names)} reached the page. Pick ${names.length === 1 ? "it" : "them"} again.`, true);
+		} catch {
+			this.notice(`Couldn't send ${current.name} to the page.`, true);
+		}
+	}
+
+	// Told to the person even once this transport is no longer the stream:
+	// about their files, not the stream's health.
+	private notice(text: string, lasting = false): void {
+		if (this.handlers.onNotice) this.handlers.onNotice(text, lasting ? { lasting } : undefined);
+		else this.handlers.onStatus("open", text);
 	}
 
 	private encodeInput(payload: Record<string, unknown>): Record<string, unknown> | null {
@@ -306,6 +497,8 @@ export class CloudBrowserTransport implements BrowserTransport {
 		// Acked on arrival: the host keeps only its newest frame, so the ack
 		// paces it to what reaches the phone.
 		if (socket.readyState === OPEN) socket.send(JSON.stringify({ t: "ack", seq: parsed.seq }));
+		this.clearFreshFrame();
+		this.framedSinceNavigation = true;
 		this.handlers.onFrame(parsed.frame);
 	}
 
@@ -321,8 +514,15 @@ export class CloudBrowserTransport implements BrowserTransport {
 				s.url = this.tabs.find((tab) => tab.id === s.activeTabId)?.url ?? "";
 				s.loading = false;
 				break;
-			case "url": s.url = String(message.url ?? ""); break;
-			case "loading": s.loading = Boolean(message.on); break;
+			case "url":
+				s.url = String(message.url ?? "");
+				this.framedSinceNavigation = false;
+				this.expectFreshFrame();
+				break;
+			case "loading":
+				s.loading = Boolean(message.on);
+				if (!s.loading && !this.framedSinceNavigation) this.expectFreshFrame();
+				break;
 			case "history": s.canGoBack = Boolean(message.back); s.canGoForward = Boolean(message.fwd); break;
 			case "viewport":
 				if (Number(message.w) > 0 && Number(message.h) > 0) { s.width = Number(message.w); s.height = Number(message.h); }
@@ -344,9 +544,62 @@ export class CloudBrowserTransport implements BrowserTransport {
 			}
 			case "dialog": {
 				const kind = String(message.type ?? "");
-				if (DIALOG_KINDS.has(kind)) this.handlers.onDialog?.({ kind: kind as BrowserDialog["kind"], message: String(message.message ?? "") });
+				if (!DIALOG_KINDS.has(kind)) return;
+				const text = pageText(message.message);
+				this.handlers.onDialog?.(kind === "prompt"
+					? { kind, message: text, ...(typeof message.defaultPrompt === "string" ? { defaultPrompt: pageText(message.defaultPrompt) } : {}) }
+					: { kind: kind as "alert" | "confirm" | "beforeunload", message: text });
 				return;
 			}
+			// The host sends this for the page's own dialogs, never a file chooser.
+			case "dialogClosed":
+				this.handlers.onDialogClosed?.();
+				return;
+			case "auth":
+				if (typeof message.origin !== "string" || !message.origin) return;
+				this.handlers.onDialog?.({
+					kind: "auth",
+					// Sent back as is: the host pairs the answer with the sign-in by origin.
+					origin: message.origin.slice(0, ORIGIN_MAX),
+					...(message.realm ? { realm: pageText(message.realm, OPTION_TEXT_MAX) } : {}),
+					failed: Boolean(message.failed),
+				});
+				return;
+			case "select": {
+				const data = (message.data ?? {}) as { id?: unknown; options?: unknown; selected?: unknown };
+				if (typeof data.id !== "string" || !Array.isArray(data.options) || !data.options.length) return;
+				const options = (data.options as Array<{ label?: unknown; disabled?: unknown }>).slice(0, OPTIONS_MAX).map((option) => ({
+					label: pageText(option?.label, OPTION_TEXT_MAX),
+					...(option?.disabled ? { disabled: true } : {}),
+				}));
+				this.handlers.onDialog?.({
+					kind: "select", id: data.id, selected: Number.isInteger(data.selected) ? Number(data.selected) : -1, options,
+					...(typeof message.ctx === "string" ? { ctx: message.ctx } : {}),
+				});
+				return;
+			}
+			case "filechooser":
+				// The host takes a folder from the first name's path, and the
+				// phone's pickers give files, not a folder.
+				// Either way it replaces any chooser before it, and that one's files.
+				this.chooserGeneration++;
+				if (message.folder) {
+					if (this.chooserWaiting) {
+						this.chooserWaiting = false;
+						this.handlers.onHoldEnded?.();
+					}
+					this.handlers.onDialogClosed?.();
+					this.handlers.onStatus("open", "This page asks for a folder, which the phone can't send.");
+					return;
+				}
+				this.chooserWaiting = true;
+				this.chooserSocket = this.socket;
+				this.handlers.onDialog?.({ kind: "filechooser", multiple: message.mode === "selectMultiple", accept: pickerAccept(message.accept), folder: Boolean(message.folder) });
+				return;
+			case "download":
+				if (typeof message.guid !== "string" || !message.guid) return;
+				this.handlers.onDownload?.({ id: message.guid, name: pageText(message.name, OPTION_TEXT_MAX) || "download", size: Math.max(0, Number(message.size) || 0) });
+				return;
 			default: return;
 		}
 		this.handlers.onState(this.viewState());

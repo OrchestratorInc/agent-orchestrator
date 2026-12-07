@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { LocalBrowserTransport } from "../browserLive";
 import { BrowserStreamSupervisor } from "../browserStreamSupervisor";
-import { commandSupported, type BrowserCommand, type BrowserFrame, type BrowserTransport, type BrowserViewState } from "../browserTransport";
+import { commandSupported, type BrowserCommand, type BrowserDialog, type BrowserDownload, type BrowserFrame, type BrowserTransport, type BrowserViewState } from "../browserTransport";
 import { browserJPEGDataURI, browserWheelDeltaFromDrag, containBrowserFrame, normalizedFramePoint, type BrowserFrameRect } from "../browserLiveProtocol";
 import { machineState, rejectedMachineLine } from "../hostRoute";
 import { useApp } from "../store";
@@ -19,6 +19,8 @@ import { duration, radius, space, type } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { useReducedMotion } from "../useReducedMotion";
 import { useToast } from "../useToast";
+import { saveDownload } from "./browserAsk";
+import { BrowserAskSheet } from "./BrowserAskSheet";
 import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, type BrowserControls, type BrowserTab } from "./browserControls";
 import { FRAME_ZOOM_SNAP, pinchZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
 import { LoadingBar } from "./LoadingBar";
@@ -38,6 +40,10 @@ const MEASURE_STREAM = typeof __DEV__ !== "undefined" && __DEV__;
 const TOUCH_MARK = 36;
 const ignoreActivation = () => {};
 const BROWSER_UNPAIRED_COPY = "Pair this phone with the desktop app first.";
+/** How long an answer waits for the stream to come back, as after a system picker. */
+const PENDING_ANSWER_MS = 120_000;
+/** The downloads the browser menu lists, newest first. */
+const DOWNLOADS_KEPT = 20;
 const RECONNECTING_COPY = "Reconnecting…";
 const BROWSER_OFFLINE_COPY = "This machine is offline. The browser connects once the app reconnects.";
 
@@ -97,6 +103,14 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	const reduceMotion = useReducedMotion();
 	const toast = useToast();
 	const showNotice = toast.show;
+	// A notice the person must act on ("Pick it again") stays until they close
+	// it, or until it no longer applies: a new file chooser, or another page.
+	const toastRef = useRef(toast);
+	toastRef.current = toast;
+	const clearActNotice = useCallback(() => {
+		const shown = toastRef.current.current;
+		if (shown?.persistent) toastRef.current.hide(shown.id);
+	}, []);
 	const client = useRef<BrowserStreamSupervisor | null>(null);
 	// Where this session's stream last opened. After the app moves to another
 	// of the host's addresses, that address saying "sharing is off" is not the
@@ -134,6 +148,31 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	const frameWidth = useRef(1);
 	frameWidth.current = frameSize.width;
 	const blank = page !== null && !page.url;
+	// What the page asks now, answered once through the sheet; and its downloads.
+	const [ask, setAsk] = useState<BrowserDialog | null>(null);
+	const askRef = useRef<BrowserDialog | null>(null);
+	askRef.current = ask;
+	// A file chooser being answered in the system picker, which sends the app
+	// to the background and so drops the stream: its answer still counts, and
+	// waits for the next stream.
+	const pickingRef = useRef<BrowserDialog | null>(null);
+	// Held only for this session and this ask: a closed or replaced ask, or
+	// another session, drops it (Cloud files name no chooser, so they would
+	// otherwise reach the newer input).
+	const pendingRef = useRef<{ command: BrowserCommand; until: number; sessionID: string } | null>(null);
+	// This stream is open and has said what its page is (and so what it takes).
+	const streamReady = useRef(false);
+	// The session the pane shows now; an ask answered for another is dropped.
+	const sessionRef = useRef(sessionID);
+	if (sessionRef.current !== sessionID) {
+		sessionRef.current = sessionID;
+		pickingRef.current = null;
+		pendingRef.current = null;
+	}
+	streamReady.current = status === "open" && page !== null;
+	const [downloadList, setDownloads] = useState<{ sessionID: string; items: BrowserDownload[] }>({ sessionID, items: [] });
+	// Another session's downloads are never listed, nor fetched from this one.
+	const downloads = downloadList.sessionID === sessionID ? downloadList.items : [];
 	// Debug builds measure the stream (StreamStats): a HUD line, and a log line
 	// every 5 s for recording baselines. Release builds measure nothing.
 	const stats = useRef<StreamStats | null>(MEASURE_STREAM ? new StreamStats() : null);
@@ -179,6 +218,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	useEffect(() => {
 		setPage(null);
 		setFrameIsLive(false);
+		setAsk(null);
 		if (!localConfig && !transport) {
 			if (away === "reconnecting") {
 				setStatus("connecting");
@@ -247,6 +287,33 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 				pageWidth.current = state.width;
 				setPage(state);
 			},
+			onDialog: (dialog) => {
+				if (disposed) return;
+				if (dialog.kind === "filechooser") clearActNotice();
+				pickingRef.current = dialog.kind === "filechooser" ? dialog : null;
+				pendingRef.current = null;
+				// Now, not on the next render: an answer finishing first must see it.
+				askRef.current = dialog;
+				setAsk(dialog);
+			},
+			// The page moved on (or the host answered it): the sheet goes, and a late tap on it sends nothing.
+			onDialogClosed: () => {
+				if (disposed) return;
+				pickingRef.current = null;
+				pendingRef.current = null;
+				askRef.current = null;
+				setAsk(null);
+			},
+			// A notice to act on (files to pick again) stays until the person closes it.
+			onNotice: (text, options) => { if (!disposed) showNotice(text, options?.lasting ? { persistent: true, tone: "warning" } : undefined); },
+			onDownload: (download) => {
+				if (disposed) return;
+				setDownloads((list) => {
+					const items = list.sessionID === sessionRef.current ? list.items : [];
+					return { sessionID: sessionRef.current, items: [download, ...items.filter((item) => item.id !== download.id)].slice(0, DOWNLOADS_KEPT) };
+				});
+				showNotice(`Downloaded ${download.name}. Save it from the browser menu.`);
+			},
 			onFrame: (frame) => {
 				if (disposed) return;
 				const arrived = performance.now();
@@ -288,9 +355,19 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 			supervisor.stop();
 			if (client.current === supervisor) client.current = null;
 		};
-	}, [attempt, away, localConfig, onDisabled, rejection, sessionID, showNotice, transport]);
+	}, [attempt, away, clearActNotice, localConfig, onDisabled, rejection, sessionID, showNotice, transport]);
 
 	// The bar is titled with the desktop's page while one is showing.
+	const noticeURL = page?.url;
+	const noticePage = useRef(noticeURL);
+	useEffect(() => {
+		// A reconnect blanks the page in between (no state yet): only a real
+		// address that differs from the last real one is another page.
+		if (!noticeURL || noticePage.current === noticeURL) return;
+		const moved = noticePage.current !== undefined;
+		noticePage.current = noticeURL;
+		if (moved) clearActNotice();
+	}, [clearActNotice, noticeURL]);
 	const pageTitle = status === "open" && page?.url ? page.title.trim() || undefined : undefined;
 	useEffect(() => {
 		onTitle?.(pageTitle);
@@ -309,6 +386,52 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		if (live && commandSupported(live.capabilities, command)) live.send(command);
 	}, []);
 	const navigate = useCallback((action: NavigateAction) => send({ type: "navigate", payload: { action } }), [send]);
+	const control = page?.control ?? "none";
+	// Only the dialog on screen is answered, once; never while the agent drives.
+	const answerAsk = useCallback((dialog: BrowserDialog, command: BrowserCommand | null) => {
+		const picking = pickingRef.current === dialog;
+		if (askRef.current !== dialog && !picking) return;
+		if (askRef.current === dialog) setAsk(null);
+		if (picking) pickingRef.current = null;
+		if (!command) return;
+		if (control === "agent") {
+			showNotice("The agent is using the browser. Your answer wasn't sent.");
+			return;
+		}
+		// Read now, not when the sheet opened: the stream may have changed since.
+		const live = client.current?.current;
+		if (streamReady.current && live && commandSupported(live.capabilities, command)) send(command);
+		// A sign-in carries a password: it goes now or not at all, never kept for later.
+		else if (command.type === "auth") showNotice("The connection dropped, so the sign-in wasn't sent. Try again once it's back.");
+		else pendingRef.current = { command, until: Date.now() + PENDING_ANSWER_MS, sessionID: sessionRef.current };
+	}, [control, send, showNotice]);
+	// An answer held over a reconnect goes once the new stream can carry it.
+	useEffect(() => {
+		const pending = pendingRef.current;
+		const live = client.current?.current;
+		if (!pending || status !== "open" || !page || !live) return;
+		if (Date.now() > pending.until || pending.sessionID !== sessionID) {
+			pendingRef.current = null;
+			return;
+		}
+		if (!commandSupported(live.capabilities, pending.command)) return;
+		// The agent has the page now: the person's held answer is not theirs to give.
+		if (page.control === "agent") {
+			pendingRef.current = null;
+			return;
+		}
+		pendingRef.current = null;
+		send(pending.command);
+	}, [page, send, sessionID, status]);
+	const saveDownloadById = useCallback((id: string) => {
+		const live = client.current?.current;
+		const download = downloads.find((item) => item.id === id);
+		if (!live?.downloadRequest || !download) return;
+		// A large file takes a while to reach the phone: say so, or a second tap follows.
+		showNotice(`Saving ${download.name}…`);
+		saveDownload(download, (downloadId) => live.downloadRequest!(downloadId))
+			.catch((error: unknown) => showNotice(error instanceof TypeError && error.message ? error.message : `Couldn't save ${download.name}.`));
+	}, [downloads, showNotice]);
 	const [prompting, setPrompting] = useState(false);
 	const openURL = useCallback((url: string) => send({ type: "navigate", payload: { action: "open", url } }), [send]);
 	const closePrompt = useCallback(() => setPrompting(false), []);
@@ -348,10 +471,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		onReload: () => navigate("reload"),
 		onStop: () => navigate("stop"),
 		onOpenURL: () => setPrompting(true),
+		downloads,
+		onSaveDownload: saveDownloadById,
 		onNewTab: () => send({ type: "tab", payload: { action: "new" } }),
 		onSelectTab: (tabId) => send({ type: "tab", payload: { action: "select", tabId } }),
 		onCloseTab: (tabId) => send({ type: "tab", payload: { action: "close", tabId } }),
-	}), [canGoBack, canGoForward, loading, navigate, send, status, t.accent, t.bgElevated, t.textFaint, tabs]);
+	}), [canGoBack, canGoForward, downloads, loading, navigate, saveDownloadById, send, status, t.accent, t.bgElevated, t.textFaint, tabs]);
 	// Android: a bottom toolbar. iOS: one menu in the header.
 	const toolbarShown = hasBottomToolbar();
 	const bottomBar = useMemo(() => toolbarShown ? browserToolbar(controls) : null, [controls, toolbarShown]);
@@ -526,6 +651,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		</View>
 		{bottomBar}
 		<OpenURLPrompt visible={prompting} onSubmit={openURL} onDismiss={closePrompt} browserName={browserName} />
+		<BrowserAskSheet dialog={ask} onAnswer={answerAsk} />
 		<ToastHost toast={toast} bottomOffset={toolbarShown ? toolbarClearance + space.md : undefined} />
 	</View>;
 }

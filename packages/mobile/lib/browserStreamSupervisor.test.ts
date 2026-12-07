@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BrowserStreamSupervisor, MISSED_HEARTBEATS_LIMIT, reconnectDelayMs, SILENCE_LIMIT_MS, STABLE_OPEN_MS, type SupervisorEvents } from "./browserStreamSupervisor";
+import { BACKGROUND_HOLD_MAX_MS, BrowserStreamSupervisor, MISSED_HEARTBEATS_LIMIT, reconnectDelayMs, SILENCE_LIMIT_MS, STABLE_OPEN_MS, type SupervisorEvents } from "./browserStreamSupervisor";
 import { HEARTBEAT_INTERVAL_MS, type BrowserTransport, type BrowserTransportHandlers } from "./browserTransport";
 
 class FakeTransport implements BrowserTransport {
-	readonly capabilities = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };
+	readonly capabilities = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false, auth: false, select: false, files: false, downloads: false };
 	handlers: BrowserTransportHandlers | null = null;
 	closed = false;
+	// Like a Cloud transport while the page's file chooser waits for its files.
+	held = false;
+	holdsInBackground() { return this.held; }
+	release() { this.held = false; this.handlers?.onHoldEnded?.(); }
 	connect(handlers: BrowserTransportHandlers) { this.handlers = handlers; }
 	send() {}
 	close() { this.closed = true; }
@@ -126,6 +130,73 @@ describe("network and app state", () => {
 		s.foreground();
 		expect(s.made).toHaveLength(2);
 		expect(s.made[1].closed).toBe(false);
+	});
+
+	// The Cloud transport used to redial on resume too: one supervisor, one dial.
+	it("dials exactly once when the app comes back", () => {
+		const s = setup();
+		s.supervisor.start();
+		s.last().open();
+		s.background();
+		expect(s.made).toHaveLength(1);
+		s.foreground();
+		expect(s.made).toHaveLength(2);
+		vi.advanceTimersByTime(30_000);
+		expect(s.made).toHaveLength(2);
+	});
+
+	describe("a stream its transport holds through the background", () => {
+		it("stays open while the page's file chooser waits, then closes when that's over", () => {
+			const s = setup();
+			s.supervisor.start();
+			s.last().open();
+			s.last().held = true;
+			s.background();
+			expect(s.last().closed).toBe(false);
+			s.last().release();
+			expect(s.made[0]!.closed).toBe(true);
+			s.foreground();
+			expect(s.made).toHaveLength(2);
+		});
+
+		it("is the stream to use when the app comes back while it's held: no new dial", () => {
+			const s = setup();
+			s.supervisor.start();
+			s.last().open();
+			s.last().held = true;
+			s.background();
+			s.foreground();
+			expect(s.made).toHaveLength(1);
+			expect(s.made[0]!.closed).toBe(false);
+			// Its hold ending in front changes nothing.
+			s.last().release();
+			expect(s.made[0]!.closed).toBe(false);
+		});
+
+		it("never holds it longer than BACKGROUND_HOLD_MAX_MS", () => {
+			const s = setup();
+			s.supervisor.start();
+			s.last().open();
+			s.last().held = true;
+			s.background();
+			vi.advanceTimersByTime(BACKGROUND_HOLD_MAX_MS - 1);
+			expect(s.made[0]!.closed).toBe(false);
+			vi.advanceTimersByTime(1);
+			expect(s.made[0]!.closed).toBe(true);
+		});
+
+		it("dials anew on return when the held stream died while away", () => {
+			const s = setup();
+			s.supervisor.start();
+			s.last().open();
+			s.last().held = true;
+			s.background();
+			s.last().fail();
+			vi.advanceTimersByTime(30_000);
+			expect(s.made).toHaveLength(1);
+			s.foreground();
+			expect(s.made).toHaveLength(2);
+		});
 	});
 
 	it("started while the app is in the background, it opens nothing until the app returns", () => {

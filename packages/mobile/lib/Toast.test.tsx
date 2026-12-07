@@ -15,6 +15,7 @@ vi.mock("react-native", async () => {
 	return {
 		AccessibilityInfo: { announceForAccessibility: fixtures.announce },
 		Platform: { OS: "ios" },
+		Pressable: host("Pressable"),
 		StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 0.33 },
 		Text: host("Text"),
 		View: host("View"),
@@ -39,6 +40,10 @@ vi.mock("@expo/ui/jetpack-compose", async () => {
 			return React.createElement("SnackbarHost");
 		},
 	};
+});
+vi.mock("./AppSymbol", async () => {
+	const React = await import("react");
+	return { AppSymbol: (props: object) => React.createElement("AppSymbol", props) };
 });
 vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => fixtures.reduceMotion }));
 vi.mock("./ThemeProvider", async () => {
@@ -135,6 +140,21 @@ describe("ToastHost on iOS", () => {
 		expect(hud().props.exiting).toBeUndefined();
 	});
 
+	// Something the person must act on ("Pick it again") stays until they close
+	// it, and only then is the HUD touchable: its close button needs the touch.
+	it("keeps a persistent message until it's closed, with a close button", () => {
+		render(<Screen />);
+		act(() => toast.show("The connection dropped before a.png reached the page. Pick it again.", { persistent: true, tone: "warning" }));
+		act(() => { vi.advanceTimersByTime(120_000); });
+		expect(toast.current?.text).toContain("Pick it again");
+		expect(renderer!.root.findAllByType("View" as never)[0].props.pointerEvents).toBe("box-none");
+		const close = renderer!.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Dismiss")!;
+		expect(close.props.accessibilityRole).toBe("button");
+		act(() => close.props.onPress());
+		expect(toast.current).toBeUndefined();
+		expect(renderer!.root.findAllByType("View" as never)[0].props.pointerEvents).toBe("none");
+	});
+
 	it("never takes a touch", () => {
 		render(<Screen />);
 		expect(renderer!.root.findAllByType("View" as never)[0].props.pointerEvents).toBe("none");
@@ -165,6 +185,37 @@ describe("ToastHost on Android", () => {
 		await act(async () => close("dismissed"));
 		expect(toast.current).toBeUndefined();
 		expect(anchor().props.pointerEvents).toBe("none");
+	});
+
+	// On a device the snackbar's close button took a tap as a long press (a
+	// "Dismiss" tooltip) and never closed, so a persistent message is drawn by
+	// React Native, with a close button that is a plain press.
+	const notice = () => renderer!.root.findAll((node) => node.props.testID === "toast-persistent" && typeof node.type === "string")[0];
+	const anchorView = () => renderer!.root.findAllByType("View" as never)[0];
+
+	it("draws a persistent message itself, not as a snackbar, and its X closes it", () => {
+		render(<Screen android />);
+		act(() => toast.show("Pick it again.", { persistent: true }));
+		expect(fixtures.showSnackbar).not.toHaveBeenCalled();
+		expect(notice()).toBeDefined();
+		expect(fixtures.announce).toHaveBeenCalledWith("Pick it again.");
+		expect(anchorView().props.pointerEvents).toBe("box-none");
+		act(() => { vi.advanceTimersByTime(120_000); });
+		expect(notice()).toBeDefined();
+		const close = renderer!.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Dismiss")!;
+		expect(close.props.accessibilityRole).toBe("button");
+		act(() => close.props.onPress());
+		expect(toast.current).toBeUndefined();
+		expect(notice()).toBeUndefined();
+		expect(anchorView().props.pointerEvents).toBe("none");
+	});
+
+	it("takes a persistent message down the moment the app clears it", () => {
+		render(<Screen android />);
+		act(() => toast.show("Pick it again.", { persistent: true }));
+		act(() => toast.hide(toast.current!.id));
+		expect(notice()).toBeUndefined();
+		expect(anchorView().props.pointerEvents).toBe("none");
 	});
 
 	// Compose queues: a message shown after another waits behind it, so the

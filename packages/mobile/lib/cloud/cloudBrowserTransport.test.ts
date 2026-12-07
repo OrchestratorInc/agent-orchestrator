@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserStreamSupervisor, type SupervisorEvents } from "../browserStreamSupervisor";
 import type { BrowserViewState } from "../browserTransport";
-import { CloudBrowserTransport, cloudBrowserURL, jpegSize, parseViewerFrame } from "./cloudBrowserTransport";
+import { CloudBrowserTransport, FRESH_FRAME_RETRY_MS, FRESH_FRAME_WAIT_MS, cloudBrowserURL, jpegSize, parseViewerFrame } from "./cloudBrowserTransport";
 
 class FakeSocket {
 	static OPEN = 1;
@@ -29,7 +29,10 @@ function viewerFrame(header: object, jpeg = [0xff, 0xd8, 0xff]): ArrayBuffer {
 	return buffer;
 }
 
-async function connected() {
+async function connected(
+	upload = vi.fn(async (_url: string, _headers: Record<string, string>, _file: { uri: string; name: string; type?: string }) => undefined),
+	randomBytes: (count: number) => Uint8Array = (count) => new Uint8Array(count).map((_, i) => i * 17),
+) {
 	let socket!: FakeSocket;
 	const transport = new CloudBrowserTransport({
 		baseUrl: "https://api.example.dev",
@@ -37,12 +40,14 @@ async function connected() {
 		sessionId: "s/1",
 		getToken: async () => "tok",
 		createSocket: (url, headers) => (socket = new FakeSocket(url, headers)),
+		upload,
+		randomBytes,
 	});
-	const handlers = { onStatus: vi.fn(), onState: vi.fn(), onFrame: vi.fn(), onDialog: vi.fn() };
+	const handlers = { onStatus: vi.fn(), onState: vi.fn(), onFrame: vi.fn(), onDialog: vi.fn(), onDialogClosed: vi.fn(), onDownload: vi.fn() };
 	transport.connect(handlers);
 	await vi.waitFor(() => expect(socket).toBeDefined());
 	socket.open();
-	return { transport, socket, handlers, lastState: () => handlers.onState.mock.lastCall?.[0] as BrowserViewState };
+	return { transport, socket, handlers, upload, lastState: () => handlers.onState.mock.lastCall?.[0] as BrowserViewState };
 }
 
 describe("cloud browser transport", () => {
@@ -77,20 +82,20 @@ describe("cloud browser transport", () => {
 		}
 	});
 
-	it("never keeps a Cloud browser awake from the background: the socket closes and the pings stop", async () => {
+	// The supervisor closes the transport when the app goes to the background
+	// (BrowserStreamSupervisor): closed, it leaves nothing running.
+	it("never keeps a Cloud browser awake once closed: the socket closes and the pings stop", async () => {
 		vi.useFakeTimers();
 		try {
-			let appState: ((state: string) => void) | undefined;
 			let socket!: FakeSocket;
 			const transport = new CloudBrowserTransport({
 				baseUrl: "https://api.example.dev", orgId: "o", sessionId: "s", getToken: async () => "tok",
 				createSocket: (url, headers) => (socket = new FakeSocket(url, headers)),
-				subscribeAppState: (listener) => { appState = listener; return () => { appState = undefined; }; },
 			});
 			transport.connect({ onStatus: vi.fn(), onState: vi.fn(), onFrame: vi.fn() });
 			await vi.waitFor(() => expect(socket).toBeDefined());
 			socket.open();
-			appState?.("background");
+			transport.close();
 			expect(socket.closed).toBe(true);
 			const sent = socket.sent.length;
 			vi.advanceTimersByTime(60_000);
@@ -98,6 +103,102 @@ describe("cloud browser transport", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	// Found on a Pixel in review: on a fresh sandbox the first Open URL from
+	// about:blank left a white frame until Reload. The host's screencast doesn't
+	// survive the renderer swap; a "quality" message restarts it.
+	describe("a navigation that draws no frame", () => {
+		const nudges = (socket: FakeSocket) => socket.sent.filter((message) => (message as { t?: string }).t === "quality");
+
+		it("asks the host for a fresh frame when none follows a new address within a second", async () => {
+			vi.useFakeTimers();
+			try {
+				const { socket } = await connected();
+				socket.message({ t: "url", url: "https://example.com/" });
+				vi.advanceTimersByTime(FRESH_FRAME_WAIT_MS - 1);
+				expect(nudges(socket)).toEqual([]);
+				vi.advanceTimersByTime(1);
+				expect(nudges(socket)).toEqual([{ t: "quality", quality: 60 }]);
+			} finally { vi.useRealTimers(); }
+		});
+
+		// A first frame took 15-30 s on iOS (267's run): one nudge at 1 s came
+		// before the new renderer could paint, and the host then sent nothing.
+		it("keeps asking at 1, 3 and 6 seconds while no frame comes, then stops", async () => {
+			vi.useFakeTimers();
+			try {
+				const { socket } = await connected();
+				expect(FRESH_FRAME_RETRY_MS).toEqual([1_000, 3_000, 6_000]);
+				socket.message({ t: "url", url: "https://example.com/" });
+				vi.advanceTimersByTime(1_000);
+				expect(nudges(socket)).toHaveLength(1);
+				vi.advanceTimersByTime(2_000);
+				expect(nudges(socket)).toHaveLength(2);
+				vi.advanceTimersByTime(3_000);
+				expect(nudges(socket)).toHaveLength(3);
+				vi.advanceTimersByTime(60_000);
+				expect(nudges(socket)).toHaveLength(3);
+			} finally { vi.useRealTimers(); }
+		});
+
+		it("stops asking once a frame of the new page arrives", async () => {
+			vi.useFakeTimers();
+			try {
+				const { socket } = await connected();
+				socket.message({ t: "url", url: "https://example.com/" });
+				await vi.advanceTimersByTimeAsync(1_000);
+				socket.onmessage?.({ data: viewerFrame({ seq: 1 }) });
+				await vi.advanceTimersByTimeAsync(10_000);
+				expect(nudges(socket)).toHaveLength(1);
+			} finally { vi.useRealTimers(); }
+		});
+
+		it("asks again when loading ends with no frame since the navigation, and not after one", async () => {
+			vi.useFakeTimers();
+			try {
+				const { socket } = await connected();
+				socket.message({ t: "url", url: "https://example.com/" });
+				socket.message({ t: "loading", on: true });
+				await vi.advanceTimersByTimeAsync(7_000);
+				expect(nudges(socket)).toHaveLength(3);
+				// Loading ends, still nothing drawn: the schedule starts again.
+				socket.message({ t: "loading", on: false });
+				await vi.advanceTimersByTimeAsync(1_000);
+				expect(nudges(socket)).toHaveLength(4);
+				socket.onmessage?.({ data: viewerFrame({ seq: 1 }) });
+				// A page that drew, finishing a later load, asks nothing.
+				socket.message({ t: "loading", on: true });
+				socket.message({ t: "loading", on: false });
+				await vi.advanceTimersByTimeAsync(10_000);
+				expect(nudges(socket)).toHaveLength(4);
+			} finally { vi.useRealTimers(); }
+		});
+
+		it("asks again when the page finishes loading with still no frame", async () => {
+			vi.useFakeTimers();
+			try {
+				const { socket } = await connected();
+				socket.message({ t: "loading", on: false });
+				vi.advanceTimersByTime(FRESH_FRAME_WAIT_MS);
+				expect(nudges(socket)).toHaveLength(1);
+			} finally { vi.useRealTimers(); }
+		});
+
+		it("asks nothing when a frame arrives in time, and keeps the quality the phone chose", async () => {
+			vi.useFakeTimers();
+			try {
+				const { socket, transport } = await connected();
+				transport.send({ type: "quality", payload: { quality: 40, maxFps: 15 } });
+				socket.message({ t: "url", url: "https://example.com/" });
+				socket.onmessage?.({ data: viewerFrame({ seq: 1 }) });
+				await vi.advanceTimersByTimeAsync(FRESH_FRAME_WAIT_MS * 2);
+				expect(nudges(socket)).toEqual([{ t: "quality", quality: 40 }]);
+				socket.message({ t: "url", url: "https://example.com/next" });
+				await vi.advanceTimersByTimeAsync(FRESH_FRAME_WAIT_MS);
+				expect(nudges(socket)).toEqual([{ t: "quality", quality: 40 }, { t: "quality", quality: 40 }]);
+			} finally { vi.useRealTimers(); }
+		});
 	});
 
 	it("reports every message as alive, a heartbeat because the host answers pings", async () => {
@@ -276,42 +377,6 @@ describe("cloud browser transport", () => {
 		expect(sent).toEqual({ t: "key", type: "keyUp", key: "A", code: "KeyA", keyCode: 65, mods: 8 });
 	});
 
-	it("closes on background", async () => {
-		const appState = { listener: null as ((s: string) => void) | null, removed: false };
-		let socket!: FakeSocket;
-		const transport = new CloudBrowserTransport({
-			baseUrl: "https://api.example.dev", orgId: "o", sessionId: "s", getToken: async () => "tok",
-			createSocket: (url, headers) => (socket = new FakeSocket(url, headers)),
-			subscribeAppState: (listener) => { appState.listener = listener; return () => { appState.removed = true; }; },
-		});
-		const onStatus = vi.fn();
-		transport.connect({ onStatus, onState: vi.fn(), onFrame: vi.fn() });
-		await vi.waitFor(() => expect(socket).toBeDefined());
-		socket.open();
-		appState.listener!("background");
-		expect(socket.closed).toBe(true);
-		expect(onStatus).toHaveBeenLastCalledWith("error", "The browser stream paused while the app was in the background.");
-		transport.close();
-		expect(appState.removed).toBe(true);
-	});
-
-	it("doesn't dial after backgrounding while the token loads", async () => {
-		let listener!: (state: string) => void;
-		let resolveToken!: (token: string) => void;
-		const createSocket = vi.fn();
-		const transport = new CloudBrowserTransport({
-			baseUrl: "https://api.example.dev", orgId: "o", sessionId: "s",
-			getToken: () => new Promise((resolve) => { resolveToken = resolve; }),
-			createSocket,
-			subscribeAppState: (next) => { listener = next; return () => {}; },
-		});
-		transport.connect({ onStatus: vi.fn(), onState: vi.fn(), onFrame: vi.fn() });
-		listener("background");
-		resolveToken("tok");
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(createSocket).not.toHaveBeenCalled();
-	});
-
 	it("reports a missing sign-in without dialing", async () => {
 		const createSocket = vi.fn();
 		const transport = new CloudBrowserTransport({ baseUrl: "https://api.example.dev", orgId: "o", sessionId: "s", getToken: async () => null, createSocket });
@@ -319,6 +384,293 @@ describe("cloud browser transport", () => {
 		transport.connect({ onStatus, onState: vi.fn(), onFrame: vi.fn() });
 		await vi.waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("error", "Sign in to Orchestrator Cloud first."));
 		expect(createSocket).not.toHaveBeenCalled();
+	});
+
+	describe("pages that ask things", () => {
+		it("passes on the page's dialogs, closed or not", async () => {
+			const { socket, handlers } = await connected();
+			socket.message({ t: "dialog", type: "prompt", message: "Your name?", defaultPrompt: "Ada", url: "https://a.example/" });
+			expect(handlers.onDialog).toHaveBeenLastCalledWith({ kind: "prompt", message: "Your name?", defaultPrompt: "Ada" });
+			socket.message({ t: "dialog", type: "beforeunload", message: "" });
+			expect(handlers.onDialog).toHaveBeenLastCalledWith({ kind: "beforeunload", message: "" });
+			socket.message({ t: "dialogClosed" });
+			expect(handlers.onDialogClosed).toHaveBeenCalled();
+			// The page's words are capped: it writes whatever it likes.
+			socket.message({ t: "dialog", type: "alert", message: "x".repeat(10_000) });
+			expect((handlers.onDialog.mock.lastCall![0] as { message: string }).message.length).toBeLessThanOrEqual(1000);
+			socket.message({ t: "dialog", type: "nonsense", message: "?" });
+			expect(handlers.onDialog).toHaveBeenCalledTimes(3);
+		});
+
+		it("answers a sign-in with the host's own origin, however long", async () => {
+			const { socket, transport, handlers } = await connected();
+			const origin = `https://${"a".repeat(300)}.example`;
+			socket.message({ t: "auth", origin, realm: "R" });
+			expect(handlers.onDialog).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "auth", origin }));
+			socket.sent.length = 0;
+			transport.send({ type: "auth", payload: { origin, cancel: true } });
+			expect(socket.sent).toEqual([{ t: "authResp", origin, cancel: true }]);
+		});
+
+		it("never answers a newer file chooser with files picked for the one it replaced", async () => {
+			let finish!: () => void;
+			const upload = vi.fn(() => new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+			const { socket, transport } = await connected(upload);
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a" }] } });
+			await vi.waitFor(() => expect(upload).toHaveBeenCalled());
+			// The page opens another chooser while the first's file is still uploading.
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			finish();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(socket.sent).toEqual([]);
+		});
+
+		it("never hands files to the page once the agent has it", async () => {
+			let finish!: () => void;
+			const upload = vi.fn(() => new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+			const { socket, transport } = await connected(upload);
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a" }] } });
+			await vi.waitFor(() => expect(upload).toHaveBeenCalled());
+			socket.message({ t: "control", owner: "agent" });
+			finish();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(socket.sent).toEqual([]);
+		});
+
+		it("closes the ask a declined folder chooser replaced, and its upload", async () => {
+			let finish!: () => void;
+			const upload = vi.fn(() => new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+			const { socket, transport, handlers } = await connected(upload);
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a" }] } });
+			await vi.waitFor(() => expect(upload).toHaveBeenCalled());
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: true });
+			expect(handlers.onDialogClosed).toHaveBeenCalled();
+			finish();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			expect(socket.sent).toEqual([]);
+		});
+
+		it("offers every file rather than a cut-off accept list", async () => {
+			const { socket, handlers } = await connected();
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "image/png,".repeat(30) + "application/pdf", folder: false });
+			expect(handlers.onDialog).toHaveBeenLastCalledWith(expect.objectContaining({ kind: "filechooser", accept: "" }));
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "image/png", folder: false });
+			expect(handlers.onDialog).toHaveBeenLastCalledWith(expect.objectContaining({ accept: "image/png" }));
+		});
+
+		// The supervisor keeps a held stream through the system picker's trip to
+		// the background, and closes it once the hold ends.
+		it("holds its stream while a file chooser waits and its files upload, then says it's over", async () => {
+			let finish!: () => void;
+			const upload = vi.fn(() => new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }));
+			const { socket, transport, handlers } = await connected(upload);
+			const onHoldEnded = vi.fn();
+			(handlers as Record<string, unknown>).onHoldEnded = onHoldEnded;
+			expect(transport.holdsInBackground()).toBe(false);
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			expect(transport.holdsInBackground()).toBe(true);
+			// A page dialog closing is not the chooser's answer.
+			socket.message({ t: "dialogClosed" });
+			expect(transport.holdsInBackground()).toBe(true);
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a" }] } });
+			await vi.waitFor(() => expect(upload).toHaveBeenCalled());
+			expect(transport.holdsInBackground()).toBe(true);
+			finish();
+			await vi.waitFor(() => expect(onHoldEnded).toHaveBeenCalledTimes(1));
+			expect(transport.holdsInBackground()).toBe(false);
+		});
+
+		it("ends the hold for a cancelled chooser and for a declined folder chooser", async () => {
+			const { socket, transport, handlers } = await connected();
+			const onHoldEnded = vi.fn();
+			(handlers as Record<string, unknown>).onHoldEnded = onHoldEnded;
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			transport.send({ type: "files", payload: { folder: false, files: [] } });
+			await vi.waitFor(() => expect(onHoldEnded).toHaveBeenCalledTimes(1));
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: true });
+			expect(onHoldEnded).toHaveBeenCalledTimes(2);
+			expect(transport.holdsInBackground()).toBe(false);
+		});
+
+		// Found in review: an upload that outlived its socket went nowhere, silently.
+		it("says which files didn't reach the page when the connection dropped during their upload", async () => {
+			let finish!: () => void;
+			const gate = new Promise<undefined>((resolve) => { finish = () => resolve(undefined); });
+			const upload = vi.fn(() => gate);
+			const { socket, transport, handlers } = await connected(upload);
+			const onNotice = vi.fn();
+			(handlers as Record<string, unknown>).onNotice = onNotice;
+			socket.message({ t: "filechooser", mode: "selectMultiple", accept: "", folder: false });
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a.png" }, { uri: "file:///b", name: "b.png" }] } });
+			await vi.waitFor(() => expect(upload).toHaveBeenCalled());
+			socket.close();
+			finish();
+			await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("The connection dropped before a.png and b.png reached the page. Pick them again.", { lasting: true }));
+		});
+
+		it("says so when an upload fails", async () => {
+			const upload = vi.fn(async () => { throw new TypeError("network down"); });
+			const { socket, transport, handlers } = await connected(upload);
+			const onNotice = vi.fn();
+			(handlers as Record<string, unknown>).onNotice = onNotice;
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a.png" }] } });
+			await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("Couldn't send a.png to the page.", { lasting: true }));
+		});
+
+		// Prasad's review: about 5 s in the system picker and the stream was
+		// replaced. The answer then reached a connection with no chooser, which
+		// the host's upload ignores (it uses the fileNode of the viewer that saw
+		// the chooser open), and the file was lost without a word.
+		it("never hands files to a connection the chooser didn't open on: it says to pick them again", async () => {
+			const upload = vi.fn(async () => undefined);
+			// Connection B: a new stream after the picker trip, with no chooser of its own.
+			const { socket, transport, handlers } = await connected(upload);
+			const onNotice = vi.fn();
+			(handlers as Record<string, unknown>).onNotice = onNotice;
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a.png" }] } });
+			await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("The connection dropped before a.png reached the page. Pick it again.", { lasting: true }));
+			expect(upload).not.toHaveBeenCalled();
+			expect(socket.sent.filter((message) => (message as { t?: string }).t === "upload")).toEqual([]);
+		});
+
+		it("never hands files to the chooser's connection once it closed, nor uploads them", async () => {
+			const upload = vi.fn(async () => undefined);
+			const { socket, transport, handlers } = await connected(upload);
+			const onNotice = vi.fn();
+			(handlers as Record<string, unknown>).onNotice = onNotice;
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: false });
+			socket.close();
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a.png" }] } });
+			await vi.waitFor(() => expect(onNotice).toHaveBeenCalledWith("The connection dropped before a.png reached the page. Pick it again.", { lasting: true }));
+			expect(upload).not.toHaveBeenCalled();
+		});
+
+		it("asks to sign in, and answers or cancels", async () => {
+			const { socket, transport, handlers } = await connected();
+			socket.message({ t: "auth", origin: "https://intranet.example", url: "https://intranet.example/x", realm: "Staff", failed: true });
+			expect(handlers.onDialog).toHaveBeenLastCalledWith({ kind: "auth", origin: "https://intranet.example", realm: "Staff", failed: true });
+			socket.sent.length = 0;
+			transport.send({ type: "auth", payload: { origin: "https://intranet.example", username: "ada", password: "pw" } });
+			transport.send({ type: "auth", payload: { origin: "https://intranet.example", cancel: true } });
+			expect(socket.sent).toEqual([
+				{ t: "authResp", origin: "https://intranet.example", username: "ada", password: "pw" },
+				{ t: "authResp", origin: "https://intranet.example", cancel: true },
+			]);
+		});
+
+		it("never logs what is typed to sign in", async () => {
+			const logged: unknown[] = [];
+			for (const method of ["log", "info", "warn", "error", "debug"] as const) vi.spyOn(console, method).mockImplementation((...args) => { logged.push(...args); });
+			try {
+				const { socket, transport } = await connected();
+				socket.message({ t: "auth", origin: "https://a.example", realm: "", failed: false });
+				transport.send({ type: "auth", payload: { origin: "https://a.example", username: "ada", password: "s3cret-pw" } });
+				expect(JSON.stringify(logged)).not.toContain("s3cret");
+			} finally { vi.restoreAllMocks(); }
+		});
+
+		it("offers a select's options and answers with the picked one", async () => {
+			const { socket, transport, handlers } = await connected();
+			socket.message({ t: "select", data: { id: "sel-1", options: [{ label: "Red" }, { label: "Green", disabled: true }, { label: "Blue" }], selected: 2, x: 10, y: 20 }, ctx: "S:3", dx: 0, dy: 0 });
+			expect(handlers.onDialog).toHaveBeenLastCalledWith({
+				kind: "select", id: "sel-1", ctx: "S:3", selected: 2,
+				options: [{ label: "Red" }, { label: "Green", disabled: true }, { label: "Blue" }],
+			});
+			socket.sent.length = 0;
+			transport.send({ type: "select", payload: { id: "sel-1", index: 0, ctx: "S:3" } });
+			expect(socket.sent).toEqual([{ t: "selectResp", id: "sel-1", index: 0, ctx: "S:3" }]);
+		});
+
+		it("drops a select with no options and caps a long list", async () => {
+			const { socket, handlers } = await connected();
+			socket.message({ t: "select", data: { id: "x", options: [] }, ctx: "" });
+			expect(handlers.onDialog).not.toHaveBeenCalled();
+			socket.message({ t: "select", data: { id: "y", options: Array.from({ length: 5000 }, (_, i) => ({ label: `o${i}` })), selected: 0 }, ctx: "" });
+			expect((handlers.onDialog.mock.lastCall![0] as { options: unknown[] }).options.length).toBeLessThanOrEqual(1000);
+		});
+
+		it("asks for files, uploads them over HTTP, then hands them to the page", async () => {
+			const { socket, transport, handlers, upload } = await connected();
+			socket.message({ t: "filechooser", mode: "selectMultiple", accept: "image/*", folder: false });
+			expect(handlers.onDialog).toHaveBeenLastCalledWith({ kind: "filechooser", multiple: true, accept: "image/*", folder: false });
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a.png", name: "a.png", type: "image/png" }, { uri: "file:///b b.jpg", name: "b b.jpg" }] } });
+			await vi.waitFor(() => expect(socket.sent).toHaveLength(1));
+			const sent = socket.sent[0] as { t: string; dir: string; names: string[]; folder: boolean };
+			expect(sent).toMatchObject({ t: "upload", names: ["a.png", "b b.jpg"], folder: false });
+			expect(sent.dir).toMatch(/^[0-9a-f]{24}$/);
+			expect(upload).toHaveBeenCalledTimes(2);
+			const [url, headers, file] = upload.mock.calls[1]!;
+			expect(url).toBe(`https://api.example.dev/api/cloud/v1/orgs/org%201/sessions/s%2F1/agent-browser/upload?dir=${sent.dir}&name=b%20b.jpg`);
+			expect(headers).toEqual({ Authorization: "Bearer tok" });
+			expect(file).toEqual({ uri: "file:///b b.jpg", name: "b b.jpg" });
+		});
+
+		it("gives the page no files when an upload fails, and says so", async () => {
+			const upload = vi.fn(async () => { throw new TypeError("network down"); });
+			const { socket, transport, handlers } = await connected(upload);
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a" }] } });
+			await vi.waitFor(() => expect(handlers.onStatus).toHaveBeenLastCalledWith("open", expect.stringContaining("a")));
+			expect(socket.sent).toEqual([]);
+		});
+
+		it("says so when an upload can't even start", async () => {
+			const { socket, transport, handlers, upload } = await connected(undefined, () => { throw new TypeError("no random source"); });
+			socket.message({ t: "filechooser", mode: "selectMultiple", accept: "", folder: false });
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///a", name: "a.png" }] } });
+			await vi.waitFor(() => expect(handlers.onStatus).toHaveBeenLastCalledWith("open", "Couldn't send a.png to the page."));
+			expect(upload).not.toHaveBeenCalled();
+			expect(socket.sent).toEqual([]);
+		});
+
+		it("sends nothing for a chooser the person cancelled", async () => {
+			const { socket, transport, upload } = await connected();
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [] } });
+			await Promise.resolve();
+			expect(socket.sent).toEqual([]);
+			expect(upload).not.toHaveBeenCalled();
+		});
+
+		it("keeps both of two picked files that share a name", async () => {
+			const { socket, transport, upload } = await connected();
+			socket.message({ t: "filechooser", mode: "selectMultiple", accept: "", folder: false });
+			socket.sent.length = 0;
+			transport.send({ type: "files", payload: { folder: false, files: [{ uri: "file:///1/a.txt", name: "a.txt" }, { uri: "file:///2/a.txt", name: "a.txt" }, { uri: "file:///3/a", name: "a" }, { uri: "file:///4/a", name: "a" }] } });
+			await vi.waitFor(() => expect(socket.sent).toHaveLength(1));
+			expect((socket.sent[0] as { names: string[] }).names).toEqual(["a.txt", "a (2).txt", "a", "a (2)"]);
+			expect(upload.mock.calls.map(([url]) => decodeURIComponent(url.split("name=")[1]!))).toEqual(["a.txt", "a (2).txt", "a", "a (2)"]);
+		});
+
+		// The host takes the folder from the first name's path, and the phone's
+		// pickers give files, not a folder.
+		it("declines a folder chooser, and says why", async () => {
+			const { socket, handlers } = await connected();
+			socket.message({ t: "filechooser", mode: "selectSingle", accept: "", folder: true });
+			expect(handlers.onDialog).not.toHaveBeenCalled();
+			expect(handlers.onStatus).toHaveBeenLastCalledWith("open", "This page asks for a folder, which the phone can't send.");
+		});
+
+		it("lists downloads and fetches them through the relay", async () => {
+			const { socket, transport, handlers } = await connected();
+			socket.message({ t: "download", guid: "g-1", name: "report.pdf", size: 2048 });
+			expect(handlers.onDownload).toHaveBeenCalledWith({ id: "g-1", name: "report.pdf", size: 2048 });
+			await expect(transport.downloadRequest("g-1")).resolves.toEqual({
+				url: "https://api.example.dev/api/cloud/v1/orgs/org%201/sessions/s%2F1/agent-browser/download/g-1",
+				headers: { Authorization: "Bearer tok" },
+			});
+		});
 	});
 });
 
@@ -341,8 +693,8 @@ function supervised(reverse: boolean) {
 	const supervisor = new BrowserStreamSupervisor({
 		create: () => new CloudBrowserTransport({
 			baseUrl: "https://api.example.dev", orgId: "o", sessionId: "s", getToken: async () => "tok",
+			// The supervisor alone hears AppState now (#8967): the transport no longer does.
 			createSocket: (url, headers) => { const socket = new FakeSocket(url, headers); sockets.push(socket); return socket as never; },
-			subscribeAppState: app.subscribe,
 		}),
 		subscribeAppState: app.subscribe,
 	}, events);

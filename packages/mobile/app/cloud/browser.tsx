@@ -18,11 +18,6 @@ import { useGlassBarInset } from "../../lib/useHeaderOverlap";
 
 const PRESENCE_MS = 60_000;
 
-const subscribeAppState = (listener: (state: string) => void) => {
-	const subscription = AppState.addEventListener("change", listener);
-	return () => subscription.remove();
-};
-
 /**
  * A cloud session's agent browser, opened from the session's actions menu. It
  * streams the sandbox's browser through the control plane's relay into the
@@ -64,7 +59,7 @@ export default function CloudBrowserRoute() {
 	}, [client, orgId, sessionId, status]);
 
 	const transport = useMemo(() => orgId
-		? () => new CloudBrowserTransport({ baseUrl: CLOUD_API_BASE_URL, orgId, sessionId, getToken: getAccountAccessToken, subscribeAppState })
+		? () => new CloudBrowserTransport({ baseUrl: CLOUD_API_BASE_URL, orgId, sessionId, getToken: getAccountAccessToken })
 		: undefined, [orgId, sessionId]);
 	const onTitle = useCallback((title: string | undefined) => setPageTitle(title), []);
 	const onAddress = useCallback((url: string | undefined) => setPageURL(url), []);
