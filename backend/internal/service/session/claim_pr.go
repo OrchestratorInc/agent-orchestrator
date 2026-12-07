@@ -32,16 +32,17 @@ var (
 	ErrSessionNotClaimable = errors.New("session: not claimable")
 	// ErrSessionNoWorkspace is returned when a session has no workspace path to associate with PR work.
 	ErrSessionNoWorkspace = errors.New("session: no workspace")
-	// ErrPRPredatesSession is returned when a PR the session is said to have opened was created before the session existed.
-	ErrPRPredatesSession = errors.New("session: pr predates session")
+	// ErrPRNotOpenedBySession is returned when a PR a session's command reported opening cannot be one it opened.
+	ErrPRNotOpenedBySession = errors.New("session: pr not opened by session")
 )
 
 // ClaimPROptions controls PR claim conflict behavior.
 type ClaimPROptions struct {
 	AllowTakeover bool
 	// OpenedBySession marks a PR the session's own command reported opening.
-	// One the provider created before the session existed cannot be that PR
-	// and is refused with ErrPRPredatesSession.
+	// One created before the session existed, or authored by another account
+	// than the one AO is signed in as, cannot be that PR and is refused with
+	// ErrPRNotOpenedBySession.
 	OpenedBySession bool
 }
 
@@ -152,10 +153,8 @@ func (s *Service) ClaimPR(ctx context.Context, id domain.SessionID, ref string, 
 		s.recordClaimed(ctx, id, domain.PullRequest{URL: prURL, Number: number, Title: obs.PR.Title}, domain.ActivityStatusFailed, ErrPRNotOpen)
 		return ClaimPRResult{}, ErrPRNotOpen
 	}
-	// The SCM observer attributes PRs under the same rule. GitHub reports whole
-	// seconds, so the session's creation time is cut to one.
-	if opts.OpenedBySession && !obs.PR.CreatedAtProvider.IsZero() && obs.PR.CreatedAtProvider.Before(rec.CreatedAt.Truncate(time.Second)) {
-		return ClaimPRResult{}, ErrPRPredatesSession
+	if opts.OpenedBySession && !s.couldHaveOpened(ctx, rec, repo, obs.PR) {
+		return ClaimPRResult{}, ErrPRNotOpenedBySession
 	}
 	reviewMode, err := s.enrichClaimReviews(ctx, refSpec, &obs)
 	if err != nil {
@@ -215,9 +214,10 @@ var createdPRClaimRetryDelays = [...]time.Duration{3 * time.Second, 10 * time.Se
 // waits on the provider.
 //
 // Each claim is ownership only and never takes a PR from another active
-// session: such a PR stays with its owner. A PR older than the session is
-// refused, and so is everything a manual claim would be refused for, such as a
-// URL outside the session's repositories or a PR that is no longer open.
+// session: such a PR stays with its owner. A PR older than the session or
+// authored by another account is refused, and so is everything a manual claim
+// would be refused for, such as a URL outside the session's repositories or a
+// PR that is no longer open.
 func (s *Service) ClaimCreatedPRs(id domain.SessionID, urls []string) {
 	if id == "" || len(urls) == 0 {
 		return
@@ -233,6 +233,24 @@ func (s *Service) ClaimCreatedPRs(id domain.SessionID, urls []string) {
 		return
 	}
 	go work()
+}
+
+// couldHaveOpened applies the rule the SCM observer attributes PRs under to a
+// PR a session's command reported opening: created no earlier than the
+// session, and authored by the account AO is signed in as. It guards against
+// output that names other PRs, such as a listing run in the same command. A
+// fact the provider did not report, or an account that cannot be resolved,
+// refuses nothing.
+func (s *Service) couldHaveOpened(ctx context.Context, rec domain.SessionRecord, repo ports.SCMRepo, pr ports.SCMPRObservation) bool {
+	// GitHub reports whole seconds, so the session's creation time is cut to one.
+	if !pr.CreatedAtProvider.IsZero() && pr.CreatedAtProvider.Before(rec.CreatedAt.Truncate(time.Second)) {
+		return false
+	}
+	if s.githubIdentity == nil || strings.TrimSpace(pr.Author) == "" {
+		return true
+	}
+	identity, err := s.githubIdentity.AuthenticatedIdentityForProvider(ctx, repo.Provider, repo.Host)
+	return err != nil || !identity.Human || strings.TrimSpace(identity.Login) == "" || identity.Authored(pr.Author)
 }
 
 func (s *Service) claimCreatedPR(id domain.SessionID, prURL string) {
@@ -276,6 +294,8 @@ func (s *Service) claimCreatedPR(id domain.SessionID, prURL string) {
 		s.logger.Info("claimed the pull request the session created", "session", id, "pr", prURL)
 	case errors.As(err, &conflict):
 		s.logger.Info("created pull request belongs to another active session; left with it", "session", id, "pr", prURL, "owner", conflict.Owner)
+	case errors.Is(err, ErrPRNotOpenedBySession):
+		s.logger.Info("reported pull request was not opened by the session; left alone", "session", id, "pr", prURL)
 	default:
 		s.logger.Warn("could not claim the pull request the session created", "session", id, "pr", prURL, "err", err)
 	}

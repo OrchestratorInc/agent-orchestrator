@@ -87,8 +87,9 @@ identity resolution and alias collapse:
    command and its output; the chat controller reports them for chat sessions
    and the `post-tool-use` hook reports them for terminal sessions. It runs
    in the background through the same `ClaimPR`, so a PR another active
-   session owns, one older than the session, or one outside the session's
-   repositories is left alone.
+   session owns or one outside the session's repositories is left alone. As
+   in discovery, so is a PR older than the session or authored by another
+   account.
 
 The **read model** (`ListPRSummaries`) groups rows through `pr_url_alias` so a
 PR observed under multiple URLs renders as one card, then derives the summary

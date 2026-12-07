@@ -73,22 +73,25 @@ func TestPRMovedNoticeIsSentEvenIfTheResultCantBeRead(t *testing.T) {
 	}
 }
 
-// createdAtSCM reports a provider creation time for chosen PR numbers.
+// createdAtSCM reports a provider creation time and author for chosen PR numbers.
 type createdAtSCM struct {
 	claimTargetSCM
 	createdAt map[int]time.Time
+	author    map[int]string
 }
 
 func (f *createdAtSCM) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef) ([]ports.SCMObservation, error) {
 	batch, err := f.claimTargetSCM.FetchPullRequests(ctx, refs)
 	batch[0].PR.CreatedAtProvider = f.createdAt[refs[0].Number]
+	batch[0].PR.Author = f.author[refs[0].Number]
 	return batch, err
 }
 
 // The PRs a session opened are attached in one pass, whatever branch they are
 // on and beside the PR it already had. A PR another active session owns stays
-// with that session, a PR older than the session or in another repository is
-// refused, and the session's recorded branch is left alone.
+// with that session, a PR older than the session, authored by another account
+// or in another repository is refused, and the session's recorded branch is
+// left alone.
 func TestClaimCreatedPRsAttachesEachWithoutTakingOver(t *testing.T) {
 	st := sqlitetest.MustOpen(t)
 	ctx := context.Background()
@@ -129,12 +132,15 @@ func TestClaimCreatedPRsAttachesEachWithoutTakingOver(t *testing.T) {
 		}
 	}
 
-	scm := &createdAtSCM{createdAt: map[int]time.Time{2: now.Add(time.Minute), 5: now.Add(-time.Hour)}}
-	svc := NewWithDeps(Deps{Store: st, SCM: scm})
+	scm := &createdAtSCM{
+		createdAt: map[int]time.Time{2: now.Add(time.Minute), 5: now.Add(-time.Hour)},
+		author:    map[int]string{2: "Operator", 6: "someone-else"},
+	}
+	svc := NewWithDeps(Deps{Store: st, SCM: scm, GithubIdentity: &signedIn{identity: ports.SCMIdentity{Login: "operator", Human: true}}})
 	svc.runBackground = runInline
 	// perf/* branches are outside the session namespace, so only the command's
 	// own output ties these PRs to the session.
-	svc.ClaimCreatedPRs(worker, []string{pr(2), pr(3), pr(5), pr(1), "https://github.com/other/repo/pull/9", pr(4)})
+	svc.ClaimCreatedPRs(worker, []string{pr(2), pr(3), pr(5), pr(6), pr(1), "https://github.com/other/repo/pull/9", pr(4)})
 
 	if got, want := owned(worker), []string{pr(1), pr(2), pr(3)}; !slices.Equal(got, want) {
 		t.Fatalf("worker PRs = %v, want %v", got, want)

@@ -1765,8 +1765,10 @@ var agyExitLine = regexp.MustCompile(`(?m)^Command exited with code (-?\d+)\.\s*
 // puts ahead of "Command output:" in its result text. The command's own output
 // follows that marker and is not searched, so it cannot stand in for the header.
 func agyExitCode(output string) (int, bool) {
-	// The leading newline lets a marker on the very first line match too.
-	header, _, _ := strings.Cut("\n"+output, "\nCommand output:")
+	header := ""
+	if !strings.HasPrefix(output, "Command output:") {
+		header, _, _ = strings.Cut(output, "\nCommand output:")
+	}
 	match := agyExitLine.FindStringSubmatch(header)
 	if match == nil {
 		return 0, false

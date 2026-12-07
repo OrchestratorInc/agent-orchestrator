@@ -14,6 +14,7 @@ func TestCommandMayChangePR(t *testing.T) {
 		"gh pr create --fill":                 true,
 		"gh pr edit 3 --title x":              true,
 		"glab mr create --fill":               true,
+		`C:\tools\gh.exe pr create --fill`:    true,
 		"git status; git push -u origin HEAD": true,
 		"gh pr view 3":                        false,
 		"gh pr checks":                        false,
