@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -144,6 +145,9 @@ type part struct {
 	state string
 	etag  string
 	err   string
+	// sent counts the bytes storage has read of the part being sent, so
+	// progress moves during a part rather than only when it finishes.
+	sent atomic.Int64
 }
 
 type file struct {
@@ -396,6 +400,18 @@ func (c contextReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
+// countingReader adds what it reads to n.
+type countingReader struct {
+	r io.Reader
+	n *atomic.Int64
+}
+
+func (c countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n.Add(int64(n))
+	return n, err
+}
+
 // Get returns a snapshot of sessionID.
 func (s *Store) Get(sessionID, id string) (View, error) {
 	s.mu.Lock()
@@ -526,6 +542,7 @@ func (s *Store) Upload(sessionID, id, fileKey string, parts []PresignedPart) (Vi
 	for i, presigned := range parts {
 		p := f.parts[presigned.PartNumber-1]
 		p.state, p.etag, p.err = PartSending, "", ""
+		p.sent.Store(0)
 		snap.sending++
 		go s.send(snap, f, p, presigned, requests[i])
 	}
@@ -569,7 +586,7 @@ func (s *Store) send(snap *snapshot, f *file, p *part, presigned PresignedPart, 
 			return "", err
 		}
 		defer func() { _ = in.Close() }()
-		request.Body = io.NopCloser(io.NewSectionReader(in, int64(presigned.PartNumber-1)*f.partSize, presigned.Size))
+		request.Body = io.NopCloser(countingReader{r: io.NewSectionReader(in, int64(presigned.PartNumber-1)*f.partSize, presigned.Size), n: &p.sent})
 		request.ContentLength = presigned.Size
 		response, err := s.Client.Do(request)
 		if err != nil {
@@ -675,8 +692,11 @@ func (snap *snapshot) viewLocked() View {
 		}
 		upload := UploadView{File: f.served, PartSize: f.partSize}
 		for i, p := range f.parts {
-			if p.state == PartDone {
+			switch p.state {
+			case PartDone:
 				view.SentBytes += partLength(f.size, f.partSize, i+1)
+			case PartSending:
+				view.SentBytes += min(p.sent.Load(), partLength(f.size, f.partSize, i+1))
 			}
 			upload.Parts = append(upload.Parts, PartView{PartNumber: i + 1, State: p.state, ETag: p.etag, Error: p.err})
 		}

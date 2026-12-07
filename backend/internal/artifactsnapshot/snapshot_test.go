@@ -354,3 +354,77 @@ func TestUploadFailsPartsStorageRefuses(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// Progress counts the bytes storage has read of a part still being sent, not
+// only parts that finished, so a large file doesn't sit at 0%.
+func TestSentBytesCountPartsInFlight(t *testing.T) {
+	root := t.TempDir()
+	artifacts := filepath.Join(root, "artifacts", "s1")
+	write(t, filepath.Join(artifacts, "data.txt"), "0123456789abcdefghij")
+
+	release := make(chan struct{})
+	storage := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		<-release
+		w.Header().Set("ETag", `"ok"`)
+	}))
+	defer storage.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+
+	store := New(filepath.Join(root, "snapshots"))
+	store.Client = storage.Client()
+	view, err := store.Prepare(context.Background(), "s1", artifacts, "data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PartHashes(context.Background(), "s1", view.ID, "", 8); err != nil {
+		t.Fatal(err)
+	}
+	parts := []PresignedPart{
+		{PartNumber: 1, Method: "PUT", URL: storage.URL + "/p1", Size: 8},
+		{PartNumber: 2, Method: "PUT", URL: storage.URL + "/p2", Size: 8},
+		{PartNumber: 3, Method: "PUT", URL: storage.URL + "/p3", Size: 4},
+	}
+	// As many parts as go at once (uploadConcurrency).
+	if _, err := store.Upload("s1", view.ID, "", parts[:2]); err != nil {
+		t.Fatal(err)
+	}
+	waitFor := func(what string, ok func(View) bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			got, err := store.Get("s1", view.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok(got) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: sent %d of %d, parts %+v", what, got.SentBytes, got.TotalBytes, got.Uploads)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitFor("bytes read while storage holds its answer", func(v View) bool {
+		return v.Uploads[0].Parts[0].State == PartSending && v.Uploads[0].Parts[1].State == PartSending && v.SentBytes == 16
+	})
+	close(release)
+	if _, err := store.Upload("s1", view.ID, "", parts[2:]); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("parts done", func(v View) bool {
+		for _, p := range v.Uploads[0].Parts {
+			if p.State != PartDone {
+				return false
+			}
+		}
+		return v.SentBytes == 20
+	})
+}
