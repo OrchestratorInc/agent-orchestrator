@@ -1113,7 +1113,8 @@ function RetryTurnButton({ retry }: { retry: TurnOutcomeRetryControl }) {
 					aria-disabled={blocked || undefined}
 					aria-label={retry.pending ? "Retrying…" : "Retry this turn"}
 					aria-busy={retry.pending || undefined}
-					data-telemetry-id="chat.retry"
+					// A blocked click sends nothing, so it is not counted as a retry.
+					data-telemetry-id={blocked ? undefined : "chat.retry"}
 					data-testid="retry-turn"
 					className="aria-disabled:cursor-default aria-disabled:opacity-50"
 				>

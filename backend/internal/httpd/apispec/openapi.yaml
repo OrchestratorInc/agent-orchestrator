@@ -27577,6 +27577,7 @@ components:
         requestedOutput:
           enum:
           - artifact
+          - onboarding
           type: string
         reviewerConfig:
           $ref: '#/components/schemas/AgentConfig'
@@ -31708,6 +31709,9 @@ components:
           type: string
         canonicalRepo:
           type: string
+        canonicalRepoId:
+          format: int64
+          type: integer
         config:
           $ref: '#/components/schemas/ProjectConfig'
         defaultBranch:
@@ -35403,6 +35407,7 @@ components:
         requestedOutput:
           enum:
           - artifact
+          - onboarding
           type: string
         terminateOnPrMerge:
           type:

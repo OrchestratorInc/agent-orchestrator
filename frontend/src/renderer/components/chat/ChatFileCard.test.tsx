@@ -59,6 +59,24 @@ describe("chatDiff", () => {
 		]);
 	});
 
+	it("shows a Codex new file whole when a hunk header only appears inside it", () => {
+		const { rows, numbered } = chatDiff("Notes on the fix:\n@@ -1,2 +1,2 @@\n-old\n+new\n", "added");
+		expect(numbered).toBe(true);
+		expect(rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.newNo, row.text])).toEqual([
+			["add", 1, "Notes on the fix:"],
+			["add", 2, "@@ -1,2 +1,2 @@"],
+			["add", 3, "-old"],
+			["add", 4, "+new"],
+		]);
+	});
+
+	it("drops both texts' trailing newlines from an edit, so no blank line reads as removed", () => {
+		expect(lines(chatDiff("--- x\n+++ x\n-foo\n-\n+bar\n+").rows)).toEqual([
+			["del", "foo"],
+			["add", "bar"],
+		]);
+	});
+
 	it("keeps a hunk's own line numbers", () => {
 		const { rows, numbered } = chatDiff("--- a/x.ts\n+++ b/x.ts\n@@ -38,3 +38,4 @@\n a\n-b\n+c\n+d\n e");
 		expect(numbered).toBe(true);

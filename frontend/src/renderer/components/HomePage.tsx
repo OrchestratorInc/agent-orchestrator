@@ -2,12 +2,14 @@ import type { ProjectSource } from "@aoagents/product-ui";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Cloud, Folder, Folders, FolderOpen, GitFork, MessageSquarePlus, Star } from "@/components/app-icons";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
+import { takeEarlierLaunchQuitIntroChat, useIntroChat } from "../lib/intro-chat";
+import { reportOnboardingStep } from "../lib/onboarding-telemetry";
 import { getProjectLastOpenedAt } from "../lib/project-history";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
@@ -21,6 +23,8 @@ import {
 } from "../types/workspace";
 import { CreateProjectFlow } from "./CreateProjectFlow";
 import { DaemonStartupLoader } from "./DaemonStartupLoader";
+import { IntroChat } from "./onboarding/IntroChat";
+import { openAddProjectForFunnel } from "./onboarding/FirstTaskFunnel";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { dragStyle } from "./PageTopbar";
 import { Badge } from "./ui/badge";
@@ -140,12 +144,14 @@ function HomeActionCard({
 }
 
 export function HomePage() {
+	// The chat-first onboarding's chat takes Home's place until it ends.
+	const introChat = useIntroChat();
 	return (
 		<div className="relative flex h-full min-h-0 flex-col">
 			{/* The welcome page has no header. On macOS an invisible strip keeps
 			    the top edge draggable without moving the content. */}
 			{dragStyle ? <div aria-hidden="true" className="absolute inset-x-0 top-0 z-chrome h-toolbar" style={dragStyle} /> : null}
-			<HomePageContent />
+			{introChat.open ? <IntroChat /> : <HomePageContent />}
 		</div>
 	);
 }
@@ -179,6 +185,13 @@ function HomePageContent() {
 			workspaceStartupState === "loading" ||
 			(!workspaceQuery.isSuccess && !workspaceQuery.isError) ||
 			requirementsBlocked);
+	// The launch after one that quit mid-chat: the chat is shown once, so Home
+	// opens with Add Project, as for control.
+	useEffect(() => {
+		if (showStartup || !takeEarlierLaunchQuitIntroChat()) return;
+		reportOnboardingStep("intro_chat", "abandoned");
+		openAddProjectForFunnel();
+	}, [showStartup]);
 	if (showStartup) return <DaemonStartupLoader />;
 
 	const requestSource = (source: ProjectSource | "cloud") => {

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { AGENT_REASON_MAX_CHARS, sanitizeAgentReason } from "../reason";
 

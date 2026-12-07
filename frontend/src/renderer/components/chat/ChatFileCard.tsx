@@ -217,10 +217,13 @@ export function chatDiff(patch: string, status?: string): ChatDiff {
 	const lines = patch.replace(/\r\n?/g, "\n").split("\n");
 	// A tool that sends a new or deleted file whole (Codex) sends its plain text, which
 	// can hold lines that look like a patch (`--- x`, `@@` in a .patch file or notes about
-	// diffs). It is a patch only with a `diff --git` line or a ranged hunk header; else it
-	// is the file's own text, shown whole, unless every line already carries the marker.
+	// diffs). It is a patch only when it opens as one: a `diff --git` line, or a ranged
+	// hunk header (after a `---`/`+++` pair, if any); a later line that looks like one is
+	// the file's own. Else it is shown whole, unless every line already carries the marker.
 	const whole = status === "added" ? "+" : status === "deleted" ? "-" : undefined;
-	if (whole && !lines.some((line) => line.startsWith("diff --git ") || HUNK_RANGE.test(line))) {
+	const opening = lines[0]?.startsWith("--- ") && lines[1]?.startsWith("+++ ") ? 2 : 0;
+	const opensAsPatch = Boolean(lines[0]?.startsWith("diff --git ") || HUNK_RANGE.test(lines[opening] ?? ""));
+	if (whole && !opensAsPatch) {
 		const text = lines.at(-1) === "" ? lines.slice(0, -1) : lines;
 		// An editor's whole-file change comes as a `--- x` / `+++ y` pair, then every line
 		// marked; a deletion's empty new text ends it with a bare `+`. Without that pair it
@@ -244,8 +247,13 @@ export function chatDiff(patch: string, status?: string): ChatDiff {
 	if (hunks.length > 0 && hunks.every((line) => HUNK_RANGE.test(line))) {
 		return { rows: parseUnifiedDiff(body.join("\n")), numbered: true };
 	}
-	// The new text's own trailing newline is not a line the reader added.
-	if (body.length > 1 && body.at(-1) === "+") body.pop();
+	// The new text's own trailing newline is not a line the reader added, and the old
+	// text's, a bare `-` just before the first added line, is not one they removed.
+	if (body.length > 1 && body.at(-1) === "+") {
+		body.pop();
+		const firstAdded = body.findIndex((line) => line.startsWith("+"));
+		if (firstAdded > 0 && body[firstAdded - 1] === "-") body.splice(firstAdded - 1, 1);
+	}
 	// A bare `@@ @@` marks a hunk with no range: the parser does not count its lines.
 	const ranged = body.map((line) => (line.startsWith("@@") ? "@@ @@" : line));
 	if (!ranged[0]?.startsWith("@@")) ranged.unshift("@@ @@");
@@ -296,7 +304,7 @@ export function FileDiffCard({
 							⋯
 						</span>
 						<span className="whitespace-pre pr-4 font-sans text-caption">
-							{skipped && skipped > 0 ? `${skipped} unchanged ${skipped === 1 ? "line" : "lines"}` : ""}
+							{skipped && skipped > 0 ? t("chat.fileCard.unchangedLines", { count: skipped }) : ""}
 						</span>
 					</div>,
 				);
@@ -354,7 +362,7 @@ export function FileDiffCard({
 			additions={additions}
 			deletions={deletions}
 			copyText={patch}
-			copyLabel="Copy diff"
+			copyLabel={t("chat.fileCard.copyDiff")}
 			footer={truncated ? (
 				<p className="px-3 pb-2 text-xs leading-relaxed text-warning">{t("chat.fileCard.patchTruncated")}</p>
 			) : null}

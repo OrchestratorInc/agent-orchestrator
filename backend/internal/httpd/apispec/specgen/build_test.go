@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -11,6 +12,23 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec/specgen"
 )
+
+var (
+	cachedSpecOnce sync.Once
+	cachedSpec     []byte
+	cachedSpecErr  error
+)
+
+func buildSpecOnce(t *testing.T) []byte {
+	t.Helper()
+	cachedSpecOnce.Do(func() {
+		cachedSpec, cachedSpecErr = specgen.Build()
+	})
+	if cachedSpecErr != nil {
+		t.Fatalf("Build: %v", cachedSpecErr)
+	}
+	return bytes.Clone(cachedSpec)
+}
 
 type openAPISchemaNode struct {
 	Ref        string                       `yaml:"$ref"`
@@ -24,10 +42,7 @@ type openAPISchemaNode struct {
 }
 
 func TestBuild_CodexSwitchContractIsRedactedAndOnlyMountedRoutesAreDocumented(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := buildSpecOnce(t)
 	var doc struct {
 		Paths      map[string]any `yaml:"paths"`
 		Components struct {
@@ -69,10 +84,7 @@ func TestBuild_CodexSwitchContractIsRedactedAndOnlyMountedRoutesAreDocumented(t 
 // openapi.yaml must equal fresh Build() output. If this fails, run
 // `go generate ./...` and commit the result.
 func TestBuild_MatchesEmbedded(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := buildSpecOnce(t)
 	embedded := apispec.Default().YAML()
 	if !bytes.Equal(normalizeYAML(got), normalizeYAML(embedded)) {
 		t.Fatalf("embedded openapi.yaml is stale — run `go generate ./...` and commit.\n"+
@@ -81,10 +93,7 @@ func TestBuild_MatchesEmbedded(t *testing.T) {
 }
 
 func TestBuild_TelemetryIdentityUsesNamedSchema(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := buildSpecOnce(t)
 	var doc struct {
 		Components struct {
 			Schemas map[string]openAPISchemaNode `yaml:"schemas"`
@@ -102,10 +111,7 @@ func TestBuild_TelemetryIdentityUsesNamedSchema(t *testing.T) {
 }
 
 func TestBuild_InstallJobTargetRemainsAnEnum(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := buildSpecOnce(t)
 	var doc struct {
 		Components struct {
 			Schemas map[string]openAPISchemaNode `yaml:"schemas"`
@@ -123,20 +129,14 @@ func TestBuild_InstallJobTargetRemainsAnEnum(t *testing.T) {
 }
 
 func TestBuild_SpawnHarnessEnumIncludesPrimeAgent(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := buildSpecOnce(t)
 	if !strings.Contains(string(got), "          - prime-agent\n") {
 		t.Fatal("SpawnSessionRequest harness enum does not contain prime-agent")
 	}
 }
 
 func TestBuild_DelegateAgentEnumIncludesPrimeAgent(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := buildSpecOnce(t)
 	var doc struct {
 		Components struct {
 			Schemas map[string]struct {
@@ -185,10 +185,7 @@ func TestBuild_OpenCodeV2HarnessContracts(t *testing.T) {
 }
 
 func TestBuild_OpenCodeV2InstallContracts(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := buildSpecOnce(t)
 	var doc struct {
 		Paths map[string]struct {
 			Post struct {
@@ -226,10 +223,7 @@ func TestBuild_OpenCodeV2InstallContracts(t *testing.T) {
 }
 
 func TestBuild_UsageEstimatedCostIsNamedReusableAndNullable(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := buildSpecOnce(t)
 	var doc struct {
 		Components struct {
 			Schemas map[string]openAPISchemaNode `yaml:"schemas"`
@@ -370,10 +364,7 @@ type schemaDocument struct {
 
 func buildSchemas(t *testing.T) schemaDocument {
 	t.Helper()
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := buildSpecOnce(t)
 	var doc schemaDocument
 	if err := yaml.Unmarshal(got, &doc); err != nil {
 		t.Fatalf("parse generated OpenAPI: %v", err)
@@ -384,10 +375,7 @@ func buildSchemas(t *testing.T) schemaDocument {
 // TestBuild_Deterministic guards against nondeterministic output (which would
 // make the drift check flaky in CI).
 func TestBuild_Deterministic(t *testing.T) {
-	a, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build #1: %v", err)
-	}
+	a := buildSpecOnce(t)
 	b, err := specgen.Build()
 	if err != nil {
 		t.Fatalf("Build #2: %v", err)
@@ -404,10 +392,7 @@ func normalizeYAML(in []byte) []byte {
 // Run now sits behind the access gate at operate level, so a token below it
 // gets 403 GRANT_REFUSED; the contract must say so beside its 202 and 409.
 func TestBuild_RunAutomationDeclaresAccessRefusal(t *testing.T) {
-	got, err := specgen.Build()
-	if err != nil {
-		t.Fatalf("Build: %v", err)
-	}
+	got := buildSpecOnce(t)
 	var doc struct {
 		Paths map[string]struct {
 			Post struct {

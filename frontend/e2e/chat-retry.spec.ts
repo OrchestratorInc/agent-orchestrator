@@ -102,7 +102,6 @@ async function installRetryConversation(page: Page, running: boolean) {
 		await route.fulfill({ status: 404, json: { error: { code: "NOT_FOUND", message: "not found" } } });
 	});
 	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
-	// A cold renderer on CI can take several seconds to show the chat, as in chat-turn-settle.
 	await expect(page.getByRole("log", { name: "Conversation" })).toBeVisible({ timeout: 15_000 });
 }
 

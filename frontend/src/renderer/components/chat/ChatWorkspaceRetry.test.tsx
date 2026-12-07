@@ -402,6 +402,8 @@ describe("ChatWorkspace retry", () => {
 		expect(retry).toHaveAttribute("aria-disabled", "true");
 		retry.focus();
 		expect(retry).toHaveFocus();
+		// A blocked click sends no retry, so telemetry doesn't count one.
+		expect(retry).not.toHaveAttribute("data-telemetry-id");
 	});
 
 	it("shows a retry refusal next to the affected turn", () => {
@@ -433,6 +435,7 @@ describe("ChatWorkspace retry", () => {
 		// The label itself says so while it runs, and a second press does nothing.
 		const retry = screen.getByRole("button", { name: "Retrying…" });
 		expect(retry).toHaveAttribute("aria-disabled", "true");
+		expect(retry).not.toHaveAttribute("data-telemetry-id");
 		retry.click();
 		expect(onRetry).not.toHaveBeenCalled();
 	});

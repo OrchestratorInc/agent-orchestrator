@@ -190,7 +190,8 @@ describe("render-frame helpers", () => {
 	});
 });
 
-const bootstrapSource = readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8");
+// The bootstrap runs after comment mode (pagecomments.Core), as renderpage embeds them.
+const bootstrapSource = `${readFileSync("../backend/pkg/pagecomments/comment_mode.js", "utf8")}\n${readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8")}`;
 
 function bootPage(fragment = "") {
 	const location = new URL(`https://reports.example/review.html?view=chart${fragment}`);
