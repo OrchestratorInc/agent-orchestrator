@@ -78,8 +78,8 @@ class EventSourceStub {
 		this.listeners.push(type);
 		this.handlers.set(type, listener);
 	}
-	emit(type: string, data: string) {
-		this.handlers.get(type)?.({ data } as unknown as Event);
+	emit(type: string, data: string, lastEventId = "") {
+		this.handlers.get(type)?.({ type, data, lastEventId } as unknown as Event);
 	}
 	close() {
 		this.closed = true;
@@ -87,19 +87,25 @@ class EventSourceStub {
 	}
 }
 
-/** openChats are the remote chats a view is showing: [hostId, sessionId]. */
+/** openChats are the remote chats a view is showing: [hostId, sessionId]. A test may change it later. */
 function fakeQueryClient(openChats: Array<[string, string]> = []) {
-	const open = openChats.map(([hostId, sessionId]) => ({ queryKey: ["remote-conversation", hostId, sessionId] }));
+	const cacheListeners: Array<(event: unknown) => void> = [];
+	const queries = () => openChats.map(([hostId, sessionId]) => ({ queryKey: ["remote-conversation", hostId, sessionId] }));
 	const matches = (key: readonly unknown[], prefix: readonly unknown[]) => prefix.every((part, index) => key[index] === part);
 	return {
+		cacheListeners,
 		invalidateQueries: vi.fn().mockResolvedValue(undefined),
 		isFetching: vi.fn().mockReturnValue(0),
 		refetchQueries: vi.fn().mockResolvedValue(undefined),
 		setQueryData: vi.fn(),
 		getQueryData: vi.fn(),
 		getQueryCache: () => ({
-			find: ({ queryKey }: { queryKey: readonly unknown[] }) => open.find((query) => query.queryKey.length === queryKey.length && matches(query.queryKey, queryKey)),
-			findAll: ({ queryKey }: { queryKey: readonly unknown[] }) => open.filter((query) => matches(query.queryKey, queryKey)),
+			find: ({ queryKey }: { queryKey: readonly unknown[] }) => queries().find((query) => query.queryKey.length === queryKey.length && matches(query.queryKey, queryKey)),
+			findAll: ({ queryKey }: { queryKey: readonly unknown[] }) => queries().filter((query) => matches(query.queryKey, queryKey)),
+			subscribe: (listener: (event: unknown) => void) => {
+				cacheListeners.push(listener);
+				return () => cacheListeners.splice(cacheListeners.indexOf(listener), 1);
+			},
 		}),
 	} as unknown as Parameters<typeof createEventTransport>[0];
 }
@@ -146,8 +152,8 @@ describe("createEventTransport", () => {
 			baseUrlForHostMock.mockImplementation((hostId) => `http://127.0.0.1:4000/${hostId}`);
 			const client = fakeQueryClient([["tunnel", "open-chat"]]);
 			const disconnect = createEventTransport(client).connect();
-			expect(EventSourceStub.instances.map((source) => source.url)).toContain("http://127.0.0.1:4000/tunnel/api/v1/events?after=latest");
-			expect(EventSourceStub.instances.map((source) => source.url)).toContain("http://127.0.0.1:4000/direct/api/v1/events?after=latest");
+			expect(EventSourceStub.instances.map((source) => source.url)).toContain("http://127.0.0.1:4000/tunnel/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512&chatSessions=open-chat");
+			expect(EventSourceStub.instances.map((source) => source.url)).toContain("http://127.0.0.1:4000/direct/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512");
 			vi.mocked(client.invalidateQueries).mockClear();
 			await vi.advanceTimersByTimeAsync(2_000);
 			expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["remote-workspaces", "tunnel"] }, { cancelRefetch: false });
@@ -176,8 +182,8 @@ describe("createEventTransport", () => {
 		const disconnect = createEventTransport(client).connect();
 		const remoteA = EventSourceStub.instances.find((source) => source.url.includes("/box-a/"))!;
 		const remoteB = EventSourceStub.instances.find((source) => source.url.includes("/box-b/"))!;
-		expect(remoteA.url).toBe("http://127.0.0.1:4000/box-a/api/v1/events?after=latest");
-		expect(remoteB.url).toBe("http://127.0.0.1:4000/box-b/api/v1/events?after=latest");
+		expect(remoteA.url).toBe("http://127.0.0.1:4000/box-a/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512&chatSessions=same");
+		expect(remoteB.url).toBe("http://127.0.0.1:4000/box-b/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512");
 		await Promise.resolve();
 		// The first frame proves the stream is live, which refreshes everything once.
 		remoteA.emit("cursor", "0");
@@ -351,7 +357,7 @@ describe("createEventTransport", () => {
 		hostsChanged();
 		const newSource = EventSourceStub.instances.find((source) => source.url.includes("/new/"))!;
 		expect(oldSource.closed).toBe(true);
-		expect(newSource.url).toBe("http://127.0.0.1:5000/new/api/v1/events?after=latest");
+		expect(newSource.url).toBe("http://127.0.0.1:5000/new/api/v1/events?after=latest&chatRows=1&chatPageSize=30&outputLimit=512");
 		await Promise.resolve();
 		vi.mocked(client.invalidateQueries).mockClear();
 
@@ -1533,5 +1539,152 @@ describe("local chat tail refresh", () => {
 			unsubscribe();
 			client.clear();
 		}
+	});
+});
+
+describe("pushed chat rows", () => {
+	const base = "http://127.0.0.1:4000/box-a";
+	const streams = () => EventSourceStub.instances.filter((source) => source.url.startsWith(`${base}/`));
+	const params = (source: EventSourceStub) => new URL(source.url).searchParams;
+	const envelope = {
+		conversationId: "c1", sessionId: "same", mode: "chat", controller: "busy", latestSequence: 2, activeBranchId: "b1",
+		nativeForkAvailableAfterSequence: 0, branchedFromEarlierMessage: false, continueTurnId: "", settings: {},
+	};
+	const wireTurn = (id: string, state: string) => ({ id, state, requestedAt: `2026-11-03T00:00:0${id.slice(-1)}Z` });
+	const wireMessage = (id: string, turnId: string, sequence: number, text = id, revision = 1) => ({ kind: "message", id, turnId, sequence, revision, role: "assistant", origin: "agent", text, createdAt: "" });
+	// t1 settled at 1; t2 is running at 2, so the floor is 1.
+	const livePage = { data: { ...envelope, oldestSequence: 1, hasMoreBefore: false, turns: [wireTurn("t1", "completed"), wireTurn("t2", "running")], messages: [wireMessage("m1", "t1", 1), wireMessage("r2", "t2", 2, "partial")], activities: [] } };
+	const ready = (sessions: string[]) => JSON.stringify({ v: 1, sessions, pageSize: 30, outputLimit: 512 });
+	const notice = (sessionId: string) => JSON.stringify({ type: "session_updated", sessionId, payload: { conversationId: "c1" } });
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+	beforeEach(() => {
+		connectedHostsMock.mockReturnValue(["box-a"]);
+		baseUrlForHostMock.mockReturnValue(base);
+	});
+
+	it("asks for the open chats' rows and applies pushed frames instead of re-reading the chat", async () => {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		remoteGetMock.mockResolvedValue(livePage);
+		const observer = new InfiniteQueryObserver(client, conversationQueryOptions("same", "box-a"));
+		const unsubscribe = observer.subscribe(() => undefined);
+		const text = (id: string) => client.getQueryData<{ pages: Array<{ items: Array<{ id: string; text?: string }> }> }>(["remote-conversation", "box-a", "same"])
+			?.pages[0].items.find((item) => item.id === id)?.text;
+		await vi.waitFor(() => expect(text("r2")).toBe("partial"));
+		const disconnect = createEventTransport(client).connect();
+		try {
+			const query = params(streams()[0]);
+			expect(Object.fromEntries([...query].filter(([name]) => name !== "chatHave"))).toEqual({ after: "latest", chatRows: "1", chatPageSize: "30", outputLimit: "512", chatSessions: "same" });
+			// The loaded chat says what it holds above its floor: one row.
+			expect(query.get("chatHave")).toMatch(/^same~1~1-[0-9a-f]{16}$/);
+
+			// The ready frame proves the stream, which refreshes everything once as before.
+			streams()[0].emit("chat_rows_ready", ready(["same"]));
+			await vi.waitFor(() => expect(remoteGetMock).toHaveBeenCalled());
+			await settle();
+			remoteGetMock.mockClear();
+
+			// Notices for the followed chat no longer read it.
+			streams()[0].emit("session_updated", notice("same"), "6");
+			streams()[0].emit("session_updated", JSON.stringify({ type: "session_updated", sessionId: "same", payload: { id: "same", provisionState: "ready" } }), "7");
+			streams()[0].emit("chat_rows", JSON.stringify({
+				v: 1, sessionId: "same", mode: "sync", from: 1, set: { ...envelope, latestSequence: 3 },
+				messages: [wireMessage("r2", "t2", 2, "partial and more", 2), wireMessage("m3", "t2", 3)], turns: [wireTurn("t2", "running")],
+			}), "8");
+			expect(text("r2")).toBe("partial and more");
+			expect(text("m3")).toBe("m3");
+			// A frame for a chat the stream does not follow is ignored.
+			streams()[0].emit("chat_rows", JSON.stringify({ v: 1, sessionId: "other", mode: "page", page: livePage.data }));
+			expect(client.getQueryData(["remote-conversation", "box-a", "other"])).toBeUndefined();
+			await settle();
+			expect(remoteGetMock).not.toHaveBeenCalled();
+
+			// A chat the daemon stops following reads itself, and its notices read it again.
+			streams()[0].emit("chat_rows", JSON.stringify({ v: 1, sessionId: "same", mode: "error", code: "CONVERSATION_READ_FAILED" }));
+			await vi.waitFor(() => expect(remoteGetMock).toHaveBeenCalledOnce());
+			await settle();
+			remoteGetMock.mockClear();
+			streams()[0].emit("session_updated", notice("same"), "9");
+			await vi.waitFor(() => expect(remoteGetMock).toHaveBeenCalled());
+		} finally {
+			disconnect();
+			unsubscribe();
+			client.clear();
+		}
+	});
+
+	it("keeps notice refreshes, and never reopens, when the stream's first frame is not a ready frame", async () => {
+		vi.useFakeTimers();
+		try {
+			const open: Array<[string, string]> = [["box-a", "same"]];
+			const client = fakeQueryClient(open);
+			const disconnect = createEventTransport(client).connect();
+			streams()[0].emit("cursor", "{}", "5");
+			streams()[0].emit("chat_rows_ready", ready(["same"]));
+			await vi.advanceTimersByTimeAsync(0);
+			remoteGetMock.mockClear();
+			streams()[0].emit("session_updated", notice("same"), "6");
+			expect(remoteGetMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", remoteLivePage("same"));
+
+			open.push(["box-a", "another"]);
+			for (const listener of (client as unknown as { cacheListeners: Array<(event: unknown) => void> }).cacheListeners) {
+				listener({ type: "observerAdded", query: { queryKey: ["remote-conversation", "box-a", "another"], isActive: () => true } });
+			}
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(streams()).toHaveLength(1);
+			disconnect();
+		} finally { vi.useRealTimers(); }
+	});
+
+	it("reopens after the last event id when a chat opens, debounced, without refreshing everything", async () => {
+		vi.useFakeTimers();
+		try {
+			const open: Array<[string, string]> = [];
+			const client = fakeQueryClient(open);
+			const cacheEvent = (type: string, sessionId: string, active: boolean) => {
+				for (const listener of [...(client as unknown as { cacheListeners: Array<(event: unknown) => void> }).cacheListeners]) {
+					listener({ type, query: { queryKey: ["remote-conversation", "box-a", sessionId], isActive: () => active } });
+				}
+			};
+			const disconnect = createEventTransport(client).connect();
+			expect(params(streams()[0]).get("chatSessions")).toBeNull();
+			streams()[0].emit("chat_rows_ready", ready([]));
+			streams()[0].emit("cursor", "{}", "41");
+			streams()[0].emit("pr_updated", JSON.stringify({ sessionId: "x", payload: { id: "pr-1" } }), "42");
+			await vi.advanceTimersByTimeAsync(0);
+			vi.mocked(client.invalidateQueries).mockClear();
+			remoteGetMock.mockClear();
+
+			open.push(["box-a", "new-chat"]);
+			cacheEvent("observerAdded", "new-chat", true);
+			await vi.advanceTimersByTimeAsync(200);
+			cacheEvent("observerAdded", "new-chat", true);
+			await vi.advanceTimersByTimeAsync(99);
+			expect(streams()).toHaveLength(1);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(streams()).toHaveLength(2);
+			expect(streams()[0].closed).toBe(true);
+			expect(params(streams()[1]).get("after")).toBe("42");
+			expect(params(streams()[1]).get("chatSessions")).toBe("new-chat");
+
+			// A planned reopen resumed from the last event: nothing to refresh.
+			streams()[1].emit("chat_rows_ready", ready(["new-chat"]));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(client.invalidateQueries).not.toHaveBeenCalled();
+			expect(remoteGetMock).not.toHaveBeenCalled();
+			streams()[1].emit("session_updated", notice("new-chat"), "44");
+			expect(remoteGetMock).not.toHaveBeenCalled();
+
+			// A closed chat stays followed for the grace period, then the stream drops it.
+			open.length = 0;
+			cacheEvent("observerRemoved", "new-chat", false);
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(streams()).toHaveLength(2);
+			await vi.advanceTimersByTimeAsync(2 * 60_000);
+			expect(streams()).toHaveLength(3);
+			expect(params(streams()[2]).get("chatSessions")).toBeNull();
+			expect(params(streams()[2]).get("after")).toBe("44");
+			disconnect();
+		} finally { vi.useRealTimers(); }
 	});
 });
