@@ -15,6 +15,7 @@ import type {
 	ConversationSnapshot,
 	ConversationTurn,
 } from "../../types/conversation";
+import type { WorkspaceSession } from "../../types/workspace";
 
 // Compaction is the difference between a session that works for an hour and one
 // that works for a day: every turn re-sends the history, so context fills on its
@@ -104,6 +105,7 @@ describe("compaction in the timeline", () => {
 				])}
 			/>,
 		);
+		console.log("DUMP", document.body.textContent, [...document.querySelectorAll("[data-testid]")].map((n) => n.getAttribute("data-testid")).join(","));
 
 		expect(screen.getByTestId("compaction-row")).toHaveTextContent(/^Compacted conversation$/);
 		expect(screen.queryByText(/0 tokens/)).not.toBeInTheDocument();
@@ -186,6 +188,28 @@ describe("a compaction under way", () => {
 
 		expect(screen.getByTestId("compaction-row")).toHaveTextContent(/^Compacting conversation$/);
 		expect(screen.getByTestId("live-working-task")).not.toHaveTextContent(/Compacting/);
+	});
+
+	// The opening turn's setup checklist holds the live row the same way.
+	it("keeps its own running row while setup holds the live row", () => {
+		const running = compaction({
+			id: "cc-live", turnId, sequence: 3, status: "running", summary: "Compacting the conversation history",
+			detail: { event: "compaction", tokensBefore: 180000, contextWindow: 200000 },
+		});
+		const session: WorkspaceSession = {
+			id: "p1-1", workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Chat",
+			provider: "codex", kind: "worker", mode: "chat", status: "working", updatedAt: at,
+			activity: { state: "active", lastActivityAt: at }, prs: [],
+			provisionState: "provisioning",
+			provisionSteps: [
+				{ id: "fetch", status: "done", startedAt: at, endedAt: at },
+				{ id: "agent", status: "running", startedAt: at },
+			],
+		};
+		render(<ChatWorkspace snapshot={liveTurn([prompt, said, running])} session={session} />);
+		expect(screen.getByTestId("live-working-task")).not.toHaveTextContent(/Compacting/);
+
+		expect(screen.getByTestId("compaction-row")).toHaveTextContent(/^Compacting conversation$/);
 	});
 
 	// A tool call can still be running when the agent starts compacting. The live
@@ -415,6 +439,7 @@ describe("a compaction under way", () => {
 				}])}
 			/>,
 		);
+		console.log("DUMP", document.body.textContent, [...document.querySelectorAll("[data-testid]")].map((n) => n.getAttribute("data-testid")).join(","));
 
 		expect(screen.getByTestId("compaction-row")).toHaveTextContent(/^Couldn't compact conversationStopped$/);
 		expect(screen.queryByText("The agent was interrupted by you")).not.toBeInTheDocument();
