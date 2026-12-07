@@ -248,10 +248,10 @@ func pointAtApp(opts Options, rec Record, version string) (Result, error) {
 
 func lockHost(ctx context.Context, root string) (*datadirlock.Lock, error) {
 	lock, err := datadirlock.AcquireNamed(ctx, root, ".install.lock", 0)
-	if err != nil {
+	if errors.Is(err, datadirlock.ErrLocked) {
 		return nil, fmt.Errorf("another install is running: %w", err)
 	}
-	return lock, nil
+	return lock, err
 }
 
 // Adopt records the app's ao (exe, version) as the owner of the ao command:
