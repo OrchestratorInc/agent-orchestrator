@@ -70,6 +70,21 @@ describe("PRDescriptionBody", () => {
     expect(container.textContent).toContain("<span>kept</span>");
   });
 
+  const fenceThenImage = ["~~~html", "<span>kept</span>", "~~~", "", '<img alt="after" src="https://example.com/after.png">'];
+  it.each([
+    ["LF", "an opening paragraph", "\n", ["Before the example.", "", ...fenceThenImage]],
+    ["LF", "the fence first", "\n", fenceThenImage],
+    ["CRLF", "an opening paragraph", "\r\n", ["Before the example.", "", ...fenceThenImage]],
+    ["CRLF", "the fence first", "\r\n", fenceThenImage],
+    ["CR", "an opening paragraph", "\r", ["Before the example.", "", ...fenceThenImage]],
+    ["CR", "the fence first", "\r", fenceThenImage],
+  ])("keeps a fenced example and the screenshot below it with %s line ends and %s", (_name, _layout, eol, lines) => {
+    const { container } = renderDescription(loaded({ description: lines.join(eol) }));
+    expect(container.querySelector("pre")?.textContent).toContain("<span>kept</span>");
+    expect(screen.getByRole("button", { name: "Open image: after" })).toBeInTheDocument();
+    expect(container.textContent).not.toContain("<img");
+  });
+
   it("says when an image cannot load, and keeps the link to the original", async () => {
     renderDescription(loaded({ description: "![shot](https://example.com/private.png)" }));
     await userEvent.click(screen.getByRole("button", { name: "Open image: shot" }));

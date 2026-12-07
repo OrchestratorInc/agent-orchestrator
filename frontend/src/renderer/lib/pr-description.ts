@@ -11,10 +11,12 @@ import type { DescriptionImage } from "../components/PRImageGallery";
  * runs it. Template comments and script or style blocks go, a key like
  * <kbd>⌘K</kbd> becomes inline code, an <img> (what GitHub writes for a
  * pasted screenshot) becomes a markdown image, and other tags drop to their
- * text. Code spans and fenced blocks are left exactly as written.
+ * text. Code spans and fenced blocks are left exactly as written. Line ends
+ * become LF first: the code scanner ends a line only at LF, so a body saved
+ * with CR alone would otherwise hide its fences.
  */
 export function withoutRawHtml(markdown: string): string {
-	return mapOutsideMarkdownCode(markdown, (prose) => prose
+	return mapOutsideMarkdownCode(markdown.replace(/\r\n?/g, "\n"), (prose) => prose
 		.replace(/<!--[\s\S]*?-->/g, "")
 		.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, "")
 		.replace(/<kbd>([^<`]*)<\/kbd>/gi, "`$1`")
