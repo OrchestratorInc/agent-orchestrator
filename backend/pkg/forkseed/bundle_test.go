@@ -93,6 +93,21 @@ func TestBundleWithoutRemotesIsSelfContained(t *testing.T) {
 	if err := Unbundle(ctx, empty, out, ref); err != nil {
 		t.Fatalf("Unbundle into an empty repository: %v", err)
 	}
+	// A recaptured seed replaces the existing ref rather than extending it.
+	write(t, filepath.Join(src, "a.txt"), "recaptured\n")
+	if _, err := Capture(ctx, src, ref); err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(t.TempDir(), "replacement.bundle")
+	if _, err := Bundle(ctx, src, ref, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if err := Unbundle(ctx, empty, replacement, ref); err != nil {
+		t.Fatalf("Unbundle replacing an existing seed: %v", err)
+	}
+	if got := git(t, empty, "show", ref+":a.txt"); got != "recaptured" {
+		t.Fatalf("recaptured seed's a.txt = %q", got)
+	}
 }
 
 func TestUnbundleRefusesAMissingPrerequisite(t *testing.T) {

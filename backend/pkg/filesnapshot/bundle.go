@@ -75,7 +75,8 @@ func FetchChain(ctx context.Context, gitDir string, bundles []string) error {
 		if _, err := inGitDir(ctx, gitDir, nil, "bundle", "verify", "--quiet", bundle); err != nil {
 			return failure(ctx, err)
 		}
-		if _, err := inGitDir(ctx, gitDir, nil, "fetch", "--quiet", "--no-write-fetch-head", "--no-prune", bundle, snapshotsPrefix+"*:"+snapshotsPrefix+"*"); err != nil {
+		// Capture may replace a turn's snapshot with a non-fast-forward ref.
+		if _, err := inGitDir(ctx, gitDir, nil, "fetch", "--quiet", "--no-write-fetch-head", "--no-prune", bundle, "+"+snapshotsPrefix+"*:"+snapshotsPrefix+"*"); err != nil {
 			return failure(ctx, err)
 		}
 	}

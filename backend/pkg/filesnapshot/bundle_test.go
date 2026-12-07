@@ -79,6 +79,35 @@ func TestBundleChainCarriesSnapshotsToAnotherStore(t *testing.T) {
 		t.Fatalf("first snapshot's notes.txt = %q", got)
 	}
 
+	// A recaptured turn replaces a ref with a sibling commit; later links
+	// must still be fetched after that replacement.
+	write(t, repo, "notes.txt", "recaptured turn one\n")
+	if err := Capture(ctx, repo, first); err != nil {
+		t.Fatal(err)
+	}
+	replacement := filepath.Join(t.TempDir(), "replacement.bundle")
+	if _, err := BundleChain(ctx, gitDir, first, "", replacement); err != nil {
+		t.Fatal(err)
+	}
+	third := Ref("s1", "turn-4")
+	write(t, repo, "notes.txt", "turn three\n")
+	if err := Capture(ctx, repo, third); err != nil {
+		t.Fatal(err)
+	}
+	next := filepath.Join(t.TempDir(), "next.bundle")
+	if _, err := BundleChain(ctx, gitDir, third, first, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := FetchChain(ctx, store, []string{replacement, next}); err != nil {
+		t.Fatalf("FetchChain replacing an existing snapshot: %v", err)
+	}
+	if got := showIn(t, store, first+":notes.txt"); got != "recaptured turn one" {
+		t.Fatalf("recaptured snapshot's notes.txt = %q", got)
+	}
+	if got := showIn(t, store, third+":notes.txt"); got != "turn three" {
+		t.Fatalf("following snapshot's notes.txt = %q", got)
+	}
+
 	broken := bareStore(t)
 	if err := FetchChain(ctx, broken, []string{link}); !errors.Is(err, ErrChainBroken) {
 		t.Fatalf("FetchChain of a link without its base = %v, want ErrChainBroken", err)
