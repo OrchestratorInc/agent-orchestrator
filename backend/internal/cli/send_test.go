@@ -144,6 +144,7 @@ func TestSend_PositionalSessionAndMessage(t *testing.T) {
 		{"quoted message", []string{"send", "demo-1", "hello  agent"}, "[via ao send] hello  agent"},
 		{"--session with a message argument", []string{"send", "--session", "demo-1", "hello agent"}, "[via ao send] hello agent"},
 		{"message with flag-like text", []string{"send", "demo-1", "document the --steer flag"}, "[via ao send] document the --steer flag"},
+		{"-- before a message that starts with a dash", []string{"send", "demo-1", "--", "--steer is broken"}, "[via ao send] --steer is broken"},
 		{"session argument with --message", []string{"send", "demo-1", "--message", "hello agent"}, "[via ao send] hello agent"},
 		{"--timeout without --wait", []string{"send", "demo-1", "hello agent", "--timeout", "1s"}, ""},
 	} {

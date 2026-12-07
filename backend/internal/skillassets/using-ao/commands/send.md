@@ -16,10 +16,17 @@ ao send <id> "<text>" [flags]
 
 The two forms are the same. Give the session and the message either as
 arguments or with their flags, not both. With `--session`, a single argument is
-the message: `ao send --session <id> "<text>"`. Always quote the message as one
-argument. Unquoted words are refused with exit 2, because a word such as
-`--wait` or `--steer` in an unquoted message would be read as a flag. Flags may
-come before or after the two arguments.
+the message: `ao send --session <id> "<text>"`. Flags may come before or after
+the two arguments.
+
+Always quote the message as one argument. In an unquoted message, a word such
+as `--wait` or `--steer` is read as a flag and dropped from the text. More than
+two positional arguments exits 2 and sends nothing, but an unquoted message
+that leaves two, such as `ao send <id> hello --steer`, is sent with that flag
+applied. Quoting keeps flag-like words inside the text, as in
+`ao send <id> "document the --steer flag"`. A message that starts with a dash
+is still read as a flag, so put `--` before it:
+`ao send <id> -- "--steer is broken"`.
 
 ## What it prints
 

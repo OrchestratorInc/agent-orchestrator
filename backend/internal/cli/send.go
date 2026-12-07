@@ -83,11 +83,13 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 		Short: "Send a message to a running agent session",
 		Long: "Send a message to a running agent session.\n\n" +
 			"Name the session and message as arguments (`ao send <session> \"<message>\"`)\n" +
-			"or with --session and --message. Quote the message as one argument: words\n" +
-			"in it that look like flags, such as --wait, would otherwise be read as flags.\n\n" +
-			"A plain send prints that Orchestrator accepted the message. That does not\n" +
-			"confirm the agent received it: a busy Chat session queues it, and a\n" +
-			"terminal agent may not have submitted it yet.\n\n" +
+			"or with --session and --message. Quote the message as one argument: in an\n" +
+			"unquoted message, words that look like flags, such as --wait, are read as\n" +
+			"flags, and more than two arguments is refused. Put -- before a message that\n" +
+			"starts with a dash: ao send <session> -- \"--steer is broken\".\n\n" +
+			"A plain send prints what the daemon knew when it answered: the agent was\n" +
+			"seen taking the message up, a Chat turn was started with it, it was queued,\n" +
+			"or it was only accepted. None of these means the agent acted on it.\n\n" +
 			"This messages agents, not shell terminals. To type a command into one of\n" +
 			"this session's terminal tabs, use `ao pane run <tab> <command>` or\n" +
 			"`ao pane send <tab> <text>`; `ao pane` lists the terminal tab keys.\n\n" +
