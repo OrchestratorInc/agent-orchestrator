@@ -6231,6 +6231,7 @@ type TaskStatusResponse struct {
 	Reason      string               `json:"reason"`
 	FailureCode string               `json:"failureCode,omitempty"`
 	Reply       string               `json:"reply"`
+	Asks        bool                 `json:"asks,omitempty" description:"The session itself waits on an approval or a question."`
 	Workers     []TaskWorkerResponse `json:"workers"`
 	Watch       []domain.SessionID   `json:"watch" description:"Sessions whose session events can change this reading."`
 }

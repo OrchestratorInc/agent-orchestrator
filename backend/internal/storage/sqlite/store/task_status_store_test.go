@@ -57,13 +57,27 @@ func TestTaskAssignmentAndDeliveredTurn(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].ParentTurnID != "turn-1" || got[0].Worker != worker.ID {
 		t.Fatalf("assignments = %+v, err = %v", got, err)
 	}
+	if err := s.SettleTurnByID(ctx, "turn-1", domain.TurnStateCompleted, "", now.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []time.Duration{2 * time.Minute, 4 * time.Minute} {
+		if err := s.RecordTaskAssignment(ctx, parent.ID, worker.ID, now.Add(at)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	byWorker, err := s.TaskAssignmentsByWorkers(ctx, []domain.SessionID{worker.ID})
-	if err != nil || len(byWorker) != 1 {
+	if err != nil || len(byWorker) != 2 || byWorker[1].ParentTurnID != "turn-1" || !byWorker[1].AssignedAt.Equal(now.Add(2*time.Minute)) {
 		t.Fatalf("by worker = %+v, err = %v", byWorker, err)
+	}
+	if open, err := s.TaskTurnsOpenSince(ctx, conv.ID, now.Add(2*time.Minute)); err != nil || len(open) != 1 {
+		t.Fatalf("open since the turn ran = %+v, err = %v", open, err)
+	}
+	if open, err := s.TaskTurnsOpenSince(ctx, conv.ID, now.Add(5*time.Minute)); err != nil || len(open) != 0 {
+		t.Fatalf("open since the turn ended = %+v, err = %v", open, err)
 	}
 
 	turns, err := s.TaskTurnsSince(ctx, conv.ID, now)
-	if err != nil || len(turns) != 1 || turns[0].State != domain.TurnStateRunning {
+	if err != nil || len(turns) != 1 || turns[0].State != domain.TurnStateCompleted {
 		t.Fatalf("turns = %+v, err = %v", turns, err)
 	}
 	senders, err := s.TaskTurnSenders(ctx, conv.ID, []string{"turn-1"})

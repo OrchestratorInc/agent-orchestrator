@@ -36,7 +36,7 @@ func (c *ConversationsController) taskStatus(w http.ResponseWriter, r *http.Requ
 	}
 	out := TaskStatusResponse{
 		SessionID: status.SessionID, TurnID: status.TurnID, Status: status.State, Phase: status.Phase,
-		Reason: status.Reason, FailureCode: status.FailureCode, Reply: status.Reply,
+		Reason: status.Reason, FailureCode: status.FailureCode, Reply: status.Reply, Asks: status.Asks,
 		Workers: make([]TaskWorkerResponse, len(status.Workers)), Watch: status.Watch,
 	}
 	for i, w := range status.Workers {

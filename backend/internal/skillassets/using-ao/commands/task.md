@@ -122,6 +122,11 @@ the task gave it work and is back at its prompt. Tasks started before this
 version have no record of their workers, so only the orchestrator's turn
 counts for them.
 
+All of this needs a local daemon of this version. On AO Cloud, or with an
+older daemon, the CLI reads the conversation instead: it follows the workers
+the orchestrator started, not workers it sent work to, and not background
+tasks, so `done` there can come while such work still runs.
+
 ## Reading the result
 
 - `fix` is set when the cause is known. For `needs_input` it names the session
@@ -148,7 +153,8 @@ counts for them.
   still run, so check the session (`ao session history <id>`) before starting it
   again.
 - `sessionIds` lists the session that runs the task and the workers the
-  task gave work to; their state is part of `status`.
+  task gave work to; their state is part of `status`. On AO Cloud and with an
+  older daemon, only the workers the orchestrator started are listed.
 - A task that finished stays `done` after its session or a worker is archived
   (normal cleanup after a merge). Only a session archived before its turn
   finished makes the task `failed`.

@@ -19209,6 +19209,18 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
       summary: Read whether a Chat session's task and the workers it gave work to
         are done
       tags:
@@ -36313,6 +36325,9 @@ components:
       type: object
     TaskStatusResponse:
       properties:
+        asks:
+          description: The session itself waits on an approval or a question.
+          type: boolean
         failureCode:
           type: string
         phase:

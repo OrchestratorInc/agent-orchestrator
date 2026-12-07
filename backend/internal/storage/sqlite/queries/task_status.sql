@@ -1,8 +1,7 @@
--- name: UpsertTaskAssignment :exec
+-- name: InsertTaskAssignment :exec
 INSERT INTO task_assignments (parent_turn_id, worker_session_id, parent_session_id, assigned_at)
 VALUES (?, ?, ?, ?)
-ON CONFLICT(parent_turn_id, worker_session_id) DO UPDATE SET
-    assigned_at = MAX(task_assignments.assigned_at, excluded.assigned_at);
+ON CONFLICT DO NOTHING;
 
 -- name: ListTaskAssignmentsByParent :many
 SELECT * FROM task_assignments
@@ -20,7 +19,16 @@ SELECT id, state, error_message, failure_code, requested_at,
        COALESCE(promoted_to_turn_id, '') AS promoted_to_turn_id
 FROM conversation_turns
 WHERE conversation_id = ? AND requested_at >= ? AND rolled_back_at IS NULL
-ORDER BY requested_at, id;
+ORDER BY requested_at, rowid;
+
+-- name: ListTaskTurnsOpenSince :many
+SELECT id, state, error_message, failure_code, requested_at,
+       COALESCE(retry_of_turn_id, '') AS retry_of_turn_id,
+       COALESCE(promoted_to_turn_id, '') AS promoted_to_turn_id
+FROM conversation_turns
+WHERE conversation_id = sqlc.arg(conversation_id) AND rolled_back_at IS NULL
+  AND (requested_at >= sqlc.arg(since) OR state IN ('queued', 'running') OR completed_at >= sqlc.arg(since))
+ORDER BY requested_at, rowid;
 
 -- name: ListTaskTurnSenders :many
 SELECT turn_id, origin, authored_by_user, sender_session_id
@@ -43,18 +51,19 @@ SELECT * FROM reports
 WHERE session_id IN (sqlc.slice('sessions')) AND created_at >= sqlc.arg(since)
 ORDER BY created_at, id;
 
--- name: ListRunningTurnIDs :many
+-- name: ListTurnIDsActiveAt :many
 SELECT id FROM conversation_turns
-WHERE conversation_id = ? AND state = 'running' AND rolled_back_at IS NULL;
+WHERE conversation_id = sqlc.arg(conversation_id) AND rolled_back_at IS NULL AND promoted_to_turn_id IS NULL
+  AND started_at <= sqlc.arg(at) AND (state = 'running' OR completed_at > sqlc.arg(at));
 
 -- name: SelectTaskTurnStart :one
-SELECT requested_at FROM conversation_turns
+SELECT requested_at, COALESCE(promoted_to_turn_id, '') AS promoted_to_turn_id FROM conversation_turns
 WHERE conversation_id = ? AND id = ? AND rolled_back_at IS NULL;
 
 -- name: ListRecentTaskTurnStarts :many
 SELECT id, requested_at FROM conversation_turns
 WHERE conversation_id = ? AND rolled_back_at IS NULL
-ORDER BY requested_at DESC, id DESC
+ORDER BY requested_at DESC, rowid DESC
 LIMIT ?;
 
 -- name: ListReportsDeliveredToTurns :many

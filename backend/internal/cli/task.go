@@ -1185,6 +1185,7 @@ func (c *commandContext) readTaskStatus(ctx context.Context, id taskID, sess tas
 		Phase       string `json:"phase"`
 		Reason      string `json:"reason"`
 		FailureCode string `json:"failureCode"`
+		Asks        bool   `json:"asks"`
 		Workers     []struct {
 			SessionID string `json:"sessionId"`
 			Asks      bool   `json:"asks"`
@@ -1205,6 +1206,9 @@ func (c *commandContext) readTaskStatus(ctx context.Context, id taskID, sess tas
 		}, true
 	}
 	var asks []string
+	if st.Asks {
+		asks = append(asks, id.session)
+	}
 	for _, w := range st.Workers {
 		sessions = append(sessions, w.SessionID)
 		if w.Asks {

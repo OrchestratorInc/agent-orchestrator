@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ type fakeTurn struct {
 	session domain.SessionID
 	reply   string
 	pending bool
+	endedAt time.Time
 	senders []domain.TaskTurnSender
 }
 
@@ -55,9 +57,10 @@ func (f *fakeStore) end(id string, state domain.TurnState, text string) {
 	}
 }
 
-func reply(text string) func(*fakeTurn) { return func(t *fakeTurn) { t.reply = text } }
-func pendingRequest() func(*fakeTurn)   { return func(t *fakeTurn) { t.pending = true } }
-func retryOf(id string) func(*fakeTurn) { return func(t *fakeTurn) { t.RetryOf = id } }
+func reply(text string) func(*fakeTurn)  { return func(t *fakeTurn) { t.reply = text } }
+func endedAt(minute int) func(*fakeTurn) { return func(t *fakeTurn) { t.endedAt = at(minute) } }
+func pendingRequest() func(*fakeTurn)    { return func(t *fakeTurn) { t.pending = true } }
+func retryOf(id string) func(*fakeTurn)  { return func(t *fakeTurn) { t.RetryOf = id } }
 func promotedTo(id string) func(*fakeTurn) {
 	return func(t *fakeTurn) { t.PromotedTo = id }
 }
@@ -108,13 +111,23 @@ func (f *fakeStore) conv(id string) []fakeTurn {
 	return out
 }
 
-func (f *fakeStore) TaskTurnStart(_ context.Context, conv, turnID string) (time.Time, bool, error) {
+func (f *fakeStore) TaskTurnStart(_ context.Context, conv, turnID string) (domain.TaskTurn, bool, error) {
 	for _, t := range f.conv(conv) {
 		if t.ID == turnID {
-			return t.RequestedAt, true, nil
+			return domain.TaskTurn{ID: t.ID, RequestedAt: t.RequestedAt, PromotedTo: t.PromotedTo}, true, nil
 		}
 	}
-	return time.Time{}, false, nil
+	return domain.TaskTurn{}, false, nil
+}
+
+func (f *fakeStore) TaskTurnsOpenSince(_ context.Context, conv string, since time.Time) ([]domain.TaskTurn, error) {
+	var out []domain.TaskTurn
+	for _, t := range f.conv(conv) {
+		if !t.RequestedAt.Before(since) || !ended(t.State) || (!t.endedAt.IsZero() && !t.endedAt.Before(since)) {
+			out = append(out, t.TaskTurn)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeStore) RecentTaskTurns(_ context.Context, conv string, limit int) ([]domain.TaskTurn, error) {
@@ -457,6 +470,9 @@ func TestBackgroundTasksHoldDone(t *testing.T) {
 	f.turn("w1", "W1", domain.TurnStateCompleted, 2)
 	bg["w1"] = []ports.ChatBackgroundTask{{ID: "b2", State: "running", StartedAt: &started}}
 	want(t, read(t, f, bg, "orch", "T"), StateRunning, "background task b2")
+	beforeAssigned := at(0).Add(30 * time.Second)
+	bg["w1"][0].StartedAt = &beforeAssigned
+	want(t, read(t, f, bg, "orch", "T"), StateDone, "finished")
 }
 
 func TestTerminalWorker(t *testing.T) {
@@ -469,6 +485,11 @@ func TestTerminalWorker(t *testing.T) {
 	f.sessions["tui"] = rec
 	want(t, read(t, f, nil, "orch", "T"), StateRunning, "has not picked up")
 	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: at(3)}
+	f.sessions["tui"] = rec
+	want(t, read(t, f, nil, "orch", "T"), StateDone, "finished")
+	f.assign("T", "tui", 4)
+	want(t, read(t, f, nil, "orch", "T"), StateRunning, "has not picked up")
+	rec.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: at(5)}
 	f.sessions["tui"] = rec
 	want(t, read(t, f, nil, "orch", "T"), StateDone, "finished")
 }
@@ -517,4 +538,100 @@ func TestNotStartedAndRefusals(t *testing.T) {
 	f.sessions["orch"] = rec
 	f.end("T", domain.TurnStateRunning, "")
 	want(t, read(t, f, nil, "orch", "T"), StateFailed, "archived before the task finished")
+}
+
+func TestWorkerReturningToTheTaskKeepsSeparateSpans(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.assign("T", "w1", 1)
+	f.turn("w1", "W1", domain.TurnStateCompleted, 1)
+	f.report("r1", "w1", 2, domain.ReportAcknowledged, "A")
+	f.turn("orch", "U", domain.TurnStateCompleted, 3, personMessage())
+	f.assign("U", "w1", 4)
+	f.turn("w1", "W2", domain.TurnStateCompleted, 4)
+	f.report("r2", "w1", 5, domain.ReportPending, "")
+	f.turn("orch", "A", domain.TurnStateCompleted, 5, reportBatch(), reply("FINAL"))
+	f.assign("A", "w1", 6)
+	f.turn("w1", "W3", domain.TurnStateCompleted, 6)
+	st := read(t, f, nil, "orch", "T")
+	want(t, st, StateDone, "1 worker(s) finished")
+	if st.Reply != "FINAL" {
+		t.Fatalf("reply = %q", st.Reply)
+	}
+}
+
+func TestPromotedTaskWaitsForTheAbsorbingTurn(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "R", domain.TurnStateRunning, 0, personMessage())
+	f.turn("orch", "Q", domain.TurnStateCompleted, 1, personMessage(), promotedTo("R"))
+	st := read(t, f, nil, "orch", "Q")
+	want(t, st, StateRunning, "working")
+	if st.TurnID != "R" {
+		t.Fatalf("turn = %s, want R", st.TurnID)
+	}
+	f.end("R", domain.TurnStateCompleted, "both done")
+	if st := read(t, f, nil, "orch", "Q"); st.State != StateDone || st.Reply != "both done" {
+		t.Fatalf("status = %s, reply %q", st.State, st.Reply)
+	}
+}
+
+func TestReplyComesFromTheTurnThatTookThePromotedReport(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.assign("T", "w1", 1)
+	f.turn("w1", "W1", domain.TurnStateCompleted, 1)
+	f.report("r1", "w1", 2, domain.ReportAcknowledged, "Q")
+	f.turn("orch", "R", domain.TurnStateRunning, 3, personMessage())
+	f.turn("orch", "Q", domain.TurnStateCompleted, 4, reportBatch(), promotedTo("R"))
+	want(t, read(t, f, nil, "orch", "T"), StateRunning, "answering")
+	f.end("R", domain.TurnStateCompleted, "R reply")
+	if st := read(t, f, nil, "orch", "T"); st.State != StateDone || st.Reply != "R reply" {
+		t.Fatalf("status = %s, reply %q", st.State, st.Reply)
+	}
+}
+
+func TestLatestLooksPastManyReportTurns(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.assign("T", "w1", 1)
+	for i := range latestCandidates + 1 {
+		id := fmt.Sprintf("A%d", i)
+		f.report("r"+id, "w1", 2+i, domain.ReportAcknowledged, id)
+		f.turn("orch", id, domain.TurnStateCompleted, 2+i, reportBatch())
+	}
+	if st := read(t, f, nil, "orch", TurnLatest); st.TurnID != "T" {
+		t.Fatalf("latest = %s, want T", st.TurnID)
+	}
+}
+
+func TestAcknowledgedReportWithAnUnseenAnswerKeepsRunning(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.assign("T", "w1", 1)
+	f.turn("w1", "W1", domain.TurnStateCompleted, 1)
+	f.report("r1", "w1", 2, domain.ReportAcknowledged, "A")
+	want(t, read(t, f, nil, "orch", "T"), StateRunning, "has not reached")
+}
+
+func TestSteerIntoARunningWorkerTurn(t *testing.T) {
+	f := orchestrator()
+	f.turn("w1", "W1", domain.TurnStateRunning, 0)
+	f.turn("orch", "T", domain.TurnStateCompleted, 1, personMessage())
+	f.assign("T", "w1", 2)
+	f.turn("w1", "Q", domain.TurnStateCompleted, 2, promotedTo("W1"))
+	want(t, read(t, f, nil, "orch", "T"), StateRunning, "still working: w1")
+	f.end("W1", domain.TurnStateCompleted, "")
+	f.turns[0].endedAt = at(3)
+	want(t, read(t, f, nil, "orch", "T"), StateDone, "1 worker(s) finished")
+}
+
+func TestOrchestratorAndWorkerBothAsk(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateRunning, 0, personMessage(), pendingRequest())
+	f.assign("T", "w1", 1)
+	f.turn("w1", "W1", domain.TurnStateRunning, 1, pendingRequest())
+	st := read(t, f, nil, "orch", "T")
+	if st.State != StateNeedsInput || !st.Asks || len(st.Workers) != 1 || !st.Workers[0].Asks {
+		t.Fatalf("status = %+v", st)
+	}
 }

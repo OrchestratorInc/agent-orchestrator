@@ -2228,7 +2228,13 @@ func shellTerminalOperations() []operation {
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/task", id: "getTaskStatus", tag: "conversations",
 			summary:    "Read whether a Chat session's task and the workers it gave work to are done",
 			pathParams: []any{controllers.SessionIDParam{}, controllers.TaskStatusQuery{}},
-			resps:      []respUnit{{http.StatusOK, controllers.TaskStatusResponse{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.TaskStatusResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/background-tasks", id: "getBackgroundTasks", tag: "conversations",

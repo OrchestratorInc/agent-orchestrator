@@ -2729,6 +2729,7 @@ func TestTaskStatusReadsTheDaemonTaskStatus(t *testing.T) {
 		{"done", `{"status":"done","turnId":"t1","reason":"the orchestrator and its 1 worker(s) finished","workers":[{"sessionId":"repo-3","status":"done"}]}`, 0, "done", ""},
 		{"a worker asks", `{"status":"needs_input","turnId":"t1","reason":"worker repo-3 is waiting for your answer or approval","workers":[{"sessionId":"repo-3","status":"needs_input","asks":true}]}`, 3, "needs_input", "answer the pending request in session repo-3"},
 		{"signed out", `{"status":"failed","turnId":"t1","reason":"Not logged in (auth_required)","failureCode":"auth_required"}`, 1, "failed", "claude auth login"},
+		{"both ask", `{"status":"needs_input","turnId":"t1","reason":"the agent is waiting for your answer or approval","asks":true,"workers":[{"sessionId":"repo-3","status":"needs_input","asks":true}]}`, 3, "needs_input", "sessions repo-orchestrator, repo-3"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newTaskDaemon(t)

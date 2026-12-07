@@ -57,7 +57,9 @@ type Status struct {
 	Reason      string
 	FailureCode string
 	Reply       string
-	Workers     []Worker
+	// Asks is set when the session itself waits on an approval or a question.
+	Asks    bool
+	Workers []Worker
 	// Watch lists the sessions whose changes can change this reading.
 	Watch []domain.SessionID
 }
@@ -75,9 +77,10 @@ type Worker struct {
 type Store interface {
 	GetSession(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error)
 	ConversationForSession(ctx context.Context, id domain.SessionID) (domain.ConversationRecord, error)
-	TaskTurnStart(ctx context.Context, conversationID, turnID string) (time.Time, bool, error)
+	TaskTurnStart(ctx context.Context, conversationID, turnID string) (domain.TaskTurn, bool, error)
 	RecentTaskTurns(ctx context.Context, conversationID string, limit int) ([]domain.TaskTurn, error)
 	TaskTurnsSince(ctx context.Context, conversationID string, since time.Time) ([]domain.TaskTurn, error)
+	TaskTurnsOpenSince(ctx context.Context, conversationID string, since time.Time) ([]domain.TaskTurn, error)
 	TaskTurnSenders(ctx context.Context, conversationID string, turnIDs []string) ([]domain.TaskTurnSender, error)
 	PendingRequestTurns(ctx context.Context, conversationID string) ([]string, error)
 	TurnReply(ctx context.Context, turnID string) (string, error)
@@ -134,6 +137,19 @@ func (s *Service) Status(ctx context.Context, id domain.SessionID, turn string) 
 	if !found {
 		return notStarted(out, sess, turn), nil
 	}
+	for range 8 {
+		if start.PromotedTo == "" {
+			break
+		}
+		next, ok, err := s.store.TaskTurnStart(ctx, conv.ID, start.PromotedTo)
+		if err != nil {
+			return Status{}, err
+		}
+		if !ok {
+			break
+		}
+		start = next
+	}
 	r := &reading{svc: s, sess: sess, conv: conv.ID, start: start}
 	if err := r.load(ctx); err != nil {
 		return Status{}, err
@@ -170,26 +186,28 @@ func (s *Service) startTurn(ctx context.Context, sess domain.SessionRecord, conv
 		if err != nil || len(recent) == 0 {
 			return domain.TaskTurn{}, false, err
 		}
-		turns, err := s.store.TaskTurnsSince(ctx, conv, recent[len(recent)-1].RequestedAt)
-		if err != nil {
-			return domain.TaskTurn{}, false, err
+		windows := []time.Time{recent[len(recent)-1].RequestedAt}
+		if len(recent) == latestCandidates {
+			windows = append(windows, time.Time{})
 		}
-		reportOnly, err := s.reportOnlyTurns(ctx, sess.ProjectID, conv, turns)
-		if err != nil {
-			return domain.TaskTurn{}, false, err
-		}
-		for i := len(turns) - 1; i >= 0; i-- {
-			if t := turns[i]; !reportOnly[t.ID] && t.PromotedTo == "" && t.RetryOf == "" {
-				return t, true, nil
+		for _, since := range windows {
+			turns, err := s.store.TaskTurnsSince(ctx, conv, since)
+			if err != nil {
+				return domain.TaskTurn{}, false, err
+			}
+			reportOnly, err := s.reportOnlyTurns(ctx, sess.ProjectID, conv, turns)
+			if err != nil {
+				return domain.TaskTurn{}, false, err
+			}
+			for i := len(turns) - 1; i >= 0; i-- {
+				if t := turns[i]; !reportOnly[t.ID] && t.PromotedTo == "" && t.RetryOf == "" {
+					return t, true, nil
+				}
 			}
 		}
-		return turns[len(turns)-1], true, nil
+		return domain.TaskTurn{}, false, nil
 	default:
-		at, ok, err := s.store.TaskTurnStart(ctx, conv, turn)
-		if err != nil || !ok {
-			return domain.TaskTurn{}, false, err
-		}
-		return domain.TaskTurn{ID: turn, RequestedAt: at}, true, nil
+		return s.store.TaskTurnStart(ctx, conv, turn)
 	}
 }
 
@@ -220,18 +238,26 @@ func (s *Service) reportOnlyTurns(ctx context.Context, project domain.ProjectID,
 	return out, nil
 }
 
+type span struct{ from, to time.Time }
+
 type workerWindow struct {
 	id        domain.SessionID
 	from      time.Time
 	lastOwn   time.Time
 	release   time.Time
+	spans     []span
 	current   bool
 	reporting []string
 	failed    string
 }
 
 func (w *workerWindow) holds(at time.Time) bool {
-	return !at.Before(w.from) && (w.release.IsZero() || at.Before(w.release))
+	for _, sp := range w.spans {
+		if !at.Before(sp.from) && (sp.to.IsZero() || at.Before(sp.to)) {
+			return true
+		}
+	}
+	return false
 }
 
 type reading struct {
@@ -304,6 +330,7 @@ func (r *reading) load(ctx context.Context) error {
 			if byWorker, err = r.svc.store.TaskAssignmentsByWorkers(ctx, r.workerList); err != nil {
 				return err
 			}
+			slices.SortStableFunc(byWorker, func(a, b domain.TaskAssignment) int { return a.AssignedAt.Compare(b.AssignedAt) })
 		}
 		r.windows(byWorker)
 		ownedBy := map[string]bool{}
@@ -329,25 +356,31 @@ func (r *reading) load(ctx context.Context) error {
 
 func (r *reading) windows(assignments []domain.TaskAssignment) {
 	for _, w := range r.workers {
-		w.from, w.lastOwn, w.release, w.current = time.Time{}, time.Time{}, time.Time{}, false
+		w.from, w.lastOwn, w.release, w.spans, w.current = time.Time{}, time.Time{}, time.Time{}, nil, false
+		open := false
 		for _, a := range assignments {
-			if a.Worker != w.id || !r.own[a.ParentTurnID] {
+			if a.Worker != w.id {
 				continue
 			}
-			if w.from.IsZero() || a.AssignedAt.Before(w.from) {
+			if !r.own[a.ParentTurnID] {
+				if open && a.AssignedAt.After(w.spans[len(w.spans)-1].from) {
+					w.spans[len(w.spans)-1].to, open = a.AssignedAt, false
+				}
+				continue
+			}
+			if w.from.IsZero() {
 				w.from = a.AssignedAt
 			}
-			if a.AssignedAt.After(w.lastOwn) {
-				w.lastOwn = a.AssignedAt
-			}
+			w.lastOwn = a.AssignedAt
 			if r.latestAttempt(a.ParentTurnID) == a.ParentTurnID {
 				w.current = true
 			}
-		}
-		for _, a := range assignments {
-			if a.Worker == w.id && !r.own[a.ParentTurnID] && a.AssignedAt.After(w.lastOwn) && (w.release.IsZero() || a.AssignedAt.Before(w.release)) {
-				w.release = a.AssignedAt
+			if !open {
+				w.spans, open = append(w.spans, span{from: a.AssignedAt}), true
 			}
+		}
+		if !open && len(w.spans) > 0 {
+			w.release = w.spans[len(w.spans)-1].to
 		}
 	}
 }
@@ -407,7 +440,7 @@ func (r *reading) fold(ctx context.Context, out Status) (Status, error) {
 		out.State, out.Reason = StateFailed, "the task was cancelled before the agent started it"
 		return out, nil
 	case cur.State == domain.TurnStateRunning && r.pending[cur.ID]:
-		out.State, out.Reason = StateNeedsInput, "the agent is waiting for your answer or approval"
+		out.State, out.Reason, out.Asks = StateNeedsInput, "the agent is waiting for your answer or approval", true
 		return r.withWorkers(ctx, out)
 	}
 	if reason := turnFailure(cur); reason != "" {
@@ -478,7 +511,7 @@ func (r *reading) withWorkers(ctx context.Context, out Status) (Status, error) {
 	background := ""
 	if orchestratorDone && turnsEnded {
 		var err error
-		if background, err = r.runningBackground(ctx, r.sess.ID); err != nil {
+		if background, err = r.runningBackground(ctx, r.sess.ID, r.start.RequestedAt); err != nil {
 			return Status{}, err
 		}
 	}
@@ -486,7 +519,7 @@ func (r *reading) withWorkers(ctx context.Context, out Status) (Status, error) {
 	case out.State == StateNeedsInput:
 		return out, nil
 	case waiting:
-		out.State, out.Reason = StateNeedsInput, "the orchestrator is waiting for your answer or approval"
+		out.State, out.Reason, out.Asks = StateNeedsInput, "the orchestrator is waiting for your answer or approval", true
 	case len(asks) > 0 || len(stopped) > 0:
 		out.State = StateNeedsInput
 		var reasons []string
@@ -539,6 +572,10 @@ func (r *reading) readReports(ctx context.Context) error {
 		switch rep.DeliveryState {
 		case domain.ReportPending, domain.ReportClaimed:
 			w.reporting = append(w.reporting, rep.ID)
+		case domain.ReportAcknowledged:
+			if rep.DeliveredTurnID != "" && !r.answer[r.latestAttempt(r.effective(rep.DeliveredTurnID))] {
+				w.reporting = append(w.reporting, rep.ID)
+			}
 		case domain.ReportFailed:
 			w.failed = fmt.Sprintf("its report %s could not be delivered to the orchestrator", rep.ID)
 		}
@@ -576,7 +613,7 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 		return out, nil
 	}
 	if domain.NormalizeSessionMode(sess.Mode) != domain.SessionModeChat {
-		return terminalWorker(out, sess, w.from), nil
+		return terminalWorker(out, sess, w.lastOwn), nil
 	}
 	conv, err := r.svc.store.ConversationForSession(ctx, w.id)
 	if errors.Is(err, domain.ErrNoConversation) {
@@ -586,7 +623,7 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 	if err != nil {
 		return Worker{}, err
 	}
-	turns, err := r.svc.store.TaskTurnsSince(ctx, conv.ID, w.from)
+	turns, err := r.svc.store.TaskTurnsOpenSince(ctx, conv.ID, w.from)
 	if err != nil {
 		return Worker{}, err
 	}
@@ -618,7 +655,7 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 	case turnFailure(*last) != "":
 		out.State, out.Reason = StateFailed, turnFailure(*last)
 	default:
-		background, err := r.runningBackground(ctx, w.id)
+		background, err := r.runningBackground(ctx, w.id, w.from)
 		if err != nil {
 			return Worker{}, err
 		}
@@ -648,7 +685,7 @@ func terminalWorker(out Worker, sess domain.SessionRecord, from time.Time) Worke
 	return out
 }
 
-func (r *reading) runningBackground(ctx context.Context, id domain.SessionID) (string, error) {
+func (r *reading) runningBackground(ctx context.Context, id domain.SessionID, since time.Time) (string, error) {
 	if r.svc.background == nil {
 		return "", nil
 	}
@@ -657,7 +694,7 @@ func (r *reading) runningBackground(ctx context.Context, id domain.SessionID) (s
 		return "", errors.Errorf("read background tasks of %s: %w", id, err)
 	}
 	for _, t := range snapshot.Tasks {
-		if (t.State == "running" || t.State == "paused") && (t.StartedAt == nil || !t.StartedAt.Before(r.start.RequestedAt)) {
+		if (t.State == "running" || t.State == "paused") && (t.StartedAt == nil || !t.StartedAt.Before(since)) {
 			return cmp.Or(t.Description, t.ID), nil
 		}
 	}
@@ -668,7 +705,7 @@ func (r *reading) reply(ctx context.Context) (string, error) {
 	for i := len(r.order) - 1; i >= 0; i-- {
 		id := r.order[i]
 		t := r.turns[id]
-		if (r.own[id] || r.answer[id]) && (t.State == domain.TurnStateCompleted || t.State == domain.TurnStateRecovered) {
+		if (r.own[id] || r.answer[id]) && t.PromotedTo == "" && (t.State == domain.TurnStateCompleted || t.State == domain.TurnStateRecovered) {
 			return r.svc.store.TurnReply(ctx, id)
 		}
 	}

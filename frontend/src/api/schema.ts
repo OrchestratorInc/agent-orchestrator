@@ -12891,6 +12891,8 @@ export interface components {
             requirements: components["schemas"]["SystemRequirement"][];
         };
         TaskStatusResponse: {
+            /** @description The session itself waits on an approval or a question. */
+            asks?: boolean;
             failureCode?: string;
             /** @enum {string} */
             phase?: "provisioning" | "queued" | "awaiting_turn" | "turn_missing";
@@ -37555,6 +37557,24 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

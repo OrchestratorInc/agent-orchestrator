@@ -11,10 +11,11 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
-// RecordTaskAssignment records that parent's one running Chat turn spawned
-// worker or sent it work. It writes nothing unless parent is a live
+// RecordTaskAssignment records that the Chat turn parent was running at at
+// spawned worker or sent it work. It writes nothing unless parent is a live
 // orchestrator and worker a worker of the same project, the rule
-// recordSessionInteraction applies, and parent has exactly one running turn.
+// recordSessionInteraction applies, and exactly one turn of parent was running
+// at at.
 func (s *Store) RecordTaskAssignment(ctx context.Context, parent, worker domain.SessionID, at time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -44,26 +45,27 @@ func (s *Store) RecordTaskAssignment(ctx context.Context, parent, worker domain.
 		if err != nil {
 			return err
 		}
-		running, err := q.ListRunningTurnIDs(ctx, conversation.ID)
+		running, err := q.ListTurnIDsActiveAt(ctx, gen.ListTurnIDsActiveAtParams{ConversationID: conversation.ID, At: sql.NullTime{Time: at.UTC(), Valid: true}})
 		if err != nil || len(running) != 1 {
 			return err
 		}
-		return q.UpsertTaskAssignment(ctx, gen.UpsertTaskAssignmentParams{
+		return q.InsertTaskAssignment(ctx, gen.InsertTaskAssignmentParams{
 			ParentTurnID: running[0], WorkerSessionID: string(worker), ParentSessionID: string(parent), AssignedAt: at.UTC(),
 		})
 	})
 }
 
-// TaskTurnStart returns when a turn of the conversation was requested.
-func (s *Store) TaskTurnStart(ctx context.Context, conversationID, turnID string) (time.Time, bool, error) {
-	at, err := s.qr.SelectTaskTurnStart(ctx, gen.SelectTaskTurnStartParams{ConversationID: conversationID, ID: turnID})
+// TaskTurnStart returns a turn of the conversation with only ID, RequestedAt
+// and PromotedTo set.
+func (s *Store) TaskTurnStart(ctx context.Context, conversationID, turnID string) (domain.TaskTurn, bool, error) {
+	row, err := s.qr.SelectTaskTurnStart(ctx, gen.SelectTaskTurnStartParams{ConversationID: conversationID, ID: turnID})
 	if errors.Is(err, sql.ErrNoRows) {
-		return time.Time{}, false, nil
+		return domain.TaskTurn{}, false, nil
 	}
 	if err != nil {
-		return time.Time{}, false, fmt.Errorf("select task turn %s: %w", turnID, err)
+		return domain.TaskTurn{}, false, fmt.Errorf("select task turn %s: %w", turnID, err)
 	}
-	return at, true, nil
+	return domain.TaskTurn{ID: turnID, RequestedAt: row.RequestedAt, PromotedTo: row.PromotedToTurnID}, true, nil
 }
 
 // RecentTaskTurns returns the conversation's newest turns, newest first, with
@@ -85,6 +87,23 @@ func (s *Store) TaskTurnsSince(ctx context.Context, conversationID string, since
 	rows, err := s.qr.ListTaskTurnsSince(ctx, gen.ListTaskTurnsSinceParams{ConversationID: conversationID, RequestedAt: since})
 	if err != nil {
 		return nil, fmt.Errorf("list turns of %s: %w", conversationID, err)
+	}
+	out := make([]domain.TaskTurn, len(rows))
+	for i, row := range rows {
+		out[i] = domain.TaskTurn{
+			ID: row.ID, State: row.State, ErrorMessage: row.ErrorMessage, FailureCode: row.FailureCode,
+			RequestedAt: row.RequestedAt, RetryOf: row.RetryOfTurnID, PromotedTo: row.PromotedToTurnID,
+		}
+	}
+	return out, nil
+}
+
+// TaskTurnsOpenSince returns the conversation's turns requested at or after
+// since, or still open or ended at or after since.
+func (s *Store) TaskTurnsOpenSince(ctx context.Context, conversationID string, since time.Time) ([]domain.TaskTurn, error) {
+	rows, err := s.qr.ListTaskTurnsOpenSince(ctx, gen.ListTaskTurnsOpenSinceParams{ConversationID: conversationID, Since: since})
+	if err != nil {
+		return nil, fmt.Errorf("list open turns of %s: %w", conversationID, err)
 	}
 	out := make([]domain.TaskTurn, len(rows))
 	for i, row := range rows {

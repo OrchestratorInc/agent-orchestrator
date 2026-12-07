@@ -14,6 +14,29 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+const insertTaskAssignment = `-- name: InsertTaskAssignment :exec
+INSERT INTO task_assignments (parent_turn_id, worker_session_id, parent_session_id, assigned_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT DO NOTHING
+`
+
+type InsertTaskAssignmentParams struct {
+	ParentTurnID    string
+	WorkerSessionID string
+	ParentSessionID string
+	AssignedAt      time.Time
+}
+
+func (q *Queries) InsertTaskAssignment(ctx context.Context, arg InsertTaskAssignmentParams) error {
+	_, err := q.db.ExecContext(ctx, insertTaskAssignment,
+		arg.ParentTurnID,
+		arg.WorkerSessionID,
+		arg.ParentSessionID,
+		arg.AssignedAt,
+	)
+	return err
+}
+
 const latestTurnReply = `-- name: LatestTurnReply :one
 SELECT text FROM conversation_messages
 WHERE turn_id = ? AND role = 'assistant'
@@ -60,7 +83,7 @@ func (q *Queries) ListPendingTurnRequests(ctx context.Context, conversationID st
 const listRecentTaskTurnStarts = `-- name: ListRecentTaskTurnStarts :many
 SELECT id, requested_at FROM conversation_turns
 WHERE conversation_id = ? AND rolled_back_at IS NULL
-ORDER BY requested_at DESC, id DESC
+ORDER BY requested_at DESC, rowid DESC
 LIMIT ?
 `
 
@@ -227,34 +250,6 @@ func (q *Queries) ListReportsDeliveredToTurns(ctx context.Context, arg ListRepor
 	return items, nil
 }
 
-const listRunningTurnIDs = `-- name: ListRunningTurnIDs :many
-SELECT id FROM conversation_turns
-WHERE conversation_id = ? AND state = 'running' AND rolled_back_at IS NULL
-`
-
-func (q *Queries) ListRunningTurnIDs(ctx context.Context, conversationID string) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listRunningTurnIDs, conversationID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listTaskAssignmentsByParent = `-- name: ListTaskAssignmentsByParent :many
 SELECT parent_turn_id, worker_session_id, parent_session_id, assigned_at FROM task_assignments
 WHERE parent_session_id = ? AND assigned_at >= ?
@@ -395,13 +390,69 @@ func (q *Queries) ListTaskTurnSenders(ctx context.Context, arg ListTaskTurnSende
 	return items, nil
 }
 
+const listTaskTurnsOpenSince = `-- name: ListTaskTurnsOpenSince :many
+SELECT id, state, error_message, failure_code, requested_at,
+       COALESCE(retry_of_turn_id, '') AS retry_of_turn_id,
+       COALESCE(promoted_to_turn_id, '') AS promoted_to_turn_id
+FROM conversation_turns
+WHERE conversation_id = ?1 AND rolled_back_at IS NULL
+  AND (requested_at >= ?2 OR state IN ('queued', 'running') OR completed_at >= ?2)
+ORDER BY requested_at, rowid
+`
+
+type ListTaskTurnsOpenSinceParams struct {
+	ConversationID string
+	Since          time.Time
+}
+
+type ListTaskTurnsOpenSinceRow struct {
+	ID               string
+	State            domain.TurnState
+	ErrorMessage     string
+	FailureCode      string
+	RequestedAt      time.Time
+	RetryOfTurnID    string
+	PromotedToTurnID string
+}
+
+func (q *Queries) ListTaskTurnsOpenSince(ctx context.Context, arg ListTaskTurnsOpenSinceParams) ([]ListTaskTurnsOpenSinceRow, error) {
+	rows, err := q.db.QueryContext(ctx, listTaskTurnsOpenSince, arg.ConversationID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskTurnsOpenSinceRow{}
+	for rows.Next() {
+		var i ListTaskTurnsOpenSinceRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.State,
+			&i.ErrorMessage,
+			&i.FailureCode,
+			&i.RequestedAt,
+			&i.RetryOfTurnID,
+			&i.PromotedToTurnID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTaskTurnsSince = `-- name: ListTaskTurnsSince :many
 SELECT id, state, error_message, failure_code, requested_at,
        COALESCE(retry_of_turn_id, '') AS retry_of_turn_id,
        COALESCE(promoted_to_turn_id, '') AS promoted_to_turn_id
 FROM conversation_turns
 WHERE conversation_id = ? AND requested_at >= ? AND rolled_back_at IS NULL
-ORDER BY requested_at, id
+ORDER BY requested_at, rowid
 `
 
 type ListTaskTurnsSinceParams struct {
@@ -450,8 +501,42 @@ func (q *Queries) ListTaskTurnsSince(ctx context.Context, arg ListTaskTurnsSince
 	return items, nil
 }
 
+const listTurnIDsActiveAt = `-- name: ListTurnIDsActiveAt :many
+SELECT id FROM conversation_turns
+WHERE conversation_id = ?1 AND rolled_back_at IS NULL AND promoted_to_turn_id IS NULL
+  AND started_at <= ?2 AND (state = 'running' OR completed_at > ?2)
+`
+
+type ListTurnIDsActiveAtParams struct {
+	ConversationID string
+	At             sql.NullTime
+}
+
+func (q *Queries) ListTurnIDsActiveAt(ctx context.Context, arg ListTurnIDsActiveAtParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listTurnIDsActiveAt, arg.ConversationID, arg.At)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectTaskTurnStart = `-- name: SelectTaskTurnStart :one
-SELECT requested_at FROM conversation_turns
+SELECT requested_at, COALESCE(promoted_to_turn_id, '') AS promoted_to_turn_id FROM conversation_turns
 WHERE conversation_id = ? AND id = ? AND rolled_back_at IS NULL
 `
 
@@ -460,33 +545,14 @@ type SelectTaskTurnStartParams struct {
 	ID             string
 }
 
-func (q *Queries) SelectTaskTurnStart(ctx context.Context, arg SelectTaskTurnStartParams) (time.Time, error) {
+type SelectTaskTurnStartRow struct {
+	RequestedAt      time.Time
+	PromotedToTurnID string
+}
+
+func (q *Queries) SelectTaskTurnStart(ctx context.Context, arg SelectTaskTurnStartParams) (SelectTaskTurnStartRow, error) {
 	row := q.db.QueryRowContext(ctx, selectTaskTurnStart, arg.ConversationID, arg.ID)
-	var requested_at time.Time
-	err := row.Scan(&requested_at)
-	return requested_at, err
-}
-
-const upsertTaskAssignment = `-- name: UpsertTaskAssignment :exec
-INSERT INTO task_assignments (parent_turn_id, worker_session_id, parent_session_id, assigned_at)
-VALUES (?, ?, ?, ?)
-ON CONFLICT(parent_turn_id, worker_session_id) DO UPDATE SET
-    assigned_at = MAX(task_assignments.assigned_at, excluded.assigned_at)
-`
-
-type UpsertTaskAssignmentParams struct {
-	ParentTurnID    string
-	WorkerSessionID string
-	ParentSessionID string
-	AssignedAt      time.Time
-}
-
-func (q *Queries) UpsertTaskAssignment(ctx context.Context, arg UpsertTaskAssignmentParams) error {
-	_, err := q.db.ExecContext(ctx, upsertTaskAssignment,
-		arg.ParentTurnID,
-		arg.WorkerSessionID,
-		arg.ParentSessionID,
-		arg.AssignedAt,
-	)
-	return err
+	var i SelectTaskTurnStartRow
+	err := row.Scan(&i.RequestedAt, &i.PromotedToTurnID)
+	return i, err
 }
