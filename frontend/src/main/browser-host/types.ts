@@ -37,6 +37,7 @@ import type {
 } from "../browser-live-types";
 import type { BrowserScreencast } from "../browser-screencast";
 import type { LiveAsks } from "../browser-live-asks";
+import type { NavigationUsageState } from "./navigation-usage";
 
 export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
 
@@ -421,6 +422,8 @@ export type BrowserViewHost = {
   // as the tab's toolbar Reload does. False for any other contents, which the
   // caller reloads itself.
   reloadAgentTab: (contents: Pick<WebContents, "id">) => boolean;
+  /** Marks a person's own load of this panel tab (the app menu's Reload) for usage counts. */
+  markPersonLoad: (contents: Pick<WebContents, "id">) => void;
   /** Toggle Chromium DevTools for the last focused AO browser panel. */
   toggleDevToolsForLastFocused: () => Promise<BrowserDevToolsState | null>;
   // Drop the remembered panel; call when the shell gains focus for a real reason so a stale panel stops absorbing menu actions.
@@ -527,6 +530,8 @@ export type BrowserEntry = {
   pendingNavigation?: { url: string };
   // The live stream's handler for this tab's Page events (file choosers, dialogs).
   onPageEvent?: (method: string, params: Record<string, unknown>) => void;
+  /** Who started this tab's navigations, for usage counts (navigation-usage.ts). */
+  navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };
   annotationEnabled: boolean;
   annotationSessions: Map<
