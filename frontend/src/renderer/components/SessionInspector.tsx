@@ -76,7 +76,7 @@ import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
-import { activatePRTab, closePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
+import { activatePRTab, closePRTab, deactivatePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
@@ -861,6 +861,15 @@ export const SessionInspector = memo(function SessionInspector({
 						/>
 					) : undefined,
 	};
+	// A docked panel in front with nothing to show (its chat closed, so no
+	// Subagents) would cover the chat or terminal with an empty pane. The
+	// tab stays, for when its content returns; what it covered comes forward.
+	const emptyDockedInFront = Boolean(session) && dockedViews.some(
+		(docked) => DOCKABLE_PANELS.has(docked) && prTabState.active === panelTabId(docked) && panelNodes[docked] == null,
+	);
+	useEffect(() => {
+		if (emptyDockedInFront && uiSessionId) deactivatePRTab(uiSessionId);
+	}, [emptyDockedInFront, uiSessionId]);
 	return (
 		// SessionInspectorShellView (packages/product-ui) doesn't accept a
 		// className, but styles.css's native-composition transparency cascade
