@@ -5,6 +5,9 @@ export type SidebarGroupBy = "none" | "projects" | "folders";
 /** Compact: one line per session. Detailed: a second line with project and agent. */
 export type SidebarDensity = "compact" | "detailed";
 
+/** Orchestrators by their last message, newest first, or by project name. */
+export type SidebarOrchestratorSort = "recent" | "name";
+
 /** A folder the person made. Membership is a list of session keys (`sessionUiKey`). */
 export type SidebarFolder = {
 	id: string;
@@ -16,9 +19,13 @@ export const SIDEBAR_GROUP_BY_STORAGE_KEY = "ao.sidebar.group-by";
 export const SIDEBAR_DENSITY_STORAGE_KEY = "ao.sidebar.density";
 export const SIDEBAR_FOLDERS_STORAGE_KEY = "ao.sidebar.folders";
 export const SIDEBAR_COLLAPSED_FOLDERS_STORAGE_KEY = "ao.sidebar.collapsed-folders";
+export const SIDEBAR_ORCHESTRATORS_STORAGE_KEY = "ao.sidebar.orchestrators";
+export const SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY = "ao.sidebar.orchestrator-density";
+export const SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY = "ao.sidebar.orchestrator-sort";
 
 const GROUP_BY_VALUES: readonly SidebarGroupBy[] = ["none", "projects", "folders"];
 const DENSITY_VALUES: readonly SidebarDensity[] = ["compact", "detailed"];
+const ORCHESTRATOR_SORT_VALUES: readonly SidebarOrchestratorSort[] = ["recent", "name"];
 
 function read(key: string): unknown {
 	try {
@@ -75,6 +82,12 @@ type SidebarViewState = {
 	collapsedFolderIds: string[];
 	/** The folder whose name is being edited inline, right after it is made or on Rename. */
 	editingFolderId: string | null;
+	/** Projects whose orchestrator the person added to the Orchestrators list, in the order added. */
+	orchestratorProjectIds: string[];
+	orchestratorDensity: SidebarDensity;
+	orchestratorSort: SidebarOrchestratorSort;
+	setOrchestratorDensity: (density: SidebarDensity) => void;
+	setOrchestratorSort: (sort: SidebarOrchestratorSort) => void;
 	setGroupBy: (groupBy: SidebarGroupBy) => void;
 	setDensity: (density: SidebarDensity) => void;
 	/** Makes a folder, switches the list to group by folders, and starts renaming it. */
@@ -86,6 +99,10 @@ type SidebarViewState = {
 	moveSessionToFolder: (sessionKey: string, folderId: string | null) => void;
 	setFolderCollapsed: (folderId: string, collapsed: boolean) => void;
 	setEditingFolderId: (folderId: string | null) => void;
+	/** Adds the project's orchestrator to the end of the Orchestrators list. */
+	addOrchestrator: (projectId: string) => void;
+	/** Takes the project's orchestrator off the list; the orchestrator itself keeps running. */
+	removeOrchestrator: (projectId: string) => void;
 };
 
 /**
@@ -99,11 +116,23 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => {
 		set({ folders });
 	};
 	return {
-		groupBy: readChoice(SIDEBAR_GROUP_BY_STORAGE_KEY, GROUP_BY_VALUES, "projects"),
-		density: readChoice(SIDEBAR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "compact"),
+		// One list by recency, each session a card with its project and activity.
+		groupBy: readChoice(SIDEBAR_GROUP_BY_STORAGE_KEY, GROUP_BY_VALUES, "none"),
+		density: readChoice(SIDEBAR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "detailed"),
 		folders: parseFolders(read(SIDEBAR_FOLDERS_STORAGE_KEY)),
 		collapsedFolderIds: readStringSet(SIDEBAR_COLLAPSED_FOLDERS_STORAGE_KEY),
 		editingFolderId: null,
+		orchestratorProjectIds: readStringSet(SIDEBAR_ORCHESTRATORS_STORAGE_KEY),
+		orchestratorDensity: readChoice(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, DENSITY_VALUES, "compact"),
+		orchestratorSort: readChoice(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, ORCHESTRATOR_SORT_VALUES, "recent"),
+		setOrchestratorDensity: (orchestratorDensity) => {
+			write(SIDEBAR_ORCHESTRATOR_DENSITY_STORAGE_KEY, orchestratorDensity);
+			set({ orchestratorDensity });
+		},
+		setOrchestratorSort: (orchestratorSort) => {
+			write(SIDEBAR_ORCHESTRATOR_SORT_STORAGE_KEY, orchestratorSort);
+			set({ orchestratorSort });
+		},
 		setGroupBy: (groupBy) => {
 			write(SIDEBAR_GROUP_BY_STORAGE_KEY, groupBy);
 			set({ groupBy });
@@ -150,5 +179,17 @@ export const useSidebarViewStore = create<SidebarViewState>((set, get) => {
 			set({ collapsedFolderIds: next });
 		},
 		setEditingFolderId: (editingFolderId) => set({ editingFolderId }),
+		addOrchestrator: (projectId) => {
+			const current = get().orchestratorProjectIds;
+			if (current.includes(projectId)) return;
+			const next = [...current, projectId];
+			write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, next);
+			set({ orchestratorProjectIds: next });
+		},
+		removeOrchestrator: (projectId) => {
+			const next = get().orchestratorProjectIds.filter((id) => id !== projectId);
+			write(SIDEBAR_ORCHESTRATORS_STORAGE_KEY, next);
+			set({ orchestratorProjectIds: next });
+		},
 	};
 });

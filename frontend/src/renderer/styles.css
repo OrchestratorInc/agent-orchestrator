@@ -293,6 +293,7 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--spacing-sidebar-project-actions: var(--size-sidebar-project-actions);
 	--spacing-sidebar-project-actions-pinned: var(--size-sidebar-project-actions-pinned);
 	--spacing-sidebar-project-header-actions: var(--size-sidebar-project-header-actions);
+	--spacing-sidebar-session-activity: var(--size-sidebar-session-activity);
 	--spacing-sidebar-project-header-actions-pinned: var(--size-sidebar-project-header-actions-pinned);
 	--spacing-row-md: var(--size-row-md);
 	--spacing-empty-offset-y: var(--size-empty-offset-y);

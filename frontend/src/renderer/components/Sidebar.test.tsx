@@ -746,15 +746,15 @@ describe("Sidebar", () => {
 		});
 	});
 
-	it("shows the cloud sign-in entry point while signed out", () => {
+	it("signs in from the app menu while signed out", async () => {
+		const user = userEvent.setup();
 		cloudSessionState.configured = true;
 		renderSidebar();
 
-		const signInControls = screen.getAllByLabelText("Sign in");
-		expect(signInControls).toHaveLength(2);
-		const activeControl = signInControls.find((control) => control.tabIndex === 0);
-		expect(activeControl).toBeDefined();
-		fireEvent.click(activeControl!);
+		// The collapsed rail keeps its own Sign in button; the expanded row has the menu.
+		expect(screen.getAllByLabelText("Sign in")).toHaveLength(1);
+		await user.click(screen.getByTestId("footer-app-menu"));
+		await user.click(await screen.findByRole("menuitem", { name: "Sign in" }));
 		expect(cloudSessionState.signIn).toHaveBeenCalledOnce();
 	});
 
@@ -894,12 +894,15 @@ describe("Sidebar", () => {
 		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
 	});
 
-	it("shows AO sign-in for remote hosts when Cloud execution is off", () => {
+	it("shows AO sign-in for remote hosts when Cloud execution is off", async () => {
+		const user = userEvent.setup();
 		cloudGateState.cloudEnabled = false;
 		cloudSessionState.configured = true;
 		renderSidebar();
 
-		expect(screen.getAllByLabelText("Sign in")).toHaveLength(2);
+		expect(screen.getAllByLabelText("Sign in")).toHaveLength(1);
+		await user.click(screen.getByTestId("footer-app-menu"));
+		expect(await screen.findByRole("menuitem", { name: "Sign in" })).toBeInTheDocument();
 	});
 
 	it("shows the Artifacts row under Automations with a count of every listed artifact, archived sessions' included", async () => {
@@ -946,27 +949,26 @@ describe("Sidebar", () => {
 		expect(artifacts).toHaveAttribute("data-active", "true");
 	});
 
-	it("opens Usage from the footer, not the top nav, and marks it active on its route", async () => {
+	it("opens Usage from the app menu at the end of the bottom row", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
 
-		const footer = document.querySelector('[data-sidebar="footer"]')!;
-		const usage = within(footer as HTMLElement).getAllByRole("button", { name: "Usage" }).find((el) => el.tabIndex === 0)!;
-		expect(usage).toHaveClass("size-7.5");
-		expect(usage).not.toHaveAttribute("aria-current");
-		expect(screen.getAllByRole("button", { name: "Usage" }).every((el) => footer.contains(el))).toBe(true);
+		// Only the collapsed rail keeps a Usage button of its own.
+		expect(screen.getAllByRole("button", { name: "Usage", hidden: true }).every((el) => el.closest("[data-sidebar-rail-footer]"))).toBe(true);
+		const menu = screen.getByTestId("footer-app-menu");
+		expect(menu.closest("[data-sidebar-nav-strip]")).not.toBeNull();
+		expect(menu).not.toHaveAttribute("data-active");
 
-		await user.click(usage);
+		await user.click(menu);
+		await user.click(await screen.findByRole("menuitem", { name: "Usage" }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/usage" });
 	});
 
-	it("marks the footer Usage button as the current page on /usage", () => {
+	it("marks the app menu active on /usage", () => {
 		mockLocation.pathname = "/usage";
 		renderSidebar();
 
-		const usage = screen.getAllByRole("button", { name: "Usage" }).find((el) => el.tabIndex === 0)!;
-		expect(usage).toHaveAttribute("aria-current", "page");
-		expect(usage).toHaveAttribute("data-active", "true");
+		expect(screen.getByTestId("footer-app-menu")).toHaveAttribute("data-active", "true");
 	});
 
 	it("navigates home from the brand row", async () => {
@@ -986,29 +988,27 @@ describe("Sidebar", () => {
 		expect(screen.getAllByRole("button", { name: "Settings" })[0]).toHaveAttribute("tabindex", "0");
 	});
 
-	it("keeps the Settings footer flush with the bottom edge", () => {
+	it("keeps the footer's one button row flush with the bottom edge", () => {
 		renderSidebar();
 
 		const footer = document.querySelector('[data-sidebar="footer"]');
 		expect(footer).toHaveClass("!pt-0", "!pb-2");
 		expect(footer).not.toHaveClass("border-t");
 		expect(footer?.querySelector(".border-t")).toBeNull();
-		expect(screen.getAllByRole("button", { name: "Settings" })[0]).toHaveClass("h-9");
-		expect(screen.getAllByRole("button", { name: "Mobile" })[0]).toHaveClass("size-7.5");
+		// The nav strip is the footer's row; nothing is left at the top of the sidebar.
+		expect(footer?.querySelector("[data-sidebar-nav-strip]")).toContainElement(screen.getByTestId("footer-app-menu"));
+		expect(document.querySelector("[data-sidebar-topnav] [data-sidebar-nav-strip]")).toBeNull();
 		expect(footer?.className).not.toContain("--size-center-panel-bottom-inset");
 		expect(footer?.className).not.toContain("--size-center-panel-inset-mac");
 	});
 
-	it("keeps only the expanded Settings control keyboard-accessible while expanded", () => {
+	it("keeps only the expanded app menu keyboard-accessible while expanded", () => {
 		renderSidebar();
 
-		const settingsButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Settings"]'));
-		const expandedButton = settingsButtons.find((button) => button.textContent?.includes("Settings"));
-		const collapsedButton = settingsButtons.find((button) => !button.textContent?.includes("Settings"));
+		const expandedButton = screen.getByTestId("footer-app-menu");
+		const collapsedButton = document.querySelector<HTMLButtonElement>('[data-sidebar-rail-footer] button[aria-label="Settings"]');
 
 		expect(screen.queryByTestId("awake-button")).not.toBeInTheDocument();
-		expect(screen.getByTestId("footer-mobile-menu")).toHaveAttribute("tabindex", "0");
-		expect(settingsButtons).toHaveLength(2);
 		expect(expandedButton).toHaveAttribute("tabindex", "0");
 		expect(expandedButton?.parentElement).not.toHaveAttribute("aria-hidden");
 		expect(collapsedButton).toHaveAttribute("tabindex", "-1");
@@ -1018,12 +1018,9 @@ describe("Sidebar", () => {
 	it("keeps only the collapsed Settings control keyboard-accessible while collapsed", () => {
 		renderSidebar({ initialOpen: false });
 
-		const settingsButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Settings"]'));
-		const expandedButton = settingsButtons.find((button) => button.textContent?.includes("Settings"));
-		const collapsedButton = settingsButtons.find((button) => !button.textContent?.includes("Settings"));
+		const expandedButton = screen.getByTestId("footer-app-menu");
+		const collapsedButton = document.querySelector<HTMLButtonElement>('[data-sidebar-rail-footer] button[aria-label="Settings"]');
 
-		expect(screen.getByTestId("footer-mobile-menu")).toHaveAttribute("tabindex", "-1");
-		expect(settingsButtons).toHaveLength(2);
 		expect(expandedButton).toHaveAttribute("tabindex", "-1");
 		expect(expandedButton?.closest('[aria-hidden="true"]')).toBeInTheDocument();
 		// Hidden from assistive tech, not removed from layout: display: none would drop
@@ -2672,10 +2669,11 @@ describe("Sidebar", () => {
 		);
 	});
 
-	it("opens settings when the footer Settings button is clicked", async () => {
+	it("opens settings from the app menu", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
-		await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
+		await user.click(screen.getByTestId("footer-app-menu"));
+		await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
 		expect(useUiStore.getState().settingsModal).toEqual({ scope: "global" });
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
@@ -2688,7 +2686,8 @@ describe("Sidebar", () => {
 		const user = userEvent.setup();
 		renderSidebar({ withSettingsProvider: true });
 
-		await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
+		await user.click(screen.getByTestId("footer-app-menu"));
+		await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
 		const backButton = await screen.findByRole("button", { name: "Back" });
 		const settingsBackRow = backButton.parentElement;
 		expect(settingsBackRow).not.toBeNull();
@@ -2696,34 +2695,27 @@ describe("Sidebar", () => {
 		await user.click(backButton);
 		await waitFor(() => expect(useUiStore.getState().settingsModal).toBeNull());
 
-		const settingsButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Settings"]'));
-		const collapsedRailSettings = settingsButtons.find((button) => !button.textContent?.includes("Settings"));
+		const collapsedRailSettings = document.querySelector('[data-sidebar-rail-footer] button[aria-label="Settings"]');
 		const collapsedRailContainer = collapsedRailSettings?.closest('[aria-hidden="true"]');
 		expect(collapsedRailContainer).toBeInTheDocument();
 		expect(collapsedRailContainer).not.toBe(settingsBackRow);
 	});
 
-	it("opens the Mobile settings page from the footer and starts pairing", async () => {
+	it("opens the Mobile settings page from the app menu and starts pairing", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
-		await user.click((await screen.findAllByRole("button", { name: "Mobile" }))[0]);
+		await user.click(screen.getByTestId("footer-app-menu"));
 		await user.click(await screen.findByRole("menuitem", { name: "Connect mobile" }));
 		expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "mobile", startPairing: true });
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it("always shows the Mobile menu", () => {
-		renderSidebar();
-
-		expect(screen.getByRole("button", { name: "Mobile" })).toBeVisible();
-	});
-
-	it("keeps Stay Awake inside the Mobile menu", async () => {
+	it("keeps Stay Awake inside the app menu", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
 
 		expect(screen.queryByRole("button", { name: "Stay Awake" })).not.toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Mobile" }));
+		await user.click(screen.getByTestId("footer-app-menu"));
 		const awake = await screen.findByTestId("awake-menu-item");
 		expect(awake).toHaveTextContent("Stay Awake");
 		// A switch row, not a nested control: the row itself carries the checked state.
