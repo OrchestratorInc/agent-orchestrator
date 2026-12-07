@@ -5163,9 +5163,14 @@ func TestSessionsAPI_WorkspaceWatchReplacementRefreshesAfterReady(t *testing.T) 
 	}
 	scanner := bufio.NewScanner(resp.Body)
 	for _, want := range []string{"event: ready", "event: workspace_changed"} {
-		for scanner.Scan() && !strings.HasPrefix(scanner.Text(), "event: ") {
+		var got string
+		for scanner.Scan() {
+			if line := scanner.Text(); strings.HasPrefix(line, "event: ") {
+				got = line
+				break
+			}
 		}
-		if got := scanner.Text(); got != want {
+		if got != want {
 			t.Fatalf("event = %q, want %q (scanner error %v)", got, want, scanner.Err())
 		}
 	}
