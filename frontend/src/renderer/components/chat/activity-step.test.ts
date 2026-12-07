@@ -263,6 +263,8 @@ describe("describeCommandStep", () => {
 		expect(done("if ! grep -q TODO notes.md; then echo none; fi")).toBe("Searched for TODO");
 		expect(done("while true; do sleep 5; done")).toBe("Waited 5s");
 		expect(done("test -f a.ts && cat a.ts")).toBe("Read a.ts");
+		expect(done('n=0; while true; do s=$(ao session get standalone-2 2>&1); if echo "$s" | grep -q "idle"; then n=$((n+1)); [ $n -ge 2 ] && break; else n=0; fi; sleep 10; done; echo "$s" | head -10')).toBe("Waited for standalone-2");
+		expect(done('echo "---" && git status -s')).toBe("Checked git status");
 	});
 
 	it("names files in any script and Windows paths by their name", () => {

@@ -540,6 +540,8 @@ function hasShellExpansion(value: string): boolean {
 function namedCommandStep(command: string): CommandStep {
 	const lookup = conditionalFileLookup(command);
 	if (lookup) return { done: "Looked for", live: "Looking for", target: lookup, icon: "search" };
+	const waitLoop = sessionWaitLoop(command);
+	if (waitLoop) return waitLoop;
 	const step = describeKnownCommand(command);
 	if (step) return step;
 	const binary = mainSegment(command)?.binary;
@@ -1773,6 +1775,19 @@ function conditionalFileLookup(command: string): string | undefined {
 	return name && looksLikeFile(name) && paths.every((path) => path === name) ? name : undefined;
 }
 
+/** A `while`/`until` polling loop that sleeps while checking an Orchestrator session. */
+function sessionWaitLoop(command: string): CommandStep | undefined {
+	if (!/\b(?:while|until)\b/.test(command) || !/\bsleep\b/.test(command)) return undefined;
+	if (aoKilledSessions(command).length > 0 || runsAOSpawn(command)) return undefined;
+	const match = /\bao\s+session\s+get\s+(['"]?)([^\s'"|&;)]+)\1/.exec(command);
+	if (!match?.[2]) return undefined;
+	const id = match[2];
+	if (id.startsWith("-") || hasShellExpansion(id)) {
+		return { done: "Waited for session", live: "Waiting for session", icon: "wait" };
+	}
+	return { done: "Waited for", live: "Waiting for", target: id, icon: "wait" };
+}
+
 /**
  * The segment of a command line that says what it does: past any `cd dir &&`
  * prefix, env assignments and wrappers like `sudo`, and the first stage of a
@@ -1789,7 +1804,12 @@ function mainSegment(command: string): Segment | undefined {
  * or `git status`) names it only when nothing else in the chain does anything.
  */
 function workSegment(segments: Segment[]): Segment | undefined {
-	return segments.findLast((segment) => !onlyObserves(segment)) ?? segments[0];
+	return (
+		segments.findLast((segment) => !onlyObserves(segment)) ??
+		segments.find((segment) => !REPORTERS.has(segment.binary)) ??
+		segments.find((segment) => segment.binary === "sleep") ??
+		segments[0]
+	);
 }
 
 function onlyObserves(segment: Segment): boolean {
@@ -2119,7 +2139,7 @@ export function binaryName(value: string): string {
 const EMPTY: ReadonlySet<string> = new Set();
 const NAVIGATION = new Set(["cd", "pushd", "popd", "export", "set", "source", ".", "true", ":"]);
 // Shell grammar with no program of its own: a loop's header, a block's end, a test.
-const SHELL_SYNTAX = new Set(["for", "case", "select", "function", "fi", "done", "esac", "}", "[", "[[", "test"]);
+const SHELL_SYNTAX = new Set(["for", "case", "select", "function", "fi", "done", "esac", "}", "[", "[[", "test", "break", "continue", "return", "exit", "shift", "local", "readonly", "declare", "typeset"]);
 const SHELL_KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{"]);
 const PROBES = new Set(["which", "type", "hash", "whereis"]);
 const WRAPPERS = new Set(["sudo", "env", "time", "nohup", "exec", "timeout", "nice"]);
