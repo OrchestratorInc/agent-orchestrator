@@ -246,7 +246,8 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 				client.listSessionArtifacts(orgId, sessionId, signal),
 				canChange ? readShareLinks(client, signal) : Promise.resolve([]),
 			]);
-			return sortArtifacts(parseArtifacts(withCloudShareLinks(artifacts, shares)));
+			// Links matched in the person's own Cloud list.
+			return sortArtifacts(parseArtifacts(withCloudShareLinks(artifacts, shares), { verifiedLinks: true }));
 		}),
 		text: (_sessionId, path, signal) => fetchFile(path, readText, signal),
 		// As written: Cloud writes no theme into a page.

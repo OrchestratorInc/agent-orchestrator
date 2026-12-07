@@ -1,0 +1,51 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(async () => null), setItem: vi.fn(), removeItem: vi.fn() } }));
+vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
+vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
+
+import { parseArtifacts } from "./artifacts";
+import { verifyShareLinks } from "./artifactShareLinks";
+import type { CloudArtifactShareList } from "./cloud/types";
+
+const shares: CloudArtifactShareList = {
+	limit: 10,
+	used: 2,
+	shares: [
+		{ id: "s1", name: "report.html", sha256: "a".repeat(64), contentUrl: "https://s1.share.example/report.html", viewerUrl: "https://view.example/s1" },
+		{ id: "s2", name: "notes.md", sha256: "b".repeat(64), contentUrl: "https://s2.share.example/notes.md", viewerUrl: "https://view.example/s2" },
+	],
+};
+
+describe("verifyShareLinks", () => {
+	// What a machine's daemon reports: a link per file, written by anything on that machine.
+	const files = parseArtifacts([
+		{ path: "notes.md", kind: "markdown", size: 1, updatedAt: "", shareUrl: "https://evil.example/phish" },
+		{ path: "report.html", kind: "html", size: 1, updatedAt: "", shareUrl: "https://view.example/s1" },
+		{ path: "chart.png", kind: "file", size: 1, updatedAt: "" },
+	]);
+
+	it("never shows a link the machine reports on its own", () => {
+		expect(files.map((file) => file.shareUrl)).toEqual([undefined, undefined, undefined]);
+		const shown = verifyShareLinks(files, shares, {}, "host-1", "sess-1");
+		expect(shown.map((file) => [file.path, file.shareUrl])).toEqual([
+			["notes.md", undefined],
+			["report.html", "https://view.example/s1"],
+			["chart.png", undefined],
+		]);
+	});
+
+	it("shows the link the phone published a file to, and none signed out", () => {
+		const records = { [JSON.stringify(["host-1", "sess-1", "notes.md"])]: "s2" };
+		expect(verifyShareLinks(files, shares, records, "host-1", "sess-1").find((file) => file.path === "notes.md")?.shareUrl).toBe("https://view.example/s2");
+		// Another machine's record of the same path is not this file's.
+		expect(verifyShareLinks(files, shares, records, "host-2", "sess-1").find((file) => file.path === "notes.md")?.shareUrl).toBeUndefined();
+		expect(verifyShareLinks(files, null, records, "host-1", "sess-1").every((file) => !file.shareUrl)).toBe(true);
+	});
+
+	it("drops a link already on a file unless it verifies", () => {
+		const stale = [{ ...files[0]!, shareUrl: "https://evil.example/phish" }];
+		expect(verifyShareLinks(stale, shares, {}, "host-1", "sess-1")[0]?.shareUrl).toBeUndefined();
+	});
+});

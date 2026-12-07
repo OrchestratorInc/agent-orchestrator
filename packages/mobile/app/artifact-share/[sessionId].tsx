@@ -142,7 +142,7 @@ function ArtifactShareContent() {
 		discard();
 	}, [discard]);
 
-	const link = loaded ? verifiedShareLink(loaded.shares.shares, { recordedShareId: loaded.recordedShareId, machineUrl: loaded.artifact.shareUrl }) : undefined;
+	const link = loaded ? verifiedShareLink(loaded.shares.shares, { recordedShareId: loaded.recordedShareId, machineUrl: loaded.artifact.reportedShareUrl }) : undefined;
 	const currentSha = loaded?.snapshot?.sha256 ?? loaded?.cloudSha;
 	const changed = Boolean(link && currentSha && link.sha256 !== currentSha);
 	const privateLinks = Boolean(loaded?.shares.privateLinks);

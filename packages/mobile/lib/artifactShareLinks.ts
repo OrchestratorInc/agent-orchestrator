@@ -88,21 +88,39 @@ export function invalidateShareList(): void {
 }
 
 /**
+ * Each file with shareUrl set only where the person's own Cloud list has the
+ * link: one the phone recorded publishing, or the one the machine reports
+ * (reportedShareUrl) when it is exactly one of those. `shares` null (signed
+ * out, unreadable) shows no link on any file.
+ */
+export function verifyShareLinks(
+	files: readonly SessionArtifact[],
+	shares: CloudArtifactShareList | null,
+	all: Records,
+	host: string,
+	sessionId: string,
+): SessionArtifact[] {
+	return files.map((file) => {
+		const { shareUrl: _unverified, ...rest } = file;
+		const link = shares ? verifiedShareLink(shares.shares, { recordedShareId: recordedShareId(all, host, sessionId, file), machineUrl: file.reportedShareUrl }) : undefined;
+		return link ? { ...rest, shareUrl: shareLinkUrl(link) } : rest;
+	});
+}
+
+/**
  * A machine's backend whose files show only links the person's own Cloud list
  * has: the URL the machine reports is a claim anything on that machine could
  * have written, so it counts only when it matches. `readShares` gives null
  * when the list can't be read, which shows no link.
  */
 export function withVerifiedShareLinks(backend: ArtifactsBackend, readShares: () => Promise<CloudArtifactShareList | null>): ArtifactsBackend {
+	const verifyLinks = async (sessionId: string, files: SessionArtifact[]) => {
+		const [shares, all] = await Promise.all([readShares(), loadShareRecords()]);
+		return verifyShareLinks(files, shares, all, backend.key, sessionId);
+	};
 	return {
 		...backend,
-		list: async (sessionId, signal) => {
-			const [files, shares, all] = await Promise.all([backend.list(sessionId, signal), readShares(), loadShareRecords()]);
-			return files.map((file) => {
-				const { shareUrl: machineUrl, ...rest } = file;
-				const link = shares ? verifiedShareLink(shares.shares, { recordedShareId: recordedShareId(all, backend.key, sessionId, file), machineUrl }) : undefined;
-				return link ? { ...rest, shareUrl: shareLinkUrl(link) } : rest;
-			});
-		},
+		list: async (sessionId, signal) => verifyLinks(sessionId, await backend.list(sessionId, signal)),
+		verifyLinks,
 	};
 }
