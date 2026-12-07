@@ -1042,8 +1042,11 @@ project name, raw error message, or the people a link is shared with.
 - `source` is `artifacts_tab` for a worker started by New artifact, otherwise
   `worker` or `orchestrator`: the kind of session that ran `ao artifact add`.
 - `content_category` comes from the file's extension: `markdown`, `html`,
-  `image`, `video`, `audio`, `pdf`, `text`, or `other` (a bundle directory is
-  `other`).
+  `image`, `video`, `audio`, `pdf`, `document` (doc, docx, odt), `spreadsheet`
+  (xls, xlsx, ods), `presentation` (ppt, pptx, odp), `text` (txt, rtf), `log`,
+  `csv` (csv, tsv), `json` (json, jsonl), `yaml` (yaml, yml), `xml`, `toml`, or
+  `other` (a bundle directory is `other`). App versions before these categories
+  count Office files as `other` and every text format as `text`.
 - `size_bucket` is `xs` (under 10 KB), `s` (under 100 KB), `m` (under 1 MB),
   `l` (under 10 MB), or `xl`. A bundle directory's size is that of the files in
   it. It is omitted when the daemon could not list the files.
@@ -1098,7 +1101,9 @@ sign-in. Together these events give the sign-in drop-off funnel:
 The `ao.artifacts.registered` and `ao.artifacts.register_failed` events are
 sent by the daemon that registered the file, so they follow that daemon's
 telemetry setting; cloud sessions register artifacts in AO Cloud and do not
-send them. The other events are sent by the desktop app at most once per
+send them. One registration sends `ao.artifacts.registered` once per content
+category and size band, so it has no per-minute cap; the daily cap of 200
+still applies. The other events are sent by the desktop app at most once per
 action or per open, never on re-renders, and stop when Share usage analytics
 is off. A kill-switch entry written against an old event name still silences
 the renamed event.
