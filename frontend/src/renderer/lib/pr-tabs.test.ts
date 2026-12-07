@@ -120,6 +120,15 @@ describe("moving a PR's tab between the center pane and the sidebar", () => {
 		expect(tabs.result.current.request).toMatchObject({ url, section: "comments" });
 	});
 
+	it("lets a later report replace one made under another spelling of the PR's URL", () => {
+		const tabs = renderHook(() => usePRTabs("s1"));
+		notePRTabSection("s1", "sidebar", "https://github.com/org/repo/issues/7", "comments");
+		act(() => { openPR("s1", url); });
+		notePRTabSection("s1", "sidebar", url, "summary");
+		act(() => { movePRTabToCenter("s1", url); });
+		expect(tabs.result.current.request).toMatchObject({ url, section: "summary" });
+	});
+
 	it("moves a tab on its own side's part when the PR is open on both", () => {
 		const tabs = renderHook(() => usePRTabs("s1"));
 		act(() => {

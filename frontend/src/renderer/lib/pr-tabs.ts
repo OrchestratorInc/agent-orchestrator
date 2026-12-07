@@ -48,6 +48,8 @@ const shownSections = new Map<string, Record<PRPanePlace, Map<string, PRTabSecti
 export function notePRTabSection(sessionKey: string, place: PRPanePlace, url: string, section: PRTabSection): void {
 	let sections = shownSections.get(sessionKey);
 	if (!sections) shownSections.set(sessionKey, (sections = { tab: new Map(), sidebar: new Map() }));
+	// One entry per PR: an earlier report under another spelling of its URL goes.
+	for (const shownUrl of [...sections[place].keys()]) if (shownUrl !== url && samePRUrl(shownUrl, url)) sections[place].delete(shownUrl);
 	sections[place].set(url, section);
 }
 
