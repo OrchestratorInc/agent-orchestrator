@@ -1,0 +1,379 @@
+package hostinstall
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+type entry struct {
+	name, link string
+	typ        byte
+}
+
+func bundle(t *testing.T, extra ...entry) string {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	entries := []entry{{name: "resources/", typ: tar.TypeDir}}
+	for _, f := range required {
+		entries = append(entries, entry{name: "resources/" + f, typ: tar.TypeReg})
+	}
+	for _, e := range append(entries, extra...) {
+		h := &tar.Header{Name: e.name, Typeflag: e.typ, Mode: 0o755, Linkname: e.link}
+		body := []byte("#!/bin/sh\n")
+		if e.typ == tar.TypeReg {
+			h.Size = int64(len(body))
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if e.typ == tar.TypeReg {
+			if _, err := tw.Write(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "ao-host.tar.gz")
+	if err := os.WriteFile(file, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func options(t *testing.T, home, file string, now time.Time) Options {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", "")
+	return Options{
+		Home:   home,
+		BinDir: filepath.Join(home, ".local", "bin"),
+		Bundle: file,
+		Now:    func() time.Time { return now },
+		Pid:    7,
+		Run: func(_ context.Context, name string, args ...string) (string, error) {
+			if strings.HasSuffix(name, "/daemon/ao") {
+				return "1.2.3 commit abc", nil
+			}
+			return "ok", nil
+		},
+	}
+}
+
+func release(t *testing.T, home, name string) string {
+	t.Helper()
+	dir := filepath.Join(Root(home), "releases", name, "resources", "daemon")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ao"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Dir(filepath.Dir(dir))
+}
+
+func remaining(t *testing.T, home string) []string {
+	t.Helper()
+	names, err := releaseNames(filepath.Join(Root(home), "releases"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names
+}
+
+var installTime = time.Date(2026, 12, 7, 10, 0, 0, 0, time.Local)
+
+func TestInstallSwitchesCurrentAndWritesLauncher(t *testing.T) {
+	home := t.TempDir()
+	res, err := Install(context.Background(), options(t, home, bundle(t), installTime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Version != "1.2.3" {
+		t.Fatalf("version = %q", res.Version)
+	}
+	current, err := os.Readlink(filepath.Join(Root(home), "current"))
+	if err != nil || current != res.Release || filepath.Base(res.Release) != "20261207100000-7" {
+		t.Fatalf("current = %q, release = %q, err = %v", current, res.Release, err)
+	}
+	script, err := os.ReadFile(res.Launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := launcherScript(filepath.Join(Root(home), "current", "resources", "daemon", "ao"))
+	if string(script) != want {
+		t.Fatalf("launcher = %q, want %q", script, want)
+	}
+	if _, err := os.Stat(filepath.Join(res.Release, "resources", "tmux", "bin", "tmux")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInstallChecksSHA256(t *testing.T) {
+	home := t.TempDir()
+	file := bundle(t)
+	opts := options(t, home, file, installTime)
+	opts.SHA256 = strings.Repeat("0", 64)
+	if _, err := Install(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(Root(home)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused package created %s", Root(home))
+	}
+	data, _ := os.ReadFile(file)
+	sum := sha256.Sum256(data)
+	opts.SHA256 = strings.ToUpper(hex.EncodeToString(sum[:]))
+	if _, err := Install(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInstallRefusesUnsafePackages(t *testing.T) {
+	for name, extra := range map[string]entry{
+		"outside":       {name: "resources/../x", typ: tar.TypeReg},
+		"escaping link": {name: "resources/l", link: "../x", typ: tar.TypeSymlink},
+		"hard link":     {name: "resources/h", link: "resources/daemon/ao", typ: tar.TypeLink},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			if _, err := Install(context.Background(), options(t, home, bundle(t, extra), installTime)); err == nil {
+				t.Fatal("unsafe package installed")
+			}
+			if names := remaining(t, home); len(names) != 0 {
+				t.Fatalf("left releases %v", names)
+			}
+			if entries, _ := os.ReadDir(filepath.Join(Root(home), "releases")); len(entries) != 0 {
+				t.Fatalf("left stage %v", entries)
+			}
+		})
+	}
+	t.Run("beneath a link", func(t *testing.T) {
+		file := bundle(t, entry{name: "resources/l", link: "daemon", typ: tar.TypeSymlink}, entry{name: "resources/l/x", typ: tar.TypeReg})
+		if _, err := Install(context.Background(), options(t, t.TempDir(), file, installTime)); err == nil || !strings.Contains(err.Error(), "beneath a link") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("inside link", func(t *testing.T) {
+		file := bundle(t, entry{name: "resources/tmux/bin/t", link: "../../daemon/ao", typ: tar.TypeSymlink})
+		if _, err := Install(context.Background(), options(t, t.TempDir(), file, installTime)); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestInstallRefusesIncompleteOrBrokenPackage(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	_ = tw.WriteHeader(&tar.Header{Name: "resources/", Typeflag: tar.TypeDir, Mode: 0o755})
+	_ = tw.Close()
+	_ = gz.Close()
+	file := filepath.Join(t.TempDir(), "empty.tar.gz")
+	if err := os.WriteFile(file, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install(context.Background(), options(t, t.TempDir(), file, installTime)); err == nil || !strings.Contains(err.Error(), "incomplete") {
+		t.Fatalf("err = %v", err)
+	}
+
+	opts := options(t, t.TempDir(), bundle(t), installTime)
+	opts.Run = func(context.Context, string, ...string) (string, error) { return "", errors.New("exec format error") }
+	if _, err := Install(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "does not run") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(Root(opts.Home), "current")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a package that does not run became current")
+	}
+}
+
+func TestInstallLeavesForeignLauncherAndReplacesOwnLink(t *testing.T) {
+	home := t.TempDir()
+	opts := options(t, home, bundle(t), installTime)
+	if err := os.MkdirAll(opts.BinDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(opts.BinDir, "ao")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\necho mine\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Install(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.LauncherSkipped != launcher || res.Launcher != "" {
+		t.Fatalf("result = %+v", res)
+	}
+	if data, _ := os.ReadFile(launcher); string(data) != "#!/bin/sh\necho mine\n" {
+		t.Fatalf("foreign launcher changed: %q", data)
+	}
+
+	if err := os.Remove(launcher); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(Root(home), "current", "resources", "daemon", "ao"), launcher); err != nil {
+		t.Fatal(err)
+	}
+	opts.Now = func() time.Time { return installTime.Add(time.Minute) }
+	if res, err = Install(context.Background(), opts); err != nil || res.Launcher != launcher {
+		t.Fatalf("result = %+v, err = %v", res, err)
+	}
+	if info, _ := os.Lstat(launcher); info.Mode()&os.ModeSymlink != 0 {
+		t.Fatal("the old symlink launcher was not replaced by the script")
+	}
+}
+
+func TestInstallRestoresCurrentWhenLauncherFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores folder permissions")
+	}
+	home := t.TempDir()
+	old := release(t, home, "20261201000000-1")
+	if err := os.MkdirAll(Root(home), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(old, filepath.Join(Root(home), "current")); err != nil {
+		t.Fatal(err)
+	}
+	opts := options(t, home, bundle(t), installTime)
+	if err := os.MkdirAll(opts.BinDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(opts.BinDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(opts.BinDir, 0o755) })
+	if _, err := Install(context.Background(), opts); err == nil {
+		t.Fatal("install with an unwritable launcher folder succeeded")
+	}
+	if current, _ := os.Readlink(filepath.Join(Root(home), "current")); current != old {
+		t.Fatalf("current = %q, want %q", current, old)
+	}
+	if names := remaining(t, home); !slices.Equal(names, []string{"20261201000000-1"}) {
+		t.Fatalf("releases = %v", names)
+	}
+}
+
+func TestInstallRefusesNonLinkCurrent(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(Root(home), "current"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install(context.Background(), options(t, home, bundle(t), installTime)); err == nil {
+		t.Fatal("replaced a current folder")
+	}
+}
+
+func TestInstallPrunesOnlyUnusedReleases(t *testing.T) {
+	names := []string{"20261201000000-1", "20261202000000-1", "20261203000000-1", "20261204000000-1", "20261205000000-1"}
+	for name, tc := range map[string]struct {
+		daemon func(home string) Daemon
+		keep   []string
+	}{
+		"no daemon": {
+			daemon: func(string) Daemon { return Daemon{} },
+			keep:   []string{names[4]},
+		},
+		"daemon names its release": {
+			daemon: func(home string) Daemon {
+				return Daemon{Exe: filepath.Join(Root(home), "releases", names[1], "resources", "daemon", "ao")}
+			},
+			keep: []string{names[1], names[4]},
+		},
+		"daemon through current started before two installs": {
+			daemon: func(home string) Daemon {
+				return Daemon{
+					Exe:       filepath.Join(Root(home), "current", "resources", "daemon", "ao"),
+					StartedAt: time.Date(2026, 12, 2, 12, 0, 0, 0, time.Local),
+				}
+			},
+			keep: []string{names[1], names[4]},
+		},
+		"daemon from another install": {
+			daemon: func(string) Daemon { return Daemon{Exe: "/Applications/Orchestrator.app/Contents/Resources/daemon/ao"} },
+			keep:   []string{names[4]},
+		},
+		"unknown daemon": {
+			daemon: func(string) Daemon { return Daemon{Unknown: true} },
+			keep:   names,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home := t.TempDir()
+			for _, n := range names {
+				release(t, home, n)
+			}
+			if err := os.Symlink(filepath.Join(Root(home), "releases", names[4]), filepath.Join(Root(home), "current")); err != nil {
+				t.Fatal(err)
+			}
+			opts := options(t, home, bundle(t), installTime)
+			opts.Daemon = tc.daemon(home)
+			res, err := Install(context.Background(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := append(slices.Clone(tc.keep), "20261207100000-7")
+			if got := remaining(t, home); !slices.Equal(got, want) {
+				t.Fatalf("releases = %v, want %v", got, want)
+			}
+			if res.PruneSkipped != opts.Daemon.Unknown {
+				t.Fatalf("PruneSkipped = %v", res.PruneSkipped)
+			}
+		})
+	}
+}
+
+func TestInstallKeepsServiceReleasesAndNewerReleases(t *testing.T) {
+	home := t.TempDir()
+	service := release(t, home, "20261201000000-1")
+	release(t, home, "20261202000000-1")
+	release(t, home, "20261208000000-1")
+	unit := filepath.Join(home, ".config", "systemd", "user", "agent-orchestrator-serve.service")
+	if err := os.MkdirAll(filepath.Dir(unit), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unit, []byte("ExecStart="+service+"/resources/daemon/ao serve --foreground\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install(context.Background(), options(t, home, bundle(t), installTime)); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"20261201000000-1", "20261207100000-7", "20261208000000-1"}
+	if got := remaining(t, home); !slices.Equal(got, want) {
+		t.Fatalf("releases = %v, want %v", got, want)
+	}
+}
+
+func TestLinkStaysInside(t *testing.T) {
+	for _, tc := range []struct {
+		name, target string
+		ok           bool
+	}{
+		{"resources/a", "b", true},
+		{"resources/a/l", "../b/c", true},
+		{"resources/a/l", "./x", true},
+		{"resources/l", "..", false},
+		{"resources/a/l", "x/../../..", false},
+		{"resources/a/l", "/abs", false},
+		{"resources/a/l", "", false},
+	} {
+		if got := linkStaysInside(tc.name, tc.target); got != tc.ok {
+			t.Errorf("linkStaysInside(%q, %q) = %v, want %v", tc.name, tc.target, got, tc.ok)
+		}
+	}
+}

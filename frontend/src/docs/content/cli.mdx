@@ -143,6 +143,16 @@ The service runs `ao serve --foreground` with the `PATH`, `AO_DATA_DIR`, `AO_RUN
 
 `install` accepts `--port`, `--no-wait`, `--timeout`, and `--json`; `status` and `uninstall` accept `--json`. On Linux, a user service starts when you log in and stops when you log out unless lingering is on; `install` and `status` report it (`"linger"` in `--json`) with the command to turn it on, `loginctl enable-linger <user>`. On a headless server, turn it on so the service runs from boot. `journalctl --user -u agent-orchestrator-serve` shows early `ao serve` failures for the default service; for a custom `AO_DATA_DIR` or `AO_RUN_FILE`, use the name `ao service status` prints.
 
+### `ao self-install`
+
+Installs a downloaded headless package (`ao-host-<os>-<arch>.tar.gz`) on macOS or Linux, with no `sudo`:
+
+```bash
+ao self-install ao-host-linux-x64.tar.gz --sha256 <hex>
+```
+
+It refuses a package whose SHA-256 differs from `--sha256`, that holds anything outside `resources/` or a link that points out of it, or whose `ao`, Node, or tmux does not run on this machine. It then unpacks the package as a new release in `~/.ao/host/releases`, switches `~/.ao/host/current` to it, and writes `~/.local/bin/ao` (or `$AO_INSTALL_BIN_DIR/ao`), a small script that runs `~/.ao/host/current/resources/daemon/ao`. An `ao` there that an Orchestrator installer did not write is left unchanged. If writing it fails, `current` goes back to the previous release. Older releases are removed, except the previous one, the one the running daemon uses, and any that an `ao service` or self-hosted service names. When it cannot tell which release the running daemon uses, it keeps them all. A running daemon keeps its version until you restart it.
+
 ### `ao setup`
 
 Takes Orchestrator from installed to ready for a task in one command. It is built for coding agents asked to "set up Orchestrator", and works the same from a terminal.
