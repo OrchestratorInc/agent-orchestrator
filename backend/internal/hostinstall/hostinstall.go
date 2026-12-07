@@ -304,16 +304,22 @@ func Adopt(ctx context.Context, home, exe, version string, mapped func(context.C
 	if rec, err = ReadRecord(home); err != nil {
 		return Result{}, err
 	}
-	var launchers []string
-	var errs []error
-	var restores []func() error
+	var existing []string
 	for _, launcher := range appendNew(rec.Launchers, filepath.Join(home, ".local", "bin", "ao")) {
-		if _, err := os.Lstat(launcher); errors.Is(err, os.ErrNotExist) {
-			continue
-		} else if err != nil {
+		if _, err := os.Lstat(launcher); err == nil {
+			existing = append(existing, launcher)
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return Result{}, err
 		}
+	}
+	var launchers, foreign []string
+	var errs []error
+	var restores []func() error
+	for _, launcher := range existing {
 		if !ownedLauncher(launcher, exe, root) {
+			if resolved, err := filepath.EvalSymlinks(launcher); err == nil {
+				foreign = append(foreign, resolved)
+			}
 			continue
 		}
 		launchers = append(launchers, launcher)
@@ -332,7 +338,10 @@ func Adopt(ctx context.Context, home, exe, version string, mapped func(context.C
 	}
 	result := Result{Version: version, AppAO: exe}
 	if hostInstalled {
-		result.Removed, err = prune(ctx, home, map[string]bool{}, "", mapped)
+		result.Removed, err = prune(ctx, home, map[string]bool{}, "", func(ctx context.Context) ([]string, error) {
+			files, err := mapped(ctx)
+			return append(files, foreign...), err
+		})
 		result.PruneSkipped = err != nil
 		errs = append(errs, err)
 		currentLink := filepath.Join(root, "current")
@@ -697,7 +706,10 @@ func serviceReleases(home, root string, names []string, current string) []string
 		if err != nil {
 			continue
 		}
-		text := html.UnescapeString(string(data))
+		text := string(data)
+		if strings.HasSuffix(file, ".plist") {
+			text = html.UnescapeString(text)
+		}
 		for _, name := range names {
 			if strings.Contains(text, "/releases/"+name+"/") {
 				pinned = append(pinned, name)

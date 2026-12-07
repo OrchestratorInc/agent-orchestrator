@@ -676,23 +676,60 @@ func TestAdoptRestoresLaunchersWhenRecordFails(t *testing.T) {
 }
 
 func TestAdoptKeepsReleasesAServiceOrLauncherUses(t *testing.T) {
-	home := filepath.Join(t.TempDir(), "a&b")
+	for _, tc := range []struct{ dir, service, text string }{
+		{"a&b", "Library/LaunchAgents/dev.aoagents.self-hosted.plist", "<string>%s</string>"},
+		{"a&amp;b", ".config/systemd/user/ao-self-hosted.service", "ExecStart=%s\n"},
+	} {
+		home := filepath.Join(t.TempDir(), tc.dir)
+		opts := options(t, home, bundle(t), installTime)
+		if _, err := Install(context.Background(), opts); err != nil {
+			t.Fatal(err)
+		}
+		service := filepath.Join(home, tc.service)
+		if err := os.MkdirAll(filepath.Dir(service), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runner := filepath.Join(Root(home), "run-daemon.sh")
+		if strings.HasSuffix(service, ".plist") {
+			runner = strings.ReplaceAll(runner, "&", "&amp;")
+		}
+		if err := os.WriteFile(service, []byte(fmt.Sprintf(tc.text, runner)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Adopt(context.Background(), home, appAO(t), "2.0.0", func(context.Context) ([]string, error) { return nil, nil }); err != nil {
+			t.Fatal(err)
+		}
+		if got := remaining(t, home); len(got) != 1 {
+			t.Fatalf("%s: removed the release a service runs: %v", tc.service, got)
+		}
+	}
+
+	home := t.TempDir()
 	opts := options(t, home, bundle(t), installTime)
+	first, err := Install(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.Now = func() time.Time { return installTime.Add(time.Minute) }
 	if _, err := Install(context.Background(), opts); err != nil {
 		t.Fatal(err)
 	}
-	plist := filepath.Join(home, "Library", "LaunchAgents", "dev.aoagents.self-hosted.plist")
-	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
+	launcher := filepath.Join(opts.BinDir, "ao")
+	pinned := filepath.Join(first.Release, "resources", "daemon", "ao")
+	if err := os.Remove(launcher); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(plist, []byte("<string>"+strings.ReplaceAll(filepath.Join(Root(home), "run-daemon.sh"), "&", "&amp;")+"</string>"), 0o644); err != nil {
+	if err := os.Symlink(pinned, launcher); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Adopt(context.Background(), home, appAO(t), "2.0.0", func(context.Context) ([]string, error) { return nil, nil }); err != nil {
 		t.Fatal(err)
 	}
-	if got := remaining(t, home); len(got) != 1 {
-		t.Fatalf("removed the release a service runs: %v", got)
+	if target, _ := os.Readlink(launcher); target != pinned {
+		t.Fatalf("launcher = %q", target)
+	}
+	if got := remaining(t, home); !slices.Equal(got, []string{filepath.Base(first.Release)}) {
+		t.Fatalf("removed the release a user's link runs: %v", got)
 	}
 }
 
