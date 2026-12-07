@@ -5410,8 +5410,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Service Unavailable
-      summary: Run one Cua Driver tool, here or on the computer chosen under Run computer
-        use on; screenshots are saved to files and returned as paths
+      summary: Run one Cua Driver tool, here or on the computer computer use runs
+        on; screenshots are saved to files and returned as paths
       tags:
       - computer-use
   /api/v1/computer-use/daemon/start:
@@ -26276,8 +26276,8 @@ components:
           type: string
         target:
           description: 'Where the calling session was told computer use runs: "local"
-            or the remote host ID chosen under Run computer use on. When it no longer
-            matches, the call is refused. Empty skips the check.'
+            or the remote host ID it runs on. When it no longer matches, the call
+            is refused. Empty skips the check.'
           type: string
         tool:
           description: Driver tool name, e.g. list_windows or get_window_state.
@@ -26431,9 +26431,9 @@ components:
       properties:
         target:
           description: 'Where the session''s computer-use calls run: "local" or the
-            remote host ID. A session that started before "Run computer use on" changed
-            keeps its own, unless the user moved it from its panel. Absent when the
-            daemon has not seen the session start or call since it started.'
+            remote host ID. A session that started before computer use moved keeps
+            its own, unless the user moved it from its panel. Absent when the daemon
+            has not seen the session start or call since it started.'
           type: string
       type: object
     ComputerUseStatus:
@@ -26496,8 +26496,8 @@ components:
         ok:
           type: boolean
         ranOn:
-          description: The other computer the call ran on, chosen under Run computer
-            use on; absent when it ran on this computer.
+          description: The other computer the call ran on; absent when it ran on this
+            computer.
           type: string
         screenshots:
           description: Screenshot file names, served by GET /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}.

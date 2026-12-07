@@ -82,7 +82,7 @@ type CallRequest struct {
 	// session the call runs in; empty uses a shared folder and session.
 	SessionID string `json:"sessionId,omitempty" description:"AO session the call is made for. Screenshots are saved under it, and calls for the same AO session share one Cua Driver session unless arguments.session names another."`
 	// Target is where the calling session was told computer use runs.
-	Target string `json:"target,omitempty" description:"Where the calling session was told computer use runs: \"local\" or the remote host ID chosen under Run computer use on. When it no longer matches, the call is refused. Empty skips the check."`
+	Target string `json:"target,omitempty" description:"Where the calling session was told computer use runs: \"local\" or the remote host ID it runs on. When it no longer matches, the call is refused. Empty skips the check."`
 }
 
 // LocalTarget is CallRequest.Target for computer use on this computer.
@@ -368,7 +368,7 @@ func (s *Service) Doctor(ctx context.Context) (string, error) {
 }
 
 // Call runs one driver tool and returns its output with images saved to
-// files. With "Run computer use on" set to another computer, the call runs
+// files. With computer use running on another computer, the call runs
 // there instead (remote.go). A stopped service is started once and the call
 // retried.
 func (s *Service) Call(ctx context.Context, request CallRequest) (CallResult, error) {

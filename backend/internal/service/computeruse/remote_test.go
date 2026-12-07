@@ -941,3 +941,18 @@ func TestRemoteStoreLoadReturnsACopy(t *testing.T) {
 		t.Fatalf("cache changed through a loaded copy: %+v, target %+v", again.Adopted, again.Target)
 	}
 }
+
+func TestRemoteRefusalsPointAtTheMacsRow(t *testing.T) {
+	target := RemoteTarget{HostID: "h_pro", Label: "MacBook Pro"}
+	cases := map[string]error{
+		"unauthorized":    remoteFailure(target, http.StatusUnauthorized, nil),
+		"device required": remoteFailure(target, http.StatusForbidden, []byte(`{"code":"COMPUTER_USE_REMOTE_DEVICE_REQUIRED"}`)),
+		"host changed":    remoteFailure(target, http.StatusMisdirectedRequest, nil),
+	}
+	for name, err := range cases {
+		message := err.Error()
+		if strings.Contains(message, "Run computer use on") || !strings.Contains(message, "On MacBook Pro, turn on this computer's row in Settings > Computer use agents > Other computers.") {
+			t.Errorf("%s: %q", name, message)
+		}
+	}
+}

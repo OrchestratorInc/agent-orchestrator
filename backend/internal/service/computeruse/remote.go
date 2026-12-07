@@ -929,7 +929,7 @@ func (s *Service) remoteRequest(ctx context.Context, target RemoteTarget, creden
 	response, err := s.remoteClientFor(target).Do(request)
 	if err != nil {
 		if errors.Is(err, errRemoteHostMismatch) {
-			return apierr.Conflict("COMPUTER_USE_REMOTE_HOST_CHANGED", fmt.Sprintf("Another computer now answers at %s's address, so this computer did not send it anything. Choose it again under \"Run computer use on\" in Settings > Computer use agents.", target.Label), nil)
+			return apierr.Conflict("COMPUTER_USE_REMOTE_HOST_CHANGED", fmt.Sprintf("Another computer now answers at %s's address, so this computer did not send it anything. On %s, turn on this computer's row in Settings > Computer use agents > Other computers.", target.Label, target.Label), nil)
 		}
 		if ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return apierr.Unavailable("COMPUTER_USE_REMOTE_TIMEOUT", fmt.Sprintf("%s did not answer the computer-use call in time.", target.Label))
@@ -964,15 +964,15 @@ func remoteFailure(target RemoteTarget, status int, data []byte) error {
 	_ = json.Unmarshal(data, &envelope)
 	switch {
 	case status == http.StatusUnauthorized:
-		return apierr.Conflict("COMPUTER_USE_REMOTE_UNAUTHORIZED", fmt.Sprintf("%s refused this computer's credential. Choose it again under \"Run computer use on\" in Settings > Computer use agents.", target.Label), nil)
+		return apierr.Conflict("COMPUTER_USE_REMOTE_UNAUTHORIZED", fmt.Sprintf("%s refused this computer's credential. On %s, turn on this computer's row in Settings > Computer use agents > Other computers.", target.Label, target.Label), nil)
 	case status == http.StatusNotFound && envelope.Code != "" && strings.HasPrefix(envelope.Code, "COMPUTER_USE_"):
 		// A real computer-use answer, not a missing route.
 	case status == http.StatusNotFound || status == http.StatusMethodNotAllowed:
 		return apierr.Conflict("COMPUTER_USE_REMOTE_UNSUPPORTED", fmt.Sprintf("%s does not offer computer use to other computers. Update Orchestrator there.", target.Label), nil)
 	case envelope.Code == "COMPUTER_USE_REMOTE_DEVICE_REQUIRED":
-		return apierr.Forbidden(envelope.Code, fmt.Sprintf("%s accepts computer use only from computers paired with it as a device, and this computer reaches it with its pairing password or through your account. Run ao remote-host pair on %s for a one-time pairing code, connect to it again under Remote hosts with that code, then choose it again under \"Run computer use on\" in Settings > Computer use agents.", target.Label, target.Label))
+		return apierr.Forbidden(envelope.Code, fmt.Sprintf("%s accepts computer use only from computers paired with it as a device, and this computer reaches it with its pairing password or through your account. On %s, turn on this computer's row in Settings > Computer use agents > Other computers.", target.Label, target.Label))
 	case status == http.StatusMisdirectedRequest || envelope.Code == "HOST_ID_MISMATCH":
-		return apierr.Conflict("COMPUTER_USE_REMOTE_HOST_CHANGED", fmt.Sprintf("Another computer now answers at %s's address. Choose it again under \"Run computer use on\" in Settings > Computer use agents.", target.Label), nil)
+		return apierr.Conflict("COMPUTER_USE_REMOTE_HOST_CHANGED", fmt.Sprintf("Another computer now answers at %s's address. On %s, turn on this computer's row in Settings > Computer use agents > Other computers.", target.Label, target.Label), nil)
 	}
 	code := envelope.Code
 	if code == "" {

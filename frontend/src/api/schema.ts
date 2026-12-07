@@ -1885,7 +1885,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run one Cua Driver tool, here or on the computer chosen under Run computer use on; screenshots are saved to files and returned as paths */
+        /** Run one Cua Driver tool, here or on the computer computer use runs on; screenshots are saved to files and returned as paths */
         post: operations["callComputerUseTool"];
         delete?: never;
         options?: never;
@@ -8948,7 +8948,7 @@ export interface components {
             };
             /** @description AO session the call is made for. Screenshots are saved under it, and calls for the same AO session share one Cua Driver session unless arguments.session names another. */
             sessionId?: string;
-            /** @description Where the calling session was told computer use runs: "local" or the remote host ID chosen under Run computer use on. When it no longer matches, the call is refused. Empty skips the check. */
+            /** @description Where the calling session was told computer use runs: "local" or the remote host ID it runs on. When it no longer matches, the call is refused. Empty skips the check. */
             target?: string;
             /** @description Driver tool name, e.g. list_windows or get_window_state. */
             tool: string;
@@ -9026,7 +9026,7 @@ export interface components {
             url: string;
         };
         ComputerUseSessionTargetResponse: {
-            /** @description Where the session's computer-use calls run: "local" or the remote host ID. A session that started before "Run computer use on" changed keeps its own, unless the user moved it from its panel. Absent when the daemon has not seen the session start or call since it started. */
+            /** @description Where the session's computer-use calls run: "local" or the remote host ID. A session that started before computer use moved keeps its own, unless the user moved it from its panel. Absent when the daemon has not seen the session start or call since it started. */
             target?: string;
         };
         ComputerUseStatus: {
@@ -9062,7 +9062,7 @@ export interface components {
             error?: string;
             id: string;
             ok: boolean;
-            /** @description The other computer the call ran on, chosen under Run computer use on; absent when it ran on this computer. */
+            /** @description The other computer the call ran on; absent when it ran on this computer. */
             ranOn?: string;
             /** @description Screenshot file names, served by GET /api/v1/computer-use/sessions/{sessionId}/screenshots/{name}. */
             screenshots: string[];

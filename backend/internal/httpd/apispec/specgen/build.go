@@ -1447,7 +1447,7 @@ func computerUseOperations() []operation {
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/computer-use/call", id: "callComputerUseTool", tag: "computer-use",
-			summary: "Run one Cua Driver tool, here or on the computer chosen under Run computer use on; screenshots are saved to files and returned as paths",
+			summary: "Run one Cua Driver tool, here or on the computer computer use runs on; screenshots are saved to files and returned as paths",
 			reqBody: controllers.ComputerUseCallRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.ComputerUseCallResponse{}},

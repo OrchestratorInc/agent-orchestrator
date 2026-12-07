@@ -291,7 +291,7 @@ func (c *ComputerUseController) timeline(w http.ResponseWriter, r *http.Request)
 }
 
 // sessionTarget reports where one session's computer-use calls run, which
-// can differ from "Run computer use on" for a session that started earlier.
+// can differ from where computer use runs now for a session that started earlier.
 func (c *ComputerUseController) sessionTarget(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, "GET", "/api/v1/computer-use/sessions/{sessionId}/target")
