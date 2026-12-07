@@ -220,7 +220,6 @@ import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
-import { isShellSweeping, onShellSweepEnd } from "../../lib/shell-sweep";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import type { ComposerPromptSuggestion } from "./ComposerEditor";
@@ -4640,22 +4639,13 @@ export function Timeline({
 		setCrowded(crowdsText());
 		const node = scroller.current;
 		if (!minimapEnabled || !node || typeof ResizeObserver === "undefined") return;
-		let cancelSweepEnd: (() => void) | undefined;
 		const syncCrowded = () => {
 			const crowded = crowdsText();
 			if (crowded !== minimapCrowdedRef.current) setCrowded(crowded);
 		};
-		const observer = new ResizeObserver(() => {
-			if (isShellSweeping()) {
-				cancelSweepEnd?.();
-				cancelSweepEnd = onShellSweepEnd(syncCrowded);
-				return;
-			}
-			syncCrowded();
-		});
+		const observer = new ResizeObserver(syncCrowded);
 		observer.observe(node);
 		return () => {
-			cancelSweepEnd?.();
 			observer.disconnect();
 		};
 	}, [minimapEnabled, minimapSide]);
@@ -6117,7 +6107,6 @@ export function Timeline({
 		hiddenAway.current = false;
 		syncScrollLayout();
 		if (typeof ResizeObserver === "undefined") return;
-		let cancelSweepEnd: (() => void) | undefined;
 		const runResize = () => {
 			const node = scroller.current;
 			if (node && notRendered(node)) {
@@ -6136,18 +6125,10 @@ export function Timeline({
 			onContentResize.current();
 			loadOlderToFill();
 		};
-		const observer = new ResizeObserver(() => {
-			if (isShellSweeping()) {
-				cancelSweepEnd?.();
-				cancelSweepEnd = onShellSweepEnd(runResize);
-				return;
-			}
-			runResize();
-		});
+		const observer = new ResizeObserver(runResize);
 		if (scroller.current) observer.observe(scroller.current);
 		if (scrollContent.current) observer.observe(scrollContent.current, { box: "border-box" });
 		return () => {
-			cancelSweepEnd?.();
 			observer.disconnect();
 		};
 	}, [groups.length, captureViewportResize, virtualizer, loadOlderToFill]);
@@ -9547,20 +9528,11 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 			onRoom((leadBox?.offsetHeight ?? 0) + heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghostHeight);
 		};
 		measure();
-		let cancelSweepEnd: (() => void) | undefined;
-		const observer = new ResizeObserver(() => {
-			if (isShellSweeping()) {
-				cancelSweepEnd?.();
-				cancelSweepEnd = onShellSweepEnd(measure);
-				return;
-			}
-			measure();
-		});
+		const observer = new ResizeObserver(measure);
 		observer.observe(heading);
 		if (ghost) observer.observe(ghost);
 		if (leadBox) observer.observe(leadBox);
 		return () => {
-			cancelSweepEnd?.();
 			observer.disconnect();
 		};
 	}, [hasLead, onRoom, showPrompts]);

@@ -292,11 +292,12 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const [selectedValue, setSelectedValue] = useState("");
 	const [error, setError] = useState<string | null>(null);
 	const [pendingId, setPendingId] = useState<string | null>(null);
-	const [reviewStatesSnapshot, setReviewStatesSnapshot] = useState<Readonly<Record<string, PRReviewState[]>>>();
+	const [reviewStatesSnapshot, setReviewStatesSnapshot] = useState<Readonly<Record<string, PRReviewState[]>>>(EMPTY_REVIEW_STATES);
 	const [reviewActionsReady, setReviewActionsReady] = useState(false);
-	const [createProjectFlowMounted, setCreateProjectFlowMounted] = useState(false);
+	const [createProjectFlowStatus, setCreateProjectFlowStatus] = useState<"idle" | "opening" | "open">("idle");
 	const [createProjectFlowOpenSignal, setCreateProjectFlowOpenSignal] = useState(0);
 	const [createProjectFlowPendingOpen, setCreateProjectFlowPendingOpen] = useState(false);
+	const createProjectFlowMounted = createProjectFlowStatus !== "idle";
 	// The action that holds the palette, so a finished older one can't release a
 	// newer one that is still running.
 	const pendingRef = useRef<symbol | null>(null);
@@ -921,9 +922,15 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	}, [createProjectFlowMounted, createProjectFlowPendingOpen]);
 	const openNewProject = useCallback(() => {
 		closePalette();
-		setCreateProjectFlowMounted(true);
+		setCreateProjectFlowStatus("opening");
 		setCreateProjectFlowPendingOpen(true);
 	}, [closePalette]);
+	const handleCreateProjectFlowActiveChange = useCallback((active: boolean) => {
+		setCreateProjectFlowStatus((current) => {
+			if (active) return "open";
+			return current === "open" ? "idle" : current;
+		});
+	}, []);
 	const openExistingProject = useCallback(
 		(path: string) => {
 			const workspace = workspaces.find((candidate) => candidate.path === path);
@@ -1328,7 +1335,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 		[markCommandPick, runAction],
 	);
 
-	const hasChildModalOpen = createProjectFlowMounted || archiveTarget !== null || removeTarget !== null;
+	const hasChildModalOpen = createProjectFlowStatus !== "idle" || archiveTarget !== null || removeTarget !== null;
 	useEffect(() => {
 		onKeepMountedChange(hasChildModalOpen);
 		return () => onKeepMountedChange(false);
@@ -1654,6 +1661,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 				<CreateProjectFlow
 					mode="choose"
 					openSignal={createProjectFlowOpenSignal}
+					onActiveChange={handleCreateProjectFlowActiveChange}
 					onCloneProject={cloneProject}
 					onCreateProject={createProject}
 					onCreateStandaloneAgent={() => useUiStore.getState().requestNewTask(STANDALONE_WORKSPACE_ID)}

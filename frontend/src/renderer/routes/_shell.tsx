@@ -6,11 +6,8 @@ import { AppBrowserLinkContext } from "../components/AppLink";
 import { useSessionBrowserLink } from "../hooks/useSessionBrowserLink";
 import { CatchBoundary, createFileRoute, Outlet, useMatch, useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import { isCancelledError, useQueryClient } from "@tanstack/react-query";
-import { lazy, memo, Suspense, type ComponentProps, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, type ComponentProps, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderPlus } from "@/components/app-icons";
-import { useReducedMotion } from "motion/react";
-import { SHELL_SPRING, stepSpring, type SpringState } from "../lib/motion";
-import { SHELL_PANEL_SPRING } from "../lib/motion-spring";
 import { useTranslation } from "react-i18next";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
 import { CommandPalette } from "../components/CommandPalette";
@@ -497,7 +494,6 @@ function ShellLayout() {
 	const workspaceStartupBaselineRef = useRef(0);
 	const sidebarDragStripRef = useRef<HTMLDivElement>(null);
 	const centerPaneRef = useRef<HTMLDivElement>(null);
-	const prefersReducedMotion = useReducedMotion();
 	const resolvedTheme = useUiStore((state) => state.resolvedTheme);
 	const themeStyle = useUiStore((state) => state.themeStyle);
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
@@ -1814,8 +1810,6 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<ShellSidebarFrame
 					isStartupLoading={isStartupLoading}
 					isFullScreen={isFullScreen}
-					prefersReducedMotion={prefersReducedMotion}
-					newDesktopUi={newDesktopUi}
 					trafficLightBand={trafficLightBand}
 					trafficLightDragActive={trafficLightDragActive}
 					sidebarDragStripRef={sidebarDragStripRef}
@@ -1924,8 +1918,6 @@ const SIDEBAR_PROVIDER_STYLE = {
 function ShellSidebarFrame({
 	isStartupLoading,
 	isFullScreen,
-	prefersReducedMotion,
-	newDesktopUi,
 	trafficLightBand,
 	trafficLightDragActive,
 	sidebarDragStripRef,
@@ -1937,8 +1929,6 @@ function ShellSidebarFrame({
 }: {
 	isStartupLoading: boolean;
 	isFullScreen: boolean;
-	prefersReducedMotion: boolean | null;
-	newDesktopUi: boolean;
 	trafficLightBand: boolean;
 	trafficLightDragActive: boolean;
 	sidebarDragStripRef: React.RefObject<HTMLDivElement | null>;
@@ -1951,53 +1941,6 @@ function ShellSidebarFrame({
 	const isSidebarOpen = useUiStore(sidebarIsVisible);
 	const sidebarHasLayout = useUiStore(sidebarOccupiesLayout);
 	const [sidebarWidthPx, setSidebarWidthPx] = useState<number | null>(null);
-	const topStripFillRef = useRef<HTMLDivElement>(null);
-	const topStripSpringRef = useRef<SpringState | null>(null);
-	const prevSidebarHasLayoutRef = useRef(sidebarHasLayout);
-	useLayoutEffect(() => {
-		const prev = prevSidebarHasLayoutRef.current;
-		prevSidebarHasLayoutRef.current = sidebarHasLayout;
-		const el = topStripFillRef.current;
-		if (!el) return;
-		const settledTransform = sidebarHasLayout ? "translate3d(0%, 0, 0)" : "translate3d(-100%, 0, 0)";
-		if (prefersReducedMotion || prev === sidebarHasLayout) {
-			topStripSpringRef.current = null;
-			el.style.transform = settledTransform;
-			return;
-		}
-		const SPAN = 200;
-		const target = sidebarHasLayout ? 0 : -SPAN;
-		if (!topStripSpringRef.current) {
-			topStripSpringRef.current = { x: sidebarHasLayout ? -SPAN : 0, v: 0 };
-		}
-		const spring = topStripSpringRef.current;
-		const springConfig = newDesktopUi ? SHELL_SPRING : SHELL_PANEL_SPRING;
-		let lastPct = "";
-		const applyFrame = () => {
-			const pct = Math.max(-100, Math.min(0, Math.round((spring.x / SPAN) * 1000) / 10)).toString();
-			if (pct !== lastPct) {
-				el.style.transform = `translate3d(${pct}%, 0, 0)`;
-				lastPct = pct;
-			}
-		};
-		applyFrame();
-		let frame = 0;
-		let last: number | null = null;
-		const tick = (now: number) => {
-			const dt = last === null ? 1 / 60 : (now - last) / 1000;
-			last = now;
-			const landed = stepSpring(spring, target, dt, springConfig);
-			if (landed) {
-				topStripSpringRef.current = null;
-				el.style.transform = settledTransform;
-				return;
-			}
-			applyFrame();
-			frame = window.requestAnimationFrame(tick);
-		};
-		frame = window.requestAnimationFrame(tick);
-		return () => window.cancelAnimationFrame(frame);
-	}, [newDesktopUi, prefersReducedMotion, sidebarHasLayout]);
 	useEffect(() => {
 		if (!isMac || !sidebarHasLayout || isStartupLoading) return;
 		let observer: ResizeObserver | undefined;
@@ -2050,9 +1993,11 @@ function ShellSidebarFrame({
 					}}
 				>
 					<div
-						className="pointer-events-none absolute inset-y-0 left-0 w-(--ao-sidebar-w,var(--size-sidebar-default)) bg-sidebar will-change-transform"
-						ref={topStripFillRef}
-						style={sidebarWidthPx ? { width: sidebarWidthPx } : undefined}
+						className="pointer-events-none absolute inset-y-0 left-0 w-(--ao-sidebar-w,var(--size-sidebar-default)) bg-sidebar"
+						style={{
+							...(sidebarWidthPx ? { width: sidebarWidthPx } : null),
+							transform: sidebarHasLayout ? "translate3d(0%, 0, 0)" : "translate3d(-100%, 0, 0)",
+						}}
 					/>
 				</div>
 			) : null}

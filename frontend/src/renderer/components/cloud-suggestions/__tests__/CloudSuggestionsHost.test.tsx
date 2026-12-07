@@ -1,20 +1,35 @@
 import { act, waitFor } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../../../types/workspace";
 
-const env = vi.hoisted(() => ({
-	cloudEnabled: true,
-	status: "authenticated" as "authenticated" | "unauthenticated",
-	lidOn: false,
-	hostId: undefined as string | undefined,
-	memory: 90,
-	suggestionsEnabled: true,
-	/** A control plane that predates offering.cloudSuggestions. */
-	legacyOffering: false,
-	requests: [] as { id: string; sessionId: string; reason: string; workers: number; requestedAt: string }[],
-}));
+const env = vi.hoisted(() => {
+	const listeners = new Set<() => void>();
+	const state = {
+		cloudEnabled: true,
+		status: "authenticated" as "authenticated" | "unauthenticated",
+		lidOn: false,
+		hostId: undefined as string | undefined,
+		memory: 90,
+		suggestionsEnabled: true,
+		/** A control plane that predates offering.cloudSuggestions. */
+		legacyOffering: false,
+		requests: [] as { id: string; sessionId: string; reason: string; workers: number; requestedAt: string }[],
+		subscribe: (listener: () => void) => {
+			listeners.add(listener);
+			return () => { listeners.delete(listener); };
+		},
+		setStatus: (status: "authenticated" | "unauthenticated") => {
+			state.status = status;
+			for (const listener of [...listeners]) listener();
+		},
+	};
+	return state;
+});
 vi.mock("../../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: env.cloudEnabled, localEnabled: true, client: "", loading: false }) }));
-vi.mock("../../../lib/cloud-session", () => ({ useCloudSession: () => ({ status: env.status }) }));
+vi.mock("../../../lib/cloud-session", () => ({
+	useCloudSession: () => ({ status: useSyncExternalStore(env.subscribe, () => env.status) }),
+}));
 // Signed out there is no account, so the suggestion history switches scope on sign-in, as in the app.
 vi.mock("../../../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: {}, ready: true, baseUrl: "https://cp.test", userId: env.status === "authenticated" ? "u1" : "" }) }));
 vi.mock("../../../hooks/useCloudOffering", () => ({
@@ -145,11 +160,10 @@ describe("CloudSuggestionsHost", () => {
 
 	it("continues a card's accepted suggestion into the batch move once sign-in lands", async () => {
 		env.status = "unauthenticated";
-		const { rerender } = renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
 		const suggestion = { ruleId: "plan_workers_strain", surface: "orchestrator_chat" as const, priority: 50, subjectSessionId: "o1", projectId: "p1", targetSessionIds: ["w1", "w2", "w3"], workers: 3, reason: {} };
 		act(() => useCloudSuggestionsStore.getState().setSigningIn({ key: "plan_workers_strain:o1:", surface: "orchestrator_chat", startedAt: Date.now(), sessionIds: suggestion.targetSessionIds, suggestion }));
-		env.status = "authenticated";
-		rerender(<CloudSuggestionsHost />);
+		act(() => env.setStatus("authenticated"));
 		await waitFor(() => expect(useCloudSuggestionsStore.getState().batchMove?.sessionIds).toEqual(["w1", "w2", "w3"]));
 		expect(useCloudSuggestionsStore.getState().batchMove?.suggestion).toEqual(suggestion);
 		expect(useCloudSuggestionsStore.getState().signingIn).toBeUndefined();
@@ -157,11 +171,10 @@ describe("CloudSuggestionsHost", () => {
 
 	it("continues into the move once a sign-in started from a suggestion lands", async () => {
 		env.status = "unauthenticated";
-		const { rerender } = renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
+		renderWithApp(<CloudSuggestionsHost />, [orchestrator, ...workers]);
 		act(() => useCloudSuggestionsStore.getState().setSigningIn({ key: "header:w1", surface: "session_header", startedAt: Date.now(), sessionIds: ["w1"] }));
 		expect(useUiStore.getState().moveSessionTarget).toBeNull();
-		env.status = "authenticated";
-		rerender(<CloudSuggestionsHost />);
+		act(() => env.setStatus("authenticated"));
 		await waitFor(() => expect(useUiStore.getState().moveSessionTarget?.id).toBe("w1"));
 		expect(useCloudSuggestionsStore.getState().signingIn).toBeUndefined();
 	});

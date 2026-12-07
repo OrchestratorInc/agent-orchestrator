@@ -505,10 +505,26 @@ export function sameActivityIgnoringClock(
 	return true;
 }
 
+// Sessions with a pending Stop request need fresh `activity.lastActivityAt`
+// updates immediately (even within the same `updatedAt` minute) so the Stop
+// control re-enables as soon as new activity arrives after a stop attempt.
+const stopRequestedSessions = new Set<string>();
+
+export function noteSessionStopRequested(sessionId: string): void {
+	stopRequestedSessions.add(sessionId);
+}
+
 function sameWorkingSessionWithinMinute(prev: WorkspaceSession, next: WorkspaceSession): boolean {
 	if (prev === next) return true;
 	if (prev.id !== next.id || prev.kind !== "worker" || next.kind !== "worker") return false;
-	if (prev.status !== "working" || next.status !== "working") return false;
+	if (prev.status !== "working" || next.status !== "working") {
+		stopRequestedSessions.delete(next.id);
+		return false;
+	}
+	if (stopRequestedSessions.has(next.id) && prev.activity?.lastActivityAt !== next.activity?.lastActivityAt) {
+		stopRequestedSessions.delete(next.id);
+		return false;
+	}
 	const prevMin = Math.floor((Date.parse(prev.updatedAt) || 0) / 60_000);
 	const nextMin = Math.floor((Date.parse(next.updatedAt) || 0) / 60_000);
 	if (prevMin !== nextMin) return false;

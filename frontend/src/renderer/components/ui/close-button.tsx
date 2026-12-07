@@ -14,10 +14,20 @@ export const CloseButton = React.forwardRef<
 >(({ className, floating = false, size = "icon", type = "button", ...props }, ref) => {
 	const localRef = React.useRef<HTMLButtonElement | null>(null);
 	const setRef = React.useCallback(
-		(node: HTMLButtonElement | null) => {
+		(node: HTMLButtonElement | null): (() => void) | undefined => {
 			localRef.current = node;
-			if (typeof ref === "function") ref(node);
-			else if (ref) ref.current = node;
+			if (typeof ref === "function") {
+				const cleanup: unknown = ref(node);
+				if (typeof cleanup === "function") {
+					return () => {
+						localRef.current = null;
+						(cleanup as () => void)();
+					};
+				}
+				return undefined;
+			}
+			if (ref) ref.current = node;
+			return undefined;
 		},
 		[ref],
 	);

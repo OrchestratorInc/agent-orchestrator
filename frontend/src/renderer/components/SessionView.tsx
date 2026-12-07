@@ -82,7 +82,6 @@ import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/Clou
 import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
-import { isShellSweeping, onShellSweepEnd } from "../lib/shell-sweep";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
 import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
@@ -328,8 +327,6 @@ function SessionInspectorRailHost({
 	restoreMinWidth,
 	sizing,
 	splitRef,
-	splitWidthRef,
-	startTerminalLiveResize,
 	stopTerminalLiveResize,
 }: {
 	uiSessionId: string;
@@ -341,8 +338,6 @@ function SessionInspectorRailHost({
 	restoreMinWidth?: number;
 	sizing: InspectorSizing;
 	splitRef: RefObject<HTMLDivElement | null>;
-	splitWidthRef?: RefObject<number>;
-	startTerminalLiveResize: (labelMode: "compact" | "expanded", topbarLabelMode: "compact" | "expanded") => void;
 	stopTerminalLiveResize: () => void;
 }) {
 	const isOpen = useUiStore((state) => inspectorIsOpen(state.inspectorSessions, uiSessionId));
@@ -364,19 +359,10 @@ function SessionInspectorRailHost({
 	}, [isOpen, uiSessionId, stopTerminalLiveResize, onRestoreSessionLayout]);
 	useEffect(() => {
 		if (motionReadyRef.current !== uiSessionId) return;
-		const groupWidth = (splitWidthRef?.current || splitRef.current?.clientWidth) || window.innerWidth;
 		if (isOpen) {
 			setSettledClosed(false);
-			const availableWidth = Math.max(0, groupWidth - INSPECTOR_SEPARATOR_RESERVE_PX);
-			const targetInspectorWidth = Number.parseFloat(initialInspectorSize(sizing, availableWidth));
-			startTerminalLiveResize(
-				targetInspectorWidth <= INSPECTOR_COMPACT_MAX_PX ? "compact" : "expanded",
-				topbarSecondaryLabelMode(Math.max(0, availableWidth - targetInspectorWidth)),
-			);
-			return;
 		}
-		startTerminalLiveResize("expanded", topbarSecondaryLabelMode(groupWidth));
-	}, [isOpen, uiSessionId, sizing, splitRef, startTerminalLiveResize]);
+	}, [isOpen, uiSessionId]);
 	useEffect(() => {
 		motionReadyRef.current = uiSessionId;
 		return () => {
@@ -2943,20 +2929,26 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[handleOpenArtifact, hostId, queryClient, refreshWorkspaces, session?.artifactFiles, sessionId],
 	);
 
+	const activeSessionKeyRef = useRef(`${hostId ?? ""}:${sessionId}`);
+	activeSessionKeyRef.current = `${hostId ?? ""}:${sessionId}`;
+
 	// Only links and review actions call these, never a render: a permanent
 	// identity keeps the memoized inspector and chat links from redrawing each
 	// time SessionView does.
 	const revealResolvedWorkspaceFile = useLatestCallback(
 		async (rawPath: string, options?: FileOpenOptions) => {
+			const originKey = `${hostId ?? ""}:${sessionId}`;
 			const reference = normalizeWorkspaceFileReference(rawPath);
 			if (!isAbsoluteFileReference(reference)) {
 				const data = await fetchWorkspaceFiles();
+				if (activeSessionKeyRef.current !== originKey) return;
 				openCenterFile(matchWorkspaceFilePath(rawPath, data.files ?? []), options);
 				return;
 			}
 			// The renderer is never told where a session's worktree lives, so the
 			// daemon decides which root an absolute path belongs to.
 			const resolved = await resolveSessionWorkspacePath(sessionId, reference, hostId);
+			if (activeSessionKeyRef.current !== originKey) return;
 			if (resolved?.kind === "workspace") {
 				openCenterFile(resolved.path, options);
 				return;
@@ -2966,6 +2958,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				return;
 			}
 			if (resolved?.kind === "artifact" && await revealResolvedArtifact(resolved.path)) return;
+			if (activeSessionKeyRef.current !== originKey) return;
 			if (resolved?.kind === "outside") {
 				// The Files panel serves only the worktree, so a tab could only say it
 				// cannot open this. Say that without leaving a dead tab behind.
@@ -3218,7 +3211,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setQuickDetailsArchiveOpen(false);
 	}, [uiSessionId]);
 
-	const splitWidthRef = useRef(0);
 	const [canDockQuickDetails, setCanDockQuickDetails] = useState(() =>
 		typeof window !== "undefined" ? window.innerWidth >= QUICK_DETAILS_DOCK_MIN_WIDTH_PX + 240 : true,
 	);
@@ -3227,26 +3219,18 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		if (!split) return;
 		const applyWidth = (width: number) => {
 			if (width > 0) {
-				splitWidthRef.current = width;
 				setCanDockQuickDetails(width >= QUICK_DETAILS_DOCK_MIN_WIDTH_PX);
 			}
 		};
 		const update = () => applyWidth(split.clientWidth);
 		update();
 		if (typeof ResizeObserver === "undefined") return;
-		let cancelSweepEnd: (() => void) | undefined;
 		const observer = new ResizeObserver((entries) => {
-			if (isShellSweeping()) {
-				cancelSweepEnd?.();
-				cancelSweepEnd = onShellSweepEnd(update);
-				return;
-			}
 			const width = entries[0]?.contentRect.width ?? split.clientWidth;
 			applyWidth(width);
 		});
 		observer.observe(split);
 		return () => {
-			cancelSweepEnd?.();
 			observer.disconnect();
 		};
 	}, [hasInspector]);
@@ -4016,8 +4000,6 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						}
 						sizing={sizing}
 						splitRef={sessionSplitRef}
-						splitWidthRef={splitWidthRef}
-						startTerminalLiveResize={startTerminalLiveResize}
 						stopTerminalLiveResize={stopTerminalLiveResize}
 					>
 						<SessionInspector

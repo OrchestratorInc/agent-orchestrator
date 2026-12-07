@@ -1032,6 +1032,28 @@ export const Sidebar = memo(function Sidebar({
 		startScrollTop: number;
 		rows: Array<{ id: string; top: number; height: number; offsetTop: number; offsetHeight: number }>;
 	} | null>(null);
+	const projectDragObserverRef = useRef<ResizeObserver | null>(null);
+
+	const captureProjectDragGeometry = useCallback((menu: HTMLElement) => {
+		const scroller = menu.closest("[data-sidebar-scroller]") ?? menu.parentElement;
+		const rowEls = Array.from(menu.querySelectorAll<HTMLElement>(":scope > [data-project-drop-target]"));
+		const next = {
+			scroller,
+			startScrollTop: scroller?.scrollTop ?? 0,
+			rows: rowEls.map((el) => {
+				const rect = el.getBoundingClientRect();
+				return {
+					id: el.dataset.projectId ?? "",
+					top: rect.top,
+					height: rect.height,
+					offsetTop: el.offsetTop,
+					offsetHeight: el.offsetHeight,
+				};
+			}),
+		};
+		projectDragGeometryRef.current = next;
+		return next;
+	}, []);
 
 	const clearProjectDropIndicator = useCallback(() => {
 		projectDropTargetRef.current = null;
@@ -1058,30 +1080,32 @@ export const Sidebar = memo(function Sidebar({
 		const menu = projectMenuRef.current;
 		if (menu) {
 			menu.dataset.projectDragging = "true";
-			const scroller = menu.closest("[data-sidebar-scroller]") ?? menu.parentElement;
-			const rowEls = Array.from(menu.querySelectorAll<HTMLElement>(":scope > [data-project-drop-target]"));
-			projectDragGeometryRef.current = {
-				scroller,
-				startScrollTop: scroller?.scrollTop ?? 0,
-				rows: rowEls.map((el) => {
-					const rect = el.getBoundingClientRect();
-					return {
-						id: el.dataset.projectId ?? "",
-						top: rect.top,
-						height: rect.height,
-						offsetTop: el.offsetTop,
-						offsetHeight: el.offsetHeight,
-					};
-				}),
-			};
+			captureProjectDragGeometry(menu);
+			projectDragObserverRef.current?.disconnect();
+			if (typeof ResizeObserver !== "undefined") {
+				let observedInitial = false;
+				const observer = new ResizeObserver(() => {
+					// Skip the initial observation callback right after attach; invalidate on subsequent layout shifts.
+					if (!observedInitial) {
+						observedInitial = true;
+						return;
+					}
+					projectDragGeometryRef.current = null;
+					projectDropTargetRef.current = null;
+				});
+				observer.observe(menu);
+				projectDragObserverRef.current = observer;
+			}
 		}
-	}, [projectIds]);
+	}, [captureProjectDragGeometry, projectIds]);
 
 	const handleProjectDragEnd = useCallback(() => {
 		const projectId = draggingProjectIdRef.current;
 		if (projectId) projectDragClickGuard.markDragEnded(projectId);
 		draggingProjectIdRef.current = null;
 		projectDragGeometryRef.current = null;
+		projectDragObserverRef.current?.disconnect();
+		projectDragObserverRef.current = null;
 		setSessionPreviewDragSuppressed(false);
 		if (draggingProjectRowRef.current) {
 			delete draggingProjectRowRef.current.dataset.dragging;
@@ -1091,7 +1115,15 @@ export const Sidebar = memo(function Sidebar({
 		clearProjectDropIndicator();
 	}, [clearProjectDropIndicator, projectDragClickGuard]);
 
+	useEffect(() => {
+		if (!draggingProjectIdRef.current) return;
+		projectDragGeometryRef.current = null;
+		projectDropTargetRef.current = null;
+	}, [projectIds]);
+
 	useEffect(() => () => {
+		projectDragObserverRef.current?.disconnect();
+		projectDragObserverRef.current = null;
 		if (draggingProjectIdRef.current) setSessionPreviewDragSuppressed(false);
 	}, []);
 
@@ -1101,7 +1133,10 @@ export const Sidebar = memo(function Sidebar({
 			clearProjectDropIndicator();
 			return;
 		}
-		const cache = projectDragGeometryRef.current;
+		let cache = projectDragGeometryRef.current;
+		if (!cache && projectMenuRef.current) {
+			cache = captureProjectDragGeometry(projectMenuRef.current);
+		}
 		const cachedIdx = cache ? cache.rows.findIndex((candidate) => candidate.id === overId) : -1;
 		const cachedRow = cachedIdx >= 0 ? cache!.rows[cachedIdx] : null;
 		let placement: ProjectDropPlacement;
@@ -1157,7 +1192,7 @@ export const Sidebar = memo(function Sidebar({
 			el.style.transform = `translate3d(0, ${top}px, 0)`;
 			el.style.opacity = "1";
 		}
-	}, [clearProjectDropIndicator, projectIds]);
+	}, [captureProjectDragGeometry, clearProjectDropIndicator, projectIds]);
 
 	const handleProjectDrop = useCallback((event: ReactDragEvent<HTMLElement>) => {
 		const activeId = draggingProjectIdRef.current;
@@ -1492,7 +1527,7 @@ export const Sidebar = memo(function Sidebar({
 					<div
 						aria-hidden={!isCollapsed || undefined}
 						data-sidebar-rail-footer=""
-						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex min-h-row-md flex-col items-center justify-end gap-1 opacity-0 transition-opacity duration-normal ease-out group-data-[collapsible=icon]:pointer-events-auto group-data-[collapsible=icon]:!bottom-2 group-data-[collapsible=icon]:opacity-100"
+						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex min-h-row-md flex-col items-center justify-end gap-1 opacity-0 group-data-[collapsible=icon]:pointer-events-auto group-data-[collapsible=icon]:!bottom-2 group-data-[collapsible=icon]:opacity-100"
 					>
 						<SidebarUpdateRail
 							onRequestInstall={openUpdateInstallPrompt}
@@ -1563,7 +1598,7 @@ export const Sidebar = memo(function Sidebar({
 					<div
 						aria-hidden={!isCollapsed || undefined}
 						data-sidebar-rail-footer=""
-						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex flex-col items-center justify-end opacity-0 transition-opacity duration-normal ease-out"
+						className="pointer-events-none absolute inset-x-1.5 bottom-0 top-auto flex flex-col items-center justify-end opacity-0"
 					>
 						<Tooltip>
 							<TooltipTrigger asChild>
@@ -2908,8 +2943,13 @@ const SortableSessionRow = memo(function SortableSessionRow({
 	if (keysA.length !== keysB.length) return false;
 	for (const key of keysA) {
 		if (key === "updatedAt") {
-			// Sidebar age labels display minute granularity; ignore sub-minute ticks.
+			// Sidebar age labels display minute granularity; ignore sub-minute ticks
+			// unless the update crosses this row's read/unread boundary.
 			if (Math.floor((Date.parse(a.updatedAt) || 0) / 60_000) !== Math.floor((Date.parse(b.updatedAt) || 0) / 60_000)) {
+				return false;
+			}
+			const readState = useSessionReadStore.getState();
+			if (isSessionUnread(a, readState) !== isSessionUnread(b, readState)) {
 				return false;
 			}
 			continue;

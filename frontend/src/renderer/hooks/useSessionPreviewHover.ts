@@ -238,6 +238,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 	const show = useCallback(
 		(animation: SessionPreviewAnimation) => {
 			clearTimeout(openTimerRef.current);
+			if (dragSuppressed) return;
 			if (activeHide && activeHide !== hide) activeHide();
 			activeHide = hide;
 			openRef.current = true;

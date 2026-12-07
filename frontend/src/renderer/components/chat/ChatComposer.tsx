@@ -7,7 +7,6 @@ import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { hasCodeSelection } from "../diffs/SelectionStableContent";
 import { asideReplyBoxHasFocus, isDialogOrMenuOpen } from "../../lib/dom-selectors";
 import { artifactFindEngaged } from "../../lib/artifact-find-focus";
-import { isShellSweeping, onShellSweepEnd } from "../../lib/shell-sweep";
 import { useChatDraftTranslation } from "../../lib/chat-draft-messages";
 /**
  * The Chat composer.
@@ -2851,19 +2850,12 @@ export const ChatComposer = memo(function ChatComposer({
 		if (typeof ResizeObserver === "undefined") {
 			return () => { placement.style.removeProperty("--composer-float-height"); };
 		}
-		let cancelSweepEnd: (() => void) | undefined;
 		const observer = new ResizeObserver((entries) => {
-			if (isShellSweeping()) {
-				cancelSweepEnd?.();
-				cancelSweepEnd = onShellSweepEnd(sync);
-				return;
-			}
 			const blockSize = entries[0]?.borderBoxSize?.[0]?.blockSize;
 			applyHeight(blockSize ?? stack.getBoundingClientRect().height);
 		});
 		observer.observe(stack);
 		return () => {
-			cancelSweepEnd?.();
 			observer.disconnect();
 			placement.style.removeProperty("--composer-float-height");
 		};

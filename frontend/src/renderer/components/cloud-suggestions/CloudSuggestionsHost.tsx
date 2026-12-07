@@ -112,7 +112,7 @@ export const CloudSuggestionsHost = memo(function CloudSuggestionsHost() {
 					if (workspace.kind === CLOUD_PROJECT_KIND || workspace.hostId) continue;
 					sessionSignature += `${workspace.id}\u0001`;
 					for (const session of workspace.sessions) {
-						sessionSignature += `${session.id}:${session.status}:${session.activity?.state ?? ""}:${session.isTerminated ? 1 : 0}:${session.movedTo ? 1 : 0}:${session.cloud ? 1 : 0},`;
+						sessionSignature += `${session.id}:${session.status}:${session.activity?.state ?? ""}:${session.isTerminated ? 1 : 0}:${session.movedTo ? 1 : 0}:${session.cloud ? 1 : 0}:${session.needsResume ? 1 : 0}:${session.moveStarted ? 1 : 0},`;
 					}
 					sessionSignature += "\u0002";
 				}

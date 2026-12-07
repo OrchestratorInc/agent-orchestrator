@@ -1,6 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, type RefCallback, type RefObject } from "react";
 import { isMacPlatform } from "../lib/platform";
-import { isShellSweeping } from "../lib/shell-sweep";
 
 /** `rail`: 0 open to 1 at the rail, set only for a sidebar that collapses to one. */
 export type SidebarChromeGeometry = { width: number; progress: number; rail?: number };
@@ -64,10 +63,6 @@ export function useSidebarChromeGeometry(ready: boolean, gapRef: RefObject<HTMLD
 			setSidebarChromeGeometry(rail ? { width, progress: 0, rail: railProgress() } : { width, progress: collapseProgress(width, expandedWidth) });
 		publish();
 		const observer = new ResizeObserver((entries) => {
-			// During an animated sidebar sweep, ui/sidebar.tsx publishes the exact
-			// gap width inside the animation rAF callback before layout, avoiding a
-			// second post-layout style/layout cycle on every frame.
-			if (isShellSweeping()) return;
 			for (const entry of entries) {
 				const size = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
 				if (entry.target === gap) width = size;

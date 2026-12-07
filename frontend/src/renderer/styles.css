@@ -572,8 +572,6 @@ html[data-modal-handoff] .dialog-overlay,
 	padding-right: var(--size-center-panel-inline-inset);
 	padding-bottom: var(--size-center-panel-bottom-inset);
 	padding-left: 0;
-	/* Match the sidebar spring settle time (~280ms). */
-	transition: padding var(--duration-panel) var(--ease-out);
 }
 
 @utility center-panel-surface {
@@ -587,9 +585,6 @@ html[data-modal-handoff] .dialog-overlay,
 	border-radius: var(--radius-center-panel);
 	border: 1px solid var(--color-border-strong);
 	background-color: var(--color-bg-primary);
-	transition:
-		border-color var(--duration-panel) var(--ease-out),
-		border-radius var(--duration-panel) var(--ease-out);
 }
 
 /* A fully hidden sidebar no longer contributes a left layout gutter. Restore
@@ -610,10 +605,8 @@ html[data-modal-handoff] .dialog-overlay,
 }
 
 /* The open sidebar covers that left inset, so its edge, footer divider and
- * resize line sit on the panel border. Fullscreen drops the inset. During an
- * animated sweep, ui/sidebar.tsx drives margin-right on the same spring rAF
- * loop as the gap width so they move in one line without a competing CSS timer. */
-html[data-ao-platform="darwin"] .app-shell-root:not(.native-fullscreen) [data-slot="sidebar"][data-state="expanded"]:not([data-sidebar-sweeping]) {
+ * resize line sit on the panel border. Fullscreen drops the inset. */
+html[data-ao-platform="darwin"] .app-shell-root:not(.native-fullscreen) [data-slot="sidebar"][data-state="expanded"] {
 	margin-right: calc(-1 * var(--size-center-panel-inset-mac));
 }
 
@@ -4118,7 +4111,11 @@ html[data-new-desktop-ui] .subagent-thread {
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.chat-composer-startup-shimmer { animation: none; transition: none; }
+	.chat-composer-startup-shimmer,
+	.cursor-chat-composer[data-starting] > .chat-composer-startup-shimmer {
+		animation: none;
+		transition: none;
+	}
 }
 
 /* Join only a notice that actually rendered, after the floating queue. */
@@ -8334,10 +8331,6 @@ html[data-new-desktop-ui] [data-rail-collapsed="true"] .sidebar-rail-clip {
 
 html[data-new-desktop-ui] .sidebar-rail-clip :is([data-sidebar-topnav], [data-sidebar-settings-nav]) [data-sidebar="menu-button"] {
 	max-width: 100%;
-	transition:
-		max-width var(--ease-shell-panel),
-		margin-left var(--ease-shell-panel),
-		padding-left var(--ease-shell-panel);
 }
 
 /* The first nav row (Search) starts on the centre panel's top line: the
@@ -8362,10 +8355,6 @@ html[data-new-desktop-ui] [data-rail-collapsed="true"] :is([data-sidebar-topnav]
 	padding-left: 8px;
 }
 
-html[data-new-desktop-ui] .sidebar-rail-clip :is(:is([data-sidebar-topnav], [data-sidebar-settings-nav]) .sidebar-expanded-chrome, [data-sidebar-settings-nav] [role="status"], [data-sidebar-footer-expanded]) {
-	transition: opacity var(--duration-normal) var(--ease-out);
-}
-
 html[data-new-desktop-ui] [data-rail-collapsed="true"] :is(:is([data-sidebar-topnav], [data-sidebar-settings-nav]) .sidebar-expanded-chrome, [data-sidebar-settings-nav] [role="status"], [data-sidebar-footer-expanded]) {
 	opacity: 0;
 	pointer-events: none;
@@ -8378,17 +8367,11 @@ html[data-new-desktop-ui] [data-rail-collapsed="true"] :is(:is([data-sidebar-top
 html[data-new-desktop-ui] .sidebar-rail-clip [data-sidebar-sections] {
 	contain: layout style;
 	clip-path: inset(0 0 0 0);
-	transition:
-		opacity var(--duration-normal) var(--ease-out),
-		clip-path 0s;
 }
 
 html[data-new-desktop-ui] [data-rail-collapsed="true"] [data-sidebar-sections] {
 	opacity: 0;
 	clip-path: inset(0 100% 0 0);
-	transition:
-		opacity var(--duration-normal) var(--ease-out),
-		clip-path 0s linear var(--duration-normal);
 }
 
 /* The rail's footer icons stack upward from the bottom, in the rail's column. */

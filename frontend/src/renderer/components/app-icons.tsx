@@ -572,7 +572,12 @@ export function SpinningIcon({ icon: Icon, className, iconProps, ...rest }: {
 	iconProps?: AppIconProps;
 } & Omit<HTMLAttributes<HTMLSpanElement>, "children"> & Record<`data-${string}`, string | undefined>) {
 	return (
-		<span {...rest} className={cn("block align-middle", className)} data-spinning-icon="">
+		<span
+			role={rest["aria-label"] || rest["aria-labelledby"] ? "img" : undefined}
+			{...rest}
+			className={cn("block align-middle", className)}
+			data-spinning-icon=""
+		>
 			<Icon aria-hidden="true" {...iconProps} className="size-full" />
 		</span>
 	);

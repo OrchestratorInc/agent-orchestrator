@@ -123,14 +123,26 @@ function GlobalApprovalCardContent() {
 	const routed = useRoutedSessionKey();
 	const elsewhere = [...(pending.data ?? []), ...remote].filter((request) => requestKey(request) !== routed);
 	const request = elsewhere[0];
+	const decision = useDecide(request);
 	if (!request) return null;
-	return <GlobalApprovalCardVisible request={request} more={elsewhere.length - 1} />;
+	return <GlobalApprovalCardVisible request={request} more={elsewhere.length - 1} {...decision} />;
 }
 
-function GlobalApprovalCardVisible({ request, more }: { request: PendingApproval; more: number }) {
+function GlobalApprovalCardVisible({
+	request,
+	more,
+	decide,
+	busy,
+	error,
+}: {
+	request: PendingApproval;
+	more: number;
+	decide: ReturnType<typeof useDecide>["decide"];
+	busy: boolean;
+	error?: string;
+}) {
 	const workspaces = useWorkspaceQuery();
 	const navigateToSession = useNavigateToSession();
-	const { decide, busy, error } = useDecide(request);
 	const placement = useCornerPlacement();
 	let projectId: string | undefined;
 	let title: string | undefined;

@@ -17,5 +17,11 @@ export function withQueryFields<Result extends object, Fields extends object>(
 	return new Proxy(result, {
 		get: (target, key, receiver) =>
 			Object.hasOwn(fields, key) ? fields[key as keyof Fields] : Reflect.get(target, key, receiver),
+		has: (target, key) => Object.hasOwn(fields, key) || Reflect.has(target, key),
+		ownKeys: (target) => Array.from(new Set([...Reflect.ownKeys(target), ...Reflect.ownKeys(fields)])),
+		getOwnPropertyDescriptor: (target, key) =>
+			Object.hasOwn(fields, key)
+				? { configurable: true, enumerable: true, value: fields[key as keyof Fields], writable: true }
+				: Reflect.getOwnPropertyDescriptor(target, key),
 	}) as unknown as WithFields<Result, Fields>;
 }

@@ -5761,16 +5761,16 @@ describe("SessionView", () => {
 		expect(openingRenders).not.toContain(false);
 	});
 
-	it("starts closing the inspector without re-rendering the session view or its content", () => {
+	it("closes the inspector immediately without re-rendering the memoized chat surface", () => {
 		render(<SessionView sessionId="sess-1" />);
-		const rendersBeforeToggle = inspectorVisibilityRenders.length;
+		const chatRendersBeforeToggle = chatSurfaceRenders.length;
 
 		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
 
-		// The rail's host and the top bar button follow the store; the inspector
-		// (not memoized in this mock) only re-renders once the slide settles.
-		expect(inspectorVisibilityRenders).toHaveLength(rendersBeforeToggle);
+		expect(chatSurfaceRenders).toHaveLength(chatRendersBeforeToggle);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("aria-hidden", "true");
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("hidden");
 		expect(screen.getByRole("button", { name: "Open inspector panel" })).toHaveAttribute("aria-pressed", "false");
 	});
 
@@ -5823,16 +5823,17 @@ describe("SessionView", () => {
 		expect(deviceRevealWatcherProps.current).toMatchObject({ enabled: false });
 	});
 
-	it("starts collapsing the resize handle with the inspector panel", () => {
+	it("collapses the resize handle and hides the inspector panel immediately on close", () => {
 		render(<SessionView sessionId="sess-1" />);
 
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
 
 		expect(screen.getByTestId("inspector-resize-handle")).toHaveClass("hidden");
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("aria-hidden", "false");
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("aria-hidden", "true");
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("hidden");
 	});
 
-	it("keeps the live browser active throughout the inspector close transition", () => {
+	it("deactivates the live browser immediately when the inspector closes", () => {
 		render(<SessionView sessionId="sess-1" />);
 		act(() => useUiStore.getState().setInspectorView("sess-1", "browser"));
 		expect(browserViewOptions.current).toMatchObject({ active: true });
@@ -5840,8 +5841,8 @@ describe("SessionView", () => {
 		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
 
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("aria-hidden", "false");
-		expect(browserViewOptions.current).toMatchObject({ active: true });
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("aria-hidden", "true");
+		expect(browserViewOptions.current).toMatchObject({ active: false });
 	});
 
 	it("keeps StrictMode mount from collapsing, then collapses on the first user toggle", () => {
@@ -5859,73 +5860,19 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
 	});
 
-	it("marks the split for live terminal fitting throughout the inspector transition", () => {
-		vi.useFakeTimers();
-		try {
-			render(<SessionView sessionId="sess-1" />);
+	it("toggles the inspector instantly without arming live-resize animation timers", () => {
+		render(<SessionView sessionId="sess-1" />);
 
-			act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
-			const split = screen.getByTestId("panel-group");
-			expect(split).toHaveAttribute("data-terminal-live-resize", "true");
-			expect(split).toHaveAttribute("data-topbar-secondary-label-mode", "expanded");
+		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
+		const split = screen.getByTestId("panel-group");
+		expect(split).not.toHaveAttribute("data-terminal-live-resize");
+		expect(split).not.toHaveAttribute("data-inspector-animating");
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "instant");
 
-			act(() => vi.advanceTimersByTime(299));
-			expect(split).toHaveAttribute("data-terminal-live-resize", "true");
-			expect(split).toHaveAttribute("data-topbar-secondary-label-mode", "expanded");
-
-			act(() => vi.advanceTimersByTime(1));
-			expect(split).not.toHaveAttribute("data-terminal-live-resize");
-			expect(split).not.toHaveAttribute("data-topbar-secondary-label-mode");
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("keeps inspector labels expanded at the default width throughout the opening transition", () => {
-		vi.useFakeTimers();
-		try {
-			act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
-			render(<SessionView sessionId="sess-1" />);
-
-			act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
-
-			const split = screen.getByTestId("panel-group");
-			expect(split).toHaveAttribute("data-terminal-live-resize", "true");
-			expect(split).toHaveAttribute("data-inspector-label-mode", "expanded");
-			expect(split).toHaveAttribute("data-topbar-secondary-label-mode", "compact");
-
-			act(() => vi.advanceTimersByTime(299));
-			expect(split).toHaveAttribute("data-inspector-label-mode", "expanded");
-			expect(split).toHaveAttribute("data-topbar-secondary-label-mode", "compact");
-
-			act(() => vi.advanceTimersByTime(1));
-			expect(split).not.toHaveAttribute("data-inspector-label-mode");
-			expect(split).not.toHaveAttribute("data-topbar-secondary-label-mode");
-		} finally {
-			vi.useRealTimers();
-		}
-	});
-
-	it("locks responsive inspector labels compact when the opening target is narrow", () => {
-		vi.useFakeTimers();
-		const clientWidth = vi
-			.spyOn(HTMLElement.prototype, "clientWidth", "get")
-			.mockImplementation(function (this: HTMLElement) {
-				return this.dataset.testid === "panel-group" ? 640 : 640;
-			});
-		try {
-			act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
-			render(<SessionView sessionId="sess-1" />);
-
-			act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
-
-			const split = screen.getByTestId("panel-group");
-			expect(split).toHaveAttribute("data-inspector-label-mode", "compact");
-			expect(split).toHaveAttribute("data-topbar-secondary-label-mode", "compact");
-		} finally {
-			clientWidth.mockRestore();
-			vi.useRealTimers();
-		}
+		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
+		expect(split).not.toHaveAttribute("data-terminal-live-resize");
+		expect(split).not.toHaveAttribute("data-inspector-animating");
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "instant");
 	});
 
 	it("keeps StrictMode mount from expanding, then expands on the first user toggle", () => {
