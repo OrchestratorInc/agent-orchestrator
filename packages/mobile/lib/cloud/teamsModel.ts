@@ -1,4 +1,4 @@
-import { teamImpactSentence, type TeamImpactFacts } from "../../../shared/teams/team-rules";
+import { teamImpactSentence, type TeamImpactFacts, type TeamRoleBlock } from "../../../shared/teams/team-rules";
 import { peopleCount } from "./shareCopy";
 import type { CloudTeam, CloudTeamMember } from "./types";
 
@@ -17,7 +17,7 @@ export const TEAMS_COPY = {
 	name: "Name",
 	people: "People",
 	addByNameOrEmail: "Add by name or email",
-	addFailed: "Couldn't add them",
+	addFailed: "Couldn't add them. Check the emails and try again.",
 	alreadyIn: "In the team",
 	addedByEmail: "Added by email · gets access when they sign in",
 	invitedPerson: "Someone added by email",
@@ -25,20 +25,35 @@ export const TEAMS_COPY = {
 	roleOwner: "Owner",
 	roleMember: "Member",
 	you: "(you)",
-	saveFailed: "Couldn't save the change",
+	saveFailed: "Couldn't save the change. Try again.",
 	removeFromTeam: "Remove from team",
 	remove: "Remove",
 	deleteTeam: "Delete team",
 	cancel: "Cancel",
 	checkingImpact: "Checking what this changes…",
-	impactFailed: "Couldn't check what this changes",
-	removeFailed: "Couldn't remove them",
-	deleteFailed: "Couldn't delete the team",
+	leave: "Leave team",
+	leaveLastOwner: "You're its only owner. Make someone else an owner first, or delete the team.",
+	ownerNeedsWorkspace: "Only people in this workspace can be owners",
+	lastOwnerStays: "A team needs an owner. Make someone else an owner first.",
 	teamGone: "This team was deleted.",
 } as const;
 
 export function memberActionsLabel(name: string): string {
 	return `Actions for ${name}`;
+}
+
+export function roleForLabel(name: string): string {
+	return `Role for ${name}`;
+}
+
+/** Why a role can't be picked, shown over the role menu's choices. */
+export function roleBlockText(reason: TeamRoleBlock): string {
+	return reason === "ownerNeedsWorkspace" ? TEAMS_COPY.ownerNeedsWorkspace : TEAMS_COPY.lastOwnerStays;
+}
+
+/** A change's error as the desktop says it: Cloud's own message, or the page's fallback. */
+export function teamErrorText(error: unknown, fallback: string): string {
+	return error instanceof Error && error.message ? error.message : fallback;
 }
 
 function countOf(count: number, one: string, other: string): string {
@@ -96,16 +111,23 @@ export function memberSubtitle(member: Pick<CloudTeamMember, "name" | "email" | 
 
 export type TeamConfirm =
 	| { kind: "remove"; member: CloudTeamMember }
+	| { kind: "leave" }
 	| { kind: "delete" };
 
 /** A confirmation's title and action. */
 export function confirmHead(change: TeamConfirm, team: string): { title: string; action: string } {
 	if (change.kind === "remove") return { title: `Remove ${memberName(change.member, TEAMS_COPY.someone)} from ${team}?`, action: TEAMS_COPY.remove };
+	if (change.kind === "leave") return { title: `Leave ${team}?`, action: TEAMS_COPY.leave };
 	return { title: `Delete ${team}?`, action: TEAMS_COPY.deleteTeam };
 }
 
-/** What a confirmation says people lose, from Cloud's impact check; the rule is the desktop's (packages/shared/teams). */
-export function confirmBody(change: TeamConfirm, team: string, impact: TeamImpactFacts): string {
+/**
+ * What a confirmation says people lose, from Cloud's impact check; the rule
+ * is the desktop's (packages/shared/teams). Without an answer it says
+ * nothing, and the change can still be made, as on the desktop.
+ */
+export function confirmBody(change: TeamConfirm, team: string, impact: TeamImpactFacts | undefined): string {
+	if (!impact) return "";
 	const lost = lostText(impact);
 	const name = change.kind === "remove" ? memberName(change.member, TEAMS_COPY.someone) : "";
 	const sentence = teamImpactSentence(change, impact);
@@ -123,7 +145,6 @@ export function confirmBody(change: TeamConfirm, team: string, impact: TeamImpac
 			return `Everyone in ${team} is in the workspace, so nobody loses access. This can't be undone.`;
 		case "deleteLoses":
 			return `${sentence.people === 1 ? "1 person loses" : `${sentence.people} people lose`} what was shared with ${team}: ${lost}. Anything shared with them another way stays. This can't be undone.`;
-		// A page here never asks to leave; the desktop's words, should it.
 		case "leaveLoses":
 			return `You lose ${lost} shared with ${team}. An owner can add you back.`;
 		case "leaveLosesNothing":

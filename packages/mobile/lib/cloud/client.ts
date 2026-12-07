@@ -360,6 +360,15 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<CloudTeamDetail>("POST", `${org(orgId)}/teams/${seg(teamId)}/members`, { body: { members } }),
 		removeTeamMember: (orgId: string, teamId: string, memberId: string) =>
 			send("DELETE", `${org(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}`).then(() => undefined),
+		/** Makes someone an owner or a member. */
+		updateTeamMember: (orgId: string, teamId: string, memberId: string, role: "owner" | "member") =>
+			json<CloudTeamDetail>("PATCH", `${org(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}`, { body: { role } }),
+		/** Leaves a team the caller is in; an owner can add them back. */
+		leaveTeam: (teamId: string) =>
+			send("POST", `/teams/${seg(teamId)}/leave`).then(() => undefined),
+		/** What the caller loses by leaving. */
+		leaveTeamImpact: (teamId: string, signal?: AbortSignal) =>
+			json<CloudTeamImpact>("GET", `/teams/${seg(teamId)}/leave-impact`, { signal }),
 		/** What one person loses if removed. */
 		teamMemberImpact: (orgId: string, teamId: string, memberId: string, signal?: AbortSignal) =>
 			json<CloudTeamImpact>("GET", `${org(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}/impact`, { signal }),

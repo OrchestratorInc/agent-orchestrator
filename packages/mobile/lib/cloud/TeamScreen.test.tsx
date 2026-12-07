@@ -100,6 +100,12 @@ function fakeClient(start: CloudTeamDetail) {
 		removeTeamMember: vi.fn(async () => undefined),
 		teamImpact: vi.fn(async () => ({ people: 2, sessions: 1, projects: 1, keeps: [] })),
 		deleteTeam: vi.fn(async () => undefined),
+		updateTeamMember: vi.fn(async (_org: string, _team: string, memberId: string, role: "owner" | "member") => {
+			current = { ...current, members: (current.members ?? []).map((m) => (m.id === memberId ? { ...m, role } : m)) };
+			return current;
+		}),
+		leaveTeamImpact: vi.fn(async () => ({ people: 1, sessions: 1, projects: 0, keeps: [] })),
+		leaveTeam: vi.fn(async () => undefined),
 	};
 }
 
@@ -156,12 +162,14 @@ describe("TeamsScreen", () => {
 });
 
 describe("TeamScreen", () => {
-	it("shows the team's people, offering Remove only for someone else who isn't the last owner", async () => {
+	it("shows the team's people, each with a role menu, and a member menu for everyone else", async () => {
 		await render(<TeamScreen teamId="t1" />);
 		expect(client.getTeam).toHaveBeenCalledWith("o1", "t1");
 		const titles = allByType("Row").map((row) => row.props.title);
 		expect(titles).toEqual(["Asha (you)", "Ann", "bo@x.io"]);
-		expect(allByType("ShareMenu").map((menu) => menu.props.testID)).toEqual(["team-member-actions-ann", "team-member-actions-bo"]);
+		expect(allByType("ShareMenu").map((menu) => menu.props.testID)).toEqual([
+			"team-member-role-me", "team-member-role-ann", "team-member-actions-ann", "team-member-role-bo", "team-member-actions-bo",
+		]);
 		expect(allByType("Section").map((section) => section.props.title)).toEqual(["Name", "People · 3"]);
 	});
 
@@ -197,13 +205,78 @@ describe("TeamScreen", () => {
 		expect(fixtures.router.back).toHaveBeenCalled();
 	});
 
-	it("says so when the impact check fails, and changes nothing", async () => {
+	it("still asks, saying nothing about what's lost, when the impact check fails (as the desktop does)", async () => {
 		client.teamImpact.mockRejectedValueOnce(new Error("offline"));
 		await render(<TeamScreen teamId="t1" />);
 		await act(async () => byTestId("team-delete").findByType("Button" as never).props.onPress());
-		expect(fixtures.alerts).toHaveLength(0);
-		expect(client.deleteTeam).not.toHaveBeenCalled();
-		expect(byTestId("team-error").props.children).toBe("Couldn't check what this changes: offline");
+		expect(fixtures.alerts.at(-1)).toMatchObject({ title: "Delete Core?", message: "" });
+		await answer("Delete team");
+		expect(client.deleteTeam).toHaveBeenCalledWith("o1", "t1");
+	});
+
+	it("says Cloud's reason when a change fails, or the desktop's fallback", async () => {
+		client.removeTeamMember.mockRejectedValueOnce(new Error("Ann owns a shared project."));
+		await render(<TeamScreen teamId="t1" />);
+		await act(async () => byTestId("team-member-actions-ann").props.onSelect("remove"));
+		await answer("Remove");
+		expect(byTestId("team-error").props.children).toBe("Ann owns a shared project.");
+		expect(allByType("Row")).toHaveLength(3);
+	});
+
+	it("changes a role at once, and puts it back if Cloud refuses", async () => {
+		const others = [
+			member("me", { name: "Asha", role: "owner", you: true, workspaceMember: true }),
+			member("cy", { name: "Cy", workspaceMember: true }),
+		];
+		client = fakeClient(detail({ members: others }));
+		fixtures.cloud = { ...fixtures.cloud, client };
+		await render(<TeamScreen teamId="t1" />);
+		const roleMenu = () => byTestId("team-member-role-cy");
+		expect(roleMenu().props.label).toBe("Member");
+		expect(roleMenu().props.groups[0].items).toEqual([
+			{ id: "role:owner", title: "Owner", checked: false, disabled: false },
+			{ id: "role:member", title: "Member", checked: true, disabled: false },
+		]);
+		await act(async () => roleMenu().props.onSelect("role:owner"));
+		expect(client.updateTeamMember).toHaveBeenCalledWith("o1", "t1", "cy", "owner");
+		expect(roleMenu().props.label).toBe("Owner");
+
+		client.updateTeamMember.mockRejectedValueOnce(new Error("offline"));
+		await act(async () => roleMenu().props.onSelect("role:member"));
+		await act(async () => {});
+		expect(roleMenu().props.label).toBe("Owner");
+		expect(byTestId("team-error").props.children).toBe("offline");
+	});
+
+	it("says why a role can't be picked, and doesn't pick it", async () => {
+		await render(<TeamScreen teamId="t1" />);
+		// Ann isn't in the workspace, so she can't be an owner.
+		const ann = byTestId("team-member-role-ann");
+		expect(ann.props.groups[0].title).toBe("Only people in this workspace can be owners");
+		expect(ann.props.groups[0].items[0]).toMatchObject({ id: "role:owner", disabled: true });
+		await act(async () => ann.props.onSelect("role:owner"));
+		// Asha is the only owner, so she stays one.
+		const me = byTestId("team-member-role-me");
+		expect(me.props.groups[0].title).toBe("A team needs an owner. Make someone else an owner first.");
+		await act(async () => me.props.onSelect("role:member"));
+		expect(client.updateTeamMember).not.toHaveBeenCalled();
+	});
+
+	it("leaves the team after saying what you lose, and goes back", async () => {
+		client.getTeam.mockResolvedValue(detail({ team: team({ canManage: false, yourRole: "member" }) }));
+		await render(<TeamScreen teamId="t1" />);
+		await act(async () => byTestId("team-leave").findByType("Button" as never).props.onPress());
+		expect(client.leaveTeamImpact).toHaveBeenCalledWith("t1");
+		expect(fixtures.alerts.at(-1)).toMatchObject({ title: "Leave Core?", message: "You lose 1 session shared with Core. An owner can add you back." });
+		await answer("Leave team");
+		expect(client.leaveTeam).toHaveBeenCalledWith("t1");
+		expect(fixtures.router.back).toHaveBeenCalled();
+	});
+
+	it("doesn't let the only owner leave, and says why", async () => {
+		await render(<TeamScreen teamId="t1" />);
+		expect(byTestId("team-leave").findByType("Button" as never).props.disabled).toBe(true);
+		expect(byTestId("team-leave-reason").props.children).toBe("You're its only owner. Make someone else an owner first, or delete the team.");
 	});
 
 	it("renames the team when editing ends, and puts the name back if Cloud refuses", async () => {
@@ -221,7 +294,7 @@ describe("TeamScreen", () => {
 		await act(async () => {});
 		expect(allByType("StackScreen").at(-1)!.props.options.title).toBe("Platform");
 		expect(field().props.value).toBe("Design");
-		expect(byTestId("team-error").props.children).toBe("Couldn't save the change: taken");
+		expect(byTestId("team-error").props.children).toBe("taken");
 	});
 
 	it("adds someone picked from the people field, marking who's already in", async () => {
@@ -247,5 +320,7 @@ describe("TeamScreen", () => {
 		expect(allByType("ShareMenu")).toHaveLength(0);
 		expect(allByType("TextInput")).toHaveLength(0);
 		expect(renderer!.root.findAll((node) => node.props.testID === "team-delete")).toHaveLength(0);
+		expect(allByType("Text").filter((text) => text.props.children === "Member")).toHaveLength(2);
+		expect(byTestId("team-leave").findByType("Button" as never).props.disabled).toBe(false);
 	});
 });

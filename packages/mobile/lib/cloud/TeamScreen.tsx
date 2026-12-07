@@ -1,7 +1,7 @@
 import { Stack, useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Platform, ScrollView, Text, TextInput, View } from "react-native";
-import { canRemoveTeamMember, TEAM_NAME_MAX, teamMemberEmails, teamRenameValue } from "../../../shared/teams/team-rules";
+import { TEAM_NAME_MAX, teamLeave, teamMemberActions, teamMemberEmails, teamRenameValue, teamRoleChoices, withTeamRole, type TeamRole } from "../../../shared/teams/team-rules";
 import { AppSymbol } from "../AppSymbol";
 import { backOr } from "../backNavigation";
 import { haptics } from "../haptics";
@@ -12,12 +12,12 @@ import { iconSize, space } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { useGlassBarInset } from "../useHeaderOverlap";
 import { useCloud } from "./CloudProvider";
-import { cloudErrorMessage } from "./errors";
 import { peopleCount } from "./shareCopy";
 import { ShareMenu } from "./ShareMenu";
 import { Card, makeShareStyles, OptionRow, PeopleSearchField, PersonAvatar, Row, Section, TeamTile } from "./shareParts";
 import { shareOptions } from "./sharePeople";
-import { confirmBody, confirmHead, memberActionsLabel, memberName, memberSubtitle, peopleTitle, roleText, TEAMS_COPY, type TeamConfirm } from "./teamsModel";
+import { confirmBody, confirmHead, memberActionsLabel, memberName, memberSubtitle, peopleTitle, roleBlockText, roleForLabel, roleText, teamErrorText, TEAMS_COPY, type TeamConfirm } from "./teamsModel";
+import type { CloudTeamImpact } from "./types";
 import type { CloudTeamMember } from "./types";
 import { useShareCandidates } from "./useShareCandidates";
 import { useTeam, withoutMember, withTeamAnswer } from "./useTeams";
@@ -38,10 +38,11 @@ function ask(title: string, message: string, action: string): Promise<boolean> {
 
 /**
  * A team's page, as the desktop's Settings › Teams page for one team: its
- * name, renamed in place; its people, added by name or email and removed
- * from each row's menu; and Delete team. Removing someone and deleting the
- * team first ask Cloud what people would lose, and say it. Someone who can't
- * manage the team sees it without the controls.
+ * name, renamed in place; its people, added by name or email, each with a
+ * role menu (Owner or Member) and Remove in their row's menu; Leave team for
+ * someone in it; and Delete team. Removing someone, leaving and deleting
+ * first ask Cloud what people would lose, and say it. Someone who can't
+ * manage the team sees it without the controls, and can still leave.
  */
 export function TeamScreen({ teamId }: { teamId: string }) {
 	const t = useTheme();
@@ -57,7 +58,7 @@ export function TeamScreen({ teamId }: { teamId: string }) {
 	const [renaming, setRenaming] = useState(false);
 	const [query, setQuery] = useState("");
 	const [adding, setAdding] = useState<string>();
-	const [busy, setBusy] = useState<{ kind: "remove"; memberId: string } | { kind: "delete" }>();
+	const [busy, setBusy] = useState<{ kind: "remove"; memberId: string } | { kind: "leave" } | { kind: "delete" }>();
 	const [error, setError] = useState<string>();
 	const [showAll, setShowAll] = useState(false);
 
@@ -116,7 +117,22 @@ export function TeamScreen({ teamId }: { teamId: string }) {
 			apply((current) => ({ ...current, team: { ...current.team, name: team.name } }));
 			setRenaming(true);
 			setName(next);
-			setError(`${TEAMS_COPY.saveFailed}: ${cloudErrorMessage(failure)}`);
+			setError(teamErrorText(failure, TEAMS_COPY.saveFailed));
+		});
+	};
+
+	/** Shows the new role at once; a refusal puts the old one back and says why. */
+	const changeRole = (member: CloudTeamMember, role: TeamRole) => {
+		if (role === member.role) return;
+		haptics.select();
+		setError(undefined);
+		apply((current) => ({ ...current, members: withTeamRole(current.members ?? [], member.id, role) }));
+		cloud.client.updateTeamMember(orgId, team.id, member.id, role).then((answer) => {
+			apply((current) => withTeamAnswer(current, answer));
+		}, (failure: unknown) => {
+			haptics.error();
+			apply((current) => ({ ...current, members: withTeamRole(current.members ?? [], member.id, member.role) }));
+			setError(teamErrorText(failure, TEAMS_COPY.saveFailed));
 		});
 	};
 
@@ -130,25 +146,24 @@ export function TeamScreen({ teamId }: { teamId: string }) {
 			setQuery("");
 		}, (failure: unknown) => {
 			haptics.error();
-			setError(`${TEAMS_COPY.addFailed}: ${cloudErrorMessage(failure)}`);
+			setError(teamErrorText(failure, TEAMS_COPY.addFailed));
 		}).finally(() => setAdding(undefined));
 	};
 
 	/** Checks what the change takes away, says it, and makes the change once agreed. */
 	const confirmChange = async (change: TeamConfirm) => {
 		if (busy) return;
-		setBusy(change.kind === "remove" ? { kind: "remove", memberId: change.member.id } : { kind: "delete" });
+		setBusy(change.kind === "remove" ? { kind: "remove", memberId: change.member.id } : { kind: change.kind });
 		setError(undefined);
 		try {
-			let impact;
+			// As on the desktop, a failed check still lets the change be made, without saying what it takes.
+			let impact: CloudTeamImpact | undefined;
 			try {
-				impact = change.kind === "remove"
-					? await cloud.client.teamMemberImpact(orgId, team.id, change.member.id)
-					: await cloud.client.teamImpact(orgId, team.id);
-			} catch (failure) {
-				haptics.error();
-				setError(`${TEAMS_COPY.impactFailed}: ${cloudErrorMessage(failure)}`);
-				return;
+				impact = change.kind === "remove" ? await cloud.client.teamMemberImpact(orgId, team.id, change.member.id)
+					: change.kind === "leave" ? await cloud.client.leaveTeamImpact(team.id)
+						: await cloud.client.teamImpact(orgId, team.id);
+			} catch {
+				impact = undefined;
 			}
 			const head = confirmHead(change, team.name);
 			if (!(await ask(head.title, confirmBody(change, team.name, impact), head.action))) return;
@@ -158,19 +173,20 @@ export function TeamScreen({ teamId }: { teamId: string }) {
 					haptics.success();
 					apply((current) => withoutMember(current, change.member.id));
 				} else {
-					await cloud.client.deleteTeam(orgId, team.id);
+					await (change.kind === "leave" ? cloud.client.leaveTeam(team.id) : cloud.client.deleteTeam(orgId, team.id));
 					haptics.success();
 					backOr(router, "/settings/cloud/teams");
 				}
 			} catch (failure) {
 				haptics.error();
-				setError(`${change.kind === "remove" ? TEAMS_COPY.removeFailed : TEAMS_COPY.deleteFailed}: ${cloudErrorMessage(failure)}`);
+				setError(teamErrorText(failure, TEAMS_COPY.saveFailed));
 			}
 		} finally {
 			setBusy(undefined);
 		}
 	};
 
+	const leave = teamLeave(team.yourRole, members);
 	const shown = showAll ? members : members.slice(0, MEMBERS_SHOWN);
 	const hidden = members.length - shown.length;
 
@@ -239,8 +255,11 @@ export function TeamScreen({ teamId }: { teamId: string }) {
 								key={member.id}
 								member={member}
 								first={index === 0}
-								removable={canRemoveTeamMember(member, members, manage)}
+								manage={manage}
+								roles={teamRoleChoices(member, members)}
+								actions={teamMemberActions(member, members, manage)}
 								removing={busy?.kind === "remove" && busy.memberId === member.id}
+								onRole={(role) => changeRole(member, role)}
 								onRemove={() => void confirmChange({ kind: "remove", member })}
 							/>
 						))}
@@ -250,16 +269,34 @@ export function TeamScreen({ teamId }: { teamId: string }) {
 
 				{error ? <Text accessibilityRole="alert" style={[styles.error, styles.inset]} testID="team-error">{error}</Text> : null}
 
-				{manage ? (
-					<View style={{ marginTop: space.lg }} testID="team-delete">
-						<Button
-							title={busy?.kind === "delete" ? TEAMS_COPY.checkingImpact : TEAMS_COPY.deleteTeam}
-							variant="danger"
-							icon="delete"
-							loading={busy?.kind === "delete"}
-							disabled={Boolean(busy)}
-							onPress={() => void confirmChange({ kind: "delete" })}
-						/>
+				{leave !== "none" || manage ? (
+					<View style={{ marginTop: space.lg, gap: space.sm }}>
+						{leave !== "none" ? (
+							<View testID="team-leave">
+								<Button
+									title={TEAMS_COPY.leave}
+									variant="secondary"
+									icon="signOut"
+									loading={busy?.kind === "leave"}
+									disabled={Boolean(busy) || leave === "lastOwner"}
+									onPress={() => void confirmChange({ kind: "leave" })}
+								/>
+							</View>
+						) : null}
+						{/* The only owner can't leave (a team needs one), so it says why. */}
+						{leave === "lastOwner" ? <Text style={[styles.footnote, styles.inset]} testID="team-leave-reason">{TEAMS_COPY.leaveLastOwner}</Text> : null}
+						{manage ? (
+							<View testID="team-delete">
+								<Button
+									title={TEAMS_COPY.deleteTeam}
+									variant="danger"
+									icon="delete"
+									loading={busy?.kind === "delete"}
+									disabled={Boolean(busy)}
+									onPress={() => void confirmChange({ kind: "delete" })}
+								/>
+							</View>
+						) : null}
 					</View>
 				) : null}
 			</ScrollView>
@@ -267,16 +304,21 @@ export function TeamScreen({ teamId }: { teamId: string }) {
 	);
 }
 
-function MemberRow({ member, first, removable, removing, onRemove }: {
+function MemberRow({ member, first, manage, roles, actions, removing, onRole, onRemove }: {
 	member: CloudTeamMember;
 	first: boolean;
-	removable: boolean;
+	manage: boolean;
+	roles: ReturnType<typeof teamRoleChoices>;
+	actions: ReturnType<typeof teamMemberActions>;
 	removing: boolean;
+	onRole: (role: TeamRole) => void;
 	onRemove: () => void;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeShareStyles);
 	const name = memberName(member);
+	// At most one role is blocked at a time; its reason heads the menu, as the desktop puts it under the choice.
+	const blocked = roles.find((choice) => choice.reason)?.reason;
 	return (
 		<Row
 			first={first}
@@ -285,14 +327,30 @@ function MemberRow({ member, first, removable, removing, onRemove }: {
 			subtitle={memberSubtitle(member)}
 			trailing={(
 				<View style={{ flexDirection: "row", alignItems: "center" }}>
-					<Text style={styles.value}>{roleText(member.role)}</Text>
+					{manage ? (
+						<ShareMenu
+							label={roleText(member.role) ?? ""}
+							groups={[{
+								...(blocked ? { title: roleBlockText(blocked) } : {}),
+								items: roles.map((choice) => ({ id: `role:${choice.role}`, title: roleText(choice.role) ?? "", checked: choice.role === member.role, disabled: choice.disabled })),
+							}]}
+							onSelect={(id) => {
+								const role = roles.find((choice) => `role:${choice.role}` === id);
+								if (role && !role.disabled) onRole(role.role);
+							}}
+							accessibilityLabel={`${roleForLabel(name)}: ${roleText(member.role)}`}
+							testID={`team-member-role-${member.id}`}
+						/>
+					) : (
+						<Text style={styles.value}>{roleText(member.role)}</Text>
+					)}
 					{removing ? (
 						<View style={styles.more}><Spinner size="small" accessibilityLabel={TEAMS_COPY.checkingImpact} /></View>
-					) : removable ? (
+					) : actions.menu ? (
 						<ShareMenu
 							label={TEAMS_COPY.removeFromTeam}
-							groups={[{ items: [{ id: "remove", title: TEAMS_COPY.removeFromTeam, destructive: true }] }]}
-							onSelect={(id) => { if (id === "remove") onRemove(); }}
+							groups={[{ items: [{ id: "remove", title: TEAMS_COPY.removeFromTeam, destructive: true, disabled: !actions.canRemove }] }]}
+							onSelect={(id) => { if (id === "remove" && actions.canRemove) onRemove(); }}
 							accessibilityLabel={memberActionsLabel(name)}
 							testID={`team-member-actions-${member.id}`}
 						>

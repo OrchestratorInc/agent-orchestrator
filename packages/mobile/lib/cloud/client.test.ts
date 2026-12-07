@@ -88,6 +88,9 @@ describe("cloud client", () => {
 		await expect(client.removeTeamMember("o1", "t1", "m 1")).resolves.toBeUndefined();
 		await client.teamImpact("o1", "t1");
 		await expect(client.deleteTeam("o1", "t1")).resolves.toBeUndefined();
+		await client.updateTeamMember("o1", "t1", "m 1", "owner");
+		await client.leaveTeamImpact("t 1");
+		await expect(client.leaveTeam("t 1")).resolves.toBeUndefined();
 		expect(calls.map((call) => `${call.init.method} ${call.url} ${call.init.body ?? ""}`.trim())).toEqual([
 			"GET https://api.example.test/api/cloud/v1/orgs/o%201/teams",
 			"GET https://api.example.test/api/cloud/v1/orgs/o1/teams/t%2F1",
@@ -97,6 +100,9 @@ describe("cloud client", () => {
 			"DELETE https://api.example.test/api/cloud/v1/orgs/o1/teams/t1/members/m%201",
 			"GET https://api.example.test/api/cloud/v1/orgs/o1/teams/t1/impact",
 			"DELETE https://api.example.test/api/cloud/v1/orgs/o1/teams/t1",
+			"PATCH https://api.example.test/api/cloud/v1/orgs/o1/teams/t1/members/m%201 {\"role\":\"owner\"}",
+			"GET https://api.example.test/api/cloud/v1/teams/t%201/leave-impact",
+			"POST https://api.example.test/api/cloud/v1/teams/t%201/leave",
 		]);
 	});
 

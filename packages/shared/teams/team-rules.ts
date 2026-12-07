@@ -81,9 +81,46 @@ export function isLastTeamOwner(member: Pick<TeamMemberFacts, "role">, members: 
 	return member.role === "owner" && teamOwnerCount(members) <= 1;
 }
 
-/** Whether a manager's page offers Remove for this member: not themselves (that's Leave) and not the last owner. */
-export function canRemoveTeamMember(member: TeamMemberFacts, members: readonly Pick<TeamMemberFacts, "role">[], manage: boolean): boolean {
-	return manage && !member.you && !isLastTeamOwner(member, members);
+/**
+ * A member row's actions menu: a manager gets one for everyone but
+ * themselves (they leave instead), with Remove disabled for the last owner.
+ */
+export function teamMemberActions(member: TeamMemberFacts, members: readonly Pick<TeamMemberFacts, "role">[], manage: boolean): { menu: boolean; canRemove: boolean } {
+	const menu = manage && !member.you;
+	return { menu, canRemove: menu && !isLastTeamOwner(member, members) };
+}
+
+/** Why a role can't be picked for someone: only workspace members own a team, and a team keeps an owner. */
+export type TeamRoleBlock = "ownerNeedsWorkspace" | "lastOwnerStays";
+
+export type TeamRoleChoice = { role: TeamRole; disabled: boolean; reason?: TeamRoleBlock };
+
+/**
+ * The roles a manager's menu offers for a member, as the desktop's: Owner
+ * only for someone in the workspace (or already an owner), Member for anyone
+ * but the team's only owner.
+ */
+export function teamRoleChoices(member: Pick<TeamMemberFacts, "role" | "workspaceMember">, members: readonly Pick<TeamMemberFacts, "role">[]): TeamRoleChoice[] {
+	const ownerBlocked = !member.workspaceMember && member.role !== "owner";
+	const memberBlocked = isLastTeamOwner(member, members);
+	return [
+		{ role: "owner", disabled: ownerBlocked, ...(ownerBlocked ? { reason: "ownerNeedsWorkspace" as const } : {}) },
+		{ role: "member", disabled: memberBlocked, ...(memberBlocked ? { reason: "lastOwnerStays" as const } : {}) },
+	];
+}
+
+/** The caller's members with a role changed, for showing a change before Cloud answers. */
+export function withTeamRole<T extends Pick<TeamMemberFacts, "id" | "role">>(members: readonly T[], memberId: string, role: TeamRole): T[] {
+	return members.map((member) => (member.id === memberId ? { ...member, role } : member));
+}
+
+/**
+ * Whether the caller can leave: only from a team they're in, and not as its
+ * only owner (a team needs one), who is told why instead.
+ */
+export function teamLeave(yourRole: TeamRole | undefined, members: readonly Pick<TeamMemberFacts, "role">[]): "none" | "allowed" | "lastOwner" {
+	if (!yourRole) return "none";
+	return yourRole === "owner" && teamOwnerCount(members) <= 1 ? "lastOwner" : "allowed";
 }
 
 /** The name a rename saves, or undefined when there's nothing to save (blank, or unchanged). */

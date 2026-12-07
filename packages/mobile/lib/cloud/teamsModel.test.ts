@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { canRemoveTeamMember, isLastTeamOwner, teamImpactSentence, teamRenameValue, teamsMissingFromCloud, TEAM_NAME_MAX } from "../../../shared/teams/team-rules";
+import { isLastTeamOwner, teamImpactSentence, teamLeave, teamMemberActions, teamRenameValue, teamRoleChoices, teamsMissingFromCloud, TEAM_NAME_MAX, withTeamRole } from "../../../shared/teams/team-rules";
 import { CloudError } from "./errors";
-import { confirmBody, confirmHead, listNames, lostText, memberName, memberSubtitle, teamSubtitle } from "./teamsModel";
+import { confirmBody, confirmHead, listNames, lostText, memberName, memberSubtitle, roleBlockText, teamErrorText, teamSubtitle } from "./teamsModel";
 import type { CloudTeamDetail, CloudTeamMember } from "./types";
 import { teamsReadFailure, withoutMember, withTeamAnswer } from "./useTeams";
 
@@ -27,18 +27,46 @@ describe("team rules (shared with the desktop)", () => {
 		expect(teamImpactSentence({ kind: "leave" }, impact())).toEqual({ kind: "leaveLosesNothing" });
 	});
 
-	it("never offers to remove yourself or the last owner", () => {
+	it("offers a member menu for everyone but you, with Remove off for the last owner", () => {
 		const owner = member("o", { role: "owner" });
 		const you = member("y", { you: true });
 		const other = member("m");
 		const members = [owner, you, other];
 		expect(isLastTeamOwner(owner, members)).toBe(true);
-		expect(canRemoveTeamMember(owner, members, true)).toBe(false);
-		expect(canRemoveTeamMember(you, members, true)).toBe(false);
-		expect(canRemoveTeamMember(other, members, true)).toBe(true);
-		expect(canRemoveTeamMember(other, members, false)).toBe(false);
+		expect(teamMemberActions(owner, members, true)).toEqual({ menu: true, canRemove: false });
+		expect(teamMemberActions(you, members, true)).toEqual({ menu: false, canRemove: false });
+		expect(teamMemberActions(other, members, true)).toEqual({ menu: true, canRemove: true });
+		expect(teamMemberActions(other, members, false)).toEqual({ menu: false, canRemove: false });
 		// With a second owner, either can go.
-		expect(canRemoveTeamMember(owner, [...members, member("o2", { role: "owner" })], true)).toBe(true);
+		expect(teamMemberActions(owner, [...members, member("o2", { role: "owner" })], true).canRemove).toBe(true);
+	});
+
+	it("offers Owner only to workspace people, and keeps the last owner an owner", () => {
+		const owner = member("o", { role: "owner", workspaceMember: true });
+		const guest = member("g");
+		const colleague = member("c", { workspaceMember: true });
+		const members = [owner, guest, colleague];
+		expect(teamRoleChoices(guest, members)).toEqual([
+			{ role: "owner", disabled: true, reason: "ownerNeedsWorkspace" },
+			{ role: "member", disabled: false },
+		]);
+		expect(teamRoleChoices(colleague, members)).toEqual([{ role: "owner", disabled: false }, { role: "member", disabled: false }]);
+		expect(teamRoleChoices(owner, members)).toEqual([
+			{ role: "owner", disabled: false },
+			{ role: "member", disabled: true, reason: "lastOwnerStays" },
+		]);
+		// An owner from outside the workspace (made before the rule) can still be demoted once there's another owner.
+		const outsideOwner = member("x", { role: "owner" });
+		expect(teamRoleChoices(outsideOwner, [owner, outsideOwner]).every((choice) => !choice.disabled)).toBe(true);
+		expect(withTeamRole(members, "c", "owner").map((m) => m.role)).toEqual(["owner", "member", "owner"]);
+	});
+
+	it("lets you leave a team you're in, unless you're its only owner", () => {
+		const members = [member("o", { role: "owner" }), member("m")];
+		expect(teamLeave(undefined, members)).toBe("none");
+		expect(teamLeave("member", members)).toBe("allowed");
+		expect(teamLeave("owner", members)).toBe("lastOwner");
+		expect(teamLeave("owner", [...members, member("o2", { role: "owner" })])).toBe("allowed");
 	});
 
 	it("saves a rename only when it changes the name", () => {
@@ -88,6 +116,21 @@ describe("teams copy", () => {
 			.toBe("Ann loses 2 sessions shared with Core. Ann keeps Docs and API, shared with them another way.");
 		expect(confirmBody({ kind: "remove", member: member("m", { name: "Ann", workspaceMember: true }) }, "Core", impact({ people: 1 })))
 			.toBe("Ann is in the workspace, so they keep full access.");
+	});
+
+	it("asks before leaving, with what you lose", () => {
+		expect(confirmHead({ kind: "leave" }, "Core")).toEqual({ title: "Leave Core?", action: "Leave team" });
+		expect(confirmBody({ kind: "leave" }, "Core", impact({ sessions: 1, projects: 1 }))).toBe("You lose 1 session and 1 project shared with Core. An owner can add you back.");
+		expect(confirmBody({ kind: "leave" }, "Core", impact())).toBe("You don't lose anything shared with Core. An owner can add you back.");
+		// Without an impact answer it says nothing, and the change can still be made.
+		expect(confirmBody({ kind: "leave" }, "Core", undefined)).toBe("");
+	});
+
+	it("says why a role can't be picked, and a change's error as the desktop does", () => {
+		expect(roleBlockText("ownerNeedsWorkspace")).toBe("Only people in this workspace can be owners");
+		expect(roleBlockText("lastOwnerStays")).toBe("A team needs an owner. Make someone else an owner first.");
+		expect(teamErrorText(new CloudError("A team with that name already exists.", { status: 409 }), "fallback")).toBe("A team with that name already exists.");
+		expect(teamErrorText("nope", "fallback")).toBe("fallback");
 	});
 
 	it("asks before deleting a team, with who loses what", () => {
