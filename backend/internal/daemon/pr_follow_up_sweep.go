@@ -43,11 +43,13 @@ func runPRFollowUpSweep(ctx context.Context, sweeper prFollowUpSweeper, sessions
 }
 
 // sweepResumeErr marks the refusals that start nothing (another operation
-// holds the session, a move is pending) as lifecycle.ErrResumeRefused, so the
-// sweep tries again without spending the work's budget.
+// holds the session, a move is pending, its status or its conversation could
+// not be checked) as lifecycle.ErrResumeRefused, so the sweep tries again
+// without spending the work's budget.
 func sweepResumeErr(err error) error {
 	if errors.Is(err, sessionmanager.ErrResumeInProgress) || errors.Is(err, sessionmanager.ErrMovePending) ||
-		errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress) {
+		errors.Is(err, sessionmanager.ErrInterfaceTransitionInProgress) || errors.Is(err, sessionmanager.ErrStatusUnverified) ||
+		errors.Is(err, sessionmanager.ErrNativeHistoryUnchecked) {
 		return errors.Errorf("%w: %w", lifecycle.ErrResumeRefused, err)
 	}
 	return err
