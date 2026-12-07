@@ -94,6 +94,8 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	const reads = useRef({ access: 0, links: 0 });
 	const accessRef = useRef(access);
 	accessRef.current = access;
+	// The latest change asked of each grant, so an older one that fails never undoes it.
+	const edits = useRef(new Map<string, number>());
 
 	const readAccess = useCallback(async () => {
 		const read = ++reads.current.access;
@@ -173,17 +175,27 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		}
 	}, [client, orgId, projectId, readAccess, sessionId]);
 
-	/** Changes what a person or team can do; put back if Cloud refuses. */
+	/**
+	 * Changes what a person or team can do. If Cloud refuses, the row goes back
+	 * and is read again, but only for the latest change to that grant: each
+	 * change sets the whole role and cap, so a newer one still on its way
+	 * decides the row, whatever happens to an older one.
+	 */
 	const update = useCallback(async (entry: CloudShareEntry, role: ShareRole, modeCap: ShareModeCap) => {
+		const change = (edits.current.get(entry.grantId) ?? 0) + 1;
+		edits.current.set(entry.grantId, change);
 		const before = accessRef.current.data?.entries.find((other) => other.grantId === entry.grantId);
 		patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === entry.grantId ? { ...other, role, modeCap } : other)) }));
 		try {
 			await client.updateShareEntry(orgId, projectId, entry.grantId, { role, modeCap });
 		} catch (error) {
-			if (before) patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === entry.grantId ? before : other)) }));
+			if (edits.current.get(entry.grantId) === change) {
+				if (before) patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === entry.grantId ? before : other)) }));
+				void readAccess();
+			}
 			throw error;
 		}
-	}, [client, orgId, projectId]);
+	}, [client, orgId, projectId, readAccess]);
 
 	/** Stops a person's or team's access; the row comes back where it was if Cloud refuses. */
 	const stop = useCallback(async (entry: CloudShareEntry) => {

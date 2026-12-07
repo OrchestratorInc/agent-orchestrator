@@ -105,6 +105,35 @@ it("takes the rows back when Cloud refuses a share, and puts a removed one back 
 	expect(sharing.entries.map((row) => row.grantId)).toEqual(["g1"]);
 });
 
+it("keeps a later change to a grant when an earlier one fails after it, and puts back only the latest that fails", async () => {
+	const ann = entry({ grantId: "g1", subject: { kind: "user", email: "ann@x.io", name: "Ann" } });
+	const client = sharingClient({ access: { entries: [ann] } });
+	let refuseFirst!: (error: Error) => void;
+	client.updateShareEntry
+		.mockImplementationOnce(() => new Promise((_done, fail) => { refuseFirst = fail; }))
+		.mockImplementationOnce(async () => ({ entry: entry({ grantId: "g1", subject: ann.subject, role: "editor", modeCap: "trusted" }) }));
+	await mount(client);
+	let first!: Promise<void>;
+	act(() => { first = sharing.update(ann, "editor", "standard"); });
+	await act(async () => { await sharing.update(sharing.entries[0]!, "editor", "trusted"); });
+	const reads = client.getShareAccess.mock.calls.length;
+	await act(async () => {
+		refuseFirst(new Error("nope"));
+		await expect(first).rejects.toThrow("nope");
+	});
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "trusted" });
+	expect(client.getShareAccess.mock.calls.length).toBe(reads);
+
+	// The latest change failing puts its row back and reads Cloud's again.
+	client.updateShareEntry.mockRejectedValueOnce(new Error("nope"));
+	client.state.access = { entries: [{ ...ann, role: "editor", modeCap: "trusted" }] };
+	await act(async () => { await expect(sharing.update(sharing.entries[0]!, "viewer", "read-only")).rejects.toThrow("nope"); });
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "trusted" });
+	expect(client.getShareAccess.mock.calls.length).toBe(reads + 1);
+});
+
 it("turns link access on with a link that watches, and keeps its URL to share again", async () => {
 	const client = sharingClient();
 	await mount(client);
