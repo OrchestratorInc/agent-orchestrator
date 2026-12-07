@@ -216,8 +216,11 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 						</TabsList>
 						<TabsContent value="account" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">{accountTab(selected)}</TabsContent>
 						<TabsContent value="models" className="min-h-0 min-w-0 gap-6 overflow-hidden pt-4 data-[state=active]:flex data-[state=active]:flex-col">
-							{takesEndpoint(selected) ? <CloudEndpointModels key={selected} agentId={selected} orgId={orgId} /> : null}
-							<CloudHarnessModelsPanel agentId={selected} orgId={orgId} connected={selectedConnected} multiAccount={Boolean(agentAccounts)} onOpenAccount={() => setDetailTab("account")} />
+							{(() => {
+								const cloudModels = <CloudHarnessModelsPanel agentId={selected} orgId={orgId} connected={selectedConnected} multiAccount={Boolean(agentAccounts)} onOpenAccount={() => setDetailTab("account")} />;
+								// A saved custom base URL takes the place of Cloud's list, as on the local side.
+								return takesEndpoint(selected) ? <CloudEndpointModels key={selected} agentId={selected} orgId={orgId} fallback={cloudModels} /> : cloudModels;
+							})()}
 						</TabsContent>
 					</Tabs>
 				</div>

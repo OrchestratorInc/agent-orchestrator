@@ -1,5 +1,5 @@
 import { CircleCheck, CircleX, LoaderCircle, RefreshCw } from "@/components/app-icons";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cleanCustomModelId, customConnectionModels, useCloudHarnessEndpoint } from "../../../hooks/useCloudCustomModels";
 import type { CloudCpCustomModelConnection } from "../../../lib/cloud-cp";
@@ -59,9 +59,18 @@ export function CloudEndpointSavedRow({ agentId, orgId, disabled, onEdit }: { ag
  * like the local Models tab with an endpoint saved: the endpoint's models,
  * its default, and for an endpoint that lists none, the IDs added by hand.
  * Each added ID is checked with one short request, so a typo shows at once. */
-export function CloudEndpointModels({ agentId, orgId }: { agentId: AgentId; orgId: string }) {
+export function CloudEndpointModels({ agentId, orgId, fallback }: {
+	agentId: AgentId;
+	orgId: string;
+	/** Cloud's own list, shown only when the harness has no endpoint: a saved
+	 * endpoint replaces it, so its login prompt never asks for a login the
+	 * endpoint makes unnecessary. */
+	fallback: ReactNode;
+}) {
 	const endpoint = useCloudHarnessEndpoint(orgId, agentId);
-	return endpoint.connection ? <EndpointModels key={endpoint.connection.id} agentId={agentId} connection={endpoint.connection} custom={endpoint.custom} /> : null;
+	// Wait for the endpoints before choosing, so the login prompt never flashes first.
+	if (endpoint.custom.isLoading) return null;
+	return endpoint.connection ? <EndpointModels key={endpoint.connection.id} agentId={agentId} connection={endpoint.connection} custom={endpoint.custom} /> : <>{fallback}</>;
 }
 
 function EndpointModels({ agentId, connection, custom }: {

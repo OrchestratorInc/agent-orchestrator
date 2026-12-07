@@ -134,7 +134,7 @@ describe("CloudEndpointModels", () => {
 	});
 
 	it("explains an endpoint that lists no models and offers the local Add a model ID field", async () => {
-		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" />);
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
 		expect(await screen.findByText("This endpoint doesn't list its models. Add the model IDs from your provider's docs.")).toBeInTheDocument();
 		expect(screen.getByText("Using api.moonshot.ai")).toBeInTheDocument();
 		expect(screen.getByLabelText("Add a model ID")).toBeInTheDocument();
@@ -147,7 +147,7 @@ describe("CloudEndpointModels", () => {
 			connection: { ...added, manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "ok", checkedAt: "2026-12-01T00:01:00Z" }] },
 			result: { check: "ok" },
 		});
-		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" />);
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
 		const field = await screen.findByLabelText("Add a model ID");
 		// Spaces and commas never reach the field.
 		await userEvent.type(field, " kimi-k3, {Enter}");
@@ -165,7 +165,7 @@ describe("CloudEndpointModels", () => {
 		});
 		cloud.listCustomModelConnections.mockResolvedValue({ connections: [both], harnessDefaults: [] });
 		cloud.updateCustomModelConnection.mockResolvedValue({ connection: both });
-		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" />);
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
 		await screen.findByText("kimi-k3.1-pro");
 		expect(within(modelRow("kimi-k3")).queryByRole("button", { name: "Remove kimi-k3" })).not.toBeInTheDocument();
 		await userEvent.click(within(modelRow("kimi-k3.1-pro")).getByRole("button", { name: "Make kimi-k3.1-pro the default model" }));
@@ -179,16 +179,29 @@ describe("CloudEndpointModels", () => {
 			listStatus: "ok", listError: undefined, defaultModelId: "MiniMax-M3",
 			models: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "unchecked" }, { id: "MiniMax-M3-fast", displayName: "MiniMax-M3-fast", check: "unchecked" }],
 		})], harnessDefaults: [] });
-		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" />);
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
 		await screen.findByText("MiniMax-M3-fast");
 		expect(within(modelRow("MiniMax-M3")).getByText("Default")).toBeInTheDocument();
 		expect(screen.queryByLabelText("Add a model ID")).not.toBeInTheDocument();
 		expect(screen.queryByText(/doesn't list its models/)).not.toBeInTheDocument();
 	});
 
+	it("replaces Cloud's list and its login prompt once an endpoint is saved", async () => {
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={<p>Log in to Claude Code to load its models.</p>} />);
+		await screen.findByLabelText("Add a model ID");
+		expect(screen.queryByText("Log in to Claude Code to load its models.")).not.toBeInTheDocument();
+	});
+
+	it("shows Cloud's list when the harness has no endpoint", async () => {
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection({ name: "Kimi" })], harnessDefaults: [] });
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={<p>Log in to Claude Code to load its models.</p>} />);
+		expect(await screen.findByText("Log in to Claude Code to load its models.")).toBeInTheDocument();
+		expect(document.querySelector("[data-cloud-endpoint-models]")).toBeNull();
+	});
+
 	it("says why listing failed", async () => {
 		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection({ listStatus: "unreachable", listError: "timed out" })], harnessDefaults: [] });
-		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" />);
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
 		expect(await screen.findByRole("alert")).toHaveTextContent("Unreachable: timed out");
 	});
 });
