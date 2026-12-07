@@ -139,7 +139,14 @@ export function summaryShellCommand(activity: ConversationActivity): string | un
  * with the shell's own quoting, is what ran and what copy should give.
  */
 export function ranCommand(detail: { command?: string; rawCommand?: string } | undefined): string | undefined {
-	const command = detail?.rawCommand?.trim() || detail?.command?.trim();
+	const command = detail?.command?.trim();
+	const raw = detail?.rawCommand?.trim();
+	if (raw) {
+		const script = unwrapShellCommand(raw);
+		// The daemon can unwrap unquoted scripts. A leading standalone -- can
+		// be left over from stripping the wrapper, so keep the raw invocation.
+		if (script !== raw || !command || /^--(?:\s|$)/.test(command)) return script;
+	}
 	return command ? unwrapShellCommand(command) : undefined;
 }
 

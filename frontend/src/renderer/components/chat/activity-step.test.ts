@@ -727,6 +727,14 @@ describe("ranCommand", () => {
 		expect(ranCommand({ command: "/bin/sh -lc -- 'printf ok'" })).toBe("printf ok");
 	});
 
+	it.each([
+		{ command: "pwd", rawCommand: "/bin/zsh -lc pwd" },
+		{ command: "ls", rawCommand: "/bin/zsh -lc ls" },
+		{ command: "make", rawCommand: "bash -lc make" },
+	])("uses the normalized command for an unquoted script ($rawCommand)", ({ command, rawCommand }) => {
+		expect(ranCommand({ command, rawCommand })).toBe(command);
+	});
+
 	it("keeps the original invocation when -- is the script or the script has arguments", () => {
 		for (const rawCommand of ['fish -c -- "printf ok"', 'bash -c -- "printf ok" "arg0"']) {
 			const command = rawCommand.slice(rawCommand.indexOf("--"));
