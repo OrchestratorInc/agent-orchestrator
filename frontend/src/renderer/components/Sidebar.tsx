@@ -88,7 +88,6 @@ import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
-import { useCommandPaletteEnabled } from "../hooks/useCommandPaletteEnabled";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { cloudSessionsQueryKey, sameActivityIgnoringClock, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -780,7 +779,6 @@ export const Sidebar = memo(function Sidebar({
 	// Daemon status for the smoke suite's sr-only mirror in the footer. Null when
 	// rendered outside the shell (unit tests) — the mirror simply doesn't render.
 	const daemonStatus = useShellMaybe()?.daemonStatus ?? null;
-	const commandPaletteEnabled = useCommandPaletteEnabled();
 	const settingsPage = useSettingsPage();
 	const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
 	// Cloud projects count only while the control plane keeps artifacts, as on the Artifacts page.
@@ -1319,7 +1317,7 @@ export const Sidebar = memo(function Sidebar({
 						// macOS/Linux show the brand in TitlebarNav instead.
 						brandInTitlebar && "hidden",
 						"group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:pb-2",
-						commandPaletteEnabled ? "pb-2" : "pb-3",
+						"pb-2",
 					)}
 					data-sidebar-brand=""
 					onClick={() => selection.goHome()}
@@ -1357,15 +1355,13 @@ export const Sidebar = memo(function Sidebar({
 			<>
 			{/* Keep Search + section chrome fixed above the scrollable sidebar content. */}
 			<div data-sidebar-topnav="" className="flex shrink-0 flex-col gap-0 px-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
-				{commandPaletteEnabled ? (
-					<SidebarGroup className="p-0 pb-1 group-data-[collapsible=icon]:pb-1">
-						<SidebarGroupContent>
-							<SidebarMenu className="gap-1 group-data-[collapsible=icon]:gap-1">
-								<SidebarSearchButton onOpen={() => setCommandPaletteOpen(true)} />
-							</SidebarMenu>
-						</SidebarGroupContent>
-					</SidebarGroup>
-				) : null}
+				<SidebarGroup className="p-0 pb-1 group-data-[collapsible=icon]:pb-1">
+					<SidebarGroupContent>
+						<SidebarMenu className="gap-1 group-data-[collapsible=icon]:gap-1">
+							<SidebarSearchButton onOpen={() => setCommandPaletteOpen(true)} />
+						</SidebarMenu>
+					</SidebarGroupContent>
+				</SidebarGroup>
 				<SidebarMenu className="mb-4 gap-1 group-data-[collapsible=icon]:gap-1">
 					<SidebarMenuItem>
 						<SidebarTopNavRow
