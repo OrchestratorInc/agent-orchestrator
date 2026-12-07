@@ -260,7 +260,8 @@ export class CloudBrowserTransport implements BrowserTransport {
 				? this.options.createSocket(url, headers)
 				: new (WebSocket as unknown as new (url: string, protocols: undefined, options: { headers: Record<string, string> }) => SocketLike)(url, undefined, { headers });
 		} catch (error) {
-			this.handlers.onStatus("error", error instanceof Error ? error.message : "The browser stream could not connect.");
+			// The socket's own words are for developers, not the person.
+			this.handlers.onStatus("error", "Couldn't open a connection to this session's browser. Check again.");
 			return;
 		}
 		socket.binaryType = "arraybuffer";
@@ -283,15 +284,15 @@ export class CloudBrowserTransport implements BrowserTransport {
 			if (this.socket !== socket) return;
 			failed = true;
 			this.handlers.onStatus("error", opened || this.everOpened
-				? "The connection to this session's browser dropped. Try reconnecting."
-				: "Couldn't reach this session's browser. It starts when the agent first uses it.");
+				? "The connection to this session's browser dropped."
+				: "Couldn't reach this session's browser. Make sure the session is still running, then check again.");
 		};
 		socket.onclose = () => {
 			if (this.socket !== socket) return;
 			this.socket = null;
 			this.stopPinging();
 			if (this.closed) this.handlers.onStatus("closed");
-			else if (!failed) this.handlers.onStatus("error", "The browser stream ended. Try reconnecting.");
+			else if (!failed) this.handlers.onStatus("error", "The connection to this session's browser ended.");
 		};
 		socket.onmessage = (event) => { void this.receive(socket, event.data); };
 	}

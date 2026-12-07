@@ -217,6 +217,16 @@ describe("cloud browser transport", () => {
 		await vi.waitFor(() => expect(onAlive).toHaveBeenCalledTimes(2));
 	});
 
+	it("says a socket that can't be made in plain words, not the socket's own", async () => {
+		const transport = new CloudBrowserTransport({
+			baseUrl: "https://api.example.dev", orgId: "o", sessionId: "s", getToken: async () => "tok",
+			createSocket: () => { throw new Error("UnexpectedException: (at ExpoModulesCore/Promise.swift:56)"); },
+		});
+		const onStatus = vi.fn();
+		transport.connect({ onStatus, onState: vi.fn(), onFrame: vi.fn() });
+		await vi.waitFor(() => expect(onStatus).toHaveBeenLastCalledWith("error", "Couldn't open a connection to this session's browser. Check again."));
+	});
+
 	it("keeps the connection error when the socket fails before it opens, then closes", async () => {
 		let socket!: FakeSocket;
 		const transport = new CloudBrowserTransport({
@@ -228,14 +238,14 @@ describe("cloud browser transport", () => {
 		await vi.waitFor(() => expect(socket).toBeDefined());
 		socket.onerror?.();
 		socket.onclose?.();
-		expect(onStatus).toHaveBeenLastCalledWith("error", "Couldn't reach this session's browser. It starts when the agent first uses it.");
+		expect(onStatus).toHaveBeenLastCalledWith("error", "Couldn't reach this session's browser. Make sure the session is still running, then check again.");
 	});
 
 	it("says the stream dropped when an open socket fails", async () => {
 		const { socket, handlers } = await connected();
 		socket.onerror?.();
 		socket.onclose?.();
-		expect(handlers.onStatus).toHaveBeenLastCalledWith("error", "The connection to this session's browser dropped. Try reconnecting.");
+		expect(handlers.onStatus).toHaveBeenLastCalledWith("error", "The connection to this session's browser dropped.");
 	});
 
 	it("parses viewer frame header", () => {
