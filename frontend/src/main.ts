@@ -545,6 +545,7 @@ const browserCleanupPromises = new Set<Promise<void>>();
 let browserQuitCleanupPromise: Promise<void> | null = null;
 let browserCleanupComplete = false;
 let browserQuitRequested = false;
+let desktopQuitCommitted = false;
 let preserveAgentsOnQuit = false;
 let agentQuitCleanupComplete = false;
 let agentQuitCleanupPromise: Promise<void> | null = null;
@@ -984,7 +985,7 @@ function showWhenRendererLoaded(
 		shown = true;
 		windowsAwaitingFirstShow.delete(window);
 		clearTimeout(fallback);
-		if (window.isDestroyed() || window.isVisible() || browserQuitRequested || agentQuitCleanupPromise || agentQuitCleanupComplete) return;
+		if (window.isDestroyed() || window.isVisible() || desktopQuitCommitted) return;
 		window.show();
 		// Apply maximize/fullscreen only on first show: calling maximize() on a
 		// hidden BaseWindow shows it prematurely before the renderer has loaded.
@@ -1010,6 +1011,7 @@ function showWindow(window: BaseWindow): void {
 }
 
 function focusMainWindow(): void {
+	if (desktopQuitCommitted) return;
 	if (!mainWindow) {
 		createWindow();
 		return;
@@ -1249,6 +1251,7 @@ let cachedUiLocale = DEFAULT_UI_SETTINGS.locale;
 
 async function createWindowInternal(): Promise<void> {
 	await disposeAllBrowserViewHosts();
+	if (desktopQuitCommitted) return;
 	const agentBrowserRuntime = new AgentBrowserRuntime({
 		binaryPath: resolveAgentBrowserBinaryPath(),
 		// Agent Browser creates Unix sockets below each run root. Keep this base
@@ -1261,16 +1264,17 @@ async function createWindowInternal(): Promise<void> {
 	void agentBrowserRuntime.prepare().catch((error: unknown) => {
 		if (!browserQuitRequested) console.warn("AO: browser runtime cleanup failed:", error);
 	});
-	if (browserQuitRequested) {
-		await agentBrowserRuntime.dispose();
-		return;
-	}
 	const browserProfileStore = await createBrowserProfileStore({ stateDir: browserProfileStateDir() });
 	// Agents start in a persistent profile, so a site the user signed in to once
 	// stays signed in for the next session. Temporary stays a per-session choice.
 	await browserProfileStore.ensureDefaultProfile(defaultBrowserProfileName(cachedUiLocale)).catch((error: unknown) => {
 		console.warn(`AO: could not create the default browser profile: ${(error as Error).message}`);
 	});
+	// Quit can commit while a window requested earlier is still being prepared.
+	if (desktopQuitCommitted) {
+		await agentBrowserRuntime.dispose();
+		return;
+	}
 	// In the background: this must never hold up the window.
 	void repairBrowserProfileCookies({
 		stateDir: browserProfileStateDir(),
@@ -1733,6 +1737,7 @@ async function createWindowInternal(): Promise<void> {
 }
 
 function createWindow(): Promise<void> {
+	if (desktopQuitCommitted) return Promise.resolve();
 	if (createWindowPromise) return createWindowPromise;
 	// A background quit hid the Dock icon; bring it back with the window.
 	void app.dock?.show();
@@ -5607,9 +5612,7 @@ app.whenReady().then(async () => {
 // Ordinary macOS Quit closes the window and leaves the Dock; the tray stays.
 // Full exit drops the supervisor socket, stopping the app-owned daemon after
 // its grace period and stopping agents. Planned updates explicitly detach.
-setUpdateRestartFailureHandler(() => {
-	if (!browserQuitRequested && !agentQuitCleanupPromise && !agentQuitCleanupComplete) focusMainWindow();
-});
+setUpdateRestartFailureHandler(focusMainWindow);
 
 let updateQuitDeadlineArmed = false;
 app.on("before-quit", (event) => {
@@ -5646,12 +5649,12 @@ app.on("before-quit", (event) => {
 		}
 		return;
 	}
+	// Every cancellable prompt (exit feedback, tray hide, unsafe chat draft) has
+	// passed. Don't reopen windows while daemon and browser teardown runs.
+	desktopQuitCommitted = true;
 	if (mainWindow && !mainWindow.isDestroyed()) {
 		writeWindowState(app.getPath("userData"), captureWindowState(mainWindow));
 	}
-	// Every cancellable prompt (exit feedback, tray hide, unsafe chat draft) has
-	// passed; hide visible windows now so quitting feels immediate while async
-	// daemon, browser, and side-chat teardown runs in the background.
 	hideWindowsForQuit(BaseWindow.getAllWindows());
 	if (!agentQuitCleanupComplete) {
 		event.preventDefault();
