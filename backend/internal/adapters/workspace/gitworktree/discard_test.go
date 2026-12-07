@@ -108,6 +108,65 @@ func TestDestroyDiscardStillRefusesDirtyWorktree(t *testing.T) {
 	}
 }
 
+// Deinit clears submodule working trees so a later refusal has to put them
+// back; otherwise a worktree reported as preserved is missing its checkouts.
+func TestDiscardRestoresCheckedOutSubmodulesWhenThePostMoveCheckRefuses(t *testing.T) {
+	root := t.TempDir()
+	repo := t.TempDir()
+	ws, err := New(Options{ManagedRoot: root, RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	path := filepath.Join(ws.managedRoot, "proj", "sess")
+	if err := os.MkdirAll(path, 0o750); err != nil {
+		t.Fatalf("mkdir worktree: %v", err)
+	}
+	for name, body := range map[string]string{
+		".gitmodules":   "[submodule \"sm\"]\n\tpath = sm\n",
+		"committed.txt": "committed\n",
+	} {
+		if err := os.WriteFile(filepath.Join(path, name), []byte(body), 0o600); err != nil {
+			t.Fatalf("seed %s: %v", name, err)
+		}
+	}
+
+	var restoreArgs []string
+	ws.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.Contains(joined, "worktree list --porcelain"):
+			return []byte("worktree " + path + "\nbranch refs/heads/feature/one\n"), nil
+		case strings.Contains(joined, "submodule foreach"):
+			return []byte("sm\n"), nil
+		case strings.Contains(joined, "submodule update"):
+			restoreArgs = append([]string(nil), args...)
+			return nil, nil
+		case strings.Contains(joined, "submodule deinit"):
+			return nil, nil
+		case strings.Contains(joined, "config --local --null --list"):
+			return []byte("submodule.sm.url\n/remote\x00"), nil
+		case strings.Contains(joined, "status --porcelain"):
+			if strings.Contains(joined, discardedDirName) {
+				return []byte("?? late.txt\n"), nil
+			}
+			return nil, nil
+		default:
+			return nil, nil
+		}
+	}
+
+	handled, err := ws.discardWorktree(context.Background(), repo, path)
+	if !handled || !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("discardWorktree = handled %v, err %v; want handled true and ErrWorkspaceDirty", handled, err)
+	}
+	if want := "submodule update --init --checkout -- sm"; !strings.Contains(strings.Join(restoreArgs, " "), want) {
+		t.Fatalf("restore call = %#v, want %q", restoreArgs, want)
+	}
+	if _, statErr := os.Stat(path); statErr != nil {
+		t.Fatalf("refused worktree was not restored: %v", statErr)
+	}
+}
+
 // ForceDestroy has no refusal to honour, so it discards unconditionally, but
 // it still owes the caller a path that is gone and a registration that is
 // pruned by the time it returns.
