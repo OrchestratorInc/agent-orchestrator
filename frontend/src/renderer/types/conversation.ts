@@ -306,6 +306,11 @@ export interface ConversationMessage {
 	authoredByUser?: boolean;
 	/** True while more deltas are expected. */
 	streaming: boolean;
+	/**
+	 * Set by the chat, never sent by the daemon: the agent ended this message to
+	 * start a new one (new_message), so the reply after it is part of the same response.
+	 */
+	splitAfter?: boolean;
 	delivery?: DeliveryState;
 	/** Set on a human message another participant in a shared session sent. */
 	authorName?: string;

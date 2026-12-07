@@ -77,7 +77,7 @@ import {
 	useVirtualizer,
 	type Virtualizer,
 } from "@tanstack/react-virtual";
-import { isShownAORender } from "../../lib/mcp-tool";
+import { isMessageBreak, isShownAORender } from "../../lib/mcp-tool";
 import { isOrchestratorPlumbing } from "./activity-step";
 import { cn } from "../../lib/utils";
 import { sessionBranchPresentation } from "../../lib/session-branch";
@@ -179,6 +179,7 @@ import {
 	type TurnOutcomeRetryControl,
 	BubbleLeadReply,
 	BubbleReplies,
+	SplitReplyText,
 	ChatHostId,
 } from "./ChatTimelineItems";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
@@ -3266,7 +3267,7 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			.filter((item) => item.kind === "activity" && item.activityKind === "user_input" && item.status === "pending")
 			.map((item) => item.turnId),
 	);
-	return snapshot.items.filter((item) => {
+	const keeps = (item: ConversationItem): boolean => {
 		if (item.kind !== "activity") return true;
 		if (item.activityKind === "usage") return false;
 		if (item.activityKind === "plan" && item.turnId && plannedTurns.has(item.turnId)) return false;
@@ -3286,7 +3287,35 @@ function readableItems(snapshot: ConversationSnapshot): ConversationItem[] {
 			item.turnId && pendingQuestionTurns.has(item.turnId)
 		) return false;
 		return true;
-	});
+	};
+	const readable: ConversationItem[] = [];
+	for (const item of snapshot.items) {
+		// new_message draws nothing: it marks the reply it ended, so the turn keeps
+		// that reply with the one after it as one response.
+		if (item.kind === "activity" && isMessageBreak(item)) {
+			const last = readable.at(-1);
+			if (last?.kind === "message" && last.role === "assistant" && last.turnId === item.turnId && last.text.trim() !== "") {
+				readable[readable.length - 1] = splitReply(last);
+			}
+			continue;
+		}
+		if (keeps(item)) readable.push(item);
+	}
+	return readable;
+}
+
+// A reply the agent ended with new_message, by the message the daemon sent. Kept
+// per message, so the marked copy is the same object on every pass and a turn
+// whose items did not change keeps its memoized render.
+const splitReplies = new WeakMap<ConversationMessage, ConversationMessage>();
+
+function splitReply(message: ConversationMessage): ConversationMessage {
+	let marked = splitReplies.get(message);
+	if (!marked) {
+		marked = { ...message, splitAfter: true };
+		splitReplies.set(message, marked);
+	}
+	return marked;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -7247,8 +7276,14 @@ const TurnGroup = memo(function TurnGroup({
 	const firstWorkIndex = runs.findIndex((run) => !isHumanRun(run.items[0]));
 	const leadingHumanCount = firstWorkIndex < 0 ? runs.length : firstWorkIndex;
 	const humanRuns = runs.slice(0, leadingHumanCount);
+	// A reply the agent sent as several messages (new_message) is one response: the
+	// messages that lead into the final one stay with it, above it, instead of
+	// folding into the work.
+	let replyStartIndex = finalAssistantRunIndex;
+	while (replyStartIndex > leadingHumanCount && isSplitReplyRun(runs[replyStartIndex - 1])) replyStartIndex -= 1;
+	const replyParts = finalAssistantRunIndex >= 0 ? runs.slice(replyStartIndex, finalAssistantRunIndex) : [];
 	const workedRuns = runs.filter(
-		(_run, index) => index >= leadingHumanCount && index !== finalAssistantRunIndex,
+		(_run, index) => index >= leadingHumanCount && (finalAssistantRunIndex < 0 || index < replyStartIndex || index > finalAssistantRunIndex),
 	);
 	const finalRun = finalAssistantRunIndex >= 0 ? runs[finalAssistantRunIndex] : undefined;
 	// Questions, errors, and system warnings stay readable after the turn settles, and
@@ -7536,6 +7571,7 @@ const TurnGroup = memo(function TurnGroup({
 	// Under the reply, so the reply streams in above the tree, and above the reply's
 	// copy and undo row, which belongs to the whole turn.
 	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
+	body.push(...replyParts.map((run) => renderSingleRun(run)));
 	if (finalRun) body.push(finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
 	if (spawnTree && !finalReply) body.push(spawnTree);
 	// A bubbles chat shows one face per response, beside its first bubble: the reply
@@ -7543,9 +7579,19 @@ const TurnGroup = memo(function TurnGroup({
 	const leadReplyId = !bubbleReplies
 		? undefined
 		: outcome
-			? finalReply ? finalRun?.items[0]?.id : undefined
+			? finalReply ? (replyParts[0] ?? finalRun)?.items[0]?.id : undefined
 			: group.items.find((item) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "")?.id;
+	// Copy under a reply sent as several messages copies all of them.
+	const finalReplyId = finalRun?.items[0]?.id;
+	const splitReplyText = useMemo(
+		() => replyParts.length > 0 && finalReplyId
+			? { lastId: finalReplyId, text: [...replyParts, finalRun!].map((run) => (run.items[0] as ConversationMessage).text.trim()).join("\n\n") }
+			: undefined,
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- the parts are read off runs, which changes with them.
+		[runs, replyStartIndex, finalReplyId],
+	);
 	return (
+		<SplitReplyText.Provider value={splitReplyText}>
 		<BubbleLeadReply.Provider value={leadReplyId}>
 		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn
 		    settles fades where it was rather than against some outer ancestor. */}
@@ -7622,6 +7668,7 @@ const TurnGroup = memo(function TurnGroup({
 			) : null}
 		</div>
 		</BubbleLeadReply.Provider>
+		</SplitReplyText.Provider>
 	);
 });
 
@@ -9345,6 +9392,12 @@ function isHumanRun(item: ConversationItem | undefined): boolean {
 function isReplyRun(run: TimelineRun): boolean {
 	const item = run.items[0];
 	return run.kind === "single" && item?.kind === "message" && item.role === "assistant";
+}
+
+/** A reply the agent ended to start a new message: a part of the response the next reply continues. */
+function isSplitReplyRun(run: TimelineRun | undefined): boolean {
+	const item = run?.items[0];
+	return run?.kind === "single" && item?.kind === "message" && item.role === "assistant" && item.splitAfter === true && item.text.trim() !== "";
 }
 
 function isNoticeRun(run: TimelineRun): boolean {

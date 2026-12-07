@@ -126,6 +126,11 @@ export function aoToolView(activity: ConversationActivity): AOToolView | undefin
 	if (tool === "html_preview") return pageCheckView(state, texts, error);
 	if (tool === "html_render") return pageShowView(state, texts, error);
 	if (tool.startsWith("canvas_")) return canvasView(tool, state, args, texts, error);
+	// new_message only ends the agent's message, so the next arrives as a message of
+	// its own. The chat reads it as that split and never draws it.
+	if (tool === NEW_MESSAGE_TOOL) {
+		return { label: labelFor({ running: "Starting a new message", done: "Started a new message", failed: "Couldn't start a new message" }, state), state, hidden: true };
+	}
 
 	const copy = computerUseCopy(tool, args);
 	if (!copy) return undefined;
@@ -283,6 +288,19 @@ function pageShowView(state: AOToolState, texts: string[], error: string | undef
 		hidden: state === "completed",
 		error: state === "failed" ? error : undefined,
 	};
+}
+
+/** AO's tool for sending one reply as several messages. */
+const NEW_MESSAGE_TOOL = "new_message";
+
+/**
+ * Whether a call is the agent ending its message to start a new one (new_message).
+ * The message before it and the one after are parts of one reply.
+ */
+export function isMessageBreak(activity: ConversationActivity): boolean {
+	if (activity.activityKind !== "mcp_tool") return false;
+	const { tool, server } = mcpToolName(activity);
+	return server === "ao" && tool === NEW_MESSAGE_TOOL;
 }
 
 /** Whether a call is a page AO already shows as its own row. */

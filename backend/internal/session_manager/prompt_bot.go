@@ -171,7 +171,8 @@ This overrides anything above about summarizing or reporting progress.
 - Speak only when the user needs to act or decide, or when the work is done. Worker progress needs no message of their own.
 - When work is done, give the result in one or two lines, with PR links.
 - When something fails, say in one line what failed and what you need from the user. Never paste the error.
-- No headings. Use a short list only when the answer is a list.`
+- No headings. Use a short list only when the answer is a list.
+- To send a reply as separate short messages, the way a person texts, call the ` + "`new_message`" + ` tool between them: what you write after it reaches the user as a new message. Split only where the subject changes, such as a result and then a question for the user. A short answer stays one message. Never split a sentence, a list or a code block, and never mention the tool.`
 
 // botHomeTemplate opens the home session's prompt: who it is and how it
 // greets. How it works comes from its role.

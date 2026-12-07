@@ -1371,6 +1371,12 @@ export const BubbleReplies = createContext(false);
  */
 export const BubbleLeadReply = createContext<string | undefined>(undefined);
 
+/**
+ * A response sent as several messages (new_message), as one text: what Copy under
+ * its last message copies, so the reader gets the whole reply and not its last part.
+ */
+export const SplitReplyText = createContext<{ lastId: string; text: string } | undefined>(undefined);
+
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
 
@@ -1901,6 +1907,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const face = useContext(LiveWorkingMarkOverride);
 	const leadReply = useContext(BubbleLeadReply);
 	const faceSlot = bubble && face !== undefined;
+	const splitReply = useContext(SplitReplyText);
+	const copyText = splitReply?.lastId === message.id ? splitReply.text : message.text;
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
 	// Copy copies the stored markdown, so it need not wait for the typewriter to catch
 	// up. Rollback acts on the turn, so it waits for it to settle. While the turn is
@@ -1942,7 +1950,7 @@ export const AssistantMessage = memo(function AssistantMessage({
 				<TurnActions
 					className="mt-1"
 					retry={retryReady ? retry : undefined}
-					copyText={copyReady ? message.text : undefined}
+					copyText={copyReady ? copyText : undefined}
 					onRollback={rollbackReady ? onRollback : undefined}
 					rollbackDisabled={rollbackDisabled}
 					timestamp={message.createdAt}

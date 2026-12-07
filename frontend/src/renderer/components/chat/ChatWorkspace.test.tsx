@@ -1726,6 +1726,53 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Two PRs are in review.").closest("[data-chat-message-body]")).toHaveClass("chat-bubble");
 	});
 
+	// new_message is the agent ending one message to start the next: the messages on
+	// either side are one response, and the call itself is never drawn.
+	it("keeps a reply sent as several messages together, without a row for the split", () => {
+		const turnId = "turn-split";
+		const at = "2026-08-11T10:01:00Z";
+		const say = (id: string, sequence: number, text: string) => ({
+			kind: "message" as const, id, turnId, sequence, revision: 0, role: "assistant" as const, origin: "provider" as const, text, streaming: false, createdAt: at,
+		});
+		const snapshot: ConversationSnapshot = {
+			...chatFixtureEmpty,
+			latestSequence: 6,
+			turns: [{ id: turnId, state: "completed", requestedAt: at, startedAt: at, completedAt: "2026-08-11T10:01:09Z" }],
+			items: [
+				{ kind: "message", id: "ask", turnId, sequence: 1, revision: 0, role: "user", origin: "human", text: "Fix the build", streaming: false, createdAt: at },
+				say("early", 2, "On it."),
+				{ kind: "activity", id: "build", turnId, sequence: 3, revision: 0, activityKind: "command", status: "completed", summary: "go build ./...", detail: { command: "go build ./..." }, createdAt: at },
+				say("first", 4, "The build is fixed."),
+				{
+					kind: "activity", id: "split", turnId, sequence: 5, revision: 0, activityKind: "mcp_tool", status: "completed", summary: "mcp__ao__new_message",
+					detail: { protocol: "acp", providerToolName: "mcp__ao__new_message", input: {} } as ConversationActivity["detail"], createdAt: at,
+				},
+				say("second", 6, "Want a PR for it?"),
+			],
+		};
+		const { unmount } = render(<ChatWorkspace snapshot={snapshot} />);
+		// Both messages of the response stay; what the agent said before its work folds as before.
+		expect(screen.getByText("The build is fixed.")).toBeInTheDocument();
+		expect(screen.getByText("Want a PR for it?")).toBeInTheDocument();
+		expect(screen.queryByText(/new.message/i)).toBeNull();
+		unmount();
+
+		render(
+			<LiveWorkingMarkOverride.Provider value={<i data-testid="face" />}>
+				<BubbleReplies.Provider value>
+					<ChatWorkspace snapshot={snapshot} />
+				</BubbleReplies.Provider>
+			</LiveWorkingMarkOverride.Provider>,
+		);
+		// Two bubbles, one face: beside the response's first message.
+		expect(screen.getByText("The build is fixed.").closest("[data-chat-message-body]")).toHaveClass("chat-bubble");
+		expect(screen.getByText("Want a PR for it?").closest("[data-chat-message-body]")).toHaveClass("chat-bubble");
+		const faces = document.querySelectorAll("[data-chat-focus-id] [data-testid=face]");
+		expect(faces).toHaveLength(1);
+		expect(faces[0].closest("[data-chat-focus-id]")).toHaveAttribute("data-chat-focus-id", "first");
+		expect(screen.queryByText("On it.")).toBeNull();
+	});
+
 	// A turn that ended before the agent started on it (a Cloud message refused
 	// when its turn came) says it was not run, with the reason, in the turn's
 	// own voice: it did not work, and nothing went wrong in a run.
