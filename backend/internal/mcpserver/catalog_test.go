@@ -706,7 +706,7 @@ func TestSessionRestoreWaitsForARetriedStart(t *testing.T) {
 				t.Fatalf("isError = %v, result = %s", isError, text)
 			}
 			if reads.Load() < 2 {
-				t.Fatalf("session reads = %d, want a re-read after the retried start: %+v", reads, daemon.seen())
+				t.Fatalf("session reads = %d, want a re-read after the retried start: %+v", reads.Load(), daemon.seen())
 			}
 		})
 	}
