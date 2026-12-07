@@ -1,0 +1,138 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { appI18n } from "../../i18n";
+import type { CloudCpServiceKey } from "../../lib/cloud-cp";
+import { TooltipProvider } from "../ui/tooltip";
+import { ApiKeysSection } from "./ApiKeysSection";
+import { visibleGlobalSettings } from "./settingsCatalog";
+
+const mocks = vi.hoisted(() => ({
+	listServiceKeys: vi.fn(),
+	createServiceKey: vi.fn(),
+	revokeServiceKey: vi.fn(),
+	orgId: "org-1",
+}));
+
+vi.mock("../../hooks/useCloudCp", () => ({
+	useCloudCp: () => ({
+		client: { listServiceKeys: mocks.listServiceKeys, createServiceKey: mocks.createServiceKey, revokeServiceKey: mocks.revokeServiceKey },
+		ready: true,
+		baseUrl: "https://cp.test",
+		userId: "user-1",
+	}),
+}));
+vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: mocks.orgId } }) }));
+
+const key = (over: Partial<CloudCpServiceKey> = {}): CloudCpServiceKey => ({
+	id: "k1",
+	name: "CI deploys",
+	level: "operate",
+	last4: "Ab12",
+	createdBy: "u1",
+	createdAt: "2026-12-01T00:00:00Z",
+	expiresAt: null,
+	lastUsedAt: null,
+	revokedAt: null,
+	...over,
+});
+
+function renderSection() {
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	const ui = () => (
+		<QueryClientProvider client={queryClient}>
+			<TooltipProvider>
+				<ApiKeysSection />
+			</TooltipProvider>
+		</QueryClientProvider>
+	);
+	const { rerender } = render(ui());
+	return () => rerender(ui());
+}
+
+describe("ApiKeysSection", () => {
+	beforeEach(async () => {
+		await appI18n.changeLanguage("en");
+		vi.clearAllMocks();
+		mocks.orgId = "org-1";
+	});
+
+	it("lists live keys with their level, last 4 characters and expiry", async () => {
+		mocks.listServiceKeys.mockResolvedValue({ keys: [key(), key({ id: "k2", name: "Old", revokedAt: "2026-12-02T00:00:00Z" })] });
+		renderSection();
+		const row = await screen.findByTestId("api-key");
+		expect(row).toHaveTextContent("CI deploys");
+		expect(row).toHaveTextContent("Operate · …Ab12 · Never used · Never expires");
+		expect(screen.queryByText("Old")).not.toBeInTheDocument();
+	});
+
+	it("makes an operate key for 30 days by default and shows its secret once", async () => {
+		const user = userEvent.setup();
+		mocks.listServiceKeys.mockResolvedValue({ keys: [] });
+		mocks.createServiceKey.mockResolvedValue({ key: key(), secret: "aok_secret" });
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "New key" }));
+		await user.type(screen.getByLabelText("Name"), "CI deploys");
+		await user.click(screen.getByRole("button", { name: "Create key" }));
+		expect(mocks.createServiceKey).toHaveBeenCalledWith("org-1", { name: "CI deploys", level: "operate", expiresInDays: 30 });
+		expect(await screen.findByDisplayValue("aok_secret")).toBeInTheDocument();
+	});
+
+	it("makes a key that never expires", async () => {
+		const user = userEvent.setup();
+		mocks.listServiceKeys.mockResolvedValue({ keys: [] });
+		mocks.createServiceKey.mockResolvedValue({ key: key(), secret: "aok_secret" });
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "New key" }));
+		await user.type(screen.getByLabelText("Name"), "Bot");
+		await user.click(screen.getByRole("button", { name: "Expires after" }));
+		await user.click(await screen.findByRole("menuitem", { name: "Never" }));
+		await user.click(screen.getByRole("button", { name: "Create key" }));
+		expect(mocks.createServiceKey).toHaveBeenCalledWith("org-1", { name: "Bot", level: "operate", expiresInDays: null });
+	});
+
+	it("closes the new key dialog when the organization changes", async () => {
+		const user = userEvent.setup();
+		mocks.listServiceKeys.mockResolvedValue({ keys: [] });
+		const rerender = renderSection();
+		await user.click(await screen.findByRole("button", { name: "New key" }));
+		await user.type(screen.getByLabelText("Name"), "CI deploys");
+		mocks.orgId = "org-2";
+		rerender();
+		await waitFor(() => expect(screen.queryByLabelText("Name")).not.toBeInTheDocument());
+		expect(mocks.createServiceKey).not.toHaveBeenCalled();
+	});
+
+	it("revokes a key after confirming", async () => {
+		const user = userEvent.setup();
+		mocks.listServiceKeys.mockResolvedValue({ keys: [key()] });
+		mocks.revokeServiceKey.mockResolvedValue(undefined);
+		renderSection();
+		await user.click(await screen.findByRole("button", { name: "Revoke CI deploys" }));
+		await user.click(await screen.findByRole("button", { name: "Revoke" }));
+		await waitFor(() => expect(mocks.revokeServiceKey).toHaveBeenCalledWith("org-1", "k1"));
+	});
+
+	it("closes the revoke confirmation when the organization changes", async () => {
+		const user = userEvent.setup();
+		mocks.listServiceKeys.mockResolvedValue({ keys: [key()] });
+		const rerender = renderSection();
+		await user.click(await screen.findByRole("button", { name: "Revoke CI deploys" }));
+		expect(await screen.findByRole("button", { name: "Revoke" })).toBeInTheDocument();
+		mocks.orgId = "org-2";
+		rerender();
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Revoke" })).not.toBeInTheDocument());
+		expect(mocks.revokeServiceKey).not.toHaveBeenCalled();
+	});
+});
+
+describe("Settings > API keys", () => {
+	it("shows only in Developer mode, with Cloud on and the control plane offering keys", () => {
+		const shows = (developerMode: boolean, apiKeys: boolean) =>
+			visibleGlobalSettings({ cloudEnabled: true, diagnostics: false, customCoder: false, selfServeBilling: false, developerMode, apiKeys }).some((item) => item.id === "apiKeys");
+		expect(shows(true, true)).toBe(true);
+		expect(shows(false, true)).toBe(false);
+		expect(shows(true, false)).toBe(false);
+	});
+});

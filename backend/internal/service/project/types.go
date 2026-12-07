@@ -34,6 +34,9 @@ type Project struct {
 	// which differs from Repo's path after a rename or transfer. Omitted for
 	// other hosts and while GitHub has not answered.
 	CanonicalRepo string `json:"canonicalRepo,omitempty"`
+	// CanonicalRepoID is GitHub's id for CanonicalRepo, which survives renames
+	// and transfers. Omitted whenever CanonicalRepo is.
+	CanonicalRepoID int64 `json:"canonicalRepoId,omitempty"`
 	// CanonicalOwnerAvatarURL is GitHub's id-based avatar for CanonicalRepo's
 	// owner. Login-based avatar URLs can answer with GitHub's placeholder.
 	CanonicalOwnerAvatarURL string `json:"canonicalOwnerAvatarUrl,omitempty"`
