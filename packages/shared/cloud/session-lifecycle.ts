@@ -157,8 +157,6 @@ export type CloudStartupProblem =
 	| { kind: "retrying"; code?: string; message: string };
 
 export function cloudStartupProblem(session: CloudSessionFacts): CloudStartupProblem | undefined {
-	// An archived session is restored before any startup recovery can run.
-	if (session.isTerminated) return undefined;
 	const error = session.startupError ?? undefined;
 	const message = error?.message?.trim() || undefined;
 	const detail = error?.detail?.trim() || undefined;
@@ -167,7 +165,8 @@ export function cloudStartupProblem(session: CloudSessionFacts): CloudStartupPro
 	if (error && message) {
 		const known = CLOUD_STARTUP_ERROR_CODES[error.code];
 		if (known?.reported === "fork_copy") {
-			if (session.desiredState === "paused" || session.desiredState === "deleted") return undefined;
+			// Fork recovery must Restore/resume first; other startup diagnostics stay visible.
+			if (session.isTerminated || session.desiredState === "paused" || session.desiredState === "deleted") return undefined;
 			if (known.copying) return { kind: "retrying", code: error.code, message };
 			return { kind: "startup_failed", code: error.code, message, detail, at: error.at, recovery: "startup_retry" };
 		}
