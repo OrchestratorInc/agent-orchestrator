@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sessionCanvasQueryKey, type SessionCanvas } from "../hooks/useSessionCanvas";
+import { settingsQueryKey } from "../hooks/useSettings";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -118,6 +120,33 @@ beforeEach(() => {
 });
 
 describe("SessionQuickDetailsPanel", () => {
+	it("shows a Design row with the canvas's frame count that opens the Canvas tab, only while the canvas is on", () => {
+		const session = makeSession();
+		const queryClient = makeQueryClient();
+		const frame = { title: "Home", x: 0, y: 0, width: 390, height: 844, revision: 1 };
+		queryClient.setQueryData(sessionCanvasQueryKey(session.id), {
+			revision: 2,
+			frames: [{ ...frame, id: "home" }, { ...frame, id: "pricing", x: 470 }],
+			comments: [],
+		} as unknown as SessionCanvas);
+		const onOpenInspectorView = vi.fn();
+		const panel = <SessionQuickDetailsPanel onOpenInspectorView={onOpenInspectorView} orchestrator={false} session={session} subagentsAvailable />;
+
+		// Off by default: no row even though the session has frames.
+		const { unmount } = renderWithProviders(panel, queryClient);
+		expect(screen.queryByTestId("quick-details-design-row")).not.toBeInTheDocument();
+		unmount();
+
+		useUiStore.setState({ developerMode: true });
+		queryClient.setQueryData(settingsQueryKey, { canvas: true });
+		renderWithProviders(panel, queryClient);
+		const row = screen.getByTestId("quick-details-design-row");
+		expect(within(row).getByText("Design")).toBeInTheDocument();
+		expect(within(row).getByText("2 frames")).toBeInTheDocument();
+		fireEvent.click(row);
+		expect(onOpenInspectorView).toHaveBeenCalledWith("canvas");
+	});
+
 	it("shows project, diff stats, PR, artifact previews, and quick links without Browser or an agent/model row", () => {
 		const session = makeSession();
 		const queryClient = makeQueryClient();

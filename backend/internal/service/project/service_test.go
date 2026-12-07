@@ -2472,6 +2472,56 @@ func TestManager_RememberPortablePermissions(t *testing.T) {
 	}
 }
 
+func TestManager_SetInstructionsPreservesConfig(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	if _, err := m.Add(ctx, project.AddInput{Path: gitRepo(t), ProjectID: ptr("ao")}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := domain.ProjectConfig{
+		DefaultBranch:     "develop",
+		Env:               map[string]string{"KEEP": "yes"},
+		AgentRules:        "initial worker",
+		AgentRulesFile:    "docs/rules.md",
+		OrchestratorRules: "initial orch",
+		AutoReview:        true,
+	}
+	if _, err := m.UpdateSettings(ctx, "ao", project.UpdateSettingsInput{DisplayName: "Keep name", Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := m.SetInstructions(ctx, "ao", project.SetInstructionsInput{AgentRules: ptr("updated worker")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AgentRules = "updated worker"
+	if got.Name != "Keep name" || got.Config == nil || !reflect.DeepEqual(*got.Config, cfg) {
+		t.Fatalf("partial worker update: %#v config %#v", got, got.Config)
+	}
+
+	got, err = m.SetInstructions(ctx, "ao", project.SetInstructionsInput{OrchestratorRules: ptr("   ")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.OrchestratorRules = ""
+	if got.Config == nil || !reflect.DeepEqual(*got.Config, cfg) {
+		t.Fatalf("clear orchestrator rules: %#v config %#v", got, got.Config)
+	}
+
+	for _, tc := range []struct {
+		id string
+		in project.SetInstructionsInput
+	}{
+		{"missing", project.SetInstructionsInput{AgentRules: ptr("x")}},
+		{"../bad", project.SetInstructionsInput{AgentRules: ptr("x")}},
+		{"ao", project.SetInstructionsInput{}},
+	} {
+		if _, err := m.SetInstructions(ctx, domain.ProjectID(tc.id), tc.in); err == nil {
+			t.Fatalf("accepted %#v", tc)
+		}
+	}
+}
+
 func TestPrepareCloneCreatesDestinationParents(t *testing.T) {
 	m := newManager(t)
 	source := gitRepo(t)

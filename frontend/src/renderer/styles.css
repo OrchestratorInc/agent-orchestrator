@@ -332,6 +332,8 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--color-success: var(--bridge-success);
 	--color-success-bright: var(--color-success-bright);
 	--color-warning: var(--bridge-warning);
+	--color-caution: var(--caution);
+	--color-caution-foreground: var(--caution-foreground);
 	--color-error: var(--bridge-danger);
 	--color-status-working: var(--bridge-status-working);
 	--color-status-needs-you: var(--bridge-status-needs-you);
@@ -1243,6 +1245,24 @@ button.settings-row-bar {
 
 .settings-grouped-rows.settings-even-rows > .settings-row-bar {
 	padding-block: var(--space-3);
+}
+
+/* Bot settings dialog: each group is a box one step up from the pane, with
+ * a faint ring and faint lines between its rows; rows are 46px with 12px insets. */
+[data-bot-settings] .settings-grouped-rows {
+	padding-block: 0;
+	background-color: color-mix(in oklab, var(--color-text-primary) 6%, transparent);
+	box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-text-primary) 5%, transparent);
+}
+
+[data-bot-settings] .settings-grouped-rows > * + * {
+	border-top-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
+}
+
+[data-bot-settings] .settings-grouped-rows > .settings-row-bar {
+	min-height: calc(var(--spacing) * 11.5);
+	padding-block: var(--space-1_5);
+	padding-inline: var(--space-3);
 }
 
 @utility settings-content-row {
@@ -7460,63 +7480,6 @@ html:not([data-window-translucent="true"]) .onboarding-preview-stage {
 
 .onboarding-preview-stage[data-opaque="true"] .onboarding-preview-panel-backing {
 	background-color: color-mix(in srgb, var(--background) 100%, transparent);
-}
-
-/* The onboarding's wallpaper covers the whole window, under the drawing and
- * the copy, as a halftone: seen only through a grid of dots, edge to edge,
- * that grows from small light dots on the right to heavy, nearly touching
- * ones on the left. ::before is light + (bold x ramp); ::after adds the heavy
- * dots on the left (heavy x ramp). Every grid shares one 7px pitch. Both are
- * multiplied by a soft quiet zone where the copy sits, so its text reads over
- * a few faint dots instead of the full pattern. */
-.onboarding-backdrop {
-	isolation: isolate;
-}
-
-.onboarding-backdrop::before,
-.onboarding-backdrop::after {
-	content: "";
-	position: absolute;
-	inset: 0;
-	z-index: -1;
-	pointer-events: none;
-	/* Blue duotone over the wallpaper: multiply #7fb4f5, then screen #0a1428. */
-	background:
-		linear-gradient(#0a1428, #0a1428),
-		linear-gradient(#7fb4f5, #7fb4f5),
-		#0d0d0d url("./assets/onboarding-wallpaper.webp") center / cover no-repeat;
-	background-blend-mode: screen, multiply, normal;
-	/* A backdrop, not the subject: kept well under the drawing and the copy. */
-	opacity: 0.5;
-}
-
-/* Light theme inverts the wallpaper: its lightness flips and its blue stays,
- * so the dots are pale on the light page instead of near-black. */
-:root[data-theme="light"] .onboarding-backdrop::before,
-:root[data-theme="light"] .onboarding-backdrop::after {
-	filter: invert(1) hue-rotate(180deg);
-}
-
-.onboarding-backdrop::before {
-	-webkit-mask-image: radial-gradient(ellipse 30% 44% at 77% 42%, rgb(0 0 0 / 0.150) 0%, rgb(0 0 0 / 0.164) 12%, rgb(0 0 0 / 0.238) 25%, rgb(0 0 0 / 0.384) 38%, rgb(0 0 0 / 0.575) 50%, rgb(0 0 0 / 0.766) 62%, rgb(0 0 0 / 0.912) 75%, rgb(0 0 0 / 0.986) 88%, rgb(0 0 0 / 1.000) 100%), radial-gradient(circle, rgb(0 0 0 / 0.6) 1.1px, transparent 1.7px), radial-gradient(circle, black 1.7px, transparent 2.3px), linear-gradient(to right, rgb(0 0 0 / 1.000) 10.0%, rgb(0 0 0 / 0.995) 15.8%, rgb(0 0 0 / 0.965) 21.7%, rgb(0 0 0 / 0.896) 27.5%, rgb(0 0 0 / 0.790) 33.3%, rgb(0 0 0 / 0.653) 39.2%, rgb(0 0 0 / 0.500) 45.0%, rgb(0 0 0 / 0.347) 50.8%, rgb(0 0 0 / 0.210) 56.7%, rgb(0 0 0 / 0.104) 62.5%, rgb(0 0 0 / 0.035) 68.3%, rgb(0 0 0 / 0.005) 74.2%, rgb(0 0 0 / 0.000) 80.0%);
-	mask-image: radial-gradient(ellipse 30% 44% at 77% 42%, rgb(0 0 0 / 0.150) 0%, rgb(0 0 0 / 0.164) 12%, rgb(0 0 0 / 0.238) 25%, rgb(0 0 0 / 0.384) 38%, rgb(0 0 0 / 0.575) 50%, rgb(0 0 0 / 0.766) 62%, rgb(0 0 0 / 0.912) 75%, rgb(0 0 0 / 0.986) 88%, rgb(0 0 0 / 1.000) 100%), radial-gradient(circle, rgb(0 0 0 / 0.6) 1.1px, transparent 1.7px), radial-gradient(circle, black 1.7px, transparent 2.3px), linear-gradient(to right, rgb(0 0 0 / 1.000) 10.0%, rgb(0 0 0 / 0.995) 15.8%, rgb(0 0 0 / 0.965) 21.7%, rgb(0 0 0 / 0.896) 27.5%, rgb(0 0 0 / 0.790) 33.3%, rgb(0 0 0 / 0.653) 39.2%, rgb(0 0 0 / 0.500) 45.0%, rgb(0 0 0 / 0.347) 50.8%, rgb(0 0 0 / 0.210) 56.7%, rgb(0 0 0 / 0.104) 62.5%, rgb(0 0 0 / 0.035) 68.3%, rgb(0 0 0 / 0.005) 74.2%, rgb(0 0 0 / 0.000) 80.0%);
-	-webkit-mask-size: 100% 100%, 7px 7px, 7px 7px, 100% 100%;
-	mask-size: 100% 100%, 7px 7px, 7px 7px, 100% 100%;
-	-webkit-mask-repeat: no-repeat, repeat, repeat, no-repeat;
-	mask-repeat: no-repeat, repeat, repeat, no-repeat;
-	-webkit-mask-composite: source-in, source-over, source-in, source-over;
-	mask-composite: intersect, add, intersect, add;
-}
-
-.onboarding-backdrop::after {
-	-webkit-mask-image: radial-gradient(circle, black 2px, transparent 2.6px), linear-gradient(to right, rgb(0 0 0 / 1.000) 0.0%, rgb(0 0 0 / 0.995) 3.5%, rgb(0 0 0 / 0.965) 7.0%, rgb(0 0 0 / 0.896) 10.5%, rgb(0 0 0 / 0.790) 14.0%, rgb(0 0 0 / 0.653) 17.5%, rgb(0 0 0 / 0.500) 21.0%, rgb(0 0 0 / 0.347) 24.5%, rgb(0 0 0 / 0.210) 28.0%, rgb(0 0 0 / 0.104) 31.5%, rgb(0 0 0 / 0.035) 35.0%, rgb(0 0 0 / 0.005) 38.5%, rgb(0 0 0 / 0.000) 42.0%);
-	mask-image: radial-gradient(circle, black 2px, transparent 2.6px), linear-gradient(to right, rgb(0 0 0 / 1.000) 0.0%, rgb(0 0 0 / 0.995) 3.5%, rgb(0 0 0 / 0.965) 7.0%, rgb(0 0 0 / 0.896) 10.5%, rgb(0 0 0 / 0.790) 14.0%, rgb(0 0 0 / 0.653) 17.5%, rgb(0 0 0 / 0.500) 21.0%, rgb(0 0 0 / 0.347) 24.5%, rgb(0 0 0 / 0.210) 28.0%, rgb(0 0 0 / 0.104) 31.5%, rgb(0 0 0 / 0.035) 35.0%, rgb(0 0 0 / 0.005) 38.5%, rgb(0 0 0 / 0.000) 42.0%);
-	-webkit-mask-size: 7px 7px, 100% 100%;
-	mask-size: 7px 7px, 100% 100%;
-	-webkit-mask-repeat: repeat, no-repeat;
-	mask-repeat: repeat, no-repeat;
-	-webkit-mask-composite: source-in, source-over;
-	mask-composite: intersect, add;
 }
 
 /* Onboarding illustration style: a black-and-white line drawing. Strokes

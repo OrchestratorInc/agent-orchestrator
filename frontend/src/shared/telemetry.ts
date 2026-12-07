@@ -18,6 +18,8 @@ export type TelemetryInstallContext = {
 	installedAt?: string;
 	isCi: boolean;
 	isContainer: boolean;
+	/** Salted hash of the OS machine ID (main/machine-id.ts); groups install IDs minted on one machine. */
+	machineIdHash?: string;
 };
 
 export type TelemetryBootstrap = {
@@ -86,6 +88,18 @@ export async function readTelemetryInstallContext(input: {
 	};
 }
 
+/**
+ * Adds main/machine-id.ts's hash to a bootstrap that will send. Called after
+ * buildTelemetryBootstrap so builds with telemetry off never run the lookup,
+ * and skipped in a container, whose machine ID usually comes baked into a
+ * shared image.
+ */
+export async function attachMachineIdHash(bootstrap: TelemetryBootstrap, readMachineIdHash: () => Promise<string | undefined>): Promise<void> {
+	if (!bootstrap.install || bootstrap.install.isContainer) return;
+	const machineIdHash = await readMachineIdHash();
+	if (machineIdHash) bootstrap.install.machineIdHash = machineIdHash;
+}
+
 /** Parses the comma-separated deny list. Never throws: an unusable entry is inert. */
 export function parseDisabledEvents(raw: string | undefined): string[] {
 	if (!raw) return [];
@@ -96,11 +110,8 @@ export function parseDisabledEvents(raw: string | undefined): string[] {
 }
 
 /**
- * Whether the renderer may export to PostHog.
- *
- * Unpackaged builds are off by default so a developer's ordinary session does
- * not land in the production project as a real install. Setting
- * `AO_TELEMETRY_RENDERER=on` opts a dev build back in for deliberate testing.
+ * Legacy renderer environment gate used by Sentry policy and bootstrap.
+ * Product analytics additionally require the main process PostHog gate and key.
  */
 export function rendererTelemetryEnabled(
 	env: Record<string, string | undefined>,

@@ -162,6 +162,7 @@ export function PageTopbarActions({ className, children, ...props }: ComponentPr
  */
 export function SessionTabsTopbar({
 	className,
+	leading,
 	tabs,
 	tabsTrailing,
 	actions,
@@ -172,6 +173,8 @@ export function SessionTabsTopbar({
 	fullscreen = false,
 }: {
 	className?: string;
+	/** Sits right before the first tab (e.g. a bot's session: the way back to the bot). */
+	leading?: ReactNode;
 	tabs: ReactNode;
 	/** Sits right after the last tab (e.g. New terminal). */
 	tabsTrailing?: ReactNode;
@@ -193,6 +196,7 @@ export function SessionTabsTopbar({
 					ref={clearanceRef}
 					style={{ width: regionWidth }}
 				>
+					{leading}
 					{tabs}
 					{tabsTrailing ? (
 						<div className="workspace-topbar-actions shrink-0 pl-(--gap-topbar-control)" data-testid="session-tab-strip-action">

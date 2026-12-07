@@ -8823,6 +8823,51 @@ paths:
       summary: Replace a project's per-project config
       tags:
       - projects
+  /api/v1/projects/{id}/instructions:
+    patch:
+      operationId: setProjectInstructions
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetProjectInstructionsInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: Atomically update a project's standing worker and/or orchestrator instructions
+      tags:
+      - projects
   /api/v1/projects/{id}/permissions:
     delete:
       operationId: forgetProjectPermissions
@@ -16141,6 +16186,181 @@ paths:
       summary: Mark a session terminated and tear down runtime/workspace resources
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/media:
+    post:
+      operationId: publishSessionMedia
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishMediaRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublishMediaResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Post an agent's photo or video inline in its chat thread
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/media/{mediaId}:
+    get:
+      operationId: getSessionMedia
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Media identifier returned when the photo or video was posted.
+        in: path
+        name: mediaId
+        required: true
+        schema:
+          description: Media identifier returned when the photo or video was posted.
+          type: string
+      responses:
+        "200":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: OK
+        "206":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: Partial Content
+        "304":
+          description: Not Modified
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "416":
+          content:
+            text/plain:
+              schema:
+                type: string
+          description: Requested Range Not Satisfiable
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Serve a posted photo or video with HTTP Range support
+      tags:
+      - conversations
+  /api/v1/sessions/{sessionId}/media/{mediaId}/artifact:
+    post:
+      operationId: saveSessionMediaArtifact
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: Media identifier returned when the photo or video was posted.
+        in: path
+        name: mediaId
+        required: true
+        schema:
+          description: Media identifier returned when the photo or video was posted.
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveMediaArtifactRequest'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SaveMediaArtifactResponse'
+          description: Created
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Keep a posted photo or video as a session artifact
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/memory/file:
     get:
       operationId: getSessionMemoryFile
@@ -21374,6 +21594,44 @@ paths:
         for the usage page
       tags:
       - usage
+  /api/v1/usage/report/cloud:
+    post:
+      operationId: getUsageCloudReport
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ControllersUsageCloudReportRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageReportResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Price and bucket Cloud usage read from the control plane like local
+        usage, for the usage page
+      tags:
+      - usage
   /api/v1/usage/sessions:
     get:
       operationId: listCompactSessionUsage
@@ -21438,6 +21696,136 @@ paths:
       summary: List resident memory of each live session's runtime process tree
       tags:
       - usage
+  /api/v1/webhook:
+    delete:
+      operationId: deleteWebhook
+      responses:
+        "204":
+          description: No Content
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Remove the notification webhook
+      tags:
+      - webhook
+    get:
+      operationId: getWebhook
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Show whether a notification webhook is set, and its host
+      tags:
+      - webhook
+    put:
+      operationId: putWebhook
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PutWebhookRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Save the webhook that receives one POST per new notification
+      tags:
+      - webhook
+  /api/v1/webhook/test:
+    post:
+      operationId: testWebhook
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WebhookTestResponse'
+          description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Send one test event to the webhook and report its answer
+      tags:
+      - webhook
 components:
   schemas:
     APIError:
@@ -21878,6 +22266,8 @@ components:
         device:
           type: boolean
         email:
+          type: string
+        harness:
           type: string
         id:
           type: string
@@ -27364,6 +27754,7 @@ components:
         requestedOutput:
           enum:
           - artifact
+          - onboarding
           type: string
         reviewerConfig:
           $ref: '#/components/schemas/AgentConfig'
@@ -27532,6 +27923,82 @@ components:
           type: string
         secret:
           type: string
+      type: object
+    ControllersUsageCloudHour:
+      properties:
+        cacheCreationInputTokens:
+          format: int64
+          minimum: 0
+          type: integer
+        cacheReadInputTokens:
+          format: int64
+          minimum: 0
+          type: integer
+        harness:
+          type: string
+        hour:
+          format: date-time
+          type: string
+        inputTokens:
+          description: Uncached input.
+          format: int64
+          minimum: 0
+          type: integer
+        model:
+          type: string
+        outputTokens:
+          format: int64
+          minimum: 0
+          type: integer
+        projectId:
+          type: string
+        requests:
+          format: int64
+          minimum: 0
+          type: integer
+        sessionId:
+          type: string
+        sessionTitle:
+          type: string
+        upstream:
+          description: 'The model API: anthropic, openai, chatgpt, openrouter or opencode.'
+          type: string
+      required:
+      - hour
+      - sessionId
+      - upstream
+      - model
+      - requests
+      - inputTokens
+      - cacheCreationInputTokens
+      - cacheReadInputTokens
+      - outputTokens
+      type: object
+    ControllersUsageCloudReportRequest:
+      properties:
+        days:
+          description: Days to read, today included. 1 reads the last 24 hours by
+            hour. Defaults to 7.
+          maximum: 90
+          minimum: 1
+          type: integer
+        hours:
+          description: The control plane's hourly rows (GET /me/token-usage/hours).
+            Rows outside the window are left out.
+          items:
+            $ref: '#/components/schemas/ControllersUsageCloudHour'
+          type: array
+        offset:
+          description: Whole windows to step back. Defaults to 0.
+          minimum: 0
+          type: integer
+        timeZone:
+          description: IANA time zone that days and hours are bucketed in. Defaults
+            to UTC.
+          type: string
+      required:
+      - days
+      - hours
       type: object
     ConversationAccountPayload:
       properties:
@@ -31419,6 +31886,9 @@ components:
           type: string
         canonicalRepo:
           type: string
+        canonicalRepoId:
+          format: int64
+          type: integer
         config:
           $ref: '#/components/schemas/ProjectConfig'
         defaultBranch:
@@ -31731,6 +32201,65 @@ components:
       - conversationId
       - latestSequence
       type: object
+    PublishMediaRequest:
+      properties:
+        artifact:
+          description: Also keep the photo or video as a session artifact.
+          type: boolean
+        caption:
+          description: Optional caption displayed beneath the photo or video.
+          maxLength: 500
+          type: string
+        data:
+          description: Base64-encoded photo or video bytes for small direct requests.
+            Mutually exclusive with uploadId.
+          type: string
+        filename:
+          description: Original file name, used as a default title and format hint.
+          maxLength: 255
+          type: string
+        title:
+          description: Optional short title for the photo or video.
+          maxLength: 200
+          type: string
+        uploadId:
+          description: Pending upload identifier from POST /api/v1/attachment-uploads.
+            Preferred for streaming files of any size.
+          type: string
+      type: object
+    PublishMediaResponse:
+      properties:
+        activityId:
+          type: string
+        artifactError:
+          description: 'With artifact: why the media file was not kept. The media
+            is still posted.'
+          type: string
+        artifactPath:
+          description: 'With artifact: the absolute path of the kept media file.'
+          type: string
+        bytes:
+          format: int64
+          type: integer
+        kind:
+          enum:
+          - image
+          - video
+          type: string
+        mediaId:
+          type: string
+        mimeType:
+          type: string
+        path:
+          type: string
+      required:
+      - mediaId
+      - activityId
+      - kind
+      - mimeType
+      - bytes
+      - path
+      type: object
     PublishRenderRequest:
       properties:
         artifact:
@@ -31830,6 +32359,18 @@ components:
           type: integer
       required:
       - pat
+      type: object
+    PutWebhookRequest:
+      properties:
+        key:
+          description: 'Sent as Authorization: Bearer <key>. Never returned.'
+          type: string
+        url:
+          description: https URL, or http to this computer, that receives one POST
+            per new notification.
+          type: string
+      required:
+      - url
       type: object
     RecordAgentSignInResponse:
       properties:
@@ -32616,6 +33157,27 @@ components:
       required:
       - ok
       - sessionId
+      type: object
+    SaveMediaArtifactRequest:
+      properties:
+        title:
+          description: Name for the file. Characters a file system refuses are replaced.
+          maxLength: 200
+          minLength: 1
+          type: string
+      required:
+      - title
+      type: object
+    SaveMediaArtifactResponse:
+      properties:
+        name:
+          type: string
+        path:
+          description: The file, relative to the session's artifact directory.
+          type: string
+      required:
+      - path
+      - name
       type: object
     SaveProviderKeyRequest:
       properties:
@@ -34200,6 +34762,17 @@ components:
       required:
       - config
       type: object
+    SetProjectInstructionsInput:
+      properties:
+        agentRules:
+          type:
+          - "null"
+          - string
+        orchestratorRules:
+          type:
+          - "null"
+          - string
+      type: object
     SetProjectPermissionsInput:
       properties:
         permissions:
@@ -35091,6 +35664,7 @@ components:
         requestedOutput:
           enum:
           - artifact
+          - onboarding
           type: string
         terminateOnPrMerge:
           type:
@@ -36464,6 +37038,36 @@ components:
       required:
       - status
       type: object
+    WebhookResponse:
+      properties:
+        hasKey:
+          description: Whether a key is saved.
+          type: boolean
+        host:
+          description: The webhook URL's host.
+          type: string
+        set:
+          description: Whether a webhook is saved.
+          type: boolean
+      required:
+      - set
+      - hasKey
+      type: object
+    WebhookTestResponse:
+      properties:
+        error:
+          description: Why the request failed, without the URL.
+          type: string
+        ok:
+          description: The receiver answered 2xx.
+          type: boolean
+        status:
+          description: The receiver's HTTP status, or 0 when it could not be reached.
+          type: integer
+      required:
+      - ok
+      - status
+      type: object
     WhoamiResponse:
       properties:
         grant:
@@ -37245,6 +37849,8 @@ tags:
   name: usage
 - description: Mobile push-device registration for OS push notifications
   name: push
+- description: The webhook that receives every new notification, such as a bot routine's
+  name: webhook
 - description: Server-sent CDC event stream with durable replay
   name: events
 - description: Legacy AO project import (availability probe and run)

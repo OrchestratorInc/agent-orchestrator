@@ -346,6 +346,7 @@ type Controller struct {
 	transportInterrupted   bool
 	explicitClose          bool
 	quitStop               bool
+	failedWorkOnStop       bool
 
 	// account, threadState and mcpServers are merged here before being written,
 	// because the provider reports each of them in pieces: account/updated carries
@@ -3489,6 +3490,13 @@ func (c *Controller) reportFailedBranchHandoff(ctx context.Context) {
 	c.reportActivity(reportCtx, domain.ActivityExited, "chat.controller.stopped", c.now())
 }
 
+func stoppedEvent(explicitClose bool) string {
+	if explicitClose {
+		return "chat.controller.stopped"
+	}
+	return "chat.controller.failed"
+}
+
 // Wait blocks until the controller's event stream has ended.
 func (c *Controller) Wait() { <-c.stopped }
 
@@ -3514,6 +3522,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	suppressStoppedActivity := c.suppressStoppedActivity
 	preserveProvider := c.preserveProviderOnStop
 	hibernating := c.handoff == controllerHandoffHibernate
+	explicitClose := c.explicitClose
 	c.mu.Unlock()
 	// Hibernate admitted no running work, but Send can append an optimistic
 	// message during shutdown. Keep that queue for the replacement controller.
@@ -3537,7 +3546,7 @@ func (c *Controller) project(flushInterval time.Duration) {
 	// does not remain durably active, idle, or blocked after its controller died.
 	// ControllerGeneration fences this write from a replacement controller.
 	if !suppressStoppedActivity {
-		c.reportActivity(ctx, domain.ActivityExited, "chat.controller.stopped", now)
+		c.reportActivity(ctx, domain.ActivityExited, stoppedEvent(explicitClose), now)
 	}
 	if err := c.cleanupOwnedControllerWork(ctx, now); err != nil {
 		c.log.Error("failed to clean up stopped controller work", "session", c.sessionID, "error", err)
@@ -3657,8 +3666,40 @@ func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Ti
 		_, err := c.store.CleanupOwnedControllerWorkForQuit(ctx, c.sessionID, c.conversation.ID, c.generation, now)
 		return err
 	}
-	_, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+	hadRunningWork := c.hasUnexpectedRunningWorkOnStop(ctx)
+	owned, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+	if err == nil && owned && hadRunningWork {
+		c.mu.Lock()
+		c.failedWorkOnStop = true
+		c.mu.Unlock()
+	}
 	return err
+}
+
+// hasUnexpectedRunningWorkOnStop reports whether an unplanned stop is ending
+// active work (tracked on this controller or still running in the store, such
+// as a Codex child turn) so the exited signal bumps updated_at and surfaces
+// the failure as unread instead of preserving an older read timestamp.
+func (c *Controller) hasUnexpectedRunningWorkOnStop(ctx context.Context) bool {
+	c.mu.Lock()
+	if c.failedWorkOnStop {
+		c.mu.Unlock()
+		return true
+	}
+	if c.explicitClose || c.quitStop || c.keepQueuedThroughHandoff {
+		c.mu.Unlock()
+		return false
+	}
+	inFlight := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending
+	c.mu.Unlock()
+	if inFlight {
+		return true
+	}
+	if c.store == nil || c.reviewID != "" {
+		return false
+	}
+	running, err := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
+	return err == nil && len(running) > 0
 }
 
 // projectEvent archives one normalized provider event and applies its durable
@@ -4285,6 +4326,12 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 		}
 		activityState := domain.ActivityIdle
 		activityEvent := "chat.turn.completed"
+		switch settledTurnState(event) {
+		case domain.TurnStateFailed:
+			activityEvent = "chat.turn.failed"
+		case domain.TurnStateInterrupted:
+			activityEvent = "chat.turn.interrupted"
+		}
 		if reauthRequired {
 			activityState = domain.ActivityWaitingInput
 			activityEvent = "chat.account.reauth"
@@ -4338,9 +4385,10 @@ func (c *Controller) afterProject(ctx context.Context, event ports.ChatEvent, pr
 			c.state = event.ControllerState
 		}
 		suppressStoppedActivity := c.suppressStoppedActivity
+		explicitClose := c.explicitClose
 		c.mu.Unlock()
 		if event.ControllerState == ports.ChatControllerStopped && !suppressStoppedActivity {
-			c.reportActivity(ctx, domain.ActivityExited, "chat.controller.stopped", now)
+			c.reportActivity(ctx, domain.ActivityExited, stoppedEvent(explicitClose), now)
 		}
 	case ports.ChatEventAccountChanged:
 		if event.Account != nil && event.Account.ReauthRequired {
@@ -5001,12 +5049,17 @@ func (c *Controller) reportActivity(
 	if c.activity == nil || c.reviewID != "" {
 		return
 	}
+	preserveUpdatedAt := false
+	if state == domain.ActivityExited {
+		preserveUpdatedAt = event == "chat.controller.disconnected" || !c.hasUnexpectedRunningWorkOnStop(ctx)
+	}
 	if err := c.activity.ApplyActivitySignal(ctx, c.sessionID, ports.ActivitySignal{
 		Valid:                true,
 		State:                state,
 		Timestamp:            now,
 		Event:                event,
 		ControllerGeneration: c.generation,
+		PreserveUpdatedAt:    preserveUpdatedAt,
 	}); err != nil {
 		c.log.Debug("chat activity signal rejected",
 			"session", c.sessionID, "event", event, "error", err)
