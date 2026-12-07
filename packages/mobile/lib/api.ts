@@ -1140,8 +1140,13 @@ export type ArtifactSnapshot = {
 	uploads: Array<{ file: string; partSize: number; parts: Array<{ partNumber: number; state: "pending" | "sending" | "done" | "failed"; etag?: string; error?: string }> }>;
 };
 
-/** Copying and hashing a large file can take a while. */
+/**
+ * Copying and hashing a large file can take a while, but only a machine that
+ * still answers is waited for: an unreachable one fails in seconds, as a
+ * Setup's long request does.
+ */
 const SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
+const SNAPSHOT_LANE: RequestLaneOptions = { whileHostAnswers: true, priority: "long" };
 
 function artifactSnapshotsPath(sessionId: string, id?: string): string {
 	const base = `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-snapshots`;
@@ -1149,7 +1154,7 @@ function artifactSnapshotsPath(sessionId: string, id?: string): string {
 }
 
 export async function prepareArtifactSnapshot(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
-	const res = await req(cfg, artifactSnapshotsPath(sessionId), { ...init, method: "POST", body: JSON.stringify({ path }) }, SNAPSHOT_TIMEOUT_MS);
+	const res = await req(cfg, artifactSnapshotsPath(sessionId), { ...init, method: "POST", body: JSON.stringify({ path }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
 	return (await res.json()).snapshot as ArtifactSnapshot;
 }
 
@@ -1160,7 +1165,7 @@ export async function getArtifactSnapshot(cfg: ServerConfig, sessionId: string, 
 
 /** One file's part hashes, for the part size its upload was started with; `file` is "" for the published file. */
 export async function artifactSnapshotPartHashes(cfg: ServerConfig, sessionId: string, id: string, file: string, partSize: number, init?: Pick<RequestInit, "signal">): Promise<Array<{ partNumber: number; sha256: string }>> {
-	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/part-hashes`, { ...init, method: "POST", body: JSON.stringify({ file, partSize }) }, SNAPSHOT_TIMEOUT_MS);
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/part-hashes`, { ...init, method: "POST", body: JSON.stringify({ file, partSize }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
 	return (await res.json()).parts ?? [];
 }
 
