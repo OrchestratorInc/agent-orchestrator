@@ -32,7 +32,7 @@ import { projectDefaultsConfig, readProjectDefaults, remoteProjectDefaults, type
 import { FirstTaskFunnel } from "../components/onboarding/FirstTaskFunnel";
 import { ArchiveModalHost } from "../components/ArchiveModalHost";
 import { GlobalToast } from "../components/GlobalToast";
-import { GlobalApprovalCard } from "../components/approvals/ApprovalHost";
+import { CloudApprovalReader, GlobalApprovalCard } from "../components/approvals/ApprovalHost";
 import { SettingsPane, SettingsProvider, useSettingsPage } from "../components/SettingsDialog";
 import { ShareLinkHost } from "../components/OpenShareLinkDialog";
 import { SharedArtifactLinkHost } from "../components/SharedArtifactLinkHost";
@@ -1744,11 +1744,20 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const quitConfirmDialog = (
 		<QuitConfirmDialog open={isQuitConfirmOpen} keepsRunning={quitKeepsRunning} onResolve={resolveQuitConfirm} />
 	);
+	// Cloud approvals do not wait for this machine's daemon, so they mount
+	// while it starts or reconnects too, not only in the ready shell below.
+	const cloudApprovalHosts = (
+		<>
+			<GlobalApprovalCard localReady={daemonStatus.state === "ready"} />
+			<CloudApprovalReader />
+		</>
+	);
 	if (isStartupLoading) {
 		return (
 			<>
 				<div className="flex h-full min-h-0 flex-col"><PageTopbar /><DaemonStartupLoader /></div>
 				{quitConfirmDialog}
+				{cloudApprovalHosts}
 			</>
 		);
 	}
@@ -1788,7 +1797,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 				<FirstTaskFunnel />
 				<ArchiveModalHost />
 				<GlobalToast />
-				{daemonStatus.state === "ready" ? <GlobalApprovalCard /> : null}
+				{cloudApprovalHosts}
 				{onboardingCoversShell ? null : <RestartToUpdateDialog />}
 				<SessionImportDialog />
 				<MoveSessionDialog />

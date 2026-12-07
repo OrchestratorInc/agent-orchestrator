@@ -55,6 +55,7 @@ import {
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
+import { recoverWhileHidden } from "../lib/hidden-window";
 
 function standaloneWorkspaceName(): string {
 	return appI18n.t("standalone.workspaceName");
@@ -741,7 +742,9 @@ export function useCloudProjectsQuery(options: WorkspaceSubscriptionOptions = {}
 		queryKey: [...cloudProjectsQueryKey, baseUrl, orgId ?? ""],
 		enabled: options.enabled !== false && ready && orgId !== undefined,
 		subscribed: options.subscribed,
-		retry: 1,
+		// Not polled while it reads fine, but a failed read (a reload while
+		// the window is hidden) recovers without the window being shown.
+		...recoverWhileHidden(),
 		// Projects change rarely and are not polled; returning to the app picks up
 		// one made elsewhere meanwhile, as the cloud org and offering do.
 		refetchOnWindowFocus: true,
@@ -793,7 +796,16 @@ function queryResultsData<T>(results: { data?: T }[]): (T | undefined)[] {
 	return results.map((result) => result.data);
 }
 
-export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}) {
+/** How often the Cloud approval reader rereads the session list in a hidden window. */
+export const CLOUD_SESSION_DISCOVERY_HIDDEN_MS = 30_000;
+
+export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions & {
+	/**
+	 * Keep reading while the window is hidden, so a session started from
+	 * another device is found and its approvals are read before they expire.
+	 */
+	discoverWhileHidden?: boolean;
+} = {}) {
 	const { client, ready, baseUrl } = useCloudCp();
 	const { org } = useCloudOrg();
 	const orgId = org?.id;
@@ -801,10 +813,11 @@ export function useCloudSessionsQuery(options: WorkspaceSubscriptionOptions = {}
 		queryKey: [...cloudSessionsQueryKey, baseUrl, orgId ?? ""],
 		enabled: options.enabled !== false && ready && orgId !== undefined,
 		subscribed: options.subscribed,
-		retry: 1,
 		// A provisioning sandbox changes state without a client action, so poll to
 		// reflect requested -> running -> ready the same way local sessions stream.
-		refetchInterval: 5000,
+		// While hidden it polls only to recover from a failed read, unless the
+		// caller must discover new sessions there.
+		...recoverWhileHidden(5000, options.discoverWhileHidden ? CLOUD_SESSION_DISCOVERY_HIDDEN_MS : false),
 		queryFn: async (): Promise<CloudCpSession[]> => {
 			if (orgId === undefined) return [];
 			const readStartedAt = renameReadStarted();

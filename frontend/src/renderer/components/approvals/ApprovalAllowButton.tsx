@@ -63,7 +63,9 @@ export function ApprovalAllowButton({
 }) {
 	const { t } = useTranslation();
 	const siteRule = siteRuleInMenu && offersSiteRule(request);
-	const modes = request.kind !== "credential-use";
+	// A Cloud request's session mode lives in AO Cloud, which has no policy
+	// API yet; the local daemon would silently accept its session ID.
+	const modes = request.kind !== "credential-use" && !request.cloud;
 	const host = request.site ? siteHost(request.site) : "";
 
 	const state = useSessionApprovalMode(request.sessionId, request.hostId, modes);
