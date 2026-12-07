@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { buildStateReport, sessionVerdicts } from "../report";
 import { config, NOW, session, signals } from "./fixtures";
