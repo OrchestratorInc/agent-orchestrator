@@ -10,9 +10,9 @@
 // ponytail: parses the daemon's prompt text, as the desktop does; structured rows on the message would end the guess on both clients.
 
 import type { ConversationItem } from "./types";
-import { readCloudFeedbackText, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment } from "../../../shared/chat/pull-request-automation";
+import { readCloudFeedbackText, readReviewSummaries, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment, type ReviewSummary } from "../../../shared/chat/pull-request-automation";
 
-export type { FailedCheck, PullRequestRef, ReviewComment };
+export type { FailedCheck, PullRequestRef, ReviewComment, ReviewSummary };
 
 /* -------------------------------------------------------------------------- */
 /* worker reports                                                              */
@@ -276,7 +276,9 @@ function readPullRequestNudge(text: string): Automation | null {
 	if (announced) {
 		const pr = pullRequest(text, prURL);
 		const comments = pr ? reviewComments(text, Number(announced[1])) : null;
-		return pr && comments ? { kind: "reviewComments", pr, comments, at: firstLineTime(text, "Newest comment posted at") } : null;
+		if (!pr || !comments) return null;
+		const reviews = readReviewSummaries(text);
+		return { kind: "reviewComments", pr, comments, at: firstLineTime(text, "Newest comment posted at"), ...(reviews.length > 0 ? { reviews } : {}) };
 	}
 	const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on `).exec(text);
 	if (reviewer) {
@@ -499,6 +501,8 @@ export type PullRequestFeedbackSummary = {
 	at: string;
 	/** Every comment, file by file. */
 	comments: FeedbackComment[];
+	/** Changes-requested reviews sent with their comments, drawn before them. */
+	reviews: ReviewSummary[];
 	/** The newest CI report's failing checks: an older report's check may pass since. */
 	checks: FailedCheck[];
 	/** Who commented, people before bots. */
@@ -536,6 +540,7 @@ export function pullRequestFeedbackSummary(messages: readonly ConversationItem[]
 		pr,
 		at,
 		comments: byFile(comments),
+		reviews: each.flatMap(({ feedback }) => (feedback.kind === "reviewComments" ? feedback.reviews ?? [] : [])),
 		checks: report?.kind === "ciFailing" ? uniqueChecks(report.checks) : [],
 		authors,
 	};

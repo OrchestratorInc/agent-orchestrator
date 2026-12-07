@@ -26,6 +26,36 @@ export type PullRequestAutomation =
 /** The login AO names a reviewer by when the forge gives none (a deleted account). */
 export const UNKNOWN_REVIEWER = "unknown reviewer";
 
+// A GitHub or GitLab login, or the daemon's stand-in. Never markup.
+const REVIEW_LOGIN = String.raw`[\w.-]+(?:\[bot\])?|${UNKNOWN_REVIEWER}`;
+const REVIEW_SUMMARY = new RegExp(String.raw`^Changes-requested review from @(${REVIEW_LOGIN})(?:, submitted at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z))?:$`);
+const FIRST_COMMENT = new RegExp(String.raw`\n\n1\. [^\n]+ \(@(?:${REVIEW_LOGIN})\):\n`);
+
+/**
+ * The changes-requested reviews AO's review-comments message carries before
+ * comment 1, when lifecycle sends a review together with its inline comments.
+ * Each is a header line, the body, then its URL and ID indented like a
+ * comment's. Shared so the desktop and mobile timelines read them alike.
+ */
+export function readReviewSummaries(text: string): ReviewSummary[] {
+	const first = FIRST_COMMENT.exec(text);
+	if (!first) return [];
+	const reviews: { summary: ReviewSummary; lines: string[] }[] = [];
+	for (const line of text.slice(text.indexOf("\n") + 1, first.index).split("\n")) {
+		const header = REVIEW_SUMMARY.exec(line);
+		if (header) reviews.push({ summary: { author: header[1]!, body: "", ...(header[2] ? { at: header[2] } : {}) }, lines: [] });
+		else reviews.at(-1)?.lines.push(line);
+	}
+	return reviews.map(({ summary, lines }) => {
+		while (lines.length > 0 && lines.at(-1)!.trim() === "") lines.pop();
+		if (/^ {3}Review ID: /.test(lines.at(-1) ?? "")) lines.pop();
+		const url = /^ {3}Review URL: (\S+)$/.exec(lines.at(-1) ?? "")?.[1];
+		if (url) lines.pop();
+		const body = lines.join("\n").trim();
+		return { ...summary, body: body === "(no review body)" ? "" : body, ...(url ? { url } : {}) };
+	});
+}
+
 type Fields = Record<string, unknown>;
 
 function fields(value: unknown): Fields | undefined {

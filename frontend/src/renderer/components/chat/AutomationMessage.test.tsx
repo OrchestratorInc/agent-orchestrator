@@ -24,6 +24,7 @@ vi.mock("../../lib/external-link-policy", async (importOriginal) => ({
 	openLinkInSystemBrowser: vi.fn(async () => {}),
 }));
 import { cloudPullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
+import { REVIEW_WITH_COMMENTS, REVIEW_WITH_COMMENTS_READ } from "../../../../../packages/shared/chat/pull-request-automation.fixtures";
 
 const PR = 'PR #6974 "feat: link this computer" (ao/remote/this-computer → main)';
 const URL = "https://github.com/o/r/pull/6974";
@@ -222,6 +223,8 @@ describe("reading AO's automation messages", () => {
 		const bare = reviewWithComments.replace("The migration IDs collide with shipped migrations.", "(no review body)");
 		expect(readAutomation(bare)).toMatchObject({ reviews: [{ author: "whoisasx", body: "" }] });
 		expect(readAutomation(reviewComment)).not.toHaveProperty("reviews");
+		// The fixture the mobile parser test reads too, so both clients read it alike.
+		expect(readAutomation(REVIEW_WITH_COMMENTS)).toEqual(REVIEW_WITH_COMMENTS_READ);
 	});
 
 	it("takes the time only from AO's own sentence, not from a PR title or a comment", () => {

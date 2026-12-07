@@ -62,7 +62,7 @@ import { FileChip } from "./ChatFileIcon";
 import { ChatMarkdown, FileReference, SessionLabelLink, useChatBrowserOpen, useWorkspaceFile } from "./ChatMarkdown";
 import { formatMessageTimestamp, humanBubbleClass, MessageTimestamp, QueuedNote } from "./ChatTimelineItems";
 import { cachedBy, Folded } from "./WorkerUpdates";
-import { readCloudFeedbackText, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment, type ReviewSummary } from "../../../../../packages/shared/chat/pull-request-automation";
+import { readCloudFeedbackText, readReviewSummaries, samePullRequest, type FailedCheck, type PullRequestAutomation, type PullRequestRef, type ReviewComment, type ReviewSummary } from "../../../../../packages/shared/chat/pull-request-automation";
 
 export type { FailedCheck, PullRequestRef, ReviewComment, ReviewSummary };
 
@@ -180,30 +180,6 @@ function reviewComments(text: string, announced: number): ReviewComment[] | null
 	});
 }
 
-const REVIEW_SUMMARY = new RegExp(String.raw`^Changes-requested review from @(${LOGIN})(?:, submitted at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z))?:$`);
-
-// The changes-requested reviews lifecycle writes between the first line and
-// comment 1 when it sends a review with its comments. Each is a header line,
-// the body, then its URL and ID indented like a comment's.
-function reviewSummaries(text: string): ReviewSummary[] {
-	const first = new RegExp(String.raw`\n\n1\. [^\n]+ \(@(?:${LOGIN})\):\n`).exec(text);
-	if (!first) return [];
-	const reviews: { summary: ReviewSummary; lines: string[] }[] = [];
-	for (const line of text.slice(text.indexOf("\n") + 1, first.index).split("\n")) {
-		const header = REVIEW_SUMMARY.exec(line);
-		if (header) reviews.push({ summary: { author: header[1]!, body: "", ...(header[2] ? { at: header[2] } : {}) }, lines: [] });
-		else reviews.at(-1)?.lines.push(line);
-	}
-	return reviews.map(({ summary, lines }) => {
-		while (lines.length > 0 && lines.at(-1)!.trim() === "") lines.pop();
-		if (/^ {3}Review ID: /.test(lines.at(-1) ?? "")) lines.pop();
-		const url = /^ {3}Review URL: (\S+)$/.exec(lines.at(-1) ?? "")?.[1];
-		if (url) lines.pop();
-		const body = lines.join("\n").trim();
-		return { ...summary, body: body === "(no review body)" ? "" : body, ...(url ? { url } : {}) };
-	});
-}
-
 // Read from the end: the review URL and ID follow the free-text body.
 function changesRequested(text: string): { body: string; url?: string } | null {
 	const closing = text.lastIndexOf("\n\nAddress the requested changes and push.");
@@ -233,7 +209,7 @@ function readPullRequestNudge(text: string): Automation | null {
 		const pr = pullRequest(text, prURL);
 		const comments = pr ? reviewComments(text, Number(announced[1])) : null;
 		if (!pr || !comments) return null;
-		const reviews = reviewSummaries(text);
+		const reviews = readReviewSummaries(text);
 		return { kind: "reviewComments", pr, comments, at: firstLineTime(text, "Newest comment posted at"), ...(reviews.length > 0 ? { reviews } : {}) };
 	}
 	const reviewer = new RegExp(String.raw`^A changes-requested review from @(${LOGIN}) is on `).exec(text);
