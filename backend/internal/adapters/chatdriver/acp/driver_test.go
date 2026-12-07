@@ -2613,6 +2613,23 @@ func TestACPDriverResumeReportsALoadCutShortByItsDeadline(t *testing.T) {
 	}
 }
 
+// A sign-in demand that arrives as the resume's deadline passes is still the
+// provider's verdict, so it must not turn into a retryable deadline.
+func TestResumeLoadErrorKeepsASignInDemandPastTheDeadline(t *testing.T) {
+	err := resumeLoadError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
+	if !errors.Is(err, ports.ErrChatAuthRequired) {
+		t.Fatalf("resumeLoadError = %v, want ErrChatAuthRequired", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeLoadError = %v, a sign-in demand must not read as a deadline", err)
+	}
+
+	err = resumeLoadError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ports.ErrChatHistoryLoadFailed) {
+		t.Fatalf("resumeLoadError = %v, want a deadline, not a history load failure", err)
+	}
+}
+
 func TestNormalizeACPLoadErrorKeepsOtherCodes(t *testing.T) {
 	tests := []struct {
 		name string

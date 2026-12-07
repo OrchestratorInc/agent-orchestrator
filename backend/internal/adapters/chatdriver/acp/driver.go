@@ -914,17 +914,12 @@ func (d *Driver) resumeSession(
 		resp, err := historyConversation.loadHistory(resumeCtx)
 		d.logStartStage(launchCfg.SessionID, "session_load", loadStarted, err)
 		if err != nil {
+			contextErr := resumeCtx.Err()
 			if cfg.FreshIfMissing && !cfg.ReconnectOnly && isACPResourceNotFound(err) {
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
 			conv.discard()
-			// As in RefreshHistory: when AO's own context ended, the SDK's
-			// synthetic -32603 carries that context error, not a provider
-			// verdict, so it must not read as a history load failure.
-			if contextErr := resumeCtx.Err(); contextErr != nil {
-				return nil, fmt.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
-			}
-			return nil, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", err))
+			return nil, resumeLoadError(contextErr, err)
 		}
 		configOptions = resp.ConfigOptions
 		modes = resp.Modes
@@ -1387,6 +1382,19 @@ func pointer[T any](value T) *T { return &value }
 // isACPAuthRequired reports whether err is the agent telling us the credential
 // was refused, so the caller can raise a reauth prompt instead of a generic
 // turn failure.
+// resumeLoadError classifies a failed session/load from the state of the
+// resume's context when the load returned, not after cleanup. As in
+// RefreshHistory: when AO's own context ended, the SDK's synthetic -32603
+// carries that context error, not a provider verdict, so it must not read as a
+// history load failure. A sign-in demand is the provider's verdict even if the
+// deadline passed as it arrived, so it keeps its own error.
+func resumeLoadError(contextErr, err error) error {
+	if contextErr != nil && !isACPAuthRequired(err) {
+		return fmt.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
+	}
+	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", err))
+}
+
 func isACPAuthRequired(err error) bool {
 	var requestErr *acpsdk.RequestError
 	if !errors.As(err, &requestErr) {
