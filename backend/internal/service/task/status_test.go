@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -57,10 +58,9 @@ func (f *fakeStore) end(id string, state domain.TurnState, text string) {
 	}
 }
 
-func reply(text string) func(*fakeTurn)  { return func(t *fakeTurn) { t.reply = text } }
-func endedAt(minute int) func(*fakeTurn) { return func(t *fakeTurn) { t.endedAt = at(minute) } }
-func pendingRequest() func(*fakeTurn)    { return func(t *fakeTurn) { t.pending = true } }
-func retryOf(id string) func(*fakeTurn)  { return func(t *fakeTurn) { t.RetryOf = id } }
+func reply(text string) func(*fakeTurn) { return func(t *fakeTurn) { t.reply = text } }
+func pendingRequest() func(*fakeTurn)   { return func(t *fakeTurn) { t.pending = true } }
+func retryOf(id string) func(*fakeTurn) { return func(t *fakeTurn) { t.RetryOf = id } }
 func promotedTo(id string) func(*fakeTurn) {
 	return func(t *fakeTurn) { t.PromotedTo = id }
 }
@@ -520,10 +520,10 @@ func TestLatestSkipsReportOnlyTurns(t *testing.T) {
 func TestNotStartedAndRefusals(t *testing.T) {
 	f := orchestrator()
 	f.session("tui", domain.KindWorker, domain.SessionModeTUI)
-	if _, err := New(f, nil).Status(context.Background(), "tui", TurnLatest); err != ErrNotChat {
+	if _, err := New(f, nil).Status(context.Background(), "tui", TurnLatest); !errors.Is(err, ErrNotChat) {
 		t.Fatalf("terminal err = %v", err)
 	}
-	if _, err := New(f, nil).Status(context.Background(), "nope", TurnLatest); err != ErrSessionNotFound {
+	if _, err := New(f, nil).Status(context.Background(), "nope", TurnLatest); !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("missing err = %v", err)
 	}
 	want(t, read(t, f, nil, "orch", TurnLatest), StateStarting, "pick up the task")

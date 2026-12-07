@@ -42,9 +42,9 @@ const (
 )
 
 var (
-	// ErrSessionNotFound: no session has the id.
+	// ErrSessionNotFound is returned when no session has the id.
 	ErrSessionNotFound = errors.New("session not found")
-	// ErrNotChat: the session is a terminal session, which has no turns here.
+	// ErrNotChat is returned for a terminal session, which has no turns here.
 	ErrNotChat = errors.New("session is not a Chat session")
 )
 
@@ -517,7 +517,7 @@ func (r *reading) withWorkers(ctx context.Context, out Status) (Status, error) {
 	}
 	turnsEnded, waiting, turnFailed := true, false, ""
 	for _, id := range r.order {
-		if !(r.own[id] || r.answer[id]) || r.latestAttempt(id) != id || id == out.TurnID {
+		if !r.own[id] && !r.answer[id] || r.latestAttempt(id) != id || id == out.TurnID {
 			continue
 		}
 		t := r.turns[r.effective(id)]
@@ -631,11 +631,11 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 		out.State, out.Reason = StateFailed, "the session no longer exists"
 		return out, nil
 	}
-	switch {
-	case sess.ProvisionState == domain.SessionProvisionFailed:
+	switch sess.ProvisionState {
+	case domain.SessionProvisionFailed:
 		out.State, out.Reason = StateFailed, "failed to start: "+cmp.Or(strings.TrimSpace(sess.ProvisionError), "unknown error")
 		return out, nil
-	case sess.ProvisionState == domain.SessionProvisionProvisioning:
+	case domain.SessionProvisionProvisioning:
 		out.State, out.Reason = StateRunning, "starting"
 		return out, nil
 	}
