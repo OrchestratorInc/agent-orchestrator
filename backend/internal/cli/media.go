@@ -30,7 +30,7 @@ func newMediaCommand(ctx *commandContext) *cobra.Command {
 			"`ao preview <file>` instead.",
 		Example: `  ao media "$TMPDIR/screenshot.png" --caption "After fixing sidebar alignment"
   ao media "$TMPDIR/demo.mp4" --title "Login flow"`,
-		Args: cobra.ExactArgs(1),
+		Args: usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.publishMedia(cmd, args[0], title, caption, artifact)
 		},

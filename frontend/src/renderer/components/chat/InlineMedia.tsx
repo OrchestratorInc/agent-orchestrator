@@ -74,6 +74,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 	const [saving, setSaving] = useState(false);
 	const [savingArtifact, setSavingArtifact] = useState(false);
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
+	const [attempt, setAttempt] = useState(0);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 
 	if (remote && !src) {
@@ -83,7 +84,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 			</p>
 		);
 	}
-	if (!src || failedSrc === src) {
+	if (!src) {
 		return (
 			<p className="text-xs text-muted-foreground">
 				{media.title} · {t("chat.media.loadError")}
@@ -111,6 +112,33 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 			})
 			.finally(() => setSavingArtifact(false));
 	};
+
+	if (failedSrc === src) {
+		return (
+			<div className="my-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-inline-media={media.kind}>
+				<span>{media.title} · {t("chat.media.loadError")}</span>
+				<Button
+					type="button"
+					variant="secondary"
+					size="xs"
+					onClick={() => {
+						setFailedSrc(null);
+						setAttempt((count) => count + 1);
+					}}
+				>
+					{t("files.retry")}
+				</Button>
+				<MediaAction label={t("chat.media.save")} disabled={saving} onClick={save}>
+					<Download aria-hidden="true" className="size-3.5" />
+				</MediaAction>
+				{!remote ? (
+					<MediaAction label={t("chat.media.saveAsArtifact")} disabled={savingArtifact} onClick={saveArtifact}>
+						<FilePlus aria-hidden="true" className="size-3.5" />
+					</MediaAction>
+				) : null}
+			</div>
+		);
+	}
 
 	const actionBar = (
 		<div className="pointer-events-auto absolute end-2 top-2 z-10 flex items-center gap-0.5 rounded-md border border-border/60 bg-background/85 p-0.5 opacity-0 shadow-xs backdrop-blur-xs transition-opacity duration-fast group-hover/media:opacity-100 group-focus-within/media:opacity-100 motion-reduce:transition-none">
@@ -161,6 +189,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 							className="block max-w-full cursor-zoom-in overflow-hidden rounded-lg border border-border bg-background transition-opacity duration-normal hover:opacity-95 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
 						>
 							<img
+								key={attempt}
 								crossOrigin={mediaCrossOrigin(src)}
 								src={src}
 								alt={media.title}
@@ -175,14 +204,15 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 			) : (
 				<div className="group/media relative w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60 p-2">
 					<VideoPlayer
+						key={attempt}
 						active={!expanded}
 						autoPlay={false}
 						crossOrigin={mediaCrossOrigin(src)}
 						label={media.title}
 						onError={() => setFailedSrc(src)}
 						src={src}
-						className="h-auto [&:fullscreen]:h-full"
-						videoClassName="max-h-[28rem] bg-black [&:fullscreen]:max-h-none"
+						className="h-auto [&:fullscreen]:h-full [&:fullscreen_video]:max-h-none"
+						videoClassName="max-h-[28rem] bg-black"
 					/>
 					{actionBar}
 				</div>
@@ -194,6 +224,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 				<AttachmentLightbox
 					open
 					onOpenChange={setExpanded}
+					autoPlay={false}
 					kind={media.kind}
 					src={src}
 					name={media.title}

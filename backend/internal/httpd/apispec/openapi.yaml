@@ -16268,12 +16268,24 @@ paths:
               schema:
                 type: string
           description: OK
+        "206":
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+          description: Partial Content
         "404":
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/APIError'
           description: Not Found
+        "416":
+          content:
+            application/json:
+              schema:
+                type: string
+          description: Requested Range Not Satisfiable
         "501":
           content:
             application/json:

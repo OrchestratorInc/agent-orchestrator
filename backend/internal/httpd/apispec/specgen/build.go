@@ -2785,10 +2785,15 @@ func shellTerminalOperations() []operation {
 			pathParams: []any{controllers.SessionIDParam{}, controllers.MediaIDParam{}},
 			resps: []respUnit{
 				{http.StatusOK, ""},
+				{http.StatusPartialContent, ""},
 				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusRequestedRangeNotSatisfiable, ""},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
-			contentTypes: map[int]string{http.StatusOK: "application/octet-stream"},
+			contentTypes: map[int]string{
+				http.StatusOK:             "application/octet-stream",
+				http.StatusPartialContent: "application/octet-stream",
+			},
 		},
 		{
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/media/{mediaId}/artifact", id: "saveSessionMediaArtifact", tag: "conversations",

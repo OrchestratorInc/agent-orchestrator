@@ -707,20 +707,27 @@ export function SessionLabelLink({ href, children, className, preview }: { href:
 
 function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
 	const resolved = useChatWorkspaceVideoSrc(src);
+	const insideLink = useContext(InsideMarkdownLink);
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 	if (!resolved || resolved === failedSrc) {
 		return <span className="text-muted-foreground">{alt || src}</span>;
 	}
 	return (
-		<span className="my-2 block w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60 p-2">
+		<span
+			className="my-2 block w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60 p-2"
+			onClick={insideLink ? (event) => {
+				event.preventDefault();
+				event.stopPropagation();
+			} : undefined}
+		>
 			<VideoPlayer
 				autoPlay={false}
 				crossOrigin={mediaCrossOrigin(resolved)}
 				label={alt || src}
 				onError={() => setFailedSrc(resolved)}
 				src={resolved}
-				className="h-auto [&:fullscreen]:h-full"
-				videoClassName="max-h-[28rem] bg-black [&:fullscreen]:max-h-none"
+				className="h-auto [&:fullscreen]:h-full [&:fullscreen_video]:max-h-none"
+				videoClassName="max-h-[28rem] bg-black"
 			/>
 		</span>
 	);

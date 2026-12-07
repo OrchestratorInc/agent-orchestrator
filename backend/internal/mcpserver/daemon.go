@@ -141,6 +141,19 @@ func (d daemonClient) sendReader(ctx context.Context, method, path string, body 
 	}
 	client := *d.http
 	client.Timeout = timeout
+	if timeout == 0 {
+		// Bound stalled daemon responses after the upload body finishes without
+		// imposing a total request timeout that would cut off large uploads.
+		base, ok := client.Transport.(*http.Transport)
+		if !ok || base == nil {
+			base, _ = http.DefaultTransport.(*http.Transport)
+		}
+		if base != nil {
+			tr := base.Clone()
+			tr.ResponseHeaderTimeout = 2 * time.Minute
+			client.Transport = tr
+		}
+	}
 	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
 	if err != nil {
 		return nil, fmt.Errorf("call daemon: %w", err)

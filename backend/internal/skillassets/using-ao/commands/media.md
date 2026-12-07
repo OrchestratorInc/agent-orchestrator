@@ -24,8 +24,11 @@ ao media "$TMPDIR/demo.mp4" --title "Login flow"
   inline with playback controls, seeking, speed, loop, and fullscreen.
 - Write temporary captures outside the repository (for example under `$TMPDIR`)
   so they do not appear in the diff. Orchestrator stores its own durable copy.
-- Chat sessions only. In a terminal session, open the file with `ao preview`.
+- Chat sessions only. In a terminal session, write the file inside the session
+  workspace, open it with `ao preview <workspace-relative-path>`, and remove
+  temporary files before finishing.
 - To keep the file as a session artifact as well, add `--artifact` (or set
   `artifact: true` in `media_post`). Do this only when the user asks to keep
   the file, then run `ao artifact add` on the path it prints so the file is
-  listed.
+  listed. If your shell cannot reach the daemon, share the returned path and
+  ask the user to register it.
