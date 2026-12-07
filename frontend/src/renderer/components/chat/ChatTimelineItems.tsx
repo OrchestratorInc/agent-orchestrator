@@ -20,6 +20,7 @@ import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { formatCompactTokenCount } from "@aoagents/product-ui";
 import type { TFunction } from "i18next";
 import { agentModelsQueryOptions } from "../../hooks/useAgentModelsQuery";
 import { agentLabel } from "../../lib/agent-options";
@@ -597,7 +598,7 @@ function compactionFigures(activity: ConversationActivity, t: TFunction): string
 	const after = activity.detail?.tokensAfter;
 	const contextWindow = activity.detail?.contextWindow;
 	const parts = [
-		reclaimed ? `−${formatTokens(reclaimed)}` : undefined,
+		reclaimed ? `−${formatCompactTokenCount(reclaimed, { style: "desktop-compaction" })}` : undefined,
 		after && contextWindow ? t("chat.compaction.full", { percent: Math.round((after / contextWindow) * 100) }) : undefined,
 	].filter(Boolean);
 	return parts.length > 0 ? parts.join(" · ") : undefined;
@@ -1215,11 +1216,6 @@ export function TurnActions({
 			) : null}
 		</div>
 	);
-}
-
-function formatTokens(tokens: number): string {
-	if (tokens < 1000) return `${tokens}`;
-	return `${(tokens / 1000).toFixed(1)}k`;
 }
 
 /**
