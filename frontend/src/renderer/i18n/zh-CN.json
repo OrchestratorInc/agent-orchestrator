@@ -1797,6 +1797,7 @@
 	"settings.cloudAgents.signIn": "请登录 Orchestrator Cloud（左侧边栏）以管理编码代理凭据。",
 	"settings.cloudCustomModels.refresh": "重新获取模型",
 	"settings.cloudCustomModels.suggestionsHint": "添加会话使用的模型 ID。输入时会建议端点自身的模型列表。",
+	"settings.cloudCustomModels.suggestions": "端点列出的模型 ID",
 	"settings.cloudCustomModels.status.pending": "正在获取模型…",
 	"settings.cloudCustomModels.status.authFailed": "密钥被拒绝",
 	"settings.cloudCustomModels.status.unreachable": "无法访问",

@@ -2156,6 +2156,7 @@
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "Could not remove the GitHub token.",
 	"settings.cloudCustomModels.refresh": "List models again",
 	"settings.cloudCustomModels.suggestionsHint": "Add the model IDs your sessions use. The endpoint's own model list is suggested as you type.",
+	"settings.cloudCustomModels.suggestions": "Model IDs the endpoint lists",
 	"settings.cloudCustomModels.status.pending": "Listing models…",
 	"settings.cloudCustomModels.status.authFailed": "Key refused",
 	"settings.cloudCustomModels.status.unreachable": "Unreachable",

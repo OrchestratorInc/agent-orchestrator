@@ -89,7 +89,6 @@ function EndpointModels({ agentId, connection, custom }: {
 	const models = customConnectionModels(connection);
 	const manualIds = connection.manualModels.map((model) => model.id);
 	const suggestions = customModelSuggestions(connection);
-	const suggestionsId = useId();
 	const blocked = connection.listStatus === "blocked";
 	const unlisted = !blocked && connection.listStatus !== "pending" && connection.models.length === 0;
 	const statusText: Partial<Record<CloudCpCustomModelConnection["listStatus"], string>> = {
@@ -122,16 +121,22 @@ function EndpointModels({ agentId, connection, custom }: {
 	const removeModel = (id: string) => run(`remove:${id}`, () => custom.update(connection.id, { manualModels: manualIds.filter((model) => model !== id).map((model) => ({ id: model })) }), t("settings.harness.models.saveModelsFailed"));
 	const typed = cleanCustomModelId(draft);
 	const canAdd = !pending && typed !== "" && !models.some((model) => model.id === typed);
-	const addModel = async () => {
-		if (!canAdd) return;
-		const added = typed;
+	// The endpoint's listed models matching what is typed, as buttons rather
+	// than a native suggestion list, whose popup takes the Enter that adds
+	// the typed ID.
+	const needle = typed.toLowerCase();
+	const matches = needle ? suggestions.filter((model) => model.id.toLowerCase().includes(needle) && model.id !== typed).slice(0, 8) : [];
+	const addModel = async (id: string = typed) => {
+		if (pending || id === "" || models.some((model) => model.id === id)) return;
+		const added = id;
+		const typedAtStart = typed;
 		// The whole list is saved, so earlier IDs stay. With no default yet, the first ID added becomes it.
 		const saved = await run(`add:${added}`, () => custom.update(connection.id, {
 			manualModels: [...manualIds, added].map((id) => ({ id })),
 			...(connection.defaultModelId ? {} : { defaultModelId: added }),
 		}), t("settings.harness.models.saveModelsFailed"));
 		if (!saved) return;
-		setDraft((value) => cleanCustomModelId(value) === added ? "" : value);
+		setDraft((value) => cleanCustomModelId(value) === typedAtStart ? "" : value);
 		await check(added);
 	};
 
@@ -191,16 +196,20 @@ function EndpointModels({ agentId, connection, custom }: {
 			<label htmlFor={addModelFieldId} className="block text-xs leading-4 text-settings-muted">{t("settings.harness.models.addModelLabel")}</label>
 			<div className="flex min-w-0 items-center gap-2">
 				<Input id={addModelFieldId} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} value={draft} disabled={Boolean(pending)}
-					autoComplete="off" spellCheck={false} maxLength={200} list={suggestions.length ? suggestionsId : undefined}
+					autoComplete="off" spellCheck={false} maxLength={200}
 					onChange={(event) => setDraft(cleanCustomModelId(event.target.value))} />
 				<Button type="submit" variant="secondary" disabled={!canAdd}>
 					{pending?.startsWith("add:") ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
 					{t("settings.harness.models.addModel")}
 				</Button>
 			</div>
-			{suggestions.length ? <datalist id={suggestionsId} data-endpoint-suggestion-list="">
-				{suggestions.map((model) => <option key={model.id} value={model.id}>{model.displayName && model.displayName !== model.id ? model.displayName : undefined}</option>)}
-			</datalist> : null}
+			{matches.length ? <ul className="flex flex-wrap gap-1.5" aria-label={t("settings.cloudCustomModels.suggestions")} data-endpoint-suggestion-list="">
+				{matches.map((model) => <li key={model.id}>
+					<Button type="button" size="xs" variant="ghost" disabled={Boolean(pending)} onClick={() => void addModel(model.id)}>
+						{model.displayName && model.displayName !== model.id ? `${model.displayName} (${model.id})` : model.id}
+					</Button>
+				</li>)}
+			</ul> : null}
 		</form>}
 	</div>;
 }

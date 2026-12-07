@@ -2156,6 +2156,7 @@
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "GitHub belirteci kaldırılamadı.",
 	"settings.cloudCustomModels.refresh": "Modelleri yeniden listele",
 	"settings.cloudCustomModels.suggestionsHint": "Oturumlarınızın kullandığı model kimliklerini ekleyin. Yazarken uç noktanın kendi model listesi önerilir.",
+	"settings.cloudCustomModels.suggestions": "Uç noktanın listelediği model kimlikleri",
 	"settings.cloudCustomModels.status.pending": "Modeller listeleniyor…",
 	"settings.cloudCustomModels.status.authFailed": "Anahtar reddedildi",
 	"settings.cloudCustomModels.status.unreachable": "Ulaşılamıyor",

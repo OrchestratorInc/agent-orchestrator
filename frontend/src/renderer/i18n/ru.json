@@ -2197,6 +2197,7 @@
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "Не удалось удалить токен GitHub.",
 	"settings.cloudCustomModels.refresh": "Получить модели заново",
 	"settings.cloudCustomModels.suggestionsHint": "Добавьте ID моделей, которые используют ваши сессии. При вводе предлагается список моделей конечной точки.",
+	"settings.cloudCustomModels.suggestions": "ID моделей из списка конечной точки",
 	"settings.cloudCustomModels.status.pending": "Получение моделей…",
 	"settings.cloudCustomModels.status.authFailed": "Ключ отклонён",
 	"settings.cloudCustomModels.status.unreachable": "Недоступен",

@@ -206,9 +206,39 @@ describe("CloudEndpointModels", () => {
 		// Only the added ID is a model; the listed one not added yet is a suggestion.
 		expect(within(modelRow("MiniMax-M3")).getByText("Default")).toBeInTheDocument();
 		expect(modelRow("MiniMax-M3-fast")).toBeNull();
-		const list = document.getElementById(field.getAttribute("list") ?? "");
-		expect([...(list?.querySelectorAll("option") ?? [])].map((option) => option.value)).toEqual(["MiniMax-M3-fast"]);
 		expect(screen.queryByText(/doesn't list its models/)).not.toBeInTheDocument();
+		// Nothing is suggested until something is typed, then the listed IDs that match.
+		expect(screen.queryByRole("list", { name: "Model IDs the endpoint lists" })).not.toBeInTheDocument();
+		await userEvent.type(field, "fast");
+		const suggested = screen.getByRole("list", { name: "Model IDs the endpoint lists" });
+		expect(within(suggested).getAllByRole("button").map((button) => button.textContent)).toEqual(["MiniMax M3 Fast (MiniMax-M3-fast)"]);
+	});
+
+	it("adds a suggested ID with a click, and the typed one with Enter", async () => {
+		const listing = connection({
+			listStatus: "ok", listError: undefined,
+			models: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "unchecked" }, { id: "MiniMax-M3-fast", displayName: "MiniMax-M3-fast", check: "unchecked" }],
+		});
+		// The saved connection, as each call leaves it.
+		let current = listing;
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [listing], harnessDefaults: [] });
+		cloud.updateCustomModelConnection.mockImplementation(async (_org: string, _id: string, change: { manualModels: { id: string }[]; defaultModelId?: string }) => {
+			current = {
+				...current, defaultModelId: change.defaultModelId ?? current.defaultModelId,
+				manualModels: change.manualModels.map((model) => ({ id: model.id, displayName: model.id, check: "unchecked" as const })),
+			};
+			return { connection: current };
+		});
+		cloud.verifyCustomModel.mockImplementation(async () => ({ connection: current, result: { check: "ok" } }));
+		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
+		const field = await screen.findByLabelText("Add a model ID");
+		await userEvent.type(field, "m3-f");
+		await userEvent.click(within(screen.getByRole("list", { name: "Model IDs the endpoint lists" })).getByRole("button", { name: "MiniMax-M3-fast" }));
+		await waitFor(() => expect(cloud.updateCustomModelConnection).toHaveBeenCalledWith("org-1", "c-1", { manualModels: [{ id: "MiniMax-M3-fast" }], defaultModelId: "MiniMax-M3-fast" }));
+		await waitFor(() => expect(field).toHaveValue(""));
+		// Enter adds what is typed, even while it matches a suggestion.
+		await userEvent.type(field, "MiniMax-M3{Enter}");
+		await waitFor(() => expect(cloud.updateCustomModelConnection).toHaveBeenLastCalledWith("org-1", "c-1", { manualModels: [{ id: "MiniMax-M3-fast" }, { id: "MiniMax-M3" }] }));
 	});
 
 	it("replaces Cloud's list and its login prompt once an endpoint is saved", async () => {

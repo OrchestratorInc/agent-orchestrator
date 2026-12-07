@@ -1797,6 +1797,7 @@
 	"settings.cloudAgents.signIn": "Melde dich bei Orchestrator Cloud an (linke Seitenleiste), um Coding-Agent-Zugangsdaten zu verwalten.",
 	"settings.cloudCustomModels.refresh": "Modelle erneut abrufen",
 	"settings.cloudCustomModels.suggestionsHint": "Füge die Modell-IDs hinzu, die deine Sitzungen verwenden. Beim Tippen wird die Modellliste des Endpunkts vorgeschlagen.",
+	"settings.cloudCustomModels.suggestions": "Modell-IDs, die der Endpunkt auflistet",
 	"settings.cloudCustomModels.status.pending": "Modelle werden abgerufen…",
 	"settings.cloudCustomModels.status.authFailed": "Schlüssel abgelehnt",
 	"settings.cloudCustomModels.status.unreachable": "Nicht erreichbar",

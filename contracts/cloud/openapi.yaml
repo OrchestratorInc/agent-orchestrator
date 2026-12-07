@@ -1452,7 +1452,10 @@ paths:
         a different recipient, so when the connection has a key the request
         must also send apiKey, a new key or null to remove it; without one
         it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing
-        changes. A new base URL on the same origin keeps the key. A harness
+        changes. A new base URL on the same origin keeps the key. A base URL
+        on another origin is another provider, so the manual models and
+        defaultModelId, which name the old provider's models, are cleared
+        unless the request also sends manualModels or defaultModelId. A harness
         default on the connection (harnessDefaults) stays saved when the
         change drops its agent from harnesses; new sessions skip it while
         the agent is not in harnesses and use it again once it is

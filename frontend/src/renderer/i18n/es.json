@@ -1825,6 +1825,7 @@
 	"settings.cloudAgents.signIn": "Inicia sesión en Orchestrator Cloud (barra lateral izquierda) para gestionar las credenciales de agentes de código.",
 	"settings.cloudCustomModels.refresh": "Volver a listar modelos",
 	"settings.cloudCustomModels.suggestionsHint": "Añade los ID de modelo que usan tus sesiones. Mientras escribes se sugiere la lista de modelos del endpoint.",
+	"settings.cloudCustomModels.suggestions": "ID de modelo que lista el endpoint",
 	"settings.cloudCustomModels.status.pending": "Listando modelos…",
 	"settings.cloudCustomModels.status.authFailed": "Clave rechazada",
 	"settings.cloudCustomModels.status.unreachable": "Inaccesible",

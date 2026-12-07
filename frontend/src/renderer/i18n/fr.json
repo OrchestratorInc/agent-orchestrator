@@ -1825,6 +1825,7 @@
 	"settings.cloudAgents.signIn": "Connectez-vous à Orchestrator Cloud (barre latérale gauche) pour gérer les identifiants des agents de code.",
 	"settings.cloudCustomModels.refresh": "Relister les modèles",
 	"settings.cloudCustomModels.suggestionsHint": "Ajoutez les ID de modèle utilisés par vos sessions. La liste de modèles du point de terminaison est suggérée pendant la saisie.",
+	"settings.cloudCustomModels.suggestions": "ID de modèle listés par le point de terminaison",
 	"settings.cloudCustomModels.status.pending": "Liste des modèles…",
 	"settings.cloudCustomModels.status.authFailed": "Clé refusée",
 	"settings.cloudCustomModels.status.unreachable": "Injoignable",
