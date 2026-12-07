@@ -308,8 +308,8 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	// The part on screen is what a tab dragged to the other side opens on.
 	const uiKey = sessionUiKey(session.id, hostId);
 	useEffect(() => {
-		notePRTabSection(uiKey, url, section);
-	}, [section, uiKey, url]);
+		notePRTabSection(uiKey, variant, url, section);
+	}, [section, uiKey, url, variant]);
 	const ready = Boolean(pr);
 	// The tabs stick over the body as it scrolls. In a translucent window the
 	// pane's background is clear, so the body would show through them: it is

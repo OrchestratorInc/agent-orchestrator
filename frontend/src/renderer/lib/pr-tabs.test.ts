@@ -112,12 +112,24 @@ describe("moving a PR's tab between the center pane and the sidebar", () => {
 		const tabs = renderHook(() => usePRTabs("s1"));
 		act(() => { openPRTab("s1", url, "comments"); });
 		// The reader went back to the description in the pane.
-		notePRTabSection("s1", url, "summary");
+		notePRTabSection("s1", "tab", url, "summary");
 		act(() => { movePRTabToSidebar("s1", url); });
 		expect(tabs.result.current.sidebar).toMatchObject({ url, section: "summary" });
-		notePRTabSection("s1", url, "comments");
+		notePRTabSection("s1", "sidebar", url, "comments");
 		act(() => { movePRTabToCenter("s1", url); });
 		expect(tabs.result.current.request).toMatchObject({ url, section: "comments" });
+	});
+
+	it("moves a tab on its own side's part when the PR is open on both", () => {
+		const tabs = renderHook(() => usePRTabs("s1"));
+		act(() => {
+			openPRTab("s1", url);
+			openPR("s1", url, "comments");
+		});
+		notePRTabSection("s1", "tab", url, "summary");
+		notePRTabSection("s1", "sidebar", url, "comments");
+		act(() => { movePRTabToSidebar("s1", url); });
+		expect(tabs.result.current.sidebar).toMatchObject({ url, section: "summary" });
 	});
 
 	it("moves a tab the sidebar already has to the end on a body drop", () => {
