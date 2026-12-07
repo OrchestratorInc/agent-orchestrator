@@ -2589,10 +2589,12 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// As with the artifacts below, the session is already archived, so a
-	// failure here must not fail the request; the sessions it started then stay
-	// linked to it, and the desktop's refresh shows them so.
+	// failure here must not fail the request. The response names it instead, so
+	// the caller can say which of the sessions it started were left as they were.
+	childrenError := ""
 	if err := c.Svc.SettleChildrenForArchive(ctx, sessionID(r), in.Children); err != nil {
 		slog.WarnContext(r.Context(), "settle the sessions an archived session started", "session", sessionID(r), "children", in.Children, "err", err)
+		childrenError = err.Error()
 	}
 	// The session is already archived here, so a failed delete must not fail
 	// the request: the caller would roll back an archive that happened. The
@@ -2605,7 +2607,7 @@ func (c *SessionsController) kill(w http.ResponseWriter, r *http.Request) {
 			artifactsDeleted = true
 		}
 	}
-	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted})
+	envelope.WriteJSON(w, http.StatusOK, KillSessionResponse{OK: true, SessionID: sessionID(r), Freed: result.Freed, CleanupPending: result.CleanupPending, ArtifactsDeleted: artifactsDeleted, ChildrenError: childrenError})
 }
 
 // rollback undoes a partially-completed spawn: if the session row is still in

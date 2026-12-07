@@ -3162,6 +3162,7 @@
 	"archive.deleteArtifactsHint_many": "No se puede deshacer.",
 	"archive.artifactsNotDeleted": "Sesión archivada, artefactos conservados",
 	"archive.artifactsNotDeletedBody": "No se pudieron eliminar sus archivos de artefactos y siguen en el disco.",
+	"archive.childrenNotSettled": "Sesión archivada, pero algunas de las sesiones que inició quedaron como estaban",
 	"archive.dialog": "¿Seguro que quieres archivar la sesión?",
 	"archive.dialogNamed": "¿Seguro que quieres archivar {{title}}?",
 	"deleteSession.dialog": "¿Eliminar esta sesión definitivamente?",

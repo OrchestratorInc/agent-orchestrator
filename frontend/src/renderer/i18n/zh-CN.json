@@ -3158,6 +3158,7 @@
 	"links.stillLiveBody_other": "无法取消发布，持有链接的人仍可打开已删除的文件。",
 	"archive.artifactsNotDeleted": "会话已归档，产物已保留",
 	"archive.artifactsNotDeletedBody": "无法删除其产物文件，这些文件仍在磁盘上。",
+	"archive.childrenNotSettled": "会话已归档，但它启动的部分会话保持原样",
 	"archive.dialog": "确定要归档该会话吗？",
 	"archive.dialogNamed": "确定要归档 {{title}} 吗？",
 	"deleteSession.dialog": "永久删除此会话？",

@@ -3669,6 +3669,7 @@
 	"links.stillLiveBody_other": "They couldn't be unpublished, so anyone with the links can still open the deleted files.",
 	"archive.artifactsNotDeleted": "Session archived, artifacts kept",
 	"archive.artifactsNotDeletedBody": "Its artifact files could not be deleted and are still on disk.",
+	"archive.childrenNotSettled": "Session archived, but some of the sessions it started were left as they were",
 	"archive.dialog": "Are you sure you want to archive this session?",
 	"archive.dialogNamed": "Are you sure you want to archive {{title}}?",
 	"deleteSession.dialog": "Delete this session permanently?",

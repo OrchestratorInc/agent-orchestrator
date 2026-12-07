@@ -3099,6 +3099,7 @@
 	"links.stillLiveBody_other": "게시를 취소하지 못해, 링크가 있는 사람은 삭제된 파일을 여전히 열 수 있습니다.",
 	"archive.artifactsNotDeleted": "세션을 보관했습니다. 아티팩트는 유지됨",
 	"archive.artifactsNotDeletedBody": "아티팩트 파일을 삭제하지 못해 디스크에 그대로 남아 있습니다.",
+	"archive.childrenNotSettled": "세션은 보관되었지만 이 세션이 시작한 일부 세션은 그대로 남아 있습니다",
 	"archive.dialog": "세션을 보관하시겠습니까?",
 	"archive.dialogNamed": "{{title}}을(를) 보관하시겠습니까?",
 	"deleteSession.dialog": "이 세션을 영구 삭제할까요?",

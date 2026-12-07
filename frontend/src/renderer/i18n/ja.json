@@ -3099,6 +3099,7 @@
 	"links.stillLiveBody_other": "公開を停止できなかったため、リンクを知っている人は削除したファイルをまだ開けます。",
 	"archive.artifactsNotDeleted": "セッションをアーカイブしました（アーティファクトは保持）",
 	"archive.artifactsNotDeletedBody": "アーティファクトのファイルを削除できなかったため、ディスクに残っています。",
+	"archive.childrenNotSettled": "セッションはアーカイブされましたが、開始したセッションの一部はそのまま残っています",
 	"archive.dialog": "セッションをアーカイブしてもよろしいですか？",
 	"archive.dialogNamed": "{{title}} をアーカイブしてもよろしいですか？",
 	"deleteSession.dialog": "このセッションを完全に削除しますか？",

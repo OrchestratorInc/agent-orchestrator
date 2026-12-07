@@ -3099,6 +3099,7 @@
 	"links.stillLiveBody_other": "Die Veröffentlichungen konnten nicht aufgehoben werden, daher kann jeder mit den Links die gelöschten Dateien weiterhin öffnen.",
 	"archive.artifactsNotDeleted": "Sitzung archiviert, Artefakte behalten",
 	"archive.artifactsNotDeletedBody": "Die Artefaktdateien konnten nicht gelöscht werden und sind noch vorhanden.",
+	"archive.childrenNotSettled": "Sitzung archiviert, aber einige der von ihr gestarteten Sitzungen blieben unverändert",
 	"archive.dialog": "Möchtest du die Sitzung wirklich archivieren?",
 	"archive.dialogNamed": "Möchtest du {{title}} wirklich archivieren?",
 	"deleteSession.dialog": "Diese Sitzung endgültig löschen?",

@@ -6514,6 +6514,15 @@ func TestSettleChildrenForArchive(t *testing.T) {
 		t.Fatalf("archived = %v, want every live descendant in the project, through the archived one, %v", cmd.killed, want)
 	}
 
+	// A session that cannot be archived is reported, and the walk goes on to the rest.
+	cmd = &fakeCommander{killErr: errors.New("busy")}
+	err := NewWithDeps(Deps{Manager: cmd, Store: seed()}).SettleChildrenForArchive(ctx, "lead", ArchiveChildrenArchive)
+	for _, child := range []string{"w1", "w1a", "late"} {
+		if err == nil || !strings.Contains(err.Error(), "archive "+child+" with lead: busy") {
+			t.Fatalf("failed kills: err = %v, want each live descendant named, %s included", err, child)
+		}
+	}
+
 	cmd = &fakeCommander{}
 	if err := NewWithDeps(Deps{Manager: cmd, Store: seed()}).SettleChildrenForArchive(ctx, "lead", ""); err != nil || len(cmd.killed) != 0 {
 		t.Fatalf("no choice: killed=%v err=%v, want nothing done", cmd.killed, err)

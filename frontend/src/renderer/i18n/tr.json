@@ -3669,6 +3669,7 @@
 	"links.stillLiveBody_other": "Yayından kaldırılamadıkları için bağlantılara sahip olanlar silinen dosyaları hâlâ açabilir.",
 	"archive.artifactsNotDeleted": "Oturum arşivlendi, çıktılar korundu",
 	"archive.artifactsNotDeletedBody": "Çıktı dosyaları silinemedi ve hâlâ diskte bulunuyor.",
+	"archive.childrenNotSettled": "Oturum arşivlendi, ancak başlattığı oturumlardan bazıları olduğu gibi kaldı",
 	"archive.dialog": "Bu oturumu arşivlemek istediğinizden emin misiniz?",
 	"archive.dialogNamed": "{{title}} öğesini arşivlemek istediğinizden emin misiniz?",
 	"deleteSession.dialog": "Bu oturum kalıcı olarak silinsin mi?",

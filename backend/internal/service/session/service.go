@@ -1915,7 +1915,9 @@ func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.Sessio
 	}
 	// Walks through archived sessions. "reparent" moves each live session whose
 	// nearest live ancestor is id; "archive" archives every live descendant, so
-	// no grandchild stays live under an archived parent.
+	// no grandchild stays live under an archived parent. A session that cannot
+	// be moved or archived is reported and the walk goes on.
+	var failed []error
 	seen := map[domain.SessionID]bool{id: true}
 	for queue := children[id]; len(queue) > 0; {
 		child := queue[0]
@@ -1930,16 +1932,16 @@ func (s *Service) SettleChildrenForArchive(ctx context.Context, id domain.Sessio
 		}
 		if choice == ArchiveChildrenReparent {
 			if _, err := s.store.SetSessionParent(ctx, child, &self.ParentSessionID, s.now()); err != nil {
-				return fmt.Errorf("move %s up from %s: %w", child, id, err)
+				failed = append(failed, fmt.Errorf("move %s up from %s: %w", child, id, err))
 			}
 			continue
 		}
 		queue = append(queue, children[child]...)
 		if _, err := s.RequestKill(ctx, child); err != nil {
-			return fmt.Errorf("archive %s with %s: %w", child, id, err)
+			failed = append(failed, fmt.Errorf("archive %s with %s: %w", child, id, err))
 		}
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 // Pin marks a session as pinned and returns the refreshed read model.

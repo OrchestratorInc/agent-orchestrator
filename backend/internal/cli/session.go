@@ -182,6 +182,7 @@ type killSessionResponse struct {
 	SessionID      string `json:"sessionId"`
 	Freed          bool   `json:"freed"`
 	CleanupPending bool   `json:"cleanupPending"`
+	ChildrenError  string `json:"childrenError,omitempty"`
 }
 
 type restoreSessionResponse struct {
@@ -1013,6 +1014,11 @@ func (c *commandContext) killSession(ctx context.Context, cmd *cobra.Command, id
 	}
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), res)
+	}
+	if res.ChildrenError != "" {
+		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "the sessions %s started were not all settled (--children %s): %s\n", res.SessionID, children, res.ChildrenError); err != nil {
+			return err
+		}
 	}
 	if res.CleanupPending {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "session %s killed (workspace cleanup pending)\n", res.SessionID)
