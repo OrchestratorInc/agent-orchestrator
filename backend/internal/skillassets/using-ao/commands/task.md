@@ -96,7 +96,10 @@ started (such as a long shell command) still runs reads `running`, with a reason
 naming that task, until the task ends. A background task started once a later
 turn of the session began running belongs to that turn and doesn't hold the
 earlier task; for a task that started workers every background task counts,
-since its later turns may answer those workers' reports. Exit codes in this mode:
+since its later turns may answer those workers' reports. With `--host cloud` the
+wait checks neither background tasks nor worker reports, which Orchestrator Cloud
+does not report: there `done` means the turns finished, not that a background task
+ended or that every worker report reached the orchestrator. Exit codes in this mode:
 
 | Code | Meaning |
 |---|---|
@@ -273,8 +276,9 @@ ao task start "Fix the failing login test" --wait --json
 ```bash
 # Wait until the agent is done and print its reply
 ao task start "Add a unit test for parseDate" --wait --until done --json
-# Exit 4 means still in progress: wait again, never start it again
-ao task wait my-app-3 --until done --json
+# Exit 4 means still in progress: wait again with the taskId it printed
+# (such as my-app-orchestrator:t5), never start it again
+ao task wait <taskId> --until done --json
 ```
 
 ```bash

@@ -61,8 +61,11 @@ WHERE t.id = (SELECT MAX(n.id) FROM session_terminal_turns AS n WHERE n.session_
 -- name: ClearTerminalTurnError :exec
 -- Forgets the error the session's newest turn ended on once a newer turn
 -- starts without a row of its own (AO's own message opened it), so a later
--- read does not take that old error for the newer turn's.
+-- read does not take that old error for the newer turn's. Only an error that
+-- ended at or before the newer turn's prompt is cleared: a prompt that
+-- arrives late must not erase a later failure.
 UPDATE session_terminal_turns
 SET turn_error = ''
 WHERE session_terminal_turns.id = (SELECT MAX(t.id) FROM session_terminal_turns AS t WHERE t.session_id = sqlc.arg(session_id))
-  AND session_terminal_turns.turn_error <> '';
+  AND session_terminal_turns.turn_error <> ''
+  AND session_terminal_turns.responded_at <= sqlc.arg(prompted_at);

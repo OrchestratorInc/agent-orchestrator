@@ -182,6 +182,9 @@ type taskWorkerReport struct {
 	// when the start is unknown (not printed); zero when unknown. A report
 	// counts for that turn only if it was written at or after it.
 	turnSince time.Time
+	// turnUnknown: the worker was read, but which turn it is on is not known
+	// (a terminal worker), so two readings cannot show it stayed on one turn.
+	turnUnknown bool
 }
 
 // taskDoneJSON is the --json shape of `--until done`: the stable task fields
@@ -1226,8 +1229,9 @@ type workerReportState struct {
 	// allReported: every worker has a final report (done, needs input or
 	// stuck) that reached the orchestrator.
 	allReported bool
-	// answered: allReported, and the daemon named the orchestrator turn each
-	// of those reports went into, and every such turn has finished.
+	// answered: allReported, each worker's latest final report is done, and
+	// the daemon named the orchestrator turn each went into, and every such
+	// turn has finished.
 	answered bool
 	// readFailed: the list could not be read.
 	readFailed bool
@@ -1256,6 +1260,9 @@ type reportList struct {
 	read, readFailed bool
 	// tracked: the daemon records each delivered report's turn.
 	tracked bool
+	// refusal: the read was refused by the grant or the token; it will not
+	// clear on the next poll.
+	refusal error
 }
 
 // readReports reads the project's reports once per status reading, only those
@@ -1283,7 +1290,11 @@ func (c *commandContext) readReports(ctx context.Context, projectID string, sinc
 		// at all, so completion stays provisional until a read succeeds.
 		var apiErr apiResponseError
 		missingRoute := errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.StatusCode == http.StatusMethodNotAllowed)
-		return reportList{readFailed: !missingRoute}
+		out := reportList{readFailed: !missingRoute}
+		if refusedByGrant(err) {
+			out.refusal = err
+		}
+		return out
 	}
 	return reportList{rows: out.Reports, read: true, tracked: out.RecordsDeliveredTurn}
 }
@@ -1349,8 +1360,10 @@ func (l reportList) workerReports(workers []string, readings []taskWorkerReport,
 		since[r.SessionID] = r.turnSince
 	}
 	reported := map[string]bool{}
-	// answered: workers whose final report went into a turn that has finished.
+	// answered: workers whose latest final report is done and went into a
+	// turn that has finished. latest: when that report was written.
 	answered := map[string]bool{}
+	latest := map[string]time.Time{}
 	for _, r := range l.rows {
 		if r.DeliveryState != "" {
 			st.known = true
@@ -1368,23 +1381,31 @@ func (l reportList) workerReports(workers []string, readings []taskWorkerReport,
 				st.undelivered = append(st.undelivered, r.SessionID)
 			}
 		case "acknowledged":
+			// Any report delivered into a turn this reading does not show (a
+			// final report or a checkpoint) may still be being answered,
+			// whichever turn of the worker wrote it. Checked before the turn
+			// filter: a terminal worker's turn start is not known.
+			if r.DeliveredTurnID != "" && (conv == nil || conv.findTurn(r.DeliveredTurnID) < 0) && !slices.Contains(st.unseen, r.SessionID) {
+				st.unseen = append(st.unseen, r.SessionID)
+			}
 			// A final report counts only for the worker's latest turn: one
 			// written for an earlier turn says nothing about this one.
 			t := since[r.SessionID]
 			if t.IsZero() || r.CreatedAt.Before(t) {
 				continue
 			}
-			// Any report delivered into a turn this reading does not show (a
-			// final report or a checkpoint) may still be being answered.
-			if r.DeliveredTurnID != "" && (conv == nil || conv.findTurn(r.DeliveredTurnID) < 0) && !slices.Contains(st.unseen, r.SessionID) {
-				st.unseen = append(st.unseen, r.SessionID)
-			}
 			switch r.State {
 			case "done", "needs_input", "stuck":
 				reported[r.SessionID] = true
-				if r.DeliveredTurnID != "" && conv.turnFinished(r.DeliveredTurnID) {
-					answered[r.SessionID] = true
+				if r.CreatedAt.Before(latest[r.SessionID]) {
+					break
 				}
+				latest[r.SessionID] = r.CreatedAt
+				// Only a done report answered by a finished turn settles the
+				// worker at once. After a needs_input or stuck report the
+				// worker may go on in the same turn and file another report
+				// after this list was read, so that needs a second reading.
+				answered[r.SessionID] = r.State == "done" && r.DeliveredTurnID != "" && conv.turnFinished(r.DeliveredTurnID)
 			}
 		}
 	}
@@ -1789,17 +1810,21 @@ func (c *commandContext) fetchTaskConversation(ctx context.Context, id taskID) (
 		return nil, err
 	}
 	for page := 0; page < taskHistoryPageLimit && conv.HasMoreBefore && conv.OldestSequence > 0; page++ {
+		replyOnly := false
 		if id.latest {
 			// The latest page holds the latest turn, but a long turn can
 			// leave its last reply on an older page: read back until that
 			// reply loads or an earlier turn shows the whole turn is loaded.
 			t, ok := effectiveWorkerTurn(conv.Turns)
-			if !ok || t.State != "completed" || conv.findTurn(t.ID) > 0 {
+			if !ok || (t.State != "completed" && t.State != "recovered") || conv.findTurn(t.ID) > 0 {
 				break
 			}
 			if reply, _ := conv.finalReply(t.ID); reply != "" {
 				break
 			}
+			// The newest page already shows how the turn ended; an older
+			// page is read only for its reply text.
+			replyOnly = true
 		} else if id.turn != "" && conv.findTurn(id.turn) > 0 {
 			// Once an earlier turn is loaded too, the page boundary no longer
 			// splits the task's turn, so its earliest activity (such as a
@@ -1808,6 +1833,11 @@ func (c *commandContext) fetchTaskConversation(ctx context.Context, id taskID) (
 		}
 		var older taskConversation
 		if err := c.getJSON(ctx, path+"?beforeSequence="+strconv.FormatInt(conv.OldestSequence, 10), &older); err != nil {
+			if replyOnly && !refusedByGrant(err) {
+				// The worker's state stands without its reply text: a failed
+				// read of that text must not make the worker unreadable.
+				break
+			}
 			return nil, err
 		}
 		if older.OldestSequence <= 0 || older.OldestSequence >= conv.OldestSequence {
@@ -2203,6 +2233,13 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 			// worker filed before a retry may be delivered into a later turn.
 			since := conv.chainStart(eval.turnID)
 			reports = c.readReports(ctx, sess.ProjectID, since)
+			if reports.refusal != nil {
+				// A refusal won't clear on the next poll: exit 5 like every
+				// other refused read, rather than wait out the timeout.
+				res.Status, res.Reason, res.Fix = taskStatusFailed, fmt.Sprintf("read reports of project %s: %s", sess.ProjectID, reports.refusal), ""
+				res.cause = reports.refusal
+				return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, activity: sess.Activity.State}
+			}
 			// Workers the orchestrator started while answering its workers'
 			// reports are part of the task too, and may report in turn. Each
 			// pass adds at least one new worker from a finite set, so this
@@ -2358,7 +2395,8 @@ func (c *commandContext) readTaskWorkers(ctx context.Context, workers, current [
 			pass.refusal = fmt.Errorf("read worker %s: %w", worker, w.cause)
 			return pass
 		}
-		wr := taskWorkerReport{SessionID: worker, Status: w.Status, Reason: w.Reason, Reply: w.reply, replyCommand: w.replyCommand, replyByOffset: w.replyByOffset, turnSince: w.turnSince}
+		wr := taskWorkerReport{SessionID: worker, Status: w.Status, Reason: w.Reason, Reply: w.reply, replyCommand: w.replyCommand, replyByOffset: w.replyByOffset, turnSince: w.turnSince,
+			turnUnknown: !obs.readFailed && w.sess != nil && w.sess.Mode == "tui"}
 		if obs.readFailed {
 			wr.Status, wr.Reason = taskStatusRunning, "could not be read: "+w.Reason
 		} else if w.Status == taskStatusFailed && !slices.Contains(current, worker) {

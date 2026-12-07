@@ -223,7 +223,14 @@ func TestTerminalTurnFailureKeepsTheErrorOfTheNewestTurn(t *testing.T) {
 	if err := s.RecordTerminalTurnFailure(ctx, session.ID, "model_not_found: no such model", at.Add(3*time.Second)); err != nil {
 		t.Fatalf("record failure: %v", err)
 	}
-	if err := s.ClearTerminalTurnError(ctx, session.ID); err != nil {
+	// A prompt observed before the failure, arriving late, keeps it.
+	if err := s.ClearTerminalTurnError(ctx, session.ID, at); err != nil {
+		t.Fatalf("clear error: %v", err)
+	}
+	if got := latest(); got != "model_not_found: no such model" {
+		t.Fatalf("a late earlier prompt cleared a later failure: error = %q", got)
+	}
+	if err := s.ClearTerminalTurnError(ctx, session.ID, at.Add(4*time.Second)); err != nil {
 		t.Fatalf("clear error: %v", err)
 	}
 	if got := latest(); got != "" {

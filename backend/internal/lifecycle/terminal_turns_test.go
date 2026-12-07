@@ -34,7 +34,7 @@ func (s *turnRecordingStore) RecordTerminalTurnFailure(_ context.Context, _ doma
 
 // A StopFailure that carries the agent's error closes the turn with that
 // error; one without (an older hook client) closes it unanswered as before.
-func (s *turnRecordingStore) ClearTerminalTurnError(_ context.Context, _ domain.SessionID) error {
+func (s *turnRecordingStore) ClearTerminalTurnError(_ context.Context, _ domain.SessionID, _ time.Time) error {
 	s.calls = append(s.calls, "clear-error")
 	return nil
 }
@@ -59,8 +59,10 @@ func TestStopFailureKeepsTheAgentsError(t *testing.T) {
 	// forgotten so it cannot read as that turn's.
 	apply(ports.ActivitySignal{Event: "stop-failure", State: domain.ActivityIdle, TurnError: "model_not_found: no such model"})
 	apply(ports.ActivitySignal{Event: "user-prompt-submit", State: domain.ActivityActive, ConversationCheckpointOrigin: domain.ConversationCheckpointOriginCoordination})
+	// A child agent's prompt starts no newer root turn, so it keeps the error.
+	apply(ports.ActivitySignal{Event: "user-prompt-submit", State: domain.ActivityActive, SubagentID: "helper-1"})
 	want := []string{"request:claude-code:claude-1:say ok", "failure:model_not_found: no such model", "request:claude-code:claude-1:say ok again", "response:",
-		"failure:model_not_found: no such model", "response:", "clear-error"}
+		"failure:model_not_found: no such model", "response:", "clear-error", "response:"}
 	if !reflect.DeepEqual(store.calls, want) {
 		t.Fatalf("recorded %q, want %q", store.calls, want)
 	}

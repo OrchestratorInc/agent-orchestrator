@@ -19,7 +19,7 @@ type terminalTurnRecorder interface {
 // terminalTurnFailureRecorder keeps the provider's error on a failed turn.
 type terminalTurnFailureRecorder interface {
 	RecordTerminalTurnFailure(context.Context, domain.SessionID, string, time.Time) error
-	ClearTerminalTurnError(context.Context, domain.SessionID) error
+	ClearTerminalTurnError(context.Context, domain.SessionID, time.Time) error
 }
 
 // recordTerminalTurn keeps AO's own record of a Terminal UI turn: the request
@@ -42,9 +42,12 @@ func (m *Manager) recordTerminalTurn(ctx context.Context, rec domain.SessionReco
 			// coming stop cannot answer an earlier request.
 			err = recorder.RecordTerminalTurnResponse(ctx, rec.ID, "", at)
 			// This turn has no row, so the newest row's error would read as
-			// its own: forget it now that a newer turn runs.
-			if failures, ok := m.store.(terminalTurnFailureRecorder); ok && err == nil {
-				err = failures.ClearTerminalTurnError(ctx, rec.ID)
+			// its own: forget it now that a newer turn runs. Only a root
+			// prompt starts a newer turn (a child agent's does not), and only
+			// an error that ended before this prompt is older than it (a
+			// prompt can arrive late).
+			if failures, ok := m.store.(terminalTurnFailureRecorder); ok && err == nil && s.SubagentID == "" {
+				err = failures.ClearTerminalTurnError(ctx, rec.ID, at)
 			}
 			break
 		}

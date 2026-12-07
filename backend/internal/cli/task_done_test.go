@@ -2814,3 +2814,85 @@ func TestTaskWaitUntilDoneIgnoresALaterTurnsBackgroundTask(t *testing.T) {
 		})
 	}
 }
+
+// An answered needs_input report does not settle the task at once: the worker
+// may go on in the same turn and file a done report after the list was read,
+// so a second reading has to agree, and that one sees the done report.
+func TestTaskWaitUntilDoneAnsweredNeedsInputNeedsASecondReading(t *testing.T) {
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z","startedAt":"2026-11-29T23:59:00Z"}]}`)
+	needsInput := `{"id":"r1","sessionId":"w1","projectId":"repo","state":"needs_input","deliveryState":"acknowledged","deliveredTurnId":"t3","createdAt":"2026-11-30T00:00:00Z","repeatCount":1}`
+	d.setFunc("GET /api/v1/reports", func() (int, string) {
+		if deps.Now().Sub(start) < time.Second {
+			return 200, `{"recordsDeliveredTurn":true,"reports":[` + needsInput + `]}`
+		}
+		// Filed after the first list read, in the same worker turn.
+		return 200, `{"recordsDeliveredTurn":true,"reports":[` + needsInput + `,
+			{"id":"r2","sessionId":"w1","projectId":"repo","state":"done","deliveryState":"pending","createdAt":"2026-11-30T00:02:00Z","repeatCount":1}]}`
+	})
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[
+		{"id":"t2","state":"completed","requestedAt":"2026-11-29T23:58:00Z","startedAt":"2026-11-29T23:58:00Z"},
+		{"id":"t3","state":"completed","requestedAt":"2026-11-30T00:01:00Z","startedAt":"2026-11-30T00:01:00Z"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."},`+reportMsg("m3", "t3", 3, "w1")+`,
+		{"id":"m4","turnId":"t3","sequence":4,"role":"assistant","origin":"provider","text":"Answered w1's question."}],"activities":[`+spawnAct("a0", "t2", "w1")+`]}`)
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "30s", "--json")
+	if res := decodeTaskDoneResult(t, out); ExitCode(err) != 4 || res["status"] != "running" {
+		t.Fatalf("an answered needs_input report settled the task before its done report arrived: exit %d, result = %v", ExitCode(err), res)
+	}
+}
+
+// A refused report-list read ends the wait with exit 5, as other refused
+// reads do, instead of polling until the timeout.
+func TestTaskWaitUntilDoneRefusedReportRead(t *testing.T) {
+	deps := fakeClockDeps()
+	start := deps.Now()
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, orchestratorSession("waiting_input"))
+	d.set("GET /api/v1/sessions/w1", 200, chatSession("w1", "waiting_input"))
+	d.set("GET /api/v1/sessions/w1/conversation", 200, `{"turns":[{"id":"x1","state":"completed","requestedAt":"2026-11-29T23:59:00Z","startedAt":"2026-11-29T23:59:00Z"}]}`)
+	d.set("GET /api/v1/reports", 403, `{"error":"forbidden","code":"GRANT_REFUSED","message":"not granted"}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed","requestedAt":"2026-11-29T23:58:00Z","startedAt":"2026-11-29T23:58:00Z"}],"messages":[
+		{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started w1."}],"activities":[`+spawnAct("a0", "t2", "w1")+`]}`)
+	out, _, err := executeCLI(t, deps, "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "10m", "--json")
+	if res := decodeTaskDoneResult(t, out); ExitCode(err) != exitRefused || res["status"] != "failed" || !strings.Contains(res["reason"].(string), "reports") {
+		t.Fatalf("exit = %d, result = %v", ExitCode(err), res)
+	}
+	if deps.Now().Sub(start) > time.Minute {
+		t.Fatal("waited for the timeout instead of exiting on the refusal")
+	}
+}
+
+// A terminal worker's turn is not known, so two readings that agree cannot
+// show it stayed on one turn: done stands only after the settle time.
+func TestDoneSettledWaitsOutTheSettleTimeForATerminalWorker(t *testing.T) {
+	reading := func(terminal bool) taskResult {
+		return taskResult{reportsTracked: true, workers: []taskWorkerReport{{SessionID: "w1", Status: taskStatusDone, turnUnknown: terminal}}}
+	}
+	held := reading(true)
+	if doneSettled(&held, reading(true), taskDonePollInterval) {
+		t.Fatal("a terminal worker settled on a second reading")
+	}
+	if !doneSettled(&held, reading(true), taskReportSettle) {
+		t.Fatal("a terminal worker did not settle after the settle time")
+	}
+	chat := reading(false)
+	if !doneSettled(&chat, reading(false), taskDonePollInterval) {
+		t.Fatal("a Chat worker no longer settles on a second agreeing reading")
+	}
+}
+
+// A report delivered into a turn the conversation does not show keeps the
+// task provisional even when its worker's turn start is not known (a
+// terminal worker), which skips the report for crediting.
+func TestWorkerReportsUnseenTurnForATerminalWorker(t *testing.T) {
+	list := reportList{read: true, tracked: true, rows: []reportRow{{SessionID: "w1", State: "done", DeliveryState: "acknowledged", DeliveredTurnID: "t9", CreatedAt: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)}}}
+	conv := &taskConversation{Turns: []taskTurn{{ID: "t2", State: "completed"}}}
+	st := list.workerReports([]string{"w1"}, []taskWorkerReport{{SessionID: "w1", turnUnknown: true}}, conv)
+	if !slices.Contains(st.unseen, "w1") {
+		t.Fatalf("unseen = %v; want w1", st.unseen)
+	}
+}

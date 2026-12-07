@@ -864,10 +864,13 @@ func TestTaskStatusWorkerReplyOnAnOlderPage(t *testing.T) {
 	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"messages":[{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-7."}],"activities":[
 		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-7"}}]}`)
 
-	out, _, _ := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
 	res := decodeTaskDoneResult(t, out)
 	workers, _ := res["workers"].([]any)
-	if len(workers) != 1 || workers[0].(map[string]any)["reply"] != "calc fixed" {
+	if res["status"] != "done" || len(workers) != 1 || workers[0].(map[string]any)["reply"] != "calc fixed" {
 		t.Fatalf("result = %v", res)
 	}
 	for _, p := range pages {
@@ -2921,5 +2924,56 @@ func TestTaskNoSignalTerminalSessionFailsAtOnce(t *testing.T) {
 	out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-1", "--json")
 	if err != nil || decodeTaskResult(t, out)["status"] == "failed" {
 		t.Fatalf("idle: err = %v, out = %s", err, out)
+	}
+}
+
+// A worker whose newest page shows its turn finished stays done when the
+// older page holding only its reply text fails to load: the reply is optional.
+func TestTaskStatusWorkerReplyPageFailureKeepsTheWorkerDone(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-7", 200, `{"session":{"id":"repo-7","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.setFunc("GET /api/v1/sessions/repo-7/conversation", func() (int, string) {
+		d.mu.Lock()
+		query := d.lastQuery
+		d.mu.Unlock()
+		if query == "" {
+			return 200, `{"hasMoreBefore":true,"oldestSequence":300,"turns":[{"id":"w1","state":"completed"}],"activities":[{"id":"a9","turnId":"w1","activityKind":"tool","status":"completed"}]}`
+		}
+		return 503, `{"error":"unavailable","message":"try again"}`
+	})
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, `{"session":{"id":"repo-orchestrator","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"messages":[{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-7."}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-7"}}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-orchestrator:t2", "--json")
+	if res := decodeTaskResult(t, out); err != nil || res["status"] != "done" {
+		t.Fatalf("exit = %d (%v), result = %v", ExitCode(err), err, res)
+	}
+}
+
+// A recovered worker turn pages back for its reply the same way a completed
+// one does.
+func TestTaskWaitUntilDoneRecoveredWorkerReplyOnAnOlderPage(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-7", 200, `{"session":{"id":"repo-7","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.setFunc("GET /api/v1/sessions/repo-7/conversation", func() (int, string) {
+		d.mu.Lock()
+		query := d.lastQuery
+		d.mu.Unlock()
+		if query == "" {
+			return 200, `{"hasMoreBefore":true,"oldestSequence":300,"turns":[{"id":"w1","state":"recovered"}],"activities":[{"id":"a9","turnId":"w1","activityKind":"tool","status":"completed"}]}`
+		}
+		return 200, `{"hasMoreBefore":false,"oldestSequence":200,"turns":[{"id":"w1","state":"recovered"}],"messages":[{"id":"m1","turnId":"w1","sequence":250,"role":"assistant","origin":"provider","text":"calc fixed"}]}`
+	})
+	d.set("GET /api/v1/sessions/repo-orchestrator", 200, `{"session":{"id":"repo-orchestrator","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"waiting_input"}}}`)
+	d.set("GET /api/v1/sessions/repo-orchestrator/conversation", 200, `{"turns":[{"id":"t2","state":"completed"}],"messages":[{"id":"m2","turnId":"t2","sequence":2,"role":"assistant","origin":"provider","text":"Started repo-7."}],"activities":[
+		{"id":"a1","turnId":"t2","activityKind":"ao_action","status":"completed","detail":{"action":"session.spawned","targetSessionId":"repo-7"}}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "wait", "repo-orchestrator:t2", "--until", "done", "--timeout", "1m", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	res := decodeTaskDoneResult(t, out)
+	workers, _ := res["workers"].([]any)
+	if res["status"] != "done" || len(workers) != 1 || workers[0].(map[string]any)["reply"] != "calc fixed" {
+		t.Fatalf("result = %v", res)
 	}
 }

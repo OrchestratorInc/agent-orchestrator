@@ -258,7 +258,8 @@ func (c *commandContext) waitTaskDone(ctx context.Context, res taskResult, timeo
 
 // sameWorkers reports whether two readings name the same workers, each on
 // the same turn: a worker that started another turn may write a new report,
-// so its window starts again.
+// so its window starts again. A terminal worker's turn is not known, so for
+// one this cannot show it stayed on a turn (see turnsUnknown).
 func sameWorkers(a, b taskResult) bool {
 	if len(a.workers) != len(b.workers) {
 		return false
@@ -297,14 +298,27 @@ func doneSettled(held *taskResult, res taskResult, elapsed time.Duration) bool {
 		return false
 	case res.reportsAnswered:
 		return true
-	case res.reportsTracked:
+	case res.reportsTracked && !turnsUnknown(res):
 		return held != nil && held.reportsTracked && sameWorkers(*held, res) &&
 			len(held.pendingReports) == 0 && len(res.pendingReports) == 0
 	}
+	// From here, a daemon without delivery tracking, or a worker whose turn
+	// is not known: the reading must stand for the settle time.
 	if res.reportsKnown && res.allReported && (held == nil || !held.allReported) {
 		return false
 	}
 	return elapsed >= settleAfter(held, res)
+}
+
+// turnsUnknown reports whether any worker's turn is not known, so two
+// readings cannot confirm it stayed on one turn.
+func turnsUnknown(res taskResult) bool {
+	for _, w := range res.workers {
+		if w.turnUnknown {
+			return true
+		}
+	}
+	return false
 }
 
 // provisionalDone is an orchestrator task's done reading that has not yet

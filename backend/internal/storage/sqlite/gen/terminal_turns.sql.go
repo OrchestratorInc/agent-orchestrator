@@ -50,13 +50,21 @@ UPDATE session_terminal_turns
 SET turn_error = ''
 WHERE session_terminal_turns.id = (SELECT MAX(t.id) FROM session_terminal_turns AS t WHERE t.session_id = ?1)
   AND session_terminal_turns.turn_error <> ''
+  AND session_terminal_turns.responded_at <= ?2
 `
+
+type ClearTerminalTurnErrorParams struct {
+	SessionID  string
+	PromptedAt sql.NullTime
+}
 
 // Forgets the error the session's newest turn ended on once a newer turn
 // starts without a row of its own (AO's own message opened it), so a later
-// read does not take that old error for the newer turn's.
-func (q *Queries) ClearTerminalTurnError(ctx context.Context, sessionID string) error {
-	_, err := q.db.ExecContext(ctx, clearTerminalTurnError, sessionID)
+// read does not take that old error for the newer turn's. Only an error that
+// ended at or before the newer turn's prompt is cleared: a prompt that
+// arrives late must not erase a later failure.
+func (q *Queries) ClearTerminalTurnError(ctx context.Context, arg ClearTerminalTurnErrorParams) error {
+	_, err := q.db.ExecContext(ctx, clearTerminalTurnError, arg.SessionID, arg.PromptedAt)
 	return err
 }
 
