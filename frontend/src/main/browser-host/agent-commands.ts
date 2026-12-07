@@ -180,6 +180,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       "Browser profile switching is in progress",
     );
   }
+  if (session.hostId) await options.routeBrowserPartition?.(session.profilePartition, session.hostId);
   if (action === "__raw-args") {
     const argv = args.argv;
     if (!Array.isArray(argv) || !argv.every((arg) => typeof arg === "string"))

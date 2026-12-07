@@ -6155,6 +6155,23 @@ describe("lent raw agent-browser commands", () => {
 		expect(result).toEqual({ output: "ok", files: { "/tmp/x.png": "cG5n" } });
 		await expect(host.execute("remote:h:s", "__raw-args", { argv: "screenshot" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
 	});
+
+	it("routes the host's localhost before an agent's first step", async () => {
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			runRaw: vi.fn(async () => ({ output: "ok" })),
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const route = vi.fn(async (_partition: string, _hostId: string) => undefined);
+		const { host } = setupHost(runtime, { routeBrowserPartition: route });
+
+		await host.execute(remoteBrowserSessionId("h_box", "s"), "__raw-args", { argv: ["open", "http://localhost:3000"] });
+
+		expect(route).toHaveBeenCalledWith(expect.any(String), "h_box");
+		expect(route.mock.invocationCallOrder[0]).toBeLessThan((runtime.runRaw as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!);
+	});
 });
 
 describe("agent browser screenshot", () => {
