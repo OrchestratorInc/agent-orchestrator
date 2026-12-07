@@ -29,6 +29,7 @@ import {
 } from "../hooks/useSessionWorkspaceFiles";
 import { useFilesReviewSelection } from "../hooks/useFilesReviewSelection";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
+import { workspacePathSearchKey } from "../lib/workspace-file-path";
 import { buildChangedOnlyTree, buildWorkspaceFileTree, sessionWorkspaceTreeQueryOptions, type TreeNode } from "../hooks/useSessionWorkspaceTree";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
 import { setDiffViewOption, useDiffViewOptions } from "../lib/diff-view-options";
@@ -282,8 +283,8 @@ function SessionFileExplorerContent({
 	}, [review.target.state, reviewFiles]);
 	// A filter that matches none of the files empties the rail too; the review's
 	// own no-match message then takes the whole width. Matched as the review does.
-	const reviewFilter = filter.trim().toLowerCase();
-	const reviewFilterMatches = !reviewFilter || (reviewFiles ?? []).some((file) => `${file.path} ${file.previousPath ?? ""}`.toLowerCase().includes(reviewFilter));
+	const reviewFilter = workspacePathSearchKey(filter.trim());
+	const reviewFilterMatches = !reviewFilter || (reviewFiles ?? []).some((file) => workspacePathSearchKey(`${file.path} ${file.previousPath ?? ""}`).includes(reviewFilter));
 	const [reviewTreePath, setReviewTreePath] = useState<string | null>(null);
 	const [reviewScrollRequest, setReviewScrollRequest] = useState<{ path: string; key: number }>();
 	const selectReviewTreePath = (node: TreeNode) => {
