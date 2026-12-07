@@ -603,6 +603,22 @@ func TestInstallDefersToAnAppFoundWithoutARecord(t *testing.T) {
 	if script, _ := os.ReadFile(res.Launcher); string(script) != launcherScript(opts.AppAO) {
 		t.Fatalf("launcher = %q", script)
 	}
+
+	home = t.TempDir()
+	opts = options(t, home, bundle(t), installTime)
+	if _, err := Install(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(opts.BinDir, "ao"), []byte("#!/bin/sh\necho mine\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	opts.AppAO = appAO(t)
+	if res, err = Install(context.Background(), opts); err != nil || res.LauncherSkipped == "" {
+		t.Fatalf("result = %+v, err = %v", res, err)
+	}
+	if rec, _ := ReadRecord(home); rec.Owner != OwnerApp || rec.AO != opts.AppAO {
+		t.Fatalf("app ownership was not recorded with a foreign launcher: %+v", rec)
+	}
 }
 
 func TestAdoptRepointsOwnLaunchersAndRetiresHost(t *testing.T) {

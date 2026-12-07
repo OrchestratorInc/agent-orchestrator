@@ -263,7 +263,7 @@ func pointAtApp(opts Options, rec Record, version string) (Result, error) {
 	}
 	if !written {
 		result.LauncherSkipped = launcher
-		return result, nil
+		return result, writeRecord(opts.Home, rec)
 	}
 	result.Launcher = launcher
 	rec.Launchers = appendNew(rec.Launchers, launcher)
