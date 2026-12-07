@@ -204,7 +204,7 @@ func (*Plugin) PromptReadinessHints(ctx context.Context, _ ports.LaunchConfig) (
 	}
 	return ports.PromptReadinessHints{
 		InitialDelay: 500 * time.Millisecond,
-		Patterns:     []string{"Ask a task about this workspace"},
+		Patterns:     []string{"Ask a task about this workspace", "Type a prompt"},
 		Timeout:      30 * time.Second,
 		PollInterval: 100 * time.Millisecond,
 		Lines:        100,
