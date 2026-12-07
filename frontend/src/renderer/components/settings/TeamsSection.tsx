@@ -349,15 +349,28 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 		onSettled: settle,
 	});
 	// A team admin gives someone who left what the team shared (staying in the
-	// team) all of it back.
+	// team) all of it back. Each member's request is tracked on its own, so a
+	// second member's reinvite does not re-enable the first one's button while
+	// its request is still in flight.
+	const [reinviting, setReinviting] = useState<ReadonlySet<string>>(() => new Set());
 	const reinvite = useMutation({
 		mutationKey: teamChange,
 		mutationFn: (member: CloudCpTeamMember) => client.reinviteTeamMember(team.orgId, team.teamId, member.id),
+		onMutate: (member) => {
+			setReinviting((ids) => new Set(ids).add(member.id));
+		},
 		onSuccess: (next, member) => {
 			applyDetail(next);
 			useUiStore.getState().showGlobalToast(t("teams.reinvited", { name: memberName(t, member) }), undefined, "success");
 		},
-		onSettled: settle,
+		onSettled: (_next, _error, member) => {
+			setReinviting((ids) => {
+				const rest = new Set(ids);
+				rest.delete(member.id);
+				return rest;
+			});
+			return settle();
+		},
 	});
 	const changeShare = useMutation({
 		mutationKey: teamChange,
@@ -611,8 +624,9 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 						manage={manage}
 						lastOwner={member.role === "owner" && owners <= 1}
 						left={leftBy.get(member.id)}
-						reinviting={reinvite.isPending && reinvite.variables?.id === member.id}
+						reinviting={reinviting.has(member.id)}
 						onReinvite={() => {
+							if (reinviting.has(member.id)) return;
 							changeRole.reset();
 							reinvite.mutate(member);
 						}}
