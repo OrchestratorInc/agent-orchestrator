@@ -1,9 +1,7 @@
-import { motion, useReducedMotion } from "motion/react";
 import { useCanGoBack, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, ArrowRight, PanelLeft } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { shellPanelTransition } from "@/lib/motion-spring";
 import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
@@ -114,10 +112,8 @@ export function TitlebarNav({
   const heightClass = isMac && !isFullScreen ? "h-traffic-light-clearance" : "h-toolbar";
 
   // With the sidebar open the brand sits where the history arrows would be;
-  // collapsed, the arrows take its place.
+  // collapsed, the arrows take its place immediately.
   const arrowsVisible = !showBrand;
-  const prefersReducedMotion = useReducedMotion();
-  const transition = prefersReducedMotion ? { duration: 0 } : shellPanelTransition(newDesktopUi);
 
   // The brand sits in this fixed row, not inside the sidebar, so it does not
   // shrink when a small window caps the sidebar narrower than the label. Cap it
@@ -131,14 +127,10 @@ export function TitlebarNav({
     const fit = () => {
       const brand = brandRef.current;
       if (!brand) return;
-      // Layout width, not its painted right edge: the sidebar may still be sliding
-      // in from off-canvas when this runs, and the slide leaves offsetWidth alone.
       const available = sidebar.offsetWidth - brand.getBoundingClientRect().left - 12;
       setBrandMaxWidth(Math.max(24, Math.floor(available)));
     };
-    // Interface v2 lets the observer's report on attach do the first fit, so
-    // there is no forced layout inside the toggle's task.
-    if (!newDesktopUi) fit();
+    fit();
     const observer = new ResizeObserver(fit);
     observer.observe(sidebar);
     window.addEventListener("resize", fit);
@@ -146,18 +138,19 @@ export function TitlebarNav({
       observer.disconnect();
       window.removeEventListener("resize", fit);
     };
-  }, [showBrand, newDesktopUi, leftSidebarV2]);
+  }, [showBrand, leftSidebarV2]);
 
   // Left sidebar v2, open: only the toggle, lined up over the sidebar's Search
   // button (the sidebar header's 12px inset, then the 28px button). The brand
   // is the sidebar's own top row, and the arrows wait for the sidebar to shut.
+  // The same width chain as the sidebar's edge, so it follows a resized sidebar.
   if (leftSidebarV2 && showBrand) {
     return (
       <nav
         aria-label={t("shell.titlebarNavLabel")}
         className={`fixed ${topClass} z-titlebar flex ${heightClass} items-center`}
         data-slot="titlebar-nav"
-        style={{ left: "calc(var(--sidebar-width) - 40px)" }}
+        style={{ left: "calc(var(--ao-sidebar-w, var(--sidebar-width)) - 40px)" }}
       >
         <TitlebarButton label={t("shell.collapseSidebar")} onClick={toggleSidebar} shortcut="toggle-sidebar">
           <PanelLeft className="size-icon-lg" aria-hidden="true" />
@@ -181,19 +174,16 @@ export function TitlebarNav({
       >
         <PanelLeft className="size-icon-lg" aria-hidden="true" />
       </TitlebarButton>
-      {/* The brand and the history arrows trade places by animating width, on the
-          same spring as the sidebar, so the brand closes with the sidebar edge.
+      {/* The brand and the history arrows trade places instantly with the sidebar.
           The hidden side collapses to width 0 and is inert, so it never leaves an
           invisible no-drag hole in the window-drag region. */}
       <div className="flex items-center">
-        <motion.div
-          animate={{ width: showBrand ? "auto" : 0, opacity: showBrand ? 1 : 0 }}
+        <div
           aria-hidden={showBrand ? undefined : true}
           className="overflow-hidden"
           data-slot="titlebar-brand"
-          initial={false}
           inert={!showBrand}
-          transition={transition}
+          style={{ width: showBrand ? "auto" : "0px", opacity: showBrand ? 1 : 0 }}
         >
           {/* Not a button on purpose. Only the label opts out of window drag (for
               the build-info tooltip); the rest of the row stays draggable. */}
@@ -212,15 +202,13 @@ export function TitlebarNav({
               </span>
             </BuildInfoTooltip>
           </span>
-        </motion.div>
-        <motion.div
-          animate={{ width: arrowsVisible ? "auto" : 0, opacity: arrowsVisible ? 1 : 0 }}
+        </div>
+        <div
           aria-hidden={arrowsVisible ? undefined : true}
           className="overflow-hidden"
           data-slot="titlebar-history"
-          initial={false}
           inert={!arrowsVisible}
-          transition={transition}
+          style={{ width: arrowsVisible ? "auto" : "0px", opacity: arrowsVisible ? 1 : 0 }}
         >
           <div className="flex items-center gap-1">
             <TitlebarButton
@@ -240,7 +228,7 @@ export function TitlebarNav({
               <ArrowRight className="size-icon-lg" aria-hidden="true" />
             </TitlebarButton>
           </div>
-        </motion.div>
+        </div>
       </div>
     </nav>
   );

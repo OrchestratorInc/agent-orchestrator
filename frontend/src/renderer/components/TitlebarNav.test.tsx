@@ -61,7 +61,7 @@ describe("TitlebarNav", () => {
 		expect(container.querySelector('[data-slot="titlebar-history"]')).toBeNull();
 		expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
 		expect(nav).not.toHaveClass("left-titlebar-cluster-left");
-		expect(nav.style.left).toBe("calc(var(--sidebar-width) - 40px)");
+		expect(nav.style.left).toBe("calc(var(--ao-sidebar-w, var(--sidebar-width)) - 40px)");
 		// Shut, it is the usual cluster beside the traffic lights.
 		useUiStore.setState({ isSidebarOpen: false });
 		rerender(<TooltipProvider><TitlebarNav /></TooltipProvider>);

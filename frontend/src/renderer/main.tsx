@@ -6,6 +6,7 @@ import { I18nextProvider } from "react-i18next";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { preloadMarkdownFonts } from "./hooks/useMarkdownFontsReady";
+import { installFocusVisibleWithin } from "./lib/focus-visible-within";
 import { queryClient } from "./lib/query-client";
 import { mergeUnreadNotification, unreadNotificationsQueryKey } from "./lib/notifications";
 import { playNotificationSound } from "./lib/notification-sound-player";
@@ -32,6 +33,7 @@ import { useAnalyticsOptOutStore } from "./stores/analytics-opt-out-store";
 // render used to fire before TelemetryBoundary's effect bound these. Captures
 // made before the consent policy arrives are held by preload.
 bindRendererErrorHandlers();
+installFocusVisibleWithin();
 void preloadMarkdownFonts();
 const router = createAppRouter(queryClient);
 

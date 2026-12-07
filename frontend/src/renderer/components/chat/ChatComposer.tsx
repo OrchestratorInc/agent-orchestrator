@@ -2918,16 +2918,23 @@ export const ChatComposer = memo(function ChatComposer({
 		if (!stack) return;
 		const placement = stack.closest<HTMLElement>("[data-composer-placement]");
 		if (!placement) return;
-		const sync = () => {
-			const h = Math.ceil(stack.getBoundingClientRect().height);
+		let lastHeight = -1;
+		const applyHeight = (rawHeight: number) => {
+			const h = Math.ceil(rawHeight);
+			if (h === lastHeight) return;
+			lastHeight = h;
 			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
 			else placement.style.removeProperty("--composer-float-height");
 		};
+		const sync = () => applyHeight(stack.getBoundingClientRect().height);
 		sync();
 		if (typeof ResizeObserver === "undefined") {
 			return () => { placement.style.removeProperty("--composer-float-height"); };
 		}
-		const observer = new ResizeObserver(sync);
+		const observer = new ResizeObserver((entries) => {
+			const blockSize = entries[0]?.borderBoxSize?.[0]?.blockSize;
+			applyHeight(blockSize ?? stack.getBoundingClientRect().height);
+		});
 		observer.observe(stack);
 		return () => {
 			observer.disconnect();
