@@ -408,6 +408,7 @@ func TestSyncV2CredentialsSelectsExistingReplacementAfterAccountChange(t *testin
 	t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", parent)
 	t.Setenv("AUTH_TEST_DESTINATION", isolated)
 	t.Setenv("AUTH_TEST_REPLACEMENT", replacementID)
+	t.Setenv("AUTH_TEST_SOURCE_VALUE", "new")
 	logPath := filepath.Join(t.TempDir(), "calls")
 	t.Setenv("AUTH_TEST_CALLS", logPath)
 	binary := filepath.Join(t.TempDir(), "opencode")
@@ -417,10 +418,10 @@ export)
   if [ "$XDG_DATA_HOME" = "$AUTH_TEST_DESTINATION" ]; then
     printf '[{"id":"source","integrationID":"openai","label":"Personal","active":false,"value":{"type":"oauth","refresh":"old"}},{"id":"%s","integrationID":"openai","label":"Personal","active":false,"value":{"type":"oauth","refresh":"new"}},{"id":"other","integrationID":"openai","label":"Personal","active":true,"value":{"type":"key","key":"other"}}]' "$AUTH_TEST_REPLACEMENT"
   else
-    printf '[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"new"}},{"id":"other","integrationID":"openai","label":"Personal","active":false,"value":{"type":"key","key":"other"}}]'
+    printf '[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"%s"}},{"id":"other","integrationID":"openai","label":"Personal","active":false,"value":{"type":"key","key":"other"}}]' "$AUTH_TEST_SOURCE_VALUE"
   fi
   ;;
-import) printf 'import\n' >>"$AUTH_TEST_CALLS" ;;
+import) cat >"$AUTH_TEST_CALLS.payload"; printf 'import\n' >>"$AUTH_TEST_CALLS" ;;
 switch) printf 'switch|%s\n' "$4" >>"$AUTH_TEST_CALLS" ;;
 esac
 `
@@ -436,6 +437,31 @@ esac
 	}
 	if got := string(calls); got != "switch|"+replacementID+"\n" {
 		t.Fatalf("account selection = %q, want existing replacement %s without an import", got, replacementID)
+	}
+	// This older object-state format does not have DestinationID. A later
+	// source refresh still has to import a new value, not select original r0.
+	if err := os.WriteFile(filepath.Join(isolated, ".opencode-auth-sync.json"), state, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AUTH_TEST_SOURCE_VALUE", "r2")
+	if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := os.ReadFile(logPath + ".payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var imported []v2Credential
+	if err := json.Unmarshal(payload, &imported); err != nil {
+		t.Fatal(err)
+	}
+	calls, err = os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(imported) != 1 || !bytes.Contains(imported[0].Value, []byte(`"r2"`)) ||
+		!strings.HasSuffix(string(calls), "import\nswitch|"+imported[0].ID+"\n") {
+		t.Fatalf("later source refresh not selected: calls %s, import %s", calls, payload)
 	}
 }
 

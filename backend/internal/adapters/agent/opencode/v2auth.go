@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -128,14 +129,19 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 		if existing, ok := byID[credential.ID]; ok && !bytes.Equal(existing.Value, credential.Value) {
 			before := previous[credential.ID]
 			local := existing
-			if associated, ok := byID[before.DestinationID]; ok && associated.IntegrationID == credential.IntegrationID {
+			associatedID := before.DestinationID
+			if associatedID == "" && before.Destination != "" {
+				// The earlier object-state format recorded the last source
+				// fingerprint but not its deterministic replacement ID.
+				associatedID = v2ReplacementID(credential.ID, before.Source)
+			}
+			if associated, ok := byID[associatedID]; ok && associated.IntegrationID == credential.IntegrationID {
 				local = associated
 			}
 			if bytes.Equal(local.Value, credential.Value) {
 				target = local
 			} else {
-				digest := sha256.Sum256(credential.Value)
-				replacementID := uuid.NewSHA1(uuid.NameSpaceOID, append([]byte("ao-opencode-v2\x00"+credential.ID+"\x00"), digest[:]...)).String()
+				replacementID := v2ReplacementID(credential.ID, fingerprint)
 				replacement, hasReplacement := byID[replacementID]
 				localChanged := before.DestinationID != "" && before.Destination != "" &&
 					before.Destination != v2ValueFingerprint(local.Value)
@@ -195,6 +201,14 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 func v2ValueFingerprint(value json.RawMessage) string {
 	sum := sha256.Sum256(value)
 	return fmt.Sprintf("%x", sum)
+}
+
+func v2ReplacementID(id, fingerprint string) string {
+	digest, err := hex.DecodeString(fingerprint)
+	if err != nil || len(digest) != sha256.Size {
+		return ""
+	}
+	return uuid.NewSHA1(uuid.NameSpaceOID, append([]byte("ao-opencode-v2\x00"+id+"\x00"), digest...)).String()
 }
 
 func v2SnapshotCredentialIDs(ctx context.Context, path string) (map[string]bool, error) {
