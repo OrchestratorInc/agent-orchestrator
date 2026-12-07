@@ -1958,6 +1958,93 @@ describe("SessionInspector PR section", () => {
     expect(pane.getByRole("tab", { name: /^Comments/ })).toHaveAttribute("aria-selected", "true");
   });
 
+  // Opened into the center, the chat beside it goes inert: the PR's scroll
+  // area takes focus so Page Down scrolls it (#10158).
+  describe("focus on an explicit open", () => {
+    // A chat link that opens the PR, and a PR tab that opens on each new request.
+    function Opening({ tabSession, url, variant }: { tabSession: WorkspaceSession; url: string; variant?: "sidebar" }) {
+      const [key, setKey] = useState<number | undefined>(undefined);
+      return (
+        <>
+          <button onClick={() => setKey((key ?? 0) + 1)} type="button">Open PR</button>
+          <button type="button">Elsewhere</button>
+          <PRTabPane request={key === undefined ? undefined : { section: "summary", key }} session={tabSession} url={url} variant={variant} />
+        </>
+      );
+    }
+    const serveSummaries = (prs: () => Promise<SessionPRSummary[]>) => {
+      const respond = commonGetsResponder();
+      getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+        ? { data: { prs: await prs(), linkedPrs: [] } }
+        : respond(path));
+    };
+
+    it("focuses a loaded PR's scroll area, so Page Down scrolls it", async () => {
+      const summary = conversationPR();
+      serveSummaries(async () => [summary]);
+      renderWithQuery(<Opening tabSession={session([pr(7, "open", { url: summary.url })])} url={summary.url} />, undefined, (client) => seedPRSummaries(client, [summary]));
+      const scroll = await screen.findByTestId("pr-tab-scroll");
+      const link = screen.getByRole("button", { name: "Open PR" });
+      link.focus();
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => expect(scroll).toHaveFocus());
+    });
+
+    it("hands focus to the scroll area once a PR still loading arrives", async () => {
+      const summary = conversationPR();
+      let arrive!: (prs: SessionPRSummary[]) => void;
+      const arrived = new Promise<SessionPRSummary[]>((resolve) => { arrive = resolve; });
+      serveSummaries(() => arrived);
+      renderWithQuery(<Opening tabSession={session([])} url={summary.url} />);
+      await userEvent.click(screen.getByRole("button", { name: "Open PR" }));
+      expect(screen.getByText("Loading pull request…")).toBeInTheDocument();
+      await act(async () => { arrive([summary]); });
+      const scroll = await screen.findByTestId("pr-tab-scroll");
+      await waitFor(() => expect(scroll).toHaveFocus());
+    });
+
+    it("keeps focus the user moved elsewhere before the PR arrived", async () => {
+      const summary = conversationPR();
+      let arrive!: (prs: SessionPRSummary[]) => void;
+      const arrived = new Promise<SessionPRSummary[]>((resolve) => { arrive = resolve; });
+      serveSummaries(() => arrived);
+      renderWithQuery(<Opening tabSession={session([])} url={summary.url} />);
+      await userEvent.click(screen.getByRole("button", { name: "Open PR" }));
+      const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+      elsewhere.focus();
+      await act(async () => { arrive([summary]); });
+      await screen.findByTestId("pr-tab-scroll");
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      expect(elsewhere).toHaveFocus();
+    });
+
+    it("leaves focus alone on a background refresh", async () => {
+      const summary = conversationPR();
+      serveSummaries(async () => [summary]);
+      const { queryClient } = renderWithQuery(<Opening tabSession={session([pr(7, "open", { url: summary.url })])} url={summary.url} />, undefined, (client) => seedPRSummaries(client, [summary]));
+      const scroll = await screen.findByTestId("pr-tab-scroll");
+      await userEvent.click(screen.getByRole("button", { name: "Open PR" }));
+      await waitFor(() => expect(scroll).toHaveFocus());
+      const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+      elsewhere.focus();
+      await act(async () => { seedPRSummaries(queryClient, [{ ...summary, title: "Refreshed title" }]); });
+      expect(await screen.findByText("Refreshed title")).toBeInTheDocument();
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      expect(elsewhere).toHaveFocus();
+    });
+
+    it("leaves focus where it is when the PR shows in the right sidebar", async () => {
+      const summary = conversationPR();
+      serveSummaries(async () => [summary]);
+      renderWithQuery(<Opening tabSession={session([pr(7, "open", { url: summary.url })])} url={summary.url} variant="sidebar" />, undefined, (client) => seedPRSummaries(client, [summary]));
+      await screen.findByTestId("pr-tab-scroll");
+      const link = screen.getByRole("button", { name: "Open PR" });
+      await userEvent.click(link);
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      expect(link).toHaveFocus();
+    });
+  });
+
   it("keeps a half-written comment while the description is on screen", async () => {
     servePRTab(conversationPR(), { request: { section: "comments", key: 1 } });
     const pane = within(await screen.findByTestId("pr-tab-pane"));

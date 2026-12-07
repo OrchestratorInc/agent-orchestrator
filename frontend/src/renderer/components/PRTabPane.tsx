@@ -299,12 +299,34 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const requestKey = request?.key;
 	const requestSection = request?.section;
+	// Where focus was when the tab was last asked to open, until the pane can take it.
+	const focusOpenRef = useRef<{ from: Element | null } | null>(null);
 	useEffect(() => {
 		if (requestKey === undefined || !requestSection) return;
 		setSection(requestSection);
 		if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
-	}, [requestKey, requestSection]);
+		if (!sidebar) focusOpenRef.current = { from: document.activeElement };
+	}, [requestKey, requestSection, sidebar]);
 	const ready = Boolean(pr);
+	// Opened into the center, the chat beside it goes inert, so nothing would
+	// take Page Down: the PR's scroll area takes keyboard focus, once it is on
+	// screen (not while the PR is still loading). It takes it only while focus
+	// is still where the open came from or in the inert chat, so moving
+	// somewhere else first keeps that focus, and a refresh never moves it.
+	useEffect(() => {
+		if (!focusOpenRef.current || !active || !ready) return;
+		const frame = requestAnimationFrame(() => {
+			const open = focusOpenRef.current;
+			const scroller = scrollerRef.current;
+			if (!open || !scroller) return;
+			focusOpenRef.current = null;
+			const current = document.activeElement;
+			const movedOn = current !== null && current !== document.body && current !== open.from && !current.closest("[inert]");
+			if (movedOn || scroller.contains(current)) return;
+			scroller.focus({ preventScroll: true });
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [active, ready, requestKey]);
 	// The tabs stick over the body as it scrolls. In a translucent window the
 	// pane's background is clear, so the body would show through them: it is
 	// clipped at the tabs' lower edge instead, which holds in every theme.
@@ -350,7 +372,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 
 	return (
 		<section aria-label={t("pr.tab.label", { number: pr.number })} className="@container h-full min-h-0 bg-background" data-telemetry-surface="pr_tab" data-testid="pr-tab-pane">
-			<div className="h-full overflow-y-auto" ref={scrollerRef}>
+			<div className="h-full overflow-y-auto outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring" data-testid="pr-tab-scroll" ref={scrollerRef} tabIndex={-1}>
 				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", sidebar ? "px-4 @3xl:pr-[calc(1rem+252px)]" : "px-6 @3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={section}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
 						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
