@@ -645,6 +645,41 @@ func TestReviewTriggerSendsWhatTheCLISends(t *testing.T) {
 	}
 }
 
+func TestSessionRestoreResumesAnAgentThatExitedLikeTheCLI(t *testing.T) {
+	for _, tc := range []struct {
+		name, session, want string
+	}{
+		{"agent exited", `{"isTerminated":false,"provisionState":"ready","activity":{"state":"exited"}}`, "/resume-agent"},
+		{"start failed", `{"isTerminated":false,"provisionState":"failed","activity":{"state":"idle"}}`, "/resume-agent"},
+		{"terminated", `{"isTerminated":true,"provisionState":"ready","activity":{"state":"exited"}}`, "/restore"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			daemon := startFakeDaemon(t, map[string]func() (int, string){
+				"GET /api/v1/sessions/ao-1/conversation":  fixed(200, bypassConversation),
+				"GET /api/v1/sessions/ao-2":               fixed(200, `{"session":`+tc.session+`}`),
+				"POST /api/v1/sessions/ao-2/resume-agent": fixed(200, `{"ok":true,"sessionId":"ao-2","resumeMode":"native","session":{"id":"ao-2","status":"working"}}`),
+				"POST /api/v1/sessions/ao-2/restore":      fixed(200, `{"ok":true,"sessionId":"ao-2","restoreMode":"native","session":{"id":"ao-2","status":"working"}}`),
+			})
+			text, isError := callTool(t, "session_restore", map[string]any{"sessionId": "ao-2"})
+			if isError {
+				t.Fatalf("session_restore: %s", text)
+			}
+			var posts []string
+			for _, call := range daemon.seen() {
+				if call.method == http.MethodPost {
+					posts = append(posts, call.path)
+				}
+			}
+			if len(posts) != 1 || posts[0] != "/api/v1/sessions/ao-2"+tc.want {
+				t.Fatalf("posts = %v, want only %s", posts, tc.want)
+			}
+			if !strings.Contains(text, `"restoreMode":"native"`) || !strings.Contains(text, `"status":"working"`) {
+				t.Fatalf("result = %s", text)
+			}
+		})
+	}
+}
+
 func TestSessionWaitHoldsWhileAChatTurnIsQueuedOrRunning(t *testing.T) {
 	fastWait(t, time.Millisecond)
 	turns := 0

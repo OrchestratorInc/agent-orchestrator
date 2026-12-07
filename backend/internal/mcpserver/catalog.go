@@ -592,15 +592,13 @@ var catalog = []catalogTool{
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/kill",
 			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"callerSessionId": caller} }}))),
-	otherSession(routed("session_restore", "Restore a session", "Restores a terminated session, or resumes an agent that exited.", true,
-		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
-		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/restore", pick: func(m map[string]any) any {
-			out := keep(m, "ok", "restoreMode", "sessionId")
-			if session, ok := m["session"].(map[string]any); ok {
-				out["session"] = sessionSummary(session)
-			}
-			return out
-		}})),
+	{
+		name: "session_restore", title: "Restore a session", act: true, notSelf: true,
+		desc:     "Restores a terminated session, or resumes an agent that exited.",
+		props:    map[string]any{"sessionId": otherSessionProp},
+		required: []string{"sessionId"},
+		call:     callSessionRestore,
+	},
 	ownSession(routed("session_rename", "Rename this session", "Sets the name this session shows in the sidebar.", true,
 		map[string]any{"displayName": stringProp("The new name.")}, []string{"displayName"},
 		routeTool{method: http.MethodPatch, path: "sessions/{sessionId}"})),
