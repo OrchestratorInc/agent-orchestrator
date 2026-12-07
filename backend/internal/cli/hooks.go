@@ -285,30 +285,29 @@ func hookAgentSessionIDForHarness(agent string, payload []byte) string {
 	return ""
 }
 
-// isDroidTaskChildEvent reports whether a Droid hook ran in a Task subagent's
-// own session, whose events must not move the AO session's resume target or
+// hookSessionIdentity returns the native session ID a hook reports, and
+// whether the hook ran in a Droid Task subagent's own session and must be
+// dropped: a child's events must not move the AO session's resume target or
 // activity (a child's Stop is not the root going idle, nor its SessionEnd the
 // root exiting). Only the child's SessionStart names its parent, in
-// calling_session_id, so that start records the child's session_id under the
+// calling_session_id, so that start records the child's session ID under the
 // AO session; later hooks carrying a recorded ID are dropped too. Without
 // AO_DATA_DIR only the start itself can be recognized.
-func isDroidTaskChildEvent(agent, aoSessionID string, payload []byte) bool {
+func hookSessionIdentity(agent, aoSessionID string, payload []byte) (id string, droidTaskChild bool) {
 	if domain.AgentHarness(agent) != domain.HarnessDroid {
-		return false
+		return hookAgentSessionIDForHarness(agent, payload), false
 	}
-	var p struct {
-		SessionID        string `json:"session_id"`
-		CallingSessionID string `json:"calling_session_id"`
-	}
-	_ = json.Unmarshal(normalizeHookPayload(payload), &p)
-	childID := strings.TrimSpace(p.SessionID)
-	if strings.TrimSpace(p.CallingSessionID) != "" {
-		if childID != "" {
-			recordDroidTaskChild(aoSessionID, childID)
+	id, callingSessionID := hookNativeIdentity(payload)
+	if callingSessionID != "" {
+		if id != "" {
+			recordDroidTaskChild(aoSessionID, id)
 		}
-		return true
+		return "", true
 	}
-	return childID != "" && droidTaskChildRecorded(aoSessionID, childID)
+	if id != "" && droidTaskChildRecorded(aoSessionID, id) {
+		return "", true
+	}
+	return id, false
 }
 
 // droidTaskChildMarker is the marker file for one Task child of an AO session,
@@ -347,8 +346,17 @@ func droidTaskChildRecorded(aoSessionID, childID string) bool {
 // activity derivation because SessionStart is intentionally metadata-only for
 // harnesses where process startup is not proof that a turn is active.
 func hookAgentSessionID(payload []byte) string {
+	id, _ := hookNativeIdentity(payload)
+	return id
+}
+
+// hookNativeIdentity is hookAgentSessionID plus the parent session a Droid
+// Task subagent names in calling_session_id, read in the same decode.
+func hookNativeIdentity(payload []byte) (id, callingSessionID string) {
 	payload = normalizeHookPayload(payload)
 	var p struct {
+		// Droid sets it only on a Task subagent's SessionStart.
+		CallingSessionID    string `json:"calling_session_id"`
 		SessionID           string `json:"session_id"`
 		SessionIDCamel      string `json:"sessionId"`
 		ConversationID      string `json:"conversation_id"`
@@ -363,7 +371,8 @@ func hookAgentSessionID(payload []byte) string {
 		TaskIDSnake string `json:"task_id"`
 	}
 	_ = json.Unmarshal(payload, &p)
-	id := strings.TrimSpace(p.SessionContext.RootSessionID)
+	callingSessionID = strings.TrimSpace(p.CallingSessionID)
+	id = strings.TrimSpace(p.SessionContext.RootSessionID)
 	if id == "" {
 		id = strings.TrimSpace(p.SessionID)
 	}
@@ -383,9 +392,9 @@ func hookAgentSessionID(payload []byte) string {
 		id = strings.TrimSpace(p.TaskIDSnake)
 	}
 	if len(id) > maxActivityMetaLen {
-		return ""
+		id = ""
 	}
-	return id
+	return id, callingSessionID
 }
 
 // hookLaunchID extracts the runtime launch id a plugin embeds in its payload.
@@ -1021,14 +1030,14 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		return c.runCursorPermissionHook(ctx, agent, event, sessionID, payload)
 	}
 
-	if isDroidTaskChildEvent(agent, sessionID, payload) {
+	agentSessionID, droidTaskChild := hookSessionIdentity(agent, sessionID, payload)
+	if droidTaskChild {
 		return nil
 	}
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)
 	if agent == string(domain.HarnessAgy) && event == "stop" && !hasActivity {
 		return nil
 	}
-	agentSessionID := hookAgentSessionIDForHarness(agent, payload)
 	if agent == "memcode" && event == "session-start" {
 		agentSessionID = os.Getenv("MEMCODE_SESSION_ID")
 	}
@@ -1288,11 +1297,11 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 		}
 		return nil
 	}
-	if isDroidTaskChildEvent(agent, reviewSessionID, payload) {
+	agentSessionID, droidTaskChild := hookSessionIdentity(agent, reviewSessionID, payload)
+	if droidTaskChild {
 		return nil
 	}
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)
-	agentSessionID := hookAgentSessionIDForHarness(agent, payload)
 	if !hasActivity && agentSessionID == "" {
 		return nil
 	}

@@ -3428,19 +3428,19 @@ func TestHooksDroidTaskChildEventsKeepRootResumeIDAndActivity(t *testing.T) {
 
 func TestDroidTaskChildRecordIsScopedToItsAOSession(t *testing.T) {
 	t.Setenv("AO_DATA_DIR", t.TempDir())
-	if !isDroidTaskChildEvent("droid", "ao-7", []byte(`{"session_id":"child","calling_session_id":"root"}`)) {
-		t.Fatal("child start not recognized")
-	}
-	if !isDroidTaskChildEvent("droid", "ao-7", []byte(`{"session_id":"child"}`)) {
-		t.Fatal("recorded child's later event not recognized")
-	}
-	if isDroidTaskChildEvent("droid", "ao-8", []byte(`{"session_id":"child"}`)) {
-		t.Fatal("another AO session inherited the child record")
-	}
-	if isDroidTaskChildEvent("droid", "ao-7", []byte(`{"session_id":"root","calling_session_id":"  "}`)) {
-		t.Fatal("blank parent field treated as a child")
-	}
-	if isDroidTaskChildEvent("codex", "ao-7", []byte(`{"session_id":"child"}`)) {
-		t.Fatal("non-Droid harness filtered")
+	for _, step := range []struct {
+		name, agent, aoSession, payload, wantID string
+		wantDropped                             bool
+	}{
+		{"child start", "droid", "ao-7", `{"session_id":"child","calling_session_id":"root"}`, "", true},
+		{"recorded child's later event", "droid", "ao-7", `{"session_id":"child"}`, "", true},
+		{"another AO session", "droid", "ao-8", `{"session_id":"child"}`, "child", false},
+		{"blank parent field", "droid", "ao-7", `{"session_id":"root","calling_session_id":"  "}`, "root", false},
+		{"other harness", "codex", "ao-7", `{"session_id":"child"}`, "child", false},
+	} {
+		id, dropped := hookSessionIdentity(step.agent, step.aoSession, []byte(step.payload))
+		if id != step.wantID || dropped != step.wantDropped {
+			t.Fatalf("%s = (%q, %v), want (%q, %v)", step.name, id, dropped, step.wantID, step.wantDropped)
+		}
 	}
 }
