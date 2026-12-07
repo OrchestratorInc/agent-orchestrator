@@ -5509,7 +5509,7 @@ func TestSessionsAPI_SendReportsTheDeliveryState(t *testing.T) {
 	srv := newSessionTestServer(t, svc)
 
 	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"Also update the changelog.","senderSessionId":"ao-2"}`)
-	var got SendSessionMessageResponse
+	var got controllers.SendSessionMessageResponse
 	if status != http.StatusOK || json.Unmarshal([]byte(body), &got) != nil || got.Delivery != "queued" || !got.OK {
 		t.Fatalf("send = %d %s, want 200 with delivery queued", status, body)
 	}
@@ -5518,7 +5518,7 @@ func TestSessionsAPI_SendReportsTheDeliveryState(t *testing.T) {
 	// older clients and the documented default both read it as accepted.
 	svc.deliveryState = ""
 	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"hi","userAuthored":true}`)
-	if status != http.StatusOK || strings.Contains(body, `"delivery"`) {
+	if status != http.StatusOK || strings.Contains(string(body), `"delivery"`) {
 		t.Fatalf("send = %d %s, want 200 without a delivery field", status, body)
 	}
 }
