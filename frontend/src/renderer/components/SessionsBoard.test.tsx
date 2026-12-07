@@ -279,7 +279,7 @@ describe("SessionsBoard", () => {
 		expect(screen.queryByText("No orchestrator is running for this project.")).toBeNull();
 	});
 
-	it("offers a guest Leave project in the header of a project shared as a whole, and the owner none", () => {
+	it("offers a guest Leave project in the header of a project shared with them, whole or a session at a time, and the owner none", () => {
 		useUiStore.setState({ leaveShareTarget: null });
 		const worker = boardSession({ id: "s1", title: "Upgrade to React 20", status: "working", cloud: { orgId: "org-elsewhere", shared: true } });
 		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-elsewhere", shared: { byName: "Asha", wholeProject: { byName: "Asha" }, sessions: {} } }], isSuccess: true });
@@ -287,10 +287,10 @@ describe("SessionsBoard", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Leave project" }));
 		expect(useUiStore.getState().leaveShareTarget).toMatchObject({ kind: "project", orgId: "org-elsewhere", projectId: "p1" });
 		cleanup();
-		// Only some sessions shared: nothing to leave from the project's header.
+		// Only some sessions shared: leaving the project leaves them all.
 		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-elsewhere", shared: { byName: "Asha", sessions: { s1: {} } } }], isSuccess: true });
 		renderBoard("p1");
-		expect(screen.queryByRole("button", { name: "Leave project" })).toBeNull();
+		expect(screen.getByRole("button", { name: "Leave project" })).toBeTruthy();
 		cleanup();
 		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-mine" }], isSuccess: true });
 		renderBoard("p1");

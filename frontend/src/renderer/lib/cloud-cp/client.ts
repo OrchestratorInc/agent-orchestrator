@@ -736,15 +736,21 @@ export interface CloudCpClient {
 	/** The sessions of a project shared with the caller that their grant reaches. */
 	listSharedProjectSessions(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ sessions: CloudCpSession[] }>;
 	/**
-	 * Leaves a project shared with the caller as a whole: their own access
-	 * (shared directly, or from a link they opened) ends, and a team's share
-	 * stops reaching them while they stay in the team. Sessions also shared
-	 * with them on their own stay. Leaving again is a no-op. A workspace
+	 * Leaves a project shared with the caller, and everything of it shared
+	 * with them: their own access (shared directly, or from a link they
+	 * opened) ends, and a team's share stops reaching them while they stay in
+	 * the team. Sessions shared with them on their own go too (a control plane
+	 * from before that keeps them). Leaving again is a no-op. A workspace
 	 * member gets 409 share_leave_member; a control plane without the route
 	 * answers 404.
 	 */
 	leaveSharedProject(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<void>;
-	/** Leaves one session shared with the caller on its own, as {@link leaveSharedProject} does a project. */
+	/**
+	 * Leaves one session shared with the caller, on its own or as part of its
+	 * whole project, as {@link leaveSharedProject} does a project. The project
+	 * stays the caller's, with its other sessions. A control plane from before
+	 * leaving one session of a whole project answers 403 for such a session.
+	 */
 	leaveSharedSession(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<void>;
 	/** The workspace's teams. */
 	listTeams(orgId: string, options?: CloudCpRequestOptions): Promise<{ teams: CloudCpTeam[] }>;
@@ -757,6 +763,12 @@ export interface CloudCpClient {
 	updateTeamMember(orgId: string, teamId: string, memberId: string, role: "owner" | "member", options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
 	removeTeamMember(orgId: string, teamId: string, memberId: string, options?: CloudCpRequestOptions): Promise<void>;
 	teamMemberImpact(orgId: string, teamId: string, memberId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamImpact>;
+	/**
+	 * Gives a person in the team back every project and session of the team's
+	 * they left while staying in it, and tells them. Only the team's owners
+	 * and workspace admins may (403 otherwise). Answers with the team.
+	 */
+	reinviteTeamMember(orgId: string, teamId: string, memberId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
 	/** The teams the caller is in, in every workspace. */
 	listMyTeams(options?: CloudCpRequestOptions): Promise<{ teams: CloudCpTeam[] }>;
 	getMyTeam(teamId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
@@ -1685,6 +1697,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}`, { signal: o?.signal }),
 		teamMemberImpact: (orgId, teamId, memberId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}/impact`, { signal: o?.signal }),
+		reinviteTeamMember: (orgId, teamId, memberId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}/reinvite`, { signal: o?.signal }),
 		listMyTeams: (o) => requestJson("GET", "/teams", { signal: o?.signal }),
 		getMyTeam: (teamId, o) => requestJson("GET", `/teams/${seg(teamId)}`, { signal: o?.signal }),
 		leaveTeam: (teamId, o) => requestVoid("POST", `/teams/${seg(teamId)}/leave`, { signal: o?.signal }),

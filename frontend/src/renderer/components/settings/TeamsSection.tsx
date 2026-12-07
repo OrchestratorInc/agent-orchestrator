@@ -18,7 +18,8 @@ import {
 	useTeam,
 	useTeams,
 } from "../../hooks/useTeams";
-import type { CloudCpShareEntry, CloudCpTeam, CloudCpTeamDetail, CloudCpTeamImpact, CloudCpTeamMember } from "../../lib/cloud-cp";
+import type { CloudCpShareEntry, CloudCpTeam, CloudCpTeamDeparture, CloudCpTeamDetail, CloudCpTeamImpact, CloudCpTeamMember } from "../../lib/cloud-cp";
+import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { AccessMenu } from "../share/AccessMenu";
 import { defaultCap, listNames, roleLabel } from "../share/accessLabels";
@@ -347,6 +348,17 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 		},
 		onSettled: settle,
 	});
+	// A team admin gives someone who left what the team shared (staying in the
+	// team) all of it back.
+	const reinvite = useMutation({
+		mutationKey: teamChange,
+		mutationFn: (member: CloudCpTeamMember) => client.reinviteTeamMember(team.orgId, team.teamId, member.id),
+		onSuccess: (next, member) => {
+			applyDetail(next);
+			useUiStore.getState().showGlobalToast(t("teams.reinvited", { name: memberName(t, member) }), undefined, "success");
+		},
+		onSettled: settle,
+	});
 	const changeShare = useMutation({
 		mutationKey: teamChange,
 		mutationFn: ({ entry, role, modeCap }: ShareChange) => client.updateShareEntry(team.orgId, entry.projectId, entry.grantId, { role, modeCap }),
@@ -476,6 +488,11 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 	const owners = data.members.filter((member) => member.role === "owner").length;
 	const members = showAll ? data.members : data.members.slice(0, MEMBERS_SHOWN);
 	const hidden = data.members.length - members.length;
+	// What each person left of the team's shares; only an admin gets it.
+	const leftBy = new Map<string, CloudCpTeamDeparture[]>();
+	for (const departure of manage ? data.departures ?? [] : []) {
+		leftBy.set(departure.memberId, [...(leftBy.get(departure.memberId) ?? []), departure]);
+	}
 	const inTeam = new Set(data.members.flatMap((member) => (member.email ? [`email:${member.email.toLowerCase()}`] : [])));
 	const shareError = changeShare.error ?? stopShare.error;
 
@@ -593,6 +610,12 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 						member={member}
 						manage={manage}
 						lastOwner={member.role === "owner" && owners <= 1}
+						left={leftBy.get(member.id)}
+						reinviting={reinvite.isPending && reinvite.variables?.id === member.id}
+						onReinvite={() => {
+							changeRole.reset();
+							reinvite.mutate(member);
+						}}
 						onRole={(role) => changeRole.mutate({ member, role })}
 						onRemove={() => setConfirming({ kind: "remove", member })}
 					/>
@@ -604,6 +627,7 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 				) : null}
 			</SettingsSection>
 			{changeRole.error ? <p role="alert" className="-mt-4 px-(--settings-row-inset) text-caption text-error">{teamErrorMessage(changeRole.error, t("teams.saveFailed"))}</p> : null}
+			{reinvite.error ? <p role="alert" className="-mt-4 px-(--settings-row-inset) text-caption text-error">{teamErrorMessage(reinvite.error, t("teams.reinviteFailed"))}</p> : null}
 
 			<SettingsSection title={t("teams.sharedWith", { name: data.team.name })} grouped>
 				{data.shares.length === 0 ? (
@@ -697,14 +721,25 @@ function confirmBody(t: TFunction, confirming: Confirming, data: CloudCpTeamDeta
 	return t("teams.deleteLoses", { count: impact.people, lost, team });
 }
 
+/** "Left Project One", or "Left fix login and 2 more", newest first. */
+function leftText(t: TFunction, left: CloudCpTeamDeparture[]): string {
+	const first = left[0]!;
+	const name = first.scope === "session" ? first.sessionName || first.projectName : first.projectName;
+	return left.length > 1 ? t("teams.leftMany", { name, count: left.length - 1 }) : t("teams.left", { name });
+}
+
 function memberName(t: TFunction, member: CloudCpTeamMember): string {
 	return member.name || member.email || t("teams.someone");
 }
 
-function MemberRow({ member, manage, lastOwner, onRole, onRemove }: {
+function MemberRow({ member, manage, lastOwner, left, reinviting, onReinvite, onRole, onRemove }: {
 	member: CloudCpTeamMember;
 	manage: boolean;
 	lastOwner: boolean;
+	/** What they left of the team's shares while staying in it (admins only). */
+	left?: CloudCpTeamDeparture[];
+	reinviting: boolean;
+	onReinvite: () => void;
 	onRole: (role: "owner" | "member") => void;
 	onRemove: () => void;
 }) {
@@ -717,7 +752,8 @@ function MemberRow({ member, manage, lastOwner, onRole, onRemove }: {
 	const roleReason = (role: "owner" | "member") =>
 		role === "owner" ? t("teams.ownerNeedsWorkspace") : t("teams.lastOwnerStays");
 	const name = member.name || member.email || t("teams.invitedPerson");
-	const description = member.invited
+	const leftSomething = manage && (left?.length ?? 0) > 0;
+	const description = leftSomething ? leftText(t, left!) : member.invited
 		? t("teams.addedByEmail")
 		: member.name && member.email ? member.email : undefined;
 	return (
@@ -728,6 +764,21 @@ function MemberRow({ member, manage, lastOwner, onRole, onRemove }: {
 			data-team-member={member.id}
 		>
 			<div className="flex items-center gap-1">
+				{leftSomething ? (
+					<Button
+						type="button"
+						variant="secondary"
+						size="sm"
+						className="gap-1.5"
+						disabled={reinviting}
+						aria-label={t("teams.reinviteFor", { name })}
+						onClick={onReinvite}
+						data-member-reinvite=""
+					>
+						<UserPlus className="size-3.5" aria-hidden="true" />
+						{t("teams.reinvite")}
+					</Button>
+				) : null}
 				{manage ? (
 					<SettingsOptionMenu
 						value={member.role}

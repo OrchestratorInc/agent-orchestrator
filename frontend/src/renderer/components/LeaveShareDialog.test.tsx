@@ -63,7 +63,7 @@ describe("LeaveShareDialog", () => {
 	it("asks in plain words and leaves nothing on Cancel", async () => {
 		mount(projectTarget);
 		expect(screen.getByRole("dialog", { name: "Leave Project One?" })).toBeTruthy();
-		expect(screen.getByText("You'll lose access to Project One. The owner can invite you again.")).toBeTruthy();
+		expect(screen.getByText("You'll lose access to Project One and every session in it. The owner can invite you again.")).toBeTruthy();
 		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		expect(useUiStore.getState().leaveShareTarget).toBeNull();
 		expect(mocks.client.leaveSharedProject).not.toHaveBeenCalled();
@@ -80,21 +80,26 @@ describe("LeaveShareDialog", () => {
 		expect(useUiStore.getState().globalToast).toMatchObject({ title: "You left Project One" });
 	});
 
-	it("keeps the sessions shared on their own when leaving their project, and says so", async () => {
+	it("takes a left project off the list with the sessions shared on their own, and leaves their page", async () => {
 		mocks.params = { projectId: "proj-1", sessionId: "s-2" };
 		const withOwnSession = {
 			...wholeProject,
 			shared: { ...wholeProject.shared, sessions: { "s-2": { byName: "Bob", source: "direct" } } },
 		} as WorkspaceSummary;
-		const queryClient = mount(projectTarget, [withOwnSession]);
-		expect(screen.getByText("Sessions shared with you on their own stay in your list.")).toBeTruthy();
+		const queryClient = mount(projectTarget, [withOwnSession, other]);
 		await userEvent.click(screen.getByRole("button", { name: "Leave" }));
+		await waitFor(() => expect(queryClient.getQueryData<WorkspaceSummary[]>(listKey)?.map((workspace) => workspace.id)).toEqual(["proj-2"]));
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/", replace: true });
+	});
+
+	it("leaves one session of a project shared as a whole: the project stays, and its board replaces the session", async () => {
+		mocks.params = { projectId: "proj-1", sessionId: "s-1" };
+		const queryClient = mount({ kind: "session", orgId: "org-2", projectId: "proj-1", sessionId: "s-1", name: "s-1" });
+		await userEvent.click(screen.getByRole("button", { name: "Leave" }));
+		await waitFor(() => expect(mocks.client.leaveSharedSession).toHaveBeenCalledWith("org-2", "s-1"));
 		await waitFor(() => expect(queryClient.getQueryData<WorkspaceSummary[]>(listKey)?.[0]?.sessions.map((session) => session.id)).toEqual(["s-2"]));
-		const left = queryClient.getQueryData<WorkspaceSummary[]>(listKey)![0]!;
-		expect(left.shared?.wholeProject).toBeUndefined();
-		expect(left.shared?.byName).toBe("Bob");
-		// The session on screen stays, so nothing navigates.
-		expect(mocks.navigate).not.toHaveBeenCalled();
+		expect(queryClient.getQueryData<WorkspaceSummary[]>(listKey)?.map((workspace) => workspace.id)).toEqual(["proj-1", "proj-2"]);
+		expect(mocks.navigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" }, replace: true });
 	});
 
 	it("leaves one session without leaving the page of another", async () => {

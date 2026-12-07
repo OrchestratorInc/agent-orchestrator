@@ -29,43 +29,49 @@ export function useLeaveShareSupported(): boolean {
 	return !useLeaveShareSupportStore((state) => state.unsupported);
 }
 
+/**
+ * Whether a project shared with this person can be left: something of it is
+ * shared with them, the whole project or a session of it. Leaving takes the
+ * project and every session of it off their list.
+ */
+export function canLeaveSharedProject(shared: WorkspaceSummary["shared"]): boolean {
+	return Boolean(shared && (shared.wholeProject || Object.keys(shared.sessions ?? {}).length > 0));
+}
+
 function sameWorkspace(workspace: WorkspaceSummary, target: LeaveShareTarget): boolean {
 	return workspace.shared !== undefined && workspace.id === target.projectId && workspace.cloudOrgId === target.orgId;
 }
 
 /**
  * The sessions leaving the target takes off the list: for a project, every
- * session but those shared on their own; for a session, that one.
+ * session of it (those shared on their own included); for a session, that one.
  */
 export function sessionsLeftBy(workspaces: readonly WorkspaceSummary[], target: LeaveShareTarget): Set<string> {
 	if (target.kind === "session") return new Set([target.sessionId]);
 	const workspace = workspaces.find((candidate) => sameWorkspace(candidate, target));
-	const kept = workspace?.shared?.sessions ?? {};
-	return new Set((workspace?.sessions ?? []).map((session) => session.id).filter((id) => !(id in kept)));
+	return new Set((workspace?.sessions ?? []).map((session) => session.id));
 }
 
 /**
  * The shared list without what was just left, as the control plane will list
- * it: a project left keeps only the sessions shared on their own (and goes
- * when there are none), and a session left goes, with its project when
- * nothing else of it is shared.
+ * it: a project left goes at once, with every session of it; a session left
+ * goes on its own, and its project stays while the person still has it (its
+ * whole project's share) or another session of it shared on its own.
  */
 export function withoutLeftShare(workspaces: readonly WorkspaceSummary[], target: LeaveShareTarget): WorkspaceSummary[] {
 	return workspaces.flatMap((workspace): WorkspaceSummary[] => {
 		const share = workspace.shared;
 		if (!share || !sameWorkspace(workspace, target)) return [workspace];
+		if (target.kind === "project") return [];
 		const sessionShares: Record<string, WorkspaceShareSource> = { ...(share.sessions ?? {}) };
-		let wholeProject = share.wholeProject;
-		if (target.kind === "project") wholeProject = undefined;
-		else delete sessionShares[target.sessionId];
+		delete sessionShares[target.sessionId];
+		const wholeProject = share.wholeProject;
 		const remaining = Object.values(sessionShares);
 		if (!wholeProject && remaining.length === 0) return [];
 		const lead = wholeProject ?? remaining[0]!;
 		return [{
 			...workspace,
-			// A whole-project share still reaches every session; otherwise only
-			// the sessions still shared on their own are listed.
-			sessions: wholeProject ? workspace.sessions : workspace.sessions.filter((session) => session.id in sessionShares),
+			sessions: workspace.sessions.filter((session) => session.id !== target.sessionId),
 			shared: {
 				byName: lead.byName,
 				viaTeamName: lead.viaTeamName,
