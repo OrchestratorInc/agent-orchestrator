@@ -1195,8 +1195,20 @@ function githubRepositoryRemoteUrl(repository: ProjectGitHubRepository): string 
 	return `https://github.com/${owner}/${name}.git`;
 }
 
+/**
+ * The name GitHub would give a repository asked for as value: each run of
+ * characters it does not allow (spaces, commas, ...) becomes one "-", with no
+ * "-" or "." at either end. Sending the name already normalized keeps the
+ * origin URL the same as the repository gh creates.
+ */
 function normalizeGitHubRepositoryName(value: string): string {
-	return value.trim().replace(/\s+/g, "-").replace(/\.git$/i, "");
+	return value
+		.trim()
+		.replace(/\.git$/i, "")
+		.replace(/[^A-Za-z0-9._-]+/g, "-")
+		.replace(/^[-.]+|[-.]+$/g, "")
+		.slice(0, 100)
+		.replace(/[-.]+$/g, "");
 }
 
 function projectRequestedActionEvents(repoPath: string, actions: string[]): GitPreparationEvent[] {

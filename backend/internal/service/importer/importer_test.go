@@ -1187,3 +1187,31 @@ func TestPrepareGitEmptyCloneRecordsInitialBranchForWorkspaceResolution(t *testi
 		})
 	}
 }
+
+func TestPrepareGitRejectsInvalidGitHubRepositoryName(t *testing.T) {
+	for _, name := range []string{"notes, ideas", "notes,-ideas", "my notes", ".hidden", "notes.git"} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			repo := gitRepoWithCommitWithOrigin(t, t.TempDir(), "")
+			ghCalled := false
+			originalGhOutput := importGhOutputFunc
+			importGhOutputFunc = func(context.Context, string, ...string) (string, error) {
+				ghCalled = true
+				return "", nil
+			}
+			t.Cleanup(func() { importGhOutputFunc = originalGhOutput })
+			svc := New(Deps{Store: newFakeStore()})
+
+			_, err := svc.PrepareGit(ctx, GitPreparationInput{
+				ImportKind:       ImportKindProject,
+				Path:             repo,
+				ApprovedActions:  []string{GitPreparationActionCreateRemoteRepository},
+				GitHubRepository: &GitHubRepositoryPreparation{Owner: "octo", Name: name},
+			})
+			wantCode(t, err, "IMPORT_GITHUB_REPOSITORY_NAME_INVALID")
+			if ghCalled {
+				t.Fatal("gh repo create ran for an invalid repository name")
+			}
+		})
+	}
+}

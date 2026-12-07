@@ -1624,9 +1624,11 @@ describe("CreateProjectFlow project import validation", () => {
 	});
 
 	it.each([
-		"/repo/AO Desktop App",
-		"C:\\repo\\AO Desktop App",
-	])("normalizes spaces in a repository name from %s", async (repoPath) => {
+		["/repo/AO Desktop App", "AO Desktop App", "AO-Desktop-App"],
+		["C:\\repo\\AO Desktop App", "AO Desktop App", "AO-Desktop-App"],
+		["/repo/notes, ideas, drafts", "notes, ideas, drafts", "notes-ideas-drafts"],
+		["/repo/Q3 plan (v2)", "Q3 plan (v2)", "Q3-plan-v2"],
+	])("normalizes a repository name from %s", async (repoPath, folderName, repoName) => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue(repoPath);
 		apiMocks.POST
@@ -1646,11 +1648,11 @@ describe("CreateProjectFlow project import validation", () => {
 		renderChooseFlow();
 		await openSource(user, "Open a local folder");
 
-		expect(await screen.findByLabelText("Repository name")).toHaveValue("AO Desktop App");
-		expect(screen.getByText("Will create `AO-Desktop-App`")).toBeInTheDocument();
+		expect(await screen.findByLabelText("Repository name")).toHaveValue(folderName);
+		expect(screen.getByText(`Will create \`${repoName}\``)).toBeInTheDocument();
 		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenCalledWith({
 			owner: "username",
-			name: "AO-Desktop-App",
+			name: repoName,
 		}));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 		await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
@@ -1660,8 +1662,8 @@ describe("CreateProjectFlow project import validation", () => {
 				importKind: "project",
 				path: repoPath,
 				approvedActions: ["create_remote_repository"],
-				remoteUrl: "https://github.com/username/AO-Desktop-App.git",
-				githubRepository: { owner: "username", name: "AO-Desktop-App", private: true },
+				remoteUrl: `https://github.com/username/${repoName}.git`,
+				githubRepository: { owner: "username", name: repoName, private: true },
 				stepwise: true,
 			},
 		}));

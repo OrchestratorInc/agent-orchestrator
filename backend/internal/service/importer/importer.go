@@ -369,6 +369,9 @@ func validatePreparationTarget(target gitPreparationTarget) error {
 		if owner == "" || name == "" {
 			return apierr.Invalid("IMPORT_GITHUB_REPOSITORY_REQUIRED", "GitHub repository owner and name are required before Orchestrator can create an origin remote.", map[string]any{"repoPath": target.Status.RepoPath})
 		}
+		if !validGitHubRepositoryName(name) {
+			return apierr.Invalid("IMPORT_GITHUB_REPOSITORY_NAME_INVALID", "\""+name+"\" is not a valid GitHub repository name. Use only letters, digits, \".\", \"-\" and \"_\" (no spaces or commas), up to 100 characters.", map[string]any{"repoPath": target.Status.RepoPath, "name": name})
+		}
 	}
 	if required[GitPreparationActionSetRemote] && strings.TrimSpace(target.Input.RemoteURL) == "" {
 		return apierr.Invalid("IMPORT_REMOTE_URL_REQUIRED", "remoteUrl is required before Orchestrator can add an origin remote.", map[string]any{"repoPath": target.Status.RepoPath})
@@ -720,6 +723,16 @@ func importRepoHasDetachedHead(ctx context.Context, path string) bool {
 }
 
 var importScpRemotePattern = regexp.MustCompile(`^[^/@:\s]+@[^/:\s]+:(.+)$`)
+
+var importGitHubRepositoryNamePattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+
+// validGitHubRepositoryName reports whether GitHub accepts name for a new
+// repository as given. GitHub rewrites other characters (a space or comma
+// becomes "-"), so gh would create a repository whose URL is not the origin
+// Orchestrator sets; refuse such a name up front instead.
+func validGitHubRepositoryName(name string) bool {
+	return importGitHubRepositoryNamePattern.MatchString(name) && !strings.HasPrefix(name, ".") && !strings.HasSuffix(strings.ToLower(name), ".git")
+}
 
 func validateImportRemoteURL(raw string) error {
 	value := strings.TrimSpace(raw)
