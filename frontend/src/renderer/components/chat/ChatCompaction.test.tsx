@@ -230,6 +230,64 @@ describe("a compaction under way", () => {
 		expect(screen.getByTestId("compaction-row")).toHaveTextContent("Compacted conversation");
 	});
 
+	// A long turn can compact again and again. The turn keeps one row where the first
+	// one happened, and each new compaction changes its figures in place.
+	describe("compacting more than once in a turn", () => {
+		const step = (id: string, sequence: number): ConversationItem => ({
+			kind: "activity", id, turnId, sequence, revision: 0,
+			activityKind: "command", status: "completed", summary: `sed -n '1,40p' ${id}.ts`,
+			detail: { command: `sed -n '1,40p' ${id}.ts` }, createdAt: at,
+		});
+		const compacted = (id: string, sequence: number, reclaimed: number, after: number) =>
+			compaction({
+				id, turnId, sequence,
+				detail: { event: "compaction", tokensBefore: after + reclaimed, tokensAfter: after, tokensReclaimed: reclaimed, contextWindow: 1_000_000 },
+			});
+		const first = compacted("cc-1", 3, 135_200, 610_000);
+		const second = compacted("cc-2", 5, 136_000, 612_000);
+		const third = compacted("cc-3", 7, 136_600, 620_000);
+
+		it("draws one row with the newest figures once the turn settles", () => {
+			const answer: ConversationItem = { ...assistantSaid, id: "answer", turnId, sequence: 8, text: "Done." };
+			render(<ChatWorkspace snapshot={liveTurn([prompt, said, first, step("a", 4), second, step("b", 6), third, answer], "completed")} />);
+
+			const rows = screen.getAllByTestId("compaction-row");
+			expect(rows).toHaveLength(1);
+			expect(rows[0]).toHaveTextContent(/^Compacted conversation−136\.6k · 62% full$/);
+		});
+
+		it("keeps the row where the first one happened while the turn runs", () => {
+			const { container } = render(<ChatWorkspace snapshot={liveTurn([prompt, said, first, step("a", 4), second, step("b", 6)])} />);
+
+			const row = screen.getByTestId("compaction-row");
+			expect(screen.getAllByTestId("compaction-row")).toHaveLength(1);
+			expect(row).toHaveTextContent("−136.0k · 61% full");
+			// Above the step that ran between the two compactions.
+			const stepA = container.querySelector("[data-chat-activity-id='a']")!;
+			expect(row.compareDocumentPosition(stepA) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		});
+
+		it("keeps the last figures on the row while the next one runs on the live row", () => {
+			const running = compaction({
+				id: "cc-3", turnId, sequence: 7, status: "running", summary: "Compacting the conversation history",
+				detail: { event: "compaction", tokensBefore: 756_600, contextWindow: 1_000_000 },
+			});
+			render(<ChatWorkspace snapshot={liveTurn([prompt, said, first, step("a", 4), second, step("b", 6), running])} />);
+
+			expect(screen.getAllByTestId("compaction-row")).toHaveLength(1);
+			expect(screen.getByTestId("compaction-row")).toHaveTextContent("−136.0k · 61% full");
+			expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Compacting conversation$/);
+		});
+
+		it("still tells a stopped /compact once when an earlier one succeeded", () => {
+			const stopped = compaction({ id: "cc-stop", turnId, sequence: 4, status: "cancelled", detail: { event: "compaction" } });
+			render(<ChatWorkspace snapshot={liveTurn([prompt, first, stopped], "interrupted")} />);
+
+			expect(screen.getAllByTestId("compaction-row")).toHaveLength(1);
+			expect(screen.getByTestId("compaction-row")).toHaveTextContent(/^Couldn't compact conversationStopped$/);
+		});
+	});
+
 	it("tells a failed compaction once, on its row", () => {
 		const failedTurn = "compact-only";
 		const failed = compaction({
