@@ -22,6 +22,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/activitydispatch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/copilot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
@@ -880,6 +881,27 @@ func claudeHookDeadlineFor(event string) time.Duration {
 	}
 }
 
+// codexHookDeadline bounds one `ao hooks codex` run. Codex kills a hook at
+// codex.HookTimeoutSeconds, far below the generic CLI commandTimeout, so
+// without this a slow daemon's failure never reaches hooks.log (#10396). Codex
+// starts the hook through a login shell (PowerShell on Windows), which spends
+// part of that budget before this process runs, so the margin also covers
+// shell start, not only process exit.
+var codexHookDeadline = time.Duration(codex.HookTimeoutSeconds)*time.Second - 1500*time.Millisecond
+
+// hookDeadline returns the deadline for one hook run, or 0 for agents whose
+// hooks have no installed timeout AO must finish under.
+func hookDeadline(agent, event string) time.Duration {
+	switch domain.AgentHarness(agent) {
+	case domain.HarnessClaudeCode:
+		return claudeHookDeadlineFor(event)
+	case domain.HarnessCodex:
+		return codexHookDeadline
+	default:
+		return 0
+	}
+}
+
 // activityBusyRetryDelay is the wait before resending an activity report the
 // daemon refused with ACTIVITY_PROJECTION_BUSY. minActivityAttemptBudget is
 // the time a resend needs left on the hook's deadline to be worth starting.
@@ -889,9 +911,9 @@ const (
 )
 
 func (c *commandContext) runHook(ctx context.Context, agent, event string) error {
-	if domain.AgentHarness(agent) == domain.HarnessClaudeCode {
+	if deadline := hookDeadline(agent, event); deadline > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, claudeHookDeadlineFor(event))
+		ctx, cancel = context.WithTimeout(ctx, deadline)
 		defer cancel()
 	}
 	observedAt := c.deps.Now()

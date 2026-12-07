@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
 	"github.com/aoagents/agent-orchestrator/backend/internal/runfile"
@@ -2785,6 +2786,160 @@ func TestHooks_ClaudeBusyResendCutOffKeepsBusyError(t *testing.T) {
 	failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
 	if logErr != nil || !strings.Contains(string(failure), "busy-request") || !strings.Contains(string(failure), "cut off by the hook deadline") {
 		t.Fatalf("cut-off resend lost the busy answer: %s %v", failure, logErr)
+	}
+}
+
+// TestHooks_CodexDeadlineIsUnderCodexHookTimeout pins the margin: Codex kills
+// the hook at the timeout AO installs, so the hook must give up first, with
+// room left for one ACTIVITY_PROJECTION_BUSY resend.
+func TestHooks_CodexDeadlineIsUnderCodexHookTimeout(t *testing.T) {
+	codexKill := time.Duration(codex.HookTimeoutSeconds) * time.Second
+	if codexHookDeadline <= 0 || codexHookDeadline > codexKill-time.Second {
+		t.Fatalf("codex hook deadline = %v, want positive and at least 1s under Codex's %v kill", codexHookDeadline, codexKill)
+	}
+	if codexHookDeadline < activityBusyRetryDelay+minActivityAttemptBudget {
+		t.Fatalf("codex hook deadline %v leaves no room for a busy resend", codexHookDeadline)
+	}
+	for _, event := range []string{"session-start", "user-prompt-submit", "permission-request", "post-tool-use", "subagent-start", "subagent-stop", "stop"} {
+		if got := hookDeadline("codex", event); got != codexHookDeadline {
+			t.Fatalf("%s deadline = %v, want %v", event, got, codexHookDeadline)
+		}
+	}
+	if got := hookDeadline("cursor", "stop"); got != 0 {
+		t.Fatalf("cursor deadline = %v, want none", got)
+	}
+}
+
+// setCodexHookDeadline shortens the Codex hook deadline for one test.
+func setCodexHookDeadline(t *testing.T, deadline time.Duration) {
+	t.Helper()
+	previous := codexHookDeadline
+	codexHookDeadline = deadline
+	t.Cleanup(func() { codexHookDeadline = previous })
+}
+
+// TestHooks_CodexHooksFailOpenWhenDaemonHangs covers #10396: a daemon that
+// never answers used to hold a Codex hook for the 2-minute CLI timeout, so
+// Codex killed it at 5s before the failure reached hooks.log. The hook now
+// gives up at its deadline, exits 0, and logs the failure.
+func TestHooks_CodexHooksFailOpenWhenDaemonHangs(t *testing.T) {
+	for _, event := range []string{"user-prompt-submit", "stop"} {
+		t.Run(event, func(t *testing.T) {
+			setCodexHookDeadline(t, 200*time.Millisecond)
+			t.Setenv("AO_SESSION_ID", "ao-7")
+			cfg := setConfigEnv(t)
+			var calls atomic.Int32
+			release := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+			}))
+			t.Cleanup(srv.Close)
+			t.Cleanup(func() { close(release) })
+			writeRunFileFor(t, cfg, srv)
+
+			start := time.Now()
+			_, _, err := executeCLI(t, Deps{
+				In:           strings.NewReader(`{"session_id":"native-1","prompt":"continue"}`),
+				ProcessAlive: func(int) bool { return true },
+			}, "hooks", "codex", event)
+			if err != nil {
+				t.Fatalf("hook must fail open, got %v", err)
+			}
+			if elapsed := time.Since(start); elapsed > 10*time.Second {
+				t.Fatalf("hook waited %v on a hung daemon; want it bounded by its 200ms deadline", elapsed)
+			}
+			if calls.Load() != 1 {
+				t.Fatalf("daemon calls = %d, want 1 (a transport failure is not safe to resend)", calls.Load())
+			}
+			failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+			if logErr != nil || !strings.Contains(string(failure), event) {
+				t.Fatalf("timed-out delivery was not logged: %s %v", failure, logErr)
+			}
+		})
+	}
+}
+
+// TestHooks_CodexStdinThatNeverClosesFailsOpen: the deadline also bounds
+// reading the payload, so a stdin Codex never closes can't hold the hook
+// until Codex kills it.
+func TestHooks_CodexStdinThatNeverClosesFailsOpen(t *testing.T) {
+	setCodexHookDeadline(t, 200*time.Millisecond)
+	t.Setenv("AO_SESSION_ID", "ao-7")
+	cfg := setConfigEnv(t)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	stdin, stdinWriter := io.Pipe()
+	t.Cleanup(func() { _ = stdinWriter.Close() })
+
+	start := time.Now()
+	if _, _, err := executeCLI(t, Deps{In: stdin, ProcessAlive: func(int) bool { return true }}, "hooks", "codex", "stop"); err != nil {
+		t.Fatalf("hook must fail open, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("hook waited %v on an open stdin; want it bounded by its 200ms deadline", elapsed)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("daemon calls = %d, want 0 without a payload", calls.Load())
+	}
+	failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+	if logErr != nil || !strings.Contains(string(failure), "read stdin") {
+		t.Fatalf("timed-out stdin read was not logged: %s %v", failure, logErr)
+	}
+}
+
+// TestHooks_CodexBusyRetriesStayInsideDeadline runs the real Codex budget: a
+// daemon that keeps answering ACTIVITY_PROJECTION_BUSY gets one resend, and
+// the busy answer is logged well before Codex's kill. With less time left,
+// the hook logs the first busy answer without resending.
+func TestHooks_CodexBusyRetriesStayInsideDeadline(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		skew      time.Duration
+		wantCalls int32
+	}{
+		{"room for one resend", 0, 2},
+		{"no room for a resend", codexHookDeadline - 2*time.Second, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "ao-7")
+			cfg := setConfigEnv(t)
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_ = json.NewEncoder(w).Encode(map[string]string{"code": "ACTIVITY_PROJECTION_BUSY", "message": "try again", "requestId": "busy-request"})
+			}))
+			t.Cleanup(srv.Close)
+			writeRunFileFor(t, cfg, srv)
+			start := time.Now()
+			_, _, err := executeCLI(t, Deps{
+				In:           strings.NewReader(`{"session_id":"native-1"}`),
+				ProcessAlive: func(int) bool { return true },
+				Now:          func() time.Time { return time.Now().Add(tt.skew) },
+			}, "hooks", "codex", "stop")
+			if err != nil {
+				t.Fatalf("hook must fail open, got %v", err)
+			}
+			if elapsed, kill := time.Since(start), time.Duration(codex.HookTimeoutSeconds)*time.Second; elapsed >= kill {
+				t.Fatalf("hook ran %v, past Codex's %v kill", elapsed, kill)
+			}
+			if calls.Load() != tt.wantCalls {
+				t.Fatalf("daemon calls = %d, want %d", calls.Load(), tt.wantCalls)
+			}
+			failure, logErr := os.ReadFile(filepath.Join(cfg.dataDir, "hooks.log"))
+			if logErr != nil || !strings.Contains(string(failure), "busy-request") {
+				t.Fatalf("busy failure lost its request id: %s %v", failure, logErr)
+			}
+		})
 	}
 }
 
