@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { buildSidebarSessionOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "./sidebar-order";

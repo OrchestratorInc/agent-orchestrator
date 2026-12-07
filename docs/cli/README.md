@@ -1,6 +1,6 @@
-# AO CLI
+# Orchestrator CLI
 
-The `ao` CLI is a thin Go/Cobra client for the local Agent Orchestrator daemon.
+The `ao` CLI is a thin Go/Cobra client for the local Orchestrator daemon.
 It opens the desktop app and discovers, inspects, or stops its daemon through the
 loopback HTTP surface and the `running.json` handshake. It must not open SQLite
 directly or call runtime, workspace, tracker, or agent adapters in-process.
@@ -20,9 +20,504 @@ go build -o ./bin/ao ./cmd/ao
 ./bin/ao agent ls
 ```
 
+## Drive Orchestrator from a script or another agent
+
+A script, a CI job or an agent you run yourself can do what the app does to
+sessions: start work, message agents, wait for them and read what they did. It
+calls the Orchestrator on the same machine, which must be running. The steps:
+
+1. The person makes a token for it.
+2. The caller checks what the token allows.
+3. The caller acts, and reads the result from the exit code or `--json`.
+
+Example output below comes from a test machine with a made-up project,
+`notes-app`. Request ids are shortened to `[request ...]`.
+
+### Who is calling
+
+| Caller | How the daemon knows | Limit |
+| --- | --- | --- |
+| You, at a terminal with no `AO_TOKEN` | No token is sent | None |
+| A script or agent with `AO_TOKEN=aoa_...` | The CLI sends the token | The token's grant |
+| An agent inside an Orchestrator session | The session runs the command | None. `AO_TOKEN` is not used |
+
+`ao whoami` prints the caller:
+
+```console
+$ ao whoami
+user
+  grant: none, no limit
+```
+
+### Make a token
+
+Make tokens at a terminal on the machine they are for. A caller with a token
+cannot make, list or revoke tokens, and remote access does not serve these
+commands.
+
+```console
+$ ao token create notes-bot --level operate --project notes-app --expires 7d
+Made token notes-bot (tok_...): operate on notes-app, expires 2026-12-12 04:58.
+
+  AO_TOKEN=aoa_...
+
+This is the only time the secret is shown. Revoke it with `ao token revoke notes-bot`.
+```
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--level` | `read` | `read`, `operate` or `manage`. Each level allows everything the one before it does. |
+| `--project`, `-p` | every project | Limit the token to this project id. Repeat for more. |
+| `--expires` | `30d` | A span such as `12h` or `30d`, or `never`. |
+| `--json` | off | Print the token and its secret as JSON. |
+
+| Level | What it allows |
+| --- | --- |
+| `read` | Look: sessions, their history, PRs and reviews, projects, automations, agents, accounts, settings and reports. |
+| `operate` | Also run work: start, message, steer, interrupt, restore, rename, fork, switch and kill sessions; answer their questions and approvals; claim and merge PRs and resolve review threads; start and cancel reviews; add a project; create and edit automations and run one now. |
+| `manage` | Also change setup and delete: project settings, removing a project, deleting sessions, deleting automations, machine settings, the default account and moving a session to another account. |
+
+A token limited to projects is refused for any call that names another
+project, and for calls that reach every project at once: listing all projects,
+orchestrators or notifications, `ao search`, adding a project, automations,
+`ao pr merge`, `ao pr resolve-comments`, changing machine settings and the
+default account. Such a token must name its project, for example
+`ao session ls -p notes-app`; without `-p` it gets
+`session.list needs a project, and this grant is limited to: notes-app`.
+
+Only `read` is a hard limit. A token that can start or message a session can
+have that session's agent run any command as you. Give `operate` or `manage`
+only to a caller you trust with this machine. A grant limits calls to the
+daemon. It does not confine a process that runs as your OS user, and it does
+not change the agent's own permission mode.
+
+A session has no limit, whoever started it. It keeps running when the token
+that started it is revoked.
+
+`ao token ls` lists the tokens. `ao token revoke <id-or-name>` ends one; it
+then leaves the list.
+
+```console
+$ ao token ls
+ID       NAME       GRANT    PROJECTS   EXPIRES           LAST USED
+tok_...  notes-bot  operate  notes-app  2026-12-12 04:58  2026-12-05 04:58
+```
+
+### Orchestrator Cloud API keys
+
+`ao token create|ls|revoke --host cloud` makes, lists and revokes your API
+keys for Orchestrator Cloud, in the organization `--org` names (default: the
+desktop app's). A key lets a script, CI job or bot run `--host cloud` commands
+without `ao login`: set `AO_API_KEY` to it.
+
+```console
+$ ao token create ci-deploy --host cloud
+Made API key ci-deploy (...): operate on Orchestrator Cloud, expires 2027-01-05 02:30.
+
+  AO_API_KEY=aok_...
+
+This is the only time the secret is shown. Use it with --host cloud. Revoke it with `ao token revoke <id> --host cloud --org <org>`.
+
+$ AO_API_KEY=aok_... ao session ls --host cloud
+```
+
+- `--level` defaults to `operate` on Cloud. The levels mean what they mean
+  locally, and the key never does more than you may.
+- `--expires` takes `1d` to `365d`, or `never`. It defaults to `30d`.
+- `--project` is refused: a key works in its whole organization.
+- A key stops working when it is revoked, when it expires, and when you leave
+  the organization.
+- An `AO_API_KEY` that is set but empty is refused (exit `2`); it never falls
+  back to your `ao login`.
+- A call the key's level does not allow exits `5` with `SERVICE_KEY_FORBIDDEN`,
+  and `ao task` commands also print it as a failed task.
+- What a key sends is marked `[via <key name>]`.
+- With Developer mode on, Settings › API keys in the desktop app does the same.
+
+### Pass the token
+
+Set `AO_TOKEN` in the caller's environment. The CLI sends it to the daemon on
+this machine.
+
+- A value that does not start with `aoa_` is refused with exit `5` and
+  `AO_TOKEN is not an agent token`. It is never treated as no token.
+- A revoked or expired token is refused with exit `5` and `AGENT_TOKEN_INVALID`.
+- The `ao task` commands exit `5` too, and print the task as `failed` with the
+  error in `reason`, except a refused `--dry-run`, which prints its `Refused.`
+  verdict; see [Exit codes](#exit-codes-and---json).
+- Inside an Orchestrator session the CLI does not send `AO_TOKEN`, so a token
+  in a shell profile cannot limit the app's own sessions. `ao whoami` warns
+  when it is set there.
+- With remote access on, the same token also works as
+  `Authorization: Bearer aoa_...` on this machine's remote address, held to the
+  same grant.
+
+### See what you can do
+
+```console
+$ export AO_TOKEN=aoa_...
+$ ao whoami
+token notes-bot tok_...
+  grant: operate
+  projects: notes-app
+  expires: 2026-12-12 04:58
+```
+
+`ao actions ls` lists every action a token can reach, the level it needs, and
+whether this token may run it. A token can reach only these actions; every
+other daemon route answers `GRANT_REFUSED`.
+
+```console
+$ ao actions ls
+ACTION                        LEVEL    ALLOWED  WHAT IT DOES
+session.list                  read     yes      List sessions
+session.get                   read     yes      Fetch one session
+...
+session.spawn                 operate  yes      Spawn a new agent session
+...
+session.delete                manage   no       Permanently delete a terminated session whose workspace is released
+...
+project.list                  read     no       List all registered projects (active + degraded)
+project.get                   read     yes      Fetch one project; discriminates ok vs degraded
+project.add                   operate  no       Register a new project from a git repository path
+...
+```
+
+Most actions have a typed command (`ao session get`, `ao send`). For the rest,
+`ao actions show <action>` prints the input as JSON (path and query parameters
+and the body schema), and `ao call <action> --input '<json>'` runs it. Keys that
+name a path or query parameter go there; the rest form the body. `--input -`
+reads the JSON from stdin. `ao call` prints the daemon's JSON answer. When the
+action answers with no body, such as `automation.delete`, it prints nothing.
+
+```console
+$ ao call session.get --input '{"sessionId":"notes-app-1"}'
+{"session":{"needsResume":false,"id":"notes-app-1","projectId":"notes-app","kind":"worker","harness":"pi", ...}}
+```
+
+### Act
+
+| To | Run |
+| --- | --- |
+| Hand a task to the project's orchestrator, which plans it and starts workers | `ao task start "<brief>" --project P --wait` |
+| Hand a task to one worker | `ao task start "<brief>" --project P --worker --wait` |
+| Follow a task | `ao task status <task-id>` once, or `ao task wait <task-id>` |
+| Start a session and choose its agent, model, branch and name | `ao spawn --project P --name "<name>" --prompt "<text>"` |
+| Wait until a session stops working | `ao session wait <id>...` |
+| Message a session and wait for its reply | `ao send --session <id> --message "<text>" --wait --json` |
+| List sessions | `ao session ls -p P` |
+| Read a session | `ao session get <id>`, `ao session history <id>` |
+| Read a chat session's transcript | `ao session get <id> --transcript N` |
+
+`ao task start` prints a task id. It is the session id, or `<session-id>:<turn-id>`
+when the task went to a session that already had turns. `--wait` (and
+`ao task wait`) waits up to `--timeout` (default 2 minutes) until the task has
+started, failed, or needs the person. It does not wait for the task to finish.
+`ao task status` reads the state once; the task is `done` when the agent's turn
+and every worker it started have finished. A terminal orchestrator does not
+report the workers it started, so its `done` covers only its own turn. Before
+dependent work, check its workers with `ao session ls -p P --include-terminated`.
+
+`status` is one of `starting`, `queued`, `running`, `done`, `failed` or
+`needs_input`. `fix` says what to do next when there is something to do. The
+[worked example](#worked-example-from-token-to-finished-task) shows each of
+these commands with its output.
+
+`ao session wait` returns when the first of the named sessions stops working,
+and prints which one and why. A new session reads as idle until its agent
+starts, so the command waits until it has seen the session work, or for two
+minutes. An agent that never reports its activity cannot be waited on:
+
+```console
+$ ao session wait notes-app-1
+notes-app-1: no_signal after 0s
+the agent in notes-app-1 has reported no activity since it started, so the daemon cannot tell when it finishes
+```
+
+`ao send --wait` waits for the turn that answers the message. If the session is
+in the middle of a turn, it sends nothing and exits `1`: run
+`ao session wait <id>`, then send again. A Chat session also takes `--steer`,
+which steers the running turn; a terminal session does not.
+
+### Check before you act: `--dry-run`
+
+`--dry-run` asks whether this caller may run a command and changes nothing. It
+works on the commands that take `--host`: `task`, `session`, `project`, `send`,
+`orchestrator`, `pr`, `review`, `automation` and `search`. `ao spawn`, `ao call`
+and `ao token` do not take it.
+
+```console
+$ ao task start "Add a subtract(a, b) function to calc.py" --project notes-app --worker --dry-run
+Would run orchestrator.delegate
+  project  notes-app
+  needs    operate
+  you have operate
+Allowed. Nothing was changed.
+```
+
+With a `read` token:
+
+```console
+$ ao send --session notes-app-1 --message "Also add a test" --dry-run
+Would run session.send on notes-app-1
+  needs    operate
+  you have read
+Refused. Nothing was sent.
+this grant is read, and session.send needs operate
+```
+
+- The command stops at its first changing call and prints that call's action,
+  the level it needs and the level the caller has. Exit `0` allowed, `5` refused.
+- Reads still run. A command that only reads prints its usual output, and a
+  read the grant refuses fails as it would without `--dry-run`.
+- It checks permission only, not the message or the agent's state. A session
+  that does not exist is not reported as missing.
+- A command that asks for confirmation still asks first.
+- `ao task start` does not run its agent sign-in check. It reports the call
+  that starts the work, or the refusal of the sign-in check.
+- `ao session cleanup`, `ao import` and `ao setup` have their own `--dry-run`
+  with another meaning.
+
+### Exit codes and `--json`
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | The command succeeded. A task can still be `queued` or `running`: read its `status` before going on. |
+| `1` | Failed. Also: `ao session wait` and `ao send --wait` when the agent's turn failed, or on a session that was terminated, failed to start or reports no activity. |
+| `2` | Wrong usage, including an unknown catalog action. |
+| `3` | A person must act: the session waits for an answer or an approval. |
+| `4` | Still going when the wait ended. Do not start it again. |
+| `5` | Refused by the grant or the token. Do not retry; tell the person what was refused. |
+
+`ao task start`, `status` and `wait` print a refused call or a bad token as a
+failed task, with `GRANT_REFUSED`, `AGENT_TOKEN_INVALID`,
+`SERVICE_KEY_FORBIDDEN` or `AO_TOKEN is not an agent token` in `reason`, and
+exit `5`. When the output has a `taskId` (always for `status` and `wait`; for
+`start` when the refusal came after the task was submitted), the task was
+submitted and may still be running.
+A refused `ao task start --dry-run` prints the `Refused.` verdict shown in
+[`--dry-run`](#check-before-you-act---dry-run) instead, also with exit `5`.
+
+These commands print JSON with `--json`: `ao task start|status|wait`,
+`ao spawn`, `ao send`, `ao session get|ls|wait|history|kill|interrupt|restore|rename|delete|cleanup|fork`,
+`ao pr merge`, `ao pr resolve-comments`, `ao report`, `ao artifact add`,
+`ao review trigger`, `ao whoami`, `ao actions ls` and `ao token create|ls|revoke`.
+`ao actions show` always prints JSON, and `ao call` prints it whenever the
+action answers with a body.
+
+- `ao task ... --json` prints `{status, taskId, sessionIds, reason, fix}`.
+  `ao task start` adds `agent`, `model` and `effort`, each `{value, source}`,
+  once it has read the session.
+- `ao send --wait --json` prints `{sessionId, wait, reply}`, where `reply` is
+  the agent's answer. It prints the object also when the wait ends with exit
+  `1`, `3` or `4`, but without `reply`: check the exit code and `wait` first.
+  When the agent's turn failed, `wait.state` is `turn_failed` and the error is
+  on stderr.
+- `ao session delete` and `ao session cleanup` ask a question, so `--json`
+  needs `--yes` (or `--dry-run` for cleanup).
+
+### How the person sees a token's messages
+
+The daemon puts `[via <token name>]` in front of the text a token sends: a task
+brief, the prompt of a session it starts, a message and a steer. The person and
+the agent both see which token sent it. In the
+[worked example](#worked-example-from-token-to-finished-task), the session's
+history shows the task as:
+
+```text
+User:
+[via notes-bot] Add a subtract(a, b) function to calc.py next to add, then commit. Only edit files in this repository.
+```
+
+A token cannot send as a session or start a child of a session: the daemon
+drops those fields from its calls. Without a token, `ao send` from a terminal
+labels the message `[via ao send]`, or with the name of the agent CLI it runs
+in. A message sent from inside a session is labelled `[from <session-id>]`.
+
+### Other machines
+
+| Command | What it does |
+| --- | --- |
+| `ao login` | Sign this CLI in to your Orchestrator account. It prints a link and a QR code (`--no-qr` for the link only); open it on any device, check that it shows the same code, and sign in. |
+| `ao logout` | Forget the sign-in. A machine on your account stays there. |
+| `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
+| `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
+| `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
+
+```console
+$ ao hosts
+not signed in; run `ao login`
+```
+
+`ao login` keeps the sign-in in `cli-login.json` in the data directory, readable
+only by you. It does not add this machine to the account; `ao remote on` does.
+To move a machine to another account, sign in to that account with `ao login`,
+then run `ao remote on`. An agent without a terminal runs these in the
+background and reads their output; see
+[Set up a VM as an agent](../self-hosted-remote.md#set-up-a-vm-as-an-agent).
+
+A `--host` call goes with your account sign-in, not with `AO_TOKEN`. The other
+machine takes it as you, with no limit. To hold a caller to a grant on another
+machine, make the token on that machine and call it there.
+
+### Agents started outside the app
+
+`ao mcp` gives an agent Orchestrator's tools over stdio MCP. The agent's MCP
+client starts it. Add it with the agent's own command, with the token in the
+environment:
+
+```sh
+claude mcp add orchestrator -e AO_TOKEN=aoa_... -- ao mcp
+codex mcp add orchestrator --env AO_TOKEN=aoa_... -- ao mcp
+```
+
+For an agent that reads a JSON config:
+
+```json
+{ "mcpServers": { "orchestrator": { "command": "ao", "args": ["mcp"], "env": { "AO_TOKEN": "aoa_..." } } } }
+```
+
+Without `AO_TOKEN` the agent acts as you, with no limit. An agent inside an
+Orchestrator session acts as that session. The tools reach the Orchestrator on
+this machine, which must be running. They include `session_spawn`,
+`session_send`, `session_wait`, `session_read`, `pending_respond`, and `actions`
+and `call` for the catalog actions that have no tool of their own. Every tool goes through the same catalog and grant check as
+`ao call`; a refusal comes back as a tool error:
+
+```text
+project.list reaches every project, and this grant is limited to: notes-app (GRANT_REFUSED) [request ...]
+```
+
+`ao skills install` gives the same agent the `using-ao` skill, the guide to the
+`ao` commands that sessions started by the app already have. It writes
+`~/.agents/skills/using-ao`, which Codex and other agents read, and
+`~/.claude/skills/using-ao` when `~/.claude` exists. `--dir <folder>` installs
+into that skills folder only. Run it again after an update to refresh the copy.
+It never replaces a `using-ao` folder that it did not write.
+
+```console
+$ ao skills install --dir <folder>
+Installed <folder>/using-ao
+```
+
+### Worked example: from token to finished task
+
+The project's worker agent here is Claude Code. Long replies are cut at `...`.
+Every step below exited `0`. A script should stop at any other exit code and
+act on it as the [exit code table](#exit-codes-and---json) says, for example
+hand exit `3` to the person.
+
+1. The person makes the token:
+
+   ```console
+   $ ao token create notes-bot --level operate --project notes-app --expires 7d
+   Made token notes-bot (tok_...): operate on notes-app, expires 2026-12-12 05:14.
+
+     AO_TOKEN=aoa_...
+
+   This is the only time the secret is shown. Revoke it with `ao token revoke notes-bot`.
+   ```
+
+2. The script or agent checks the token and the call:
+
+   ```console
+   $ export AO_TOKEN=aoa_...
+   $ ao whoami
+   token notes-bot tok_...
+     grant: operate
+     projects: notes-app
+     expires: 2026-12-12 05:14
+   $ brief="Add a subtract(a, b) function to calc.py next to add, then commit. Only edit files in this repository."
+   $ ao task start "$brief" --project notes-app --worker --dry-run
+   Would run orchestrator.delegate
+     project  notes-app
+     needs    operate
+     you have operate
+   Allowed. Nothing was changed.
+   ```
+
+3. It starts the task and waits until the agent has picked it up (exit `0`):
+
+   ```console
+   $ ao task start "$brief" --project notes-app --worker --wait --json
+   {
+     "status": "running",
+     "taskId": "notes-app-2",
+     "sessionIds": [
+       "notes-app-2"
+     ],
+     "reason": "the agent is working on it (terminal session)",
+     "fix": "",
+     "agent": {
+       "value": "claude-code",
+       "source": "project worker agent"
+     },
+     "model": {
+       "value": "",
+       "source": "agent default"
+     },
+     "effort": {
+       "value": "",
+       "source": "agent default"
+     }
+   }
+   ```
+
+4. It waits until the agent stops working (exit `0`), then reads the result:
+
+   ```console
+   $ ao session wait notes-app-2 --timeout 20m
+   notes-app-2: idle after 40s
+   $ ao task status notes-app-2 --json
+   {
+     "status": "done",
+     "taskId": "notes-app-2",
+     "sessionIds": [
+       "notes-app-2"
+     ],
+     "reason": "the agent finished its turn (terminal session history)",
+     "fix": ""
+   }
+   $ ao session history notes-app-2 --limit 1
+   ## Turn 1 of 1  2026-12-04T23:45:19Z  claude-code
+   User:
+   [via notes-bot] Add a subtract(a, b) function to calc.py next to add, then commit. Only edit files in this repository.
+
+   Assistant:
+   I added `subtract(a, b)` to `calc.py` right after `add` and committed it as `096eccb` on `orchestrator/add-a-subtract-2/root`.
+   ...
+   ```
+
+5. It sends a follow-up and gets the reply in one call (exit `0`):
+
+   ```console
+   $ ao send --session notes-app-2 --message "Also add a test for subtract. Keep it short." --wait --json
+   {
+     "sessionId": "notes-app-2",
+     "wait": {
+       "sessionId": "notes-app-2",
+       "state": "idle",
+       "status": "idle",
+       "waitedSeconds": 26
+     },
+     "reply": "I added `test_calc.py` and it passes. It's committed as `27783df` on `orchestrator/add-a-subtract-2/root`, but not pushed because the repo has no remote. ..."
+   }
+   ```
+
+6. The person revokes the token when the work is done. A call with the revoked
+   token then fails with exit `5`:
+
+   ```console
+   $ unset AO_TOKEN
+   $ ao token revoke notes-bot
+   Revoked notes-bot.
+   $ AO_TOKEN=aoa_... ao whoami
+   this agent token is unknown, revoked or expired on this machine (AGENT_TOKEN_INVALID) [request ...]
+   ```
+
 ## Current commands
 
-Product commands use daemon HTTP routes. The offline `ao triage` and `ao import` commands are the exceptions. Run `ao <command>
+Product commands use daemon HTTP routes. The offline `ao triage` and `ao import` commands, and commands run with `--host cloud`, are the exceptions. Run `ao <command>
 --help` for the authoritative flag shape.
 
 ### Daemon control
@@ -39,39 +534,56 @@ Product commands use daemon HTTP routes. The offline `ao triage` and `ao import`
 | `ao completion <shell>`       | Generate completions for `bash`, `zsh`, `fish`, or `powershell`.                                                                  |
 | `ao version` / `ao --version` | Print build metadata.                                                                                                             |
 | `ao daemon`                   | Run the daemon in the foreground (normally supervised by the desktop app or an OS service manager).                               |
-| `ao remote-host status/enable/disable` | Inspect or toggle this machine's authenticated remote listener through the local daemon. |
-| `ao remote-host link` | Add this machine to your AO account by signing in from another device; it then gets a fixed address. |
+| `ao login` / `ao logout` | Sign in to your Orchestrator account from this machine, or forget that sign-in. |
+| `ao hosts` | List your account's machines and whether each is online; `--host NAME` runs `task`, `session`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation`, `search` or `artifact` on one of them. `--host cloud` runs some of them on Orchestrator Cloud (see below). |
+| `ao remote`, `ao remote on\|off` | Show, turn on, or turn off this machine's authenticated remote access through the local daemon. |
+| `ao mcp` | Serve Orchestrator's tools over stdio MCP to an agent you start outside the app. The agent's MCP client starts it. |
+| `ao skills install` | Install the `using-ao` skill, the guide to these commands, for an agent you start outside the app. |
+
+### Remote access
 
 For a self-hosted machine, use the [host setup command](../self-hosted-remote.md)
 to install the daemon with its Claude Chat runtime and start the OS user
-service. With `cloudflared` installed, setup `--tunnel` calls `ao remote-host
-enable --tunnel-only`: its authenticated listener binds only to loopback. At a
-terminal it then runs `ao remote-host link`; otherwise, or when the sign-in
-does not finish, it prints the host ID, address, and a one-time pairing code for
-**Settings → Remote hosts** on another desktop. Direct
-`ao remote-host enable --tunnel` keeps both LAN and Cloudflare access for users
-who deliberately want both. Check `ao remote-host status` when the HTTPS
-address is ready.
-Running `enable` again prints the current details and a new pairing code
-without rotating the password. `ao remote-host pair` prints another code,
-`ao remote-host devices` lists and revokes paired devices, and
-`ao remote-host require-device-credentials on` stops accepting the password. The LAN
-listener uses plain HTTP; do not publish its port directly to the internet.
-Cloudflare terminates tunnel TLS and can see its traffic. Until the machine is
-linked to an account, by `ao remote-host link` or a signed-in desktop adding
-it, it uses a quick tunnel whose address changes on restart; once linked, it
-moves to a fixed address.
+service. With `cloudflared` installed, setup `--tunnel` turns on tunnel-only
+access: its authenticated listener binds only to loopback. At a terminal it
+then runs `ao remote on`; otherwise, or when the sign-in does not finish, it
+prints the host ID, address, and a one-time pairing code for
+**Settings → Remote hosts** on another desktop. Until the machine is linked to
+an account, it uses a quick tunnel whose address changes on restart.
 
-`ao remote-host link` prints a sign-in link and a QR code, then waits up to 5
-minutes. Open the link on any device, check that it shows the same code, and
-sign in: the machine joins that AO account, every device signed in to it lists
-the machine within about 30 seconds, and the machine keeps none of the sign-in.
-`--label` sets the name devices show (default: the name the account already
-has for the machine, else the hostname); `--no-qr` prints only the link. On a
-LAN-only listener it adds a Cloudflare tunnel, as `enable --tunnel` does. Run
-it again to move the machine to another account. An agent
-without a terminal runs it in the background and reads its output; see
-[Set up a VM as an agent](../self-hosted-remote.md#set-up-a-vm-as-an-agent).
+`ao remote on` serves this machine through a Cloudflare tunnel and adds it to
+your account, signing in first when needed. Once linked, it moves to a fixed
+address, and every device signed in to the account lists it within about 30
+seconds. `--lan` keeps the LAN listener too; `--lan-only` serves only the LAN
+and needs no account. `--label` sets the name devices show (default: the name
+the account already has for the machine, else the hostname). Running it again
+prints the current details and a new pairing code without rotating the
+password. `ao remote pair` prints another code, and `ao remote devices` lists
+and revokes paired devices. The LAN listener uses plain HTTP; do not publish
+its port directly to the internet. Cloudflare terminates tunnel TLS and can see
+its traffic.
+
+`ao login`, `ao logout`, `ao hosts` and `--host` are described in
+[Other machines](#other-machines).
+
+`--host cloud` runs a command on Orchestrator Cloud with the account `ao
+login` signed in to, in the organization the desktop app opens, or with the
+API key in `AO_API_KEY` (see [Orchestrator Cloud API keys](#orchestrator-cloud-api-keys)). It covers
+`ao session ls|get|history|wait` (and `get --transcript`), `ao send` (not
+`--steer`), `ao task start|status|wait`, `ao project ls|get`, and `ao artifact
+ls|get`; any other command says it is not available on Orchestrator Cloud yet.
+`--org <id, slug or name>` picks another of your organizations; with no match
+it lists the ones you can use.
+`ao task start --host cloud` needs `--project` (a Cloud project ID from `ao
+project ls --host cloud`), does not take `--base`, and skips the agent sign-in
+check. Sessions it starts open in Chat, and its messages are recorded as the
+signed-in user. `--dry-run` is not available with `--host cloud`. A machine
+named `cloud` is reached by its ID.
+
+Releases before these commands name them `ao remote-host status`, `enable`,
+`disable`, `link`, `pair`, `devices` and `require-device-credentials`, and have
+no `ao login` or `ao hosts`. Newer releases still accept `ao remote-host` for
+now and print the new name.
 
 ### Report a problem
 
@@ -104,10 +616,22 @@ the report. Re-running skips rows that already exist.
 | `ao account default <account-id>`   | `POST /api/v1/agents/accounts/{id}/default`    |
 | `ao account show [<session-id>]`    | `GET /api/v1/agents/accounts/sessions/{id}`    |
 | `ao account switch <session-id> <account-id>` | `PUT /api/v1/agents/accounts/sessions/{id}`; `--wait` polls `GET /api/v1/sessions/{id}/interface-transition` |
-| `ao automation create/list/get/update/delete/runs` | `POST/GET/PATCH/DELETE /api/v1/automations` |
-| `ao cue create/list`                | `POST/GET /api/v1/projects/{id}/cues`         |
+| `ao automation create/list/get/update/delete/run/runs` | `POST/GET/PATCH/DELETE /api/v1/automations`, `POST /api/v1/automations/{id}/run` |
+| `ao bot ls` / `ao bot show <bot>`   | `GET /api/v1/bots`; `show` takes an id or a name |
+| `ao bot create <name> --agent <a> [--color <c>] [--worker-agent <a>] [--repo <path>]...` | `POST /api/v1/bots`; starts the bot's home session, whose folder gets a `REPOS.md` listing the bot's repos. Every bot works as an orchestrator |
+| `ao bot delete <bot> [--yes]`       | `DELETE /api/v1/bots/{id}`; the bot disappears at once, then its sessions are stopped and its folder removed in the background, keeping session folders with uncommitted changes (bots are never archived) |
+| `ao connector add/list/remove/enable/disable` | `POST/GET/PATCH/DELETE /api/v1/connectors` |
+| `ao connector connect/test/disconnect` | `POST /api/v1/connectors/{id}/connect`, `/connect/finish`, `/test`, `/disconnect` |
+| `ao connector import`               | `GET/POST /api/v1/connectors/import`          |
+| `ao whoami`                         | `GET /api/v1/access/whoami`                    |
+| `ao token create/ls/revoke`         | `POST/GET/DELETE /api/v1/access/tokens` (loopback only) |
+| `ao actions ls` / `ao actions show <action>` | `GET /api/v1/access/actions[/{id}]`   |
+| `ao call <action> [--input <json>]` | The catalog action's own route, after `GET /api/v1/access/actions/{id}` |
+| `--dry-run` on a `--host` command   | `POST /api/v1/access/check` in place of the command's first changing call |
+| `ao session wait <id>...`           | Polls `GET /api/v1/sessions/{id}` until a session stops working |
 | `ao spawn`                          | Targeted launch ensure, then `POST /api/v1/sessions` |
-| `ao session ls`                     | `GET /api/v1/sessions` plus per-session PR summaries; shows branch, PR, CI, review, unresolved threads, activity, and age. |
+| `ao spawn` (inside a bot's session) | `AO_BOT_ID` set, no `--project`/`--standalone`: `POST /api/v1/sessions` with the calling session as parent and no project. The worker gets a worktree, on its own branch, in every one of the bot's repos, or a scratch folder when the bot has none. `--repo` was removed and is a usage error. `--claim-pr` claims a PR on one of the bot's repos (refused for a scratch worker) |
+| `ao session ls`                     | `GET /api/v1/sessions` plus per-session PR summaries; shows branch, PR, CI, review, unresolved threads, activity, and age. `--mine` (inside a bot's session) adds `parentSessionId=$AO_SESSION_ID`. |
 | `ao session get <id>`               | `GET /api/v1/sessions/{id}`. `--transcript N` also reads `GET /api/v1/sessions/{id}/conversation` for chat sessions on the local daemon. |
 | `ao session interrupt <id>`         | `POST /api/v1/sessions/{id}/conversation/interrupt` |
 | `ao session kill <id>`              | `POST /api/v1/sessions/{id}/kill`              |
@@ -123,16 +647,20 @@ the report. Re-running skips rows that already exist.
 | `ao session fork <id> [--check]` | `POST /api/v1/sessions/{id}/fork`             |
 | `ao session switch <id> [agent]` / `--from <agent> [agent]` `[--model <m>] [--effort <e>] [--permission <p>] [--force] [-m <text>]` | `--from` lists via `GET /api/v1/sessions?active=true`; each switch is `POST /api/v1/sessions/{id}/provider-switch`, then `POST /api/v1/sessions/{id}/send` for `-m` |
 | `ao orchestrator ls`                | `GET /api/v1/orchestrators`                    |
-| `ao send`                           | `POST /api/v1/sessions/{id}/send`              |
-| `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend). |
+| `ao send`                           | `POST /api/v1/sessions/{id}/send`; `--wait` then polls `GET /api/v1/sessions/{id}`. `--json` prints one object; with `--wait` it also holds the wait outcome and the agent's reply from `GET /api/v1/sessions/{id}/history?limit=1`. |
+| `ao task start "<brief>"`           | `POST /api/v1/agents/{id}/probe`, then `POST /api/v1/orchestrators` and `POST /api/v1/sessions/{id}/conversation/messages` (or `/send` for a TUI orchestrator); `--worker` uses `POST /api/v1/orchestrators/delegate`. The agent, model and effort (text lines and `--json` fields) come from `GET /api/v1/sessions/{id}`. Exit 0 started, 1 failed or timed out, 2 usage error, 3 waiting on the user, 4 `--wait` ran out while still queued (do not resend), 5 refused by the grant or the token. |
 | `ao task status/wait <task-id>`     | `GET /api/v1/sessions/{id}` and `GET /api/v1/sessions/{id}/conversation` (paged with `beforeSequence`); a sign-in fix comes from `GET /api/v1/agents/auth-plans`. |
 | `ao report ...`                     | `POST /api/v1/reports`                         |
 | `ao preview [url]`                  | `POST /api/v1/sessions/{id}/preview`           |
 | `ao preview clear`                  | `DELETE /api/v1/sessions/{id}/preview`         |
 | `ao preview start/status/stop`      | `POST/GET/DELETE /api/v1/sessions/{id}/preview/server` |
 | `ao artifact add <path>...`         | `POST /api/v1/sessions/{id}/artifact-registrations` |
+| `ao artifact ls <session>`          | `GET /api/v1/sessions/{id}`; lists its `artifactFiles` |
+| `ao artifact get <session> <path>`  | `GET /api/v1/sessions/{id}/artifact-files/{path}?source=1`; saves the file under its own name in the current folder (refused if that file exists), `-o FILE` elsewhere, `-o -` to standard output. Up to 64 MiB. |
 | `ao render <file.html>`             | `POST /api/v1/sessions/{id}/renders` (`/renders/check` validates first) |
 | `ao pane ls/split/run/read/send/close/interrupt/remove/ungroup/focus` | `/api/v1/sessions/{id}/panes`, `/panes/input`, `/panes/output` |
+| `ao cloud advise [--workers N]`     | `GET /api/v1/desktop/cloud-suggestions/sessions/{id}/advice`; needs the session capability |
+| `ao cloud suggest --reason ...`     | `POST /api/v1/desktop/cloud-suggestions/sessions/{id}/requests`; the desktop app applies its gates and caps |
 | `ao device setup/status`            | `POST /api/v1/devices/setup`, `GET /api/v1/devices` |
 | `ao device open/install/launch/close` | `/api/v1/sessions/{id}/device` and `/device/{action}`; Developer mode only |
 | `ao search [query]`                 | `GET /api/v1/search/sessions`; `--index-status` and `--reindex` use `/search/index-status` and `/search/reindex` |
@@ -320,9 +848,11 @@ The CLI and daemon share the same environment-driven config:
 | `AO_PORT`             | `3001`               | Loopback daemon port.                                                                          |
 | `AO_RUN_FILE`         | `~/.ao/running.json` | PID/port handshake.                                                                            |
 | `AO_DATA_DIR`         | `~/.ao/data`         | SQLite data directory.                                                                         |
+| `AO_LOG_LEVEL`        | `debug`              | Daemon log level: `trace`, `debug`, `info`, `warn` or `error`. Unknown values fall back to `debug`. `trace` adds the desktop app's routine reads (fast, successful GET, HEAD and OPTIONS requests). The desktop app run from source (`npm run dev`) defaults to `trace` unless the shell sets it. |
 | `AO_REQUEST_TIMEOUT`  | `60s`                | REST request timeout.                                                                          |
 | `AO_SHUTDOWN_TIMEOUT` | `10s`                | Graceful shutdown cap. Also scales how long a new daemon waits for the data dir (8x + 18s, plus the installer wait). |
 | `AO_INSTALLER_SHUTDOWN_TIMEOUT` | about `285s` | How long the daemon waits at shutdown for an agent CLI install or update it started to stop and clean up. Never less than `AO_SHUTDOWN_TIMEOUT`. A new daemon on the same data directory waits for this too. Tests set it low. |
+| `AO_TOKEN`            | unset                | Agent token the CLI presents. The caller is then held to that token's grant.                   |
 | `AO_KEEP_DAEMON`      | unset (off)          | Keep the desktop app's daemon running after the window closes; stop only via `ao stop`. (fork) |
 | `AO_DISABLE_GPU`      | unset (off)          | Skip Chromium hardware acceleration; escape hatch for broken Linux GPU drivers.                |
 
@@ -359,6 +889,13 @@ though its backend route exists.
 
 Do not port old in-process TypeScript CLI behavior that mixed command handling
 with storage and runtime implementation details.
+
+A command a token should reach needs its route in the action catalog
+(`backend/internal/access/catalog.go`), with its level and the place its project
+comes from. `TestRealRouterHoldsEveryActionToItsLevel` runs every action at
+every level through the real router, and `TestRealRouterGatesTokensAndServesWhoami`
+fails for an action whose route is not in the API spec. A new exit code needs a
+new meaning in the [exit code table](#exit-codes-and---json).
 
 ### Claiming workspace PRs
 
@@ -406,7 +943,9 @@ are preserved and must match too; `gitlab.example.com:8443` is a different
 authority from `gitlab.example.com`.
 
 Both `ao session claim-pr 42` and `ao spawn --claim-pr 42` resolve numbers against
-canonical when configured, otherwise origin. A full PR/MR URL may name either
+canonical when configured, otherwise origin. A bot's worker has no project: it
+claims PRs on the bot repos it was started on, and a number resolves against its
+repo when it has exactly one (pass the full URL otherwise). A full PR/MR URL may name either
 identity. Unrelated repositories and different hosts/providers remain rejected.
 Removing `canonicalRepoURL` restores origin-only claims. This does not unlink PRs
 already claimed or move existing worktrees. Repository identity is read at claim

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { PullRequestFacts } from "../types/workspace";
 import { prMixBucket, sessionPRMix } from "./session-pr-mix";

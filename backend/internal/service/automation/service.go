@@ -2,6 +2,7 @@ package automation
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -11,11 +12,12 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	sessionmanager "github.com/aoagents/agent-orchestrator/backend/internal/session_manager"
 )
 
 const (
 	maxDisplayNameRunes = 120
-	maxPromptBytes      = 4096
+	maxPromptBytes      = 100 << 10
 )
 
 // Store is the persistence surface needed for definition management.
@@ -38,6 +40,7 @@ type Deps struct {
 	// Spawner is the existing daemon session service; automations do not add a
 	// second launch path.
 	Spawner SessionSpawner
+	Logger  *slog.Logger
 	Clock   func() time.Time
 	NewID   func() string
 }
@@ -47,6 +50,7 @@ type Service struct {
 	store     Store
 	telemetry ports.EventSink
 	spawner   SessionSpawner
+	logger    *slog.Logger
 	clock     func() time.Time
 	newID     func() string
 	kick      chan struct{}
@@ -60,7 +64,10 @@ func New(deps Deps) *Service {
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
-	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1)}
+	if deps.Logger == nil {
+		deps.Logger = slog.Default()
+	}
+	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1)}
 }
 
 // CreateInput is the validated user intent for one recurring definition.
@@ -85,6 +92,7 @@ type CreateInput struct {
 	HookSignatureHeader string
 	HookFilters         []string
 	HookDedupeKey       string
+	ContinueSession     *bool
 }
 
 // UpdateInput distinguishes omitted fields from explicit false/empty values.
@@ -107,6 +115,7 @@ type UpdateInput struct {
 	HookSignatureHeader *string
 	HookFilters         *[]string
 	HookDedupeKey       *string
+	ContinueSession     *bool
 }
 
 // Create validates, canonicalizes, and persists an automation definition.
@@ -145,13 +154,16 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	}
 	prompt := strings.TrimSpace(input.Prompt)
 	if prompt == "" || len(prompt) > maxPromptBytes {
-		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 and 4096 bytes", nil)
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 byte and 100 KiB", nil)
 	}
 	if input.Kind != domain.KindWorker && input.Kind != domain.KindOrchestrator {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_KIND", "Automation kind must be worker or orchestrator", nil)
 	}
 	if input.Harness != "" && !input.Harness.IsKnown() {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Unknown automation harness", nil)
+	}
+	if err := checkEffort(input.Harness, input.Effort); err != nil {
+		return domain.Automation{}, err
 	}
 	now := s.clock().UTC()
 	schedule := Schedule{NextRunAt: now}
@@ -175,6 +187,9 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		input.HookSignatureHeader = strings.TrimSpace(input.HookSignatureHeader)
 		if err := validateHook(input.HookSecret, input.HookSignatureHeader, input.HookFilters, input.HookDedupeKey); err != nil {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HOOK", err.Error(), nil)
+		}
+		if len(prompt) > maxHookPromptBytes {
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "A prompt for an automation that runs when called must be 64 KiB or fewer", nil)
 		}
 		hookKey = newHookKey()
 	default:
@@ -209,6 +224,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 		HookSignatureHeader: input.HookSignatureHeader,
 		HookFilters:         input.HookFilters,
 		HookDedupeKey:       input.HookDedupeKey,
+		ContinueSession:     input.ContinueSession != nil && *input.ContinueSession,
 	}
 	created, err := s.store.CreateAutomation(ctx, rec)
 	if err != nil {
@@ -325,7 +341,7 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	if input.Prompt != nil {
 		rec.Prompt = strings.TrimSpace(*input.Prompt)
 		if rec.Prompt == "" || len(rec.Prompt) > maxPromptBytes {
-			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 and 4096 bytes", nil)
+			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 byte and 100 KiB", nil)
 		}
 	}
 	if input.Kind != nil {
@@ -357,11 +373,20 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 	}
 	if input.Effort != nil {
 		rec.Effort = strings.TrimSpace(*input.Effort)
+		// Check against the harness the update leaves. A harness change without
+		// an effort clears it above, and an update that leaves effort alone
+		// keeps a stored value as it is, so renaming never starts failing.
+		if err := checkEffort(rec.Harness, rec.Effort); err != nil {
+			return domain.Automation{}, err
+		}
 	}
 	now := s.clock().UTC()
 	scheduleChanged := input.RRule != nil || input.Cron != nil || input.Timezone != nil
 	hookChanged := input.HookSecret != nil || input.HookSignatureHeader != nil || input.HookFilters != nil || input.HookDedupeKey != nil
 	called := rec.Trigger == domain.AutomationTriggerCall
+	if called && len(rec.Prompt) > maxHookPromptBytes {
+		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "A prompt for an automation that runs when called must be 64 KiB or fewer", nil)
+	}
 	if called && scheduleChanged {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_SCHEDULE", "An automation that runs when called has no schedule", nil)
 	}
@@ -406,6 +431,9 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		}
 		rec.RRuleText, rec.Timezone, rec.NextRunAt = schedule.RRuleText, schedule.Timezone, schedule.NextRunAt
 	}
+	if input.ContinueSession != nil {
+		rec.ContinueSession = *input.ContinueSession
+	}
 	if input.Enabled != nil {
 		wasEnabled := rec.Enabled
 		rec.Enabled = *input.Enabled
@@ -426,6 +454,18 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		return domain.Automation{}, apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
 	}
 	return s.Get(ctx, id)
+}
+
+// checkEffort refuses, before it is saved, an effort that every run would fail
+// to launch with, using the spawn's own offline checks and error code. Levels
+// only the model catalog or the agent's CLI can judge, an effort with no
+// harness set (the project default decides at run time), and the model id are
+// left for the run to check.
+func checkEffort(harness domain.AgentHarness, effort string) error {
+	if err := sessionmanager.CheckEffortOffline(harness, effort); err != nil {
+		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
+	}
+	return nil
 }
 
 // validateScratchpad holds a Scratchpad automation, one with no project, to the
@@ -452,6 +492,101 @@ func (s *Service) Delete(ctx context.Context, id domain.AutomationID) error {
 		return apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation")
 	}
 	return nil
+}
+
+type manualRunStore interface {
+	InsertManualAutomationRun(context.Context, domain.AutomationRun) (domain.AutomationRun, bool, error)
+	MarkAutomationRunManual(context.Context, domain.AutomationRunID, time.Time) (bool, error)
+}
+
+// RunNow queues one manual run for now, which the scheduler dispatches on its
+// next pass. It keeps one run at a time: an automation with a run waiting,
+// starting or running is refused. A paused automation can still be run now;
+// its enabled state, schedule and next run stay as they are, and a scheduled
+// run it left waiting becomes the Run now.
+func (s *Service) RunNow(ctx context.Context, id domain.AutomationID) (domain.AutomationRun, error) {
+	store, ok := s.store.(manualRunStore)
+	if !ok {
+		return domain.AutomationRun{}, apierr.Internal("AUTOMATION_RUN_FAILED", "Failed to run automation")
+	}
+	rec, err := s.definition(ctx, id)
+	if err != nil {
+		return domain.AutomationRun{}, err
+	}
+	if rec.ProjectID != "" {
+		project, found, err := s.store.GetProject(ctx, string(rec.ProjectID))
+		if err != nil {
+			return domain.AutomationRun{}, apierr.Internal("AUTOMATION_RUN_FAILED", "Failed to run automation")
+		}
+		if !found || !project.ArchivedAt.IsZero() {
+			return domain.AutomationRun{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+		}
+	}
+	if rec.Trigger == domain.AutomationTriggerCall {
+		return domain.AutomationRun{}, apierr.Invalid("AUTOMATION_RUN_NOW_UNSUPPORTED", "An automation that runs when called fills its prompt from each call, so it cannot be run now", nil)
+	}
+	now := s.clock().UTC()
+	queue := func() (domain.AutomationRun, bool, error) {
+		return store.InsertManualAutomationRun(ctx, domain.AutomationRun{
+			ID: domain.AutomationRunID("automation-run-" + s.newID()), AutomationID: id,
+			ScheduledFor: now, Status: domain.AutomationRunPending, CreatedAt: now, UpdatedAt: now,
+			Manual: true,
+		})
+	}
+	run, inserted, err := queue()
+	if err == nil && !inserted {
+		// The open run may have ended without reporting done; close it, then
+		// queue again. Queueing again even when this call closed nothing covers
+		// a scheduler pass that settled the run in between.
+		if err = s.closeEndedManualRun(ctx, run, now); err == nil {
+			run, inserted, err = queue()
+		}
+	}
+	if err == nil && !inserted && !rec.Enabled && !run.Manual && run.Status == domain.AutomationRunPending {
+		if inserted, err = store.MarkAutomationRunManual(ctx, run.ID, now); inserted {
+			run.Manual, run.UpdatedAt = true, now
+		}
+	}
+	if err != nil {
+		return domain.AutomationRun{}, apierr.Internal("AUTOMATION_RUN_FAILED", "Failed to run automation")
+	}
+	if !inserted {
+		return domain.AutomationRun{}, apierr.Conflict("AUTOMATION_RUN_IN_PROGRESS",
+			"This automation already has a run in progress ("+string(run.ID)+")",
+			map[string]any{"runId": string(run.ID), "status": string(run.Status)})
+	}
+	s.wake()
+	return run, nil
+}
+
+// exitedBeforeDoneMessage ends a Run now whose agent process exited without
+// reporting done.
+const exitedBeforeDoneMessage = "The agent exited before reporting done"
+
+// closeEndedManualRun settles an earlier Run now whose session has ended, as
+// the scheduler's next pass would, so it no longer holds the one-run-at-a-time
+// slot. Scheduled runs, and runs whose agent is still alive, are left alone.
+func (s *Service) closeEndedManualRun(ctx context.Context, run domain.AutomationRun, now time.Time) error {
+	if !run.Manual || run.Status != domain.AutomationRunRunning || run.SessionID == nil {
+		return nil
+	}
+	store, err := s.schedulerStore()
+	if err != nil {
+		return err
+	}
+	session, found, err := store.GetSession(ctx, *run.SessionID)
+	if err != nil || !found {
+		return err
+	}
+	switch {
+	case session.IsTerminated && run.ErrorMessage == "":
+		_, err = store.CompleteAutomationRun(ctx, run.ID, now)
+	case session.IsTerminated:
+		_, err = store.FailAutomationRun(ctx, run.ID, run.ErrorMessage, now)
+	case session.Activity.State == domain.ActivityExited:
+		err = s.failExitedManualRun(ctx, store, run, session, now)
+	}
+	return err
 }
 
 // Runs returns one definition's newest-first durable run history.

@@ -593,9 +593,10 @@ type editDriverState struct {
 	onlyMode    ports.PermissionMode
 }
 
-func newEditHarness(t *testing.T, supportsPromptReplay bool) (*harness, *historyRecorder, *editDriverState) {
-	return newEditHarnessWithStore(
-		t, supportsPromptReplay, func(st *store.Store) chatsvc.Store { return st })
+func newEditHarness(t *testing.T, supportsPromptReplay bool, capabilities ...ports.ChatCapability) (*harness, *historyRecorder, *editDriverState) {
+	return newEditHarnessWithOptions(t, supportsPromptReplay,
+		func(st *store.Store) chatsvc.Store { return st },
+		func(reader chatsvc.SnapshotReader) chatsvc.SnapshotReader { return reader }, nil, capabilities...)
 }
 
 func newEditHarnessWithStore(
@@ -634,6 +635,7 @@ func newEditHarnessWithOptions(
 	wrapStore func(*store.Store) chatsvc.Store,
 	wrapReader func(chatsvc.SnapshotReader) chatsvc.SnapshotReader,
 	prepare func(context.Context, domain.SessionControllerOwner) (map[string]string, error),
+	capabilities ...ports.ChatCapability,
 ) (*harness, *historyRecorder, *editDriverState) {
 	t.Helper()
 	st := openStore(t)
@@ -670,6 +672,15 @@ func newEditHarnessWithOptions(
 		initial = source.fakeConversation
 	}
 	driver := fakeDriver{conv: initial}
+	if len(capabilities) > 0 {
+		caps := source.Capabilities()
+		for _, capability := range capabilities {
+			caps[capability] = true
+		}
+		source.setCapabilities(caps)
+		fresh.setCapabilities(caps)
+		driver.caps = caps
+	}
 	driver.supports = func(mode ports.PermissionMode) bool {
 		state.mu.Lock()
 		defer state.mu.Unlock()

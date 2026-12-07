@@ -8,6 +8,7 @@ import type { ProjectSettingsSection as ProjectFormSection } from "../components
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
 import type { WorkspaceSession } from "../types/workspace";
+import type { LeaveShareTarget } from "../lib/leave-share";
 import type { FilesSelection } from "../hooks/useSessionWorkspaceFiles";
 import type { CloudCpWorkspaceReviewScope } from "../lib/cloud-cp";
 import type { BackgroundTask } from "../hooks/useBackgroundTasks";
@@ -35,11 +36,14 @@ export type ChatSendKeyMode = "enter" | "mod-enter";
 export type GlobalSettingsSection =
 	| "general"
 	| "harness"
+	| "connectors"
 	| "teams"
 	| "notifications"
+	| "apiKeys"
 	| "billing"
 	| "remoteHosts"
 	| "coder"
+	| "compute"
 	| "mobile"
 	| "shortcuts"
 	| "browserProfiles"
@@ -48,8 +52,8 @@ export type GlobalSettingsSection =
 	| "updates"
 	| "help";
 
-/** Project settings pages: the project form sections plus the cues manager. */
-export type ProjectSettingsSection = ProjectFormSection | "environment" | "scripts" | "cues" | "repositories" | "instructions" | "sharing";
+/** Project settings pages. */
+export type ProjectSettingsSection = ProjectFormSection | "environment" | "scripts" | "repositories" | "instructions" | "sharing";
 
 /** Which failure a "Show diagnostics" shortcut is about: the job it produced,
  * if any, and the error the user saw. */
@@ -86,7 +90,7 @@ export type SettingsModal =
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
 /** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "task" | "pr" | `pr:${string}`;
+export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "computerUse" | `pr:${string}`;
 
 /**
  * A background task listed in the side panel's Background tasks tab. `task` is
@@ -147,7 +151,7 @@ export type CloudReviewUiState = {
 export type InspectorSessionState = {
 	isOpen: boolean;
 	view: InspectorView;
-	/** Open modular inspector tabs for this session; `"summary"` is always pinned first. */
+	/** Open modular inspector tabs for this session, in order; Summary can be closed like the rest. */
 	openTabs?: InspectorView[];
 	/** The current non-empty browser content lifecycle has already been revealed. */
 	browserContentRevealed?: boolean;
@@ -157,6 +161,10 @@ export type InspectorSessionState = {
 	subagentsAvailable?: boolean;
 	/** An artifact was registered while the user was busy in Browser or Files. */
 	artifactsUnseen?: boolean;
+	/** The agent drew on the design canvas while Canvas was not visible. */
+	canvasUnseen?: boolean;
+	/** A computer-use step arrived while the Computer Use tab was not visible. */
+	computerUseUnseen?: boolean;
 	/** Files tab: review changed files directly. Defaults to true; false shows the full tree. */
 	filesChangedOnly?: boolean;
 	/** Files tab: the branch and changes under review, shared by the docked and maximized explorers. Unset follows the default. */
@@ -329,12 +337,14 @@ export type UiState = {
 	diagnostics: boolean;
 	/** Drag center tabs side by side into split panes. Only takes effect in Developer mode. Default off. */
 	splitPanes: boolean;
-	/** Interface v2 (shell, surfaces, motion). Only takes effect in Developer mode. Default off. */
+	/** Interface v2 (shell, surfaces, motion). Appearance preference, on by default. */
 	newDesktopUi: boolean;
 	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
 	prView: boolean;
 	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default off. */
 	modularSidebar: boolean;
+	/** Local Project Settings → Instructions page for editing worker and orchestrator rules. Only takes effect in Developer mode. Default off. */
+	projectInstructions: boolean;
 	/** Developer Mode, macOS only: blur the desktop behind a translucent window. */
 	windowTranslucency: boolean;
 	/** Copy the terminal selection to the clipboard on mouse-up, like native terminals. Default on. */
@@ -351,6 +361,10 @@ export type UiState = {
 	/** Chat only: plain Enter sends by default; mod-enter reserves it for newlines. */
 	chatSendKeyMode: ChatSendKeyMode;
 	navigationGestures: boolean;
+	/** Clicking a project in the sidebar opens its orchestrator instead of the board. Default on. */
+	openOrchestratorOnProjectClick: boolean;
+	/** The one-time notice introducing the project-click-to-orchestrator default has been resolved. */
+	projectClickOrchestratorNoticeSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
 	renderMath: boolean;
 	/** Show each project's repository owner avatar in the sidebar instead of a folder. Default on. */
@@ -363,6 +377,9 @@ export type UiState = {
 	// Full-window first-run onboarding is showing; transient shell notices wait.
 	firstRunOnboardingOpen: boolean;
 	setFirstRunOnboardingOpen: (open: boolean) => void;
+	// One-time project-click behavior change notice is showing; transient shell notices wait.
+	projectClickOrchestratorNoticeOpen: boolean;
+	setProjectClickOrchestratorNoticeOpen: (open: boolean) => void;
 	/** Bumped by Developer mode's Replay onboarding; the flow reopens on each change. */
 	onboardingReplayRequest: number;
 	requestOnboardingReplay: () => void;
@@ -393,6 +410,8 @@ export type UiState = {
 	// Bumps to ask the sidebar's create-project flow to open (the ⌘N fallback
 	// when no project is in scope).
 	createProjectNonce: number;
+	/** Bumped by requestCreateCloudProject; the sidebar's Add Project flow starts on Cloud. */
+	createCloudProjectNonce: number;
 	// Transient "a folder was dropped onto the app window — open the
 	// create-project flow for this path" signal, mirroring newTaskRequest: the
 	// nonce always bumps so dropping the same folder twice in a row still
@@ -428,12 +447,15 @@ export type UiState = {
 	setNewDesktopUi: (enabled: boolean) => void;
 	setPRView: (enabled: boolean) => void;
 	setModularSidebar: (enabled: boolean) => void;
+	setProjectInstructions: (enabled: boolean) => void;
 	setWindowTranslucency: (enabled: boolean) => void;
 	setTerminalCopyOnSelect: (enabled: boolean) => void;
 	setTerminalClickMode: (mode: TerminalClickMode) => void;
 	markTerminalSelectHintShown: () => void;
 	setChatSendKeyMode: (mode: ChatSendKeyMode) => void;
 	setNavigationGestures: (enabled: boolean) => void;
+	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
+	markProjectClickOrchestratorNoticeSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
 	setProjectAvatars: (enabled: boolean) => void;
 	/** True while the restart-to-update confirmation is open. */
@@ -442,6 +464,10 @@ export type UiState = {
 	moveSessionTarget: WorkspaceSession | null;
 	openMoveSession: (session: WorkspaceSession) => void;
 	closeMoveSession: () => void;
+	/** What the Leave project / Leave session confirmation is open for; null when it is closed. */
+	leaveShareTarget: LeaveShareTarget | null;
+	openLeaveShare: (target: LeaveShareTarget) => void;
+	closeLeaveShare: () => void;
 	openUpdateInstallPrompt: () => void;
 	closeUpdateInstallPrompt: () => void;
 	openGlobalSettings: (section?: GlobalSettingsSection, options?: { focusAgentId?: string; hostId?: string; harnessView?: "local" | "cloud"; startLogin?: boolean; loginAccountId?: string; startPairing?: boolean; showDiagnostics?: HarnessDiagnosticsRequest; preserveProject?: boolean; focusSetting?: string }) => void;
@@ -462,8 +488,10 @@ export type UiState = {
 	settleLoginReturn: (sessionId: string, turnId?: string) => void;
 	/** Drop the waiting chat, or only when it is this session's. */
 	clearLoginReturn: (sessionId?: string) => void;
-	/** Refresh resolvedTheme from OS without writing light/dark to storage. */
-	syncSystemTheme: () => void;
+	/** While Theme is System, shows `next` (default: the media query) without writing light/dark to storage. */
+	syncSystemTheme: (next?: Theme) => void;
+	/** While Theme is System, re-reads the appearance main applies and shows it. */
+	recheckSystemTheme: () => void;
 	toggleSidebar: () => void;
 	setInspectorOpen: (sessionId: string, isOpen: boolean) => void;
 	toggleInspector: (sessionId: string) => void;
@@ -495,6 +523,8 @@ export type UiState = {
 	setBrowserUnseen: (sessionId: string, unseen: boolean) => void;
 	setSubagentsAvailable: (sessionId: string, available: boolean) => void;
 	setArtifactsUnseen: (sessionId: string, unseen: boolean) => void;
+	setCanvasUnseen: (sessionId: string, unseen: boolean) => void;
+	setComputerUseUnseen: (sessionId: string, unseen: boolean) => void;
 	setFilesChangedOnly: (sessionId: string, changedOnly: boolean) => void;
 	setFilesSelection: (sessionId: string, selection: FilesSelection) => void;
 	/** Back to the checked-out branch and the default changes. */
@@ -524,6 +554,8 @@ export type UiState = {
 	requestChatMessageFocus: (sessionId: string, messageId: string, text: string, reviewId?: string) => void;
 	clearChatMessageFocusRequest: (nonce: number) => void;
 	requestCreateProject: () => void;
+	/** Opens Add Project on its Cloud step (Try Cloud): sign-in and the first Cloud project are part of that flow. */
+	requestCreateCloudProject: () => void;
 	requestCreateProjectFromPath: (path: string) => void;
 	requestNewShellTerminal: () => void;
 	setActiveShellTerminal: (handleId: string | null) => void;
@@ -546,11 +578,14 @@ const diagnosticsStorageKey = "ao.diagnostics";
 const splitPanesStorageKey = "ao.splitPanes";
 const prViewStorageKey = "ao.prView";
 const modularSidebarStorageKey = "ao.modularSidebar";
+const projectInstructionsStorageKey = "ao.projectInstructions";
 const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
 const terminalClickModeStorageKey = "ao.terminalClickMode";
 const terminalSelectHintShownStorageKey = "ao.terminalSelectHintShown";
 const chatSendKeyModeStorageKey = "ao.chatSendKeyMode";
 const navigationGesturesStorageKey = "ao.navigationGestures";
+export const openOrchestratorOnProjectClickStorageKey = "ao.openOrchestratorOnProjectClick";
+export const projectClickOrchestratorNoticeSeenStorageKey = "ao.projectClickOrchestratorNoticeSeen";
 const renderMathStorageKey = "ao.renderMath";
 const projectAvatarsStorageKey = "ao.projectAvatars";
 // The retired Developer Mode opt-out from the old left sidebar. Ignored, and
@@ -628,18 +663,21 @@ function inspectorState(sessions: Record<string, InspectorSessionState>, session
 	return sessions[sessionId] ?? { isOpen: false, view: "summary" };
 }
 
-/** Ensures `"summary"` is always present in the modular inspector tab list while preserving reordered positions. */
+/**
+ * The modular inspector's open tabs, deduplicated in their order, with the shown
+ * view added. Summary can be closed like any tab; a list left empty falls back
+ * to it, so the sidebar always opens on something.
+ */
 export function normalizeInspectorOpenTabs(openTabs?: InspectorView[], includeView?: InspectorView): InspectorView[] {
 	const result: InspectorView[] = [];
-	for (const tab of openTabs ?? []) {
+	// A session with no saved tabs yet starts on Summary.
+	for (const tab of openTabs ?? ["summary"]) {
 		if (!result.includes(tab)) result.push(tab);
-	}
-	if (!result.includes("summary")) {
-		result.unshift("summary");
 	}
 	if (includeView && !result.includes(includeView)) {
 		result.push(includeView);
 	}
+	if (result.length === 0) result.push("summary");
 	return result;
 }
 
@@ -717,6 +755,13 @@ function sendThemePreference(themePreference: ThemePreference): Promise<void> {
 }
 
 const initialThemePreference = readStoredThemePreference();
+// The latest theme choice made, committed or not. An opaque window sends a
+// choice to main before the store commits it, so the store alone can still say
+// System while Light or Dark is on its way.
+let requestedThemePreference: ThemePreference = initialThemePreference;
+// Bumped by each System appearance change or re-check, so an older re-check
+// that resolves late cannot overwrite a newer appearance.
+let systemThemeChange = 0;
 const initialThemeStyle = readStoredThemeStyle();
 const initialDeveloperModeValue = initialDeveloperMode();
 
@@ -737,21 +782,26 @@ export const useUiStore = create<UiState>((set, get) => ({
 	autoUpdateRemoteHosts: getLocalStorage()?.getItem(autoUpdateRemoteHostsStorageKey) === "true",
 	diagnostics: initialDiagnostics(),
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
-	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) === "true",
+	newDesktopUi: getLocalStorage()?.getItem(newDesktopUiStorageKey) !== "false",
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
 	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) === "true",
+	projectInstructions: getLocalStorage()?.getItem(projectInstructionsStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
 	terminalCopyOnSelect: initialTerminalCopyOnSelect(),
 	terminalClickMode: initialTerminalClickMode(),
 	terminalSelectHintShown: getLocalStorage()?.getItem(terminalSelectHintShownStorageKey) === "true",
 	chatSendKeyMode: initialChatSendKeyMode(),
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
+	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
+	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
 	provisioningProjectIds: new Set<string>(),
 	firstRunOnboardingOpen: false,
 	setFirstRunOnboardingOpen: (open) => set({ firstRunOnboardingOpen: open }),
+	projectClickOrchestratorNoticeOpen: false,
+	setProjectClickOrchestratorNoticeOpen: (open) => set({ projectClickOrchestratorNoticeOpen: open }),
 	onboardingReplayRequest: 0,
 	requestOnboardingReplay: () => set((state) => ({ onboardingReplayRequest: state.onboardingReplayRequest + 1 })),
 	projectCreationPending: false,
@@ -767,6 +817,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	workspaceFileOpenRequest: null,
 	chatMessageFocusRequest: null,
 	createProjectNonce: 0,
+	createCloudProjectNonce: 0,
 	folderDropRequest: null,
 	newShellTerminalNonce: 0,
 	activeShellTerminalHandleId: null,
@@ -774,11 +825,15 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setWorkbenchTab: (workbenchTab) => set({ workbenchTab }),
 	setThemePreference: (themePreference) => {
 		const request = ++themePreferenceRequest;
+		requestedThemePreference = themePreference;
 		if (get().themePreference === themePreference) {
 			// An overtaken System choice may already have reached main (the lookup
 			// on Windows and Linux, an opaque window's early reveal). Send the
 			// current mode again; main skips it when nothing changed.
 			void sendThemePreference(themePreference);
+			// This choice cancels any System update still queued, so read the
+			// appearance again to replace it.
+			if (themePreference === "system") get().recheckSystemTheme();
 			return;
 		}
 		// The transition's callbacks run later too, so each one checks that no
@@ -888,6 +943,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 		getLocalStorage()?.setItem(modularSidebarStorageKey, String(modularSidebar));
 		set({ modularSidebar });
 	},
+	setProjectInstructions: (projectInstructions) => {
+		getLocalStorage()?.setItem(projectInstructionsStorageKey, String(projectInstructions));
+		set({ projectInstructions });
+	},
 	setWindowTranslucency: (windowTranslucency) => {
 		getLocalStorage()?.setItem(windowTranslucencyStorageKey, String(windowTranslucency));
 		set({ windowTranslucency });
@@ -895,6 +954,22 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setNavigationGestures: (navigationGestures) => {
 		getLocalStorage()?.setItem(navigationGesturesStorageKey, String(navigationGestures));
 		set({ navigationGestures });
+	},
+	setOpenOrchestratorOnProjectClick: (openOrchestratorOnProjectClick) => {
+		try {
+			getLocalStorage()?.setItem(openOrchestratorOnProjectClickStorageKey, String(openOrchestratorOnProjectClick));
+		} catch {
+			// Persistence is best-effort; always apply the choice in memory so the modal can dismiss.
+		}
+		set({ openOrchestratorOnProjectClick });
+	},
+	markProjectClickOrchestratorNoticeSeen: () => {
+		try {
+			getLocalStorage()?.setItem(projectClickOrchestratorNoticeSeenStorageKey, "true");
+		} catch {
+			// Persistence is best-effort; always mark seen in memory so the modal can dismiss.
+		}
+		set({ projectClickOrchestratorNoticeSeen: true });
 	},
 	setRenderMath: (renderMath) => {
 		getLocalStorage()?.setItem(renderMathStorageKey, String(renderMath));
@@ -924,6 +999,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 	moveSessionTarget: null,
 	openMoveSession: (session) => set({ moveSessionTarget: session }),
 	closeMoveSession: () => set({ moveSessionTarget: null }),
+	leaveShareTarget: null,
+	openLeaveShare: (target) => set({ leaveShareTarget: target }),
+	closeLeaveShare: () => set({ leaveShareTarget: null }),
 	openUpdateInstallPrompt: () => set({ updateInstallPromptOpen: true }),
 	closeUpdateInstallPrompt: () => set({ updateInstallPromptOpen: false }),
 	openGlobalSettings: (section, options) => set((state) => ({
@@ -987,14 +1065,34 @@ export const useUiStore = create<UiState>((set, get) => ({
 			: {}),
 	clearLoginReturn: (sessionId) => set((state) =>
 		!state.loginReturn || (sessionId !== undefined && state.loginReturn.sessionId !== sessionId) ? {} : { loginReturn: null }),
-	syncSystemTheme: () => {
+	syncSystemTheme: (next) => {
+		if (next === undefined) {
+			// A media-query change: anything a re-check reads now is older.
+			systemThemeChange += 1;
+			next = systemTheme();
+		}
 		const { themePreference, resolvedTheme } = get();
 		if (themePreference !== "system") return;
-		const next = systemTheme();
 		if (next === resolvedTheme) return;
+		// The transition writes later; a newer appearance change or theme choice
+		// made meanwhile wins, even one that matched what the store still shows.
+		const request = themePreferenceRequest;
+		const change = systemThemeChange;
 		runThemeTransition(() => {
+			if (request !== themePreferenceRequest || change !== systemThemeChange || get().themePreference !== "system") return;
 			applyDocumentTheme(next);
 			set({ resolvedTheme: next });
+		});
+	},
+	recheckSystemTheme: () => {
+		// Skip while a Light or Dark choice is on its way: on Windows and Linux
+		// the lookup sets themeSource back to "system", over that choice.
+		if (get().themePreference !== "system" || requestedThemePreference !== "system") return;
+		const request = themePreferenceRequest;
+		const change = ++systemThemeChange;
+		void readSystemTheme().then((os) => {
+			if (request !== themePreferenceRequest || change !== systemThemeChange) return;
+			get().syncSystemTheme(os);
 		});
 	},
 	toggleSidebar: () =>
@@ -1071,11 +1169,13 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const current = inspectorState(state.inspectorSessions, sessionId);
 			const browserUnseen = view === "browser" ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
+			const canvasUnseen = view === "canvas" ? false : current.canvasUnseen;
+			const computerUseUnseen = view === "computerUse" ? false : current.computerUseUnseen;
 			const openTabs = normalizeInspectorOpenTabs(current.openTabs, view);
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen },
+					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, canvasUnseen, computerUseUnseen },
 				},
 			};
 		}),
@@ -1085,16 +1185,17 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const openTabs = normalizeInspectorOpenTabs(current.openTabs, view);
 			const browserUnseen = view === "browser" ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
+			const canvasUnseen = view === "canvas" ? false : current.canvasUnseen;
+			const computerUseUnseen = view === "computerUse" ? false : current.computerUseUnseen;
 			return {
 				inspectorSessions: {
 					...state.inspectorSessions,
-					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen },
+					[sessionId]: { ...current, view, openTabs, browserUnseen, artifactsUnseen, canvasUnseen, computerUseUnseen },
 				},
 			};
 		}),
 	closeInspectorTab: (sessionId, view) =>
 		set((state) => {
-			if (view === "summary") return state;
 			const current = inspectorState(state.inspectorSessions, sessionId);
 			const prevTabs = normalizeInspectorOpenTabs(current.openTabs);
 			const index = prevTabs.indexOf(view);
@@ -1203,7 +1304,9 @@ export const useUiStore = create<UiState>((set, get) => ({
 					[sessionId]: {
 						...current,
 						initialized: true,
-						view: "summary",
+						// A PR asked for on the way in (a hover card or chat link that
+						// switches here) stays in front; anything else starts on Summary.
+						view: current.view?.startsWith("pr:") ? current.view : "summary",
 						openTabs: normalizeInspectorOpenTabs(current.openTabs),
 						browserContentRevealed: current.browserContentRevealed ?? hasBrowserContent,
 					},
@@ -1255,6 +1358,28 @@ export const useUiStore = create<UiState>((set, get) => ({
 				inspectorSessions: {
 					...state.inspectorSessions,
 					[sessionId]: { ...current, artifactsUnseen },
+				},
+			};
+		}),
+	setCanvasUnseen: (sessionId, canvasUnseen) =>
+		set((state) => {
+			const current = inspectorState(state.inspectorSessions, sessionId);
+			if (Boolean(current.canvasUnseen) === canvasUnseen) return state;
+			return {
+				inspectorSessions: {
+					...state.inspectorSessions,
+					[sessionId]: { ...current, canvasUnseen },
+				},
+			};
+		}),
+	setComputerUseUnseen: (sessionId, computerUseUnseen) =>
+		set((state) => {
+			const current = inspectorState(state.inspectorSessions, sessionId);
+			if (Boolean(current.computerUseUnseen) === computerUseUnseen) return state;
+			return {
+				inspectorSessions: {
+					...state.inspectorSessions,
+					[sessionId]: { ...current, computerUseUnseen },
 				},
 			};
 		}),
@@ -1474,6 +1599,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			? { chatMessageFocusRequest: null }
 			: state),
 	requestCreateProject: () => set((state) => ({ createProjectNonce: state.createProjectNonce + 1 })),
+	requestCreateCloudProject: () => set((state) => ({ createCloudProjectNonce: state.createCloudProjectNonce + 1 })),
 	requestCreateProjectFromPath: (path) =>
 		set((state) => ({ folderDropRequest: { path, nonce: (state.folderDropRequest?.nonce ?? 0) + 1 } })),
 	requestNewShellTerminal: () => set((state) => ({ newShellTerminalNonce: state.newShellTerminalNonce + 1 })),

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { NativeImage } from "electron";
 import { describePanelApprovalTarget } from "../browser-approval-panel";
+import { runAppHighlight } from "./app-highlight";
 import {
   APPROVAL_DISARM_PRESS_SCRIPT,
   APPROVAL_FOCUS_SCRIPT,
@@ -46,6 +47,7 @@ import {
   parseSnapshotDelta,
   pushNavState,
   readNavState,
+  shellContents,
   stringArg,
   throwIfAborted,
 } from "./utils";
@@ -168,6 +170,9 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     await resolveProjectTemporary(sessionId);
     return agentProfileResult(sessionId);
   }
+  // Outlines part of the app window itself, never a page, so it needs no
+  // browser session.
+  if (action === "app-highlight") return runAppHighlight(shellContents(options), sessionId, args);
   const session = await ensureSessionReady(sessionId, undefined, undefined, true, signal);
   if (session.profileSwitching) {
     throw browserError(
@@ -264,7 +269,8 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
           }
           let pressGuarded = false;
           if (approvalBinding && APPROVAL_BOUND_ACTIONS.has(nativeAction)) {
-            const ref = typeof nativeArgs.ref === "string" ? nativeArgs.ref.replace(/^@/, "") : undefined;
+            const boundArg = nativeAction === "drag" ? nativeArgs.targetRef : nativeArgs.ref;
+            const ref = typeof boundArg === "string" ? boundArg.replace(/^@/, "") : undefined;
             if (
               approvalBinding.tabId !== targetEntry.tabId ||
               approvalBinding.document !== targetEntry.documentGeneration ||

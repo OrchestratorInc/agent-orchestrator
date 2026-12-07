@@ -1,0 +1,109 @@
+// @vitest-environment node
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+/**
+ * A `:has()` on an ancestor (`X:has(…) … target`) makes Chromium re-check the
+ * target under X whenever the `:has()` might change, and it finds targets by
+ * their rarest key: id, then class, then attribute name, then tag. A target
+ * that is only a tag (`div`, `button`, `svg`) or only `[data-slot]` (on nearly
+ * every shadcn element) matches most of the page, so every streamed chat row
+ * restyled the whole transcript: sending a message dropped most frames of the
+ * glide. Give such a target its own class or attribute instead.
+ */
+
+const css = readFileSync(resolve(process.cwd(), "src/renderer/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+
+/** Splits at top-level commas or combinators, ignoring those inside parentheses and brackets. */
+function splitTopLevel(text: string, at: (char: string) => boolean): string[] {
+	const parts: string[] = [];
+	let depth = 0;
+	let start = 0;
+	for (let i = 0; i < text.length; i += 1) {
+		const char = text[i]!;
+		if (char === "(" || char === "[") depth += 1;
+		else if (char === ")" || char === "]") depth -= 1;
+		else if (depth === 0 && at(char)) {
+			parts.push(text.slice(start, i));
+			start = i + 1;
+		}
+	}
+	parts.push(text.slice(start));
+	return parts.map((part) => part.trim()).filter(Boolean);
+}
+
+/** Takes the named pseudo-classes out of `text`, at any nesting depth, returning what is left and their arguments. */
+function extractPseudo(text: string, names: string[]): { rest: string; args: string[] } {
+	const args: string[] = [];
+	let rest = "";
+	let i = 0;
+	while (i < text.length) {
+		const name = names.find((candidate) => text.startsWith(`:${candidate}(`, i));
+		if (!name) {
+			rest += text[i];
+			i += 1;
+			continue;
+		}
+		const start = i + name.length + 2;
+		let depth = 1;
+		let end = start;
+		while (end < text.length && depth > 0) {
+			if (text[end] === "(") depth += 1;
+			else if (text[end] === ")") depth -= 1;
+			end += 1;
+		}
+		args.push(text.slice(start, end - 1));
+		i = end;
+	}
+	return { rest, args };
+}
+
+/** Whether a compound carries a key rarer than a tag or `data-slot`, counting each `:is()`/`:where()` branch. */
+function hasSpecificKey(compound: string): boolean {
+	const own = extractPseudo(compound, ["not", "has"]).rest;
+	const { rest: outside, args: branches } = extractPseudo(own, ["is", "where"]);
+	const keyed = (text: string) => /[.#]-?[_a-zA-Z\\]/.test(text) || /\[(?!data-slot\b)[a-zA-Z-]+/.test(text);
+	if (keyed(outside)) return true;
+	return branches.length > 0 && branches.every((branch) => splitTopLevel(branch, (char) => char === ",").every(keyed));
+}
+
+function ancestorHasTargets(): { selector: string; target: string }[] {
+	const found: { selector: string; target: string }[] = [];
+	for (const match of css.matchAll(/([^{};]+)\{/g)) {
+		const prelude = match[1]!.trim();
+		if (prelude.startsWith("@") || !prelude.includes(":has(")) continue;
+		for (const selector of splitTopLevel(prelude, (char) => char === ",")) {
+			const compounds = splitTopLevel(selector.replace(/\s*([>+~])\s*/g, "$1"), (char) => /[\s>+~]/.test(char));
+			const target = compounds.at(-1)!;
+			// The target's own `:has()` does not key it; hasSpecificKey looks past it.
+			if (!compounds.slice(0, -1).some((compound) => compound.includes(":has("))) continue;
+			found.push({ selector, target });
+		}
+	}
+	return found;
+}
+
+describe("styles.css :has() rules", () => {
+	it("finds the ancestor-:has() rules it checks", () => {
+		expect(ancestorHasTargets().length).toBeGreaterThan(10);
+	});
+
+	it("gives every element matched under an ancestor :has() a class or a rare attribute", () => {
+		const broad = ancestorHasTargets().filter(({ target }) => !hasSpecificKey(target.replace(/::?(?:before|after|marker|placeholder)$/, "")));
+		expect(broad).toEqual([]);
+	});
+
+	it("flags the shapes that restyled the whole chat", () => {
+		expect(hasSpecificKey("div")).toBe(false);
+		expect(hasSpecificKey("svg:not(.ml-auto, .open-target-icon)")).toBe(false);
+		expect(hasSpecificKey('[data-slot="session-content"]')).toBe(false);
+		expect(hasSpecificKey(':is([data-slot="dialog-header"], [data-slot="dialog-title"]):not(.dialog-section-header)')).toBe(false);
+		expect(hasSpecificKey("[data-session-content]")).toBe(true);
+		expect(hasSpecificKey(":is([data-dialog-header], [data-dialog-title]):not(.dialog-section-header)")).toBe(true);
+		expect(hasSpecificKey(".topbar-divider")).toBe(true);
+		expect(hasSpecificKey("svg:has(> path)")).toBe(false);
+		expect(hasSpecificKey("div:has(:is(.selected, :not(.hidden)))")).toBe(false);
+		expect(hasSpecificKey(":is(.a, .b):not(:is(.c, :not(.d)))")).toBe(true);
+	});
+});

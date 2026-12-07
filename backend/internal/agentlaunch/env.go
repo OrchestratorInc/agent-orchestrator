@@ -12,8 +12,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const aoBinaryName = "ao"
@@ -59,8 +57,6 @@ func RedactValues(output string, configured map[string]string) string {
 
 // RedactError hides the original error when it contains a sensitive value so
 // unwrapping and telemetry cannot expose that value; errors.Is still matches it.
-// Two facts about the original stay readable, because both are fixed values AO
-// chose and never text from the user: its error ID and its failure cause.
 func RedactError(err error, configured map[string]string) error {
 	if err == nil {
 		return nil
@@ -69,46 +65,38 @@ func RedactError(err error, configured map[string]string) error {
 	if message == err.Error() {
 		return err
 	}
-	id, _ := errid.Of(err)
-	redacted := redactedError{message: message, cause: err, id: id}
-	// Only an original with a failure cause gets a FailureCause method: a reader
-	// treats any FailureCause it finds as real, so an empty one would become the
-	// reported cause.
+	redacted := redactedError{message: message, cause: err}
+	// A failure cause is a fixed name chosen by AO, never user text, so it is
+	// copied across for spawn telemetry. Only an error that had one gets the
+	// method: callers treat any FailureCause they find as real.
 	var adapter interface{ FailureCause() string }
 	if errors.As(err, &adapter) {
-		return redactedErrorWithCause{redactedError: redacted, failureCause: adapter.FailureCause()}
+		return redactedCausedError{redactedError: redacted, failureCause: adapter.FailureCause()}
 	}
 	return redacted
 }
 
-// redactedError has no Unwrap on purpose: nothing may reach the original.
+// redactedError deliberately has no Unwrap so the original cannot be reached.
 type redactedError struct {
 	message string
 	cause   error
-	id      errid.ID
 }
 
 func (e redactedError) Error() string { return e.message }
 
 func (e redactedError) Is(target error) bool { return errors.Is(e.cause, target) }
 
-// ErrorID is the original's error ID, copied when the error was redacted. It is
-// empty when the original had none, and errid.Of then reports no ID.
-func (e redactedError) ErrorID() errid.ID { return e.id }
-
-// redactedErrorWithCause is a redactedError whose original had a failure cause.
-type redactedErrorWithCause struct {
+type redactedCausedError struct {
 	redactedError
 	failureCause string
 }
 
-func (e redactedErrorWithCause) FailureCause() string { return e.failureCause }
+func (e redactedCausedError) FailureCause() string { return e.failureCause }
 
 // PinnedPATH prepends an AO-only directory to the supplied
 // PATH. It rejects executables not named ao because their directory cannot
 // guarantee the identity of a bare ao command.
-func PinnedPATH(executable func() (string, error), getenv func(string) string, configured map[string]string, dataDir string) (_ string, err error) {
-	defer func() { err = atPlace(errid.AgentlaunchPinnedPathResolveCauses, err) }()
+func PinnedPATH(executable func() (string, error), getenv func(string) string, configured map[string]string, dataDir string) (string, error) {
 	exe, err := executable()
 	if err != nil {
 		return "", fmt.Errorf("resolve daemon executable: %w", err)

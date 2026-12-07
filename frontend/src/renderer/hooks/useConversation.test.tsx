@@ -220,6 +220,37 @@ describe("accepted conversation sends", () => {
 		await waitFor(() => expect(result.current.localEchos).toEqual([]));
 	});
 
+	it("settles an accepted send when its conversation cache is dropped, keeping unaccepted ones", async () => {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		});
+		const HookWrapper = ({ children }: { children: ReactNode }) => (
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+		);
+		const { result } = renderHook(() => useConversationCommands("ao-dropped"), { wrapper: HookWrapper });
+		const dropHistory = () => {
+			queryClient.setQueryData(conversationQueryKey("ao-dropped"), { pages: [toSnapshot({ ...WIRE, sessionId: "ao-dropped" } as never)], pageParams: [undefined] });
+			act(() => queryClient.removeQueries({ queryKey: conversationQueryKey("ao-dropped"), exact: true }));
+		};
+
+		postMock.mockResolvedValueOnce({ data: { turnId: "turn-dropped" }, error: undefined });
+		await act(async () => {
+			await result.current.send("sent before switching away");
+		});
+		await waitFor(() => expect(result.current.pendingAcceptedTurnId).toBe("turn-dropped"));
+		dropHistory();
+		await waitFor(() => expect(result.current.localEchos).toEqual([]));
+		expect(result.current.pendingAcceptedTurnId).toBeUndefined();
+
+		postMock.mockReturnValueOnce(new Promise(() => {}));
+		act(() => {
+			void result.current.send("still on the way");
+		});
+		await waitFor(() => expect(result.current.localEchos).toHaveLength(1));
+		dropHistory();
+		expect(result.current.localEchos).toMatchObject([{ text: "still on the way" }]);
+	});
+
 	it("does not queue a send to an idle agent because an older page saw its turn running", async () => {
 		postMock.mockReturnValue(new Promise(() => {}));
 		const queryClient = new QueryClient({
@@ -1118,6 +1149,21 @@ describe("useConversation snapshot mapping", () => {
 		expect(snapshot.turns[0]?.usageLimit).toEqual(usageLimit);
 	});
 
+	// A message a provider switch released from a held queue sorts below its "Switched" row.
+	it("keeps the daemon's anchor for a turn a provider switch released", () => {
+		const snapshot = toSnapshot({
+			conversationId: "conv-1", sessionId: "ao-1", mode: "chat", controller: "ready", latestSequence: 7,
+			continueTurnId: "",
+			branchedFromEarlierMessage: false, hasMoreBefore: false, nativeForkAvailableAfterSequence: 0,
+			settings: {}, messages: [], activities: [],
+			turns: [
+				{ id: "held", requestedAt: "2026-10-14T16:00:00Z", state: "completed", anchorSequence: 6.5 },
+				{ id: "sent", requestedAt: "2026-10-14T16:01:00Z", state: "completed", anchorSequence: null },
+			],
+		});
+		expect(snapshot.turns.map((turn) => turn.anchorSequence)).toEqual([6.5, undefined]);
+	});
+
 	// Absent must stay absent: a client has to tell "the provider said nothing" from
 	// "the provider said everything is fine".
 	it("leaves the new fields undefined when the daemon omits them", async () => {
@@ -1155,10 +1201,94 @@ describe("conversation branching commands", () => {
 		}
 	});
 
+	it("starts a fresh conversation read after an older daemon acknowledges the switch", async () => {
+		const post = deferred<{ data: { message: { turnId: string; duplicate: boolean } }; response: Response }>();
+		const read = deferred<{ data: typeof WIRE & { activeBranchId: string } }>();
+		postMock.mockReturnValueOnce(post.promise);
+		getMock.mockReturnValueOnce(read.promise);
+		const { result } = renderHook(() => useConversationCommands("ao-1"), { wrapper });
+		let send: ReturnType<typeof result.current.send> | undefined;
+		await act(async () => {
+			send = result.current.send({ text: "First turn", clientMessageId: "m1", providerSwitch: { targetHarness: "codex" } });
+		});
+		await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+		expect(getMock).not.toHaveBeenCalled();
+
+		let acknowledged: Awaited<ReturnType<typeof result.current.send>> | undefined;
+		await act(async () => {
+			post.resolve({ data: { message: { turnId: "turn-9", duplicate: false } }, response: new Response() });
+			acknowledged = await send;
+		});
+		expect(acknowledged?.turnId).toBe("turn-9");
+		expect(getMock).toHaveBeenCalledTimes(1);
+		expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+		await act(async () => {
+			read.resolve({ data: { ...WIRE, harness: "claude-code", activeBranchId: "newer-branch", latestSequence: 12 } });
+			await expect(acknowledged?.providerSwitchReadback).resolves.toEqual({
+				harness: "claude-code", conversationId: "conv-1", activeBranchId: "newer-branch", latestSequence: 12,
+			});
+		});
+	});
+
+	it("reads an accepted switch again after its fresh read fails", async () => {
+		postMock.mockResolvedValueOnce({ data: { message: { turnId: "turn-9", duplicate: false } }, response: new Response() });
+		getMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+		const { result } = renderHook(() => useConversationCommands("ao-1"), { wrapper });
+		let acknowledged: Awaited<ReturnType<typeof result.current.send>> | undefined;
+		await act(async () => {
+			acknowledged = await result.current.send({ text: "First turn", clientMessageId: "m1", providerSwitch: { targetHarness: "codex" } });
+		});
+		await act(async () => { await expect(acknowledged?.providerSwitchReadback).resolves.toBeUndefined(); });
+
+		getMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+		await act(async () => { await expect(acknowledged?.retryProviderSwitchReadback?.()).resolves.toBeUndefined(); });
+		getMock.mockResolvedValueOnce({ data: { ...WIRE, harness: "codex", activeBranchId: "codex-branch", latestSequence: 8 } });
+		await act(async () => {
+			await expect(acknowledged?.retryProviderSwitchReadback?.()).resolves.toEqual({
+				harness: "codex", conversationId: "conv-1", activeBranchId: "codex-branch", latestSequence: 8,
+			});
+		});
+	});
+
+	it("keeps a newer branch that lands while the fresh switch read is pending", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const stableWrapper = ({ children }: { children: ReactNode }) =>
+			<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+		const key = conversationQueryKey("ao-1");
+		const page = (harness: string, activeBranchId: string, latestSequence: number) =>
+			toSnapshot({ ...WIRE, harness, activeBranchId, latestSequence } as never);
+		queryClient.setQueryData(key, { pages: [page("claude-code", "main", 2)], pageParams: [undefined] });
+		const post = deferred<{ data: { message: { turnId: string; duplicate: boolean } }; response: Response }>();
+		const read = deferred<{ data: typeof WIRE & { activeBranchId: string } }>();
+		postMock.mockReturnValueOnce(post.promise);
+		getMock.mockReturnValueOnce(read.promise);
+		const { result } = renderHook(() => useConversationCommands("ao-1"), { wrapper: stableWrapper });
+		let acknowledged: Awaited<ReturnType<typeof result.current.send>> | undefined;
+		await act(async () => {
+			const send = result.current.send({ text: "First turn", clientMessageId: "m1", providerSwitch: { targetHarness: "codex" } });
+			post.resolve({ data: { message: { turnId: "turn-9", duplicate: false } }, response: new Response() });
+			acknowledged = await send;
+		});
+		await waitFor(() => expect(getMock).toHaveBeenCalledTimes(1));
+
+		// Another window switches back on a new branch; its read lands first.
+		const newer = page("claude-code", "branch-after-reversal", 9);
+		queryClient.setQueryData(key, { pages: [newer], pageParams: [undefined] });
+		await act(async () => {
+			read.resolve({ data: { ...WIRE, harness: "codex", activeBranchId: "codex-branch", latestSequence: 5 } });
+			await expect(acknowledged?.providerSwitchReadback).resolves.toEqual({
+				harness: "claude-code", conversationId: "conv-1", activeBranchId: "branch-after-reversal", latestSequence: 9,
+			});
+		});
+		expect(queryClient.getQueryData<{ pages: { activeBranchId?: string; harness: string }[] }>(key)?.pages[0])
+			.toMatchObject({ activeBranchId: "branch-after-reversal", harness: "claude-code" });
+	});
+
 	it("sends a message with its agent switch in one request", async () => {
 		const switched = new Headers({ "X-AO-Provider-Switched": "1" });
+		const state = { harness: "codex", conversationId: "chat-1", activeBranchId: "branch-2", latestSequence: 8 };
 		postMock
-			.mockResolvedValueOnce({ data: { status: "ok", message: { turnId: "turn-9", state: "running", duplicate: false } }, error: undefined, response: new Response() })
+			.mockResolvedValueOnce({ data: { status: "ok", message: { turnId: "turn-9", state: "running", duplicate: false }, state }, error: undefined, response: new Response() })
 			.mockResolvedValueOnce({ data: undefined, error: { code: "PROVIDER_SWITCH_busy" }, response: new Response(null, { status: 409 }) })
 			.mockResolvedValueOnce({ data: undefined, error: { code: "SESSION_NOT_FOUND" }, response: new Response(null, { status: 404, headers: switched }) });
 		const { result } = renderHook(() => useConversationCommands("ao-1"), { wrapper });
@@ -1166,7 +1296,7 @@ describe("conversation branching commands", () => {
 
 		await act(async () => {
 			await expect(result.current.send({ text: "first turn", clientMessageId: "m1", providerSwitch })).resolves
-				.toMatchObject({ turnId: "turn-9" });
+				.toMatchObject({ turnId: "turn-9", providerSwitchState: state });
 		});
 		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/provider-switch", expect.objectContaining({
 			body: expect.objectContaining({ ...providerSwitch, message: { text: "first turn", clientMessageId: "m1" } }),
@@ -1632,6 +1762,23 @@ describe("controller recovery", () => {
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["conversation", "ao-1"] });
 		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: workspaceQueryKey });
 		invalidateSpy.mockRestore();
+	});
+
+	it("restarts an agent that has already stopped by resuming it", async () => {
+		const exited = { code: "AGENT_EXITED" };
+		postMock.mockImplementation(async (path: string) => path.endsWith("/exit-agent")
+			? { data: undefined, error: exited, response: { status: 409 } }
+			: { data: {}, error: undefined, response: { status: 200 } });
+		apiErrorCodeMock.mockImplementation((error: unknown) => error === exited ? "AGENT_EXITED" : undefined);
+
+		const { result } = renderHook(() => useConversationCommands("ao-1"), { wrapper });
+		await act(async () => {
+			await result.current.restartAgent();
+		});
+
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/resume-agent", {
+			params: { path: { sessionId: "ao-1" } },
+		});
 	});
 
 	it("restores a terminated session, which the daemon refuses to resume", async () => {
@@ -2380,6 +2527,95 @@ describe("opening a local chat it has cached", () => {
 		expect(second.result.current.snapshot?.turns.map((turn) => `${turn.id}:${turn.state}`)).toEqual(["t1:completed", "t2:completed"]);
 		expect(second.result.current.snapshot?.items.map((item) => item.id)).toEqual(["m1", "r1", "m2", "r2"]);
 		second.unmount();
+	});
+
+	it("reads only the tail after a send instead of re-paging the chat", async () => {
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const turn = (id: string, state: string, second: number) => ({ id, state, requestedAt: `2026-11-16T00:00:0${second}Z` });
+		const message = (id: string, turnId: string, sequence: number, role: "user" | "assistant", text: string) =>
+			({ id, turnId, sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text, createdAt: "" });
+		const live = {
+			conversationId: "conv-1", sessionId: "ao-1", harness: "codex", mode: "chat", controller: "ready", settings: {},
+			latestSequence: 4, oldestSequence: 1, hasMoreBefore: true,
+			turns: [turn("t1", "completed", 1), turn("t2", "completed", 2)],
+			messages: [message("m1", "t1", 1, "user", "hi"), message("r1", "t1", 2, "assistant", "hello"), message("m2", "t2", 3, "user", "work"), message("r2", "t2", 4, "assistant", "done")],
+			activities: [],
+		};
+		const tail = {
+			...live, controller: "busy", afterSequence: 2, latestSequence: 5, oldestSequence: 3, hasMoreBefore: false,
+			turns: [turn("t2", "completed", 2), turn("t3", "running", 3)],
+			messages: [message("m2", "t2", 3, "user", "work"), message("r2", "t2", 4, "assistant", "done"), message("m3", "t3", 5, "user", "more")],
+		};
+		getMock.mockReset()
+			.mockResolvedValueOnce({ data: live, error: undefined })
+			.mockResolvedValueOnce({ data: tail, error: undefined })
+			.mockRejectedValue(new Error("re-paged the whole chat"));
+		postMock.mockResolvedValue({ data: { duplicate: false, state: "running", turnId: "t3" }, error: undefined });
+		const view = mount(queryClient);
+		await waitFor(() => expect(view.result.current.snapshot?.latestSequence).toBe(4));
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const commands = renderHook(() => useConversationCommands("ao-1"), {
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+
+		await act(async () => { await commands.result.current.send("more"); });
+
+		await waitFor(() => expect(view.result.current.snapshot?.items.map((item) => item.id)).toEqual(["m1", "r1", "m2", "r2", "m3"]));
+		expect(getMock).toHaveBeenCalledTimes(2);
+		expect(getMock.mock.calls[1][1]).toMatchObject({ params: { query: { afterSequence: 2, limit: 30 } } });
+		// The live page keeps its oldest rows: nothing above the view is dropped and remounted.
+		expect(view.result.current.snapshot).toMatchObject({ oldestSequence: 1, hasMoreBefore: true });
+		expect(invalidate).not.toHaveBeenCalledWith({ queryKey: conversationQueryKey("ao-1") });
+		commands.unmount();
+		view.unmount();
+	});
+
+	it("reloads the chat after a send when an older-page read overlapped its tail", async () => {
+		// The older read copied the live page before the tail merged and writes it back
+		// when it lands, so the send takes the full reload instead of trusting the tail.
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		const turn = (id: string, state: string, second: number) => ({ id, state, requestedAt: `2026-11-16T00:00:0${second}Z` });
+		const message = (id: string, turnId: string, sequence: number, role: "user" | "assistant", text: string) =>
+			({ id, turnId, sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text, createdAt: "" });
+		const live = {
+			conversationId: "conv-1", sessionId: "ao-1", harness: "codex", mode: "chat", controller: "ready", settings: {},
+			latestSequence: 6, oldestSequence: 3, hasMoreBefore: true,
+			turns: [turn("t1", "completed", 1), turn("t2", "completed", 2)],
+			messages: [message("m1", "t1", 3, "user", "hi"), message("r1", "t1", 4, "assistant", "hello"), message("m2", "t2", 5, "user", "work"), message("r2", "t2", 6, "assistant", "done")],
+			activities: [],
+		};
+		const olderPage = { ...live, latestSequence: 2, oldestSequence: 1, hasMoreBefore: false, turns: [turn("t0", "completed", 0)], messages: [message("m0", "t0", 1, "user", "old"), message("r0", "t0", 2, "assistant", "older")] };
+		const tail = { ...live, controller: "busy", afterSequence: 4, latestSequence: 7, oldestSequence: 5, hasMoreBefore: false, turns: [turn("t2", "completed", 2), turn("t3", "running", 3)], messages: [message("m2", "t2", 5, "user", "work"), message("r2", "t2", 6, "assistant", "done"), message("m3", "t3", 7, "user", "more")] };
+		const tailRead = deferred<{ data: typeof tail; error: undefined }>();
+		const olderRead = deferred<{ data: typeof olderPage; error: undefined }>();
+		getMock.mockReset().mockImplementation((_path: string, init: { params: { query: { afterSequence?: number; beforeSequence?: number } } }) => {
+			const { afterSequence, beforeSequence } = init.params.query;
+			if (afterSequence) return tailRead.promise;
+			if (beforeSequence) return olderRead.promise;
+			return Promise.resolve({ data: live, error: undefined });
+		});
+		postMock.mockResolvedValue({ data: { duplicate: false, state: "running", turnId: "t3" }, error: undefined });
+		const view = mount(queryClient);
+		await waitFor(() => expect(view.result.current.snapshot?.latestSequence).toBe(6));
+		const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+		const commands = renderHook(() => useConversationCommands("ao-1"), {
+			wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+		});
+
+		let sent: Promise<unknown> | undefined;
+		act(() => { sent = commands.result.current.send("more"); });
+		await waitFor(() => expect(getMock.mock.calls.some((call) => call[1].params.query.afterSequence)).toBe(true));
+		act(() => view.result.current.loadOlder());
+		await waitFor(() => expect(getMock.mock.calls.some((call) => call[1].params.query.beforeSequence)).toBe(true));
+		await act(async () => {
+			tailRead.resolve({ data: tail, error: undefined });
+			await sent;
+		});
+
+		await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: conversationQueryKey("ao-1") }));
+		olderRead.resolve({ data: olderPage, error: undefined });
+		commands.unmount();
+		view.unmount();
 	});
 
 	it("keeps the chat stale when it changes again before its open read lands", async () => {

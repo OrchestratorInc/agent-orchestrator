@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { UpdateOutcome } from "../../shared/update-telemetry";
 const { onTelemetry, captureRendererEvent } = vi.hoisted(() => ({

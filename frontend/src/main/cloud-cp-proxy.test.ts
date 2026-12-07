@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() } }));
@@ -229,5 +230,39 @@ describe("cloud control-plane requests while unreachable", () => {
 		const error = await proxy.request(me).then(() => null, (cause: unknown) => cause);
 		expect(error).toBeInstanceOf(TypeError);
 		expect(error).not.toBeInstanceOf(ExpectedIpcError);
+	});
+});
+
+// The free first hour's public read works signed out, and never carries the token.
+describe("public control-plane reads", () => {
+	const publicRead = { baseUrl: "https://cp.example.com", path: "/api/cloud/v1/public/free-cloud", method: "GET" };
+	const answer = () => new Response(JSON.stringify({ enabled: true, minutesTotal: 60 }), { status: 200, headers: { "content-type": "application/json" } });
+
+	it("reads the public free hour signed out, without a token", async () => {
+		tokenMock.mockResolvedValue(null);
+		const fetchImpl = vi.fn(async () => answer());
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const response = await proxy.request(publicRead);
+		expect(response.status).toBe(200);
+		expect(JSON.parse(response.body)).toEqual({ enabled: true, minutesTotal: 60 });
+		expect(fetchImpl).toHaveBeenCalledWith("https://cp.example.com/api/cloud/v1/public/free-cloud", expect.anything());
+		expect(new Headers((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("authorization")).toBeNull();
+		expect(tokenMock).not.toHaveBeenCalled();
+	});
+
+	it("does not send the token to it while signed in, nor a forged one", async () => {
+		const fetchImpl = vi.fn(async () => answer());
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		await proxy.request({ ...publicRead, headers: { Authorization: "Bearer forged" } });
+		expect(new Headers((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get("authorization")).toBeNull();
+	});
+
+	it("still needs a sign-in for anything but a GET of a public route", async () => {
+		tokenMock.mockResolvedValue(null);
+		const fetchImpl = vi.fn();
+		const proxy = createCloudCpProxy(() => "/data", { controlPlaneUrl, fetchImpl: fetchImpl as unknown as typeof fetch });
+		expect((await proxy.request({ ...publicRead, method: "POST" })).status).toBe(401);
+		expect((await proxy.request({ ...publicRead, path: "/api/cloud/v1/me" })).status).toBe(401);
+		expect(fetchImpl).not.toHaveBeenCalled();
 	});
 });
