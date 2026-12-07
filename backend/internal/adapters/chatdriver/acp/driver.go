@@ -1188,6 +1188,9 @@ func (d *Driver) initialize(
 		// its work under the child's session (see spawned_subagents.go).
 		capabilityMeta["subagents"] = true
 	}
+	if d.cfg.AnnouncedSubagents != nil && d.cfg.AnnouncedSubagents.SessionUpdates {
+		conv.legacyWire.advertiseClientCapability(sessionSubagentCapabilityID, map[string]any{})
+	}
 	init, err := conv.conn.Initialize(initCtx, acpsdk.InitializeRequest{
 		Meta: map[string]any{
 			persistenthost.ACPInitialPermissionsMetaKey: string(ports.NormalizePermissionMode(cfg.Permissions)),

@@ -8,11 +8,12 @@ import (
 
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/domain"
 	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/OrchestratorInc/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func semanticDeliveryFixture(t *testing.T) (*sqlite.Store, domain.SessionID) {
 	t.Helper()
-	s, err := sqlite.Open(t.TempDir())
+	s, err := sqlitetest.Open(t.TempDir())
 	if err != nil {
 		t.Fatalf("open sqlite store: %v", err)
 	}

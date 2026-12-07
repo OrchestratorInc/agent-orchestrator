@@ -28,6 +28,9 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 		// Subagents are announced over ACP; see subagents.go.
 		AnnouncedSubagents:   announcedSubagents(),
 		ValidateTurnSettings: validateTurnSettings,
+		// Grok lists and kills its own tasks; see background_tasks.go.
+		BackgroundTasks:    backgroundTasks,
+		StopBackgroundTask: stopBackgroundTask,
 	}, log)
 }
 

@@ -34,7 +34,15 @@ jobs:
           go-version: "1.27.4"
           cache: false
 
-      - name: CLI E2E (native)
+      # On Linux, backend-core already runs all internal/cli unit tests with -race,
+      # so only the build-tagged E2E tests need to run here. On macOS and Windows,
+      # keep the unfiltered run so OS-specific unit tests still execute natively.
+      - name: CLI E2E (native, Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: go test -tags e2e -v -run '^TestE2E_' ./internal/cli/...
+
+      - name: CLI E2E + OS unit tests (native)
+        if: matrix.os != 'ubuntu-latest'
         run: go test -tags e2e -v ./internal/cli/...
 
   # Secondary hardening tier: prove that a freshly installed binary works on a

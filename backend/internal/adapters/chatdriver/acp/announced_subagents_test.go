@@ -791,3 +791,255 @@ func TestGrokChildSurvivesALiveReconnect(t *testing.T) {
 		}
 	}
 }
+
+// The frames below follow kimchi 1.47's ACP projection (src/modes/acp/subagents.ts):
+// an Agent tool call naming no tool, subagent_update announcing the child and
+// its state on the parent's session, the directed prompt as session_message
+// frames, and a {type: "session"} link on the launch's content.
+
+func kimchiLikeLaunch(call AnnouncedCall) (AnnouncedLaunch, bool) {
+	input, _ := call.RawInput.(map[string]any)
+	prompt, ok := input["prompt"].(string)
+	if _, typed := input["subagent_type"].(string); !ok || !typed {
+		return AnnouncedLaunch{}, false
+	}
+	description, _ := input["description"].(string)
+	background, _ := input["run_in_background"].(bool)
+	return AnnouncedLaunch{ToolName: "Task", Title: description, Prompt: prompt, Foreground: !background}, true
+}
+
+func kimchiAgentCall(id, description string) acpsdk.SessionUpdate {
+	return acpsdk.StartToolCall(acpsdk.ToolCallId(id), description, acpsdk.WithStartKind(acpsdk.ToolKindThink),
+		acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress),
+		acpsdk.WithStartRawInput(map[string]any{"prompt": "Do: " + description, "description": description, "subagent_type": "general-purpose"}))
+}
+
+func kimchiUpdate(session string, update map[string]any) map[string]any {
+	return map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": session, "update": update}}
+}
+
+func kimchiAnnounced(parent, child, description string) map[string]any {
+	return kimchiUpdate(parent, map[string]any{
+		"sessionUpdate": "subagent_update", "sessionId": child, "title": description, "description": description,
+		"cwd": "/work", "additionalDirectories": []any{}, "capabilities": map[string]any{"cancel": map[string]any{}},
+		"state": map[string]any{"state": "running"},
+	})
+}
+
+func kimchiState(parent, child string, state map[string]any) map[string]any {
+	return kimchiUpdate(parent, map[string]any{"sessionUpdate": "subagent_update", "sessionId": child, "state": state})
+}
+
+func TestKimchiSubagentFilesUnderItsLaunch(t *testing.T) {
+	agent := &fakeAgent{}
+	spawn, raw := rawSpawn(agent)
+	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		parent := string(params.SessionId)
+		child := func(update acpsdk.SessionUpdate) {
+			if err := agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: "child-k", Update: update}); err != nil {
+				t.Errorf("child session/update: %v", err)
+			}
+		}
+		if err := agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: kimchiAgentCall("call_k", "Read the docs")}); err != nil {
+			t.Errorf("session/update: %v", err)
+		}
+		raw(t, kimchiAnnounced(parent, "child-k", "Read the docs"))
+		raw(t, kimchiUpdate(parent, map[string]any{
+			"sessionUpdate": "session_message", "messageId": "ksp.1", "senderSessionId": parent,
+			"recipientSessionId": "child-k", "recipientMessageId": "ksc.1",
+			"content": []any{map[string]any{"type": "text", "text": "Do: Read the docs"}},
+		}))
+		raw(t, kimchiUpdate("child-k", map[string]any{
+			"sessionUpdate": "session_message_chunk", "messageId": "ksc.1",
+			"content": map[string]any{"type": "text", "text": "Do: Read the docs"},
+		}))
+		child(acpsdk.StartToolCall("call_r", "README.md", acpsdk.WithStartKind(acpsdk.ToolKindRead),
+			acpsdk.WithStartStatus(acpsdk.ToolCallStatusInProgress)))
+		child(acpsdk.UpdateToolCall("call_r", acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusCompleted)))
+		child(acpsdk.UpdateAgentMessageText("The docs cover setup."))
+		raw(t, kimchiState(parent, "child-k", map[string]any{"state": "idle", "stopReason": "end_turn"}))
+		raw(t, kimchiUpdate(parent, map[string]any{
+			"sessionUpdate": "tool_call_update", "toolCallId": "call_k", "status": "completed",
+			"content": []any{
+				map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "The docs cover setup."}},
+				map[string]any{"type": "session", "sessionId": "child-k"},
+			},
+		}))
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	}
+	driver := New(Config{
+		Harness:            domain.HarnessKimchi,
+		Capabilities:       ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityTools: true},
+		Probe:              func(context.Context) error { return nil },
+		Launch:             func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		AnnouncedSubagents: &AnnouncedSubagents{Launch: kimchiLikeLaunch, SessionUpdates: true},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(spawn)
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+
+	startTurn(t, opened, "Read the docs with a subagent.")
+	seen := collectUntil(t, opened.Events(), func(e ports.ChatEvent) bool { return e.Kind == ports.ChatEventTurnCompleted })
+	turn := seen[len(seen)-1].ProviderTurnID
+	launchItem := conv.providerItemID("call_k")
+	detailOf := func(e ports.ChatEvent) map[string]any {
+		var detail map[string]any
+		_ = json.Unmarshal(e.Detail, &detail)
+		return detail
+	}
+	var launched, step, response, handback ports.ChatEvent
+	var runs []ports.ChatEvent
+	for _, e := range seen {
+		switch {
+		case e.ProviderItemID == launchItem && e.Kind == ports.ChatEventActivityCompleted:
+			launched = e
+		case e.Summary == "README.md" && e.Kind == ports.ChatEventActivityCompleted:
+			step = e
+		case e.Summary == announcedResponseSummary:
+			response = e
+		case e.Summary == announcedHandbackTool:
+			handback = e
+		case e.Summary == announcedRunTool:
+			runs = append(runs, e)
+		case strings.Contains(e.Text, "Do: Read the docs"):
+			t.Fatalf("the prompt handed to the child must not reach the parent's timeline: %+v", e)
+		}
+	}
+	// The launch's last update carried a session link beside the child's
+	// result; with the link the SDK cannot encode, the result would be lost.
+	if detail := detailOf(launched); launched.ActivityStatus != domain.ActivityStatusCompleted ||
+		detail["providerToolName"] != "Task" || detail["background"] != nil ||
+		!strings.Contains(string(launched.Detail), "The docs cover setup.") || strings.Contains(string(launched.Detail), "child-k") {
+		t.Fatalf("launch = %+v %s; want a completed foreground Task launch with the child's result", launched, launched.Detail)
+	}
+	for name, e := range map[string]ports.ChatEvent{"step": step, "response": response, "hand-back": handback} {
+		if detailOf(e)["parentProviderItemId"] != launchItem || e.ProviderTurnID != turn {
+			t.Fatalf("%s = %+v %v; want it under the launch, on its turn", name, e, detailOf(e))
+		}
+	}
+	input, _ := detailOf(handback)["input"].(map[string]any)
+	if handback.ActivityStatus != domain.ActivityStatusCompleted || input["message"] != "The docs cover setup." {
+		t.Fatalf("hand-back = %+v %v; want what the child said last", handback, input)
+	}
+	if len(runs) != 2 || runs[0].Kind != ports.ChatEventActivityStarted || runs[1].ActivityStatus != domain.ActivityStatusCompleted ||
+		runs[0].ProviderItemID != runs[1].ProviderItemID {
+		t.Fatalf("runs = %+v; want one run opened and completed", runs)
+	}
+}
+
+func TestKimchiSubagentStatesEndAndReopenItsRun(t *testing.T) {
+	conv := announcedTestConversation("turn-1", 8)
+	conv.announcedSubagents = &AnnouncedSubagents{Launch: kimchiLikeLaunch, SessionUpdates: true}
+	tool := newToolStateFromCall(kimchiAgentCall("call_k", "Read the docs").ToolCall)
+	conv.tools["call_k"] = tool
+	conv.noteAnnouncedLaunch(tool, "turn-1")
+	frame := func(f map[string]any) {
+		t.Helper()
+		encoded, _ := json.Marshal(f["params"])
+		if _, consumed := conv.sessionSubagentFrame(encoded); !consumed {
+			t.Fatalf("not consumed: %s", encoded)
+		}
+	}
+	report := func(e ports.ChatEvent) any {
+		var detail map[string]any
+		_ = json.Unmarshal(e.Detail, &detail)
+		input, _ := detail["input"].(map[string]any)
+		return input["message"]
+	}
+
+	// Another session's child, and a state for a child never announced, file
+	// nothing.
+	frame(kimchiAnnounced("elsewhere", "child-x", "Read the docs"))
+	frame(kimchiState("parent", "child-y", map[string]any{"state": "idle", "stopReason": "end_turn"}))
+	frame(kimchiAnnounced("parent", "child-k", "Read the docs"))
+	first := nextEvent(t, conv.events)
+	if first.Summary != announcedRunTool || first.Kind != ports.ChatEventActivityStarted {
+		t.Fatalf("announcement = %+v; want the child's run opened", first)
+	}
+	frame(kimchiState("parent", "child-k", map[string]any{"state": "requires_action"}))
+	// A directed chunk whose content is one item, not a list, is dropped too.
+	frame(kimchiUpdate("parent", map[string]any{
+		"sessionUpdate": "session_message_chunk", "content": map[string]any{"type": "text", "text": "Do: Read the docs"},
+	}))
+	// Cancelled after it started talking, it reports the cancel, not its
+	// unfinished words.
+	conv.routeAnnouncedChild(acpsdk.SessionNotification{SessionId: "child-k", Update: acpsdk.UpdateAgentMessageText("Reading the setup page")})
+	if said := nextEvent(t, conv.events); said.Summary != announcedResponseSummary {
+		t.Fatalf("child message = %+v", said)
+	}
+	frame(kimchiState("parent", "child-k", map[string]any{"state": "idle", "stopReason": "cancelled"}))
+	if ended := nextEvent(t, conv.events); ended.ProviderItemID != first.ProviderItemID || ended.ActivityStatus != domain.ActivityStatusCancelled {
+		t.Fatalf("run end = %+v; want the run stopped", ended)
+	}
+	if handback := nextEvent(t, conv.events); handback.ActivityStatus != domain.ActivityStatusCancelled || report(handback) != "The subagent was cancelled." {
+		t.Fatalf("hand-back = %+v %v", handback, report(handback))
+	}
+	if len(conv.events) != 0 {
+		t.Fatalf("unexpected event: %+v", nextEvent(t, conv.events))
+	}
+
+	// Prompted again, it runs again under the same launch, in a run of its own.
+	frame(kimchiState("parent", "child-k", map[string]any{"state": "running"}))
+	second := nextEvent(t, conv.events)
+	if second.Kind != ports.ChatEventActivityStarted || second.ProviderItemID == first.ProviderItemID {
+		t.Fatalf("second run = %+v; want a new run", second)
+	}
+	frame(kimchiState("parent", "child-k", map[string]any{
+		"state": "idle", "stopReason": "error", "error": map[string]any{"code": "subagent_aborted", "message": "Hit the turn limit."},
+	}))
+	if ended := nextEvent(t, conv.events); ended.ProviderItemID != second.ProviderItemID || ended.ActivityStatus != domain.ActivityStatusFailed {
+		t.Fatalf("second run end = %+v; want it failed", ended)
+	}
+	if handback := nextEvent(t, conv.events); handback.ActivityStatus != domain.ActivityStatusFailed || report(handback) != "Hit the turn limit." {
+		t.Fatalf("hand-back = %+v %v; want the error as the report", handback, report(handback))
+	}
+}
+
+func TestInitializeAdvertisesCapabilitiesTheSDKCannotCarry(t *testing.T) {
+	var sent strings.Builder
+	transport, writer, _ := newLegacyACPTransport(nopWriteCloser{&sent})
+	transport.advertiseClientCapability("subagents", map[string]any{})
+	request := func(method string, params any) {
+		t.Helper()
+		encoded, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+		if _, err := writer.Write(append(encoded, '\n')); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request("session/new", map[string]any{"cwd": "/work"})
+	request("initialize", acpsdk.InitializeRequest{ProtocolVersion: acpsdk.ProtocolVersionNumber, ClientCapabilities: acpsdk.ClientCapabilities{
+		Meta: map[string]any{"subagents": true}, PlanCapabilities: &acpsdk.PlanCapabilities{},
+	}})
+	request("initialize", acpsdk.InitializeRequest{ProtocolVersion: acpsdk.ProtocolVersionNumber})
+	lines := strings.Split(strings.TrimSpace(sent.String()), "\n")
+	capabilitiesOf := func(line string) map[string]any {
+		var frame struct {
+			Params struct {
+				ClientCapabilities map[string]any `json:"clientCapabilities"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal([]byte(line), &frame); err != nil {
+			t.Fatal(err)
+		}
+		return frame.Params.ClientCapabilities
+	}
+	if len(lines) != 3 || strings.Contains(lines[0], "subagents") {
+		t.Fatalf("sent = %q; want the other request untouched", lines)
+	}
+	first := capabilitiesOf(lines[1])
+	if subagents, ok := first["subagents"].(map[string]any); !ok || len(subagents) != 0 ||
+		first["_meta"].(map[string]any)["subagents"] != true || first["planCapabilities"] == nil {
+		t.Fatalf("initialize capabilities = %v; want subagents {} beside the SDK's own", first)
+	}
+	if _, again := capabilitiesOf(lines[2])["subagents"]; again {
+		t.Fatal("the capability goes on the conversation's one initialize only")
+	}
+}
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }

@@ -670,6 +670,13 @@ func (c *conversation) handleNotification(method string, params json.RawMessage)
 		if c.spawnedSubagents != nil && bytes.Contains(params, []byte("subagent_")) && c.spawnedSubagentNotification(params) {
 			return true
 		}
+		if c.announcedSubagents != nil && c.announcedSubagents.SessionUpdates && (bytes.Contains(params, []byte(sessionSubagentUpdate)) ||
+			bytes.Contains(params, []byte(sessionMessage)) || bytes.Contains(params, []byte(`"`+sessionLinkContent+`"`))) {
+			var consumed bool
+			if params, consumed = c.sessionSubagentFrame(params); consumed {
+				return true
+			}
+		}
 		var update acpsdk.SessionNotification
 		if err = json.Unmarshal(params, &update); err == nil {
 			err = update.Validate()

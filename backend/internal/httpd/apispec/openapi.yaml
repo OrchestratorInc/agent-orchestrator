@@ -31708,6 +31708,9 @@ components:
           type: string
         canonicalRepo:
           type: string
+        canonicalRepoId:
+          format: int64
+          type: integer
         config:
           $ref: '#/components/schemas/ProjectConfig'
         defaultBranch:
