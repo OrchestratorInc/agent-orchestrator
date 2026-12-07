@@ -6,13 +6,14 @@ const mounts = vi.hoisted(() => ({ count: 0 }));
 
 const renders = vi.hoisted(() => ({ values: [] as Array<{ label?: string; value?: string }> }));
 const keyboard = vi.hoisted(() => ({ visible: true }));
+const handle = vi.hoisted(() => ({ focus: vi.fn(), blur: vi.fn() }));
 
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	const TextInput = React.forwardRef((props: { accessibilityLabel?: string; value?: string }, ref) => {
 		renders.values.push({ label: props.accessibilityLabel, value: props.value });
-		React.useImperativeHandle(ref, () => ({ focus: vi.fn(), blur: vi.fn() }));
+		React.useImperativeHandle(ref, () => handle);
 		React.useEffect(() => { mounts.count++; }, []);
 		return React.createElement("TextInput", props);
 	});
@@ -42,8 +43,8 @@ let sent: BrowserCommand[];
 let typing: PageTyping;
 
 const notices: string[] = [];
-function render(focused: FocusedEditable, control: BrowserControl = "human") {
-	const element = <PageKeyboard typing={typing} focused={focused} control={control} connection={1} openRequest={0} onNotice={(text) => notices.push(text)} />;
+function render(focused: FocusedEditable, control: BrowserControl = "human", openRequest = 0) {
+	const element = <PageKeyboard typing={typing} focused={focused} control={control} connection={1} openRequest={openRequest} onNotice={(text) => notices.push(text)} />;
 	act(() => { if (screen) screen.update(element); else screen = create(element); });
 }
 const field = () => screen.root.findAll((node) => (node.type as unknown) === "TextInput")[0];
@@ -195,5 +196,26 @@ describe("PageKeyboard", () => {
 		keyboard.visible = true;
 		render({ kind: "text", value: "" });
 		expect(bar()).toHaveLength(1);
+	});
+
+	// Ronish's device test of #8942 (3/3 on Android): Back or a swipe hid the
+	// keyboard but left the hidden input focused, so tapping the page field
+	// again focused nothing new and no keyboard came back.
+	it("lets go of the input when the keyboard is hidden, so the next tap on a page field opens it again", () => {
+		setup();
+		keyboard.visible = true;
+		render({ kind: "text", value: "" }, "human", 1);
+		handle.focus.mockClear();
+		handle.blur.mockClear();
+		keyboard.visible = false;
+		render({ kind: "text", value: "" }, "human", 1);
+		expect(handle.blur).toHaveBeenCalledTimes(1);
+		render({ kind: "text", value: "" }, "human", 2);
+		expect(handle.focus).toHaveBeenCalledTimes(1);
+		// A keyboard that was never up lets go of nothing.
+		handle.blur.mockClear();
+		render({ kind: "text", value: "" }, "human", 2);
+		expect(handle.blur).not.toHaveBeenCalled();
+		keyboard.visible = true;
 	});
 });
