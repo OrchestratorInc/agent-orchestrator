@@ -39,13 +39,26 @@ func TestServeMCPOffersHTMLRenderAndPublishesThroughThePublisher(t *testing.T) {
 		string(call),
 	)
 	var list struct {
-		Result struct{ Tools []struct{ Name string } } `json:"result"`
+		Result struct {
+			Tools []struct {
+				Name, Description string
+				InputSchema       struct {
+					Properties map[string]struct{ Description string } `json:"properties"`
+				} `json:"inputSchema"`
+			}
+		} `json:"result"`
 	}
 	if err := json.Unmarshal([]byte(replies[1]), &list); err != nil {
 		t.Fatal(err)
 	}
 	if len(list.Result.Tools) != 1 || list.Result.Tools[0].Name != "html_render" {
 		t.Fatalf("tools = %+v, want html_render alone", list.Result.Tools)
+	}
+	// No tool it names is missing, and no desktop app measures the page.
+	tool := list.Result.Tools[0]
+	if strings.Contains(tool.Description, "html_preview") || strings.Contains(tool.InputSchema.Properties["height"].Description, "desktop") ||
+		!strings.Contains(tool.Description, "Call this before replying") {
+		t.Fatalf("tool = %+v", tool)
 	}
 	var result struct {
 		Result struct {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"strings"
@@ -69,7 +70,7 @@ func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "ao", Version: version}, &mcp.ServerOptions{
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
-	s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
+	s.mcp.AddTool(hostedRenderTool, s.callHTMLRender)
 	return s.serve(ctx, in, out)
 }
 
@@ -352,3 +353,21 @@ var htmlRenderTool = &mcp.Tool{
 		Title: "Render HTML", ReadOnlyHint: false, DestructiveHint: boolPtr(false), IdempotentHint: false, OpenWorldHint: boolPtr(true),
 	},
 }
+
+// hostedRenderTool is html_render as ServeRender offers it, where no desktop
+// app checks or measures a page: its description names no html_preview, and
+// height is the frame's first paint wherever the page is shown.
+var hostedRenderTool = func() *mcp.Tool {
+	tool := *htmlRenderTool
+	tool.Description = strings.Replace(tool.Description,
+		"Check with html_preview first, then call this before replying;", "Call this before replying;", 1)
+	schema := maps.Clone(htmlRenderTool.InputSchema.(map[string]any))
+	properties := maps.Clone(schema["properties"].(map[string]any))
+	properties["height"] = map[string]any{
+		"type": "integer", "minimum": 80, "maximum": 2000,
+		"description": "First-paint frame height in CSS pixels, 80-2000; defaults to 400. The frame then fits the page.",
+	}
+	schema["properties"] = properties
+	tool.InputSchema = schema
+	return &tool
+}()
