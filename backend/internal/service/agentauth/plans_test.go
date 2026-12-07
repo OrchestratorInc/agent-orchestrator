@@ -29,7 +29,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		{"mimo-code", "Log in to MiMo Code", "mimo", "Native provider chooser", "https://mimo.mi.com/docs/en-US/tokenplan/integration/mimo-code", "", ActionLogin, []string{"mimo", "auth", "login"}},
 		{"minimax-code", "Log in to MiniMax Code", "mcode", "Select Open login after MiniMax Code finishes starting", "https://agent.minimax.io/docs/cli/quick-start", "/login\r", ActionLogin, []string{"mcode"}},
 		{"memcode", "Set up memcode", "", "Configure a native endpoint and provider credentials before launching Orchestrator", "https://github.com/memcode-ai/memcode", "", ActionSetup, nil},
-		{"zcode", "Set up ZCode", "", "Install the official ZCode CLI from https://github.com/zai-org/ZCode (build steps in the repo README; official channels at https://zcode.z.ai) and configure ZCode's personal provider config (~/.zcode/v2/provider_config.json). The zcode-app-cli npm package is an unofficial community client and is not endorsed", "https://github.com/zai-org/ZCode", "", ActionSetup, nil},
+		{"zcode", "Log in to ZCode", "zcode", "Native browser flow for the Z.ai account behind the coding plan; the CLI's own --no-browser prints the login URL when the callback cannot reach this machine. Custom-provider keys stay in ZCode's personal provider config (~/.zcode/v2/provider_config.json), which AO does not edit; the zcode-app-cli npm package is an unofficial community client and is not endorsed", "https://github.com/zai-org/ZCode", "", ActionLogin, []string{"zcode", "login", "zai"}},
 		{"aider", "Set up Aider", "", "Configure provider credentials using Aider's documented environment or configuration-file options", "https://aider.chat/docs/config/api-keys.html", "", ActionSetup, nil},
 		{"copilot", "Log in to GitHub Copilot", "copilot", "Copilot opens its account picker automatically", "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli", "", ActionLogin, []string{"copilot"}},
 		{"grok", "Log in to Grok", "grok", "Native login; device-auth remains available inside the CLI", "https://docs.x.ai/build/overview", "", ActionLogin, []string{"grok", "login"}},
@@ -80,7 +80,7 @@ func TestPlansMatchAuthenticationMatrix(t *testing.T) {
 		// with no command to drive. DeepSeek Harness has no login subcommand either,
 		// but its web profile serves the Models page that writes the credential, so
 		// its setup is a terminal plan.
-		case "aider", "unreal-agent", "memcode", "zcode":
+		case "aider", "unreal-agent", "memcode":
 			wantLaunchMode = LaunchDocumentation
 		}
 		if seen[got.AgentID] {

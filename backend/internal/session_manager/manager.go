@@ -2482,6 +2482,34 @@ func (m *Manager) loadProject(ctx context.Context, projectID domain.ProjectID) (
 	return row, nil
 }
 
+// ResolveSessionReviewer returns the reviewer a session would use when its own
+// preference is empty: the project's configured reviewer, then the project's
+// default worker reviewer, then the worker-harness inheritance. It mirrors the
+// review engine's projectReviewerSelection for the project path, so a saved
+// reviewer override can be validated against the harness that will actually
+// consume it. A bot worker whose bot carries its own reviewer selection is out
+// of scope here; those resolve inside the review engine.
+func (m *Manager) ResolveSessionReviewer(ctx context.Context, id domain.SessionID) (domain.ReviewerHarness, error) {
+	rec, ok, err := m.store.GetSession(ctx, id)
+	if err != nil {
+		return "", errors.Errorf("resolve session reviewer: %w", err)
+	}
+	if !ok {
+		return "", errors.Errorf("resolve session reviewer: session %q not found", id)
+	}
+	project, err := m.loadProject(ctx, rec.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	if len(project.Config.Reviewers) > 0 {
+		return project.Config.Reviewers[0].Harness, nil
+	}
+	if harness, _ := project.Config.DefaultWorkerReviewer(); harness != "" {
+		return harness, nil
+	}
+	return project.Config.ResolveReviewerHarness(rec.Harness), nil
+}
+
 type defaultBranchRefreshTarget struct {
 	repoPath         string
 	configuredBranch string
@@ -3160,7 +3188,12 @@ func applySpawnAgentConfig(base, override ports.AgentConfig) ports.AgentConfig {
 	if override.TerminateOnPRMerge != nil {
 		base.TerminateOnPRMerge = override.TerminateOnPRMerge
 	}
-	if base.Permissions == "" {
+	// The Auto fallback is a defaulted permission, not an explicit choice.
+	// Harnesses that consume Mode (Amp, ZCode) must still see the configured
+	// mode when no permission was set at any level, so the fill only applies
+	// when no mode is configured either; an explicitly set permission (project
+	// or spawn) stays nonempty and keeps precedence over the mode.
+	if base.Permissions == "" && base.Mode == "" {
 		base.Permissions = ports.PermissionModeAuto
 	}
 	return base

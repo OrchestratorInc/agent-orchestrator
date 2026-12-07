@@ -15,6 +15,10 @@ func TestEverySupportedHarnessHasAccountSetupMethod(t *testing.T) {
 	// documented provider-key environment source for their runtime.
 	accountOnly := map[domain.AgentHarness]bool{
 		domain.HarnessAgy: true, domain.HarnessAuggie: true, domain.HarnessMiMoCode: true,
+		// ZCode: the documented key surface is its user-authored personal
+		// provider config file; its ZCODE_API_KEY env fallback is documented
+		// as an internal adapter strategy, not a user-facing config surface.
+		domain.HarnessZCode: true,
 	}
 	for _, harness := range domain.AllHarnesses {
 		methods := loginMethods(string(harness))

@@ -45,6 +45,8 @@ import grokDarkLogo from "../assets/agents/grok-dark.svg";
 import grokLightLogo from "../assets/agents/grok-light.svg";
 // NousResearch/hermes-agent: apps/desktop/assets/icon.png.
 import hermesLogo from "../assets/agents/hermes.png";
+// zai-org/ZCode: public/icon_512@2x.png (the official CLI's own app icon).
+import zcodeLogo from "../assets/agents/zcode.png";
 import kilocodeDarkLogo from "../assets/agents/kilocode-dark.svg";
 import kilocodeLightLogo from "../assets/agents/kilocode-light.svg";
 import kimiDarkLogo from "../assets/agents/kimi-dark.svg";
@@ -94,6 +96,7 @@ const LOGOS: AgentLogoSources = {
 	aider: aiderLogo,
 	grok: { light: grokLightLogo, dark: grokDarkLogo },
 	hermes: hermesLogo,
+	zcode: zcodeLogo,
 	gemini: geminiLogo,
 	droid: { light: droidLightLogo, dark: droidDarkLogo },
 	fx: { light: fxLightLogo, dark: fxDarkLogo },

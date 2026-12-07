@@ -1190,6 +1190,25 @@ func TestSpawnPermissionPrecedence(t *testing.T) {
 	}
 }
 
+// A configured Mode is an explicit restriction for the mode-consuming
+// harnesses (Amp, ZCode): the defaulted Auto permission must not mask it,
+// while an explicit permission at any level still wins over the mode.
+func TestSpawnModeNotMaskedByDefaultPermission(t *testing.T) {
+	project := domain.ProjectConfig{AgentConfig: domain.AgentConfig{Mode: "plan"}}
+	got := applySpawnAgentConfig(effectiveAgentConfig(domain.HarnessZCode, domain.KindWorker, project), domain.AgentConfig{})
+	if got.Mode != "plan" || got.Permissions != "" {
+		t.Fatalf("zcode config = %#v, want mode=plan with no defaulted permission", got)
+	}
+	got = applySpawnAgentConfig(effectiveAgentConfig(domain.HarnessZCode, domain.KindWorker, project), domain.AgentConfig{Permissions: domain.PermissionModeBypassPermissions})
+	if got.Mode != "plan" || got.Permissions != domain.PermissionModeBypassPermissions {
+		t.Fatalf("zcode config with explicit spawn permission = %#v, want permission=bypass over mode=plan", got)
+	}
+	got = applySpawnAgentConfig(effectiveAgentConfig(domain.HarnessCodex, domain.KindWorker, domain.ProjectConfig{}), domain.AgentConfig{})
+	if got.Permissions != domain.PermissionModeAuto {
+		t.Fatalf("non-mode harness default = %q, want auto", got.Permissions)
+	}
+}
+
 func TestSpawnTerminateOnPRMergePrecedence(t *testing.T) {
 	boolPtr := func(b bool) *bool { return &b }
 	for _, kind := range []domain.SessionKind{domain.KindWorker, domain.KindOrchestrator} {

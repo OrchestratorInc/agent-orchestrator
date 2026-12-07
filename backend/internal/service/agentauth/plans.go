@@ -29,7 +29,7 @@ var plans = []Plan{
 	// `mcode login` subcommand defaults to the China region.
 	terminalInputPlan("minimax-code", ActionLogin, "Log in to MiniMax Code", []string{"mcode"}, "/login\r", "Select Open login after MiniMax Code finishes starting", "https://agent.minimax.io/docs/cli/quick-start"),
 	documentationPlan("memcode", "Set up memcode", "Configure a native endpoint and provider credentials before launching Orchestrator", "https://github.com/memcode-ai/memcode"),
-	documentationPlan("zcode", "Set up ZCode", "Install the official ZCode CLI from https://github.com/zai-org/ZCode (build steps in the repo README; official channels at https://zcode.z.ai) and configure ZCode's personal provider config (~/.zcode/v2/provider_config.json). The zcode-app-cli npm package is an unofficial community client and is not endorsed", "https://github.com/zai-org/ZCode"),
+	plan("zcode", ActionLogin, "Log in to ZCode", []string{"zcode", "login", "zai"}, "Native browser flow for the Z.ai account behind the coding plan; the CLI's own --no-browser prints the login URL when the callback cannot reach this machine. Custom-provider keys stay in ZCode's personal provider config (~/.zcode/v2/provider_config.json), which AO does not edit; the zcode-app-cli npm package is an unofficial community client and is not endorsed", "https://github.com/zai-org/ZCode"),
 	documentationPlan("aider", "Set up Aider", "Configure provider credentials using Aider's documented environment or configuration-file options", "https://aider.chat/docs/config/api-keys.html"),
 	copilotLoginPlan(),
 	plan("grok", ActionLogin, "Log in to Grok", []string{"grok", "login"}, "Native login; device-auth remains available inside the CLI", "https://docs.x.ai/build/overview"),
