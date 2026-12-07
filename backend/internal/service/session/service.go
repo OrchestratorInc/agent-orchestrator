@@ -2226,7 +2226,7 @@ func toAPIError(err error) error {
 	return ownership.Preserve(original, mapSessionError(original))
 }
 
-func scmUnavailableMessage(err error) string {
+func SCMUnavailableMessage(err error) string {
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
 		return "The code host did not answer in time. Try again shortly."
@@ -2271,7 +2271,7 @@ func mapSessionError(err error) error {
 	case errors.Is(err, sessionmanager.ErrSessionMoved):
 		return apierr.Conflict("SESSION_MOVED", "This session moved to the cloud. Open it there.", nil)
 	case errors.Is(err, ErrSCMUnavailable):
-		return apierr.Unavailable("SCM_UNAVAILABLE", scmUnavailableMessage(err))
+		return apierr.Unavailable("SCM_UNAVAILABLE", SCMUnavailableMessage(err))
 	case errors.Is(err, sessionmanager.ErrNotRestorable):
 		return apierr.Conflict("SESSION_NOT_RESTORABLE", "Session is not restorable", nil)
 	case errors.Is(err, sessionmanager.ErrTerminated):
