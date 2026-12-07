@@ -11,9 +11,7 @@ import {
 	AGY_OAUTH_CLIENT_ID,
 	AGY_OAUTH_SCOPES,
 	agyLoopbackRedirect,
-	agySignInDocument,
 	buildAgyAuthorizeUrl,
-	finishAgySignIn,
 } from "../../../packages/shared/cloud/agy-sign-in";
 import { authCallbackReturnUrl, renderAuthCallbackPage } from "./auth-callback-page";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
@@ -201,9 +199,16 @@ export interface ProviderAuthCredential {
 	refreshTokenExpiresIn?: number;
 }
 
+// The control plane a flow may call, for a login it completes (agy's).
+export interface ProviderAuthCloud {
+	/** The control plane's API root, ending in /api/cloud/v1. */
+	apiBase: string;
+	token: string;
+}
+
 export interface ProviderAuthFlow {
 	provider: string;
-	authenticate(dataDir: string, signal?: AbortSignal): Promise<ProviderAuthCredential>;
+	authenticate(dataDir: string, signal?: AbortSignal, cloud?: ProviderAuthCloud): Promise<ProviderAuthCredential>;
 }
 
 const codexAuthFlow: ProviderAuthFlow = {
@@ -635,15 +640,14 @@ const githubAuthFlow: ProviderAuthFlow = {
 // Claude, the desktop runs the PKCE loopback flow itself and does not need agy
 // installed. The flow's protocol is shared with the phone
 // (packages/shared/cloud/agy-sign-in.ts). Google's token exchange also needs
-// the client's secret, which is not in this repository: it comes from
-// AO_AGY_OAUTH_CLIENT_SECRET.
-export { AGY_OAUTH_CLIENT_ID, AGY_OAUTH_SCOPES, agySignInDocument, buildAgyAuthorizeUrl };
+// the client's secret, which only the control plane holds: the desktop sends
+// it the code, and it answers with the sign-in to save.
+export { AGY_OAUTH_CLIENT_ID, AGY_OAUTH_SCOPES, buildAgyAuthorizeUrl };
 
 const agyAuthFlow: ProviderAuthFlow = {
 	provider: "agy",
-	async authenticate(_dataDir: string, signal?: AbortSignal): Promise<ProviderAuthCredential> {
-		const clientSecret = process.env.AO_AGY_OAUTH_CLIENT_SECRET?.trim();
-		if (!clientSecret) throw new AoError("AGY_SIGNIN_NOT_CONFIGURED", "Antigravity sign-in is not configured. Set AO_AGY_OAUTH_CLIENT_SECRET in your environment.");
+	async authenticate(_dataDir: string, signal?: AbortSignal, cloud?: ProviderAuthCloud): Promise<ProviderAuthCredential> {
+		if (!cloud) throw new AoError("AGY_SIGNIN_NEEDS_CLOUD", "Sign in to Orchestrator Cloud before connecting Antigravity.");
 		const codeVerifier = base64Url(crypto.randomBytes(32));
 		const codeChallenge = base64Url(crypto.createHash("sha256").update(codeVerifier).digest());
 		const state = crypto.randomBytes(32).toString("hex");
@@ -718,8 +722,23 @@ const agyAuthFlow: ProviderAuthFlow = {
 				claimed = true;
 				void (async () => {
 					try {
-						const secret = await finishAgySignIn({ code, redirectUri, codeVerifier, clientSecret }, fetch, { signal: exchange.signal });
-						// Cancelled or timed out while Google answered: the attempt
+						// The control plane exchanges the code as agy's OAuth client and
+						// reads the account; the client secret never leaves it.
+						const exchangeRes = await fetch(`${cloud.apiBase}/me/providers/agy/google-sign-in`, {
+							method: "POST",
+							redirect: "error",
+							signal: exchange.signal,
+							headers: { Authorization: `Bearer ${cloud.token}`, "Content-Type": "application/json", Accept: "application/json" },
+							// redirectUri must match the authorize request's byte for byte.
+							body: JSON.stringify({ code, codeVerifier, redirectUri }),
+						});
+						const answer = (await exchangeRes.json().catch(() => ({}))) as { secret?: unknown; message?: unknown };
+						if (!exchangeRes.ok || typeof answer.secret !== "string" || answer.secret === "") {
+							const message = typeof answer.message === "string" && answer.message !== "" ? answer.message : `Orchestrator Cloud could not complete Google sign-in (HTTP ${exchangeRes.status}).`;
+							throw new AoError("AGY_SIGNIN_EXCHANGE_FAILED", message);
+						}
+						const secret = answer.secret;
+						// Cancelled or timed out while the control plane answered: the attempt
 						// already failed, so the page must not say signed in.
 						if (finished) throw new AoError("AGY_SIGNIN_CANCELLED", "Login was cancelled.");
 						finished = true;
@@ -774,9 +793,9 @@ const flows = new Map<string, ProviderAuthFlow>([
 	[agyAuthFlow.provider, agyAuthFlow],
 ]);
 
-// Only availability crosses IPC; OAuth client configuration stays in main.
+// Only availability crosses IPC.
 export function providerAuthAvailable(provider: string): boolean {
-	return flows.has(provider) && (provider !== "agy" || Boolean(process.env.AO_AGY_OAUTH_CLIENT_SECRET?.trim()));
+	return flows.has(provider);
 }
 
 export function providerAuthFlow(provider: string): ProviderAuthFlow {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -14,19 +15,23 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
 )
 
 const (
-	maxWaitSessions            = 20
-	maxWaitSeconds             = 110
-	defaultWaitSeconds         = 50
-	sessionReadBudget          = 20_000
-	quietPollsAfterWork        = 2
-	quietPollsNeverSeenWorking = 5
+	maxWaitSessions    = 20
+	maxWaitSeconds     = 110
+	defaultWaitSeconds = 50
+	sessionReadBudget  = 20_000
 )
 
-var waitPollInterval = 2 * time.Second
+var (
+	waitPollInterval   = 2 * time.Second
+	waitStreamFallback = 10 * time.Second
+	quietAfterWork     = 2 * time.Second
+	quietNeverWorked   = 8 * time.Second
+)
 
 func sessionPath(id, rest string) string { return "sessions/" + url.PathEscape(id) + rest }
 
@@ -166,11 +171,18 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
 
-	quiet, worked := map[string]int{}, map[string]bool{}
+	recheck := waitPollInterval
+	wake := cdc.OpenSessionWakes(ctx, ids, func(ctx context.Context) (io.ReadCloser, error) {
+		return s.daemon.Stream(ctx, "events?after=latest")
+	})
+	if wake != nil {
+		recheck = waitStreamFallback
+	}
+	quietSince, worked := map[string]time.Time{}, map[string]bool{}
 	var lastRound []map[string]any
 	for {
 		round := make([]map[string]any, 0, len(ids))
-		done := true
+		done, next := true, recheck
 		for _, id := range ids {
 			var response struct {
 				Session map[string]any `json:"session"`
@@ -181,7 +193,8 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 				}
 				round = append(round, map[string]any{"id": id, "error": err.Error()})
 				if !notFound(err) {
-					quiet[id], done = 0, false
+					delete(quietSince, id)
+					done, next = false, min(next, waitPollInterval)
 				}
 				continue
 			}
@@ -209,15 +222,24 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 				}
 			}
 			if busy {
-				quiet[id], done = 0, false
+				if activity != "active" && summary["provisionState"] != "provisioning" {
+					next = min(next, waitPollInterval)
+				}
+				delete(quietSince, id)
+				done = false
 				continue
 			}
-			quiet[id]++
-			needed := quietPollsNeverSeenWorking
-			if exact || worked[id] || summary["isTerminated"] == true || summary["provisionState"] == "failed" {
-				needed = quietPollsAfterWork
+			now := time.Now()
+			if quietSince[id].IsZero() {
+				quietSince[id] = now
 			}
-			done = done && quiet[id] >= needed
+			needed := quietNeverWorked
+			if exact || worked[id] || summary["isTerminated"] == true || summary["provisionState"] == "failed" {
+				needed = quietAfterWork
+			}
+			if left := quietSince[id].Add(needed).Sub(now); left > 0 {
+				done, next = false, min(next, left)
+			}
 		}
 		if len(round) == len(ids) {
 			lastRound = round
@@ -234,7 +256,11 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 		select {
 		case <-ctx.Done():
 			return map[string]any{"timedOut": true, "sessions": lastRound}, nil
-		case <-time.After(waitPollInterval):
+		case _, open := <-wake:
+			if !open {
+				wake, recheck = nil, waitPollInterval
+			}
+		case <-time.After(next):
 		}
 	}
 }

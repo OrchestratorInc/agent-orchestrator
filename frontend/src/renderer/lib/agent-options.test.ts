@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { AGENT_OPTIONS, agentLabel } from "./agent-options";
 
 describe("AGENT_OPTIONS", () => {

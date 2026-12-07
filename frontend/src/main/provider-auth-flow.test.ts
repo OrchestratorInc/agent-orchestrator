@@ -1,10 +1,10 @@
+// @vitest-environment node
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	AGY_OAUTH_CLIENT_ID,
-	agySignInDocument,
 	buildAgyAuthorizeUrl,
 	buildClaudeAuthorizeUrl,
 	extractClaudeOAuthToken,
@@ -116,34 +116,6 @@ describe("buildAgyAuthorizeUrl", () => {
 		expect(url.searchParams.get("access_type")).toBe("offline");
 		expect(url.searchParams.get("prompt")).toBe("consent");
 		expect(url.searchParams.get("state")).toBe("STATE_xyz");
-	});
-});
-
-describe("agySignInDocument", () => {
-	const now = new Date("2026-12-03T10:00:00Z");
-
-	it("writes the sign-in agy keeps in its token file", () => {
-		const doc = JSON.parse(agySignInDocument(
-			{ access_token: "ya29.access", refresh_token: "1//refresh", expires_in: 3599, token_type: "Bearer", id_token: "ignored" },
-			"person@example.com",
-			now,
-		));
-		expect(doc).toEqual({
-			token: {
-				access_token: "ya29.access",
-				token_type: "Bearer",
-				refresh_token: "1//refresh",
-				expiry: "2026-12-03T10:59:59.000Z",
-				expires_in: 3599,
-			},
-			auth_method: "consumer",
-			id_token_email: "person@example.com",
-		});
-	});
-
-	it("refuses a response the control plane could not keep alive", () => {
-		expect(() => agySignInDocument({ access_token: "ya29.access" }, "", now)).toThrow(/refresh token/);
-		expect(() => agySignInDocument({ refresh_token: "1//refresh" }, "", now)).toThrow(/access token/);
 	});
 });
 
