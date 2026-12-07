@@ -1447,6 +1447,7 @@ function setupTabHost(
 			return {};
 		}),
 		screenshot: vi.fn(async () => ({ data: "", width: 0, height: 0, untrustedExternalContent: true as const })),
+		runRaw: vi.fn(async () => ({ output: "" })),
 		reconcileTargets: vi.fn(),
 		closeSession: vi.fn(async (sessionId: string) => {
 			activeTargets.delete(sessionId);
@@ -7950,6 +7951,27 @@ describe("hidden browser background throttling", () => {
 		await vi.waitFor(() => expect(duringCommand).toBe(false));
 		release();
 		await command;
+		expect(throttled(views[0]!)).toBe(true);
+	});
+
+	it("keeps a hidden session's page painted and at full speed while a lent raw command runs", async () => {
+		const { emit, host, invoke, runtime, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as BrowserNavState;
+		emit("browser:setBounds", { viewId, revision: 101, rect: hiddenRect, visible: false });
+		expect(throttled(views[0]!)).toBe(true);
+
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => { release = resolve; });
+		let duringCommand: boolean | undefined;
+		vi.mocked(runtime.runRaw).mockImplementationOnce(async () => {
+			duringCommand = throttled(views[0]!);
+			await gate;
+			return { output: "ok" };
+		});
+		const command = host.execute("sess-1", "__raw-args", { argv: ["screenshot"] });
+		await vi.waitFor(() => expect(duringCommand).toBe(false));
+		release();
+		await expect(command).resolves.toEqual({ output: "ok" });
 		expect(throttled(views[0]!)).toBe(true);
 	});
 

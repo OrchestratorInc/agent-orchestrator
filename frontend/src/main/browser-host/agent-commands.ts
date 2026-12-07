@@ -181,14 +181,16 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     );
   }
   if (session.hostId) await options.routeBrowserPartition?.(session.profilePartition, session.hostId);
+  let rawArgv: string[] | undefined;
   if (action === "__raw-args") {
     const argv = args.argv;
     if (!Array.isArray(argv) || !argv.every((arg) => typeof arg === "string"))
       throw browserError("INVALID_ARGUMENT", "argv must be a list of strings");
     if (!options.agentBrowserRuntime)
       throw browserError("BROWSER_AUTOMATION_UNAVAILABLE", "Browser automation runtime is unavailable");
-    return options.agentBrowserRuntime.runRaw(sessionId, argv, agentBrowserTargets(session), signal);
+    rawArgv = argv;
   }
+  const activity = rawArgv?.[0] ?? action;
   if (!session.tabs.size && action === "tabs") return agentTabsResult(session);
   // While the shown document holds a filled secret, a selector that tests
   // a value would leak it one match at a time; refuse it up front.
@@ -209,7 +211,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
   const commandId = randomUUID();
   // Set when this command's result carries the pending `retargeted` notice.
   let reportedRetarget = false;
-  setAgentBrowserActivity(session, action, true, commandId, "started");
+  setAgentBrowserActivity(session, activity, true, commandId, "started");
   // Branches return pending work (runNative, network capture setup). The
   // command stays active, and its pages unthrottled, until that settles.
   const run = async (): Promise<unknown> => {
@@ -227,6 +229,20 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
     // Set once, for this command: the agent's tab closed since its last
     // command, so it now acts on the tab in front.
     bindAgentTarget(session);
+    if (rawArgv) {
+      const argv = rawArgv;
+      return queueNativeOperation(
+        session,
+        async () => {
+          await ensureNativeActiveTab(session, signal, argv[0] === "tab");
+          const targetEntry = agentEntry(session);
+          await targetEntry.ready;
+          await keepAgentTabPainted(session, targetEntry);
+          return options.agentBrowserRuntime!.runRaw(sessionId, argv, agentBrowserTargets(session), signal);
+        },
+        signal,
+      );
+    }
     const actionTarget = (targetEntry: BrowserEntry) => {
       if (!session.agentRetargetPending) return agentActionTarget(targetEntry);
       reportedRetarget = true;
@@ -1133,7 +1149,7 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       ? filler.scrubLive(sessionId, vaultDocumentKey(shown), vaultCdp(shown), result)
       : filler.scrub(sessionId, result);
   } finally {
-    setAgentBrowserActivity(session, action, false, commandId, "finished");
+    setAgentBrowserActivity(session, activity, false, commandId, "finished");
   }
   };
 }
