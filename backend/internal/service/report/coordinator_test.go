@@ -1147,3 +1147,32 @@ func (d *coordinatorDelivery) Interrupt(_ context.Context, target domain.Session
 	d.interrupts = append(d.interrupts, target)
 	return nil
 }
+
+// A project with no orchestrator keeps its reports however long that lasts,
+// as before reports were keyed by recipient: waiting for a target is not a
+// failure, so the 24 hour expiry does not end them.
+func TestCoordinatorProjectReportsOutliveExpiryWithoutOrchestrator(t *testing.T) {
+	now := time.Date(2026, 9, 14, 11, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.add(reportAt("need", "worker", now, now, "decision"))
+	delivery := &coordinatorDelivery{}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: ProjectInbox{Sessions: store}, Delivery: delivery, Now: func() time.Time { return now }, RetryDelay: time.Second})
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(DefaultReportExpiry + time.Hour)
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if store.reports[0].DeliveryState != domain.ReportPending {
+		t.Fatalf("state after a day without an orchestrator = %s, want pending", store.reports[0].DeliveryState)
+	}
+	store.setSessions(domain.SessionRecord{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, CreatedAt: now})
+	now = now.Add(OrchestratorBusyRetry)
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := delivery.submitted(); len(got) != 1 || got[0].target != "orch" {
+		t.Fatalf("submissions = %#v, want the report delivered to the new orchestrator", got)
+	}
+}

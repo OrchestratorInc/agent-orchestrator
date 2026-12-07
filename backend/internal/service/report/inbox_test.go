@@ -368,3 +368,33 @@ func TestBotHomePiggybackWaitsWhileTheBotIsDeleted(t *testing.T) {
 		t.Fatalf("recipient = %q, %v; want the bot", r, ok)
 	}
 }
+
+// A bot home that keeps failing to start is a failure, not a wait: its batch
+// ends at the usual expiry instead of retrying forever.
+func TestBotHomeThatNeverStartsExpiresItsBatch(t *testing.T) {
+	now := time.Date(2026, 12, 7, 16, 0, 0, 0, time.UTC)
+	store := newBotInboxStore(now)
+	c := NewCoordinator(CoordinatorDeps{
+		Store: store,
+		Inbox: Inboxes{domain.ReportRecipientBot: BotInbox{Store: store, Restore: func(context.Context, domain.SessionID) error {
+			return errors.New("harness missing")
+		}}},
+		Delivery: &coordinatorDelivery{}, Now: func() time.Time { return now }, RetryDelay: time.Second,
+	})
+	home := botHome()
+	home.IsTerminated = true
+	store.setSessions(home)
+	bot := reportAt("bot", "bw1", now, now, "bot decision")
+	bot.State, bot.Recipient = domain.ReportNeedsInput, domain.BotReportRecipient("b")
+	store.add(bot)
+
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	c.starts.Wait()
+	now = now.Add(DefaultReportExpiry)
+	_, _ = c.RunDue(context.Background())
+	if store.reports[0].DeliveryState != domain.ReportFailed {
+		t.Fatalf("state = %s (%q), want failed at expiry", store.reports[0].DeliveryState, store.reports[0].LastError)
+	}
+}

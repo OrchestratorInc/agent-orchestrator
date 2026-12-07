@@ -378,13 +378,16 @@ func (c *Coordinator) deliver(ctx context.Context, recipient domain.ReportRecipi
 	}
 	if errors.Is(err, ErrTargetStopped) {
 		retry, cause := c.startTarget(ctx, recipient)
-		return c.waitForTarget(ctx, recipient, cause, retry)
+		// Still starting is waiting; a start that failed is a failure.
+		return c.waitForTarget(ctx, recipient, cause, retry, !errors.Is(cause, ErrTargetStopped))
 	}
-	if err != nil || !ok {
-		if err == nil {
-			err = errors.Errorf("%s has no session to take reports now", recipient)
-		}
-		return c.waitForTarget(ctx, recipient, err, OrchestratorBusyRetry)
+	if err != nil {
+		return c.waitForTarget(ctx, recipient, err, OrchestratorBusyRetry, true)
+	}
+	if !ok {
+		// Nobody to deliver to yet, such as a project with no orchestrator.
+		// The reports wait for one however long that takes.
+		return c.waitForTarget(ctx, recipient, errors.Errorf("%s has no session to take reports now", recipient), OrchestratorBusyRetry, false)
 	}
 	batch, err := c.claim(ctx, recipient)
 	if err != nil || len(batch.Reports) == 0 {
@@ -445,14 +448,16 @@ func (c *Coordinator) deliver(ctx context.Context, recipient domain.ReportRecipi
 // waitForTarget backs off a recipient that cannot take its batch now, such as
 // a project without a live orchestrator or a bot home that failed to start.
 // Left pending, the batch would stay the earliest due and every retry would
-// stop RunDue before any other recipient's reports. The batch keeps its
-// reports and expires like any other.
-func (c *Coordinator) waitForTarget(ctx context.Context, recipient domain.ReportRecipient, cause error, retry time.Duration) error {
+// stop RunDue before any other recipient's reports. expires is true when
+// cause is a failure, which ends the batch at the usual expiry so it is not
+// retried forever. Waiting for a target, as for an orchestrator to start,
+// never expires.
+func (c *Coordinator) waitForTarget(ctx context.Context, recipient domain.ReportRecipient, cause error, retry time.Duration, expires bool) error {
 	batch, err := c.claim(ctx, recipient)
 	if err != nil || len(batch.Reports) == 0 {
 		return err
 	}
-	if c.isExpired(batch) {
+	if expires && c.isExpired(batch) {
 		return c.fail(ctx, batch, cause)
 	}
 	retryAt := c.now().UTC().Add(retry)
