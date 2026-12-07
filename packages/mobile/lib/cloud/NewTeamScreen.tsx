@@ -42,8 +42,15 @@ export function NewTeamScreen({ orgId, requestId }: { orgId: string; requestId?:
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
 	const settled = useRef(false);
-	useEffect(() => () => {
-		if (!settled.current) dropNewTeam(requestId);
+	// Whether the page is still open: a team made after it closed goes back to
+	// the Share page, but must not pop whatever is showing now.
+	const open = useRef(true);
+	useEffect(() => {
+		open.current = true;
+		return () => {
+			open.current = false;
+			if (!settled.current) dropNewTeam(requestId);
+		};
 	}, [requestId]);
 
 	const candidates = useShareCandidates(cloud.client, orgId, query, cloud.status === "ready");
@@ -65,7 +72,7 @@ export function NewTeamScreen({ orgId, requestId }: { orgId: string; requestId?:
 			settled.current = true;
 			dropNewTeam(requestId);
 			request?.onCreated(detail.team);
-			backOr(router);
+			if (open.current) backOr(router);
 		}, (failure: unknown) => {
 			haptics.error();
 			setBusy(false);
@@ -117,7 +124,7 @@ export function NewTeamScreen({ orgId, requestId }: { orgId: string; requestId?:
 				</Section>
 
 				<Section title={TEAM_COPY.people}>
-					<PeopleSearchField value={query} onChange={setQuery} placeholder={TEAM_COPY.addPeople} loading={candidates.loading} testID="new-team-people-field" />
+					<PeopleSearchField value={query} onChange={setQuery} placeholder={TEAM_COPY.addPeople} loading={candidates.loading} editable={!busy} testID="new-team-people-field" />
 					{options.length ? (
 						<Card>
 							{options.map((option, index) => (
@@ -126,7 +133,8 @@ export function NewTeamScreen({ orgId, requestId }: { orgId: string; requestId?:
 									option={option}
 									first={index === 0}
 									onPress={() => {
-										if (option.blocked || option.recipient.kind !== "person") return;
+										// What's on its way to Cloud is already fixed: a pick now would be dropped.
+										if (busy || option.blocked || option.recipient.kind !== "person") return;
 										haptics.select();
 										const person = option.recipient;
 										setPeople((current) => (current.some((other) => recipientKey(other) === option.key) ? current : [...current, person]));

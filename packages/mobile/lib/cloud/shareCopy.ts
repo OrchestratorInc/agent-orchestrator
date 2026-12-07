@@ -37,6 +37,8 @@ export const SHARE_COPY = {
 	shareLink: "Share link",
 	shareNewLink: "Share new link",
 	newLinkHint: "Each link is shown only on the device that made it. This makes a new link with the same access; the current one keeps working until it expires.",
+	replaceTrustedHint: "A Trusted link can be shared only from the device that made it. This replaces it with a link that can write with Standard agent permissions; the current one stops working.",
+	retry: "Try again",
 	links: "Links",
 	newLinksExpire: "New links expire",
 	onThisDevice: "on this device",
@@ -66,6 +68,7 @@ export const SHARE_COPY = {
 	},
 	errors: {
 		load: "Couldn't load who has access.",
+		loadLinks: "Couldn't load link access.",
 		share: "Couldn't share",
 		change: "Couldn't change access",
 		remove: "Couldn't remove access",

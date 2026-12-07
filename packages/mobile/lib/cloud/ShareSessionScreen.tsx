@@ -117,7 +117,8 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 	);
 
 	const pick = (option: ShareOption) => {
-		if (option.blocked) return;
+		// While picks are on their way to Cloud, a new one would take their access if they came back refused.
+		if (option.blocked || sharing.sharing) return;
 		haptics.select();
 		setStaged((current) => (current.some((other) => recipientKey(other) === option.key) ? current : [...current, option.recipient]));
 		setQuery("");
@@ -125,6 +126,7 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 	};
 	/** Makes a team of the people picked, on its own page; the team then stands in for them here. */
 	const startNewTeam = () => {
+		if (sharing.sharing) return;
 		haptics.select();
 		const request = offerNewTeam(newTeamDraft(staged, query), (team) => {
 			setStaged((current) => withNewTeam(current, team));
@@ -270,7 +272,6 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 	};
 
 	const loading = sharing.accessLoading && sharing.linksLoading;
-	const loadError = sharing.accessError ?? sharing.linksError;
 	const header = <Stack.Screen options={{ title: SHARE_COPY.title }} />;
 	if (loading) return <>{header}<View style={styles.center}><Spinner size="large" /></View></>;
 
@@ -291,12 +292,12 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 				contentContainerStyle={[styles.content, Platform.OS === "android" ? { paddingTop: glassInset + space.lg } : null]}
 				testID="share-session"
 			>
-				{loadError && !sharing.access && !sharing.links.length ? (
-					<Text accessibilityRole="alert" style={styles.error}>{`${SHARE_COPY.errors.load} ${cloudErrorMessage(loadError)}`}</Text>
+				{sharing.accessError && sharing.access === undefined ? (
+					<LoadFailed text={`${SHARE_COPY.errors.load} ${cloudErrorMessage(sharing.accessError)}`} onRetry={sharing.refresh} testID="share-access-failed" />
 				) : null}
 
 				{people ? (
-					<PeopleSearchField value={query} onChange={setQuery} placeholder={SHARE_COPY.addPlaceholder} loading={candidates.loading} testID="share-people-field" />
+					<PeopleSearchField value={query} onChange={setQuery} placeholder={SHARE_COPY.addPlaceholder} loading={candidates.loading} editable={!sharing.sharing} testID="share-people-field" />
 				) : null}
 
 				{query.trim() ? (
@@ -354,7 +355,7 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 				) : null}
 				{peopleError ? <Text accessibilityRole="alert" style={[styles.error, styles.inset]}>{peopleError}</Text> : null}
 
-				{people ? (
+				{people && sharing.access !== undefined ? (
 					<Section title={SHARE_COPY.peopleWithAccess}>
 						<Card>
 							{sharing.access?.owner ? (
@@ -383,61 +384,67 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 				) : null}
 
 				<Section title={SHARE_COPY.generalAccess}>
-					<Card>
-						<View style={[styles.general, busy && styles.busy]} accessibilityState={{ busy }}>
-							<View style={styles.generalIcon}>
-								<AppSymbol name={link ? "globe" : { ios: "lock", android: "lock" }} size={16} color={t.textSecondary} />
-							</View>
-							<View style={styles.generalBody}>
-								<View style={styles.generalTop}>
-									<ShareMenu
-										label={link ? SHARE_COPY.anyone : SHARE_COPY.restricted}
-										emphasized
-										disabled={busy}
-										groups={[{ items: [
-											{ id: "restricted", title: SHARE_COPY.restricted, checked: !link },
-											{ id: "anyone", title: SHARE_COPY.anyone, checked: Boolean(link) },
-										] }]}
-										onSelect={(id) => {
-											if (id === "restricted" && link) void turnOff();
-											else if (id === "anyone" && !link) turnOn();
-										}}
-										accessibilityLabel={`General access: ${link ? SHARE_COPY.anyone : SHARE_COPY.restricted}`}
-										testID="share-general-access"
-									/>
-									{link ? (
+					{/* Until the links are read, whether anyone with a link can open it isn't known: never say Restricted then. */}
+					{!sharing.linksKnown && sharing.linksError ? (
+						<LoadFailed text={`${SHARE_COPY.errors.loadLinks} ${cloudErrorMessage(sharing.linksError)}`} onRetry={sharing.refresh} testID="share-links-failed" />
+					) : (<>
+						<Card>
+							<View style={[styles.general, busy && styles.busy]} accessibilityState={{ busy }}>
+								<View style={styles.generalIcon}>
+									<AppSymbol name={link ? "globe" : { ios: "lock", android: "lock" }} size={16} color={t.textSecondary} />
+								</View>
+								<View style={styles.generalBody}>
+									<View style={styles.generalTop}>
 										<ShareMenu
-											label={accessText(link.role, actualLinkCap(link.role, link.modeCap))}
+											label={link ? SHARE_COPY.anyone : SHARE_COPY.restricted}
+											emphasized
 											disabled={busy}
-											groups={accessMenuGroups({ role: link.role, modeCap: actualLinkCap(link.role, link.modeCap), caps: linkCaps })}
+											groups={[{ items: [
+												{ id: "restricted", title: SHARE_COPY.restricted, checked: !link },
+												{ id: "anyone", title: SHARE_COPY.anyone, checked: Boolean(link) },
+											] }]}
 											onSelect={(id) => {
-												const choice = accessChoice(id, { role: link.role, modeCap: actualLinkCap(link.role, link.modeCap) }, linkCaps);
-												if (choice && choice !== "stop") void changeLink(choice);
+												if (id === "restricted" && link) void turnOff();
+												else if (id === "anyone" && !link) turnOn();
 											}}
-											accessibilityLabel={`What the link lets people do: ${accessText(link.role, actualLinkCap(link.role, link.modeCap))}`}
-											testID="share-link-access"
+											accessibilityLabel={`General access: ${link ? SHARE_COPY.anyone : SHARE_COPY.restricted}`}
+											testID="share-general-access"
 										/>
+										{link ? (
+											<ShareMenu
+												label={accessText(link.role, actualLinkCap(link.role, link.modeCap))}
+												disabled={busy}
+												groups={accessMenuGroups({ role: link.role, modeCap: actualLinkCap(link.role, link.modeCap), caps: linkCaps })}
+												onSelect={(id) => {
+													const choice = accessChoice(id, { role: link.role, modeCap: actualLinkCap(link.role, link.modeCap) }, linkCaps);
+													if (choice && choice !== "stop") void changeLink(choice);
+												}}
+												accessibilityLabel={`What the link lets people do: ${accessText(link.role, actualLinkCap(link.role, link.modeCap))}`}
+												testID="share-link-access"
+											/>
+										) : null}
+									</View>
+									<Text style={styles.footnote}>{viaProject ? `${sentence} ${SHARE_COPY.projectLinkToo}` : sentence}</Text>
+									{link ? (
+										<Text style={styles.meta}>{[expiryText(link.expiresAt), others > 0 ? moreLinksText(others) : ""].filter(Boolean).join(" · ")}</Text>
 									) : null}
 								</View>
-								<Text style={styles.footnote}>{viaProject ? `${sentence} ${SHARE_COPY.projectLinkToo}` : sentence}</Text>
-								{link ? (
-									<Text style={styles.meta}>{[expiryText(link.expiresAt), others > 0 ? moreLinksText(others) : ""].filter(Boolean).join(" · ")}</Text>
-								) : null}
+								{busy ? <Spinner size="small" /> : null}
 							</View>
-							{busy ? <Spinner size="small" /> : null}
-						</View>
-					</Card>
-					{linkNotice ? <Text accessibilityRole={linkNotice.error ? "alert" : "text"} style={[linkNotice.error ? styles.error : styles.footnote, styles.inset]}>{linkNotice.text}</Text> : null}
-					{link ? (
-						<Button
-							title={sharing.copyMode === "ready" ? SHARE_COPY.shareLink : SHARE_COPY.shareNewLink}
-							icon="share"
-							onPress={() => void shareLink()}
-							disabled={busy}
-							style={styles.shareButton}
-						/>
-					) : null}
-					{link && sharing.copyMode !== "ready" ? <Text style={[styles.footnote, styles.inset]}>{SHARE_COPY.newLinkHint}</Text> : null}
+						</Card>
+						{linkNotice ? <Text accessibilityRole={linkNotice.error ? "alert" : "text"} style={[linkNotice.error ? styles.error : styles.footnote, styles.inset]}>{linkNotice.text}</Text> : null}
+						{link ? (
+							<Button
+								title={sharing.copyMode === "ready" ? SHARE_COPY.shareLink : SHARE_COPY.shareNewLink}
+								icon="share"
+								onPress={() => void shareLink()}
+								disabled={busy}
+								style={styles.shareButton}
+							/>
+						) : null}
+						{link && sharing.copyMode === "new" ? <Text style={[styles.footnote, styles.inset]}>{SHARE_COPY.newLinkHint}</Text> : null}
+						{link && sharing.copyMode === "replace" ? <Text style={[styles.footnote, styles.inset]}>{SHARE_COPY.replaceTrustedHint}</Text> : null}
+					</>)}
 				</Section>
 
 				<Section title={SHARE_COPY.links}>
@@ -465,6 +472,17 @@ export function ShareSessionScreen({ orgId, projectId, sessionId, sessionTitle }
 				</Section>
 			</ScrollView>
 		</>
+	);
+}
+
+/** What couldn't be read, and a way to read it again. */
+function LoadFailed({ text, onRetry, testID }: { text: string; onRetry: () => void; testID?: string }) {
+	const styles = useThemedStyles(makeStyles);
+	return (
+		<View style={[styles.inset, { gap: space.sm, alignItems: "flex-start" }]} testID={testID}>
+			<Text accessibilityRole="alert" style={styles.error}>{text}</Text>
+			<Button title={SHARE_COPY.retry} variant="ghost" icon="refresh" onPress={onRetry} />
+		</View>
 	);
 }
 

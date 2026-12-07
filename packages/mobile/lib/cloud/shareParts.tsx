@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { accountInitials } from "../AccountAvatar";
 import { AppSymbol } from "../AppSymbol";
 import { Spinner } from "../Spinner";
@@ -17,12 +17,14 @@ const AVATAR = 32;
 const makeStyles = (t: Theme) => makeShareStyles(t);
 
 /** The people field: what's typed asks Cloud who matches. */
-export function PeopleSearchField({ value, onChange, placeholder, loading, autoFocus = false, testID }: {
+export function PeopleSearchField({ value, onChange, placeholder, loading, autoFocus = false, editable = true, testID }: {
 	value: string;
 	onChange: (text: string) => void;
 	placeholder: string;
 	loading: boolean;
 	autoFocus?: boolean;
+	/** False while what was picked is on its way to Cloud. */
+	editable?: boolean;
 	testID?: string;
 }) {
 	const t = useTheme();
@@ -41,6 +43,7 @@ export function PeopleSearchField({ value, onChange, placeholder, loading, autoF
 				autoCorrect={false}
 				spellCheck={false}
 				autoFocus={autoFocus}
+				editable={editable}
 				keyboardType="email-address"
 				returnKeyType="done"
 				style={styles.input}
@@ -97,14 +100,17 @@ export function Row({ leading, title, subtitle, detail, trailing, first = false,
 	testID?: string;
 }) {
 	const styles = useThemedStyles(makeStyles);
+	// The width the subtitle line gets, which changes with the trailing control as well as the window.
+	const [room, setRoom] = useState(0);
+	const fitted = Boolean(subtitle && detail) && Platform.OS === "android";
 	return (
 		<View style={[styles.row, !first && styles.divided, dimmed && styles.dimmed]} testID={testID}>
 			{leading}
 			<View style={styles.rowText}>
 				<Text style={styles.rowTitle} numberOfLines={1}>{title}</Text>
 				{subtitle || detail ? (
-					<View style={styles.subtitleLine}>
-						{subtitle ? <ShrinkingSubtitle text={subtitle} fitted={Boolean(detail)} /> : null}
+					<View style={styles.subtitleLine} onLayout={fitted ? (event) => setRoom(Math.round(event.nativeEvent.layout.width)) : undefined}>
+						{subtitle ? <ShrinkingSubtitle text={subtitle} fitted={fitted} room={room} /> : null}
 						{detail ? <Text style={styles.rowSubtitle} numberOfLines={1}>{subtitle ? ` · ${detail}` : detail}</Text> : null}
 					</View>
 				) : null}
@@ -120,14 +126,14 @@ export function Row({ leading, title, subtitle, detail, trailing, first = false,
  * was given, so the unused part showed as a gap before the detail; narrowing
  * the text only made Android shorten it again. There, with `fitted`, it draws
  * the shortened line it measured as plain text, which fits without a second
- * "…" and takes only its own width. A new text or window width starts over.
+ * "…" and takes only its own width. A new text, or a new width for the line
+ * (a window resize, or a shorter or longer control beside the row), starts over.
  */
-function ShrinkingSubtitle({ text, fitted }: { text: string; fitted: boolean }) {
+function ShrinkingSubtitle({ text, fitted, room }: { text: string; fitted: boolean; room: number }) {
 	const styles = useThemedStyles(makeStyles);
-	const { width: windowWidth } = useWindowDimensions();
-	const [cut, setCut] = useState<{ text: string; windowWidth: number; shown: string }>();
-	const measure = fitted && Platform.OS === "android";
-	const shown = measure && cut?.text === text && cut.windowWidth === windowWidth ? cut.shown : text;
+	const [cut, setCut] = useState<{ text: string; room: number; shown: string }>();
+	const measure = fitted;
+	const shown = measure && cut?.text === text && cut.room === room ? cut.shown : text;
 	return (
 		<Text
 			style={[styles.rowSubtitle, styles.shrink]}
@@ -139,7 +145,7 @@ function ShrinkingSubtitle({ text, fitted }: { text: string; fitted: boolean }) 
 				if (!drawn || drawn === shown) return;
 				// The shortened text no longer fits: measure the whole text again.
 				if (shown !== text) setCut(undefined);
-				else if (drawn.endsWith("…")) setCut({ text, windowWidth, shown: drawn });
+				else if (drawn.endsWith("…")) setCut({ text, room, shown: drawn });
 			} : undefined}
 		>
 			{shown}
