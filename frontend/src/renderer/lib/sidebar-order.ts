@@ -100,6 +100,52 @@ export function orderGroupSessions(
  */
 export const FLAT_SESSION_ORDER_KEY = "@sidebar/flat";
 
+/** A session in the Ready to merge lane: a person's review and the merge are next. */
+export function isReadyToMerge(session: WorkspaceSession): boolean {
+	return session.kanbanColumn === "ready";
+}
+
+/** Sessions ready to merge first, the others in the order they had. */
+export function readyFirst(sessions: WorkspaceSession[]): WorkspaceSession[] {
+	const ready = sessions.filter(isReadyToMerge);
+	if (ready.length === 0 || ready.length === sessions.length) return sessions;
+	return [...ready, ...sessions.filter((session) => !isReadyToMerge(session))];
+}
+
+/**
+ * A tree's rows (depth-first, each with its depth) with every set of siblings
+ * reordered: a subtree holding a pinned session first, then one holding a
+ * session ready to merge, so a ready child lifts its parent; otherwise the
+ * order they had.
+ */
+export function readyFirstTree<T extends { session: WorkspaceSession; depth: number }>(rows: T[]): T[] {
+	type Node = { row: T; children: Node[]; pinned: boolean; ready: boolean };
+	const roots: Node[] = [];
+	const path: Node[] = [];
+	for (const row of rows) {
+		const node: Node = { row, children: [], pinned: false, ready: false };
+		path.length = Math.min(path.length, row.depth);
+		(path.at(-1)?.children ?? roots).push(node);
+		path.push(node);
+	}
+	const mark = (node: Node) => {
+		for (const child of node.children) mark(child);
+		node.pinned = isPinnedWorker(node.row.session) || node.children.some((child) => child.pinned);
+		node.ready = isReadyToMerge(node.row.session) || node.children.some((child) => child.ready);
+	};
+	roots.forEach(mark);
+	const out: T[] = [];
+	const walk = (siblings: Node[]) => {
+		const sorted = [...siblings].sort((a, b) => Number(b.pinned) - Number(a.pinned) || Number(b.ready) - Number(a.ready));
+		for (const node of sorted) {
+			out.push(node.row);
+			walk(node.children);
+		}
+	};
+	walk(roots);
+	return out;
+}
+
 export type SidebarNavSession = {
 	sessionId: string;
 	projectId: string;

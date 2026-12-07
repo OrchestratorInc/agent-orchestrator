@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
-import { buildSidebarSessionOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder, stepSessionNav } from "./sidebar-order";
+import { buildSidebarSessionOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, readyFirst, readyFirstTree, splitGroupOrder, stepSessionNav } from "./sidebar-order";
 import { sessionUiKey } from "./hosts";
 
 function row(id: string, pinnedAt?: string, kind: WorkspaceSession["kind"] = "worker"): WorkspaceSession {
@@ -121,5 +121,41 @@ describe("pinnedFirst", () => {
 
 	it("ignores pins for items that are not listed", () => {
 		expect(pinnedFirst(["a", "b"], (id) => id, ["gone"])).toEqual(["a", "b"]);
+	});
+});
+
+describe("readyFirst", () => {
+	const ready = (id: string) => ({ ...row(id), kanbanColumn: "ready" as const });
+	it("puts sessions ready to merge first and keeps the rest in their order", () => {
+		const sessions = [row("a"), ready("r1"), row("b"), ready("r2")];
+		expect(readyFirst(sessions).map((session) => session.id)).toEqual(["r1", "r2", "a", "b"]);
+		expect(readyFirst([row("a"), row("b")]).map((session) => session.id)).toEqual(["a", "b"]);
+	});
+});
+
+describe("readyFirstTree", () => {
+	const ready = (id: string) => ({ ...row(id), kanbanColumn: "ready" as const });
+	// A person's review is next on a ready session: it leads its siblings, a
+	// parent whose subtree holds one leads the parents without, and pins still
+	// lead everything.
+	it("lifts a subtree holding a ready session above its siblings, under the pins", () => {
+		const rows = [
+			{ session: row("a"), depth: 0 },
+			{ session: row("a1"), depth: 1 },
+			{ session: row("b"), depth: 0 },
+			{ session: row("b1"), depth: 1 },
+			{ session: row("b2"), depth: 1 },
+			{ session: ready("b2x"), depth: 2 },
+			{ session: row("c", "2026-06-30T03:00:00Z"), depth: 0 },
+			{ session: ready("d"), depth: 0 },
+		];
+		expect(readyFirstTree(rows).map((entry) => `${entry.session.id}@${entry.depth}`)).toEqual([
+			"c@0", "b@0", "b2@1", "b2x@2", "b1@1", "d@0", "a@0", "a1@1",
+		]);
+	});
+
+	it("keeps a tree with no ready session as it was", () => {
+		const rows = [{ session: row("a"), depth: 0 }, { session: row("a1"), depth: 1 }, { session: row("b"), depth: 0 }];
+		expect(readyFirstTree(rows)).toEqual(rows);
 	});
 });
