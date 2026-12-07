@@ -13,7 +13,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { AttachmentLightbox } from "./AttachmentLightbox";
-import { copyChatImage, saveChatImage } from "./chat-image-actions";
+import { copyChatImage } from "./chat-image-actions";
 import { useChatRemoteSession } from "./chat-image-source";
 import { formatAttachmentSize } from "./messageAttachments";
 
@@ -93,8 +93,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 
 	const save = () => {
 		setSaving(true);
-		const action = media.kind === "image" ? saveChatImage(src, fileName) : downloadMedia(src, fileName);
-		void action
+		void downloadMedia(src, fileName)
 			.catch((error: unknown) => {
 				console.error("save inline media", error);
 				showGlobalToast(t("chat.media.saveError"), undefined, "error");
@@ -176,6 +175,7 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 			) : (
 				<div className="group/media relative w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60 p-2">
 					<VideoPlayer
+						active={!expanded}
 						autoPlay={false}
 						crossOrigin={mediaCrossOrigin(src)}
 						label={media.title}

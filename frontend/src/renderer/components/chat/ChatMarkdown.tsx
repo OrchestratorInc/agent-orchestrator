@@ -712,7 +712,7 @@ function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
 		return <span className="text-muted-foreground">{alt || src}</span>;
 	}
 	return (
-		<div className="my-2 w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60 p-2">
+		<span className="my-2 block w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60 p-2">
 			<VideoPlayer
 				autoPlay={false}
 				crossOrigin={mediaCrossOrigin(resolved)}
@@ -722,7 +722,7 @@ function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
 				className="h-auto [&:fullscreen]:h-full"
 				videoClassName="max-h-[28rem] bg-black [&:fullscreen]:max-h-none"
 			/>
-		</div>
+		</span>
 	);
 }
 
