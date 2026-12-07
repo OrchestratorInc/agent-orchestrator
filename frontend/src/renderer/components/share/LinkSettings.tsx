@@ -73,7 +73,7 @@ export function LinkSettings({ scope, access, expiry, onExpiryChange, onRevoke, 
 								</div>
 								<Button
 									type="button"
-									variant="primary"
+									variant="destructive-ghost"
 									size="sm"
 									className="-my-1 aria-disabled:cursor-default aria-disabled:opacity-50"
 									aria-disabled={busy || undefined}
