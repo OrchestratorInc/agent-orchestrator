@@ -154,9 +154,16 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	const opening = wait.kind === "opening";
 	// The deadline (from the Open URL itself) and a loaded page's grace are checked by the clock.
 	useEffect(() => {
-		const wakeAt = openingWakeAt(wait);
-		if (wakeAt === null) return;
-		const timer = setTimeout(() => stepWait({ kind: "tick", now: Date.now() }), Math.max(0, wakeAt - Date.now()));
+		// A tick that changes nothing (past the deadline, still loading) re-arms
+		// for the next time ahead, the ceiling at the latest.
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const arm = () => {
+			const now = Date.now();
+			const wakeAt = openingWakeAt(waitRef.current, now);
+			if (wakeAt === null) return;
+			timer = setTimeout(() => { stepWait({ kind: "tick", now: Date.now() }); arm(); }, Math.max(0, wakeAt - now));
+		};
+		arm();
 		return () => clearTimeout(timer);
 	}, [stepWait, wait]);
 	// Debug builds measure the stream (StreamStats): a HUD line, and a log line
@@ -245,7 +252,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 				}
 				// A new connection's frame is the only one a tap may land on: the
 				// image on screen came from the last one, and the page may have moved.
-				if (next === "connecting" || next === "reconnecting") setFrameIsLive(false);
+				if (next === "connecting" || next === "reconnecting") {
+					setFrameIsLive(false);
+					stepWait({ kind: "reconnect", frames: framesReceived.current });
+				}
 				// Each new connection is timed afresh, and the last stream's image
 				// loading is not its first frame.
 				if (next === "connecting" || next === "reconnecting") {
@@ -255,7 +265,11 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 				if (next === "open") {
 					setError(undefined);
 					// A refused command leaves the stream open: say why, and keep the page up.
-					if (message) showNotice(message);
+					if (message) {
+						showNotice(message);
+						// A refused Open URL ends its wait: the notice says why, and Open URL is back.
+						stepWait({ kind: "refused" });
+					}
 				} else {
 					setError(message);
 				}
@@ -333,16 +347,20 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	useEffect(() => () => onAddress?.(undefined), [onAddress]);
 
 	// A command the stream can't carry is dropped here, so no transport has to.
-	const send = useCallback((command: BrowserCommand) => {
+	// Says whether the command went out.
+	const send = useCallback((command: BrowserCommand): boolean => {
 		if (command.type === "input") stats.current?.input(performance.now());
 		const live = client.current?.current;
-		if (live && commandSupported(live.capabilities, command)) live.send(command);
+		if (!live || !commandSupported(live.capabilities, command)) return false;
+		live.send(command);
+		return true;
 	}, []);
 	const navigate = useCallback((action: NavigateAction) => send({ type: "navigate", payload: { action } }), [send]);
 	const [prompting, setPrompting] = useState(false);
 	const openURL = useCallback((url: string) => {
-		if (blankURL) stepWait({ kind: "open", tab: page?.activeTabId || undefined, frames: framesReceived.current, now: Date.now() });
-		send({ type: "navigate", payload: { action: "open", url } });
+		// Waits only for a command that went out.
+		const sent = send({ type: "navigate", payload: { action: "open", url } });
+		if (sent && blankURL) stepWait({ kind: "open", tab: page?.activeTabId || undefined, frames: framesReceived.current, now: Date.now() });
 	}, [blankURL, page?.activeTabId, send, stepWait]);
 	const closePrompt = useCallback(() => setPrompting(false), []);
 
@@ -424,12 +442,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	const markOpacity = useSharedValue(0);
 	const interactive = status === "open" && !stale && Boolean(frameURI) && frameIsLive && !blankURL && !opening;
 	// The last frame stays up while the stream comes back, so the page doesn't blank.
-	const reconnecting = Boolean(frameURI) && !blankURL && (status === "reconnecting" || (status === "connecting" && !frameIsLive) || (status === "open" && (stale || !frameIsLive)));
+	const reconnecting = Boolean(frameURI) && !blankURL && !opening && (status === "reconnecting" || (status === "connecting" && !frameIsLive) || (status === "open" && (stale || !frameIsLive)));
 	// Reconnecting with the last stream's frame on screen: it stays visible under
 	// a loading bar instead of being covered until the new stream draws (it takes
 	// no gestures meanwhile, see frameIsLive). The socket opens before that first
 	// frame, so the bar stays through "open" too.
-	const holdingFrame = (status === "connecting" || status === "open" || status === "reconnecting") && Boolean(frameURI) && !frameIsLive && !blankURL;
+	const holdingFrame = (status === "connecting" || status === "open" || status === "reconnecting") && Boolean(frameURI) && !frameIsLive && !blankURL && !opening;
 	// Another session's page starts at its fitted size.
 	useEffect(() => {
 		zoomScale.value = 1;
@@ -548,7 +566,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 			{status === "open" && blank && !opening && !prompting ? <View style={styles.overlay}>
 				<EmptyState icon="desktop" title={`Nothing is open in the ${browserName} yet`} action={<Button title="Open URL…" icon="globe" onPress={controls.onOpenURL} />} />
 			</View> : null}
-			{status === "open" && (firstLoad || opening || (!blankURL && !frameURI)) ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
+			{opening || (status === "open" && (firstLoad || (!blankURL && !frameURI))) ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
 			{reconnecting ? <View pointerEvents="none" style={styles.reconnectingWrap}>
 				<View accessibilityLiveRegion="polite" style={styles.reconnecting}>
 					<Text style={styles.reconnectingText}>{RECONNECTING_COPY}</Text>
