@@ -2384,7 +2384,7 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 					<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 					<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
 					{descriptor?.state === "failed" ? (
-						<span className="text-xs text-destructive">{t("chat.action.status.failed")}</span>
+						<span className="activity-row-target shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
 					) : null}
 					{descriptor?.state === "cancelled" ? (
 						<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">{t("chat.action.status.cancelled")}</span>
@@ -2585,10 +2585,7 @@ function GenericActivityRow({
 				) : (
 					<Icon
 						aria-hidden="true"
-						className={cn(
-							"w-[15px] shrink-0 text-center",
-							activity.status === "failed" ? "text-destructive" : "activity-row-icon text-muted-foreground/70",
-						)}
+						className="activity-row-icon w-[15px] shrink-0 text-center text-muted-foreground/70"
 						size={14}
 					/>
 				)}
@@ -2644,11 +2641,9 @@ function GenericActivityRow({
 								? "activity-row-label text-control font-normal text-muted-foreground group-hover/activity:text-foreground"
 								: "font-medium",
 							!compactSummary &&
-								(activity.status === "failed"
-									? "text-destructive"
-									: notice
-										? "font-normal text-muted-foreground"
-										: "text-foreground"),
+								(notice
+									? "font-normal text-muted-foreground"
+									: "text-foreground"),
 						)}
 						title={compactSummary ? undefined : noticeLabel ?? label}
 						onPointerEnter={compactSummary ? (event) => {
@@ -3294,14 +3289,15 @@ function ActivityState({
 	// A spawn that failed reads in words, as its run line counts it, not as a process exit.
 	if (isSpawnFailure(activity)) return <span className="activity-row-target shrink-0 text-xs text-muted-foreground">failed</span>;
 	if (status === "failed") {
+		const nonzeroExit = isNonzeroCommandExit(activity);
 		return (
 			<span
 				className={cn(
-					"shrink-0 font-mono text-xs tabular-nums",
-					isNonzeroCommandExit(activity) ? "activity-row-target text-muted-foreground/70" : "text-destructive",
+					"activity-row-target shrink-0 text-xs",
+					nonzeroExit ? "font-mono tabular-nums text-muted-foreground/70" : "text-muted-foreground",
 				)}
 			>
-				{detail?.exitCode !== undefined ? `exit ${detail.exitCode}` : "failed"}
+				{nonzeroExit ? `exit ${detail?.exitCode}` : "failed"}
 			</span>
 		);
 	}
@@ -3659,12 +3655,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 				{step?.target ? (
 					// Laid out like a command step: verb, then what it acted on.
 					<span className="flex min-w-0 items-center gap-1 text-control font-normal">
-						<strong
-							className={cn(
-								"activity-row-label shrink-0 text-control font-normal",
-								failed ? "text-destructive" : "text-muted-foreground group-hover/activity:text-foreground",
-							)}
-						>
+						<strong className="activity-row-label shrink-0 text-control font-normal text-muted-foreground group-hover/activity:text-foreground">
 							{tool}
 						</strong>
 						{" "}
@@ -3672,10 +3663,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 					</span>
 				) : (
 					<strong
-						className={cn(
-							"activity-row-label min-w-0 truncate text-control font-normal",
-							failed ? "text-destructive" : "text-muted-foreground",
-						)}
+						className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground"
 						title={tool}
 					>
 						<span>{tool}</span>
@@ -3692,7 +3680,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 						className="size-3 shrink-0 animate-spin self-center text-muted-foreground/60"
 					/>
 				) : failed ? (
-					<span className="shrink-0 text-xs text-destructive">failed</span>
+					<span className="activity-row-target shrink-0 text-xs text-muted-foreground">failed</span>
 				) : activity.status === "recovered" ? (
 					<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">outcome unknown</span>
 				) : activity.status === "cancelled" ? (
@@ -3755,7 +3743,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 	return (
 		<div className="flex flex-col gap-2 pb-2.5">
 			{detail?.error ? (
-				<p className="border border-destructive/30 bg-background px-2.5 py-1.5 text-xs leading-relaxed text-destructive">
+				<p className="whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2 text-xs leading-relaxed text-muted-foreground">
 					{detail.error}
 				</p>
 			) : null}
@@ -3789,6 +3777,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	const reducedMotion = useReducedMotion();
 	const failed = view.state === "failed";
 	const hasBody = Boolean((failed && view.error) || view.lines?.length || view.text);
+	const hasMutedLines = Boolean(view.lines?.some((entry) => entry.tone !== "error"));
 	const stepLine = useStepLine();
 
 	return (
@@ -3802,10 +3791,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 			>
 				<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 				<strong
-					className={cn(
-						"activity-row-label min-w-0 truncate text-control font-normal",
-						failed ? "text-destructive" : "text-muted-foreground",
-					)}
+					className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground"
 					title={view.label}
 				>
 					<span>{view.label}</span>
@@ -3835,7 +3821,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 						<ActivityStepBody text>
 						<div className="flex flex-col gap-1 pb-1">
 							{failed && view.error ? (
-								<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-destructive">
+								<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
 									{view.error}
 								</p>
 							) : null}
@@ -3844,10 +3830,13 @@ function AOToolRow({ view }: { view: AOToolView }) {
 									key={`${index}:${line.text}`}
 									className={cn(
 										"whitespace-pre-wrap break-words text-xs leading-relaxed",
-										line.tone === "error" ? "text-destructive" : "text-muted-foreground",
+										line.tone === "error" ? "font-medium text-foreground" : "text-muted-foreground",
 									)}
 								>
 									{line.text}
+									{line.tone === "error" && hasMutedLines ? (
+										<span className="font-normal text-muted-foreground"> · failed</span>
+									) : null}
 								</p>
 							))}
 							{view.text ? (
