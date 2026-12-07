@@ -59,6 +59,16 @@ export type BrowserLivePaneProps = {
 	/** The page's address as it changes, or undefined while there is none to show. */
 	onAddress?(url: string | undefined): void;
 	/**
+	 * Set to what opens "Open URL…" while the browser can take an address, and
+	 * to null otherwise, so the page's own header can open it too.
+	 */
+	openURLRef?: { current: (() => void) | null };
+	/**
+	 * Whether `openURLRef` can open "Open URL…" now, each time that changes, so
+	 * the header offers it only while it works.
+	 */
+	onCanOpenURL?(canOpen: boolean): void;
+	/**
 	 * The page's own trailing header item, memoised. A screen has one right
 	 * toolbar and the pane draws it while it shows, because on iOS the
 	 * browser's controls go there too, so the page hands its item over.
@@ -74,7 +84,7 @@ export type BrowserLivePaneProps = {
 	browserName?: "desktop browser" | "agent browser";
 };
 
-export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, headerItem = null, transport, browserName = "desktop browser" }: BrowserLivePaneProps) {
+export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, openURLRef, onCanOpenURL, headerItem = null, transport, browserName = "desktop browser" }: BrowserLivePaneProps) {
 	const app = useApp();
 	const { config } = app;
 	// A supplied stream doesn't go through the paired machine, so that
@@ -352,6 +362,16 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		onSelectTab: (tabId) => send({ type: "tab", payload: { action: "select", tabId } }),
 		onCloseTab: (tabId) => send({ type: "tab", payload: { action: "close", tabId } }),
 	}), [canGoBack, canGoForward, loading, navigate, send, status, t.accent, t.bgElevated, t.textFaint, tabs]);
+	useEffect(() => {
+		if (!openURLRef) return;
+		openURLRef.current = controls.enabled ? controls.onOpenURL : null;
+		return () => { openURLRef.current = null; };
+	}, [controls, openURLRef]);
+	const canOpenURL = controls.enabled;
+	useEffect(() => {
+		onCanOpenURL?.(canOpenURL);
+	}, [canOpenURL, onCanOpenURL]);
+	useEffect(() => () => onCanOpenURL?.(false), [onCanOpenURL]);
 	// Android: a bottom toolbar. iOS: one menu in the header.
 	const toolbarShown = hasBottomToolbar();
 	const bottomBar = useMemo(() => toolbarShown ? browserToolbar(controls) : null, [controls, toolbarShown]);
@@ -525,7 +545,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 			<LoadingBar loading={(status === "open" && loading) || holdingFrame} accessibilityLabel={holdingFrame ? "Reconnecting to the browser" : "Loading page"} />
 		</View>
 		{bottomBar}
-		<OpenURLPrompt visible={prompting} onSubmit={openURL} onDismiss={closePrompt} browserName={browserName} />
+		{/* Starts on the page's own address, selected, as a browser's address bar does. */}
+		<OpenURLPrompt visible={prompting} onSubmit={openURL} onDismiss={closePrompt} defaultValue={page && !blank ? page.url : undefined} />
 		<ToastHost toast={toast} bottomOffset={toolbarShown ? toolbarClearance + space.md : undefined} />
 	</View>;
 }
