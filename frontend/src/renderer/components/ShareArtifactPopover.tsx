@@ -290,6 +290,21 @@ function shareAccessOf(links: CloudShareLinks): ShareAccessByUrl {
 const reconciledReads = new WeakSet<Promise<CloudShareLinks>>();
 
 /**
+ * How long a list that was read and reconciled is taken as is. Within it, a
+ * surface that mounts again (the composer's artifact picker, Cmd+K) neither
+ * reads the list nor has the artifact lists read again.
+ */
+const RECONCILED_FRESH_MS = 60_000;
+/** Link lists the artifact lists were read again after. */
+const reconciledLists = new WeakSet<CloudShareLinks>();
+
+/** Whether this scope's cached list was reconciled under a minute ago, with no link changed since. */
+function recentlyReconciled(scope: ShareScope): boolean {
+	const cached = shareLinksCache.get(scopeKey(scope));
+	return Boolean(cached && cached.revision === shareLinksRevision && Date.now() - cached.at < RECONCILED_FRESH_MS && reconciledLists.has(cached.links));
+}
+
+/**
  * Brings this computer's publish records up to date with the person's link
  * list, then reads the artifact list again. Records from before links were
  * kept with their URL name only the link's ID, and a link unpublished
@@ -301,26 +316,27 @@ const reconciledReads = new WeakSet<Promise<CloudShareLinks>>();
  * read. Returns who each link opens for, so a private link is not marked
  * public: the last list read, and empty until one is.
  */
-export function useReconciledShareLinks(): ShareAccessByUrl {
+export function useReconciledShareLinks(enabled = true): ShareAccessByUrl {
 	const available = useShareAvailable();
 	const { signedIn, scope } = useShareAccess();
 	const queryClient = useQueryClient();
 	const revision = useSyncExternalStore(subscribeShareLinks, () => shareLinksRevision);
 	const cached = useSyncExternalStore(subscribeShareLinks, () => shareLinksCache.get(scopeKey(scope)));
 	useEffect(() => {
-		if (!available || !signedIn) return;
+		if (!enabled || !available || !signedIn) return;
+		if (recentlyReconciled(scope)) return;
 		const read = readShareLinks(scope);
 		if (reconciledReads.has(read)) return;
 		reconciledReads.add(read);
 		read
-			.then(() => Promise.all([
+			.then((links) => Promise.all([
 				queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost() }),
 				queryClient.invalidateQueries({ queryKey: keptArtifactsQueryKey }),
 				queryClient.invalidateQueries({ queryKey: HOST_SHARE_LINKS_KEY }),
-			]))
+			]).then(() => reconciledLists.add(links)))
 			// Offline or signed out: the records stay as they are until the next list.
 			.catch(() => undefined);
-	}, [available, signedIn, scope, queryClient, revision]);
+	}, [enabled, available, signedIn, scope, queryClient, revision]);
 	return available && signedIn && cached ? shareAccessOf(cached.links) : NO_SHARE_ACCESS;
 }
 
@@ -332,14 +348,15 @@ const NO_HOST_SHARE_LINKS: readonly HostShareLink[] = [];
  * Published marks: a remote daemon has no copy of the records, so its list
  * carries no link. Read again whenever a panel changes a link.
  */
-export function useHostShareLinks(): readonly HostShareLink[] {
+export function useHostShareLinks(enabled = true): readonly HostShareLink[] {
 	const available = useShareAvailable();
 	const { baseUrl, signedIn } = useShareAccess();
 	const revision = useSyncExternalStore(subscribeShareLinks, () => shareLinksRevision);
 	const query = useQuery({
 		queryKey: [...HOST_SHARE_LINKS_KEY, baseUrl, revision],
 		queryFn: () => aoBridge.cloudShare.hostLinks(baseUrl),
-		enabled: Boolean(available) && signedIn,
+		enabled: enabled && Boolean(available) && signedIn,
+		subscribed: enabled,
 		staleTime: 60_000,
 	});
 	return available && signedIn ? query.data ?? NO_HOST_SHARE_LINKS : NO_HOST_SHARE_LINKS;

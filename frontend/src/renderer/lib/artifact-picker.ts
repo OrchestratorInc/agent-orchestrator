@@ -17,13 +17,14 @@ export type PickerArtifact = {
 export type PickerContext = { sessionId?: string; projectId?: string };
 
 /**
- * Every artifact a picker can attach, flattened from the artifact groups. A
+ * Every artifact a picker can offer, flattened from the artifact groups. A
  * bundle row stands for a directory, which cannot be one attached file, so it
- * is left out.
+ * is left out unless `includeBundles` (a picker that opens artifacts, such as
+ * the command palette, rather than attaching them).
  */
-export function pickerArtifacts(groups: readonly ArtifactGroup[], opened: ReadonlyMap<string, number>): PickerArtifact[] {
+export function pickerArtifacts(groups: readonly ArtifactGroup[], opened: ReadonlyMap<string, number>, { includeBundles = false }: { includeBundles?: boolean } = {}): PickerArtifact[] {
 	return groups.flatMap((group) => group.rows.flatMap((row): PickerArtifact[] => {
-		if (row.bundle) return [];
+		if (row.bundle && !includeBundles) return [];
 		const key = artifactKey(row);
 		const updatedAt = Date.parse(row.updatedAt) || 0;
 		return [{

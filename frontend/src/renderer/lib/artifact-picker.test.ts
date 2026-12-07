@@ -51,7 +51,11 @@ describe("pickerArtifacts", () => {
 		expect(items.find((item) => item.shared)?.groupName).toBe("Design team");
 	});
 
-	it("carries the last open by key", () => {
+	it("lists bundles only when asked, for a picker that opens rather than attaches", () => {
+		expect(pickerArtifacts(groups, new Map(), { includeBundles: true }).map((item) => item.row.name)).toContain("site");
+	});
+
+		it("carries the last open by key", () => {
 		const key = artifactKey(groups[1]!.rows[0]!);
 		const items = pickerArtifacts(groups, new Map([[key, 42]]));
 		expect(items.find((item) => item.key === key)?.openedAt).toBe(42);

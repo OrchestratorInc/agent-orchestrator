@@ -67,7 +67,8 @@ import { useDictation } from "./useDictation";
 import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerMenuRow } from "./TurnSettingsBar";
-import { ArtifactMenuEntry, type ArtifactFileReader } from "./ComposerArtifactEntry";
+import { ArtifactMenuEntry, ArtifactMenuLoading, type ArtifactFileReader } from "./ComposerArtifactEntry";
+import { LazyChunkBoundary } from "../LazyChunkBoundary";
 import type { ArtifactRow } from "../../lib/artifacts";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
@@ -749,7 +750,11 @@ export const ChatComposer = memo(function ChatComposer({
 	const [artifactReadError, setArtifactReadError] = useState<string | null>(null);
 	const artifactSessionId = assetSessionId ?? draftSessionId;
 	// Reads of picked artifacts a send waits for, and the draft they were picked for.
-	const pendingArtifactReads = useRef(new Set<Promise<void>>());
+	// Each resolves true once its files are attached, false when one could not be read.
+	const pendingArtifactReads = useRef(new Set<Promise<boolean>>());
+	// Reads that landed while React Activity hid this composer (another session
+	// shown): attached when it shows again, never by a composer that is gone.
+	const deferredArtifactFiles = useRef<{ owner: string; files: File[] }[]>([]);
 	const artifactOwnerKey = useRef("");
 	artifactOwnerKey.current = `${artifactSessionId ?? ""}\n${editingQueuedTurnId ?? ""}`;
 	// The composer's current attachFiles (a hoisted declaration below), so a read that lands later uses it.
@@ -758,6 +763,9 @@ export const ChatComposer = memo(function ChatComposer({
 	const composerMounted = useRef(true);
 	useEffect(() => {
 		composerMounted.current = true;
+		for (const entry of deferredArtifactFiles.current.splice(0)) {
+			if (entry.owner === artifactOwnerKey.current) void attachFilesRef.current(entry.files);
+		}
 		return () => {
 			composerMounted.current = false;
 		};
@@ -2191,7 +2199,9 @@ export const ChatComposer = memo(function ChatComposer({
 
 		const textPastes = [...pendingTextPastes.current];
 		// Artifacts still being read attach first, then settle with the other files.
-		await Promise.all([...pendingArtifactReads.current]);
+		// One that could not be read stops the send and keeps the draft, as a file
+		// that fails to stage does; its error says which.
+		if ((await Promise.all([...pendingArtifactReads.current])).includes(false)) return;
 		await fileAttachments.toSettledPayload();
 		// A replacement hook can still have staging work owned by the old surface.
 		if (fileAttachments.hasPendingReads()) return;
@@ -2810,7 +2820,6 @@ export const ChatComposer = memo(function ChatComposer({
 		return canAttach && !attachBlocked && (takesNextFiles || !submitInFlight.current);
 	}
 
-	/** Reads picked artifacts and attaches them as files; one that can't be read says why and the rest still attach. */
 	/**
 	 * Reads picked artifacts and attaches them as files; one that can't be read
 	 * says why and the rest still attach. A send waits for the reads
@@ -2825,19 +2834,25 @@ export const ChatComposer = memo(function ChatComposer({
 		setArtifactReads((count) => count + rows.length);
 		const owner = artifactOwnerKey.current;
 		const landed = Promise.allSettled(rows.map((row) => read(row))).then(async (results) => {
-			if (!composerMounted.current) return;
+			// Settled whatever happens next, so "Adding artifacts" never stays up.
 			setArtifactReads((count) => Math.max(0, count - rows.length));
-			if (artifactOwnerKey.current !== owner) return;
+			if (artifactOwnerKey.current !== owner) return true;
 			const files = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
 			const failed = results.findIndex((result) => result.status === "rejected");
+			if (!composerMounted.current) {
+				// Hidden by Activity, not gone: attach once it shows again.
+				if (files.length > 0) deferredArtifactFiles.current.push({ owner, files });
+				return failed < 0;
+			}
 			// The composer's current attach, not this render's: its hook may have been replaced meanwhile.
-			// It clears the read error as it starts, so a failure in this batch is set after it.
-			const attached = files.length > 0 ? attachFilesRef.current(files) : undefined;
+			const attaching = files.length > 0 ? attachFilesRef.current(files) : undefined;
+			// After the attach, which clears earlier errors, so this batch's own failure stays shown.
 			if (failed >= 0) {
 				const reason = (results[failed] as PromiseRejectedResult).reason;
 				setArtifactReadError(t("artifactPicker.readFailed", { name: rows[failed]?.name ?? "", error: reason instanceof Error ? reason.message : String(reason) }));
 			}
-			await attached;
+			await attaching;
+			return failed < 0;
 		});
 		pendingArtifactReads.current.add(landed);
 		void landed.finally(() => pendingArtifactReads.current.delete(landed));
@@ -3301,6 +3316,7 @@ export const ChatComposer = memo(function ChatComposer({
 									}}
 								/>
 								{artifactPicker && artifactBrowseOpen ? (
+									<LazyChunkBoundary>
 									<Suspense fallback={null}>
 									<ArtifactBrowseDialog
 										open={artifactBrowseOpen}
@@ -3311,6 +3327,7 @@ export const ChatComposer = memo(function ChatComposer({
 										onAdd={attachArtifacts}
 									/>
 									</Suspense>
+									</LazyChunkBoundary>
 								) : null}
 								{addMenuItems || artifactPicker ? (
 									<OptionMenu
@@ -3352,7 +3369,8 @@ export const ChatComposer = memo(function ChatComposer({
 											}}
 										>
 											{artifactPicker && addMenuView === "artifacts" ? (
-												<Suspense fallback={null}>
+												<LazyChunkBoundary>
+												<Suspense fallback={<ArtifactMenuLoading onBack={() => setAddMenuView("root")} />}>
 												<ArtifactMenuPanel
 													sessionId={artifactSessionId}
 													projectId={artifactProjectId}
@@ -3365,6 +3383,7 @@ export const ChatComposer = memo(function ChatComposer({
 													onBack={() => setAddMenuView("root")}
 												/>
 												</Suspense>
+												</LazyChunkBoundary>
 											) : (
 												<>
 													<OptionMenuLabel>Add</OptionMenuLabel>

@@ -7,6 +7,7 @@ import { recordArtifactOpened } from "../../lib/opened-artifacts";
 import { artifactKey } from "../../lib/artifacts";
 import { OptionMenu, OptionMenuContent, OptionMenuTrigger } from "../ui/option-menu";
 import { ArtifactBrowseDialog, ArtifactMenuPanel } from "./ComposerArtifactPicker";
+import { ArtifactMenuLoading } from "./ComposerArtifactEntry";
 
 const mocks = vi.hoisted(() => {
 	// A local midday, so "an hour ago" is always today, whatever time the suite runs.
@@ -109,6 +110,23 @@ describe("ArtifactMenuPanel", () => {
 	});
 });
 
+describe("ArtifactMenuLoading", () => {
+	it("keeps Back and says the list is loading", async () => {
+		const onBack = vi.fn();
+		render(
+			<OptionMenu defaultOpen>
+				<OptionMenuTrigger>Add</OptionMenuTrigger>
+				<OptionMenuContent>
+					<ArtifactMenuLoading onBack={onBack} />
+				</OptionMenuContent>
+			</OptionMenu>,
+		);
+		expect(await screen.findByRole("menuitem", { name: "Loading…" })).toHaveAttribute("data-disabled");
+		await userEvent.click(screen.getByRole("menuitem", { name: "Artifacts" }));
+		expect(onBack).toHaveBeenCalled();
+	});
+});
+
 describe("ArtifactBrowseDialog", () => {
 	it("groups by date, filters, and adds the ticked artifacts", async () => {
 		const onAdd = vi.fn();
@@ -135,7 +153,17 @@ describe("ArtifactBrowseDialog", () => {
 		expect(within(list).queryByText("Today")).not.toBeInTheDocument();
 	});
 
-	it("leaves Enter to a focused button", async () => {
+	it("adds the ticked artifacts with a double-clicked one", async () => {
+		const onAdd = vi.fn();
+		render(<ArtifactBrowseDialog open onOpenChange={vi.fn()} sessionId="s1" room={8} onAdd={onAdd} />);
+		const list = await screen.findByRole("listbox");
+		await userEvent.click(within(list).getByText("pricing-analysis.html"));
+		await userEvent.dblClick(within(list).getByText("churn-q3.csv"));
+		expect(onAdd).toHaveBeenCalledTimes(1);
+		expect(onAdd.mock.calls[0]?.[0]).toEqual([pricing, churn]);
+	});
+
+		it("leaves Enter to a focused button", async () => {
 		const onOpenChange = vi.fn();
 		const onAdd = vi.fn();
 		render(<ArtifactBrowseDialog open onOpenChange={onOpenChange} sessionId="s1" room={8} onAdd={onAdd} />);

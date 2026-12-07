@@ -408,7 +408,7 @@ function ArtifactBrowseBody({ sessionId, knownProjectId, room, onAdd, onClose }:
 											checked={selected.has(entry.item.key)}
 											source={source(entry.item, sessionId)}
 											onToggle={toggle}
-											onAdd={(item) => add([item])}
+											onAdd={(item) => add(selected.has(item.key) ? [...selected.values()] : [...selected.values(), item])}
 											onHover={() => setActive(rowIndexes.indexOf(virtual.index))}
 										/>
 									)}

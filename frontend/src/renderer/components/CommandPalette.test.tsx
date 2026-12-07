@@ -142,9 +142,12 @@ vi.mock("../hooks/useCloudCp", () => ({
 	}),
 }));
 
-const artifactGroups = vi.hoisted(() => ({ current: [] as import("../lib/artifacts").ArtifactGroup[] }));
+const artifactGroups = vi.hoisted(() => ({ current: [] as import("../lib/artifacts").ArtifactGroup[], enabled: [] as boolean[] }));
 vi.mock("../hooks/useAllArtifacts", () => ({
-	useAllArtifacts: () => ({ groups: artifactGroups.current }),
+	useAllArtifacts: (options?: { enabled?: boolean }) => {
+		artifactGroups.enabled.push(options?.enabled !== false);
+		return { groups: artifactGroups.current };
+	},
 }));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
@@ -415,9 +418,13 @@ describe("CommandPalette gating", () => {
 			rows: [
 				{ path: "out/pricing-analysis.html", name: "pricing-analysis.html", kind: "html", updatedAt: "2026-12-01T00:00:00Z", sessionId: "w-merge", sessionTitle: "Pricing", projectId: "proj-1" },
 				{ path: "out/notes.md", name: "notes.md", kind: "markdown", updatedAt: "2026-12-02T00:00:00Z", sessionId: "w-merge", sessionTitle: "Pricing", projectId: "proj-1" },
+				{ path: "pricing-site/index.html", name: "pricing-site", kind: "html", updatedAt: "2026-12-03T00:00:00Z", sessionId: "w-merge", sessionTitle: "Pricing", projectId: "proj-1", bundle: { path: "pricing-site", fileCount: 3 } },
 			],
 		}];
+		artifactGroups.enabled = [];
 		renderPalette();
+		// Closed, the palette reads no artifacts.
+		expect(artifactGroups.enabled.every((enabled) => !enabled)).toBe(true);
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		const input = await screen.findByPlaceholderText(/search sessions/i);
 		// Nothing typed lists no artifacts.
@@ -425,6 +432,9 @@ describe("CommandPalette gating", () => {
 
 		fireEvent.change(input, { target: { value: "pricing" } });
 		const row = await screen.findByText(rowTitle("pricing-analysis.html"));
+		expect(artifactGroups.enabled.at(-1)).toBe(true);
+		// A bundle opens on the Artifacts page, so it is offered here though it can't be attached.
+		expect(screen.getByText(rowTitle("pricing-site"))).toBeTruthy();
 		expect(screen.getByText("Artifacts")).toBeTruthy();
 		expect(screen.queryByText(rowTitle("notes.md"))).toBeNull();
 
