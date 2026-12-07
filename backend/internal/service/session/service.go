@@ -115,6 +115,15 @@ type commander interface {
 	CancelTaskPreparation(context.Context, domain.TaskPreparationToken) error
 }
 
+// reviewerFallbackResolver is the optional capability that resolves the
+// reviewer a session would use when its own preference is empty. The session
+// service stays project-agnostic; the concrete session manager owns project
+// configs. Keeping it separate avoids widening every focused session-service
+// fake while production can expose it through the concrete Session Manager.
+type reviewerFallbackResolver interface {
+	ResolveSessionReviewer(ctx context.Context, id domain.SessionID) (domain.ReviewerHarness, bool, error)
+}
+
 // interfaceTransitionCommander is an optional command capability. Keeping it
 // separate avoids widening every focused session-service fake while production
 // can expose the feature through the concrete Session Manager.
@@ -1820,7 +1829,27 @@ func (s *Service) SetReviewerHarness(ctx context.Context, id domain.SessionID, h
 	if harness != "" && !harness.IsKnown() {
 		return domain.Session{}, apierr.Invalid("UNKNOWN_REVIEWER_HARNESS", "Unknown reviewer harness", nil)
 	}
-	if err := config.Validate(); err != nil {
+	// An empty harness saves a delegation to the project's fallback reviewer, so
+	// a nonempty override is validated against that fallback: a mode it drops
+	// (Amp ignoring yolo) must fail here instead of silently disappearing at
+	// review time. The resolved harness is only the validation target — the
+	// stored preference stays empty so it keeps delegating. A missing session
+	// keeps its typed not-found error and operational failures propagate
+	// instead of masquerading as invalid input.
+	validateAgainst := harness
+	if harness == "" && !config.IsZero() {
+		if resolver, ok := s.manager.(reviewerFallbackResolver); ok {
+			fallback, found, err := resolver.ResolveSessionReviewer(ctx, id)
+			if err != nil {
+				return domain.Session{}, errors.Errorf("resolve session reviewer: %w", err)
+			}
+			if !found {
+				return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+			}
+			validateAgainst = fallback
+		}
+	}
+	if err := config.ValidateForHarness(string(validateAgainst)); err != nil {
 		return domain.Session{}, apierr.Invalid("INVALID_REVIEWER_CONFIG", "Invalid reviewer config", map[string]any{"detail": err.Error()})
 	}
 	updated, err := s.store.SetSessionReviewerConfig(ctx, id, harness, config, time.Now().UTC())

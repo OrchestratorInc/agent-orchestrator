@@ -126,8 +126,8 @@ func TestAgentPlansCoverEveryHarnessOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plans) != 44 {
-		t.Fatalf("got %d plans, want 44", len(plans))
+	if len(plans) != 45 {
+		t.Fatalf("got %d plans, want 45", len(plans))
 	}
 	seen := make(map[string]bool, len(plans))
 	for _, plan := range plans {
@@ -144,6 +144,9 @@ func TestAgentPlansCoverEveryHarnessOnce(t *testing.T) {
 	}
 	if !seen["mastra-code"] {
 		t.Fatal("missing install plan for mastra-code")
+	}
+	if !seen["zcode"] {
+		t.Fatal("missing install plan for zcode")
 	}
 }
 

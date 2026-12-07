@@ -1178,7 +1178,7 @@ func TestSpawnPermissionPrecedence(t *testing.T) {
 		} {
 			t.Run(string(kind)+"/"+tc.name, func(t *testing.T) {
 				cfg := domain.ProjectConfig{AgentConfig: domain.AgentConfig{Permissions: tc.base}, Worker: domain.RoleOverride{AgentConfig: domain.AgentConfig{Permissions: tc.role}}, Orchestrator: domain.RoleOverride{AgentConfig: domain.AgentConfig{Permissions: tc.role}}}
-				got := applySpawnAgentConfig(effectiveAgentConfig(domain.HarnessCodex, kind, cfg), domain.AgentConfig{Permissions: tc.spawn})
+				got := applySpawnAgentConfig(domain.HarnessCodex, effectiveAgentConfig(domain.HarnessCodex, kind, cfg), domain.AgentConfig{Permissions: tc.spawn})
 				if got.Permissions != tc.want {
 					t.Fatalf("got %q want %q", got.Permissions, tc.want)
 				}
@@ -1187,6 +1187,33 @@ func TestSpawnPermissionPrecedence(t *testing.T) {
 	}
 	if got := effectiveAgentConfig(domain.HarnessCodex, domain.KindWorker, domain.ProjectConfig{}); got.Permissions != "" {
 		t.Fatalf("non-spawn resolution changed: %q", got.Permissions)
+	}
+}
+
+// A configured Mode is an explicit restriction for the mode-consuming
+// harnesses (Amp, ZCode): the defaulted Auto permission must not mask it,
+// while an explicit permission at any level still wins over the mode.
+func TestSpawnModeNotMaskedByDefaultPermission(t *testing.T) {
+	project := domain.ProjectConfig{AgentConfig: domain.AgentConfig{Mode: "plan"}}
+	got := applySpawnAgentConfig(domain.HarnessZCode, effectiveAgentConfig(domain.HarnessZCode, domain.KindWorker, project), domain.AgentConfig{})
+	if got.Mode != "plan" || got.Permissions != "" {
+		t.Fatalf("zcode config = %#v, want mode=plan with no defaulted permission", got)
+	}
+	got = applySpawnAgentConfig(domain.HarnessZCode, effectiveAgentConfig(domain.HarnessZCode, domain.KindWorker, project), domain.AgentConfig{Permissions: domain.PermissionModeBypassPermissions})
+	if got.Mode != "plan" || got.Permissions != domain.PermissionModeBypassPermissions {
+		t.Fatalf("zcode config with explicit spawn permission = %#v, want permission=bypass over mode=plan", got)
+	}
+	got = applySpawnAgentConfig(domain.HarnessCodex, effectiveAgentConfig(domain.HarnessCodex, domain.KindWorker, domain.ProjectConfig{}), domain.AgentConfig{})
+	if got.Permissions != domain.PermissionModeAuto {
+		t.Fatalf("non-mode harness default = %q, want auto", got.Permissions)
+	}
+	// A harness that ignores Mode keeps the Auto fallback even when a Mode
+	// configured for another harness is in the resolved config: Codex maps an
+	// empty permission to its no-approvals flag, so losing the fallback would
+	// silently widen what it may run.
+	got = applySpawnAgentConfig(domain.HarnessCodex, effectiveAgentConfig(domain.HarnessCodex, domain.KindWorker, project), domain.AgentConfig{})
+	if got.Mode != "plan" || got.Permissions != domain.PermissionModeAuto {
+		t.Fatalf("codex config = %#v, want permissions=auto with mode=plan untouched", got)
 	}
 }
 
@@ -1208,7 +1235,7 @@ func TestSpawnTerminateOnPRMergePrecedence(t *testing.T) {
 					Worker:       domain.RoleOverride{AgentConfig: domain.AgentConfig{TerminateOnPRMerge: tc.role}},
 					Orchestrator: domain.RoleOverride{AgentConfig: domain.AgentConfig{TerminateOnPRMerge: tc.role}},
 				}
-				got := applySpawnAgentConfig(effectiveAgentConfig(domain.HarnessCodex, kind, cfg), domain.AgentConfig{TerminateOnPRMerge: tc.spawn})
+				got := applySpawnAgentConfig(domain.HarnessCodex, effectiveAgentConfig(domain.HarnessCodex, kind, cfg), domain.AgentConfig{TerminateOnPRMerge: tc.spawn})
 				if (got.TerminateOnPRMerge == nil && tc.want != nil) || (got.TerminateOnPRMerge != nil && tc.want == nil) || (got.TerminateOnPRMerge != nil && *got.TerminateOnPRMerge != *tc.want) {
 					t.Fatalf("got %v want %v", got.TerminateOnPRMerge, tc.want)
 				}
@@ -1430,7 +1457,7 @@ func TestNativeHarnessSpawnPermissionDefault(t *testing.T) {
 				Harness: tc.harness, Kind: domain.KindWorker,
 				AgentConfig: ports.AgentConfig{Permissions: tc.request},
 			}
-			resolved := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project), cfg.AgentConfig)
+			resolved := applySpawnAgentConfig(cfg.Harness, effectiveAgentConfig(cfg.Harness, cfg.Kind, project), cfg.AgentConfig)
 			if resolved.Permissions != tc.want {
 				t.Fatalf("resolved permissions = %q, want %q", resolved.Permissions, tc.want)
 			}

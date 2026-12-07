@@ -200,7 +200,7 @@ func TestNativePromptRecognizesNumberedMenus(t *testing.T) {
 	}
 }
 
-func TestCopilotAndKimiLoginLinksStayOnTheirHosts(t *testing.T) {
+func TestLoginLinksStayOnTheirHosts(t *testing.T) {
 	for _, tc := range []struct {
 		agent, url string
 		ok         bool
@@ -211,6 +211,11 @@ func TestCopilotAndKimiLoginLinksStayOnTheirHosts(t *testing.T) {
 		{"kimi", "https://auth.kimi.ai/device?user_code=ABCD-1234", true},
 		{"kimi", "https://auth.kimi.com/device?user_code=ABCD-1234", true},
 		{"kimi", "https://kimi.example.com/device", false},
+		// Shape observed live from `zcode login zai --no-browser` (v0.18.0).
+		{"zcode", "https://chat.z.ai/api/oauth/authorize?client_id=client_P8X5CMWmlaRO9gyO-KSqtg&redirect_uri=https://zcode.z.ai/api/v1/oauth/cli/callback/zai&state=283481818a50fa96323f08015aae9d70&response_type=code", true},
+		{"zcode", "https://chat.z.ai/oauth/authorize?state=abc", false},
+		{"zcode", "https://chat.z.ai/api/oauth/authorize", false},
+		{"zcode", "https://evil.example/api/oauth/authorize?client_id=x&redirect_uri=https://zcode.z.ai&state=abc", false},
 	} {
 		if got := safeLoginURL(tc.agent, tc.url); got != tc.ok {
 			t.Errorf("safeLoginURL(%s, %s) = %v", tc.agent, tc.url, got)

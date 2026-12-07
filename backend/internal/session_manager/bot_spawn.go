@@ -348,7 +348,7 @@ func (m *Manager) botAgentConfig(ctx context.Context, cfg ports.SpawnConfig, cho
 	// applySpawnAgentConfig fills in Auto, so whether permissions were chosen
 	// is read before it.
 	explicitPermissions := base.Permissions != "" || cfg.AgentConfig.Permissions != ""
-	resolved := applySpawnAgentConfig(base, cfg.AgentConfig)
+	resolved := applySpawnAgentConfig(cfg.Harness, base, cfg.AgentConfig)
 	if err := validateSpawnModel(cfg.Harness, resolved.Model); err != nil {
 		return ports.AgentConfig{}, errors.Errorf("%w: %s", ErrUnsupportedModel, err.Error())
 	}

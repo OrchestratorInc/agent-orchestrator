@@ -1,6 +1,34 @@
 package domain
 
-import "testing"
+import (
+	"testing"
+)
+
+func TestAgentConfigValidateForHarness(t *testing.T) {
+	tests := []struct {
+		name    string
+		harness string
+		mode    string
+		wantErr bool
+	}{
+		{"empty mode always valid", "amp", "", false},
+		{"amp accepts its effort levels", "amp", "ultra", false},
+		{"amp rejects zcode modes", "amp", "yolo", true},
+		{"zcode accepts its permission modes", "zcode", "guarded", false},
+		{"zcode rejects amp modes", "zcode", "medium", true},
+		{"harness without own set keeps union", "claude-code", "ultra", false},
+		{"unknown harness keeps union", "", "yolo", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := AgentConfig{Mode: tt.mode}
+			err := cfg.ValidateForHarness(tt.harness)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ValidateForHarness(%q).Mode=%q err = %v, wantErr %v", tt.harness, tt.mode, err, tt.wantErr)
+			}
+		})
+	}
+}
 
 func TestProjectConfigValidate(t *testing.T) {
 	tests := []struct {
@@ -26,6 +54,10 @@ func TestProjectConfigValidate(t *testing.T) {
 		{"good role override", ProjectConfig{Worker: RoleOverride{Harness: HarnessCodex}}, false},
 		{"unknown role harness", ProjectConfig{Orchestrator: RoleOverride{Harness: "nope"}}, true},
 		{"bad role agent config", ProjectConfig{Worker: RoleOverride{AgentConfig: AgentConfig{Permissions: "nope"}}}, true},
+		{"amp worker override with amp mode", ProjectConfig{Worker: RoleOverride{Harness: HarnessAmp, AgentConfig: AgentConfig{Mode: "ultra"}}}, false},
+		{"amp worker override with zcode mode", ProjectConfig{Worker: RoleOverride{Harness: HarnessAmp, AgentConfig: AgentConfig{Mode: "yolo"}}}, true},
+		{"zcode worker override with zcode mode", ProjectConfig{Worker: RoleOverride{Harness: HarnessZCode, AgentConfig: AgentConfig{Mode: "yolo"}}}, false},
+		{"zcode worker override with amp mode", ProjectConfig{Worker: RoleOverride{Harness: HarnessZCode, AgentConfig: AgentConfig{Mode: "low"}}}, true},
 		{"good symlinks", ProjectConfig{Symlinks: []string{".env", "configs/dev.toml"}}, false},
 		{"symlink absolute path", ProjectConfig{Symlinks: []string{"/etc/passwd"}}, true},
 		{"symlink parent escape", ProjectConfig{Symlinks: []string{"../escape"}}, true},

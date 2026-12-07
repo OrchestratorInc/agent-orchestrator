@@ -2,6 +2,8 @@ package agentauth
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -122,6 +124,54 @@ const agyCloudFirstMenuScreen = "Welcome back! You are currently not signed in.\
 
 const agyOtherSignInScreen = "Welcome back! You are currently not signed in.\n" +
 	"Select login method:\n> 1. Google OAuth\n  2. Use a Google Cloud project\n· esc Back\n"
+
+// zcodeTestProber resolves the harness binary to the test's own shim and
+// always reports an unverified (unknown) auth state, like ZCode's undocumented
+// credential store leaves it.
+type zcodeTestProber struct{ script string }
+
+func (p zcodeTestProber) ResolveAgentBinary(context.Context, string) (string, error) {
+	return p.script, nil
+}
+func (zcodeTestProber) InvalidateAgentAuthentication(string) {}
+func (p zcodeTestProber) EnsureAgentReadiness(context.Context, string, domain.AgentReadinessPurpose) (domain.AgentReadinessSnapshot, error) {
+	return domain.AgentReadinessSnapshot{Authentication: domain.AgentAuthenticationObservation{State: domain.AgentAuthenticationUnknown, Freshness: domain.AgentReadinessFresh}}, nil
+}
+
+// A successful `zcode login zai` runs as a plain process and completes on its
+// exit status — exit 0 is succeeded, anything else failed — without AO ever
+// probing the harness (the credential store it writes has no documented
+// status file). The readiness badge keeps reporting that unverified state, so
+// a succeeded login is never shown as provider-verified, and a completed one
+// never offers a retry.
+func TestZcodeBrowserLoginCompletesOnProcessSuccess(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "zcode")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf 'Login successful (user@example.com).\\n'\nexit 0\n"), 0o755); err != nil { //nolint:gosec // test shim must be executable
+		t.Fatal(err)
+	}
+	prober := zcodeTestProber{script: script}
+	svc := NewWithAgentResolver(foundExecutable("zcode"), prober, &guidedTerminalFake{}, "")
+	t.Cleanup(svc.Close)
+
+	started, err := svc.StartLogin(t.Context(), "zcode", "browser", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.Method != "browser" {
+		t.Fatalf("started = %+v, want the browser method", started)
+	}
+	var current LoginSnapshot
+	waitFor(t, "the process exit status to complete the login", 5*time.Second, func() bool {
+		current, err = svc.Login(t.Context(), "zcode", started.ID)
+		return err == nil && current.Status == "succeeded"
+	})
+	if current.Status != "succeeded" {
+		t.Fatalf("login status = %q, want succeeded on the CLI's exit 0", current.Status)
+	}
+	// The prober above reports Unknown throughout: the login completes without
+	// provider verification, and the readiness badge stays unverified.
+}
 
 // A Google account sign-in must not take the Google Cloud entry Agy 1.5 puts
 // first: that path ends at a billing model choice.

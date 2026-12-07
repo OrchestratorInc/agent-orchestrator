@@ -94,6 +94,7 @@ const (
 	TargetStakpak         Target = "stakpak"
 	TargetOpenInterpreter Target = "open-interpreter"
 	TargetTau             Target = "tau"
+	TargetZCode           Target = "zcode"
 	// TargetCloudflared is the optional connector that makes a paired phone
 	// reachable from outside the local network.
 	TargetCloudflared Target = "cloudflared"
@@ -111,6 +112,7 @@ var agentTargets = []Target{
 	TargetMuse, TargetAgy, TargetAutohand, TargetKimchi, TargetPrimeAgent,
 	TargetOMP, TargetFX, TargetUnreal, TargetCodewhale, TargetMiMoCode, TargetMiniMaxCode, TargetDeepSeek, TargetOpenHands,
 	TargetCommandCode, TargetMastraCode, TargetDockerAgent, TargetMemcode, TargetHermes, TargetStakpak, TargetOpenInterpreter, TargetTau,
+	TargetZCode,
 }
 
 var agentTargetSet = func() map[Target]bool {

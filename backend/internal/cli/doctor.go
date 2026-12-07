@@ -120,6 +120,7 @@ var harnessProbeSpecs = map[string]harnessProbeSpec{
 	// CLI also installs `interpreter`, so the version line must identify it.
 	"open-interpreter": {BinaryName: "interpreter", VersionArg: "--version", ExpectedVersionPrefix: "interpreter 0.0.56"},
 	"tau":              {BinaryName: "tau", VersionArg: "--version", VersionCheck: tau.CheckVersion},
+	"zcode":            {BinaryName: "zcode", VersionArg: "--version"},
 }
 
 func newDoctorCommand(ctx *commandContext) *cobra.Command {

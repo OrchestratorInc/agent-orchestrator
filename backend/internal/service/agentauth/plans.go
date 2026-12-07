@@ -29,6 +29,7 @@ var plans = []Plan{
 	// `mcode login` subcommand defaults to the China region.
 	terminalInputPlan("minimax-code", ActionLogin, "Log in to MiniMax Code", []string{"mcode"}, "/login\r", "Select Open login after MiniMax Code finishes starting", "https://agent.minimax.io/docs/cli/quick-start"),
 	documentationPlan("memcode", "Set up memcode", "Configure a native endpoint and provider credentials before launching Orchestrator", "https://github.com/memcode-ai/memcode"),
+	zcodeLoginPlan(),
 	documentationPlan("aider", "Set up Aider", "Configure provider credentials using Aider's documented environment or configuration-file options", "https://aider.chat/docs/config/api-keys.html"),
 	copilotLoginPlan(),
 	plan("grok", ActionLogin, "Log in to Grok", []string{"grok", "login"}, "Native login; device-auth remains available inside the CLI", "https://docs.x.ai/build/overview"),
@@ -229,6 +230,21 @@ func tauLoginPlan() Plan {
 	p.initialInput = "/login"
 	p.initialInputReadyStates = []shellterm.InitialInputReadyState{{Text: "Ask Tau…"}}
 	p.sendInitialInputOnReadyTimeout = true
+	return p
+}
+
+// zcodeLoginPlan is the browser login for Z.ai's coding plan. The CLI prints
+// its sign-in link (as a fallback URL even when the browser opens) and
+// completes on its exit status; the credential store it writes has no
+// documented status file for AO's auth probe, so the readiness badge keeps
+// the configured/unknown state and a completed login is never presented as
+// provider-verified. Custom-provider keys stay in ZCode's personal provider
+// config (~/.zcode/v2/provider_config.json), which AO does not edit; the
+// zcode-app-cli npm package is an unofficial community client and is not
+// endorsed.
+func zcodeLoginPlan() Plan {
+	p := plan("zcode", ActionLogin, "Log in to ZCode", []string{"zcode", "login", "zai"}, "Native browser flow for the Z.ai account behind the coding plan; the CLI prints the sign-in link as a fallback when the browser or the callback cannot reach this machine. ZCode's own sign-in state is not verifiable by AO, so the harness badge reflects what its documented config exposes; the zcode-app-cli npm package is an unofficial community client and is not endorsed", "https://github.com/zai-org/ZCode")
+	p.loginURLRules = []loginURLRule{{host: "chat.z.ai", pathPrefix: "/api/oauth/", requiredQuery: []string{"client_id", "redirect_uri", "state"}}}
 	return p
 }
 

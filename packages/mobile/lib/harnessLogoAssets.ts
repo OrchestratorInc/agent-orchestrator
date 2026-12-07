@@ -53,6 +53,7 @@ const LOGOS: Record<string, { light: number; dark?: number }> = {
 	tau: { light: require("../assets/agents/tau.png") },
 	"unreal-agent": { light: require("../assets/agents/unreal-agent-light.png"), dark: require("../assets/agents/unreal-agent-dark.png") },
 	vibe: { light: require("../assets/agents/vibe.png") },
+	zcode: { light: require("../assets/agents/zcode.png") },
 };
 
 /**

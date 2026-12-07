@@ -286,7 +286,7 @@ func (c ProjectConfig) Validate() error {
 		if ro.Harness != "" && !ro.Harness.IsKnown() {
 			return fmt.Errorf("%s.agent: unknown harness %q", role, ro.Harness)
 		}
-		if err := ro.AgentConfig.Validate(); err != nil {
+		if err := ro.AgentConfig.ValidateForHarness(string(ro.Harness)); err != nil {
 			return fmt.Errorf("%s.%w", role, err)
 		}
 	}
@@ -311,7 +311,7 @@ func (c ProjectConfig) Validate() error {
 		if !rv.Harness.IsKnown() {
 			return fmt.Errorf("reviewers[%d].harness: unknown harness %q", i, rv.Harness)
 		}
-		if err := rv.AgentConfig.Validate(); err != nil {
+		if err := rv.AgentConfig.ValidateForHarness(string(rv.Harness)); err != nil {
 			return fmt.Errorf("reviewers[%d].agentConfig: %w", i, err)
 		}
 	}

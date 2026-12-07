@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // PermissionMode controls how much review an agent requires before acting. It
@@ -173,12 +174,65 @@ func PortablePermissionMode(harness AgentHarness, mode PermissionMode) Permissio
 
 // Validate rejects values outside the typed vocabulary so a bad config is
 // refused when it is set (CLI/API) rather than silently dropped at spawn.
+// Mode is adapter-owned, but this config can be a project-level default
+// applied to whichever harness a session picks, so the accepted vocabulary is
+// the union of every adapter that consumes a mode (Amp's effort levels,
+// ZCode's permission modes). When the consuming harness is known at the
+// validation boundary, prefer ValidateForHarness, which checks the adapter's
+// own declared set.
 func (c AgentConfig) Validate() error {
-	switch c.Mode {
-	case "", "low", "medium", "high", "ultra":
-	default:
-		return fmt.Errorf("invalid mode %q: want one of low, medium, high, ultra", c.Mode)
+	if err := c.validateMode(agentModeUnion, ""); err != nil {
+		return err
 	}
+	return c.validatePermissions()
+}
+
+// ValidateForHarness validates the mode against the consuming adapter's own
+// declared set: Amp accepts only low|medium|high|ultra, ZCode only its
+// documented permission modes. Harnesses that declare no mode set of their own
+// fall back to the shared union validation.
+func (c AgentConfig) ValidateForHarness(harness string) error {
+	if err := c.validateMode(modeVocabularyFor(harness), harness); err != nil {
+		return err
+	}
+	return c.validatePermissions()
+}
+
+// agentModeUnion is every mode value any current adapter consumes.
+var agentModeUnion = []string{"low", "medium", "high", "ultra", "plan", "build", "edit", "yolo", "guarded"}
+
+// modeVocabularyFor returns the mode values the named harness's adapter
+// consumes, or nil when it declares no mode set of its own.
+func modeVocabularyFor(harness string) []string {
+	switch AgentHarness(harness) {
+	case HarnessAmp:
+		return []string{"low", "medium", "high", "ultra"}
+	case HarnessZCode:
+		return []string{"plan", "build", "edit", "yolo", "guarded"}
+	default:
+		return nil
+	}
+}
+
+func (c AgentConfig) validateMode(allowed []string, harness string) error {
+	if c.Mode == "" {
+		return nil
+	}
+	if allowed == nil {
+		allowed = agentModeUnion
+	}
+	for _, mode := range allowed {
+		if c.Mode == mode {
+			return nil
+		}
+	}
+	if harness == "" {
+		return fmt.Errorf("invalid mode %q: want one of %s", c.Mode, strings.Join(allowed, ", "))
+	}
+	return fmt.Errorf("invalid mode %q for harness %q: want one of %s (or empty)", c.Mode, harness, strings.Join(allowed, ", "))
+}
+
+func (c AgentConfig) validatePermissions() error {
 	if c.Permissions.Valid() {
 		return nil
 	}

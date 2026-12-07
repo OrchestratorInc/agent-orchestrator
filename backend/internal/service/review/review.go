@@ -698,7 +698,21 @@ func (s *Service) triggerWithOptions(
 ) (reviewcore.TriggerResult, error) {
 	harness, config, source := opts.Harness, opts.Config, opts.Source
 	triggeredPayload := map[string]any{"trigger": string(source), "rerun": opts.Rerun}
-	if err := config.Validate(); err != nil {
+	// An explicit harness override validates directly against its own
+	// vocabulary. An empty one resolves inside the engine — the project's
+	// reviewer fallback — so only the shared union check runs here and the
+	// engine validates the merged configuration against the harness it
+	// actually resolved.
+	if harness != "" {
+		if err := config.ValidateForHarness(string(harness)); err != nil {
+			err = errors.Errorf("%w: reviewer config: %w", ErrInvalid, err)
+			s.emit(ctx, "ao.reviews.trigger_failed", workerID, map[string]any{
+				"error_kind": reviewErrorKind(err),
+				"trigger":    string(source),
+			})
+			return reviewcore.TriggerResult{}, err
+		}
+	} else if err := config.Validate(); err != nil {
 		err = errors.Errorf("%w: reviewer config: %w", ErrInvalid, err)
 		s.emit(ctx, "ao.reviews.trigger_failed", workerID, map[string]any{
 			"error_kind": reviewErrorKind(err),

@@ -981,6 +981,39 @@ func TestSessionSetReviewerHarnessRejectsUnknownHarness(t *testing.T) {
 	}
 }
 
+// An empty harness delegates to the project's fallback reviewer, so a nonempty
+// override is validated against that fallback: a mode the fallback drops must
+// fail the update instead of silently disappearing at review time. The stored
+// preference stays empty when validation passes.
+type fixedReviewerFallback struct {
+	*fakeCommander
+}
+
+func (fixedReviewerFallback) ResolveSessionReviewer(context.Context, domain.SessionID) (domain.ReviewerHarness, bool, error) {
+	return domain.ReviewerAmp, true, nil
+}
+
+func TestSessionSetReviewerHarnessValidatesOverrideAgainstFallback(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker}
+	svc := &Service{store: st, manager: fixedReviewerFallback{&fakeCommander{}}}
+
+	if _, err := svc.SetReviewerHarness(context.Background(), "mer-1", "", domain.AgentConfig{Mode: "yolo"}); err == nil {
+		t.Fatal("expected the amp fallback to reject a yolo override")
+	}
+	if got := st.sessions["mer-1"].ReviewerConfig; !got.IsZero() {
+		t.Fatalf("rejected override was persisted: %+v", got)
+	}
+
+	sess, err := svc.SetReviewerHarness(context.Background(), "mer-1", "", domain.AgentConfig{Mode: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.ReviewerHarness != "" || sess.ReviewerConfig.Mode != "high" {
+		t.Fatalf("session reviewer override = (%q, %+v), want delegation kept with mode=high", sess.ReviewerHarness, sess.ReviewerConfig)
+	}
+}
+
 func TestSessionSetReviewerHarnessAllowsConfigWithoutHarness(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1"}

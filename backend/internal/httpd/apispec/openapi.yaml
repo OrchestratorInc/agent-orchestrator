@@ -29045,6 +29045,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - zcode
           - fake
           type: string
         approvalMode:
@@ -35383,6 +35384,7 @@ components:
           - stakpak
           - open-interpreter
           - tau
+          - zcode
           type: string
         issueId:
           type: string

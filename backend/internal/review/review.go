@@ -453,6 +453,12 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		config = mergeReviewerAgentConfig(config, overrideConfig)
 		hasConfigOverride = config != resolvedConfig
 	}
+	// Validate after resolution and merge: a trigger without a harness override
+	// resolves the project's reviewer (possibly Amp), so the shared union
+	// vocabulary would silently accept a mode the resolved reviewer then drops.
+	if err := config.ValidateForHarness(string(harness)); err != nil {
+		return TriggerResult{}, errors.Errorf("%w: reviewer config: %w", ErrInvalid, err)
+	}
 	// Kiro only warns about an unknown level and runs at the model default, so
 	// a per-pass level for a Kiro reviewer is checked here, where it can still
 	// fail the trigger: an unknown level, or any level on a CLI without --effort,
