@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/url"
 	"os"
 	"strings"
@@ -327,27 +326,8 @@ var htmlRenderTool = &mcp.Tool{
 		"Check with html_preview first, then call this before replying; do not introduce or repeat what the page already shows. " +
 		"Orchestrator shows pages from this tool only, not built-in visualization skills. " +
 		mcpPageRules + " " + mcpLayoutGuide + " " + mcpThemeGuide,
-	InputSchema: map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"html": mcpHTMLSchema,
-			"title": map[string]any{
-				"type": "string", "minLength": 1, "maxLength": 200, "description": "Title for the page, a few words.",
-			},
-			"height": map[string]any{
-				"type": "integer", "minimum": 80, "maximum": 2000,
-				"description": "Frame height in CSS pixels, 80-2000; defaults to 400. Orchestrator measures the page when " +
-					"you publish it, so this is used only when the desktop app is not running. The frame then fits the page.",
-			},
-			"artifact": map[string]any{
-				"type": "boolean",
-				"description": "Also keep the page as a session artifact, a deliverable the user keeps. " +
-					"Set it only when the user asks to keep the page, then run ao artifact add on the path this " +
-					"returns, or the page may not be listed as an artifact.",
-			},
-		},
-		"required": []string{"html", "title"},
-	},
+	InputSchema: htmlRenderSchema("Frame height in CSS pixels, 80-2000; defaults to 400. Orchestrator measures the page when " +
+		"you publish it, so this is used only when the desktop app is not running. The frame then fits the page."),
 	// Not read-only: with artifact it writes a file to the artifact directory.
 	Annotations: &mcp.ToolAnnotations{
 		Title: "Render HTML", ReadOnlyHint: false, DestructiveHint: boolPtr(false), IdempotentHint: false, OpenWorldHint: boolPtr(true),
@@ -361,13 +341,31 @@ var hostedRenderTool = func() *mcp.Tool {
 	tool := *htmlRenderTool
 	tool.Description = strings.Replace(tool.Description,
 		"Check with html_preview first, then call this before replying;", "Call this before replying;", 1)
-	schema := maps.Clone(htmlRenderTool.InputSchema.(map[string]any))
-	properties := maps.Clone(schema["properties"].(map[string]any))
-	properties["height"] = map[string]any{
-		"type": "integer", "minimum": 80, "maximum": 2000,
-		"description": "First-paint frame height in CSS pixels, 80-2000; defaults to 400. The frame then fits the page.",
-	}
-	schema["properties"] = properties
-	tool.InputSchema = schema
+	tool.InputSchema = htmlRenderSchema("First-paint frame height in CSS pixels, 80-2000; defaults to 400. The frame then fits the page.")
 	return &tool
 }()
+
+// htmlRenderSchema is html_render's input schema, with the height described
+// for where the page is shown.
+func htmlRenderSchema(heightDescription string) map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"html": mcpHTMLSchema,
+			"title": map[string]any{
+				"type": "string", "minLength": 1, "maxLength": 200, "description": "Title for the page, a few words.",
+			},
+			"height": map[string]any{
+				"type": "integer", "minimum": 80, "maximum": 2000,
+				"description": heightDescription,
+			},
+			"artifact": map[string]any{
+				"type": "boolean",
+				"description": "Also keep the page as a session artifact, a deliverable the user keeps. " +
+					"Set it only when the user asks to keep the page, then run ao artifact add on the path this " +
+					"returns, or the page may not be listed as an artifact.",
+			},
+		},
+		"required": []string{"html", "title"},
+	}
+}
