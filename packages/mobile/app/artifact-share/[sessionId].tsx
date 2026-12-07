@@ -12,8 +12,8 @@ import {
 	uploadArtifactSnapshot,
 	type ArtifactSnapshot,
 } from "../../lib/api";
-import { publishMachineSnapshot, shareDocument, shareLinkUrl, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
-import { forgetShare, invalidateShareList, loadShareRecords, readShareList, recordedShareId, recordShare } from "../../lib/artifactShareLinks";
+import { isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
+import { forgetShare, invalidateShareList, loadSharePageFiles, loadShareRecords, readShareList, recordedShareId, recordShare } from "../../lib/artifactShareLinks";
 import { formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { cloudErrorMessage, CloudError } from "../../lib/cloud/errors";
@@ -50,6 +50,8 @@ type Loaded = {
 	artifact: SessionArtifact;
 	shares: CloudArtifactShareList;
 	recordedShareId?: string;
+	/** The files each page link was published with from this phone, by link id. */
+	pageFiles: Record<string, Record<string, string>>;
 	/** A machine's file, prepared: what Publish uploads. */
 	snapshot?: ArtifactSnapshot;
 	/** Why the machine couldn't prepare it. */
@@ -108,11 +110,11 @@ function ArtifactShareContent() {
 		setLoadError(null);
 		void (async () => {
 			try {
-				const [files, shares, records] = await Promise.all([backend.list(sessionId, signal), readShareList(client, { fresh: true }), loadShareRecords()]);
+				const [files, shares, records, pageFiles] = await Promise.all([backend.list(sessionId, signal), readShareList(client, { fresh: true }), loadShareRecords(), loadSharePageFiles()]);
 				const artifact = files.find((file) => file.path === path);
 				if (!artifact) throw new Error("This file is no longer in the session's artifacts.");
 				if (!shares) throw new Error("Sharing isn't available on Orchestrator Cloud right now.");
-				const next: Loaded = { artifact, shares, recordedShareId: recordedShareId(records, backend.key, sessionId, artifact) };
+				const next: Loaded = { artifact, shares, pageFiles, recordedShareId: recordedShareId(records, backend.key, sessionId, artifact) };
 				if (cloud) {
 					if (orgId) next.cloudSha = (await client.listSessionArtifacts(orgId, sessionId, signal)).artifacts.find((file) => file.path === path)?.sha256;
 				} else if (config) {
@@ -143,8 +145,13 @@ function ArtifactShareContent() {
 	}, [discard]);
 
 	const link = loaded ? verifiedShareLink(loaded.shares.shares, { recordedShareId: loaded.recordedShareId, machineUrl: loaded.artifact.reportedShareUrl }) : undefined;
-	const currentSha = loaded?.snapshot?.sha256 ?? loaded?.cloudSha;
-	const changed = Boolean(link && currentSha && link.sha256 !== currentSha);
+	const prepared = loaded?.snapshot;
+	// Its content, its name (a machine's file), or a file the page uses: Republish updates the link.
+	const changed = Boolean(link && loaded && linkOutdated(
+		link,
+		{ sha256: prepared?.sha256 ?? loaded.cloudSha, ...(prepared ? { name: prepared.name, pageFiles: prepared.files } : {}) },
+		loaded.pageFiles[link.id],
+	));
 	const privateLinks = Boolean(loaded?.shares.privateLinks);
 	const access: CloudArtifactShareAccess = link ? link.access ?? "anyone" : stagedAccess;
 	const canPublish = loaded ? (cloud ? Boolean(orgId && loaded.cloudSha && backend?.canChange) : Boolean(loaded.snapshot && loaded.projectId)) : false;
@@ -188,7 +195,8 @@ function ArtifactShareContent() {
 					Alert.alert("Published without some files", `${outcome.pageFiles.skipped} file${outcome.pageFiles.skipped === 1 ? "" : "s"} this page uses couldn't be included.`);
 				}
 			}
-			await recordShare(backend.key, sessionId, path, shareIdNow);
+			const page = loaded.snapshot && isSharePage(loaded.snapshot.name) ? pageFileHashes(loaded.snapshot.files) : undefined;
+			await recordShare(backend.key, sessionId, path, shareIdNow, page);
 			haptics.success();
 		} catch (error) {
 			if (!controller.signal.aborted) {

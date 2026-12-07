@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { ArtifactSnapshot } from "./api";
-import { publishMachineSnapshot, shareDocument, verifiedShareLink, type PublishCloud, type PublishMachine } from "./artifactPublish";
+import { linkOutdated, publishMachineSnapshot, shareDocument, verifiedShareLink, type PublishCloud, type PublishMachine } from "./artifactPublish";
 import { CloudError } from "./cloud/errors";
 import type { CloudArtifactShare } from "./cloud/types";
 
@@ -185,3 +185,30 @@ describe("publishMachineSnapshot", () => {
 		expect(outcome).not.toHaveProperty("pageFiles");
 	});
 });
+
+describe("linkOutdated", () => {
+	const link = { name: "index.html", sha256: "a".repeat(64) };
+	const images = [{ path: "chart.png", sha256: "c".repeat(64) }];
+
+	it("offers Republish when the content changed", () => {
+		expect(linkOutdated(link, { sha256: "a".repeat(64), name: "index.html" })).toBe(false);
+		expect(linkOutdated(link, { sha256: "b".repeat(64), name: "index.html" })).toBe(true);
+	});
+
+	it("offers Republish once a machine's file was renamed, so the link takes its new name", () => {
+		expect(linkOutdated(link, { sha256: "a".repeat(64), name: "report.html" })).toBe(true);
+		// A Cloud session's file: Cloud names the link, so only its content counts.
+		expect(linkOutdated(link, { sha256: "a".repeat(64) })).toBe(false);
+	});
+
+	it("offers Republish when a file the page uses changed, was added or removed", () => {
+		const published = { "chart.png": "c".repeat(64) };
+		expect(linkOutdated(link, { sha256: "a".repeat(64), name: "index.html", pageFiles: images }, published)).toBe(false);
+		expect(linkOutdated(link, { sha256: "a".repeat(64), name: "index.html", pageFiles: [{ path: "chart.png", sha256: "d".repeat(64) }] }, published)).toBe(true);
+		expect(linkOutdated(link, { sha256: "a".repeat(64), name: "index.html", pageFiles: [...images, { path: "logo.png", sha256: "e".repeat(64) }] }, published)).toBe(true);
+		expect(linkOutdated(link, { sha256: "a".repeat(64), name: "index.html", pageFiles: [] }, published)).toBe(true);
+		// Published elsewhere: what the page went with is unknown, so it doesn't count.
+		expect(linkOutdated(link, { sha256: "a".repeat(64), name: "index.html", pageFiles: images })).toBe(false);
+	});
+});
+

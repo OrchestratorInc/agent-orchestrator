@@ -225,3 +225,28 @@ export function verifiedShareLink(
 	if (!machineUrl) return undefined;
 	return active.find((share) => share.viewerUrl === machineUrl || share.contentUrl === machineUrl);
 }
+
+/** A page's files by path, each with its SHA-256: what a publish put beside the page. */
+export function pageFileHashes(files: ReadonlyArray<{ path: string; sha256: string }>): Record<string, string> {
+	return Object.fromEntries(files.map((file) => [file.path, file.sha256]));
+}
+
+/**
+ * Whether the link serves an older version of the file, so Republish would
+ * update it, as on the desktop: its content changed, it was renamed (a
+ * machine's file; `name` omitted skips that check), or a file the page uses
+ * changed since the phone published it (`publishedPageFiles`, unknown for a
+ * link published elsewhere).
+ */
+export function linkOutdated(
+	link: Pick<CloudArtifactShare, "name" | "sha256">,
+	current: { sha256?: string; name?: string; pageFiles?: ReadonlyArray<{ path: string; sha256: string }> },
+	publishedPageFiles?: Record<string, string>,
+): boolean {
+	if (current.sha256 && link.sha256 !== current.sha256) return true;
+	if (current.name !== undefined && link.name !== current.name) return true;
+	if (!publishedPageFiles || !current.pageFiles) return false;
+	const now = pageFileHashes(current.pageFiles);
+	return [...new Set([...Object.keys(now), ...Object.keys(publishedPageFiles)])].some((path) => now[path] !== publishedPageFiles[path]);
+}
+

@@ -11,12 +11,16 @@ import type { CloudArtifactShareList } from "./cloud/types";
 // only when the person's own list has it active (see verifiedShareLink).
 
 const RECORDS_KEY = "ao.artifactShareLinks.v1";
+/** Per link the phone published a page to: each file the page used, with its SHA-256 then. */
+const PAGE_FILES_KEY = "ao.artifactSharePageFiles.v1";
 /** How long a read of the person's links is reused before asking again. */
 const LIST_TTL_MS = 30_000;
 
 type Records = Record<string, string>;
+type PageFileRecords = Record<string, Record<string, string>>;
 
 let records: Promise<Records> | null = null;
+let pageFiles: Promise<PageFileRecords> | null = null;
 
 function recordKey(host: string, sessionId: string, path: string): string {
 	return JSON.stringify([host, sessionId, path]);
@@ -47,21 +51,43 @@ export function recordedShareId(all: Records, host: string, sessionId: string, a
 	return undefined;
 }
 
-export async function recordShare(host: string, sessionId: string, path: string, shareId: string): Promise<void> {
+/** The files each page link was published with, by link id; an unreadable store reads as none. */
+export function loadSharePageFiles(): Promise<PageFileRecords> {
+	pageFiles ??= AsyncStorage.getItem(PAGE_FILES_KEY)
+		.then((raw) => {
+			const parsed: unknown = raw ? JSON.parse(raw) : {};
+			return parsed && typeof parsed === "object" ? parsed as PageFileRecords : {};
+		})
+		.catch(() => ({}));
+	return pageFiles;
+}
+
+async function savePageFiles(next: PageFileRecords): Promise<void> {
+	pageFiles = Promise.resolve(next);
+	await AsyncStorage.setItem(PAGE_FILES_KEY, JSON.stringify(next)).catch(() => undefined);
+}
+
+/** Records the link a file was published to and, for a page, the files it went with. */
+export async function recordShare(host: string, sessionId: string, path: string, shareId: string, files?: Record<string, string>): Promise<void> {
 	const all = await loadShareRecords();
 	await saveRecords({ ...all, [recordKey(host, sessionId, path)]: shareId });
+	const { [shareId]: _previous, ...others } = await loadSharePageFiles();
+	await savePageFiles(files ? { ...others, [shareId]: files } : others);
 }
 
 /** Drops every record of a link, once it is unpublished. */
 export async function forgetShare(shareId: string): Promise<void> {
 	const all = await loadShareRecords();
 	await saveRecords(Object.fromEntries(Object.entries(all).filter(([, id]) => id !== shareId)));
+	const { [shareId]: _published, ...others } = await loadSharePageFiles();
+	await savePageFiles(others);
 }
 
 /** Forgets every record, when the account that published them signs out or gives way to another. */
 export async function forgetShareRecords(): Promise<void> {
 	records = Promise.resolve({});
-	await AsyncStorage.removeItem(RECORDS_KEY);
+	pageFiles = Promise.resolve({});
+	await Promise.all([AsyncStorage.removeItem(RECORDS_KEY), AsyncStorage.removeItem(PAGE_FILES_KEY)]);
 }
 
 let list: { baseUrl: string; at: number; value: Promise<CloudArtifactShareList | null> } | null = null;

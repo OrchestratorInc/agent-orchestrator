@@ -1,12 +1,12 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(async () => null), setItem: vi.fn(), removeItem: vi.fn() } }));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(async () => null), setItem: vi.fn(async () => undefined), removeItem: vi.fn(async () => undefined) } }));
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
 import { parseArtifacts } from "./artifacts";
-import { verifyShareLinks } from "./artifactShareLinks";
+import { forgetShare, forgetShareRecords, loadSharePageFiles, recordShare, verifyShareLinks } from "./artifactShareLinks";
 import type { CloudArtifactShareList } from "./cloud/types";
 
 const shares: CloudArtifactShareList = {
@@ -49,3 +49,20 @@ describe("verifyShareLinks", () => {
 		expect(verifyShareLinks(stale, shares, {}, "host-1", "sess-1")[0]?.shareUrl).toBeUndefined();
 	});
 });
+
+describe("page file records", () => {
+	it("keeps the files a page link was published with until it is unpublished", async () => {
+		await recordShare("host-1", "sess-1", "site/index.html", "s1", { "chart.png": "c".repeat(64) });
+		await recordShare("host-1", "sess-1", "notes.md", "s2");
+		expect(await loadSharePageFiles()).toEqual({ s1: { "chart.png": "c".repeat(64) } });
+		// Republished: the newest files replace the old.
+		await recordShare("host-1", "sess-1", "site/index.html", "s1", { "chart.png": "d".repeat(64) });
+		expect((await loadSharePageFiles()).s1).toEqual({ "chart.png": "d".repeat(64) });
+		await forgetShare("s1");
+		expect(await loadSharePageFiles()).toEqual({});
+		await recordShare("host-1", "sess-1", "site/index.html", "s3", {});
+		await forgetShareRecords();
+		expect(await loadSharePageFiles()).toEqual({});
+	});
+});
+
