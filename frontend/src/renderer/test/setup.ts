@@ -20,6 +20,7 @@ if (typeof window !== "undefined") {
 		{ coerceUiSettings, DEFAULT_UI_SETTINGS },
 		{ appShortcutBus },
 		nodeFs,
+		nodePath,
 	] = await Promise.all([
 		import("@testing-library/jest-dom/vitest"),
 		import("@testing-library/jest-dom/matchers"),
@@ -27,6 +28,7 @@ if (typeof window !== "undefined") {
 		import("../../shared/ui-locale"),
 		import("./app-shortcut-bus"),
 		import("node:fs"),
+		import("node:path"),
 	]);
 
 	// The app loads non-English catalogs on demand. Component tests occasionally
@@ -34,14 +36,15 @@ if (typeof window !== "undefined") {
 	// load a non-English catalog synchronously on first request instead of
 	// parsing all 9 non-English JSON bundles (~4.8 MB) on every jsdom test file.
 	const knownLocales = new Set<string>(APP_LOCALES);
+	const i18nDir = nodePath.resolve(import.meta.dirname, "../i18n");
 	const ensureLocaleLoaded = (lng: unknown): void => {
 		const list = typeof lng === "string" ? [lng] : Array.isArray(lng) ? lng : [];
 		for (const code of list) {
 			if (typeof code !== "string" || code === "en" || !knownLocales.has(code)) continue;
 			if (appI18n.hasResourceBundle(code, "translation")) continue;
-			const catalogUrl = new URL(`../i18n/${code}.json`, import.meta.url);
-			if (!nodeFs.existsSync(catalogUrl)) continue;
-			const catalog = JSON.parse(nodeFs.readFileSync(catalogUrl, "utf8")) as Record<string, string | string[]>;
+			const catalogPath = nodePath.join(i18nDir, `${code}.json`);
+			if (!nodeFs.existsSync(catalogPath)) continue;
+			const catalog = JSON.parse(nodeFs.readFileSync(catalogPath, "utf8")) as Record<string, string | string[]>;
 			appI18n.addResourceBundle(code, "translation", catalog, true, true);
 		}
 	};
