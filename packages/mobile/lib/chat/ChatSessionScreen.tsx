@@ -38,6 +38,7 @@ import type { ResponseQuoteRequest } from "./responseQuotes";
 import { ChatComposer } from "./ChatComposer";
 import { useComposerSnapshot } from "./composerSnapshot";
 import { useChatPushTiming } from "./chatPushTiming";
+import { usePushSettled } from "../usePushSettled";
 import { useKeepUnchanged } from "../keepUnchanged";
 import { useStableFunctionProps } from "../useStableFunctionProps";
 import { keyboardDragOffset } from "../session/keyboardInset";
@@ -156,6 +157,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// until the slide settles (see `awaitingConversation`), and a page opened
 	// under the launch draws at once. See useChatPushTiming.
 	const { holdArrivingSnapshot, timelineMounted } = useChatPushTiming(session.id, conversation.snapshot);
+	// Whether the page has finished sliding in (see `headerCover`).
+	const slidIn = usePushSettled();
 	// Opening a hibernated chat wakes it, and only the lease request says when.
 	// The catalog is asked for again too if it has none of its own yet: a page
 	// cached as ready loads it before the wake, and that load can fail unseen.
@@ -1293,6 +1296,12 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			{CLEAR_HEADER && !SYSTEM_GLASS_HEADER ? (
 				<Frost from="top" stops={pillFrostStops(headerOverlap)} style={[styles.headerFrost, { height: headerOverlap + FROST_TAIL }]} />
 			) : null}
+			{/* iOS 27's glass blurs what is under the bar only once the page has
+			    finished sliding in. A conversation drawn before then (one held in
+			    memory, a launch back into a chat) showed sharp under the title
+			    and the status bar until the slide ended, so the page's colour
+			    covers the bar's height until it has. */}
+			{SYSTEM_GLASS_HEADER && CLEAR_HEADER && !slidIn ? <View pointerEvents="none" style={[styles.headerCover, { height: headerOverlap }]} /> : null}
 			{CLEAR_HEADER ? (
 				<View pointerEvents="box-none" style={[styles.floatingBanners, { top: headerOverlap }]} onLayout={(event) => setBannersHeight(event.nativeEvent.layout.height)}>
 					{banners}
@@ -1479,6 +1488,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	switchingLine: { paddingHorizontal: space.xl },
 	floatingBanners: { position: "absolute", left: 0, right: 0, backgroundColor: t.bgBase },
 	headerFrost: { position: "absolute", top: 0, left: 0, right: 0 },
+	headerCover: { position: "absolute", top: 0, left: 0, right: 0, backgroundColor: t.bgBase },
 	// Where the timeline will draw the checklist, so the handoff to it does not move it.
 	startupLoading: { flex: 1, backgroundColor: t.bgBase, paddingHorizontal: space.xl, paddingTop: space.md },
 });
