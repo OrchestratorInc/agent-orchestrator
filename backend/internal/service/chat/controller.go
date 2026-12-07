@@ -166,6 +166,7 @@ type Store interface {
 	ReconcileConversationAuthentication(ctx context.Context, conversationID, generation, providerTurnID string, now time.Time) (*domain.ConversationAccount, error)
 	RecordThreadState(ctx context.Context, conversationID string, state domain.ConversationThreadState) error
 	RecordMCPServers(ctx context.Context, conversationID string, servers []domain.ConversationMCPServer) error
+	NoteConfigOptionsChanged(ctx context.Context, conversationID string, now time.Time) error
 
 	UpsertActivity(ctx context.Context, conversationID, providerTurnID string, activity domain.ConversationActivity, now time.Time) error
 	ReconcileSpanningPlans(ctx context.Context, conversationID string, now time.Time) error
@@ -4147,6 +4148,9 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 		}
 		return c.applyMCPServers(ctx, event.MCPServers)
 
+	case ports.ChatEventConfigOptions:
+		return c.NoteConfigOptionsChanged(ctx, now)
+
 	case ports.ChatEventCompacted:
 		// A fact about the conversation, emitted from a provider-owned turn that AO
 		// did not dispatch. Keep that native turn correlation even though the UI
@@ -4627,6 +4631,12 @@ func (c *Controller) applyThreadState(
 	c.mu.Unlock()
 
 	return c.store.RecordThreadState(ctx, c.conversation.ID, state)
+}
+
+// NoteConfigOptionsChanged tells clients with the chat open that the agent's
+// own options changed, so they read them again (see the store's method).
+func (c *Controller) NoteConfigOptionsChanged(ctx context.Context, now time.Time) error {
+	return c.store.NoteConfigOptionsChanged(ctx, c.conversation.ID, now)
 }
 
 // applyMCPServers merges one server's report into the list and records it.

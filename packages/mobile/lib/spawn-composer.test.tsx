@@ -39,6 +39,7 @@ vi.mock("./voice/DictationField", () => ({ DictationField: "DictationField" }));
 vi.mock("./chat/useImagePaste", () => ({ useImagePaste: fixtures.useImagePaste }));
 vi.mock("./chat/composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
 vi.mock("./chat/ComposerSuggestionPanel", () => ({ ComposerSuggestionPanel: "ComposerSuggestionPanel" }));
+vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { setFocusTo: () => {} } }));
 
 import { SpawnComposer, SpawnSuggestionHost, type SpawnComposerProps, type SpawnSuggestionOverlay } from "./spawn-composer";
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -153,19 +154,22 @@ func (c *conversation) SetConfigOption(
 // replaceConfigOptions installs an authoritative catalog. Callers reach this
 // with a replacement the agent stated outright — the session/update
 // notification and session setup — so an empty list means the session really
-// has no options and is applied as given.
-func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption) {
+// has no options and is applied as given. It reports whether the catalog
+// differs from the one it replaced.
+func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption) bool {
 	if c.suppressSessionModes {
 		options = withoutModeOptions(options)
 	}
 	normalized := normalizeConfigOptions(options)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	changed := !reflect.DeepEqual(c.configOptions, normalized)
 	c.configOptions = normalized
 	c.restoredFrom = nil // the provider has stated every current value
 	if len(normalized) > 0 {
 		c.capabilities[ports.ChatCapabilityConfigOptions] = true
 	}
+	return changed
 }
 
 // applyAcceptedConfigOption records a value the agent accepted but did not echo

@@ -2680,6 +2680,19 @@ func (s *Store) RecordThreadState(
 	return nil
 }
 
+// NoteConfigOptionsChanged records that the agent's own options changed (the
+// agent reported a new set, or one was set through the API). They live in
+// the driver's memory; bumping the conversation's revision is what lets the
+// change_log announce them to a phone or desktop with the chat open.
+func (s *Store) NoteConfigOptionsChanged(ctx context.Context, conversationID string, now time.Time) error {
+	q, unlock := s.conversationWriter(ctx)
+	defer unlock()
+	if err := q.BumpConversationConfigOptionsRevision(ctx, gen.BumpConversationConfigOptionsRevisionParams{UpdatedAt: now, ID: conversationID}); err != nil {
+		return fmt.Errorf("note config options changed for %s: %w", conversationID, err)
+	}
+	return nil
+}
+
 // RecordMCPServers stores the tool servers' startup state.
 //
 // The whole list is written, not one server: the provider reports servers one at a

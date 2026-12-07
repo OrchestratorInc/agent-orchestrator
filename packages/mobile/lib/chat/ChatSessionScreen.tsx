@@ -3,7 +3,6 @@ import { Stack, useIsFocused, useNavigation, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
-import { KeyboardGestureArea } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 import { mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
 import { canRestore } from "../sessionStatus";
@@ -11,7 +10,7 @@ import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
 import { LocalSessionApprovals } from "../approvals/LocalSessionApprovals";
 import { InlineBanner, type InlineBannerProps } from "../InlineBanner";
-import { pendingSwitchFor, requestedSwitchModel, type PendingAgentSwitch } from "../agentSwitch";
+import { pendingSwitchFor, requestedSwitchModel, switchOffersFast, type PendingAgentSwitch } from "../agentSwitch";
 import { useAgentSwitchMenu } from "./useAgentSwitchMenu";
 import { prewarmChatAgent } from "./api";
 import { useApp } from "../store";
@@ -40,9 +39,9 @@ import { useComposerSnapshot } from "./composerSnapshot";
 import { useChatPushTiming } from "./chatPushTiming";
 import { useKeepUnchanged } from "../keepUnchanged";
 import { useStableFunctionProps } from "../useStableFunctionProps";
+import { FloatingComposerLayout } from "./FloatingComposerLayout";
+import { useSwitchPermissionModes } from "./useSwitchPermissionModes";
 import { keyboardDragOffset } from "../session/keyboardInset";
-import { KeyboardFollower } from "./KeyboardFollower";
-import { KeyboardMotionScope } from "./keyboardMotion";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ChatTimeline } from "./ChatTimeline";
 import { composerOpening } from "./composerOpening";
@@ -60,6 +59,8 @@ import { controllerStoppedBanner, errorBanner, mcpNoticeKey, reauthBanner, rolle
 import { contextReadout } from "./conversationChrome";
 import { conversationActionError, conversationActionUnsupported } from "./conversationErrors";
 import { providerCatalogLive, turnOptionsLoadFor } from "./turnOptionsCatalog";
+import { TURN_SETTINGS_POLL_MS } from "./conversationPoll";
+import { useForeground } from "../useForeground";
 import { activeTurn, brokenMcpServers, can, queueHeldByFailure, sendWaitsInQueue, type ChatExcerpt, type ChatImage, type ChatResource, type ConversationSnapshot } from "./types";
 import { clientMessageId, useMobileConversation } from "./useConversation";
 import { useLastVerifiedConfig } from "../useLastVerifiedConfig";
@@ -285,14 +286,16 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		if (config && pendingHarness) void prewarmChatAgent(config, pendingHarness).catch(() => {});
 	}, [config, pendingHarness]);
 	const agentBusy = sendWaitsInQueue(conversation.snapshot);
+	// What the agent picked for a switch runs in (desktop's pendingPermissionModes).
+	const pendingPermissionModes = useSwitchPermissionModes(config, pendingSwitch?.harness);
 	const agentSwitchSending = conversation.pendingSends.some((item) => item.state === "sending" && Boolean(item.providerSwitch));
 	// A failed turn (a usage limit, an outage) holding queued messages is not the
 	// agent working: the user needs to move off the agent that failed, as on
 	// desktop. A switch already on its way holds the picker until it lands.
 	const switchBlocked = (agentBusy && !queueHeldByFailure(conversation.snapshot)) || agentSwitchSending;
 	const otherAgents = useMemo(
-		() => (agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, disabled: switchBlocked, onPick: setChosenSwitch } : undefined),
-		[agentSwitchMenu, pendingSwitch, switchBlocked],
+		() => (agentSwitchMenu ? { ...agentSwitchMenu, pending: pendingSwitch, pendingPermissionModes, disabled: switchBlocked, onPick: setChosenSwitch } : undefined),
+		[pendingPermissionModes, agentSwitchMenu, pendingSwitch, switchBlocked],
 	);
 	const sendConversation = conversation.send;
 	// The send under way, for the timeline to show its message and bring it up
@@ -341,16 +344,24 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// A send carries the picked agent as a switch. A Resume on that agent also names the
 	// usage-limited turn and keeps one id per attempt (`resume`).
 	const sendThroughPick = useCallback(
-		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], resume?: { turnId: string; id: string }) => {
+		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], resume?: { turnId: string; id: string }, typed?: string) => {
 			const plain = !attachments?.length && !resources?.length && !excerpts?.length;
 			const anchor = anchorSend("send", plain && !agentBusy ? text : undefined, resume?.id);
 			try {
 				const id = await sendConversation(
 					text, attachments, resources, excerpts,
-					pendingSwitch
-						? { targetHarness: pendingSwitch.harness, model: requestedSwitchModel(pendingSwitch.model), ...(resume ? { resumeTurnId: resume.turnId } : {}) }
-						: undefined,
+					pendingSwitch ? {
+						targetHarness: pendingSwitch.harness,
+						model: requestedSwitchModel(pendingSwitch.model),
+						// Fast only where the model picked has it, by the catalog as it
+						// stands now: the daemon refuses it for any other model.
+						fastMode: pendingSwitch.fastMode && switchOffersFast(pendingSwitch, agentSwitchMenu?.fast) ? true : undefined,
+						// The mode picked for it; none keeps the chat's (desktop's switchRequest).
+						permissionMode: pendingSwitch.approvalMode,
+						...(resume ? { resumeTurnId: resume.turnId } : {}),
+					} : undefined,
 					anchor?.clientMessageId ?? resume?.id,
+					typed,
 				);
 				settleAnchor(anchor, id);
 				return id;
@@ -360,17 +371,17 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			}
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[agentBusy, pendingSwitch, sendConversation],
+		[agentBusy, agentSwitchMenu?.fast, pendingSwitch, sendConversation],
 	);
 	const send = useCallback(
-		(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[]) => sendThroughPick(text, attachments, resources, excerpts),
+		(text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], typed?: string) => sendThroughPick(text, attachments, resources, excerpts, undefined, typed),
 		[sendThroughPick],
 	);
 	const steerConversation = conversation.steer;
-	const steer = useCallback(async (text: string) => {
+	const steer = useCallback(async (text: string, typed?: string) => {
 		const anchor = anchorSend("steer", text);
 		try {
-			const id = await steerConversation(text, anchor?.clientMessageId);
+			const id = await steerConversation(text, anchor?.clientMessageId, typed);
 			settleAnchor(anchor, id);
 			return id;
 		} catch (cause) {
@@ -448,6 +459,18 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 	// nothing of the provider now (savedPageView shows a busy one as ready), so the
 	// load waits for the live read: one made from it was never asked again.
 	const providerLive = conversation.snapshot && !conversation.saved ? providerCatalogLive(conversation.snapshot) : undefined;
+	// A permission mode, model or effort changed elsewhere (the desktop, the API,
+	// the agent) reaches an open chat: read again while it is on screen, the app
+	// is in front and the agent is up, at once on each return.
+	const foreground = useForeground();
+	const syncSettings = chatFocused && foreground && providerLive === true;
+	const { syncTurnSettings } = conversation;
+	useEffect(() => {
+		if (!syncSettings) return;
+		syncTurnSettings();
+		const timer = setInterval(syncTurnSettings, TURN_SETTINGS_POLL_MS);
+		return () => clearInterval(timer);
+	}, [syncSettings, syncTurnSettings]);
 	useEffect(() => {
 		const load = turnOptionsLoadFor(turnOptionsRequestedFor.current, session.id, providerLive);
 		if (!load) return;
@@ -1175,10 +1198,13 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 
 	// One keyboard handler for the composer, its follower and the conversation
 	// (see KeyboardMotionScope).
+	// The composer floats over the conversation, which scrolls on under its
+	// glass; the timeline leaves its measured height clear at the end. The
+	// conversation is not padded for the keyboard: the timeline moves its
+	// content with the keys on the UI thread (ChatTimeline's `keyboardOffset`),
+	// and the composer rides them by a transform (FloatingComposerLayout).
 	return (
 		<ScreenActiveContext.Provider value={chatViewing}>
-		<KeyboardMotionScope>
-		<View style={styles.screen}>
 		{/* Not padded for the keyboard: the timeline moves its content with the
 		    keyboard on the UI thread (ChatTimeline's `keyboardOffset`).
 		    A drag down the conversation that reaches the keyboard moves it with
@@ -1196,15 +1222,18 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 		    and back down as it closed. Below Android 11 keyboard-controller
 		    renders the area's children alone, without its style, so the
 		    conversation's root is the view inside it. */}
-		<KeyboardGestureArea
+		<FloatingComposerLayout
+			keyboard={chatKeyboard}
 			style={styles.screen}
-			interpolator="ios"
-			showOnSwipeUp={false}
-			offset={dragOffset}
-			// Android only: its insets takeover is what misleads React Native (useChatKeyboard).
-			{...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined)}
-		>
-		<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>
+			onComposerLayout={measureComposer}
+			gestureArea={{
+				interpolator: "ios",
+				showOnSwipeUp: false,
+				offset: dragOffset,
+				// Android only: its insets takeover is what misleads React Native (useChatKeyboard).
+				...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined),
+			}}
+			content={<>
 			{headerItems}
 			{CLEAR_HEADER ? null : banners}
 			<View style={styles.conversation}>
@@ -1287,13 +1316,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 			) : null}
 			</View>
 			{editingMessage ? <View style={{ height: chatKeyboard.restingInset }} /> : null}
-		</View>
-		</KeyboardGestureArea>
-		{/* The composer floats over the conversation, which scrolls on under its
-		    glass; the timeline leaves its measured height clear at the end. It is
-		    out of the padded root above and rides the keyboard by a transform: the
-		    padding is layout, which waited on a busy JS thread (KeyboardFollower). */}
-		<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>
+			</>}
+			composer={<>
 			{switchCardShown ? null : <McpServerNotice key={noticeKey} noticeKey={noticeKey} servers={brokenServers} visible={chatFocused} />}
 			{/* While a send carries an agent switch, the line desktop draws in the
 			    transcript; the daemon's own marker replaces it once it lands. */}
@@ -1357,9 +1381,8 @@ export function ChatSessionScreen({ session: boardSession }: { session: MobileCh
 					idlePlaceholder={idlePlaceholder}
 				/>
 			</View>
-		</KeyboardFollower>
-		</View>
-		</KeyboardMotionScope>
+			</>}
+		/>
 		</ScreenActiveContext.Provider>
 	);
 }
@@ -1462,7 +1485,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	conversation: { flex: 1 },
 	// The page's colour, so the conversation scrolling up passes under the
 	// banners rather than showing between them.
-	floatingComposer: { position: "absolute", left: 0, right: 0, bottom: 0 },
 	switchingLine: { paddingHorizontal: space.xl },
 	floatingBanners: { position: "absolute", left: 0, right: 0, backgroundColor: t.bgBase },
 	headerFrost: { position: "absolute", top: 0, left: 0, right: 0 },

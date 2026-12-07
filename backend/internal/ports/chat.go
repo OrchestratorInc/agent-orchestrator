@@ -1103,6 +1103,10 @@ const (
 	// conversation can reach, which is what explains a tool call that failed for a
 	// reason the agent had no part in.
 	ChatEventMCPServers ChatEventKind = "mcp.servers"
+	// ChatEventConfigOptions reports that the agent's own options changed (a
+	// new set it pushed, such as its permission mode switched from another
+	// client). It carries nothing: clients read the options again.
+	ChatEventConfigOptions ChatEventKind = "config.options"
 )
 
 // ChatControllerState is the health of the driver's connection to the provider.

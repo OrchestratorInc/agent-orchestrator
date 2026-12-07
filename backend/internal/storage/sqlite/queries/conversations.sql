@@ -2537,6 +2537,11 @@ WHERE member.conversation_id = sqlc.arg(conversation_id)
         AND loaded.batch_delivery_kind != ''
   );
 
+-- name: BumpConversationConfigOptionsRevision :exec
+UPDATE conversations
+SET config_options_revision = config_options_revision + 1, updated_at = ?
+WHERE id = ?;
+
 -- name: SelectAssistantMessageTextsForTurn :many
 -- The texts of a turn's assistant messages, newest first, used as a fallback
 -- failure detail when the turn's error_message is empty (e.g. the reviewer

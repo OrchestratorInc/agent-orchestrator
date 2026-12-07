@@ -138,18 +138,30 @@ describe("the composer and the keyboard", () => {
 	// In a long chat, or one still loading as it opened, focusing the field kept
 	// the JS thread busy for most of a second, and the keyboard came up over a
 	// composer still at the bottom: the padded root held it back.
-	it("rides the keyboard outside the conversation's root, by a transform", () => {
+	// One layout for every screen with a floating composer, so New task (which
+	// sat in a keyboard-avoiding view and lagged the keys) gets the chat's ride.
+	it("rides the keyboard outside the conversation's root, by a transform, on every composer screen", () => {
+		const layout = readFileSync(new URL("./FloatingComposerLayout.tsx", import.meta.url), "utf8");
+		const root = layout.indexOf("const root = <View style={[styles.screen, keyboard.floatingRootStyle]}>{content}</View>;");
 		// The conversation's root is a real view inside the keyboard drag's
-		// gesture area: below Android 11 that area renders its children alone, and
-		// its own style (size, the missed-open padding) would be dropped.
-		const area = screenSource.indexOf("<KeyboardGestureArea");
-		const root = screenSource.indexOf("<View style={[styles.screen, chatKeyboard.floatingRootStyle]}>");
-		const rootEnd = screenSource.indexOf("</KeyboardGestureArea>");
-		const follower = screenSource.indexOf("<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>");
-		expect(root).toBeGreaterThan(area);
-		expect(rootEnd).toBeGreaterThan(root);
-		expect(follower).toBeGreaterThan(rootEnd);
-		expect(screenSource.indexOf("<StableChatComposer")).toBeGreaterThan(follower);
+		// gesture area, and the composer is outside it: below Android 11 that area
+		// renders its children alone, and a drag on a long draft must scroll it.
+		const area = layout.indexOf("<KeyboardGestureArea style={styles.screen} {...gestureArea}>{root}</KeyboardGestureArea>");
+		const follower = layout.indexOf("<KeyboardFollower lift={keyboard.composerLift} style={styles.floating} onLayout={onComposerLayout}>{composer}</KeyboardFollower>");
+		expect(root).toBeGreaterThan(-1);
+		expect(area).toBeGreaterThan(root);
+		expect(follower).toBeGreaterThan(area);
+		// The chat drives the keyboard from the composer's top edge.
+		expect(screenSource).toContain("offset: dragOffset,");
+		expect(layout).toContain("<KeyboardMotionScope>");
+		const spawnSource = readFileSync(new URL("../../app/spawn.tsx", import.meta.url), "utf8");
+		for (const source of [screenSource, cloudScreenSource, spawnSource]) {
+			expect(source).toContain("<FloatingComposerLayout");
+			expect(source).toContain("keyboard={chatKeyboard}");
+			expect(source).not.toContain("KeyboardAvoidingView");
+		}
+		expect(spawnSource).toContain("useChatKeyboard({ underHeader: SYSTEM_GLASS_HEADER, floating: true })");
+		expect(screenSource.indexOf("composer={<>")).toBeLessThan(screenSource.indexOf("<StableChatComposer"));
 	});
 	// The root padded for the keyboard shrank the list, which then chased its end
 	// from JS a frame or more behind the keys: the text lagged, then jumped up.
@@ -215,27 +227,29 @@ describe("dragging the keyboard down", () => {
 		expect(screenSource).toContain("					dragDismissesKeyboard\n");
 		// Android: the same rule, driven by keyboard-controller ("ios" interpolator),
 		// never opening the keyboard on a swipe up.
-		expect(screenSource).toContain("<KeyboardGestureArea");
-		expect(screenSource).toContain('interpolator="ios"');
-		expect(screenSource).toContain("showOnSwipeUp={false}");
+		// The shared layout's gesture area (FloatingComposerLayout).
+		expect(screenSource).toContain("gestureArea={{");
+		expect(screenSource).toContain('interpolator: "ios",');
+		expect(screenSource).toContain("showOnSwipeUp: false,");
 		// Android takes hold at the composer's top edge, as drawn with every line typed.
-		expect(screenSource).toContain("offset={dragOffset}");
+		expect(screenSource).toContain("offset: dragOffset,");
 		expect(screenSource).toContain("const dragOffset = keyboardDragOffset(composerDrawnHeight, chatKeyboard.restingInset);");
 		// Not on iOS: keyboard-controller's iOS offset reported the keyboard back
 		// at the offset's height after a drag let go, throwing the composer up.
 		expect(screenSource).not.toContain("textInputNativeID=");
 		// Android's drag takes over the keyboard's insets, which React Native reads
 		// as a close; the screen's touches hold that report back (useChatKeyboard).
-		expect(screenSource).toContain('{...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined)}');
+		expect(screenSource).toContain('...(Platform.OS === "android" ? chatKeyboard.touchHandlers : undefined),');
 	});
 
 	it("leaves a drag that starts on the composer to the composer", () => {
 		// The gesture area holds the conversation and closes before the composer,
 		// so a drag on a long draft or a card in the composer scrolls them and
 		// never takes the keyboard.
-		const areaEnd = screenSource.indexOf("</KeyboardGestureArea>");
-		expect(areaEnd).toBeGreaterThan(screenSource.indexOf("<KeyboardGestureArea"));
-		expect(areaEnd).toBeLessThan(screenSource.indexOf("<KeyboardFollower"));
+		const layout = readFileSync(new URL("./FloatingComposerLayout.tsx", import.meta.url), "utf8");
+		const areaEnd = layout.indexOf("</KeyboardGestureArea>");
+		expect(areaEnd).toBeGreaterThan(layout.indexOf("<KeyboardGestureArea"));
+		expect(areaEnd).toBeLessThan(layout.indexOf("<KeyboardFollower lift={keyboard.composerLift} style={styles.floating}"));
 	});
 
 	it("drags the keyboard only on the session chat, the screen that does it on both platforms", () => {
