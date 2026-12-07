@@ -612,6 +612,21 @@ describe("reading a desktop page on the phone", () => {
 		expect(sent()[0]).toMatchObject({ payload: { kind: "wheel" } });
 	});
 
+	it("a frame that lands while the pane has no height still opens at the reading zoom once it has one", async () => {
+		await render();
+		await open();
+		const layout = (height: number) => nodes("View").find((node) => typeof node.props.onLayout === "function")!.props.onLayout({ nativeEvent: { layout: { width: 390, height } } });
+		await act(async () => {
+			layout(0);
+			client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xff]).buffer });
+		});
+		await act(async () => layout(600));
+		// At the reading zoom a sideways drag pans the view; at fit it would scroll the page.
+		client().sent.length = 0;
+		await act(async () => gesture("pan").onChange({ changeX: -10, changeY: 0 }));
+		expect(sent()).toEqual([]);
+	});
+
 	it("pan, then tap a field: the focus and title updates that follow leave the view where it is", async () => {
 		await render();
 		await open();

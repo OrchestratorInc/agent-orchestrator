@@ -380,13 +380,13 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	const openedAt = useRef<string | null>(null);
 	const pageKey = `${sessionID}|${shownURL ?? ""}`;
 	useEffect(() => {
-		if (!frameURI || viewportSize.width <= 1 || openedAt.current === pageKey) return;
+		if (!frameURI || !frameIsLive || viewportSize.width <= 1 || viewportSize.height <= 1 || openedAt.current === pageKey) return;
 		openedAt.current = pageKey;
 		const start = readingTopCentre(viewportSize, frameRect, readingZoom(viewportSize, { width: frameRect.width, height: frameRect.height }));
 		zoomScale.value = start.scale;
 		zoomX.value = start.x;
 		zoomY.value = start.y;
-	}, [frameRect, frameURI, pageKey, viewportSize, zoomScale, zoomX, zoomY]);
+	}, [frameIsLive, frameRect, frameURI, pageKey, viewportSize, zoomScale, zoomX, zoomY]);
 	// The keyboard opening for a field the person tapped: a zoomed page moves so
 	// that spot stays in sight above it.
 	useEffect(() => {
