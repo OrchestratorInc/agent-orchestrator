@@ -69,7 +69,7 @@ import { InlineMessageEditor, type MessageEditDraft } from "./InlineMessageEdito
 import { useFlagValue, type Flag } from "./flag";
 import { JumpToLatest } from "./JumpToLatest";
 import { KeyboardMotionScope, useKeyboardMotion } from "./keyboardMotion";
-import { atTail, followsAfterRest, matchesSend, newestSequence, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
+import { atTail, followsAfterRest, matchesSend, nearsOlderHistory, newestSequence, sentItemId, openingRow, optimisticSentItem, RESUME_SLOP, SENT_ROOM_SHARE, sentTurnRoom, type Release, type SendAnchor, visibleContentAnchor } from "./timelineScroll";
 import { createNativeFollow, watchedRef } from "./nativeFollow";
 import { ChatScroll } from "../../modules/chat-scroll";
 import { createFieldReveals, fieldRevealOffset, RevealFocusedField } from "./fieldReveal";
@@ -335,6 +335,9 @@ function Timeline({
 	// The list's own height and its content's, for `scrollToLatest`.
 	const viewportHeight = useRef(0);
 	const contentHeight = useRef(0);
+	// Where the list was last scrolled to, for `revealField` when it cannot read
+	// the field's place in the content, and for loading earlier history.
+	const scrollOffset = useRef(0);
 	// The room the list has made below its content for the keyboard (see `keyboardOffset`).
 	const keyboardInset = useRef(0);
 	// A follow to the end from JS while the keyboard scrolls the list jumped it;
@@ -453,6 +456,29 @@ function Timeline({
 		const cap = setTimeout(settleFollow, OPENING_REVEAL_CAP_MS);
 		return () => clearTimeout(cap);
 	}, [opened]);
+	// Earlier history loads by itself as the person scrolls up to it (within a
+	// screen of the top), and when what is loaded does not fill the list. Not
+	// while the list opens: it starts at the top before scrolling to the end.
+	// Once per page: a load that failed or brought nothing leaves the same
+	// oldest message, and asking again on every scroll event would hammer the
+	// machine; the person's next drag tries again.
+	const olderAskedAt = useRef<number | undefined>(undefined);
+	const loadOlderNear = (offset: number) => {
+		if (!opened || !snapshot.hasMoreBefore || loadingOlder || olderAskedAt.current === snapshot.oldestSequence) return;
+		const fills = contentHeight.current >= viewportHeight.current;
+		if (fills && !nearsOlderHistory(offset, viewportHeight.current)) return;
+		olderAskedAt.current = snapshot.oldestSequence;
+		onLoadOlder();
+	};
+	const latestLoadOlderNear = useRef(loadOlderNear);
+	latestLoadOlderNear.current = loadOlderNear;
+	// A short page that does not fill the list has nothing to scroll; it loads
+	// once opened and as each page lands. A list that fills waits for a scroll:
+	// right after a page lands the offset read here is from before the list
+	// held its place, and still near the top it would load the next page too.
+	useEffect(() => {
+		if (contentHeight.current < viewportHeight.current) latestLoadOlderNear.current(scrollOffset.current);
+	}, [opened, loadingOlder, snapshot.hasMoreBefore, snapshot.oldestSequence]);
 	// Held above the virtualized list so a "Worked for" fold keeps its state when its row scrolls away and back.
 	const [openWorked, setOpenWorked] = useState<ReadonlySet<string>>(() => new Set());
 	const toggleWorked = useCallback((key: string) => {
@@ -795,9 +821,6 @@ function Timeline({
 	// Stable for the life of the list, so a memoized turn is not re-rendered by a new handler.
 	const rowHandlers = useStableFunctionProps({ onDecide, onResolveInput, onRollback, onFork, startEdit, cancelEdit, submitEdit, revealEdit, toggleWorked });
 
-	// Where the list was last scrolled to, for `revealField` when it cannot read
-	// the field's place in the content.
-	const scrollOffset = useRef(0);
 	// A request-form field that takes focus comes into view above the keyboard
 	// and the composer: the list does not scroll a focused child into view (see
 	// `scrollsChildToFocus`). It is measured once the keyboard is up, and only a
@@ -959,7 +982,7 @@ function Timeline({
 							// loading in); what is on screen stays put on both platforms. Not on
 							// iOS while following the newest message (see `visibleContentAnchor`).
 							maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, following)}
-							onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
+							onScrollBeginDrag={() => { olderAskedAt.current = undefined; dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}
 							onScrollEndDrag={(event) => settle(event, true)}
 							// Momentum after the person's own drag is still theirs. Android also
 							// reports momentum for the list's own animated scrolls (a send's
@@ -977,6 +1000,7 @@ function Timeline({
 								if (!dragging.current && resting) setFollowsTail(true);
 								setShowJump(!followsTail.current && !resting);
 								notifyRenderViewport();
+								loadOlderNear(scrollOffset.current);
 							}}
 							scrollEventThrottle={100}
 							onLayout={(event) => {

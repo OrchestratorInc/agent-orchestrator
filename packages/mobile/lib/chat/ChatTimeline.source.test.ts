@@ -315,7 +315,7 @@ describe("jump to latest", () => {
 	// followed. It must not count against coming to rest at the end, and a
 	// follow that resumes catches up on it.
 	it("keeps the release's verdict through Android's still momentum and catches up when the follow resumes", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined; dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		// Only momentum after the person's drag is theirs: Android's for the list's
 		// own send scroll stopped the follow and offered the jump unasked.
@@ -613,7 +613,7 @@ describe("following the newest message", () => {
 	});
 
 	it("stops following on the person's own drag and resumes only at rest at the end", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined; dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		expect(source).toContain("onMomentumScrollEnd={settle}");
 		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
@@ -700,5 +700,21 @@ describe("conversation list row motion", () => {
 		const motion = readFileSync(new URL("./TurnFoldMotion.tsx", import.meta.url), "utf8");
 		expect(motion).toContain("entering={FadeIn.duration(CROSSFADE_MS)}");
 		expect(motion).not.toContain("exiting=");
+	});
+});
+
+describe("earlier history", () => {
+	// Scrolling up loads earlier history by itself; the header row stays as a
+	// spinner and a fallback to tap.
+	it("loads earlier messages as the person scrolls near the top", () => {
+		expect(source).toContain("notifyRenderViewport();\n\t\t\t\t\t\t\t\tloadOlderNear(scrollOffset.current);");
+		expect(source).toContain("if (fills && !nearsOlderHistory(offset, viewportHeight.current)) return;");
+	});
+
+	// The opening starts at the top before it scrolls to the end, and a failed
+	// load leaves the same oldest message: neither may load on its own.
+	it("waits for the opening and asks once per page until the next drag", () => {
+		expect(source).toContain("if (!opened || !snapshot.hasMoreBefore || loadingOlder || olderAskedAt.current === snapshot.oldestSequence) return;");
+		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined;");
 	});
 });

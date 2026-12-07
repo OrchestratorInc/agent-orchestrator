@@ -22,6 +22,21 @@ export function atTail({ contentOffset, contentSize, layoutMeasurement }: Scroll
 	return contentSize.height - layoutMeasurement.height + inset - contentOffset.y < slop;
 }
 
+/**
+ * How many screens from the top of what is loaded the timeline starts loading
+ * earlier history, so a person scrolling up meets it already there.
+ */
+export const OLDER_PRELOAD_SCREENS = 1;
+
+/**
+ * Whether the list has come close enough to the oldest loaded message to load
+ * earlier history: within `OLDER_PRELOAD_SCREENS` of the top. The offset can
+ * be negative under iOS's clear header, which only brings the top nearer.
+ */
+export function nearsOlderHistory(offset: number, viewport: number): boolean {
+	return viewport > 0 && offset < viewport * OLDER_PRELOAD_SCREENS;
+}
+
 /** Where a person's drag let go, and whether that was at the newest message. */
 export type Release = { offset: number; atEnd: boolean };
 

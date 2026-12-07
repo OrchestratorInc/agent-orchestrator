@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atTail, followsAfterRest, openingRow, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor } from "./timelineScroll";
+import { atTail, followsAfterRest, nearsOlderHistory, openingRow, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor } from "./timelineScroll";
 
 const metrics = (offset: number) => ({ contentOffset: { x: 0, y: offset }, contentSize: { width: 390, height: 3000 }, layoutMeasurement: { width: 390, height: 800 } });
 
@@ -24,6 +24,26 @@ describe("atTail", () => {
 		expect(atTail(metrics(2200 - RESUME_SLOP + 1), 0, RESUME_SLOP)).toBe(true);
 		expect(atTail(metrics(2200 - RESUME_SLOP), 0, RESUME_SLOP)).toBe(false);
 		expect(atTail(metrics(2200 - 84), 0, RESUME_SLOP)).toBe(false);
+	});
+});
+
+describe("nearsOlderHistory", () => {
+	// Earlier history loads a screen before the person reaches the top, so
+	// scrolling up keeps going without a button to press.
+	it("loads earlier history within a screen of the top", () => {
+		expect(nearsOlderHistory(0, 800)).toBe(true);
+		expect(nearsOlderHistory(799, 800)).toBe(true);
+		expect(nearsOlderHistory(800, 800)).toBe(false);
+		expect(nearsOlderHistory(2200, 800)).toBe(false);
+	});
+
+	// iOS's clear header starts the list at a negative offset.
+	it("counts an offset above zero's top as near", () => {
+		expect(nearsOlderHistory(-100, 800)).toBe(true);
+	});
+
+	it("waits for the list to measure", () => {
+		expect(nearsOlderHistory(0, 0)).toBe(false);
 	});
 });
 
