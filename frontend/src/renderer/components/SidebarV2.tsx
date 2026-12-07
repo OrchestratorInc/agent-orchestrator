@@ -3075,7 +3075,7 @@ function OrchestratorListRow({
 			    something, otherwise the time of its last message. Hovered, the
 			    row menu takes this place. */}
 			<span
-				className="pointer-events-none absolute right-2 z-[1] flex items-center gap-1 group-hover/orch-row:opacity-0 group-focus-within/orch-row:opacity-0 group-has-[[data-state=open]]/orch-row:opacity-0"
+				className="pointer-events-none absolute right-2 z-[1] flex items-center gap-1 group-hover/orch-row:opacity-0 group-focus-within/orch-row:opacity-0 [[data-orchestrator-row]:has([data-state=open])>&]:opacity-0"
 				data-orchestrator-meta=""
 			>
 				{busy ? (
