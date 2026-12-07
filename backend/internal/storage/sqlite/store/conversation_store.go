@@ -1278,14 +1278,22 @@ func (s *Store) LatestConversationTurn(ctx context.Context, conversationID strin
 // failed turn holds the queue whoever authored its prompt: only a completed turn
 // releases queued work, so queued messages behind it are not work in flight.
 func (s *Store) ConversationQueueHeldByFailedTurn(ctx context.Context, conversationID string) (bool, error) {
-	row, err := s.conversationReader(ctx).SelectLatestSettledConversationTurn(ctx, conversationID)
+	row, err := latestSettledConversationTurn(ctx, s.conversationReader(ctx), conversationID, false)
+	return row.State == domain.TurnStateFailed, err
+}
+
+func latestSettledConversationTurn(ctx context.Context, q *gen.Queries, conversationID string, ignoreUnconfirmedStopFailures bool) (gen.ConversationTurn, error) {
+	row, err := q.SelectLatestSettledConversationTurn(ctx, gen.SelectLatestSettledConversationTurnParams{
+		ConversationID:                conversationID,
+		IgnoreUnconfirmedStopFailures: boolInt(ignoreUnconfirmedStopFailures),
+	})
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return gen.ConversationTurn{}, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("select latest settled turn of %s: %w", conversationID, err)
+		return gen.ConversationTurn{}, fmt.Errorf("select latest settled turn of %s: %w", conversationID, err)
 	}
-	return row.State == domain.TurnStateFailed, nil
+	return row, nil
 }
 
 // TurnByProviderID is the conversation's turn the provider knows as
@@ -2018,12 +2026,15 @@ func terminalActivityStatus(state domain.TurnState) domain.ActivityStatus {
 	}
 }
 
-// SettleOrphanedTurns marks anything a dead controller left in flight. A turn the
-// controller was running is not evidence the work finished, so it settles as
-// failed rather than silently completing.
-func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionID, now time.Time) error {
+// SettleOrphanedTurns fails work left in flight by a dead controller. A restart
+// on the same provider branch can name its conversation to keep held intake.
+func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionID, resumedConversationID string, now time.Time) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
+	heldConversationID, err := heldQueueForSettlement(ctx, q, resumedConversationID, now)
+	if err != nil {
+		return err
+	}
 	if err := q.FailOrphanedConversationActivities(ctx,
 		gen.FailOrphanedConversationActivitiesParams{
 			UpdatedAt:          now,
@@ -2035,10 +2046,35 @@ func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionI
 		gen.SettleOrphanedConversationTurnsParams{
 			CompletedAt:        sql.NullTime{Time: now, Valid: true},
 			HandledBySessionID: session,
+			HeldConversationID: heldConversationID,
 		}); err != nil {
 		return fmt.Errorf("settle orphaned turns for %s: %w", session, err)
 	}
 	return nil
+}
+
+// Read the hold on the cleanup writer before settling any turns. The latest
+// visible usage-limit failure can hold the queue without a stored hold, as
+// when an automation authored the limited prompt.
+func heldQueueForSettlement(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (string, error) {
+	if conversationID == "" {
+		return "", nil
+	}
+	held, err := conversationQueueHeld(ctx, q, conversationID, now)
+	if err != nil {
+		return "", err
+	}
+	if held {
+		return conversationID, nil
+	}
+	turn, err := latestSettledConversationTurn(ctx, q, conversationID, true)
+	if err != nil {
+		return "", err
+	}
+	if turnToDomain(turn).UsageLimit != nil {
+		return conversationID, nil
+	}
+	return "", nil
 }
 
 // SettleStrandedActivities gives running rows stranded on a conversation's
@@ -2105,16 +2141,16 @@ func (s *Store) SettleUnboundRunningTurn(ctx context.Context, conversationID str
 // therefore scoped through turns handled by this session, not current ownership
 // of the conversation.
 //
-// Startup deliberately uses SettleOrphanedTurns and FailPending* directly: no
-// controller owns the abandoned generation then, and that repair must remain
-// unconditional.
+// Startup uses SettleOrphanedTurns and FailPending* directly to repair the
+// abandoned generation.
 func (s *Store) CleanupOwnedControllerWork(
 	ctx context.Context,
 	session domain.SessionID,
 	conversationID, generation string,
+	keepHeldQueue bool,
 	now time.Time,
 ) (owned bool, err error) {
-	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, false)
+	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, keepHeldQueue, false)
 }
 
 // CleanupOwnedControllerWorkForQuit settles owned work during an explicit
@@ -2126,7 +2162,7 @@ func (s *Store) CleanupOwnedControllerWorkForQuit(
 	conversationID, generation string,
 	now time.Time,
 ) (owned bool, err error) {
-	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, true)
+	return s.cleanupOwnedControllerWorkWithMode(ctx, session, conversationID, generation, now, false, true)
 }
 
 func (s *Store) cleanupOwnedControllerWorkWithMode(
@@ -2134,10 +2170,10 @@ func (s *Store) cleanupOwnedControllerWorkWithMode(
 	session domain.SessionID,
 	conversationID, generation string,
 	now time.Time,
-	interruptOnQuit bool,
+	keepHeldQueue, interruptOnQuit bool,
 ) (owned bool, err error) {
 	if q, ok := ctx.Value(conversationProjectionTxKey{}).(*gen.Queries); ok && q != nil {
-		return cleanupOwnedControllerWork(ctx, q, session, conversationID, generation, now, interruptOnQuit)
+		return cleanupOwnedControllerWork(ctx, q, session, conversationID, generation, now, keepHeldQueue, interruptOnQuit)
 	}
 
 	s.writeMu.Lock()
@@ -2146,7 +2182,7 @@ func (s *Store) cleanupOwnedControllerWorkWithMode(
 	err = s.inTx(ctx, "clean up owned Chat controller work", func(q *gen.Queries) error {
 		var cleanupErr error
 		owned, cleanupErr = cleanupOwnedControllerWork(
-			ctx, q, session, conversationID, generation, now, interruptOnQuit)
+			ctx, q, session, conversationID, generation, now, keepHeldQueue, interruptOnQuit)
 		return cleanupErr
 	})
 	return owned, err
@@ -2158,7 +2194,7 @@ func cleanupOwnedControllerWork(
 	session domain.SessionID,
 	conversationID, generation string,
 	now time.Time,
-	interruptOnQuit bool,
+	keepHeldQueue, interruptOnQuit bool,
 ) (bool, error) {
 	owner, err := q.GetSession(ctx, session)
 	if err != nil {
@@ -2181,7 +2217,8 @@ func cleanupOwnedControllerWork(
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("read conversation %s: %w", conversationID, err)
 	}
-	if err == nil && conversation.CurrentSessionID != nil && *conversation.CurrentSessionID == session {
+	currentOwner := err == nil && conversation.CurrentSessionID != nil && *conversation.CurrentSessionID == session
+	if currentOwner {
 		if err := q.FailDetachedSubagentActivities(ctx,
 			gen.FailDetachedSubagentActivitiesParams{
 				UpdatedAt: now, ConversationID: conversationID,
@@ -2198,10 +2235,18 @@ func cleanupOwnedControllerWork(
 			return false, fmt.Errorf("interrupt stopped turns for %s: %w", session, err)
 		}
 	} else {
+		var heldConversationID string
+		if keepHeldQueue && currentOwner {
+			heldConversationID, err = heldQueueForSettlement(ctx, q, conversationID, now)
+			if err != nil {
+				return false, err
+			}
+		}
 		if err := q.SettleStoppedControllerTurns(ctx,
 			gen.SettleStoppedControllerTurnsParams{
 				CompletedAt:        sql.NullTime{Time: now, Valid: true},
 				HandledBySessionID: session,
+				HeldConversationID: heldConversationID,
 			}); err != nil {
 			return false, fmt.Errorf("settle orphaned turns for %s: %w", session, err)
 		}
@@ -2919,7 +2964,11 @@ func (s *Store) NextQueuedTurn(ctx context.Context, conversationID string) (doma
 
 // ConversationQueueHeld reports whether a usage limit that has not reset holds the conversation's queue.
 func (s *Store) ConversationQueueHeld(ctx context.Context, conversationID string, now time.Time) (bool, error) {
-	row, err := s.conversationReader(ctx).SelectConversationQueueHoldTurn(ctx, conversationID)
+	return conversationQueueHeld(ctx, s.conversationReader(ctx), conversationID, now)
+}
+
+func conversationQueueHeld(ctx context.Context, q *gen.Queries, conversationID string, now time.Time) (bool, error) {
+	row, err := q.SelectConversationQueueHoldTurn(ctx, conversationID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

@@ -4958,6 +4958,15 @@ WHERE conversation_turns.conversation_id = ?1
   AND conversation_turns.promoted_to_turn_id IS NULL
   AND conversation_turns.rolled_back_at IS NULL
   AND conversation_turns.state NOT IN ('queued', 'cancelled')
+  -- A second cleanup (EOF or a cold restart) may see a reservation that the
+  -- first cleanup failed before any provider acknowledgement. That settlement
+  -- must not hide the hold from the remaining queue.
+  AND NOT (CAST(?2 AS INTEGER) = 1
+           AND conversation_turns.state = 'failed'
+           AND conversation_turns.error_message = 'controller ended before the turn completed'
+           AND conversation_turns.promotion_started_at IS NOT NULL
+           AND conversation_turns.started_at IS NULL
+           AND conversation_turns.provider_turn_id = '')
   AND (path.max_sequence IS NULL OR EXISTS (
       SELECT 1 FROM conversation_messages AS lineage_message
       WHERE lineage_message.turn_id = conversation_turns.id
@@ -4973,11 +4982,16 @@ ORDER BY conversation_turns.requested_at DESC, conversation_turns.rowid DESC
 LIMIT 1
 `
 
+type SelectLatestSettledConversationTurnParams struct {
+	ConversationID                string
+	IgnoreUnconfirmedStopFailures int64
+}
+
 // The latest turn on the active branch lineage that ran or was meant to run:
 // not rolled back, not still queued, not cancelled. A failed one holds the
 // queue, whoever authored its prompt.
-func (q *Queries) SelectLatestSettledConversationTurn(ctx context.Context, conversationID string) (ConversationTurn, error) {
-	row := q.db.QueryRowContext(ctx, selectLatestSettledConversationTurn, conversationID)
+func (q *Queries) SelectLatestSettledConversationTurn(ctx context.Context, arg SelectLatestSettledConversationTurnParams) (ConversationTurn, error) {
+	row := q.db.QueryRowContext(ctx, selectLatestSettledConversationTurn, arg.ConversationID, arg.IgnoreUnconfirmedStopFailures)
 	var i ConversationTurn
 	err := row.Scan(
 		&i.ID,
@@ -5888,20 +5902,26 @@ const settleOrphanedConversationTurns = `-- name: SettleOrphanedConversationTurn
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
-    completed_at = ?
-WHERE handled_by_session_id = ? AND state IN ('queued', 'running')
+    completed_at = ?1
+WHERE handled_by_session_id = ?2
+  AND state IN ('queued', 'running')
+  AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
+           AND conversation_id = ?3
+           AND EXISTS (SELECT 1 FROM conversations
+                       WHERE id = conversation_turns.conversation_id
+                         AND current_session_id = conversation_turns.handled_by_session_id))
 `
 
 type SettleOrphanedConversationTurnsParams struct {
 	CompletedAt        sql.NullTime
 	HandledBySessionID domain.SessionID
+	HeldConversationID string
 }
 
-// Restart reconciliation: a turn left running by a dead controller is not
-// evidence the work finished, so it is settled honestly rather than silently
-// completed.
+// Restart reconciliation fails work left in flight. Intake held by a usage
+// limit can stay queued when the same conversation resumes its provider.
 func (q *Queries) SettleOrphanedConversationTurns(ctx context.Context, arg SettleOrphanedConversationTurnsParams) error {
-	_, err := q.db.ExecContext(ctx, settleOrphanedConversationTurns, arg.CompletedAt, arg.HandledBySessionID)
+	_, err := q.db.ExecContext(ctx, settleOrphanedConversationTurns, arg.CompletedAt, arg.HandledBySessionID, arg.HeldConversationID)
 	return err
 }
 
@@ -5960,6 +5980,8 @@ SET state = 'failed',
     error_message = 'controller ended before the turn completed',
     completed_at = ?1
 WHERE handled_by_session_id = ?2
+  AND NOT (state = 'queued' AND promotion_started_at IS NULL AND rolled_back_at IS NULL
+           AND conversation_id = ?3)
   AND (state = 'running' OR (state = 'queued' AND NOT EXISTS (
       SELECT 1 FROM conversations
       JOIN session_interface_transitions AS move
@@ -5974,10 +5996,11 @@ WHERE handled_by_session_id = ?2
 type SettleStoppedControllerTurnsParams struct {
 	CompletedAt        sql.NullTime
 	HandledBySessionID domain.SessionID
+	HeldConversationID string
 }
 
 func (q *Queries) SettleStoppedControllerTurns(ctx context.Context, arg SettleStoppedControllerTurnsParams) error {
-	_, err := q.db.ExecContext(ctx, settleStoppedControllerTurns, arg.CompletedAt, arg.HandledBySessionID)
+	_, err := q.db.ExecContext(ctx, settleStoppedControllerTurns, arg.CompletedAt, arg.HandledBySessionID, arg.HeldConversationID)
 	return err
 }
 

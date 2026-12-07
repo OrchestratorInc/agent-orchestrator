@@ -400,14 +400,14 @@ func TestCleanupOwnedControllerWorkLeavesAReboundConversationsDetachedRows(t *te
 	}
 
 	if owned, err := s.CleanupOwnedControllerWork(ctx, oldSession, conversation.ID,
-		"old-generation", histClock.Add(2*time.Minute)); err != nil || !owned {
+		"old-generation", true, histClock.Add(2*time.Minute)); err != nil || !owned {
 		t.Fatalf("CleanupOwnedControllerWork(old): owned=%v err=%v", owned, err)
 	}
 	if got := read(); got != domain.ActivityStatusRunning {
 		t.Fatalf("replacement's run after the old controller's cleanup = %q, want running", got)
 	}
 	if owned, err := s.CleanupOwnedControllerWork(ctx, newSession, conversation.ID,
-		"new-generation", histClock.Add(3*time.Minute)); err != nil || !owned {
+		"new-generation", true, histClock.Add(3*time.Minute)); err != nil || !owned {
 		t.Fatalf("CleanupOwnedControllerWork(new): owned=%v err=%v", owned, err)
 	}
 	if got := read(); got != domain.ActivityStatusFailed {
