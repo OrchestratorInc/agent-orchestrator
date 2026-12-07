@@ -108,7 +108,7 @@ ended or that every worker report reached the orchestrator. Exit codes in this m
 | `2` | Usage error (an unknown `--until` value, or `--until` on `start` without `--wait`). |
 | `3` | `needs_input`. When the agent (or one of its workers, or the orchestrator answering their reports) waits for an answer or approval, answer in the session `fix` names, then run the same `ao task wait <task-id> --until done` again. When the task's own terminal turn stopped without replying or recorded no turn, waiting again cannot confirm it: check the session `fix` names and judge its work there. When a tracked worker stopped without replying, follow that worker's recovery in `fix`, then keep waiting on the task. Never start the task again. |
 | `4` | The wait ended while the task was still `queued`, `starting` or `running` (timeout), or it was interrupted. The task is still in progress: do not start it again; run `ao task wait <task-id> --until done` again. |
-| `5` | Refused: the daemon turned the request down because of the caller's agent token or its grant limit (`AGENT_TOKEN_INVALID` or `GRANT_REFUSED`). Retrying won't help; `reason` says which. |
+| `5` | Refused: the daemon turned the request down because of the caller's agent token, its grant limit or its service key's level (`AGENT_TOKEN_INVALID`, `GRANT_REFUSED` or `SERVICE_KEY_FORBIDDEN`). Retrying won't help; `reason` says which. |
 
 With `--json` the object has three more fields, always present in this mode:
 
