@@ -1275,8 +1275,8 @@ export function createBrowserViewHost(
   // left, must report its real focus).
   const releaseAgentTab = (entry: BrowserEntry): void => {
     entry.stopKeepalive?.();
-    if (!entry.focusEmulated) return;
-    entry.focusEmulated = false;
+    if (!entry.focusEmulation) return;
+    entry.focusEmulation = undefined;
     const debug = entry.view.webContents.debugger;
     if (debug?.isAttached())
       void debug.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => undefined);
@@ -1365,7 +1365,7 @@ export function createBrowserViewHost(
   ): Promise<void> => {
     // Only one agent tab draws offscreen: one it left goes back to parked.
     for (const other of session.tabs.values()) {
-      if (other === entry || (!other.stopKeepalive && !other.focusEmulated)) continue;
+      if (other === entry || (!other.stopKeepalive && !other.focusEmulation)) continue;
       const drawing = Boolean(other.stopKeepalive);
       releaseAgentTab(other);
       if (drawing && other.tabId !== session.activeTabId)

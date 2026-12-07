@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import { net } from "electron";
 import {
@@ -1264,6 +1265,7 @@ function setupTabHost(
 	const views: Array<{
 		webContents: {
 			id: number;
+			debugger: Pick<Electron.Debugger, "attach" | "detach">;
 			getURL: () => string;
 			loadURL: ReturnType<typeof vi.fn>;
 			openDevTools: ReturnType<typeof vi.fn>;
@@ -1313,6 +1315,7 @@ function setupTabHost(
 		let currentURL = "";
 		let windowOpenHandler: ((details: Electron.HandlerDetails) => Electron.WindowOpenHandlerResponse) | undefined;
 		const listeners = new Map<string, (...args: never[]) => void>();
+		const debuggerEvents = new EventEmitter();
 		let debuggerAttached = false;
 		let audible = false;
 		const webContents = {
@@ -1333,10 +1336,11 @@ function setupTabHost(
 				},
 				detach: () => {
 					debuggerAttached = false;
+					debuggerEvents.emit("detach");
 				},
 				isAttached: () => debuggerAttached,
-				on: () => undefined,
-				removeListener: () => undefined,
+				on: debuggerEvents.on.bind(debuggerEvents),
+				removeListener: debuggerEvents.removeListener.bind(debuggerEvents),
 				sendCommand: async (method: string, params?: Record<string, unknown>) => {
 					debuggerCommands.push({ method, params });
 					if (method === "Page.navigate" && typeof params?.url === "string") currentURL = params.url;
@@ -4913,20 +4917,32 @@ describe("agent browser runtime", () => {
 
 	it("emulates focus for the agent's tab while it works in the background", async () => {
 		const { debuggerCommands, emit, host, invoke, views } = setupTabHost();
+		const focusCommands = () => debuggerCommands
+			.filter(({ method }) => method === "Emulation.setFocusEmulationEnabled")
+			.map(({ params }) => params?.enabled);
 		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
 		emit("browser:setBounds", { viewId, revision: 1, rect: { x: 10, y: 20, width: 320, height: 240 }, visible: true });
 		await host.execute("sess-1", "open", { url: "https://agent.example.test/" });
-		expect(debuggerCommands.some(({ method }) => method === "Emulation.setFocusEmulationEnabled")).toBe(false);
-		await invoke("browser:openTab", { viewId, url: "https://person.example.test/" });
-		(views[0].webContents as unknown as { debugger: { attach(version: string): void } }).debugger.attach("1.3");
+		expect(focusCommands()).toEqual([]);
+		const { activeTabId: personTab } = (await invoke("browser:openTab", { viewId, url: "https://person.example.test/" })) as BrowserTabsState;
+		const debug = views[0].webContents.debugger;
+		debug.attach("1.3");
 
 		await host.execute("sess-1", "get", { property: "url" });
+		await host.execute("sess-1", "get", { property: "url" });
+		expect(focusCommands()).toEqual([true]);
 
-		expect(debuggerCommands).toContainEqual({ method: "Emulation.setFocusEmulationEnabled", params: { enabled: true } });
+		debug.detach();
+		debug.attach("1.3");
+		await host.execute("sess-1", "get", { property: "url" });
+		expect(focusCommands()).toEqual([true, true]);
 
 		// Brought to the front, the page reports its real focus again.
 		await invoke("browser:selectTab", { viewId, tabId: "t1" });
-		expect(debuggerCommands).toContainEqual({ method: "Emulation.setFocusEmulationEnabled", params: { enabled: false } });
+		expect(focusCommands()).toEqual([true, true, false]);
+		await invoke("browser:selectTab", { viewId, tabId: personTab });
+		await host.execute("sess-1", "get", { property: "url" });
+		expect(focusCommands()).toEqual([true, true, false, true]);
 	});
 
 	it("keeps popup reads and mutations on the reported tab and returns their AO target identity", async () => {
