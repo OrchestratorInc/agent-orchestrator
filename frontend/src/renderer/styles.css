@@ -9667,3 +9667,40 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 	--canvas-pane-radius: calc(var(--floating-panel-radius) - 1px);
 	border-radius: var(--canvas-pane-radius);
 }
+
+/* Pause all animations while the window is hidden/minimized/covered, and pause
+ * continuous decorative infinite animations while the window is unfocused so
+ * Chromium's GPU compositor and macOS WindowServer stop waking at 60-120 Hz. */
+html[data-window-hidden="true"] *,
+html[data-window-hidden="true"] *::before,
+html[data-window-hidden="true"] *::after {
+	animation-play-state: paused !important;
+}
+
+html[data-window-inactive="true"] :is(
+	.multi-step-loader__dot,
+	.chat-working-shimmer,
+	.chat-working-sweep,
+	.chat-working-sweep > span,
+	.sidebar-working-shimmer,
+	.sidebar-working-shimmer > span,
+	.chat-lattice-dot[data-trail-step],
+	.link-favicon-shimmer,
+	.ao-startup-logo,
+	.ao-install-progress__bar,
+	.chat-composer-startup-shimmer,
+	.ultra-text,
+	.animate-pulse,
+	.animate-spin,
+	.animate-bounce,
+	.animate-ping,
+	.session-title[data-overflow],
+	.session-title[data-overflow] .session-title-track
+),
+html[data-window-inactive="true"] .animate-attention-card-pulse::before {
+	animation-play-state: paused !important;
+}
+
+html[data-window-inactive="true"] .multi-step-loader__shimmer {
+	animation-play-state: running, paused !important;
+}

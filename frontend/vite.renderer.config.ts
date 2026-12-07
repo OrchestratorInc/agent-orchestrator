@@ -7,7 +7,8 @@ import { defineConfig } from "vitest/config";
 import type { Plugin } from "vite";
 import { fileURLToPath, URL } from "node:url";
 import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
-import react from "@vitejs/plugin-react";
+import babel from "@rolldown/plugin-babel";
+import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
 import { DEFAULT_POSTHOG_HOST } from "./src/shared/posthog-config";
@@ -326,6 +327,9 @@ const katexWoff2Only: Plugin = {
 	},
 };
 
+// AO_REACT_COMPILER=0 disables the React 19 compiler for bisecting.
+const REACT_COMPILER_ENABLED = process.env.AO_REACT_COMPILER !== "0";
+
 const sentry = sentrySourceMaps();
 const devApi = devApiProxy();
 
@@ -392,6 +396,25 @@ export default defineConfig({
 		pruneUnusedSyntaxThemes,
 		katexWoff2Only,
 		react(),
+		...(REACT_COMPILER_ENABLED
+			? [
+					Promise.resolve(
+						babel({
+							presets: [reactCompilerPreset({ target: "19" })],
+							// Keep node_modules excluded and skip unit/E2E test files so test
+							// harnesses mutating mock objects are not auto-memoized.
+							exclude: [/[\\/]node_modules[\\/]/, /\.(?:test|spec)\.[cm]?[jt]sx?(?:$|\?)/],
+						}),
+					).then((plugin) =>
+						Object.assign(plugin, {
+							// Run on production builds and Vitest; skip in Vite dev serve unless
+							// AO_REACT_COMPILER=1 so dev:web / renderer-smoke cold starts stay fast.
+							apply: (_config: unknown, env: { command: string }) =>
+								env.command === "build" || Boolean(process.env.VITEST) || process.env.AO_REACT_COMPILER === "1",
+						}),
+					),
+				]
+			: []),
 		tailwindcss(),
 		injectCspMeta,
 		...devApi.plugins,

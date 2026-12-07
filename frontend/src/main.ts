@@ -1053,6 +1053,7 @@ function armSideStateBackstop(): void {
 	sideStateTimer = setInterval(() => {
 		if (sideLaunchRecovery.status === "ready" || sideCloseController.hasPending()) sideLaunchRecovery.captureCloseInBackground();
 	}, SIDE_STATE_BACKSTOP_MS);
+	sideStateTimer.unref?.();
 }
 
 const sideLaunchRecovery = new SideLaunchRecovery({
@@ -1707,8 +1708,18 @@ async function createWindowInternal(): Promise<void> {
 	mainWindow.on("unmaximize", pushMaximized);
 	// Whether the person is using the app follows the window's focus and visibility.
 	const refreshAttention = () => desktopAttention?.refresh();
-	mainWindow.on("focus", refreshAttention);
-	mainWindow.on("blur", refreshAttention);
+	const pushFocused = () => {
+		if (!mainWindow || mainWindow.isDestroyed()) return;
+		getShellWebContents()?.send("window:focused", mainWindow.isFocused());
+	};
+	mainWindow.on("focus", () => {
+		refreshAttention();
+		pushFocused();
+	});
+	mainWindow.on("blur", () => {
+		refreshAttention();
+		pushFocused();
+	});
 	mainWindow.on("show", refreshAttention);
 	mainWindow.on("hide", refreshAttention);
 	mainWindow.on("minimize", refreshAttention);
@@ -3810,6 +3821,7 @@ ipcMain.handle("window:getZoomFactor", () => {
 });
 ipcMain.handle("window:isFullScreen", () => mainWindow?.isFullScreen() ?? false);
 ipcMain.handle("window:isMaximized", () => mainWindow?.isMaximized() ?? false);
+ipcMain.handle("window:isFocused", () => mainWindow?.isFocused() ?? true);
 
 // Drive Electron's nativeTheme from the app's theme preference so embedded
 // preview WebContentsViews (which follow prefers-color-scheme) flip in step with
@@ -5398,6 +5410,26 @@ app.whenReady().then(async () => {
 	app.on("browser-window-focus", () => recheckSavedSignIn(cloudDataDir()));
 	void refreshGitHubOwners();
 	const authority = new TelemetryPolicyAuthority({ dataDir: desktopDataDir, packagedDefault: app.isPackaged, platform: process.platform });
+	let telemetryRetryTimer: ReturnType<typeof setInterval> | null = null;
+	const syncTelemetryRetryTimer = (view: TelemetryPolicyView) => {
+		const retryable = telemetryPolicyRetryable(view);
+		if (retryable && !telemetryRetryTimer) {
+			telemetryRetryTimer = setInterval(() => {
+				if (!telemetryPolicyRetryable(policyController.snapshot())) {
+					if (telemetryRetryTimer) {
+						clearInterval(telemetryRetryTimer);
+						telemetryRetryTimer = null;
+					}
+					return;
+				}
+				void policyController.retryPendingCleanup();
+			}, 1_000);
+			telemetryRetryTimer.unref();
+		} else if (!retryable && telemetryRetryTimer) {
+			clearInterval(telemetryRetryTimer);
+			telemetryRetryTimer = null;
+		}
+	};
 	const policyController = new DesktopTelemetryController({
 		authority,
 		environmentAllowsEvents: rendererTelemetryEnabled(process.env, app.isPackaged),
@@ -5405,6 +5437,7 @@ app.whenReady().then(async () => {
 		clearTransportCache: () => clearMainSentryCache(app.getPath("userData")),
 		clearRendererQueues: clearRendererTelemetryQueues,
 		broadcast: (view) => {
+			syncTelemetryRetryTimer(view);
 			for (const shellContents of trustedShellWebContents.values()) if (!shellContents.isDestroyed()) shellContents.send(TELEMETRY_POLICY_CHANGED_CHANNEL, view);
 		},
 	});
@@ -5414,7 +5447,7 @@ app.whenReady().then(async () => {
 	// Handled main failures (including any held from before this point) go
 	// through the same consent check as renderer captures.
 	setMainErrorSink((capture) => { policyController.captureMain(capture); });
-	setInterval(() => { if (telemetryPolicyRetryable(policyController.snapshot())) void policyController.retryPendingCleanup(); }, 1_000).unref();
+	syncTelemetryRetryTimer(policyController.snapshot());
 	// Capture install provenance BEFORE relocation. moveToApplicationsFolder()
 	// relaunches from /Applications WITHOUT forwarding our --installed-via arg, and
 	// code past a successful move never runs in this instance, so a post-move-only
