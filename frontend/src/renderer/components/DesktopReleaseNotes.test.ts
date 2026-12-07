@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from "vitest";
 import { prepareDesktopReleaseNotes } from "../lib/desktop-release-notes";
 import { normalizeReleaseNotes } from "../../shared/update-telemetry";

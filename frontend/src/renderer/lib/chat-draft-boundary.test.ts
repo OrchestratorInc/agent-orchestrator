@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { appI18n } from "../i18n/instance";
 import { describe, expect, it, vi } from "vitest";
 

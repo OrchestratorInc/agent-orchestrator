@@ -136,6 +136,28 @@ func TestBindingMapsPluginDiscoveryAndAuth(t *testing.T) {
 	})
 }
 
+func TestBindingForwardsBackgroundTaskControl(t *testing.T) {
+	stopped := errors.New("stopped by the provider")
+	cfg := buildConfig(fakePlugin{}, Config{
+		Harness: domain.HarnessGrok,
+		BackgroundTasks: func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+			return []ports.ChatBackgroundTask{{ID: "dev"}}, nil
+		},
+		StopBackgroundTask: func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error {
+			return stopped
+		},
+	}, nil)
+	if cfg.BackgroundTasks == nil || cfg.StopBackgroundTask == nil {
+		t.Fatal("native binding dropped the background task hooks")
+	}
+	if tasks, _ := cfg.BackgroundTasks(context.Background(), nil, "s"); len(tasks) != 1 || tasks[0].ID != "dev" {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+	if err := cfg.StopBackgroundTask(context.Background(), nil, "s", "dev"); !errors.Is(err, stopped) {
+		t.Fatalf("stop = %v", err)
+	}
+}
+
 func TestBindingForwardsSessionMetadata(t *testing.T) {
 	var received acpdriver.LaunchConfig
 	cfg := buildConfig(fakePlugin{}, Config{
