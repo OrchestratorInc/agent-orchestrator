@@ -373,7 +373,7 @@ func validatePreparationTarget(target gitPreparationTarget) error {
 			return apierr.Invalid("IMPORT_GITHUB_REPOSITORY_REQUIRED", "GitHub repository owner and name are required before Orchestrator can create an origin remote.", map[string]any{"repoPath": target.Status.RepoPath})
 		}
 		if !validGitHubRepositoryName(name) {
-			return apierr.Invalid("IMPORT_GITHUB_REPOSITORY_NAME_INVALID", "\""+name+"\" is not a valid GitHub repository name. Use only A–Z, a–z, 0–9, \".\", \"-\" and \"_\" (no spaces or commas), up to 100 characters.", map[string]any{"repoPath": target.Status.RepoPath, "name": name})
+			return apierr.Invalid("IMPORT_GITHUB_REPOSITORY_NAME_INVALID", "\""+name+"\" is not a valid GitHub repository name. Use only A–Z, a–z, 0–9, \".\", \"-\" and \"_\" (no spaces or commas), up to 100 characters. A name cannot end in \".git\" or be \".\" or \"..\".", map[string]any{"repoPath": target.Status.RepoPath, "name": name})
 		}
 	}
 	if required[GitPreparationActionSetRemote] && strings.TrimSpace(target.Input.RemoteURL) == "" {

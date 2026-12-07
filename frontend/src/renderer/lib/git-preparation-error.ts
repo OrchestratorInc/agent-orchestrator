@@ -49,7 +49,7 @@ const GITHUB_FAILURES: { test: RegExp; message: string }[] = [
 	},
 	{
 		test: /name (?:may only contain|is invalid|can only contain)|invalid repository name|expected the "\[HOST\/\]OWNER\/REPO" format/i,
-		message: "GitHub does not accept this repository name. Use only A–Z, a–z, 0–9, \".\", \"-\" and \"_\" (no spaces or commas), up to 100 characters.",
+		message: "GitHub does not accept this repository name. Use only A–Z, a–z, 0–9, \".\", \"-\" and \"_\" (no spaces or commas), up to 100 characters. A name cannot end in \".git\" or be \".\" or \"..\".",
 	},
 	{
 		test: /HTTP 403|Resource not accessible|permission to create|must have admin rights/i,

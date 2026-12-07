@@ -1209,6 +1209,9 @@ func TestPrepareGitRejectsInvalidGitHubRepositoryName(t *testing.T) {
 				GitHubRepository: &GitHubRepositoryPreparation{Owner: "octo", Name: name},
 			})
 			wantCode(t, err, "IMPORT_GITHUB_REPOSITORY_NAME_INVALID")
+			if !strings.Contains(err.Error(), `cannot end in ".git" or be "." or ".."`) {
+				t.Fatalf("error %q does not name the reserved forms", err)
+			}
 			if ghCalled {
 				t.Fatal("gh repo create ran for an invalid repository name")
 			}
