@@ -1,3 +1,4 @@
+import { CloudErrorDetails } from "./CloudErrorDetails";
 import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { useQueryClient } from "@tanstack/react-query";
 import { RotateCcw } from "@/components/app-icons";
@@ -47,7 +48,6 @@ import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { terminalResetNonce, useTerminalResetStore } from "../stores/terminal-reset-store";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
 import { createCloudTerminalMux } from "../lib/cloud-terminal-mux";
-import { takeCloudShellInput } from "../lib/cloud-shell-input";
 import { LazyChunkBoundary } from "./LazyChunkBoundary";
 
 // xterm and its WebGL addon (~700 KB) load on first terminal render instead of
@@ -64,7 +64,6 @@ import { RestoreUnavailableDialog } from "./RestoreUnavailableDialog";
 import { MovedHereNote } from "./MovedHereNote";
 import { MovedToCloudNote } from "./MovedToCloudNote";
 import { rememberPaneTerminalGrid } from "../lib/terminal-grid-hint";
-import { ErrorIdNote } from "./ErrorIdNote";
 import { Button } from "./ui/button";
 import { EndedShellTerminal } from "./EndedShellTerminal";
 import type { HostId } from "../lib/hosts";
@@ -418,18 +417,12 @@ export function TerminalCacheProvider({
 			// terminal settles instead of flickering. A different pane gets a
 			// different factory and therefore its own cursor starting at 0.
 			const cursor = { value: 0 };
-			const shellHandle = terminalTarget?.kind === "shell" ? terminalTarget.handleId : undefined;
-			const factory = () => {
-				// A shell a command cue opened types the cue's command once it is
-				// up. It is taken when the connection is made, not when this
-				// factory is, so a command queued after the tab rendered still goes.
-				const input = shellHandle ? takeCloudShellInput(shellHandle) : undefined;
-				return createCloudTerminalMux({
+			const factory = () =>
+				createCloudTerminalMux({
 					wsBaseUrl: `${cloudCpRef.current.baseUrl.replace(/^http/i, "ws").replace(/\/+$/, "")}/api/cloud/v1`,
 					kind,
 					terminalId: reviewerTerminalID,
 					cursor,
-					initialInput: input,
 					// Both kinds open their socket directly; the CP's find-or-create
 					// OpenTerminal + starting/ready messages drive readiness. There is
 					// no agent-ready SSE wait (#4960 flashed the workspace shell only
@@ -444,7 +437,6 @@ export function TerminalCacheProvider({
 						return response.ticket;
 					},
 				});
-			};
 			cloudMuxFactoriesRef.current.set(factoryKey, factory);
 			return factory;
 		},
@@ -1190,7 +1182,7 @@ function AttachedTerminal({
 	const lastInputRequestIdRef = useRef<number | null>(null);
 	const [initFailed, setInitFailed] = useState(false);
 	const [isRestoring, setIsRestoring] = useState(false);
-	const [restoreError, setRestoreError] = useState<string | undefined>();
+	const [restoreError, setRestoreError] = useState<{ message: string; detail?: string } | undefined>();
 	const [restoreUnavailable, setRestoreUnavailable] = useState(false);
 	const queryClient = useQueryClient();
 	const restoreSessionById = useRestoreSession();
@@ -1355,10 +1347,10 @@ function AttachedTerminal({
 				return;
 			}
 			if (result.status === "error") {
-				setRestoreError(result.message);
+				setRestoreError({ message: result.message, detail: result.detail });
 			}
 		} catch (err) {
-			setRestoreError(err instanceof Error ? err.message : t("terminal.unableRestore"));
+			setRestoreError({ message: err instanceof Error ? err.message : t("terminal.unableRestore") });
 		} finally {
 			setIsRestoring(false);
 		}
@@ -1486,7 +1478,8 @@ function AttachedTerminal({
 				<TerminalEndedStrip
 					canRestore={canRestoreSession}
 					contentExpired={contentExpired}
-					error={contentExpired ? undefined : restoreError}
+					error={contentExpired ? undefined : restoreError?.message}
+					errorDetail={contentExpired ? undefined : restoreError?.detail}
 					isRestoring={isRestoring}
 					onRestore={restoreSession}
 					session={session}
@@ -1616,6 +1609,7 @@ function ReplayCover({ message }: { message?: string }) {
 }
 
 type TerminalEndedStripProps = {
+	errorDetail?: string;
 	canRestore: boolean;
 	/** The control plane refused to restore the session for its data retention. */
 	contentExpired?: boolean;
@@ -1627,7 +1621,7 @@ type TerminalEndedStripProps = {
 	variant: "reviewer" | "session" | "shell";
 };
 
-function TerminalEndedStrip({ canRestore, contentExpired, error, isRestoring, onRestore, reviewStatus, session, variant }: TerminalEndedStripProps) {
+function TerminalEndedStrip({ canRestore, contentExpired, error, errorDetail, isRestoring, onRestore, reviewStatus, session, variant }: TerminalEndedStripProps) {
 	const { t } = useTranslation();
 	const reviewDelivered = variant === "reviewer" && reviewStatus === "delivered";
 	const terminated = variant === "session" && session && !sessionIsActive(session);
@@ -1674,15 +1668,12 @@ function TerminalEndedStrip({ canRestore, contentExpired, error, isRestoring, on
 					) : variant === "session" && session?.cloud?.movedAway ? (
 						<MovedHereNote session={session} className="mt-0.5" />
 					) : (
-						<>
-							<div className="mt-0.5 text-xs text-muted-foreground">
-								{startupFailed && session?.provisionError ? session.provisionError : agentExited ? t("terminal.agentExitedHelp") : message}
-							</div>
-							<ErrorIdNote errorId={startupFailed ? session?.provisionErrorId : undefined} className="mt-0.5" />
-						</>
+						<div className="mt-0.5 text-xs text-muted-foreground">
+							{startupFailed && session?.provisionError ? session.provisionError : agentExited ? t("terminal.agentExitedHelp") : message}
+						</div>
 					)}
 				</div>
-				{error && <div className="max-w-content-max truncate text-xs text-destructive">{error}</div>}
+				{error && <div className="max-w-content-max text-xs text-destructive"><div>{error}</div><CloudErrorDetails detail={errorDetail} /></div>}
 				{variant === "session" && session ? <ResumeAgentControl session={session} /> : null}
 				{canRestore && (
 					<Tooltip>

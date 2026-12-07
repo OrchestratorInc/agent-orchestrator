@@ -77,8 +77,8 @@ func newPaneCommand(ctx *commandContext) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "pane",
-		Short: "Show or split the tabs of this session in the AO desktop window",
-		Long: "Show or change how this session's tabs are split in the AO desktop window.\n\n" +
+		Short: "Show or split the tabs of this session in the Orchestrator desktop window",
+		Long: "Show or change how this session's tabs are split in the Orchestrator desktop window.\n\n" +
 			"The window shows tabs side by side or stacked: the agent's own chat or\n" +
 			"terminal (key \"session\"), shell terminals, reviewers and open files.\n" +
 			"Run `ao pane` to list the tabs, their keys and the current splits.\n" +

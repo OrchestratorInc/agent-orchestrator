@@ -6,8 +6,6 @@ package lifecycle
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/deliverytelemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
@@ -256,6 +255,7 @@ type Manager struct {
 	// nudges become no-ops but the reducer still runs.
 	guard         *sessionguard.Guard
 	notifications notificationSink
+	agentEvents   ports.AgentEvents
 	// completionTerminator is late-bound because Session Manager itself depends
 	// on this lifecycle reducer. It is required before the SCM observer starts.
 	completionTerminator sessionTerminator
@@ -399,7 +399,7 @@ func (m *Manager) PrepareLaunch(id domain.SessionID, launchID string) error {
 		if pending.launchID == launchID {
 			return nil
 		}
-		return fmt.Errorf("lifecycle: session %q already has launch %q in progress", id, pending.launchID)
+		return errors.Errorf("lifecycle: session %q already has launch %q in progress", id, pending.launchID)
 	}
 	m.pendingLaunches[id] = pendingLaunch{launchID: launchID, ready: make(chan struct{})}
 	return nil
@@ -556,6 +556,9 @@ func (m *Manager) ApplyRuntimeObservation(ctx context.Context, id domain.Session
 	}
 	if terminated {
 		m.delivery.SessionEnded(ctx, beforeEnd, deliverytelemetry.EndRuntimeDied)
+		if m.agentEvents != nil && beforeEnd.Activity.State != domain.ActivityExited {
+			m.agentEvents.SessionDied(beforeEnd)
+		}
 		// Route reaper-observed death through the same container-reap hook as
 		// every other terminal path (#2652): a crash/SIGKILL detected by the
 		// runtime reaper must not leave the session's Docker containers behind
@@ -676,7 +679,7 @@ retryProjection:
 	}
 	if !ok {
 		m.mu.Unlock()
-		return fmt.Errorf("%w: %s", ports.ErrSessionNotFound, id)
+		return errors.Errorf("%w: %s", ports.ErrSessionNotFound, id)
 	}
 	observedRevision := rec.Revision
 	now := m.clock()
@@ -702,7 +705,7 @@ retryProjection:
 			_, active, transitionErr := reader.GetActiveSessionInterfaceTransition(ctx, id)
 			if transitionErr != nil {
 				m.mu.Unlock()
-				return fmt.Errorf("lifecycle: read active interface transition: %w", transitionErr)
+				return errors.Errorf("lifecycle: read active interface transition: %w", transitionErr)
 			}
 			if active {
 				m.mu.Unlock()
@@ -759,6 +762,7 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
+	kimiBeforeProjection, kimiTracked := m.kimiChildren[id]
 	kimiChild := m.kimiChildSignalLocked(rec, s, now)
 	if kimiChild.consumed {
 		m.mu.Unlock()
@@ -959,7 +963,7 @@ retryProjection:
 		m.mu.Unlock()
 		return nil
 	}
-	s, subagentFacts, err := reduceSubagentActivity(rec, s, now)
+	s, subagentFacts, parentEnd, err := reduceSubagentActivity(rec, s, now)
 	if err != nil {
 		m.mu.Unlock()
 		return err
@@ -1024,7 +1028,7 @@ retryProjection:
 		// step ring must still see the event, or a step opened by a pre would
 		// never be closed by its post. No store write follows, so there is no
 		// projection to restore against.
-		if !lateSignal && isToolUseEvent(s.Event) {
+		if isToolUseEvent(s.Event) && (!lateSignal || isPostToolUseEvent(s.Event)) {
 			m.recordStepLocked(id, s, now)
 		}
 		m.mu.Unlock()
@@ -1034,7 +1038,8 @@ retryProjection:
 	// projection that loses its revision race puts the steps back below, and
 	// the retry records the step again against the fresh row.
 	stepsBeforeProjection := m.stepsSnapshotLocked(id)
-	if !lateSignal {
+	// A late post still closes its step: the tool finished. A late pre opens none.
+	if !lateSignal || isPostToolUseEvent(s.Event) {
 		m.recordStepLocked(id, s, now)
 	}
 	project := func(next domain.SessionRecord) (applied, retry bool, err error) {
@@ -1046,10 +1051,25 @@ retryProjection:
 			applied, err = m.store.UpdateSessionFromActivitySignal(ctx, next, observedRevision)
 		}
 		if applied {
+			if parentEnd.held != "" {
+				ended := next
+				ended.Activity.LastActivityAt = parentEnd.heldAt
+				m.reportTurnEnd(ended, parentEnd.held, false)
+			}
+			if lateSignal && parentEnd.event != "" {
+				ended := next
+				ended.Activity.LastActivityAt = timeOr(s.Timestamp, now)
+				m.reportTurnEnd(ended, parentEnd.event, false)
+			}
 			return applied, false, err
 		}
 		m.restoreToolFlightLocked(id, toolFlightBeforeProjection)
 		m.restoreStepsLocked(id, stepsBeforeProjection)
+		if kimiTracked {
+			m.kimiChildren[id] = kimiBeforeProjection
+		} else {
+			delete(m.kimiChildren, id)
+		}
 		if err != nil {
 			return false, false, err
 		}
@@ -1061,15 +1081,18 @@ retryProjection:
 		}
 		if projectionAttempts >= maxActivitySignalProjectionRetries {
 			slog.Default().Warn("lifecycle: activity projection contention", "session", id, "event", s.Event, "attempts", projectionAttempts+1)
-			return false, false, fmt.Errorf("%w for %s: concurrent session writes exhausted %d attempts", ports.ErrActivityProjectionContention, id, projectionAttempts+1)
+			return false, false, errors.Errorf("%w for %s: concurrent session writes exhausted %d attempts", ports.ErrActivityProjectionContention, id, projectionAttempts+1)
 		}
 		projectionAttempts++
 		return false, true, nil
 	}
+	preserveUpdatedAt := s.PreserveUpdatedAt || isNonActivityStartOrProbe(s, false)
 	if !s.Valid {
 		rec.Metadata = checkpoint
 		applyActivityMetadata(&rec.Metadata, s)
-		rec.UpdatedAt = now
+		if !preserveUpdatedAt || rec.UpdatedAt.IsZero() {
+			rec.UpdatedAt = now
+		}
 		_, retry, err := project(rec)
 		if err != nil {
 			m.mu.Unlock()
@@ -1094,6 +1117,7 @@ retryProjection:
 	prevAt := rec.Activity.LastActivityAt
 	act := domain.Activity{State: s.State, LastActivityAt: timeOr(s.Timestamp, now)}
 	sameState := sameActivity(rec.Activity, act)
+	preserveUpdatedAt = s.PreserveUpdatedAt || isNonActivityStartOrProbe(s, sameState)
 	// A same-state repeat is still a write when it is the FIRST signal for
 	// this spawn: the receipt itself is a durable fact (it clears the
 	// no_signal display status). Hook deliveries are best-effort, so the
@@ -1113,7 +1137,9 @@ retryProjection:
 		act.LastActivityAt.After(rec.Activity.LastActivityAt)
 	if sameState && !rec.FirstSignalAt.IsZero() && !completedIdleTurn {
 		if metadataChanged || s.Event == "user-prompt-submit" {
-			rec.UpdatedAt = now
+			if !preserveUpdatedAt || rec.UpdatedAt.IsZero() {
+				rec.UpdatedAt = now
+			}
 			applied, retry, err := project(rec)
 			if err != nil {
 				m.mu.Unlock()
@@ -1147,7 +1173,9 @@ retryProjection:
 		// fact. No tool/permission correlation survives an agent process exit.
 		delete(m.flights, id)
 	}
-	next.UpdatedAt = now
+	if !preserveUpdatedAt || next.UpdatedAt.IsZero() {
+		next.UpdatedAt = now
+	}
 	applied, retry, err := project(next)
 	if err != nil {
 		m.mu.Unlock()
@@ -1176,6 +1204,8 @@ retryProjection:
 	// that pinged them has nothing left to resolve.
 	resolutions := needsInputResolutions(rec, next, now)
 	waitingEvents := m.waitingInputEvents(next, prevState, prevAt, now)
+	died := (s.Event == "process-failed" || s.Event == "chat.controller.failed") && prevState != domain.ActivityExited &&
+		next.Activity.State == domain.ActivityExited && m.agentEvents != nil && !m.sessionMutationInProgress(id)
 	m.mu.Unlock()
 	if nativeSessionChanged {
 		reactivateSessionUsage(ctx, id, next.Metadata.RuntimeLaunchID, usageReactivator)
@@ -1189,6 +1219,17 @@ retryProjection:
 		if ender, ok := gate.(interface{ SessionTurnEnded(domain.SessionRecord) }); ok {
 			ender.SessionTurnEnded(next)
 		}
+	}
+	if next.Activity.State == domain.ActivityIdle && (prevState != domain.ActivityIdle || completedIdleTurn) {
+		switch {
+		case !parentEnd.reduced:
+			m.reportTurnEnd(next, s.Event, kimiChild.endsFailedTurn)
+		case parentEnd.event != "":
+			m.reportTurnEnd(next, parentEnd.event, false)
+		}
+	}
+	if died {
+		m.agentEvents.SessionDied(next)
 	}
 	for _, ev := range waitingEvents {
 		m.emitTelemetry(ctx, ev)
@@ -1329,8 +1370,27 @@ func cursorResolvedExecutionKey(s ports.ActivitySignal) (string, bool) {
 // session. Generic active/tool events remain insufficient to clear blocked.
 func isTurnBoundaryEvent(event string) bool {
 	return event == "user-prompt-submit" || event == "stop" || event == "stop-failure" || event == "interrupt" || event == "session-end" ||
-		event == "process-exited" || event == "chat.controller.stopped" || event == "permission-resolved" ||
+		event == "process-exited" || event == "process-failed" || event == "chat.controller.stopped" || event == "chat.controller.failed" ||
+		event == "permission-resolved" ||
 		event == "liveness-probe"
+}
+
+// isNonActivityStartOrProbe reports signals that only establish hook/provider
+// liveness or native session identity without representing new user-visible
+// work (SessionStart on resume, initial idle announcement on connect, or a
+// liveness probe). An active -> idle chat.provider.idle still bumps UpdatedAt
+// because it marks finished background work.
+func isNonActivityStartOrProbe(s ports.ActivitySignal, sameState bool) bool {
+	switch s.Event {
+	case "session-start":
+		return !s.Valid || s.State == domain.ActivityIdle
+	case "liveness-probe":
+		return s.State == domain.ActivityIdle
+	case "chat.provider.idle":
+		return sameState
+	default:
+		return false
+	}
 }
 
 // applyToolPrecedenceLocked folds an event-tagged activity signal through the
@@ -1626,7 +1686,7 @@ func (m *Manager) MarkChatReconnected(ctx context.Context, id domain.SessionID, 
 	if !ok || rec.IsTerminated || rec.Mode != domain.SessionModeChat ||
 		metadata.ProviderConversationID == "" || metadata.ProviderConversationID != rec.Metadata.ProviderConversationID ||
 		metadata.ControllerGeneration == "" || metadata.ControllerGeneration != rec.Metadata.ControllerGeneration {
-		return fmt.Errorf("lifecycle: live Chat reconnect for %q no longer owns the session", id)
+		return errors.Errorf("lifecycle: live Chat reconnect for %q no longer owns the session", id)
 	}
 	// There are no new lifecycle facts to persist. In particular, avoid a full
 	// record write that could overwrite activity arriving during reconnection.
@@ -1650,7 +1710,7 @@ func (m *Manager) MarkChatSpawned(
 		boundary.ProviderConversationID == "" || boundary.ProviderScopeID != boundary.ID ||
 		metadata.ProviderConversationID != boundary.ProviderConversationID ||
 		strings.TrimSpace(metadata.ControllerGeneration) == "" {
-		return fmt.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
+		return errors.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
 	}
 	return m.markSpawned(ctx, id, metadata, &boundary, nil, nil)
 }
@@ -1674,7 +1734,7 @@ func (m *Manager) MarkChatSpawnedPrepared(
 		boundary.ProviderConversationID == "" || boundary.ProviderScopeID != boundary.ID ||
 		metadata.ProviderConversationID != boundary.ProviderConversationID ||
 		strings.TrimSpace(metadata.ControllerGeneration) == "" {
-		return fmt.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
+		return errors.Errorf("lifecycle: Chat provider boundary for %q has incomplete or mismatched ownership", id)
 	}
 	return m.markSpawned(ctx, id, metadata, &boundary, handoff, prepare)
 }
@@ -1697,9 +1757,16 @@ func (m *Manager) markSpawned(
 			return nil, err
 		}
 		if !ok {
-			return nil, fmt.Errorf("lifecycle: MarkSpawned for unknown session %q", id)
+			return nil, errors.Errorf("lifecycle: MarkSpawned for unknown session %q", id)
 		}
 		now := m.clock()
+		// Resuming a stopped or hibernated process (for example on sidebar hover
+		// warm-up, wake from sleep, or after an app restart) is not new
+		// user-visible session activity.
+		resumingExisting := !rec.IsTerminated && !rec.ProvisionState.IsProvisioning() &&
+			(rec.Activity.State == domain.ActivityExited ||
+				strings.TrimSpace(rec.Metadata.ProviderConversationID) != "" ||
+				strings.TrimSpace(rec.Metadata.RuntimeLaunchID) != "")
 		if rec.IsTerminated {
 			rec.CleanupGeneration++
 		}
@@ -1718,7 +1785,9 @@ func (m *Manager) markSpawned(
 			rec.Metadata.RuntimeHandleID = ""
 			rec.Metadata.RuntimeLaunchID = ""
 		}
-		rec.UpdatedAt = now
+		if !resumingExisting || rec.UpdatedAt.IsZero() {
+			rec.UpdatedAt = now
+		}
 		if boundary == nil {
 			if err := m.store.UpdateSession(ctx, rec); err != nil {
 				return nil, err
@@ -1810,18 +1879,18 @@ func (m *Manager) changeControllerEpoch(
 	startFresh, restore, archivedChat bool,
 ) (bool, error) {
 	if !source.Valid() || !target.Valid() || source == target {
-		return false, fmt.Errorf("lifecycle: invalid controller epoch %q -> %q", source, target)
+		return false, errors.Errorf("lifecycle: invalid controller epoch %q -> %q", source, target)
 	}
 	nativeConversationID = strings.TrimSpace(nativeConversationID)
 	if nativeConversationID == "" && !startFresh {
-		return false, fmt.Errorf("lifecycle: controller epoch for %q has no native conversation id", id)
+		return false, errors.Errorf("lifecycle: controller epoch for %q has no native conversation id", id)
 	}
 	if nativeConversationID != "" && startFresh {
-		return false, fmt.Errorf("lifecycle: fresh controller epoch for %q also supplied a native conversation id", id)
+		return false, errors.Errorf("lifecycle: fresh controller epoch for %q also supplied a native conversation id", id)
 	}
 	writer, ok := m.store.(controllerEpochStore)
 	if !ok {
-		return false, fmt.Errorf("lifecycle: controller epoch persistence is unavailable")
+		return false, errors.Errorf("lifecycle: controller epoch persistence is unavailable")
 	}
 
 	m.mu.Lock()
@@ -1832,7 +1901,7 @@ func (m *Manager) changeControllerEpoch(
 	}
 	if !found {
 		m.mu.Unlock()
-		return false, fmt.Errorf("%w: %s", ports.ErrSessionNotFound, id)
+		return false, errors.Errorf("%w: %s", ports.ErrSessionNotFound, id)
 	}
 	if previous.IsTerminated || domain.NormalizeSessionMode(previous.Mode) != source {
 		m.mu.Unlock()
@@ -1959,10 +2028,13 @@ func (m *Manager) MarkTerminated(ctx context.Context, id domain.SessionID) error
 		}
 		switch outcome {
 		case terminationApplied, terminationAlreadyApplied:
+			if outcome == terminationApplied && m.agentEvents != nil && ports.StopReported(ctx) {
+				m.agentEvents.SessionStopped(rec)
+			}
 			m.reapSessionContainers(ctx, id)
 			return nil
 		case terminationLaunchChanged:
-			return fmt.Errorf("lifecycle: runtime launch changed while terminating session %q", id)
+			return errors.Errorf("lifecycle: runtime launch changed while terminating session %q", id)
 		default:
 			// A same-launch session write changed revision after usage was
 			// finalized. Retry from a fresh snapshot so termination and usage

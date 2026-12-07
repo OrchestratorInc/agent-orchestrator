@@ -130,6 +130,7 @@ function setupBridge() {
 		})),
 		notifyPanelUsed: vi.fn(),
 		notifyPanelBlur: vi.fn(),
+		onUsage: vi.fn(() => () => undefined),
 		onFocusLocation: vi.fn(() => () => undefined),
 		getFindState: vi.fn(async (viewId: string) => ({
 			viewId, tabId: "t1", query: "", activeMatchOrdinal: 0, matches: 0, finalUpdate: true,
@@ -1573,6 +1574,11 @@ describe("useBrowserView", () => {
 			})),
 		);
 
+		// Attaching the slot also schedules a measure for the next frame; let it
+		// land first, or a slow run sees it after the clear below.
+		await act(async () => {
+			await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
+		});
 		bridge.setBounds.mockClear();
 		const dialog = document.createElement("div");
 		dialog.setAttribute("role", "dialog");
@@ -1981,6 +1987,50 @@ describe("useBrowserView", () => {
 			} finally {
 				vi.useRealTimers();
 			}
+		});
+
+		describe("an address typed in a Cloud session", () => {
+			const cloud = { sessionId: "ses-1", cloudAgentBrowser: { baseUrl: "https://cp.example", orgId: "org-1", sessionId: "ses-1" }, active: true, poppedOut: false };
+			const cloudViewId = "42:ses-1";
+
+			it("loads the sandbox's localhost in the agent's browser tab, not this computer's", async () => {
+				const browser = setupBridge();
+				vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockResolvedValue("");
+				const ownTab = { id: "t1", url: "https://example.com/", title: "Example", active: true };
+				const agentTab = { id: "a1", url: "https://news.example/", title: "News", active: false, remote: { tabId: "R1" } };
+				browser.getTabs.mockResolvedValue({ viewId: cloudViewId, activeTabId: "t1", tabs: [ownTab, agentTab] });
+				const { result } = renderHook(() => useBrowserView(cloud));
+				await waitFor(() => expect(result.current.viewId).toBe(cloudViewId));
+				await act(() => result.current.navigateFromAddress!("localhost:3001"));
+				expect(browser.selectTab).toHaveBeenCalledWith({ viewId: cloudViewId, tabId: "a1" });
+				expect(browser.navigate).toHaveBeenLastCalledWith({ viewId: cloudViewId, url: "localhost:3001" });
+			});
+
+			it("opens it here and says so while the sandbox's browser is not up", async () => {
+				const browser = setupBridge();
+				vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockResolvedValue("");
+				browser.getTabs.mockResolvedValue({ viewId: cloudViewId, activeTabId: "t1", tabs: [{ id: "t1", url: "", title: "", active: true }] });
+				const { result } = renderHook(() => useBrowserView(cloud));
+				await waitFor(() => expect(result.current.viewId).toBe(cloudViewId));
+				await act(() => result.current.navigateFromAddress!("http://localhost:3001/"));
+				expect(browser.selectTab).not.toHaveBeenCalled();
+				expect(browser.navigate).toHaveBeenLastCalledWith({ viewId: cloudViewId, url: "http://localhost:3001/" });
+				expect(result.current.tabNotice).toBe("Opened on this computer");
+			});
+
+			it("leaves other addresses, and a local session's localhost, in the tab the person is on", async () => {
+				const browser = setupBridge();
+				vi.spyOn(aoBridge.cloudCp, "agentBrowserUrl").mockResolvedValue("");
+				const { result } = renderHook(() => useBrowserView(cloud));
+				await waitFor(() => expect(result.current.viewId).toBe(cloudViewId));
+				await act(() => result.current.navigateFromAddress!("https://example.com/"));
+				expect(browser.navigate).toHaveBeenLastCalledWith({ viewId: cloudViewId, url: "https://example.com/" });
+				const local = renderHook(() => useBrowserView({ sessionId: "ses-2", active: true, poppedOut: false }));
+				await waitFor(() => expect(local.result.current.viewId).toBe("42:ses-2"));
+				await act(() => local.result.current.navigateFromAddress!("localhost:3001"));
+				expect(browser.selectTab).not.toHaveBeenCalled();
+				expect(browser.navigate).toHaveBeenLastCalledWith({ viewId: "42:ses-2", url: "localhost:3001" });
+			});
 		});
 
 		it("opens a preview beside the agent tab, never over it", async () => {

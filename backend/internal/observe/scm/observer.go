@@ -513,50 +513,16 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 
 	repoGuards := o.guardRepos(ctx, sessionRepos)
 	repoRefreshOK := pendingRepoRefreshes(repoGuards)
-	// repoListFailed records repos whose PR listing (ListPRsByRepo) failed
-	// during this poll. markRepoRefreshOK checks this set and refuses to
-	// flip a repo back to OK when the listing itself failed — without this,
-	// a successful PR write for a different PR in the same repo would clear
-	// the listing failure and advance the ETag/cursor, making the failed
-	// listing unrecoverable on the next poll.
-	repoListFailed := map[string]bool{}
 	markRepoRefreshFailed := func(repo ports.SCMRepo) {
 		key := prKey(repo, 0)
 		if _, ok := repoRefreshOK[key]; ok {
 			repoRefreshOK[key] = false
 		}
 	}
-	// markRepoListFailed marks incomplete discovery (a failed listing or missing
-	// human identity). It sets repoListFailed so
-	// markRepoRefreshOK cannot clear it within the same poll, and also
-	// marks the repo refresh-incomplete via markRepoRefreshFailed.
-	markRepoListFailed := func(repo ports.SCMRepo) {
-		repoListFailed[prKey(repo, 0)] = true
-		markRepoRefreshFailed(repo)
-	}
-	// markRepoRefreshOK un-marks a repo as refresh-incomplete. It is used by
-	// the terminal-reconciliation path: a reconciled PR that turns out to be
-	// a terminal transition (merged/closed) is persisted normally, and the
-	// repo ETag/cursor may advance. A "still open" no-op result does NOT
-	// call this, so the ETag/cursor stay pinned (cross-cutting durable-state
-	// preservation rule).
-	//
-	// Monotonicity guard: if the repo's listing failed this poll
-	// (repoListFailed), do NOT flip it back to OK. A successful PR write for
-	// a different PR must not clear a listing-level failure.
-	markRepoRefreshOK := func(repo ports.SCMRepo) {
-		key := prKey(repo, 0)
-		if repoListFailed[key] {
-			return
-		}
-		if g, ok := repoGuards[key]; ok && g.err == nil && g.result.ETag != "" {
-			repoRefreshOK[key] = true
-		}
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	listedPRs, listedRepos := o.discoverNewPRs(ctx, sessionRepos, subjects, repoGuards, now, markRepoListFailed)
+	listedPRs, listedRepos := o.discoverNewPRs(ctx, sessionRepos, subjects, repoGuards, now, markRepoRefreshFailed)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -568,9 +534,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	// fetch per reconciled PR so terminal transitions are not permanently
 	// missed. The pass runs only when the repo-list guard is not a 304,
 	// and only for GitHub (asymmetry — see reconcileTerminalGitHubPRs).
-	// Terminal observations are routed through the normal persistence path;
-	// "still open" results are no-op persists that mark the repo
-	// refresh-incomplete so the ETag/cursor do not advance.
+	// Reconciled observations are routed through the normal persistence path.
 	reconciledObs := o.reconcileTerminalGitHubPRs(ctx, subjects, repoGuards, listedPRs, &selection, now, markRepoRefreshFailed)
 	observations := map[string]ports.SCMObservation{}
 	for key, obs := range reconciledObs {
@@ -777,21 +741,12 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	}
 	for i, key := range keys {
 		switch outcomes[i] {
-		case dispatchUnchanged:
+		case dispatchUnchanged, dispatchApplied:
 			prRefreshOK[key] = !observations[key].PR.DetailsPending
 		case dispatchIncomplete:
 			prRefreshOK[key] = false
 		case dispatchFailed:
 			markRepoRefreshFailed(selection.subjectsByPR[key].repo)
-		case dispatchApplied:
-			// If this observation came from terminal reconciliation, a
-			// successful terminal persistence (merged/closed transition
-			// observed and persisted) un-marks the repo refresh-incomplete so
-			// the repo ETag/cursor may advance. A "still open" no-op result
-			// never reaches this branch (it ends dispatchUnchanged), so its
-			// repo stays refresh-incomplete and the ETag/cursor stay pinned.
-			markRepoRefreshOK(selection.subjectsByPR[key].repo)
-			prRefreshOK[key] = !observations[key].PR.DetailsPending
 		}
 	}
 	for key, ok := range prRefreshOK {
@@ -961,6 +916,21 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 		if branch == "" {
 			continue
 		}
+		if sess.ProjectID == "" && sess.BotID != "" {
+			botRepos, err := o.botSCMSessionRepos(ctx, sess, branch)
+			if err != nil {
+				return nil, nil, err
+			}
+			sessionRepos = append(sessionRepos, botRepos...)
+			repos := make([]ports.SCMRepo, 0, len(botRepos))
+			for _, sr := range botRepos {
+				repos = append(repos, sr.repo)
+			}
+			if err := o.addTrackedSubjects(ctx, out, sess, branch, repos); err != nil {
+				return nil, nil, err
+			}
+			continue
+		}
 		proj, ok := projects[sess.ProjectID]
 		if !ok {
 			p, found, err := o.store.GetProject(ctx, string(sess.ProjectID))
@@ -998,28 +968,88 @@ func (o *Observer) discoverSubjects(ctx context.Context) (map[string]*subject, [
 			o.logger.Debug("scm observer: project has no supported SCM origins", "project", proj.ID)
 			continue
 		}
-		prs, err := o.store.ListPRsBySession(ctx, sess.ID)
-		if err != nil {
+		if err := o.addTrackedSubjects(ctx, out, sess, branch, repos); err != nil {
 			return nil, nil, err
-		}
-		for _, pr := range trackedPRsForSession(sess, prs) {
-			prRepo, ok := repoForTrackedPR(pr, repos)
-			if !ok {
-				o.logger.Warn("scm observer: tracked PR repo no longer belongs to project", "session", sess.ID, "pr", pr.URL, "repo", pr.Repo)
-				continue
-			}
-			// Provider-native identity keeps this subject's key stable across
-			// repository renames; legacy id-less rows retain the name-based key
-			// until their first successful detail fetch stamps an identity.
-			key := keyForTrackedPR(pr, prRepo)
-			if existing, ok := out[key]; ok {
-				o.logger.Warn("scm observer: duplicate tracked PR subject skipped", "pr", key, "kept_session", existing.session.ID, "skipped_session", sess.ID)
-				continue
-			}
-			out[key] = &subject{session: sess, repo: prRepo, branch: branch, known: pr, hasPR: true}
 		}
 	}
 	return out, sessionRepos, nil
+}
+
+// addTrackedSubjects adds a refresh subject for each open tracked PR of sess
+// whose repo is one of repos.
+func (o *Observer) addTrackedSubjects(ctx context.Context, out map[string]*subject, sess domain.SessionRecord, branch string, repos []ports.SCMRepo) error {
+	if len(repos) == 0 {
+		return nil
+	}
+	prs, err := o.store.ListPRsBySession(ctx, sess.ID)
+	if err != nil {
+		return err
+	}
+	for _, pr := range trackedPRsForSession(sess, prs) {
+		prRepo, ok := repoForTrackedPR(pr, repos)
+		if !ok {
+			o.logger.Warn("scm observer: tracked PR repo no longer belongs to session", "session", sess.ID, "pr", pr.URL, "repo", pr.Repo)
+			continue
+		}
+		// Provider-native identity keeps this subject's key stable across
+		// repository renames; legacy id-less rows retain the name-based key
+		// until their first successful detail fetch stamps an identity.
+		key := keyForTrackedPR(pr, prRepo)
+		if existing, ok := out[key]; ok {
+			o.logger.Warn("scm observer: duplicate tracked PR subject skipped", "pr", key, "kept_session", existing.session.ID, "skipped_session", sess.ID)
+			continue
+		}
+		out[key] = &subject{session: sess, repo: prRepo, branch: branch, known: pr, hasPR: true}
+	}
+	return nil
+}
+
+// botRepoStore is the optional bot read boundary. A store without bot
+// persistence has no bot sessions to observe.
+type botRepoStore interface {
+	ListBotRepos(ctx context.Context, botID domain.BotID) ([]domain.BotRepo, error)
+	ListSessionBotRepoIDs(ctx context.Context, sessionID domain.SessionID) ([]domain.BotRepoID, error)
+}
+
+// botSCMSessionRepos are the repos a bot's worker opens PRs in: the bot repos
+// it was started on, each with its clone's other remotes, so its PRs are
+// found by branch and refreshed like a project worker's. A bot session has
+// no project; its repos come from the bot.
+func (o *Observer) botSCMSessionRepos(ctx context.Context, sess domain.SessionRecord, branch string) ([]sessionRepo, error) {
+	bots, ok := o.store.(botRepoStore)
+	if !ok || sess.Kind == domain.KindBot {
+		return nil, nil
+	}
+	used, err := bots.ListSessionBotRepoIDs(ctx, sess.ID)
+	if err != nil || len(used) == 0 {
+		return nil, err
+	}
+	all, err := bots.ListBotRepos(ctx, sess.BotID)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[domain.BotRepoID]domain.BotRepo, len(all))
+	for _, repo := range all {
+		byID[repo.ID] = repo
+	}
+	var checkouts [][]ports.SCMRepo
+	for _, id := range used {
+		repo, ok := byID[id]
+		if !ok {
+			continue
+		}
+		originURL := strings.TrimSpace(repo.OriginURL)
+		if originURL == "" && repo.Path != "" {
+			originURL = resolveGitOriginURL(repo.Path)
+		}
+		origin, ok := o.provider.ParseRepository(originURL)
+		if !ok {
+			o.logger.Debug("scm observer: bot repo has no supported SCM origin", "bot", sess.BotID, "repo", repo.Name)
+			continue
+		}
+		checkouts = append(checkouts, o.resolveScanRepos(ctx, domain.ProjectRecord{Path: repo.Path}, origin))
+	}
+	return checkoutSessionRepos(sess, branch, false, checkouts...), nil
 }
 
 // The stored origin remains usable when the checkout is temporarily unavailable.
@@ -1268,8 +1298,9 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 		}
 		// Incremental discovery: request only MRs updated since the last
 		// successful cursor minus an overlap window. Zero cursor (first poll)
-		// requests a full listing. GitHub has no such filter and always lists
-		// every open PR, which terminal reconciliation below relies on.
+		// requests a full listing. GitHub has no such filter, so its provider
+		// stops paging at the cursor instead; terminal reconciliation below
+		// fetches tracked PRs the incremental listing leaves out.
 		repoKey := prKey(repo, 0)
 		cursor := o.Cache.LastSyncCursor[repoKey]
 		updatedAfter := time.Time{}
@@ -1619,15 +1650,20 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 			// number of tracked PRs. It also fires for every stale PR in the same
 			// tick, so watch secondary-rate-limit burstiness as fleets grow.
 			//
-			// When incremental discovery is active (hasCursor), PRs not in the
-			// updated set are left to the terminal-reconciliation pass — do not
-			// promote them here or reconciliation will skip them (it checks
-			// candidateKeys to avoid double-fetching).
-			// A queued PR is the exception: its place moves as other entries
+			// A GitHub PR missing from a listing that ran this poll is left to
+			// the terminal-reconciliation pass — do not promote it here or
+			// reconciliation will skip it (it checks candidateKeys to avoid
+			// double-fetching). Every other PR gets the backstop, including
+			// one whose repo listing was skipped on a 304: nothing that only
+			// changes a PR's commit statuses or review threads moves either
+			// guard, so without this read such a PR would never refresh.
+			// A queued PR always gets it: its place moves as other entries
 			// land or leave, which changes neither the PR listing nor its head
-			// checks, so it gets the same bounded refresh here.
-			queued := s.known.MergeQueue != nil && !s.known.Merged && !s.known.Closed
-			if !hasCursor || listedPRs == nil || listedPRs[key] || queued {
+			// checks. A merged or closed PR (still a subject while its
+			// session waits to terminate on merge) has nothing left to move.
+			terminal := s.known.Merged || s.known.Closed
+			queued := s.known.MergeQueue != nil && !terminal
+			if !terminal && (queued || !leftToTerminalReconciliation(s, guards, listedPRs)) {
 				last := o.Cache.LastPRFetchAt[key]
 				if last.IsZero() || now.Sub(last) > DefaultPRMaxAge {
 					candidate = true
@@ -1643,6 +1679,24 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 	return selection
 }
 
+// leftToTerminalReconciliation reports whether the terminal-reconciliation
+// pass reads s this poll: a GitHub PR whose repository listing ran (its guard
+// was not a 304) and did not include it. GitHub lists every open PR, so such a
+// PR may have merged or closed. GitLab lists state=all, so its terminal MRs
+// never leave the listing and are never reconciled.
+func leftToTerminalReconciliation(s *subject, guards map[string]repoGuardState, listedPRs map[string]bool) bool {
+	if listedPRs == nil || s.repo.Provider != "github" {
+		return false
+	}
+	g := guards[prKey(s.repo, 0)]
+	if g.err != nil || g.result.NotModified {
+		return false
+	}
+	// listedPRs carries the subject key for identity-matched listings and the
+	// name key otherwise; check both so a rename cannot double-fetch.
+	return !listedPRs[keyForTrackedPR(s.known, s.repo)] && !listedPRs[prKey(s.repo, s.known.Number)]
+}
+
 // reconcileTerminalGitHubPRs (Item 2) runs a terminal-state reconciliation
 // pass for tracked open GitHub PRs that are not in the current state=open
 // listing. Such PRs may have transitioned to merged/closed, which GitHub's
@@ -1652,11 +1706,11 @@ func (o *Observer) selectRefreshCandidates(ctx context.Context, subjects map[str
 // machinery.
 //
 // The pass runs on every poll where the GitHub repo-list guard is NOT a 304
-// (i.e. the listing changed). A "still open" detail result is a no-op
-// persistence: the observation is returned but the repository is marked
-// refresh-incomplete so the repo ETag and sync cursor do not advance (cross-
-// cutting durable-state preservation rule). A terminal (merged/closed) result
-// is persisted normally so the terminal transition is observed.
+// (i.e. the listing changed). An incremental listing also omits open PRs not
+// updated since the cursor, so a "still open" result is the common case and
+// counts as a completed refresh like any other unchanged observation. Pinning
+// the repo ETag and cursor on it would make every later guard report a change
+// and reconcile the same idle PRs again on every poll.
 //
 // The pass is unbounded — no per-poll cap on reconciliation fetches. The worst
 // case (one PR updated, 49 others reconciled) is bounded by the tracked-open-
@@ -1693,31 +1747,16 @@ func (o *Observer) reconcileTerminalGitHubPRs(ctx context.Context, subjects map[
 		if !s.hasPR || s.known.Number <= 0 {
 			continue
 		}
-		// Asymmetry: only GitHub needs terminal reconciliation. GitLab uses
-		// state=all so terminal MRs never disappear from the listing.
-		if s.repo.Provider != "github" {
-			continue
-		}
 		// Only tracked open PRs (non-terminal state in durable storage) are
 		// candidates — terminal PRs are not re-fetched since lifecycle already
 		// saw the transition.
 		if s.known.Merged || s.known.Closed {
 			continue
 		}
-		repoKey := prKey(s.repo, 0)
-		g := guards[repoKey]
-		// Reconciliation runs only when the repo-list guard is not a 304.
-		if g.err != nil || g.result.NotModified {
+		if !leftToTerminalReconciliation(s, guards, listedPRs) {
 			continue
 		}
 		key := keyForTrackedPR(s.known, s.repo)
-		// Only reconcile PRs not in the current listing — listed PRs are
-		// already covered by the normal refresh path. listedPRs carries the
-		// subject key for identity-matched listings and the name key
-		// otherwise; check both so a rename cannot double-fetch.
-		if listedPRs[key] || listedPRs[prKey(s.repo, s.known.Number)] {
-			continue
-		}
 		// Skip refs already selected as refresh candidates by the normal
 		// path (e.g. commit-check ETag changed) — they will be fetched
 		// anyway and we must not double-count.
@@ -1809,15 +1848,6 @@ func (o *Observer) reconcileTerminalGitHubPRs(ctx context.Context, subjects map[
 			// persistence succeeds.
 			selection.subjectsByPR[key] = r.s
 			selection.candidateKeys[key] = true
-			// Pre-mark the repo refresh-incomplete for every reconciled
-			// observation. A "still open" result is a no-op persistence that
-			// must NOT advance the repo ETag or sync cursor (cross-cutting
-			// durable-state preservation rule): the persistence loop treats
-			// unchanged hashes as a no-op and never clears this mark. If the
-			// result IS a terminal transition (hashes changed), a successful
-			// write sets prRefreshOK[key]=true, which un-marks the repo so
-			// the ETag/cursor can advance on a real terminal transition only.
-			markRepoFailed(r.ref.Repo)
 		}
 	}
 	return out

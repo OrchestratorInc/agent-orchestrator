@@ -84,7 +84,14 @@ async function openConversation(
 		});
 	});
 
-	await page.goto(`/#/projects/fake-proj/sessions/${sessionId}`);
+	// Navigation can finish before the lazy chat module requests its fixture.
+	// Start layout/interaction assertions only after that conversation is ready.
+	await Promise.all([
+		page.waitForResponse((response) =>
+			new URL(response.url()).pathname === `/api/v1/sessions/${sessionId}/conversation`
+			&& response.request().method() === "GET" && response.ok()),
+		page.goto(`/#/projects/fake-proj/sessions/${sessionId}`),
+	]);
 }
 
 test("long unbroken user messages stay inside their chat bubble @T0", async ({ page }) => {

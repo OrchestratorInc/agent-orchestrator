@@ -9,7 +9,10 @@ import {
 	prCanMerge,
 	prCardPresentation,
 	prChecksTally,
+	prCommitCount,
 	prCheckedOut,
+	prDetailsStatus,
+	prDetailsStatusMessage,
 	prDiffSummary,
 	prHasNoChecks,
 	prMergeRoute,
@@ -23,6 +26,9 @@ import {
 	prSummaryParts,
 	sessionBranchPR,
 	sessionPRDisplaySummaries,
+	prDisplayTitle,
+	prChecksBreakdownLabel,
+	prQuickStatus,
 } from "./pr-display";
 
 const summary = (overrides: Partial<SessionPRSummary> = {}): SessionPRSummary => ({
@@ -186,6 +192,25 @@ describe("sessionPRDisplaySummaries", () => {
 		const result = sessionPRDisplaySummaries(session, summaries);
 
 		expect(result.map((r) => r.number).sort((a, b) => a - b)).toEqual([7, 8]);
+	});
+});
+
+describe("prCommitCount", () => {
+	const details = { detailsObservedAt: "2026-06-15T00:00:00Z" };
+	it("is the provider's count once the PR's details are read", () => {
+		expect(prCommitCount({ commitCount: 3, ...details })).toBe(3);
+		expect(prCommitCount({ commitCount: 1, ...details })).toBe(1);
+	});
+	it("is unknown until the details are read, whatever the summary's default says", () => {
+		expect(prCommitCount({ commitCount: 0, detailsObservedAt: undefined })).toBeUndefined();
+		expect(prCommitCount({ commitCount: 5, detailsObservedAt: null })).toBeUndefined();
+		expect(prCommitCount({ commitCount: 5, detailsObservedAt: "" })).toBeUndefined();
+		expect(prCommitCount({ ...noPRDetails(), detailsObservedAt: undefined })).toBeUndefined();
+	});
+	it("is unknown rather than zero or nonsense: a PR always has a commit", () => {
+		expect(prCommitCount({ commitCount: 0, ...details })).toBeUndefined();
+		expect(prCommitCount({ commitCount: -2, ...details })).toBeUndefined();
+		expect(prCommitCount({ commitCount: Number.NaN, ...details })).toBeUndefined();
 	});
 });
 
@@ -569,6 +594,20 @@ describe("merge readiness rows", () => {
 		expect(labels(pr)).toEqual(["Conflicts unknown", "Checks unknown", "Review required"]);
 		// The row opens to the checks, each with its own link, so it has none of its own.
 		expect(prCardPresentation(pr).readinessRows?.[1]?.href).toBeUndefined();
+	});
+
+	it("keeps listed checks on the checks row when CI is unknown (#9597)", () => {
+		const ciRow = (pr: SessionPRSummary) => prCardPresentation(pr).readinessRows?.find((row) => row.key === "ci");
+		// An older daemon reports an all-skipped head as unknown while listing its check.
+		const unknownSkipped = summary({ ci: { autoInjectCI: true, state: "unknown", failingChecks: [], checks: [{ name: "rerun", status: "skipped" }] } });
+		expect(ciRow(unknownSkipped)).toMatchObject({ label: "Checks unknown", tone: "passive" });
+		expect(ciRow(unknownSkipped)?.checks).toEqual({ title: "Checks", counts: [{ state: "skipped", count: 1, label: "1 skipped" }] });
+		// Nothing listed: no tally to open.
+		expect(ciRow(summary({ ci: { autoInjectCI: true, state: "unknown", failingChecks: [], checks: [] } }))?.checks).toBeUndefined();
+		// What the daemon now reports for the same head: passing, with the check still listed.
+		const passingSkipped = summary({ ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [{ name: "rerun", status: "skipped" }] } });
+		expect(ciRow(passingSkipped)).toMatchObject({ label: "Checks passing", tone: "success" });
+		expect(ciRow(passingSkipped)?.checks?.counts.map((count) => count.label)).toEqual(["1 skipped"]);
 	});
 
 	it("says the checks row as one figure: the failures, else how many of the checks have passed", () => {
@@ -1404,5 +1443,98 @@ describe("samePRUrl", () => {
 		expect(samePRUrl("https://github.com/acme/repo/pull/7", "https://github.com/acme/other/pull/7")).toBe(false);
 		expect(samePRUrl("not a url 7", "also not 7")).toBe(false);
 		expect(samePRUrl(undefined, "https://github.com/acme/repo/pull/7")).toBe(false);
+	});
+});
+
+describe("prQuickStatus", () => {
+	const checks = (...statuses: SessionPRSummary["ci"]["checks"][number]["status"][]) => statuses.map((status) => ({ status }));
+
+	it("says how many checks fail, and how many still run, as GitHub does", () => {
+		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("failed", "passed", "passed", "in_progress", "skipped"));
+		expect(status.label).toBe("1 failing · 1 running");
+		expect(status.className).toBe("text-error");
+		expect(status.checks).toEqual({ state: "failed", count: 1, total: 4, breakdown: { passed: 2, failed: 1, running: 1, skipped: 1 } });
+	});
+
+	it("says how many checks passed while they run", () => {
+		expect(prQuickStatus({ state: "open", ci: "pending" }, checks("passed", "passed", "queued", "in_progress", "skipped")).label).toBe("2/4 checks passed");
+	});
+
+	it("does not count cancelled checks as failures", () => {
+		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("failed", "cancelled", "passed", "passed"));
+		expect(status.label).toBe("1 failing");
+	});
+
+	it("reads a run the provider still calls pending as failing once a check fails", () => {
+		const status = prQuickStatus({ state: "open", ci: "pending", review: "changes_requested" }, checks("failed", "passed", "queued", "queued", "skipped"));
+		expect(status).toEqual({ label: "1 failing · 2 running", className: "text-error", dotClassName: "bg-error", checks: { state: "failed", count: 1, total: 4, breakdown: { passed: 1, failed: 1, running: 2, skipped: 1 } } });
+	});
+
+	it("keeps a pending run neutral while the listed checks are still the last commit's", () => {
+		// Just after a push the facts say pending while the summary still lists the old run's failure.
+		const listed = checks("failed", "passed", "passed");
+		expect(prQuickStatus({ state: "open", ci: "pending" }, listed, "failing")).toEqual({ label: "Checks running", className: "text-muted-foreground" });
+		expect(prQuickStatus({ state: "open", ci: "pending" }, listed, "pending").label).toBe("1 failing");
+	});
+
+	it("shows green when every check that ran passed and the rest were cancelled", () => {
+		const status = prQuickStatus({ state: "open", ci: "failing", mergeability: "blocked" }, checks("passed", "passed", "cancelled", "skipped"));
+		expect(status).toEqual({ label: "2/2 checks passed", className: "text-success", checks: { state: "passed", count: 2, total: 2, breakdown: { passed: 2, failed: 0, running: 0, skipped: 2 } } });
+		expect(prQuickStatus({ state: "open", ci: "failing", mergeability: "mergeable" }, checks("passed", "cancelled")).label).toBe("Ready to merge");
+	});
+
+	it("reads a run where every check was cancelled as cancelled, not failing", () => {
+		expect(prQuickStatus({ state: "open", ci: "failing" }, checks("cancelled", "cancelled", "skipped"))).toEqual({ label: "Checks cancelled", className: "text-muted-foreground" });
+	});
+
+	it("keeps a run with cancellations running while other checks still run", () => {
+		const status = prQuickStatus({ state: "open", ci: "failing" }, checks("passed", "cancelled", "in_progress"));
+		expect(status).toEqual({ label: "1/2 checks passed", className: "text-muted-foreground", checks: { state: "running", count: 1, total: 2, breakdown: { passed: 1, failed: 0, running: 1, skipped: 1 } } });
+	});
+
+	it("splits every listed check the way GitHub colours them", () => {
+		const status = prQuickStatus({ state: "open", ci: "pending" }, checks("passed", "queued", "in_progress", "unknown", "failed", "skipped", "cancelled"));
+		expect(status.checks?.breakdown).toEqual({ passed: 1, failed: 1, running: 3, skipped: 2 });
+		expect(prChecksBreakdownLabel(status.checks!.breakdown)).toBe("1 failing · 3 running · 1 passed · 2 skipped");
+		expect(prChecksBreakdownLabel({ passed: 4, failed: 0, running: 0, skipped: 0 })).toBe("4 passed");
+	});
+
+	it("keeps the plain wording when the checks are not listed", () => {
+		expect(prQuickStatus({ state: "open", ci: "pending" }).label).toBe("Checks running");
+		expect(prQuickStatus({ state: "open", ci: "failing" }, []).label).toBe("Checks failing");
+	});
+});
+
+describe("prDisplayTitle", () => {
+	it("drops a conventional-commit prefix and capitalizes the rest", () => {
+		expect(prDisplayTitle("feat(pr): count checks in Quick Details")).toBe("Count checks in Quick Details");
+		expect(prDisplayTitle("fix!: stop the crash")).toBe("Stop the crash");
+		expect(prDisplayTitle("  Add floating quick details panel ")).toBe("Add floating quick details panel");
+		expect(prDisplayTitle("feature: not a conventional type")).toBe("feature: not a conventional type");
+	});
+});
+
+describe("prDetailsStatus", () => {
+	it("says nothing once details are stored", () => {
+		expect(prDetailsStatus(summary({ detailsObservedAt: "2026-06-16T00:00:00Z" }), { cloud: true, failed: true })).toBeUndefined();
+	});
+
+	it("waits for a local GitHub PR's details, and says so once their reads failed", () => {
+		expect(prDetailsStatus(summary(), { cloud: false })).toBe("pending");
+		expect(prDetailsStatus(summary(), { cloud: false, failed: true })).toBe("unavailable");
+	});
+
+	// Only the local daemon reads details, and only from GitHub: elsewhere they never come.
+	it("doesn't wait for details that never come to an AO Cloud session or another provider", () => {
+		expect(prDetailsStatus(summary(), { cloud: true })).toBe("unsupported");
+		expect(prDetailsStatus(summary({ provider: "gitlab" }), { cloud: false })).toBe("unsupported");
+	});
+
+	it("names a sentence for every status", () => {
+		expect(prDetailsStatusMessage).toEqual({
+			pending: "pr.description.pending",
+			unavailable: "pr.description.unavailable",
+			unsupported: "pr.description.unsupported",
+		});
 	});
 });
