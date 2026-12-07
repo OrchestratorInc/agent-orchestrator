@@ -441,6 +441,13 @@ func TestRenderDocumentNavigationBoundary(t *testing.T) {
 		{"GET", "/api/v1/sessions/s1/workspace/file/blob", "", 403},
 		{"GET", "/api/v1/sessions/s1/renders/r1", "null", 403},
 		{"GET", "/api/v1/sessions/s1/renders/r1", "http://evil.localhost", 403},
+		{"GET", "/api/v1/sessions/s1/media/m1.mp4", "", 204},
+		{"HEAD", "/api/v1/sessions/s1/media/m1.png", "", 204},
+		{"POST", "/api/v1/sessions/s1/media", "", 403},
+		{"POST", "/api/v1/sessions/s1/media/m1.mp4", "", 403},
+		{"GET", "/api/v1/sessions/s1/media/m1.mp4/artifact", "", 403},
+		{"GET", "/api/v1/sessions/s1/media/m1.mp4", "null", 403},
+		{"GET", "/api/v1/sessions/s1/media/m1.mp4", "http://evil.localhost", 403},
 	} {
 		for _, site := range []string{"cross-site", "none"} {
 			r := httptest.NewRequest(tc.method, tc.path, nil)

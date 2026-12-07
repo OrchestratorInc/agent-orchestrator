@@ -735,3 +735,81 @@ describe("artifact activity", () => {
 		}
 	});
 });
+
+describe("InlineMedia", () => {
+	function mediaActivity(overrides: Partial<NonNullable<NonNullable<ConversationActivity["detail"]>["media"]>> = {}): ConversationActivity {
+		const media = {
+			id: "m1.png",
+			kind: "image" as const,
+			mimeType: "image/png",
+			title: "Sidebar fix",
+			caption: "Aligned icon spacing",
+			filename: "shot.png",
+			bytes: 2048,
+			path: "/api/v1/sessions/proj-1/media/m1.png",
+			...overrides,
+		};
+		return {
+			kind: "activity",
+			id: "act-media-1",
+			sequence: 8,
+			revision: 0,
+			activityKind: "system",
+			status: "completed",
+			summary: media.title,
+			createdAt: "2026-10-06T10:00:00Z",
+			detail: { event: "media", media },
+		};
+	}
+
+	beforeEach(() => {
+		setApiBaseUrl("http://127.0.0.1:3001");
+	});
+
+	it("renders an inline photo with its caption and opens full size on click", async () => {
+		const user = userEvent.setup();
+		render(<ActivityRow activity={mediaActivity()} />);
+		const img = screen.getByRole("img", { name: "Sidebar fix" });
+		expect(img).toHaveAttribute("src", "http://127.0.0.1:3001/api/v1/sessions/proj-1/media/m1.png");
+		expect(screen.getByText("Aligned icon spacing")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: /Sidebar fix/i }));
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("renders an inline video without autoplay and supports saving as artifact", async () => {
+		const user = userEvent.setup();
+		const requests: Array<{ url: string; method: string; body: string }> = [];
+		vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const req = input instanceof Request ? input : new Request(input, init);
+			requests.push({ url: req.url, method: req.method, body: await req.clone().text() });
+			return new Response(JSON.stringify({ path: "Demo.mp4", name: "Demo.mp4" }), {
+				status: 201,
+				headers: { "Content-Type": "application/json" },
+			});
+		}));
+		try {
+			render(<ActivityRow activity={mediaActivity({ id: "m2.mp4", kind: "video", mimeType: "video/mp4", title: "Demo", caption: "Flow walkthrough", path: "/api/v1/sessions/proj-1/media/m2.mp4" })} />);
+			const video = screen.getByLabelText("Demo") as HTMLVideoElement;
+			expect(video.tagName).toBe("VIDEO");
+			expect(video.getAttribute("src")).toBe("http://127.0.0.1:3001/api/v1/sessions/proj-1/media/m2.mp4");
+			expect(video.autoplay).toBe(false);
+			expect(screen.getByText("Flow walkthrough")).toBeInTheDocument();
+
+			await user.click(screen.getByRole("button", { name: "Save as artifact" }));
+			await waitFor(() => expect(requests).toHaveLength(1));
+			expect(requests[0].url).toBe("http://127.0.0.1:3001/api/v1/sessions/proj-1/media/m2.mp4/artifact");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("shows a fallback message when a remote host is disconnected", () => {
+		render(
+			<ChatImageSourceProvider sessionId="proj-1" remoteHost hostId="h_box">
+				<ActivityRow activity={mediaActivity()} />
+			</ChatImageSourceProvider>,
+		);
+		expect(screen.getByText(/Open this session on its host to see the media/i)).toBeInTheDocument();
+	});
+});

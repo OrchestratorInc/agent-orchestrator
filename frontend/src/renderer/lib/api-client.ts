@@ -195,6 +195,7 @@ const ROUTE_TEMPLATES = [
 	"/api/v1/sessions/{sessionId}/exit-agent",
 	"/api/v1/sessions/{sessionId}/interface-transition",
 	"/api/v1/sessions/{sessionId}/kill",
+	"/api/v1/sessions/{sessionId}/media/{mediaId}/artifact",
 	"/api/v1/sessions/{sessionId}/pr",
 	"/api/v1/sessions/{sessionId}/pr/claim",
 	"/api/v1/sessions/{sessionId}/preview",
@@ -227,6 +228,7 @@ const RESOURCE_SEGMENTS = new Set([
 	"notifications",
 	"workspaces",
 	"prs",
+	"media",
 	"orchestrators",
 ]);
 

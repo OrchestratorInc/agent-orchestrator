@@ -79,6 +79,7 @@ type Service struct {
 	stopProviderHost func(context.Context, domain.SessionID) error
 	reports          *reportsvc.Coordinator
 	renders          RenderFiles
+	media            MediaFiles
 	dataDir          string
 	skillSharing     func(context.Context) bool
 	reconcileOutput  func(context.Context, domain.SessionID) error
@@ -248,6 +249,9 @@ type Options struct {
 	StopProviderHost func(context.Context, domain.SessionID) error
 	// Renders stores agent HTML renders. Nil refuses PublishRender.
 	Renders RenderFiles
+	// Media stores agent inline photos and videos. Defaults to Renders when it
+	// also satisfies MediaFiles. Nil refuses PublishMedia.
+	Media MediaFiles
 	// DataDir locates a session's artifact directory when its record names
 	// none, for a render kept as an artifact.
 	DataDir string
@@ -281,6 +285,10 @@ func New(opts Options) *Service {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
+	media := opts.Media
+	if media == nil {
+		media, _ = opts.Renders.(MediaFiles)
+	}
 	svc := &Service{
 		store:                  opts.Store,
 		reader:                 opts.Reader,
@@ -299,6 +307,7 @@ func New(opts Options) *Service {
 		onEffortChanged:        opts.OnEffortChanged,
 		stopProviderHost:       opts.StopProviderHost,
 		renders:                opts.Renders,
+		media:                  media,
 		dataDir:                opts.DataDir,
 		skillSharing:           opts.SkillSharingEnabled,
 		reconcileOutput:        opts.ReconcileOutputType,

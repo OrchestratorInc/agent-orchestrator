@@ -125,6 +125,7 @@ export function aoToolView(activity: ConversationActivity): AOToolView | undefin
 
 	if (tool === "html_preview") return pageCheckView(state, texts, error);
 	if (tool === "html_render") return pageShowView(state, texts, error);
+	if (tool === "media_post") return mediaPostView(state, texts, error);
 	if (tool.startsWith("canvas_")) return canvasView(tool, state, args, texts, error);
 
 	const copy = computerUseCopy(tool, args);
@@ -275,6 +276,23 @@ function pageCheckView(state: AOToolState, texts: string[], error: string | unde
 function pageShowView(state: AOToolState, texts: string[], error: string | undefined): AOToolView {
 	const copy = { running: "Showing the page", done: "Showed the page", failed: "Couldn't show the page" };
 	if (state === "completed" && texts.length > 0 && !texts.some((text) => /\(render [^)\s]+\)/.test(text))) {
+		return { label: copy.failed, state: "failed", error };
+	}
+	return {
+		label: labelFor(copy, state),
+		state,
+		hidden: state === "completed",
+		error: state === "failed" ? error : undefined,
+	};
+}
+
+/**
+ * media_post. A posted photo or video needs no tool row once shown: AO records
+ * the inline media row right after, and the tool's answer is a note to the agent.
+ */
+function mediaPostView(state: AOToolState, texts: string[], error: string | undefined): AOToolView {
+	const copy = { running: "Posting media", done: "Posted media", failed: "Couldn't post media" };
+	if (state === "completed" && texts.length > 0 && !texts.some((text) => /\(media [^)\s]+\)/.test(text))) {
 		return { label: copy.failed, state: "failed", error };
 	}
 	return {

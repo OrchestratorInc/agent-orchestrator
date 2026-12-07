@@ -581,6 +581,19 @@ export interface RenderRef {
 	heights?: Array<[number, number]>;
 }
 
+/** An agent-posted photo or video (`media_post` / `ao media`), shown inline in its turn. */
+export interface MediaRef {
+	id: string;
+	kind: "image" | "video";
+	mimeType: string;
+	title: string;
+	caption?: string;
+	filename?: string;
+	bytes: number;
+	/** Daemon-relative route, `/api/v1/sessions/{id}/media/{mediaId}`. */
+	path: string;
+}
+
 /** An HTML session artifact the agent reported with `ao report --artifact`, named (not framed) in its turn. */
 export interface ArtifactRef {
 	/** Relative to the session's artifact directory, slash-separated. */
@@ -628,6 +641,7 @@ export interface SystemEventDetail {
 		| "context.boundary"
 		| "provider_switch"
 		| "render"
+		| "media"
 		| "artifact"
 		| "workspace.setup"
 		| "workspace.script.run"
@@ -668,6 +682,8 @@ export interface SystemEventDetail {
 	setupHint?: string;
 	/** render */
 	render?: RenderRef;
+	/** media */
+	media?: MediaRef;
 	/** artifact */
 	artifact?: ArtifactRef;
 	/** model.rerouted */
