@@ -1824,25 +1824,25 @@ type branchStateReconciler interface {
 
 // startWorkspaceWatch installs a watch before reconciling the workspace read
 // models so edits made during startup cannot slip past both.
-func (c *SessionsController) startWorkspaceWatch(ctx context.Context, id domain.SessionID) (<-chan struct{}, context.CancelFunc, error) {
+func (c *SessionsController) startWorkspaceWatch(ctx context.Context, id domain.SessionID) (<-chan struct{}, context.CancelFunc, bool, error) {
 	paths, err := c.Svc.WorkspaceWatchPaths(ctx, id)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	const maxAttempts = 2
-	for range maxAttempts {
+	for attempt := range maxAttempts {
 		if err := ctx.Err(); err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		watchCtx, stop := context.WithCancel(ctx)
 		changes, err := workspacewatch.Watch(watchCtx, paths...)
 		if err != nil {
 			stop()
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		if _, err := c.Svc.ReconcileWorkspaceManifest(ctx, id); err != nil {
 			stop()
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		// A missing child worktree can return during the scan. Reconcile can
 		// then see it even though the watcher has never subscribed to it.
@@ -1850,15 +1850,15 @@ func (c *SessionsController) startWorkspaceWatch(ctx context.Context, id domain.
 		// stop fallback polling.
 		current, err := c.Svc.WorkspaceWatchPaths(ctx, id)
 		if err == nil && slices.Equal(paths, current) {
-			return changes, stop, nil
+			return changes, stop, attempt > 0, nil
 		}
 		stop()
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		paths = current
 	}
-	return nil, nil, apierr.Unavailable("WORKSPACE_WATCH_ROOTS_CHANGED", "Workspace folders changed while starting the file watcher; please retry")
+	return nil, nil, false, apierr.Unavailable("WORKSPACE_WATCH_ROOTS_CHANGED", "Workspace folders changed while starting the file watcher; please retry")
 }
 
 func (c *SessionsController) streamWorkspaceChanges(w http.ResponseWriter, r *http.Request) {
@@ -1871,7 +1871,7 @@ func (c *SessionsController) streamWorkspaceChanges(w http.ResponseWriter, r *ht
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "SSE_UNSUPPORTED", "Streaming is not supported by this server", nil)
 		return
 	}
-	changes, stopWatching, err := c.startWorkspaceWatch(r.Context(), sessionID(r))
+	changes, stopWatching, replaced, err := c.startWorkspaceWatch(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -1889,6 +1889,44 @@ func (c *SessionsController) streamWorkspaceChanges(w http.ResponseWriter, r *ht
 	}
 	flusher.Flush()
 
+	// A replacement watch cannot report changes queued on the old watch or
+	// changes during the handoff. Reconcile can join a pre-edit in-flight
+	// Git status read, so run an explicit catch-up after ready in this case.
+	sendChange := func() bool {
+		c.Svc.InvalidateWorkspaceCache(sessionID(r))
+		payload := struct {
+			Kind             string `json:"kind"`
+			WorkspaceVersion string `json:"workspaceVersion,omitempty"`
+			Refreshing       bool   `json:"refreshing"`
+			Overflow         bool   `json:"overflow"`
+		}{Kind: "dirty", Refreshing: true, Overflow: true}
+		data, _ := json.Marshal(payload)
+		if _, err := fmt.Fprintf(w, "event: workspace_changed\ndata: %s\n\n", data); err != nil {
+			return false
+		}
+		flusher.Flush()
+		if manifest, refreshErr := c.Svc.RefreshWorkspaceManifest(r.Context(), sessionID(r)); refreshErr == nil {
+			payload.Kind = "version"
+			payload.WorkspaceVersion = manifest.WorkspaceVersion
+			payload.Refreshing = false
+			data, _ = json.Marshal(payload)
+			if _, err := fmt.Fprintf(w, "event: workspace_changed\ndata: %s\n\n", data); err != nil {
+				return false
+			}
+			flusher.Flush()
+		}
+		// The same watch sees commits and pushes. Branch facts refresh after
+		// the file list so a commit never delays it, and their change
+		// streams to every client as session_updated.
+		if reconciler, ok := c.Svc.(branchStateReconciler); ok {
+			_ = reconciler.ReconcileSessionBranchState(r.Context(), sessionID(r))
+		}
+		return true
+	}
+	if replaced && !sendChange() {
+		return
+	}
+
 	keepAlive := time.NewTicker(15 * time.Second)
 	defer keepAlive.Stop()
 	for {
@@ -1896,36 +1934,8 @@ func (c *SessionsController) streamWorkspaceChanges(w http.ResponseWriter, r *ht
 		case <-r.Context().Done():
 			return
 		case _, ok := <-changes:
-			if !ok {
+			if !ok || !sendChange() {
 				return
-			}
-			c.Svc.InvalidateWorkspaceCache(sessionID(r))
-			payload := struct {
-				Kind             string `json:"kind"`
-				WorkspaceVersion string `json:"workspaceVersion,omitempty"`
-				Refreshing       bool   `json:"refreshing"`
-				Overflow         bool   `json:"overflow"`
-			}{Kind: "dirty", Refreshing: true, Overflow: true}
-			data, _ := json.Marshal(payload)
-			if _, err := fmt.Fprintf(w, "event: workspace_changed\ndata: %s\n\n", data); err != nil {
-				return
-			}
-			flusher.Flush()
-			if manifest, refreshErr := c.Svc.RefreshWorkspaceManifest(r.Context(), sessionID(r)); refreshErr == nil {
-				payload.Kind = "version"
-				payload.WorkspaceVersion = manifest.WorkspaceVersion
-				payload.Refreshing = false
-				data, _ = json.Marshal(payload)
-				if _, err := fmt.Fprintf(w, "event: workspace_changed\ndata: %s\n\n", data); err != nil {
-					return
-				}
-				flusher.Flush()
-			}
-			// The same watch sees commits and pushes. Branch facts refresh after
-			// the file list so a commit never delays it, and their change
-			// streams to every client as session_updated.
-			if reconciler, ok := c.Svc.(branchStateReconciler); ok {
-				_ = reconciler.ReconcileSessionBranchState(r.Context(), sessionID(r))
 			}
 		case <-keepAlive.C:
 			if _, err := fmt.Fprint(w, "event: heartbeat\ndata: {}\n\n"); err != nil {

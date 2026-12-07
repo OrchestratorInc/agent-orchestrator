@@ -5106,6 +5106,52 @@ func TestSessionsAPI_StreamWorkspaceChanges(t *testing.T) {
 	}
 }
 
+// A replacement watch cannot hear edits queued by the first watch. The
+// second startup reconciliation can join a stale in-flight Git status load,
+// so an accepted replacement must also send a post-ready invalidation.
+func TestSessionsAPI_WorkspaceWatchReplacementRefreshesAfterReady(t *testing.T) {
+	workspace, restored := t.TempDir(), t.TempDir()
+	svc := newFakeSessionService()
+	svc.workspacePaths = []string{workspace}
+	svc.workspaceListHook = func(ctx context.Context) error {
+		if svc.workspaceReconciles == 1 {
+			// Only the first watch is active at the time of this write.
+			if err := os.WriteFile(filepath.Join(workspace, "edited.txt"), []byte("changed"), 0o644); err != nil {
+				return err
+			}
+			svc.workspacePaths = []string{workspace, restored}
+		}
+		return nil
+	}
+	srv := newSessionTestServer(t, svc)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/v1/sessions/ao-1/workspace/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET workspace stream = %d, want 200", resp.StatusCode)
+	}
+	scanner := bufio.NewScanner(resp.Body)
+	for _, want := range []string{"event: ready", "event: workspace_changed"} {
+		for scanner.Scan() && !strings.HasPrefix(scanner.Text(), "event: ") {
+		}
+		if got := scanner.Text(); got != want {
+			t.Fatalf("event = %q, want %q (scanner error %v)", got, want, scanner.Err())
+		}
+	}
+	if !scanner.Scan() || !strings.Contains(scanner.Text(), `"kind":"dirty"`) {
+		t.Fatalf("startup workspace change = %q, want dirty", scanner.Text())
+	}
+}
+
 func TestSessionsAPI_SetPreviewEmptyURLNoEntry(t *testing.T) {
 	svc := newFakeSessionService()
 	s := svc.sessions["ao-1"]
