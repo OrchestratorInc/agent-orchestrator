@@ -1,6 +1,6 @@
 // @vitest-environment node
 import net from "node:net";
-import { PassThrough } from "node:stream";
+import { Duplex, PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HANDSHAKE_CLOSED_BEFORE_ACCEPT } from "../shared/daemon-takeover";
 import type { BrowserRuntimeState } from "./browser-view-host";
@@ -637,8 +637,14 @@ describe("browser runtime link", () => {
 				inbound = inbound.slice(newline + 1);
 			}
 		});
-		const { Duplex } = await import("node:stream");
-		const stream = Duplex.from({ readable: fromDaemon, writable: toDaemon });
+		const stream = new Duplex({
+			read() {},
+			write(chunk, _encoding, callback) {
+				toDaemon.write(chunk);
+				callback();
+			},
+		});
+		fromDaemon.on("data", (chunk: Buffer) => stream.push(chunk));
 		const dial = vi.fn(() => stream);
 		const handle = connectBrowserRuntime("", { execute: async () => ({}), dial, rows: () => ["browser"] });
 		handles.push(handle);
