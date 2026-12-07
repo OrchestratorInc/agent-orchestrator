@@ -3,9 +3,9 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -22,7 +22,7 @@ func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHar
 	}
 	driver, err := s.drivers.Driver(harness)
 	if err != nil {
-		return "", fmt.Errorf("background task driver for %s: %w", harness, err)
+		return "", errors.Errorf("background task driver for %s: %w", harness, err)
 	}
 
 	cfg.SessionID = domain.SessionID("background-" + s.newID())
@@ -35,11 +35,11 @@ func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHar
 	cfg.DisableTools = true
 	conversation, err := driver.Start(ctx, cfg)
 	if err != nil {
-		return "", fmt.Errorf("start background %s task: %w", harness, err)
+		return "", errors.Errorf("start background %s task: %w", harness, err)
 	}
 	defer func() {
 		if cleanupErr := cleanupUnpublishedConversation(conversation, true); err == nil && cleanupErr != nil {
-			err = fmt.Errorf("stop background %s task: %w", harness, cleanupErr)
+			err = errors.Errorf("stop background %s task: %w", harness, cleanupErr)
 		}
 	}()
 
@@ -55,7 +55,7 @@ func (s *Service) RunBackgroundTask(ctx context.Context, harness domain.AgentHar
 func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, conversation ports.ChatConversation, prompt string) (string, error) {
 	settings, err := backgroundTaskSettings(ctx, conversation)
 	if err != nil {
-		return "", fmt.Errorf("configure background %s task: %w", harness, err)
+		return "", errors.Errorf("configure background %s task: %w", harness, err)
 	}
 	turn, err := conversation.SendTurn(ctx, ports.ChatUserMessage{
 		Text:     prompt,
@@ -63,11 +63,11 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 		Settings: settings,
 	})
 	if err != nil {
-		return "", fmt.Errorf("send background %s task: %w", harness, err)
+		return "", errors.Errorf("send background %s task: %w", harness, err)
 	}
 	if deferred, ok := conversation.(ports.ChatDeferredTurnStarter); ok {
 		if err := deferred.StartDeferredTurn(turn.ProviderTurnID); err != nil {
-			return "", fmt.Errorf("start deferred background %s task: %w", harness, err)
+			return "", errors.Errorf("start deferred background %s task: %w", harness, err)
 		}
 	}
 
@@ -97,7 +97,7 @@ func runBackgroundTurn(ctx context.Context, harness domain.AgentHarness, convers
 				return "", errors.New("background task provider reported an error")
 			case ports.ChatEventTurnCompleted:
 				if event.TurnState != domain.TurnStateCompleted {
-					return "", fmt.Errorf("background task ended with %s", event.TurnState)
+					return "", errors.Errorf("background task ended with %s", event.TurnState)
 				}
 				if answer == "" {
 					return "", errors.New("background task returned no text")

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -485,6 +486,173 @@ describe("AgentModelPicker", () => {
 		expect(claude).toHaveFocus();
 		await user.keyboard("{Tab}");
 		expect(screen.getByRole("menuitemradio", { name: /^Opus/ })).toHaveFocus();
+	});
+
+	it("switches agents with Left and Right while focused on the model list, keeping focus in the list and wrapping without hitting the gear", async () => {
+		const user = userEvent.setup();
+		hostSettings.value = { chatHarnesses: ["claude-code", "codex", "agy"] };
+		function StatefulPicker() {
+			const [pending, setPending] = useState<PendingAgentSwitch | undefined>(undefined);
+			return (
+				<QueryClientProvider client={new QueryClient()}>
+					<AgentModelPicker
+						currentHarness="claude-code"
+						current={{
+							models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }],
+							modelId: "opus",
+							modelLabel: "Opus",
+							onPickModel: vi.fn(),
+							efforts: [{ value: "high", label: "High" }, { value: "max", label: "Max" }],
+							effort: "high",
+							onPickEffort: vi.fn(),
+						}}
+						agentSwitch={{ projectId: "p", pending, onPendingChange: setPending }}
+					/>
+				</QueryClientProvider>
+			);
+		}
+		render(<StatefulPicker />);
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		// Wait for other agents' catalogs to load so Codex and AGY list their models immediately.
+		const opus = screen.getByRole("menuitemradio", { name: /^Opus/ });
+		act(() => opus.focus());
+
+		// Right from Claude Code's model list switches to Codex and focuses Codex's model list.
+		await user.keyboard("{ArrowRight}");
+		expect(screen.getByRole("radio", { name: "Codex" })).toHaveAttribute("aria-checked", "true");
+		const gptX = await screen.findByRole("menuitemradio", { name: /^GPT X/ });
+		expect(gptX).toHaveFocus();
+
+		// Right again switches to AGY and focuses AGY's model list.
+		await user.keyboard("{ArrowRight}");
+		expect(screen.getByRole("radio", { name: "AGY" })).toHaveAttribute("aria-checked", "true");
+		expect(await screen.findByRole("menuitemradio", { name: /Gemini 3 Pro/ })).toHaveFocus();
+
+		// Right from the last agent wraps back to Claude Code (skipping the Manage agents gear).
+		await user.keyboard("{ArrowRight}");
+		expect(screen.getByRole("radio", { name: "Claude Code" })).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByRole("menuitemradio", { name: /^Opus/ })).toHaveFocus();
+
+		// Left from the first agent wraps to the last agent (AGY).
+		await user.keyboard("{ArrowLeft}");
+		expect(screen.getByRole("radio", { name: "AGY" })).toHaveAttribute("aria-checked", "true");
+		expect(await screen.findByRole("menuitemradio", { name: /Gemini 3 Pro/ })).toHaveFocus();
+	});
+
+	it("switches agents with Left and Right immediately after opening the picker and from an empty search box", async () => {
+		const user = userEvent.setup();
+		hostSettings.value = { chatHarnesses: ["claude-code", "codex", "agy"] };
+		function StatefulPicker() {
+			const [pending, setPending] = useState<PendingAgentSwitch | undefined>(undefined);
+			return (
+				<QueryClientProvider client={new QueryClient()}>
+					<AgentModelPicker
+						currentHarness="claude-code"
+						current={{
+							models: [{ id: "opus", label: "Opus" }],
+							modelId: "opus",
+							modelLabel: "Opus",
+							onPickModel: vi.fn(),
+							efforts: [],
+							onPickEffort: vi.fn(),
+						}}
+						agentSwitch={{ projectId: "p", pending, onPendingChange: setPending }}
+					/>
+				</QueryClientProvider>
+			);
+		}
+		render(<StatefulPicker />);
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		// Right immediately after opening (without arrowing down first) switches from Claude Code to Codex.
+		await user.keyboard("{ArrowRight}");
+		expect(screen.getByRole("radio", { name: "Codex" })).toHaveAttribute("aria-checked", "true");
+		await user.keyboard("{ArrowLeft}");
+		expect(screen.getByRole("radio", { name: "Claude Code" })).toHaveAttribute("aria-checked", "true");
+
+		// When the search input is focused and empty, Right/Left also switches agents.
+		const search = screen.getByPlaceholderText("Search agents and models");
+		act(() => search.focus());
+		await user.keyboard("{ArrowRight}");
+		expect(screen.getByRole("radio", { name: "Codex" })).toHaveAttribute("aria-checked", "true");
+		expect(search).toHaveFocus();
+
+		// Once text is typed into search, Left/Right moves the caret instead of switching agents.
+		await user.type(search, "gpt");
+		await user.keyboard("{ArrowLeft}");
+		await user.clear(search);
+		expect(screen.getByRole("radio", { name: "Codex" })).toHaveAttribute("aria-checked", "true");
+	});
+
+	it("does not switch agents on Left/Right while searching or when focused on the footer's Effort submenu", async () => {
+		const user = userEvent.setup();
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+
+		// On the footer's Effort submenu trigger, ArrowRight opens the submenu instead of switching agents.
+		const effort = screen.getByRole("menuitem", { name: /Effort.*High/ });
+		act(() => effort.focus());
+		await user.keyboard("{ArrowRight}");
+		expect(await screen.findByRole("menuitemradio", { name: "Max" })).toBeInTheDocument();
+		expect(onPendingChange).not.toHaveBeenCalled();
+
+		// Close submenu with ArrowLeft, then search and focus a search result row.
+		await user.keyboard("{ArrowLeft}");
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "opus");
+		const match = screen.getByRole("menuitemradio", { name: /^Opus.*Claude Code/ });
+		act(() => match.focus());
+		await user.keyboard("{ArrowRight}");
+		await user.keyboard("{ArrowLeft}");
+		expect(onPendingChange).not.toHaveBeenCalled();
+	});
+
+	it("does not switch agents on Left/Right from the model list while switching is disabled", async () => {
+		const user = userEvent.setup();
+		const onPendingChange = vi.fn();
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker
+					currentHarness="claude-code"
+					current={{ models: [{ id: "opus", label: "Opus" }], modelId: "opus", modelLabel: "Opus", onPickModel: vi.fn(), efforts: [], onPickEffort: vi.fn() }}
+					agentSwitch={{ projectId: "p", disabled: true, onPendingChange }}
+				/>
+			</QueryClientProvider>,
+		);
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const opus = screen.getByRole("menuitemradio", { name: /^Opus/ });
+		act(() => opus.focus());
+		await user.keyboard("{ArrowRight}");
+		expect(onPendingChange).not.toHaveBeenCalled();
+		expect(opus).toHaveFocus();
+	});
+
+	it("falls back focus to the agent rail when stepping onto an agent with no selectable models", async () => {
+		const user = userEvent.setup();
+		function StatefulTerminalPicker() {
+			const [pending, setPending] = useState<PendingAgentSwitch | undefined>({ harness: "codex" });
+			return (
+				<QueryClientProvider client={new QueryClient()}>
+					<AgentModelPicker
+						currentHarness="claude-code"
+						terminal
+						current={{ models: [], modelId: undefined, modelLabel: "Claude Code", onPickModel: undefined, efforts: [], onPickEffort: undefined }}
+						agentSwitch={{ projectId: "p", pending, onPendingChange: setPending }}
+					/>
+				</QueryClientProvider>
+			);
+		}
+		render(<StatefulTerminalPicker />);
+		await user.click(screen.getByRole("button", { name: "Agent running in this terminal" }));
+		const gptX = await screen.findByRole("menuitemradio", { name: /^GPT X/ });
+		act(() => gptX.focus());
+		// Left from Codex goes to Claude Code (the running terminal agent, which lists no models).
+		await user.keyboard("{ArrowLeft}");
+		const claude = screen.getByRole("radio", { name: "Claude Code" });
+		expect(claude).toHaveAttribute("aria-checked", "true");
+		// Focus lands on Claude Code's rail button so Right can continue cycling.
+		expect(claude).toHaveFocus();
+		await user.keyboard("{ArrowRight}");
+		expect(screen.getByRole("radio", { name: "Codex" })).toHaveAttribute("aria-checked", "true");
 	});
 
 	it("shows the pending agent's logo on the chat picker", () => {

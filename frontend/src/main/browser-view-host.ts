@@ -31,6 +31,17 @@ import {
   type BrowserProfileViewState,
 } from "../shared/browser-profiles";
 import { attachAppShortcuts } from "./app-shortcuts";
+import {
+  agentCommandStarted,
+  navigationCommitted,
+  navigationFailed,
+  navigationStarted,
+  newNavigationUsage,
+  personIntent,
+  remotePageMoved,
+  type NavigationUsageKind,
+} from "./browser-host/navigation-usage";
+import { agentCommandOnTab, liveAgentTargetTab } from "./browser-host/utils";
 import { APP_SHORTCUT_PRESSED_CHANNEL } from "../shared/shortcuts";
 import type {
   AgentBrowserTarget,
@@ -419,6 +430,13 @@ export function createBrowserViewHost(
       0,
       session.agentBrowserCommands + (active ? 1 : -1),
     );
+    // A person's request on the command's tab that never started (back with
+    // no history) must not claim the agent's next load there. A person's
+    // navigation already under way, or on another tab, keeps its owner.
+    if (active) {
+      const target = liveAgentTargetTab(session);
+      if (target?.navigationUsage) agentCommandStarted(target.navigationUsage);
+    }
     if (session.agentIdleTimer) clearTimeout(session.agentIdleTimer);
     session.agentIdleTimer = undefined;
     if (!active && session.agentBrowserCommands === 0) {
@@ -681,6 +699,38 @@ export function createBrowserViewHost(
     // the renderer's toggle state in sync with that user action. Programmatic
     // close/reopen cycles used for retargeting or placement changes are marked
     // and ignored so they do not look like a user close.
+    // Usage counts: who started each main-frame navigation, decided when it
+    // starts and counted once when it commits (navigation-usage.ts). Only the
+    // kind is sent, never the address. A remote viewer tab is judged by its
+    // remote reports instead (onRemoteTabReport).
+    const navigationUsage = (entry.navigationUsage ??= newNavigationUsage());
+    const agentActiveHere = () => agentCommandOnTab(session, entry);
+    const sendNavigationUsage = (kind: NavigationUsageKind | undefined) => {
+      if (kind && isCurrentEntry()) shellWebContents.send("browser:usage", kind);
+    };
+    view.webContents.on("did-start-navigation", (event, _url, _inPlace, legacyMainFrame) => {
+      const details = event as unknown as { isMainFrame?: boolean; initiator?: unknown };
+      if (!(details.isMainFrame ?? legacyMainFrame) || entry.agentTab !== undefined) return;
+      navigationStarted(navigationUsage, {
+        agentActive: agentActiveHere(),
+        frameInitiated: details.initiator != null,
+      });
+    });
+    view.webContents.on("did-navigate", () => {
+      if (entry.agentTab !== undefined) return;
+      sendNavigationUsage(
+        navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: false }),
+      );
+    });
+    view.webContents.on("did-navigate-in-page", (_event, _url, isMainFrame) => {
+      if (!isMainFrame || entry.agentTab !== undefined) return;
+      sendNavigationUsage(
+        navigationCommitted(navigationUsage, { agentActive: agentActiveHere(), frameInitiated: true }),
+      );
+    });
+    view.webContents.on("did-fail-load", (_event, _code, _description, _url, isMainFrame) => {
+      if (isMainFrame) navigationFailed(navigationUsage);
+    });
     view.webContents.on("devtools-closed", () => {
       const devtools = session.devtools;
       if (!devtools || devtools.contents !== view.webContents) return;
@@ -798,6 +848,14 @@ export function createBrowserViewHost(
       if (!report) return;
       // A follow is news once: each report repeats the viewer's last one.
       const followed = report.follow && report.follow !== entry.remote?.follow ? report.follow : "";
+      // Usage counts: the remote page moved. The first report is the viewer
+      // catching up, not a navigation.
+      if (entry.remote && report.url && report.url !== entry.remote.url) {
+        const kind = remotePageMoved((entry.navigationUsage ??= newNavigationUsage()), {
+          agentActive: agentCommandOnTab(session, entry),
+        });
+        if (kind) shellWebContents.send("browser:usage", kind);
+      }
       entry.remote = report;
       entry.agentTab ||= report.tabId;
       entry.driver().show(session.activeTabId === entry.tabId);
@@ -849,7 +907,7 @@ export function createBrowserViewHost(
           return;
         lastFocusedViewId = session.viewId;
         void withBrowserOperation(session, () =>
-          devtoolsAction(session, "toggle"),
+          personDevtoolsAction(session, "toggle"),
         ).catch(() => undefined);
       },
       undefined,
@@ -1762,7 +1820,13 @@ export function createBrowserViewHost(
     if (priming && priming !== next && priming !== previous)
       applyBrowserViewBounds(priming.view, OFFSCREEN_BOUNDS);
     session.activeTabId = tabId;
-    if (previous && previous !== next) previous.driver().show(false);
+    if (previous && previous !== next) {
+      previous.driver().show(false);
+      // A hidden tab's composer cannot be seen, so its dictation finishes, as
+      // leaving the app does; the final wording still reaches the page.
+      if (previous.annotationEnabled && previous.annotationDictation)
+        previous.view.webContents.send("browser:annotation:stopDictation");
+    }
     next.driver().show(true);
     if (session.devtools && isBlankBrowserEntry(next)) destroyDevTools(session);
     applySessionBounds(session, next);
@@ -2070,10 +2134,12 @@ export function createBrowserViewHost(
       }
       if (action === "reload") {
         // An agent tab reloads the agent's page, as its toolbar Reload does.
+        markPersonLoad(session.viewId);
         activeEntry(session).driver().nav("reload");
         return;
       }
       if (action === "back" || action === "forward") {
+        markPersonLoad(session.viewId);
         invokeNav(session.viewId, action, true);
         return;
       }
@@ -2288,6 +2354,20 @@ export function createBrowserViewHost(
     return retargetDevTools(session, entry.tabId, true);
   };
 
+  // A person's DevTools request (menu, shortcut, panel control). Counts for
+  // usage when it actually opens DevTools; agent requests use devtoolsAction.
+  const personDevtoolsAction = async (
+    session: BrowserSessionEntry,
+    operation: InternalBrowserDevToolsOperation,
+    placement?: BrowserDevToolsPlacement,
+  ): Promise<BrowserDevToolsState> => {
+    const wasOpen = Boolean(session.devtools);
+    const state = await devtoolsAction(session, operation, placement);
+    if (!wasOpen && session.devtools)
+      shellWebContents.send("browser:usage", "devtools_open");
+    return state;
+  };
+
   const devtoolsAction = async (
     session: BrowserSessionEntry,
     operation: InternalBrowserDevToolsOperation,
@@ -2437,6 +2517,24 @@ export function createBrowserViewHost(
     }
   }
 
+  // A hidden panel's composer cannot be seen, so its dictation finishes, as
+  // leaving the app does. Re-layouts hide and re-show the view within a frame
+  // or two (a slot handoff, the 280ms settle re-measure), so only a hide that
+  // lasts ends it.
+  const ANNOTATION_DICTATION_HIDE_GRACE_MS = 500;
+  const dictationHideTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const stopDictationIfStillHidden = (viewId: string): void => {
+    if (dictationHideTimers.has(viewId)) return;
+    dictationHideTimers.set(viewId, setTimeout(() => {
+      dictationHideTimers.delete(viewId);
+      const session = entries.get(viewId);
+      if (!session || session.visible || !session.tabs.size) return;
+      const entry = activeEntry(session);
+      if (entry.annotationEnabled && entry.annotationDictation)
+        entry.view.webContents.send("browser:annotation:stopDictation");
+    }, ANNOTATION_DICTATION_HIDE_GRACE_MS));
+  };
+
   const setBounds = (
     { viewId, revision, rect, visible }: BrowserBoundsInput,
     zoomFactor = 1,
@@ -2461,8 +2559,11 @@ export function createBrowserViewHost(
       // Hiding the native surface (blank tab, transient measure) must not drop
       // the browser shortcut target — the panel chrome is still the context.
       forgetNativeFocus(viewId);
+      stopDictationIfStillHidden(viewId);
       return { viewId, revision, rect: session.bounds, visible: false };
     }
+    clearTimeout(dictationHideTimers.get(viewId));
+    dictationHideTimers.delete(viewId);
     // The renderer measures the slot in page-zoomed CSS pixels, while
     // WebContentsView bounds are window coordinates. Convert before clamping so
     // Cmd+/Cmd- page zoom does not detach the native view from its React slot.
@@ -3139,6 +3240,13 @@ export function createBrowserViewHost(
     ]);
   };
 
+  const markPersonLoad = (viewId: string | undefined): void => {
+    const session = viewId ? entries.get(viewId) : undefined;
+    if (!session?.tabs.size) return;
+    const entry = activeEntry(session);
+    personIntent((entry.navigationUsage ??= newNavigationUsage()));
+  };
+
   const invokeNav = (
     viewId: string,
     command: TabNavCommand,
@@ -3182,11 +3290,13 @@ export function createBrowserViewHost(
     }
     entry.annotationEnabled = input.enabled;
     if (input.theme) entry.annotationTheme = input.theme;
+    if (input.dictation !== undefined) entry.annotationDictation = input.dictation === true;
     const annotationSession = annotationSessionFor(entry);
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: input.enabled,
       ...(annotationSession ? { session: annotationSession } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+      ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     if (input.enabled) entry.view.webContents.focus();
   };
@@ -3288,6 +3398,7 @@ export function createBrowserViewHost(
     entry.view.webContents.send("browser:annotation:setMode", {
       enabled: entry.annotationEnabled,
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+      ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     pushAnnotationState(options, entry);
   };
@@ -3321,6 +3432,7 @@ export function createBrowserViewHost(
       enabled: false,
       ...(pageSession ? { session: pageSession } : {}),
       ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
+      ...(entry.annotationDictation ? { dictation: true } : {}),
     });
     if (active) pushAnnotationState(options, entry);
   };
@@ -3357,9 +3469,17 @@ export function createBrowserViewHost(
     pushProfileState,
     isRendererOwned,
     setBounds,
-    navigate,
+    // A person's own loads are marked first, so usage counts never give
+    // them to an agent command that happens to be running.
+    navigate: (input: BrowserNavigateInput) => {
+      if (!input?.preview) markPersonLoad(input?.viewId);
+      return navigate(input);
+    },
     clear,
-    invokeNav,
+    invokeNav: (viewId: string, command: TabNavCommand, cancelForNavigation?: boolean, reapplyBounds?: boolean) => {
+      if (command !== "stop") markPersonLoad(viewId);
+      return invokeNav(viewId, command, cancelForNavigation, reapplyBounds);
+    },
     assertProfileStable,
     resetFindState,
     publicFindState,
@@ -3372,7 +3492,7 @@ export function createBrowserViewHost(
     },
     forgetBrowserShortcutTarget,
     withBrowserOperation,
-    devtoolsAction,
+    devtoolsAction: personDevtoolsAction,
     openAgentTab,
     navigateEntry,
     openUserTab,
@@ -3746,15 +3866,21 @@ export function createBrowserViewHost(
     reloadAgentTab: (contents) => {
       const entry = tabsByWebContentsId.get(contents.id);
       if (entry?.agentTab === undefined) return false;
+      personIntent((entry.navigationUsage ??= newNavigationUsage()));
       entry.driver().nav("reload");
       return true;
+    },
+    // A person's load that the app menu dispatches itself (Reload).
+    markPersonLoad: (contents) => {
+      const entry = tabsByWebContentsId.get(contents.id);
+      if (entry) personIntent((entry.navigationUsage ??= newNavigationUsage()));
     },
     toggleDevToolsForLastFocused: async () => {
       if (lastFocusedViewId === null) return null;
       const session = entries.get(lastFocusedViewId);
       if (!session) return null;
       return withBrowserOperation(session, () =>
-        devtoolsAction(session, "toggle"),
+        personDevtoolsAction(session, "toggle"),
       );
     },
     forgetLastFocusedPanel: () => {
@@ -3772,6 +3898,15 @@ export function createBrowserViewHost(
     clearProfileData,
     isLastUsedBrowser: () =>
       lastUsedViewId !== null && entries.has(lastUsedViewId),
+    isAnnotationDictationSender: (contents) => {
+      const entry = tabsByWebContentsId.get(contents.id);
+      if (!entry?.annotationEnabled || !entry.annotationDictation) return false;
+      // Only the tab on screen, in a panel on screen, whose composer the user
+      // can see and finish.
+      const viewId = viewIdsBySessionId.get(entry.sessionId);
+      const session = viewId ? entries.get(viewId) : undefined;
+      return Boolean(session?.visible) && session?.activeTabId === entry.tabId;
+    },
     hasVisiblePanel: () =>
       [...entries.values()].some((session) => session.visible && session.tabs.size > 0),
     // Reordering the transparent shell above a live page can leave either

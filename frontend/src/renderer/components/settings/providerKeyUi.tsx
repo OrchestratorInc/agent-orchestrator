@@ -88,7 +88,7 @@ export function DeviceEnvToggle({ checked, disabled, onChange, className }: {
 /** A consequence the user should read before saving, such as billing. */
 export function KeyWarning({ children, className }: { children: ReactNode; className?: string }) {
 	return <p className={cn("flex items-start gap-1.5 text-xs leading-4 text-settings-label", className)}>
-		<TriangleAlert className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+		<TriangleAlert className="mt-px size-3.5 shrink-0 text-warning" aria-hidden="true" />
 		<span>{children}</span>
 	</p>;
 }

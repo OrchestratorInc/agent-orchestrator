@@ -278,7 +278,9 @@ export function ComposerBackgroundTasks({ sessionId, hostId, reading, onOpenTask
 		};
 	}, []);
 	useLayoutEffect(() => {
-		if (region.current) scope.current = region.current.parentElement;
+		if (region.current) {
+			scope.current = region.current.closest<HTMLElement>("[data-chat-composer-stack]") ?? region.current.parentElement;
+		}
 		// A poll must not move focus that still belongs to a mounted control.
 		if (!focusedElement.current || focusedElement.current.isConnected || document.activeElement !== document.body) return;
 		focusedElement.current = null;

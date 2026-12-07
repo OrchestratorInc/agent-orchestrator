@@ -59,6 +59,8 @@ type State struct {
 	// ServeCleanupPending survives a failed Tailscale Serve teardown so a later
 	// tunnel-only setup cannot inherit an AO-owned tailnet route.
 	ServeCleanupPending bool `json:"serveCleanupPending,omitempty"`
+	ServePort           int  `json:"servePort,omitempty"`
+	UseTailscale        bool `json:"useTailscale,omitempty"`
 	// KeepAwake is an independent wake choice. Changing the mobile listener's
 	// Enabled state does not acquire or release wake ownership.
 	KeepAwake    bool `json:"keepAwake"`

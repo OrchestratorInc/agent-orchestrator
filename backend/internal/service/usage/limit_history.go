@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
@@ -42,7 +44,7 @@ const (
 // History reads the last days of limit windows, at most 14, which is as long as readings are kept.
 func (r *LimitHistoryReader) History(ctx context.Context, days int) (domain.UsageLimitHistory, error) {
 	if r == nil || r.store == nil {
-		return domain.UsageLimitHistory{}, fmt.Errorf("limit reading store is unavailable")
+		return domain.UsageLimitHistory{}, errors.Errorf("limit reading store is unavailable")
 	}
 	if days < 1 || days > 14 {
 		return domain.UsageLimitHistory{}, apierr.Invalid("INVALID_USAGE_WINDOW", "days must be between 1 and 14", nil)

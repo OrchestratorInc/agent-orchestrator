@@ -10,11 +10,11 @@ import { useUiStore } from "../stores/ui-store";
 import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
-	get: vi.fn(), patch: vi.fn(), localGet: vi.fn(), connections: vi.fn(), me: vi.fn(), templateParameters: vi.fn(), cues: vi.fn(), models: vi.fn(), ready: true,
+	get: vi.fn(), patch: vi.fn(), localGet: vi.fn(), connections: vi.fn(), me: vi.fn(), templateParameters: vi.fn(), models: vi.fn(), ready: true,
 	templates: [] as Array<{ id: string; name: string; displayName: string }>,
 	orgCoderConfig: null as { baseUrl: string; templateId?: string } | null,
 }));
-vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch, listUserProviderConnections: mocks.connections, me: mocks.me, getCoderTemplateParameters: mocks.templateParameters, listProjectCues: mocks.cues, listUserAgentModels: mocks.models, evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) => mocks.templateParameters(orgId, templateId, options) }, ready: mocks.ready, baseUrl: "https://cloud.test" }) }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch, listUserProviderConnections: mocks.connections, me: mocks.me, getCoderTemplateParameters: mocks.templateParameters, listUserAgentModels: mocks.models, evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) => mocks.templateParameters(orgId, templateId, options) }, ready: mocks.ready, baseUrl: "https://cloud.test" }) }));
 vi.mock("../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKey: ["workspaces"], cloudProjectsQueryKey: ["cloud-projects"], useWorkspaceQuery: () => ({ data: [] }),
@@ -55,8 +55,6 @@ beforeEach(() => {
 	mocks.connections.mockResolvedValue({ providerConnections: [] });
 	mocks.templateParameters.mockReset();
 	mocks.templateParameters.mockResolvedValue({ parameters: [] });
-	mocks.cues.mockReset();
-	mocks.cues.mockResolvedValue({ cues: [] });
 	mocks.me.mockReset();
 	// A B2B org by default: its projects run on Coder.
 	mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [] } });
@@ -188,7 +186,7 @@ describe("Cloud project settings", () => {
 		mocks.models.mockResolvedValue({ source: "worker", cliVersion: "2.1.287", models: [{ id: "opus", displayName: "Opus", default: true }] });
 		mount();
 		// The worker's role, and the reviewer's, which runs the worker's model.
-		const warnings = await screen.findAllByText("claude-opus-5-5 isn't available to your Claude Code account on Cloud, so tasks use the default. Pick another model.");
+		const warnings = await screen.findAllByText("claude-opus-5-5 isn't available to your Claude Code account in the cloud, so tasks use the default. Pick another model.");
 		expect(warnings.length).toBeGreaterThan(0);
 		// It takes its own line under the agent and model pickers, which stay side by side.
 		for (const warning of warnings) expect(warning).toHaveClass("basis-full");
@@ -302,14 +300,15 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { displayName: "New name" }));
 		// The control plane runs issue intake, so its rule shows as on local projects.
 		expect(screen.getByRole("switch", { name: "Enable issue intake" })).toBeChecked();
+		expect(screen.getByRole("button", { name: "Add label" })).toBeInTheDocument();
 		expect(screen.getByText("legacy")).toBeInTheDocument();
 	});
 
-	it("says issue intake takes only issues from the repository's owners, members and collaborators", async () => {
+	it("says issue intake takes issues from the repository's owners, members and collaborators, and labelled ones agents opened", async () => {
 		project.config = { trackerIntake: { enabled: true, assignee: "octo" } };
 		mount("general");
 		expect(await screen.findByText(/opened by the repository's owners, members and collaborators/)).toHaveTextContent(
-			"Issues from anyone else are skipped. These sessions don't get the project's environment variables.",
+			"or by Orchestrator agents when the issue carries the label. Issues from anyone else are skipped. These sessions don't get the project's environment variables.",
 		);
 		expect(screen.queryByText("Auto-spawn worker sessions from matching tracker issues.")).not.toBeInTheDocument();
 	});
@@ -400,16 +399,6 @@ describe("Cloud project settings", () => {
 		expect(mocks.localGet).not.toHaveBeenCalled();
 	});
 
-	it("opens a Cloud project's cues from a deep link, read from the control plane", async () => {
-		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org", section: "cues" });
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		render(<QueryClientProvider client={client}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
-		expect(await screen.findByText("No cues set up yet")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Cues" })).toBeInTheDocument();
-		expect(mocks.cues).toHaveBeenCalledWith("org", "project");
-		expect(mocks.localGet).not.toHaveBeenCalled();
-	});
-
 	it("turns on workers requesting review through the settings patch", async () => {
 		mount("general");
 		await userEvent.click(await screen.findByRole("switch", { name: "Workers request a built-in review" }));
@@ -434,13 +423,51 @@ describe("Cloud project settings", () => {
 		const toggle = await screen.findByRole("switch", { name: "Add Orchestrator as a commit co-author" });
 		await userEvent.click(toggle);
 		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
-			title: "This Cloud control plane does not support the co-author setting yet, so it stays on.", tone: "error",
+			title: "This Orchestrator Cloud server does not support the co-author setting yet, so it stays on.", tone: "error",
 		}));
 		await waitFor(() => expect(toggle).toBeChecked());
 		// Nothing else changed, so nothing else is sent, and the next edit does not resend the setting.
 		expect(mocks.patch).toHaveBeenCalledTimes(1);
 		await userEvent.click(screen.getByRole("switch", { name: "Workers request a built-in review" }));
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { workersRequestReview: true } }));
+	});
+
+	it("puts issue intake back when the control plane does not support the label yet", async () => {
+		project.config = { ...project.config, trackerIntake: { enabled: true, assignee: "octo" } };
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("unsupported or null trackerIntake.label", { status: 422, code: "validation_error" }));
+		useUiStore.setState({ globalToast: null, globalToasts: [] });
+		mount("general");
+		await userEvent.click(await screen.findByRole("button", { name: "Add label" }));
+		await userEvent.type(screen.getByLabelText("Label"), "self-merge-candidate");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "This Orchestrator Cloud server does not support an intake label yet, so issue intake stays as it was.", tone: "error",
+		}));
+		expect(mocks.patch).toHaveBeenCalledWith("org", "project", { config: { trackerIntake: { label: "self-merge-candidate" } } });
+		expect(await screen.findByRole("button", { name: "Add label" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("switch", { name: "Enable issue intake" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { trackerIntake: { enabled: false } } }));
+		expect(mocks.patch).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		["a control plane without the label", "self-merge-candidate", "unsupported or null trackerIntake.label"],
+		["a label the control plane refuses", "fix,me", "trackerIntake.label must be at most 200 characters without commas"],
+	])("turns issue intake off in the same save as a label edit on %s", async (_name, label, refusal) => {
+		project.config = { ...project.config, trackerIntake: { enabled: true, assignee: "octo" } };
+		const merge = mocks.patch.getMockImplementation()!;
+		mocks.patch.mockImplementation(async (orgId: string, projectId: string, patch: CloudCpProjectSettingsRequest) => {
+			if (patch.config?.trackerIntake?.label !== undefined) throw new CloudCpError(refusal, { status: 422, code: "validation_error" });
+			return merge(orgId, projectId, patch);
+		});
+		mount("general");
+		await userEvent.click(await screen.findByRole("button", { name: "Add label" }));
+		await userEvent.type(screen.getByLabelText("Label"), label);
+		await userEvent.keyboard("{Enter}");
+		await userEvent.click(screen.getByRole("switch", { name: "Enable issue intake" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { config: { trackerIntake: { enabled: false } } }));
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Enable issue intake" })).not.toBeChecked());
+		expect(mocks.patch).toHaveBeenCalledTimes(1);
 	});
 
 	// Only an older control plane's exact rejection of the unknown setting puts
@@ -620,7 +647,7 @@ describe("Cloud project orchestrator placement", () => {
 		withOrchestratorChoice();
 		const view = mount("general");
 		const placement = await screen.findByRole("button", { name: "Orchestrator runs on" });
-		expect(placement).toHaveTextContent("Instant VM (default)");
+		expect(placement).toHaveTextContent("Orchestrator VM (default)");
 		expect(screen.getByText("Workers run on Coder either way. Applies to the next orchestrator you start.")).toBeInTheDocument();
 		await choose("Orchestrator runs on", "Coder");
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { orchestratorSandboxProvider: "coder" } }));
@@ -641,9 +668,9 @@ describe("Cloud project orchestrator placement", () => {
 		expect(await screen.findByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Coder");
 		await choose("Orchestrator runs on", "Coder");
 		expect(mocks.patch).not.toHaveBeenCalled();
-		await choose("Orchestrator runs on", "Instant VM (default)");
+		await choose("Orchestrator runs on", "Orchestrator VM (default)");
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { orchestratorSandboxProvider: "freestyle" } }));
-		await waitFor(() => expect(screen.getByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Instant VM (default)"));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Orchestrator VM (default)"));
 	});
 
 	it("keeps the saved choice and says why when the control plane refuses it", async () => {
@@ -653,7 +680,7 @@ describe("Cloud project orchestrator placement", () => {
 		await screen.findByRole("button", { name: "Orchestrator runs on" });
 		await choose("Orchestrator runs on", "Coder");
 		expect(await screen.findByRole("alert")).toHaveTextContent("Your organization is not enabled to run orchestrators on Coder.");
-		expect(screen.getByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Instant VM (default)");
+		expect(screen.getByRole("button", { name: "Orchestrator runs on" })).toHaveTextContent("Orchestrator VM (default)");
 		expect(project.config.orchestratorSandboxProvider).toBeUndefined();
 	});
 
@@ -739,7 +766,7 @@ describe("Cloud project sandbox settings", () => {
 		expect(await screen.findByText("Agents can use sudo")).toBeInTheDocument();
 		expect(await screen.findByText("Docker (Coder sandboxes)")).toBeInTheDocument();
 		expect(screen.queryByRole("switch")).not.toBeInTheDocument();
-		expect(screen.getAllByText("Not supported by this Cloud server yet.")).toHaveLength(2);
+		expect(screen.getAllByText("Not supported by this Orchestrator Cloud server yet.")).toHaveLength(2);
 		expect(screen.getByText(/Saved logins are turned off in sandboxes where agents can use sudo/)).toBeInTheDocument();
 		expect(mocks.patch).not.toHaveBeenCalled();
 	});
@@ -775,7 +802,7 @@ describe("Cloud project sandbox settings", () => {
 		mount("sandbox");
 		const sudo = await screen.findByRole("switch", { name: "Agents can use sudo" });
 		await userEvent.click(sudo);
-		expect(await screen.findByText("Not supported by this Cloud server yet.")).toBeInTheDocument();
+		expect(await screen.findByText("Not supported by this Orchestrator Cloud server yet.")).toBeInTheDocument();
 		expect(sudo).not.toBeChecked();
 		expect(sudo).toBeDisabled();
 		expect(screen.getByRole("switch", { name: "Docker (Coder sandboxes)" })).toBeEnabled();

@@ -9,7 +9,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // directHandlePrefix is persisted as part of the opaque runtime handle.
@@ -70,10 +69,10 @@ func (r *hybridRuntime) Create(ctx context.Context, cfg ports.RuntimeConfig) (po
 	)
 	fallback, fallbackErr := r.legacy.Create(ctx, cfg)
 	if fallbackErr != nil {
-		return ports.RuntimeHandle{}, atPlace(errid.RuntimeRuntimeselectHybridCreateCauses, errors.Join(
+		return ports.RuntimeHandle{}, errors.Join(
 			fmt.Errorf("%s direct PTY host: %w", r.platform, err),
 			fmt.Errorf("%s tmux fallback: %w", r.platform, fallbackErr),
-		))
+		)
 	}
 	return fallback, nil
 }
@@ -145,6 +144,14 @@ func (r *hybridRuntime) GetStyledOutput(ctx context.Context, handle ports.Runtim
 	return backend.GetStyledOutput(ctx, raw, lines)
 }
 
+func (r *hybridRuntime) GetStyledViewport(ctx context.Context, handle ports.RuntimeHandle, lines int) (string, error) {
+	backend, raw := r.route(handle)
+	if reader, ok := backend.(ports.StyledTerminalViewportReader); ok {
+		return reader.GetStyledViewport(ctx, raw, lines)
+	}
+	return backend.GetStyledOutput(ctx, raw, lines)
+}
+
 func (r *hybridRuntime) IsSupervisedProcessAlive(ctx context.Context, handle ports.RuntimeHandle, ref ports.SupervisedProcessRef) (bool, error) {
 	backend, raw := r.route(handle)
 	ref = normalizeProcessRef(handle, raw, ref)
@@ -161,8 +168,7 @@ func (r *hybridRuntime) RunningWorkloadCommands(ctx context.Context, handle port
 	backend, raw := r.route(handle)
 	inspector, ok := backend.(ports.WorkloadCommandInspector)
 	if !ok {
-		return 0, atCause(errid.RuntimeRuntimeselectWorkloadCommandsCheckCauses, errid.RuntimeRuntimeselectCauseUnsupported,
-			errors.New("runtime cannot inspect the commands an agent is running"))
+		return 0, errors.New("runtime cannot inspect the commands an agent is running")
 	}
 	return inspector.RunningWorkloadCommands(ctx, raw, normalizeProcessRef(handle, raw, ref))
 }
@@ -187,8 +193,7 @@ func (r *hybridRuntime) Restart(ctx context.Context, handle ports.RuntimeHandle,
 	if backend == r.legacy {
 		restarter, ok := r.legacy.(ports.RuntimeRestarter)
 		if !ok {
-			return ports.RuntimeHandle{}, atCause(errid.RuntimeRuntimeselectRestartCheckCauses, errid.RuntimeRuntimeselectCauseUnsupported,
-				fmt.Errorf("%s legacy runtime does not support restart", r.platform))
+			return ports.RuntimeHandle{}, fmt.Errorf("%s legacy runtime does not support restart", r.platform)
 		}
 		return restarter.Restart(ctx, raw, cfg)
 	}
@@ -204,8 +209,7 @@ func (r *hybridRuntime) BoundedProcessRoots(ctx context.Context, handle ports.Ru
 	backend, raw := r.route(handle)
 	inspector, ok := backend.(ports.RuntimeProcessRootBoundInspector)
 	if !ok {
-		return nil, atCause(errid.RuntimeRuntimeselectProcessRootsCheckCauses, errid.RuntimeRuntimeselectCauseUnsupported,
-			fmt.Errorf("%s runtime cannot bound its process roots", r.platform))
+		return nil, fmt.Errorf("%s runtime cannot bound its process roots", r.platform)
 	}
 	return inspector.BoundedProcessRoots(ctx, raw)
 }

@@ -35,6 +35,11 @@ type AppSettings struct {
 	CommitAttribution bool
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool
+	// Canvas is the design canvas (Developer mode): new chat sessions get the
+	// canvas tools.
+	Canvas bool
+	// BotsExperience shows the bot UI in the app. Off by default.
+	BotsExperience bool
 	// SessionRetentionDays is how long an archived session is kept before the
 	// daemon deletes it; 0 keeps it.
 	SessionRetentionDays int
@@ -61,6 +66,8 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		ComputerUse:          row.ComputerUse,
 		CommitAttribution:    row.CommitAttribution,
 		SkillSharing:         row.SkillSharing,
+		Canvas:               row.Canvas,
+		BotsExperience:       row.BotsExperience,
 		SessionRetentionDays: int(row.SessionRetentionDays),
 		AccountHandoff:       row.AccountHandoff,
 		UpdatedAt:            row.UpdatedAt,
@@ -131,6 +138,29 @@ func (s *Store) SetSkillSharing(ctx context.Context, enabled bool, now time.Time
 		UpdatedAt:    now,
 	}); err != nil {
 		return fmt.Errorf("set skill sharing: %w", err)
+	}
+	return nil
+}
+
+// SetCanvas persists whether new chat sessions get the design canvas.
+func (s *Store) SetCanvas(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetCanvas(ctx, gen.SetCanvasParams{Canvas: enabled, UpdatedAt: now}); err != nil {
+		return fmt.Errorf("set canvas: %w", err)
+	}
+	return nil
+}
+
+// SetBotsExperience persists whether the app shows the bot UI.
+func (s *Store) SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetBotsExperience(ctx, gen.SetBotsExperienceParams{
+		BotsExperience: enabled,
+		UpdatedAt:      now,
+	}); err != nil {
+		return fmt.Errorf("set bots experience: %w", err)
 	}
 	return nil
 }

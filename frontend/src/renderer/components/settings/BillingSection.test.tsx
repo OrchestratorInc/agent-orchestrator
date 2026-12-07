@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { appI18n } from "../../i18n";
 import type { CloudCpBillingSummary } from "../../lib/cloud-cp/types";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
-import { BillingSection, formatHours, formatRelative } from "./BillingSection";
+import { BillingSection } from "./BillingSection";
 
 const mocks = vi.hoisted(() => ({
 	client: {
@@ -105,6 +105,29 @@ describe("BillingSection", () => {
 		expect(mocks.client.createBillingCheckout).toHaveBeenCalledWith("org-1", "starter");
 	});
 
+	it("lists the free minutes on Free while the free hour lasts, and No cloud agents once it is used", async () => {
+		const freeCloud = { enabled: true, eligible: true, minutesTotal: 60, minutesUsed: 19, minutesLeft: 41, exhausted: false, idlePauseMinutes: 5 };
+		mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans, freeCloud });
+		const view = render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<BillingSection />
+			</QueryClientProvider>,
+		);
+		const free = await findCard("free");
+		expect(within(free).getByText("41 free minutes in Orchestrator Cloud, no card")).toBeInTheDocument();
+		expect(within(free).queryByText("No cloud agents")).not.toBeInTheDocument();
+		view.unmount();
+
+		mocks.client.getBilling.mockResolvedValue({
+			enabled: true, exempt: false, plan: "free", entitled: false, plans,
+			freeCloud: { ...freeCloud, eligible: false, exhausted: true, minutesUsed: 60, minutesLeft: 0 },
+		});
+		renderSection();
+		const used = await findCard("free");
+		expect(within(used).getByText("No cloud agents")).toBeInTheDocument();
+		expect(within(used).queryByText(/free minutes in Orchestrator Cloud/)).not.toBeInTheDocument();
+	});
+
 	it("offers the free trial on the plan the control plane marks, and Checkout starts it", async () => {
 		const trialPlans = [{ ...plans[0], trialDays: 7 }, plans[1]];
 		mocks.client.getBilling.mockResolvedValue({ enabled: true, exempt: false, plan: "free", entitled: false, plans: trialPlans });
@@ -157,7 +180,7 @@ describe("BillingSection", () => {
 	it("never offers the trial to an org that already has a plan, even if the control plane marks one", async () => {
 		mocks.client.getBilling.mockResolvedValue(subscribed({ plans: [{ ...plans[0], trialDays: 7 }, { ...plans[1], trialDays: 7 }] }));
 		renderSection();
-		await screen.findByText("Usage");
+		await findCard("starter");
 		expect(within(card("starter")).getByRole("button", { name: "Manage" })).toBeInTheDocument();
 		expect(within(card("pro")).getByRole("button", { name: "Switch" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /trial/i })).not.toBeInTheDocument();
@@ -302,28 +325,24 @@ describe("BillingSection", () => {
 		expect(mocks.client.createBillingCheckout).not.toHaveBeenCalled();
 	});
 
-	it("marks the subscribed plan current and shows usage with session counts", async () => {
+	it("marks the subscribed plan current and leaves usage to the Usage page", async () => {
 		mocks.client.getBilling.mockResolvedValue(subscribed());
 		renderSection();
-		await screen.findByText("Usage");
+		await findCard("starter");
 		expect(within(card("starter")).getByText("Current")).toBeInTheDocument();
 		expect(within(card("free")).queryByText("Current")).not.toBeInTheDocument();
 		expect(screen.queryByText("Recommended")).not.toBeInTheDocument();
 		expect(within(card("starter")).getByRole("button", { name: "Manage" })).toBeInTheDocument();
 		expect(within(card("pro")).getByRole("button", { name: "Switch" })).toBeInTheDocument();
-		expect(screen.getByText("Last 6 hours")).toBeInTheDocument();
-		expect(screen.getByText("4.2 of 8 session hours")).toBeInTheDocument();
-		expect(screen.getByText(/^13 of 20 session hours · resets /)).toBeInTheDocument();
-		expect(screen.getByText("2/2")).toBeInTheDocument();
-		expect(screen.getByText("3/8")).toBeInTheDocument();
-		expect(screen.getByText("Orchestrator 1/1 · Workers 1/1")).toBeInTheDocument();
+		expect(screen.queryByText("Last 6 hours")).not.toBeInTheDocument();
+		expect(screen.queryByRole("meter")).not.toBeInTheDocument();
 	});
 
 	it("switching plans goes through the Customer Portal", async () => {
 		mocks.client.getBilling.mockResolvedValue(subscribed());
 		mocks.client.createBillingPortal.mockResolvedValue({ url: "https://billing.stripe.test/p_1" });
 		renderSection();
-		await screen.findByText("Usage");
+		await findCard("starter");
 		fireEvent.click(within(card("pro")).getByRole("button", { name: "Switch" }));
 		await waitFor(() => expect(mocks.openExternal).toHaveBeenCalledWith("https://billing.stripe.test/p_1"));
 		expect(mocks.client.createBillingCheckout).not.toHaveBeenCalled();
@@ -333,7 +352,7 @@ describe("BillingSection", () => {
 		mocks.client.getBilling.mockResolvedValue(subscribed());
 		mocks.client.createBillingPortal.mockResolvedValue({ url: "https://billing.stripe.test/cancel" });
 		renderSection();
-		await screen.findByText("Usage");
+		await findCard("starter");
 		fireEvent.click(within(card("free")).getByRole("button", { name: "Downgrade" }));
 		await waitFor(() => expect(mocks.openExternal).toHaveBeenCalledWith("https://billing.stripe.test/cancel"));
 		expect(mocks.client.createBillingPortal).toHaveBeenCalledWith("org-1", "cancel");
@@ -354,37 +373,23 @@ describe("BillingSection", () => {
 		await waitFor(() => expect(mocks.client.createBillingPortal).toHaveBeenCalledWith("org-1"));
 	});
 
-	it("confirms before spending a manual reset", async () => {
-		mocks.client.getBilling.mockResolvedValue(subscribed());
-		const after = subscribed();
-		after.usage = { ...after.usage!, weeklyUsedMinutes: 0, manualResetsUsed: 1 };
-		mocks.client.resetBillingUsage.mockResolvedValue(after);
-		renderSection();
-		fireEvent.click(await screen.findByRole("button", { name: "Reset now" }));
-		expect(mocks.client.resetBillingUsage).not.toHaveBeenCalled();
-		fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-		await waitFor(() => expect(mocks.client.resetBillingUsage).toHaveBeenCalledWith("org-1"));
-		expect(await screen.findByText(/^0 of 20 session hours · resets /)).toBeInTheDocument();
-	});
-
 	it("explains when only admins may manage billing", async () => {
 		mocks.client.getBilling.mockResolvedValue(subscribed());
 		mocks.client.createBillingPortal.mockRejectedValue(new CloudCpError("forbidden", { status: 403, code: "forbidden" }));
 		renderSection();
-		await screen.findByText("Usage");
+		await findCard("starter");
 		fireEvent.click(within(card("starter")).getByRole("button", { name: "Manage" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Only organization admins can manage billing.");
 	});
 
-	it("hides plan actions and reset from members who are not admins", async () => {
+	it("hides plan actions from members who are not admins", async () => {
 		mocks.orgRole = "member";
 		mocks.client.getBilling.mockResolvedValue(subscribed());
 		renderSection();
-		await screen.findByText("Usage");
+		await findCard("starter");
 		expect(screen.getAllByTestId("plan-card")).toHaveLength(4);
 		expect(within(card("starter")).queryByRole("button")).not.toBeInTheDocument();
 		expect(within(card("pro")).queryByRole("button")).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Reset now" })).not.toBeInTheDocument();
 		expect(screen.getByText("Only organization admins can manage billing.")).toBeInTheDocument();
 	});
 
@@ -415,7 +420,7 @@ describe("BillingSection", () => {
 		});
 		mocks.client.getBilling.mockResolvedValue(subscribed({ billingMode: "self_serve" }));
 		renderSection();
-		await screen.findByText("Usage");
+		await findCard("starter");
 		expect(screen.getAllByTestId("plan-card")).toHaveLength(4);
 	});
 
@@ -623,17 +628,6 @@ describe("BillingSection yearly billing", () => {
 		expect(within(card("starter")).getByText("$20")).toBeInTheDocument();
 	});
 
-	it("counts a yearly subscriber's manual resets per month, as the control plane renews them", async () => {
-		mocks.client.getBilling.mockResolvedValue(subscribed({ plans: yearlyPlans, billingInterval: "year" }));
-		mocks.client.resetBillingUsage.mockRejectedValue(new CloudCpError("conflict", { status: 409, code: "NO_RESETS_LEFT" }));
-		renderSection();
-		expect(await screen.findByText("1 of 1 left this month")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Reset now" }));
-		expect(screen.getByText("This uses one of your resets for this month. Weekly usage starts again from zero.")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Reset" }));
-		expect(await screen.findByRole("alert")).toHaveTextContent("There are no resets left this month.");
-	});
-
 	it("reads the plans again when Checkout says the yearly price is no longer sold", async () => {
 		mocks.client.getBilling
 			.mockResolvedValueOnce({ enabled: true, exempt: false, plan: "free", entitled: false, plans: yearlyPlans })
@@ -664,20 +658,5 @@ describe("BillingSection yearly billing", () => {
 		chooseInterval(/Yearly/);
 		expect(within(card("starter")).getByText("¥30,000")).toBeInTheDocument();
 		expect(within(card("pro")).getByText("$199.90")).toBeInTheDocument();
-	});
-});
-
-describe("billing formatting", () => {
-	it("formats session-minutes as hours", () => {
-		expect(formatHours(252)).toBe("4.2");
-		expect(formatHours(360)).toBe("6");
-	});
-
-	it("formats time until a reset", () => {
-		const t = appI18n.t.bind(appI18n);
-		const now = Date.parse("2026-10-10T12:00:00Z");
-		expect(formatRelative("2026-10-10T13:20:00Z", t, now)).toBe("in 1 h 20 m");
-		expect(formatRelative("2026-10-10T12:05:00Z", t, now)).toBe("in 5 m");
-		expect(formatRelative("2026-10-10T11:00:00Z", t, now)).toBe("now");
 	});
 });

@@ -5,6 +5,7 @@
 // app version.
 
 export type TelemetryContextInput = {
+	officialBuild?: boolean;
 	// react-native Platform.OS: "ios" | "android" | "web" | others.
 	platformOS: string;
 	// expo-device Device.isDevice: false on a simulator/emulator.
@@ -19,6 +20,7 @@ export type TelemetryContextInput = {
 };
 
 export type TelemetryContext = {
+	official_build?: true;
 	// The bifurcation the ask named: native app vs the mobile-web build.
 	client: "mobile" | "mobile-web";
 	platform: "ios" | "android" | "web" | "other";
@@ -89,6 +91,7 @@ export function buildMobileContext(input: TelemetryContextInput): TelemetryConte
 		platform: platformOf(input.platformOS),
 		build_mode: input.dev ? "dev" : input.isPhysicalDevice ? "device" : "simulator",
 		app_version: version,
+		...(input.officialBuild ? { official_build: true as const } : {}),
 		...(updateId ? { update_id: updateId } : {}),
 		...(input.update ? { update_channel: channel && CHANNELS.has(channel) ? channel as "production" | "preview" | "development" : "other" } : {}),
 		...(memory ? { device_memory_gb: memory } : {}),

@@ -2,9 +2,11 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 )
 
@@ -29,7 +32,11 @@ var histClock = time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC)
 // conversationFixture seeds a project, a chat session and a conversation.
 func conversationFixture(t *testing.T) (*sqlite.Store, domain.SessionID, string) {
 	t.Helper()
-	s := newTestStore(t)
+	return conversationFixtureIn(t, newTestStore(t))
+}
+
+func conversationFixtureIn(t *testing.T, s *sqlite.Store) (*sqlite.Store, domain.SessionID, string) {
+	t.Helper()
 	ctx := context.Background()
 	seedProject(t, s, "hist")
 
@@ -1374,6 +1381,61 @@ func TestReorderQueuedTurns(t *testing.T) {
 	}
 }
 
+// A provider switch released done, b and c from a held queue, and done has already left
+// it. Moving c ahead of b, with an ordinary message first, must renumber b and c so the
+// timeline shows them in the order the new agent now answers them, after done.
+func TestReorderQueuedTurnsRenumbersTurnsASwitchReleased(t *testing.T) {
+	dataDir := t.TempDir()
+	s, session, conversation := conversationFixtureIn(t, sqlitetest.MustOpenAt(t, dataDir))
+	ctx := context.Background()
+	for i, turnID := range []string{"done", "b", "c", "ordinary"} {
+		created, err := s.AppendUserMessage(ctx, conversation, session, "gen-1",
+			domain.ConversationMessage{ID: turnID + "-message", Text: turnID, Origin: domain.MessageOriginHuman},
+			turnID, histClock.Add(time.Duration(i)*time.Second))
+		if err != nil || !created {
+			t.Fatalf("append %s: created=%v err=%v", turnID, created, err)
+		}
+	}
+	raw, err := sql.Open("sqlite", "file:"+filepath.Join(dataDir, "ao.db"))
+	if err != nil {
+		t.Fatalf("open raw sqlite: %v", err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	for turnID, rank := range map[string]int{"done": 1, "b": 2, "c": 3} {
+		if _, err := raw.ExecContext(ctx, `UPDATE conversation_turns SET released_after_sequence = 6, released_rank = ? WHERE id = ?`, rank, turnID); err != nil {
+			t.Fatalf("stamp %s: %v", turnID, err)
+		}
+	}
+	if _, err := raw.ExecContext(ctx, `UPDATE conversation_turns SET state = 'completed' WHERE id = 'done'`); err != nil {
+		t.Fatalf("dispatch done: %v", err)
+	}
+
+	if err := s.ReorderQueuedTurns(ctx, conversation, []string{"ordinary", "c", "b"}); err != nil {
+		t.Fatalf("reorder queued turns: %v", err)
+	}
+	ranks := map[string]sql.NullInt64{}
+	rows, err := raw.QueryContext(ctx, `SELECT id, released_rank FROM conversation_turns WHERE conversation_id = ?`, conversation)
+	if err != nil {
+		t.Fatalf("read ranks: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		var rank sql.NullInt64
+		if err := rows.Scan(&id, &rank); err != nil {
+			t.Fatalf("scan rank: %v", err)
+		}
+		ranks[id] = rank
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read ranks: %v", err)
+	}
+	want := map[string]sql.NullInt64{"done": {Int64: 1, Valid: true}, "c": {Int64: 2, Valid: true}, "b": {Int64: 3, Valid: true}, "ordinary": {}}
+	if !reflect.DeepEqual(ranks, want) {
+		t.Fatalf("ranks after reorder = %v, want %v", ranks, want)
+	}
+}
+
 func TestReorderQueuedTurnsRejectsInvalidOrder(t *testing.T) {
 	s, session, conversation := conversationFixture(t)
 	ctx := context.Background()
@@ -1787,6 +1849,35 @@ func TestApplyProviderTitleReplacesTheTitleAOAppliedBefore(t *testing.T) {
 	}
 	if rec.DisplayName != "Better Second Guess" {
 		t.Errorf("display name = %q, want the newer provider title", rec.DisplayName)
+	}
+}
+
+func TestApplyProviderTitleNoOpPreservesSessionUpdatedAt(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+
+	if _, err := s.ApplyProviderTitle(ctx, conversation, session, "Saved Title", histClock); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	before, ok, err := s.GetSession(ctx, session)
+	if err != nil || !ok {
+		t.Fatalf("get session before: ok=%v err=%v", ok, err)
+	}
+
+	applied, err := s.ApplyProviderTitle(ctx, conversation, session, "Saved Title", histClock.Add(10*time.Minute))
+	if err != nil {
+		t.Fatalf("second apply: %v", err)
+	}
+	if !applied {
+		t.Fatal("expected repeated identical title to report applied")
+	}
+
+	after, ok, err := s.GetSession(ctx, session)
+	if err != nil || !ok {
+		t.Fatalf("get session after: ok=%v err=%v", ok, err)
+	}
+	if !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Fatalf("repeating unchanged provider title bumped UpdatedAt from %v to %v", before.UpdatedAt, after.UpdatedAt)
 	}
 }
 

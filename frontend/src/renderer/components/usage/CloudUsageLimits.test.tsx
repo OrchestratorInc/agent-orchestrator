@@ -1,0 +1,132 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import type { CloudCpAgentAccount, CloudCpAgentAccountLimits } from "../../lib/cloud-cp";
+import { formatResetTime } from "../../lib/usage-limits";
+import { CloudUsageLimits } from "./CloudUsageLimits";
+
+const now = new Date("2026-11-30T12:00:00Z");
+
+function account(overrides: Partial<CloudCpAgentAccount>): CloudCpAgentAccount {
+	return {
+		id: "11111111-1111-4111-8111-111111111111",
+		agent: "claude-code",
+		name: "",
+		credentialType: "oauth_token",
+		isDefault: true,
+		validationState: "valid",
+		createdAt: "2026-11-01T00:00:00Z",
+		updatedAt: "2026-11-01T00:00:00Z",
+		...overrides,
+	};
+}
+
+function reading(overrides: Partial<CloudCpAgentAccountLimits>): CloudCpAgentAccountLimits {
+	return {
+		accountId: "11111111-1111-4111-8111-111111111111",
+		agent: "claude-code",
+		status: "allowed",
+		windows: [],
+		source: "response_headers",
+		observedAt: "2026-11-30T11:55:00Z",
+		...overrides,
+	};
+}
+
+const resets = (iso: string) => `Resets ${formatResetTime(iso, now, "en")}`;
+
+describe("CloudUsageLimits", () => {
+	it("shows each Claude and Codex account's windows with how much is used and when they reset", () => {
+		const codexId = "22222222-2222-4222-8222-222222222222";
+		render(<CloudUsageLimits
+			now={now}
+			accounts={[
+				account({ email: "claude@example.com", plan: "max" }),
+				account({ id: codexId, agent: "codex", credentialType: "auth_json", email: "codex@example.com", isDefault: false }),
+			]}
+			limits={[
+				reading({ windows: [
+					{ id: "five_hour", label: "Session (5h)", usedPercent: 42, durationMinutes: 300, resetsAt: "2026-11-30T15:10:00Z" },
+					{ id: "seven_day", label: "Weekly", usedPercent: 18, durationMinutes: 10080, resetsAt: "2026-12-03T09:00:00Z" },
+				] }),
+				reading({ accountId: codexId, agent: "codex", source: "usage_endpoint", observedAt: "2026-11-30T11:59:00Z", windows: [
+					{ id: "codex:Session (5h)", label: "Session (5h)", usedPercent: 91, durationMinutes: 300, resetsAt: "2026-11-30T13:00:00Z" },
+				] }),
+			]}
+		/>);
+
+		expect(screen.getByRole("heading", { name: "AO Cloud accounts" })).toBeInTheDocument();
+		// Codex first, as the local Limits view orders them.
+		expect(screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(["Codex", "Claude Code"]);
+		expect(screen.getByText("claude@example.com")).toBeInTheDocument();
+		expect(screen.getByText(/^Max plan · Default for new tasks · Checked/)).toBeInTheDocument();
+		expect(screen.getByRole("progressbar", { name: "5-hour: 42% used" })).toHaveAttribute("aria-valuenow", "42");
+		expect(screen.getByRole("progressbar", { name: "Weekly: 18% used" })).toHaveAttribute("aria-valuenow", "18");
+		expect(screen.getByText(resets("2026-11-30T15:10:00Z"))).toBeInTheDocument();
+		expect(screen.getByText(resets("2026-12-03T09:00:00Z"))).toBeInTheDocument();
+		const codexBar = screen.getByRole("progressbar", { name: "5-hour: 91% used" });
+		expect(codexBar.firstElementChild).toHaveClass("bg-warning");
+	});
+
+	it("says when an account has no reading yet, and when its reading is old", () => {
+		const second = "33333333-3333-4333-8333-333333333333";
+		render(<CloudUsageLimits
+			now={now}
+			accounts={[account({ email: "fresh@example.com" }), account({ id: second, email: "old@example.com", isDefault: false })]}
+			limits={[reading({ accountId: second, observedAt: "2026-11-30T09:00:00Z", windows: [
+				{ id: "five_hour", label: "Session (5h)", usedPercent: 10, durationMinutes: 300, resetsAt: "2026-11-30T13:00:00Z" },
+			] })]}
+		/>);
+		expect(screen.getByText("No reading yet. It appears after this account's next Cloud session.")).toBeInTheDocument();
+		expect(screen.getByText(/Checked 3 hours ago · May be out of date/)).toBeInTheDocument();
+	});
+
+	it("shows a window that has reset since its reading as empty", () => {
+		render(<CloudUsageLimits
+			now={now}
+			accounts={[account({ email: "claude@example.com" })]}
+			limits={[reading({ windows: [
+				{ id: "five_hour", label: "Session (5h)", usedPercent: 80, durationMinutes: 300, resetsAt: "2026-11-30T11:30:00Z" },
+			] })]}
+		/>);
+		expect(screen.getByRole("progressbar", { name: "5-hour: 0% used" })).toHaveAttribute("aria-valuenow", "0");
+		expect(screen.getByText("Reset since this reading")).toBeInTheDocument();
+	});
+
+	it("warns when the vendor refuses the account until a time, and not once that time has passed", () => {
+		const { rerender } = render(<CloudUsageLimits
+			now={now}
+			accounts={[account({ email: "claude@example.com" })]}
+			limits={[reading({ status: "rejected", limitedUntil: "2026-11-30T14:00:00Z" })]}
+		/>);
+		expect(screen.getByText(`Limit reached · available again ${formatResetTime("2026-11-30T14:00:00Z", now, "en")}`)).toBeInTheDocument();
+
+		rerender(<CloudUsageLimits
+			now={new Date("2026-11-30T15:00:00Z")}
+			accounts={[account({ email: "claude@example.com" })]}
+			limits={[reading({ status: "rejected", limitedUntil: "2026-11-30T14:00:00Z" })]}
+		/>);
+		expect(screen.queryByText(/Limit reached/)).not.toBeInTheDocument();
+	});
+
+	it("marks a signed-out account and keeps its last numbers labelled as old", () => {
+		render(<CloudUsageLimits
+			now={now}
+			accounts={[account({ email: "claude@example.com", validationState: "invalid" })]}
+			limits={[reading({ windows: [
+				{ id: "seven_day", label: "Weekly", usedPercent: 30, durationMinutes: 10080, resetsAt: "2026-12-03T09:00:00Z" },
+			] })]}
+		/>);
+		expect(screen.getByText(/^Signed out · Showing numbers from/)).toBeInTheDocument();
+		expect(screen.getByRole("progressbar", { name: "Weekly: 30% used" })).toBeInTheDocument();
+	});
+
+	it("says how to see limits without a Claude or Codex subscription account", () => {
+		render(<CloudUsageLimits
+			now={now}
+			accounts={[account({ credentialType: "anthropic_api_key" }), account({ id: "44444444-4444-4444-8444-444444444444", agent: "opencode", credentialType: "opencode_api_key" })]}
+			limits={[]}
+		/>);
+		expect(screen.getByText("No Cloud subscription logins")).toBeInTheDocument();
+		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+	});
+});

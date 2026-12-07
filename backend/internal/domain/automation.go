@@ -51,6 +51,7 @@ type Automation struct {
 	HookSignatureHeader string       `json:"hookSignatureHeader,omitempty"`
 	HookFilters         []string     `json:"hookFilters,omitempty"`
 	HookDedupeKey       string       `json:"hookDedupeKey,omitempty"`
+	ContinueSession     bool         `json:"continueSession"`
 	// LatestRun and ActiveRun are populated by list/get service reads for API
 	// projection. They are derived from automation_runs and never persisted on
 	// the definition row. ActiveRun is the spawning or running run, if any,
@@ -137,6 +138,11 @@ type AutomationRun struct {
 	UpdatedAt      time.Time           `json:"updatedAt"`
 	Prompt         string              `json:"-"`
 	DedupeKey      string              `json:"-"`
+	// Manual marks a run a person started now (Run now) instead of the
+	// schedule. It runs even while its automation is paused, is never
+	// superseded by a scheduled occurrence, and is a manual start for the
+	// automatic-start pause.
+	Manual bool `json:"manual,omitempty"`
 }
 
 // AutomationRunFilter selects a stable page of one automation's history.

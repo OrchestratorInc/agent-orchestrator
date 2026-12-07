@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/reqid"
@@ -220,6 +220,23 @@ func (s *Service) recordTerminated(ctx context.Context, id domain.SessionID, sta
 }
 
 func (s *Service) recordRenamed(ctx context.Context, id domain.SessionID, previous, next string, status domain.ActivityStatus, err error) {
+	// Only record renames initiated by the session itself or its spawn parent.
+	// Human renames from the UI, mobile, or shell terminal carry no caller
+	// session, and comparing against resolved sessions upholds caller's
+	// untrusted-header boundary.
+	callerID := domain.SessionID(caller.From(ctx))
+	if callerID == "" {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	audience := id
+	if callerID != id {
+		parent, ok := s.spawnParent(ctx, id)
+		if !ok || callerID != parent {
+			return
+		}
+		audience = parent
+	}
 	if status == domain.ActivityStatusCompleted && previous == next {
 		return
 	}
@@ -235,13 +252,19 @@ func (s *Service) recordRenamed(ctx context.Context, id domain.SessionID, previo
 		}
 		operationID = failed
 	}
-	s.recordAction(ctx, id, actionDetail{
+	// Only include a session link when the caller renamed a different session;
+	// linking to the conversation the reader is already viewing is redundant.
+	href := ""
+	if audience != id {
+		href = sessionActionHref(rec.ProjectID, id)
+	}
+	s.recordAction(ctx, audience, actionDetail{
 		Action:              actionSessionRenamed,
 		OperationID:         operationID,
 		TargetSessionID:     string(id),
 		DisplayName:         next,
 		PreviousDisplayName: previous,
-		Href:                sessionActionHref(rec.ProjectID, id),
+		Href:                href,
 		Error:               actionErrorText(err),
 	}, status)
 }

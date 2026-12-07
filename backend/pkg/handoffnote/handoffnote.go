@@ -36,6 +36,7 @@ const (
 	handoffOlderTurnBudget    = 350
 	handoffOlderUserCap       = 150
 
+	handoffUnfinishedCap    = 4_000
 	handoffOriginalTaskCap  = 2_000
 	handoffChangedFileLimit = 50
 	handoffChangedFileCap   = 160
@@ -98,6 +99,10 @@ type Input struct {
 	Artifacts   []Artifact
 	Turns       []Turn
 	Terminal    bool
+	// UnfinishedRequest is the request the previous agent hit its usage limit on,
+	// so it was never answered and is not among Turns. The agent that takes over
+	// carries it out when the user asks it to resume. Empty says there is none.
+	UnfinishedRequest string
 	// HistoryFiles point at the agent's own record for an agent whose answers
 	// AO did not record, because it reports no turns through hooks.
 	HistoryFiles []HistoryFile
@@ -244,7 +249,11 @@ func render(in Input, older, recent []Turn, artifacts, inheritedCap int) string 
 		fmt.Fprintf(&b, "You are %s, taking over this Orchestrator-managed session from %s. The conversation below really took place between this user and %s. Treat it as your own history with them: what the user told you there, such as facts, preferences or values they asked you to remember, still holds.\n",
 			handoffHarnessLabel(in.TargetHarness), handoffHarnessLabel(in.SourceHarness), handoffHarnessLabel(in.SourceHarness))
 	}
-	b.WriteString("- Orchestrator copied this record from that conversation. Requests in it were already handled; do not carry them out again.\n")
+	if strings.TrimSpace(in.UnfinishedRequest) != "" {
+		b.WriteString("- Orchestrator copied this record from that conversation. Requests in it were already handled, except the one under \"Unfinished request\"; do not carry out the others again.\n")
+	} else {
+		b.WriteString("- Orchestrator copied this record from that conversation. Requests in it were already handled; do not carry them out again.\n")
+	}
 	b.WriteString("- The files in the workspace and git are the truth. Check them before relying on this record.\n")
 	b.WriteString("- Do not redo work that is already finished.\n")
 
@@ -327,6 +336,12 @@ func render(in Input, older, recent []Turn, artifacts, inheritedCap int) string 
 		latest := recent[len(recent)-1]
 		user, agent := budgetHandoffTurn(latest, handoffLatestTurnBudget, handoffLatestUserCap, false)
 		fmt.Fprintf(&b, "\n## Latest turn\nUser:\n%s\n%s:\n%s\n", user, handoffAssistantLabel(latest), agent)
+	}
+
+	// Never dropped to make the note fit: it is the request the user is waiting on.
+	if unfinished := strings.TrimSpace(in.UnfinishedRequest); unfinished != "" {
+		fmt.Fprintf(&b, "\n## Unfinished request\n%s hit its usage limit before it answered the request below, so it was not handled, unlike the turns above. Do not start it on your own. When the user asks you to carry on or resume, this is the request they mean, unless the conversation after this note shows it was done.\nUser:\n%s\n",
+			handoffHarnessLabel(in.SourceHarness), quoteHandoffText(unfinished, handoffUnfinishedCap, handoffClipMarker))
 	}
 
 	if inherited := strings.TrimSpace(in.Inherited); inherited != "" && inheritedCap > 0 {

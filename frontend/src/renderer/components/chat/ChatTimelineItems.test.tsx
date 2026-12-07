@@ -10,7 +10,10 @@ import {
 	HumanMessage,
 	LiveResponseStatus,
 	liveTaskLabel,
+	markdownPreview,
 	ProviderSwitchMarker,
+	TurnActions,
+	TurnActionsCopyOnly,
 	TurnOutcome,
 } from "./ChatTimelineItems";
 import claudeCodeLogo from "../../assets/agents/claude-code.svg";
@@ -155,6 +158,19 @@ describe("TurnOutcome", () => {
 		fireEvent.click(screen.getByTestId("retry-turn"));
 		expect(onRetry).toHaveBeenCalledTimes(2);
 		expect(screen.getByRole("alert")).toHaveTextContent("Stop the current turn before retrying this one");
+	});
+
+	it("draws Retry as an icon button sized like copy and roll back beside it", () => {
+		render(<TurnOutcome state="failed" retry={{ onRetry: vi.fn() }} copyText="Edited the file" onRollback={vi.fn()} />);
+		const retry = screen.getByTestId("retry-turn");
+		const copy = screen.getByRole("button", { name: "Copy message as markdown" });
+		const rollback = screen.getByRole("button", { name: "Roll back to here" });
+		// No word beside the icon; its name is for screen readers and the tooltip.
+		expect(retry).toHaveTextContent(/^$/);
+		expect(retry).toHaveAccessibleName("Retry this turn");
+		expect(retry).not.toHaveAttribute("title");
+		for (const button of [retry, copy, rollback]) expect(button.className).toContain("size-control-md");
+		expect(retry.querySelector("svg")).toHaveClass("size-3.5");
 	});
 
 	it("shows a refused login with no way to log in as the plain failure", () => {
@@ -1140,5 +1156,45 @@ describe("MCP tool rows", () => {
 	it("says what a running AO call is doing on the live line", () => {
 		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_preview", detail: { providerToolName: "mcp__ao__html_preview" } })).toBe("Previewing the page");
 		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue" })).toBe("create_issue");
+	});
+});
+
+describe("TurnActions", () => {
+	it("draws no row in a copy-only chat for a turn that offers only Roll back", () => {
+		const { container } = rtlRender(
+			<TooltipProvider>
+				<TurnActionsCopyOnly.Provider value>
+					<TurnActions onRollback={() => undefined} />
+				</TurnActionsCopyOnly.Provider>
+			</TooltipProvider>,
+		);
+		expect(container.querySelector("[data-turn-actions]")).toBeNull();
+	});
+});
+
+describe("markdownPreview", () => {
+	it("closes a code fence the cut leaves open, so the rest is not read as code", () => {
+		const text = `Ran it:\n\n\`\`\`\n${"x".repeat(400)}\n\`\`\`\nAll done.`;
+		const preview = markdownPreview(text);
+		expect(preview.match(/^\`\`\`/gm)).toHaveLength(2);
+		expect(preview.endsWith("\n\`\`\`")).toBe(true);
+	});
+
+	it("leaves a preview with no open fence as it was cut", () => {
+		expect(markdownPreview("a".repeat(500))).toBe(`${"a".repeat(240)}…`);
+	});
+
+	it("closes only on a matching fence, and with the opener's own marker", () => {
+		const text = `~~~~\n\`\`\`\n~~~ not a closer\n${"x".repeat(400)}`;
+		expect(markdownPreview(text).endsWith("\n~~~~")).toBe(true);
+		expect(markdownPreview("```js\na\n```\n``` ok\n" + "y".repeat(400)).endsWith("\n```")).toBe(true);
+		expect(markdownPreview("```inline``` code\n" + "z".repeat(400))).toBe(`${"```inline``` code\n" + "z".repeat(240 - 18)}…`);
+	});
+
+	it("keeps the ellipsis off a fence the cut ends on", () => {
+		// The first 240 characters end on the block's closing fence.
+		const head = `Ran it:\n\`\`\`\n${"x".repeat(223)}\n\`\`\`\n`;
+		expect(head).toHaveLength(240);
+		expect(markdownPreview(`${head}${"y".repeat(400)}`)).toBe(`${head}…`);
 	});
 });

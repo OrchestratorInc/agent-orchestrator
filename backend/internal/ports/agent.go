@@ -57,6 +57,11 @@ var ErrAgentModelDiscoveryCredentialRejected = errors.New("agent: credential rej
 // The agent CLI renews such a login on its next run; it is not a sign-out.
 var ErrAgentModelDiscoveryCredentialExpired = errors.New("agent: stored login expired while listing models")
 
+// ErrAgentModelConfigurationMissing marks a discovery that found no model
+// configuration for an agent that reads its models from config files. It is
+// setup state, not a transient failure: nothing changes it but the user.
+var ErrAgentModelConfigurationMissing = errors.New("model configuration was not found")
+
 // AgentAuthStatus describes the result of a short local auth probe for an
 // installed agent. It is advisory only: credentials, quota, selected model
 // availability, or CLI state can still fail at session spawn/model-call time.
@@ -796,6 +801,10 @@ type PromptReadinessHints struct {
 	// contiguous run in raw output. Runtimes without a rendered view for the
 	// handle fall back to raw output.
 	RenderedScreen bool
+	// MatchRenderedScreen lets a reviewer recognize a structured prompt footer.
+	// It receives the reviewer ID and an ANSI-stripped rendered frame, never raw output or scrollback
+	// alone, and replaces Patterns as the readiness test when set.
+	MatchRenderedScreen func(reviewerID, screen string) bool
 	// BlockingPatterns hold readiness while any of them is visible, for startup
 	// dialogs that also show a ready marker. If one is still visible when
 	// Timeout elapses, delivery is abandoned instead of typed into the dialog.
@@ -962,6 +971,11 @@ type LaunchConfig struct {
 	// read (for example a project CLAUDE_CONFIG_DIR). A key set to "" is unset
 	// in the launch; a key absent here keeps the daemon's value. Read-only.
 	Env map[string]string
+}
+
+// AgentConnectorArgs is implemented by adapters whose CLI takes extra tool servers on its command line.
+type AgentConnectorArgs interface {
+	ConnectorArgs(ctx context.Context, servers []ChatMCPServerConfig, token, file string) (args []string, env map[string]string, err error)
 }
 
 // WorkspaceHookConfig carries inputs needed to install workspace-local agent hooks.
