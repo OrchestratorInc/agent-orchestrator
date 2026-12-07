@@ -261,7 +261,7 @@ export function CreateProjectFlow({
 	const projectImportOpen = projectImportStep !== null && projectValidation !== null;
 	const folderDialogOpen = folderPickerOpen && validationScan !== null;
 	const isBusy = isChoosingPath || isCreating || isInitializing || isPreparingGit || preparedClone.isCleaning;
-	const flowActive = activeView !== null || selectedPath !== null || isBusy || cloudCreating || remoteBrowse !== null || repositorySetup !== null;
+	const flowActive = activeView !== null || selectedPath !== null || childTransitioning || isBusy || cloudCreating || remoteBrowse !== null || repositorySetup !== null;
 	useEffect(() => {
 		onActiveChange?.(flowActive);
 	}, [flowActive, onActiveChange]);
