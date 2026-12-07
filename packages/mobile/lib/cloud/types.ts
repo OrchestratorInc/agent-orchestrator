@@ -47,6 +47,11 @@ export type CloudMe = {
 	sandboxProviders?: { available: string[]; default: string };
 	/** Harnesses that can start in Chat. Absent on an older control plane: everything starts in the terminal. */
 	chatHarnesses?: string[];
+	/**
+	 * Harnesses a running session can switch its agent to (an interface
+	 * transition with `targetHarness`). Absent on a control plane that can't.
+	 */
+	agentSwitchHarnesses?: string[];
 	/** The organization the sign-in token maps to. Absent on an older control plane. */
 	activeOrganizationId?: string;
 	offering?: CloudOffering;
@@ -537,6 +542,12 @@ export type CloudInterfaceTransition = {
 	policy: "drain" | "interrupt";
 	phase: "requested" | "preflighting" | "draining" | "source_stopping" | "source_stopped" | "target_starting" | "activating" | "completed" | "failed" | "cancelled" | "recovery_required";
 	nativeConversationId?: string;
+	/** An agent switch's agents and models; absent on a switch of interface only. */
+	sourceHarness?: string;
+	targetHarness?: string;
+	sourceModel?: string;
+	targetModel?: string;
+	targetReasoningEffort?: string;
 	errorCode?: string;
 	errorDetail?: string;
 	noticeAcknowledgedAt?: string;
