@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { ChatPathActionInput, EditorHandoffState } from "../../shared/editor-handoff";
 import { aoBridge } from "../lib/bridge";
 import { openLocalFileInDefaultApp } from "../lib/open-default-app";
+import { isAbsoluteFileReference } from "../lib/workspace-file-path";
 import { editorHandoffErrorMessage } from "../hooks/useEditorHandoff";
 import { useUiStore } from "../stores/ui-store";
 import { MenuEntries, type MenuEntry } from "./menu-model";
@@ -68,10 +69,11 @@ export function useChatPathMenuEntries(
 		...afterCopy,
 	];
 	if (native || showUnavailable) {
+		const absoluteReference = isAbsoluteFileReference(reference);
 		entries.push({
 			kind: "item",
 			id: "path-open-default",
-			disabled: !native || !state?.workspaceAvailable,
+			disabled: !native || (!absoluteReference && !state?.workspaceAvailable),
 			icon: <ExternalLink aria-hidden="true" />,
 			label: t("chat.path.openDefaultApp"),
 			onSelect: () => { void openLocalFileInDefaultApp({ sessionId: sessionId!, path: reference }); },

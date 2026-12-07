@@ -175,7 +175,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
-import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions } from "../hooks/useSessionWorkspaceFiles";
+import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { isAbsoluteFileReference, matchWorkspaceFilePath, normalizeWorkspaceFileReference } from "../lib/workspace-file-path";
 import { isUnpreviewableBinaryPath } from "../../shared/local-file";
 import { fileMediaKind } from "../lib/file-media";
@@ -3030,7 +3030,11 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			const resolved = await resolveSessionWorkspacePath(sessionId, reference, hostId);
 			if (activeSessionKeyRef.current !== originKey) return;
 			if (resolved?.kind === "workspace") {
-				if (await maybeOpenWorkspaceBinaryInDefaultApp(resolved.path, false, options, originKey)) return;
+				const cachedFiles = queryClient.getQueryData<WorkspaceFilesResponse>(
+					sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId).queryKey,
+				)?.files;
+				const manifestBinary = Boolean(cachedFiles?.find((entry) => entry.path === resolved.path)?.binary);
+				if (await maybeOpenWorkspaceBinaryInDefaultApp(resolved.path, manifestBinary, options, originKey)) return;
 				if (activeSessionKeyRef.current !== originKey) return;
 				openCenterFile(resolved.path, options);
 				return;

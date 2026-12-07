@@ -19,8 +19,8 @@ import {
 const MAX_LOCAL_TEXT_BYTES = 256 * 1024;
 /** Upper bound on concurrent media URL grants held in memory. */
 const MAX_MEDIA_GRANTS = 256;
-/** Bytes read to detect executable magic headers. */
-const HEADER_SNIFF_BYTES = 8;
+/** Bytes read to detect executable magic headers (DOS/PE headers are at least 64 bytes). */
+const HEADER_SNIFF_BYTES = 64;
 
 const MEDIA_MIME_TYPES: Readonly<Record<string, string>> = {
 	".apng": "image/apng",
@@ -197,8 +197,8 @@ function isExecutableMagic(header: Uint8Array): boolean {
 	if (header.length >= 2) {
 		// Shebang script (#!)
 		if (header[0] === 0x23 && header[1] === 0x21) return true;
-		// Windows PE/MZ executable
-		if (header[0] === 0x4d && header[1] === 0x5a) return true;
+		// Windows DOS/PE executable: "MZ" plus binary NUL bytes (avoids false positives on plain text starting with "MZ").
+		if (header[0] === 0x4d && header[1] === 0x5a && header.includes(0)) return true;
 	}
 	if (header.length >= 4) {
 		// ELF executable
@@ -351,14 +351,16 @@ export function createLocalFileService(deps: LocalFileServiceDeps): LocalFileSer
 		if (absolute) {
 			const root = api.parse(expanded).root;
 			const tail = expanded.slice(root.length);
-			const unnormalized = `${root}${root.endsWith(api.sep) ? "" : api.sep}${tail}`;
+			const sep = /[\\/]$/.test(root) ? "" : api.sep;
+			const unnormalized = `${root}${sep}${tail}`;
 			target = deps.platform === "win32" ? unnormalized.replace(/\//g, "\\") : unnormalized;
 		} else {
 			const sessionId = input.sessionId.trim();
 			rootDir = input.root === "artifact"
 				? await deps.resolveArtifactDir(sessionId)
 				: await deps.resolveWorkspace(sessionId);
-			const unnormalized = `${rootDir}${rootDir.endsWith(api.sep) ? "" : api.sep}${expanded}`;
+			const sep = /[\\/]$/.test(rootDir) ? "" : api.sep;
+			const unnormalized = `${rootDir}${sep}${expanded}`;
 			target = deps.platform === "win32" ? unnormalized.replace(/\//g, "\\") : unnormalized;
 		}
 		const realTarget = await realPath(target).catch(() => {
@@ -386,6 +388,9 @@ export function createLocalFileService(deps: LocalFileServiceDeps): LocalFileSer
 					return { kind: "binary", path: realTarget, size: info.size, mtimeMs: info.mtimeMs };
 				}
 				return { kind: "directory", path: realTarget };
+			}
+			if (!info.isFile()) {
+				throw new Error("That path is not a regular file.");
 			}
 			const mediaKind = fileMediaKind(realTarget);
 			if (mediaKind) {
@@ -426,6 +431,9 @@ export function createLocalFileService(deps: LocalFileServiceDeps): LocalFileSer
 				throw new Error("That file no longer exists.");
 			});
 			const isDir = info.isDirectory();
+			if (!isDir && !info.isFile()) {
+				throw new Error("That path is not a regular file.");
+			}
 			const headerBytes = !isDir && info.size > 0
 				? await readBoundedBytes(realTarget, Math.min(info.size, HEADER_SNIFF_BYTES)).catch(() => undefined)
 				: undefined;
@@ -455,14 +463,12 @@ function parseLocalMediaToken(rawUrl: string): string | undefined {
 	}
 }
 
-function isTrustedRendererOrigin(origin: string | null): boolean {
-	if (!origin) return false;
-	if (origin === "app://renderer") return true;
+function normalizeOrigin(raw: string | undefined): string | undefined {
+	if (!raw) return undefined;
 	try {
-		const url = new URL(origin);
-		return url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
+		return new URL(raw).origin;
 	} catch {
-		return false;
+		return undefined;
 	}
 }
 
@@ -500,7 +506,14 @@ function parseByteRange(rangeHeader: string, totalSize: number): { start: number
 export function registerLocalFileProtocol(deps: {
 	protocol: Pick<Protocol, "handle">;
 	store: Pick<LocalFileService, "resolveMediaGrant">;
+	/** Exact origins permitted to read media bytes via CORS (app://renderer, plus dev server origin in unpackaged builds). */
+	allowedOrigins?: readonly string[];
 }): void {
+	const allowedOrigins = new Set<string>(["app://renderer"]);
+	for (const origin of deps.allowedOrigins ?? []) {
+		const normalized = normalizeOrigin(origin);
+		if (normalized) allowedOrigins.add(normalized);
+	}
 	deps.protocol.handle(LOCAL_FILE_SCHEME, async (request) => {
 		if (request.method !== "GET" && request.method !== "HEAD") {
 			return new Response(null, { status: 405 });
@@ -520,7 +533,7 @@ export function registerLocalFileProtocol(deps: {
 			"accept-ranges": "bytes",
 			"cache-control": "no-store",
 			"x-content-type-options": "nosniff",
-			...(isTrustedRendererOrigin(origin) ? { "access-control-allow-origin": origin! } : {}),
+			...(origin && allowedOrigins.has(origin) ? { "access-control-allow-origin": origin } : {}),
 		};
 		const rangeHeader = request.headers.get("range");
 		if (rangeHeader && info.size > 0) {

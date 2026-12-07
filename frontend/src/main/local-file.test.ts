@@ -71,11 +71,13 @@ describe("local file service", () => {
 		expect(partial.headers.get("content-range")).toBe(`bytes 4-7/${pngBytes.length}`);
 		expect(Buffer.from(await partial.arrayBuffer())).toEqual(pngBytes.subarray(4, 8));
 
-		// Unknown token and untrusted origins never leak data or CORS headers.
+		// Unknown token, untrusted origins, and unconfigured localhost origins never leak data or CORS headers.
 		const missing = await handler!(new Request("ao-local-file://media/not-a-real-token-000000/secret.png"));
 		expect(missing.status).toBe(404);
 		const untrustedOrigin = await handler!(new Request(inspected.mediaUrl, { headers: { origin: "https://evil.example" } }));
 		expect(untrustedOrigin.headers.get("access-control-allow-origin")).toBeNull();
+		const randomLocalhost = await handler!(new Request(inspected.mediaUrl, { headers: { origin: "http://localhost:3000" } }));
+		expect(randomLocalhost.headers.get("access-control-allow-origin")).toBeNull();
 	});
 
 	it("inspects text vs unpreviewable binary files and preserves UTF-8 across truncation boundaries", async () => {
@@ -197,5 +199,8 @@ describe("local file service", () => {
 		expect(isBlockedExecutable(["/tmp/folder"], { isDirectory: true, mode: 0o755, platform: "darwin" })).toBe(false);
 		expect(isBlockedExecutable(["/tmp/photo.png"], { isDirectory: false, mode: 0o755, platform: "darwin" })).toBe(false);
 		expect(isBlockedExecutable(["/tmp/macho"], { isDirectory: false, headerBytes: Uint8Array.from([0xcf, 0xfa, 0xed, 0xfe]), mode: 0o644, platform: "darwin" })).toBe(true);
+		// Real PE/DOS binary starts with "MZ" and contains NUL bytes; plain text starting with "MZ" must not false-positive.
+		expect(isBlockedExecutable(["/tmp/pe.dat"], { isDirectory: false, headerBytes: Uint8Array.from([0x4d, 0x5a, 0x90, 0x00]), mode: 0o644, platform: "darwin" })).toBe(true);
+		expect(isBlockedExecutable(["/tmp/notes.txt"], { isDirectory: false, headerBytes: Buffer.from("MZ notes about architecture\n"), mode: 0o644, platform: "darwin" })).toBe(false);
 	});
 });

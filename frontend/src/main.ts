@@ -5472,7 +5472,13 @@ app.whenReady().then(async () => {
 		installDevRendererFraming(session.defaultSession, MAIN_WINDOW_VITE_DEV_SERVER_URL);
 	}
 	registerArtifactSnapshotProtocol({ protocol, store: artifactSnapshotStore });
-	registerLocalFileProtocol({ protocol, store: localFileService });
+	registerLocalFileProtocol({
+		protocol,
+		store: localFileService,
+		allowedOrigins: !app.isPackaged && typeof MAIN_WINDOW_VITE_DEV_SERVER_URL !== "undefined" && MAIN_WINDOW_VITE_DEV_SERVER_URL
+			? [MAIN_WINDOW_VITE_DEV_SERVER_URL]
+			: [],
+	});
 	// Which account owns the cached Cloud previews from the last run, so a different or lost one clears them
 	// even if the app quit before it could.
 	// A sign-in hidden by a secure storage outage is not a lost one: leave the previews, and let the
