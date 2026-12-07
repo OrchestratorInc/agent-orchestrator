@@ -85,7 +85,9 @@ On macOS the user can then open the app with `open "/Applications/Agent Orchestr
 
 ## Hand off in the app
 
-End by telling the user what to do in the desktop app, not in a shell. A new install has no `ao` command on the user's PATH, so do not give them `ao` commands to run.
+Outside an Orchestrator session (no `AO_SESSION_ID`), run `ao skills install` so the agents the user starts themselves get this guide. Sessions Orchestrator starts already have it.
+
+End by telling the user what to do in the desktop app, not in a shell. On first launch the app links `ao` onto the user's `PATH` only when no other `ao` is there and one of `~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin` (macOS) or `~/bin` is on `PATH` and writable without a password; it never does on Windows, from an AppImage, or on macOS when the app is not in Applications. So give them an `ao` command only when `command -v ao` finds one. Otherwise, on macOS or a Linux `.deb` or `.rpm` install, they can get it with **Install** beside **ao command** in **Settings → General**.
 
 - Their project is in the sidebar. Its board has **New task**, which starts a worker, and **Orchestrator**, which opens the project's main agent.
 - Link each session you started as `ao://sessions/{project-id}/{session-id}` so they can open it. See [session.md](session.md).
@@ -96,3 +98,4 @@ End by telling the user what to do in the desktop app, not in a shell. A new ins
 - Installing or signing in to a coding agent.
 - `gh auth login` for GitHub pull requests and CI. `ao doctor` reports whether a GitHub token is available.
 - Choosing the repository when more than one is plausible.
+- Signing in to their Orchestrator account, only when they want `--host cloud` or their other machines. Run `ao login`, then give them the link and code it prints; it waits up to 5 minutes. See [hosts.md](hosts.md).
