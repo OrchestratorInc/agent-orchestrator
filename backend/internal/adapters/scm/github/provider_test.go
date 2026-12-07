@@ -1351,6 +1351,37 @@ func TestSCMThreadFromGraphQLMarksThreadBotOnlyWhenAllCommentsAreBots(t *testing
 	}
 }
 
+// A thread longer than the first comments read still shows its latest one:
+// the PR author's reply there is what says the agent answered it.
+func TestSCMThreadFromGraphQLKeepsTheLatestCommentPastTheFirstFive(t *testing.T) {
+	reviewer := map[string]any{"login": "alice", "__typename": "User"}
+	first := []any{}
+	for i := 1; i <= githubReviewCommentLimitPerThread; i++ {
+		first = append(first, map[string]any{"id": fmt.Sprintf("C%d", i), "body": "more", "author": reviewer, "createdAt": fmt.Sprintf("2026-12-07T10:0%d:00Z", i)})
+	}
+	reply := map[string]any{"id": "C9", "body": "Fixed in abc123.", "author": map[string]any{"login": "darrenator", "__typename": "User"}, "createdAt": "2026-12-07T11:00:00Z"}
+	long := scmThreadFromGraphQL(map[string]any{
+		"id": "T-long", "path": "main.go", "isResolved": false,
+		"comments":      map[string]any{"nodes": first},
+		"latestComment": map[string]any{"nodes": []any{reply}},
+	})
+	if got := len(long.Comments); got != githubReviewCommentLimitPerThread+1 || long.Comments[got-1].ID != "C9" || long.Comments[got-1].Author != "darrenator" {
+		t.Fatalf("comments = %+v, want the first %d and the latest reply", long.Comments, githubReviewCommentLimitPerThread)
+	}
+
+	short := scmThreadFromGraphQL(map[string]any{
+		"id": "T-short", "path": "main.go", "isResolved": false,
+		"comments":      map[string]any{"nodes": first[:2]},
+		"latestComment": map[string]any{"nodes": []any{first[1]}},
+	})
+	if len(short.Comments) != 2 {
+		t.Fatalf("comments = %+v, want the latest comment counted once", short.Comments)
+	}
+	if !strings.Contains(reviewThreadFields(), "latestComment: comments(last:1)") {
+		t.Fatalf("thread fields do not read the latest comment: %s", reviewThreadFields())
+	}
+}
+
 func TestSCMObservationUsesRollupStateWhenContextsPaginated(t *testing.T) {
 	fx := basePRFixture()
 	var pr map[string]any

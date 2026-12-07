@@ -991,10 +991,15 @@ repo: repository(owner:%s,name:%s){ pullRequest(number:%d){ reviewDecision%s rev
 }`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, reviewThreadFields())
 }
 
-// reviewThreadFields selects what scmThreadFromGraphQL reads from a thread.
+// reviewThreadFields selects what scmThreadFromGraphQL reads from a thread: its
+// first comments, which say what was asked, and its latest one, which says
+// whose turn it is (a reply from the PR author answers the thread) even past
+// the first githubReviewCommentLimitPerThread.
 func reviewThreadFields() string {
+	const comment = `id body url createdAt pullRequestReview{ databaseId } author{ login __typename }`
 	return fmt.Sprintf(`id isResolved path line diffSide
-  comments(first:%d){ nodes{ id body url createdAt pullRequestReview{ databaseId } author{ login __typename } } }`, githubReviewCommentLimitPerThread)
+  comments(first:%d){ nodes{ %s } }
+  latestComment: comments(last:1){ nodes{ %s } }`, githubReviewCommentLimitPerThread, comment, comment)
 }
 
 // githubNodesBatch is how many ids one nodes() lookup takes.
@@ -1066,6 +1071,18 @@ func scmThreadFromGraphQL(th map[string]any) ports.SCMReviewThreadObservation {
 	}
 	comments, _ := th["comments"].(map[string]any)
 	commentNodes := nodes(comments["nodes"])
+	// The latest comment follows the first ones when they do not already hold it.
+	latest, _ := th["latestComment"].(map[string]any)
+	for _, cn := range nodes(latest["nodes"]) {
+		id := str(cn["id"])
+		seen := id == ""
+		for _, first := range commentNodes {
+			seen = seen || str(first["id"]) == id
+		}
+		if !seen {
+			commentNodes = append(commentNodes, cn)
+		}
+	}
 	allCommentsBot := len(commentNodes) > 0
 	for _, cn := range commentNodes {
 		author, _ := cn["author"].(map[string]any)
