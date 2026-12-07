@@ -365,6 +365,32 @@ describe("UiUsageRuntime", () => {
 		expect(properties.measurement_schema_version).toBe(2);
 	});
 
+	it("counts Browser panel actions by kind and drops unknown kinds", async () => {
+		runtime.browserUsed("addressbar_navigation");
+		runtime.browserUsed("link_navigation");
+		runtime.browserUsed("link_navigation");
+		runtime.browserUsed("agent_navigation");
+		runtime.browserUsed("tab_new");
+		runtime.browserUsed("device_preset_change");
+		runtime.browserUsed("devtools_open");
+		runtime.browserUsed("https://private.example" as never);
+		const properties = await summary();
+		expect(properties.browser_user_navigation_addressbar_count).toBe(1);
+		expect(properties.browser_user_navigation_link_count).toBe(2);
+		expect(properties.browser_agent_navigation_count).toBe(1);
+		expect(properties.browser_user_tab_new_count).toBe(1);
+		expect(properties.browser_device_preset_change_count).toBe(1);
+		expect(properties.browser_devtools_open_count).toBe(1);
+		expect(JSON.stringify(properties)).not.toContain("private.example");
+	});
+
+	it("does not count Browser panel actions while analytics is off", async () => {
+		optedOut = true;
+		runtime.browserUsed("addressbar_navigation");
+		optedOut = false;
+		expect((await summary())?.browser_user_navigation_addressbar_count).toBeUndefined();
+	});
+
 	it("names a shortcut as what switched the session", async () => {
 		runtime.sessionViewed("host|a");
 		runtime.shortcutUsed("next-session", "key");
