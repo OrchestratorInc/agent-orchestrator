@@ -701,15 +701,15 @@ describe("ActivityRow command labels", () => {
 		expect(screen.getByRole("button", { expanded: false }).textContent).toMatch(/^npm testexit 1/);
 	});
 
-	it("keeps command failures without exit metadata destructive", () => {
+	it("renders command failures without exit metadata in the row's muted tone", () => {
 		render(
 			<ActivityRow
 				activity={commandActivity({ command: "search the web", reason: "provider error" }, "failed")}
 			/>,
 		);
 
-		expect(screen.getByText("failed")).toHaveClass("text-destructive");
-		expect(screen.getByText("failed")).not.toHaveClass("text-muted-foreground/70");
+		expect(screen.getByText("failed")).toHaveClass("text-muted-foreground");
+		expect(screen.getByText("failed")).not.toHaveClass("text-destructive");
 	});
 
 	it("shows an interrupted command as stopped instead of leaving a live spinner", () => {

@@ -8,6 +8,7 @@ import {
 	CircleCheck,
 	CircleX,
 	FileDiff,
+	Frame,
 	GitBranch,
 	GitMerge,
 	GitPullRequest,
@@ -19,6 +20,7 @@ import {
 	Settings2,
 } from "@/components/app-icons";
 import { useCloudCp } from "../hooks/useCloudCp";
+import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
 	isChangedWorkspaceFile,
 	sessionWorkspaceFilesQueryOptions,
@@ -28,9 +30,10 @@ import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
 import { prChecksBreakdownLabel, prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
+import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
@@ -46,6 +49,7 @@ import {
 } from "../types/workspace";
 import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
+import { ArtifactSnapshotThumbnail } from "./ArtifactSnapshotThumbnail";
 import { SubagentIcon } from "./icons";
 import { MenuKitContext, dropdownMenuKit } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
@@ -160,6 +164,10 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
 	const diff = useSessionDiffStats(session, orchestrator, hostId);
+	// The design canvas lives on this computer's daemon, so only a local session has one.
+	const canvasAvailable = useCanvasEnabled(!hostId) && !session.cloud && !hostId;
+	// The inspector beside this card keeps the canvas current; no second stream.
+	const designFrames = useSessionCanvas(session.id, canvasAvailable, false).data?.frames.length ?? 0;
 	const { branch } = sessionBranchPresentation(session);
 	const showBranch = !orchestrator && Boolean(branch);
 	const prs = sortedPRs(session);
@@ -289,6 +297,25 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 									: "—"}
 						</span>
 					)}
+				</button>
+			) : null}
+
+			{/* Design: the frames on the session's canvas */}
+			{canvasAvailable && designFrames > 0 ? (
+				<button
+					className="group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+					data-quick-details-row=""
+					data-testid="quick-details-design-row"
+					onClick={() => jumpTo("canvas")}
+					type="button"
+				>
+					<span className="flex min-w-0 items-center gap-2 text-foreground/85 group-hover:text-foreground">
+						<Frame aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
+						<span className="truncate font-medium">{t("quickDetails.design")}</span>
+					</span>
+					<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
+						{t("quickDetails.frames", { count: designFrames })}
+					</span>
 				</button>
 			) : null}
 
@@ -449,11 +476,12 @@ function QuickArtifactPreviewTile({
 			type="button"
 		>
 			<span className="relative block aspect-[16/10] w-full overflow-hidden rounded-md bg-background ring-1 ring-border group-hover:ring-foreground/25" data-quick-details-preview="">
-				<ArtifactThumbnail
-					key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`}
-					previewLive={previewLive}
-					row={row}
-				/>
+				{/* A local page shows its cached snapshot, like the gallery's cards: a live
+				    preview here kept the page running, about 10% CPU and a frame drawn
+				    every vsync for a card 129 px wide. */}
+				{row.kind === "html" && !row.cloud && (!row.hostId || row.hostId === LOCAL_HOST)
+					? <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} size="16:10" />
+					: <ArtifactThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} previewLive={previewLive} row={row} />}
 			</span>
 			<span className="truncate text-caption text-muted-foreground group-hover:text-foreground">
 				{artifact.name}
@@ -901,6 +929,8 @@ export function SessionQuickDetailsFloatingPanel({
 	}, [animate, embedded, isOpen, settledClosed, transition]);
 
 	const hidden = !isOpen && settledClosed;
+	const quickDetailsSliding = motionMode === "animated" && transition === "slide";
+	useAncestorFlag(cardRef, ".session-split", "data-quick-details-sliding", quickDetailsSliding);
 
 	return (
 		<>

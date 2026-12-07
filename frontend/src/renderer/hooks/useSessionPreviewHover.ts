@@ -25,6 +25,23 @@ let coolTimer: ReturnType<typeof setTimeout> | undefined;
 // The row whose preview is showing, so opening another row's preview replaces
 // it at once instead of waiting out the leave grace.
 let activeHide: (() => void) | undefined;
+// True while a sidebar reorder drag is in flight so previews stay hidden
+// without re-rendering every sibling row in React.
+let dragSuppressed = false;
+
+export function setSessionPreviewDragSuppressed(active: boolean) {
+	dragSuppressed = active;
+	if (active) {
+		activeHide?.();
+		endAim();
+	}
+}
+
+/** Immediately dismiss any open row preview without re-rendering other rows. */
+export function hideActiveSessionPreview() {
+	activeHide?.();
+	endAim();
+}
 
 function markShowing() {
 	clearTimeout(coolTimer);
@@ -148,7 +165,7 @@ function listenForScroll() {
 	window.addEventListener(
 		"scroll",
 		(event) => {
-			if (!lastPointer || aim || !(warm || activeHide)) return;
+			if (!lastPointer || aim || dragSuppressed || !(warm || activeHide)) return;
 			const scroller = event.target;
 			if (!(scroller instanceof Element)) return;
 			const under = document.elementFromPoint(lastPointer.x, lastPointer.y);
@@ -169,6 +186,7 @@ export function resetSessionPreviewWarmth() {
 	clearTimeout(coolTimer);
 	warm = false;
 	activeHide = undefined;
+	dragSuppressed = false;
 	endAim();
 }
 
@@ -220,6 +238,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 	const show = useCallback(
 		(animation: SessionPreviewAnimation) => {
 			clearTimeout(openTimerRef.current);
+			if (dragSuppressed) return;
 			if (activeHide && activeHide !== hide) activeHide();
 			activeHide = hide;
 			openRef.current = true;
@@ -233,7 +252,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 		clearTimeout(leaveTimerRef.current);
 		clearTimeout(openTimerRef.current);
 		if (aim?.owner === hide) endAim();
-		if (openRef.current) return;
+		if (dragSuppressed || openRef.current) return;
 		if (immediate) {
 			show("none");
 			return;

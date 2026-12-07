@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { sessionCanvasQueryKey, type SessionCanvas } from "../hooks/useSessionCanvas";
+import { settingsQueryKey } from "../hooks/useSettings";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -23,6 +25,14 @@ vi.mock("motion/react", () => ({ useReducedMotion: () => false }));
 vi.mock("./ArtifactThumbnail", () => ({
 	ArtifactThumbnail: ({ row }: { row: { name: string; hostId?: string } }) => (
 		<span data-host-id={row.hostId} data-testid="mock-artifact-thumb">
+			{row.name}
+		</span>
+	),
+}));
+
+vi.mock("./ArtifactSnapshotThumbnail", () => ({
+	ArtifactSnapshotThumbnail: ({ row, size }: { row: { name: string }; size?: string }) => (
+		<span data-size={size} data-testid="mock-artifact-snapshot">
 			{row.name}
 		</span>
 	),
@@ -118,6 +128,33 @@ beforeEach(() => {
 });
 
 describe("SessionQuickDetailsPanel", () => {
+	it("shows a Design row with the canvas's frame count that opens the Canvas tab, only while the canvas is on", () => {
+		const session = makeSession();
+		const queryClient = makeQueryClient();
+		const frame = { title: "Home", x: 0, y: 0, width: 390, height: 844, revision: 1 };
+		queryClient.setQueryData(sessionCanvasQueryKey(session.id), {
+			revision: 2,
+			frames: [{ ...frame, id: "home" }, { ...frame, id: "pricing", x: 470 }],
+			comments: [],
+		} as unknown as SessionCanvas);
+		const onOpenInspectorView = vi.fn();
+		const panel = <SessionQuickDetailsPanel onOpenInspectorView={onOpenInspectorView} orchestrator={false} session={session} subagentsAvailable />;
+
+		// Off by default: no row even though the session has frames.
+		const { unmount } = renderWithProviders(panel, queryClient);
+		expect(screen.queryByTestId("quick-details-design-row")).not.toBeInTheDocument();
+		unmount();
+
+		useUiStore.setState({ developerMode: true });
+		queryClient.setQueryData(settingsQueryKey, { canvas: true });
+		renderWithProviders(panel, queryClient);
+		const row = screen.getByTestId("quick-details-design-row");
+		expect(within(row).getByText("Design")).toBeInTheDocument();
+		expect(within(row).getByText("2 frames")).toBeInTheDocument();
+		fireEvent.click(row);
+		expect(onOpenInspectorView).toHaveBeenCalledWith("canvas");
+	});
+
 	it("shows project, diff stats, PR, artifact previews, and quick links without Browser or an agent/model row", () => {
 		const session = makeSession();
 		const queryClient = makeQueryClient();
@@ -572,6 +609,21 @@ describe("SessionQuickDetailsPanel", () => {
 		);
 
 		expect(screen.getByTestId("mock-artifact-thumb")).toHaveAttribute("data-host-id", "remote-host-1");
+	});
+
+	it("shows a local HTML artifact as its cached 16:10 snapshot instead of a live page", () => {
+		const html = { id: "art-html", kind: "html" as const, name: "proto.html", path: "proto.html", size: 120, updatedAt: "2026-11-23T08:00:00Z", registered: true };
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({ hostId: undefined, artifactFiles: [html] })}
+				subagentsAvailable={false}
+			/>,
+		);
+
+		expect(screen.getByTestId("mock-artifact-snapshot")).toHaveAttribute("data-size", "16:10");
+		expect(screen.queryByTestId("mock-artifact-thumb")).not.toBeInTheDocument();
 	});
 });
 

@@ -62,9 +62,10 @@ import {
 	type WheelEvent as ReactWheelEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Presentation, Route, ScanSearch, TriangleAlert, Undo2, WandSparkles, Wrench } from "@/components/app-icons";
+import { ArrowDown, Bug, Columns2, FlaskConical, ListTodo, Loader2, NotebookPen, Pause, Presentation, Route, ScanSearch, TriangleAlert, Undo2, WandSparkles, Wrench } from "@/components/app-icons";
 import { AnimatePresence, motion, Reorder, usePresence, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { ChatSelectionActions } from "./ChatSelectionActions";
 import { COMMENT_COLUMN_CLASS, COMMENT_EMPTY_COLUMN_CLASS, CommentMarkersContext, CommentTarget } from "./AsideMarker";
 import { ChatAnnotationMarkers, DraftAnnotationMarkers, numberedReferences } from "./ChatAnnotationMarkers";
@@ -113,6 +114,7 @@ import {
 } from "../../lib/chat-drafts";
 import { purgeFileAttachments, purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { setChatDraftBoundary } from "../../lib/chat-draft-boundary";
+import { reconcileIntroChatFollowUps, trackIntroChatFollowUp } from "../../lib/intro-chat";
 import { sameContent, useStableList } from "../../lib/stable-list";
 import { revealSelectedTab, useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { useSidebarChromeClearanceRef } from "../../hooks/useSidebarChromeGeometry";
@@ -134,6 +136,7 @@ import type { TerminalTarget } from "../../types/terminal";
 import {
 	isOrchestratorSession,
 	sessionIsActive,
+	STANDALONE_WORKSPACE_ID,
 	type SessionKind,
 	type WorkspaceSession,
 	type SessionProvisionStep,
@@ -146,6 +149,7 @@ import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { SessionTopbarPortal } from "../SessionTopbarPortal";
 import { SessionTabsTopbar } from "../PageTopbar";
+import { BotSessionCrumb } from "../bots/BotSessionCrumb";
 import { ShellTerminalTab } from "../ShellTerminalTab";
 import { TerminalPane } from "../TerminalPane";
 import {
@@ -217,6 +221,7 @@ import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequest
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { accountFailure, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
+import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
@@ -469,6 +474,10 @@ export interface ChatWorkspaceProps {
 	timelineEnd?: ReactNode;
 	/** Drawn before the first turn, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
+	/** Draws `timelineStart` even while older messages are still unread, such as a bot's open setup question. */
+	timelineStartWithOlder?: boolean;
+	/** Leaves the composer out, such as while a bot's setup questions are open. */
+	hideComposer?: boolean;
 	/** Renderer-owned state identity; the snapshot's sessionId remains the daemon wire ID. */
 	uiSessionId?: string;
 	/** Durable draft owner for a conversation that is not a worker session. */
@@ -934,6 +943,8 @@ function ChatWorkspaceContent({
 	promptSuggestion,
 	timelineEnd,
 	timelineStart,
+	timelineStartWithOlder,
+	hideComposer,
 	sessionTitle,
 	sessionRole = "worker",
 	assetBaseUrl,
@@ -1667,7 +1678,10 @@ function ChatWorkspaceContent({
 			if (wasConversationEmpty.current && composerBoxRef.current) {
 				composerCenteredTopRef.current = composerBoxRef.current.getBoundingClientRect().top;
 			}
-			if (clientMessageId) tourAwaitedIds.current.add(clientMessageId);
+			if (clientMessageId) {
+				if (session?.requestedOutput === "onboarding") trackIntroChatFollowUp(session.id, clientMessageId);
+				else tourAwaitedIds.current.add(clientMessageId);
+			}
 			// The open artifact's unsent comments go in this message, ahead of the text, so the
 			// agent reads them, and what was typed about them, in one turn.
 			const carried = onSend ? carryComments(snapshot.sessionId, text, clientMessageId) : null;
@@ -1755,6 +1769,7 @@ function ChatWorkspaceContent({
 		turn?.state === "running" ? { turnId: turn.id, sentAfterSequence: snapshot.latestSequence } : undefined);
 	const latestSequence = useStableCallback(() => snapshot.latestSequence);
 	const steerSessionId = useStableCallback(() => snapshot.sessionId);
+	const onboardingSession = session?.requestedOutput === "onboarding";
 	const steer = useCallback(
 		async (
 			text: string,
@@ -1764,10 +1779,15 @@ function ChatWorkspaceContent({
 			mentions?: ComposerMention[],
 		) => {
 			const id = clientMessageId ?? crypto.randomUUID();
-			tourAwaitedIds.current.add(id);
+			const sessionId = steerSessionId();
+			if (onboardingSession) {
+				if (!recoverOnly) trackIntroChatFollowUp(sessionId, id);
+			} else {
+				tourAwaitedIds.current.add(id);
+			}
 			// The open artifact's unsent comments go in the steer itself, ahead of the text; a
 			// recovery re-asks about the steer, and with it the comments it carried.
-			const carried = recoverOnly ? carriedByMessage.current.get(id)?.carried ?? null : carryComments(steerSessionId(), text, id);
+			const carried = recoverOnly ? carriedByMessage.current.get(id)?.carried ?? null : carryComments(sessionId, text, id);
 			const steerText = carried && !recoverOnly ? carried.text : text;
 			const target = recoverOnly ? undefined : steerEchoTarget();
 			if (target) {
@@ -1796,7 +1816,7 @@ function ChatWorkspaceContent({
 				throw error;
 			}
 		},
-		[carryComments, latestSequence, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
+		[carryComments, latestSequence, onboardingSession, settleCarried, stableSteer, steerEchoTarget, steerSessionId],
 	);
 	const acceptedClientMessageIdsNow = useMemo(
 		() =>
@@ -1821,6 +1841,10 @@ function ChatWorkspaceContent({
 	// its answer came back, was lost and recovered, or it went in as a steer.
 	// A send the chat never shows (a refused steer, a bare /btw) doesn't count.
 	useEffect(() => {
+		if (session?.requestedOutput === "onboarding") {
+			reconcileIntroChatFollowUps(session.id, acceptedClientMessageIds);
+			return;
+		}
 		const awaited = tourAwaitedIds.current;
 		let arrived = false;
 		for (const id of awaited) {
@@ -1829,7 +1853,7 @@ function ChatWorkspaceContent({
 			arrived = true;
 		}
 		if (arrived) notifyComposerSent();
-	}, [acceptedClientMessageIds]);
+	}, [acceptedClientMessageIds, session?.id, session?.requestedOutput]);
 	// The turn a confirmation is open for. Undo is not reversible and it changes what
 	// the agent knows, so it is never one click.
 	const [confirming, setConfirming] = useState<string | undefined>(undefined);
@@ -2170,10 +2194,6 @@ function ChatWorkspaceContent({
 			) : undefined,
 		[agentSwitch, terminated, configOptions, stableSettings, canPlanMode, newWorkDisabled, onChooseSettings, onChooseConfigOption, configOptionPending, controllerTransitioning],
 	);
-	const composerTrayBand = useMemo(
-		() => (chatLogin.band ? <ChatLoginBand {...chatLogin.band} /> : undefined),
-		[chatLogin.band],
-	);
 	const composerContextChip = useMemo(
 		() => (artifactComments ? <ArtifactCommentsChip {...artifactComments} /> : undefined),
 		[artifactComments],
@@ -2375,6 +2395,46 @@ function ChatWorkspaceContent({
 	const composerFlipDyRef = useRef<number | null>(null);
 	const composerSessionRef = useRef(uiSessionId);
 
+	// Mirror whether an in-flow notice sits above the composer stack onto the
+	// placement ancestor so CSS avoids `[data-composer-placement="dock"]:has(...)`
+	// invalidations across the chat container on every streaming chunk.
+	useLayoutEffect(() => {
+		const box = composerBoxRef.current;
+		const column = box?.parentElement;
+		const placement = box?.closest<HTMLElement>("[data-composer-placement]");
+		if (!box || !column || !placement) return;
+		const sync = () => {
+			let inFlow = false;
+			for (let node = box.previousElementSibling; node; node = node.previousElementSibling) {
+				if (!node.hasAttribute("data-chat-composer-box")) {
+					inFlow = true;
+					break;
+				}
+			}
+			if (!inFlow) {
+				const stack = box.querySelector<HTMLElement>(":scope > [data-chat-composer-stack]");
+				if (stack) {
+					for (let node = stack.previousElementSibling; node; node = node.previousElementSibling) {
+						if (!node.hasAttribute("data-chat-composer-stack") && !node.classList.contains("chat-welcome-leaving")) {
+							inFlow = true;
+							break;
+						}
+					}
+				}
+			}
+			placement.toggleAttribute("data-composer-in-flow-notice", inFlow);
+		};
+		sync();
+		if (typeof MutationObserver === "undefined") return () => placement.removeAttribute("data-composer-in-flow-notice");
+		const obs = new MutationObserver(sync);
+		obs.observe(column, { childList: true });
+		obs.observe(box, { childList: true });
+		return () => {
+			obs.disconnect();
+			placement.removeAttribute("data-composer-in-flow-notice");
+		};
+	}, [conversationEmpty, uiSessionId]);
+
 	useLayoutEffect(() => {
 		const dock = composerDockRef.current;
 		if (!dock) return;
@@ -2443,6 +2503,51 @@ function ChatWorkspaceContent({
 		const timer = window.setTimeout(() => setWelcomeLeaving(false), WELCOME_FADE_MS);
 		return () => window.clearTimeout(timer);
 	}, [conversationEmpty]);
+
+	const markdownFileSource = useMemo(
+		() => markdownFilePreviewSource(snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId),
+		[snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId],
+	);
+
+	const controllerInput: ControllerNoticeInput = {
+		controller: snapshot.controller,
+		quietConnect: Boolean(openingStartedAt) && !firstTurnSettled(snapshot),
+		provisionState: orchestratorStarting ? "provisioning" : session?.provisionState,
+		needsResume: session?.needsResume,
+		transitioning: controllerTransitioning || agentResuming,
+		automaticWakePending: suppressStopped,
+		reconnecting: startupReconnecting,
+		// A hidden notice must not keep re-checking: that would resume an archived chat unasked.
+		onResume: newWorkDisabled || resumeHidden ? undefined : onResumeAgent,
+		resuming: resumingAgent,
+		resumeError: resumeError,
+		resumeOpenElsewhere: resumeOpenElsewhere,
+		harness: snapshot.harness,
+		onOpenShell: onOpenShell,
+		openingShell: openingShell,
+		shellError: shellError,
+		signInRequired: signInRequired,
+	};
+	useOpenElsewhereRecheck(controllerInput);
+	// An archived chat reads as an ordinary one: sending to it restores it, and the
+	// composer, not a notice, says so until the agent is back.
+	const controllerState = resumeHidden ? null : controllerNotice(controllerInput, t);
+	// Rebuilt only when what it shows or calls changes, so the memoized composer is
+	// not redrawn on every render. The notice's handlers close over only these two.
+	const controllerKey = controllerState && JSON.stringify(controllerState);
+	const controllerBand = useMemo(
+		() => (controllerState ? <ControllerBand notice={controllerState} /> : undefined),
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[controllerKey, onResumeAgent, onOpenShell],
+	);
+	const composerTrayBand = useMemo(
+		() => (chatLogin.band ? <ChatLoginBand {...chatLogin.band} /> : controllerBand),
+		[chatLogin.band, controllerBand],
+	);
+	// Where there is no chat box to hang it on, the same band stands as its own card.
+	const standaloneBand = composerTrayBand
+		? <div className="rounded-[var(--radius-chat-composer)] border border-border bg-surface">{composerTrayBand}</div>
+		: null;
 
 	return (
  <FileAnnotationContext.Provider value={fileReferenceDelivery === "text" && !fileAnnotationResolver ? undefined : { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration, resolver: fileAnnotationResolver }}>
@@ -2578,26 +2683,8 @@ function ChatWorkspaceContent({
 					) : null}
 					{/* An archived chat reads as an ordinary one: sending to it restores it, and the
 					    composer, not a banner, says so until the agent is back. */}
-					{savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : resumeHidden ? null : (
-						<ControllerBanner
-							controller={snapshot.controller}
-							quietConnect={Boolean(openingStartedAt) && !firstTurnSettled(snapshot)}
-							provisionState={orchestratorStarting ? "provisioning" : session?.provisionState}
-							needsResume={session?.needsResume}
-							transitioning={controllerTransitioning || agentResuming}
-							automaticWakePending={suppressStopped}
-							reconnecting={startupReconnecting}
-							onResume={newWorkDisabled ? undefined : onResumeAgent}
-							resuming={resumingAgent}
-							resumeError={resumeError}
-							resumeOpenElsewhere={resumeOpenElsewhere}
-							harness={snapshot.harness}
-							onOpenShell={onOpenShell}
-							openingShell={openingShell}
-							shellError={shellError}
-							signInRequired={signInRequired}
-						/>
-					)}
+					{/* The controller's own state hangs on the chat box (see composerTrayBand). */}
+					{savedCopy && activeRemoteHostId ? <HostAwayBanner hostId={activeRemoteHostId} /> : null}
 					{snapshot.threadState ? <ThreadStateBanner threadState={snapshot.threadState} /> : null}
 					<div
 						className={cn("flex min-h-0 flex-1 flex-col", conversationEmpty && "justify-center", conversationEmpty && centerInWindow && "pb-inspector-tabs", (arrivingWithHistory || openedDocked) && !hasVisibleItems && "justify-end")}
@@ -2613,6 +2700,7 @@ function ChatWorkspaceContent({
 							hostLocalLinks={hostLocalLinks}
 							sessionLinkHostId={activeRemoteHostId}
 							sessionLinkSourceKind={session?.cloud ? "cloud" : undefined}
+							markdownFileSource={markdownFileSource}
 							workspacePaths={filePaths}
 						>
 							<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} artifactsLoaded={Boolean(session)} cloud={session?.cloud}>
@@ -2624,6 +2712,7 @@ function ChatWorkspaceContent({
 								<Timeline
 									shownAt={panelShownAt}
 									timelineStart={timelineStart}
+									timelineStartWithOlder={timelineStartWithOlder}
 									timelineEnd={timelineEnd}
 							onAddToSideChat={onAddToSideChat}
 									subagentPanel={subagentPanel}
@@ -2701,8 +2790,11 @@ function ChatWorkspaceContent({
 						    prompts stand in a stack above it. The top padding is that stack's
 						    room, measured with the prompts shown so it holds while they come and
 						    go, and so the composer sits where the centered group used to put it. */}
+						{/* A hidden chat box (a bot's setup) still shows what blocks the chat. */}
+						{hideComposer && standaloneBand ? <div className="shrink-0 px-4 pb-3"><div className="mx-auto w-full max-w-3xl">{standaloneBand}</div></div> : null}
 						<div
 							ref={composerDockRef}
+							hidden={hideComposer}
 							className="cursor-chat-composer-dock shrink-0 px-4 pb-3"
 							style={conversationEmpty ? { paddingTop: `max(6.5rem, ${welcomeRoom}px)` } : undefined}
 						>
@@ -2770,7 +2862,11 @@ function ChatWorkspaceContent({
 									{importBlock && session ? (
 										<ImportedAgentBlocked agent={session.provider} block={importBlock} />
 									) : session?.mode === "tui" && session.needsResume ? (
-										<p className="py-3 text-sm text-muted-foreground" role="status">{t("sessionImport.terminalArchive")}</p>
+										<>
+											{/* No chat box to hang it on: the band stands on its own. */}
+											{standaloneBand}
+											<p className="py-3 text-sm text-muted-foreground" role="status">{t("sessionImport.terminalArchive")}</p>
+										</>
 									) : <ChatComposer
 										notice={composerNotice}
 										trayBand={composerTrayBand}
@@ -2814,6 +2910,8 @@ function ChatWorkspaceContent({
 										commandErrorDetail={queueDraftError != null || (queueEdit && !queueEdit.clientMessageId && !queuedMessages.some((entry) => entry.turnId === queueEdit.turnId)) ? undefined : commandErrorDetail}
 										settings={composerSettingsSlot}
 										addMenuItems={composerAddMenuItems}
+										artifactPicker
+										artifactProjectId={session?.workspaceId && session.workspaceId !== STANDALONE_WORKSPACE_ID ? session.workspaceId : undefined}
 										busy={busy}
 										willQueue={Boolean(turn) || sentTurnPending || startupQueues || accountMoveQueues}
 										queuePlaceholder={
@@ -3382,6 +3480,7 @@ function ChatHeader({
 	const tabListRef = useTabListTabStop<HTMLDivElement>();
 	const header = (
 		<SessionTabsTopbar
+			leading={<BotSessionCrumb botId={session?.botId} />}
 			className={slideIn ? "chat-header-slide-in" : undefined}
 			fullscreen={fullscreen}
 			actions={headerActions}
@@ -3479,30 +3578,9 @@ function ChatHeader({
 
 const OPEN_ELSEWHERE_RECHECK_MS = 30_000;
 
-/**
- * Controller health and hibernation. A silent surface is indistinguishable from
- * an agent that is simply thinking.
- */
-function ControllerBanner({
-	controller,
-	provisionState,
-	needsResume,
-	transitioning,
-	automaticWakePending,
-	reconnecting,
-	onResume,
-	resuming,
-	resumeError,
-	resumeOpenElsewhere,
-	harness,
-	onOpenShell,
-	openingShell,
-	shellError,
-	quietConnect = false,
-	signInRequired = false,
-}: {
+type ControllerNoticeInput = {
 	controller: { state: ControllerState; error?: string };
-	/** The chat already shows the opening brief as working; connecting needs no banner. */
+	/** The chat already shows the opening brief as working; connecting needs no notice. */
 	quietConnect?: boolean;
 	provisionState?: WorkspaceSession["provisionState"];
 	needsResume?: boolean;
@@ -3519,34 +3597,37 @@ function ControllerBanner({
 	openingShell?: boolean;
 	shellError?: string;
 	signInRequired?: boolean;
-}) {
-	const { t } = useTranslation();
+};
+
+type ControllerNotice = {
+	kind: "loading" | "recovering" | "stopped" | "error";
+	/** Stopped and waiting on the user: announced as an alert, with its actions. */
+	actionable: boolean;
+	title: string;
+	detail?: string;
+	/** What the controller reported, under the sentence. */
+	reason?: string;
+	/** Why the last Resume or Open shell failed. */
+	failure?: string;
+	resume?: { label: string; pending: boolean; onClick: () => void };
+	shell?: { label: string; pending: boolean; onClick: () => void };
+};
+
+/**
+ * Controller health and hibernation, or nothing when there is nothing to say. A
+ * silent chat is indistinguishable from an agent that is simply thinking.
+ */
+function controllerNotice(input: ControllerNoticeInput, t: TFunction): ControllerNotice | null {
+	const { controller, provisionState, needsResume, transitioning, automaticWakePending, reconnecting, onResume, resuming,
+		resumeError, harness, onOpenShell, openingShell, shellError, quietConnect = false, signInRequired = false } = input;
 	// An earlier failure can outlive a later successful resume; only a stopped agent is still held elsewhere.
-	const openElsewhere = Boolean(resumeOpenElsewhere) && controller.state === "stopped";
-	const resumeRef = useRef(onResume);
-	resumeRef.current = onResume;
-	// The other app releases the chat without telling AO (Codex can hold a closed
-	// one for many minutes), so keep checking instead of waiting for Retry; but
-	// not while a handoff, restart or startup owns the agent.
-	const recheck = openElsewhere && Boolean(onResume) && !resuming && !transitioning && !reconnecting &&
-		provisionState !== "provisioning" && provisionState !== "failed";
-	useEffect(() => {
-		if (!recheck) return;
-		const timer = window.setTimeout(() => {
-			void Promise.resolve().then(() => resumeRef.current?.()).catch(() => {});
-		}, OPEN_ELSEWHERE_RECHECK_MS);
-		return () => window.clearTimeout(timer);
-	}, [recheck]);
+	const openElsewhere = Boolean(input.resumeOpenElsewhere) && controller.state === "stopped";
 	// Startup failures use the checklist's Retry action.
 	if (provisionState === "provisioning" || provisionState === "failed") return null;
 	const waking = Boolean(resuming && controller.state === "stopped");
 	// Nothing to act on yet: offering Resume here invites a click the daemon is
 	// about to make unnecessary.
 	if (reconnecting && controller.state === "stopped" && !waking) return null;
-	const resumeClick = () => {
-		void Promise.resolve().then(() => onResume?.()).catch(() => {});
-	};
-
 	// The transition coordinator intentionally stops one controller before it
 	// starts the other. The top-bar handoff state already explains that interval;
 	// presenting its intermediate snapshot as a crash produces a red false alarm.
@@ -3554,97 +3635,121 @@ function ControllerBanner({
 	if (controller.state === "stopped" && (transitioning || automaticWakePending)) return null;
 	if (controller.state === "connecting" && quietConnect) return null;
 
-	const copy: Partial<Record<ControllerState, { title: string; tone: string }>> = {
-		connecting: {
-			title: "Connecting to the agent…",
-			tone: "text-muted-foreground",
-		},
-		recovering: {
-			title: "Reconnecting to the agent",
-			tone: "text-warning",
-		},
-		stopped: {
-			title: waking
-				? "Waking agent…"
-				: openElsewhere
-					? t("chat.controller.openElsewhere")
-					: needsResume
-						? t("chat.controller.couldNotConnect")
-						: "The agent controller stopped",
-			tone: waking || needsResume ? "text-muted-foreground" : "text-destructive",
-		},
-	};
-	const shown = copy[controller.state];
-	if (!shown) return null;
-	const loading = controller.state === "connecting" || waking;
-	const actionable = controller.state === "stopped" && !waking;
-	if (actionable && signInRequired) return null;
+	if (controller.state === "connecting" || waking) {
+		return {
+			kind: "loading",
+			actionable: false,
+			title: waking ? "Waking agent…" : "Connecting to the agent…",
+			detail: waking ? "Restoring the agent. You can keep typing." : undefined,
+			reason: waking ? undefined : controller.error,
+		};
+	}
+	if (controller.state === "recovering") {
+		return { kind: "recovering", actionable: false, title: "Reconnecting to the agent", reason: controller.error };
+	}
+	if (controller.state !== "stopped" || signInRequired) return null;
 
+	const failure = openElsewhere ? undefined : resumeError ?? shellError;
+	return {
+		kind: failure || (controller.error && !needsResume && !openElsewhere) ? "error" : "stopped",
+		actionable: true,
+		title: openElsewhere
+			? t("chat.controller.openElsewhere")
+			: needsResume
+				? t("chat.controller.couldNotConnect")
+				: "The agent controller stopped",
+		detail: openElsewhere
+			? [
+				t("chat.controller.openElsewhereBody"),
+				harness === "codex" ? t("chat.controller.openElsewhereCodex") : "",
+				t("chat.controller.openElsewhereRecheck", { seconds: OPEN_ELSEWHERE_RECHECK_MS / 1000 }),
+			].filter(Boolean).join(" ")
+			: needsResume ? t("chat.controller.retryBody") : "History is kept.",
+		reason: controller.error,
+		failure,
+		resume: onResume
+			? {
+				label: resuming ? "Resuming…" : needsResume || openElsewhere ? t("chat.controller.retry") : "Resume agent",
+				pending: Boolean(resuming),
+				onClick: () => {
+					void Promise.resolve().then(() => onResume()).catch(() => {});
+				},
+			}
+			: undefined,
+		// Once the worktree is gone a shell would open in the project root.
+		shell: onOpenShell && !needsResume
+			? { label: openingShell ? "Opening shell…" : "Open shell", pending: Boolean(openingShell), onClick: onOpenShell }
+			: undefined,
+	};
+}
+
+/**
+ * The other app releases a chat held open elsewhere without telling AO (Codex can
+ * hold a closed one for many minutes), so keep checking instead of waiting for
+ * Retry; but not while a handoff, restart or startup owns the agent.
+ */
+function useOpenElsewhereRecheck({ controller, resumeOpenElsewhere, onResume, resuming, transitioning, reconnecting, provisionState }: ControllerNoticeInput) {
+	const resumeRef = useRef(onResume);
+	resumeRef.current = onResume;
+	const recheck = Boolean(resumeOpenElsewhere) && controller.state === "stopped" && Boolean(onResume) && !resuming &&
+		!transitioning && !reconnecting && provisionState !== "provisioning" && provisionState !== "failed";
+	useEffect(() => {
+		if (!recheck) return;
+		const timer = window.setTimeout(() => {
+			void Promise.resolve().then(() => resumeRef.current?.()).catch(() => {});
+		}, OPEN_ELSEWHERE_RECHECK_MS);
+		return () => window.clearTimeout(timer);
+	}, [recheck]);
+}
+
+/**
+ * The controller notice as a band over the chat box, like a refused login's: it
+ * sits where the user was about to write, which is what it blocks, instead of
+ * as a strip across the top of the conversation.
+ */
+function ControllerBand({ notice }: { notice: ControllerNotice }) {
+	const mark = notice.kind === "loading"
+		? <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-muted-foreground" />
+		: notice.kind === "stopped"
+			? <Pause aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+			: <TriangleAlert aria-hidden="true" className={cn("size-4 shrink-0", notice.kind === "recovering" ? "text-warning" : "text-destructive")} />;
 	return (
 		<div
-			role={actionable ? "alert" : "status"}
+			role={notice.actionable ? "alert" : "status"}
 			aria-atomic="true"
-			className="flex shrink-0 items-start gap-2.5 border-b border-border bg-surface px-4 py-2.5"
+			data-testid="controller-band"
+			className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 py-1.5 pr-2.5 pl-3 text-sm leading-5"
 		>
-			{loading ? (
-				<Loader2
-					aria-hidden="true"
-					className="mt-px size-3.5 shrink-0 animate-spin text-muted-foreground"
-				/>
-			) : (
-				<TriangleAlert aria-hidden="true" className={cn("mt-px size-3.5 shrink-0", shown.tone)} />
-			)}
-			<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-				<strong className={cn("text-xs font-medium", shown.tone)}>{shown.title}</strong>
-				{controller.state === "stopped" && waking ? (
-					<span className="text-xs leading-snug text-muted-foreground">Restoring the agent. You can keep typing.</span>
-				) : controller.error ? (
-					<span className="text-xs leading-snug text-muted-foreground">{controller.error}</span>
-				) : null}
-				{actionable ? (
-					<>
-						<span className="text-xs leading-snug text-muted-foreground">
-							{openElsewhere
-								? [
-									t("chat.controller.openElsewhereBody"),
-									harness === "codex" ? t("chat.controller.openElsewhereCodex") : "",
-									t("chat.controller.openElsewhereRecheck", { seconds: OPEN_ELSEWHERE_RECHECK_MS / 1000 }),
-								].filter(Boolean).join(" ")
-								: needsResume ? t("chat.controller.retryBody") : "History is kept. Resume the agent or open a shell in the same worktree."}
-						</span>
-						{!openElsewhere && (resumeError || shellError) ? (
-							<span className="text-xs leading-snug text-destructive">
-								{resumeError ?? shellError}
-							</span>
-						) : null}
-						<div className="mt-1.5 flex flex-wrap gap-2">
-							{onResume ? (
-								<Button
-									type="button"
-									size="sm"
-									variant="secondary"
-									onClick={resumeClick}
-									disabled={resuming}
-								>
-									{resuming ? "Resuming…" : needsResume || openElsewhere ? t("chat.controller.retry") : "Resume agent"}
-								</Button>
-							) : null}
-							{/* Once the worktree is gone a shell would open in the project root. */}
-							{onOpenShell && !needsResume ? (
-								<Button
-									type="button"
-									size="sm"
-									variant="ghost"
-									onClick={onOpenShell}
-									disabled={openingShell}
-								>
-									{openingShell ? "Opening shell…" : "Open shell"}
-								</Button>
-							) : null}
-						</div>
-					</>
-				) : null}
+			{mark}
+			{/* The sentence keeps room to be read: on a narrow chat, actions that would
+			    squeeze it move under it instead. */}
+			<div className="min-w-48 flex-1 text-pretty">
+				<p>
+					<span className="text-foreground">{notice.title}</span>
+					{notice.detail ? (
+						<>
+							<span className="text-muted-foreground"> · </span>
+							<span className="text-muted-foreground">{notice.detail}</span>
+						</>
+					) : null}
+				</p>
+				{notice.reason ? <p className="line-clamp-2 text-xs text-muted-foreground" title={notice.reason}>{notice.reason}</p> : null}
+				{notice.failure ? <p className="text-xs text-destructive">{notice.failure}</p> : null}
 			</div>
+			{notice.resume || notice.shell ? (
+				<div className="ml-auto flex shrink-0 items-center gap-1">
+					{notice.shell ? (
+						<Button type="button" variant="ghost" size="sm" className="px-3" onClick={notice.shell.onClick} disabled={notice.shell.pending}>
+							{notice.shell.label}
+						</Button>
+					) : null}
+					{notice.resume ? (
+						<Button type="button" variant="primary" size="sm" className="px-3" onClick={notice.resume.onClick} disabled={notice.resume.pending}>
+							{notice.resume.label}
+						</Button>
+					) : null}
+				</div>
+			) : null}
 		</div>
 	);
 }
@@ -3746,6 +3851,7 @@ function minimapCrowdsText(track: HTMLElement, content: HTMLElement, side: "left
  */
 export function Timeline({
 	timelineStart,
+	timelineStartWithOlder,
 	timelineEnd,
 	onAddToSideChat,
 	subagentPanel,
@@ -3806,6 +3912,8 @@ export function Timeline({
 }: {
 	/** Shown before the first message once the oldest messages are loaded, such as a bot's setup answers. */
 	timelineStart?: ReactNode;
+	/** Shows `timelineStart` before the oldest messages are loaded too, such as a bot's open setup question. */
+	timelineStartWithOlder?: boolean;
 	timelineEnd?: ReactNode;
 	/** The agent controller is really gone; a turn still marked running settles with an unknown outcome. */
 	controllerStopped?: boolean;
@@ -4599,12 +4707,15 @@ export function Timeline({
 		setCrowded(crowdsText());
 		const node = scroller.current;
 		if (!minimapEnabled || !node || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
+		const syncCrowded = () => {
 			const crowded = crowdsText();
 			if (crowded !== minimapCrowdedRef.current) setCrowded(crowded);
-		});
+		};
+		const observer = new ResizeObserver(syncCrowded);
 		observer.observe(node);
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+		};
 	}, [minimapEnabled, minimapSide]);
 	// The chat works these out once, for its login band too. A page find jumped to
 	// brings turns of its own, and a side chat passes none: then they are worked out here.
@@ -5486,14 +5597,28 @@ export function Timeline({
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [annotationTarget, groups, hasOlder, loadingOlder, onLoadOlder, sourceSnapshot.oldestSequence, virtualized, virtualizer, virtualRows, activityDisclosureOverrides, showFindWindowAt, openSubagent, openSubagentId, subagentPanel?.container]);
+	const showTimelineStart = Boolean(timelineStart) && (!hasOlder || Boolean(timelineStartWithOlder));
+	// The prefix (timelineStart) sits above the virtual content: its coming or
+	// going, and any change in its height (a bot's setup answers settling), move
+	// where that content starts, so the margin is measured again for each.
+	const timelineStartBox = useRef<HTMLDivElement | null>(null);
 	useEffect(() => {
-		const node = scroller.current;
-		const content = virtualized ? virtualContent.current
-			: virtualContent.current?.querySelector<HTMLElement>('[data-index="0"]');
-		if (node && content) {
-			setVirtualScrollMargin(content.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop);
-		}
-	}, [virtualized, hasOlder]);
+		const measure = () => {
+			const node = scroller.current;
+			const content = virtualized ? virtualContent.current
+				: virtualContent.current?.querySelector<HTMLElement>('[data-index="0"]');
+			// A hidden page (Settings over the chat) reads zero geometry: keep the last real margin.
+			if (node && content && !notRendered(node)) {
+				setVirtualScrollMargin(content.getBoundingClientRect().top - node.getBoundingClientRect().top + node.scrollTop);
+			}
+		};
+		measure();
+		const box = timelineStartBox.current;
+		if (!box || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(box);
+		return () => observer.disconnect();
+	}, [virtualized, hasOlder, showTimelineStart]);
 
 	// Long transcripts use measured/estimated row positions for the full minimap,
 	// including turns that are currently outside the mounted viewport.
@@ -6064,7 +6189,7 @@ export function Timeline({
 		hiddenAway.current = false;
 		syncScrollLayout();
 		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
+		const runResize = () => {
 			const node = scroller.current;
 			if (node && notRendered(node)) {
 				hiddenAway.current = true;
@@ -6081,10 +6206,13 @@ export function Timeline({
 			captureViewportResize(virtualizer);
 			onContentResize.current();
 			loadOlderToFill();
-		});
+		};
+		const observer = new ResizeObserver(runResize);
 		if (scroller.current) observer.observe(scroller.current);
 		if (scrollContent.current) observer.observe(scrollContent.current, { box: "border-box" });
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+		};
 	}, [groups.length, captureViewportResize, virtualizer, loadOlderToFill]);
 
 	// Opening a mention lands on its message, before the first paint when the
@@ -6520,8 +6648,9 @@ export function Timeline({
 	}
 
 	// With older pages to read, the list stays: its "Load earlier messages" and
-	// the fill that reads them live here, even before a row has loaded.
-	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder) {
+	// the fill that reads them live here, even before a row has loaded. So does
+	// what is shown before the first message (a bot's setup answers).
+	if (timelineItems.length === 0 && !messageEdit && !turn && !showStartup && !hasOlder && !timelineStart) {
 		return null;
 	}
 
@@ -6550,7 +6679,7 @@ export function Timeline({
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
-			className="relative flex min-h-0 flex-1 flex-col"
+			className="relative flex min-h-0 flex-1 flex-col [--edge-fade-end-size:var(--space-3)] [--edge-fade-surface:var(--color-bg-primary)]"
 			data-testid="chat-timeline"
 			// The timeline is a fixed-size flex item with its own scroll viewport.
 			// Isolating its layout and paint means Lexical selection/composer updates
@@ -6584,7 +6713,7 @@ export function Timeline({
 				}}
 				onKeyDown={onViewportKeyDown}
 				onPointerDown={onViewportPointerDown}
-				className="chat-scroll-viewport cursor-chat-timeline edge-fade [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
+				className="chat-scroll-viewport cursor-chat-timeline edge-fade edge-fade--surface [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
 				role="log"
 				aria-live="polite"
 				aria-label="Conversation"
@@ -6612,7 +6741,7 @@ export function Timeline({
 							</Button>
 						</div>
 					) : null}
-					{hasOlder ? null : timelineStart}
+					{showTimelineStart ? <div ref={timelineStartBox} className="min-w-0">{timelineStart}</div> : null}
 					<div ref={virtualContent} className={virtualized ? "relative w-full" : "contents"}
 						style={virtualized ? { height: virtualHeight } : undefined}>
 					{renderedGroups.map(({ group, row, index }) => {
@@ -6785,6 +6914,8 @@ export function Timeline({
 					/>
 				</div>
 			</div>
+			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--start" />
+			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--end" />
 
 				<div
 					ref={scrollTrack}
@@ -9484,7 +9615,9 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 		observer.observe(heading);
 		if (ghost) observer.observe(ghost);
 		if (leadBox) observer.observe(leadBox);
-		return () => observer.disconnect();
+		return () => {
+			observer.disconnect();
+		};
 	}, [hasLead, onRoom, showPrompts]);
 	const chips = (onClick?: (text: string) => void) => prompts.map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>

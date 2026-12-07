@@ -89,6 +89,7 @@ func TestSystemPromptGuardAllowsHighLevelRoleAndBehaviorSummary(t *testing.T) {
 		"orchestrators coordinate work and spawn or redirect workers",
 		"workers complete assigned tasks, issues, features",
 		"PR/MR workflow when applicable",
+		"when the human directly asks to view or edit the project's user-configured instructions (project rules)",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("guard missing %q:\n%s", want, got)
@@ -119,6 +120,14 @@ func TestBuildSystemPrompt_OrchestratorRequiresConfirmationAndAOOnlyDelegation(t
 		"ao://sessions/{project-id}/{session-id}/artifacts/{path}",
 		"Use stable project and session IDs",
 		"operating-system deep links",
+		`Treat "rule" / "rules" as an alias for project "instructions"`,
+		"project_instructions_get",
+		"project_instructions_update",
+		`ao project set-config mer --orchestrator-rules "<text>" --agent-rules "<text>"`,
+		"`ao://settings/{section}`",
+		"`ao://projects/{project-id}/settings`",
+		"`#{section-name}`",
+		"`commands/links.md`",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("orchestrator prompt missing %q:\n%s", want, got)
@@ -185,6 +194,11 @@ func TestBuildSystemPrompt_WorkerHandlesTaskSourcesAndProviderPRRules(t *testing
 		"do not invent issue, PR, or MR requirements",
 		"Do not use the agent runtime's built-in subagent or task-delegation tools",
 		"If no orchestrator is attached, continue serially and report the need for additional workers to the human",
+		"## Project Instructions",
+		`Treat "rule" / "rules" as an alias for project "instructions"`,
+		"project_instructions_get",
+		"project_instructions_update",
+		`ao project set-config mer --agent-rules "<text>"`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("worker prompt missing %q:\n%s", want, got)

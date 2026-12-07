@@ -10,7 +10,13 @@ import type { Bot } from "../hooks/useBots";
  */
 export type BotSetupStep = "repos";
 export type BotSetupLater = { later: true };
-export type BotSetupReposAnswer = BotSetupLater | { names: string[] };
+/**
+ * A repo the setup put on GitHub, kept so the answer can say where it went:
+ * matched to its row by folder `path`, and `private` only when the daemon said.
+ */
+export type BotSetupRepoOnGitHub = { path?: string; name: string; repository: string; url?: string; private?: boolean };
+/** `paths` are the picked folders, in the order of `names`. */
+export type BotSetupReposAnswer = BotSetupLater | { names: string[]; paths?: string[]; onGitHub?: BotSetupRepoOnGitHub[] };
 export type BotSetupRecord = {
 	repos?: BotSetupReposAnswer;
 	done?: boolean;

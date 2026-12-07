@@ -1,4 +1,4 @@
-import { CircleAlert, GitMerge, GitPullRequest, LoaderCircle, QuestionMark } from "@/components/app-icons";
+import { CircleAlert, GitMerge, GitPullRequest, LoaderCircle, QuestionMark, SpinningIcon } from "@/components/app-icons";
 import type { SessionRowMarker } from "../lib/session-presentation";
 import { cn } from "../lib/utils";
 
@@ -44,8 +44,9 @@ export function SessionActivityGlyph({ state, ...rest }: {
 } & Record<`data-${string}`, string | undefined>) {
 	if (state === "working") {
 		return (
-			<LoaderCircle
+			<SpinningIcon
 				className="-mx-0.5 size-3 animate-spin text-status-working motion-reduce:animate-none"
+				icon={LoaderCircle}
 				{...rest}
 			/>
 		);

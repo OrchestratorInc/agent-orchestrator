@@ -20,6 +20,7 @@ export function AttachmentLightbox({
 	details,
 	wrapMedia,
 	onError,
+	autoPlay = true,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -32,6 +33,8 @@ export function AttachmentLightbox({
 	wrapMedia?: (media: ReactNode) => ReactNode;
 	/** Told when the picture fails to load or play, so the caller can fall back to another source. */
 	onError?: () => void;
+	/** Whether an opened video starts playing automatically. Defaults to true. */
+	autoPlay?: boolean;
 }) {
 	const { t } = useTranslation();
 	// Nothing here is a Radix trigger, so focus goes back to whatever opened the preview.
@@ -42,7 +45,7 @@ export function AttachmentLightbox({
 		? (
 			// The player fills its box, so the box is sized to the window.
 			<div className="h-[calc(100svh-8rem)] w-[min(64rem,calc(100vw-8rem))] overflow-hidden rounded-xl bg-black shadow-[0_24px_64px_-16px_rgb(0_0_0/0.6)]">
-				<VideoPlayer crossOrigin={mediaCrossOrigin(src)} label={name} onError={onError} src={src} />
+				<VideoPlayer autoPlay={autoPlay} crossOrigin={mediaCrossOrigin(src)} label={name} onError={onError} src={src} />
 			</div>
 		)
 		: <img crossOrigin={mediaCrossOrigin(src)} src={src} alt={name} onError={onError} className={mediaClass} />;

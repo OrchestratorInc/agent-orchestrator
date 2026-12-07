@@ -246,6 +246,24 @@ const productUiReactBoundary: Plugin = {
 	},
 };
 
+const stripGithubMarkdownHas: Plugin = {
+	name: "strip-github-markdown-has",
+	enforce: "pre",
+	transform(code, id) {
+		if (!id.replace(/\\/g, "/").includes("github-markdown-css/github-markdown.css")) return null;
+		// github-markdown-css ships four `:has(>p,>div,...)` / `:has(+.zeroclipboard-container)`
+		// rules for GitHub.com clipboard widgets. Bare `p` and `div` inside `:has()`
+		// register in Blink's global ancestor-invalidation filter and add ~0.5 ms to
+		// every DOM insert anywhere in the app even when no markdown file is open.
+		return {
+			code: code
+				.replace(/\.markdown-body\s+a:has\([^}]*\}\s*/g, "")
+				.replace(/\.markdown-body\s+\.highlight\s+pre:has\([^}]*\}\s*/g, ""),
+			map: null,
+		};
+	},
+};
+
 const sentry = sentrySourceMaps();
 const devApi = devApiProxy();
 
@@ -288,6 +306,11 @@ export default defineConfig({
 			},
 		},
 	},
+	// Workers (the diff parser) build with their own plugin list, so they need
+	// their own Sentry plugin to get a debug ID; build.sourcemap covers their maps.
+	worker: {
+		plugins: () => sentrySourceMaps().plugins,
+	},
 	// Dev proxy for VITE_NO_ELECTRON=1 browser preview — forwards /api and /mux
 	// to the daemon named by AO_DEV_API_TARGET. The daemon still refuses the
 	// browser's own same-origin requests (cors.go), so only header-less tooling
@@ -303,6 +326,7 @@ export default defineConfig({
 			autoCodeSplitting: true,
 		}),
 		productUiReactBoundary,
+		stripGithubMarkdownHas,
 		react(),
 		tailwindcss(),
 		injectCspMeta,
