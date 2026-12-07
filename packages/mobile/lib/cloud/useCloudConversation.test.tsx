@@ -7,8 +7,16 @@ import type { CloudClient } from "./client";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
 import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
-const storage = vi.hoisted(() => ({ getItem: (async (_key: string) => null) as (key: string) => Promise<string | null> }));
-vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: (key: string) => storage.getItem(key), setItem: async () => undefined } }));
+const storage = vi.hoisted(() => ({
+	getItem: (async (_key: string) => null) as (key: string) => Promise<string | null>,
+	setItem: (async (_key: string, _value: string) => undefined) as (key: string, value: string) => Promise<void>,
+	removeItem: (async (_key: string) => undefined) as (key: string) => Promise<void>,
+}));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
+	getItem: (key: string) => storage.getItem(key),
+	setItem: (key: string, value: string) => storage.setItem(key, value),
+	removeItem: (key: string) => storage.removeItem(key),
+} }));
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
 const streams = vi.hoisted(() => ({ onEvents: undefined as undefined | ((events: unknown[]) => void), onLive: undefined as undefined | ((live: unknown) => void) }));
 vi.mock("./eventStream", () => ({
@@ -72,7 +80,12 @@ beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	forgetCloudAccountCaches();
 });
-afterEach(() => { close(); vi.unstubAllGlobals(); vi.useRealTimers(); storage.getItem = async () => null; });
+afterEach(() => {
+	close(); vi.unstubAllGlobals(); vi.useRealTimers();
+	storage.getItem = async () => null;
+	storage.setItem = async () => undefined;
+	storage.removeItem = async () => undefined;
+});
 
 // Seen on the desktop: a long Cloud chat showed nothing for seconds while its
 // whole history was read from the start, though each read took milliseconds.
@@ -446,6 +459,188 @@ describe("a shared session's owner-set settings", () => {
 		expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("reasoningEffort", "default");
 	});
 
+	// The new agent answers a message sent with an agent switch, on the model the
+	// switch named: Claude's "opus" went to Codex before.
+	it("sends none of the old agent's picks with a message sent after an agent switch", async () => {
+		const sendMessage = vi.fn(async (_org: string, _session: string, _input: object) => ({}));
+		const client = Object.assign(withSettings(), { sendMessage });
+		await open(client);
+		await settle();
+		act(() => streams.onLive?.(live({ chatSettings: { model: "opus", reasoningEffort: "high", mode: "read-only" } })));
+		expect(chat.settings).toEqual({ model: "opus", reasoningEffort: "high", plan: true });
+		await act(async () => { await chat.send("hi", [], { afterSwitch: true }); });
+		expect(sendMessage.mock.calls[0]?.[2]).toEqual({ text: "hi" });
+		await act(async () => { await chat.send("again"); });
+		expect(sendMessage.mock.calls[1]?.[2]).toMatchObject({ model: "opus", reasoningEffort: "high", mode: "read-only" });
+	});
+
+	// The saved choice was the session's, so after a switch to Codex the next
+	// plain message carried Claude's "opus" and effort again. (OpenCode stands in
+	// for the new agent: it lists no catalog this test would have to answer.)
+	it("keeps each agent's own choice, so a switched session drops the old agent's", async () => {
+		const saved = new Map<string, string>([
+			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus", reasoningEffort: "high" })],
+			["ao.cloud.turnSettings.org.s1.opencode", JSON.stringify({ model: "zen" })],
+		]);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		const client = cloud();
+		await open(client);
+		await settle();
+		// A choice from before choices were the agent's goes to the agent running now.
+		expect(chat.settings).toEqual({ model: "opus", reasoningEffort: "high" });
+		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "opus", reasoningEffort: "high" });
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "opencode" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		expect(chat.settings).toEqual({ model: "zen" });
+		await act(async () => { await chat.chooseSettings({ model: "zen-mini" }); });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.opencode") ?? "{}")).toEqual({ model: "zen-mini" });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "opus", reasoningEffort: "high" });
+	});
+
+	// A move whose removal failed left the older choice behind for the next agent to import too.
+	it("never hands an older choice another agent already took to the agent switched to", async () => {
+		const saved = new Map<string, string>([
+			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })],
+			["ao.cloud.turnSettings.org.s1.claimedBy", "claude-code"],
+			["ao.cloud.turnSettings.org.s1.claude-code", JSON.stringify({ model: "opus" })],
+		]);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		expect(chat.settings).toEqual({});
+		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
+		expect(saved.has("ao.cloud.turnSettings.org.s1.cursor")).toBe(false);
+	});
+
+	// A move whose copy failed after its claim left the older choice as its only copy, and the next agent deleted it.
+	it("keeps an older choice another agent claimed but never copied", async () => {
+		const saved = new Map<string, string>([
+			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })],
+			["ao.cloud.turnSettings.org.s1.claimedBy", "claude-code"],
+			["ao.cloud.turnSettings.org.s1.cursor", JSON.stringify({ model: "composer" })],
+		]);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		expect(chat.settings).toEqual({ model: "composer" });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1") ?? "{}")).toEqual({ model: "opus" });
+	});
+
+	it("keeps an older choice another agent claimed but never copied, for an agent with no choice of its own", async () => {
+		const saved = new Map<string, string>([
+			["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })],
+			["ao.cloud.turnSettings.org.s1.claimedBy", "claude-code"],
+		]);
+		storage.getItem = async (key) => saved.get(key) ?? null;
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		expect(chat.settings).toEqual({});
+		expect(saved.has("ao.cloud.turnSettings.org.s1.cursor")).toBe(false);
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1") ?? "{}")).toEqual({ model: "opus" });
+	});
+
+	// A choice made while the older one was read, whose save failed, let the move delete the older one too.
+	it("keeps an older choice when a newer one made while it was read failed to save", async () => {
+		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);
+		let answerLegacy: () => void = () => {};
+		storage.getItem = async (key) => {
+			if (key === "ao.cloud.turnSettings.org.s1" && !saved.has("ao.cloud.turnSettings.org.s1.claimedBy")) await new Promise<void>((resolve) => { answerLegacy = resolve; });
+			return saved.get(key) ?? null;
+		};
+		storage.setItem = async (key, value) => {
+			if (key === "ao.cloud.turnSettings.org.s1.cursor") throw new Error("disk full");
+			saved.set(key, value);
+		};
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { answerLegacy(); });
+		await settle();
+		expect(chat.settings).toEqual({ model: "sonnet" });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1") ?? "{}")).toEqual({ model: "opus" });
+	});
+
+	// The picker kept Claude's models after a switch (catalogs were the session's,
+	// not its agent's), so an Opus pick went out with the new agent's messages.
+	it("offers only the running agent's models across a switch", async () => {
+		const model = (id: string) => ({ id, displayName: id, default: true });
+		const catalogs: Record<string, string[]> = { "claude-code": ["opus"], codex: ["gpt-5.5"] };
+		let running = "claude-code";
+		const client = Object.assign(cloud(), {
+			listChatModels: vi.fn(async () => ({ models: (catalogs[running] ?? []).map(model) })),
+			listAgentModels: vi.fn(async (_org: string, agent: string) => ({ models: (catalogs[agent] ?? []).map(model) })),
+		});
+		const switchTo = async (harness: string) => {
+			running = harness;
+			vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness, workerEpoch: 1 } } as never);
+			await act(async () => { await chat.refresh(); });
+			await settle();
+		};
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "claude-code", workerEpoch: 1 } } as never);
+		await open(client);
+		await settle();
+		expect(chat.models.map((item) => item.id)).toEqual(["opus"]);
+		await switchTo("codex");
+		expect(chat.models.map((item) => item.id)).toEqual(["gpt-5.5"]);
+		await switchTo("opencode");
+		expect(chat.models).toEqual([]);
+	});
+
+	// The old agent's move, still before its claim when the session switched, let the new agent's read copy the same choice.
+	it("never hands an older choice to two agents whose reads overlap", async () => {
+		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);
+		let answerClaim: () => void = () => {};
+		let claimReads = 0;
+		storage.getItem = async (key) => {
+			if (key === "ao.cloud.turnSettings.org.s1.claimedBy" && claimReads++ === 0) await new Promise<void>((resolve) => { answerClaim = resolve; });
+			return saved.get(key) ?? null;
+		};
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		const client = cloud();
+		await open(client);
+		await settle();
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "opencode" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await settle();
+		await act(async () => { answerClaim(); });
+		await settle();
+		expect(chat.settings).toEqual({});
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "opus" });
+		expect(saved.has("ao.cloud.turnSettings.org.s1.opencode")).toBe(false);
+	});
+
+	// Moving the older choice across wrote it over one made while it was being read.
+	it("never moves an older choice over one made while it was read", async () => {
+		const saved = new Map<string, string>([["ao.cloud.turnSettings.org.s1", JSON.stringify({ model: "opus" })]]);
+		let answerLegacy: () => void = () => {};
+		storage.getItem = async (key) => {
+			if (key === "ao.cloud.turnSettings.org.s1") await new Promise<void>((resolve) => { answerLegacy = resolve; });
+			return saved.get(key) ?? null;
+		};
+		storage.setItem = async (key, value) => { saved.set(key, value); };
+		storage.removeItem = async (key) => { saved.delete(key); };
+		await open(cloud());
+		await settle();
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { answerLegacy(); });
+		await settle();
+		expect(chat.settings).toEqual({ model: "sonnet" });
+		expect(JSON.parse(saved.get("ao.cloud.turnSettings.org.s1.cursor") ?? "{}")).toEqual({ model: "sonnet" });
+		expect(saved.has("ao.cloud.turnSettings.org.s1")).toBe(false);
+	});
+
 	// Live state that arrived before the phone read its stored choice marked the
 	// session seeded with nothing, and the restored choice never reached anyone.
 	it("seeds the session with the owner's stored choice once it has been read", async () => {
@@ -494,6 +689,25 @@ describe("a shared session's owner-set settings", () => {
 		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(2);
 		expect(client.setSessionChatSettings).toHaveBeenLastCalledWith("org", "s1", { model: "sonnet" });
 		expect(chat.settingsShareError).toBeUndefined();
+	});
+
+	// A share still retrying after a switch put the old agent's model back on the session.
+	it("drops the old agent's choice still waiting to be shared when the session switches agents", async () => {
+		vi.useFakeTimers();
+		const client = withSettings();
+		client.setSessionChatSettings.mockRejectedValueOnce(new Error("Network request failed"));
+		await open(client);
+		await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+		act(() => streams.onLive?.(live({ canConfigure: true, chatSettings: { model: "opus" } })));
+		await act(async () => { await chat.chooseSettings({ model: "sonnet" }); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+		expect(chat.settingsShareError).toBe("Network request failed");
+		vi.mocked(client.getSession).mockResolvedValue({ session: { ...SESSION, harness: "opencode" } } as never);
+		await act(async () => { await chat.refresh(); });
+		await act(async () => { await vi.advanceTimersByTimeAsync(SETTINGS_SHARE_RETRY_MS * 2); });
+		expect(client.setSessionChatSettings).toHaveBeenCalledTimes(1);
+		expect(chat.settingsShareError).toBeUndefined();
+		expect(chat.settings).toEqual({});
 	});
 
 	it("makes the owner's choice the session's", async () => {

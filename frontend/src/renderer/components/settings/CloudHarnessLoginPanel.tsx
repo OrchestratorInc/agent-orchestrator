@@ -7,6 +7,7 @@ import { Input } from "../ui/input";
 import { Pressable } from "../ui/pressable";
 import { agentLabel } from "../../lib/agent-options";
 import type { CLOUD_AGENT_PROVIDERS } from "../../lib/cloud-agents";
+import { CLOUD_BROWSER_SIGN_IN } from "../../../../../packages/shared/cloud/agents";
 import { cn } from "../../lib/utils";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { cloudAgentAccountsQueryKey } from "../../hooks/useCloudAgentAccounts";
@@ -66,7 +67,10 @@ const CLOUD_LOGIN_METHODS: Record<CloudHarness, readonly LoginMethod[]> = {
 export type CloudHarnessLoginAccount = { id: "new" | string; credentialType?: string };
 
 // The credential a browser login produces, per harness.
-const BROWSER_LOGIN_CREDENTIAL: Partial<Record<CloudHarness, string>> = { "claude-code": "oauth_token", codex: "auth_json", agy: "google_oauth" };
+// The same on the phone (packages/shared/cloud/agents.ts).
+const BROWSER_LOGIN_CREDENTIAL: Partial<Record<CloudHarness, string>> = Object.fromEntries(
+	Object.entries(CLOUD_BROWSER_SIGN_IN).map(([agent, signIn]) => [agent, signIn.credentialType]),
+);
 
 // The harness's login methods that produce credentialType, or all of them
 // when none does (a kind the desktop cannot log in with, such as a pasted
