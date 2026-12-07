@@ -6634,11 +6634,18 @@ func (m *Manager) sendWithConfirmationStop(
 	return ports.MessageDeliveryAccepted, nil
 }
 
-// deliveryEvidenceRecorded reports whether the session now carries this
-// delivery's own durable acceptance marker. A failed read proves nothing.
+// deliveryEvidenceRecorded reports whether the session now carries an
+// acceptance marker tied to this exact message: the coordination checkpoint
+// naming this delivery's id. A user prompt's LatestUserPromptAt is shared by
+// every send, so a concurrent send's write can advance it; it is enough to
+// stop nudging, but not to say this message was taken up. A failed read
+// proves nothing.
 func (m *Manager) deliveryEvidenceRecorded(ctx context.Context, id domain.SessionID, evidence deliveryEvidence) bool {
+	if evidence.coordinationID == "" {
+		return false
+	}
 	rec, ok, err := m.store.GetSession(ctx, id)
-	return err == nil && ok && evidence.accepted(rec)
+	return err == nil && ok && semanticMessageAccepted(rec, evidence.coordinationID)
 }
 
 func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionID, message string) (string, error) {
