@@ -133,7 +133,7 @@ export function conversationMenuItem(action: ConversationMenuAction, state: Conv
 		case "delete": return { action, label: "Archive", subtitle: ARCHIVE_SESSION_HINT, destructive: true, icon: { ios: "archivebox", android: "archive" } };
 		case "agent_terminal": return { action, label: "Agent terminal", subtitle: "The agent's own Terminal UI", icon: { ios: "terminal", android: "terminal" } };
 		case "project": return { action, label: "Project", icon: { ios: "folder", android: "folder" } };
-		case "share": return { action, label: "Share", subtitle: "People, teams and link access", icon: { ios: "person.badge.plus", android: "share" } };
+		case "share": return { action, label: "Share", subtitle: "People, teams and link access", icon: { ios: "person.badge.plus", android: "person_add" } };
 		case "restore": return { action, label: "Restore", subtitle: "Start its sandbox again where it left off", icon: { ios: "arrow.uturn.backward", android: "history" } };
 		case "switch_chat": return {
 			action,

@@ -9,18 +9,26 @@ export type ShareMenuItem = { id: string; title: string; checked?: boolean; dest
 /** Items drawn together, under a title on iOS. */
 export type ShareMenuGroup = { title?: string; items: readonly ShareMenuItem[] };
 
-/** The groups as MenuView actions: each its own inline section, so iOS draws a separator (and title) between them. */
-export function shareMenuActions(groups: readonly ShareMenuGroup[]): MenuAction[] {
+/**
+ * The groups as MenuView actions: each its own inline section, so iOS draws a
+ * separator (and title) between them. Android's menu draws an inline section's
+ * dividers but drops its title, so with `headings` a titled group starts with
+ * its title as a row that can't be picked, which the menu draws greyed.
+ */
+export function shareMenuActions(groups: readonly ShareMenuGroup[], { headings = false }: { headings?: boolean } = {}): MenuAction[] {
 	return groups.filter((group) => group.items.length > 0).map((group, index) => ({
 		id: `group:${index}`,
 		title: group.title ?? "",
 		displayInline: true,
-		subactions: group.items.map((item) => ({
-			id: item.id,
-			title: item.title,
-			...(item.checked ? { state: "on" as const } : {}),
-			...(item.destructive || item.disabled ? { attributes: { ...(item.destructive ? { destructive: true } : {}), ...(item.disabled ? { disabled: true } : {}) } } : {}),
-		})),
+		subactions: [
+			...(headings && group.title ? [{ id: `heading:${index}`, title: group.title, attributes: { disabled: true } }] : []),
+			...group.items.map((item) => ({
+				id: item.id,
+				title: item.title,
+				...(item.checked ? { state: "on" as const } : {}),
+				...(item.destructive || item.disabled ? { attributes: { ...(item.destructive ? { destructive: true } : {}), ...(item.disabled ? { disabled: true } : {}) } } : {}),
+			})),
+		],
 	}));
 }
 

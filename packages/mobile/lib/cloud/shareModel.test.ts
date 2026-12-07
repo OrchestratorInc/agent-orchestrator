@@ -155,6 +155,20 @@ describe("access menus", () => {
 			{ id: "group:1", title: "", displayInline: true, subactions: [{ id: "stop", title: "Remove access", attributes: { destructive: true } }] },
 		]);
 	});
+
+	it("puts a group's title in as a row that can't be picked where the menu draws no section titles", () => {
+		const groups = accessMenuGroups({ role: "editor", modeCap: "standard" });
+		const [, caps] = shareMenuActions(groups, { headings: true });
+		expect(caps?.subactions?.map((item) => [item.id, item.title, item.attributes?.disabled ?? false])).toEqual([
+			["heading:1", "Agent permissions", true],
+			["cap:read-only", "Read only", false],
+			["cap:standard", "Standard", false],
+			["cap:trusted", "Trusted", false],
+		]);
+		// An untitled group gets no heading, and without headings none do.
+		expect(shareMenuActions(groups, { headings: true })[0]?.subactions?.[0]?.id).toBe("role:viewer");
+		expect(shareMenuActions(groups)[1]?.subactions?.[0]?.id).toBe("cap:read-only");
+	});
 });
 
 describe("a link just made", () => {

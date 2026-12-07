@@ -1,7 +1,7 @@
 import { useIsFocused } from "expo-router/react-navigation";
 import { Stack } from "expo-router";
 import { useMemo, useState, type ReactNode } from "react";
-import { Alert, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import {
 	actualLinkCap,
 	DEFAULT_EXPIRY,
@@ -509,13 +509,46 @@ function Row({ leading, title, subtitle, detail, trailing, first = false, dimmed
 				<Text style={styles.rowTitle} numberOfLines={1}>{title}</Text>
 				{subtitle || detail ? (
 					<View style={styles.subtitleLine}>
-						{subtitle ? <Text style={[styles.rowSubtitle, styles.shrink]} numberOfLines={1}>{subtitle}</Text> : null}
+						{subtitle ? <ShrinkingSubtitle text={subtitle} fitted={Boolean(detail)} /> : null}
 						{detail ? <Text style={styles.rowSubtitle} numberOfLines={1}>{subtitle ? ` · ${detail}` : detail}</Text> : null}
 					</View>
 				) : null}
 			</View>
 			{trailing}
 		</View>
+	);
+}
+
+/**
+ * A subtitle that gives way to the detail after it. Android shortens a line a
+ * whole character at a time and adds "…", but the text keeps all the width it
+ * was given, so the unused part showed as a gap before the detail; narrowing
+ * the text only made Android shorten it again. There, with `fitted`, it draws
+ * the shortened line it measured as plain text, which fits without a second
+ * "…" and takes only its own width. A new text or window width starts over.
+ */
+function ShrinkingSubtitle({ text, fitted }: { text: string; fitted: boolean }) {
+	const styles = useThemedStyles(makeStyles);
+	const { width: windowWidth } = useWindowDimensions();
+	const [cut, setCut] = useState<{ text: string; windowWidth: number; shown: string }>();
+	const measure = fitted && Platform.OS === "android";
+	const shown = measure && cut?.text === text && cut.windowWidth === windowWidth ? cut.shown : text;
+	return (
+		<Text
+			style={[styles.rowSubtitle, styles.shrink]}
+			numberOfLines={1}
+			accessibilityLabel={shown === text ? undefined : text}
+			onTextLayout={measure ? (event) => {
+				// Android pads a shortened line with zero-width characters.
+				const drawn = event.nativeEvent.lines[0]?.text.replace(/[\u200B\uFEFF]/g, "");
+				if (!drawn || drawn === shown) return;
+				// The shortened text no longer fits: measure the whole text again.
+				if (shown !== text) setCut(undefined);
+				else if (drawn.endsWith("…")) setCut({ text, windowWidth, shown: drawn });
+			} : undefined}
+		>
+			{shown}
+		</Text>
 	);
 }
 

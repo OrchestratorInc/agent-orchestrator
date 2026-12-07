@@ -47,7 +47,7 @@ export function ShareMenu({ label, groups, onSelect, accessibilityLabel, disable
 	const a11y = { accessibilityRole: "button" as const, accessibilityLabel, accessibilityState: { disabled } };
 	if (disabled) return <View {...a11y} accessible style={[styles.slot, style, styles.disabled]} testID={testID}>{trigger}</View>;
 	return (
-		<MenuView ref={menu} actions={shareMenuActions(groups)} colorScheme={scheme} onPressAction={choose} style={style} testID={testID}>
+		<MenuView ref={menu} actions={shareMenuActions(groups, { headings: Platform.OS === "android" })} colorScheme={scheme} onPressAction={choose} style={style} testID={testID}>
 			{Platform.OS === "android" ? (
 				// The trigger claims the touch on Android, so it ripples and opens the dropdown itself; on iOS the SwiftUI menu takes the tap.
 				<Pressable {...a11y} android_ripple={feedback.android_ripple} onPress={() => menu.current?.show()} style={styles.slot}>
