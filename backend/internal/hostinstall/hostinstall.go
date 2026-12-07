@@ -362,14 +362,8 @@ func appendNew(list []string, item string) []string {
 func Mapped(ctx context.Context) ([]string, error) {
 	switch runtime.GOOS {
 	case "linux":
-		status, err := os.ReadFile("/proc/self/status")
-		if err != nil {
-			return nil, err
-		}
-		for _, line := range strings.Split(string(status), "\n") {
-			if ids, ok := strings.CutPrefix(line, "NSpid:"); ok && len(strings.Fields(ids)) > 1 {
-				return nil, errors.New("this process runs in a nested PID namespace and cannot see every process")
-			}
+		if ns, err := os.Readlink("/proc/self/ns/pid"); err != nil || ns != "pid:[4026531836]" {
+			return nil, errors.New("this process is not in the initial PID namespace and cannot see every process")
 		}
 		dirs, err := os.ReadDir("/proc")
 		if err != nil {

@@ -668,7 +668,7 @@ func TestMappedListsThisProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	files, err := Mapped(context.Background())
-	if err != nil && strings.Contains(err.Error(), "nested PID namespace") {
+	if err != nil && strings.Contains(err.Error(), "initial PID namespace") {
 		t.Skip(err)
 	}
 	if err != nil {
