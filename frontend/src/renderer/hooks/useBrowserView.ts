@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type {
 	BrowserAgentActivityState,
 	BrowserDevToolsPlacement,
+	BrowserRecordingState,
 	BrowserDevToolsState,
 	BrowserFindState,
 	BrowserNavState,
@@ -129,6 +130,9 @@ export type BrowserViewModel = {
 	setDevToolsPlacement: (placement: BrowserDevToolsPlacement) => Promise<void>;
 	agentBrowserActive: boolean;
 	agentBrowserActivity: ObservedBrowserAgentActivity | null;
+	// The agent's tab is being recorded as a GIF (ao browser record).
+	recording: BrowserRecordingState | null;
+	stopRecording: () => Promise<void>;
 	destroy: () => void;
 	annotationMode: boolean;
 	annotationState?: Pick<BrowserAnnotationStatePayload, "count" | "screenshotCount" | "hasDraft">;
@@ -371,6 +375,7 @@ export function useBrowserView({
 	const [closedTabs, setClosedTabs] = useState<ClosedBrowserTab[]>([]);
 	const [agentBrowserActive, setAgentBrowserActive] = useState(false);
 	const [agentBrowserActivity, setAgentBrowserActivity] = useState<ObservedBrowserAgentActivity | null>(null);
+	const [recording, setRecording] = useState<BrowserRecordingState | null>(null);
 	const observedCommandStartsRef = useRef(new Set<string>());
 	const [stateSessionId, setStateSessionId] = useState(sessionId);
 	const slotNodeRef = useRef<HTMLDivElement | null>(null);
@@ -582,6 +587,7 @@ export function useBrowserView({
 		setClosedTabs(closedTabsBySession.get(sessionId) ?? []);
 		setAgentBrowserActive(false);
 		setAgentBrowserActivity(null);
+		setRecording(null);
 		observedCommandStartsRef.current.clear();
 		if (tabNoticeTimerRef.current !== null) {
 			window.clearTimeout(tabNoticeTimerRef.current);
@@ -633,6 +639,12 @@ export function useBrowserView({
 				.getProfile(state.viewId)
 				.then((profile) => {
 					if (!disposed && viewIdRef.current === profile.viewId) setProfileState(profile);
+				})
+				.catch(() => undefined);
+			void window.ao?.browser
+				.getRecording(state.viewId)
+				.then((rec) => {
+					if (!disposed && viewIdRef.current === rec.viewId) setRecording(rec.active ? rec : null);
 				})
 				.catch(() => undefined);
 			void window.ao?.browser
@@ -796,6 +808,13 @@ export function useBrowserView({
 		return window.ao?.browser.onProfileState((state) => {
 			if (state.viewId !== viewIdRef.current) return;
 			setProfileState(state);
+		});
+	}, []);
+
+	useEffect(() => {
+		return window.ao?.browser.onRecording((state) => {
+			if (state.viewId !== viewIdRef.current) return;
+			setRecording(state.active ? state : null);
 		});
 	}, []);
 
@@ -1436,6 +1455,8 @@ export function useBrowserView({
 	const modelProfileState = stateBelongsToSession ? profileState : EMPTY_PROFILE_STATE;
 	const modelAgentBrowserActive = stateBelongsToSession && agentBrowserActive;
 	const modelAgentBrowserActivity = stateBelongsToSession ? agentBrowserActivity : null;
+	const modelRecording = stateBelongsToSession ? recording : null;
+	const stopRecording = useCallback(() => (hasNativeBrowser ? withView((id) => window.ao!.browser.stopRecording(id)) : Promise.resolve()), [hasNativeBrowser, withView]);
 	const goBack = useCallback(() => (hasNativeBrowser ? withView((id) => window.ao!.browser.goBack(id)) : Promise.resolve()), [hasNativeBrowser, withView]);
 	const goForward = useCallback(() => (hasNativeBrowser ? withView((id) => window.ao!.browser.goForward(id)) : Promise.resolve()), [hasNativeBrowser, withView]);
 	const reload = useCallback(() => (hasNativeBrowser ? withView((id) => window.ao!.browser.reload(id)) : Promise.resolve()), [hasNativeBrowser, withView]);
@@ -1480,6 +1501,8 @@ export function useBrowserView({
 			setDevToolsPlacement,
 			agentBrowserActive: modelAgentBrowserActive,
 			agentBrowserActivity: modelAgentBrowserActivity,
+			recording: modelRecording,
+			stopRecording,
 			destroy,
 			annotationMode,
 			annotationState,
@@ -1491,7 +1514,7 @@ export function useBrowserView({
 			modelFindOpenRequest, findInPage, stopFindInPage, modelTabs, modelActiveTabId, modelTabNotice, selectTab,
 			closeTab, muteTab, openTab, openLink, reorderTabs, modelClosedTabs, reopenClosedTab, modelDevtoolsState,
 			modelProfileState, openDevTools, closeDevTools, setDevToolsPlacement, modelAgentBrowserActive,
-			modelAgentBrowserActivity, destroy, annotationMode, annotationState, setAnnotationMode, annotationAction,
+			modelAgentBrowserActivity, modelRecording, stopRecording, destroy, annotationMode, annotationState, setAnnotationMode, annotationAction,
 		],
 	);
 }

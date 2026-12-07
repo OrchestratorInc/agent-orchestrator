@@ -676,6 +676,7 @@ func newBrowserCommand(ctx *commandContext) *cobra.Command {
 		})
 	}
 	cmd.AddCommand(networkCmd)
+	cmd.AddCommand(newBrowserRecordCommand(ctx, &jsonOutput))
 
 	cmd.AddCommand(&cobra.Command{
 		Use:   "frame <ref|main>",
@@ -945,6 +946,9 @@ func writeBrowserResult(cmd *cobra.Command, action string, result map[string]any
 			browserUntrustedText(strings.TrimSuffix(output.String(), "\n")),
 		)
 		return err
+	}
+	if strings.HasPrefix(action, "record-") {
+		return writeBrowserRecordResult(cmd.OutOrStdout(), action, result)
 	}
 	if strings.HasPrefix(action, "network-") {
 		return writeBrowserNetworkResult(cmd, action, result)

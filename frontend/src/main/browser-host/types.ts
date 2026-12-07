@@ -107,6 +107,14 @@ export type BrowserAgentActivityState = {
   commandId?: string;
 };
 
+// The panel's Recording indicator (browser:recording).
+export type BrowserRecordingState = {
+  viewId: string;
+  active: boolean;
+  startedAt?: number;
+  maxSeconds?: number;
+};
+
 export type BrowserRuntimeState = {
 	/** The daemon answered this app's hello with hello-ok. */
 	connected: boolean;
@@ -236,6 +244,7 @@ export type BrowserWebContents = Pick<
   | "insertCSS"
   | "loadURL"
   | "on"
+  | "removeListener"
   | "reload"
   | "removeInsertedCSS"
   | "send"
@@ -575,6 +584,9 @@ export type BrowserSessionEntry = {
   // Stops the agent's tab drawing once its command queue has been idle a while
   // (releaseIdleAgentTabs).
   agentIdleTimer?: ReturnType<typeof setTimeout>;
+  // Set while the agent's tab is being recorded as a GIF: it stays drawing
+  // and unthrottled, as during a command.
+  recording?: { active: boolean; startedAt: number; maxSeconds: number };
   // The never-drawn agent tab being primed (keepAgentTabPainted): a
   // selection during those moments parks it, so it cannot cover the tab the
   // person picked.
@@ -782,7 +794,7 @@ export const DEFAULT_AGENT_IDLE_RELEASE_MS = 15_000;
 // screenshots of it stay fresh. At this size and rate it delivers next to
 // nothing (no frames at all in the spike); it only has to be running.
 export const AGENT_KEEPALIVE_SCREENCAST = {
-  format: "jpeg",
+  format: "jpeg" as const,
   quality: 1,
   maxWidth: 32,
   maxHeight: 32,

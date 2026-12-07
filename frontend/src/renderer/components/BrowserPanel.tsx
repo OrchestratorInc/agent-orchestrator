@@ -47,6 +47,7 @@ import {
 	ChevronDown,
 	ChevronRight,
 	ChevronUp,
+	CircleStop,
 	Copy,
 	Download,
 	Eye,
@@ -467,6 +468,8 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		reopenClosedTab,
 		agentBrowserActive,
 		agentBrowserActivity,
+		recording = null,
+		stopRecording = async () => undefined,
 		devtoolsState = { viewId: "", open: false, activeTabId: "" },
 		profileState = { viewId: "", profileId: null, temporary: true },
 		openDevTools = async () => undefined,
@@ -1434,6 +1437,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 							)}
 					</Button>
 				</BrowserControlTooltip>
+				{recording ? <BrowserRecordingIndicator onStop={() => void stopRecording()} startedAt={recording.startedAt ?? Date.now()} /> : null}
 				{annotationStatusLabel ? (
 					<span className="sr-only" role="status">
 						{annotationStatusLabel}
@@ -1904,6 +1908,33 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		</div>
 	);
 });
+
+// Shown while the agent's tab is recorded as a GIF: a red dot, the elapsed
+// time, and a button that stops it. The agent's ao browser record stop saves it.
+function BrowserRecordingIndicator({ startedAt, onStop }: { startedAt: number; onStop: () => void }) {
+	const { t } = useTranslation();
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+		return () => window.clearInterval(timer);
+	}, []);
+	const elapsed = Math.max(0, Math.floor((now - startedAt) / 1_000));
+	const time = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
+	return (
+		<span className="inline-flex shrink-0 items-center gap-1" data-testid="browser-recording">
+			<span aria-hidden="true" className="size-1.5 rounded-full bg-destructive" />
+			<span className="text-caption tabular-nums text-muted-foreground">{t("browser.recording", { time })}</span>
+			<span className="sr-only" role="status">
+				{t("browser.recordingStarted")}
+			</span>
+			<BrowserControlTooltip label={t("browser.stopRecording")}>
+				<Button aria-label={t("browser.stopRecording")} onClick={onStop} size="icon-xs" type="button" variant="destructive-ghost">
+					<CircleStop aria-hidden="true" className="size-icon-base" />
+				</Button>
+			</BrowserControlTooltip>
+		</span>
+	);
+}
 
 function BrowserControlTooltip({
 	children,

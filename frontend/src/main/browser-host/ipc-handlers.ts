@@ -30,6 +30,7 @@ import type {
   BrowserNavState,
   BrowserNavigateInput,
   BrowserOpenTabInput,
+  BrowserRecordingState,
   BrowserSessionEntry,
   BrowserTabInput,
   BrowserTabsState,
@@ -138,6 +139,8 @@ export type BrowserIpcContext = {
     annotationSession: BrowserAnnotationSession,
   ) => void;
   discardAnnotationFromPage: (event: IpcMainEvent) => void;
+  stopRecording: (viewId: string) => void;
+  pushRecordingState: (session: BrowserSessionEntry) => void;
 };
 
 export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
@@ -178,6 +181,8 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     forwardAnnotationCancel,
     updateAnnotationState,
     discardAnnotationFromPage,
+    stopRecording,
+    pushRecordingState,
   } = ctx;
 
   const handle = <Args extends unknown[], Result>(
@@ -204,6 +209,7 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
     );
     pushDevToolsState(session);
     pushProfileState(session);
+    pushRecordingState(session);
     return session.tabs.size ? pushNavState(options, activeEntry(session)) : emptyNavState(session.viewId);
   });
   on("browser:setBounds", (event, input: BrowserBoundsInput) => {
@@ -295,6 +301,16 @@ export function registerBrowserIpcHandlers(ctx: BrowserIpcContext): void {
       ? invokeNav(viewId, "stop", true)
       : emptyNavState(viewId),
   );
+  // The person stops a recording from the panel; the agent's next
+  // ao browser record stop saves what was recorded.
+  handle("browser:getRecording", (event, viewId: string): BrowserRecordingState => {
+    const session = isRendererOwned(event, viewId) ? entries.get(viewId) : undefined;
+    const state = session?.recording;
+    return state ? { viewId, ...state } : { viewId, active: false };
+  });
+  handle("browser:stopRecording", (event, viewId: string) => {
+    if (isRendererOwned(event, viewId)) stopRecording(viewId);
+  });
   handle("browser:userBrowser", async () => (await options.describeUserBrowser?.()) ?? null);
   // The page comes from the tab itself, never from the renderer.
   handle("browser:openInUserBrowser", async (event, viewId: string): Promise<UserBrowser> => {
