@@ -1,9 +1,9 @@
-import { Column, Host } from "@expo/ui/jetpack-compose";
+import { Column } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { StyleSheet, Text, View } from "react-native";
 import { ACCOUNT_MANAGED_NOTE } from "./environmentView";
 import { FormPasswordField, FormTextField } from "./formFields";
+import { FormHost, FormKeyboardScrollView } from "./formKeyboard";
 import type { Host as PairedHost } from "./hosts";
 import { MachineSymbolPicker } from "./MachineSymbolPicker";
 import type { Theme } from "./theme";
@@ -27,9 +27,9 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 	const barInset = useGlassBarInset();
 	const { draft, saving, failure } = editor;
 	return (
-		<KeyboardAvoidingView behavior="padding" automaticOffset style={styles.screen}>
-			<ScrollView style={styles.scroll} contentContainerStyle={[styles.content, barInset > 0 ? { paddingTop: space.lg + barInset } : null]} keyboardShouldPersistTaps="handled">
-				<Host matchContents={{ vertical: true }} colorScheme={scheme}>
+		<View style={styles.screen}>
+			<FormKeyboardScrollView style={styles.scroll} contentContainerStyle={[styles.content, barInset > 0 ? { paddingTop: space.lg + barInset } : null]} keyboardShouldPersistTaps="handled">
+				<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 					<FormTextField
 						label="Name"
 						value={draft.machineName}
@@ -41,7 +41,7 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 						error={editor.accountManaged ? failure?.message : undefined}
 						testID={`environment-name-${host.id}`}
 					/>
-				</Host>
+				</FormHost>
 				<View style={styles.group}>
 					<Text accessibilityRole="header" style={styles.heading}>Icon</Text>
 					<MachineSymbolPicker
@@ -56,7 +56,7 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 					{editor.accountManaged ? (
 						<Text testID={`environment-account-managed-${host.id}`} style={styles.note}>{ACCOUNT_MANAGED_NOTE}</Text>
 					) : (
-						<Host matchContents={{ vertical: true }} colorScheme={scheme}>
+						<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 							<Column verticalArrangement={{ spacedBy: space.sm }} modifiers={[fillMaxWidth()]}>
 								<FormTextField
 									label="Host"
@@ -88,11 +88,11 @@ export function MachineEditorForm({ host, editor }: MachineEditorFormProps) {
 									testID={`environment-password-${host.id}`}
 								/>
 							</Column>
-						</Host>
+						</FormHost>
 					)}
 				</View>
-			</ScrollView>
-		</KeyboardAvoidingView>
+			</FormKeyboardScrollView>
+		</View>
 	);
 }
 

@@ -3,7 +3,6 @@ import {
 	Column,
 	DropdownMenu,
 	DropdownMenuItem,
-	Host,
 	Icon,
 	IconButton,
 	Shape,
@@ -14,13 +13,14 @@ import {
 } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth, padding, size, testID as testTag } from "@expo/ui/jetpack-compose/modifiers";
 import { useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { repositoryDetail } from "../cloud/newProject";
 import { GroupedRow, GroupedSection } from "../composeGroupedList.android";
 import { SegmentedChoice } from "../files/SegmentedChoice";
 import { FormTextField, FormToggle } from "../formFields";
+import { FormHost, FormKeyboardScrollView } from "../formKeyboard";
+import { useRevealField } from "../formReveal";
 import { InlineBanner } from "../InlineBanner";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
@@ -63,21 +63,21 @@ export function LocalProjectForm({ project, placement }: LocalProjectFormProps) 
 	const insets = useSafeAreaInsets();
 	const browsing = project.browseTarget;
 	const nameBlock = (
-		<Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
+		<FormHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
 			<NameField project={project} />
-		</Host>
+		</FormHost>
 	);
 	const destinationBlock = (
-		<Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
+		<FormHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
 			{browsing === "destination" ? <BrowserSection project={project} target="destination" /> : <DestinationSection project={project} />}
-		</Host>
+		</FormHost>
 	);
 	const setupBlock = (
 		<>
 			{project.setupActions.length ? (
-				<Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
+				<FormHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
 					<SetupSection project={project} />
-				</Host>
+				</FormHost>
 			) : null}
 			{project.remoteNeeded ? (
 				<>
@@ -89,21 +89,21 @@ export function LocalProjectForm({ project, placement }: LocalProjectFormProps) 
 						style={styles.block}
 						testID="new-local-project-remote-mode"
 					/>
-					<Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.blockTight}>
+					<FormHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.blockTight}>
 						<RemoteSection project={project} />
-					</Host>
+					</FormHost>
 				</>
 			) : null}
 		</>
 	);
 	return (
-		<KeyboardAvoidingView behavior="padding" automaticOffset style={styles.screen}>
+		<View style={styles.screen}>
 			{project.error ? (
 				<View style={styles.banner}>
 					<InlineBanner tone="danger" icon="error" title={project.error} accessibilityRole="alert" onDismiss={project.dismissError} />
 				</View>
 			) : null}
-			<ScrollView
+			<FormKeyboardScrollView
 				style={styles.scroll}
 				contentContainerStyle={[styles.content, { paddingBottom: space.xxl + insets.bottom }]}
 				keyboardShouldPersistTaps="handled"
@@ -120,15 +120,15 @@ export function LocalProjectForm({ project, placement }: LocalProjectFormProps) 
 					/>
 				</View>
 				{project.machines.length > 1 ? (
-					<Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
+					<FormHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
 						<MachineSection project={project} />
-					</Host>
+					</FormHost>
 				) : null}
 				{project.source === "folder" ? (
 					<>
-						<Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
+						<FormHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
 							{browsing === "folder" ? <BrowserSection project={project} target="folder" /> : <ChosenFolderSection project={project} />}
-						</Host>
+						</FormHost>
 						{browsing === "folder" ? null : setupBlock}
 						{nameBlock}
 					</>
@@ -140,7 +140,7 @@ export function LocalProjectForm({ project, placement }: LocalProjectFormProps) 
 					</>
 				) : (
 					<>
-						<Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
+						<FormHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
 							<Column modifiers={[fillMaxWidth()]}>
 								<FormTextField
 									label="Repository URL"
@@ -156,19 +156,19 @@ export function LocalProjectForm({ project, placement }: LocalProjectFormProps) 
 								/>
 								<Footnote>{cloneTargetNote(clonePathPreview(project.remoteUrl, displayPath(project.destinationParent, project.home)))}</Footnote>
 							</Column>
-						</Host>
+						</FormHost>
 						{project.github.available ? (
-							<Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
+							<FormHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
 								<GitHubSection project={project} />
-							</Host>
+							</FormHost>
 						) : null}
 						{destinationBlock}
 						{setupBlock}
 						{nameBlock}
 					</>
 				)}
-			</ScrollView>
-		</KeyboardAvoidingView>
+			</FormKeyboardScrollView>
+		</View>
 	);
 }
 
@@ -483,10 +483,12 @@ function FolderFilterField({ project }: { project: NewLocalProject }) {
 	const t = useTheme();
 	const text = useNativeState(project.filter);
 	const change = useNativeTextInput<string>(project.filter, text, project.setFilter);
+	const reveal = useRevealField();
 	return (
 		<TextField
 			value={text}
 			onValueChange={(next) => change(next)}
+			onFocusChanged={reveal ? (focused) => { if (focused) reveal(); } : undefined}
 			singleLine
 			shape={Shape.Pill({})}
 			keyboardOptions={{ capitalization: "none", autoCorrectEnabled: false, imeAction: "search" }}

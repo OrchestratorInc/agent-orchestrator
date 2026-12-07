@@ -3,7 +3,6 @@ import {
 	Column,
 	DropdownMenu,
 	DropdownMenuItem,
-	Host,
 	Icon,
 	IconButton,
 	Shape,
@@ -15,12 +14,13 @@ import {
 import { fillMaxWidth, padding, size, testID as testTag } from "@expo/ui/jetpack-compose/modifiers";
 import { Stack } from "expo-router";
 import { useMemo, useRef, useState, type ComponentProps } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GroupedRow, GroupedSection } from "../composeGroupedList.android";
 import { SegmentedChoice } from "../files/SegmentedChoice";
 import { FormTextField } from "../formFields";
+import { FormHost, FormKeyboardScrollView } from "../formKeyboard";
+import { useRevealField } from "../formReveal";
 import { logoFor } from "../harnessLogoAssets";
 import { InlineBanner } from "../InlineBanner";
 import { PlacementPicker } from "../localProject/PlacementPicker";
@@ -90,14 +90,14 @@ export function NewProjectForm({ project, onConnectAgent, placement }: NewProjec
 	const insets = useSafeAreaInsets();
 	const github = project.source === "github";
 	return (
-		<KeyboardAvoidingView behavior="padding" automaticOffset style={styles.screen}>
+		<View style={styles.screen}>
 			{/* Under the bar rather than in the scroll, so it shows however far the form has scrolled. */}
 			{project.error ? (
 				<View style={styles.banner}>
 					<InlineBanner tone="danger" icon="error" title={project.error} accessibilityRole="alert" onDismiss={project.dismissError} />
 				</View>
 			) : null}
-			<ScrollView
+			<FormKeyboardScrollView
 				style={styles.scroll}
 				contentContainerStyle={[styles.content, { paddingBottom: space.xxl + insets.bottom }]}
 				keyboardShouldPersistTaps="handled"
@@ -114,11 +114,11 @@ export function NewProjectForm({ project, onConnectAgent, placement }: NewProjec
 					/>
 				)}
 				{github ? (
-					<Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
+					<FormHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
 						<RepositorySection project={project} />
-					</Host>
+					</FormHost>
 				) : null}
-				<Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
+				<FormHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
 					<Column modifiers={[fillMaxWidth()]}>
 						<FormTextField
 							label={github ? "Name (optional)" : "Name"}
@@ -131,12 +131,12 @@ export function NewProjectForm({ project, onConnectAgent, placement }: NewProjec
 						/>
 						<Footnote>{nameNote(project.source)}</Footnote>
 					</Column>
-				</Host>
-				<Host matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
+				</FormHost>
+				<FormHost matchContents={{ vertical: true }} colorScheme={scheme} style={styles.block}>
 					<AgentsSection project={project} onConnectAgent={onConnectAgent} />
-				</Host>
-			</ScrollView>
-		</KeyboardAvoidingView>
+				</FormHost>
+			</FormKeyboardScrollView>
+		</View>
 	);
 }
 
@@ -211,10 +211,12 @@ function RepositorySearchField({ project }: { project: NewCloudProject }) {
 	const t = useTheme();
 	const text = useNativeState(project.query);
 	const change = useNativeTextInput<string>(project.query, text, project.setQuery);
+	const reveal = useRevealField();
 	return (
 		<TextField
 			value={text}
 			onValueChange={(next) => change(next)}
+			onFocusChanged={reveal ? (focused) => { if (focused) reveal(); } : undefined}
 			singleLine
 			autoFocus={project.reselecting}
 			shape={Shape.Pill({})}

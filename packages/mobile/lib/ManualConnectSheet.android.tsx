@@ -1,10 +1,10 @@
-import { Column, Host } from "@expo/ui/jetpack-compose";
+import { Column } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
-import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { Linking, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LOCAL_NETWORK_HINT } from "./connectionError";
 import { FormPasswordField, FormTextField, FormTextFieldRow } from "./formFields";
+import { FormHost, FormKeyboardScrollView } from "./formKeyboard";
 import type { Theme } from "./theme";
 import { useThemeState, useThemedStyles } from "./ThemeProvider";
 import { space, type } from "./tokens";
@@ -23,9 +23,9 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 	// page pads itself above the keyboard, as the machine editor does. Connect
 	// follows the last field. The password's Go key connects too.
 	return (
-		<KeyboardAvoidingView behavior="padding" automaticOffset style={styles.screen}>
-			<ScrollView style={styles.form} contentContainerStyle={[SHEET_SCROLL_CONTENT, { paddingTop: space.sm, paddingBottom: space.lg + insets.bottom }]} keyboardShouldPersistTaps="handled">
-				<Host matchContents={{ vertical: true }} colorScheme={scheme}>
+		<View style={styles.screen}>
+			<FormKeyboardScrollView style={styles.form} contentContainerStyle={[SHEET_SCROLL_CONTENT, { paddingTop: space.sm, paddingBottom: space.lg + insets.bottom }]} keyboardShouldPersistTaps="handled">
+				<FormHost matchContents={{ vertical: true }} colorScheme={scheme}>
 					<Column verticalArrangement={{ spacedBy: space.sm }} modifiers={[fillMaxWidth()]}>
 						<FormTextField
 							label="Name"
@@ -74,7 +74,7 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 							testID="manual-connect-password"
 						/>
 					</Column>
-				</Host>
+				</FormHost>
 				<Button
 					title={form.editing ? "Save changes" : "Connect"}
 					icon={form.editing ? "check" : "link"}
@@ -100,8 +100,8 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 						<Button title="Open settings" variant="secondary" icon="settings" onPress={() => void Linking.openSettings()} />
 					</View>
 				) : null}
-			</ScrollView>
-		</KeyboardAvoidingView>
+			</FormKeyboardScrollView>
+		</View>
 	);
 }
 
