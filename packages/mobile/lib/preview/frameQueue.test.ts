@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
-import { FrameQueue } from "./frameQueue";
+import { describe, expect, it, vi } from "vitest";
+import { DECODE_TIMEOUT_MS, FrameQueue } from "./frameQueue";
 
 describe("FrameQueue", () => {
 	it("shows the first frame at once", () => {
@@ -8,6 +8,46 @@ describe("FrameQueue", () => {
 		const queue = new FrameQueue<string>((frame) => shown.push(frame));
 		queue.push("a");
 		expect(shown).toEqual(["a"]);
+	});
+
+	it("moves on by itself when a frame never reports decoded", () => {
+		vi.useFakeTimers();
+		try {
+			const shown: string[] = [];
+			const queue = new FrameQueue<string>((frame) => shown.push(frame));
+			queue.push("a");
+			queue.push("b");
+			// a's image never reports: just before the timeout b still waits.
+			vi.advanceTimersByTime(DECODE_TIMEOUT_MS - 1);
+			expect(shown).toEqual(["a"]);
+			vi.advanceTimersByTime(1);
+			expect(shown).toEqual(["a", "b"]);
+			// With nothing waiting, the queue goes idle and the next frame shows at once.
+			vi.advanceTimersByTime(DECODE_TIMEOUT_MS);
+			queue.push("c");
+			expect(shown).toEqual(["a", "b", "c"]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("doesn't time out a frame that reported decoded, nor one cleared by a reset", () => {
+		vi.useFakeTimers();
+		try {
+			const shown: string[] = [];
+			const queue = new FrameQueue<string>((frame) => shown.push(frame));
+			queue.push("a");
+			queue.decoded();
+			queue.push("b");
+			queue.reset();
+			queue.push("c");
+			queue.push("d");
+			vi.advanceTimersByTime(DECODE_TIMEOUT_MS - 1);
+			// c's own timeout hasn't run out; the earlier frames' timers are gone.
+			expect(shown).toEqual(["a", "b", "c"]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("frame queue holds latest only", () => {
