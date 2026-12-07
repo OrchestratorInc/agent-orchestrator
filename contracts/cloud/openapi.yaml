@@ -6941,9 +6941,10 @@ paths:
         "404":
           description: >-
             Browser profiles are off on this deployment, the session has no
-            person to own one (BROWSER_PROFILE_NO_OWNER), or the session is
-            temporary (BROWSER_PROFILE_TEMPORARY): the worker then uses a
-            temporary profile.
+            person to own one (BROWSER_PROFILE_NO_OWNER), the session is
+            temporary (BROWSER_PROFILE_TEMPORARY), or its project's agents can
+            use sudo (BROWSER_PROFILE_SUDO): the worker then uses a temporary
+            profile.
           content:
             application/json:
               schema:
@@ -7015,8 +7016,9 @@ paths:
         "404":
           description: >-
             Browser profiles are off, the session has no owner
-            (BROWSER_PROFILE_NO_OWNER), or the session is temporary
-            (BROWSER_PROFILE_TEMPORARY): nothing is saved.
+            (BROWSER_PROFILE_NO_OWNER), the session is temporary
+            (BROWSER_PROFILE_TEMPORARY), or its project's agents can use sudo
+            (BROWSER_PROFILE_SUDO): nothing is saved.
           content:
             application/json:
               schema:
@@ -7080,8 +7082,9 @@ paths:
         "404":
           description: >-
             Browser profiles are off, the session has no owner
-            (BROWSER_PROFILE_NO_OWNER), or the session is temporary
-            (BROWSER_PROFILE_TEMPORARY): no key is created or returned.
+            (BROWSER_PROFILE_NO_OWNER), the session is temporary
+            (BROWSER_PROFILE_TEMPORARY), or its project's agents can use sudo
+            (BROWSER_PROFILE_SUDO): no key is created or returned.
           content:
             application/json:
               schema:
@@ -11055,7 +11058,11 @@ components:
         saves nothing. The control plane enforces temporary itself: the
         worker's browser-profile snapshot, key and save routes answer a
         temporary session with 404 BROWSER_PROFILE_TEMPORARY, so it can
-        neither load nor write the person's profile. Omitted follows the project's browserTemporary, else
+        neither load nor write the person's profile. A project whose agents
+        can use sudo (agentsCanUseSudo, as read when the worker launches)
+        never gets saved sign-ins, persistent or not: the control plane
+        treats every session there as temporary, and the same routes answer
+        it with 404 BROWSER_PROFILE_SUDO. Omitted follows the project's browserTemporary, else
         persistent. Send only to a control plane whose CurrentAccount reports
         browserProfiles.
     CloudBrowserProfileStatus:
@@ -11626,8 +11633,9 @@ components:
       type: boolean
       description: >-
         The project's agents may run commands as root with sudo. Defaults to
-        off. Saved logins are turned off in a sandbox where agents can use
-        sudo. Read when a session's worker launches, so a change applies to
+        off. Saved logins, and saved Cloud browser sign-ins
+        (SessionBrowserProfile, persistent or not), are turned off in a
+        sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to
         sessions started after it; a running session keeps what it started
         with. Only the project's creator or an organization owner or admin may
         change it (Project.canEditSandbox); anyone else gets 403
