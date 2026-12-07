@@ -332,6 +332,23 @@ describe("findPageFiles following what the page's files use", () => {
 		]);
 	});
 
+	it("resolves a framed page's bare imports through its own import map, and keeps each integrity a tag asks for", async () => {
+		const frames: Record<string, string> = {
+			"site/embed/chart.html": `<script type="importmap">{"imports":{"charts":"https://esm.sh/charts@2"}}</script><script type="module">import "charts";</script>`,
+		};
+		const page = `<script type="importmap">{"imports":{"charts":"https://esm.sh/charts@1"}}</script><iframe src="embed/chart.html"></iframe>
+<script src="https://unpkg.com/a.js" integrity="sha384-A"></script><script src="https://unpkg.com/a.js" integrity="sha384-B"></script>`;
+		const found = await findPageFiles("site/index.html", page, async (relative) => {
+			if (!(relative in frames)) throw new CloudShareError("file_missing", "gone");
+			return { relativePath: relative, size: frames[relative].length };
+		}, async (file) => ({ text: frames[file.relativePath] }));
+		expect(found.external.filter((used) => used.url.startsWith("https://esm.sh/"))).toEqual([
+			expect.objectContaining({ written: "https://esm.sh/charts@2", url: "https://esm.sh/charts@2", in: "site/embed/chart.html", document: "site/embed/chart.html" }),
+		]);
+		expect(found.importMaps.get("site/embed/chart.html")).toEqual([{ key: "charts", value: "https://esm.sh/charts@2" }]);
+		expect(found.external.filter((used) => used.url === "https://unpkg.com/a.js").map((used) => used.integrity)).toEqual(["sha384-A", "sha384-B"]);
+	});
+
 	it("reads only the page without a way to read its files", async () => {
 		const { files } = await findPageFiles("site/index.html", html, resolve);
 		expect(files.map((file) => file.path)).toEqual(["js/app.mjs", "css/site.css", "embed/chart.html", "about.html"]);

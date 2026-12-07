@@ -718,6 +718,8 @@ export interface PageFilesFound<T = ResolvedShareFile> {
 	outside: Array<{ referencedPath: string; relativePath: string }>;
 	/** What the page and the files it includes load from other sites, in the order found. */
 	external: PageExternalReference[];
+	/** Each page's import map, the page's own and any framed page's read, by its path in the session's artifacts. */
+	importMaps: Map<string, PageImportMapEntry[]>;
 }
 
 /** A file the page, or a file it includes, loads from another site. */
@@ -737,6 +739,8 @@ export interface PageExternalReference {
 	integrity?: string;
 	/** Loaded through a prefix entry of the import map, whose value (written) names a folder. */
 	importPrefix?: true;
+	/** The page or framed page it is loaded in, whose import map a library's bare imports go through. */
+	document?: string;
 }
 
 /**
@@ -823,7 +827,10 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	// What is loaded from other sites, each once per file that writes it.
 	const external: PageExternalReference[] = [];
 	const externalSeen = new Set<string>();
-	const importMap = pageImportMap(html);
+	// Each page's import map: a module resolves its bare imports through the map of the page it runs in.
+	const importMaps = new Map<string, PageImportMapEntry[]>();
+	const pageMap = pageImportMap(html);
+	if (pageMap) importMaps.set(pageRelativePath, pageMap);
 	// The highest folder each served path is reached through (climbedFolder).
 	const climbs = new Map<string, string>();
 
@@ -833,21 +840,25 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		for (const { url, svgUse, from, integrity, bare } of referencesIn(scanned)) {
 			const named = from === pageRelativePath ? url : `${fromFolder(folder, from)} → ${url}`;
 			// Another site's file, or one the import map maps a bare import to: copied into the link, if it can be.
-			const mapped = bare ? (importMap ? resolveImport(importMap, url) : undefined) : undefined;
+			const importMap = bare ? importMaps.get(scanned.documentServed) : undefined;
+			const mapped = importMap ? resolveImport(importMap, url) : undefined;
 			const target = mapped ? externalURL(mapped.url) : bare ? undefined : externalURL(url);
 			if (bare && !target) continue;
 			if (target) {
 				const written = mapped ? mapped.value : url;
-				const key = `${scanned.served}\0${written}\0${target}`;
+				// Each integrity a tag asks for is its own use: each is checked against the copy.
+				const key = `${scanned.served}\0${written}\0${target}\0${integrity ?? ""}`;
 				if (!externalSeen.has(key)) {
 					externalSeen.add(key);
 					external.push({
 						written,
 						url: target,
-						in: mapped ? pageRelativePath : scanned.served,
+						// An import map's value is written in the page whose map it is.
+						in: mapped ? scanned.documentServed : scanned.served,
 						reference: named,
 						...(integrity ? { integrity } : {}),
 						...(mapped?.prefix ? { importPrefix: true as const } : {}),
+						document: scanned.documentServed,
 					});
 				}
 				continue;
@@ -914,7 +925,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const scannedServed = new Set<string>([pageRelativePath]);
 	// What each file names, by its path in the session's artifacts and how it
 	// is read, so it is read once however many paths serve it.
-	const readFiles = new Map<string, { references: PageReference[]; fingerprint?: string } | null>();
+	const readFiles = new Map<string, { references: PageReference[]; fingerprint?: string; importMap?: PageImportMapEntry[] } | null>();
 	// Reads running, and a wake-up for those waiting on the room they hold.
 	let reading = 0;
 	let wake: () => void = () => undefined;
@@ -981,7 +992,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 				const got = await read(entry.file, want);
 				if (got === null) return;
 				used = Math.min(Buffer.byteLength(got.text), want);
-				readFiles.set(entry.key, { references: referencesOf(entry.kind, got.text), ...(got.fingerprint === undefined ? {} : { fingerprint: got.fingerprint }) });
+				const importMap = entry.kind === "html" ? pageImportMap(got.text) : undefined;
+				readFiles.set(entry.key, { references: referencesOf(entry.kind, got.text), ...(got.fingerprint === undefined ? {} : { fingerprint: got.fingerprint }), ...(importMap ? { importMap } : {}) });
 			} catch (error) {
 				// One gone or refused since it was looked up is still listed as it resolved; only what it uses is not found.
 				if (!(error instanceof CloudShareError && error.code in FILE_ERRORS)) throw error;
@@ -1000,6 +1012,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			// A script's fetch() paths resolve from the page that loads it; a page's from itself.
 			const documentServed = entry.kind === "html" ? served : entry.lookup.documentServed;
 			if (entry.kind === "js") scripts.set(served, { references, documents: new Set([documentServed]) });
+			if (got.importMap) importMaps.set(served, got.importMap);
 			return [{ served, documentServed, kind: entry.kind, references }];
 		});
 		// A script read for one page runs in every page that loads it, so its
@@ -1084,5 +1097,5 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		files.push({ path: at, referencedPath: relative, file, ...(scannedFingerprint === undefined ? {} : { scannedFingerprint }) });
 		if (!inFolder(relative) || !inFolder(file.relativePath)) outside.push({ referencedPath: relative, relativePath: file.relativePath });
 	}
-	return { files, skipped, outside, external, ...(entryPath === undefined ? {} : { entryPath }) };
+	return { files, skipped, outside, external, importMaps, ...(entryPath === undefined ? {} : { entryPath }) };
 }

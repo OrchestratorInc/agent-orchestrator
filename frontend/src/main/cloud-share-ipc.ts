@@ -70,7 +70,7 @@ import {
 } from "./cloud-share";
 import { type ShareLinkRecordStore, artifactRecordKey, shareAccess, shareRecordKey } from "./cloud-share-links";
 import { includePageLibraries, libraryURL, type LibraryFetch } from "./cloud-share-libraries";
-import { BATCHED_PAGE_FILE_LIMITS, collectPageFiles, findPageFiles, isSharePage, LISTED_PAGE_FILE_LIMITS, MAX_PAGE_FILES, pageImportMap, type PageExternalReference, type PageFilesOptions, type PageFileSkip } from "./cloud-share-page-files";
+import { BATCHED_PAGE_FILE_LIMITS, collectPageFiles, findPageFiles, isSharePage, LISTED_PAGE_FILE_LIMITS, MAX_PAGE_FILES, pageImportMap, type PageExternalReference, type PageFilesOptions, type PageImportMapEntry, type PageFileSkip } from "./cloud-share-page-files";
 
 /** Filesystem errors that say a file is no longer there to open, or is no longer a plain file. */
 const SOURCE_GONE_CODES = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
@@ -202,7 +202,7 @@ interface PageFilesTaken<F = PageFileSnapshot> {
  * removal once published.
  */
 async function copyPageLibraries(
-	page: { relativePath: string; html: string; snapshot: ShareSnapshot; external: PageExternalReference[] },
+	page: { relativePath: string; html: string; snapshot: ShareSnapshot; external: PageExternalReference[]; importMaps?: Map<string, PageImportMapEntry[]> },
 	pageFiles: PageFilesTaken,
 	features: () => Promise<SharePageFeatures>,
 	options: { snapshotDir: string; fetcher?: LibraryFetch; signal?: AbortSignal; made: ShareSnapshot[] },
@@ -211,9 +211,13 @@ async function copyPageLibraries(
 	const external = page.external.filter((used) => included.has(used.in));
 	if (external.length === 0) return { page: page.snapshot, bytes: 0 };
 	const importMap = pageImportMap(page.html);
+	// One list takes at most MAX_PAGE_FILES, the page's own files first; batches take any number.
+	const batches = (await features()).batches;
 	const libraries = await includePageLibraries({
 		external,
 		...(importMap ? { importMap } : {}),
+		...(page.importMaps ? { importMaps: page.importMaps } : {}),
+		...(batches ? {} : { maxCopies: Math.max(0, MAX_PAGE_FILES - pageFiles.files.length) }),
 		page: { relativePath: page.relativePath, served: pageFiles.entryPath ?? "", snapshot: page.snapshot },
 		files: pageFiles.files.map((used) => ({ ...used, referencedPath: pageFiles.referenced.get(used.path) ?? used.path })),
 		takesCopies: async () => (await features()).libraries,
@@ -892,7 +896,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				// The upload sends the snapshots as they downloaded, which may differ from the listed sizes.
 				const downloadedBytes = pageFiles.files.reduce((sum, used) => sum + used.snapshot.size, 0);
 				// What it loads from CDNs is copied in, and it and its files rewritten to load the copies.
-				const libraries = await copyPageLibraries({ relativePath: pageBase, html, snapshot: taken, external: found.external }, pageFiles, features, {
+				const libraries = await copyPageLibraries({ relativePath: pageBase, html, snapshot: taken, external: found.external, importMaps: found.importMaps }, pageFiles, features, {
 					snapshotDir: deps.snapshotDir(), ...(deps.fetchLibrary ? { fetcher: deps.fetchLibrary } : {}), signal: controller.signal, made: fileSnapshots,
 				});
 				if (controller.signal.aborted) return { status: "cancelled" };
@@ -1170,7 +1174,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				const outside = found.outside.filter((used) => copiedPaths.has(used.referencedPath));
 				pageFiles = { files, skipped, fingerprints, referenced, outside, ...(found.entryPath ? { entryPath: found.entryPath } : {}) };
 				// What it loads from CDNs is copied in, and it and its files rewritten to load the copies.
-				const libraries = await copyPageLibraries({ relativePath: resolved.relativePath, html: html ?? "", snapshot: taken, external: found.external }, pageFiles, features, {
+				const libraries = await copyPageLibraries({ relativePath: resolved.relativePath, html: html ?? "", snapshot: taken, external: found.external, importMaps: found.importMaps }, pageFiles, features, {
 					snapshotDir: deps.snapshotDir(), ...(deps.fetchLibrary ? { fetcher: deps.fetchLibrary } : {}), signal: controller.signal, made: fileSnapshots,
 				});
 				if (controller.signal.aborted) return { status: "cancelled" };

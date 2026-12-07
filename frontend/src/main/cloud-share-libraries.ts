@@ -29,7 +29,9 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import zlib from "node:zlib";
 import type { CloudSharePageFileSkipReason } from "../shared/cloud-share";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { CloudShareError, ensureSnapshotRoom, type PageFileSnapshot, type ShareSnapshot } from "./cloud-share";
+import { isLocalAddress } from "./render-check-proxy";
 import { type PageExternalReference, type PageFileSkip, type PageImportMapEntry, resolveImport, scriptReferences, stylesheetReferences } from "./cloud-share-page-files";
 
 /** The CDNs whose files a page may have copied: exact hosts, https only. */
@@ -62,6 +64,9 @@ export const MAX_LIBRARY_BYTES = 25 << 20;
 export const MAX_PAGE_LIBRARY_BYTES = 100 << 20;
 /** The most files one page has copied. */
 export const MAX_PAGE_LIBRARIES = 1000;
+
+/** The longest URL a copy names as where it came from (ArtifactShareFileUploadInput.sourceUrl). */
+const MAX_SOURCE_URL = 2048;
 /** How many files download at once. */
 export const LIBRARY_FETCHES = 6;
 /** How long one file's download may take, its redirects included. */
@@ -207,9 +212,22 @@ function libraryFolder(url: URL): string | null {
 	return `${LIBRARY_FOLDER}/${url.hostname}/${folders.map((segment) => `${segment}/`).join("")}`;
 }
 
-/** A segment of a URL path, escaped; "@" and "+", common in package versions, are kept as they are. */
+/**
+ * A segment of a URL path, escaped; "@" and "+", common in package versions,
+ * are kept as they are. Parentheses and quotes are escaped too, since a
+ * stylesheet's unquoted url() or a quoted attribute would end at them.
+ */
 function encodeSegment(segment: string): string {
-	return encodeURIComponent(segment).replace(/%40/g, "@").replace(/%2B/gi, "+");
+	return encodeURIComponent(segment)
+		.replace(/%40/g, "@")
+		.replace(/%2B/gi, "+")
+		.replace(/[()'*!]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+/** The fragment a URL is written with ("#x", or ""), which its copy's URL keeps: it is not part of what is downloaded. */
+function fragmentOf(written: string): string {
+	const at = written.indexOf("#");
+	return at === -1 ? "" : written.slice(at);
 }
 
 /**
@@ -255,10 +273,15 @@ function rewriteScript(js: string, replacements: Map<string, string>): string {
 }
 
 /** In a tag's attributes: a value, or a srcset candidate or url() in one, that is exactly the URL, as written or with & as &amp;. */
-function rewriteTag(tag: string, replacements: Map<string, string>, dropIntegrity: Set<string>): string {
+function rewriteTag(tag: string, replacements: Map<string, string>, dropIntegrity: Set<string>, verify?: Map<string, Buffer>): string {
 	let out = tag;
 	let replaced = false;
+	const integrity = /\sintegrity\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+	const asked = integrity ? (integrity[1] ?? integrity[2] ?? integrity[3] ?? "") : undefined;
 	for (const [from, to] of replacements) {
+		// A tag whose integrity the copy does not match keeps loading the original, which its browser checks.
+		const bytes = verify?.get(from);
+		if (asked !== undefined && bytes && !matchesIntegrity(bytes, asked)) continue;
 		for (const written of new Set([from, from.replace(/&/g, "&amp;")])) {
 			const pattern = new RegExp(String.raw`(?<=[\s="',(])${escapeRegExp(written)}(?=[\s"',)>]|\/>)`, "g");
 			const next = out.replace(pattern, () => to);
@@ -278,9 +301,11 @@ const HTML_PARTS = /<!--[\s\S]*?-->|<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\
  * what it maps to, where the file loads it: a tag's attributes, an inline
  * script's or import map's strings, a stylesheet's url() and @import, a
  * script's strings. A page's text and comments are left as they are.
- * dropIntegrity names the URLs whose tags lose their integrity attribute.
+ * dropIntegrity names the URLs whose tags lose their integrity attribute;
+ * verify, the original bytes of each URL's copy: a tag whose integrity they
+ * do not match is left loading the original.
  */
-export function rewriteReferences(text: string, kind: "html" | "css" | "js", replacements: Map<string, string>, dropIntegrity: Set<string> = new Set()): string {
+export function rewriteReferences(text: string, kind: "html" | "css" | "js", replacements: Map<string, string>, dropIntegrity: Set<string> = new Set(), verify?: Map<string, Buffer>): string {
 	if (replacements.size === 0) return text;
 	if (kind === "css") return rewriteStylesheet(text, replacements);
 	if (kind === "js") return rewriteScript(text, replacements);
@@ -288,42 +313,23 @@ export function rewriteReferences(text: string, kind: "html" | "css" | "js", rep
 		if (whole.startsWith("<!--")) return whole;
 		if (script !== undefined) {
 			const open = `<script${scriptAttrs ?? ""}>`;
-			return rewriteTag(open, replacements, dropIntegrity) + rewriteScript(script, replacements) + whole.slice(open.length + script.length);
+			return rewriteTag(open, replacements, dropIntegrity, verify) + rewriteScript(script, replacements) + whole.slice(open.length + script.length);
 		}
 		if (style !== undefined) {
 			const open = `<style${styleAttrs ?? ""}>`;
 			return open + rewriteStylesheet(style, replacements) + whole.slice(open.length + style.length);
 		}
-		return rewriteTag(whole, replacements, dropIntegrity);
+		return rewriteTag(whole, replacements, dropIntegrity, verify);
 	});
 }
 
-/** Whether an address is on the public internet: not this computer, a private or reserved network. */
+/**
+ * Whether an address is on the public internet: not this computer (any of its
+ * interfaces' addresses), a private or reserved network, in any IPv6 spelling
+ * (isLocalAddress, the render check's own rule).
+ */
 export function isPublicAddress(address: string): boolean {
-	const version = net.isIP(address);
-	if (version === 4) {
-		const [a, b, c] = address.split(".").map(Number);
-		if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
-		if (a === 100 && b >= 64 && b <= 127) return false;
-		if (a === 169 && b === 254) return false;
-		if (a === 172 && b >= 16 && b <= 31) return false;
-		if (a === 192 && b === 168) return false;
-		if (a === 192 && b === 0 && (c === 0 || c === 2)) return false;
-		if (a === 198 && (b === 18 || b === 19)) return false;
-		if (a === 198 && b === 51 && c === 100) return false;
-		if (a === 203 && b === 0 && c === 113) return false;
-		return true;
-	}
-	if (version === 6) {
-		const lower = address.toLowerCase();
-		const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
-		if (mapped) return isPublicAddress(mapped[1]);
-		if (lower.startsWith("::") || lower.startsWith("64:ff9b:") || lower.startsWith("2001:db8:")) return false;
-		const first = Number.parseInt(lower.split(":")[0], 16);
-		if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xff00) === 0xff00) return false;
-		return true;
-	}
-	return false;
+	return net.isIP(address.split("%", 1)[0]) !== 0 && !isLocalAddress(address);
 }
 
 /** A DNS lookup that refuses a host any of whose addresses is not public (isPublicAddress). */
@@ -332,8 +338,7 @@ function publicLookup(hostname: string, options: dns.LookupOptions, callback: (e
 		if (error) return callback(error, "", 4);
 		const list = addresses as LookupAddress[];
 		if (list.length === 0 || list.some((entry) => !isPublicAddress(entry.address))) {
-			const refused: NodeJS.ErrnoException = new Error(`${hostname} does not resolve to a public address.`);
-			refused.code = "ENOTFOUND";
+			const refused: NodeJS.ErrnoException = new AoError("ENOTFOUND", `${hostname} does not resolve to a public address.`);
 			return callback(refused, "", 4);
 		}
 		if (options.all) return callback(null, list);
@@ -374,7 +379,7 @@ export const fetchLibraryOverNetwork: LibraryFetch = (url, init) =>
 			else if (encoding === "br") body = response.pipe(zlib.createBrotliDecompress());
 			else if (encoding !== "" && encoding !== "identity") {
 				response.destroy();
-				reject(new Error(`Unsupported content encoding ${encoding}.`));
+				reject(new AoError("LIBRARY_CONTENT_ENCODING", `Unsupported content encoding ${encoding}.`));
 				return;
 			}
 			if (body !== response) {
@@ -478,6 +483,10 @@ export interface PageLibrariesInput {
 	external: PageExternalReference[];
 	/** The page's import map, through which its modules' and libraries' bare imports load. */
 	importMap?: PageImportMapEntry[];
+	/** Each framed page's import map, by its path in the session's artifacts (PageFilesFound.importMaps). */
+	importMaps?: Map<string, PageImportMapEntry[]>;
+	/** The most copies the link takes besides the page's files: one list's room, when it takes no batches. */
+	maxCopies?: number;
 	/** The page, its snapshot, and where the link serves it: its entry path, or "" at the root. */
 	page: LibraryContainer;
 	/** The files the page includes, by their paths in the session's artifacts. */
@@ -509,7 +518,10 @@ export interface PageLibraries {
 interface Wanted {
 	url: URL;
 	reference: string;
-	integrity?: string;
+	/** The page it is loaded in, whose import map its bare imports go through. */
+	document?: string;
+	/** Loaded through a prefix entry of an import map: its copy goes where the prefix's folder mirrors it. */
+	mirrored?: true;
 }
 
 /** A library copied: where the link serves it, the URL it came from, and what it loads that was copied too. */
@@ -521,6 +533,8 @@ interface Copy {
 	loads: Array<{ written: string; href: string }>;
 	/** Rewritten to load other copies: its bytes are no longer the ones an integrity attribute names. */
 	changed: boolean;
+	/** The URLs of copies its bare imports load through an import map. */
+	imports: string[];
 }
 
 /**
@@ -545,7 +559,7 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 		const url = libraryURL(used.url);
 		if (url === undefined) continue;
 		if (url === "host") leave(used.reference, "library_host");
-		else wanted.push({ url, reference: used.reference, ...(used.integrity ? { integrity: used.integrity } : {}) });
+		else wanted.push({ url, reference: used.reference, ...(used.document ? { document: used.document } : {}), ...(used.importPrefix ? { mirrored: true as const } : {}) });
 	}
 	if (wanted.length === 0) return { ...unchanged, skipped };
 	if (!(await input.takesCopies())) {
@@ -558,7 +572,8 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 	const failed = new Map<string, CloudSharePageFileSkipReason>();
 	const byFinal = new Map<string, Copy>();
 	const usedPaths = new Map<string, string>();
-	const integrities = new Map<string, string>();
+	// A page's own import map, or a framed page's.
+	const mapOf = (document?: string) => document === undefined || document === input.page.relativePath ? input.importMap : input.importMaps?.get(document);
 	let attempted = 0;
 	let total = 0;
 	let wave = wanted;
@@ -570,7 +585,6 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 		const items = wave.filter((each) => {
 			if (queued.has(each.url.href)) return false;
 			queued.add(each.url.href);
-			if (each.integrity && !integrities.has(each.url.href)) integrities.set(each.url.href, each.integrity);
 			return true;
 		});
 		let index = 0;
@@ -589,16 +603,21 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 					leave(item.reference, got.skip);
 					continue;
 				}
-				const integrity = integrities.get(item.url.href);
-				if (integrity && !matchesIntegrity(got.bytes, integrity)) {
-					failed.set(item.url.href, "library_integrity");
-					leave(item.reference, "library_integrity");
-					continue;
-				}
-				// Two URLs that redirect to one file share its copy.
-				const same = byFinal.get(got.url.href);
+				// Two URLs that redirect to one file share its copy, unless an import map's folder must hold it.
+				const same = item.mirrored ? undefined : byFinal.get(got.url.href);
 				if (same) {
 					copies.set(item.url.href, same);
+					continue;
+				}
+				// The link takes no longer source URL; the page keeps loading it from the CDN.
+				if (got.url.href.length > MAX_SOURCE_URL) {
+					failed.set(item.url.href, "library_unreachable");
+					leave(item.reference, "library_unreachable");
+					continue;
+				}
+				if (input.maxCopies !== undefined && byFinal.size >= input.maxCopies) {
+					failed.set(item.url.href, "library_limit");
+					leave(item.reference, "library_limit");
 					continue;
 				}
 				if (total + got.bytes.length > MAX_PAGE_LIBRARY_BYTES) {
@@ -607,11 +626,13 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 					continue;
 				}
 				total += got.bytes.length;
-				let at = libraryPath(got.url, got.extension);
+				// One an import map's prefix loads goes at the path the prefix's folder gives it, as
+				// requested; where it redirected to only changes the relative URLs it loads, which are rewritten.
+				let at = libraryPath(item.mirrored ? item.url : got.url, got.extension);
 				// Another URL already has this path: this one goes at its hash.
 				if (usedPaths.has(at) && usedPaths.get(at) !== got.url.href) at = `${LIBRARY_FOLDER}/${got.url.hostname}/~${digest(got.url.href)}${got.extension}`;
 				usedPaths.set(at, got.url.href);
-				const copy: Copy = { path: at, url: got.url, bytes: got.bytes, loads: [], changed: false };
+				const copy: Copy = { path: at, url: got.url, bytes: got.bytes, loads: [], changed: false, imports: [] };
 				copies.set(item.url.href, copy);
 				byFinal.set(got.url.href, copy);
 				// What a stylesheet or module loads in turn, from its URL after redirects.
@@ -622,15 +643,17 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 				for (const reference of references) {
 					const named = `${got.url.href} → ${reference.url}`;
 					if (reference.bare) {
-						const through = input.importMap ? resolveImport(input.importMap, reference.url) : undefined;
+						const importMap = mapOf(item.document);
+						const through = importMap ? resolveImport(importMap, reference.url) : undefined;
 						const target = through ? libraryURL(through.url) : undefined;
 						if (!through || target === undefined) continue;
 						if (target === "host") {
 							leave(named, "library_host");
 							continue;
 						}
-						mapped.push({ written: through.value, url: target.href, in: input.page.relativePath, reference: named, ...(through.prefix ? { importPrefix: true as const } : {}) });
-						next.push({ url: target, reference: named });
+						mapped.push({ written: through.value, url: target.href, in: item.document ?? input.page.relativePath, reference: named, ...(through.prefix ? { importPrefix: true as const } : {}) });
+						copy.imports.push(target.href);
+						next.push({ url: target, reference: named, ...(item.document ? { document: item.document } : {}), ...(through.prefix ? { mirrored: true as const } : {}) });
 						continue;
 					}
 					const target = libraryURL(reference.url, got.url.href);
@@ -640,7 +663,7 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 						continue;
 					}
 					copy.loads.push({ written: reference.url, href: target.href });
-					next.push({ url: target, reference: named });
+					next.push({ url: target, reference: named, ...(item.document ? { document: item.document } : {}) });
 				}
 			}
 		};
@@ -662,18 +685,43 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 	};
 	await ensureSnapshotRoom(input.snapshotDir, total);
 
+	// The copies uploaded: those a use loads, its integrity, if any, matching
+	// the bytes downloaded, and what they load in turn. A use whose integrity
+	// does not match keeps loading the original, which its browser checks.
+	const all = [...input.external, ...mapped];
+	const usable = new Set<Copy>();
+	const reachable: Copy[] = [];
+	const reach = (copy: Copy | undefined) => {
+		if (!copy || usable.has(copy)) return;
+		usable.add(copy);
+		reachable.push(copy);
+	};
+	for (const used of input.external) {
+		const url = libraryURL(used.url);
+		if (!(url instanceof URL)) continue;
+		const copy = copies.get(url.href);
+		if (copy && used.integrity && !matchesIntegrity(copy.bytes, used.integrity)) leave(used.reference, "library_integrity");
+		else reach(copy);
+	}
+	while (reachable.length > 0) {
+		const copy = reachable.pop() as Copy;
+		for (const load of copy.loads) reach(copies.get(load.href));
+		for (const href of copy.imports) reach(copies.get(href));
+	}
+	if (usable.size === 0) return { ...unchanged, skipped };
+
 	try {
 		// Each copy, rewritten where what it loads went to a path it does not already name.
 		const uploaded: PageFileSnapshot[] = [];
 		const written = new Set<Copy>();
 		for (const copy of copies.values()) {
-			if (written.has(copy)) continue;
+			if (written.has(copy) || !usable.has(copy)) continue;
 			written.add(copy);
 			const replacements = new Map<string, string>();
 			for (const load of copy.loads) {
 				const target = copies.get(load.href);
-				if (!target) continue;
-				const relative = linkRelativeURL(copy.path, target.path);
+				if (!target || !usable.has(target)) continue;
+				const relative = linkRelativeURL(copy.path, target.path) + fragmentOf(load.written);
 				if (relative !== load.written) replacements.set(load.written, relative);
 			}
 			const kind = scannedAs(path.posix.extname(copy.path).toLowerCase());
@@ -691,7 +739,6 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 		}
 
 		// The page and its files, each rewritten to load the copies.
-		const all = [...input.external, ...mapped];
 		const fileContainers: LibraryContainer[] = input.files.map((used) => ({ relativePath: used.referencedPath, served: used.path, snapshot: used.snapshot }));
 		// By container: one file served at two paths names the copies by two relative URLs.
 		const rewritten = new Map<LibraryContainer, ShareSnapshot>();
@@ -701,6 +748,7 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 			if (uses.length === 0 || !kind) continue;
 			const replacements = new Map<string, string>();
 			const dropIntegrity = new Set<string>();
+			const verify = new Map<string, Buffer>();
 			for (const used of uses) {
 				const url = libraryURL(used.url);
 				if (!(url instanceof URL)) continue;
@@ -708,17 +756,19 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 					// A prefix entry of the import map names a folder: its copies mirror it.
 					const prefix = libraryURL(used.written);
 					const folder = prefix instanceof URL ? libraryFolder(prefix) : null;
-					if (folder && copies.has(url.href)) replacements.set(used.written, linkRelativeURL(container.served, folder));
+					const copy = copies.get(url.href);
+					if (folder && copy && usable.has(copy)) replacements.set(used.written, linkRelativeURL(container.served, folder));
 					continue;
 				}
 				const copy = copies.get(url.href);
-				if (!copy) continue;
-				replacements.set(used.written, linkRelativeURL(container.served, copy.path));
-				if (used.integrity && copy.changed) dropIntegrity.add(used.written);
+				if (!copy || !usable.has(copy)) continue;
+				replacements.set(used.written, linkRelativeURL(container.served, copy.path) + fragmentOf(used.written));
+				verify.set(used.written, copy.bytes);
+				if (copy.changed) dropIntegrity.add(used.written);
 			}
 			if (replacements.size === 0) continue;
 			const original = await fs.readFile(container.snapshot.path, "utf8");
-			const text = rewriteReferences(original, kind, replacements, dropIntegrity);
+			const text = rewriteReferences(original, kind, replacements, dropIntegrity, verify);
 			if (text === original) continue;
 			rewritten.set(container, await write(Buffer.from(text, "utf8"), container.snapshot.fingerprint));
 		}

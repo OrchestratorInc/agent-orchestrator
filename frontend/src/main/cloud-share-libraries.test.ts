@@ -72,6 +72,10 @@ describe("linkRelativeURL", () => {
 		expect(linkRelativeURL("site/pages/index.html", "~lib/unpkg.com/a.js")).toBe("../../~lib/unpkg.com/a.js");
 		expect(linkRelativeURL("~lib/fonts.googleapis.com/css2~1.css", "~lib/fonts.gstatic.com/s/inter/a.woff2")).toBe("../fonts.gstatic.com/s/inter/a.woff2");
 	});
+
+	it("escapes what would end an unquoted url() or a quoted attribute, keeping @ and +", () => {
+		expect(linkRelativeURL("", `~lib/unpkg.com/a@1+b/font(demo)'s "x".woff2`)).toBe("./~lib/unpkg.com/a@1+b/font%28demo%29%27s%20%22x%22.woff2");
+	});
 });
 
 describe("rewriteReferences", () => {
@@ -96,7 +100,7 @@ describe("rewriteReferences", () => {
 
 describe("isPublicAddress", () => {
 	it("refuses this computer, private and reserved networks", () => {
-		for (const address of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "fc00::1", "fe80::1", "::ffff:127.0.0.1"]) {
+		for (const address of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "0.0.0.0", "100.64.0.1", "::1", "fc00::1", "fe80::1", "::ffff:127.0.0.1", "0:0:0:0:0:ffff:7f00:1", "::ffff:7f00:1", "0:0:0:0:0:0:0:1", "FE80::1%eth0", "not-an-address"]) {
 			expect(isPublicAddress(address), address).toBe(false);
 		}
 		expect(isPublicAddress("151.101.1.1")).toBe(true);
@@ -137,7 +141,7 @@ describe("includePageLibraries", () => {
 		return { fetcher, asked };
 	};
 
-	const publish = async (html: string, served: Record<string, Served>, options: { takesCopies?: boolean; entryPath?: string } = {}) => {
+	const publish = async (html: string, served: Record<string, Served>, options: { takesCopies?: boolean; entryPath?: string; maxCopies?: number } = {}) => {
 		const page = await snapshotOf("page.html", html);
 		const found = await findPageFiles("site/index.html", html, async (relative) => { throw new Error(`unexpected lookup ${relative}`); });
 		const { fetcher, asked } = fetcherOf(served);
@@ -150,6 +154,7 @@ describe("includePageLibraries", () => {
 			takesCopies: async () => options.takesCopies ?? true,
 			snapshotDir: dir,
 			fetcher,
+			...(options.maxCopies === undefined ? {} : { maxCopies: options.maxCopies }),
 		});
 		const text = await fs.readFile(result.page.path, "utf8");
 		const files = await Promise.all(result.files.map(async (file) => ({ ...file, text: await fs.readFile(file.snapshot.path, "utf8") })));
@@ -288,5 +293,71 @@ describe("includePageLibraries", () => {
 		});
 		expect(files.map((file) => file.path)).toEqual(["~lib/unpkg.com/a@1.0.0/a.js"]);
 		expect(text).toBe(`<script src="./~lib/unpkg.com/a@1.0.0/a.js"></script><script src="./~lib/unpkg.com/a@1.0.0/a.js"></script>`);
+	});
+
+	it("checks each tag's integrity on its own: a changed copy loads where it matches, the original where it does not", async () => {
+		const css = `@font-face { src: url(https://fonts.gstatic.com/a.woff2) }`;
+		const sri = `sha256-${createHash("sha256").update(css).digest("base64")}`;
+		const html = `<link rel="stylesheet" href="https://cdnjs.cloudflare.com/x/a.css" integrity="${sri}"><link rel="stylesheet" href="https://cdnjs.cloudflare.com/x/a.css" integrity="sha256-AAAA">`;
+		const { result, text } = await publish(html, {
+			"https://cdnjs.cloudflare.com/x/a.css": { type: "text/css", body: css },
+			"https://fonts.gstatic.com/a.woff2": { type: "font/woff2", body: "w" },
+		});
+		expect(text).toBe(`<link rel="stylesheet" href="./~lib/cdnjs.cloudflare.com/x/a.css"><link rel="stylesheet" href="https://cdnjs.cloudflare.com/x/a.css" integrity="sha256-AAAA">`);
+		expect(result.skipped).toEqual([{ reference: "https://cdnjs.cloudflare.com/x/a.css", reason: "library_integrity" }]);
+	});
+
+	it("uploads no copy only uses whose integrity does not match load", async () => {
+		const { result, text } = await publish(`<script src="https://unpkg.com/a@1/a.js" integrity="sha384-AAAA"></script>`, {
+			"https://unpkg.com/a@1/a.js": { type: "text/javascript", body: "tampered" },
+		});
+		expect(text).toBe(`<script src="https://unpkg.com/a@1/a.js" integrity="sha384-AAAA"></script>`);
+		expect(result.files).toEqual([]);
+		expect(result.copied).toBeUndefined();
+	});
+
+	it("keeps each use's fragment on its copy's URL, in the page and in a copied stylesheet", async () => {
+		const { text, files } = await publish(`<img src="https://unpkg.com/i@1/icons.svg#dark"><link rel="stylesheet" href="https://unpkg.com/i@1/a.css">`, {
+			"https://unpkg.com/i@1/icons.svg": { type: "image/svg+xml", body: "<svg/>" },
+			"https://unpkg.com/i@1/a.css": { type: "text/css", body: `a { background: url(https://unpkg.com/i@1/icons.svg#light) }` },
+		});
+		expect(text).toContain(`<img src="./~lib/unpkg.com/i@1/icons.svg#dark">`);
+		expect(files.find((file) => file.path.endsWith("a.css"))?.text).toBe(`a { background: url(./icons.svg#light) }`);
+	});
+
+	it("leaves a library whose URL after redirects is longer than the link takes", async () => {
+		const long = `/a@1/${"x".repeat(2100)}.js`;
+		const { result, text } = await publish(`<script src="https://unpkg.com/a@1"></script>`, {
+			"https://unpkg.com/a@1": { status: 302, location: long },
+			[`https://unpkg.com${long}`]: { type: "text/javascript", body: "a" },
+		});
+		expect(text).toBe(`<script src="https://unpkg.com/a@1"></script>`);
+		expect(result.skipped).toEqual([{ reference: "https://unpkg.com/a@1", reason: "library_unreachable" }]);
+	});
+
+	it("copies at most maxCopies files and says what it left", async () => {
+		const { result, text } = await publish(`<script src="https://unpkg.com/a@1/a.js"></script><script src="https://unpkg.com/b@1/b.js"></script>`, {
+			"https://unpkg.com/a@1/a.js": { type: "text/javascript", body: "a" },
+			"https://unpkg.com/b@1/b.js": { type: "text/javascript", body: "b" },
+		}, { maxCopies: 1 });
+		expect(result.files).toHaveLength(1);
+		expect(result.skipped).toEqual([{ reference: expect.stringMatching(/^https:\/\/unpkg\.com\/[ab]@1\/[ab]\.js$/), reason: "library_limit" }]);
+		expect(text.match(/\.\/~lib\//g)).toHaveLength(1);
+	});
+
+	it("keeps an import map prefix's copy under the folder it mirrors, though it redirected elsewhere", async () => {
+		const html = `<script type="importmap">{"imports":{"lib/":"https://esm.sh/lib@1/"}}</script>
+<script type="module">import { a } from "lib/a.js";</script>`;
+		const { text, files } = await publish(html, {
+			"https://esm.sh/lib@1/a.js": { status: 302, location: "/lib@1.2.3/a.js" },
+			"https://esm.sh/lib@1.2.3/a.js": { type: "application/javascript", body: `export { b as a } from "./b.js";` },
+			"https://esm.sh/lib@1.2.3/b.js": { type: "application/javascript", body: "export const b = 1;" },
+		});
+		expect(text).toContain(`"lib/":"./~lib/esm.sh/lib@1/"`);
+		const a = files.find((file) => file.sourceUrl === "https://esm.sh/lib@1.2.3/a.js");
+		expect(a?.path).toBe("~lib/esm.sh/lib@1/a.js");
+		// What it loads relative to where it redirected still leads to that copy.
+		expect(a?.text).toBe(`export { b as a } from "../lib@1.2.3/b.js";`);
+		expect(files.map((file) => file.path)).toContain("~lib/esm.sh/lib@1.2.3/b.js");
 	});
 });
