@@ -465,8 +465,11 @@ export function createCloudClient(options: CloudClientOptions) {
 		// ---- Switching between Chat and Terminal UI
 		getInterfaceTransition: (orgId: string, sessionId: string) =>
 			json<CloudInterfaceTransitionStatus>("GET", `${session(orgId, sessionId)}/interface-transition`),
-		/** `model` and `reasoningEffort` start a Chat session's Terminal UI on what its chat had chosen (Chat to terminal only). */
-		startInterfaceTransition: (orgId: string, sessionId: string, input: { targetMode: "chat" | "tui"; policy: "drain" | "interrupt"; model?: string; reasoningEffort?: string }, idempotencyKey = options.newKey()) =>
+		/**
+		 * `model` and `reasoningEffort` start a Chat session's Terminal UI on what its chat had chosen (Chat to terminal only),
+		 * or the agent `targetHarness` names: that switches the session's agent, in `targetMode` (which may be its current one).
+		 */
+		startInterfaceTransition: (orgId: string, sessionId: string, input: { targetMode: "chat" | "tui"; policy: "drain" | "interrupt"; model?: string; reasoningEffort?: string; targetHarness?: string }, idempotencyKey = options.newKey()) =>
 			json<{ transition: CloudInterfaceTransition }>("POST", `${session(orgId, sessionId)}/interface-transition`, { body: input, idempotencyKey }),
 		cancelInterfaceTransition: (orgId: string, sessionId: string) =>
 			json<{ ok: boolean }>("DELETE", `${session(orgId, sessionId)}/interface-transition`),
