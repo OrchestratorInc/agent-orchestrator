@@ -64,6 +64,7 @@ func (c *commandContext) selfInstall(cmd *cobra.Command, bundle, sha string, all
 		SHA256:         sha,
 		AllowDowngrade: allowDowngrade,
 		DaemonExe:      st.ExecutablePath,
+		DaemonHidden:   !st.pidVisible && (st.ExecutablePath != "" || st.State == stateUnhealthy),
 		Now:            time.Now,
 		Pid:            os.Getpid(),
 		Run:            runPreflight,

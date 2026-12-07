@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -145,8 +146,11 @@ func TestInstallChecksSHA256(t *testing.T) {
 	if _, err := Install(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "SHA-256") {
 		t.Fatalf("err = %v", err)
 	}
-	if _, err := os.Stat(Root(home)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a refused package created %s", Root(home))
+	if entries, _ := os.ReadDir(filepath.Join(Root(home), "releases")); len(entries) != 0 {
+		t.Fatalf("a refused package left %v", entries)
+	}
+	if _, err := os.Lstat(filepath.Join(Root(home), "current")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a refused package became current")
 	}
 	data, _ := os.ReadFile(file)
 	sum := sha256.Sum256(data)
@@ -246,16 +250,47 @@ func TestInstallRefusesIncompleteOrBrokenPackage(t *testing.T) {
 	if _, err := Install(context.Background(), options(t, t.TempDir(), bundle(t, entry{name: js, typ: tar.TypeReg, mode: 0o644}), installTime)); err != nil {
 		t.Fatal(err)
 	}
-	opts = options(t, t.TempDir(), bundle(t), installTime)
-	run := opts.Run
-	opts.Run = func(ctx context.Context, name string, args ...string) (string, error) {
-		if strings.HasSuffix(name, "ao-chat-host") {
-			return "", &exec.ExitError{}
+	for code, ok := range map[int]bool{2: true, 3: false} {
+		exitErr := exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+		opts = options(t, t.TempDir(), bundle(t), installTime)
+		run := opts.Run
+		opts.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+			if strings.HasSuffix(name, "ao-chat-host") {
+				return "", exitErr
+			}
+			return run(ctx, name, args...)
 		}
-		return run(ctx, name, args...)
+		if _, err := Install(context.Background(), opts); (err == nil) != ok {
+			t.Fatalf("chat host exit %d: err = %v", code, err)
+		}
 	}
-	if _, err := Install(context.Background(), opts); err != nil {
-		t.Fatalf("a chat host that runs and prints its usage was refused: %v", err)
+}
+
+func TestInstallRestoresCurrentWhenRecordFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores folder permissions")
+	}
+	home := t.TempDir()
+	old := release(t, home, "20261201000000-1")
+	if err := os.Symlink(old, filepath.Join(Root(home), "current")); err != nil {
+		t.Fatal(err)
+	}
+	opts := options(t, home, bundle(t), installTime)
+	if err := os.MkdirAll(opts.BinDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(home, ".ao"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(home, ".ao"), 0o755) })
+	if _, err := Install(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "record the install") {
+		t.Fatalf("err = %v", err)
+	}
+	if current, _ := os.Readlink(filepath.Join(Root(home), "current")); current != old {
+		t.Fatalf("current = %q, want %q", current, old)
+	}
+	if names := remaining(t, home); !slices.Equal(names, []string{"20261201000000-1"}) {
+		t.Fatalf("releases = %v", names)
 	}
 }
 
@@ -352,6 +387,7 @@ func TestInstallPrunesOnlyUnusedReleases(t *testing.T) {
 	names := []string{"20261201000000-1", "20261202000000-1", "20261203000000-1", "20261204000000-1", "20261205000000-1"}
 	for name, tc := range map[string]struct {
 		mapped func(home string) ([]string, error)
+		hidden bool
 		keep   []string
 	}{
 		"nothing runs from a release": {
@@ -372,6 +408,11 @@ func TestInstallPrunesOnlyUnusedReleases(t *testing.T) {
 			mapped: func(string) ([]string, error) { return nil, errors.New("no lsof") },
 			keep:   names,
 		},
+		"the daemon is hidden from the scan": {
+			mapped: func(string) ([]string, error) { return nil, nil },
+			hidden: true,
+			keep:   names,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
@@ -383,6 +424,7 @@ func TestInstallPrunesOnlyUnusedReleases(t *testing.T) {
 			}
 			opts := options(t, home, bundle(t), installTime)
 			opts.Mapped = func(context.Context) ([]string, error) { return tc.mapped(home) }
+			opts.DaemonHidden = tc.hidden
 			res, err := Install(context.Background(), opts)
 			if err != nil {
 				t.Fatal(err)
@@ -391,7 +433,7 @@ func TestInstallPrunesOnlyUnusedReleases(t *testing.T) {
 			if got := remaining(t, home); !slices.Equal(got, want) {
 				t.Fatalf("releases = %v, want %v", got, want)
 			}
-			if res.PruneSkipped != (name == "the scan fails") {
+			if res.PruneSkipped != slices.Equal(tc.keep, names) {
 				t.Fatalf("PruneSkipped = %v", res.PruneSkipped)
 			}
 		})
@@ -465,7 +507,7 @@ func TestInstallPointsLauncherAtAppWhenAppOwnsAO(t *testing.T) {
 	if res.AppAO != ao || res.Version != "2.0.0" || res.Release != "" {
 		t.Fatalf("result = %+v", res)
 	}
-	if _, err := os.Stat(Root(home)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(Root(home), "releases")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("installed a second copy next to the app")
 	}
 	if script, _ := os.ReadFile(res.Launcher); string(script) != launcherScript(ao) {
@@ -545,7 +587,7 @@ func TestAdoptKeepsReleasesAServiceOrLauncherUses(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(plist, []byte("<string>"+filepath.Join(Root(home), "current", "resources", "daemon", "ao")+"</string>"), 0o644); err != nil {
+	if err := os.WriteFile(plist, []byte("<string>"+filepath.Join(Root(home), "run-daemon.sh")+"</string>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Adopt(context.Background(), home, appAO(t), "2.0.0", func(context.Context) ([]string, error) { return nil, nil }); err != nil {

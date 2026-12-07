@@ -64,10 +64,13 @@ type Options struct {
 	AllowDowngrade bool
 	// DaemonExe is the running daemon's executable, if a daemon runs.
 	DaemonExe string
-	Now       func() time.Time
-	Pid       int
-	Run       func(ctx context.Context, name string, args ...string) (string, error)
-	Mapped    func(ctx context.Context) ([]string, error)
+	// DaemonHidden means a daemon answers whose process is not visible
+	// here, so the process scan cannot see what it uses.
+	DaemonHidden bool
+	Now          func() time.Time
+	Pid          int
+	Run          func(ctx context.Context, name string, args ...string) (string, error)
+	Mapped       func(ctx context.Context) ([]string, error)
 }
 
 // Result reports what an install did.
@@ -133,16 +136,16 @@ func writeRecord(home string, rec Record) error {
 // Install installs opts.Bundle and switches the host to it, unless the app
 // owns the ao command: then it only points the launcher at the app's ao.
 func Install(ctx context.Context, opts Options) (Result, error) {
-	if opts.SHA256 != "" {
-		if err := checkSHA256(opts.Bundle, opts.SHA256); err != nil {
-			return Result{}, err
-		}
+	root := Root(opts.Home)
+	lock, err := lockHost(ctx, root)
+	if err != nil {
+		return Result{}, err
 	}
+	defer lock.Release()
 	rec, err := ReadRecord(opts.Home)
 	if err != nil {
 		return Result{}, err
 	}
-	root := Root(opts.Home)
 	releases := filepath.Join(root, "releases")
 	currentLink := filepath.Join(root, "current")
 	appOwned := rec.Owner == OwnerApp && executable(rec.AO)
@@ -154,11 +157,6 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 		if err := os.MkdirAll(releases, 0o755); err != nil {
 			return Result{}, err
 		}
-		lock, err := lockHost(ctx, root)
-		if err != nil {
-			return Result{}, err
-		}
-		defer lock.Release()
 		stageIn = releases
 	}
 	stage, err := os.MkdirTemp(stageIn, ".stage-")
@@ -171,7 +169,7 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 			_ = os.RemoveAll(stage)
 		}
 	}()
-	if err := unpack(opts.Bundle, stage); err != nil {
+	if err := unpackChecked(opts.Bundle, opts.SHA256, stage); err != nil {
 		return Result{}, err
 	}
 	version, err := preflight(ctx, filepath.Join(stage, "resources"), opts.Run)
@@ -204,15 +202,18 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 		_ = os.RemoveAll(release)
 		return Result{}, err
 	}
-	ao := filepath.Join(currentLink, "resources", "daemon", "ao")
-	result := Result{Version: version, Release: release}
-	launcher, written, err := writeLauncher(opts.BinDir, ao, root)
-	if err != nil {
+	rollback := func(err error) (Result, error) {
 		restoreErr := restoreLink(currentLink, previousText)
 		if restoreErr == nil {
 			_ = os.RemoveAll(release)
 		}
-		return Result{}, errors.Join(fmt.Errorf("write %s: %w", launcher, err), restoreErr)
+		return Result{}, errors.Join(err, restoreErr)
+	}
+	ao := filepath.Join(currentLink, "resources", "daemon", "ao")
+	result := Result{Version: version, Release: release}
+	launcher, written, err := writeLauncher(opts.BinDir, ao, root)
+	if err != nil {
+		return rollback(fmt.Errorf("write %s: %w", launcher, err))
 	}
 	launchers := rec.Launchers
 	if written {
@@ -222,9 +223,13 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 		result.LauncherSkipped = launcher
 	}
 	if err := writeRecord(opts.Home, Record{Owner: OwnerHost, AO: ao, Version: version, Launchers: launchers}); err != nil {
-		return Result{}, err
+		return rollback(fmt.Errorf("record the install in %s: %w", RecordPath(opts.Home), err))
 	}
 	result.RestartDaemon = opts.DaemonExe != "" && (within(root, opts.DaemonExe) || within(realRoot, opts.DaemonExe))
+	if opts.DaemonHidden {
+		result.PruneSkipped = true
+		return result, nil
+	}
 	result.Removed, err = prune(ctx, opts.Home, map[string]bool{name: true, previous: true}, name, opts.Mapped)
 	result.PruneSkipped = err != nil
 	return result, nil
@@ -271,12 +276,13 @@ func Adopt(ctx context.Context, home, exe, version string, mapped func(context.C
 	if rec.Owner == OwnerApp && rec.AO == exe && rec.Version == version && !hostInstalled {
 		return Result{}, nil
 	}
-	if hostInstalled {
-		lock, err := lockHost(ctx, root)
-		if err != nil {
-			return Result{}, err
-		}
-		defer lock.Release()
+	lock, err := lockHost(ctx, root)
+	if err != nil {
+		return Result{}, err
+	}
+	defer lock.Release()
+	if rec, err = ReadRecord(home); err != nil {
+		return Result{}, err
 	}
 	var launchers []string
 	var errs []error
@@ -401,29 +407,28 @@ func prune(ctx context.Context, home string, keep map[string]bool, newest string
 	return removed, nil
 }
 
-func checkSHA256(file, want string) error {
-	f, err := os.Open(file)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return err
-	}
-	if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, strings.TrimSpace(want)) {
-		return fmt.Errorf("%s has SHA-256 %s, not %s", file, got, want)
-	}
-	return nil
-}
-
-func unpack(bundle, dest string) error {
+func unpackChecked(bundle, want, dest string) error {
 	f, err := os.Open(bundle)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	gz, err := gzip.NewReader(f)
+	h := sha256.New()
+	in := io.TeeReader(f, h)
+	if err := unpack(in, bundle, dest); err != nil {
+		return err
+	}
+	if _, err := io.Copy(io.Discard, in); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); want != "" && !strings.EqualFold(got, strings.TrimSpace(want)) {
+		return fmt.Errorf("%s has SHA-256 %s, not %s", bundle, got, want)
+	}
+	return nil
+}
+
+func unpack(r io.Reader, bundle, dest string) error {
+	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return fmt.Errorf("%s is not a .tar.gz: %w", bundle, err)
 	}
@@ -544,7 +549,7 @@ func preflight(ctx context.Context, resources string, run func(context.Context, 
 	var exitErr *exec.ExitError
 	for _, check := range [][]string{{"acp-runtime/node/bin/node", "--version"}, {"tmux/bin/tmux", "-V"}, {"daemon/ao-mcp"}, {"daemon/ao-chat-host"}} {
 		_, err := run(ctx, filepath.Join(resources, check[0]), check[1:]...)
-		if err != nil && !(check[0] == "daemon/ao-chat-host" && errors.As(err, &exitErr)) {
+		if err != nil && !(check[0] == "daemon/ao-chat-host" && errors.As(err, &exitErr) && exitErr.ExitCode() == 2) {
 			return "", fmt.Errorf("the packaged %s does not run on this machine: %w", check[0], err)
 		}
 	}
@@ -628,7 +633,7 @@ func serviceReleases(home, root string, names []string, current string) []string
 				pinned = append(pinned, name)
 			}
 		}
-		if strings.Contains(string(data), filepath.Join(root, "current")+"/") {
+		if strings.Contains(string(data), root+string(filepath.Separator)) {
 			pinned = append(pinned, current)
 		}
 	}
