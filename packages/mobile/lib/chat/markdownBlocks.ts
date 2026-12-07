@@ -349,7 +349,7 @@ function nestingDepth(list: { indents: number[]; numbers: Array<number | undefin
  * as paragraphs do, and its lists keep one line per item.
  */
 function quoteText(value: string, relativeImages: boolean): string {
-	return parseBlocks(value, { relativeImages }).map((block) => {
+	return parseBlocksUncached(value, relativeImages).map((block) => {
 		switch (block.kind) {
 			case "list": return block.items.map((item) => `${"  ".repeat(item.depth)}${item.checked !== undefined ? (item.checked ? "☑ " : "☐ ") : item.number !== undefined ? `${item.number}. ` : "• "}${item.text}`).join("\n");
 			case "table": return [block.headers, ...block.rows].map((row) => row.join(" · ")).join("\n");

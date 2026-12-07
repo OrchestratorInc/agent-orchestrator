@@ -432,6 +432,27 @@ function SessionFileContent() {
 		showToast(`Copied ${label.toLowerCase()}.`);
 	}, [chosen, label, showToast]);
 
+	const renderDiffRow = useCallback(({ item, index }: { item: DisplayRow; index: number }) => item.type === "fold" ? (
+		<FoldRow hidden={item.hidden} section={item.section} expandable={item.expandable} onExpand={() => expand(item.id)} />
+	) : item.type === "comment" ? (
+		commentById.get(item.commentId) ? <InlineComment comment={commentById.get(item.commentId)!} digits={digits} onRemove={review.remove} /> : null
+	) : (
+		<DiffLine
+			row={item.row}
+			index={index}
+			language={language}
+			wrap={wrap}
+			digits={digits}
+			selected={index >= selectionStart && index <= selectionEnd}
+			cited={index === citedIndex && !selection}
+			edge={index === selectionStart && index === selectionEnd ? "both" : index === selectionStart ? "start" : index === selectionEnd ? "end" : undefined}
+			commented={commented.has(item.row.kind === "del" ? `old:${item.row.oldNo}` : `new:${item.row.newNo}`)}
+			selectionActive={Boolean(selection)}
+			onSelect={onSelect}
+			onExtend={onExtend}
+		/>
+	), [citedIndex, commentById, commented, digits, expand, language, onExtend, onSelect, review.remove, selection, selectionEnd, selectionStart, wrap]);
+
 	if (!hostMatches) return <View style={styles.center}><EmptyState icon="monitor" title="This file belongs to another machine" message="Open it from that machine's session." action={<Button title="Open board" icon="workers" onPress={() => router.dismissTo("/")} />} /></View>;
 	// A cold start (a deep link, a notification) lands before the saved pairing
 	// loads; that is not "offline" yet.
@@ -491,26 +512,6 @@ function SessionFileContent() {
 	) : null;
 	const composing = Boolean(selection && chosen.length && !drag.dragging);
 	const stepperClearance = stepper ? FLOATING_TOOLBAR_CLEARANCE : 0;
-	const renderDiffRow = useCallback(({ item, index }: { item: DisplayRow; index: number }) => item.type === "fold" ? (
-		<FoldRow hidden={item.hidden} section={item.section} expandable={item.expandable} onExpand={() => expand(item.id)} />
-	) : item.type === "comment" ? (
-		commentById.get(item.commentId) ? <InlineComment comment={commentById.get(item.commentId)!} digits={digits} onRemove={review.remove} /> : null
-	) : (
-		<DiffLine
-			row={item.row}
-			index={index}
-			language={language}
-			wrap={wrap}
-			digits={digits}
-			selected={index >= selectionStart && index <= selectionEnd}
-			cited={index === citedIndex && !selection}
-			edge={index === selectionStart && index === selectionEnd ? "both" : index === selectionStart ? "start" : index === selectionEnd ? "end" : undefined}
-			commented={commented.has(item.row.kind === "del" ? `old:${item.row.oldNo}` : `new:${item.row.newNo}`)}
-			selectionActive={Boolean(selection)}
-			onSelect={onSelect}
-			onExtend={onExtend}
-		/>
-	), [citedIndex, commentById, commented, digits, expand, language, onExtend, onSelect, review.remove, selection, selectionEnd, selectionStart, wrap]);
 
 	let body: React.ReactNode;
 	if (loading && !detail) {
