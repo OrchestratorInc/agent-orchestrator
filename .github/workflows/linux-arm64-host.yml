@@ -131,9 +131,9 @@ jobs:
       - name: Test install.sh with this package
         working-directory: ${{ github.workspace }}
         run: bash scripts/install.test.sh frontend/dist-host/ao-host-linux-arm64.tar.gz
-      # glibc 2.34, the package's floor. PR runs only: a slow mirror must not hold up a release.
+      # glibc 2.34, the package's floor. PR and nightly runs only: a slow mirror must not hold up a stable release.
       - name: Install on Amazon Linux 2023
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || contains(inputs.version, '-nightly.')
         working-directory: ${{ github.workspace }}
         run: |
           script="$(cat <<'SH'
