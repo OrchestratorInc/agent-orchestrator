@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -462,3 +463,41 @@ func (d *retryBudgetDelivery) Submit(context.Context, domain.SessionID, string, 
 	return d.err
 }
 func (*retryBudgetDelivery) Interrupt(context.Context, domain.SessionID) error { return nil }
+
+// Postponing a recipient's reports moves them later without claiming them:
+// batch ids and attempt counts stay, so reports that arrive while a target is
+// unavailable still join one batch.
+func TestReportStorePostponeLeavesBatchAndAttempts(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	sess, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for i, at := range []time.Time{now, now.Add(time.Hour)} {
+		if _, err := s.CreateReport(ctx, domain.ReportRecord{
+			ID: fmt.Sprintf("rpt_wait_%d", i), SessionID: sess.ID, Recipient: "project:ao", Message: "checkpoint",
+			CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: at, RepeatCount: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := s.PostponePendingReports(ctx, "project:ao", now.Add(time.Minute), "no orchestrator"); err != nil || n != 2 {
+		t.Fatalf("postponed %d, err %v; want 2", n, err)
+	}
+	for id, want := range map[string]time.Time{"rpt_wait_0": now.Add(time.Minute), "rpt_wait_1": now.Add(time.Hour)} {
+		got, ok, err := s.GetReport(ctx, id)
+		if err != nil || !ok {
+			t.Fatalf("%s: ok=%v err=%v", id, ok, err)
+		}
+		if !got.AvailableAt.Equal(want) || got.DeliveryBatchID != "" || got.DeliveryAttempts != 0 || got.DeliveryState != domain.ReportPending || got.LastError != "no orchestrator" {
+			t.Fatalf("%s = %+v, want pending at %v with no batch or attempt", id, got, want)
+		}
+	}
+	oldest, ok, err := s.OldestPendingReport(ctx, "project:ao")
+	if err != nil || !ok || oldest.ID != "rpt_wait_0" {
+		t.Fatalf("oldest = %+v ok=%v err=%v", oldest, ok, err)
+	}
+}

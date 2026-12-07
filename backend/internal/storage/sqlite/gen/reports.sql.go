@@ -430,6 +430,39 @@ func (q *Queries) FailReportBatch(ctx context.Context, arg FailReportBatchParams
 	return items, nil
 }
 
+const getOldestPendingReportByRecipient = `-- name: GetOldestPendingReportByRecipient :one
+SELECT id, session_id, recipient, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts FROM reports
+WHERE recipient = ? AND delivery_state = 'pending'
+ORDER BY created_at, id
+LIMIT 1
+`
+
+func (q *Queries) GetOldestPendingReportByRecipient(ctx context.Context, recipient string) (Report, error) {
+	row := q.db.QueryRowContext(ctx, getOldestPendingReportByRecipient, recipient)
+	var i Report
+	err := row.Scan(
+		&i.ID,
+		&i.SessionID,
+		&i.Recipient,
+		&i.State,
+		&i.Note,
+		&i.Message,
+		&i.CreatedAt,
+		&i.DeliveryState,
+		&i.AvailableAt,
+		&i.SettlementDeadline,
+		&i.RepeatCount,
+		&i.ClaimToken,
+		&i.ClaimedAt,
+		&i.DeliveryAttempts,
+		&i.AcknowledgedAt,
+		&i.LastError,
+		&i.DeliveryBatchID,
+		&i.UnacknowledgedAttempts,
+	)
+	return i, err
+}
+
 const getReport = `-- name: GetReport :one
 SELECT id, session_id, recipient, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts FROM reports WHERE id = ?
 `
@@ -867,6 +900,26 @@ func (q *Queries) ListReportsBySession(ctx context.Context, sessionID string) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const postponePendingReportsByRecipient = `-- name: PostponePendingReportsByRecipient :execrows
+UPDATE reports
+SET available_at = max(available_at, ?1), last_error = ?2
+WHERE recipient = ?3 AND delivery_state = 'pending'
+`
+
+type PostponePendingReportsByRecipientParams struct {
+	AvailableAt interface{}
+	LastError   string
+	Recipient   string
+}
+
+func (q *Queries) PostponePendingReportsByRecipient(ctx context.Context, arg PostponePendingReportsByRecipientParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, postponePendingReportsByRecipient, arg.AvailableAt, arg.LastError, arg.Recipient)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const putReportInterrupt = `-- name: PutReportInterrupt :exec

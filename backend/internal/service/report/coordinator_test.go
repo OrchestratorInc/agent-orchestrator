@@ -1093,6 +1093,33 @@ func (s *coordinatorStore) DeferReportBatch(ctx context.Context, project domain.
 	}
 	return count, nil
 }
+func (s *coordinatorStore) OldestPendingReport(_ context.Context, recipient domain.ReportRecipient) (domain.ReportRecord, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var oldest domain.ReportRecord
+	found := false
+	for _, rec := range s.reports {
+		if rec.Recipient == recipient && rec.DeliveryState == domain.ReportPending && (!found || rec.CreatedAt.Before(oldest.CreatedAt)) {
+			oldest, found = rec, true
+		}
+	}
+	return oldest, found, nil
+}
+func (s *coordinatorStore) PostponePendingReports(_ context.Context, recipient domain.ReportRecipient, at time.Time, reason string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	count := 0
+	for i := range s.reports {
+		if s.reports[i].Recipient == recipient && s.reports[i].DeliveryState == domain.ReportPending {
+			if s.reports[i].AvailableAt.Before(at) {
+				s.reports[i].AvailableAt = at
+			}
+			s.reports[i].LastError = reason
+			count++
+		}
+	}
+	return count, nil
+}
 func (s *coordinatorStore) AcquireReportInterrupt(_ context.Context, worker domain.SessionID, at time.Time, window time.Duration) (bool, time.Time, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1175,4 +1202,41 @@ func TestCoordinatorProjectReportsOutliveExpiryWithoutOrchestrator(t *testing.T)
 	if got := delivery.submitted(); len(got) != 1 || got[0].target != "orch" {
 		t.Fatalf("submissions = %#v, want the report delivered to the new orchestrator", got)
 	}
+}
+
+// Reports that pile up while a project has no orchestrator reach it as one
+// batch, with no delivery attempt counted for the wait.
+func TestCoordinatorWaitingForOrchestratorKeepsOneBatch(t *testing.T) {
+	now := time.Date(2026, 9, 14, 11, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	delivery := &coordinatorDelivery{}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: ProjectInbox{Sessions: store}, Delivery: delivery, Now: func() time.Time { return now }, RetryDelay: time.Second})
+	for i := 0; i < 3; i++ {
+		need := reportAt(fmt.Sprintf("need-%d", i), "worker", now, now, fmt.Sprintf("decision %d", i))
+		need.State = domain.ReportNeedsInput
+		store.add(need)
+		if _, err := c.RunDue(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(20 * time.Minute)
+	}
+	for _, rec := range store.reports {
+		if rec.DeliveryBatchID != "" || rec.DeliveryAttempts != 0 {
+			t.Fatalf("report %s waited with batch %q and %d attempts, want neither", rec.ID, rec.DeliveryBatchID, rec.DeliveryAttempts)
+		}
+	}
+	store.setSessions(earlyOrchestratorAt(now))
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := delivery.submitted()
+	if len(got) != 1 || !strings.Contains(got[0].message, "decision 0") || !strings.Contains(got[0].message, "decision 2") {
+		t.Fatalf("submissions = %#v, want all three reports in one", got)
+	}
+}
+
+func earlyOrchestratorAt(at time.Time) domain.SessionRecord {
+	rec := earlyOrchestrator()
+	rec.CreatedAt = at
+	return rec
 }

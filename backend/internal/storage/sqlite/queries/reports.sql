@@ -139,3 +139,14 @@ SET unacknowledged_attempts = unacknowledged_attempts + 1
 WHERE recipient = sqlc.arg(recipient) AND delivery_state = 'claimed'
   AND claim_token = sqlc.arg(claim_token)
 RETURNING unacknowledged_attempts;
+
+-- name: GetOldestPendingReportByRecipient :one
+SELECT * FROM reports
+WHERE recipient = ? AND delivery_state = 'pending'
+ORDER BY created_at, id
+LIMIT 1;
+
+-- name: PostponePendingReportsByRecipient :execrows
+UPDATE reports
+SET available_at = max(available_at, sqlc.arg(available_at)), last_error = sqlc.arg(last_error)
+WHERE recipient = sqlc.arg(recipient) AND delivery_state = 'pending';

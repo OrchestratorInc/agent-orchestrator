@@ -156,6 +156,38 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, recipient domain.Re
 	return s.reportsWithOutputs(ctx, orderedReportRows(rows))
 }
 
+// OldestPendingReport returns a recipient's oldest pending report, by
+// creation time, without claiming it.
+func (s *Store) OldestPendingReport(ctx context.Context, recipient domain.ReportRecipient) (domain.ReportRecord, bool, error) {
+	row, err := s.qr.GetOldestPendingReportByRecipient(ctx, string(recipient))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ReportRecord{}, false, nil
+	}
+	if err != nil {
+		return domain.ReportRecord{}, false, errors.Errorf("oldest pending report for %s: %w", recipient, err)
+	}
+	return reportFromGen(row), true, nil
+}
+
+// PostponePendingReports moves a recipient's pending reports no earlier than
+// at and records why, without claiming them: their batch ids and attempt
+// counts stay as they are, so reports that arrive meanwhile still join the
+// same batch.
+func (s *Store) PostponePendingReports(ctx context.Context, recipient domain.ReportRecipient, at time.Time, lastError string) (int, error) {
+	if !recipient.Valid() || at.IsZero() {
+		return 0, domain.ErrInvalidReport
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.PostponePendingReportsByRecipient(ctx, gen.PostponePendingReportsByRecipientParams{
+		AvailableAt: at, LastError: lastError, Recipient: string(recipient),
+	})
+	if err != nil {
+		return 0, errors.Errorf("postpone reports for %s: %w", recipient, err)
+	}
+	return int(n), nil
+}
+
 // AcknowledgeReportBatch completes only the recipient batch holding token.
 func (s *Store) AcknowledgeReportBatch(ctx context.Context, recipient domain.ReportRecipient, token string, at time.Time) (int, error) {
 	if !recipient.Valid() || token == "" || at.IsZero() {

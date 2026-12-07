@@ -64,6 +64,8 @@ type DeliveryStore interface {
 	DeferReportBatch(context.Context, domain.ReportRecipient, string, time.Time, string) (int, error)
 	FailReportBatch(context.Context, domain.ReportRecipient, string, time.Time, string) (int, error)
 	RetryUnacknowledgedReportBatch(context.Context, domain.ReportRecipient, string, time.Time, int, string) (int, error)
+	OldestPendingReport(context.Context, domain.ReportRecipient) (domain.ReportRecord, bool, error)
+	PostponePendingReports(context.Context, domain.ReportRecipient, time.Time, string) (int, error)
 	AcquireReportInterrupt(context.Context, domain.SessionID, time.Time, time.Duration) (bool, time.Time, error)
 }
 
@@ -448,23 +450,32 @@ func (c *Coordinator) deliver(ctx context.Context, recipient domain.ReportRecipi
 // waitForTarget backs off a recipient that cannot take its batch now, such as
 // a project without a live orchestrator or a bot home that failed to start.
 // Left pending, the batch would stay the earliest due and every retry would
-// stop RunDue before any other recipient's reports. expires is true when
-// cause is a failure, which ends the batch at the usual expiry so it is not
-// retried forever. Waiting for a target, as for an orchestrator to start,
-// never expires.
+// stop RunDue before any other recipient's reports. The reports are not
+// claimed: a claim would batch them and count an attempt on every back-off,
+// so later reports would land in separate batches and the first real failure
+// would back off as if it had failed many times. expires is true when cause
+// is a failure, which ends the batch at the usual expiry so it is not retried
+// forever. Waiting for a target, as for an orchestrator to start, never
+// expires.
 func (c *Coordinator) waitForTarget(ctx context.Context, recipient domain.ReportRecipient, cause error, retry time.Duration, expires bool) error {
-	batch, err := c.claim(ctx, recipient)
-	if err != nil || len(batch.Reports) == 0 {
-		return err
-	}
-	if expires && c.isExpired(batch) {
-		return c.fail(ctx, batch, cause)
+	if expires && c.expiry > 0 {
+		oldest, found, err := c.store.OldestPendingReport(ctx, recipient)
+		if err != nil {
+			return err
+		}
+		if found && c.now().UTC().Sub(oldest.CreatedAt) >= c.expiry {
+			batch, err := c.claim(ctx, recipient)
+			if err != nil || len(batch.Reports) == 0 {
+				return err
+			}
+			return c.fail(ctx, batch, cause)
+		}
 	}
 	retryAt := c.now().UTC().Add(retry)
 	// A done row keeps its settlement deadline, so an early flush is what
 	// retries it: hold that for the same wait.
 	c.earlyHold[recipient] = retryAt
-	_, err = c.store.DeferReportBatch(ctx, recipient, batch.Token, retryAt, cause.Error())
+	_, err := c.store.PostponePendingReports(ctx, recipient, retryAt, cause.Error())
 	return err
 }
 
