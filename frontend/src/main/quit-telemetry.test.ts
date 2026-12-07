@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import type { TelemetryBootstrap } from "../shared/telemetry";
 import { buildQuitEvent, createQuitTelemetry, QUIT_EVENT_HOLD_MS, quitEventDenied, type QuitProperties } from "./quit-telemetry";

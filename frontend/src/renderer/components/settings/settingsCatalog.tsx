@@ -1,9 +1,10 @@
 import { BrowserApprovalsSection } from "./BrowserApprovalsSection";
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Keyboard, KeyRound, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
+import { ApiKeysSection } from "./ApiKeysSection";
 import { BillingSection } from "./BillingSection";
 import { BrowserChromeSection } from "./BrowserChromeSection";
 import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
@@ -79,6 +80,8 @@ type CatalogContext = {
 	teams?: TeamsPage;
 	/** The control plane has mentions and answered with the person's alert preferences. */
 	notifications?: boolean;
+	/** The person may make API keys in the signed-in org. */
+	apiKeys?: boolean;
 	focusAgentId?: string;
 	hostId?: string;
 	harnessView?: "local" | "cloud";
@@ -140,6 +143,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		// (one from before them has no preferences).
 		visible: ({ cloudEnabled, notifications }) => cloudEnabled && notifications === true,
 		render: (_t, titleHidden) => <NotificationsSection titleHidden={titleHidden} />,
+	},
+	{
+		id: "apiKeys",
+		icon: KeyRound,
+		label: (t) => t("settings.apiKeys.title"),
+		visible: ({ cloudEnabled, apiKeys, developerMode }) => cloudEnabled && apiKeys === true && developerMode === true,
+		render: (_t, titleHidden) => <ApiKeysSection titleHidden={titleHidden} />,
 	},
 	{
 		id: "billing",

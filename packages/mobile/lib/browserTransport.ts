@@ -1,6 +1,9 @@
 import type { BrowserLiveFrame } from "./browserLiveProtocol";
 import type { BrowserLiveCommand, BrowserLiveState } from "./browserLive";
 
+/** How often a host sends its heartbeat: the daemon's `/browser/live` message, Cloud's pong. */
+export const HEARTBEAT_INTERVAL_MS = 2_000;
+
 /**
  * The seam between the phone's browser pane and whatever streams the page to
  * it: the desktop through the daemon (LocalBrowserTransport) or a Cloud
