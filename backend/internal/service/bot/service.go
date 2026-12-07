@@ -53,6 +53,9 @@ type Folders interface {
 	// SyncBotHome gives a running home session a read-only copy of each of
 	// the bot's repos at its default branch, and drops copies of removed ones.
 	SyncBotHome(ctx context.Context, home domain.SessionID) error
+	// WriteBotHomeFiles rewrites the home session's REPOS.md and
+	// OBJECTIVE.md from the bot as it is now, leaving its repo copies alone.
+	WriteBotHomeFiles(ctx context.Context, home domain.SessionID) error
 	// RemoveBotFolders removes a bot's folder, keeping any session folder
 	// with uncommitted changes.
 	RemoveBotFolders(ctx context.Context, id domain.BotID) error
@@ -149,6 +152,11 @@ type UpdateInput struct {
 	Name     *string
 	Color    *string
 	Settings *domain.BotSettings
+	// ByAgent marks a change an agent asked for (a session, or an agent
+	// token) rather than the user. An agent may never change whether the bot
+	// may edit its objective, and may change the objective only when the
+	// user has allowed it.
+	ByAgent bool
 }
 
 // ErrHomeSession wraps a failure to start a new bot's home session. The bot
@@ -266,12 +274,14 @@ func (s *Service) Repos(ctx context.Context, id domain.BotID) ([]domain.BotRepo,
 // not restarted: settings apply from its next start. That includes its agent
 // choices and AskBeforeSessions, which its prompt's Session Limit is built
 // from, so a running home keeps the limit it started with until it restarts.
-// Its repos are different: they reach it live through REPOS.md.
+// Its repos and objective are different: they reach it live through REPOS.md
+// and OBJECTIVE.md.
 func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (domain.Bot, error) {
 	bot, err := s.Get(ctx, id)
 	if err != nil {
 		return domain.Bot{}, err
 	}
+	before := bot.Settings
 	if in.Name != nil {
 		bot.Name = strings.TrimSpace(*in.Name)
 	}
@@ -283,6 +293,38 @@ func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (
 	} else {
 		bot.Settings = bot.Settings.WithoutRetired()
 	}
+	if in.ByAgent {
+		if err := checkAgentObjectiveChange(before, bot.Settings); err != nil {
+			return domain.Bot{}, err
+		}
+	}
+	return s.save(ctx, bot, objectiveChanged(before, bot.Settings))
+}
+
+// SetObjective replaces the bot's objective; empty goes back to the default.
+// Its home session learns of it through OBJECTIVE.md. An agent may set it
+// only when the user has allowed the bot to change its objective.
+func (s *Service) SetObjective(ctx context.Context, id domain.BotID, objective string, byAgent bool) (domain.Bot, error) {
+	bot, err := s.Get(ctx, id)
+	if err != nil {
+		return domain.Bot{}, err
+	}
+	before := bot.Settings
+	bot.Settings = bot.Settings.WithoutRetired()
+	bot.Settings.Objective = objective
+	bot.Settings = bot.Settings.Normalize()
+	if byAgent {
+		if err := checkAgentObjectiveChange(before, bot.Settings); err != nil {
+			return domain.Bot{}, err
+		}
+	}
+	return s.save(ctx, bot, objectiveChanged(before, bot.Settings))
+}
+
+// save validates and stores bot. With sync, the home session's OBJECTIVE.md
+// (and REPOS.md) is rewritten; the bot is already saved by then, and its home
+// writes it again when it next starts, so a failure there is only logged.
+func (s *Service) save(ctx context.Context, bot domain.Bot, sync bool) (domain.Bot, error) {
 	if err := bot.Validate(); err != nil {
 		return domain.Bot{}, err
 	}
@@ -294,7 +336,31 @@ func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (
 	if !found {
 		return domain.Bot{}, domain.ErrBotNotFound
 	}
+	if sync {
+		if err := s.writeHomeFiles(ctx, bot); err != nil {
+			s.logger.Warn("bot home: sync objective", "bot", bot.ID, "session", bot.HomeSessionID, "error", err)
+		}
+	}
 	return bot, nil
+}
+
+// checkAgentObjectiveChange refuses what an agent may not do to the
+// objective: change whether the bot may edit it, or change it while the user
+// has not allowed that.
+func checkAgentObjectiveChange(before, after domain.BotSettings) error {
+	if before.ObjectiveEditable != after.ObjectiveEditable {
+		return errors.Errorf("%w: only the user can allow or forbid it", domain.ErrBotObjectiveLocked)
+	}
+	if before.Objective != after.Objective && !before.ObjectiveEditable {
+		return domain.ErrBotObjectiveLocked
+	}
+	return nil
+}
+
+// objectiveChanged reports a change OBJECTIVE.md shows: the objective, or
+// whether the bot may change it.
+func objectiveChanged(before, after domain.BotSettings) bool {
+	return before.Objective != after.Objective || before.ObjectiveEditable != after.ObjectiveEditable
 }
 
 // ReplaceRepos makes repos the bot's whole repo list. A repo the bot keeps
@@ -354,6 +420,17 @@ func (s *Service) remove(ctx context.Context, id domain.BotID) error {
 	}
 	_, err := s.store.DeleteBot(ctx, id)
 	return err
+}
+
+// writeHomeFiles rewrites the home session's REPOS.md and OBJECTIVE.md.
+func (s *Service) writeHomeFiles(ctx context.Context, bot domain.Bot) error {
+	if s.folders == nil || bot.HomeSessionID == "" {
+		return nil
+	}
+	if err := s.folders.WriteBotHomeFiles(ctx, bot.HomeSessionID); err != nil {
+		return errors.Errorf("write the home files of bot %s: %w", bot.ID, err)
+	}
+	return nil
 }
 
 // syncHome brings the home session's REPOS.md and, while it runs, its repo

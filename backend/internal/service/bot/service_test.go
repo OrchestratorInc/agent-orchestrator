@@ -171,6 +171,11 @@ func (f *fakeFolders) SyncBotHome(_ context.Context, home domain.SessionID) erro
 	return f.syncErr
 }
 
+func (f *fakeFolders) WriteBotHomeFiles(_ context.Context, home domain.SessionID) error {
+	*f.events = append(*f.events, "write "+string(home))
+	return f.syncErr
+}
+
 func (f *fakeFolders) RemoveBotFolders(_ context.Context, id domain.BotID) error {
 	if f.removeErr != nil {
 		return f.removeErr
@@ -747,5 +752,77 @@ func TestBotWithoutReposTakesARepoLater(t *testing.T) {
 	}
 	if got := strings.Join(*sessions.events, ","); got != "sync home-1" {
 		t.Fatalf("events = %s; want only the home sync", got)
+	}
+}
+
+func TestAgentChangesTheObjectiveOnlyWhenTheUserAllows(t *testing.T) {
+	svc, _, _, folders := newTestServiceWithFolders(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*folders.events = nil
+
+	if _, err := svc.SetObjective(ctx, bot.ID, "Agent's own goal", true); !errors.Is(err, domain.ErrBotObjectiveLocked) {
+		t.Fatalf("agent set without leave: err = %v", err)
+	}
+	allow := bot.Settings
+	allow.ObjectiveEditable = true
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &allow, ByAgent: true}); !errors.Is(err, domain.ErrBotObjectiveLocked) {
+		t.Fatalf("agent allowed itself: err = %v", err)
+	}
+	if len(*folders.events) != 0 {
+		t.Fatalf("a refused change rewrote the home files: %v", *folders.events)
+	}
+
+	// The user sets one, then allows the bot to change it.
+	if got, err := svc.SetObjective(ctx, bot.ID, "  Keep CI green  ", false); err != nil || got.Settings.Objective != "Keep CI green" {
+		t.Fatalf("user set: %+v, %v", got.Settings, err)
+	}
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &allow}); err != nil {
+		t.Fatalf("user allows: %v", err)
+	}
+	got, err := svc.SetObjective(ctx, bot.ID, "Keep CI green and ship v2", true)
+	if err != nil || got.Settings.Objective != "Keep CI green and ship v2" || !got.Settings.ObjectiveEditable {
+		t.Fatalf("allowed agent set: %+v, %v", got.Settings, err)
+	}
+	forbid := got.Settings
+	forbid.ObjectiveEditable = false
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &forbid, ByAgent: true}); !errors.Is(err, domain.ErrBotObjectiveLocked) {
+		t.Fatalf("agent took its own leave away: err = %v", err)
+	}
+	home := "write " + string(bot.HomeSessionID)
+	if want := []string{home, home, home}; strings.Join(*folders.events, ",") != strings.Join(want, ",") {
+		t.Fatalf("home file writes = %v, want one per saved change %v", *folders.events, want)
+	}
+
+	// Back to the default: empty, and the default text itself, store nothing.
+	for _, text := range []string{"", domain.DefaultBotObjective} {
+		got, err := svc.SetObjective(ctx, bot.ID, text, false)
+		if err != nil || got.Settings.Objective != "" || got.Settings.EffectiveObjective() != domain.DefaultBotObjective {
+			t.Fatalf("reset with %q: %+v, %v", text, got.Settings, err)
+		}
+	}
+	if _, err := svc.SetObjective(ctx, bot.ID, strings.Repeat("x", domain.MaxBotObjectiveLength+1), false); !errors.Is(err, domain.ErrInvalidBotSettings) {
+		t.Fatalf("too long objective: err = %v", err)
+	}
+}
+
+func TestAgentMayChangeOtherSettingsWithoutTouchingTheObjective(t *testing.T) {
+	svc, _, _, folders := newTestServiceWithFolders(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*folders.events = nil
+	settings := bot.Settings
+	settings.AskBeforeSessions = 3
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings, ByAgent: true}); err != nil {
+		t.Fatalf("agent changes askBeforeSessions: %v", err)
+	}
+	if len(*folders.events) != 0 {
+		t.Fatalf("a change OBJECTIVE.md does not show rewrote it: %v", *folders.events)
 	}
 }

@@ -24,6 +24,7 @@ const bot: Bot = {
 	id: "b1",
 	name: "Bot 2",
 	color: "blue",
+	objective: "Ship it",
 	runtime: "local",
 	homeSessionId: "home-1",
 	settings: { version: 1, orchestrator: { agent: "codex" } },
@@ -32,7 +33,7 @@ const bot: Bot = {
 	updatedAt: "2026-12-01T00:00:00Z",
 };
 
-const section = (name: string) => userEvent.click(screen.getByRole("navigation").querySelector(`button:nth-of-type(${["General", "Repos", "Pull requests", "Approvals"].indexOf(name) + 1})`) as HTMLElement);
+const section = (name: string) => userEvent.click(screen.getByRole("navigation").querySelector(`button:nth-of-type(${["General", "Objective", "Repos", "Pull requests", "Approvals"].indexOf(name) + 1})`) as HTMLElement);
 
 describe("BotSettingsDialog", () => {
 	beforeEach(() => update.mockReset());
@@ -43,7 +44,7 @@ describe("BotSettingsDialog", () => {
 		expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Bot 2");
 		expect(screen.getByText("Codex")).toBeInTheDocument();
 		expect(screen.queryByText(/Look|Role/)).not.toBeInTheDocument();
-		expect(screen.getAllByRole("button").filter((button) => button.closest("nav")).map((button) => button.textContent)).toEqual(["General", "Repos", "Pull requests", "Approvals"]);
+		expect(screen.getAllByRole("button").filter((button) => button.closest("nav")).map((button) => button.textContent)).toEqual(["General", "Objective", "Repos", "Pull requests", "Approvals"]);
 	});
 
 	it("renames the bot when the name field is left", async () => {
@@ -72,6 +73,46 @@ describe("BotSettingsDialog", () => {
 		screen.getByRole("textbox", { name: "Name" }).focus();
 		await userEvent.keyboard("{Escape}");
 		expect(onOpenChange).toHaveBeenCalledWith(false);
+	});
+
+	it("shows the objective the bot follows and saves an edit when the field is left", async () => {
+		render(<BotSettingsDialog bot={bot} open onOpenChange={vi.fn()} />);
+		await section("Objective");
+		const field = screen.getByRole("textbox", { name: "Objective" });
+		expect(field).toHaveValue("Ship it");
+		await userEvent.clear(field);
+		await userEvent.type(field, "  Keep CI green  ");
+		fireEvent.blur(field);
+		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, objective: "Keep CI green" } });
+	});
+
+	it("puts the objective back instead of saving an empty one", async () => {
+		render(<BotSettingsDialog bot={bot} open onOpenChange={vi.fn()} />);
+		await section("Objective");
+		const field = screen.getByRole("textbox", { name: "Objective" });
+		await userEvent.clear(field);
+		fireEvent.blur(field);
+		expect(update).not.toHaveBeenCalled();
+		expect(field).toHaveValue("Ship it");
+	});
+
+	it("offers a reset only when the user set their own objective", async () => {
+		const { rerender } = render(<BotSettingsDialog bot={bot} open onOpenChange={vi.fn()} />);
+		await section("Objective");
+		expect(screen.queryByRole("button", { name: "Reset to default" })).not.toBeInTheDocument();
+		const own: Bot = { ...bot, settings: { ...bot.settings, objective: "Ship it" } };
+		rerender(<TooltipProvider><BotSettingsDialog bot={own} open onOpenChange={vi.fn()} /></TooltipProvider>);
+		await userEvent.click(screen.getByRole("button", { name: "Reset to default" }));
+		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, objective: undefined } });
+	});
+
+	it("lets the user allow the bot to change its objective", async () => {
+		render(<BotSettingsDialog bot={bot} open onOpenChange={vi.fn()} />);
+		await section("Objective");
+		const toggle = screen.getByRole("switch", { name: "Let the bot change its objective" });
+		expect(toggle).not.toBeChecked();
+		await userEvent.click(toggle);
+		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, objectiveEditable: true } });
 	});
 
 	it("saves how many sessions the bot starts before asking", async () => {

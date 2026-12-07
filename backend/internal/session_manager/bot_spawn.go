@@ -292,7 +292,7 @@ func (m *Manager) placeBotFolder(ctx context.Context, id domain.SessionID, src S
 	if _, err := m.botWorkspace().Ensure(ctx, src.Folder, src.WorkRepos()); err != nil {
 		return SessionSource{}, err
 	}
-	return src, m.writeBotReposFile(src)
+	return src, m.writeBotHomeFiles(src)
 }
 
 // lockBotHome serializes everything that places a home session's copies or
@@ -304,21 +304,25 @@ func (m *Manager) lockBotHome(id domain.SessionID) func() {
 	return lock.Unlock
 }
 
-// writeBotReposFile writes a home session's REPOS.md from its repos. Workers
-// have none. Only Orchestrator writes it: an edit the agent made is replaced.
-func (m *Manager) writeBotReposFile(src SessionSource) error {
+// writeBotHomeFiles writes a home session's REPOS.md from its repos and its
+// OBJECTIVE.md from its bot. Workers have neither. Only Orchestrator writes
+// them: an edit the agent made is replaced.
+func (m *Manager) writeBotHomeFiles(src SessionSource) error {
 	if src.Kind != domain.KindBot {
 		return nil
 	}
 	if err := src.checkReposFileName(); err != nil {
 		return err
 	}
-	return m.botWorkspace().WriteReposFile(src.Folder, []byte(src.reposFileText()))
+	if err := m.botWorkspace().WriteReposFile(src.Folder, []byte(src.reposFileText())); err != nil {
+		return err
+	}
+	return m.botWorkspace().WriteObjectiveFile(src.Folder, []byte(botObjectiveFileText(src.Bot)))
 }
 
-// checkReposFileName refuses a home session with a repo named REPOS.md (in
-// any case, for case-insensitive disks): its copy would take the place of the
-// file. Names are refused when a repo is added, so only a repo added before
+// checkReposFileName refuses a home session with a repo named REPOS.md or
+// OBJECTIVE.md (in any case, for case-insensitive disks): its copy would take
+// the place of the file. Names are refused when a repo is added, so only a repo added before
 // that rule has one. Removing it from the bot frees the name: the next sync
 // drops its copy before REPOS.md is written.
 func (s SessionSource) checkReposFileName() error {
@@ -326,8 +330,8 @@ func (s SessionSource) checkReposFileName() error {
 		return nil
 	}
 	for _, repo := range s.Repos {
-		if strings.EqualFold(repo.Name, domain.BotReposFileName) {
-			return errors.Errorf("%w: repo %q has a name the bot's home folder reserves for its repo list; remove it from the bot and add it again under another name", domain.ErrInvalidBotRepo, repo.Name)
+		if domain.IsReservedBotRepoName(repo.Name) {
+			return errors.Errorf("%w: repo %q has a name the bot's home folder reserves for its own files; remove it from the bot and add it again under another name", domain.ErrInvalidBotRepo, repo.Name)
 		}
 	}
 	return nil

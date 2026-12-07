@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { type AppIcon, Folder, GitPullRequest, Settings, ShieldCheck } from "@/components/app-icons";
+import { type AppIcon, Folder, GitPullRequest, Settings, ShieldCheck, Star } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, type BotSettings, useUpdateBot } from "../../hooks/useBots";
@@ -16,11 +16,15 @@ import { DialogHeader, settingsDialogBodyClass, settingsDialogHeaderClass, setti
 import { Input } from "../ui/input";
 import { Pressable } from "../ui/pressable";
 import { Switch } from "../ui/switch";
+import { Textarea } from "../ui/textarea";
 import { BotMascot } from "./BotMascot";
 import { BotReposSection } from "./BotPanel";
 import { DeleteBotDialog } from "./DeleteBotDialog";
 
-type SectionId = "general" | "repos" | "pullRequests" | "approvals";
+type SectionId = "general" | "objective" | "repos" | "pullRequests" | "approvals";
+
+/** The longest objective the bots API takes, in bytes; the field counts characters, so the API has the last word. */
+const MAX_OBJECTIVE_LENGTH = 8000;
 
 function SaveError({ error }: { error: unknown }) {
 	const { t } = useTranslation();
@@ -95,6 +99,69 @@ function GeneralSection({ bot, onDelete }: { bot: Bot; onDelete: () => void }) {
 					<Button variant="destructive-ghost" size="sm" onClick={onDelete}>{t("bots.delete.confirm")}</Button>
 				</SettingsRow>
 			</SettingsSection>
+		</div>
+	);
+}
+
+/**
+ * What the bot works toward across every conversation. The field shows the
+ * objective the bot follows (the default one until the user sets their own)
+ * and saves when it is left; its home session reads it from OBJECTIVE.md,
+ * which Orchestrator rewrites at once. The switch is the user's permission
+ * for the bot to change it; only the user can turn it on or off.
+ */
+function ObjectiveSection({ bot }: { bot: Bot }) {
+	const { t } = useTranslation();
+	const update = useUpdateBot();
+	const own = bot.settings.objective ?? "";
+	const [value, setValue] = useState(bot.objective);
+	useEffect(() => setValue(bot.objective), [bot.objective]);
+	const saveObjective = (objective: string) => {
+		const next = objective.trim();
+		if (!next || next === bot.objective) {
+			setValue(bot.objective);
+			return;
+		}
+		update.mutate({ botId: bot.id, settings: { ...bot.settings, objective: next } });
+	};
+	return (
+		<div className="flex flex-col gap-4.5">
+			<SettingsSection title={t("bots.settings.objective")} titleHidden grouped>
+				<div className="flex flex-col gap-2 px-3 py-3">
+					<p className="text-sm text-muted-foreground">{t("bots.settings.objectiveHint")}</p>
+					<Textarea
+						aria-label={t("bots.settings.objective")}
+						value={value}
+						maxLength={MAX_OBJECTIVE_LENGTH}
+						rows={6}
+						disabled={update.isPending}
+						onChange={(event) => setValue(event.target.value)}
+						onBlur={() => saveObjective(value)}
+					/>
+					{own ? (
+						<div>
+							<Button
+								variant="ghost"
+								size="sm"
+								disabled={update.isPending}
+								onClick={() => update.mutate({ botId: bot.id, settings: { ...bot.settings, objective: undefined } })}
+							>
+								{t("bots.settings.objectiveReset")}
+							</Button>
+						</div>
+					) : null}
+				</div>
+				<SettingsRow label={t("bots.settings.objectiveEditable")} description={t("bots.settings.objectiveEditableHint")}>
+					<Switch
+						id={`bot-${bot.id}-objectiveEditable`}
+						aria-label={t("bots.settings.objectiveEditable")}
+						checked={bot.settings.objectiveEditable ?? false}
+						disabled={update.isPending}
+						onCheckedChange={(checked) => update.mutate({ botId: bot.id, settings: { ...bot.settings, objectiveEditable: checked || undefined } })}
+					/>
+				</SettingsRow>
+			</SettingsSection>
+			<SaveError error={update.error} />
 		</div>
 	);
 }
@@ -188,7 +255,7 @@ function ApprovalsSection({ bot }: { bot: Bot }) {
 /**
  * A bot's settings, in the same dialog project settings use: its sections at
  * the left, the open one at the right. It holds what the bots API already
- * saves and the bot already follows: name, its repos, its workers' PR
+ * saves and the bot already follows: name, its objective, its repos, its workers' PR
  * settings, and how many sessions it starts before asking. The bot's look stays
  * in its side panel. Every change saves through the bots API.
  */
@@ -205,6 +272,7 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 	}, [open]);
 	const nav: { id: SectionId; label: string; icon: AppIcon }[] = [
 		{ id: "general", label: t("bots.settings.general"), icon: Settings },
+		{ id: "objective", label: t("bots.settings.objective"), icon: Star },
 		{ id: "repos", label: t("bots.repos.title"), icon: Folder },
 		{ id: "pullRequests", label: t("settings.project.pullRequests"), icon: GitPullRequest },
 		{ id: "approvals", label: t("bots.settings.approvals"), icon: ShieldCheck },
@@ -275,6 +343,8 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 												setDeleting(true);
 											}}
 										/>
+									) : section === "objective" ? (
+										<ObjectiveSection bot={bot} />
 									) : section === "repos" ? (
 										<BotReposSection bot={bot} hideTitle grouped />
 									) : section === "pullRequests" ? (
