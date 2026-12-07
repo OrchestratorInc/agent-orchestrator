@@ -155,6 +155,11 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 		}
 	}
 	appOwned := rec.Owner == OwnerApp && executable(rec.AO)
+	if appOwned {
+		if live, err := aoVersion(ctx, opts.Run, rec.AO); err == nil {
+			rec.Version = live
+		}
+	}
 	stageIn := ""
 	if !appOwned {
 		if info, err := os.Lstat(currentLink); err == nil && info.Mode()&os.ModeSymlink == 0 {

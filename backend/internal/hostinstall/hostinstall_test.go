@@ -567,7 +567,7 @@ func TestInstallPointsLauncherAtAppWhenAppOwnsAO(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.AppAO != ao || res.Version != "2.0.0" || res.Release != "" {
+	if res.AppAO != ao || res.Version != "1.2.3" || res.Release != "" {
 		t.Fatalf("result = %+v", res)
 	}
 	if _, err := os.Stat(filepath.Join(Root(home), "releases")); !errors.Is(err, os.ErrNotExist) {
@@ -587,7 +587,19 @@ func TestInstallPointsLauncherAtAppWhenAppOwnsAO(t *testing.T) {
 		}
 		return "ok", nil
 	}
-	if res, err = Install(context.Background(), opts); err != nil || res.NewerThanApp != "2.1.0" || res.AppAO != ao {
+	if res, err = Install(context.Background(), opts); err != nil || res.NewerThanApp != "" || res.AppAO != ao {
+		t.Fatalf("a package as new as the running app was reported newer: result = %+v, err = %v", res, err)
+	}
+	opts.Run = func(_ context.Context, name string, _ ...string) (string, error) {
+		switch {
+		case name == ao:
+			return "2.0.5", nil
+		case strings.HasSuffix(name, "/daemon/ao"):
+			return "2.1.0", nil
+		}
+		return "ok", nil
+	}
+	if res, err = Install(context.Background(), opts); err != nil || res.NewerThanApp != "2.1.0" || res.Version != "2.0.5" {
 		t.Fatalf("result = %+v, err = %v", res, err)
 	}
 }
