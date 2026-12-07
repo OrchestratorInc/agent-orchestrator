@@ -2584,6 +2584,30 @@ describe("new-session shortcut forwarding", () => {
 });
 
 describe("native Chromium DevTools host", () => {
+	it("counts a person's DevTools open once per open, and never an agent's", async () => {
+		const { emit, invoke, host, sent } = setupHost();
+		const nav = await invoke("browser:ensure", "sess-1");
+		const viewId = (nav as BrowserNavState).viewId;
+		await invoke("browser:navigate", { viewId, url: "http://localhost:3000/" });
+		emit("browser:setBounds", 1, { viewId, revision: 1, rect: { x: 0, y: 0, width: 700, height: 500 }, visible: true });
+		const opens = () => sent.filter(({ channel, payload }) => channel === "browser:usage" && payload === "devtools_open").length;
+
+		// The first open of a fresh view counts, with no renderer state needed.
+		await invoke("browser:devtools", { viewId, operation: "open" });
+		expect(opens()).toBe(1);
+		// Asking again while it is open is not another open.
+		await invoke("browser:devtools", { viewId, operation: "open" });
+		expect(opens()).toBe(1);
+		await invoke("browser:devtools", { viewId, operation: "close" });
+		await invoke("browser:devtools", { viewId, operation: "open" });
+		expect(opens()).toBe(2);
+		await invoke("browser:devtools", { viewId, operation: "close" });
+
+		// An agent opening DevTools is not a person's use.
+		await host.execute("sess-1", "devtools-open");
+		expect(opens()).toBe(2);
+	});
+
 	it("uses Chromium's native DevTools surface without embedding a second preview", async () => {
 		const { emit, invoke, mainContentView, openDevTools, closeDevTools, view } = setupHost();
 		const nav = await invoke("browser:ensure", "sess-1");
@@ -4505,6 +4529,100 @@ describe("agent browser runtime", () => {
 		});
 	});
 
+	// Navigation ownership through the real listeners, one scenario per row.
+	// Steps: "frameStart" (a page link or script), "browserStart" (a load from
+	// the browser side), "commit", "sameDoc" (a same-document commit), "fail";
+	// "person:<steps>" runs steps inside the person's own address-bar load;
+	// "agent:<steps>" runs steps inside an agent command; "blocked" is a page
+	// link hardening cancels; "other:" prefixes a step on a second, human tab.
+	it.each<[string, string[], string[]]>([
+		["a page link with no agent command is the person's link", ["frameStart", "commit"], ["link_navigation"]],
+		["the person's own address-bar load is not counted here", ["person:browserStart,commit"], []],
+		["the agent's open during its command is the agent's", ["agent:browserStart,commit"], ["agent_navigation"]],
+		["the agent's click during its command is the agent's", ["agent:frameStart,commit"], ["agent_navigation"]],
+		[
+			"a person's slow load started before the agent command is still theirs when it commits during it",
+			["person:browserStart", "agent:commit"],
+			[],
+		],
+		[
+			"a person's same-document hash load is theirs and does not swallow the agent's next load",
+			["person:browserStart,sameDoc", "agent:browserStart,commit"],
+			["agent_navigation"],
+		],
+		["a blocked page link counts nothing; the agent's next load counts", ["blocked", "agent:browserStart,commit"], ["agent_navigation"]],
+		["a failed page load counts nothing; the agent's next load counts", ["frameStart", "fail", "agent:browserStart,commit"], ["agent_navigation"]],
+		[
+			"a person's load replaced by the agent's counts as the agent's",
+			["person:browserStart", "agent:browserStart,commit"],
+			["agent_navigation"],
+		],
+		[
+			"a person's link in a human tab while the agent works in another is the person's",
+			["agent:other:frameStart,other:commit,browserStart,commit"],
+			["link_navigation", "agent_navigation"],
+		],
+	])("attributes navigations by who started them: %s", async (_name, steps, expected) => {
+		const { host, invoke, runtime, sent, views } = setupTabHost();
+		const { viewId } = (await invoke("browser:ensure", "sess-1")) as { viewId: string };
+		await invoke("browser:navigate", { viewId, url: "https://person.example.test/" });
+		// The agent works in the person's own tab, as after `ao preview` or any command.
+		await host.execute("sess-1", "snapshot");
+		const tabs = () => views.filter((view) => view.listeners.has("did-start-navigation"));
+		const shared = tabs()[0]!;
+		let other: (typeof views)[number] | undefined;
+		if (steps.some((step) => step.includes("other:"))) {
+			await invoke("browser:openTab", { viewId, url: "https://human.example.test/" });
+			other = tabs().find((view) => view !== shared);
+			// The person's tab is in front; the agent keeps targeting the shared tab.
+			await invoke("browser:selectTab", { viewId, tabId: "t2" });
+		}
+		const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
+		const listener = (view: (typeof views)[number], event: string) =>
+			view.listeners.get(event) as ((...args: unknown[]) => void) | undefined;
+		const eventObject = (details: object) => ({ defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...details });
+		const step = (raw: string) => {
+			const view = raw.startsWith("other:") ? other! : shared;
+			const name = raw.replace(/^other:/, "");
+			const url = "https://private.example/page";
+			if (name === "frameStart") listener(view, "did-start-navigation")?.(eventObject({ url, isMainFrame: true, isSameDocument: false, initiator: {} }));
+			if (name === "browserStart") listener(view, "did-start-navigation")?.(eventObject({ url, isMainFrame: true, isSameDocument: false, initiator: null }));
+			if (name === "commit") listener(view, "did-navigate")?.(eventObject({}), url);
+			if (name === "sameDoc") listener(view, "did-navigate-in-page")?.(eventObject({}), `${url}#section`, true);
+			if (name === "fail") listener(view, "did-fail-load")?.(eventObject({}), -105, "NAME_NOT_RESOLVED", url, true);
+			if (name === "blocked") listener(view, "will-navigate")?.(eventObject({}), "javascript:void(0)");
+		};
+		const loadURL = (shared as unknown as { webContents: { loadURL: ReturnType<typeof vi.fn> } }).webContents.loadURL;
+		const realLoad = loadURL.getMockImplementation()! as (url: string) => Promise<void>;
+		const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+		const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+		const before = usage().length;
+		for (const raw of steps) {
+			const [scope, list] = raw.startsWith("person:") || raw.startsWith("agent:") ? [raw.slice(0, raw.indexOf(":")), raw.slice(raw.indexOf(":") + 1)] : ["", raw];
+			const inner = list.split(",");
+			if (scope === "person") {
+				// The person's address-bar load: its events happen inside the panel's load.
+				loadURL.mockImplementationOnce(async (url: string) => {
+					inner.forEach(step);
+					return realLoad(url);
+				});
+				await invoke("browser:navigate", { viewId, url: "https://person.example.test/next" });
+			} else if (scope === "agent") {
+				runAction.mockImplementation(async (...call: unknown[]) => {
+					if (call[1] === "snapshot") inner.forEach(step);
+					return original(...call);
+				});
+				await host.execute("sess-1", "snapshot");
+				runAction.mockImplementation(original);
+			} else {
+				inner.forEach(step);
+			}
+			await new Promise((resolve) => setImmediate(resolve));
+		}
+		expect(usage().slice(before)).toEqual(expected);
+		expect(JSON.stringify(usage())).not.toContain("private.example");
+	});
+
 	it("keeps the panel's address bar on the person's tab while the agent's new tab loads behind it", async () => {
 		const { host, sent } = setupTabHost();
 		await host.execute("sess-1", "open", { url: "http://localhost:3000" });
@@ -5171,6 +5289,37 @@ describe("agent browser runtime", () => {
 				return native(sessionId, action, args, provider, signal);
 			});
 		};
+
+		it("never counts the remote agent page moving for a command on a native tab, the viewer loading, or the person's own loads", async () => {
+			const { agent, sent, views, host, invoke, runtime, viewId } = await openAgent();
+			const usage = () => sent.filter(({ channel }) => channel === "browser:usage").map(({ payload }) => payload);
+			agent.emitConsoleMessage(0, report());
+			(views[1].listeners.get("did-navigate") as ((...args: unknown[]) => void) | undefined)?.({}, "viewer");
+			agent.emitConsoleMessage(0, report({ shown: true }));
+			expect(usage()).toEqual([]);
+
+			// No agent command running: the remote page moving is not the agent's.
+			agent.emitConsoleMessage(0, report({ url: "https://github.com/" }));
+			expect(usage()).toEqual([]);
+
+			// The person types an address into the remote tab while an agent command runs.
+			const runAction = runtime.runAction as unknown as ReturnType<typeof vi.fn>;
+			const original = runAction.getMockImplementation()! as (...args: unknown[]) => Promise<unknown>;
+			runAction.mockImplementation(async (...call: unknown[]) => {
+				if (call[1] === "snapshot") {
+					await invoke("browser:selectTab", { viewId, tabId: "a1" });
+					void invoke("browser:navigate", { viewId, url: "https://example.org/" });
+					agent.emitConsoleMessage(0, report({ url: "https://example.org/" }));
+					agent.emitConsoleMessage(0, report({ url: "https://example.com/agent" }));
+				}
+				return original(...call);
+			});
+			await host.execute("sess-1", "snapshot");
+			// The command ran on the native tab, not the remote one, so the remote
+			// moves are not the agent's; the person's load is theirs.
+			expect(usage()).toEqual([]);
+			expect(JSON.stringify(usage())).not.toMatch(/github|example/);
+		});
 
 		it("shows and drives the agent browser page its viewer reports, like any tab", async () => {
 			const { emit, invoke, agent, viewId, tabs } = await openAgent();

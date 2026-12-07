@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, test } from "vitest";
 import type { OrchestratorChildView } from "../hooks/useOrchestratorChildren";
 import type { PullRequestFacts } from "../types/workspace";
