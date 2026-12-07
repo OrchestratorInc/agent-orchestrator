@@ -690,6 +690,50 @@ func TestWorkspaceIntegrationDestroyWorktreeWithCheckedOutSubmodule(t *testing.T
 	}
 }
 
+func TestWorkspaceIntegrationRestoreSubmoduleCheckoutsRestoresNested(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo, _, _ := setupOriginCloneWithNestedSubmodule(t, git, tmp)
+
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "nested", Branch: "feature/nested"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	runGit(t, git, info.Path, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive")
+	nested := filepath.Join(info.Path, "sm", "nested", "NESTED.md")
+	if _, err := os.Stat(nested); err != nil {
+		t.Fatalf("nested submodule not checked out: %v", err)
+	}
+
+	checkouts, err := ws.deinitSubmodules(ctx, info.Path)
+	if err != nil {
+		t.Fatalf("deinitSubmodules: %v", err)
+	}
+	if len(checkouts) != 2 {
+		t.Fatalf("captured %d checkouts, want 2 (sm and sm/nested)", len(checkouts))
+	}
+	if _, err := os.Stat(nested); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("nested checkout after deinit stat err = %v, want not exist", err)
+	}
+	if err := ws.restoreSubmoduleCheckouts(ctx, info.Path, clearedSubmodules(info.Path, checkouts)); err != nil {
+		t.Fatalf("restoreSubmoduleCheckouts: %v", err)
+	}
+	if _, err := os.Stat(nested); err != nil {
+		t.Fatalf("nested checkout not restored: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(info.Path, "sm", "SUB.md")); err != nil {
+		t.Fatalf("parent checkout not restored: %v", err)
+	}
+	if err := ws.Destroy(ctx, info); err != nil {
+		t.Fatalf("destroy: %v", err)
+	}
+}
+
 func TestWorkspaceIntegrationDestroySubmoduleKeepsSiblingWorktreeUsable(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()
@@ -1865,6 +1909,16 @@ func setupOriginClone(t *testing.T, git, tmp string) string {
 
 func setupOriginCloneWithSubmodule(t *testing.T, git, tmp string) (repo, oldTip, newTip string) {
 	t.Helper()
+	return setupOriginCloneWithSubmoduleNested(t, git, tmp, false)
+}
+
+func setupOriginCloneWithNestedSubmodule(t *testing.T, git, tmp string) (repo, oldTip, newTip string) {
+	t.Helper()
+	return setupOriginCloneWithSubmoduleNested(t, git, tmp, true)
+}
+
+func setupOriginCloneWithSubmoduleNested(t *testing.T, git, tmp string, nested bool) (repo, oldTip, newTip string) {
+	t.Helper()
 	repo = setupOriginClone(t, git, tmp)
 	sub := filepath.Join(tmp, "sub")
 	run(t, git, "init", sub)
@@ -1875,6 +1929,20 @@ func setupOriginCloneWithSubmodule(t *testing.T, git, tmp string) (repo, oldTip,
 	}
 	runGit(t, git, sub, "add", "SUB.md")
 	runGit(t, git, sub, "commit", "-m", "sub seed")
+	if nested {
+		nestedRepo := filepath.Join(tmp, "nested")
+		run(t, git, "init", nestedRepo)
+		runGit(t, git, nestedRepo, "config", "user.email", "ao@example.com")
+		runGit(t, git, nestedRepo, "config", "user.name", "Ao Agents")
+		if err := os.WriteFile(filepath.Join(nestedRepo, "NESTED.md"), []byte("nested seed\n"), 0o644); err != nil {
+			t.Fatalf("write nested seed: %v", err)
+		}
+		runGit(t, git, nestedRepo, "add", "NESTED.md")
+		runGit(t, git, nestedRepo, "commit", "-m", "nested seed")
+		runGit(t, git, sub, "-c", "protocol.file.allow=always", "submodule", "add", nestedRepo, "nested")
+		runGit(t, git, sub, "add", ".")
+		runGit(t, git, sub, "commit", "-m", "add nested submodule")
+	}
 	oldTip = gitOutput(t, git, sub, "rev-parse", "HEAD")
 	if err := os.WriteFile(filepath.Join(sub, "SECOND.md"), []byte("second\n"), 0o644); err != nil {
 		t.Fatalf("write sub second: %v", err)

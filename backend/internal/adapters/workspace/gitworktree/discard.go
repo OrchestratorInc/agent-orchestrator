@@ -166,11 +166,14 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 		}
 		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), submoduleRestoreTimeout)
 		defer cancel()
-		return errors.Join(cause, w.restoreSubmoduleCheckouts(restoreCtx, path, checkedOut))
+		return errors.Join(cause, w.restoreSubmoduleCheckouts(restoreCtx, path, clearedSubmodules(path, checkedOut)))
 	}
 	discarded, moved := w.discard(path)
 	if !moved {
-		return false, restoreSubmodules(nil)
+		if err := restoreSubmodules(nil); err != nil {
+			return true, err
+		}
+		return false, nil
 	}
 	// Dirtiness is judged AFTER the move, deliberately. Checking first and
 	// deleting afterwards leaves a window: teardown stops the agent and gates
@@ -185,7 +188,10 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 		dirty, conclusive := w.worktreeDirty(ctx, discarded)
 		if !conclusive {
 			w.undiscard(discarded, path)
-			return false, restoreSubmodules(nil)
+			if err := restoreSubmodules(nil); err != nil {
+				return true, err
+			}
+			return false, nil
 		}
 		if dirty {
 			w.undiscard(discarded, path)
@@ -194,7 +200,10 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	}
 	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
 		w.undiscard(discarded, path)
-		return false, restoreSubmodules(nil) //nolint:nilerr // the git-driven path re-runs prune and reports the failure
+		if restoreErr := restoreSubmodules(nil); restoreErr != nil {
+			return true, restoreErr
+		}
+		return false, nil //nolint:nilerr // the git-driven path re-runs prune and reports the failure
 	}
 	// Past this point the registration is gone, so restoring the directory is
 	// no longer a safe undo: it would put a de-registered worktree back on disk,

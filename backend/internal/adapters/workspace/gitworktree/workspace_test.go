@@ -1245,6 +1245,99 @@ func TestGitWorktreeExitStatusOneHelper(t *testing.T) {
 	os.Exit(1)
 }
 
+func TestInitializedSubmodulesListsNestedAndPreservesPathBytes(t *testing.T) {
+	ws := &Workspace{
+		binary: "git",
+		run: func(context.Context, string, ...string) ([]byte, error) {
+			return []byte("sm\x00sm\x00sm/nested\x00nested\x00 sp \x00 sp \x00"), nil
+		},
+	}
+
+	got, err := ws.initializedSubmodules(context.Background(), "/wt")
+	if err != nil {
+		t.Fatalf("initializedSubmodules: %v", err)
+	}
+	want := []submoduleCheckout{
+		{displayPath: "sm", parent: "", path: "sm", depth: 0},
+		{displayPath: "sm/nested", parent: "sm", path: "nested", depth: 1},
+		{displayPath: " sp ", parent: "", path: " sp ", depth: 0},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("initializedSubmodules = %#v, want %#v", got, want)
+	}
+}
+
+func TestRestoreSubmoduleCheckoutsRestoresParentsBeforeNested(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "wt")
+	var calls [][]string
+	ws := &Workspace{
+		binary: "git",
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			calls = append(calls, append([]string(nil), args...))
+			return nil, nil
+		},
+	}
+
+	err := ws.restoreSubmoduleCheckouts(context.Background(), path, []submoduleCheckout{
+		{displayPath: "sm/nested", parent: "sm", path: "nested", depth: 1},
+		{displayPath: " sp ", parent: "", path: " sp ", depth: 0},
+		{displayPath: "sm", parent: "", path: "sm", depth: 0},
+	})
+	if err != nil {
+		t.Fatalf("restoreSubmoduleCheckouts: %v", err)
+	}
+	want := [][]string{
+		{"-C", path, "submodule", "update", "--init", "--checkout", "--", " sp "},
+		{"-C", path, "submodule", "update", "--init", "--checkout", "--", "sm"},
+		{"-C", filepath.Join(path, "sm"), "submodule", "update", "--init", "--checkout", "--", "nested"},
+	}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("restore calls = %#v, want %#v", calls, want)
+	}
+}
+
+// A partial deinit must not touch a submodule it left populated: a commit
+// landed after the clean probe would be reset, and the dirty refusal erased.
+func TestDeinitSubmodulesRestoresOnlyClearedCheckouts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "proj", "sess")
+	if err := os.MkdirAll(filepath.Join(path, "sm", ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, ".gitmodules"), []byte("[submodule \"sm\"]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var restorePaths []string
+	ws := &Workspace{
+		binary: "git",
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "status --porcelain"):
+				return nil, nil
+			case strings.Contains(joined, "config --local --null --list"):
+				return []byte("submodule.sm.url\n/x\x00submodule.gone.url\n/y\x00"), nil
+			case strings.Contains(joined, "submodule foreach"):
+				return []byte("sm\x00sm\x00gone\x00gone\x00"), nil
+			case strings.Contains(joined, "submodule deinit"):
+				return nil, errors.New("deinit refused")
+			case strings.Contains(joined, "submodule update"):
+				restorePaths = append(restorePaths, args[len(args)-1])
+				return nil, nil
+			default:
+				return nil, nil
+			}
+		},
+	}
+
+	if _, err := ws.deinitSubmodules(context.Background(), path); err == nil {
+		t.Fatal("deinitSubmodules succeeded, want deinit error")
+	}
+	if !reflect.DeepEqual(restorePaths, []string{"gone"}) {
+		t.Fatalf("restored checkouts = %v, want [gone]", restorePaths)
+	}
+}
+
 // A teardown deadline can expire after deinit removed the shared submodule
 // config. Restoration must run on a detached context or a retry captures the
 // incomplete config and cannot recover it for surviving worktrees.
