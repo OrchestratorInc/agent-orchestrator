@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isAppActive } from "../appStatePoll";
 import { machineIdentity, type ServerConfig } from "../config";
 import {
 	cancelQueuedConversationTurn,
@@ -555,7 +556,7 @@ export function useMobileConversation(
 	useEffect(() => {
 		const every = conversationPollIntervalFor(cfg);
 		if (every === null || unavailable) return;
-		const timer = setInterval(() => scheduleRefresh(), every);
+		const timer = setInterval(() => { if (isAppActive()) scheduleRefresh(); }, every);
 		return () => clearInterval(timer);
 	}, [cfg, unavailable, scheduleRefresh]);
 

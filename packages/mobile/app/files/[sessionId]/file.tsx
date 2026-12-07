@@ -63,6 +63,7 @@ import { useBranchBackend, useChangeList, useRouteSelection } from "../../../lib
 export { RouteErrorBoundary as ErrorBoundary } from "../../../lib/RouteErrorBoundary";
 
 type Mode = "diff" | "file";
+const diffRowKey = (row: DisplayRow) => row.key;
 /** The one control over how the file reads: its diff, its text, or a markdown file rendered. */
 type ViewChoice = "diff" | "file" | "preview" | "source";
 type Selection = { anchor: number; focus: number };
@@ -490,6 +491,26 @@ function SessionFileContent() {
 	) : null;
 	const composing = Boolean(selection && chosen.length && !drag.dragging);
 	const stepperClearance = stepper ? FLOATING_TOOLBAR_CLEARANCE : 0;
+	const renderDiffRow = useCallback(({ item, index }: { item: DisplayRow; index: number }) => item.type === "fold" ? (
+		<FoldRow hidden={item.hidden} section={item.section} expandable={item.expandable} onExpand={() => expand(item.id)} />
+	) : item.type === "comment" ? (
+		commentById.get(item.commentId) ? <InlineComment comment={commentById.get(item.commentId)!} digits={digits} onRemove={review.remove} /> : null
+	) : (
+		<DiffLine
+			row={item.row}
+			index={index}
+			language={language}
+			wrap={wrap}
+			digits={digits}
+			selected={index >= selectionStart && index <= selectionEnd}
+			cited={index === citedIndex && !selection}
+			edge={index === selectionStart && index === selectionEnd ? "both" : index === selectionStart ? "start" : index === selectionEnd ? "end" : undefined}
+			commented={commented.has(item.row.kind === "del" ? `old:${item.row.oldNo}` : `new:${item.row.newNo}`)}
+			selectionActive={Boolean(selection)}
+			onSelect={onSelect}
+			onExtend={onExtend}
+		/>
+	), [citedIndex, commentById, commented, digits, expand, language, onExtend, onSelect, review.remove, selection, selectionEnd, selectionStart, wrap]);
 
 	let body: React.ReactNode;
 	if (loading && !detail) {
@@ -520,36 +541,17 @@ function SessionFileContent() {
 				{...drag.listProps}
 				scrollEnabled={!drag.dragging}
 				data={rows}
-				keyExtractor={(row) => row.key}
+				keyExtractor={diffRowKey}
 				extraData={`${selection?.anchor}:${selection?.focus}:${wrap}:${commented.size}:${commentById.size}`}
-				initialNumToRender={60}
-				maxToRenderPerBatch={60}
-				windowSize={15}
+				initialNumToRender={28}
+				maxToRenderPerBatch={24}
+				windowSize={7}
 				onViewableItemsChanged={onViewable}
 				getItemLayout={uniformRows ? rowLayout : undefined}
 				initialScrollIndex={uniformRows && openAt > 0 ? openAt : undefined}
 				onScrollToIndexFailed={({ index }) => list.current?.scrollToOffset({ offset: index * CODE_LINE_HEIGHT * codeScale, animated: true })}
 				contentContainerStyle={{ paddingBottom: (selection ? 260 : review.comments.length ? 140 : 96) + stepperClearance }}
-				renderItem={({ item, index }) => item.type === "fold" ? (
-					<FoldRow hidden={item.hidden} section={item.section} expandable={item.expandable} onExpand={() => expand(item.id)} />
-				) : item.type === "comment" ? (
-					commentById.get(item.commentId) ? <InlineComment comment={commentById.get(item.commentId)!} digits={digits} onRemove={review.remove} /> : null
-				) : (
-					<DiffLine
-						row={item.row}
-						index={index}
-						language={language}
-						wrap={wrap}
-						digits={digits}
-						selected={index >= selectionStart && index <= selectionEnd}
-						cited={index === citedIndex && !selection}
-						edge={index === selectionStart && index === selectionEnd ? "both" : index === selectionStart ? "start" : index === selectionEnd ? "end" : undefined}
-						commented={commented.has(item.row.kind === "del" ? `old:${item.row.oldNo}` : `new:${item.row.newNo}`)}
-						selectionActive={Boolean(selection)}
-						onSelect={onSelect}
-						onExtend={onExtend}
-					/>
-				)}
+				renderItem={renderDiffRow}
 			/>
 			</GestureDetector>
 		);
