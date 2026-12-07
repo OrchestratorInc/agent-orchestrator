@@ -351,7 +351,8 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 	// A team admin gives someone who left what the team shared (staying in the
 	// team) all of it back. Each member's request is tracked on its own, so a
 	// second member's reinvite does not re-enable the first one's button while
-	// its request is still in flight.
+	// its request is still in flight, and a failure is reported for that
+	// member (these callbacks run for every request, not only the latest).
 	const [reinviting, setReinviting] = useState<ReadonlySet<string>>(() => new Set());
 	const reinvite = useMutation({
 		mutationKey: teamChange,
@@ -362,6 +363,10 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 		onSuccess: (next, member) => {
 			applyDetail(next);
 			useUiStore.getState().showGlobalToast(t("teams.reinvited", { name: memberName(t, member) }), undefined, "success");
+		},
+		onError: (error, member) => {
+			const detail = teamErrorMessage(error, "");
+			useUiStore.getState().showGlobalToast(t("teams.reinviteFailed", { name: memberName(t, member) }), detail || undefined, "error");
 		},
 		onSettled: (_next, _error, member) => {
 			setReinviting((ids) => {
@@ -641,7 +646,6 @@ function TeamPage({ team, onBack, undoNotice }: { team: OpenTeam; onBack: () => 
 				) : null}
 			</SettingsSection>
 			{changeRole.error ? <p role="alert" className="-mt-4 px-(--settings-row-inset) text-caption text-error">{teamErrorMessage(changeRole.error, t("teams.saveFailed"))}</p> : null}
-			{reinvite.error ? <p role="alert" className="-mt-4 px-(--settings-row-inset) text-caption text-error">{teamErrorMessage(reinvite.error, t("teams.reinviteFailed"))}</p> : null}
 
 			<SettingsSection title={t("teams.sharedWith", { name: data.team.name })} grouped>
 				{data.shares.length === 0 ? (

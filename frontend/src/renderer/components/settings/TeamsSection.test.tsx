@@ -444,6 +444,30 @@ describe("TeamsSection", () => {
 		expect(mocks.calls.filter((call) => call[0] === "reinviteTeamMember")).toHaveLength(2);
 	});
 
+	it("reports a failed reinvite for that member even when a later one for someone else succeeds", async () => {
+		mocks.details["t-platform"]!.departures = [
+			{ memberId: "m-ben", userId: "u-ben", grantId: "g-1", scope: "project", projectId: "p-store", projectName: "storefront", leftAt: "2026-12-01T00:00:00Z" },
+			{ memberId: "m-farah", userId: "u-farah", grantId: "g-1", scope: "project", projectId: "p-store", projectName: "storefront", leftAt: "2026-12-01T00:00:00Z" },
+		];
+		const ben = gate();
+		const farah = gate();
+		mocks.gates.reinviteTeamMember = [ben, farah];
+		mocks.teams = [team("t-platform", "Platform")];
+		renderSection();
+		await userEvent.click(await screen.findByText("Platform"));
+		await userEvent.click(await screen.findByRole("button", { name: "Reinvite Ben Ortiz" }));
+		await userEvent.click(screen.getByRole("button", { name: "Reinvite Farah Nasser" }));
+		mocks.fail.reinviteTeamMember = new Error("Ben's access couldn't be restored");
+		await act(async () => ben.open());
+		await waitFor(() => expect(useUiStore.getState().globalToasts.some((toast) => toast.title === "Couldn't reinvite Ben Ortiz. Try again.")).toBe(true));
+		expect(useUiStore.getState().globalToasts.find((toast) => toast.title === "Couldn't reinvite Ben Ortiz. Try again.")).toMatchObject({ body: "Ben's access couldn't be restored", tone: "error" });
+		mocks.fail.reinviteTeamMember = undefined;
+		await act(async () => farah.open());
+		await waitFor(() => expect(screen.queryByRole("button", { name: "Reinvite Farah Nasser" })).toBeNull());
+		// Ben still left, and can be tried again.
+		expect(screen.getByRole("button", { name: "Reinvite Ben Ortiz" })).toBeEnabled();
+	});
+
 	it("never offers Reinvite to someone who can't manage the team, even if departures reach the page", async () => {
 		mocks.details["t-guild"]!.departures = [
 			{ memberId: "g-me", userId: "u-me", grantId: "g-1", scope: "project", projectId: "p", projectName: "storefront", leftAt: "2026-12-01T00:00:00Z" },

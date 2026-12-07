@@ -5967,7 +5967,7 @@
 	"teams.leftMany_other": "Hat {{name}} und {{count}} weitere verlassen",
 	"teams.reinvite": "Erneut einladen",
 	"teams.reinviteFor": "{{name}} erneut einladen",
-	"teams.reinviteFailed": "Erneutes Einladen fehlgeschlagen. Versuche es noch einmal.",
+	"teams.reinviteFailed": "{{name}} konnte nicht erneut eingeladen werden. Versuche es noch einmal.",
 	"teams.reinvited": "{{name}} hat wieder Zugriff",
 	"teams.someone": "Jemand",
 	"teams.subtitleShared": "{{people}} · {{shared}} geteilt",

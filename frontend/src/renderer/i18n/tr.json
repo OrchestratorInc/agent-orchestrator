@@ -5950,7 +5950,7 @@
 	"teams.leftMany_other": "{{name}} ve {{count}} öğeden daha ayrıldı",
 	"teams.reinvite": "Yeniden davet et",
 	"teams.reinviteFor": "{{name}} kişisini yeniden davet et",
-	"teams.reinviteFailed": "Yeniden davet edilemedi. Tekrar deneyin.",
+	"teams.reinviteFailed": "{{name}} yeniden davet edilemedi. Tekrar deneyin.",
 	"teams.reinvited": "{{name}} yeniden erişebilir",
 	"teams.someone": "Biri",
 	"teams.subtitleShared": "{{people}} · {{shared}} paylaşıldı",

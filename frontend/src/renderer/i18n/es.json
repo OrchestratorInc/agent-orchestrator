@@ -6153,7 +6153,7 @@
 	"teams.leftMany_other": "Salió de {{name}} y {{count}} más",
 	"teams.reinvite": "Volver a invitar",
 	"teams.reinviteFor": "Volver a invitar a {{name}}",
-	"teams.reinviteFailed": "No se pudo volver a invitar. Inténtalo de nuevo.",
+	"teams.reinviteFailed": "No se pudo volver a invitar a {{name}}. Inténtalo de nuevo.",
 	"teams.reinvited": "{{name}} vuelve a tener acceso",
 	"teams.someone": "Alguien",
 	"teams.subtitleShared": "{{people}} · {{shared}} compartidos",

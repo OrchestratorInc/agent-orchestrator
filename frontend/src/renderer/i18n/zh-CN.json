@@ -5949,7 +5949,7 @@
 	"teams.leftMany_other": "已退出 {{name}} 及另外 {{count}} 项",
 	"teams.reinvite": "重新邀请",
 	"teams.reinviteFor": "重新邀请 {{name}}",
-	"teams.reinviteFailed": "无法重新邀请，请重试。",
+	"teams.reinviteFailed": "无法重新邀请 {{name}}，请重试。",
 	"teams.reinvited": "{{name}} 已重新获得访问权限",
 	"teams.someone": "某人",
 	"teams.subtitleShared": "{{people}} · 已共享 {{shared}}",

@@ -5967,7 +5967,7 @@
 	"teams.leftMany_other": "{{name}} 외 {{count}}개에서 나감",
 	"teams.reinvite": "다시 초대",
 	"teams.reinviteFor": "{{name}} 다시 초대",
-	"teams.reinviteFailed": "다시 초대하지 못했습니다. 다시 시도하세요.",
+	"teams.reinviteFailed": "{{name}}을(를) 다시 초대하지 못했습니다. 다시 시도하세요.",
 	"teams.reinvited": "{{name}}님이 다시 접근할 수 있습니다",
 	"teams.someone": "누군가",
 	"teams.subtitleShared": "{{people}} · {{shared}} 공유됨",

@@ -6275,7 +6275,7 @@
 	"teams.leftMany_other": "Покинул(а) {{name}} и ещё {{count}}",
 	"teams.reinvite": "Пригласить снова",
 	"teams.reinviteFor": "Пригласить {{name}} снова",
-	"teams.reinviteFailed": "Не удалось пригласить снова. Попробуйте ещё раз.",
+	"teams.reinviteFailed": "Не удалось снова пригласить {{name}}. Попробуйте ещё раз.",
 	"teams.reinvited": "У {{name}} снова есть доступ",
 	"teams.someone": "Кто-то",
 	"teams.subtitleShared": "{{people}} · открыт доступ: {{shared}}",

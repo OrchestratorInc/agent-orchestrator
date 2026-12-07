@@ -5967,7 +5967,7 @@
 	"teams.leftMany_other": "{{name}} ほか {{count}} 件から退出",
 	"teams.reinvite": "再招待",
 	"teams.reinviteFor": "{{name}} を再招待",
-	"teams.reinviteFailed": "再招待できませんでした。もう一度お試しください。",
+	"teams.reinviteFailed": "{{name}} を再招待できませんでした。もう一度お試しください。",
 	"teams.reinvited": "{{name}} が再びアクセスできるようになりました",
 	"teams.someone": "誰か",
 	"teams.subtitleShared": "{{people}} · {{shared}} を共有",

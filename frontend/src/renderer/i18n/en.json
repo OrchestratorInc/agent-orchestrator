@@ -5950,7 +5950,7 @@
 	"teams.leftMany_other": "Left {{name}} and {{count}} more",
 	"teams.reinvite": "Reinvite",
 	"teams.reinviteFor": "Reinvite {{name}}",
-	"teams.reinviteFailed": "Couldn't reinvite. Try again.",
+	"teams.reinviteFailed": "Couldn't reinvite {{name}}. Try again.",
 	"teams.reinvited": "{{name}} has access again",
 	"teams.someone": "Someone",
 	"teams.subtitleShared": "{{people}} · {{shared}} shared",
