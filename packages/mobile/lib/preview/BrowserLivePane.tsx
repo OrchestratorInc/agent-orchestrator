@@ -23,6 +23,7 @@ import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, typ
 import { FRAME_ZOOM_SNAP, pinchZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
+import { StreamStats } from "./StreamStats";
 
 type BrowserStatus = "connecting" | "open" | "reconnecting" | "error";
 type NavigateAction = "back" | "forward" | "reload" | "stop";
@@ -31,6 +32,8 @@ type NavigateAction = "back" | "forward" | "reload" | "stop";
 const DRAG_SLOP = 7;
 /** A held finger still clicks when it lifts, as it always has here. */
 const TAP_MAX_MS = 10_000;
+/** Debug builds measure the stream (StreamStats). */
+const MEASURE_STREAM = typeof __DEV__ !== "undefined" && __DEV__;
 /** The mark a tap leaves on the frame: about a fingertip. */
 const TOUCH_MARK = 36;
 const ignoreActivation = () => {};
@@ -131,6 +134,39 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	const frameWidth = useRef(1);
 	frameWidth.current = frameSize.width;
 	const blank = page !== null && !page.url;
+	// Debug builds measure the stream (StreamStats): a HUD line, and a log line
+	// every 5 s for recording baselines. Release builds measure nothing.
+	const stats = useRef<StreamStats | null>(MEASURE_STREAM ? new StreamStats() : null);
+	// When each recent frame source arrived, until its image loads: a newer
+	// frame can replace one before it shows.
+	const arrivedAt = useRef(new Map<string, number>());
+	// The source last handed to the Image: a repeat of it is the same request.
+	const lastSource = useRef<string | undefined>(undefined);
+	const [statsLine, setStatsLine] = useState("");
+	useEffect(() => {
+		if (!MEASURE_STREAM) return;
+		let ticks = 0;
+		const timer = setInterval(() => {
+			const now = performance.now();
+			setStatsLine(stats.current?.line(now) ?? "");
+			if (++ticks % 5 === 0) console.log(`[stream-stats] ${JSON.stringify(stats.current?.snapshot(now))}`);
+		}, 1_000);
+		return () => clearInterval(timer);
+	}, []);
+	// The source the Image has finished loading: the same source again loads nothing.
+	const loadedSource = useRef<string | undefined>(undefined);
+	const frameShown = useCallback((uri: string) => {
+		loadedSource.current = uri;
+		const at = arrivedAt.current.get(uri);
+		if (at === undefined) return;
+		// It and every frame that arrived before it are done with.
+		for (const key of arrivedAt.current.keys()) {
+			arrivedAt.current.delete(key);
+			if (key === uri) break;
+		}
+		const now = performance.now();
+		stats.current?.shown(now, now - at);
+	}, []);
 
 	// The last frame is kept only for the session that drew it.
 	const frameSession = useRef(sessionID);
@@ -184,6 +220,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 				// A new connection's frame is the only one a tap may land on: the
 				// image on screen came from the last one, and the page may have moved.
 				if (next === "connecting" || next === "reconnecting") setFrameIsLive(false);
+				// Each new connection is timed afresh, and the last stream's image
+				// loading is not its first frame.
+				if (next === "connecting" || next === "reconnecting") {
+					arrivedAt.current.clear();
+					stats.current?.connecting(performance.now());
+				}
 				if (next === "open") {
 					setError(undefined);
 					// A refused command leaves the stream open: say why, and keep the page up.
@@ -207,10 +249,30 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 			},
 			onFrame: (frame) => {
 				if (disposed) return;
+				const arrived = performance.now();
+				stats.current?.received(arrived, frame.jpeg.byteLength);
 				try {
 					setFrameSize({ width: frame.width, height: frame.height });
 					setFrameCrop(frame.crop);
-					setFrameURI(browserJPEGDataURI(frame.jpeg));
+					const uri = browserJPEGDataURI(frame.jpeg);
+					if (stats.current && uri === loadedSource.current && uri === lastSource.current) {
+						// The image on screen already is this frame (a static page's
+						// first frame after a reconnect): the Image won't load again,
+						// so it shows now, with nothing to decode.
+						stats.current.shown(arrived, null);
+					} else if (stats.current) {
+						// The same source again, still loading, is one image request: it
+						// keeps the time it first arrived (its bytes still count above).
+						// After another source it is a new request: timed afresh, last.
+						if (uri !== lastSource.current || !arrivedAt.current.has(uri)) {
+							arrivedAt.current.delete(uri);
+							arrivedAt.current.set(uri, arrived);
+						}
+						// Bounded: sources that never load are forgotten.
+						if (arrivedAt.current.size > 8) arrivedAt.current.delete(arrivedAt.current.keys().next().value!);
+					}
+					lastSource.current = uri;
+					setFrameURI(uri);
 					setFrameIsLive(true);
 				} catch {
 					setStatus("error");
@@ -242,6 +304,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 
 	// A command the stream can't carry is dropped here, so no transport has to.
 	const send = useCallback((command: BrowserCommand) => {
+		if (command.type === "input") stats.current?.input(performance.now());
 		const live = client.current?.current;
 		if (live && commandSupported(live.capabilities, command)) live.send(command);
 	}, []);
@@ -444,7 +507,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 					onLayout={onViewportLayout}
 				>
 					<Animated.View pointerEvents="none" style={[styles.overlay, zoomStyle]}>
-						{frameURI && !blank ? <View style={[styles.frame, frameRect]}><Image source={{ uri: frameURI }} resizeMode={frameCrop ? "stretch" : "contain"} style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage} /></View> : null}
+						{frameURI && !blank ? <View style={[styles.frame, frameRect]}><Image source={{ uri: frameURI }} resizeMode={frameCrop ? "stretch" : "contain"} style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage} onLoad={stats.current ? () => frameShown(frameURI) : undefined} /></View> : null}
 					</Animated.View>
 					<Animated.View pointerEvents="none" style={[styles.touchMark, markStyle]} />
 				</View>
@@ -458,6 +521,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 					<Text style={styles.reconnectingText}>{RECONNECTING_COPY}</Text>
 				</View>
 			</View> : status !== "open" && !holdingFrame ? <BrowserState status={status} error={error} retry={retry} /> : null}
+			{statsLine ? <Text style={styles.statsHUD}>{statsLine}</Text> : null}
 			<LoadingBar loading={(status === "open" && loading) || holdingFrame} accessibilityLabel={holdingFrame ? "Reconnecting to the browser" : "Loading page"} />
 		</View>
 		{bottomBar}
@@ -506,6 +570,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	viewport: { flex: 1, overflow: "hidden", backgroundColor: t.bgBase },
 	frame: { position: "absolute", overflow: "hidden" },
 	frameImage: { width: "100%", height: "100%" },
+	statsHUD: { pointerEvents: "none", position: "absolute", top: 0, left: 0, right: 0, padding: space.xs, backgroundColor: "rgba(0,0,0,0.6)", color: "#8f8", fontSize: 11, fontFamily: "Menlo" },
 	overlay: { ...StyleSheet.absoluteFill },
 	opaque: { backgroundColor: t.bgBase },
 	reconnectingWrap: { ...StyleSheet.absoluteFill, alignItems: "center", paddingTop: space.md },
