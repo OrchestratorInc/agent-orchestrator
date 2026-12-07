@@ -213,8 +213,9 @@ it("lists a review sent with its comments first, with a link to the review", asy
 	await act(async () => line().findAll((node) => (node.type as unknown) === "Pressable")[0]!.props.onPress());
 	const review = renderer!.root.findAll((node) => node.props.testID === "pull-request-feedback-review" && (node.type as unknown) === "View")[0]!;
 	expect(textOf(review)).toContain("whoisasx requested changes");
-	const opened = textOf(line());
-	expect(opened.indexOf("whoisasx requested changes")).toBeLessThan(opened.indexOf("illegalcall"));
+	// The opened rows in tree order: the review, then its comment.
+	const rows = line().findAll((node) => (node.type as unknown) === "View" && (node.props.testID === "pull-request-feedback-review" || node.props.testID === "pull-request-feedback-comment"));
+	expect(rows.map((node) => node.props.testID)).toEqual(["pull-request-feedback-review", "pull-request-feedback-comment"]);
 	const link = review.findAll((node) => (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === "View review")[0]!;
 	await act(async () => link.props.onPress());
 	expect(fixtures.openGitHub).toHaveBeenCalledWith("https://github.com/o/r/pull/6974#pullrequestreview-1");
