@@ -1019,7 +1019,7 @@ describe("TerminalCacheProvider", () => {
 		}
 	});
 
-	it("retains visited terminals up to the cap and evicts the oldest parked one beyond it", async () => {
+	it("retains every visited terminal until an authoritative lifecycle cleanup", async () => {
 		const sessions = Array.from({ length: 7 }, (_, index) => ({
 			...worker,
 			id: `sess-retained-${index}`,
@@ -1029,7 +1029,7 @@ describe("TerminalCacheProvider", () => {
 		const view = renderCachedPane({ session: sessions[0], sessions });
 		try {
 			const oldest = await waitFor(() => activeXterm());
-			for (const session of sessions.slice(1, 6)) {
+			for (const session of sessions.slice(1)) {
 				view.show(session);
 				await waitFor(() =>
 					expect(
@@ -1037,25 +1037,13 @@ describe("TerminalCacheProvider", () => {
 					).not.toBeNull(),
 				);
 			}
-			// Six visited sessions fit the cap, so nothing has been evicted yet.
-			expect(document.querySelectorAll("[data-terminal-cache-key]")).toHaveLength(6);
+			expect(document.querySelectorAll("[data-terminal-cache-key]")).toHaveLength(7);
 			expect(oldest.isConnected).toBe(true);
 			expect(xtermUnmounts.value).toBe(0);
 
-			// The seventh evicts the least-recently-activated parked entry, keeping
-			// retained xterm buffers, renderer contexts and mux writers bounded.
-			view.show(sessions[6]);
-			await waitFor(() => expect(xtermUnmounts.value).toBe(1));
-			expect(document.querySelectorAll("[data-terminal-cache-key]")).toHaveLength(6);
-			expect(
-				document.querySelector(`[data-terminal-cache-key^="session:${sessions[0].id}:worker|"]`),
-			).toBeNull();
-
-			// Reopening an evicted session builds a fresh terminal over the covered
-			// replay path rather than resurrecting the disposed one.
 			view.show(sessions[0]);
-			await waitFor(() => expect(activeXterm()).not.toBe(oldest));
-			expect(xtermMounts.value).toBe(8);
+			await waitFor(() => expect(activeXterm()).toBe(oldest));
+			expect(xtermMounts.value).toBe(7);
 		} finally {
 			view.restore();
 		}

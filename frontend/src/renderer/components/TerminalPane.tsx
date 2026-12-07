@@ -122,7 +122,6 @@ type CachedTerminalEntry = TerminalCacheDescriptor & {
 	activationPhase: "parked" | "visible";
 	container: HTMLDivElement;
 	discardOnDeactivate?: boolean;
-	lastActivatedAt: number;
 	props: TerminalPaneProps;
 	terminal?: AttachableTerminal;
 };
@@ -143,16 +142,6 @@ type TerminalCacheController = {
 };
 
 const TerminalCacheContext = createContext<TerminalCacheController | null>(null);
-
-// Bound retained xterm buffers, renderer contexts and mux writers. The active
-// terminal is always retained; opening a seventh terminal evicts the oldest
-// parked entry, which can use the covered replay path when opened again.
-//
-// Without this bound every visited session keeps a mounted xterm — and with it
-// a WebGL context — for the lifetime of the renderer process. Chromium caps
-// live WebGL contexts and force-loses the oldest ones past that cap, so a
-// long-running window accumulates renderer failures until panes latch black.
-const MAX_RETAINED_TERMINALS = 6;
 
 function terminalTargetMatches(left?: TerminalTarget, right?: TerminalTarget): boolean {
 	if (left === right) return true;
@@ -373,7 +362,6 @@ export function TerminalCacheProvider({
 	const workspaceQuery = useWorkspaceQuery();
 	const shellTerminalsQuery = useShellTerminals();
 	const entriesRef = useRef(new Map<string, CachedTerminalEntry>());
-	const activationClockRef = useRef(0);
 	// Every terminal on screen, keyed by cache key, with the pane slot showing
 	// it. A split center shows two at once; moving a terminal between panes
 	// only re-parents its container, so xterm and its attachment survive.
@@ -493,22 +481,6 @@ export function TerminalCacheProvider({
 		[removeEntry],
 	);
 
-	// Deleting the entry drops its portal on the next render, which unmounts the
-	// XtermTerminal and releases both the terminal instance and its mux lease;
-	// removing the host node only cleans up the externally-created container.
-	const evictParkedBeyondCap = useCallback((keepCacheKey: string) => {
-		if (entriesRef.current.size <= MAX_RETAINED_TERMINALS) return;
-		const parked = [...entriesRef.current.values()]
-			.filter((candidate) => candidate.cacheKey !== keepCacheKey && !activeRef.current.has(candidate.cacheKey))
-			.sort((left, right) => left.lastActivatedAt - right.lastActivatedAt);
-		while (entriesRef.current.size > MAX_RETAINED_TERMINALS) {
-			const oldest = parked.shift();
-			if (!oldest) break;
-			entriesRef.current.delete(oldest.cacheKey);
-			oldest.container.remove();
-		}
-	}, []);
-
 	const activate = useCallback(
 		(descriptor: TerminalCacheDescriptor, props: TerminalPaneProps, slot: HTMLDivElement) => {
 			const parking = parkingRef.current;
@@ -556,22 +528,19 @@ export function TerminalCacheProvider({
 					activationId: 0,
 					activationPhase: "parked",
 					container,
-					lastActivatedAt: 0,
 					props: cachedProps,
 				};
 				entriesRef.current.set(entry.cacheKey, entry);
 			} else {
 				entry.props = cachedProps;
 			}
-			entry.lastActivatedAt = ++activationClockRef.current;
 			// Showing an entry another slot holds moves it here; that slot's later
 			// deactivate no longer matches and leaves it alone.
 			showTerminal(entry, slot);
 			activeRef.current.set(entry.cacheKey, slot);
-			evictParkedBeyondCap(entry.cacheKey);
 			rerender();
 		},
-		[disposeIfUnlistedOnceParked, evictParkedBeyondCap, muxPool, rerender],
+		[disposeIfUnlistedOnceParked, muxPool, rerender],
 	);
 
 	const deactivate = useCallback(
