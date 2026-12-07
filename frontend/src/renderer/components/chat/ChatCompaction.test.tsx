@@ -286,6 +286,40 @@ describe("a compaction under way", () => {
 			expect(screen.getAllByTestId("compaction-row")).toHaveLength(1);
 			expect(screen.getByTestId("compaction-row")).toHaveTextContent(/^Couldn't compact conversationStopped$/);
 		});
+
+		// A subagent child's compaction is one of its steps, drawn on its subagent, so
+		// the turn's row keeps the turn's own figures.
+		it("leaves out a subagent child's compaction", () => {
+			const launch: ConversationItem = {
+				kind: "activity", id: "launch", turnId, sequence: 4, revision: 0, providerItemId: "tool-launch",
+				activityKind: "reasoning", status: "completed", summary: "Map the scheduler",
+				detail: {
+					providerToolName: "Agent", nestedAgent: true,
+					input: { description: "Map the scheduler", prompt: "Read-only. Map the scheduler.", subagent_type: "Explore" },
+				} as ConversationActivity["detail"],
+				createdAt: at,
+			};
+			const childCompaction = compaction({
+				id: "cc-child", turnId, sequence: 5,
+				detail: { event: "compaction", parentProviderItemId: "tool-launch", tokensBefore: 90_000, tokensAfter: 40_000, tokensReclaimed: 50_000, contextWindow: 200_000 } as ConversationActivity["detail"],
+			});
+			render(<ChatWorkspace snapshot={liveTurn([prompt, said, first, launch, childCompaction])} />);
+
+			expect(screen.getAllByTestId("compaction-row")).toHaveLength(1);
+			expect(screen.getByTestId("compaction-row")).toHaveTextContent("−135.2k · 61% full");
+		});
+	});
+
+	// Items outside any AO turn (provider cycles: work the agent starts on its own
+	// between turns) share one loose group. Each cycle's compaction keeps its own row.
+	it("keeps one row per compaction outside a turn", () => {
+		const cycleCompaction = (id: string, sequence: number, reclaimed: number) =>
+			compaction({ id, sequence, detail: { event: "compaction", tokensBefore: 600_000 + reclaimed, tokensAfter: 600_000, tokensReclaimed: reclaimed, contextWindow: 1_000_000 } });
+		const between: ConversationItem = { ...assistantSaid, id: "cycle-reply", sequence: 3, text: "The background build finished." };
+		render(<ChatWorkspace snapshot={snapshot([assistantSaid, cycleCompaction("cc-cycle-1", 2, 120_000), between, cycleCompaction("cc-cycle-2", 4, 90_000)])} />);
+
+		const rows = screen.getAllByTestId("compaction-row");
+		expect(rows.map((row) => row.textContent)).toEqual(["Compacted conversation−120.0k · 60% full", "Compacted conversation−90.0k · 60% full"]);
 	});
 
 	it("tells a failed compaction once, on its row", () => {

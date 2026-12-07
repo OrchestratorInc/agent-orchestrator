@@ -7202,16 +7202,18 @@ const TurnGroup = memo(function TurnGroup({
 	const reducedMotion = useReducedMotion();
 	const { steps: subagentSteps, live: subagentsLive, stopped: subagentsStopped } = groupSubagents(group);
 	const runs = useMemo(
-		() =>
-			firstCompactionRunOnly(
-				runsOf(
-					// A worker the turn spawned draws under the turn as its own row, not as a step,
-					// until it has ended without answering and the row is gone.
-					workerUpdates ? turnFlowItems(group).filter((item) => endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)) : turnFlowItems(group),
-				),
-			),
+		() => {
+			const flowRuns = runsOf(
+				// A worker the turn spawned draws under the turn as its own row, not as a step,
+				// until it has ended without answering and the row is gone.
+				workerUpdates ? turnFlowItems(group).filter((item) => endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)) : turnFlowItems(group),
+			);
+			// Only an AO turn merges its compactions: a loose group can hold several
+			// provider cycles, and each cycle's compaction keeps its own row.
+			return group.turnId ? firstCompactionRunOnly(flowRuns) : flowRuns;
+		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- turnFlowItems reads only these fields of the group.
-		[group.items, group.subagents, group.liveProviderFailure, group.outcome?.state, group.outcome?.error, workerUpdates, endedSpawns],
+		[group.items, group.subagents, group.liveProviderFailure, group.outcome?.state, group.outcome?.error, group.turnId, workerUpdates, endedSpawns],
 	);
 	// A review round arrives as one message per comment; it draws as one event, or in
 	// Developer Mode, a PR's comments and failing CI draw as one line.
@@ -7236,10 +7238,11 @@ const TurnGroup = memo(function TurnGroup({
 	// the answer's row (or the tool-only fallback) like a finished one.
 	// A compaction that could not run says why on its own row ("Couldn't compact
 	// conversation · reason"), so the turn does not tell the same failure again.
+	// The turn's own compactions: a subagent child's are its steps, drawn on its subagent.
+	const isOwnCompaction = (item: ConversationItem): item is ConversationActivity =>
+		item.kind === "activity" && isCompaction(item) && !group.subagents?.stepIds.has(item.id);
 	// The turn's one compaction row shows its newest compaction, so only that one can have told it.
-	const lastCompaction = [...group.items]
-		.reverse()
-		.find((item): item is ConversationActivity => item.kind === "activity" && isCompaction(item));
+	const lastCompaction = [...group.items].reverse().find(isOwnCompaction);
 	const compactionToldFailure = group.outcome?.state === "failed" && Boolean(group.outcome.error?.trim()) &&
 		lastCompaction?.status === "failed" &&
 		lastCompaction.detail?.error?.trim() === group.outcome?.error?.trim();
@@ -7337,9 +7340,9 @@ const TurnGroup = memo(function TurnGroup({
 	// An agent can compact many times in one long turn. The turn keeps one row for
 	// them, where the first happened, and its figures follow the newest one the live
 	// row is not already showing, so a new compaction changes the numbers in place.
-	const shownCompaction = [...group.items]
-		.reverse()
-		.find((item): item is ConversationActivity => item.kind === "activity" && isCompaction(item) && item.id !== liveCompaction?.id);
+	const shownCompaction = group.turnId
+		? [...group.items].reverse().find((item): item is ConversationActivity => isOwnCompaction(item) && item.id !== liveCompaction?.id)
+		: undefined;
 	// The live row names a visible step while it runs; between steps it says Thinking.
 	const liveTask = liveStep ?? currentTask;
 	const renderRun = (run: TimelineRun) => {
@@ -7358,10 +7361,11 @@ const TurnGroup = memo(function TurnGroup({
 				/>
 			);
 		}
-		if (run.kind === "single" && isCompaction(run.items[0]!)) {
+		if (run.kind === "single" && group.turnId && isCompaction(run.items[0]!)) {
 			// Nothing settled yet: the only compaction is on the live row.
 			return shownCompaction ? renderSingleRun({ ...run, items: [shownCompaction] }) : null;
 		}
+		if (run.kind === "single" && liveCompaction && run.items[0]?.id === liveCompaction.id) return null;
 		if (run.kind !== "activities") return renderSingleRun(run);
 		const activities = run.items.filter(
 			(item): item is ConversationActivity => item.kind === "activity" && item.id !== liveStep?.id,
