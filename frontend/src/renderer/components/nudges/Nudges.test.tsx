@@ -299,6 +299,18 @@ describe("in-app nudges", () => {
 		});
 	});
 
+	it.each([
+		{ surface: "Chat", nudge: <CloudChatNudge shared={false} />, testId: "nudge-composer-band" },
+		{ surface: "Usage", nudge: <UsageNudge />, testId: "nudge-near-limit-row" },
+	])("keeps the $surface limit warning but hides Continue on credits for members", async ({ nudge, testId }) => {
+		mocks.role = "member";
+		const credits = { enabled: true, balance: 3, balanceMinutes: 180, pendingMinutes: 0, overflowEnabled: false, low: false };
+		mocks.client.getBilling.mockResolvedValue(billing({ credits }, { window: 360 }));
+		renderWith(nudge);
+		expect(await screen.findByTestId(testId)).toHaveTextContent("You've reached this 6-hour window's limit");
+		expect(screen.queryByRole("button", { name: "Continue on credits" })).not.toBeInTheDocument();
+	});
+
 	describe("Home", () => {
 		it("reminds a paying org whose cloud went quiet, and Start a cloud task opens New task on its project", async () => {
 			mocks.cloudProjects = [{ id: "agent-1", standaloneAgent: true }, { id: "cloud-1", displayName: "api" }];

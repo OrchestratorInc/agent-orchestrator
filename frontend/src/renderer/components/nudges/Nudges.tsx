@@ -146,10 +146,8 @@ function useNearLimitCopy(nudge: NearLimitNudge) {
 }
 
 /**
- * Continue on credits for a usage-limit nudge, when the account can
- * (canContinueOnCredits): turns running on credits past the plan's limits
- * on, so its sessions keep running and new ones start on credits. Null when
- * it does not apply.
+ * Lets billing managers turn on credit overflow from a usage-limit nudge,
+ * so existing sessions keep running and new ones start on credits.
  */
 function useContinueOnCredits(shown: ShownNudge<NearLimitNudge>) {
 	const { t } = useTranslation();
@@ -158,6 +156,7 @@ function useContinueOnCredits(shown: ShownNudge<NearLimitNudge>) {
 	const queryClient = useQueryClient();
 	const [pending, setPending] = useState(false);
 	const [failed, setFailed] = useState(false);
+	if (!billing.offering.canManageBilling) return null;
 	if (shown.nudge.level !== "full" || !canContinueOnCredits(billing.data) || !billing.orgId) return null;
 	const orgId = billing.orgId;
 	return {
