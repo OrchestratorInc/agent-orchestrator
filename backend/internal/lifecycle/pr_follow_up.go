@@ -160,8 +160,8 @@ func (p stackParents) stacked(pr domain.PullRequest) bool {
 	return pr.TargetBranch != "" && p[repoKey(pr.Host, pr.Repo)][pr.TargetBranch]
 }
 
-// SweepPRFollowUps picks up the open work on each live session's open,
-// non-draft PRs: a merge conflict (bottom of a stack, "Automatically fix CI
+// SweepPRFollowUps picks up the open work on each live session's open PRs,
+// drafts included: a merge conflict (bottom of a stack, "Automatically fix CI
 // failures" on), failing CI (same switch) and unresolved review threads the
 // agent has not replied in ("Automatically address review comments" on). A
 // working agent, and one waiting on its person, is left alone. An idle agent is
@@ -213,7 +213,9 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 	var conflicts []conflictToRaise
 	var due []followUpItem
 	for _, row := range listed {
-		if row.Merged || row.Closed || row.Draft {
+		// A draft is followed up too: one its agent stopped on is unfinished
+		// work, not a choice to wait.
+		if row.Merged || row.Closed {
 			continue
 		}
 		// The stored row carries the switches, read as the reactions read them.

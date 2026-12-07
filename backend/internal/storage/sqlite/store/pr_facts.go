@@ -103,6 +103,7 @@ func prFactsFromListRow(r gen.ListPRFactsBySessionRow) domain.PRFacts {
 		Mergeability:             r.Mergeability,
 		ReviewComments:           r.ReviewComments,
 		UnresolvedThreads:        r.UnresolvedThreads,
+		ThreadsAnswered:          r.UnresolvedThreads && !r.ThreadsAwaitingAgent,
 		HasChecks:                r.HasChecks,
 		ConflictNudgedAt:         domain.ParseNudgeLog(r.LastNudgeSignature).MergeConflictNudgedAt(r.URL, r.HeadSha),
 		FollowUpsExhausted:       domain.ParseNudgeLog(r.LastNudgeSignature).FollowUpsExhausted(r.URL, r.HeadSha),

@@ -31,6 +31,10 @@ type PRFacts struct {
 	// ReviewComments leaves out threads only bots wrote, but those still block
 	// a merge and still need someone's decision.
 	UnresolvedThreads bool
+	// ThreadsAnswered reports unresolved review threads whose newest comments
+	// are all the PR author's: the agent, which posts with that account,
+	// answered each one, and they wait on the reviewer.
+	ThreadsAnswered bool
 	// HasChecks reports a check recorded for the PR. Without one the CI
 	// rollup is empty; a cancelled run still lists its checks.
 	HasChecks    bool
