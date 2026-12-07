@@ -50,8 +50,9 @@ import (
 type fakeSessionService struct {
 	// archiveChildren records each kill's "session:choice".
 	archiveChildren []string
-	// killErr refuses every archive.
+	// killErr refuses every archive; settleErr fails settling the children.
 	killErr               error
+	settleErr             error
 	restorePicks          sessionsvc.RestoreSettings
 	artifactsRegistered   []string
 	artifactsWorkingDir   string
@@ -388,7 +389,7 @@ func (f *fakeSessionService) SetAutoInjectCI(_ context.Context, id domain.Sessio
 
 func (f *fakeSessionService) SettleChildrenForArchive(_ context.Context, id domain.SessionID, choice string) error {
 	f.archiveChildren = append(f.archiveChildren, string(id)+":"+choice)
-	return nil
+	return f.settleErr
 }
 
 func (f *fakeSessionService) SetParent(_ context.Context, id, parent domain.SessionID) (domain.Session, error) {
@@ -1028,6 +1029,13 @@ func TestSessionsAPI_KillPassesTheChildrenChoice(t *testing.T) {
 	svc.killErr = nil
 	if _, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/kill", `{"children":"orphan"}`); status != http.StatusBadRequest || len(svc.archiveChildren) != 0 || svc.sessions["ao-1"].IsTerminated {
 		t.Fatalf("unknown choice: status %d, children settled %v, archived %v; want 400 and nothing done", status, svc.archiveChildren, svc.sessions["ao-1"].IsTerminated)
+	}
+
+	// The archive stands when settling the children fails; the response says why.
+	svc.settleErr = errors.New("archive ao-2 with ao-1: busy")
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/kill", `{"children":"archive"}`)
+	if status != http.StatusOK || !strings.Contains(string(body), `"childrenError":"archive ao-2 with ao-1: busy"`) {
+		t.Fatalf("settle failure: %d %s, want 200 naming it in childrenError", status, body)
 	}
 }
 

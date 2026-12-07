@@ -11629,6 +11629,8 @@ export interface components {
         };
         KillSessionResponse: {
             artifactsDeleted?: boolean;
+            /** @description Set when the session was archived but some of the live sessions it started could not be archived or moved up as asked; those stay as they were. */
+            childrenError?: string;
             cleanupPending?: boolean;
             freed?: boolean;
             ok: boolean;
