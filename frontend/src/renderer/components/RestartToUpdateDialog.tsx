@@ -47,7 +47,9 @@ function RestartToUpdateDialogBody() {
 	const { t, i18n } = useTranslation();
 	const close = useUiStore((state) => state.closeUpdateInstallPrompt);
 	const status = useUpdateStatus(undefined, true);
-	const workspace = useWorkspaceQuery();
+	// Only local daemon sessions can lose a turn on a local restart; skip Cloud
+	// subscriptions so the dialog neither fetches nor re-renders on Cloud polls.
+	const workspace = useWorkspaceQuery({ includeCloud: false });
 
 	const [pending, setPending] = useState(false);
 	const [targetChanged, setTargetChanged] = useState(false);
