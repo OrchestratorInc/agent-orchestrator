@@ -41,8 +41,10 @@ func newRenderCommand(ctx *commandContext) *cobra.Command {
 			"--card-foreground --popover --border --border-strong --primary\n" +
 			"--primary-foreground --accent --accent-foreground --success --warning\n" +
 			"--destructive --code --link --chart-1..--chart-6 --radius --font-sans --font-mono.\n" +
-			"Let the page fill the width without outer padding, a card, or a border; give\n" +
-			"charts a fixed pixel height; do not size html or body with 100vh. Chat sessions\n" +
+			"Let the page fill the width without outer padding, a card, or a border. The same\n" +
+			"page appears on phones around 390-440 CSS px wide; collapse multi-column\n" +
+			"layouts to one column when narrow. Give charts a fixed pixel height; do not\n" +
+			"size html or body with 100vh. Chat sessions\n" +
 			"only: in a terminal session use `ao preview` instead.\n\n" +
 			"Run `ao render --check <file>` first: the Orchestrator desktop app returns a\n" +
 			"screenshot, the page's content height, and its console messages.",

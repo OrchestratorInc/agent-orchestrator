@@ -35,6 +35,11 @@ ao artifact add report.html
 - **A copied file** is a new file, so run `ao artifact add` on the copy if it is a deliverable.
 - **Supporting files**, such as a page's images, stay unregistered.
 
+## HTML layout
+
+HTML artifacts can also be opened on phones (roughly 390-440 CSS pixels wide).
+Design for narrow screens and collapse multi-column layouts to one column.
+
 ## Iterating on a deliverable
 
 A later round on the same thread or topic is a revision, not a new deliverable,
@@ -70,3 +75,4 @@ this machine.
 `ao report --artifact` does not register a file. Neither does keeping a render
 with `ao render --artifact` or `artifact: true` in `html_render`: run
 `ao artifact add` on the path it returns.
+

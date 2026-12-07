@@ -77,18 +77,16 @@ new file (see [artifact.md](artifact.md)).
 
 ## Layout
 
-- The page sits in the reply column with no frame border, over the same
-  background as the thread, starting at the left edge of your text.
-- Treat it as part of your answer: let it fill the width, and leave out outer
-  padding, a wrapping card or border, and a heading banner.
-- A reader can expand the page into a dialog of up to 1024 px wide, sized to its
-  height. A page that fills the width uses that room. Orchestrator centers a
-  top-level block that sets a `max-width`.
-- Charts need a fixed height in pixels. The frame takes the page's height, so
-  `html` and `body` must not be sized from the viewport (`100vh`,
-  `height: 100%`), which would make the frame keep growing.
+- The page sits in the reply column and can also appear in the mobile app at
+  roughly 390-440 CSS pixels wide. Design for both; collapse multi-column
+  layouts to one column when the available width is narrow.
+- Let the page fill the width without outer padding, a wrapping card, or a
+  heading banner. When expanded, it can use a dialog up to 1024 px wide.
+- Charts need a fixed height in pixels. Do not size `html` or `body` from the
+  viewport (`100vh`, `height: 100%`), because the frame measures the page.
 - Scripts are sandboxed away from Orchestrator, cookies, and storage. Links open
   in the user's browser.
+
 
 ## Theme
 
