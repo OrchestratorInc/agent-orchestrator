@@ -199,6 +199,8 @@ export function ChatLinkProvider({
 	workspacePaths?: string[];
 	children: ReactNode;
 }) {
+	// Already manually memoized; keep React Compiler from skipping ChatLinkWorkspacesSource refreshes.
+	"use no memo";
 	const openLink = useLatestCallback((url: string) => onLinkOpen?.(url));
 	const openFile = useLatestCallback((path: string, line?: number) => line == null ? onFileOpen?.(path) : onFileOpen?.(path, line));
 	const openSession = useLatestCallback((url: string) => onSessionLinkOpen?.(url));
@@ -418,6 +420,8 @@ const STREAM_ISLANDS: ReactiveIslands = {
 };
 
 function StreamingMarkdown({ text, math }: { text: string; math: boolean }) {
+	// Reads mutable ChatEntrance gate timestamps and a stateful dollarDelimiters closure.
+	"use no memo";
 	const gate = useContext(ChatEntrance);
 	const [mounted, setMounted] = useState(false);
 	useEffect(() => {
