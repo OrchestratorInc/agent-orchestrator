@@ -436,6 +436,9 @@ func (c *Client) restURL(path string, q url.Values) (string, error) {
 
 func classifyError(resp *http.Response, body []byte) error {
 	msg := githubMessage(body)
+	if msg == "" {
+		msg = http.StatusText(resp.StatusCode)
+	}
 	switch resp.StatusCode {
 	case http.StatusNotFound:
 		return fmt.Errorf("%w: %s", ErrNotFound, msg)
@@ -493,7 +496,7 @@ func githubMessage(body []byte) string {
 	if json.Unmarshal(body, &p) == nil && p.Message != "" {
 		return p.Message
 	}
-	return strings.TrimSpace(string(body))
+	return ""
 }
 
 func firstNonEmptyHeader(a, b string) string {

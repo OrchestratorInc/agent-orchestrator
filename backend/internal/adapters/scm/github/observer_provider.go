@@ -108,7 +108,7 @@ const openPRListQuery = `query($owner:String!,$name:String!,$after:String){
       nodes{
         id url number isDraft title headRefName headRefOid baseRefName baseRefOid
         headRepository{ nameWithOwner } baseRepository{ nameWithOwner }
-        author{ login avatarUrl } createdAt updatedAt
+        author{ login avatarUrl __typename } createdAt updatedAt
       }
     }
   }
@@ -145,6 +145,7 @@ type openPRListNode struct {
 	Author *struct {
 		Login     string `json:"login"`
 		AvatarURL string `json:"avatarUrl"`
+		Typename  string `json:"__typename"`
 	} `json:"author"`
 	CreatedAt string `json:"createdAt"`
 	UpdatedAt string `json:"updatedAt"`
@@ -162,6 +163,9 @@ func (n openPRListNode) toSCM() ports.SCMPRObservation {
 	}
 	if n.Author != nil {
 		pull.User.Login, pull.User.AvatarURL = n.Author.Login, n.Author.AvatarURL
+		if n.Author.Typename == "Bot" {
+			pull.User.Login += "[bot]"
+		}
 	}
 	return restListPullToSCM(pull)
 }

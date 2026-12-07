@@ -2839,7 +2839,7 @@ func TestListPRsByRepoMapsTheGraphQLFields(t *testing.T) {
 		"headRepository": map[string]any{"nameWithOwner": "fork/repo"}, "baseRepository": map[string]any{"nameWithOwner": "acme/repo"},
 		"author":    map[string]any{"login": "octo", "avatarUrl": "https://avatars/octo"},
 		"createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-02T00:00:00Z",
-	}, {"number": 8, "headRepository": nil, "author": nil}})
+	}, {"number": 8, "headRepository": nil, "author": nil}, {"number": 9, "author": map[string]any{"login": "octo", "__typename": "Bot"}}})
 	p := newProviderForTest(t, f)
 
 	prs, err := p.ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, time.Time{})
@@ -2856,6 +2856,23 @@ func TestListPRsByRepoMapsTheGraphQLFields(t *testing.T) {
 	}
 	if prs[1].Number != 8 || prs[1].HeadRepo != "" || prs[1].Author != "" {
 		t.Fatalf("PR with a deleted fork and author = %+v", prs[1])
+	}
+	if prs[2].Author != "octo[bot]" {
+		t.Fatalf("bot author = %q, want octo[bot]", prs[2].Author)
+	}
+}
+
+func TestListPRsByRepoKeepsAProxyPageOutOfTheError(t *testing.T) {
+	f := newFakeGH(t)
+	f.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("<html><body><h1>502 Bad Gateway</h1></body></html>"))
+	})
+	p := newProviderForTest(t, f)
+
+	_, err := p.ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, time.Time{})
+	if err == nil || strings.Contains(err.Error(), "<") || !strings.Contains(err.Error(), "502 Bad Gateway") {
+		t.Fatalf("err = %v, want the status without the page", err)
 	}
 }
 
