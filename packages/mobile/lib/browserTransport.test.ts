@@ -18,7 +18,13 @@ const all: BrowserCapabilities = { text: true, keys: true, viewport: true, quali
 
 describe("transport contract", () => {
 	it("defaults control to none and focusedEditable to null for older desktops", () => {
-		expect(toViewState(page)).toEqual({ ...page, control: "none", focusedEditable: null });
+		expect(toViewState(page)).toEqual({ ...page, control: "none", focusedEditable: null, focusReported: false });
+	});
+
+	it("says a host reports focus once it sends the field key, even as null", () => {
+		expect(toViewState({ ...page, focusedEditable: null }).focusReported).toBe(true);
+		expect(toViewState({ ...page, focusedEditable: { kind: "text" } }).focusReported).toBe(true);
+		expect(toViewState({ ...page, focusReported: false, focusedEditable: null }).focusReported).toBe(false);
 	});
 
 	it("keeps control and focusedEditable when the host reports them", () => {

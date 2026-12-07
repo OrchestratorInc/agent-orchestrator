@@ -53,6 +53,7 @@ const drawables: Record<MaterialDrawableName, ImageSourcePropType> = {
 	host: require("../assets/icons/host.xml"),
 	keep: require("../assets/icons/keep.xml"),
 	keep_off: require("../assets/icons/keep_off.xml"),
+	keyboard: require("../assets/icons/keyboard.xml"),
 	language: require("../assets/icons/language.xml"),
 	laptop: require("../assets/icons/laptop.xml"),
 	lightbulb: require("../assets/icons/lightbulb.xml"),

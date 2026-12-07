@@ -127,7 +127,7 @@ export class CloudBrowserTransport implements BrowserTransport {
 	private tabs: HostTab[] = [];
 	private state = {
 		url: "", loading: false, canGoBack: false, canGoForward: false, activeTabId: "",
-		width: HELLO.w, height: HELLO.h, control: "none" as BrowserControl, focusedEditable: null as FocusedEditable,
+		width: HELLO.w, height: HELLO.h, control: "none" as BrowserControl, focusedEditable: null as FocusedEditable, focusReported: false,
 	};
 
 	constructor(private readonly options: CloudBrowserTransportOptions) {}
@@ -329,6 +329,9 @@ export class CloudBrowserTransport implements BrowserTransport {
 				break;
 			case "control": s.control = message.owner === "agent" || message.owner === "human" ? message.owner : "none"; break;
 			case "focus": {
+				// This host says where focus is (ao-control-plane #214): the phone's
+				// own keyboard button is no longer needed.
+				s.focusReported = true;
 				const kind = String(message.kind ?? "");
 				const field = message.field;
 				s.focusedEditable = EDITABLE_KINDS.has(kind)

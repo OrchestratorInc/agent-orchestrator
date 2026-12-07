@@ -170,6 +170,16 @@ describe("cloud browser transport", () => {
 		expect(socket.sent.filter((m) => (m as { t: string }).t === "ack")).toEqual([{ t: "ack", seq: 1 }, { t: "ack", seq: 2 }]);
 	});
 
+	it("says the host reports focus from its first focus message, a null one included", async () => {
+		const { socket, lastState } = await connected();
+		socket.message({ t: "url", url: "https://example.com/" });
+		expect(lastState().focusReported).toBe(false);
+		socket.message({ t: "focus", kind: null });
+		expect(lastState()).toMatchObject({ focusReported: true, focusedEditable: null });
+		socket.message({ t: "focus", kind: "email", value: "", field: 7 });
+		expect(lastState()).toMatchObject({ focusReported: true, focusedEditable: { kind: "email", value: "", field: "7" } });
+	});
+
 	it("folds the host's messages into one view state", async () => {
 		const { socket, lastState, handlers } = await connected();
 		socket.message({ t: "tabs", tabs: [{ id: "a", url: "https://example.com/", title: "Example" }, { id: "b", url: "about:blank", title: "" }] });
@@ -184,7 +194,7 @@ describe("cloud browser transport", () => {
 			url: "https://example.com/x", title: "Example", loading: true, canGoBack: true, canGoForward: false,
 			activeTabId: "a",
 			tabs: [{ id: "a", url: "https://example.com/", title: "Example", active: true }, { id: "b", url: "about:blank", title: "", active: false }],
-			width: 1024, height: 768, control: "agent", focusedEditable: { kind: "password" },
+			width: 1024, height: 768, control: "agent", focusedEditable: { kind: "password" }, focusReported: true,
 		});
 		// The host names the field, so two password fields are told apart.
 		socket.message({ t: "focus", kind: "password", field: 4 });

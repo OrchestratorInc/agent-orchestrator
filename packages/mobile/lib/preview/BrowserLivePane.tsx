@@ -24,7 +24,8 @@ import { FRAME_ZOOM_SNAP, pinchZoom, unzoomed, unzoomPoint, type FramePoint, typ
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
 import { PageKeyboard } from "./PageKeyboard";
-import { PageTyping } from "./pageTyping";
+import { PageKeyboardFallback } from "./PageKeyboardFallback";
+import { PageTyping, personHolds } from "./pageTyping";
 import { StreamStats } from "./StreamStats";
 
 type BrowserStatus = "connecting" | "open" | "reconnecting" | "error";
@@ -356,6 +357,19 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	const canGoBack = Boolean(page?.canGoBack);
 	const canGoForward = Boolean(page?.canGoForward);
 	const loading = Boolean(page?.loading);
+	// A host that doesn't say which field has focus (a Cloud host before
+	// ao-control-plane #214) can't open the keyboard on a tap, so the browser
+	// offers a Keyboard button instead, gone once the host reports focus.
+	const liveCapabilities = status === "open" ? client.current?.current?.capabilities : undefined;
+	const keyboardOffered = Boolean(
+		page && !page.focusReported && !blank && liveCapabilities?.text && liveCapabilities.keys && personHolds(page.control),
+	);
+	const [typingBlind, setTypingBlind] = useState(false);
+	useEffect(() => {
+		if (!keyboardOffered) setTypingBlind(false);
+	}, [keyboardOffered]);
+	const openKeyboard = useCallback(() => setTypingBlind(true), []);
+	const closeKeyboard = useCallback(() => setTypingBlind(false), []);
 	const controls = useMemo<BrowserControls>(() => ({
 		enabled: status === "open",
 		canGoBack,
@@ -373,7 +387,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		onNewTab: () => send({ type: "tab", payload: { action: "new" } }),
 		onSelectTab: (tabId) => send({ type: "tab", payload: { action: "select", tabId } }),
 		onCloseTab: (tabId) => send({ type: "tab", payload: { action: "close", tabId } }),
-	}), [canGoBack, canGoForward, loading, navigate, send, status, t.accent, t.bgElevated, t.textFaint, tabs]);
+		onKeyboard: keyboardOffered ? openKeyboard : undefined,
+	}), [canGoBack, canGoForward, keyboardOffered, loading, navigate, openKeyboard, send, status, t.accent, t.bgElevated, t.textFaint, tabs]);
 	// Android: a bottom toolbar. iOS: one menu in the header.
 	const toolbarShown = hasBottomToolbar();
 	const bottomBar = useMemo(() => toolbarShown ? browserToolbar(controls) : null, [controls, toolbarShown]);
@@ -558,6 +573,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 			openRequest={openRequest}
 			onNotice={showNotice}
 		/> : null}
+		{keyboardOffered && typingBlind ? <PageKeyboardFallback send={send} onClose={closeKeyboard} /> : null}
 		<OpenURLPrompt visible={prompting} onSubmit={openURL} onDismiss={closePrompt} browserName={browserName} />
 		<ToastHost toast={toast} bottomOffset={toolbarShown ? toolbarClearance + space.md : undefined} />
 	</View>;

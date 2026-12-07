@@ -18,7 +18,12 @@ export type FocusedEditable = {
 	/** An opaque name for the field, the same only while that field keeps focus. */
 	field?: string;
 } | null;
-export type BrowserViewState = BrowserLiveState & { control: BrowserControl; focusedEditable: FocusedEditable };
+/**
+ * `focusReported`: the host says which field has focus (a desktop with #8942,
+ * a Cloud host with focus messages). Without it the phone cannot tell a field
+ * was tapped, and offers its own keyboard button instead.
+ */
+export type BrowserViewState = BrowserLiveState & { control: BrowserControl; focusedEditable: FocusedEditable; focusReported: boolean };
 export type BrowserFrame = BrowserLiveFrame & {
 	/**
 	 * Only the image's top-left `width`×`height` pixels show the page (a
@@ -61,11 +66,13 @@ export interface BrowserTransport {
 const CONTROLS = new Set<BrowserControl>(["agent", "desktop", "human", "none"]);
 
 /** Hosts that predate control and focus reporting leave them out. */
-export function toViewState(state: BrowserLiveState & { control?: BrowserControl; focusedEditable?: FocusedEditable }): BrowserViewState {
+export function toViewState(state: BrowserLiveState & { control?: BrowserControl; focusedEditable?: FocusedEditable; focusReported?: boolean }): BrowserViewState {
 	return {
 		...state,
 		control: state.control && CONTROLS.has(state.control) ? state.control : "none",
 		focusedEditable: state.focusedEditable ?? null,
+		// A host that reports focus sends the key, null or not; an older one leaves it out.
+		focusReported: state.focusReported ?? state.focusedEditable !== undefined,
 	};
 }
 

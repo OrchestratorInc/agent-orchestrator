@@ -29,7 +29,7 @@ vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	const TextInput = React.forwardRef((props: object, ref) => {
-		React.useImperativeHandle(ref, () => ({ focus: () => undefined, blur: () => undefined }));
+		React.useImperativeHandle(ref, () => ({ focus: () => undefined, blur: () => undefined, clear: () => undefined }));
 		return React.createElement("TextInput", props);
 	});
 	return {
@@ -585,6 +585,40 @@ describe("live browser typing", () => {
 		await act(async () => field()!.props.onSubmitEditing());
 		expect(typed()).toEqual([{ type: "input", payload: { kind: "text", value: "ada@example.com" } }]);
 		expect(sent()).toContainEqual({ type: "input", payload: expect.objectContaining({ kind: "key", phase: "down", key: "Enter" }) });
+	});
+
+	// A Cloud host before ao-control-plane #214 says nothing about focus, so a
+	// tapped field can't open the keyboard: the toolbar offers one instead.
+	const keyboardButton = () => bottomToolbar().findAll((node) => (node.type as unknown) === "StackToolbarButton" && node.props.accessibilityLabel === "Type into the page")[0];
+	const fallback = () => nodes("TextInput").find((node) => node.props.accessibilityLabel === "Type into the page");
+
+	it("offers a Keyboard button while the host reports no focus, and types through it", async () => {
+		await render();
+		await open({ ...page, control: "none", focusedEditable: null, focusReported: false } as BrowserLiveState);
+		await showFrame();
+		expect(fallback()).toBeUndefined();
+		await act(async () => keyboardButton()!.props.onPress());
+		expect(fallback()?.props).toMatchObject({ autoFocus: true, textContentType: "oneTimeCode", autoCorrect: false });
+		await act(async () => fallback()!.props.onChangeText("hi"));
+		expect(typed()).toEqual([{ type: "input", payload: { kind: "text", value: "hi" } }]);
+		// The agent taking the page puts it away.
+		await open({ ...page, control: "agent", focusedEditable: null, focusReported: false } as BrowserLiveState);
+		expect(fallback()).toBeUndefined();
+		expect(keyboardButton()).toBeUndefined();
+	});
+
+	// With #214 deployed the host reports focus: the button goes, and a tapped
+	// field opens the keyboard by itself (the path #8942 and #10078 build).
+	it("drops the button once the host reports focus, and opens the keyboard on the focused field", async () => {
+		await render();
+		await open({ ...page, control: "none", focusedEditable: null, focusReported: true } as BrowserLiveState);
+		await showFrame();
+		expect(keyboardButton()).toBeUndefined();
+		expect(field()).toBeUndefined();
+		await open({ ...page, control: "none", focusedEditable: { kind: "password" }, focusReported: true } as BrowserLiveState);
+		expect(field()?.props).toMatchObject({ autoFocus: true, secureTextEntry: true, textContentType: "oneTimeCode" });
+		await act(async () => field()!.props.onChangeText("pw"));
+		expect(typed()).toEqual([{ type: "input", payload: { kind: "text", value: "pw" } }]);
 	});
 
 	it("offers no keyboard to an older desktop or while the agent acts", async () => {
