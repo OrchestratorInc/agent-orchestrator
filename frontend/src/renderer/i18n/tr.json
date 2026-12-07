@@ -524,6 +524,8 @@
 	"contextMeter.compactFailed": "Konuşma geçmişi sıkıştırılamadı. Tekrar deneyin.",
 	"contextMeter.percentUsed": "%{{percent}} kullanıldı",
 	"contextMeter.compactsAt": "{{size}} değerinde sıkıştırılır",
+	"contextMeter.tokensUsed": " token kullanıldı",
+	"contextMeter.ofWindow": " / {{window}} token",
 	"agentSwitch.notOffered": "Bu model için kullanılamaz",
 	"agentSwitch.checkingPermissionModes": "{{agent}} için kullanılabilir izin modları kontrol ediliyor. Birazdan yeniden gönderin.",
 	"agentSwitch.chatCheckFailed": "{{agent}} sohbette başlatılamıyor: {{reason}}",

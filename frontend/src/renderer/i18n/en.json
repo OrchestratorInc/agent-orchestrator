@@ -524,6 +524,8 @@
 	"contextMeter.compactFailed": "Conversation history could not be compacted. Try again.",
 	"contextMeter.percentUsed": "{{percent}}% used",
 	"contextMeter.compactsAt": "Compacts at {{size}}",
+	"contextMeter.tokensUsed": " tokens used",
+	"contextMeter.ofWindow": " / {{window}} tokens",
 	"agentSwitch.notOffered": "Not available for this model",
 	"agentSwitch.checkingPermissionModes": "Checking which permission modes {{agent}} runs in. Send again in a moment.",
 	"agentSwitch.chatCheckFailed": "{{agent}} can't start in Chat: {{reason}}",

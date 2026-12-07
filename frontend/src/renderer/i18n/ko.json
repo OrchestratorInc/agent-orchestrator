@@ -524,6 +524,8 @@
 	"contextMeter.compactFailed": "대화 기록을 압축하지 못했습니다. 다시 시도하세요.",
 	"contextMeter.percentUsed": "{{percent}}% 사용됨",
 	"contextMeter.compactsAt": "{{size}}에서 압축",
+	"contextMeter.tokensUsed": " 토큰 사용됨",
+	"contextMeter.ofWindow": " / {{window}} 토큰",
 	"agentSwitch.notOffered": "이 모델에서는 사용할 수 없습니다",
 	"agentSwitch.checkingPermissionModes": "{{agent}}이(가) 실행되는 권한 모드를 확인하는 중입니다. 잠시 후 다시 보내세요.",
 	"agentSwitch.chatCheckFailed": "{{agent}}을(를) 채팅에서 시작할 수 없습니다: {{reason}}",

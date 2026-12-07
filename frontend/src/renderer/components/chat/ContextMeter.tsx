@@ -119,7 +119,7 @@ function ContextReadout({ usage, compactsAt, compact }: { usage: ConversationUsa
 		return (
 			<ReadoutCard
 				compact={compact}
-				headline={<Headline value={tokens(contextUsed)} rest=" tokens used" />}
+				headline={<Headline value={tokens(contextUsed)} rest={t("contextMeter.tokensUsed")} />}
 				trigger={
 					<span
 						role="img"
@@ -151,7 +151,7 @@ function ContextReadout({ usage, compactsAt, compact }: { usage: ConversationUsa
 	return (
 		<ReadoutCard
 			compact={compact}
-			headline={<Headline value={tokens(contextUsed)} rest={` / ${tokens(contextWindow)} tokens`} />}
+			headline={<Headline value={tokens(contextUsed)} rest={t("contextMeter.ofWindow", { window: tokens(contextWindow) })} />}
 			notes={
 				severity !== "normal" ? (
 					<p key="warning" className={PERCENT[severity]}>
@@ -393,7 +393,8 @@ function CompactCard({
 									// events, and its tooltip is where the reason it cannot run is shown.
 									aria-disabled={blocked || undefined}
 									// Pulled out by its padding so the glyph, not the hover fill, lines up with the card's edge.
-									className="-my-1 -mr-1 size-6 shrink-0 rounded-(--radius-overlay-row,var(--radius-md)) text-muted-foreground hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:before:hidden aria-disabled:hover:text-muted-foreground"
+									// While blocked, hover and press show no fill, but keyboard focus keeps it as its only cue.
+									className="-my-1 -mr-1 size-6 shrink-0 rounded-(--radius-overlay-row,var(--radius-md)) text-muted-foreground hover:text-foreground aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:not-focus-visible:before:opacity-0 aria-disabled:hover:text-muted-foreground"
 									disabled={pending}
 									onClick={() => {
 										if (!blocked) void runCompact();
