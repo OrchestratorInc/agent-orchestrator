@@ -92,7 +92,7 @@ func OpenAndValidateMediaFile(rawPath string) (*os.File, fs.FileInfo, mediadetec
 	format, ok := mediadetect.Detect(prefix, filepath.Base(p))
 	if !ok {
 		_ = file.Close()
-		return nil, nil, mediadetect.Format{}, fmt.Errorf("%s is not a supported photo or video; supported photos are PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, SVG and supported videos are MP4, M4V, MOV, WebM, OGV", p)
+		return nil, nil, mediadetect.Format{}, fmt.Errorf("%s is not a supported photo or video; supported photos are PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, SVG and supported videos are MP4, M4V, MOV, WebM (convert OGV to MP4 or WebM)", p)
 	}
 	limit := MaxMediaImageBytes
 	if format.Kind == mediadetect.KindVideo {
@@ -180,7 +180,7 @@ var mediaPostTool = &mcp.Tool{
 	Title: "Post media",
 	Description: "Posts a local photo or video file inline into this chat thread directly above your final reply. " +
 		"Photos (PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, SVG, up to 50 MiB) appear inline and expand to full size on click. " +
-		"Videos (MP4, M4V, MOV, WebM, OGV, up to 500 MiB) play inline with playback controls and seeking. " +
+		"Videos (MP4, M4V, MOV, WebM, up to 500 MiB) play inline with playback controls and seeking; convert OGV to MP4 or WebM before posting. " +
 		"Orchestrator keeps its own copy, so temporary files (for example under $TMPDIR) work and remain visible. " +
 		"Call this before writing your reply; do not describe what the reader can already see, and say only what it leaves out.",
 	InputSchema: map[string]any{

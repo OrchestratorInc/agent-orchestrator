@@ -16274,6 +16274,8 @@ paths:
               schema:
                 type: string
           description: Partial Content
+        "304":
+          description: Not Modified
         "404":
           content:
             application/json:

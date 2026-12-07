@@ -124,7 +124,7 @@ func (s *Service) PublishMedia(ctx context.Context, id domain.SessionID, in Medi
 
 	format, ok := mediadetect.Detect(prefix, filename)
 	if !ok {
-		return MediaResult{}, errors.Errorf("%w: unsupported media format; supported photos are PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, SVG and supported videos are MP4, MOV, WebM, OGV", ErrMediaInvalid)
+		return MediaResult{}, errors.Errorf("%w: unsupported media format; supported photos are PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, SVG and supported videos are MP4, M4V, MOV, WebM (convert OGV to MP4 or WebM)", ErrMediaInvalid)
 	}
 	limit := maxMediaImageBytes
 	if format.Kind == mediadetect.KindVideo {

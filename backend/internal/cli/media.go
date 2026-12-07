@@ -24,7 +24,7 @@ func newMediaCommand(ctx *commandContext) *cobra.Command {
 			"directly above your final reply. Run it before writing that reply, and let the\n" +
 			"reply add to the media rather than introduce or repeat it.\n\n" +
 			"Supported photos: PNG, JPEG, GIF, WebP, AVIF, BMP, ICO, SVG (up to 50 MiB).\n" +
-			"Supported videos: MP4, M4V, MOV, WebM, OGV (up to 500 MiB).\n" +
+			"Supported videos: MP4, M4V, MOV, WebM (up to 500 MiB; convert OGV to MP4 or WebM before posting).\n" +
 			"Orchestrator stores its own durable copy, so files under $TMPDIR work and\n" +
 			"remain visible after cleanup. Chat sessions only: in a terminal session use\n" +
 			"`ao preview <file>` instead.",

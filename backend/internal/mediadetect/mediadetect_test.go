@@ -32,7 +32,6 @@ func TestDetectPhotosAndVideos(t *testing.T) {
 	mov := makeFtyp("qt  ", "qt  ")
 	webm := []byte{0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x84, 'w', 'e', 'b', 'm', 0x42, 0x87, 0x81, 0x02}
 	webm2Byte := []byte{0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0x82, 0x40, 0x04, 'w', 'e', 'b', 'm', 0x42, 0x87, 0x81, 0x02}
-	ogv := append([]byte("OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x03\x04\x00\x00\x00\x00\x00\x00\x00\x00\x01\x2a"), []byte("\x80theora\x03\x02\x01")...)
 
 	cases := []struct {
 		name     string
@@ -54,7 +53,6 @@ func TestDetectPhotosAndVideos(t *testing.T) {
 		{"mov", mov, "screen.mov", KindVideo, "video/quicktime", ".mov"},
 		{"webm", webm, "rec.webm", KindVideo, "video/webm", ".webm"},
 		{"webm 2-byte vint", webm2Byte, "rec2.webm", KindVideo, "video/webm", ".webm"},
-		{"ogv", ogv, "rec.ogv", KindVideo, "video/ogg", ".ogv"},
 	}
 
 	for _, tc := range cases {
@@ -72,6 +70,7 @@ func TestDetectPhotosAndVideos(t *testing.T) {
 
 func TestDetectRejectsNonMediaAndDisguisedFiles(t *testing.T) {
 	oggAudio := append([]byte("OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x03\x04\x00\x00\x00\x00\x00\x00\x00\x00\x01\x1e"), []byte("\x01vorbis\x00\x00\x00\x00")...)
+	oggTheora := append([]byte("OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x03\x04\x00\x00\x00\x00\x00\x00\x00\x00\x01\x2a"), []byte("\x80theora\x03\x02\x01")...)
 	oggZeros := append([]byte("OggS"), make([]byte, 40)...)
 	m4a := makeFtyp("M4A ", "isom", "iso2")
 	mkv := []byte{0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x88, 'm', 'a', 't', 'r', 'o', 's', 'k', 'a'}
@@ -87,6 +86,7 @@ func TestDetectRejectsNonMediaAndDisguisedFiles(t *testing.T) {
 		{"html disguised as svg", []byte("<html><script>alert(1)</script></html>"), "x.svg"},
 		{"BM text not bmp", []byte("BM this is just text with enough bytes"), "x.bmp"},
 		{"ogg audio disguised as ogv", oggAudio, "audio.ogv"},
+		{"ogv theora unsupported inline", oggTheora, "rec.ogv"},
 		{"ogg without video header", oggZeros, "empty.ogv"},
 		{"m4a audio with isom compat", m4a, "voice.m4a"},
 		{"matroska not webm", mkv, "video.webm"},

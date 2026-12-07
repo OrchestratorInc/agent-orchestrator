@@ -47,7 +47,6 @@ var extToFormat = map[string]Format{
 	".webp": {Kind: KindImage, MIMEType: "image/webp", Ext: ".webp"},
 	".mov":  {Kind: KindVideo, MIMEType: "video/quicktime", Ext: ".mov"},
 	".mp4":  {Kind: KindVideo, MIMEType: "video/mp4", Ext: ".mp4"},
-	".ogv":  {Kind: KindVideo, MIMEType: "video/ogg", Ext: ".ogv"},
 	".webm": {Kind: KindVideo, MIMEType: "video/webm", Ext: ".webm"},
 }
 
@@ -72,9 +71,6 @@ func Detect(prefix []byte, _ string) (Format, bool) {
 	}
 	if isWebM(prefix) {
 		return extToFormat[".webm"], true
-	}
-	if isOggVideo(prefix) {
-		return extToFormat[".ogv"], true
 	}
 
 	switch mime := http.DetectContentType(prefix); {
@@ -195,18 +191,6 @@ func decodeEBMLVint(b []byte) (val, width int, ok bool) {
 		mask >>= 1
 	}
 	return 0, 0, false
-}
-
-// isOggVideo reports whether data opens with an OggS capture pattern and
-// carries a positive Ogg video stream header (Theora, VP8, or Dirac).
-func isOggVideo(data []byte) bool {
-	if len(data) < 32 || string(data[:4]) != "OggS" {
-		return false
-	}
-	head := data[:min(len(data), 512)]
-	return bytes.Contains(head, []byte("\x80theora")) ||
-		bytes.Contains(head, []byte("OVP80")) ||
-		bytes.Contains(head, []byte("BBCD\x00"))
 }
 
 // isSVG reports whether data is XML whose root element is <svg>.

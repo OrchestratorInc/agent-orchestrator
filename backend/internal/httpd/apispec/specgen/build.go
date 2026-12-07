@@ -2786,6 +2786,7 @@ func shellTerminalOperations() []operation {
 			resps: []respUnit{
 				{http.StatusOK, ""},
 				{http.StatusPartialContent, ""},
+				{http.StatusNotModified, nil},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusRequestedRangeNotSatisfiable, ""},
 				{http.StatusNotImplemented, envelope.APIError{}},
