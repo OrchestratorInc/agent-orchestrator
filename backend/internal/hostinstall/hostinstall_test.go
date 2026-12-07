@@ -286,6 +286,9 @@ func TestInstallRestoresCurrentWhenRecordFails(t *testing.T) {
 	if _, err := Install(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "record the install") {
 		t.Fatalf("err = %v", err)
 	}
+	if _, err := os.Lstat(filepath.Join(opts.BinDir, "ao")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the launcher written by the failed install was left behind")
+	}
 	if current, _ := os.Readlink(filepath.Join(Root(home), "current")); current != old {
 		t.Fatalf("current = %q, want %q", current, old)
 	}
@@ -387,7 +390,6 @@ func TestInstallPrunesOnlyUnusedReleases(t *testing.T) {
 	names := []string{"20261201000000-1", "20261202000000-1", "20261203000000-1", "20261204000000-1", "20261205000000-1"}
 	for name, tc := range map[string]struct {
 		mapped func(home string) ([]string, error)
-		hidden bool
 		keep   []string
 	}{
 		"nothing runs from a release": {
@@ -408,11 +410,6 @@ func TestInstallPrunesOnlyUnusedReleases(t *testing.T) {
 			mapped: func(string) ([]string, error) { return nil, errors.New("no lsof") },
 			keep:   names,
 		},
-		"the daemon is hidden from the scan": {
-			mapped: func(string) ([]string, error) { return nil, nil },
-			hidden: true,
-			keep:   names,
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
@@ -424,7 +421,6 @@ func TestInstallPrunesOnlyUnusedReleases(t *testing.T) {
 			}
 			opts := options(t, home, bundle(t), installTime)
 			opts.Mapped = func(context.Context) ([]string, error) { return tc.mapped(home) }
-			opts.DaemonHidden = tc.hidden
 			res, err := Install(context.Background(), opts)
 			if err != nil {
 				t.Fatal(err)
@@ -526,6 +522,19 @@ func TestInstallPointsLauncherAtAppWhenAppOwnsAO(t *testing.T) {
 	}
 	if res, err = Install(context.Background(), opts); err != nil || res.NewerThanApp != "2.1.0" || res.AppAO != ao {
 		t.Fatalf("result = %+v, err = %v", res, err)
+	}
+}
+
+func TestInstallDefersToAnAppFoundWithoutARecord(t *testing.T) {
+	home := t.TempDir()
+	opts := options(t, home, bundle(t), installTime)
+	opts.AppAO = appAO(t)
+	res, err := Install(context.Background(), opts)
+	if err != nil || res.AppAO != opts.AppAO || res.Version != "1.2.3" {
+		t.Fatalf("result = %+v, err = %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(Root(home), "releases")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("installed a second copy next to the app")
 	}
 }
 
@@ -659,6 +668,9 @@ func TestMappedListsThisProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	files, err := Mapped(context.Background())
+	if err != nil && strings.Contains(err.Error(), "nested PID namespace") {
+		t.Skip(err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

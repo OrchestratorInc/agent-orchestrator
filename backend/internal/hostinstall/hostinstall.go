@@ -64,13 +64,13 @@ type Options struct {
 	AllowDowngrade bool
 	// DaemonExe is the running daemon's executable, if a daemon runs.
 	DaemonExe string
-	// DaemonHidden means a daemon answers whose process is not visible
-	// here, so the process scan cannot see what it uses.
-	DaemonHidden bool
-	Now          func() time.Time
-	Pid          int
-	Run          func(ctx context.Context, name string, args ...string) (string, error)
-	Mapped       func(ctx context.Context) ([]string, error)
+	// AppAO is an installed desktop app's ao, used as the owner when no
+	// install record exists yet.
+	AppAO  string
+	Now    func() time.Time
+	Pid    int
+	Run    func(ctx context.Context, name string, args ...string) (string, error)
+	Mapped func(ctx context.Context) ([]string, error)
 }
 
 // Result reports what an install did.
@@ -148,6 +148,11 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 	}
 	releases := filepath.Join(root, "releases")
 	currentLink := filepath.Join(root, "current")
+	if rec.Owner == "" && executable(opts.AppAO) {
+		if version, err := aoVersion(ctx, opts.Run, opts.AppAO); err == nil {
+			rec = Record{Owner: OwnerApp, AO: opts.AppAO, Version: version}
+		}
+	}
 	appOwned := rec.Owner == OwnerApp && executable(rec.AO)
 	stageIn := ""
 	if !appOwned {
@@ -211,6 +216,7 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 	}
 	ao := filepath.Join(currentLink, "resources", "daemon", "ao")
 	result := Result{Version: version, Release: release}
+	restoreLauncher := snapshot(filepath.Join(opts.BinDir, "ao"))
 	launcher, written, err := writeLauncher(opts.BinDir, ao, root)
 	if err != nil {
 		return rollback(fmt.Errorf("write %s: %w", launcher, err))
@@ -223,13 +229,12 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 		result.LauncherSkipped = launcher
 	}
 	if err := writeRecord(opts.Home, Record{Owner: OwnerHost, AO: ao, Version: version, Launchers: launchers}); err != nil {
+		if written {
+			err = errors.Join(err, restoreLauncher())
+		}
 		return rollback(fmt.Errorf("record the install in %s: %w", RecordPath(opts.Home), err))
 	}
 	result.RestartDaemon = opts.DaemonExe != "" && (within(root, opts.DaemonExe) || within(realRoot, opts.DaemonExe))
-	if opts.DaemonHidden {
-		result.PruneSkipped = true
-		return result, nil
-	}
 	result.Removed, err = prune(ctx, opts.Home, map[string]bool{name: true, previous: true}, name, opts.Mapped)
 	result.PruneSkipped = err != nil
 	return result, nil
@@ -321,6 +326,21 @@ func launchersRun(launchers []string, exe string) bool {
 	return true
 }
 
+func snapshot(file string) func() error {
+	info, err := os.Lstat(file)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return func() error { return os.Remove(file) }
+	case err != nil:
+		return func() error { return nil }
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := os.Readlink(file)
+		return func() error { return errors.Join(err, switchLink(file, target)) }
+	}
+	data, err := os.ReadFile(file)
+	return func() error { return errors.Join(err, os.WriteFile(file, data, info.Mode().Perm())) }
+}
+
 func executable(file string) bool {
 	info, err := os.Stat(file)
 	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
@@ -342,6 +362,15 @@ func appendNew(list []string, item string) []string {
 func Mapped(ctx context.Context) ([]string, error) {
 	switch runtime.GOOS {
 	case "linux":
+		status, err := os.ReadFile("/proc/self/status")
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range strings.Split(string(status), "\n") {
+			if ids, ok := strings.CutPrefix(line, "NSpid:"); ok && len(strings.Fields(ids)) > 1 {
+				return nil, errors.New("this process runs in a nested PID namespace and cannot see every process")
+			}
+		}
 		dirs, err := os.ReadDir("/proc")
 		if err != nil {
 			return nil, err
@@ -627,6 +656,7 @@ func serviceReleases(home, root string, names []string, current string) []string
 		filepath.Join(home, "Library", "LaunchAgents", "dev.agent-orchestrator.serve*.plist"),
 		filepath.Join(home, "Library", "LaunchAgents", "dev.aoagents.self-hosted.plist"),
 		filepath.Join(config, "systemd", "user", "*.service"),
+		filepath.Join(home, ".config", "systemd", "user", "ao-self-hosted.service"),
 	} {
 		matches, _ := filepath.Glob(pattern)
 		files = append(files, matches...)

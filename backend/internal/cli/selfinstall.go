@@ -57,6 +57,12 @@ func (c *commandContext) selfInstall(cmd *cobra.Command, bundle, sha string, all
 	if err != nil {
 		return err
 	}
+	appAO := ""
+	if runtime.GOOS == "darwin" {
+		if bundle := c.resolveApp(); bundle != "" {
+			appAO = filepath.Join(bundle, "Contents", "Resources", "daemon", "ao")
+		}
+	}
 	res, err := hostinstall.Install(cmd.Context(), hostinstall.Options{
 		Home:           home,
 		BinDir:         binDir,
@@ -64,7 +70,7 @@ func (c *commandContext) selfInstall(cmd *cobra.Command, bundle, sha string, all
 		SHA256:         sha,
 		AllowDowngrade: allowDowngrade,
 		DaemonExe:      st.ExecutablePath,
-		DaemonHidden:   !st.pidVisible && (st.ExecutablePath != "" || st.State == stateUnhealthy),
+		AppAO:          appAO,
 		Now:            time.Now,
 		Pid:            os.Getpid(),
 		Run:            runPreflight,
