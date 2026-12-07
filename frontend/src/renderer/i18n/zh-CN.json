@@ -4401,6 +4401,8 @@
 	"artifacts.share.pageFiles.reason.cloud_outdated": "需要更新版本的 Orchestrator Cloud",
 	"artifacts.share.pageFiles.libraries_one": "已从 {{hosts}} 复制 {{count}} 个文件到链接中。",
 	"artifacts.share.pageFiles.libraries_other": "已从 {{hosts}} 复制 {{count}} 个文件到链接中。",
+	"artifacts.share.pageFiles.downloads_one": "页面提供下载的 {{count}} 个文件在点击时会以其名称保存。",
+	"artifacts.share.pageFiles.downloads_other": "页面提供下载的 {{count}} 个文件在点击时会以其名称保存。",
 	"artifacts.share.pageFiles.reason.library_host": "位于无法复制的网站上",
 	"artifacts.share.pageFiles.reason.library_unreachable": "无法下载",
 	"artifacts.share.pageFiles.reason.library_too_large": "库太大",

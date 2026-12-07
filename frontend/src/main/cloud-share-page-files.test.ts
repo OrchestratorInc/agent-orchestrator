@@ -21,6 +21,8 @@ import {
 	stylesheetReferences,
 	maskedSource,
 	MAX_SCANNED_PAGE_FILES_BYTES,
+	MAX_DOWNLOAD_NAME_BYTES,
+	downloadName,
 } from "./cloud-share-page-files";
 
 describe("pageFileReferences", () => {
@@ -50,15 +52,50 @@ describe("pageFileReferences", () => {
 		expect(pageFileReferences(html)).toEqual([{ url: "shown.png" }]);
 	});
 
-	it("finds the stylesheets, scripts, frames and pages the page loads", () => {
+	it("finds the stylesheets, scripts, frames, and the pages and files its links open", () => {
 		const html = `<link rel="stylesheet" href="css/site.css"><link rel="modulepreload" href="js/util.mjs"><link rel="preload" href="fonts/a.woff2" as="font"><link rel="canonical" href="https://x.test/">
 <script src="js/app.js"></script><script type="module">import { a } from "./js/a.mjs"; import lib from "lodash"; fetch("data/rows.json");</script>
 <!-- <script src="js/old.js"></script> -->
 <iframe src="embed/chart.html"></iframe><a href="about.html#team">About</a><a href="docs/guide.htm?x=1">Guide</a><a href="report.pdf">PDF</a><a href="#top">Top</a><area href="map.html">`;
 		expect(pageFileReferences(html).map((reference) => reference.url)).toEqual([
 			"js/app.js", "./js/a.mjs", "lodash", "data/rows.json",
-			"css/site.css", "js/util.mjs", "fonts/a.woff2", "embed/chart.html", "about.html#team", "docs/guide.htm?x=1", "map.html",
+			"css/site.css", "js/util.mjs", "fonts/a.woff2", "embed/chart.html", "about.html#team", "docs/guide.htm?x=1", "report.pdf", "map.html",
 		]);
+	});
+
+	it("finds every file a link opens or saves, with its download attribute", () => {
+		const html = `<a href="data.csv" download="Q3 data.csv">CSV</a><a href="report.pdf#page=3">PDF</a><a download href="bundle.zip">Zip</a>
+<area href="map.png" download="">
+<a href="https://x.test/file.zip" download>Away</a><a href="//cdn.test/a.zip">Away</a><a href="mailto:a@b.test">Mail</a><a href="javascript:void(0)">JS</a>
+<a href="#top">Top</a><a href="?tab=2">Tab</a><a>Anchor</a><a href="">Here</a>`;
+		expect(pageFileReferences(html)).toEqual([
+			{ url: "data.csv", download: "Q3 data.csv" },
+			{ url: "report.pdf#page=3" },
+			{ url: "bundle.zip", download: "" },
+			{ url: "map.png", download: "" },
+		]);
+	});
+});
+
+describe("downloadName", () => {
+	it("is the name the page gives, made one file name", () => {
+		expect(downloadName("Q3 data (final).csv", "data/q3.csv")).toBe("Q3 data (final).csv");
+		expect(downloadName("../reports/q3.csv", "data/q3.csv")).toBe("_reports_q3.csv");
+		expect(downloadName("a\\b\u0007.csv", "data/q3.csv")).toBe("a_b.csv");
+		expect(downloadName("  .hidden.  ", "data/q3.csv")).toBe("hidden");
+	});
+
+	it("is the file's own name when the page gives none, or nothing is left", () => {
+		expect(downloadName("", "data/q3.csv")).toBe("q3.csv");
+		expect(downloadName(" .. ", "data/q3.csv")).toBe("q3.csv");
+		expect(downloadName("", "q3.csv")).toBe("q3.csv");
+	});
+
+	it("is cut to MAX_DOWNLOAD_NAME_BYTES, keeping its extension and whole characters", () => {
+		const long = downloadName(`${"é".repeat(200)}.csv`, "a.csv");
+		expect(Buffer.byteLength(long)).toBeLessThanOrEqual(MAX_DOWNLOAD_NAME_BYTES);
+		expect(long).toBe(`${"é".repeat(125)}.csv`);
+		expect(downloadName("a".repeat(300), "a.csv")).toBe("a".repeat(MAX_DOWNLOAD_NAME_BYTES));
 	});
 });
 
@@ -309,7 +346,7 @@ describe("findPageFiles following what the page's files use", () => {
 		const read = vi.fn(async (file: { relativePath: string }) => (file.relativePath in tree ? { text: tree[file.relativePath], fingerprint: `v:${file.relativePath}` } : null));
 		const { files, skipped } = await findPageFiles("site/index.html", html, resolve, read);
 		expect(files.map((file) => file.path)).toEqual([
-			"js/app.mjs", "css/site.css", "embed/chart.html", "about.html",
+			"js/app.mjs", "css/site.css", "embed/chart.html", "about.html", "report.zip",
 			"js/util.mjs",
 			// A script's fetch() resolves from the page, not from js/.
 			"data/rows.json",
@@ -351,7 +388,7 @@ describe("findPageFiles following what the page's files use", () => {
 
 	it("reads only the page without a way to read its files", async () => {
 		const { files } = await findPageFiles("site/index.html", html, resolve);
-		expect(files.map((file) => file.path)).toEqual(["js/app.mjs", "css/site.css", "embed/chart.html", "about.html"]);
+		expect(files.map((file) => file.path)).toEqual(["js/app.mjs", "css/site.css", "embed/chart.html", "about.html", "report.zip"]);
 	});
 
 	it("takes a script's fetch() paths from every page that loads it, reading it once", async () => {
@@ -618,5 +655,43 @@ describe("findPageFiles beside the page's folder", () => {
 		expect(found.entryPath).toBeUndefined();
 		expect(found.files.map((file) => file.path)).toEqual(["a.png"]);
 		expect(found.skipped).toEqual([{ reference: "../shared/logo.png", reason: "unservable" }]);
+	});
+});
+
+describe("findPageFiles with the files the page's links save", () => {
+	const tree: Record<string, string> = {
+		"site/data.csv": "a,b",
+		"site/img/chart.png": "png",
+		"site/report.pdf": "pdf",
+		"site/about.html": `<a href="data.csv" download="From about.csv">CSV</a><a href="files/notes.txt" download>Notes</a>`,
+		"site/files/notes.txt": "notes",
+	};
+	const resolve = async (relative: string) => {
+		if (!(relative in tree)) throw new CloudShareError("file_missing", "gone");
+		return { relativePath: relative, size: tree[relative].length };
+	};
+	const read = async (file: { relativePath: string }) => (file.relativePath in tree ? { text: tree[file.relativePath] } : null);
+
+	it("names each file a link saves by the first name the page gives it, wherever else it is used", async () => {
+		const html = `<img src="img/chart.png"><a href="img/chart.png" download="Chart.png">Save chart</a>
+<a href="data.csv?v=2" download="Q3/data.csv">CSV</a><a href="data.csv" download="Other.csv">Again</a>
+<a href="report.pdf">Report</a><a href="about.html">About</a><a href="gone.zip" download>Gone</a><a href="files/">Folder</a>`;
+		const found = await findPageFiles("site/index.html", html, resolve, read);
+		const names = Object.fromEntries(found.files.map((file) => [file.path, file.downloadName]));
+		expect(names).toEqual({
+			// An image the page shows and also saves keeps showing: browsers ignore the name for an <img>.
+			"img/chart.png": "Chart.png",
+			// The query names the same file; the first name, made one file name, wins.
+			"data.csv": "Q3_data.csv",
+			// A plain link opens.
+			"report.pdf": undefined,
+			"about.html": undefined,
+			// A linked page's own download links count too.
+			"files/notes.txt": "notes.txt",
+		});
+		expect(found.skipped).toEqual([
+			{ reference: "gone.zip", reason: "missing", relativePath: "site/gone.zip" },
+			{ reference: "files/", reason: "unservable" },
+		]);
 	});
 });

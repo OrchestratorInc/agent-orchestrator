@@ -4323,6 +4323,8 @@
 	"artifacts.share.pageFiles.reason.cloud_outdated": "Daha yeni bir Orchestrator Cloud gerekir",
 	"artifacts.share.pageFiles.libraries_one": "{{hosts}} adresinden {{count}} dosya bağlantıya kopyalandı.",
 	"artifacts.share.pageFiles.libraries_other": "{{hosts}} adresinden {{count}} dosya bağlantıya kopyalandı.",
+	"artifacts.share.pageFiles.downloads_one": "Sayfanın indirme için bağladığı 1 dosya, tıklandığında kendi adıyla kaydedilir.",
+	"artifacts.share.pageFiles.downloads_other": "Sayfanın indirme için bağladığı {{count}} dosya, tıklandığında kendi adlarıyla kaydedilir.",
 	"artifacts.share.pageFiles.reason.library_host": "Kopyalanamayan bir sitede",
 	"artifacts.share.pageFiles.reason.library_unreachable": "İndirilemedi",
 	"artifacts.share.pageFiles.reason.library_too_large": "Kitaplık çok büyük",

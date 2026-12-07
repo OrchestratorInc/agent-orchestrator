@@ -40,7 +40,7 @@ import { shareAccessIcon } from "./ArtifactShareMark";
 import { type ArtifactAudience, ArtifactGeneralAccess, accessName, accessSentence } from "./share/artifact/ArtifactGeneralAccess";
 import { type ArtifactPerson, type ArtifactTeam, ArtifactPeopleList, teamRemovingKey } from "./share/artifact/ArtifactPeopleList";
 import { type ArtifactRecipients, ArtifactRecipientField, dialogOverSharePopover } from "./share/artifact/ArtifactRecipientField";
-import { LibraryPageFiles, OutsidePageFiles, SkippedPageFiles } from "./share/artifact/SkippedPageFiles";
+import { DownloadPageFiles, LibraryPageFiles, OutsidePageFiles, SkippedPageFiles } from "./share/artifact/SkippedPageFiles";
 import { isPersonalWorkspace, workspaceDisplayName } from "./share/linkAccess";
 import { Button } from "./ui/button";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -1069,12 +1069,13 @@ function SharePanel({
 		if (files?.unsupported) return status(t("artifacts.share.pageFiles.unsupported"), "status");
 		if (files?.unscanned) return status(t("artifacts.share.pageFiles.unscanned", { size: MAX_SCANNED_PAGE_MIB }), "status");
 		if (!files) return null;
-		if (!files.skipped && !files.outside && !files.libraries) return null;
+		if (!files.skipped && !files.outside && !files.libraries && !files.downloads) return null;
 		return (
 			<>
 				{files.skipped ? <SkippedPageFiles files={files} /> : null}
 				{files.outside ? <OutsidePageFiles outside={files.outside} /> : null}
 				{files.libraries ? <LibraryPageFiles libraries={files.libraries} /> : null}
+				{files.downloads ? <DownloadPageFiles downloads={files.downloads} /> : null}
 			</>
 		);
 	};

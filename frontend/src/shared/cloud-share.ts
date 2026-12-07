@@ -199,6 +199,13 @@ export interface CloudShareLinks {
 	 * is rewritten to use. False on a control plane that predates it.
 	 */
 	pageLibraries?: boolean;
+	/**
+	 * A link saves a file the page links to with <a download> under its name
+	 * (Content-Disposition), and its page may start downloads. False on a
+	 * control plane that predates it, which takes no names and serves those
+	 * files inline.
+	 */
+	pageDownloads?: boolean;
 }
 
 const UNPLAYABLE_VIDEO = /\.(avi|mkv|ogv)$/i;
@@ -296,6 +303,13 @@ export interface CloudSharePageFiles {
 	 * hosts. Absent when none were copied.
 	 */
 	libraries?: { count: number; hosts: string[]; files: string[] };
+	/**
+	 * The included files the page links to with <a download>, which the link
+	 * saves under their names when clicked: their paths as the page names
+	 * them, at most MAX_LISTED_PAGE_FILE_SKIPS of them, and how many in all.
+	 * Absent when there are none, or the control plane can't save them by name.
+	 */
+	downloads?: { count: number; files: string[] };
 }
 
 /** Why a file a shared page uses was not included. */

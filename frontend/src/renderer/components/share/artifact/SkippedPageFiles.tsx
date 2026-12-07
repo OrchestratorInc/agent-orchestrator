@@ -61,6 +61,23 @@ export function LibraryPageFiles({ libraries }: { libraries: NonNullable<CloudSh
 	);
 }
 
+/**
+ * The files a published page links to with <a download>, which its link
+ * saves under their names when clicked: a sentence that says how many, which
+ * opens to name each by its path in the session's artifacts.
+ */
+export function DownloadPageFiles({ downloads }: { downloads: NonNullable<CloudSharePageFiles["downloads"]> }) {
+	const { t } = useTranslation();
+	return (
+		<PageFilesDisclosure
+			data={{ "data-share-download-files": "" }}
+			items={downloads.files.map((name) => ({ name }))}
+			more={downloads.count - downloads.files.length}
+			sentence={t("artifacts.share.pageFiles.downloads", { count: downloads.count })}
+		/>
+	);
+}
+
 /** A sentence about some of a page's files, which opens to list them; with none listed, the sentence alone. */
 function PageFilesDisclosure({ sentence, items, more, data }: {
 	sentence: string;

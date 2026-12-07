@@ -43,7 +43,7 @@ const HOST_PROXY = "http://127.0.0.1:9/proxy-token";
 /** A remote host's artifact as its daemon serves it: bytes, and the modification time its tag names. */
 type HostArtifact = { body: string; mtimeNs: bigint; tag?: boolean; shortBy?: number; served?: () => void; status?: number; resolvesTo?: string; sendsResolved?: false };
 
-function setup(options: { token?: string | null; finalizeStatus?: number; finalizeCode?: string; shareStatus?: number; shareCode?: string; listStatus?: number; unreachable?: boolean; shares?: unknown[]; listGate?: Promise<void>; hostFiles?: Map<string, HostArtifact>; files?: boolean; refuseVideos?: boolean; cloudFiles?: Map<string, string>; cloudListStatus?: number; cloudListUnreachable?: boolean; sharePredatesFiles?: boolean; sharePageFiles?: unknown; pageEntries?: boolean; pageFileBatches?: boolean; keeps?: string[]; pageLibraries?: boolean; libraries?: Record<string, { type: string; body: string }> } = {}) {
+function setup(options: { token?: string | null; finalizeStatus?: number; finalizeCode?: string; shareStatus?: number; shareCode?: string; listStatus?: number; unreachable?: boolean; shares?: unknown[]; listGate?: Promise<void>; hostFiles?: Map<string, HostArtifact>; files?: boolean; refuseVideos?: boolean; cloudFiles?: Map<string, string>; cloudListStatus?: number; cloudListUnreachable?: boolean; sharePredatesFiles?: boolean; sharePageFiles?: unknown; pageEntries?: boolean; pageFileBatches?: boolean; keeps?: string[]; pageLibraries?: boolean; pageDownloads?: boolean; libraries?: Record<string, { type: string; body: string }> } = {}) {
 	const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
 	const requests: string[] = [];
 	const bodies = new Map<string, unknown>();
@@ -107,7 +107,7 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 				// A list read the test holds back: it answers with the links as they were when requested.
 				const shares = options.shares ?? [];
 				if (options.listGate) await options.listGate;
-				return json({ shares, limit: 3, used: 1, ...(options.pageEntries ? { pageEntries: true } : {}), ...(options.pageFileBatches ? { pageFileBatches: true } : {}), ...(options.pageLibraries ? { pageLibraries: true } : {}) });
+				return json({ shares, limit: 3, used: 1, ...(options.pageEntries ? { pageEntries: true } : {}), ...(options.pageFileBatches ? { pageFileBatches: true } : {}), ...(options.pageLibraries ? { pageLibraries: true } : {}), ...(options.pageDownloads ? { pageDownloads: true } : {}) });
 			}
 			// A control plane that does not serve videos yet (its CDN is off) refuses them.
 			const video = (name: string) => options.refuseVideos && /\.(mp4|webm)$/.test(name);
@@ -516,6 +516,27 @@ describe("cloudShare IPC", () => {
 			});
 		});
 
+		it("names the files its links save, once the control plane takes names", async () => {
+			const html = `<a href="img/a.png" download="Logo.png">Logo</a><img src="img/b.png">`;
+			const cloudFiles = new Map([[PAGE, html], ["site/img/a.png", "png-a"], ["site/img/b.png", "png-b"]]);
+			const sharePageFiles = { included: 2, refusedVideos: [], tooLargeVideos: [], missing: [] };
+			const named = setup({ cloudFiles, pageDownloads: true, sharePageFiles });
+			await expect(named.invoke("cloudShare:publish", { ...page, fingerprint: sha(html) })).resolves.toMatchObject({
+				status: "published",
+				pageFiles: { included: 2, downloads: { count: 1, files: ["site/img/a.png"] } },
+			});
+			expect(named.bodies.get(`${CLOUD_SESSION_PATH}/artifacts/share`)).toMatchObject({ files: [
+				{ path: "img/a.png", artifactPath: "site/img/a.png", downloadName: "Logo.png" },
+				{ path: "img/b.png", artifactPath: "site/img/b.png" },
+			] });
+			// A control plane that predates names is sent none: it would refuse them.
+			const older = setup({ cloudFiles, sharePageFiles });
+			const result = await older.invoke("cloudShare:publish", { ...page, fingerprint: sha(html) });
+			expect((result as { pageFiles: object }).pageFiles).not.toHaveProperty("downloads");
+			const files = (older.bodies.get(`${CLOUD_SESSION_PATH}/artifacts/share`) as { files: object[] }).files;
+			expect(files.some((sent) => "downloadName" in sent)).toBe(false);
+		});
+
 		it("copies a page's files in batches under one stage token, past what one list takes, once the control plane can", async () => {
 			const many = new Map([[PAGE, Array.from({ length: 450 }, (_, index) => `<img src="img/${index}.png">`).join("")]]);
 			for (let index = 0; index < 450; index++) many.set(`site/img/${index}.png`, `png-${index}`);
@@ -698,6 +719,46 @@ describe("cloudShare IPC", () => {
 		expect(bodies.get("/api/cloud/v1/me/artifact-shares/finalize")).not.toHaveProperty("entryPath");
 		// Nothing beside the folder, so the control plane is not asked whether it can serve one.
 		expect(requests.filter((request) => request.endsWith("/me/artifact-shares"))).toEqual([]);
+	});
+
+	describe("a page whose links save files", () => {
+		const writePage = async () => {
+			const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+			await fs.writeFile(path.join(docs, "data.csv"), "a,b");
+			await fs.writeFile(path.join(docs, "report.pdf"), "pdf");
+			await fs.writeFile(path.join(docs, "report.html"), `<a href="data.csv" download="Q3 data.csv">CSV</a><a href="report.pdf">PDF</a>`);
+		};
+		const starts = (posted: Map<string, unknown[]>) => (posted.get("/api/cloud/v1/me/artifact-shares/uploads/files") as Array<{ path: string; downloadName?: string }>)
+			.map(({ path: at, downloadName }) => [at, downloadName]);
+
+		it("uploads every linked file, naming those it saves, once the control plane takes names", async () => {
+			await writePage();
+			const { publish, posted } = setup({ files: true, pageDownloads: true });
+			await expect(publish()).resolves.toMatchObject({
+				status: "published",
+				pageFiles: { included: 2, skipped: 0, downloads: { count: 1, files: ["docs/data.csv"] } },
+			});
+			expect(starts(posted)).toEqual([["data.csv", "Q3 data.csv"], ["report.pdf", undefined]]);
+			expect(await snapshots()).toEqual([]);
+		});
+
+		it("still uploads them for a control plane that predates names, naming none", async () => {
+			await writePage();
+			const { publish, posted } = setup({ files: true });
+			const result = await publish();
+			expect(result).toMatchObject({ status: "published", pageFiles: { included: 2, skipped: 0 } });
+			expect((result as { pageFiles: object }).pageFiles).not.toHaveProperty("downloads");
+			expect(starts(posted)).toEqual([["data.csv", undefined], ["report.pdf", undefined]]);
+		});
+
+		it("keeps an unchanged file under the name the page gives it now", async () => {
+			await writePage();
+			const { invoke, file, posted } = setup({ files: true, pageDownloads: true, pageFileBatches: true, keeps: ["data.csv"] });
+			const { fingerprint } = (await invoke("cloudShare:inspect", file)) as { fingerprint: string };
+			await expect(invoke("cloudShare:publish", { ...file, fingerprint, shareId: SHARE_ID })).resolves.toMatchObject({ status: "published" });
+			const keep = posted.get("/api/cloud/v1/me/artifact-shares/uploads/files/keep") as Array<{ files: Array<{ path: string; downloadName?: string }> }>;
+			expect(keep[0].files.map(({ path: at, downloadName }) => [at, downloadName])).toEqual([["data.csv", "Q3 data.csv"], ["report.pdf", undefined]]);
+		});
 	});
 
 	describe("a page that loads libraries from CDNs", () => {
@@ -1282,6 +1343,14 @@ describe("cloudShare IPC for a remote host's file", () => {
 		const last = sent.at(-1) as { sentBytes: number; totalBytes: number };
 		expect(last.sentBytes).toBe(last.totalBytes);
 		expect(await snapshots()).toEqual([]);
+	});
+
+	it("names the files a host's page's links save, as a local page's", async () => {
+		const html = `<a href="files/q3.csv" download>CSV</a>`;
+		const { publish, hostFile, posted } = setup({ files: true, pageDownloads: true, hostFiles: hostPage(html, { "files/q3.csv": { body: "a,b" } }) });
+		await expect(publish(hostFile)).resolves.toMatchObject({ status: "published", pageFiles: { included: 1, downloads: { count: 1 } } });
+		const starts = posted.get("/api/cloud/v1/me/artifact-shares/uploads/files") as Array<{ path: string; downloadName?: string }>;
+		expect(starts.map(({ path: at, downloadName }) => [at, downloadName])).toEqual([["files/q3.csv", "q3.csv"]]);
 	});
 
 	it("publishes nothing when a host's stylesheet was read through a symlink pointed elsewhere meanwhile", async () => {

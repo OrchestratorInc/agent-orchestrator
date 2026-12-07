@@ -722,6 +722,7 @@ export function listShareLinks(api: CloudShareApi, baseUrl: string): Promise<Clo
 		pageEntries: Boolean(links.pageEntries),
 		pageFileBatches: Boolean(links.pageFileBatches),
 		pageLibraries: Boolean(links.pageLibraries),
+		pageDownloads: Boolean(links.pageDownloads),
 	}));
 }
 
@@ -733,6 +734,11 @@ export interface SharePageFeatures {
 	batches: boolean;
 	/** It takes copies of the libraries a page loads from known CDNs, under ~lib/. */
 	libraries: boolean;
+	/**
+	 * It saves a file the page links to with <a download> under its name
+	 * (downloadName), and lets the page start downloads.
+	 */
+	downloads: boolean;
 }
 
 /**
@@ -743,10 +749,15 @@ export interface SharePageFeatures {
 export async function sharePageFeatures(api: CloudShareApi, baseUrl: string, signal?: AbortSignal): Promise<SharePageFeatures> {
 	try {
 		const links = await callApi<Partial<CloudShareLinks>>(api, baseUrl, "GET", "/me/artifact-shares", undefined, signal);
-		return { entries: links.pageEntries === true, batches: links.pageFileBatches === true, libraries: links.pageLibraries === true };
+		return {
+			entries: links.pageEntries === true,
+			batches: links.pageFileBatches === true,
+			libraries: links.pageLibraries === true,
+			downloads: links.pageDownloads === true,
+		};
 	} catch (error) {
 		if (signal?.aborted) throw error;
-		return { entries: false, batches: false, libraries: false };
+		return { entries: false, batches: false, libraries: false, downloads: false };
 	}
 }
 
@@ -935,6 +946,16 @@ export interface CloudSessionShareFileRef {
 	artifactPath: string;
 	/** Its committed version as listed: the control plane copies only that one. */
 	sha256: string;
+	/**
+	 * The name the page's <a download> saves it under, sent only to a control
+	 * plane that takes it (SharePageFeatures.downloads).
+	 */
+	downloadName?: string;
+}
+
+/** A cloud session page's file as the control plane takes it. */
+function sessionShareFile({ path: served, artifactPath, sha256, downloadName }: CloudSessionShareFileRef) {
+	return { path: served, artifactPath, sha256, ...(downloadName ? { downloadName } : {}) };
 }
 
 /** What the control plane did with the files a cloud session's page listed. */
@@ -966,7 +987,7 @@ export function shareCloudSessionArtifact(
 		...accessFields(ref),
 		...(ref.stageToken
 			? { stageToken: ref.stageToken }
-			: ref.files ? { files: ref.files.map(({ path: served, artifactPath, sha256 }) => ({ path: served, artifactPath, sha256 })) } : {}),
+			: ref.files ? { files: ref.files.map(sessionShareFile) } : {}),
 		...(withFiles && ref.entryPath ? { entryPath: ref.entryPath } : {}),
 	}, signal, SHARE_TIMEOUTS.publish);
 }
@@ -994,7 +1015,7 @@ export function stageCloudSessionShareFiles(
 		path: ref.path,
 		sha256: ref.sha256,
 		...(ref.stageToken ? { stageToken: ref.stageToken } : ref.shareId ? { shareId: ref.shareId } : {}),
-		files: ref.files.map(({ path: served, artifactPath, sha256 }) => ({ path: served, artifactPath, sha256 })),
+		files: ref.files.map(sessionShareFile),
 	}, signal, SHARE_TIMEOUTS.publish);
 }
 
@@ -1026,6 +1047,12 @@ export interface PageFileSnapshot {
 	 * the https URL it was downloaded from; the control plane records it.
 	 */
 	sourceUrl?: string;
+	/**
+	 * The name the page's <a download> saves it under: the link serves it as
+	 * an attachment by this name. Set only for a control plane that takes it
+	 * (SharePageFeatures.downloads); one that predates it refuses the field.
+	 */
+	downloadName?: string;
 }
 
 /** What publishing a page did with the files it uses. */
@@ -1238,7 +1265,14 @@ async function uploadPageFiles(
 			let start: UploadStart;
 			try {
 				start = await callApi<UploadStart>(api, baseUrl, "POST", "/me/artifact-shares/uploads/files",
-					{ uploadToken: pageToken, path: file.path, size: file.snapshot.size, sha256: file.snapshot.sha256, ...(file.sourceUrl ? { sourceUrl: file.sourceUrl } : {}) }, uploads.signal);
+					{
+						uploadToken: pageToken,
+						path: file.path,
+						size: file.snapshot.size,
+						sha256: file.snapshot.sha256,
+						...(file.sourceUrl ? { sourceUrl: file.sourceUrl } : {}),
+						...(file.downloadName ? { downloadName: file.downloadName } : {}),
+					}, uploads.signal);
 			} catch (error) {
 				if (isMissingRoute(error)) {
 					predates = true;
@@ -1288,14 +1322,19 @@ async function uploadPageFiles(
  * Asks the control plane which of a republished page's files its link
  * already serves unchanged (same path, size and SHA-256), PAGE_FILE_BATCH
  * at a time, and returns their paths: they are attached to the upload as
- * they are, not uploaded again.
+ * they are, not uploaded again, under the download name this page gives them.
  */
 async function keepPageFiles(api: CloudShareApi, baseUrl: string, pageToken: string, files: PageFileSnapshot[], signal?: AbortSignal): Promise<Set<string>> {
 	const kept = new Set<string>();
 	for (const batch of inBatches(files, PAGE_FILE_BATCH)) {
 		const answer = await callApi<{ kept: string[] }>(api, baseUrl, "POST", "/me/artifact-shares/uploads/files/keep", {
 			uploadToken: pageToken,
-			files: batch.map((file) => ({ path: file.path, size: file.snapshot.size, sha256: file.snapshot.sha256 })),
+			files: batch.map((file) => ({
+				path: file.path,
+				size: file.snapshot.size,
+				sha256: file.snapshot.sha256,
+				...(file.downloadName ? { downloadName: file.downloadName } : {}),
+			})),
 		}, signal);
 		for (const keptPath of answer.kept) kept.add(keptPath);
 	}

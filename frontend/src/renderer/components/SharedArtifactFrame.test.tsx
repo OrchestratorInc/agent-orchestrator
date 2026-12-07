@@ -24,7 +24,7 @@ describe("SharedArtifactFrame", () => {
 		renderFrame();
 		const frame = await screen.findByTitle("q3.html");
 		expect(frame).toHaveAttribute("src", "https://q3-report.share.test/?vt=token");
-		expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms");
+		expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-forms allow-downloads");
 		expect(mocks.view).toHaveBeenCalledWith("q3-report", expect.anything());
 	});
 

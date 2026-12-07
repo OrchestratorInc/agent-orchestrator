@@ -82,6 +82,11 @@ export interface PageFile<T = ResolvedShareFile> {
 	 * or page): a copy published at another version may use files not looked for.
 	 */
 	scannedFingerprint?: string;
+	/**
+	 * The name the page's <a download> saves it under: the link serves it as
+	 * an attachment by this name. Without one it opens, as any file does.
+	 */
+	downloadName?: string;
 }
 
 export interface PageFileSkip {
@@ -111,6 +116,11 @@ export interface PageReference {
 	 * which loads a file only through the page's import map.
 	 */
 	bare?: true;
+	/**
+	 * The download attribute of the <a> or <area> that links to it, "" when
+	 * it has no value: the file is saved, by this name or its own.
+	 */
+	download?: string;
 }
 
 /** Whether a file is shared as a page whose files go with it. */
@@ -139,6 +149,12 @@ function attributes(tag: string): Map<string, string> {
 		if (!found.has(name)) found.set(name, decodeEntities(match[3] ?? match[4] ?? match[5] ?? ""));
 	}
 	return found;
+}
+
+/** Whether a tag's attributes name one without a value (<a download>), which attributes() does not record. */
+function hasBareAttribute(tag: string, name: string): boolean {
+	const unquoted = tag.replace(/"[^"]*"|'[^']*'/g, '""');
+	return unquoted.split(/\s+/).some((part) => part.replace(/\/$/, "").toLowerCase() === name);
 }
 
 /** The URLs a srcset lists, without their width or density descriptors. */
@@ -363,16 +379,54 @@ export function scriptReferences(js: string): PageReference[] {
 	return found.sort((a, b) => a.index - b.index).map((entry) => entry.reference);
 }
 
-/** Whether a link's target path is a page: only pages a link opens are followed, not downloads. */
-function linksPage(href: string): boolean {
-	return /\.html?$/i.test(href.split(/[?#]/)[0]);
+/**
+ * Whether a link opens or saves one of the page's files: a relative path,
+ * not another site, a mailto: or javascript: link, or the page itself (a
+ * fragment or query alone). A linked page is read for what it uses too.
+ */
+function linksFile(href: string): boolean {
+	const trimmed = href.trim();
+	if (SCHEME.test(trimmed) || trimmed.startsWith("//")) return false;
+	return trimmed.split(/[?#]/)[0] !== "";
+}
+
+/** The most bytes a name a file is saved under has: the control plane's limit, and most file systems'. */
+export const MAX_DOWNLOAD_NAME_BYTES = 255;
+
+/**
+ * The name a file linked with <a download="name"> is saved under, made one
+ * file name as a browser makes it: a path separator becomes "_", control
+ * characters go, surrounding spaces and dots are trimmed, and it is cut to
+ * MAX_DOWNLOAD_NAME_BYTES, keeping its extension. Nothing left, or no name
+ * given, is the file's own name, the last segment of servedPath.
+ */
+export function downloadName(name: string, servedPath: string): string {
+	const cleaned = name.replace(/[\\/]/g, "_").replace(/[\u0000-\u001f\u007f]/g, "").trim().replace(/^[.\s]+|[.\s]+$/g, "");
+	const own = servedPath.slice(servedPath.lastIndexOf("/") + 1);
+	const chosen = cleaned === "" ? own : cleaned;
+	return fitBytes(chosen, MAX_DOWNLOAD_NAME_BYTES);
+}
+
+/** name cut to at most limit UTF-8 bytes, whole characters only, keeping a short extension. */
+function fitBytes(name: string, limit: number): string {
+	const bytes = (text: string) => Buffer.byteLength(text, "utf8");
+	if (bytes(name) <= limit) return name;
+	const dot = name.lastIndexOf(".");
+	const extension = dot > 0 && bytes(name.slice(dot)) <= 32 ? name.slice(dot) : "";
+	let stem = "";
+	for (const character of name.slice(0, name.length - extension.length)) {
+		if (bytes(stem + character + extension) > limit) break;
+		stem += character;
+	}
+	return stem + extension;
 }
 
 /**
  * Every URL the page loads a file from by markup: images (src, srcset, an
  * <svg> <image> or <use>), a <video>'s poster, <audio>, <track>, icons,
  * stylesheets and preloads, scripts (their src, and what an inline script
- * loads by a fixed path; see scriptReferences), frames, pages its links open,
+ * loads by a fixed path; see scriptReferences), frames, the files its links
+ * open or save (with their download attribute),
  * a legacy background attribute, and url() and @import in its style blocks
  * and style attributes. URLs a script builds are not found, nor what an HTML
  * comment holds.
@@ -438,7 +492,8 @@ export function pageFileReferences(html: string): PageReference[] {
 			case "a":
 			case "area": {
 				const href = attrs.get("href");
-				if (href && linksPage(href)) push(href);
+				const download = attrs.get("download") ?? (hasBareAttribute(match[2], "download") ? "" : undefined);
+				if (href && linksFile(href)) found.push({ url: href, ...(download === undefined ? {} : { download }) });
 				break;
 			}
 		}
@@ -833,11 +888,14 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	if (pageMap) importMaps.set(pageRelativePath, pageMap);
 	// The highest folder each served path is reached through (climbedFolder).
 	const climbs = new Map<string, string>();
+	// The download attribute each served path is first linked with: any link
+	// that saves a file saves it, wherever else the page uses it.
+	const downloads = new Map<string, string>();
 
 	// What the files scanned name, each lookup in order; those it adds to found.
 	const take = (scanned: ScannedFile): Lookup[] => {
 		const lookups: Lookup[] = [];
-		for (const { url, svgUse, from, integrity, bare } of referencesIn(scanned)) {
+		for (const { url, svgUse, from, integrity, bare, download } of referencesIn(scanned)) {
 			const named = from === pageRelativePath ? url : `${fromFolder(folder, from)} → ${url}`;
 			// Another site's file, or one the import map maps a bare import to: copied into the link, if it can be.
 			const importMap = bare ? importMaps.get(scanned.documentServed) : undefined;
@@ -875,6 +933,7 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 				const climbed = climbedFolder(url, from);
 				const before = climbs.get(result.path);
 				climbs.set(result.path, before === undefined ? climbed : sharedFolder(before, climbed));
+				if (download !== undefined && !downloads.has(result.path)) downloads.set(result.path, download);
 			}
 			if (seen.has(key)) continue;
 			seen.add(key);
@@ -1094,7 +1153,14 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			continue;
 		}
 		const scannedFingerprint = scannedFingerprints.get(relative);
-		files.push({ path: at, referencedPath: relative, file, ...(scannedFingerprint === undefined ? {} : { scannedFingerprint }) });
+		const download = downloads.get(served);
+		files.push({
+			path: at,
+			referencedPath: relative,
+			file,
+			...(scannedFingerprint === undefined ? {} : { scannedFingerprint }),
+			...(download === undefined ? {} : { downloadName: downloadName(download, served) }),
+		});
 		if (!inFolder(relative) || !inFolder(file.relativePath)) outside.push({ referencedPath: relative, relativePath: file.relativePath });
 	}
 	return { files, skipped, outside, external, importMaps, ...(entryPath === undefined ? {} : { entryPath }) };

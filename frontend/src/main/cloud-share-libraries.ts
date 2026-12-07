@@ -777,7 +777,11 @@ export async function includePageLibraries(input: PageLibrariesInput, listed = 1
 		return {
 			page: rewritten.get(input.page) ?? input.page.snapshot,
 			files: [
-				...input.files.map((used, index) => ({ path: used.path, snapshot: rewritten.get(fileContainers[index]) ?? used.snapshot })),
+				...input.files.map((used, index) => ({
+					path: used.path,
+					snapshot: rewritten.get(fileContainers[index]) ?? used.snapshot,
+					...(used.downloadName ? { downloadName: used.downloadName } : {}),
+				})),
 				...uploaded,
 			],
 			skipped,

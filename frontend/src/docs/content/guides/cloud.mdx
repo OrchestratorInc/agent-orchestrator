@@ -40,6 +40,8 @@ When your Cloud deployment keeps artifacts, the agent writes deliverables that a
 
 HTML artifacts open in a sandboxed view: their scripts run, but they cannot fetch data, open windows, or use your account, so a page that loads data at runtime may not work and its links do not open. Markdown and text open in the file viewer, read-only. Orchestrator Cloud doesn't limit how many files a session keeps or how large they are, but the app opens files of up to 100 MiB in its viewer. Copying files to a folder has no size limit, as long as the disk has room for them. If a file says it is no longer available, ask the agent to write it again.
 
+When you share an HTML page as a link, the files it uses and links to go with it. A file the page links to with a `download` attribute saves under that name when someone clicks it, in a browser or in the app (which asks where to save it, starting in your Downloads folder), and the page can save files it builds, such as a CSV export. Other linked files, such as a PDF, open in the browser. On an Orchestrator Cloud that doesn't serve downloads yet, every linked file opens instead of saving.
+
 ## Costs and limits
 
 Plans and prices are on the **Plans** page: open **Settings → Upgrade**. It lists Free, Starter, Pro and Enterprise with their limits, shows your usage this week, and starts Stripe Checkout or the billing portal in your browser. Only organization owners and admins can start or change a plan; other members see the plans and ask one of them. Organizations billed by contract, and deployments without billing, have no Plans page. Your account, organization, and selected sandbox provider determine which Cloud option and agents you can use.
