@@ -981,9 +981,6 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	}
 	// Fingerprints the same inputs the discovery run would read, so a change to
 	// either the executable or the configuration behind it invalidates the cache.
-	// configVersion leaves the executable out, so a later failure can tell an
-	// agent CLI self-update apart from a credential or configuration change.
-	configVersion := s.catalogConfigFingerprint(ctx, request)
 	version := s.discoverer.CatalogFingerprint(ctx, request)
 	inputsChanged := hasCached && cached.BinaryVersion != version
 	explicitlyInvalidated := hasCached && (cached.RefreshState == "queued" || cached.RefreshState == "refreshing")
@@ -1050,8 +1047,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		// so the saved models are still valid. Keep them rather than replacing
 		// the picker with an empty fallback because the new binary's model
 		// command failed (signed out, offline, timed out).
-		storedConfigVersion := cached.Catalog.Metadata[catalogConfigFingerprintKey]
-		binaryOnlyChange := inputsChanged && storedConfigVersion != "" && storedConfigVersion == configVersion
+		binaryOnlyChange := inputsChanged && s.onlyBinaryChanged(ctx, cached.Catalog, request)
 		cacheMatchesInputs := hasCached && (cached.BinaryVersion == version || binaryOnlyChange)
 		if cacheMatchesInputs && len(cached.Catalog.Models) > 0 {
 			// Build the stale catalog on a copy: saveFailedCatalog reads the
@@ -1126,7 +1122,9 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	discovered.LastSuccessAt = &now
 	discovered.InputFingerprint = version
 	discovered.Metadata = catalogMetadata(request)
-	discovered.Metadata[catalogConfigFingerprintKey] = configVersion
+	if configVersion, ok := s.catalogConfigFingerprint(ctx, request); ok {
+		discovered.Metadata[catalogConfigFingerprintKey] = configVersion
+	}
 	discovered.RefreshState = "idle"
 	discovered.RefreshError = ""
 	discovered.RetryAt = nil
@@ -1326,11 +1324,35 @@ func (s *Service) saveCatalog(ctx context.Context, projectID string, catalog por
 // agent CLI self-update apart from a credential or configuration change.
 const catalogConfigFingerprintKey = "configFingerprint"
 
+// catalogConfigFingerprintVersion prefixes the stored value. Agents whose
+// catalog depends on the executable alone (cursor, agy) have an empty
+// configuration fingerprint; the prefix keeps that distinguishable from a
+// catalog saved before the fingerprint was recorded.
+const catalogConfigFingerprintVersion = "v1:"
+
 // catalogConfigFingerprint fingerprints every discovery input except the
-// executable itself.
-func (s *Service) catalogConfigFingerprint(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
+// executable itself. It reports false for agents whose credential identity is
+// read by running the executable: claude-code's fingerprint includes the
+// provider `claude auth status` reports, which cannot be observed without the
+// binary, so a binary-less fingerprint would miss a provider switch.
+func (s *Service) catalogConfigFingerprint(ctx context.Context, request ports.AgentModelDiscoveryRequest) (string, bool) {
+	if request.AgentID == string(domain.HarnessClaudeCode) {
+		return "", false
+	}
 	request.Binary = ""
-	return s.discoverer.CatalogFingerprint(ctx, request)
+	return catalogConfigFingerprintVersion + s.discoverer.CatalogFingerprint(ctx, request), true
+}
+
+// onlyBinaryChanged reports whether a cached catalog's discovery inputs differ
+// from the current ones solely because the agent executable changed. Catalogs
+// saved before the configuration fingerprint was recorded never qualify.
+func (s *Service) onlyBinaryChanged(ctx context.Context, cached ports.AgentModelCatalog, request ports.AgentModelDiscoveryRequest) bool {
+	stored, recorded := cached.Metadata[catalogConfigFingerprintKey]
+	if !recorded {
+		return false
+	}
+	current, ok := s.catalogConfigFingerprint(ctx, request)
+	return ok && stored == current
 }
 
 func catalogMetadata(request ports.AgentModelDiscoveryRequest) map[string]string {

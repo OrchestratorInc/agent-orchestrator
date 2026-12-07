@@ -4,9 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -105,5 +110,79 @@ func TestFailedUpdateAfterConfigChangeDropsSavedModels(t *testing.T) {
 	}
 	if ids, _ := storedModelIDs(t, cache); len(ids) != 0 {
 		t.Fatalf("stored models = %v, want none carried over from other credentials", ids)
+	}
+}
+
+// realFingerprintDiscoverer fakes the model command but fingerprints with the
+// production discoverer, so the test sees cursor's real (binary-only) inputs.
+type realFingerprintDiscoverer struct {
+	*fakeModelDiscoverer
+}
+
+func (d *realFingerprintDiscoverer) CatalogFingerprint(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
+	return modelcatalog.Discoverer{}.CatalogFingerprint(ctx, request)
+}
+
+// executableAgent resolves to a real file, so the production fingerprint can
+// stat it.
+type executableAgent struct {
+	fakeAgent
+	path string
+}
+
+func (a executableAgent) ResolveBinary(context.Context) (string, error) { return a.path, nil }
+
+func writeExecutable(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o755); err != nil { //nolint:gosec // test executable
+		t.Fatal(err)
+	}
+}
+
+func TestFailedUpdateAfterCursorSelfUpdateKeepsSavedModelsWithRealFingerprint(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "cursor-agent")
+	writeExecutable(t, binary, "#!/bin/sh\n# cursor 1\n")
+	cache := &fakeModelCache{}
+	discoverer := &realFingerprintDiscoverer{fakeModelDiscoverer: successfulModelDiscoverer()}
+	svc := newService([]agentregistry.HarnessAgent{{
+		Harness:  domain.AgentHarness("cursor"),
+		Manifest: adapters.Manifest{ID: "cursor", Name: "Cursor"},
+		Agent:    executableAgent{path: binary},
+	}}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+	_, before := storedModelIDs(t, cache)
+
+	// cursor's catalog depends on the executable alone, so its configuration
+	// fingerprint is empty; it must still be recorded as present.
+	writeExecutable(t, binary, "#!/bin/sh\n# cursor 2, a larger self-updated build\n")
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+
+	got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 || got.Models[0].ID != "model-one" || !got.Stale {
+		t.Fatalf("catalog = %#v, want the saved models kept and marked stale", got)
+	}
+	ids, after := storedModelIDs(t, cache)
+	if len(ids) != 1 || ids[0] != "model-one" {
+		t.Fatalf("stored models = %v, want the saved models kept", ids)
+	}
+	if after.BinaryVersion == before.BinaryVersion {
+		t.Fatal("self-update did not change the stored fingerprint; the test exercised nothing")
+	}
+}
+
+func TestClaudeCodeNeverReusesModelsAcrossBinaryChanges(t *testing.T) {
+	svc := newService(nil, &fakeModelCache{}, successfulModelDiscoverer())
+	if _, ok := svc.catalogConfigFingerprint(context.Background(), ports.AgentModelDiscoveryRequest{AgentID: "claude-code", Binary: "claude"}); ok {
+		t.Fatal("claude-code reads its provider through the binary; a binary-less fingerprint must not be trusted")
+	}
+	cached := ports.AgentModelCatalog{Metadata: map[string]string{catalogConfigFingerprintKey: catalogConfigFingerprintVersion + "v1"}}
+	if svc.onlyBinaryChanged(context.Background(), cached, ports.AgentModelDiscoveryRequest{AgentID: "claude-code", Binary: "claude"}) {
+		t.Fatal("claude-code catalog treated as binary-only change")
 	}
 }
