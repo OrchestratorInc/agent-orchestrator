@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 )
 
 type sessionWaitResult struct {
@@ -30,8 +33,9 @@ type sessionWaitOptions struct {
 }
 
 const (
-	startupGrace = 2 * time.Minute
-	restartGrace = 2 * time.Minute
+	startupGrace       = 2 * time.Minute
+	restartGrace       = 2 * time.Minute
+	waitStreamFallback = 10 * time.Second
 )
 
 func settledState(session sessionDTO) string {
@@ -89,7 +93,7 @@ restart, or any other failure.`,
 	}
 	f := cmd.Flags()
 	f.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "Give up after this long and exit 4")
-	f.DurationVar(&opts.interval, "interval", 2*time.Second, "Time between checks")
+	f.DurationVar(&opts.interval, "interval", 2*time.Second, "Time between checks when the daemon cannot stream session changes")
 	f.BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
@@ -154,11 +158,14 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 		}
 		return c.deps.Now().Sub(failingSince[id]) < restartGrace
 	}
+	wake := c.sessionWakes(waitCtx, ids)
 	for {
+		pause := waitStreamFallback
 		for _, id := range ids {
 			var res sessionResponse
 			if err := get(id, "", &res); err != nil {
 				if passing(id, err) {
+					pause = min(pause, opts.interval)
 					continue
 				}
 				return err
@@ -169,8 +176,14 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 				link = res.Session.URL
 			}
 			state := settledState(res.Session)
+			if res.Session.StatusReadiness == "checking" {
+				pause = min(pause, opts.interval)
+			}
 			before, sent := opts.after[id]
 			moved := sent && res.Session.Activity.LastActivityAt.After(before)
+			if sent && !moved {
+				pause = min(pause, opts.interval)
+			}
 			if res.Session.Activity.State == "active" {
 				worked[id] = true
 			}
@@ -181,12 +194,14 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 				var history sessionHistoryResponse
 				if err := get(id, "/history?limit=1", &history); err != nil {
 					if passing(id, err) {
+						pause = min(pause, opts.interval)
 						continue
 					}
 					return err
 				}
 				if history.Total == 0 {
 					state = ""
+					pause = min(pause, opts.interval, startupGrace-c.deps.Now().Sub(idleSince[id]))
 				}
 			}
 			if sent && !moved && (state == "idle" || state == "turn_failed" || state == "needs_input" || state == "unverified") {
@@ -218,6 +233,37 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 		if remaining <= 0 {
 			return timedOut()
 		}
-		c.deps.Sleep(min(opts.interval, remaining))
+		if wake == nil {
+			c.deps.Sleep(min(opts.interval, remaining))
+			continue
+		}
+		select {
+		case _, open := <-wake:
+			if !open {
+				wake = nil
+			}
+		case <-time.After(min(pause, remaining)):
+		}
 	}
+}
+
+func (c *commandContext) sessionWakes(ctx context.Context, ids []string) <-chan struct{} {
+	if c.onCloud() {
+		return nil
+	}
+	send := c.sendToDaemon
+	if c.host != "" {
+		send = c.sendToHost
+	}
+	return cdc.OpenSessionWakes(ctx, ids, func(ctx context.Context) (io.ReadCloser, error) {
+		resp, err := send(ctx, http.MethodGet, "/api/v1/events?after=latest", nil, nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("daemon returned HTTP %d", resp.StatusCode)
+		}
+		return resp.Body, nil
+	})
 }

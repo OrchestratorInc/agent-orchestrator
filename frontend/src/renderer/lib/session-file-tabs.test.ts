@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { EMPTY_SESSION_FILE_TABS, activateSessionFile, closeAllSessionFiles, closeSessionFile, openSessionFile } from "./session-file-tabs";
 
