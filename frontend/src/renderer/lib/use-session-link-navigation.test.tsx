@@ -167,6 +167,8 @@ describe("useSessionLinkNavigation", () => {
 
 		it("opens a project at once while its lists load, trusting the link", () => {
 			queryClient.setQueryData(["workspaces"], [{ id: "project", sessions: [] }]);
+			// Signed in: the Cloud project list is still on its way.
+			void queryClient.prefetchQuery({ queryKey: ["cloud-projects", "cp", "org-1"], queryFn: () => new Promise<never>(() => {}) });
 			const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
 			act(() => expect(result.current("ao://projects/not-listed-yet")).toBe(true));
 			expect(mocks.routerNavigate).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "not-listed-yet" } });

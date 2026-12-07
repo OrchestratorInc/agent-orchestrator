@@ -138,7 +138,7 @@ type KnownProjects = { find: (id: string) => AppLinkProject | undefined; complet
  * projects. `complete` is true only when every list a project could be in has
  * loaded: only then is an unlisted project gone.
  */
-function knownProjects(queryClient: QueryClient, remoteHostId: string | undefined, cloudSignedIn: boolean): KnownProjects {
+function knownProjects(queryClient: QueryClient, remoteHostId: string | undefined): KnownProjects {
 	if (remoteHostId) {
 		const state = queryClient.getQueryState<WorkspaceSummary[]>(remoteWorkspaceQueryKey(remoteHostId));
 		const workspaces = state?.data ?? [];
@@ -148,7 +148,9 @@ function knownProjects(queryClient: QueryClient, remoteHostId: string | undefine
 	const local = queryClient.getQueryState<WorkspaceSummary[]>(workspaceQueryOptions.queryKey);
 	const cloud = cache.findAll({ queryKey: cloudProjectsQueryKey });
 	const shared = cache.findAll({ queryKey: sharedCloudWorkspacesQueryKey });
-	const loaded = (queries: typeof cloud) => queries.some((query) => query.state.status === "success");
+	// A Cloud list that never ran (signed out, Cloud off) is no list; one still
+	// loading or failed leaves the answer open, so the link is trusted.
+	const cloudSettled = [...cloud, ...shared].every((query) => query.state.status === "success" || (query.state.status === "pending" && query.state.fetchStatus === "idle"));
 	const ids = (queries: typeof cloud) => queries.flatMap((query) => ((query.state.data ?? []) as Array<{ id: string }>).map((project) => project.id));
 	const cloudIds = new Set([...ids(cloud), ...ids(shared)]);
 	const localProjects = local?.data ?? [];
@@ -158,7 +160,7 @@ function knownProjects(queryClient: QueryClient, remoteHostId: string | undefine
 			if (project) return { cloud: project.kind === CLOUD_PROJECT_KIND };
 			return cloudIds.has(id) ? { cloud: true } : undefined;
 		},
-		complete: local?.status === "success" && (!cloudSignedIn || (loaded(cloud) && loaded(shared))),
+		complete: local?.status === "success" && cloudSettled,
 	};
 }
 
@@ -173,7 +175,6 @@ function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLin
 	const navigate = useNavigate();
 	const router = useRouter();
 	const queryClient = useQueryClient();
-	const { ready: cloudSignedIn } = useCloudOrg();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 	const openProjectSettings = useUiStore((state) => state.openProjectSettings);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -183,7 +184,7 @@ function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLin
 	return useCallback((target: AppLinkTarget) => {
 		const request = ++latest.current;
 		const notify = (title: string) => showGlobalToast(title, undefined, { tone: "info", placement: "top-center", dismissible: true, dedupeKey: "app-link:notice" });
-		const projects = knownProjects(queryClient, remoteHostId, cloudSignedIn);
+		const projects = knownProjects(queryClient, remoteHostId);
 		const listed = "projectId" in target && projects.find(target.projectId) !== undefined;
 		const plan = planAppLink(target, projects.complete || listed ? projects.find : undefined, Boolean(remoteHostId));
 		if ("notice" in plan && plan.notice) notify(plan.notice);
@@ -219,7 +220,7 @@ function useAppLinkNavigation(remoteHostId: string | undefined): (target: AppLin
 			void navigate(to).then(() => reveal(destination));
 		}
 		return true;
-	}, [cloudSignedIn, navigate, openGlobalSettings, openProjectSettings, queryClient, remoteHostId, router, showGlobalToast]);
+	}, [navigate, openGlobalSettings, openProjectSettings, queryClient, remoteHostId, router, showGlobalToast]);
 }
 
 /**
