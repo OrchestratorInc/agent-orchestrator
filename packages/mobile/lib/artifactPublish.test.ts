@@ -34,9 +34,18 @@ function snapshotOf(files: ArtifactSnapshot["files"]): ArtifactSnapshot {
 	return { id: "snap", path: "site/index.html", name: "index.html", size: 20, sha256: "b".repeat(64), fingerprint: "20:1", files, skipped: [{ reference: "../x.png", reason: "outside" }], sentBytes: 0, totalBytes: 40, uploads: [] };
 }
 
-/** A machine that sends whatever it is handed and reports each part done. */
-function fakeMachine() {
+/**
+ * A machine that sends whatever it is handed and reports each part done, or
+ * failed where `fails` names the part and how many sends of it fail.
+ */
+function fakeMachine(fails: Record<string, number> = {}) {
 	const sent = new Map<string, Array<{ partNumber: number; url: string }>>();
+	const stateOf = (file: string, partNumber: number) => {
+		const sends = (sent.get(file) ?? []).filter((part) => part.partNumber === partNumber).length;
+		return sends <= (fails[`${file}#${partNumber}`] ?? 0)
+			? { partNumber, state: "failed" as const, error: "storage answered 500" }
+			: { partNumber, state: "done" as const, etag: `etag-${file}-${partNumber}` };
+	};
 	const machine: PublishMachine = {
 		partHashes: vi.fn(async (file: string, partSize: number) => {
 			const count = file === "" ? 2 : 1;
@@ -49,7 +58,7 @@ function fakeMachine() {
 		get: vi.fn(async () => ({
 			...snapshotOf([]),
 			sentBytes: 10,
-			uploads: [...sent].map(([file, parts]) => ({ file, partSize: 8, parts: parts.map((part) => ({ partNumber: part.partNumber, state: "done" as const, etag: `etag-${file}-${part.partNumber}` })) })),
+			uploads: [...sent].map(([file, parts]) => ({ file, partSize: 8, parts: [...new Set(parts.map((part) => part.partNumber))].map((partNumber) => stateOf(file, partNumber)) })),
 		})),
 	};
 	return { machine, sent };
@@ -103,5 +112,76 @@ describe("publishMachineSnapshot", () => {
 		const { machine } = fakeMachine();
 		await expect(publishMachineSnapshot(cloud, machine, { snapshot: snapshotOf([]), document: { project: "p", feature: "s" } })).rejects.toThrow("limit");
 		expect(cloud.abortArtifactShareUpload).toHaveBeenCalledWith("page-upload");
+	});
+
+	it("presigns and sends a failed part once more, keeping the parts already done", async () => {
+		const cloud = fakeCloud();
+		const { machine, sent } = fakeMachine({ "#2": 1 });
+		await publishMachineSnapshot(cloud, machine, { snapshot: snapshotOf([]), document: { project: "p", feature: "s" } });
+		expect(sent.get("")?.map((part) => part.partNumber)).toEqual([1, 2, 2]);
+		expect(vi.mocked(cloud.presignArtifactShareParts).mock.calls.map(([input]) => input.parts.map((part) => part.partNumber))).toEqual([[1, 2], [2]]);
+		expect(vi.mocked(cloud.finalizeArtifactShare).mock.calls[0]?.[0].parts).toEqual([
+			{ partNumber: 1, sha256: "main-8-1", etag: "etag--1" },
+			{ partNumber: 2, sha256: "main-8-2", etag: "etag--2" },
+		]);
+	});
+
+	it("gives up and discards the upload when a part fails twice", async () => {
+		const cloud = fakeCloud();
+		const { machine, sent } = fakeMachine({ "#1": 2 });
+		await expect(publishMachineSnapshot(cloud, machine, { snapshot: snapshotOf([]), document: { project: "p", feature: "s" } }))
+			.rejects.toThrow("Uploading this file failed: storage answered 500.");
+		expect(sent.get("")?.filter((part) => part.partNumber === 1)).toHaveLength(2);
+		expect(cloud.finalizeArtifactShare).not.toHaveBeenCalled();
+		expect(cloud.abortArtifactShareUpload).toHaveBeenCalledWith("page-upload");
+	});
+
+	it("stops and discards the upload when the person cancels", async () => {
+		const cloud = fakeCloud();
+		const { machine } = fakeMachine();
+		const controller = new AbortController();
+		vi.mocked(machine.upload).mockImplementationOnce(async () => {
+			controller.abort();
+			return snapshotOf([]);
+		});
+		await expect(publishMachineSnapshot(cloud, machine, { snapshot: snapshotOf([]), document: { project: "p", feature: "s" }, signal: controller.signal }))
+			.rejects.toMatchObject({ name: "AbortError" });
+		expect(machine.get).not.toHaveBeenCalled();
+		expect(cloud.finalizeArtifactShare).not.toHaveBeenCalled();
+		expect(cloud.abortArtifactShareUpload).toHaveBeenCalledWith("page-upload");
+	});
+
+	it("refuses a file the machine splits differently from the upload", async () => {
+		const cloud = fakeCloud({ startArtifactShareUpload: vi.fn(async () => ({ uploadToken: "page-upload", expiresAt: "", partSize: 8, partCount: 3 })) });
+		const { machine } = fakeMachine();
+		await expect(publishMachineSnapshot(cloud, machine, { snapshot: snapshotOf([]), document: { project: "p", feature: "s" } }))
+			.rejects.toThrow("split this file differently");
+		expect(machine.upload).not.toHaveBeenCalled();
+		expect(cloud.abortArtifactShareUpload).toHaveBeenCalledWith("page-upload");
+	});
+
+	it("publishes a page alone where the control plane predates page files", async () => {
+		const cloud = fakeCloud({ startArtifactShareFileUpload: vi.fn(async () => { throw new CloudError("not found", { status: 404 }); }) });
+		const { machine, sent } = fakeMachine();
+		const snapshot = snapshotOf([
+			{ path: "a.png", artifactPath: "site/a.png", size: 8, sha256: "c".repeat(64) },
+			{ path: "b.png", artifactPath: "site/b.png", size: 8, sha256: "d".repeat(64) },
+		]);
+		const outcome = await publishMachineSnapshot(cloud, machine, { snapshot, document: { project: "p", feature: "s" } });
+		expect(cloud.startArtifactShareFileUpload).toHaveBeenCalledTimes(1);
+		expect([...sent.keys()]).toEqual([""]);
+		expect(vi.mocked(cloud.finalizeArtifactShare).mock.calls[0]?.[0]).not.toHaveProperty("files");
+		expect(outcome.pageFiles).toEqual({ included: 0, skipped: 3 });
+	});
+
+	it("republishes into the same link, and sends access only when chosen", async () => {
+		const cloud = fakeCloud();
+		const { machine } = fakeMachine();
+		const snapshot = { ...snapshotOf([]), path: "notes.md", name: "notes.md" };
+		const outcome = await publishMachineSnapshot(cloud, machine, { snapshot, document: { project: "p", feature: "s" }, shareId: "s1" });
+		expect(vi.mocked(cloud.startArtifactShareUpload).mock.calls[0]?.[0]).toMatchObject({ name: "notes.md", shareId: "s1" });
+		expect(vi.mocked(cloud.finalizeArtifactShare).mock.calls[0]?.[0]).not.toHaveProperty("access");
+		expect(vi.mocked(cloud.finalizeArtifactShare).mock.calls[0]?.[0]).not.toHaveProperty("files");
+		expect(outcome).not.toHaveProperty("pageFiles");
 	});
 });
