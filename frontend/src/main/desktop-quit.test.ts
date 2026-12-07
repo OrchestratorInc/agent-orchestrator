@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { createDesktopQuitController, hideWindowsForQuit, type HideableWindow } from "./desktop-quit";
 

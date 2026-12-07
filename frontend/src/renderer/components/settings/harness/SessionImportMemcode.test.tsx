@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { IMPORTABLE_AGENTS } from "../../../lib/session-import-agents";
 

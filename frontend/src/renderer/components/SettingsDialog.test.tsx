@@ -81,7 +81,7 @@ vi.mock("./GlobalSettingsForm", () => ({
 		<>
 			<div data-focus-agent={focusAgentId} data-host={hostId} data-harness-view={harnessView} data-testid="global-settings-section">{section}</div>
 			{section === "harness" ? <button onClick={() => onHarnessViewChange?.("local")} type="button">Pick local agents</button> : null}
-			{section === "general" ? <div className="settings-row-bar" data-testid="copy-on-select-row"><span>Copy on select</span></div> : null}
+			{section === "general" ? <div className="settings-row-bar" data-testid="copy-on-select-row"><span>Copy on select</span><button type="button">Toggle copy on select</button></div> : null}
 		</>
 	),
 }));
@@ -280,6 +280,14 @@ describe("SettingsDialog", () => {
 		await swipeSettings("back", dialog);
 		expect(useUiStore.getState().settingsModal).toBeNull();
 		expect(putMock).not.toHaveBeenCalled();
+	});
+
+	it("shows General for a page this project does not offer, as an in-app link to Sharing on a local project asks", async () => {
+		useUiStore.getState().openProjectSettings("proj-1", { section: "sharing" });
+		renderSettingsDialog();
+		await screen.findByRole("dialog");
+		expect(await screen.findByRole("button", { name: "General" })).toHaveAttribute("aria-current", "page");
+		expect(screen.queryByRole("button", { name: "Sharing" })).toBeNull();
 	});
 
 	it.each(["Start request with invalid draft", "Start saving invalid draft"])("blocks swipes for %s", async (saveAction) => {
@@ -481,6 +489,51 @@ describe("SettingsDialog", () => {
 		} finally {
 			Element.prototype.scrollIntoView = original;
 		}
+	});
+
+	it("searches settings from the rail, opens a hit's page on its row, and clears on the first Escape", async () => {
+		useUiStore.getState().openGlobalSettings("mobile");
+		renderSettingsDialog();
+		await screen.findByTestId("global-settings-section");
+
+		const field = screen.getByRole("combobox", { name: "Search settings" });
+		await userEvent.type(field, "copy on sel");
+		expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
+		const hit = within(screen.getByRole("listbox", { name: "Matching settings" })).getAllByRole("option")[0];
+		expect(hit).toHaveTextContent("Copy on selectGeneral");
+		expect(field).toHaveAttribute("aria-activedescendant", hit.id);
+
+		await userEvent.keyboard("{Enter}");
+		expect(await screen.findByTestId("global-settings-section")).toHaveTextContent("general");
+		await vi.waitFor(() => expect(screen.getByTestId("copy-on-select-row")).toHaveClass("settings-focus-target"));
+
+		await userEvent.keyboard("{Escape}");
+		expect(field).toHaveValue("");
+		expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeInTheDocument();
+		expect(useUiStore.getState().settingsModal).not.toBeNull();
+		// The hit was a visit, so Back returns to the page the search started on.
+		await swipeSettings("back");
+		expect(screen.getByTestId("global-settings-section")).toHaveTextContent("mobile");
+
+		await userEvent.type(field, "zzzz");
+		expect(screen.getByRole("status")).toHaveTextContent("No matching settings");
+	});
+
+	it("clears a rail search query on Escape from a page control before closing Settings", async () => {
+		useUiStore.getState().openGlobalSettings("general");
+		renderSettingsDialog();
+		await screen.findByTestId("global-settings-section");
+
+		const field = screen.getByRole("combobox", { name: "Search settings" });
+		await userEvent.type(field, "copy on sel{Enter}");
+		screen.getByRole("button", { name: "Toggle copy on select" }).focus();
+
+		await userEvent.keyboard("{Escape}");
+		expect(field).toHaveValue("");
+		expect(useUiStore.getState().settingsModal).not.toBeNull();
+
+		await userEvent.keyboard("{Escape}");
+		expect(useUiStore.getState().settingsModal).toBeNull();
 	});
 
 	it("shows Remote hosts without Developer mode even while the connection switch is off", async () => {

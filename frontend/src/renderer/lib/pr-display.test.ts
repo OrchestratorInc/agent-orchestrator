@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import type { PullRequestFacts, SessionBranchState, WorkspaceSession } from "../types/workspace";
@@ -235,6 +236,58 @@ describe("sessionBranchPR", () => {
 	it("finds none when the checked-out branch has no open PR", () => {
 		expect(sessionBranchPR(branch({ remoteBranch: "origin/ao/other", head: "fff0001" }), [quickNav, faq])).toBeUndefined();
 		expect(sessionBranchPR(branch({ remoteBranch: "origin/ao/faq-questions" }), [quickNav, { ...faq, state: "merged" }])).toBeUndefined();
+	});
+
+	it("does not match an open PR sharing the tip commit when the checked-out branch is different", () => {
+		// A new branch created at the head of an open PR shares its tip SHA before new commits.
+		// If branch identity is observed, it must not fall back to SHA and match the original PR.
+		expect(
+			sessionBranchPR(
+				branch({ branch: "ao/stacked-fix", head: "614aaa3", unpushed: 0 }),
+				[quickNav, faq],
+			),
+		).toBeUndefined();
+	});
+
+	it("matches the open PR when the observed branch name matches even if unpushed", () => {
+		expect(
+			sessionBranchPR(
+				branch({ branch: "ao/faq-questions", head: "new0001", unpushed: 1 }),
+				[quickNav, faq],
+			)?.number,
+		).toBe(5);
+	});
+
+	it("does not name-match a placeholder PR summary in the stacked-branch case", () => {
+		// When provider details have not loaded, sessionPRFactToSummary sets sourceBranch
+		// to session.branch and leaves headSha empty. The matcher must not attach that
+		// placeholder to the checkout even when the names coincide, or it would point at
+		// another branch's open PR until provider details load.
+		const sess = sessionWith({
+			branch: "ao/main-feature",
+			branchState: { branch: "ao/main-feature", commits: 1, unpushed: 0, behind: 0 },
+			prs: [
+				{
+					url: "https://github.com/acme/repo/pull/12",
+					number: 12,
+					state: "open",
+					ci: "passing",
+					review: "approved",
+					mergeability: "mergeable",
+					reviewComments: false,
+					updatedAt: "2026-06-15T00:00:00Z",
+				},
+			],
+		});
+		const fallbackSummaries = sessionPRDisplaySummaries(sess, []);
+		expect(fallbackSummaries[0]?.sourceBranch).toBe("ao/main-feature");
+		expect(fallbackSummaries[0]?.headSha).toBe("");
+		expect(sessionBranchPR(sess, fallbackSummaries)).toBeUndefined();
+
+		// Once provider details load with the real source branch ("ao/stacked-fix"),
+		// the matcher still does not attach the PR to the current checkout.
+		const enriched = [summary({ number: 12, sourceBranch: "ao/stacked-fix", headSha: "abc1234" })];
+		expect(sessionBranchPR(sess, enriched)).toBeUndefined();
 	});
 
 	it("falls back to the first open PR before the daemon reports the branch", () => {

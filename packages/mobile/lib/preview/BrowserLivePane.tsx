@@ -1,7 +1,7 @@
 import { Stack } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { addNetworkStateListener } from "expo-network";
-import { AppState, Image, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import { AppState, Image, Platform, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -259,6 +259,20 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	// to keep the toolbars from rebuilding while nothing in them changed.
 	const tabsJSON = JSON.stringify(page?.tabs ?? []);
 	const tabs = useMemo(() => JSON.parse(tabsJSON) as BrowserTab[], [tabsJSON]);
+	// The phone only ever moves the tab it shows, so a page loading in another
+	// tab is the agent's (or the desktop's) doing. Without a word the person is
+	// left on a tab where nothing happens; the tab menu switches to it.
+	const otherTabURLs = useRef<{ activeTabId?: string; urls: Map<string, string> }>({ urls: new Map() });
+	const activeTabId = status === "open" ? page?.activeTabId : undefined;
+	useEffect(() => {
+		const urls = new Map(tabs.map((tab) => [tab.id, tab.url]));
+		const last = otherTabURLs.current;
+		otherTabURLs.current = { activeTabId, urls };
+		if (!activeTabId || last.activeTabId !== activeTabId) return;
+		// A known tab moving, or a new one opening straight onto a page.
+		const moved = tabs.some((tab) => tab.id !== activeTabId && tab.url && !tab.url.startsWith("about:") && last.urls.get(tab.id) !== tab.url);
+		if (moved) showNotice("A page is loading in another tab. Switch to it from the tab menu.", { duration: "long" });
+	}, [activeTabId, showNotice, tabs]);
 	const canGoBack = Boolean(page?.canGoBack);
 	const canGoForward = Boolean(page?.canGoForward);
 	const loading = Boolean(page?.loading);
@@ -421,7 +435,15 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 					collapsable={false}
 					// The stream is a picture of the desktop's page; screen readers
 					// hear which page it shows.
-					accessible={interactive}
+					// A screen reader's stop, never input focus. On Android an
+					// `accessible` view is focusable (that wins over focusable={false}),
+					// and once it took focus Android drew its grey focus highlight over
+					// the whole page and served the keyboard to it, where nothing typed
+					// lands. TalkBack reaches a labelled view that is important for
+					// accessibility without it.
+					accessible={Platform.OS === "android" ? false : interactive}
+					importantForAccessibility={Platform.OS === "android" ? (interactive ? "yes" : "no") : undefined}
+					focusable={false}
 					accessibilityRole="image"
 					accessibilityLabel={pageTitle ? `${capitalized(browserName)}, ${pageTitle}` : capitalized(browserName)}
 					// Unhandled, VoiceOver's double-tap lands as a touch on the
