@@ -28,8 +28,10 @@ func newRenderCommand(ctx *commandContext) *cobra.Command {
 		Use:   "render <file.html>",
 		Short: "Show a self-contained HTML page inline in this chat session's thread",
 		Long: "Show a chart, table, diagram, or mockup inline in the current chat session's\n" +
-			"thread, above your final reply. Run it before writing that reply, and let the\n" +
-			"reply add to the page rather than introduce or repeat it.\n\n" +
+			"thread, above your final reply. For visual, layout, or styling options, render\n" +
+			"them directly in chat instead of asking text or multiple-choice questions. Run\n" +
+			"it before writing that reply, and let the reply add to the page rather than\n" +
+			"introduce or repeat it.\n\n" +
 			"The file is a single HTML page of at most 1 MiB with its CSS and JavaScript\n" +
 			"inline. It may load https:// resources such as a charting library from a CDN;\n" +
 			"relative URLs do not resolve. A picture from this computer, named by absolute\n" +
