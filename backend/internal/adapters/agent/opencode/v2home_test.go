@@ -9,10 +9,58 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestSyncV2CredentialsImportsAndSelectsActiveAccounts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	parent := t.TempDir()
+	source := filepath.Join(parent, "opencode")
+	if err := os.MkdirAll(source, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "opencode.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	isolated := filepath.Join(t.TempDir(), "opencode-v2-home")
+	t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", parent)
+	logPath := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("AUTH_TEST_CALLS", logPath)
+	binary := filepath.Join(t.TempDir(), "opencode")
+	script := `#!/bin/sh
+printf '%s|%s|%s|%s|%s\n' "$XDG_DATA_HOME" "$1" "$2" "$3" "$4" >> "$AUTH_TEST_CALLS"
+case "$2" in
+export)
+  printf '%s' '[{"id":"old","integrationID":"openai","active":false,"value":"secret"},{"id":"current","integrationID":"openai","active":true,"value":"secret"},{"id":"other","integrationID":"anthropic","active":true,"value":"secret"}]'
+  ;;
+import)
+  cat >/dev/null
+  ;;
+esac
+`
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+		t.Fatal(err)
+	}
+	calls, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := parent + "|auth|export|--standalone|\n" +
+		isolated + "|auth|import|--standalone|\n" +
+		isolated + "|auth|switch|openai|current\n" +
+		isolated + "|auth|switch|anthropic|other\n"
+	if string(calls) != want {
+		t.Fatalf("auth calls = %q, want %q", calls, want)
+	}
+}
 
 func TestPrepareV2DataHomeSnapshotsLiveSQLiteDatabase(t *testing.T) {
 	parent := t.TempDir()

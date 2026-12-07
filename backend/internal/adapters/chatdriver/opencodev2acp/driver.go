@@ -23,8 +23,14 @@ import (
 // transport lifecycle.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
-		Harness:              domain.HarnessOpenCodeV2,
-		Configure:            configure,
+		Harness: domain.HarnessOpenCodeV2,
+		Configure: func(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+			binary, err := plugin.ResolveBinary(ctx)
+			if err != nil {
+				return nil, nil, fmt.Errorf("opencode-v2 ACP: resolve binary: %w", err)
+			}
+			return configureWithBinary(ctx, cfg, binary)
+		},
 		SessionMode:          sessionMode,
 		SessionOptions:       sessionOptions,
 		PermissionPolicy:     permissionPolicy,
@@ -39,12 +45,20 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 }
 
 func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+	binary, err := opencodev2.New().ResolveBinary(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("opencode-v2 ACP: resolve binary: %w", err)
+	}
+	return configureWithBinary(ctx, cfg, binary)
+}
+
+func configureWithBinary(ctx context.Context, cfg acpdriver.LaunchConfig, binary string) ([]string, map[string]string, error) {
 	content, err := opencodev2.PrepareACPConfigContent(
 		cfg.Env["OPENCODE_CONFIG_CONTENT"], cfg.SystemPrompt, cfg.Permissions)
 	if err != nil {
 		return nil, nil, err
 	}
-	dataHome, err := opencodev2.DataHome(ctx)
+	dataHome, err := opencodev2.LaunchDataHome(ctx, binary)
 	if err != nil {
 		return nil, nil, fmt.Errorf("opencode-v2 ACP: prepare data home: %w", err)
 	}

@@ -225,7 +225,7 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	dataHome, err := DataHome(ctx)
+	dataHome, err := LaunchDataHome(ctx, binary)
 	if err != nil {
 		return nil, fmt.Errorf("opencode-v2: prepare data home: %w", err)
 	}
