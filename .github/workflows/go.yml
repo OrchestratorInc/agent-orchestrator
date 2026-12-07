@@ -41,6 +41,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends zsh fish
 
+      # Pre-build the content-addressed sqlitetest template once without -race
+      # (~3s) into an ephemeral directory shared across all packages in this
+      # shard that import sqlitetest (22 packages across backend-core).
+      - name: Pre-warm SQLite test template
+        run: |
+          cache_dir="$(mktemp -d)"
+          echo "AO_TEST_SQLITE_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
+          AO_TEST_SQLITE_CACHE_DIR="$cache_dir" go test -count=1 -run '^TestOpenReturnsCurrentIsolatedStores$' ./internal/storage/sqlite/sqlitetest
+
       - name: Test
         env:
           skip_global_compinit: "1"
@@ -70,6 +79,52 @@ jobs:
       - uses: ./.github/actions/setup-go-cached
         with:
           name: storage-race
+
+      # Pre-build the immutable SQLite test snapshots once without -race into an
+      # ephemeral directory shared across all parallel test processes below, then
+      # run the 73 single-threaded historical migration test files (//go:build
+      # !race, enforced by TestNonRaceSQLiteTestsAreSingleThreaded) in ~30-45s
+      # instead of spending ~15 worker-minutes under modernc.org/sqlite -race.
+      # Compiling sqlite and sqlitetest in one parallel invocation avoids
+      # rebuilding sqlite three times.
+      - name: Pre-warm SQLite snapshots and run historical migrations
+        run: |
+          set -euo pipefail
+          cache_dir="$(mktemp -d)"
+          echo "AO_TEST_SQLITE_CACHE_DIR=$cache_dir" >> "$GITHUB_ENV"
+          bindir="$(mktemp -d)"
+          trap 'rm -rf "$bindir"' EXIT
+          go test -c -o "$bindir/" ./internal/storage/sqlite ./internal/storage/sqlite/sqlitetest
+          (cd internal/storage/sqlite && AO_TEST_SQLITE_CACHE_DIR="$cache_dir" "$bindir/sqlite.test" -test.run '^TestMigrationSnapshotsMatchTheRequestedVersion$') &
+          pid_snap=$!
+          (cd internal/storage/sqlite/sqlitetest && AO_TEST_SQLITE_CACHE_DIR="$cache_dir" "$bindir/sqlitetest.test" -test.run '^TestOpenReturnsCurrentIsolatedStores$') &
+          pid_tmpl=$!
+          wait "$pid_snap"
+          wait "$pid_tmpl"
+          go test -race -c -o "$bindir/sqlite-race.test" ./internal/storage/sqlite
+          mapfile -t tests < <(comm -23 \
+            <("$bindir/sqlite.test" -test.list '.*' | grep -E '^(Test|Example|Fuzz)' | sort) \
+            <("$bindir/sqlite-race.test" -test.list '.*' | grep -E '^(Test|Example|Fuzz)' | sort))
+          if [ "${#tests[@]}" -eq 0 ]; then
+            echo "no !race migration tests found" >&2
+            exit 1
+          fi
+          groups=()
+          for ((p = 0; p < 4; p++)); do
+            group=()
+            for ((i = p; i < ${#tests[@]}; i += 4)); do
+              group+=("${tests[i]}")
+            done
+            [ "${#group[@]}" -gt 0 ] || continue
+            groups+=("sqlite-migrations.$p $bindir/sqlite.test ^($(IFS='|'; echo "${group[*]}"))\$")
+          done
+          printf '%s\n' "${groups[@]}" | xargs -P 4 -L 1 bash -c '
+            set -o pipefail
+            label=$1 bin=$2 run=$3
+            cd internal/storage/sqlite && AO_TEST_SQLITE_CACHE_DIR="'"$cache_dir"'" "$bin" -test.timeout=5m -test.run "$run" 2>&1 | sed -u "s/^/[$label] /" && exit
+            echo "FAIL [$label]"
+            exit 1
+          ' _
 
       - name: Test SQLite, chat, session manager and SQLite store
         run: ../.github/scripts/go-test-parallel.sh 4 ./internal/storage/sqlite ./internal/service/chat ./internal/session_manager ./internal/storage/sqlite/store

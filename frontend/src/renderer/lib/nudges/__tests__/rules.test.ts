@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { CloudCpBillingSummary, CloudCpPlanLimits, CloudCpPlanOffer } from "../../cloud-cp/types";
 import { DEFAULT_NUDGES_CONFIG, nudgesConfig, type NudgesConfig } from "../config";

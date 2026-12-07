@@ -39,6 +39,7 @@ type Daemon interface {
 	GetJSON(ctx context.Context, path string, out any) error
 	PostJSON(ctx context.Context, path string, body, out any) error
 	DoJSON(ctx context.Context, method, path string, body, out any) error
+	Stream(ctx context.Context, path string) (io.ReadCloser, error)
 }
 
 type server struct {
