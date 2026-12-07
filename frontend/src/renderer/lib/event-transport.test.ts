@@ -1633,7 +1633,7 @@ describe("board PR summaries and kept artifacts", () => {
 		}
 	});
 
-	it("refreshes what is kept when a session leaves the list, and PR summaries when a project does", async () => {
+	it("refreshes what is kept when a session leaves the list or a project leaves or returns, and PR summaries when a project leaves", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const invalidate = vi.spyOn(client, "invalidateQueries");
 		const kept = () => invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["kept-artifacts"]').length;
@@ -1654,6 +1654,10 @@ describe("board PR summaries and kept artifacts", () => {
 			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]]]));
 			await settle();
 			expect(kept()).toBe(2);
+			expect(allSummaries()).toBe(1);
+			client.setQueryData(["workspaces"], list([["p1", ["a", "d"]], ["p2", ["c"]]]));
+			await settle();
+			expect(kept()).toBe(3);
 			expect(allSummaries()).toBe(1);
 		} finally {
 			disconnect();

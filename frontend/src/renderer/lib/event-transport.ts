@@ -597,9 +597,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				scheduleFlush();
 			};
 
-			// Kept artifacts change when a session or project leaves the list, and
-			// neither has a CDC event of its own, so watch the list itself, whatever
-			// refetched it. A project that leaves takes its sessions' PR summaries too.
+			// Kept artifacts change when a session or project leaves the list, or a
+			// removed project is added back, and none of these has a CDC event of its
+			// own, so watch the list itself, whatever refetched it. A project that
+			// leaves takes its sessions' PR summaries too.
 			let listed = listedWorkspaceIds(queryClient.getQueryData(workspaceQueryKey));
 			const removeWorkspaceWatch = queryClient.getQueryCache().subscribe((cacheEvent: QueryCacheNotifyEvent) => {
 				if (disposed || cacheEvent.type !== "updated" || cacheEvent.action.type !== "success") return;
@@ -609,8 +610,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				if (!previous || !listed) return;
 				const next = listed;
 				const projectLeft = [...previous.projects].some((id) => !next.projects.has(id));
+				const projectArrived = [...next.projects].some((id) => !previous.projects.has(id));
 				if (projectLeft) invalidate(sessionScmSummaryQueryKey());
-				if (projectLeft || [...previous.sessions].some((id) => !next.sessions.has(id))) invalidate(keptArtifactsQueryKey);
+				if (projectLeft || projectArrived || [...previous.sessions].some((id) => !next.sessions.has(id))) invalidate(keptArtifactsQueryKey);
 			});
 
 			// Consecutive scheduled rebuilds since the stream last opened. Paces
