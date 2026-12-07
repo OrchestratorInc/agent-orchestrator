@@ -711,8 +711,14 @@ func isImportGitRepo(path string) bool {
 	if err != nil {
 		return false
 	}
-	top := normalizeImportGitPath(path, strings.TrimSpace(string(out)))
+	top := normalizeImportGitPath(path, gitPathOutput(string(out)))
 	return sameImportPath(top, comparableImportPath(path))
+}
+
+// gitPathOutput is a path git printed, without its line ending. TrimSpace
+// would also strip whitespace the path itself ends with ("test   ").
+func gitPathOutput(out string) string {
+	return strings.TrimRight(out, "\r\n")
 }
 
 func isBareImportRepo(ctx context.Context, path string) bool {

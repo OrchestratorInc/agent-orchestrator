@@ -2934,3 +2934,21 @@ func TestUpdateSettingsReturnsCommittedOrchestratorSelection(t *testing.T) {
 		t.Fatalf("response returned stale selection: %+v", got)
 	}
 }
+
+func TestManager_AddKeepsWhitespaceAtTheEndOfAFolderName(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := filepath.Join(t.TempDir(), "test   ")
+	if out, err := exec.Command("git", "init", "-b", "main", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git unavailable: %v (%s)", err, out)
+	}
+	commitEmpty(t, repo)
+
+	proj, err := m.Add(ctx, project.AddInput{Path: repo})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if proj.Path != repo || proj.ID != "test" {
+		t.Fatalf("project = %q at %q, want test at %q", proj.ID, proj.Path, repo)
+	}
+}

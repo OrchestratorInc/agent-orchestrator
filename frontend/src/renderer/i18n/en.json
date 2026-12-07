@@ -1167,6 +1167,7 @@
 	"createProject.githubRepoChecking": "Checking repository name...",
 	"createProject.githubRepoReady": "Repository name will be checked before Orchestrator creates it.",
 	"createProject.githubRepoUnavailable": "Repository name is not available.",
+	"createProject.githubRepoNameNoValidCharacters": "GitHub repository names can only use letters, digits, \".\", \"-\" and \"_\". Add at least one letter or digit.",
 	"createProject.githubRepoWillCreate": "Will create `{{repo}}`",
 	"createProject.importFailedProject": "Import failed · project not registered",
 	"createProject.importFailedWorkspace": "Import failed · workspace not registered",

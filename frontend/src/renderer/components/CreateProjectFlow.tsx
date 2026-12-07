@@ -1182,7 +1182,9 @@ function importNeedsRemoteSetup(actions: string[]): boolean {
 function defaultProjectGitHubRepository(repoPath: string): ProjectGitHubRepository {
 	return {
 		owner: "",
-		name: projectNameFromPath(repoPath) || "repository",
+		// A folder name with no character GitHub keeps (日本語, 🚀) would leave
+		// nothing to create, so start from a generic name the user can edit.
+		name: normalizeGitHubRepositoryName(projectNameFromPath(repoPath)) ? projectNameFromPath(repoPath) : "repository",
 		private: true,
 	};
 }
@@ -1205,13 +1207,13 @@ function githubRepositoryRemoteUrl(repository: ProjectGitHubRepository): string 
  * origin URL the same as the repository gh creates.
  */
 function normalizeGitHubRepositoryName(value: string): string {
-	return value
-		.trim()
-		.replace(/\.git$/i, "")
-		.replace(/[^A-Za-z0-9._-]+/g, "-")
-		.replace(/^[-.]+|[-.]+$/g, "")
-		.slice(0, 100)
-		.replace(/[-.]+$/g, "");
+	let name = value.trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+/, "").slice(0, 100);
+	// GitHub refuses a name ending in ".git"; strip it and any "-"/"." left before it.
+	for (let previous = ""; previous !== name; ) {
+		previous = name;
+		name = name.replace(/\.git$/i, "").replace(/[-.]+$/, "");
+	}
+	return name;
 }
 
 function projectRequestedActionEvents(repoPath: string, actions: string[]): GitPreparationEvent[] {
@@ -2071,6 +2073,8 @@ function ProjectImportDialog({
 	const githubNameInput = githubRepository?.name ?? "";
 	const githubName = normalizeGitHubRepositoryName(githubNameInput);
 	const githubNameWasNormalized = githubName !== "" && githubName !== githubNameInput.trim();
+	// Typed, but nothing GitHub accepts is left of it (only symbols, emoji or non-Latin letters).
+	const githubNameHasNoValidCharacters = githubName === "" && githubNameInput.trim() !== "";
 	const isPrivate = githubRepository?.private ?? true;
 	const visibilityLabel = isPrivate
 		? t("createProject.privateRepository", { defaultValue: "Private repository" })
@@ -2091,6 +2095,7 @@ function ProjectImportDialog({
 	const githubNameDescription = [
 		availability.state === "unavailable" ? "githubRepoNameError" : null,
 		githubNameWasNormalized ? "githubRepoNameNormalization" : null,
+		githubNameHasNoValidCharacters ? "githubRepoNameNoValidCharacters" : null,
 	].filter(Boolean).join(" ") || undefined;
 	useEffect(() => {
 		if (!open || !needsRemote || remote) return;
@@ -2327,6 +2332,11 @@ function ProjectImportDialog({
 														</motion.p>
 													) : null}
 												</AnimatePresence>
+												{githubNameHasNoValidCharacters ? (
+													<p id="githubRepoNameNoValidCharacters" className="text-label leading-5 text-destructive" role="alert">
+														{t("createProject.githubRepoNameNoValidCharacters")}
+													</p>
+												) : null}
 												{githubNameWasNormalized ? (
 													<p id="githubRepoNameNormalization" className="text-caption leading-4 text-muted-foreground">
 														{t("createProject.githubRepoWillCreate", { repo: githubName })}

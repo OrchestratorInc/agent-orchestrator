@@ -1224,7 +1224,8 @@ func isGitRepo(path string) bool {
 	if err != nil {
 		return false
 	}
-	top := normalizeGitReportedPath(path, strings.TrimSpace(string(out)))
+	// Trim only git's line ending: a folder name may end in spaces.
+	top := normalizeGitReportedPath(path, strings.TrimRight(string(out), "\r\n"))
 	return samePath(top, comparablePath(path))
 }
 

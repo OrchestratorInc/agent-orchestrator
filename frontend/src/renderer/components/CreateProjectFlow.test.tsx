@@ -1628,6 +1628,8 @@ describe("CreateProjectFlow project import validation", () => {
 		["C:\\repo\\AO Desktop App", "AO Desktop App", "AO-Desktop-App"],
 		["/repo/notes, ideas, drafts", "notes, ideas, drafts", "notes-ideas-drafts"],
 		["/repo/Q3 plan (v2)", "Q3 plan (v2)", "Q3-plan-v2"],
+		["/repo/notes.git, v2.git", "notes.git, v2", "notes.git-v2"],
+		["/repo/--release--", "--release--", "release"],
 	])("normalizes a repository name from %s", async (repoPath, folderName, repoName) => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue(repoPath);
@@ -1667,6 +1669,45 @@ describe("CreateProjectFlow project import validation", () => {
 				stepwise: true,
 			},
 		}));
+	});
+
+	it.each(["/repo/日本語", "/repo/🚀", "/repo/,,,,"])("starts from a generic repository name when %s has no character GitHub keeps", async (repoPath) => {
+		const user = userEvent.setup();
+		bridgeMocks.chooseDirectory.mockResolvedValue(repoPath);
+		apiMocks.POST.mockResolvedValueOnce({
+			data: projectValidation(repoPath, {
+				nextStep: "prepare_git",
+				root: { hasOrigin: false, requiredActions: ["create_remote_repository"] },
+			}),
+		});
+
+		renderChooseFlow();
+		await openSource(user, "Open a local folder");
+
+		expect(await screen.findByLabelText("Repository name")).toHaveValue("repository");
+		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenCalledWith({ owner: "username", name: "repository" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
+	});
+
+	it("says why a typed repository name with no valid character cannot be created", async () => {
+		const user = userEvent.setup();
+		bridgeMocks.chooseDirectory.mockResolvedValue("/repo/project");
+		apiMocks.POST.mockResolvedValueOnce({
+			data: projectValidation("/repo/project", {
+				nextStep: "prepare_git",
+				root: { hasOrigin: false, requiredActions: ["create_remote_repository"] },
+			}),
+		});
+
+		renderChooseFlow();
+		await openSource(user, "Open a local folder");
+		const repoNameInput = await screen.findByLabelText("Repository name");
+		await user.clear(repoNameInput);
+		await user.type(repoNameInput, "日本, 🚀");
+
+		expect(await screen.findByRole("alert")).toHaveTextContent("Add at least one letter or digit.");
+		expect(repoNameInput).toHaveAccessibleDescription(/Add at least one letter or digit/);
+		expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeDisabled();
 	});
 
 	it("prepares the project and then opens agent selection", async () => {
