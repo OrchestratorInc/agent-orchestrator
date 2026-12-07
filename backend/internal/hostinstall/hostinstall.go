@@ -312,13 +312,14 @@ func Adopt(ctx context.Context, home, exe, version string, mapped func(context.C
 			return Result{}, err
 		}
 	}
-	var launchers, foreign []string
+	realRoot, _ := filepath.EvalSymlinks(root)
+	var launchers []string
 	var errs []error
 	var restores []func() error
 	for _, launcher := range existing {
 		if !ownedLauncher(launcher, exe, root) {
-			if resolved, err := filepath.EvalSymlinks(launcher); err == nil {
-				foreign = append(foreign, resolved)
+			if resolved, err := filepath.EvalSymlinks(launcher); err == nil && realRoot != "" && within(realRoot, resolved) {
+				launchers = append(launchers, launcher)
 			}
 			continue
 		}
@@ -338,10 +339,7 @@ func Adopt(ctx context.Context, home, exe, version string, mapped func(context.C
 	}
 	result := Result{Version: version, AppAO: exe}
 	if hostInstalled {
-		result.Removed, err = prune(ctx, home, map[string]bool{}, "", func(ctx context.Context) ([]string, error) {
-			files, err := mapped(ctx)
-			return append(files, foreign...), err
-		})
+		result.Removed, err = prune(ctx, home, map[string]bool{}, "", mapped)
 		result.PruneSkipped = err != nil
 		errs = append(errs, err)
 		currentLink := filepath.Join(root, "current")

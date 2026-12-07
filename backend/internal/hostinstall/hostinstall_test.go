@@ -706,6 +706,7 @@ func TestAdoptKeepsReleasesAServiceOrLauncherUses(t *testing.T) {
 
 	home := t.TempDir()
 	opts := options(t, home, bundle(t), installTime)
+	opts.BinDir = filepath.Join(home, "bin")
 	first, err := Install(context.Background(), opts)
 	if err != nil {
 		t.Fatal(err)
@@ -722,8 +723,11 @@ func TestAdoptKeepsReleasesAServiceOrLauncherUses(t *testing.T) {
 	if err := os.Symlink(pinned, launcher); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Adopt(context.Background(), home, appAO(t), "2.0.0", func(context.Context) ([]string, error) { return nil, nil }); err != nil {
-		t.Fatal(err)
+	ao := appAO(t)
+	for range 2 {
+		if _, err := Adopt(context.Background(), home, ao, "2.0.0", func(context.Context) ([]string, error) { return nil, nil }); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if target, _ := os.Readlink(launcher); target != pinned {
 		t.Fatalf("launcher = %q", target)
