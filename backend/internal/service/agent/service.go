@@ -981,6 +981,9 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	}
 	// Fingerprints the same inputs the discovery run would read, so a change to
 	// either the executable or the configuration behind it invalidates the cache.
+	// configVersion leaves the executable out, so a later failure can tell an
+	// agent CLI self-update apart from a credential or configuration change.
+	configVersion := s.catalogConfigFingerprint(ctx, request)
 	version := s.discoverer.CatalogFingerprint(ctx, request)
 	inputsChanged := hasCached && cached.BinaryVersion != version
 	explicitlyInvalidated := hasCached && (cached.RefreshState == "queued" || cached.RefreshState == "refreshing")
@@ -1041,11 +1044,22 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		// Provider model IDs are credential-scoped. Reuse a cached catalog only
 		// when it was produced from the same discovery inputs; otherwise a revoked
 		// key or provider switch could leave invalid IDs in the picker.
-		cacheMatchesInputs := hasCached && cached.BinaryVersion == version
+		//
+		// A change to the executable alone (an agent CLI that updated itself)
+		// leaves the credentials and configuration behind the catalog untouched,
+		// so the saved models are still valid. Keep them rather than replacing
+		// the picker with an empty fallback because the new binary's model
+		// command failed (signed out, offline, timed out).
+		storedConfigVersion := cached.Catalog.Metadata[catalogConfigFingerprintKey]
+		binaryOnlyChange := inputsChanged && storedConfigVersion != "" && storedConfigVersion == configVersion
+		cacheMatchesInputs := hasCached && (cached.BinaryVersion == version || binaryOnlyChange)
 		if cacheMatchesInputs && len(cached.Catalog.Models) > 0 {
 			// Build the stale catalog on a copy: saveFailedCatalog reads the
 			// previous failure (its warning code) from cached.
 			stale := cached.Catalog
+			// Adopt the current fingerprint so the failure follows the normal
+			// retry budget instead of reading as a fresh input change each time.
+			stale.BinaryVersion = version
 			stale.Stale = true
 			stale.Warning = discoverErr.Error()
 			stale.WarningCode = warningCode
@@ -1112,6 +1126,7 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	discovered.LastSuccessAt = &now
 	discovered.InputFingerprint = version
 	discovered.Metadata = catalogMetadata(request)
+	discovered.Metadata[catalogConfigFingerprintKey] = configVersion
 	discovered.RefreshState = "idle"
 	discovered.RefreshError = ""
 	discovered.RetryAt = nil
@@ -1304,6 +1319,18 @@ func (s *Service) saveCatalog(ctx context.Context, projectID string, catalog por
 		}
 	}
 	return err
+}
+
+// catalogConfigFingerprintKey records, in a catalog's metadata, the discovery
+// fingerprint computed without the executable. Comparing it later tells an
+// agent CLI self-update apart from a credential or configuration change.
+const catalogConfigFingerprintKey = "configFingerprint"
+
+// catalogConfigFingerprint fingerprints every discovery input except the
+// executable itself.
+func (s *Service) catalogConfigFingerprint(ctx context.Context, request ports.AgentModelDiscoveryRequest) string {
+	request.Binary = ""
+	return s.discoverer.CatalogFingerprint(ctx, request)
 }
 
 func catalogMetadata(request ports.AgentModelDiscoveryRequest) map[string]string {
