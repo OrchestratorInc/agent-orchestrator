@@ -144,6 +144,25 @@ export function frameLoaded(layers: FrameLayers, layer: 0 | 1): FrameLayers {
 }
 
 /**
+ * What to do so a connected phone can be used, when it cannot be yet: a
+ * short form for a list row and the full one for its screen. A held phone that
+ * is off without a reason is no longer connected.
+ */
+export function phoneProblem(device: { physical?: boolean; booted: boolean; problem?: "unauthorized" | "offline" | "disconnected" }): { short: string; full: string } | undefined {
+	if (!device.physical) return undefined;
+	switch (device.problem ?? (device.booted ? undefined : "disconnected")) {
+		case "unauthorized":
+			return { short: "Allow USB debugging", full: "Allow USB debugging on the phone" };
+		case "offline":
+			return { short: "Not responding", full: "Not responding. Unplug it and plug it back in." };
+		case "disconnected":
+			return { short: "Not connected", full: "Not connected. Plug it in to continue." };
+		default:
+			return undefined;
+	}
+}
+
+/**
  * Why this machine cannot run each platform it cannot run (Xcode, the Android
  * SDK, Node missing), one line each as the daemon words it; empty when both run.
  */

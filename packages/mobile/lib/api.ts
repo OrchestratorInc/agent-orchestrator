@@ -841,7 +841,17 @@ export type SessionDeviceLease = {
 	sessionId: string;
 	provider: string;
 	reason: string;
-	device: { id: string; name: string; platform: "ios" | "android"; version?: string; booted: boolean };
+	device: {
+		id: string;
+		name: string;
+		platform: "ios" | "android";
+		version?: string;
+		booted: boolean;
+		/** A real phone connected to the desktop, not a simulator or emulator: never started or shut down from AO. */
+		physical?: boolean;
+		/** Why a connected phone cannot be used right now. */
+		problem?: "unauthorized" | "offline" | "disconnected";
+	};
 	/** The device was shut down after going unused; the lease still holds it, and opening it starts it again. */
 	suspended?: boolean;
 	/** AO is booting the device now. */

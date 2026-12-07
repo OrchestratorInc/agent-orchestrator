@@ -8,7 +8,7 @@ import { ActivityIndicator, Alert, Image, Platform, Pressable, StatusBar, StyleS
 import { ApiError, closeSessionDevice, getDeviceStatus, getSessionDevices, openSessionDevice, pressSessionDeviceButton, withOpenedLease, type DeviceStatus, type DeviceSummary, type SessionDeviceLease, type SessionDevices } from "../../lib/api";
 import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
-import { clampPoint, missingPlatforms, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
+import { clampPoint, missingPlatforms, phoneProblem, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
 import { DeviceTouchRipple, type RipplePoint } from "../../lib/DeviceTouchRipple";
 import { DeviceStreamView } from "../../modules/device-stream";
 import { useDeviceQuality } from "../../lib/deviceQuality";
@@ -180,26 +180,32 @@ function DevicePicker({ config, sessionID, onOpened }: {
 
 	const heldBy = new Map(status.leases.map((held) => [held.device.id, held.sessionId]));
 	const devices = [...status.devices].sort((a, b) => Number(b.booted) - Number(a.booted) || a.platform.localeCompare(b.platform) || a.name.localeCompare(b.name));
+	// Phones plugged into the desktop are a section of their own: a phone and an
+	// emulator can share a name.
+	const phones = devices.filter((device) => device.physical);
+	const virtual = devices.filter((device) => !device.physical);
+	const row = (device: DeviceSummary) => {
+		const owner = heldBy.get(device.id);
+		const takenByOther = owner !== undefined && owner !== sessionID;
+		const problem = phoneProblem(device);
+		return (
+			<SettingsButtonRow
+				key={device.id}
+				icon="device"
+				label={device.name}
+				value={takenByOther ? `In use by ${owner}` : problem ? problem.short : device.booted && !device.physical ? "Running" : device.version}
+				disabled={takenByOther || problem !== undefined || opening !== undefined}
+				loading={opening === device.id}
+				onPress={() => open(device)}
+				testID={`device-option-${device.id}`}
+			/>
+		);
+	};
+	const footer = [openError, missing].filter(Boolean).join("\n\n") || undefined;
 	return (
 		<SettingsForm testID="device-picker">
-			<SettingsSection title="Open a device" footer={[openError, missing].filter(Boolean).join("\n\n") || undefined}>
-				{devices.map((device) => {
-					const owner = heldBy.get(device.id);
-					const takenByOther = owner !== undefined && owner !== sessionID;
-					return (
-						<SettingsButtonRow
-							key={device.id}
-							icon="device"
-							label={device.name}
-							value={takenByOther ? `In use by ${owner}` : device.booted ? "Running" : device.version}
-							disabled={takenByOther || opening !== undefined}
-							loading={opening === device.id}
-							onPress={() => open(device)}
-							testID={`device-option-${device.id}`}
-						/>
-					);
-				})}
-			</SettingsSection>
+			{phones.length > 0 ? <SettingsSection title="Connected phones" footer={virtual.length === 0 ? footer : undefined}>{phones.map(row)}</SettingsSection> : null}
+			{virtual.length > 0 ? <SettingsSection title={phones.length > 0 ? "Emulators and simulators" : "Open a device"} footer={footer}>{virtual.map(row)}</SettingsSection> : null}
 		</SettingsForm>
 	);
 }
@@ -363,9 +369,10 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	};
 	// What the screen does not show by itself lives in one menu, named in words:
 	// giving the device back, and powering it off.
+	// A connected phone is its owner's to turn off.
 	const menuActions: MenuAction[] = [
 		{ id: "release", title: "Release device" },
-		{ id: "shutdown", title: "Shut down device", attributes: { destructive: true } },
+		...(device.physical ? [] : [{ id: "shutdown", title: "Shut down device", attributes: { destructive: true } } satisfies MenuAction]),
 	];
 	const onMenu = (event: NativeActionEvent) => {
 		const id = event.nativeEvent.event;
@@ -408,7 +415,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	// Put to sleep for going unused: started again as soon as it is on screen,
 	// but not while it is being given back (a start then would lease it again).
 	useWakeOnShow(asleep, shown, starting || releasing, start);
-	const subtitle = [device.version, off ? (asleep ? "Asleep" : "Off") : null].filter(Boolean).join(" · ");
+	const subtitle = [device.version, off ? (phoneProblem(device)?.short ?? (asleep ? "Asleep" : "Off")) : null].filter(Boolean).join(" · ");
 	// A failed release or button press, or a lease that does not load, is said
 	// below the device. Starting, connecting and retrying show inside the frame,
 	// and a start that failed sits behind an info mark: no line of text.
@@ -422,6 +429,9 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	const loading = lease.starting === true || (!off && screenEmpty);
 	const waiting = off && !loading && (starting || waitingForRoom);
 	const resting = off && !loading && !waiting;
+	// A connected phone that cannot be used is never started from here: it says
+	// what to do on it, and streams again by itself once it can.
+	const unready = resting ? phoneProblem(device) : undefined;
 	useEffect(() => {
 		// Not while the device is being given back: a start then would lease it again.
 		if (!waitingForRoom || !shown || starting || releasing || !off || lease.starting) return;
@@ -483,6 +493,11 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 								<Feather color={t.textSecondary} name="info" size={iconSize.md} />
 							</Pressable>
 						) : null}
+					</View>
+				) : unready ? (
+					<View accessible accessibilityLabel={unready.full} style={styles.screenCover}>
+						<Image source={MASCOT} resizeMode="contain" style={styles.restingMascot} />
+						<Text style={styles.phoneProblem}>{unready.full}</Text>
 					</View>
 				) : waiting || resting ? (
 					<View accessibilityLabel={waitingForRoom ? `${device.name} starts when there's room` : waiting ? `Starting ${device.name}` : `${device.name} is ${asleep ? "asleep" : "off"}`} style={styles.screenCover}>
@@ -570,6 +585,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	restingMascot: { width: SCREEN_MASCOT, height: SCREEN_MASCOT * MASCOT_ASPECT },
 	startRow: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44 },
 	startInfo: { padding: space.xs },
+	phoneProblem: { ...type.footnote, color: t.textSecondary, textAlign: "center", paddingHorizontal: space.xl },
 	screen: { flex: 1, backgroundColor: t.bgBase },
 	center: { flex: 1, alignItems: "center", justifyContent: "center", gap: space.md, paddingHorizontal: space.xxxl, backgroundColor: t.bgBase },
 	dimmed: { opacity: 0.5 },
