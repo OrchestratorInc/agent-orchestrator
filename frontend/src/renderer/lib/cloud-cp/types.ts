@@ -1312,6 +1312,13 @@ export interface CloudCpArtifactAccessResponse {
 	expiresAt: string;
 }
 
+/** POST /orgs/{orgId}/sessions/{sessionId}/renders/{renderId}/access */
+export interface CloudCpRenderAccessResponse {
+	/** Control-plane path that serves the one render. */
+	url: string;
+	expiresAt: string;
+}
+
 /**
  * A cloud session's startup failure. Known codes: workspace_not_ready,
  * terminal_unavailable, unsupported_architecture, durable_root_unavailable,

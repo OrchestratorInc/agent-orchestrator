@@ -1,11 +1,14 @@
 import { apiErrorException } from "../../lib/api-error-exception";
 import { Code2, Download, ExternalLink, FilePlus, Loader2, Maximize2, WrapText } from "@/components/app-icons";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
+import { useCloudCp } from "../../hooks/useCloudCp";
 import {
 	clampRenderHeight,
+	cloudRenderTarget,
 	handleRenderClipboardWrite,
 	measuredRenderHeight,
 	readRenderContentHeight,
@@ -41,7 +44,10 @@ interface FramePage {
 	heights?: Array<[number, number]>;
 	/** The file Save writes. */
 	fileName: string;
-	/** A remote host's render on its proxy's render origin; framed with the same sandbox as the daemon's route. */
+	/**
+	 * A remote host's render on its proxy's render origin, or a cloud session's
+	 * on its control plane; framed with the same sandbox as the daemon's route.
+	 */
 	remoteUrl?: string;
 }
 
@@ -175,7 +181,7 @@ function RenderAction({ label, children, ...props }: ButtonProps & { label: stri
 	);
 }
 
-/** Where the render is served: its remote host's render origin, or this computer's daemon. */
+/** Where the render is served: its remote host's render origin, its control plane, or this computer's daemon. */
 function renderUrl(page: FramePage): string {
 	return page.remoteUrl ?? `${getApiBaseUrl()}${page.path}`;
 }
@@ -221,6 +227,38 @@ function useRemoteRenderUrl(path: string | undefined): string | null | undefined
 	if (!hostId || !baseUrl) return null;
 	return lookup?.key === key ? lookup.url : undefined;
 }
+
+/** How long before a cloud render's access path expires it is asked for again. */
+const CLOUD_RENDER_ACCESS_MARGIN_MS = 2 * 60_000;
+
+/**
+ * A cloud session's render on its control plane, through a short-lived path
+ * that names only this page (createSessionRenderAccess), so a frame needs no
+ * bearer header and a page that reads its own URL learns nothing it could
+ * not already read. Not a cloud render: { cloud: false }. A cloud one: its
+ * URL once it is known, or failed when this desktop cannot get one (signed
+ * out of Cloud, or refused).
+ */
+function useCloudRenderUrl(path: string): CloudRenderUrl {
+	const target = cloudRenderTarget(path);
+	const { client, ready, baseUrl } = useCloudCp(target !== undefined);
+	const query = useQuery<{ url: string; expiresAt: number }>({
+		queryKey: ["cloud-render-access", baseUrl, target?.orgId, target?.sessionId, target?.renderId],
+		enabled: target !== undefined && ready,
+		// A loaded frame keeps its page; a frame mounted later gets a path that has not expired.
+		staleTime: (current) => Math.max(0, (current.state.data?.expiresAt ?? 0) - Date.now() - CLOUD_RENDER_ACCESS_MARGIN_MS),
+		refetchOnWindowFocus: false,
+		retry: 1,
+		queryFn: async ({ signal }) => {
+			const access = await client.createSessionRenderAccess(target!.orgId, target!.sessionId, target!.renderId, { signal });
+			return { url: `${baseUrl.replace(/\/+$/, "")}${access.url}`, expiresAt: Date.parse(access.expiresAt) };
+		},
+	});
+	return { url: query.data?.url, failed: !target || !ready || query.isError };
+}
+
+/** A cloud render's framed URL once it is known, or failed when it cannot be had. */
+type CloudRenderUrl = { url?: string; failed: boolean };
 
 /** The served page, bootstrap included, so the saved file renders on its own. */
 async function saveRender(page: FramePage) {
@@ -282,10 +320,22 @@ function RenderSource({ url }: { url: string }) {
  * A reported artifact is not framed in the thread: see ReportedArtifactRow.
  */
 export function RenderFrame({ render }: { render: RenderRef }) {
+	return cloudRenderTarget(render.path) ? <CloudRenderFrame render={render} /> : <RenderFrameView render={render} />;
+}
+
+/** A cloud session's render, framed from its control plane. */
+function CloudRenderFrame({ render }: { render: RenderRef }) {
+	return <RenderFrameView render={render} cloudRender={useCloudRenderUrl(render.path)} />;
+}
+
+function RenderFrameView({ render, cloudRender }: { render: RenderRef; cloudRender?: CloudRenderUrl }) {
 	const { t } = useTranslation();
 	const remoteHost = useChatRemoteHost();
-	const remoteUrl = useRemoteRenderUrl(render.path);
-	const page: FramePage = { title: render.title, path: render.path, height: render.height, heights: render.heights, fileName: renderFileName(render.title), remoteUrl: remoteUrl ?? undefined };
+	const remoteUrl = useRemoteRenderUrl(cloudRender ? undefined : render.path);
+	const page: FramePage = {
+		title: render.title, path: render.path, height: render.height, heights: render.heights, fileName: renderFileName(render.title),
+		remoteUrl: (cloudRender ? cloudRender.url : remoteUrl) ?? undefined,
+	};
 	const [expanded, setExpanded] = useState(false);
 	const [wrapContent, setWrapContent] = useState(false);
 	const [showSource, setShowSource] = useState(false);
@@ -306,6 +356,14 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 		);
 	}
 	if (remoteHost && !remoteUrl) return <div aria-busy="true" style={{ height: clampRenderHeight(page.height) }} />;
+	if (cloudRender?.failed) {
+		return (
+			<p className="text-xs text-muted-foreground">
+				{page.title} · {t("chat.render.cloudUnavailable")}
+			</p>
+		);
+	}
+	if (cloudRender && !cloudRender.url) return <div aria-busy="true" style={{ height: clampRenderHeight(page.height) }} />;
 	const save = () => {
 		setSaving(true);
 		saveRender(page)
@@ -336,11 +394,11 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 		</RenderAction>
 	);
 	// The page on its own, as a tab opens it: from its render route, whose
-	// sandbox CSP keeps it off the daemon wherever it is opened. A remote host's
-	// render opens only in its frame here.
+	// sandbox CSP keeps it off the daemon (or the control plane) wherever it is
+	// opened. A remote host's render opens only in its frame here.
 	const opensStandalone = !remoteHost;
 	const openStandalone = (open: (url: string) => void) =>
-		open(`${getApiBaseUrl()}${page.path}${renderThemeFragment(readRenderTheme(), "fullscreen", wrapContent)}`);
+		open(`${renderUrl(page)}${renderThemeFragment(readRenderTheme(), "fullscreen", wrapContent)}`);
 	const browserPanelAction = openInBrowserPanel && opensStandalone ? (
 		<RenderAction
 			label={t("inspector.openInAOBrowser")}
@@ -399,7 +457,7 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 						>
 							<Download className="size-icon-sm" />
 						</RenderAction>
-						{!remoteHost ? (
+						{!remoteHost && !cloudRender ? (
 							<RenderAction label={t("chat.render.saveAsArtifact")} disabled={savingArtifact} onClick={() => saveArtifact(render)}>
 								<FilePlus className="size-icon-sm" />
 							</RenderAction>

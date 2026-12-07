@@ -161,3 +161,41 @@ it("plays media unprompted only in the viewer, never in an inline frame", () => 
 	expect(fullscreen).toMatchObject({ allowsInlineMediaPlayback: true, mediaPlaybackRequiresUserAction: false });
 	act(() => viewer?.unmount());
 });
+
+// A cloud session's page loads from its control plane through a path that
+// names only it, with no header: never from the machine, never with its credential.
+it("loads a cloud session's page from its control plane, with no machine credential", async () => {
+	const { CloudRenderAccessProvider } = await import("./cloudRenderSource");
+	const cloudPath = "/api/cloud/v1/orgs/o/sessions/s/renders/r1";
+	const access = vi.fn(async () => "https://cloud.example/api/cloud/v1/render-pages/token-1");
+	let cloud: ReactTestRenderer | undefined;
+	await act(async () => {
+		cloud = create(
+			<CloudRenderAccessProvider value={access}>
+				<RenderDocument path={cloudPath} displayMode="fullscreen" onReady={() => {}} onGone={() => {}} onFailed={() => {}} />
+			</CloudRenderAccessProvider>,
+			{ createNodeMock: () => ({ injectJavaScript: () => {} }) },
+		);
+	});
+	expect(access).toHaveBeenCalledWith({ orgId: "o", sessionId: "s", renderId: "r1" });
+	const source = cloud!.root.findAll((node) => node.type === ("WebView" as never))[0].props.source;
+	expect(source.uri).toMatch(/^https:\/\/cloud\.example\/api\/cloud\/v1\/render-pages\/token-1#ao-theme=/);
+	expect(source.headers).toEqual({});
+	act(() => cloud?.unmount());
+});
+
+it("offers a retry for a cloud page this phone could not get, instead of loading anything", async () => {
+	const { CloudRenderAccessProvider } = await import("./cloudRenderSource");
+	const cloudRender = { id: "r1", title: "Chart", height: 300, path: "/api/cloud/v1/orgs/o/sessions/s/renders/r1" };
+	const access = vi.fn(async () => { throw new Error("refused"); });
+	let cloud: ReactTestRenderer | undefined;
+	await act(async () => {
+		cloud = create(<CloudRenderAccessProvider value={access}><RenderFrame render={cloudRender} /></CloudRenderAccessProvider>);
+	});
+	expect(cloud!.root.findAll((node) => node.type === ("WebView" as never))).toHaveLength(0);
+	const retry = cloud!.root.findAll((node) => node.type === ("Pressable" as never) && node.props.accessibilityLabel === "Retry loading Chart")[0];
+	expect(retry.props.disabled).toBe(false);
+	await act(async () => { retry.props.onPress(); });
+	expect(access).toHaveBeenCalledTimes(2);
+	act(() => cloud?.unmount());
+});

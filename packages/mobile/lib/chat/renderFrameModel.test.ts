@@ -22,6 +22,8 @@ import {
 	isRenderPageLoad,
 	readRenderBridgeMessage,
 	readRenderRef,
+	cloudRenderTarget,
+	isRenderPath,
 	renderTheme,
 	renderThemeFragment,
 	renderThemeRule,
@@ -56,6 +58,19 @@ describe("readRenderRef", () => {
 		expect(readRenderRef({ event: "steer", render: { id: "r", title: "T", height: 400, path } })).toBeUndefined();
 		expect(readRenderRef({ event: "render" })).toBeUndefined();
 		expect(readRenderRef(undefined)).toBeUndefined();
+	});
+});
+
+describe("cloud render paths", () => {
+	it("reads a cloud session's render route and nothing that only resembles it", () => {
+		const path = "/api/cloud/v1/orgs/org-1/sessions/s-1/renders/r1";
+		expect(isRenderPath(path)).toBe(true);
+		expect(readRenderRef({ event: "render", render: { id: "r1", title: "T", height: 400, path } })?.path).toBe(path);
+		expect(cloudRenderTarget(path)).toEqual({ orgId: "org-1", sessionId: "s-1", renderId: "r1" });
+		expect(cloudRenderTarget("/api/v1/sessions/s-1/renders/r1")).toBeUndefined();
+		for (const bad of ["/api/cloud/v1/orgs/o/sessions/s/renders/r/access", "/api/cloud/v1/render-pages/token", "https://evil.example/api/cloud/v1/orgs/o/sessions/s/renders/r"]) {
+			expect(isRenderPath(bad), bad).toBe(false);
+		}
 	});
 });
 

@@ -99,6 +99,7 @@ export type Session = Schemas["Session"];
 export type SessionArtifact = Schemas["SessionArtifact"];
 export type SessionArtifactList = Schemas["SessionArtifactList"];
 export type SessionArtifactAccess = Schemas["SessionArtifactAccess"];
+export type SessionRenderAccess = Schemas["SessionRenderAccess"];
 export type SessionArtifactResult = Schemas["SessionArtifactResult"];
 export type SaveSessionArtifactInput = Schemas["SaveSessionArtifactInput"];
 export type SessionArtifactVersionSummary = Schemas["SessionArtifactVersionSummary"];

@@ -4242,6 +4242,7 @@
 	"chat.media.saveArtifactError": "Die Medien konnten nicht in den Artefakten gespeichert werden.",
 	"chat.media.remoteHost": "Öffne diese Sitzung auf ihrem Host, um die Medien zu sehen.",
 	"chat.media.loadError": "Die Medien konnten nicht geladen werden.",
+	"chat.render.cloudUnavailable": "Melde dich bei AO Cloud an, um diese Seite zu sehen.",
 	"chat.artifact.label": "Artifact",
 	"chat.artifact.unavailable": "Diese Seite ist nicht mehr unter den Artefakten der Sitzung.",
 	"chat.image.numbered": "Bild {{index}}",

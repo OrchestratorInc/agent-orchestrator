@@ -13,6 +13,14 @@ import { ChatLinkProvider } from "./ChatMarkdown";
 import { ActivityRow } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
 
+// A cloud render asks its control plane for the page's URL; the tests that set
+// this stand in for the signed-in Cloud client, the others use the real hook.
+const cloudCp = vi.hoisted(() => ({ override: undefined as undefined | (() => unknown) }));
+vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../hooks/useCloudCp")>();
+	return { ...actual, useCloudCp: (enabled?: boolean) => (cloudCp.override ? cloudCp.override() : actual.useCloudCp(enabled)) };
+});
+
 function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
 }
@@ -521,6 +529,46 @@ describe("render activity", () => {
 		render(<ChatLinkProvider onLinkOpen={onLinkOpen}><ActivityRow activity={renderActivity()} /></ChatLinkProvider>);
 		await user.click(screen.getByRole("button", { name: "Open in Orchestrator Browser" }));
 		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^http:\/\/127\.0\.0\.1:3001\/api\/v1\/sessions\/proj-1\/renders\/r1#ao-theme=/));
+	});
+});
+
+describe("cloud render activity", () => {
+	const path = "/api/cloud/v1/orgs/org-1/sessions/s-1/renders/r1";
+	const activity: ConversationActivity = {
+		kind: "activity", id: "act-c", sequence: 7, revision: 0, activityKind: "system", status: "completed", summary: "Turns by day",
+		createdAt: "2026-10-06T10:00:00Z", detail: { event: "render", render: { id: "r1", title: "Turns by day", height: 300, path } },
+	};
+	afterEach(() => {
+		cloudCp.override = undefined;
+	});
+
+	function renderCloud(createSessionRenderAccess = vi.fn(), ready = true) {
+		cloudCp.override = () => ({ client: { createSessionRenderAccess }, ready, baseUrl: "https://cloud.example/", userId: "u-1" });
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={client}><ActivityRow activity={activity} /></QueryClientProvider>);
+		return createSessionRenderAccess;
+	}
+
+	it("frames the page sandboxed from its control plane, through a path that names only it, and keeps no artifact", async () => {
+		const user = userEvent.setup();
+		const access = renderCloud(vi.fn().mockResolvedValue({
+			url: "/api/cloud/v1/render-pages/token-1", expiresAt: new Date(Date.now() + 600_000).toISOString(),
+		}));
+		await waitFor(() => expect(frame().getAttribute("src")).toMatch(/^https:\/\/cloud\.example\/api\/cloud\/v1\/render-pages\/token-1#ao-theme=/));
+		expect(frame().getAttribute("sandbox")).toBe("allow-scripts allow-forms");
+		expect(access).toHaveBeenCalledExactlyOnceWith("org-1", "s-1", "r1", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+		await user.click(screen.getByRole("button", { name: "Expand page" }));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getByRole("button", { name: "Save page" })).toBeInTheDocument();
+		// The control plane has no artifact directory to keep it in.
+		expect(within(dialog).queryByRole("button", { name: "Save as artifact" })).toBeNull();
+	});
+
+	it("names the page instead of framing it when this desktop cannot reach the session's Cloud", async () => {
+		const access = renderCloud(vi.fn(), false);
+		expect(await screen.findByText(/Turns by day · Sign in to AO Cloud to see this page\./)).toBeInTheDocument();
+		expect(screen.queryByTitle("Turns by day")).toBeNull();
+		expect(access).not.toHaveBeenCalled();
 	});
 });
 

@@ -2274,6 +2274,30 @@ describe("CloudSessionChatSurface", () => {
 		});
 	});
 
+	it("frames a page the control plane recorded only when it names a render of this session", () => {
+		const turnId = "11111111-1111-4111-8111-111111111111";
+		const path = (org: string, id: string, render: string) => `/api/cloud/v1/orgs/${org}/sessions/${id}/renders/${render}`;
+		const row = (sequence: number, renderPath: string, renderId = "r-1"): CloudCpClientEvent => ({
+			sessionId: session.id, sequence, type: "chat.activity", createdAt: "2026-10-01T00:00:00Z",
+			payload: { turnId, attempt: 1, activity: { id: `render:${renderId}-${sequence}`, kind: "system", status: "completed", summary: "Chart",
+				detail: { event: "render", render: { id: renderId, title: "Chart", height: 420, path: renderPath } } } },
+		});
+		const items = toSnapshot({ ...session, cloud: { orgId: "org-1" } }, [
+			{ sessionId: session.id, sequence: 1, type: "chat.turn_started", payload: { turnId, attempt: 1 }, createdAt: "2026-10-01T00:00:00Z" },
+			row(2, path("org-1", session.id, "r-1")),
+			// The worker writes its own rows: another session's page, another
+			// organization's, a mismatched id, or a daemon route on this computer is not framed.
+			row(3, path("org-1", "session-2", "r-1")),
+			row(4, path("org-2", session.id, "r-1")),
+			row(5, path("org-1", session.id, "r-2")),
+			row(6, "/api/v1/sessions/session-1/renders/r-1"),
+		]).items;
+		expect(items).toEqual([expect.objectContaining({
+			kind: "activity", turnId, activityKind: "system", status: "completed", summary: "Chart",
+			detail: { event: "render", render: { id: "r-1", title: "Chart", height: 420, path: path("org-1", session.id, "r-1") } },
+		})]);
+	});
+
 	it("shows a failed Setup the way a failed local Chat start does, and Retry asks the worker again", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.listChatModels.mockResolvedValue({ models: [] });

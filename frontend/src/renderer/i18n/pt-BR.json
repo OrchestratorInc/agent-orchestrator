@@ -4359,6 +4359,7 @@
 	"chat.media.saveArtifactError": "Não foi possível salvar a mídia nos artefatos.",
 	"chat.media.remoteHost": "Abra esta sessão no host dela para ver a mídia.",
 	"chat.media.loadError": "Não foi possível carregar a mídia.",
+	"chat.render.cloudUnavailable": "Entre no AO Cloud para ver esta página.",
 	"chat.artifact.label": "Artifact",
 	"chat.artifact.unavailable": "Esta página não está mais entre os artefatos da sessão.",
 	"chat.image.numbered": "Imagem {{index}}",

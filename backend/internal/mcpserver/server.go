@@ -60,6 +60,19 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, vers
 	return newServer(daemon, version).serve(ctx, in, out)
 }
 
+// ServeRender answers MCP messages with html_render as the only tool, for a
+// host with no desktop app to check a page and no catalog or canvas to offer:
+// an AO Cloud worker, whose daemon stand-in publishes through its control
+// plane. The tool, its arguments and its answers are html_render's here.
+func ServeRender(ctx context.Context, in io.Reader, out io.Writer, daemon Daemon, version string) error {
+	s := &server{daemon: daemon}
+	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "ao", Version: version}, &mcp.ServerOptions{
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
+	s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
+	return s.serve(ctx, in, out)
+}
+
 func (s *server) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	transport := &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopWriteCloser{out}}
 	return s.mcp.Run(ctx, transport)

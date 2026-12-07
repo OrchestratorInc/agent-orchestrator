@@ -4242,6 +4242,7 @@
 	"chat.media.saveArtifactError": "メディアをアーティファクトに保存できませんでした。",
 	"chat.media.remoteHost": "メディアを表示するには、このセッションをホスト上で開いてください。",
 	"chat.media.loadError": "メディアを読み込めませんでした。",
+	"chat.render.cloudUnavailable": "このページを表示するには AO Cloud にサインインしてください。",
 	"chat.artifact.label": "Artifact",
 	"chat.artifact.unavailable": "このページはセッションのアーティファクトにもうありません。",
 	"chat.image.numbered": "画像 {{index}}",

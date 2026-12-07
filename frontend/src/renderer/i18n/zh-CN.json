@@ -4224,6 +4224,7 @@
 	"chat.media.saveArtifactError": "无法将媒体保存到产物。",
 	"chat.media.remoteHost": "请在承载此会话的主机上打开以查看媒体。",
 	"chat.media.loadError": "无法加载媒体。",
+	"chat.render.cloudUnavailable": "登录 AO Cloud 以查看此页面。",
 	"chat.artifact.label": "Artifact",
 	"chat.artifact.unavailable": "此页面已不在该会话的工件中。",
 	"chat.image.numbered": "图片 {{index}}",

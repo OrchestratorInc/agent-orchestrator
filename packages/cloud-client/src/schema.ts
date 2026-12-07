@@ -1698,6 +1698,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/renders/{renderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description A chat render's id, from its thread row (render.id). */
+                renderId: components["parameters"]["RenderId"];
+            };
+            cookie?: never;
+        };
+        /** @description Serves one HTML page the session's agent showed in its chat (ao render, or its html_render tool), to anyone who may read the session. The page is AO's theme and bootstrap ahead of the agent's own markup, as the desktop daemon serves a local session's render, under the same Content-Security-Policy sandbox without allow-same-origin (scripts run on an opaque origin; no popups, top navigation or workers). The page's thread row is a chat.activity event whose activity has kind system, id render:<renderId> and detail {event: "render", render: {id, title, height, path}}, path naming this route. A frame cannot send a bearer header: frame the URL createSessionRenderAccess returns instead. */
+        get: operations["getSessionRender"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/renders/{renderId}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description A chat render's id, from its thread row (render.id). */
+                renderId: components["parameters"]["RenderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Returns a short-lived URL path that serves this one render without a bearer header, for a sandboxed frame or WebView (getSessionRenderPage). It names only this page, so a page that reads its own URL learns nothing it could not already read. It lasts ten minutes and stops working when the caller loses read access to the session; request a new one before expiresAt. 404 render_not_found when the session has no such render. */
+        post: operations["createSessionRenderAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts/access": {
         parameters: {
             query?: never;
@@ -2789,6 +2833,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/render-pages/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one chat render through its access path.
+         * @description Serves the render a createSessionRenderAccess token names, exactly as getSessionRender does, with the same Content-Security-Policy sandbox without allow-same-origin, X-Content-Type-Options nosniff and Referrer-Policy no-referrer. A frame that loads an expired or invalid token gets a short sandboxed HTML page saying so, with status 401; anything else gets 401 render_access_invalid.
+         */
+        get: operations["getSessionRenderPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/artifact-files/{token}/{path}": {
         parameters: {
             query?: never;
@@ -3481,6 +3545,36 @@ export interface paths {
          *     updatedAt. Requires `worker:connect`.
          *      */
         post: operations["registerWorkerArtifacts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/worker/renders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Shows an HTML page in the worker's own session's chat thread, in the
+         *     turn the agent is running, above its reply: what ao render and the
+         *     html_render tool of `ao mcp` call in a Cloud sandbox. The page is
+         *     stored as sent (the CLI has already inlined the agent's local images)
+         *     and served by getSessionRender. The control plane appends a
+         *     chat.activity event for the running turn whose activity is
+         *     {id: "render:<renderId>", kind: "system", status: "completed",
+         *     summary: title, detail: {event: "render", render: {id, title, height,
+         *     path}}}, the row shape the desktop daemon records for a local render,
+         *     so clients draw both alike. 409 render_no_active_turn when no turn of
+         *     the session is running on this worker; 400 render_invalid for an
+         *     empty page, a missing title or an out-of-range height; 413
+         *     render_too_large past 25 MiB. Requires `worker:connect`.
+         *      */
+        post: operations["publishWorkerRender"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7401,6 +7495,26 @@ export interface components {
             /** Format: date-time */
             expiresAt: string;
         };
+        SessionRenderAccess: {
+            /** @description Path on this control plane that serves the one render, for example /api/cloud/v1/render-pages/<token>. */
+            url: string;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        WorkerRenderInput: {
+            /** @description The page's full HTML, local images already inlined; at most 25 MiB. */
+            html: string;
+            title: string;
+            /** @description First-paint frame height in CSS pixels; 400 when omitted. The frame then fits the page. */
+            height?: number;
+        };
+        WorkerRenderResult: {
+            renderId: string;
+            /** @description The id of the thread row's activity, render:<renderId>. */
+            activityId: string;
+            /** @description The page's getSessionRender path. */
+            path: string;
+        };
         ArtifactShare: {
             /** Format: uuid */
             id: string;
@@ -9515,6 +9629,10 @@ export interface components {
         OrgId: string;
         ProjectId: string;
         SessionId: string;
+        /** @description A chat render's id, from its thread row (render.id). */
+        RenderId: string;
+        /** @description 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap. */
+        RenderSource: "1";
         /** @description Which of the session's repository checkouts the request is about, by folder name or GitHub owner/name (see listWorkspaceRepositories). Absent means the main repository. Ignored when checking out a branch. */
         WorkspaceRepository: string;
         TurnId: string;
@@ -13180,6 +13298,71 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getSessionRender: {
+        parameters: {
+            query?: {
+                /** @description 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap. */
+                source?: components["parameters"]["RenderSource"];
+            };
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description A chat render's id, from its thread row (render.id). */
+                renderId: components["parameters"]["RenderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page, or with source=1 the HTML as the agent wrote it, as text/plain. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                    "text/plain": string;
+                };
+            };
+            /** @description The page has not changed since the given ETag. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSessionRenderAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+                /** @description A chat render's id, from its thread row (render.id). */
+                renderId: components["parameters"]["RenderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page's access path. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionRenderAccess"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     createSessionArtifactAccess: {
         parameters: {
             query?: never;
@@ -14998,6 +15181,51 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getSessionRenderPage: {
+        parameters: {
+            query?: {
+                /** @description 1 serves the page as the agent wrote it, as text/plain, without AO's bootstrap. */
+                source?: components["parameters"]["RenderSource"];
+            };
+            header?: {
+                "If-None-Match"?: string;
+            };
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page, or with source=1 the HTML as the agent wrote it, as text/plain. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                    "text/plain": string;
+                };
+            };
+            /** @description The page has not changed since the given ETag. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The access token is invalid or expired (render_access_invalid). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getSessionArtifactFile: {
         parameters: {
             query?: never;
@@ -16278,6 +16506,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkerArtifactRegistrationResult"];
+                };
+            };
+            401: components["responses"]["WorkerUnauthorized"];
+            403: components["responses"]["WorkerScopeRequired"];
+            default: components["responses"]["Error"];
+        };
+    };
+    publishWorkerRender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerRenderInput"];
+            };
+        };
+        responses: {
+            /** @description The page is in the thread. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerRenderResult"];
                 };
             };
             401: components["responses"]["WorkerUnauthorized"];

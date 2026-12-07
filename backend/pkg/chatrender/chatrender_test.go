@@ -1,0 +1,95 @@
+package chatrender
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The control plane's tool server offers html_render alone, with the
+// daemon's arguments, and publishes the page, images inlined, for the session
+// AO_SESSION_ID names.
+func TestServeMCPOffersHTMLRenderAndPublishesThroughThePublisher(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "session/1")
+	image := filepath.Join(t.TempDir(), "plot.png")
+	if err := os.WriteFile(image, []byte("\x89PNG\r\n\x1a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var gotSession string
+	var got Request
+	publish := func(_ context.Context, sessionID string, req Request) (Response, error) {
+		gotSession, got = sessionID, req
+		return Response{RenderID: "r1", Path: "/p"}, nil
+	}
+	call, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+		"params": map[string]any{"name": "html_render", "arguments": map[string]any{
+			"html": `<img src="` + image + `">`, "title": "Plot",
+		}},
+	})
+	replies := serveLines(t, publish,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		string(call),
+	)
+	var list struct {
+		Result struct{ Tools []struct{ Name string } } `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(replies[1]), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Result.Tools) != 1 || list.Result.Tools[0].Name != "html_render" {
+		t.Fatalf("tools = %+v, want html_render alone", list.Result.Tools)
+	}
+	var result struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct{ Text string }
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(replies[2]), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Result.IsError || len(result.Result.Content) != 1 || result.Result.Content[0].Text != ShownText("r1") {
+		t.Fatalf("call result = %+v", result.Result)
+	}
+	if gotSession != "session/1" || got.Title != "Plot" || got.Height != DefaultHeight ||
+		!strings.Contains(got.HTML, `src="data:image/png;base64,`) {
+		t.Fatalf("published %q %+v", gotSession, got)
+	}
+}
+
+func serveLines(t *testing.T, publish Publisher, lines ...string) []string {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	go func() {
+		_ = ServeMCP(context.Background(), inR, outW, publish, "test")
+		_ = outW.Close()
+	}()
+	scanner := bufio.NewScanner(outR)
+	scanner.Buffer(make([]byte, 0, 1<<20), 16<<20)
+	var replies []string
+	for _, line := range lines {
+		if _, err := io.WriteString(inW, line+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(line, `"id"`) {
+			continue
+		}
+		for scanner.Scan() {
+			if strings.Contains(scanner.Text(), `"id"`) {
+				replies = append(replies, scanner.Text())
+				break
+			}
+		}
+	}
+	_ = inW.Close()
+	return replies
+}

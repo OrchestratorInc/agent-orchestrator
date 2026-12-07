@@ -16,6 +16,7 @@ import type {
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
+import { readCloudRenderRef } from "../chat/renderFrameModel";
 import { cloudDelivery } from "./turnLifecycle";
 import type { CloudClientEvent, CloudSession } from "./types";
 
@@ -389,8 +390,21 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			}
 			const key = `${turn.id}:${id}`;
 			if (kind === "system") {
+				if (activities.has(key)) continue;
+				// A page the agent rendered (ao render, html_render), which the control
+				// plane records: loaded only when it names a render of this session.
+				const render = readCloudRenderRef(rawDetail as ActivityDetail, session.orgId, session.id);
+				if (render) {
+					const page: ConversationActivity = {
+						kind: "activity", id: `cloud-activity-${key}`, turnId: turn.id, sequence: event.sequence, revision: 1,
+						activityKind: "system", status: "completed", summary: render.title, detail: { event: "render", render }, createdAt: event.createdAt,
+					};
+					activities.set(key, page);
+					items.push(page);
+					continue;
+				}
 				// The worker's turn notice (an approval mode it substituted). Only its words are kept.
-				if (rawDetail.event !== "approval_mode.substituted" || typeof value.summary !== "string" || activities.has(key)) continue;
+				if (rawDetail.event !== "approval_mode.substituted" || typeof value.summary !== "string") continue;
 				const notice: ConversationActivity = {
 					kind: "activity", id: `cloud-activity-${key}`, turnId: turn.id, sequence: event.sequence, revision: 1,
 					activityKind: "system", status: "completed", summary: value.summary, detail: { event: "approval_mode.substituted" }, createdAt: event.createdAt,
