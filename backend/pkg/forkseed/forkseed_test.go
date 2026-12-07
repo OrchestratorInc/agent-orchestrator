@@ -3,7 +3,6 @@ package forkseed
 import (
 	"context"
 	"errors"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/gitbundle"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/gitbundle"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
