@@ -187,9 +187,12 @@ export function CloudWorkspaceReviewPane({
 	// new version's batch loads (every version change keys new batches),
 	// instead of every file going back to "Loading diff" each time the agent
 	// writes; it is replaced as soon as the new one arrives.
-	const shownPatches = useRef<{ key: string; byPath: Map<string, ShownPatch> }>({ key: selectionKey, byPath: new Map() });
+	// Kept per session and repository too: the pane stays mounted when the
+	// shell switches sessions, and another session's diff must never show.
+	const shownKey = JSON.stringify([baseUrl, orgId, sessionId, repository ?? "", selectionKey]);
+	const shownPatches = useRef<{ key: string; byPath: Map<string, ShownPatch> }>({ key: shownKey, byPath: new Map() });
 	const patchByPath = useMemo(() => {
-		if (shownPatches.current.key !== selectionKey) shownPatches.current = { key: selectionKey, byPath: new Map() };
+		if (shownPatches.current.key !== shownKey) shownPatches.current = { key: shownKey, byPath: new Map() };
 		const shown = shownPatches.current.byPath;
 		diffQueries.forEach((query, index) => {
 			if (!query.data) return;
@@ -205,7 +208,7 @@ export function CloudWorkspaceReviewPane({
 		return new Map(shown);
 		// batches is derived from the same render as diffQueries, which changes whenever it does.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [diffQueries, selectionKey]);
+	}, [diffQueries, shownKey]);
 	// A batch fenced by a version the agent changed since is answered stale
 	// (409, not retried): read the summary again at once for the new version,
 	// whose batches then load, rather than showing the error until the next

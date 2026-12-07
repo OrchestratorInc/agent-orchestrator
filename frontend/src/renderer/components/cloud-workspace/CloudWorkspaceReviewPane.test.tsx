@@ -112,9 +112,22 @@ describe("CloudWorkspaceReviewPane", () => {
 			return { ...data(), workspaceVersion: version, files: [app, util], sections: { unstaged: [app, util], staged: [], untracked: [], committed: [] }, commits: [] };
 		}
 		const answer = (version: string, line: string) => ({ workspaceVersion: version, groups: [{ patch: part("src/App.tsx", line) + part("src/util.ts", line), truncated: false, includedPaths: ["src/App.tsx", "src/util.ts"], deferred: [], errors: [] }] });
-		function pane(queryClient: QueryClient, client: CloudCpClient, summary: CloudCpWorkspaceReviewResponse) {
-			return <QueryClientProvider client={queryClient}><TooltipProvider><CloudWorkspaceReviewPane annotation={annotation} baseUrl="https://cloud.test" client={client} data={summary} filter="" onBrowseAll={vi.fn()} orgId="org-1" ready sessionId="session-1" split /></TooltipProvider></QueryClientProvider>;
+		function pane(queryClient: QueryClient, client: CloudCpClient, summary: CloudCpWorkspaceReviewResponse, sessionId = "session-1") {
+			return <QueryClientProvider client={queryClient}><TooltipProvider><CloudWorkspaceReviewPane annotation={annotation} baseUrl="https://cloud.test" client={client} data={summary} filter="" onBrowseAll={vi.fn()} orgId="org-1" ready sessionId={sessionId} split /></TooltipProvider></QueryClientProvider>;
 		}
+
+		// The shell keeps the pane mounted when it switches sessions.
+		it("never shows another session's kept diff", async () => {
+			const getWorkspaceReviewDiffs = vi.fn().mockResolvedValueOnce(answer("v1", "first")).mockReturnValueOnce(new Promise(() => undefined));
+			const client = { getWorkspaceReviewDiffs } as unknown as CloudCpClient;
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const { rerender } = render(pane(queryClient, client, twoFiles("v1")));
+			await screen.findByTestId("diff:src/App.tsx");
+			rerender(pane(queryClient, client, twoFiles("v9"), "session-2"));
+			await waitFor(() => expect(getWorkspaceReviewDiffs).toHaveBeenLastCalledWith("org-1", "session-2", expect.anything()));
+			expect(screen.queryByTestId("diff:src/App.tsx")).not.toBeInTheDocument();
+			expect(screen.getAllByText("Loading diff...").length).toBeGreaterThan(0);
+		});
 
 		// Each file's view parses what it is handed: the batch's whole patch made
 		// every file parse every other file's diff too.
