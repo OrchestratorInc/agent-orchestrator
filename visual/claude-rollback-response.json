@@ -1,0 +1,8 @@
+{
+  "status": 409,
+  "body": {
+    "error": "conflict",
+    "code": "CHAT_ROLLBACK_UNSUPPORTED",
+    "message": "this agent cannot discard conversation history"
+  }
+}

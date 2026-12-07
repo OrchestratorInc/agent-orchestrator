@@ -1,0 +1,39 @@
+{
+  "sessionId": "799d1547-1217-4935-9952-b1904da48507",
+  "header": {
+    "X-AO-Client-Features": "session-fork,session-rollback"
+  },
+  "operations": [
+    {
+      "method": "GET",
+      "path": "/fork-options",
+      "status": 404,
+      "response": "404 page not found\n"
+    },
+    {
+      "method": "POST",
+      "path": "/forks",
+      "status": 404,
+      "response": "404 page not found\n"
+    },
+    {
+      "method": "GET",
+      "path": "/turns/e6bfb5f9-b625-4391-83e9-db3a2bdee7d1/rollback",
+      "status": 404,
+      "response": "404 page not found\n"
+    },
+    {
+      "method": "POST",
+      "path": "/turns/e6bfb5f9-b625-4391-83e9-db3a2bdee7d1/rollback",
+      "status": 404,
+      "response": "404 page not found\n"
+    }
+  ],
+  "turnId": "e6bfb5f9-b625-4391-83e9-db3a2bdee7d1",
+  "eventStatus": 200,
+  "cleanup": {
+    "status": 202,
+    "desiredState": "deleted",
+    "isTerminated": true
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "session": "fork-lab-7",
+  "files": {
+    "alpha.txt": "uncommitted alpha\n",
+    "state.txt": "CLAUDE_ALPHA\n"
+  },
+  "head": "c2ac93315704b93938a315f631fe2380b32f7358",
+  "status": " M state.txt\n?? alpha.txt\n"
+}
