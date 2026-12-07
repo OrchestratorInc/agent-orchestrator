@@ -24,7 +24,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }
 vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
 vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
-import { LOST_SEND_RESEND_DELAYS_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
+import { LOST_SEND_RESEND_DELAYS_MS, QUIET_READ_FAILURES_BEFORE_ERROR, QUIET_READ_RETRY_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
 import { attachmentFingerprint, pendingSendKey } from "./pendingSend";
 
 const config = {} as ServerConfig;
@@ -301,4 +301,182 @@ it("keeps a send reserved as the chat was left, to retry, instead of sending it"
 	expect(posts("/messages")).toEqual([]);
 	expect(stored.has(key)).toBe(true);
 	expect(conversation.pendingSends).toMatchObject([{ draftText: "Hello", state: "failed", restored: true }]);
+});
+
+/** Whether the board still hears the machine, for a caller that shows its status. */
+let boardHearsMachine = false;
+/** The session chat: it shows the machine's status line, so unanswered reads stay quiet. */
+function QuietHarness() {
+	conversation = useMobileConversation(config, "qa-host", "qa-session", { quietUnanswered: { machineAnswering: boardHearsMachine } });
+	return null;
+}
+/** The reviewer chat: its only outage signal is the error. */
+function ReviewerHarness() {
+	conversation = useMobileConversation(config, "qa-host", "qa-session", { reviewId: "review-1" });
+	return null;
+}
+
+/** A shown conversation whose machine then stops answering, or answers each read with `readFailure`. */
+async function mountThenLoseMachine(readFailure: Error = new UnreachableError("offline"), Shown: () => null = QuietHarness) {
+	boardHearsMachine = false;
+	await act(async () => { renderer = create(<Shown />); });
+	expect(conversation.snapshot).toBeTruthy();
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		throw readFailure;
+	});
+}
+
+it("keeps the conversation quiet when a read fails because the machine did not answer while a dropped send waits to go again", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	await act(async () => { void conversation.send("Are you there?").catch(() => {}); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0] / 2); });
+	// The turn's events ask for a read inside the outage.
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.pendingSends).toMatchObject([{ state: "sending" }]);
+	expect(conversation.error).toBeUndefined();
+	expect(conversation.snapshot).toBeTruthy();
+});
+
+it("keeps a shown conversation quiet when a read fails because the machine did not answer", async () => {
+	await mountThenLoseMachine();
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeUndefined();
+	expect(conversation.snapshot).toBeTruthy();
+});
+
+// No banner, and no event may follow (an agent's last reply): the quiet read
+// must not leave the transcript behind with nothing that reads again.
+it("reads a shown conversation again on its own after a quiet failure, until one lands", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	const reads = () => request.mock.calls.filter((call) => call[2]?.method !== "POST" && /\/conversation(\?|$)/.test(String(call[1]))).length;
+	await act(async () => { await conversation.refresh(); });
+	const afterFailure = reads();
+	request.mockImplementation(async () => ({ json: async () => ({ controller: "ready", capabilities: [], messages: [] }) }));
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	expect(reads()).toBe(afterFailure + 1);
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * 3); });
+	expect(reads()).toBe(afterFailure + 1);
+	expect(conversation.error).toBeUndefined();
+});
+
+// The reviewer chat has no machine status line: the error is all it shows.
+it("still reports a read the machine did not answer on a screen that does not show the machine's status", async () => {
+	await mountThenLoseMachine(new UnreachableError("offline"), ReviewerHarness);
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeTruthy();
+	expect(conversation.snapshot).toBeTruthy();
+});
+
+// A page that times out every time (a large one over a slow tunnel) while the
+// board polls fine: no status line shows, so the chat must say it is stuck.
+it("reports reads that keep going unanswered while the board still hears the machine, and keeps reading", async () => {
+	await mountThenLoseMachine();
+	boardHearsMachine = true;
+	await act(async () => renderer!.update(<QuietHarness />));
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	for (let failed = 1; failed < QUIET_READ_FAILURES_BEFORE_ERROR; failed++) {
+		expect(conversation.error).toBeUndefined();
+		await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	}
+	expect(conversation.error).toBeTruthy();
+	// It still reads by itself, and a read that lands clears the error.
+	request.mockImplementation(async () => ({ json: async () => ({ controller: "ready", capabilities: [], messages: [] }) }));
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS); });
+	expect(conversation.error).toBeUndefined();
+});
+
+// Reads made through an outage the board saw are not this chat's problem: once
+// the machine is back, one stray timeout must not raise the error.
+it("counts only reads made while the board hears the machine toward reporting the error", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * QUIET_READ_FAILURES_BEFORE_ERROR); });
+	boardHearsMachine = true;
+	await act(async () => renderer!.update(<QuietHarness />));
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeUndefined();
+});
+
+// Once the board loses the machine too, its status line says so: the error the
+// chat raised for reads it could not explain is no longer the chat's to show.
+it("clears the error it raised for unanswered reads once the board loses the machine too", async () => {
+	await mountThenLoseMachine();
+	boardHearsMachine = true;
+	await act(async () => renderer!.update(<QuietHarness />));
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * (QUIET_READ_FAILURES_BEFORE_ERROR - 1)); });
+	expect(conversation.error).toBeTruthy();
+	const readsBefore = request.mock.calls.length;
+	boardHearsMachine = false;
+	await act(async () => renderer!.update(<QuietHarness />));
+	// At the change itself, not at the next read up to QUIET_READ_RETRY_MS later.
+	expect(request.mock.calls.length).toBe(readsBefore);
+	expect(conversation.error).toBeUndefined();
+	expect(conversation.errorUnreachable).toBe(false);
+});
+
+// With nothing shown the error drives the full-screen offline states: the
+// board losing the machine must not clear it.
+it("keeps a first load the machine did not answer marked when the board loses the machine", async () => {
+	request.mockImplementation(async () => { throw new UnreachableError("offline"); });
+	let answering = true;
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "never-shown-quiet", { quietUnanswered: { machineAnswering: answering } }); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.errorUnreachable).toBe(true);
+	answering = false;
+	await act(async () => renderer!.update(<Fresh />));
+	expect(conversation.error).toBeTruthy();
+	expect(conversation.errorUnreachable).toBe(true);
+});
+
+it("stays quiet through any number of unanswered reads while the board has lost the machine too", async () => {
+	await mountThenLoseMachine();
+	vi.useFakeTimers();
+	await act(async () => { await conversation.refresh(); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(QUIET_READ_RETRY_MS * (QUIET_READ_FAILURES_BEFORE_ERROR + 2)); });
+	expect(conversation.error).toBeUndefined();
+});
+
+it("still says so when the machine answered a read with an error", async () => {
+	await mountThenLoseMachine(new ApiError(500, "boom", "INTERNAL"));
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.error).toBeTruthy();
+});
+
+it("still reports a first load the machine did not answer: the offline states and the reconnect retry need it", async () => {
+	request.mockImplementation(async () => { throw new UnreachableError("offline"); });
+	// A conversation never shown on this phone: nothing cached to show instead.
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "never-shown"); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.snapshot).toBeUndefined();
+	expect(conversation.error).toBeTruthy();
+	// The screen says the machine is not answering, not that the chat failed.
+	expect(conversation.errorUnreachable).toBe(true);
+});
+
+it("marks a first load the machine answered with an error as a load failure", async () => {
+	request.mockImplementation(async () => { throw new ApiError(500, "boom", "INTERNAL"); });
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "answered-error"); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.error).toBeTruthy();
+	expect(conversation.errorUnreachable).toBe(false);
+});
+
+// The screen reads an unanswered first load again on its own: a chat found
+// gone must stop that.
+it("stops marking a first load unanswered once the machine says the chat is gone", async () => {
+	request.mockImplementation(async () => { throw new UnreachableError("offline"); });
+	function Fresh() { conversation = useMobileConversation(config, "qa-host", "gone-later"); return null; }
+	await act(async () => { renderer = create(<Fresh />); });
+	expect(conversation.errorUnreachable).toBe(true);
+	request.mockImplementation(async () => { throw new ApiError(404, "gone", "SESSION_NOT_FOUND"); });
+	await act(async () => { await conversation.refresh(); });
+	expect(conversation.unavailable).toBeTruthy();
+	expect(conversation.errorUnreachable).toBe(false);
 });
