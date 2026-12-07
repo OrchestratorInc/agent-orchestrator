@@ -94,6 +94,8 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	const reads = useRef({ access: 0, links: 0 });
 	const accessRef = useRef(access);
 	accessRef.current = access;
+	// The latest change asked of each grant, so an older one that fails never undoes it.
+	const edits = useRef(new Map<string, number>());
 
 	const readAccess = useCallback(async () => {
 		const read = ++reads.current.access;
@@ -173,17 +175,27 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		}
 	}, [client, orgId, projectId, readAccess, sessionId]);
 
-	/** Changes what a person or team can do; put back if Cloud refuses. */
+	/**
+	 * Changes what a person or team can do. If Cloud refuses, the row goes back
+	 * and is read again, but only for the latest change to that grant: each
+	 * change sets the whole role and cap, so a newer one still on its way
+	 * decides the row, whatever happens to an older one.
+	 */
 	const update = useCallback(async (entry: CloudShareEntry, role: ShareRole, modeCap: ShareModeCap) => {
+		const change = (edits.current.get(entry.grantId) ?? 0) + 1;
+		edits.current.set(entry.grantId, change);
 		const before = accessRef.current.data?.entries.find((other) => other.grantId === entry.grantId);
 		patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === entry.grantId ? { ...other, role, modeCap } : other)) }));
 		try {
 			await client.updateShareEntry(orgId, projectId, entry.grantId, { role, modeCap });
 		} catch (error) {
-			if (before) patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === entry.grantId ? before : other)) }));
+			if (edits.current.get(entry.grantId) === change) {
+				if (before) patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === entry.grantId ? before : other)) }));
+				void readAccess();
+			}
 			throw error;
 		}
-	}, [client, orgId, projectId]);
+	}, [client, orgId, projectId, readAccess]);
 
 	/** Stops a person's or team's access; the row comes back where it was if Cloud refuses. */
 	const stop = useCallback(async (entry: CloudShareEntry) => {
@@ -230,7 +242,13 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			return result.status === "fulfilled" || alreadyRevoked(result.reason);
 		});
 		const failures = results.flatMap((result) => (result.status === "rejected" && !alreadyRevoked(result.reason) ? [result.reason as unknown] : []));
-		if (ended.length > 0) await forgetShareLinkUrls(ended.map((link) => link.id));
+		if (ended.length > 0) {
+			// Gone at once, so a list read that fails afterwards never offers to share a link that no longer works.
+			const gone = new Set(ended.map((link) => link.id));
+			setAllLinks((current) => (current.data ? { ...current, data: current.data.filter((link) => !gone.has(link.id)) } : current));
+			setUrls((known) => Object.fromEntries(Object.entries(known).filter(([id]) => !gone.has(id))));
+			await forgetShareLinkUrls([...gone]);
+		}
 		if (failures.length > 0) throw new LinkRevokeError(failures.length, failures[0]);
 		const counts = results.flatMap((result) => (result.status === "fulfilled" && typeof result.value.removedGrants === "number" ? [result.value.removedGrants] : []));
 		return counts.length > 0 ? counts.reduce((sum, count) => sum + count, 0) : undefined;
@@ -240,6 +258,12 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		const hours = remainingHours(link, Date.now());
 		if (hours === null) throw new Error(LINK_EXPIRED);
 		return hours;
+	};
+
+	/** The session's live links as Cloud has them now; the ones shown when Cloud can't be read. */
+	const liveLinks = async (): Promise<CloudShareLink[]> => {
+		const fresh = await readLinks();
+		return fresh ? scopeLinks(fresh, "session", sessionId, Date.now()) : links;
 	};
 
 	/** Runs one link change at a time, then reads the links (and, when people may have lost access, the access list) again. */
@@ -257,7 +281,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	/** Only people with access → Anyone with the link: one new link that can watch. */
 	const turnOn = (expiry: ShareExpiry) => linkChange(() => make("viewer", "read-only", EXPIRY_HOURS[expiry]), false)();
 	/** Anyone with the link → Only people with access: every live link of the session stops working. */
-	const turnOff = (removeJoined: boolean) => linkChange(() => revokeAll(links, removeJoined), true)();
+	const turnOff = (removeJoined: boolean) => linkChange(async () => revokeAll(await liveLinks(), removeJoined), true)();
 	/**
 	 * Changes what the link allows. A link keeps the access it was made with, so
 	 * this makes a new one, ending no later than the broadest does, then turns
@@ -265,8 +289,9 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	 * still works and carries the new URL.
 	 */
 	const replace = (role: ShareRole, modeCap: ShareModeCap, removeJoined: boolean) => linkChange(async () => {
-		const old = links;
-		const made = await make(role, modeCap, broadest ? hoursLeft(broadest) : EXPIRY_HOURS["168"]);
+		const old = await liveLinks();
+		const top = broadestLink(old);
+		const made = await make(role, modeCap, top ? hoursLeft(top) : EXPIRY_HOURS["168"]);
 		try {
 			await revokeAll(old, removeJoined);
 		} catch (error) {
@@ -295,6 +320,8 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		stop,
 		linksLoading: allLinks.loading,
 		linksError: allLinks.error,
+		/** Whether the links have been read at least once: until then, "no links" isn't known. */
+		linksKnown: allLinks.data !== undefined,
 		/** The session's live links. */
 		links,
 		/** The whole project's live links, which open this session too. */

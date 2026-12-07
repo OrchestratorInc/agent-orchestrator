@@ -105,6 +105,62 @@ it("takes the rows back when Cloud refuses a share, and puts a removed one back 
 	expect(sharing.entries.map((row) => row.grantId)).toEqual(["g1"]);
 });
 
+it("keeps a later change to a grant when an earlier one fails after it, and puts back only the latest that fails", async () => {
+	const ann = entry({ grantId: "g1", subject: { kind: "user", email: "ann@x.io", name: "Ann" } });
+	const client = sharingClient({ access: { entries: [ann] } });
+	let refuseFirst!: (error: Error) => void;
+	client.updateShareEntry
+		.mockImplementationOnce(() => new Promise((_done, fail) => { refuseFirst = fail; }))
+		.mockImplementationOnce(async () => ({ entry: entry({ grantId: "g1", subject: ann.subject, role: "editor", modeCap: "trusted" }) }));
+	await mount(client);
+	let first!: Promise<void>;
+	act(() => { first = sharing.update(ann, "editor", "standard"); });
+	await act(async () => { await sharing.update(sharing.entries[0]!, "editor", "trusted"); });
+	const reads = client.getShareAccess.mock.calls.length;
+	await act(async () => {
+		refuseFirst(new Error("nope"));
+		await expect(first).rejects.toThrow("nope");
+	});
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "trusted" });
+	expect(client.getShareAccess.mock.calls.length).toBe(reads);
+
+	// The latest change failing puts its row back and reads Cloud's again.
+	client.updateShareEntry.mockRejectedValueOnce(new Error("nope"));
+	client.state.access = { entries: [{ ...ann, role: "editor", modeCap: "trusted" }] };
+	await act(async () => { await expect(sharing.update(sharing.entries[0]!, "viewer", "read-only")).rejects.toThrow("nope"); });
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "trusted" });
+	expect(client.getShareAccess.mock.calls.length).toBe(reads + 1);
+});
+
+it("turns off the links Cloud has now, not only the ones the page showed", async () => {
+	const client = sharingClient({ links: [link({ id: "a" })] });
+	await mount(client);
+	expect(sharing.links.map((item) => item.id)).toEqual(["a"]);
+	// Another device makes a second link after the page read the list.
+	client.listShareLinks.mockResolvedValueOnce({ links: [link({ id: "a" }), link({ id: "b" })] });
+	await act(async () => { await sharing.turnOff(false); });
+	expect(client.revokeShareLink.mock.calls.map((call) => call[2]).sort()).toEqual(["a", "b"]);
+});
+
+it("drops a revoked link and its URL at once, even when the next list read fails", async () => {
+	const client = sharingClient();
+	await mount(client);
+	await act(async () => { await sharing.turnOn("168"); });
+	await flush();
+	expect(sharing.copyMode).toBe("ready");
+	const made = sharing.links[0]!;
+	client.listShareLinks
+		.mockResolvedValueOnce({ links: [made] })
+		.mockRejectedValueOnce(new Error("offline"));
+	await act(async () => { await sharing.turnOff(false); });
+	await flush();
+	expect(sharing.links).toEqual([]);
+	expect(sharing.urls[made.id]).toBeUndefined();
+	expect(sharing.copyMode).toBe("off");
+});
+
 it("turns link access on with a link that watches, and keeps its URL to share again", async () => {
 	const client = sharingClient();
 	await mount(client);
