@@ -1,7 +1,5 @@
-import type { BrowserDialog, BrowserDownload, BrowserFrame, BrowserTransport, BrowserViewState, NoticeOptions } from "./browserTransport";
+import { HEARTBEAT_INTERVAL_MS, type BrowserDialog, type BrowserDownload, type BrowserFrame, type BrowserTransport, type BrowserViewState, type NoticeOptions } from "./browserTransport";
 
-/** How often a host sends its heartbeat: the daemon's `/browser/live` message, Cloud's pong. */
-export const HEARTBEAT_INTERVAL_MS = 2_000;
 /** Heartbeats a host may miss before its stream counts as gone: a slow frame or a busy JS thread costs one or two. */
 export const MISSED_HEARTBEATS_LIMIT = 3;
 /** No message for this long, from a host that sends a heartbeat, means the stream is gone. */
@@ -330,7 +328,7 @@ export class BrowserStreamSupervisor {
 	private startWatchdog(): void {
 		this.stopWatchdog();
 		this.watchdog = setInterval(() => {
-			if (this.heartbeat && Date.now() - this.lastAlive > SILENCE_LIMIT_MS) this.fail("The browser stopped answering. Reconnecting…", true);
+			if (this.heartbeat && Date.now() - this.lastAlive > SILENCE_LIMIT_MS) this.fail("The browser stopped answering.", true);
 		}, 500);
 	}
 

@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 const engineSource = readFileSync(path.resolve(process.cwd(), "../backend/internal/renderpage/artifact_find.js"), "utf8");
-const bootstrapSource = readFileSync(path.resolve(process.cwd(), "../backend/internal/renderpage/render_bootstrap.js"), "utf8");
+// The bootstrap runs after comment mode (pagecomments.Core), as renderpage embeds them.
+const bootstrapSource = readFileSync(path.resolve(process.cwd(), "../backend/pkg/pagecomments/comment_mode.js"), "utf8") + "\n" + readFileSync(path.resolve(process.cwd(), "../backend/internal/renderpage/render_bootstrap.js"), "utf8");
 import { foldExceptions } from "./artifact-find";
 const disposeFrames: Array<() => void> = [];
 

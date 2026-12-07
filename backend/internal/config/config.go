@@ -98,9 +98,12 @@ type TelemetryConfig struct {
 	// when AO_TELEMETRY_EVENTS was explicitly set to on.
 	EventsExplicit bool
 	Metrics        bool
-	Remote         TelemetryRemote
-	PostHogKey     string
-	PostHogHost    string
+	// Export environment facts are captured before telemetry env is scrubbed.
+	IsCI        bool
+	IsContainer bool
+	Remote      TelemetryRemote
+	PostHogKey  string
+	PostHogHost string
 	// DisabledEvents names event streams that must never reach the remote
 	// (billed) sink. This is the kill switch: a stream that turns out to be
 	// noisy or expensive can be silenced by configuration, without waiting for
@@ -605,9 +608,9 @@ func Load() (Config, error) {
 }
 
 // telemetryEnvKeys are the variables the desktop stamps on the daemon so it
-// exports product telemetry. Load reads them once; nothing else in the daemon
-// does.
+// exports product telemetry. Startup consumes them before scrubbing.
 var telemetryEnvKeys = []string{
+	"AO_TELEMETRY_CI",
 	"AO_TELEMETRY_EVENTS",
 	"AO_TELEMETRY_METRICS",
 	"AO_TELEMETRY_REMOTE",
