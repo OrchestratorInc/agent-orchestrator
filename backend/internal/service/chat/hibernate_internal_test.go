@@ -1,10 +1,14 @@
 package chat
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 func TestClosedChatViewTimestampExpiresAfterGrace(t *testing.T) {
@@ -34,5 +38,21 @@ func TestOpenChatsSkipsClosedViews(t *testing.T) {
 	now = now.Add(chatViewLease / 2)
 	if got := svc.OpenChats(); len(got) != 1 || got[0] != "open" {
 		t.Fatalf("OpenChats() = %v, want [open]", got)
+	}
+}
+
+func TestWakeTimedOutRetriesAHistoryLoadThatHitItsAttemptLimit(t *testing.T) {
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	attemptTimeout := fmt.Errorf("%w: %w after %v: %w",
+		ports.ErrChatHistoryLoadFailed, errNativeHistoryLoadAttemptTimeout, nativeHistoryLoadAttemptLimit, errors.New("load"))
+	if !wakeTimedOut(expired, attemptTimeout) {
+		t.Fatal("a history load attempt timeout past the wake deadline was not retried")
+	}
+	if wakeTimedOut(expired, fmt.Errorf("load: %w", ports.ErrChatHistoryLoadFailed)) {
+		t.Fatal("a history load the provider refused was retried")
+	}
+	if wakeTimedOut(context.Background(), attemptTimeout) {
+		t.Fatal("a history load attempt timeout was retried while the wake was still live")
 	}
 }

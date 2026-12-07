@@ -2634,6 +2634,11 @@ func TestResumeLoadErrorKeepsASignInDemandPastTheDeadline(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ports.ErrChatHistoryLoadFailed) {
 		t.Fatalf("resumeLoadError = %v, want a deadline, not a history load failure", err)
 	}
+
+	err = resumeLoadError(context.DeadlineExceeded, acpsdk.NewInternalError(nil))
+	if !errors.Is(err, ports.ErrChatHistoryLoadFailed) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeLoadError = %v, an agent's own -32603 must stay a history load failure", err)
+	}
 }
 
 // session/resume takes the same rule as session/load: a resume cut short by
@@ -2664,10 +2669,21 @@ func TestACPDriverResumeReportsASessionResumeCutShortByItsDeadline(t *testing.T)
 	}
 }
 
-func TestResumeSessionErrorKeepsASignInDemandPastTheDeadline(t *testing.T) {
+func TestResumeSessionErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
 	err := resumeSessionError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
 	if !errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("resumeSessionError = %v, want ErrChatAuthRequired and no deadline", err)
+	}
+
+	err = resumeSessionError(context.DeadlineExceeded, acpsdk.NewInvalidParams(nil))
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code != -32602 || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeSessionError = %v, want the agent's -32602 and no deadline", err)
+	}
+
+	err = resumeSessionError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeSessionError = %v, want a deadline for an error the SDK built", err)
 	}
 }
 

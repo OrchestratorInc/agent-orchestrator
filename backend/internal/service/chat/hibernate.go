@@ -750,15 +750,18 @@ func (s *Service) wakeWithRetry(ctx context.Context, id domain.SessionID) error 
 
 // wakeTimedOut reports whether a failed wake attempt ran out of time. A
 // sign-in demand or a history load the provider refused is its answer, even
-// when cleanup after it ran past the attempt's deadline.
+// when cleanup after it ran past the attempt's deadline. A history load that
+// hit its own attempt limit is not a refusal.
 func wakeTimedOut(wakeCtx context.Context, err error) bool {
 	switch {
 	case err == nil, errors.Is(err, ports.ErrChatAuthRequired):
 		return false
 	case errors.Is(err, context.DeadlineExceeded):
 		return true
+	case wakeCtx.Err() == nil:
+		return false
 	}
-	return wakeCtx.Err() != nil && !errors.Is(err, ports.ErrChatHistoryLoadFailed)
+	return !errors.Is(err, ports.ErrChatHistoryLoadFailed) || errors.Is(err, errNativeHistoryLoadAttemptTimeout)
 }
 
 // startBackgroundWake accepts a hibernated send before provider startup. The

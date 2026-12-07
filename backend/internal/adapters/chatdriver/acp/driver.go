@@ -1387,10 +1387,11 @@ func pointer[T any](value T) *T { return &value }
 // resume's context when the load returned, not after cleanup. As in
 // RefreshHistory: when AO's own context ended, the SDK's synthetic -32603
 // carries that context error, not a provider verdict, so it must not read as a
-// history load failure. A sign-in demand is the provider's verdict even if the
-// deadline passed as it arrived, so it keeps its own error.
+// history load failure. An error the agent itself sent back, a sign-in demand
+// included, is its verdict even if the deadline passed as it arrived, so it
+// keeps its own error.
 func resumeLoadError(contextErr, err error) error {
-	if contextErr != nil && !isACPAuthRequired(err) {
+	if contextErr != nil && !agentAnsweredRequest(err) {
 		return fmt.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
 	}
 	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", err))
@@ -1399,13 +1400,20 @@ func resumeLoadError(contextErr, err error) error {
 // resumeSessionError classifies a failed session/resume the same way
 // resumeLoadError classifies a failed session/load.
 func resumeSessionError(contextErr, err error) error {
+	if contextErr != nil && !agentAnsweredRequest(err) {
+		return fmt.Errorf("%w: ACP session/resume: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
+	}
 	if isACPAuthRequired(err) {
 		return normalizeACPError("ACP session/resume", err)
 	}
-	if contextErr != nil {
-		return fmt.Errorf("%w: ACP session/resume: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
-	}
 	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+}
+
+// agentAnsweredRequest reports an error the agent sent back, as opposed to one
+// the ACP SDK built locally when the request could not complete.
+func agentAnsweredRequest(err error) bool {
+	var requestErr *acpsdk.RequestError
+	return errors.As(err, &requestErr) && !sdkMadeRequestError(requestErr)
 }
 
 func isACPAuthRequired(err error) bool {
@@ -1532,8 +1540,7 @@ func (e agentAnsweredError) FailureCause() string { return "agent_error" }
 // markAgentAnswered wraps err as agentAnsweredError when the agent answered a
 // request with an error; any other failure is returned unchanged.
 func markAgentAnswered(err error) error {
-	var requestErr *acpsdk.RequestError
-	if !errors.As(err, &requestErr) || sdkMadeRequestError(requestErr) {
+	if !agentAnsweredRequest(err) {
 		return err
 	}
 	return agentAnsweredError{err: err}
