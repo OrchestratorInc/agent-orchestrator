@@ -617,6 +617,29 @@ SELECT
         WHERE pr_review_threads.pr_url = pr.url
           AND pr_review_threads.resolved = 0
     ) AS unresolved_threads,
+    -- An unresolved review thread the agent has not answered: its newest
+    -- comment is not the PR author's, the account the agent posts with.
+    EXISTS (
+        SELECT 1
+        FROM pr_review_threads t
+        WHERE t.pr_url = pr.url
+          AND t.resolved = 0
+          AND NOT EXISTS (
+              SELECT 1
+              FROM pr_comment c
+              WHERE c.pr_url = t.pr_url
+                AND c.thread_id = t.thread_id
+                AND pr.author != ''
+                AND lower(c.author) = lower(pr.author)
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM pr_comment later
+                    WHERE later.pr_url = c.pr_url
+                      AND later.thread_id = c.thread_id
+                      AND later.created_at > c.created_at
+                )
+          )
+    ) AS threads_awaiting_agent,
     -- A check is recorded for the PR's current head. Without one the rollup
     -- is empty, which is how a repository with no checks reads; a cancelled
     -- run still lists its checks. Checks of earlier heads are kept, so they
@@ -737,6 +760,7 @@ type ListPRFactsBySessionRow struct {
 	ExternalComments         bool
 	ReviewComments           bool
 	UnresolvedThreads        bool
+	ThreadsAwaitingAgent     bool
 	HasChecks                bool
 	LastNudgeSignature       string
 	ExternalApproved         bool
@@ -779,6 +803,7 @@ func (q *Queries) ListPRFactsBySession(ctx context.Context, sessionID domain.Ses
 			&i.ExternalComments,
 			&i.ReviewComments,
 			&i.UnresolvedThreads,
+			&i.ThreadsAwaitingAgent,
 			&i.HasChecks,
 			&i.LastNudgeSignature,
 			&i.ExternalApproved,
@@ -908,6 +933,29 @@ SELECT
         WHERE pr_review_threads.pr_url = pr.url
           AND pr_review_threads.resolved = 0
     ) AS unresolved_threads,
+    -- An unresolved review thread the agent has not answered: its newest
+    -- comment is not the PR author's, the account the agent posts with.
+    EXISTS (
+        SELECT 1
+        FROM pr_review_threads t
+        WHERE t.pr_url = pr.url
+          AND t.resolved = 0
+          AND NOT EXISTS (
+              SELECT 1
+              FROM pr_comment c
+              WHERE c.pr_url = t.pr_url
+                AND c.thread_id = t.thread_id
+                AND pr.author != ''
+                AND lower(c.author) = lower(pr.author)
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM pr_comment later
+                    WHERE later.pr_url = c.pr_url
+                      AND later.thread_id = c.thread_id
+                      AND later.created_at > c.created_at
+                )
+          )
+    ) AS threads_awaiting_agent,
     -- A check is recorded for the PR's current head. Without one the rollup
     -- is empty, which is how a repository with no checks reads; a cancelled
     -- run still lists its checks. Checks of earlier heads are kept, so they
@@ -1029,6 +1077,7 @@ type ListPRFactsBySessionsRow struct {
 	ExternalComments         bool
 	ReviewComments           bool
 	UnresolvedThreads        bool
+	ThreadsAwaitingAgent     bool
 	HasChecks                bool
 	LastNudgeSignature       string
 	ExternalApproved         bool
@@ -1069,6 +1118,7 @@ func (q *Queries) ListPRFactsBySessions(ctx context.Context, jsonEach interface{
 			&i.ExternalComments,
 			&i.ReviewComments,
 			&i.UnresolvedThreads,
+			&i.ThreadsAwaitingAgent,
 			&i.HasChecks,
 			&i.LastNudgeSignature,
 			&i.ExternalApproved,

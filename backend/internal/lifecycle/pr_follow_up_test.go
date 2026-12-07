@@ -833,3 +833,30 @@ func TestSweepPRFollowUpsDoesNotCountARefusedResume(t *testing.T) {
 		t.Fatalf("starts = %d, want %d once the session was free", starts, followUpResumeAttempts)
 	}
 }
+
+// A draft its agent stopped on is unfinished work, followed up like any PR:
+// immybot-322's conflicting draft, whose agent exited, gets it started, and
+// immybot-325's idle agent is reminded of a thread it has not answered.
+func TestSweepPRFollowUpsFollowsUpDrafts(t *testing.T) {
+	m, st, _ := newManager()
+	st.sessions["mer-1"] = withActivity(working("mer-1"), domain.ActivityExited)
+	draft := conflictingPR("head-1")
+	draft.Draft = true
+	st.prs["mer-1"] = []domain.PullRequest{draft}
+	resumes := 0
+	if err := m.SweepPRFollowUps(ctx, func(context.Context, domain.SessionID) error { resumes++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if resumes != 1 {
+		t.Fatalf("resumes = %d, want the conflicting draft's agent started", resumes)
+	}
+
+	f := idleWithDeliveredThread(t)
+	pr := openPR("head-1")
+	pr.Draft = true
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "Review thread from @wopr-review") {
+		t.Fatalf("want the draft's thread reminded, got %v", f.msg.msgs)
+	}
+}
