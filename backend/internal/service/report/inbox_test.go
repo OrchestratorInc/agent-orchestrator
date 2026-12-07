@@ -114,6 +114,16 @@ func TestBotReportsWakeTheHomeOnceWhenItsWorkersAreDone(t *testing.T) {
 	if _, err := c.RunDue(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	// The stopped home starts outside the coordinator's lock, and the batch
+	// goes out on the next pass.
+	if got := delivery.submitted(); len(got) != 0 {
+		t.Fatalf("submitted before the home started: %#v", got)
+	}
+	c.starts.Wait()
+	now = now.Add(time.Second)
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	got := delivery.submitted()
 	if len(got) != 1 || got[0].target != "home" {
 		t.Fatalf("submissions = %#v, want one to the bot home", got)
@@ -244,9 +254,63 @@ func TestUnavailableBotHomeDoesNotHoldUpOtherReports(t *testing.T) {
 	if len(got) != 1 || got[0].target != "orch" || !strings.Contains(got[0].message, "project decision") {
 		t.Fatalf("submissions = %#v, want the project report delivered", got)
 	}
-	if store.reports[0].DeliveryState != domain.ReportPending || !strings.Contains(store.reports[0].LastError, "harness missing") {
-		t.Fatalf("bot report = %s (%q), want pending with the reason", store.reports[0].DeliveryState, store.reports[0].LastError)
+	// The failed start is reported on the next pass and backs the batch off.
+	c.starts.Wait()
+	now = now.Add(time.Second)
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
 	}
+	bot = store.reports[0]
+	if bot.DeliveryState != domain.ReportPending || !strings.Contains(bot.LastError, "harness missing") || !bot.AvailableAt.Equal(now.Add(OrchestratorBusyRetry)) {
+		t.Fatalf("bot report = %s (%q) at %v, want pending with the reason, retried in %v", bot.DeliveryState, bot.LastError, bot.AvailableAt, OrchestratorBusyRetry)
+	}
+}
+
+// Starting a stopped home must not hold the coordinator's lock: a user's
+// message to another session, which may carry reports, would wait on it.
+func TestBotHomeStartsWithoutHoldingTheCoordinator(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	store := newBotInboxStore(now)
+	release := make(chan struct{})
+	started := make(chan struct{})
+	c := NewCoordinator(CoordinatorDeps{
+		Store: store,
+		Inbox: Inboxes{
+			domain.ReportRecipientProject: ProjectInbox{Sessions: store},
+			domain.ReportRecipientBot: BotInbox{Store: store, Restore: func(ctx context.Context, id domain.SessionID) error {
+				close(started)
+				<-release
+				return store.restore(ctx, id)
+			}},
+		},
+		Delivery: &coordinatorDelivery{}, Now: func() time.Time { return now }, RetryDelay: time.Second,
+	})
+	home := botHome()
+	home.IsTerminated = true
+	store.setSessions(home, earlyOrchestrator())
+	bot := reportAt("bot", "bw1", now, now, "bot decision")
+	bot.State, bot.Recipient = domain.ReportNeedsInput, domain.BotReportRecipient("b")
+	store.add(bot, reportAt("project", "pw", now, now.Add(time.Hour), "project checkpoint"))
+
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.PreparePiggyback(context.Background(), "orch")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("piggyback waited for the bot home to start")
+	}
+	close(release)
+	c.starts.Wait()
 }
 
 // A delete that starts while a report restores the home skips the home as
@@ -277,12 +341,15 @@ func TestBotInboxEndsAHomeRestoredWhileItsBotWasDeleted(t *testing.T) {
 				Kill:     func(_ context.Context, id domain.SessionID) error { killed = append(killed, id); return nil },
 				Deleting: func(domain.BotID) bool { return deleting },
 			}
-			_, ok, err := inbox.Target(context.Background(), domain.BotReportRecipient("b"))
-			if ok || errors.Is(err, ErrRecipientGone) != tc.wantGone || (!tc.wantGone && err != nil) {
-				t.Fatalf("target ok=%v err=%v, want no target (gone=%v)", ok, err, tc.wantGone)
+			if err := inbox.Start(context.Background(), domain.BotReportRecipient("b")); err != nil {
+				t.Fatal(err)
 			}
 			if len(killed) != 1 || killed[0] != "home" {
 				t.Fatalf("killed = %v, want the restored home ended", killed)
+			}
+			_, ok, err := inbox.Target(context.Background(), domain.BotReportRecipient("b"))
+			if ok || errors.Is(err, ErrRecipientGone) != tc.wantGone || (!tc.wantGone && err != nil) {
+				t.Fatalf("target ok=%v err=%v, want no target (gone=%v)", ok, err, tc.wantGone)
 			}
 		})
 	}

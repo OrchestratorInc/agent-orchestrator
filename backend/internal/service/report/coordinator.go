@@ -98,6 +98,11 @@ type Coordinator struct {
 	earlyHold map[domain.ReportRecipient]time.Time
 	// started prevents immediate retries of batches recovered after restart.
 	started time.Time
+	// starting holds recipients whose stopped target is being started outside
+	// mu, and startFailed the error of a start that failed. Guarded by mu.
+	starting    map[domain.ReportRecipient]bool
+	startFailed map[domain.ReportRecipient]error
+	starts      sync.WaitGroup
 }
 
 // CoordinatorDeps configures durable scheduling and delivery.
@@ -151,6 +156,8 @@ func NewCoordinator(d CoordinatorDeps) *Coordinator {
 		wake:                make(chan struct{}, 1),
 		earlyHold:           make(map[domain.ReportRecipient]time.Time),
 		started:             d.Now().UTC(),
+		starting:            make(map[domain.ReportRecipient]bool),
+		startFailed:         make(map[domain.ReportRecipient]error),
 	}
 }
 
@@ -369,11 +376,15 @@ func (c *Coordinator) deliver(ctx context.Context, recipient domain.ReportRecipi
 		}
 		return c.fail(ctx, batch, err)
 	}
+	if errors.Is(err, ErrTargetStopped) {
+		retry, cause := c.startTarget(ctx, recipient)
+		return c.waitForTarget(ctx, recipient, cause, retry)
+	}
 	if err != nil || !ok {
 		if err == nil {
 			err = errors.Errorf("%s has no session to take reports now", recipient)
 		}
-		return c.waitForTarget(ctx, recipient, err)
+		return c.waitForTarget(ctx, recipient, err, OrchestratorBusyRetry)
 	}
 	batch, err := c.claim(ctx, recipient)
 	if err != nil || len(batch.Reports) == 0 {
@@ -436,7 +447,7 @@ func (c *Coordinator) deliver(ctx context.Context, recipient domain.ReportRecipi
 // Left pending, the batch would stay the earliest due and every retry would
 // stop RunDue before any other recipient's reports. The batch keeps its
 // reports and expires like any other.
-func (c *Coordinator) waitForTarget(ctx context.Context, recipient domain.ReportRecipient, cause error) error {
+func (c *Coordinator) waitForTarget(ctx context.Context, recipient domain.ReportRecipient, cause error, retry time.Duration) error {
 	batch, err := c.claim(ctx, recipient)
 	if err != nil || len(batch.Reports) == 0 {
 		return err
@@ -444,8 +455,41 @@ func (c *Coordinator) waitForTarget(ctx context.Context, recipient domain.Report
 	if c.isExpired(batch) {
 		return c.fail(ctx, batch, cause)
 	}
-	_, err = c.store.DeferReportBatch(ctx, recipient, batch.Token, c.now().UTC().Add(OrchestratorBusyRetry), cause.Error())
+	retryAt := c.now().UTC().Add(retry)
+	// A done row keeps its settlement deadline, so an early flush is what
+	// retries it: hold that for the same wait.
+	c.earlyHold[recipient] = retryAt
+	_, err = c.store.DeferReportBatch(ctx, recipient, batch.Token, retryAt, cause.Error())
 	return err
+}
+
+// startTarget starts a recipient's stopped target in the background, at most
+// once at a time, and returns how long its batch waits and why. Starting
+// a session can take a while, so it runs without mu: holding it would stall
+// every other recipient's delivery and piggyback. A finished start wakes the
+// coordinator. A failed one is reported on the next pass and retried after a
+// longer wait. Called with mu held.
+func (c *Coordinator) startTarget(ctx context.Context, recipient domain.ReportRecipient) (time.Duration, error) {
+	if err, failed := c.startFailed[recipient]; failed {
+		delete(c.startFailed, recipient)
+		return OrchestratorBusyRetry, err
+	}
+	if !c.starting[recipient] {
+		c.starting[recipient] = true
+		c.starts.Add(1)
+		go func() {
+			defer c.starts.Done()
+			err := c.inbox.Start(ctx, recipient)
+			c.mu.Lock()
+			delete(c.starting, recipient)
+			if err != nil {
+				c.startFailed[recipient] = err
+			}
+			c.mu.Unlock()
+			c.Wake()
+		}()
+	}
+	return c.retryDelay, ErrTargetStopped
 }
 
 func newestOrchestrator(recs []domain.SessionRecord) (domain.SessionRecord, bool) {

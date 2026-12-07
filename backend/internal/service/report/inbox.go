@@ -9,6 +9,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
+// ErrTargetStopped reports a recipient whose session is stopped and can be
+// started again with Inbox.Start.
+var ErrTargetStopped = errors.New("report target is stopped")
+
 // ErrRecipientGone reports a recipient that can never take its reports again,
 // such as a deleted bot or a bot whose home session was deleted. The
 // coordinator fails such a batch instead of retrying it.
@@ -18,11 +22,15 @@ var ErrRecipientGone = errors.New("report recipient is gone")
 // owns scheduling, batching, retries and expiry; an inbox only answers who
 // receives a recipient's reports and which workers it waits for.
 type Inbox interface {
-	// Target returns the session a recipient's due batch is delivered to. It
-	// may start that session. ok is false when no session can take the batch
-	// right now, and the batch stays pending; ErrRecipientGone means none
-	// ever will.
+	// Target returns the session a recipient's due batch is delivered to. ok
+	// is false when no session can take the batch right now, and the batch
+	// waits; ErrTargetStopped means Start can bring the session back, and
+	// ErrRecipientGone that none ever will. Target must be quick: the
+	// coordinator holds its lock while calling it.
 	Target(ctx context.Context, recipient domain.ReportRecipient) (target domain.SessionRecord, ok bool, err error)
+	// Start brings back a recipient's stopped session. The coordinator calls
+	// it without its lock, since starting a session can take a while.
+	Start(ctx context.Context, recipient domain.ReportRecipient) error
 	// Workers returns the sessions whose activity may hold an early done
 	// flush. ready is false when the recipient cannot take a batch early, and
 	// the batch keeps its settlement deadline.
@@ -42,6 +50,15 @@ func (m Inboxes) Target(ctx context.Context, recipient domain.ReportRecipient) (
 		return domain.SessionRecord{}, false, errors.Errorf("%w: no inbox for %q", ErrRecipientGone, recipient)
 	}
 	return inbox.Target(ctx, recipient)
+}
+
+// Start routes to the recipient kind's inbox.
+func (m Inboxes) Start(ctx context.Context, recipient domain.ReportRecipient) error {
+	inbox, ok := m[recipient.Kind()]
+	if !ok {
+		return nil
+	}
+	return inbox.Start(ctx, recipient)
 }
 
 // Workers routes to the recipient kind's inbox.
@@ -92,6 +109,9 @@ func (p ProjectInbox) Target(ctx context.Context, recipient domain.ReportRecipie
 	return target, ok, nil
 }
 
+// Start does nothing: orchestrators are started by the user, not by reports.
+func (ProjectInbox) Start(context.Context, domain.ReportRecipient) error { return nil }
+
 // Workers is every session of the project, ready while it has an orchestrator.
 func (p ProjectInbox) Workers(ctx context.Context, recipient domain.ReportRecipient) ([]domain.SessionRecord, bool, error) {
 	project, ok := recipient.Project()
@@ -138,49 +158,51 @@ type BotInbox struct {
 	Deleting func(domain.BotID) bool
 }
 
-// Target is the bot's home session, restored first when it was stopped. A
-// hibernated home needs no restore: delivery queues the batch and wakes it.
+// Target is the bot's home session. A stopped home gives ErrTargetStopped,
+// and the coordinator calls Start. A hibernated home needs no start: delivery
+// queues the batch and wakes it.
 func (b BotInbox) Target(ctx context.Context, recipient domain.ReportRecipient) (domain.SessionRecord, bool, error) {
 	if b.deleting(recipient) {
-		// Restoring now would bring back the home session the delete ends.
+		// Starting the home now would bring back the session the delete ends.
 		return domain.SessionRecord{}, false, nil
 	}
 	home, err := b.home(ctx, recipient)
 	if err != nil {
 		return domain.SessionRecord{}, false, err
 	}
-	if !home.IsTerminated {
-		return home, true, nil
+	if home.IsTerminated {
+		if b.Restore == nil {
+			return domain.SessionRecord{}, false, nil
+		}
+		return domain.SessionRecord{}, false, ErrTargetStopped
 	}
-	if b.Restore == nil {
-		return domain.SessionRecord{}, false, nil
+	return home, true, nil
+}
+
+// Start restores the bot's stopped home session.
+func (b BotInbox) Start(ctx context.Context, recipient domain.ReportRecipient) error {
+	if b.Restore == nil || b.deleting(recipient) {
+		return nil
+	}
+	home, err := b.home(ctx, recipient)
+	if err != nil || !home.IsTerminated {
+		return err
 	}
 	if err := b.Restore(ctx, home.ID); err != nil {
-		return domain.SessionRecord{}, false, errors.Errorf("start home session %s for reports: %w", home.ID, err)
+		return errors.Errorf("start home session %s for reports: %w", home.ID, err)
 	}
 	// A delete that started while the home was starting skipped it as
 	// stopped, so nothing else would end it. Check the bot again.
-	if current, err := b.home(ctx, recipient); b.deleting(recipient) || errors.Is(err, ErrRecipientGone) || (err == nil && current.ID != home.ID) {
-		if b.Kill != nil {
-			if killErr := b.Kill(ctx, home.ID); killErr != nil {
-				return domain.SessionRecord{}, false, errors.Errorf("end home session %s of a deleted bot: %w", home.ID, killErr)
-			}
+	current, err := b.home(ctx, recipient)
+	if !b.deleting(recipient) && !errors.Is(err, ErrRecipientGone) && (err != nil || current.ID == home.ID) {
+		return err
+	}
+	if b.Kill != nil {
+		if killErr := b.Kill(ctx, home.ID); killErr != nil {
+			return errors.Errorf("end home session %s of a deleted bot: %w", home.ID, killErr)
 		}
-		if errors.Is(err, ErrRecipientGone) {
-			return domain.SessionRecord{}, false, err
-		}
-		return domain.SessionRecord{}, false, nil
-	} else if err != nil {
-		return domain.SessionRecord{}, false, err
 	}
-	restored, found, err := b.Store.GetSession(ctx, home.ID)
-	if err != nil {
-		return domain.SessionRecord{}, false, err
-	}
-	if !found {
-		return domain.SessionRecord{}, false, errors.Errorf("%w: home session %s was deleted", ErrRecipientGone, home.ID)
-	}
-	return restored, !restored.IsTerminated, nil
+	return nil
 }
 
 // Workers is every session the bot started. A bot whose home exists is always

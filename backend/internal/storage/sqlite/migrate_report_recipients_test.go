@@ -48,8 +48,14 @@ func TestReportRecipientsUpAndDown(t *testing.T) {
 		t.Fatalf("bot PR change events = %d, err %v; want 1", events, err)
 	}
 
+	// Without the guard, Down would read project "1" out of "bot:bot-1". With
+	// that project present, nothing else would stop it.
+	mustExec(t, db, `INSERT INTO projects (id, path, registered_at) VALUES ('1', '/tmp/1', CURRENT_TIMESTAMP)`)
 	if err := downToErr(db, before); err == nil {
 		t.Fatal("Down ran with a bot report that has no project")
+	}
+	if err := db.QueryRow(`SELECT recipient FROM reports WHERE id = 'b1'`).Scan(&recipient); err != nil || recipient != "bot:bot-1" {
+		t.Fatalf("bot report after a refused Down: recipient %q err %v", recipient, err)
 	}
 	mustExec(t, db, `DELETE FROM reports WHERE id = 'b1'`)
 	downTo(t, db, before)
