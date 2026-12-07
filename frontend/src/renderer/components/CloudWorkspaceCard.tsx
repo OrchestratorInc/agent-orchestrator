@@ -433,7 +433,7 @@ export function CloudWorkspaceCard({
 					</div>
 					{addError ? <div role="alert">
 						<p className={onboardingFieldErrorClass}>{addError.message}</p>
-						{addError.detail ? <p className="whitespace-pre-line text-pretty text-[12px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{addError.detail}</p> : null}
+						{addError.detail ? <p className="whitespace-pre-line text-pretty text-label leading-5 text-muted-foreground [overflow-wrap:anywhere]">{addError.detail}</p> : null}
 					</div> : null}
 					{problemMessage ? <p className={onboardingFieldErrorClass} role="alert">{problemMessage}</p> : null}
 					{badName ? (
@@ -520,32 +520,32 @@ function WorkspaceMemberRow({ member, owner, progress, disabled, onRename, onRem
 				{member.kind === "repository" ? <GitHubIcon className="size-4" /> : <Folder className="size-4" />}
 			</span>
 			<span className="min-w-0 flex-1">
-				<span className="block text-[13px] font-medium text-foreground [overflow-wrap:anywhere]" title={member.kind === "folder" ? member.path : undefined}>{label}</span>
-				{detail ? <span className="block text-pretty text-[12px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{detail}</span> : null}
+				<span className="block text-control font-medium text-foreground [overflow-wrap:anywhere]" title={member.kind === "folder" ? member.path : undefined}>{label}</span>
+				{detail ? <span className="block text-pretty text-label leading-5 text-muted-foreground [overflow-wrap:anywhere]">{detail}</span> : null}
 				{member.kind === "folder" && member.leftOut?.length ? (
-					<span className="block text-pretty text-[12px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{leftOutNotice(t, member.leftOut)}</span>
+					<span className="block text-pretty text-label leading-5 text-muted-foreground [overflow-wrap:anywhere]">{leftOutNotice(t, member.leftOut)}</span>
 				) : null}
 				{progress?.phase === "creating" || progress?.phase === "uploading" ? (
-					<span className="block text-[12px] leading-5 text-muted-foreground" role="status">
+					<span className="block text-label leading-5 text-muted-foreground" role="status">
 						{progress.phase === "creating"
 							? t("cloudWorkspace.creatingRepository", { defaultValue: "Creating repository" })
 							: t("cloudWorkspace.uploading", { defaultValue: "Uploading" })}
 					</span>
 				) : null}
 				{progress?.phase === "failed" && progress.message ? (
-					<span className="block text-pretty text-[12px] leading-5 text-destructive" role="alert">{progress.message}</span>
+					<span className="block text-pretty text-label leading-5 text-destructive" role="alert">{progress.message}</span>
 				) : null}
 				{progress?.phase === "failed" && progress.detail ? (
-					<span className="block whitespace-pre-line text-pretty text-[12px] leading-5 text-muted-foreground">{progress.detail}</span>
+					<span className="block whitespace-pre-line text-pretty text-label leading-5 text-muted-foreground">{progress.detail}</span>
 				) : null}
 				{progress?.phase === "failed" && member.kind === "folder" && member.created && !member.pushed ? (
-					<span className="block text-pretty text-[12px] leading-5 text-muted-foreground [overflow-wrap:anywhere]">{emptyRepositoryNotice(t, member.created, member.path)}</span>
+					<span className="block text-pretty text-label leading-5 text-muted-foreground [overflow-wrap:anywhere]">{emptyRepositoryNotice(t, member.created, member.path)}</span>
 				) : null}
 			</span>
 			{member.kind === "folder" && !member.created ? (
 				<Input
 					aria-label={t("cloudWorkspace.repositoryName", { defaultValue: "Repository name for {{folder}}", folder: label })}
-					className="h-7 w-40 shrink-0 font-mono text-[12px]"
+					className="h-7 w-40 shrink-0 font-mono text-label"
 					value={member.name}
 					maxLength={100}
 					spellCheck={false}
@@ -555,7 +555,7 @@ function WorkspaceMemberRow({ member, owner, progress, disabled, onRename, onRem
 					onChange={(event) => onRename(event.target.value)}
 				/>
 			) : (
-				<span className="hidden shrink-0 font-mono text-[12px] text-muted-foreground sm:inline" title={t("cloudWorkspace.folderHint", { defaultValue: "Its folder in the workspace" })}>
+				<span className="hidden shrink-0 font-mono text-label text-muted-foreground sm:inline" title={t("cloudWorkspace.folderHint", { defaultValue: "Its folder in the workspace" })}>
 					{`${folder}/`}
 				</span>
 			)}

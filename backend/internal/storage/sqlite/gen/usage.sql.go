@@ -515,6 +515,10 @@ SELECT CAST(EXISTS (
     JOIN sessions s ON s.id = ub.session_id
     WHERE (s.is_terminated = 0 OR ub.state = 'finalizing')
       AND (
+          ub.state IN ('discovering', 'active', 'finalizing')
+          OR (ub.state = 'partial' AND ub.last_error_code = 'codex_source_budget_exceeded')
+      )
+      AND (
           ub.harness IN ('kimi', 'qwen')
           OR ub.state = 'discovering'
           OR ub.last_error_code = 'source_discovery_pending'
@@ -568,6 +572,9 @@ SELECT CAST(EXISTS (
 ) AS INTEGER)
 `
 
+// Only bindings that ListUsageDiscoveryBindings would revisit count. A settled
+// binding with a missing transcript is never rediscovered, so counting it kept
+// discovery pending, and retrying, for as long as its session lived.
 func (q *Queries) HasPendingUsageDiscovery(ctx context.Context) (int64, error) {
 	row := q.db.QueryRowContext(ctx, hasPendingUsageDiscovery)
 	var column_1 int64
@@ -1535,14 +1542,14 @@ FROM model_usage_events
 JOIN usage_bindings ON usage_bindings.id = model_usage_events.binding_id
 JOIN sessions ON sessions.id = usage_bindings.session_id
 WHERE model_usage_events.created_at IS NOT NULL
-  AND substr(model_usage_events.created_at, 1, 19) >= CAST(?1 AS TEXT)
-  AND substr(model_usage_events.created_at, 1, 19) < CAST(?2 AS TEXT)
+  AND model_usage_events.created_at >= ?1
+  AND model_usage_events.created_at < ?2
 ORDER BY model_usage_events.id
 `
 
 type ListUsageReportEventsParams struct {
-	SinceUtc string
-	UntilUtc string
+	SinceUtc sql.NullTime
+	UntilUtc sql.NullTime
 }
 
 type ListUsageReportEventsRow struct {

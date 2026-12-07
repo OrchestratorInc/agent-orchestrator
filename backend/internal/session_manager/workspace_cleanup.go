@@ -2,7 +2,6 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,8 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -103,15 +105,15 @@ func (m *Manager) runPreRemoveContext(ctx context.Context, projectID domain.Proj
 	if _, err := os.Stat(workspacePath); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
-		return fmt.Errorf("inspect workspace for cleanup: %w", err)
+		return errors.Errorf("inspect workspace for cleanup: %w", err)
 	}
 	managedRoot, err := filepath.EvalSymlinks(filepath.Join(m.dataDir, "worktrees"))
 	if err != nil {
-		return fmt.Errorf("resolve managed workspace root: %w", err)
+		return errors.Errorf("resolve managed workspace root: %w", err)
 	}
 	physicalPath, err := filepath.EvalSymlinks(workspacePath)
 	if err != nil {
-		return fmt.Errorf("resolve workspace for cleanup: %w", err)
+		return errors.Errorf("resolve workspace for cleanup: %w", err)
 	}
 	rel, err := filepath.Rel(managedRoot, physicalPath)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
@@ -349,7 +351,7 @@ func (m *Manager) ReconcileWorkspaceCleanup(ctx context.Context) error {
 	}
 	ids, err := lister.ListTerminalCleanupCandidates(ctx, m.clock())
 	if err != nil {
-		return fmt.Errorf("list cleanup candidates: %w", err)
+		return errors.Errorf("list cleanup candidates: %w", err)
 	}
 	var errs []error
 	for _, id := range ids {
@@ -357,7 +359,7 @@ func (m *Manager) ReconcileWorkspaceCleanup(ctx context.Context) error {
 			return ctx.Err()
 		}
 		if err := m.reconcileWorkspaceCleanup(ctx, id); err != nil {
-			errs = append(errs, fmt.Errorf("reconcile workspace cleanup %s: %w", id, err))
+			errs = append(errs, errors.Errorf("reconcile workspace cleanup %s: %w", id, err))
 		}
 	}
 	return errors.Join(errs...)
@@ -463,37 +465,37 @@ type terminatedSessionDeleter interface {
 func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanup bool) error {
 	deleter, ok := m.store.(terminatedSessionDeleter)
 	if !ok {
-		return fmt.Errorf("delete %s: session deletion is not supported by this store", id)
+		return errors.Errorf("delete %s: session deletion is not supported by this store", id)
 	}
 	if cleanup {
 		if err := m.cleanupBeforeDelete(ctx, id); err != nil {
-			return fmt.Errorf("delete %s: %w", id, err)
+			return errors.Errorf("delete %s: %w", id, err)
 		}
 	}
 	if err := m.beginAgentOperation(ctx, id, agentOperationKill); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
 			err = ErrOperationInProgress
 		}
-		return fmt.Errorf("delete %s: %w", id, err)
+		return errors.Errorf("delete %s: %w", id, err)
 	}
 	defer m.endAgentOperation(id, agentOperationKill)
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return fmt.Errorf("delete %s: %w", id, err)
+		return errors.Errorf("delete %s: %w", id, err)
 	}
 	if !ok {
-		return fmt.Errorf("delete %s: %w", id, ErrNotFound)
+		return errors.Errorf("delete %s: %w", id, ErrNotFound)
 	}
 	if !rec.IsTerminated {
-		return fmt.Errorf("delete %s: %w", id, ErrSessionNotTerminated)
+		return errors.Errorf("delete %s: %w", id, ErrSessionNotTerminated)
 	}
 	if rec.Metadata.WorkspacePath != "" && !m.workspaceCleanupSettled(ctx, rec) {
-		return fmt.Errorf("delete %s: %w", id, ErrWorkspaceNotReleased)
+		return errors.Errorf("delete %s: %w", id, ErrWorkspaceNotReleased)
 	}
 	if rows, err := m.store.ListSessionWorktrees(ctx, id); err != nil {
-		return fmt.Errorf("delete %s: %w", id, err)
+		return errors.Errorf("delete %s: %w", id, err)
 	} else if len(rows) > 0 && !m.workspaceCleanupSettled(ctx, rec) {
-		return fmt.Errorf("delete %s: %w", id, ErrWorkspaceNotReleased)
+		return errors.Errorf("delete %s: %w", id, ErrWorkspaceNotReleased)
 	}
 	if m.usageFlusher != nil {
 		m.usageFlusher.Flush(ctx)
@@ -504,19 +506,57 @@ func (m *Manager) DeleteSession(ctx context.Context, id domain.SessionID, cleanu
 		// Resolve while the session still has its account binding.
 		forkNative = m.forkNativeSessionFile(ctx, rec)
 	}
+	if rec.Harness == domain.HarnessKimi && rec.Metadata.ImportSource != nil {
+		if agent, ok := m.agents.Agent(rec.Harness); ok {
+			if cleaner, ok := agent.(workspaceCleaner); ok {
+				ref := importedNativeRef(rec.Metadata.ImportSource)
+				if err := cleaner.CleanupWorkspace(ctx, ports.WorkspaceHookConfig{DataDir: m.dataDir,
+					WorkspacePath: rec.Metadata.WorkspacePath, SessionID: string(rec.ID),
+					NativeSessionID: ref.NativeSessionID, ImportConfigDir: ref.ConfigDir}); err != nil {
+					m.logger.Warn("delete: imported Kimi authentication cleanup failed; preserving unverified files", "sessionID", id, "error", err)
+				}
+			}
+		}
+	}
 	deleted, err := deleter.DeleteTerminatedSession(ctx, id)
 	if err != nil {
-		return fmt.Errorf("delete %s: %w", id, err)
+		return errors.Errorf("delete %s: %w", id, err)
 	}
 	if !deleted {
-		return fmt.Errorf("delete %s: %w", id, ErrNotFound)
+		return errors.Errorf("delete %s: %w", id, ErrNotFound)
 	}
 	if isFork {
 		m.cleanupForkLeftovers(rec, forkNative)
 	}
 	m.cleanupSystemPromptDir(id)
 	m.cleanupAttachments(ctx, id)
+	m.cleanupChatHost(ctx, id)
 	return nil
+}
+
+// cleanupChatHost shuts down and removes a deleted session's persistent chat
+// host directory, including its background-task start times. The session record
+// is already gone, so nothing can resume the host or read the file again.
+func (m *Manager) cleanupChatHost(ctx context.Context, id domain.SessionID) {
+	if m.dataDir == "" || id == "" {
+		return
+	}
+	dir := filepath.Join(m.dataDir, "chat-hosts", string(id))
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err := persistenthost.Shutdown(ctx, m.dataDir, string(id)); err != nil {
+		m.logger.Warn("chat host shutdown failed", "sessionID", id, "error", err)
+		// Retain host.json / host.lock while the host may still be running so AO
+		// can still track and stop it; only drop the persisted task records.
+		if rmErr := os.Remove(filepath.Join(dir, "background-tasks.json")); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			m.logger.Warn("background task file cleanup failed", "sessionID", id, "error", rmErr)
+		}
+		return
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		m.logger.Warn("chat host cleanup failed", "sessionID", id, "path", dir, "error", err)
+	}
 }
 
 // cleanupBeforeDelete releases a terminated session's worktree the way Cleanup
@@ -530,7 +570,11 @@ func (m *Manager) cleanupBeforeDelete(ctx context.Context, id domain.SessionID) 
 	if h := runtimeHandle(rec.Metadata); h.ID != "" {
 		_ = m.runtime.Destroy(ctx, h) // best effort; usually already gone
 	}
-	if _, refusal := m.cleanupWorkspaceUnderGate(ctx, rec, workspaceInfo(rec)); refusal.refused() {
+	// The session is going away, so nothing will restore its agent's
+	// conversation; that state no longer keeps the workspace.
+	info := workspaceInfo(rec)
+	info.ReleaseAgentState = true
+	if _, refusal := m.cleanupWorkspaceUnderGate(ctx, rec, info); refusal.refused() {
 		return &CleanupRefusedError{Code: refusal.code, Reason: refusal.reason}
 	}
 	return nil

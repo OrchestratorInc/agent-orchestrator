@@ -4,8 +4,10 @@ import { isMacPlatform } from "../../lib/platform";
 import { cn } from "../../lib/utils";
 import { useKeybindingsStore } from "../../stores/keybindings-store";
 
+// The first tooltip waits long enough to skip a passing pointer; moving to a
+// neighbour within skipDelayDuration (Radix default 300ms) then opens at once.
 function TooltipProvider({
-	delayDuration = 400,
+	delayDuration = 300,
 	disableHoverableContent = true,
 	...props
 }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
@@ -42,15 +44,18 @@ function TooltipContent({
 	children,
 	hideArrow = false,
 	shortcut,
+	container,
 	...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content> & {
 	hideArrow?: boolean;
+	/** Where the tooltip portals to; `document.body` by default. A fullscreen element hides everything outside itself. */
+	container?: HTMLElement | null;
 	/** Command whose keybinding is shown beside the label as muted glyphs (⌘ K), like the Cmd+K palette. */
 	shortcut?: AppShortcutId;
 }) {
 	const keys = useShortcutKeys(shortcut);
 	return (
-		<TooltipPrimitive.Portal>
+		<TooltipPrimitive.Portal container={container}>
 			<TooltipPrimitive.Content
 				data-slot="tooltip-content"
 				sideOffset={sideOffset}

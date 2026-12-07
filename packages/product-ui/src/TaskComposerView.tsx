@@ -344,7 +344,7 @@ export function TaskComposerView({
 												<span className="truncate font-semibold leading-tight" title={attachment.name}>
 													{attachment.name}
 												</span>
-												<span className="text-[10px] text-muted-foreground leading-normal mt-0.5 truncate">
+												<span className="text-micro text-muted-foreground leading-normal mt-0.5 truncate">
 													File
 												</span>
 											</div>
@@ -458,6 +458,7 @@ export function TaskComposerView({
 
 				<button
 					type="submit"
+					data-telemetry-id="task.start"
 					disabled={submission.isSubmitting || !canSubmit}
 					className="inline-flex h-(--size-composer-toolbar-height) shrink-0 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:pointer-events-none disabled:opacity-50"
 				>

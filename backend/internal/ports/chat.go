@@ -34,12 +34,20 @@ var (
 	// ErrChatDriverIncompatible means the installed provider speaks a protocol
 	// version AO does not support.
 	ErrChatDriverIncompatible = errors.New("chat driver incompatible")
+	// ErrChatSandboxUnavailable means the provider is installed and speaks the
+	// protocol, but its sandbox cannot start on this host. Reviewers run
+	// read-only with approvals disabled, so the sandbox is their only route to
+	// read the checkout and submit a result; launching one anyway would spend a
+	// model turn on commands that can never run.
+	ErrChatSandboxUnavailable = errors.New("chat sandbox unavailable")
 	// ErrChatAuthRequired means the provider is installed but not authenticated.
 	ErrChatAuthRequired = errors.New("chat driver requires authentication")
 	// ErrChatResumeFailed means a stored provider conversation could not be
 	// resumed. Callers must surface a recovery choice, never silently start a
 	// new provider conversation.
 	ErrChatResumeFailed = errors.New("chat conversation resume failed")
+	// ErrChatUsageLimited means a usage limit refused resuming the conversation.
+	ErrChatUsageLimited = errors.New("the agent's account is at its usage limit")
 	// ErrChatRecoveryInconclusive means a detached provider host may still own
 	// live work, but this daemon could not safely attach to it. Startup recovery
 	// must preserve the durable session and worktree rather than treating the
@@ -78,6 +86,10 @@ var (
 	// no enforced mapping in this provider. Drivers must return it instead of
 	// silently running with a different permission policy.
 	ErrChatPermissionModeUnsupported = errors.New("chat permission mode is unsupported")
+	// ErrMCPSignInUnsupported reports a provider that cannot sign in to its own tool servers.
+	ErrMCPSignInUnsupported = errors.New("chat driver cannot sign in to MCP servers")
+	// ErrMCPToggleUnsupported reports a provider that cannot turn its own tool servers on or off.
+	ErrMCPToggleUnsupported = errors.New("chat driver cannot turn MCP servers on or off")
 	// ErrChatHistoryUnsettled means the native conversation history is not safe
 	// to project as complete. Only a ChatHistoryRefresher promises that another
 	// provider observation may make progress; rereading a snapshot need not.
@@ -227,6 +239,10 @@ const (
 	// without restarting the conversation. Named so a client can gate the control
 	// rather than offering it and reading the refusal.
 	ChatCapabilityMCPReload ChatCapability = "mcp_reload"
+	// ChatCapabilityMCPSignIn means the provider can sign in to one of its own tool servers.
+	ChatCapabilityMCPSignIn ChatCapability = "mcp_sign_in"
+	// ChatCapabilityMCPToggle means the provider can turn one of its own tool servers on or off.
+	ChatCapabilityMCPToggle ChatCapability = "mcp_toggle"
 	// ChatCapabilityImages means the provider accepts native image content in a
 	// prompt. AO may still stage a worktree copy for durable/local context, but it
 	// must not reduce an image to a path when this capability is available.
@@ -302,6 +318,14 @@ var PermissionModesStrictestFirst = []PermissionMode{
 	PermissionModeDefault, PermissionModeAcceptEdits, PermissionModeAuto, PermissionModeBypassPermissions,
 }
 
+// SkillsOf returns the session whose shared skills a provider gets.
+func SkillsOf(sessionID, skillSessionID domain.SessionID) domain.SessionID {
+	if skillSessionID != "" {
+		return skillSessionID
+	}
+	return sessionID
+}
+
 // ChatStartConfig is what a driver needs to open a new provider conversation.
 type ChatStartConfig struct {
 	SessionID domain.SessionID
@@ -356,6 +380,10 @@ type ChatStartConfig struct {
 	// access alongside WorkspacePath. Workspace projects use this for child repo
 	// worktrees; it is not a replacement for AO's worktree ownership.
 	AdditionalDirectories []string
+	// SkillSessionID is the session whose shared skills the provider gets, when
+	// that is not SessionID: a side conversation runs in a provider host of its
+	// own but uses its session's skills. Empty means SessionID.
+	SkillSessionID domain.SessionID
 	// MCPServers are client-supplied tool servers for this provider conversation.
 	// User/provider configuration still loads normally; these are additive.
 	MCPServers []ChatMCPServerConfig
@@ -396,7 +424,9 @@ type ChatResumeConfig struct {
 	// approximate branch must never inherit the parent's opaque-id scope.
 	ProviderScopeID       string
 	AdditionalDirectories []string
-	MCPServers            []ChatMCPServerConfig
+	// See ChatStartConfig.SkillSessionID.
+	SkillSessionID domain.SessionID
+	MCPServers     []ChatMCPServerConfig
 }
 
 // ChatMCPServerConfig is the provider-neutral session-setup shape for a tool
@@ -411,6 +441,7 @@ type ChatMCPServerConfig struct {
 	Env     map[string]string
 	URL     string
 	Headers map[string]string
+	Relay   *ChatMCPServerConfig
 }
 
 // ChatInternalReplayResourceURI is reserved for AO's reconstructed edit context.
@@ -515,6 +546,7 @@ type MessageDeliveryOptions struct {
 	InteractionAt time.Time
 	// SenderSessionID is cooperative local identity, resolved from stored metadata.
 	SenderSessionID string
+	SenderName      string
 	AuthoredByUser  bool
 }
 
@@ -572,6 +604,15 @@ type ChatModel struct {
 // Optional: a driver without it simply offers no choice, and the UI shows none.
 type ChatModelLister interface {
 	ListModels(ctx context.Context) ([]ChatModel, error)
+}
+
+// ChatModelVariantResolver is implemented by conversations whose model option
+// lists base models with the reasoning level in a separate option, so a model
+// id that folds the level in (gemini-3.8-flash-low) runs as its base model plus
+// that level. ModelVariantBase reports the offered base model such an id runs
+// as. Optional: without it, a model id runs only as itself.
+type ChatModelVariantResolver interface {
+	ModelVariantBase(model string) (base string, ok bool)
 }
 
 // ChatConfigOptionType is the interaction an advertised provider setting needs.
@@ -848,6 +889,16 @@ type (
 	ChatMCPReloader interface {
 		ReloadMCPServers(ctx context.Context) (ChatMCPReloadResult, error)
 	}
+	// ChatMCPSigner starts the provider's own sign-in for one of its tool servers
+	// and returns the page the user opens.
+	ChatMCPSigner interface {
+		SignInMCPServer(ctx context.Context, name string) (string, error)
+	}
+	// ChatMCPToggler turns one of the provider's own tool servers on or off the
+	// way the provider's own settings do.
+	ChatMCPToggler interface {
+		SetMCPServerEnabled(ctx context.Context, name string, enabled bool) error
+	}
 )
 
 // ChatTurnRef identifies a turn the provider accepted.
@@ -1002,6 +1053,12 @@ const (
 	ChatEventTurnDiff ChatEventKind = "turn.diff"
 	// ChatEventCompacted reports that the provider summarized earlier history to
 	// reclaim context. It is a fact about the conversation, not a turn.
+	//
+	// ActivityStatus carries where the compaction is: running while the provider
+	// summarizes, failed (Summary holds the provider's reason) when it gave up,
+	// and empty or completed once the history was replaced. A driver that can see
+	// a compaction start reports it running and then settles the same
+	// ProviderItemID, so the timeline shows one row that changes in place.
 	ChatEventCompacted ChatEventKind = "thread.compacted"
 	// ChatEventUsage is a token accounting update for the conversation.
 	ChatEventUsage ChatEventKind = "usage"
@@ -1200,6 +1257,26 @@ type ChatInstallChecker interface {
 // some AO permission modes, so a caller can pick one it accepts before starting.
 type ChatPermissionModeChecker interface {
 	SupportsPermissionMode(mode PermissionMode) bool
+}
+
+// ChatSandboxProbeConfig is the posture a sandbox probe must reproduce. It
+// carries no model, prompt, or credentials: the probe only proves that a
+// command can start inside the provider's sandbox from this checkout.
+type ChatSandboxProbeConfig struct {
+	// WorkspacePath is the checkout the reviewer will run in.
+	WorkspacePath string
+}
+
+// ChatSandboxProber is implemented by a driver that can prove its sandbox
+// starts before AO commits to a review. It is deliberately separate from
+// ChatDriver: most Chat flows can fall back to a different posture, while a
+// reviewer cannot.
+type ChatSandboxProber interface {
+	// ProbeSandbox runs a no-op command in the provider's read-only sandbox.
+	// It returns ErrChatSandboxUnavailable (wrapped with the provider's own
+	// error) when the sandbox cannot start, and nil when the provider does not
+	// support the probe so callers keep their previous behaviour.
+	ProbeSandbox(ctx context.Context, cfg ChatSandboxProbeConfig) error
 }
 
 // ChatDriver opens conversations for one harness.

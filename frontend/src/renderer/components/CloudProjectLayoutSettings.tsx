@@ -478,7 +478,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 				<span className="min-w-0 truncate font-mono text-sm text-settings-label" title={pending.folder}>{folderLabel(pending.folder)}</span>
 				<Input
 					aria-label={t("cloudWorkspace.repositoryName", { defaultValue: "Repository name for {{folder}}", folder: pending.folder })}
-					className="h-7 w-48 font-mono text-[12px]"
+					className="h-7 w-48 font-mono text-label"
 					value={madeForPending ? madeForPending.repository.name : pending.name}
 					maxLength={100}
 					spellCheck={false}

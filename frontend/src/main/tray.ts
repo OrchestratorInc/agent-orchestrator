@@ -80,8 +80,9 @@ export function createTrayController(options: TrayControllerOptions): TrayContro
 
 	const sessionItem = (entry: TraySessionEntry): MenuItemConstructorOptions => {
 		const title = entry.title || t("tray.untitledSession");
+		const label = entry.projectName ? `${title}  ·  ${entry.projectName}` : title;
 		return {
-			label: entry.projectName ? `${title}  ·  ${entry.projectName}` : title,
+			label: label.replaceAll("&", "&&"),
 			click: () => options.openSession({ projectId: entry.projectId, sessionId: entry.sessionId }),
 		};
 	};

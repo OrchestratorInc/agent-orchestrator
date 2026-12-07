@@ -49,7 +49,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => {
 	const record = (name: string) => (...args: unknown[]) => ({ modifier: name, args });
 	return {
 		...Object.fromEntries([
-			"accessibilityIdentifier", "accessibilityLabel", "aspectRatio", "backgroundOverlay", "buttonStyle", "clipShape", "contentShape", "controlSize", "disabled", "font",
+			"accessibilityIdentifier", "accessibilityLabel", "aspectRatio", "backgroundOverlay", "buttonStyle", "clipShape", "contentShape", "controlSize", "disabled", "dynamicTypeSize", "font",
 			"foregroundStyle", "frame", "glassEffect", "labelStyle", "layoutPriority", "lineLimit", "menuOrder", "opacity", "padding", "resizable", "tint", "truncationMode",
 		].map((name) => [name, record(name)])),
 		shapes: { rectangle: () => ({ shape: "rectangle" }) },
@@ -61,7 +61,7 @@ vi.mock("./spawn-composer", async () => {
 	// The shared shell is tested on its own; here it only holds the settings.
 	return { SpawnComposer: ({ settings, ...props }: { settings?: React.ReactNode }) => React.createElement("SpawnComposer", props, settings) };
 });
-import { SpawnComposerControls } from "./spawn-composer-controls.ios";
+import { HarnessImage, SpawnComposerControls } from "./spawn-composer-controls.ios";
 import { rootTouchStart } from "./touchOutside";
 import { touchTarget } from "./tokens";
 
@@ -107,6 +107,9 @@ const baseProps = (overrides: Partial<Props> = {}): Props => ({
 
 async function render(props: Props) {
 	await act(async () => { renderer = create(<SpawnComposerControls {...props} />); });
+	// The composer lays out as on a phone: the effort slider floats that high.
+	const composer = renderer!.root.findAll((node) => typeof node.type === "string" && typeof node.props.onLayout === "function")[0];
+	await act(async () => composer.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 120 } } }));
 	return renderer!.root;
 }
 
@@ -118,6 +121,30 @@ const identified = (root: ReactTestInstance, id: string) =>
 	root.findAll((node) => hostType(node) !== "" && modifiers(node).some((entry) => entry.modifier === "accessibilityIdentifier" && entry.args[0] === id))[0];
 const choices = (menu: ReactTestInstance) => menu.findAll((node) => hostType(node) === "Toggle");
 const choiceLabel = (choice: ReactTestInstance): string => choice.props.label ?? choice.findByType("Label" as never).props.title;
+
+describe("iOS harness mark", () => {
+	const drawn = async (harness: string) => {
+		await act(async () => { renderer = create(<HarnessImage harness={harness} />); });
+		const image = renderer!.root.findByType("Image" as never);
+		return { assetName: image.props.assetName, systemName: image.props.systemName };
+	};
+
+	it("draws a mark the binary's catalog has by name", async () => {
+		expect(await drawn("codex")).toEqual({ assetName: "HarnessLogo-codex", systemName: undefined });
+	});
+
+	// A harness added after the latest store build has no image set in the
+	// binary yet; asking the catalog for it would draw an empty slot.
+	it("draws the terminal symbol for a harness whose image set the binary may lack", async () => {
+		expect(await drawn("some-new-agent")).toEqual({ assetName: undefined, systemName: "terminal" });
+	});
+
+	// Marks added since 2.4.0 (gemini, mastra-code) ship with the 2.5.0 binary.
+	it("draws the marks the 2.5.0 build added by name", async () => {
+		expect(await drawn("gemini")).toEqual({ assetName: "HarnessLogo-gemini", systemName: undefined });
+		expect(await drawn("mastra-code")).toEqual({ assetName: "HarnessLogo-mastra-code", systemName: undefined });
+	});
+});
 
 describe("iOS spawn selectors", () => {
 	// Each machine with its glyph, as each project has its folder.
@@ -278,5 +305,14 @@ describe("iOS spawn selectors", () => {
 			for (const text of face!.root.findAll((node) => hostType(node) === "Text")) expect(modifier(text, "font")?.args[0]).not.toHaveProperty("size");
 			await act(async () => face!.unmount());
 		}
+	});
+
+	it("stops the controls row's text at the first accessibility size, where the capsule still holds it", async () => {
+		const root = await render(baseProps());
+		const row = root.findAll((node) => hostType(node) === "HStack" && node.findAll((child) => child.props.modifiers?.some?.((m: Modifier) => m.args?.[0] === "spawn-harness")).length > 0)[0];
+		expect(modifier(row, "dynamicTypeSize")?.args).toEqual([{ max: "accessibility1" }]);
+		// The machine and project rows above keep the reader's full setting.
+		const selector = root.findAll((node) => hostType(node) === "VStack")[0];
+		expect(selector.findAll((node) => modifier(node, "dynamicTypeSize") !== undefined)).toHaveLength(0);
 	});
 });

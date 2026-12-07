@@ -209,6 +209,25 @@ describe("WorkspaceReviewPane", () => {
 		await waitFor(() => expect(scrollToMock).toHaveBeenCalledTimes(2));
 	});
 
+	it("gives the sticky file header a solid fill that a translucent window cannot clear", async () => {
+		const data = workspace([{ path: "src/App.tsx", status: "modified", additions: 1, deletions: 1, size: 20, binary: false, fileFingerprint: "file-1" }]);
+		const target = reviewTarget(data);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const { container } = render(
+			<QueryClientProvider client={queryClient}>
+				<TooltipProvider>
+					<WorkspaceReviewPane annotation={annotation()} target={target} filter="" onBrowseAll={vi.fn()} sessionId="sess-1" split={false} />
+				</TooltipProvider>
+			</QueryClientProvider>,
+		);
+		await screen.findByTestId("review-patch");
+		const header = container.querySelector(`[data-review-item-id="${target.key}:src/App.tsx"]`);
+		// bg-background resolves to transparent in a translucent dark window, so
+		// the rows scrolling under the sticky header would show through it.
+		expect(header).toHaveClass("bg-[var(--solid-bg-primary,var(--color-bg-primary))]");
+		expect(header).not.toHaveClass("bg-background");
+	});
+
 	it("shows an empty review as an icon, its message and the way to the file tree", async () => {
 		const onBrowseAll = vi.fn();
 		const data = workspace([]);

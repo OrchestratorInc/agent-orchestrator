@@ -5,7 +5,7 @@ import type { ConversationItem, ConversationSnapshot, ConversationTurn } from ".
 const { getMock, baseUrlMock } = vi.hoisted(() => ({ getMock: vi.fn(), baseUrlMock: vi.fn() }));
 vi.mock("../lib/host-clients", () => ({ baseUrlForHost: baseUrlMock, clientForSessionHost: () => ({ GET: getMock }) }));
 
-import { conversationQueryKey, mergeRemoteConversationTail, refreshRemoteConversation, remoteConversationFloor } from "./useConversation";
+import { conversationQueryKey, forgetRemoteConversationRereads, mergeRemoteConversationTail, refreshRemoteConversation, remoteConversationFloor } from "./useConversation";
 
 const turn = (id: string, state: ConversationTurn["state"], extra: Partial<ConversationTurn> = {}): ConversationTurn =>
 	({ id, state, requestedAt: `2026-11-03T00:00:0${id.slice(-1)}Z`, ...extra });
@@ -59,15 +59,26 @@ describe("remote conversation tail", () => {
 		expect(merged).toMatchObject({ oldestSequence: 1, hasMoreBefore: true, latestSequence: 7 });
 	});
 
-	it("refuses a tail when a turn changed, history was taken back, the branch moved or rows are missing", () => {
-		const settled = page([turn("t2", "completed")], [message("m2", "t2", 4)]);
-		expect(mergeRemoteConversationTail(prior, settled, 3)).toBeUndefined();
-		const started = page([turn("t2", "running"), turn("t3", "queued")], [message("m2", "t2", 4)]);
-		expect(mergeRemoteConversationTail(prior, started, 3)).toBeUndefined();
-		const undone = page([turn("t2", "running", { rolledBack: true })], []);
+	it("merges a tail when a turn above the floor settles or a new turn starts", () => {
+		const settled = page([turn("t2", "completed")], [message("m2", "t2", 4), tool("a2", "t2", 5, "completed"), message("r2", "t2", 6, "done")], { controller: { state: "ready" }, oldestSequence: 4 });
+		const mergedSettled = mergeRemoteConversationTail(prior, settled, 3)!;
+		expect(mergedSettled.controller.state).toBe("ready");
+		expect(mergedSettled.turns.map((entry) => `${entry.id}:${entry.state}`)).toEqual(["t1:completed", "t2:completed"]);
+		expect(mergedSettled.items.find((item) => item.id === "r2")).toMatchObject({ text: "done" });
+
+		const started = page([turn("t2", "completed"), turn("t3", "queued")], [message("m2", "t2", 4), message("r2", "t2", 6, "done"), message("m3", "t3", 7)], { oldestSequence: 4 });
+		const mergedStarted = mergeRemoteConversationTail(prior, started, 3)!;
+		expect(mergedStarted.turns.map((entry) => `${entry.id}:${entry.state}`)).toEqual(["t1:completed", "t2:completed", "t3:queued"]);
+		expect(mergedStarted.items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "r2", "m3"]);
+	});
+
+	it("refuses a tail when history was taken back, a kept turn changed, the branch moved or rows are missing", () => {
+		const keptChanged = page([turn("t1", "failed"), turn("t2", "running")], [message("m2", "t2", 4), message("r2", "t2", 6)]);
+		expect(mergeRemoteConversationTail(prior, keptChanged, 3)).toBeUndefined();
+		const undone = page([turn("t2", "running", { rolledBack: true })], [], { latestSequence: 6 });
 		expect(mergeRemoteConversationTail(prior, undone, 3)).toBeUndefined();
-		expect(mergeRemoteConversationTail(prior, page([turn("t2", "running")], [], { activeBranchId: "b2" }), 3)).toBeUndefined();
-		expect(mergeRemoteConversationTail(prior, page([turn("t2", "running")], [], { hasMoreBefore: true }), 3)).toBeUndefined();
+		expect(mergeRemoteConversationTail(prior, page([turn("t2", "running")], [], { activeBranchId: "b2", latestSequence: 6 }), 3)).toBeUndefined();
+		expect(mergeRemoteConversationTail(prior, page([turn("t2", "running")], [], { hasMoreBefore: true, latestSequence: 6 }), 3)).toBeUndefined();
 	});
 
 	it("refuses a tail that brings a new copy of a list kept across turns", () => {
@@ -133,7 +144,7 @@ describe("refreshRemoteConversation", () => {
 
 	it("reads the whole live page when the tail cannot be merged", async () => {
 		getMock
-			.mockResolvedValueOnce(wire({ afterSequence: 3, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }))
+			.mockResolvedValueOnce(wire({ afterSequence: 3, hasMoreBefore: true, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }))
 			.mockResolvedValueOnce(wire({ oldestSequence: 4, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledTimes(2);
@@ -159,9 +170,124 @@ describe("refreshRemoteConversation", () => {
 		expect(data.pages[0].items.map((item) => item.id)).toEqual(["m1", "a1", "r1", "m2", "a2", "r2", "n1", "n2"]);
 	});
 
+	// A daemon's startup repair settles running rows stranded on finished turns,
+	// which sit in history: an older page the refresh does not reread.
+	it("rereads a row an older page still holds as running, and patches it once it settled", async () => {
+		const history = page([turn("t0", "failed")], [message("m0", "t0", 1), tool("n0", "t0", 2, "running")]);
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [prior, history], pageParams: [undefined, 1] });
+		const settledRow = { id: "n0", turnId: "t0", sequence: 2, revision: 2, activityKind: "command", status: "failed", summary: "n0", createdAt: "" };
+		getMock
+			.mockResolvedValueOnce(wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4)] }))
+			.mockResolvedValueOnce(wire({ oldestSequence: 2, latestSequence: 2, turns: [wireTurn("t0", "failed")], activities: [settledRow] }));
+		await refreshRemoteConversation(client, "s1", "box");
+		expect(getMock).toHaveBeenCalledTimes(2);
+		expect(getMock.mock.calls[1][1].params.query).toEqual({ beforeSequence: 3, afterSequence: 1, limit: 1, outputLimit: 512 });
+		const data = client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!;
+		expect(data.pages[1].items.find((item) => item.id === "n0")).toMatchObject({ status: "failed", revision: 2 });
+	});
+
+	it("does not put back an older revision another refresh replaced while the row was read", async () => {
+		const history = page([turn("t0", "failed")], [message("m0", "t0", 1), tool("n0", "t0", 2, "running")]);
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [prior, history], pageParams: [undefined, 1] });
+		const staleRead = { id: "n0", turnId: "t0", sequence: 2, revision: 2, activityKind: "command", status: "running", summary: "n0", createdAt: "" };
+		getMock
+			.mockResolvedValueOnce(wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4)] }))
+			.mockImplementationOnce(async () => {
+				// An overlapping refresh commits revision 3 before this read answers with 2.
+				client.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && {
+					...current,
+					pages: current.pages.map((entry, index) => index === 0 ? entry : { ...entry, items: entry.items.map((item) => item.id === "n0" ? { ...item, status: "failed", revision: 3 } as ConversationItem : item) }),
+				});
+				return wire({ oldestSequence: 2, latestSequence: 2, turns: [wireTurn("t0", "failed")], activities: [staleRead] });
+			});
+		await refreshRemoteConversation(client, "s1", "box");
+		const data = client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!;
+		expect(data.pages[1].items.find((item) => item.id === "n0")).toMatchObject({ status: "failed", revision: 3 });
+	});
+
+	it("leaves an older page's running row alone while the host still reports it running", async () => {
+		const history = page([turn("t0", "running")], [message("m0", "t0", 1), tool("n0", "t0", 2, "running")]);
+		client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [prior, history], pageParams: [undefined, 1] });
+		const sameRow = { id: "n0", turnId: "t0", sequence: 2, revision: 1, activityKind: "command", status: "running", summary: "n0", createdAt: "" };
+		getMock
+			.mockResolvedValueOnce(wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4)] }))
+			.mockResolvedValueOnce(wire({ oldestSequence: 2, latestSequence: 2, turns: [wireTurn("t0", "running")], activities: [sameRow] }));
+		await refreshRemoteConversation(client, "s1", "box");
+		const data = client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!;
+		expect(getMock).toHaveBeenCalledTimes(2);
+		expect(data.pages[1]).toEqual(history);
+	});
+
+	// A new live page that no longer reaches a running row still carries it, but
+	// did not cover it, so its settled status has to be read on its own.
+	it("rereads a running row that slid out of a new live page", async () => {
+		const newest = { hasMoreBefore: true, oldestSequence: 7, latestSequence: 8, turns: [wireTurn("t3", "completed")], messages: [wireMessage("n1", "t3", 7), wireMessage("n2", "t3", 8)] };
+		const settledRow = { id: "a2", turnId: "t2", sequence: 5, revision: 2, activityKind: "command", status: "completed", summary: "a2", createdAt: "" };
+		getMock
+			.mockResolvedValueOnce(wire({ afterSequence: 3, ...newest }))
+			.mockResolvedValueOnce(wire(newest))
+			.mockResolvedValueOnce(wire({ oldestSequence: 5, latestSequence: 5, turns: [wireTurn("t2", "completed")], activities: [settledRow] }));
+		await refreshRemoteConversation(client, "s1", "box");
+		expect(getMock).toHaveBeenCalledTimes(3);
+		expect(getMock.mock.calls[2][1].params.query).toEqual({ beforeSequence: 6, afterSequence: 4, limit: 1, outputLimit: 512 });
+		const live = client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!.pages[0];
+		expect(live.items.find((item) => item.id === "a2")).toMatchObject({ status: "completed", revision: 2 });
+		// The rows the new page brought are left as it returned them.
+		expect(live.items.filter((item) => item.sequence >= 7).map((item) => item.id)).toEqual(["n1", "n2"]);
+	});
+
+	// A row the host keeps running (an older daemon, an AO action, an old pending
+	// approval) must not cost a request on every refresh of a streaming turn.
+	describe("a row the host still reports unchanged", () => {
+		const runningRow = { id: "n0", turnId: "t0", sequence: 2, revision: 1, activityKind: "command", status: "running", summary: "n0", createdAt: "" };
+		const tail = (controller = "busy") => wire({ controller, afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4)] });
+		const reread = () => wire({ oldestSequence: 2, latestSequence: 2, turns: [wireTurn("t0", "running")], activities: [runningRow] });
+		const rereads = () => getMock.mock.calls.filter((call) => call[1].params.query.limit === 1).length;
+		beforeEach(async () => {
+			const history = page([turn("t0", "running")], [message("m0", "t0", 1), tool("n0", "t0", 2, "running")]);
+			client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [prior, history], pageParams: [undefined, 1] });
+			getMock.mockResolvedValueOnce(tail()).mockResolvedValueOnce(reread());
+			await refreshRemoteConversation(client, "s1", "box");
+			expect(rereads()).toBe(1);
+		});
+
+		it("is not reread by the next refresh", async () => {
+			getMock.mockResolvedValueOnce(tail());
+			await refreshRemoteConversation(client, "s1", "box");
+			expect(getMock).toHaveBeenCalledTimes(3);
+			expect(rereads()).toBe(1);
+		});
+
+		it("is reread once the chat reopens or its host's stream reconnects", async () => {
+			forgetRemoteConversationRereads(client, "box");
+			getMock.mockResolvedValueOnce(tail()).mockResolvedValueOnce(reread());
+			await refreshRemoteConversation(client, "s1", "box");
+			expect(rereads()).toBe(2);
+		});
+
+		// A daemon settles stranded rows when the chat's controller starts.
+		it("is reread when the chat's controller state changes", async () => {
+			getMock.mockResolvedValueOnce(tail("ready")).mockResolvedValueOnce(reread());
+			await refreshRemoteConversation(client, "s1", "box");
+			expect(rereads()).toBe(2);
+		});
+	});
+
 	it("uses the answer of a daemon that ignores afterSequence as the live page", async () => {
 		getMock.mockResolvedValueOnce(wire({ oldestSequence: 4, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
 		await refreshRemoteConversation(client, "s1", "box");
 		expect(getMock).toHaveBeenCalledOnce();
+	});
+
+	it("skips applying a fallback page if the cached branch changed while the read was in flight", async () => {
+		const branchB = page([turn("t9", "completed")], [message("mb", "t9", 1)], { activeBranchId: "b2" });
+		getMock
+			.mockResolvedValueOnce(wire({ afterSequence: 3, hasMoreBefore: true, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }))
+			.mockImplementationOnce(async () => {
+				client.setQueryData<InfiniteData<ConversationSnapshot>>(key, { pages: [branchB], pageParams: [undefined] });
+				return wire({ activeBranchId: "b1", oldestSequence: 1, latestSequence: 6, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] });
+			});
+		await refreshRemoteConversation(client, "s1", "box");
+		expect(client.getQueryData<InfiniteData<ConversationSnapshot>>(key)!.pages[0].activeBranchId).toBe("b2");
 	});
 });

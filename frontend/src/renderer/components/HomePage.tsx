@@ -2,15 +2,14 @@ import type { ProjectSource } from "@aoagents/product-ui";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, Cloud, Folder, Folders, FolderOpen, GitFork, MessageSquarePlus, Star } from "@/components/app-icons";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useCloudGate } from "../hooks/useCloudGate";
-import { useMigrationOffer } from "../hooks/useMigrationOffer";
 import { useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
 import { useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
-import { firstRunPromptVariant, type FirstRunPromptAction, type FirstRunPromptVariant } from "../lib/experiments";
-import { captureRendererEvent } from "../lib/telemetry";
 import { formatTimeCompact } from "../lib/format-time";
+import { takeEarlierLaunchQuitIntroChat, useIntroChat } from "../lib/intro-chat";
+import { reportOnboardingStep } from "../lib/onboarding-telemetry";
 import { getProjectLastOpenedAt } from "../lib/project-history";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
@@ -24,12 +23,15 @@ import {
 } from "../types/workspace";
 import { CreateProjectFlow } from "./CreateProjectFlow";
 import { DaemonStartupLoader } from "./DaemonStartupLoader";
+import { IntroChat } from "./onboarding/IntroChat";
+import { openAddProjectForFunnel } from "./onboarding/FirstTaskFunnel";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { dragStyle } from "./PageTopbar";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { useEdgeFadeRef } from "../hooks/useEdgeFade";
+import { ReengageNudge } from "./nudges/Nudges";
 
 /**
  * Home landing layout contracts (do not regress without explicit design sign-off):
@@ -37,7 +39,7 @@ import { useEdgeFadeRef } from "../hooks/useEdgeFade";
  * - "Star us" is a quiet text link with dashed underline on hover — NOT a
  *   filled button / accent pill / bordered card.
  * - Primary actions are always a 2×2 grid. The fourth cell is the
- *   standalone-agent action, or Clone to the cloud when Developer Mode and
+ *   standalone-agent action, or New cloud project when Developer Mode and
  *   Cloud are both enabled (standalone stays reachable from the sidebar's
  *   Scratchpad "+"). Never add a fifth row. Connect Mobile is settings-only.
  * - Recent rows use shared {@link NavRowHighlight} (same as sidebar), not a
@@ -142,12 +144,14 @@ function HomeActionCard({
 }
 
 export function HomePage() {
+	// The chat-first onboarding's chat takes Home's place until it ends.
+	const introChat = useIntroChat();
 	return (
 		<div className="relative flex h-full min-h-0 flex-col">
 			{/* The welcome page has no header. On macOS an invisible strip keeps
 			    the top edge draggable without moving the content. */}
 			{dragStyle ? <div aria-hidden="true" className="absolute inset-x-0 top-0 z-chrome h-toolbar" style={dragStyle} /> : null}
-			<HomePageContent />
+			{introChat.open ? <IntroChat /> : <HomePageContent />}
 		</div>
 	);
 }
@@ -162,23 +166,8 @@ function HomePageContent() {
 	const { blocked: requirementsBlocked } = useSystemRequirementsGate();
 	const { cloudEnabled } = useCloudGate();
 	const workspaceQuery = useWorkspaceQuery();
-	const migrationOffer = useMigrationOffer();
 	const [sourceSignal, setSourceSignal] = useState<{ source: ProjectSource | "cloud"; nonce: number } | null>(null);
-	const [firstRunStatus, setFirstRunStatus] = useState<"loading" | "pending" | "seen">("loading");
-	const [firstRunPromptOpen, setFirstRunPromptOpen] = useState(false);
-	// True once we know whether this launch shows the prompt, so the agent-updates notice only waits for that decision.
-	const [firstRunDecided, setFirstRunDecided] = useState(false);
-	const firstRunOfferedThisMount = useRef(false);
-	const firstRunVariant = useRef<FirstRunPromptVariant | null>(null);
-	const firstRunActionRecorded = useRef(false);
 	const projects = workspaceQuery.data ?? [];
-	useEffect(() => {
-		let mounted = true;
-		void aoBridge.appState.getFirstRunProjectPrompt()
-			.then((status) => { if (mounted) setFirstRunStatus(status); })
-			.catch(() => { if (mounted) setFirstRunStatus("seen"); });
-		return () => { mounted = false; };
-	}, []);
 	const recentProjects = useMemo(
 		() =>
 			sortProjectsByActivity(projects.filter((project) => project.kind !== STANDALONE_PROJECT_KIND && !project.standaloneAgent)).slice(
@@ -196,60 +185,13 @@ function HomePageContent() {
 			workspaceStartupState === "loading" ||
 			(!workspaceQuery.isSuccess && !workspaceQuery.isError) ||
 			requirementsBlocked);
+	// The launch after one that quit mid-chat: the chat is shown once, so Home
+	// opens with Add Project, as for control.
 	useEffect(() => {
-		if (showStartup || !workspaceQuery.isSuccess || firstRunStatus !== "pending") return;
-		if (!usesPreviewWorkspaceData && migrationOffer.isPending) return;
-		if (projects.length > 0 || migrationOffer.data?.show) {
-			setFirstRunDecided(true);
-			void aoBridge.appState.markFirstRunProjectPromptSeen().then(() => setFirstRunStatus("seen")).catch(() => undefined);
-			return;
-		}
-		if (firstRunOfferedThisMount.current) return;
-		let cancelled = false;
-		void aoBridge.appState.getExperimentCohort().catch(() => null).then((cohort) => {
-			if (cancelled) return;
-			const variant = firstRunPromptVariant(cohort);
-			firstRunOfferedThisMount.current = true;
-			firstRunVariant.current = variant;
-			setFirstRunDecided(true);
-			void aoBridge.appState.claimFirstRunExperimentExposure().then((claimed) => {
-				if (claimed) void captureRendererEvent("ao.onboarding.first_run_experiment_exposed", { variant });
-			}).catch(() => undefined);
-			if (variant === "prompt") {
-				setFirstRunPromptOpen(true);
-				setSourceSignal({ source: "clone", nonce: Date.now() });
-			} else {
-				setFirstRunStatus("seen");
-				void aoBridge.appState.markFirstRunProjectPromptSeen().catch(() => undefined);
-			}
-		});
-		return () => { cancelled = true; };
-	}, [firstRunStatus, migrationOffer.data?.show, migrationOffer.isPending, projects.length, showStartup, workspaceQuery.isSuccess]);
-
-	const setFirstRunPromptActive = useUiStore((state) => state.setFirstRunPromptActive);
-	// Shell notices wait while the prompt is showing or still being decided. Once the
-	// user starts a clone the prompt closes, so a failed or abandoned clone cannot
-	// hold them back for the rest of the session.
-	const firstRunBlocksNotices = firstRunStatus === "loading" || firstRunPromptOpen || (firstRunStatus === "pending" && !firstRunDecided);
-	useEffect(() => {
-		setFirstRunPromptActive(firstRunBlocksNotices);
-		return () => setFirstRunPromptActive(false);
-	}, [firstRunBlocksNotices, setFirstRunPromptActive]);
-
-	const recordFirstRunPromptAction = (action: FirstRunPromptAction) => {
-		if (firstRunVariant.current !== "prompt" || firstRunActionRecorded.current) return;
-		firstRunActionRecorded.current = true;
-		void captureRendererEvent("ao.onboarding.first_run_prompt_action", { action });
-	};
-	const finishFirstRunPrompt = (action: FirstRunPromptAction = "dismissed") => {
-		recordFirstRunPromptAction(action);
-		setFirstRunPromptOpen(false);
-		setFirstRunStatus("seen");
-		void aoBridge.appState.markFirstRunProjectPromptSeen().catch(() => {
-			// A failed write leaves the durable offer pending for the next launch.
-		});
-	};
-
+		if (showStartup || !takeEarlierLaunchQuitIntroChat()) return;
+		reportOnboardingStep("intro_chat", "abandoned");
+		openAddProjectForFunnel();
+	}, [showStartup]);
 	if (showStartup) return <DaemonStartupLoader />;
 
 	const requestSource = (source: ProjectSource | "cloud") => {
@@ -276,7 +218,7 @@ function HomePageContent() {
 		<div ref={fadeRef} className="edge-fade [--edge-fade-end-size:0px] relative flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 py-16">
 			<div className="w-full max-w-[640px]">
 				<div className="space-y-6">
-					<section className="space-y-3 px-3" style={firstRunPromptOpen ? { visibility: "hidden" } : undefined}>
+					<section className="space-y-3 px-3">
 						<div className="flex items-baseline justify-between gap-4">
 							<h1 className={HOME_SECTION_TITLE_CLASS}>{recentProjects.length === 0 ? t("home.getStarted") : t("home.jumpBack")}</h1>
 							{/* Quiet text link — not filled button / accent. Dashed underline only on hover. */}
@@ -323,6 +265,8 @@ function HomePageContent() {
 							)}
 						</div>
 
+						<ReengageNudge />
+
 						{/* Same section as the grid so the gap matches the grid's gap-3. */}
 						{recentProjects.length > 0 && (
 							<div>
@@ -350,20 +294,11 @@ function HomePageContent() {
 				</div>
 
 				<CreateProjectFlow
-					firstRunClone={firstRunPromptOpen}
-					onFirstRunDismiss={finishFirstRunPrompt}
-					onFirstRunProgress={() => {
-						recordFirstRunPromptAction("clone");
-						setFirstRunPromptOpen(false);
-					}}
 					existingProjectNames={projects.map((project) => project.name)}
 					existingProjectPaths={projects.map((project) => project.path)}
 					mode="choose"
 					onCloneProject={cloneProject}
-					onCreateProject={async (input) => {
-						await createProject(input);
-						if (firstRunStatus === "pending") finishFirstRunPrompt("clone");
-					}}
+					onCreateProject={createProject}
 					onCreateStandaloneAgent={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
 					onInitializeProject={initializeProjectRepository}
 					onOpenExistingProject={openExistingProject}

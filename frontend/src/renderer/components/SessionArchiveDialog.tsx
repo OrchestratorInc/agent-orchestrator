@@ -24,19 +24,37 @@ export type SessionArchiveChoice = { deleteArtifacts: boolean };
 // artifacts" box. Checking it turns Confirm destructive, since the delete
 // cannot be undone and a restored session comes back without the files. It
 // says how many are published: their links stop working with the files.
-export function SessionArchiveDialog({
-	onConfirm,
-	onOpenChange,
-	open,
-	session,
-	trigger,
-}: {
+export function SessionArchiveDialog(props: {
 	onConfirm: (choice: SessionArchiveChoice) => void;
 	onOpenChange: (open: boolean) => void;
 	open: boolean;
 	session?: WorkspaceSession;
 	/** Omitted when a shortcut, not a visible control, opens the confirm. */
 	trigger?: ReactElement;
+}) {
+	// Defer mounting the modal + artifact queries until the confirm is actually
+	// opened; keep `trigger` at a stable tree position so its DOM node is never
+	// remounted (which would break useRestoreFocusOnClose).
+	const [mounted, setMounted] = useState(props.open);
+	if (props.open && !mounted) setMounted(true);
+	return (
+		<>
+			{props.trigger}
+			{mounted ? <SessionArchiveDialogModal {...props} /> : null}
+		</>
+	);
+}
+
+function SessionArchiveDialogModal({
+	onConfirm,
+	onOpenChange,
+	open,
+	session,
+}: {
+	onConfirm: (choice: SessionArchiveChoice) => void;
+	onOpenChange: (open: boolean) => void;
+	open: boolean;
+	session?: WorkspaceSession;
 }) {
 	const { t } = useTranslation();
 	const checkboxId = useId();
@@ -57,10 +75,7 @@ export function SessionArchiveDialog({
 	const published = sessionPublishedCheck(session);
 	const deleting = artifactCount > 0 && deleteArtifacts;
 	return (
-		<>
-			{trigger}
-			<ConfirmDialog
-				cancelLabel={t("common.no")}
+		<ConfirmDialog
 				confirmAriaLabel={t("archive.confirmAria")}
 				confirmLabel={t("confirm.confirm")}
 				description={body}
@@ -91,7 +106,6 @@ export function SessionArchiveDialog({
 					</div>
 				) : null}
 			</ConfirmDialog>
-		</>
 	);
 }
 

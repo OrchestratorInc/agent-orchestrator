@@ -23,6 +23,7 @@ import {
 } from "./session-reviews";
 import { appI18n, type MessageKey } from "../i18n";
 import { isArchivedSession } from "./standalone-archive";
+import { withoutBotSessions } from "./bots";
 import type { components } from "../../api/schema";
 import type { AppShortcutId } from "../../shared/shortcuts";
 import type { GlobalSettingsSection } from "../stores/ui-store";
@@ -113,6 +114,8 @@ export type CommandAction =
 			matchKind?: string;
 			/** Set when the match is in one of the session's reviewer chats. */
 			reviewId?: string;
+			/** The remote AO machine the session is on; the session opens there. */
+			hostId?: string;
 			/** Matched spans in the snippet; the first is what the message highlights. */
 			highlights?: ReadonlyArray<{ start: number; end: number }>;
 			/** The matched row's conversation sequence; a tool or command match opens at it. */
@@ -138,6 +141,12 @@ export type CommandItem = {
 	group: CommandGroupId;
 	title: string;
 	subtitle?: string;
+	/**
+	 * The other AO machine the row is on, shown as a badge beside the title. It
+	 * is not part of the subtitle: a long title would truncate it away, and on a
+	 * row from another machine that is the one thing that must stay readable.
+	 */
+	machine?: string;
 	keywords?: string[];
 	disabled?: boolean;
 	disabledReason?: string;
@@ -183,7 +192,6 @@ export type CommandPaletteContext = {
 	reviewStatesBySessionId?: Readonly<Record<string, PRReviewState[]>>;
 	/** Signed in to Cloud, so a shared session's link can be opened. */
 	cloudReady?: boolean;
-	developerMode?: boolean;
 };
 
 // Sessions sit above Projects, as in the sidebar. The palette places
@@ -385,10 +393,10 @@ function workspacePlace(workspace: WorkspaceSummary, t: TFunction): string {
 	return workspace.kind === CLOUD_PROJECT_KIND ? `${workspace.name} · ${t("shell.cloudProjectBadge")}` : workspace.name;
 }
 
-/** 0 when the sidebar flags a session red (it needs you), 1 for a review turn, -1 otherwise. */
+/** 0 when the sidebar flags a session's question or red alert (it needs you), 1 for a review turn, -1 otherwise. */
 function attentionMarkerRank(session: WorkspaceSession): number {
 	const marker = getSessionRowMarker(session);
-	return marker === "attention" ? 0 : marker === "review" ? 1 : -1;
+	return marker === "input" || marker === "attention" ? 0 : marker === "review" ? 1 : -1;
 }
 
 /** When the person last worked in a session, as the sidebar's age shows it. */
@@ -672,7 +680,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// person now (input, CI, conflicts, changes requested), then their review
 	// turn, each most recent first. A PR ready to merge waits on nobody.
 	const attentionSessions = workspaces
-		.flatMap((workspace) => workerSessions(workspace.sessions).map((session) => ({ workspace, session })))
+		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions)).map((session) => ({ workspace, session })))
 		.filter(({ session }) => session.id !== currentSessionId && sessionIsActive(session))
 		.map((entry) => ({ ...entry, rank: attentionMarkerRank(entry.session), at: lastInteraction(entry.session) }))
 		.filter((entry) => entry.rank >= 0)
@@ -700,7 +708,7 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 	// Most recently worked in first, so the blank palette's few rows are the
 	// sessions the person is likely to go back to. Stable for equal times.
 	const sessionRows = workspaces
-		.flatMap((workspace) => workerSessions(workspace.sessions)
+		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions))
 			.filter((session) => !attentionIds.has(session.id) && session.id !== currentSessionId)
 			.map((session) => ({ workspace, session })))
 		.map((entry, index) => ({ ...entry, index, at: lastInteraction(entry.session) }))
@@ -829,15 +837,13 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		searchOnly: true,
 		action: { kind: "open-session-import" },
 	});
-	if (ctx.developerMode) {
-		items.push({
-			id: "global-usage",
-			group: "global",
-			title: t("usage.title"),
-			keywords: ["usage", "cost", "tokens", "limits", "spend", "billing", "quota"],
-			action: { kind: "navigate", target: { to: "/usage" } },
-		});
-	}
+	items.push({
+		id: "global-usage",
+		group: "global",
+		title: t("usage.title"),
+		keywords: ["usage", "cost", "tokens", "limits", "spend", "billing", "quota"],
+		action: { kind: "navigate", target: { to: "/usage" } },
+	});
 	items.push({
 		id: "global-settings",
 		group: "global",
@@ -1115,10 +1121,18 @@ export function displayGroups(
 	const searchGroups = groupCommands(searched, t, searchGroupRows);
 	// Keep matches under their category headings (Cursor-style), including while typing.
 	if (!query.trim()) return [...groupCommands(capBlankGroups(visibleForQuery(local, query)), t), ...searchGroups];
-	// A search lists actions and general commands first, then sessions, then
-	// projects and PRs. The palette highlights the best match wherever it sits.
+	// Rank local groups by their strongest selectable match so the selected row
+	// sits at the top of the list; ties follow SEARCH_GROUP_ORDER.
 	const groups = groupCommands(visibleForQuery(local, query), t)
-		.sort((a, b) => searchGroupRank(a.id) - searchGroupRank(b.id));
+		.map((group) => {
+			const ranked = group.items
+				.map((item, index) => ({ item, index, score: matchScore(query, item) }))
+				.sort((a, b) => Number(Boolean(a.item.disabled)) - Number(Boolean(b.item.disabled)) || b.score - a.score || a.index - b.index);
+			const topScore = ranked[0] && !ranked[0].item.disabled ? ranked[0].score : 0;
+			return { group: { ...group, items: ranked.map((entry) => entry.item) }, topScore };
+		})
+		.sort((a, b) => b.topScore - a.topScore || searchGroupRank(a.group.id) - searchGroupRank(b.group.id))
+		.map((entry) => entry.group);
 	return [...groups, ...searchGroups];
 }
 
@@ -1210,6 +1224,10 @@ export type SessionSearchCommandHit = {
 	sessionMatches?: number;
 	/** Set when the best match is in one of the session's reviewer chats. */
 	reviewId?: string;
+	/** The remote AO machine the session is on; absent for this machine. */
+	hostId?: string;
+	/** That machine's name, shown on the row. */
+	machineLabel?: string;
 };
 
 /**
@@ -1239,13 +1257,17 @@ export function buildSessionSearchCommands(
 		// steps through. A row found only by its name or metadata has none.
 		const matches = (hit.sessionMatches ?? 0) > 0 ? t("command.sessionMatches", { count: hit.sessionMatches ?? 0 }) : "";
 		return {
-			id: `search:${hit.sessionId}:${hit.messageId || hit.kind}:${index}`,
+			id: `search:${hit.hostId ?? ""}:${hit.sessionId}:${hit.messageId || hit.kind}:${index}`,
 			group: "search" as CommandGroupId,
 			title: sessionName,
-			subtitle: [kindLabel, matches, hit.projectName || hit.projectId, hit.harness].filter(Boolean).join(" · "),
+			// A session on another machine says which one: the same id can exist
+			// on two machines, and it opens over there.
+			...(hit.hostId ? { machine: hit.machineLabel || hit.hostId } : {}),
+			subtitle: [kindLabel, matches, hit.projectName || hit.projectId, hit.harness]
+				.filter(Boolean).join(" · "),
 			// The snippet is what the query matched, so it must also be searchable
 			// text for cmdk's own filtering and for a keyword hit.
-			keywords: [hit.snippet, hit.title ?? "", hit.projectName ?? "", hit.harness ?? ""],
+			keywords: [hit.snippet, hit.title ?? "", hit.projectName ?? "", hit.harness ?? "", hit.machineLabel ?? ""],
 			// The best-matching message, its matched words marked by the palette's
 			// own snippet line. A recent session with nothing matched has none.
 			...(hit.snippet
@@ -1253,11 +1275,16 @@ export function buildSessionSearchCommands(
 				: {}),
 			// ⌘↵ copies the command that reopens the session from a terminal: the
 			// daemon's, which restores a terminated session instead of resuming it.
-			secondaryAction: {
-				kind: "copy-resume-command",
-				command: hit.resumeCommand
-					|| `ao session ${hit.sessionState === "terminated" ? "restore" : "resume-agent"} ${hit.sessionId}`,
-			},
+			// It talks to this machine's daemon, so a remote session does not offer it.
+			...(hit.hostId
+				? {}
+				: {
+						secondaryAction: {
+							kind: "copy-resume-command" as const,
+							command: hit.resumeCommand
+								|| `ao session ${hit.sessionState === "terminated" ? "restore" : "resume-agent"} ${hit.sessionId}`,
+						},
+					}),
 			action: {
 				kind: "open-search-result",
 				projectId: hit.projectId,
@@ -1266,6 +1293,7 @@ export function buildSessionSearchCommands(
 				snippet: hit.snippet,
 				...(hit.kind ? { matchKind: hit.kind } : {}),
 				...(hit.reviewId ? { reviewId: hit.reviewId } : {}),
+				...(hit.hostId ? { hostId: hit.hostId } : {}),
 				...(hit.highlights?.length ? { highlights: hit.highlights } : {}),
 				...(hit.seq ? { seq: hit.seq } : {}),
 			},
@@ -1290,7 +1318,9 @@ export function withoutChatHitsCoveredBySessionSearch(
 ): CommandItem[] {
 	const covered = new Set<string>();
 	for (const item of sessionSearchItems) {
-		if (item.action?.kind === "open-search-result") covered.add(item.action.sessionId);
+		// Chat rows are this machine's; a remote session with the same id is a
+		// different session and covers nothing here.
+		if (item.action?.kind === "open-search-result" && !item.action.hostId) covered.add(item.action.sessionId);
 	}
 	if (covered.size === 0) return [...chatItems];
 	return chatItems.filter((item) => {

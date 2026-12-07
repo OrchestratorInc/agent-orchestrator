@@ -6,12 +6,14 @@ import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspa
 import { useUiStore } from "../stores/ui-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { peekSessionSearchReveal, resetSessionSearchReveals } from "../lib/session-search-reveal";
+import { sessionUiKey } from "../lib/hosts";
 
 const navigateMock = vi.hoisted(() => vi.fn());
 const spawnMock = vi.hoisted(() => vi.fn());
 const choosePathMock = vi.hoisted(() => vi.fn());
 const getMock = vi.hoisted(() => vi.fn());
-const NO_CONNECTED_HOSTS = vi.hoisted((): never[] => []);
+// The other AO machines connected; none unless a test connects some.
+const connectedHostsMock = vi.hoisted(() => ({ value: [] as string[] }));
 const postMock = vi.hoisted(() => vi.fn());
 const openExternalMock = vi.hoisted(() => vi.fn());
 const writeTextMock = vi.hoisted(() => vi.fn());
@@ -98,7 +100,6 @@ const ctx = vi.hoisted(() => {
 	];
 	return {
 		params: {} as { hostId?: string; projectId?: string; sessionId?: string },
-		enabled: true,
 		workspaces,
 		// The mocked route and workspace hooks subscribe here, as the real ones
 		// subscribe to the router and the query cache, so the memoized palette
@@ -122,17 +123,13 @@ function notifyCtxChange() {
 	for (const listener of ctx.listeners) listener();
 }
 
+
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigateMock,
 	useParams: () => {
 		useSyncExternalStore(subscribeCtx, ctxVersion);
 		return ctx.params;
 	},
-}));
-
-vi.mock("../hooks/useCommandPaletteEnabled", () => ({
-	useCommandPaletteEnabled: () => ctx.enabled,
-	useAppVersion: () => "0.0.0-test",
 }));
 
 vi.mock("../hooks/useCloudCp", () => ({
@@ -164,6 +161,10 @@ vi.mock("../lib/api-client", () => ({
 		GET: getMock,
 		POST: postMock,
 	},
+	apiErrorCode: (error: unknown) =>
+		typeof error === "object" && error !== null && typeof (error as { code?: unknown }).code === "string"
+			? (error as { code: string }).code
+			: undefined,
 	apiErrorMessage: (error: unknown, fallback = "Request failed") => {
 		if (error instanceof Error) return error.message;
 		if (typeof error === "object" && error !== null && "message" in error) {
@@ -173,13 +174,24 @@ vi.mock("../lib/api-client", () => ({
 	},
 }));
 
+// Search across machines is its own hook with its own tests; here it says what
+// the other machines answered. By default there are none.
+const remoteSearchMock = vi.hoisted(() => {
+	const none = { answers: [] as unknown[], settled: true };
+	return { none, value: none };
+});
+vi.mock("../hooks/useRemoteMachineSearch", () => ({
+	// The answers are for the words the palette asked about.
+	useRemoteMachineSearch: (request: { query: string }) => ({ query: request.query.trim(), ...remoteSearchMock.value }),
+}));
+
 vi.mock("../lib/host-clients", () => ({
 	clientForSessionHost: () => ({ GET: getMock, POST: postMock }),
 	clientForHost: () => ({ GET: getMock, POST: postMock }),
 	// The session menu's hooks read the connected hosts.
 	subscribeConnectedHosts: () => () => {},
 	connectedHost: () => undefined,
-	connectedHosts: () => NO_CONNECTED_HOSTS,
+	connectedHosts: () => connectedHostsMock.value,
 }));
 
 
@@ -261,7 +273,6 @@ const rowTitle = (title: string | RegExp) => (_content: string, element: Element
 
 beforeEach(() => {
 	ctx.params = {};
-	ctx.enabled = true;
 	ctx.workspaces[0].orchestratorAgent = "codex";
 	delete ctx.workspaces[0].hostId;
 	delete ctx.workspaces[0].kind;
@@ -367,18 +378,26 @@ describe("CommandPalette gating", () => {
 
 	it("subscribes to workspace updates only while open", () => {
 		renderPalette();
-		expect(workspaceSubscriptionMock).toHaveBeenLastCalledWith({ subscribed: false });
+		expect(workspaceSubscriptionMock).not.toHaveBeenCalled();
 
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		expect(workspaceSubscriptionMock).toHaveBeenLastCalledWith({ subscribed: true });
 	});
 
-	it("renders nothing and binds no shortcut on a disabled (stable) build", () => {
-		ctx.enabled = false;
+	it("opens the root command palette on Cmd+K after Quick Open closes and unmounts", async () => {
+		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
+		mockSearch([]);
 		renderPalette();
-		pressKey({ key: "k", metaKey: true });
-		expect(paletteInput()).toBeNull();
-		expect(useUiStore.getState().isCommandPaletteOpen).toBe(false);
+
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		await screen.findByPlaceholderText("Search files");
+
+		act(() => useUiStore.getState().setCommandPaletteOpen(false));
+		await new Promise((resolve) => window.setTimeout(resolve, 350));
+
+		act(() => appShortcutBus.emit({ id: "command-palette" }));
+		await screen.findByPlaceholderText(/search sessions/i);
+		expect(screen.queryByPlaceholderText("Search files")).toBeNull();
 	});
 });
 
@@ -397,8 +416,8 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		mockSearch([{ path: "src/components/App.tsx", status: "modified", size: 42, binary: false, fileFingerprint: "v1" }]);
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "App" } });
 
 		const file = await screen.findByText(rowTitle("App.tsx"), {}, { timeout: 2_000 });
@@ -423,8 +442,8 @@ describe("CommandPalette workspace file search", () => {
 			return { data: {} };
 		});
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "zqx1" } });
 		await screen.findByText(rowTitle("zqx1.ts"), {}, { timeout: 2_000 });
 
@@ -456,8 +475,8 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		mockSearch([{ path: "src/77.ts" }]);
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "77" } });
 		await screen.findByText(rowTitle("77.ts"), {}, { timeout: 2_000 });
 
@@ -482,16 +501,20 @@ describe("CommandPalette workspace file search", () => {
 			return { data: {} };
 		});
 		const { rerenderPalette } = renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "zqx1" } });
 		await screen.findByText(rowTitle("local-only.ts"), {}, { timeout: 2_000 });
 
 		// The same session id, now on a remote host.
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
 		ctx.workspaces[0].hostId = "host-a";
 		for (const session of ctx.workspaces[0].sessions) session.hostId = "host-a";
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix", hostId: "host-a" };
 		rerenderPalette();
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const remoteInput = await screen.findByPlaceholderText("Search files");
+		fireEvent.change(remoteInput, { target: { value: "zqx1" } });
 		await waitFor(() => expect(fileSearches).toBe(2));
 		expect(screen.queryByText(rowTitle("local-only.ts"))).not.toBeInTheDocument();
 	});
@@ -534,8 +557,8 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		getMock.mockResolvedValue({ data: { query: "", results: [], truncated: false } });
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "A" } });
 		await new Promise((resolve) => window.setTimeout(resolve, 250));
 		expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining("/workspace/search"), expect.anything());
@@ -557,8 +580,8 @@ describe("CommandPalette workspace file search", () => {
 			truncated: false,
 		});
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "cloud" } });
 
 		expect(await screen.findByText(rowTitle("cloud.ts"), {}, { timeout: 2_000 })).toBeInTheDocument();
@@ -713,15 +736,20 @@ describe("CommandPalette content search", () => {
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
 
-	it("leaves text inside files to Go to file", async () => {
+	it("leaves file name and content search to Go to file", async () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
-		mockSearch([], [{ path: "src/Sidebar.tsx", line: 3, text: "// \x02hide\x03 \x02sidebar\x03" }]);
+		mockSearch(
+			[{ path: "src/components/Sidebar.tsx", status: "clean", size: 42, binary: false, fileFingerprint: "v1" }],
+			[{ path: "src/Sidebar.tsx", line: 3, text: "// \x02hide\x03 \x02sidebar\x03" }],
+		);
 		renderPalette();
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "hide sidebar" } });
 		expect(await screen.findByText(rowTitle("Toggle sidebar"), {}, { timeout: 2_000 })).toBeInTheDocument();
+		await new Promise((resolve) => window.setTimeout(resolve, 250));
+		expect(screen.queryByText(rowTitle("Sidebar.tsx"))).not.toBeInTheDocument();
 		expect(screen.queryByText(rowTitle("Sidebar.tsx:3"))).not.toBeInTheDocument();
-		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/search/content", expect.anything());
+		expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining("/workspace/search"), expect.anything());
 	});
 });
 
@@ -829,15 +857,31 @@ describe("CommandPalette drill-in + Enter", () => {
 		});
 	});
 
-	it("opens the highest-scoring match, not the first category", async () => {
+	it("places the highest-scoring match at the top of the list and opens it on Enter", async () => {
 		ctx.params = {};
 		renderPalette();
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		const input = await screen.findByPlaceholderText(/search sessions/i);
 
-		// "app" is the exact project title but also a keyword hit on the Needs
-		// attention rows, which render above Projects by default.
+		// "app" is the exact project title and also a weaker hit on sessions/general;
+		// the selected match should be promoted to the very first row.
 		fireEvent.change(input, { target: { value: "app" } });
+		await waitFor(() => {
+			const items = document.querySelectorAll("[cmdk-item]");
+			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
+			expect(selected?.getAttribute("data-value")).toBe("project:proj-1");
+			expect(items[0]?.getAttribute("data-value")).toBe("project:proj-1");
+		});
+		const orderBeforeArrow = Array.from(document.querySelectorAll("[cmdk-item]")).map((el) => el.getAttribute("data-value"));
+		// Moving selection with ArrowDown must not reorder the list.
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		await waitFor(() => {
+			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
+			expect(selected?.getAttribute("data-value")).toBe(orderBeforeArrow[1]);
+		});
+		expect(Array.from(document.querySelectorAll("[cmdk-item]")).map((el) => el.getAttribute("data-value"))).toEqual(orderBeforeArrow);
+
+		fireEvent.keyDown(input, { key: "ArrowUp" });
 		await waitFor(() => {
 			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
 			expect(selected?.getAttribute("data-value")).toBe("project:proj-1");
@@ -845,6 +889,33 @@ describe("CommandPalette drill-in + Enter", () => {
 		fireEvent.keyDown(input, { key: "Enter" });
 
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
+	});
+
+	it("keeps workspace files out of root Cmd+K and searches them in Cmd+P instead", async () => {
+		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
+		mockSearch([{ path: "src/components/Sidebar.tsx", status: "clean", size: 42, binary: false, fileFingerprint: "v1" }]);
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		const input = await screen.findByPlaceholderText(/search sessions/i);
+
+		fireEvent.change(input, { target: { value: "sidebar" } });
+		await waitFor(() => {
+			const first = document.querySelector("[cmdk-item]")?.getAttribute("data-value") ?? null;
+			const selected = document.querySelector('[cmdk-item][data-selected="true"]')?.getAttribute("data-value") ?? null;
+			expect(first).toBe("shortcut:toggle-sidebar");
+			expect(selected).toBe("shortcut:toggle-sidebar");
+		});
+		await new Promise((resolve) => window.setTimeout(resolve, 250));
+		expect(screen.queryByText(rowTitle("Sidebar.tsx"))).not.toBeInTheDocument();
+		expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining("/workspace/search"), expect.anything());
+
+		// Cmd+P (quick-open-file) still searches workspace files and selects the match at row 1.
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const fileInput = await screen.findByPlaceholderText("Search files");
+		fireEvent.change(fileInput, { target: { value: "sidebar" } });
+		await screen.findByText(rowTitle("Sidebar.tsx"), {}, { timeout: 2_000 });
+		expect(document.querySelector('[cmdk-item][data-selected="true"]')?.textContent).toContain("Sidebar.tsx");
 	});
 
 	it("jumps to an archived (terminated) session via search + Enter", async () => {
@@ -1010,18 +1081,34 @@ describe("CommandPalette actions", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it("opens project settings instead of spawning when no orchestrator agent is configured", async () => {
+	it("starts the orchestrator of a project with no orchestrator agent instead of opening settings", async () => {
 		ctx.params = { projectId: "proj-2" };
 		ctx.workspaces[1].orchestratorAgent = undefined;
+		spawnMock.mockResolvedValue("proj-2-orch-new");
 		renderPalette();
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
 		await screen.findByPlaceholderText(/search sessions/i);
 		fireEvent.click(screen.getByText(rowTitle("Open orchestrator")));
 
-		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "proj-2" });
-		expect(navigateMock).not.toHaveBeenCalled();
-		expect(spawnMock).not.toHaveBeenCalled();
+		// The daemon fills the empty role as it starts the orchestrator.
+		await waitFor(() => expect(spawnMock).toHaveBeenCalledWith("proj-2", "command_palette"));
+		expect(useUiStore.getState().settingsModal).toBeNull();
+	});
+
+	it("opens local project agent settings when the daemon requires an orchestrator agent", async () => {
+		ctx.params = { projectId: "proj-2" };
+		ctx.workspaces[1].orchestratorAgent = undefined;
+		spawnMock.mockRejectedValueOnce(Object.assign(new Error("Configure an orchestrator agent"), { code: "AGENT_REQUIRED" }));
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		await screen.findByPlaceholderText(/search sessions/i);
+		fireEvent.click(screen.getByText(rowTitle("Open orchestrator")));
+
+		await waitFor(() => expect(useUiStore.getState().settingsModal).toEqual({
+			scope: "project", projectId: "proj-2", section: "agents",
+		}));
 		await waitFor(() => expect(paletteInput()).toBeNull());
+		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
 	it("navigates and closes when selecting a project", async () => {
@@ -1117,8 +1204,9 @@ describe("CommandPalette actions", () => {
 		const input = await screen.findByPlaceholderText(/search sessions/i);
 		fireEvent.change(input, { target: { value: "toggle theme" } });
 		fireEvent.keyDown(input, { key: "Enter" });
-		expect(useUiStore.getState().resolvedTheme).toBe("light");
 		expect(input).toHaveValue("toggle theme");
+		// The toggle reads the OS appearance first, so the switch lands a tick later.
+		await waitFor(() => expect(useUiStore.getState().resolvedTheme).toBe("light"));
 		await waitFor(() => expect(paletteInput()).toBeNull());
 	});
 
@@ -1516,6 +1604,8 @@ describe("CommandPalette New task", () => {
 describe("CommandPalette session-text search", () => {
 	beforeEach(() => {
 		resetSessionSearchReveals();
+		remoteSearchMock.value = remoteSearchMock.none;
+		connectedHostsMock.value = [];
 	});
 
 	function searchResponse(results: unknown[], coverage: Record<string, unknown> = { state: "ready" }) {
@@ -1662,6 +1752,128 @@ describe("CommandPalette session-text search", () => {
 		expect(peekSessionSearchReveal("standalone-3")).toMatchObject({ messageId: "msg-1" });
 	});
 
+	it("searches every connected machine and opens a remote session on its machine", async () => {
+		mockSearch([hit]);
+		remoteSearchMock.value = { settled: true, answers: [
+			{ hostId: "h_azure", label: "AzureLinux", outcome: "searched", total: 1, results: [{ ...hit, messageId: "remote-msg", sessionName: "fix flake on azure" }] },
+			{ hostId: "h_old", label: "Old desk", outcome: "needs_update", total: 0, results: [] },
+		] };
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "flaky" } });
+
+		// The same session id on two machines is two sessions: both rows stay,
+		// and the remote one says where it is.
+		const remoteRow = await screen.findByText("fix flake on azure", {}, { timeout: 2_000 });
+		expect(screen.getByText("fix flake")).toBeInTheDocument();
+		// The machine is a badge beside the title, so a long title cannot hide it.
+		const remoteItem = remoteRow.closest("[cmdk-item]");
+		expect(remoteItem?.querySelector('[data-slot="command-item-machine"]')?.textContent).toBe("AzureLinux");
+		expect(remoteItem?.textContent).toContain("you · app · codex");
+		expect(screen.getByTestId("palette-machines-not-searched").textContent).toBe("Not searched on Old desk (update AO there to search it).");
+
+		fireEvent.click(remoteRow);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/host/$hostId/project/$projectId/session/$sessionId",
+			params: { hostId: "h_azure", projectId: "proj-1", sessionId: "w-fix" },
+		});
+		// The match is handed to that machine's session, keyed by host and id.
+		expect(peekSessionSearchReveal(sessionUiKey("w-fix", "h_azure"))).toMatchObject({ messageId: "remote-msg" });
+		expect(peekSessionSearchReveal("w-fix")).toBeUndefined();
+	});
+
+	// QA: one slow machine held every other machine's rows back for six seconds.
+	it("shows the machines that have answered without waiting for a slow one", async () => {
+		mockSearch([hit]);
+		remoteSearchMock.value = { settled: false, answers: [
+			{ hostId: "h_azure", label: "AzureLinux", outcome: "searched", total: 1, results: [{ ...hit, sessionName: "fix flake on azure" }] },
+			{ hostId: "h_home", label: "Laptop", outcome: "offline", total: 0, results: [] },
+		] };
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "flaky" } });
+
+		expect(await screen.findByText("fix flake on azure", {}, { timeout: 2_000 })).toBeInTheDocument();
+		expect(screen.getByText("fix flake")).toBeInTheDocument();
+		// The slow machine is still being asked, and the one whose reason is known
+		// is named at once.
+		expect(screen.getByText("Searching past sessions…")).toBeInTheDocument();
+		expect(screen.getByTestId("palette-machines-not-searched").textContent).toBe("Not searched on Laptop (offline).");
+	});
+
+	// This machine's index can be off (AO_SESSION_SEARCH=off) or unopenable while
+	// its daemon runs on. That is one machine not answering: the machines that
+	// did answer still show, and the local failure is still said.
+	it("shows other machines' matches when this machine's search is unavailable", async () => {
+		getMock.mockImplementation(async (path: string) => {
+			if (path.includes("/search/index-status")) return { data: { coverage: { state: "unavailable" } } };
+			if (path.includes("/search/sessions")) {
+				return { error: { code: "SESSION_SEARCH_UNAVAILABLE", message: "Session search is not available on this daemon" } };
+			}
+			if (path === "/api/v1/conversations/search") return { data: { results: [] } };
+			return { data: {} };
+		});
+		remoteSearchMock.value = { settled: true, answers: [
+			{ hostId: "h_azure", label: "AzureLinux", outcome: "searched", total: 1, results: [{ ...hit, sessionName: "fix flake on azure" }] },
+		] };
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "flaky" } });
+
+		expect(await screen.findByText("fix flake on azure", {}, { timeout: 2_000 })).toBeInTheDocument();
+		expect(screen.getByText(/Session search is not available on this daemon/)).toBeInTheDocument();
+	});
+
+	// QA: at 150 ms a steady typist sent one search per keystroke to every machine.
+	it("waits for a longer pause before searching while other machines are connected", async () => {
+		mockSearch([hit]);
+		connectedHostsMock.value = ["h_azure"];
+		useUiStore.setState({ remoteHosts: true });
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		const input = await screen.findByPlaceholderText(/search sessions/i);
+		const searchedFor = (q: string) => getMock.mock.calls.some(([path, init]) =>
+			path === "/api/v1/search/sessions" && (init as { params?: { query?: { q?: string } } })?.params?.query?.q === q);
+		vi.useFakeTimers();
+		try {
+			fireEvent.change(input, { target: { value: "flaky" } });
+			await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+			expect(searchedFor("flaky")).toBe(false);
+			await act(async () => { await vi.advanceTimersByTimeAsync(60); });
+			expect(searchedFor("flaky")).toBe(true);
+		} finally {
+			vi.useRealTimers();
+			useUiStore.setState({ remoteHosts: false });
+		}
+	});
+
+	it("opens a remote standalone session's match on that machine's standalone route", async () => {
+		mockSearch([]);
+		remoteSearchMock.value = { settled: true, answers: [
+			{ hostId: "h_azure", label: "AzureLinux", outcome: "searched", total: 1, results: [{ ...hit, sessionId: "standalone-9", projectId: "", sessionName: "kettle on azure" }] },
+		] };
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "flaky" } });
+
+		fireEvent.click(await screen.findByText("kettle on azure", {}, { timeout: 2_000 }));
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/host/$hostId/session/$sessionId",
+			params: { hostId: "h_azure", sessionId: "standalone-9" },
+		});
+	});
+
+	// QA: a span past the end of the snippet cut the whole line down to "…".
+	it("still shows the snippet when a matched span does not fit it", async () => {
+		mockSearch([{ ...hit, snippet: "a longer line that mentions the flaky login test in passing", highlights: [{ start: 9_999, end: 10_010 }] }]);
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		fireEvent.change(await screen.findByPlaceholderText(/search sessions/i), { target: { value: "flaky" } });
+
+		const row = (await screen.findByText("fix flake", {}, { timeout: 2_000 })).closest("[cmdk-item]");
+		expect(row?.textContent).toContain("a longer line that mentions the flaky login test in passing");
+	});
+
 	it("opens a tool-output match without inventing a message anchor", async () => {
 		mockSearch([{ ...hit, kind: "command", messageId: undefined, snippet: "TS2304: cannot find name" }]);
 		renderPalette();
@@ -1676,6 +1888,51 @@ describe("CommandPalette session-text search", () => {
 		// A command-output hit has no message bubble; the session opens plainly
 		// rather than scrolling to a guessed anchor.
 		expect(peekSessionSearchReveal("w-fix")).toBeUndefined();
+	});
+
+	// Review: rows kept from the previous query while a slower answer loads were
+	// still picked automatically, so Enter could open a session the new query
+	// does not match.
+	it("does not open a row kept from the previous query until the new answer lands", async () => {
+		let answerFlaky2: (value: unknown) => void = () => {};
+		getMock.mockImplementation((path: string, init?: { params?: { query?: { q?: string } } }) => {
+			if (path.includes("/search/index-status")) return Promise.resolve({ data: { coverage: { state: "ready" } } });
+			if (path.includes("/search/sessions")) {
+				if (init?.params?.query?.q === "flaky2") return new Promise((resolve) => { answerFlaky2 = resolve; });
+				return Promise.resolve(searchResponse([hit]));
+			}
+			if (path === "/api/v1/conversations/search") return Promise.resolve({ data: { results: [] } });
+			return Promise.resolve({ data: {} });
+		});
+		renderPalette();
+		act(() => useUiStore.getState().setCommandPaletteOpen(true));
+		const input = await screen.findByPlaceholderText(/search sessions/i);
+		fireEvent.change(input, { target: { value: "flaky" } });
+		await screen.findByText("fix flake", {}, { timeout: 2_000 });
+
+		fireEvent.change(input, { target: { value: "flaky2" } });
+		await waitFor(() => expect(getMock.mock.calls.some(([path, init]) =>
+			path === "/api/v1/search/sessions" && (init as { params?: { query?: { q?: string } } })?.params?.query?.q === "flaky2")).toBe(true), { timeout: 2_000 });
+		// The kept row is still shown while "flaky2" loads, but disabled: Enter,
+		// the arrow keys and a click all leave it.
+		const kept = screen.getByText("fix flake").closest("[cmdk-item]");
+		expect(kept?.getAttribute("data-disabled")).toBe("true");
+		fireEvent.keyDown(input, { key: "Enter" });
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		fireEvent.keyDown(input, { key: "Enter" });
+		fireEvent.click(kept!);
+		expect(navigateMock).not.toHaveBeenCalled();
+
+		await act(async () => {
+			answerFlaky2(searchResponse([{ ...hit, sessionId: "w-two", messageId: "msg-2", sessionName: "flaky two" }]));
+		});
+		await waitFor(() => {
+			const selected = document.querySelector('[cmdk-item][data-selected="true"]');
+			expect(selected?.textContent).toContain("flaky two");
+		}, { timeout: 2_000 });
+		fireEvent.keyDown(input, { key: "Enter" });
+		await waitFor(() => expect(navigateMock).toHaveBeenCalled());
+		expect(JSON.stringify(navigateMock.mock.calls.at(-1))).toContain("w-two");
 	});
 
 	it("copies the resume command on ⌘↵ instead of opening", async () => {

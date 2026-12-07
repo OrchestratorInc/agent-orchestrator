@@ -13,12 +13,17 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { KeyboardResumeResync } from "../lib/KeyboardResumeResync";
 import { OnboardingGate } from "../lib/OnboardingGate";
+import { RouteRestorer } from "../lib/RouteRestorer";
+import { startReviewPersistence } from "../lib/files/reviewPersistence";
 import { TelemetryManager } from "../lib/TelemetryManager";
 import { rootTouchStart } from "../lib/touchOutside";
 import { PushManager } from "../lib/PushManager";
 import { UpdatesManager } from "../lib/UpdatesManager";
+import { UpdateScreen } from "../lib/UpdateScreen";
+import { UpdateRouteKeeper } from "../lib/UpdateRouteKeeper";
 import { StoreUpdateManager } from "../lib/StoreUpdateManager";
 import { boardTitle } from "../lib/board-tabs";
+import { pillHeaderOptions } from "../lib/headerPill";
 import { GLASS_HEADER_OPTIONS, stackScreenOptions } from "../lib/stackScreenOptions";
 import { AppProvider } from "../lib/store";
 import { CloudProvider } from "../lib/cloud/CloudProvider";
@@ -26,6 +31,7 @@ import { appFonts } from "../lib/appFonts";
 import { symbolFonts } from "../lib/symbolFonts";
 import { ThemeProvider, useTheme, useThemeState } from "../lib/ThemeProvider";
 import { loadThemeSettings, type ThemeSettings } from "../lib/themeStore";
+import { loadBoardSections } from "../lib/boardSectionsStore";
 import { sheetCornerRadius } from "../lib/tokens";
 
 // Sheet routes, and how tall each is allowed to be.
@@ -103,12 +109,14 @@ export default function RootLayout() {
 	const fontsSettled = fontsReady || fontError != null;
 	// The stored theme is read under the splash too, for the same reason as the
 	// fonts: the first frame should already be the user's palette, not the default
-	// one swapped out a tick later. The read never rejects (each half falls back
-	// to its default), so it cannot hold the splash forever.
+	// one swapped out a tick later. The board's folded sections come in with it,
+	// so a folded Pinned is not drawn open and then snapped shut. Neither read
+	// rejects (each falls back to its default), so they cannot hold the splash
+	// forever.
 	const [themeSettings, setThemeSettings] = useState<ThemeSettings | null>(null);
 	useEffect(() => {
 		let active = true;
-		void loadThemeSettings().then((settings) => {
+		void Promise.all([loadThemeSettings(), loadBoardSections()]).then(([settings]) => {
 			if (active) setThemeSettings(settings);
 		});
 		return () => {
@@ -149,6 +157,8 @@ export default function RootLayout() {
 }
 
 function Shell() {
+	// Unsent review comments survive the phone closing the app (see reviewPersistence).
+	useEffect(() => { void startReviewPersistence(); }, []);
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const navigationTheme = useMemo(
@@ -176,8 +186,12 @@ function Shell() {
 			<TelemetryManager />
 			<PushManager />
 			<UpdatesManager />
+			<UpdateScreen />
+			<UpdateRouteKeeper />
 			<StoreUpdateManager />
 			<OnboardingGate />
+			{/* Reopens the last screen after the phone closed the app in the background. */}
+			<RouteRestorer />
 			{/* The navigator paints surfaces of its own, and it reads them from *its*
 			    theme, not from the palette above. Two of those surfaces are visible
 			    only while a page moves: the stack's own container, which shows
@@ -213,9 +227,21 @@ function Shell() {
 				<Stack.Screen name="shell/[handleId]" options={{ title: "Worktree shell", ...GLASS_HEADER_OPTIONS }} />
 				{/* An Orchestrator Cloud session's sandbox shell, the cloud's worktree shell. */}
 				<Stack.Screen name="cloud/terminal" options={{ title: "Shell", ...GLASS_HEADER_OPTIONS }} />
+				<Stack.Screen name="cloud/browser" options={{ title: "Browser", ...GLASS_HEADER_OPTIONS }} />
+				{/* A share link opened from outside the app redeems over whatever is on
+				    screen, with nothing of its own to show, so the session it opens is
+				    the first thing that moves. The paste page is an ordinary page. */}
+				<Stack.Screen
+					name="cloud/share"
+					options={({ route }) => (route.params as { link?: string } | undefined)?.link
+						? { presentation: "transparentModal", animation: "none", headerShown: false, contentStyle: { backgroundColor: "transparent" } }
+						: { title: "Open a shared session", ...GLASS_HEADER_OPTIONS }}
+				/>
 				<Stack.Screen name="preview/[id]" options={{ title: "Preview", ...GLASS_HEADER_OPTIONS }} />
+				<Stack.Screen name="device/[id]" options={{ title: "Device", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="artifacts/[sessionId]" options={{ title: "Artifacts", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="artifact/[sessionId]" options={{ title: "Artifact", ...GLASS_HEADER_OPTIONS }} />
+				<Stack.Screen name="shared-artifact" options={{ title: "Shared artifact", ...GLASS_HEADER_OPTIONS }} />
 				<Stack.Screen name="artifact-version/[sessionId]" options={{ title: "Version", ...GLASS_HEADER_OPTIONS }} />
 				{/* The conversation's "⋯", a bottom sheet over the chat. iOS opens it
 				    at full height, where every action fits: at three quarters
@@ -247,7 +273,8 @@ function Shell() {
 				{/* A page pushed over the tabs, laid out as a conversation that has
 				    not begun: its settings sit above the composer at the bottom, and
 				    starting the task replaces it with that conversation. */}
-				<Stack.Screen name="spawn" options={{ title: "New task", ...GLASS_HEADER_OPTIONS }} />
+				{/* Android: the chat's pill bar over its frost, as Settings has. */}
+				<Stack.Screen name="spawn" options={{ title: "New task", ...GLASS_HEADER_OPTIONS, ...pillHeaderOptions() }} />
 				{/* A page pushed over the board, like Settings. */}
 				<Stack.Screen name="notifications" options={{ headerShown: false, title: "Notifications", contentStyle: { backgroundColor: t.bgBase } }} />
 				{/* The page renames itself to the project once it loads. */}
@@ -263,6 +290,10 @@ function Shell() {
 				    stack's back: the scanner, then the manual form over it. */}
 				<Stack.Screen name="pair" options={{ title: "Pair a machine" }} />
 				<Stack.Screen name="connect" options={{ title: "Connect manually" }} />
+				{/* A link to a route the app does not have, and expo-router's sitemap,
+				    which would crash on native (see NotFoundScreen). */}
+				<Stack.Screen name="+not-found" options={{ title: "Not found" }} />
+				<Stack.Screen name="_sitemap" options={{ title: "Not found" }} />
 
 				{/* Sheets. `formSheet` is a real UIKit sheet, so the drag-to-dismiss,
 				    the grabber and the rubber-banding come from the OS rather than
@@ -304,23 +335,6 @@ function Shell() {
 						}}
 					/>
 				))}
-				{/* The composer's skill and file picker searches in a native bar on
-				    iOS, under the title the page sets ("Skills", "Worktree files").
-				    Android searches in the sheet's body. */}
-				<Stack.Screen
-					name="sheets/composer-picker"
-					options={{
-						presentation: "formSheet",
-						sheetAllowedDetents: [0.6, 0.95],
-						sheetInitialDetentIndex: 0,
-						sheetGrabberVisible: true,
-						sheetCornerRadius,
-						headerShown: Platform.OS === "ios",
-						title: "Insert",
-						headerStyle: { backgroundColor: t.bgSurface },
-						contentStyle: { backgroundColor: t.bgSurface },
-					}}
-				/>
 				{/* A new Orchestrator Cloud project: on iOS a form sheet with a native
 				    bar, Cancel and Create in it, as the machine-name sheet has. On
 				    Android a page under the stack's top app bar, as manual connect

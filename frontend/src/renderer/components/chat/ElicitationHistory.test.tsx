@@ -30,6 +30,15 @@ function question(overrides: Partial<ConversationActivity> = {}): ConversationAc
 }
 
 describe("ElicitationHistory", () => {
+	it("keeps the line breaks in a question's text", () => {
+		const { container } = render(<ElicitationHistory activity={question({
+			detail: { inputMode: "url", message: "Pick one:\nA) keep\nB) delete", url: "https://example.com" },
+			inputResponse: { action: "accept" },
+		})} />);
+		const text = [...container.querySelectorAll(".whitespace-pre-wrap")].find((node) => node.textContent?.includes("A) keep"));
+		expect(text?.textContent).toContain("Pick one:\nA) keep\nB) delete");
+	});
+
 	it("retains the full prompt, selected option labels, and verbatim feedback", () => {
 		render(<ElicitationHistory activity={question()} />);
 		expect(screen.getByText("Which worktrees should I delete?")).toBeVisible();
@@ -65,8 +74,31 @@ describe("ElicitationHistory", () => {
 			} } },
 			inputResponse: { action: "accept", content: { question_0: "fix/login", question_1: "fix/settings" } },
 		})} />);
-		expect(screen.getByText("Which worktrees should I delete?").parentElement).toHaveTextContent("fix/login");
-		expect(screen.getByText("Which worktrees should I keep?").parentElement).toHaveTextContent("fix/settings");
+		expect(screen.getByText("Which worktrees should I delete?").closest("[data-history-question]")).toHaveTextContent("fix/login");
+		expect(screen.getByText("Which worktrees should I keep?").closest("[data-history-question]")).toHaveTextContent("fix/settings");
+	});
+
+	it("pairs each Antigravity answer with the prompt from its field title", () => {
+		render(<ElicitationHistory activity={question({
+			detail: { message: "The agent has a question.", schema: { properties: {
+				q1: { type: "string", title: "Which color?", oneOf: [{ const: "1", title: "Red" }, { const: "2", title: "Blue" }] },
+				q1_other: { type: "string", title: "Other", description: "Optional free-form answer to: Which color?" },
+			} } },
+			inputResponse: { action: "accept", content: { q1: "2" } },
+		})} harness="agy" />);
+		expect(screen.getByText("Which color?").closest("[data-history-question]")).toHaveTextContent("Blue");
+		expect(screen.queryByText("The agent has a question.")).not.toBeInTheDocument();
+	});
+
+	it("keeps another agent's q1 form under its message", () => {
+		render(<ElicitationHistory activity={question({
+			detail: { message: "Pick a color.", schema: { properties: {
+				q1: { type: "string", title: "Color", oneOf: [{ const: "1", title: "Red" }, { const: "2", title: "Blue" }] },
+			} } },
+			inputResponse: { action: "accept", content: { q1: "2" } },
+		})} harness="claude-code" />);
+		expect(screen.getByText("Pick a color.")).toBeVisible();
+		expect(screen.getByText("Color").parentElement).toHaveTextContent("Blue");
 	});
 
 	it.each([

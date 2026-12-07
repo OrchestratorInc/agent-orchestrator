@@ -1,7 +1,9 @@
+import { listRemoteHosts } from "../lib/remote-host-list";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { aoBridge } from "../lib/bridge";
 import { connectHost, connectedHosts, disconnectHost } from "../lib/host-clients";
 import { useCloudSession } from "../lib/cloud-session";
+import { publishSavedRemoteHosts } from "../lib/saved-remote-hosts";
 import { useSettings } from "./useSettings";
 import { useUiStore } from "../stores/ui-store";
 
@@ -22,6 +24,27 @@ function failureReasonOf(error: unknown): RemoteHost["failureReason"] {
 	if (error instanceof Error && error.message.endsWith(" is unauthorized")) return "unauthorized";
 	if (error instanceof Error && error.message.endsWith(" is incompatible")) return "incompatible";
 	return undefined;
+}
+
+function sameHost(a: RemoteHost, b: RemoteHost): boolean {
+	return a.hostId === b.hostId && a.label === b.label && a.url === b.url && a.status === b.status && a.failureReason === b.failureReason;
+}
+
+/**
+ * `next`, keeping each host and the list itself from `previous` where nothing
+ * changed. An offline machine is retried every few seconds and every attempt
+ * rebuilt the list, so the shell, the sidebar and every reader of its context
+ * re-rendered each time although the machine was still offline.
+ */
+export function keepUnchangedHosts(previous: RemoteHost[], next: RemoteHost[]): RemoteHost[] {
+	let changed = previous.length !== next.length;
+	const kept = next.map((host, index) => {
+		const before = previous[index];
+		if (before && sameHost(before, host)) return before;
+		changed = true;
+		return host;
+	});
+	return changed ? kept : previous;
 }
 
 export function retryDelayMs(attempt: number, random = Math.random()): number {
@@ -54,6 +77,15 @@ export type RemoteHost = {
 
 type SavedHost = Pick<RemoteHost, "hostId" | "url">;
 
+type RefreshOptions = {
+	/**
+	 * A background re-sync: a machine already known to be offline stays shown as
+	 * offline, with its reason, while it is checked again, instead of flickering
+	 * to "connecting" every sync. A refresh someone asked for shows "connecting".
+	 */
+	quiet?: boolean;
+};
+
 /**
  * listed: hosts holds the saved list, not the empty one before the first read.
  * settled: the host-list attempt has concluded — disabled, signed out, or
@@ -61,7 +93,7 @@ type SavedHost = Pick<RemoteHost, "hostId" | "url">;
  * deep-link gate) settle on this instead of restating the enable rule, so the
  * two can never drift apart.
  */
-export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settled: boolean; refresh: () => Promise<void>; retryNow: () => Promise<void> } {
+export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settled: boolean; refresh: (options?: RefreshOptions) => Promise<void>; retryNow: () => Promise<void> } {
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const { status, session } = useCloudSession();
 	const accountId = session?.user.id ?? "";
@@ -89,8 +121,8 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		const current = () => enabledRef.current && accountRef.current === account && refreshGeneration.current === generation
 			&& latestAttempt.current.get(saved.hostId) === id;
 		const shouldAdopt = () => current() && savedHostUrls.current.get(saved.hostId) === saved.url;
-		const settle = (change: Partial<RemoteHost>) => setHosts((list) => list.map((host) =>
-			host.hostId === saved.hostId && host.url === saved.url ? { ...host, failureReason: undefined, ...change } : host));
+		const settle = (change: Partial<RemoteHost>) => setHosts((list) => keepUnchangedHosts(list, list.map((host) =>
+			host.hostId === saved.hostId && host.url === saved.url ? { ...host, failureReason: undefined, ...change } : host)));
 		try {
 			const connected = await connectHost(saved.url, saved.hostId, shouldAdopt);
 			if (!shouldAdopt()) {
@@ -117,15 +149,15 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		return attempt(host, refreshGeneration.current, accountRef.current).finally(() => inFlight.current.delete(host.hostId));
 	}, [attempt]);
 
-	const refresh = useCallback(async () => {
+	const refresh = useCallback(async ({ quiet = false }: RefreshOptions = {}) => {
 		if (!enabledRef.current) return;
 		const generation = ++refreshGeneration.current;
 		const current = () => enabledRef.current && accountRef.current === accountId && refreshGeneration.current === generation;
-		let saved = await aoBridge.remotes.list();
+		let saved = await listRemoteHosts();
 		if (cloudBaseUrl) {
 			try {
 				await aoBridge.remotes.syncAccountHosts(accountId);
-				saved = await aoBridge.remotes.list();
+				saved = await listRemoteHosts();
 			} catch { /* Cloud outage must not hide locally paired machines. */ }
 		}
 		if (!current()) return;
@@ -133,9 +165,13 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		if (!current()) return;
 		savedHostUrls.current = new Map(saved.map((host) => [host.hostId, host.url]));
 		setListed(true);
-		setHosts((previous) => saved.map((host) => ({
-			...host,
-			status: previous.some((entry) => entry.hostId === host.hostId && entry.url === host.url && entry.status === "connected") ? "connected" : "connecting",
+		setHosts((previous) => keepUnchangedHosts(previous, saved.map((host): RemoteHost => {
+			const before = previous.find((entry) => entry.hostId === host.hostId && entry.url === host.url);
+			if (before?.status === "connected") return { ...host, status: "connected" };
+			if (quiet && before?.status === "offline") {
+				return { ...host, status: "offline", ...(before.failureReason ? { failureReason: before.failureReason } : {}) };
+			}
+			return { ...host, status: "connecting" };
 		})));
 		await Promise.all(saved.map((host) => attempt(host, generation, accountId)));
 	}, [attempt, cloudBaseUrl, accountId]);
@@ -204,12 +240,17 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	}, [enabled, refresh]);
 	useEffect(() => {
 		if (!enabled || !cloudBaseUrl) return;
-		const timer = setInterval(() => { if (!document.hidden) void refresh(); }, ACCOUNT_SYNC_MS);
+		const timer = setInterval(() => { if (!document.hidden) void refresh({ quiet: true }); }, ACCOUNT_SYNC_MS);
 		return () => clearInterval(timer);
 	}, [enabled, cloudBaseUrl, refresh]);
 
+	const visible = enabled ? hosts : NO_HOSTS;
+	// Searching across machines reads which saved machines exist and which are
+	// down from this snapshot, without starting connections of its own.
+	useEffect(() => publishSavedRemoteHosts(visible), [visible]);
+
 	return {
-		hosts: enabled ? hosts : NO_HOSTS,
+		hosts: visible,
 		listed: enabled && listed,
 		// Concluded, per the doc comment above. Deliberately mirrors the
 		// `enabled` computation's inputs so the two cannot drift.

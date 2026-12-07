@@ -80,10 +80,10 @@ export function SessionFileTab({
 				<>
 					<span
 						aria-hidden="true"
-						className="size-2 rounded-full bg-foreground group-hover:hidden group-has-[:focus-visible]:hidden"
+						className="size-2 rounded-full bg-foreground group-hover:hidden focus-visible-in-group:hidden"
 						data-testid="unsaved-tab-indicator"
 					/>
-					<X aria-hidden="true" className="hidden size-icon-sm group-hover:block group-has-[:focus-visible]:block" />
+					<X aria-hidden="true" className="hidden size-icon-sm group-hover:block focus-visible-in-group:block" />
 				</>
 			) : <X className="size-icon-sm" aria-hidden="true" />}
 		</Pressable>
@@ -132,15 +132,17 @@ export function useFileTabMenuEntries(file: FileTabMenuTarget | undefined): Menu
 	const openArtifacts = useOpenSessionArtifacts();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const artifact = file?.source?.kind === "artifact";
+	const memory = file?.source?.kind === "memory";
 	const copyRelative: MenuEntry[] = file
 		? [{ kind: "item", id: "copy-relative-path", icon: <Copy aria-hidden="true" />, label: t("tabMenu.copyRelativePath"), onSelect: () => copyToClipboard(file.path) }]
 		: [];
-	const pathEntries = useChatPathMenuEntries(file && !artifact ? file.path : undefined, {
+	const pathEntries = useChatPathMenuEntries(file && !artifact && !memory ? file.path : undefined, {
 		scope: file ? { sessionId: file.sessionId, remote: file.remote } : undefined,
 		showUnavailable: true,
 		afterCopy: copyRelative,
 	});
 	if (!file) return [];
+	if (memory) return copyRelative;
 	const { path, source, sessionId, remote } = file;
 	if (artifact) {
 		const showIn = (targetId: "file-manager" | "terminal", name: string) => {

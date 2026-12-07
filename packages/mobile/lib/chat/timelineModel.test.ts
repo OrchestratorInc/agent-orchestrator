@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, countActivityNodes, editableHumanTurns, groupConversationByTurn, sameEditableTurns, partitionTurnItems, readableConversationItems, summarizeActivities } from "./timelineModel";
+import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, countActivityNodes, editableHumanTurns, groupConversationByTurn, newestLiveGroupIndex, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
 import * as timelineModel from "./timelineModel";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, ConversationTurn } from "./types";
 
@@ -118,6 +118,110 @@ describe("mobile Chat timeline model", () => {
 			{ turnId: "t2", message: { text: "Queued task" } },
 		]);
 		expect(readableConversationItems(value).map((item) => item.id)).not.toContain("u2");
+	});
+
+	it("keeps a queued turn's PR feedback in the timeline, one group per PR", () => {
+		const nudge = (count: number, number: number) => [
+			`The following ${count} unresolved review comment(s) are on PR #${number} as of just now.`,
+			...Array.from({ length: count }, (_, index) => `\n${index + 1}. a.ts:${index + 1} (@coderabbitai[bot]):\nRename this.`),
+			"\nAddress each comment and push fixes.",
+			`PR: https://github.com/o/r/pull/${number}`,
+		].join("\n");
+		const value = snapshot();
+		const feedback = (id: string, turnId: string, sequence: number, number: number): ConversationItem =>
+			({ kind: "message", id, turnId, sequence, revision: 1, role: "user", origin: "automation", text: nudge(1, number), streaming: false, createdAt: "" });
+		value.turns = [
+			{ id: "t1", state: "running", requestedAt: "2026-08-05T00:00:00Z" },
+			{ id: "q1", state: "queued", requestedAt: "2026-08-05T00:00:01Z", anchorSequence: 5 },
+			{ id: "q2", state: "queued", requestedAt: "2026-08-05T00:00:02Z", anchorSequence: 6 },
+			{ id: "q3", state: "queued", requestedAt: "2026-08-05T00:00:03Z", anchorSequence: 7 },
+			{ id: "q4", state: "queued", requestedAt: "2026-08-05T00:00:04Z", anchorSequence: 8 },
+		];
+		value.items = [
+			value.items[0]!,
+			feedback("f1", "q1", 5, 12),
+			feedback("f2", "q2", 6, 12),
+			feedback("f3", "q3", 7, 13),
+			{ kind: "message", id: "h4", turnId: "q4", sequence: 8, revision: 1, role: "user", origin: "human", text: "next", streaming: false, createdAt: "" },
+		];
+		expect(readableConversationItems(value).map((item) => item.id)).toEqual(["u1", "f1", "f2", "f3"]);
+		expect(groupConversationByTurn(value).map((group) => [group.key, group.items.map((item) => item.id)])).toEqual([
+			["turn-t1", ["u1"]],
+			["turn-q1", ["f1", "f2"]],
+			["turn-q3", ["f3"]],
+		]);
+	});
+
+	// The daemon's anchorSequence for a message a provider switch released from a held
+	// queue: its prompt was recorded before the "Switched" row, but it ran on the new agent,
+	// so the whole turn, its answer included, reads below that row (#9719).
+	it("places a turn released by a provider switch below its Switched row", () => {
+		const value = snapshot();
+		const message = (id: string, turnId: string, sequence: number, role: "user" | "assistant"): ConversationItem =>
+			({ kind: "message", id, turnId, sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text: id, streaming: false, createdAt: "" });
+		value.turns = [
+			{ id: "done", state: "completed", providerTurnId: "p1", requestedAt: "2026-12-05T00:00:00Z" },
+			{ id: "limited", state: "failed", providerTurnId: "p2", requestedAt: "2026-12-05T00:00:01Z" },
+			{ id: "held", state: "completed", providerTurnId: "p3", requestedAt: "2026-12-05T00:00:02Z", anchorSequence: 5.5 },
+			{ id: "sent", state: "completed", providerTurnId: "p4", requestedAt: "2026-12-05T00:00:03Z" },
+		];
+		const switched: ConversationActivity = {
+			kind: "activity", id: "b:provider-switch", sequence: 5, revision: 0, activityKind: "system", status: "completed",
+			summary: "Switched provider from claude-code to codex", createdAt: "", detail: { event: "provider_switch", sourceHarness: "claude-code", targetHarness: "codex" },
+		};
+		value.items = [
+			message("u-done", "done", 1, "user"), message("u-limited", "limited", 2, "user"), message("u-held", "held", 3, "user"),
+			message("a-done", "done", 4, "assistant"), switched, message("u-sent", "sent", 6, "user"),
+			message("a-held", "held", 7, "assistant"), message("a-sent", "sent", 8, "assistant"),
+		];
+		expect(groupConversationByTurn(value).map((group) => [group.key, group.items.map((item) => item.id)])).toEqual([
+			["turn-done", ["u-done", "a-done"]],
+			["turn-limited", ["u-limited"]],
+			["loose-5", ["b:provider-switch"]],
+			["turn-held", ["u-held", "a-held"]],
+			["turn-sent", ["u-sent", "a-sent"]],
+		]);
+	});
+
+	it("keeps queued feedback for the same number in another repository apart", () => {
+		const nudge = (repo: string) => [
+			"The following 1 unresolved review comment(s) are on PR #12 as of just now.",
+			"\n1. a.ts:1 (@coderabbitai[bot]):\nRename this.",
+			"\nAddress each comment and push fixes.",
+			`PR: https://github.com/acme/${repo}/pull/12`,
+		].join("\n");
+		const value = snapshot();
+		const feedback = (id: string, turnId: string, sequence: number, repo: string): ConversationItem =>
+			({ kind: "message", id, turnId, sequence, revision: 1, role: "user", origin: "automation", text: nudge(repo), streaming: false, createdAt: "" });
+		value.turns = [
+			{ id: "t1", state: "running", requestedAt: "2026-08-05T00:00:00Z" },
+			{ id: "q1", state: "queued", requestedAt: "2026-08-05T00:00:01Z", anchorSequence: 5 },
+			{ id: "q2", state: "queued", requestedAt: "2026-08-05T00:00:02Z", anchorSequence: 6 },
+			{ id: "q3", state: "queued", requestedAt: "2026-08-05T00:00:03Z", anchorSequence: 7 },
+		];
+		value.items = [value.items[0]!, feedback("api1", "q1", 5, "api"), feedback("web1", "q2", 6, "web"), feedback("web2", "q3", 7, "web")];
+		expect(groupConversationByTurn(value).map((group) => group.items.map((item) => item.id))).toEqual([["u1"], ["api1"], ["web1", "web2"]]);
+	});
+
+	it("keeps a just-sent turn the newest live row when PR feedback queues behind it", () => {
+		const value = snapshot();
+		value.turns = [
+			{ id: "t1", state: "completed", providerTurnId: "p1", requestedAt: "2026-08-05T00:00:00Z" },
+			{ id: "t2", state: "running", requestedAt: "2026-08-05T00:00:01Z", anchorSequence: 3 },
+			{ id: "q1", state: "queued", requestedAt: "2026-08-05T00:00:02Z", anchorSequence: 5 },
+		];
+		value.items = [
+			value.items[0]!,
+			{ ...value.items[2]!, sequence: 2 },
+			{ kind: "message", id: "sent", turnId: "t2", sequence: 3, revision: 1, role: "user", origin: "human", text: "Also handle the keyboard", streaming: false, createdAt: "" },
+			{ kind: "message", id: "ci", turnId: "q1", sequence: 5, revision: 1, role: "user", origin: "automation", text: "CI is failing on PR #12.\n\nFailed: lint (failed)\n\nUse the included log tail and failure URL first.\nPR: https://github.com/o/r/pull/12", streaming: false, createdAt: "" },
+		];
+		const groups = groupConversationByTurn(value);
+		expect(groups.map((group) => group.key)).toEqual(["turn-t1", "turn-t2", "turn-q1"]);
+		// The sent turn keeps its room: the queued line draws below it.
+		expect(newestLiveGroupIndex(groups)).toBe(1);
+		expect(newestLiveGroupIndex(groups.slice(0, 2))).toBe(1);
+		expect(newestLiveGroupIndex([])).toBe(-1);
 	});
 
 	it("shows a starting session's opening brief as sent instead of queued", () => {
@@ -248,27 +352,6 @@ describe("partitionTurnItems", () => {
 	});
 });
 
-describe("streamingCursorMessageId", () => {
-	const message = (id: string, sequence: number, streaming: boolean, role: "user" | "assistant" = "assistant"): ConversationItem => ({ kind: "message", id, turnId: "t", sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text: id, streaming, createdAt: "" });
-	const command = (id: string, sequence: number): ConversationItem => ({ kind: "activity", id, turnId: "t", sequence, revision: 1, activityKind: "command", status: "running", summary: id, createdAt: "" });
-
-	it("puts the cursor only on the newest streaming reply", () => {
-		// ACP providers settle a turn's text blocks only when the turn ends, so
-		// earlier blocks still arrive marked streaming.
-		const items = [message("u", 1, false, "user"), message("a", 2, true), command("ls", 3), message("b", 4, true)];
-		expect(timelineModel.streamingCursorMessageId(items)).toBe("b");
-	});
-
-	it("shows no cursor while work runs after the last reply", () => {
-		expect(timelineModel.streamingCursorMessageId([message("a", 1, true), command("ls", 2)])).toBeUndefined();
-	});
-
-	it("shows no cursor once the reply has settled", () => {
-		expect(timelineModel.streamingCursorMessageId([message("a", 1, false)])).toBeUndefined();
-		expect(timelineModel.streamingCursorMessageId([])).toBeUndefined();
-	});
-});
-
 describe("editable human prompts", () => {
 	function editable(): ConversationSnapshot {
 		const value = snapshot();
@@ -356,5 +439,181 @@ describe("turn plans", () => {
 		const value = snapshot();
 		value.turns[0].plan = { steps: [] };
 		expect(groupConversationByTurn(value)[0].plan).toBeUndefined();
+	});
+});
+
+describe("settledTurnItems", () => {
+	const limit = "You've hit your 5-hour limit · resets 4:50pm (Asia/Calcutta)";
+	const notice = (id: string, summary: string, status: ConversationActivity["status"] = "running"): ConversationActivity => ({
+		kind: "activity", id, turnId: "t", sequence: 1, revision: 1, activityKind: "system", status, summary, createdAt: "",
+		detail: { event: "provider.failure" },
+	} as ConversationActivity);
+	const command = (status: ConversationActivity["status"]): ConversationActivity => ({
+		kind: "activity", id: "c", turnId: "t", sequence: 2, revision: 1, activityKind: "command", status, summary: "ls", createdAt: "",
+	} as ConversationActivity);
+	const turn = (state: ConversationTurn["state"], errorMessage?: string): ConversationTurn => ({ id: "t", state, requestedAt: "x", errorMessage });
+
+	it("leaves a running turn's rows alone, spinners included", () => {
+		const items = [notice("n1", limit), command("running")];
+		expect(settledTurnItems(items, turn("running"))).toBe(items);
+		expect(settledTurnItems(items, undefined)).toBe(items);
+	});
+
+	// Older daemons store the replayed limit notice again, running, on every agent restart.
+	it("drops a finished turn's notices that restate its error, however many replays added", () => {
+		const items = [notice("n1", limit), notice("n2", limit), notice("n3", limit, "failed")];
+		expect(settledTurnItems(items, turn("failed", limit))).toEqual([]);
+	});
+
+	it("shows one copy of another replayed notice, without a spinner", () => {
+		const weekly = "You've hit your weekly limit · resets 12:30pm (Asia/Calcutta)";
+		const shown = settledTurnItems([notice("n1", weekly), notice("n2", weekly)], turn("completed"));
+		expect(shown.map((item) => [item.id, item.kind === "activity" && item.status])).toEqual([["n1", "completed"]]);
+	});
+
+	it("keeps notices that share a title but say something different", () => {
+		const title = "Reconnecting to Claude";
+		const first = { ...notice("n1", title), detail: { event: "provider.failure", category: "connection", text: "Trying again in 4s." } } as ConversationActivity;
+		const second = { ...notice("n2", title), detail: { event: "provider.failure", category: "connection", text: "The API is overloaded." } } as ConversationActivity;
+		const replay = { ...first, id: "n3" } as ConversationActivity;
+		expect(settledTurnItems([first, second, replay], turn("completed")).map((item) => item.id)).toEqual(["n1", "n2"]);
+	});
+
+	it("settles any leftover running row the way the daemon settles a turn", () => {
+		const status = (state: ConversationTurn["state"]) => (settledTurnItems([command("running")], turn(state))[0] as ConversationActivity).status;
+		expect([status("completed"), status("recovered"), status("interrupted"), status("failed")]).toEqual(["completed", "completed", "cancelled", "failed"]);
+		expect((settledTurnItems([command("failed")], turn("completed"))[0] as ConversationActivity).status).toBe("failed");
+	});
+});
+
+// The daemon writes a compaction's row while it runs, then settles it as done,
+// failed, stopped or "nothing to compact", all under the same event.
+describe("compactionLine", () => {
+	const compaction = (status: ConversationActivity["status"], detail: ConversationActivity["detail"] = {}): ConversationActivity => ({
+		kind: "activity", id: "cc", sequence: 1, revision: 0, activityKind: "system", status, summary: "",
+		detail: { event: "compaction", ...detail }, createdAt: "",
+	});
+
+	it("says a compaction under way is still running", () => {
+		expect(compactionLine(compaction("running", { tokensBefore: 180000, contextWindow: 200000 }))).toBe("Compacting conversation");
+	});
+
+	it("names what a finished compaction freed and how full the context is now", () => {
+		expect(compactionLine(compaction("completed", { tokensBefore: 180000, tokensAfter: 24000, tokensReclaimed: 156000, contextWindow: 200000 })))
+			.toBe("Compacted conversation · −156k · 12% full");
+		expect(compactionLine(compaction("completed"))).toBe("Compacted conversation");
+	});
+
+	it("says why a compaction could not run, or that it was stopped", () => {
+		expect(compactionLine(compaction("failed", { error: "Nothing to compact" }))).toBe("Couldn't compact conversation · Nothing to compact");
+		expect(compactionLine(compaction("cancelled"))).toBe("Couldn't compact conversation · Stopped");
+		expect(compactionLine(compaction("failed"))).toBe("Couldn't compact conversation");
+	});
+});
+
+describe("steers split a turn", () => {
+	const at = (second: number) => `2026-08-05T00:00:${String(second).padStart(2, "0")}Z`;
+	const user = (id: string, sequence: number, text: string): ConversationItem => ({ kind: "message", id, turnId: "t", sequence, revision: 1, role: "user", origin: "human", text, streaming: false, createdAt: at(sequence) });
+	const reply = (id: string, sequence: number, text: string): ConversationItem => ({ kind: "message", id, turnId: "t", sequence, revision: 1, role: "assistant", origin: "provider", text, streaming: false, createdAt: at(sequence) });
+	const command = (id: string, sequence: number): ConversationItem => ({ kind: "activity", id, turnId: "t", sequence, revision: 1, activityKind: "command", status: "completed", summary: id, createdAt: at(sequence) } as ConversationActivity);
+	const steer = (id: string, sequence: number, detail: Record<string, unknown> = {}): ConversationItem => ({ kind: "activity", id, turnId: "t", sequence, revision: 1, activityKind: "system", status: "completed", summary: id, createdAt: at(sequence), detail: { event: "steer", text: id, ...detail } } as ConversationActivity);
+	const chat = (state: ConversationTurn["state"], items: ConversationItem[]): ConversationSnapshot => ({
+		...snapshot(),
+		turns: [{ id: "t", state, providerTurnId: "p", requestedAt: at(0), startedAt: at(1), ...(state === "running" ? {} : { completedAt: at(50) }), plan: { steps: [{ text: "Fix", status: "completed" }] } }],
+		items,
+	});
+	const ids = (group: { items: ConversationItem[] }) => group.items.map((item) => item.id);
+
+	// The early copy of a steer just sent has its own id; keyed by the send's key,
+	// its part keeps its row when the real steer replaces it.
+	it("keys a steer's part by the send's key when it has one", () => {
+		const early = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("optimistic:5", 5.5, { clientMessageId: "mobile-k" })]));
+		const real = groupConversationByTurn(chat("running", [user("u", 1, "go"), steer("s1", 6, { clientMessageId: "mobile-k" })]));
+		expect(early.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:mobile-k"]);
+		expect(real.map((group) => group.key)).toEqual(early.map((group) => group.key));
+	});
+
+	it("starts a new segment at each steer the person typed, so it never folds into Worked for", () => {
+		const value = chat("completed", [user("u", 1, "go"), command("ls", 2), reply("r1", 3, "Looking"), steer("s1", 10), command("cat", 11), steer("s2", 20), reply("r2", 21, "Done")]);
+		const groups = groupConversationByTurn(value);
+		expect(groups.map(ids)).toEqual([["u", "ls", "r1"], ["s1", "cat"], ["s2", "r2"]]);
+		expect(groups.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:s1", "turn-t:steer:s2"]);
+		expect(groups.every((group) => group.turnId === "t")).toBe(true);
+		// Each earlier segment settles as worked up to the steer; the last keeps the turn's own outcome.
+		expect(groups.map((group) => [group.turn?.state, group.turn?.startedAt, group.turn?.completedAt])).toEqual([
+			["completed", at(1), at(10)],
+			["completed", at(10), at(20)],
+			["completed", at(20), at(50)],
+		]);
+		expect(groups.map((group) => group.continuesTurn ?? false)).toEqual([false, true, true]);
+		expect(groups.map((group) => group.endsTurn)).toEqual([false, false, true]);
+		// The plan, diff and actions belong to the real turn, drawn under its last segment.
+		expect(groups.map((group) => Boolean(group.plan))).toEqual([false, false, true]);
+		expect(partitionTurnItems(groups[1].items, groups[1].turn)!.prompt.map((item) => item.id)).toEqual(["s1"]);
+	});
+
+	it("settles the work before a steer while the turn keeps running after it", () => {
+		const groups = groupConversationByTurn(chat("running", [user("u", 1, "go"), command("ls", 2), steer("s1", 10), command("cat", 11)]));
+		expect(groups.map((group) => group.turn?.state)).toEqual(["completed", "running"]);
+		expect(groups[1].turn?.startedAt).toBe(at(10));
+	});
+
+	it("keeps a steer another session sent inside the work", () => {
+		const groups = groupConversationByTurn(chat("completed", [user("u", 1, "go"), steer("s1", 10, { senderSessionId: "worker-1" }), reply("r", 11, "ok")]));
+		expect(groups.map(ids)).toEqual([["u", "s1", "r"]]);
+		expect(groups[0].endsTurn).toBe(true);
+	});
+
+	it("keeps each part's turn view while its turn is unchanged, so a settled part keeps its memo", () => {
+		const value = chat("running", [user("u", 1, "go"), command("ls", 2), steer("s1", 10), command("cat", 11)]);
+		const first = groupConversationByTurn(value);
+		const streamed = { ...value, items: [...value.items, reply("r", 12, "Work")] };
+		const second = groupConversationByTurn(streamed);
+		expect(second.map((group) => group.turn)).toEqual(first.map((group) => group.turn));
+		expect(second[0].turn).toBe(first[0].turn);
+		expect(second[1].turn).toBe(first[1].turn);
+		// A new turn record from the daemon gives new views.
+		const settled = groupConversationByTurn({ ...streamed, turns: [{ ...streamed.turns[0], state: "completed", completedAt: at(50) }] });
+		expect(settled[1].turn).not.toBe(first[1].turn);
+		expect(settled[1].turn?.state).toBe("completed");
+	});
+
+	it("keys a page that opens on a steer by that steer, so loading the prompt above keeps each part's key", () => {
+		const page = chat("completed", [steer("s1", 10), command("cat", 11), reply("r2", 12, "Done")]);
+		const partial = groupConversationByTurn(page);
+		expect(partial.map((group) => group.key)).toEqual(["turn-t:steer:s1"]);
+		expect(partial[0]).toMatchObject({ continuesTurn: true, endsTurn: true });
+		expect(partial[0].turn?.startedAt).toBe(at(10));
+		const full = groupConversationByTurn({ ...page, items: [user("u", 1, "go"), command("ls", 2), ...page.items] });
+		expect(full.map((group) => group.key)).toEqual(["turn-t", "turn-t:steer:s1"]);
+	});
+
+	it("gives every part the real turn for its rows, so a command still running is not drawn finished", () => {
+		const value = chat("running", [user("u", 1, "go"), command("ls", 2), steer("s1", 10)]);
+		const groups = groupConversationByTurn(value);
+		expect(groups[0].turn?.state).toBe("completed");
+		expect(groups.map((group) => group.sourceTurn)).toEqual([value.turns[0], value.turns[0]]);
+	});
+
+	it("leaves a queued turn whole", () => {
+		const value = chat("queued", [user("u", 1, "go"), steer("s1", 10)]);
+		const groups = groupConversationByTurn(value, value.items);
+		expect(groups.map(ids)).toEqual([["u", "s1"]]);
+	});
+});
+
+describe("sameActivities", () => {
+	const activity = (id: string): ConversationActivity => ({ kind: "activity", id, turnId: "t", sequence: 1, revision: 1, activityKind: "command", status: "completed", summary: id, createdAt: "" } as ConversationActivity);
+	const a = activity("a");
+	const b = activity("b");
+
+	it("matches a new array holding the same activities", () => {
+		expect(timelineModel.sameActivities([a, b], [a, b])).toBe(true);
+	});
+
+	it("misses when an activity was replaced, added or moved", () => {
+		expect(timelineModel.sameActivities([a, b], [a, { ...b }])).toBe(false);
+		expect(timelineModel.sameActivities([a], [a, b])).toBe(false);
+		expect(timelineModel.sameActivities([a, b], [b, a])).toBe(false);
 	});
 });
