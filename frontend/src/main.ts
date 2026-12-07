@@ -4484,6 +4484,17 @@ const artifactSnapshotStore = createArtifactSnapshotStore({
 registerArtifactSnapshotIpc({ ipcMain, store: artifactSnapshotStore });
 registerCloudArtifactIpc({
 	ipcMain,
+	viewSharedArtifact: async (linkId) => {
+		const baseUrl = await cloudControlPlaneUrl();
+		if (!baseUrl) throw new ExpectedIpcError("No Orchestrator Cloud control plane is configured.");
+		const response = await cloudCpProxy.request({ baseUrl, path: `/api/cloud/v1/artifact-shares/${encodeURIComponent(linkId)}/view`, method: "POST" });
+		if (response.status === 401) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to add a shared artifact.");
+		if (response.status === 403 || response.status === 404) throw new ExpectedIpcError("This artifact is no longer shared with you.");
+		if (response.status < 200 || response.status >= 300) throw new ExpectedIpcError(`Couldn't open the shared artifact (${response.status}).`);
+		const view = JSON.parse(response.body) as { contentUrl?: unknown; name?: unknown; contentType?: unknown };
+		if (typeof view.contentUrl !== "string") throw new ExpectedIpcError("The shared artifact has no file.");
+		return { contentUrl: view.contentUrl, name: typeof view.name === "string" ? view.name : "", contentType: typeof view.contentType === "string" ? view.contentType : "" };
+	},
 	openInBrowser: (target) => openFileInDefaultBrowser(target),
 	openInFileManager: async (target, isFile) => {
 		if (isFile) shell.showItemInFolder(target);

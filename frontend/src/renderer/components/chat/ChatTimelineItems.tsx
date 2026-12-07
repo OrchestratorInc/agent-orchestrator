@@ -1148,7 +1148,9 @@ export function TurnActions({
 	timestamp,
 	className,
 }: TurnActionsProps & { className?: string }) {
-	if (!retry && copyText === undefined && !onRollback) return null;
+	const copyOnly = useContext(TurnActionsCopyOnly);
+	// Copy-only hides Roll back, so a turn with only that has no row at all.
+	if (!retry && copyText === undefined && (!onRollback || copyOnly)) return null;
 	const time = timestamp ? formatMessageTimestamp(timestamp) : "";
 	return (
 		<div className={cn("flex min-w-0 flex-col gap-1", className)}>
@@ -1163,7 +1165,7 @@ export function TurnActions({
 						/>
 					</div>
 				) : null}
-				{onRollback ? (
+				{onRollback && !copyOnly ? (
 					<Tooltip>
 						<TooltipTrigger asChild>
 							<Button
@@ -1180,7 +1182,7 @@ export function TurnActions({
 						<TooltipContent side="bottom">Roll back to here</TooltipContent>
 					</Tooltip>
 				) : null}
-				<TurnForkButton />
+				{copyOnly ? null : <TurnForkButton />}
 				{time ? (
 					<span
 						className="w-auto shrink-0 px-1 text-caption tabular-nums text-muted-foreground/75 opacity-0 transition-opacity duration-normal ease-out group-hover/message:opacity-100 group-focus-within/message:opacity-100 motion-reduce:transition-none"
@@ -1346,6 +1348,18 @@ export function ResponseSpinner() {
 export function LiveWorkingMark() {
 	return <ResponseSpinner />;
 }
+
+/**
+ * Stands in for the live row's loader in a chat with a face of its own (a bot's
+ * chat: its mascot). The label and its shimmer stay as they are.
+ */
+export const LiveWorkingMarkOverride = createContext<ReactNode>(undefined);
+
+/** On in a chat whose turns offer Copy only, with no Roll back or Fork (a bot's chat). */
+export const TurnActionsCopyOnly = createContext(false);
+
+/** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
+export const HideLiveStartup = createContext(false);
 
 export function formatTime(iso: string): string {
 	const parsed = new Date(iso);
@@ -2016,6 +2030,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const labelId = useId();
+	const markOverride = useContext(LiveWorkingMarkOverride);
+	const hideStartup = useContext(HideLiveStartup);
 	// Setup and a provider retry still say so first; a compaction is the work.
 	const compacting = Boolean(compaction && !startupLabel && !reconnect);
 	// Per step: the row stays one line, even while the step prints, until the reader
@@ -2059,8 +2075,8 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	const rowClass = "-mx-1 flex h-7 select-none items-center gap-2 px-1 py-0";
 	const row = (
 		<>
-			<span aria-hidden="true" className={STEP_MARK_SLOT_CLASS}>
-				{failed ? <X className="size-3 text-destructive" /> : <LiveWorkingMark />}
+			<span aria-hidden="true" className={markOverride && !failed ? "flex shrink-0 items-center" : STEP_MARK_SLOT_CLASS}>
+				{failed ? <X className="size-3 text-destructive" /> : markOverride ?? <LiveWorkingMark />}
 			</span>
 			<span
 				id={labelId}
@@ -2109,7 +2125,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 		</>
 	);
 	return (
-		<div className="min-w-0">
+		<div className="min-w-0" hidden={hideStartup && Boolean(startupLabel) && !failed}>
 			{/* The row is the same element whether or not it opens, so the loader's beat,
 			    the label's entrance and the status region are not remounted each time a
 			    step with details takes over from Thinking and hands back. When there is

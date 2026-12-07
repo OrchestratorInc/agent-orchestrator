@@ -7,7 +7,14 @@ import type { CloudCpProviderConnection } from "./cloud-cp";
  * validAgentProvider (the control plane's internal/httpapi/provider_handlers.go). Unlike
  * local's full AGENT_OPTIONS list, cloud has no "install" step, so any
  * unlisted agent would just be a dead end. */
-export const CLOUD_AGENT_PROVIDERS = ["claude-code", "codex", "cursor", "opencode"] as const;
+export const CLOUD_AGENT_PROVIDERS = ["claude-code", "codex", "cursor", "opencode", "agy"] as const;
+
+/** The cloud harnesses the model warmer loads ahead of time: those whose CLI the
+ * control plane pins, so it keeps a model list for them. OpenCode has none yet,
+ * so asking answers MODEL_CATALOG_UNAVAILABLE; add it once the control plane
+ * pins OpenCode (ao-control-plane#238). Screens that show a list decide from
+ * Cloud's answer instead, so they need no update when this one goes stale. */
+export const CLOUD_CATALOG_HARNESSES: ReadonlySet<string> = new Set<(typeof CLOUD_AGENT_PROVIDERS)[number]>(["claude-code", "codex", "cursor"]);
 
 /** A cloud session has no local daemon project, yet its opencode model picker
  * must reflect the models the *pushed* credential can run — opencode lists a

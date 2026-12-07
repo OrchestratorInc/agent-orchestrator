@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { ExternalLinkProps } from "@aoagents/product-ui";
+import type { UiControl } from "../lib/ui-usage-registry";
 import { AppLink } from "./AppLink";
 import { ProductExternalLink } from "./ProductExternalLink";
 import type { PRTabSection } from "../lib/pr-tabs";
@@ -16,6 +17,7 @@ export function SessionCardLink(props: ExternalLinkProps) {
 		<AppLink
 			aria-label={props.ariaLabel}
 			className={props.className}
+			data-telemetry-id={props.telemetryId satisfies UiControl | undefined}
 			href={props.href}
 			noHoverPreview
 			onClick={(event) => {

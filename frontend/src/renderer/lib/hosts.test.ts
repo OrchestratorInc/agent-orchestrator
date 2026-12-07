@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { isLocal, LOCAL_HOST, parseRefKey, refKey, sessionUiKey, type Ref } from "./hosts";
 

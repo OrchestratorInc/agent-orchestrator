@@ -416,6 +416,7 @@ export function SessionCardView({
 			className="inline-flex min-w-0 max-w-full items-center gap-x-2 self-start py-0.5 hover:underline"
 			href={session.trackerIssue.url}
 			stopPropagation
+			telemetryId="board.issue_link"
 		>
 			<CircleDotIcon className="size-icon-sm shrink-0" />
 			<span className="truncate text-xs font-medium text-foreground">#{session.trackerIssue.number}</span>
@@ -661,6 +662,7 @@ function BoardPullRequestGroup({
 							)}
 							href={pr.url}
 							stopPropagation
+							telemetryId="board.pr_link"
 						>
 			<PullRequestLifecycleIcon state={group.state} />
 			<span className="sr-only">{labels.short}</span>
@@ -688,6 +690,7 @@ function BoardPullRequestGroup({
 								href={pr.url}
 								section="comments"
 								stopPropagation
+								telemetryId="board.pr_comments"
 							>
 								<MessageSquareIcon aria-hidden="true" className="size-icon-2xs" />
 								{pr.commentCount}

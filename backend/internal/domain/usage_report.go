@@ -17,6 +17,9 @@ type UsageReportEvent struct {
 	SessionID          SessionID
 	ProjectID          ProjectID
 	SessionTitle       string
+	// Requests is how many model responses the event adds up, for an event
+	// that sums several (an hour of Cloud usage); 0 means one.
+	Requests int64
 }
 
 // UsageReport is token and estimated-cost usage over a window, bucketed by day or hour in the reader's time zone.
@@ -63,4 +66,22 @@ type UsageReportSession struct {
 	Tokens       int64
 	CostNanos    int64
 	LastUsedAt   time.Time
+}
+
+// CloudUsageHour is one hour of one Cloud session's usage of one model, as
+// the control plane counts it: InputTokens is uncached input, so it, the
+// cache counts and OutputTokens do not overlap.
+type CloudUsageHour struct {
+	Hour                     time.Time
+	SessionID                SessionID
+	SessionTitle             string
+	Harness                  AgentHarness
+	ProjectID                ProjectID
+	Upstream                 string
+	Model                    string
+	Requests                 int64
+	InputTokens              int64
+	CacheCreationInputTokens int64
+	CacheReadInputTokens     int64
+	OutputTokens             int64
 }

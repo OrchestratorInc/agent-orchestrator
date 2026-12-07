@@ -332,6 +332,8 @@ html[data-window-translucent="true"]::view-transition-old(root) {
 	--color-success: var(--bridge-success);
 	--color-success-bright: var(--color-success-bright);
 	--color-warning: var(--bridge-warning);
+	--color-caution: var(--caution);
+	--color-caution-foreground: var(--caution-foreground);
 	--color-error: var(--bridge-danger);
 	--color-status-working: var(--bridge-status-working);
 	--color-status-needs-you: var(--bridge-status-needs-you);
@@ -1243,6 +1245,24 @@ button.settings-row-bar {
 
 .settings-grouped-rows.settings-even-rows > .settings-row-bar {
 	padding-block: var(--space-3);
+}
+
+/* Bot settings dialog: each group is a box one step up from the pane, with
+ * a faint ring and faint lines between its rows; rows are 46px with 12px insets. */
+[data-bot-settings] .settings-grouped-rows {
+	padding-block: 0;
+	background-color: color-mix(in oklab, var(--color-text-primary) 6%, transparent);
+	box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-text-primary) 5%, transparent);
+}
+
+[data-bot-settings] .settings-grouped-rows > * + * {
+	border-top-color: color-mix(in oklab, var(--color-text-primary) 5%, transparent);
+}
+
+[data-bot-settings] .settings-grouped-rows > .settings-row-bar {
+	min-height: calc(var(--spacing) * 11.5);
+	padding-block: var(--space-1_5);
+	padding-inline: var(--space-3);
 }
 
 @utility settings-content-row {
