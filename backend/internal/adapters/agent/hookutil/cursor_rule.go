@@ -6,9 +6,10 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // CursorStandingRulePath is the repo-relative path, in Git's slash spelling.
@@ -35,7 +36,7 @@ func HasUnchangedCursorStandingRule(ctx context.Context, git, workspace string) 
 	if err != nil {
 		return false
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	for _, parent := range []string{".cursor", ".cursor/rules"} {
 		if st, err := root.Lstat(parent); err != nil || !st.IsDir() {
 			return false
@@ -68,10 +69,10 @@ func cursorRuleFingerprintPath(ctx context.Context, git, workspace string) (stri
 	// A linked worktree has a regular .git pointer; avoid touching ordinary
 	// repos and scratch sessions. Git resolves the pointer, even after AO
 	// moved the directory aside, before its registration is pruned.
-	if st, err := os.Lstat(filepath.Join(workspace, ".git")); err != nil || !st.Mode().IsRegular() {
+	if !cursorRegularMetadataFile(filepath.Join(workspace, ".git")) {
 		return "", nil
 	}
-	cmd := exec.CommandContext(ctx, git, "-C", workspace, "rev-parse", "--absolute-git-dir") //nolint:gosec // local Git binary and workspace path
+	cmd := process.CommandContext(ctx, git, "-C", workspace, "rev-parse", "--absolute-git-dir")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("read linked worktree Git directory: %w", err)
@@ -82,8 +83,13 @@ func cursorRuleFingerprintPath(ctx context.Context, git, workspace string) (stri
 	}
 	// Submodules also have a .git pointer; only a linked worktree has a
 	// standalone administrative directory with a commondir reference.
-	if st, err := os.Lstat(filepath.Join(dir, "commondir")); err != nil || !st.Mode().IsRegular() {
+	if !cursorRegularMetadataFile(filepath.Join(dir, "commondir")) {
 		return "", nil
 	}
 	return filepath.Join(dir, cursorRuleFingerprintName), nil
+}
+
+func cursorRegularMetadataFile(path string) bool {
+	st, err := os.Lstat(path)
+	return err == nil && st.Mode().IsRegular()
 }
