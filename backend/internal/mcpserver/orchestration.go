@@ -289,7 +289,8 @@ func waitTasksDone(ctx context.Context, s *server, ids []string) (any, error) {
 		last        []map[string]any
 		replyBudget = min(maxTurnTextChars, sessionReadBudget/len(ids))
 	)
-	defer func() { stopStream() }()
+	streams, stopStreams := context.WithCancel(ctx)
+	defer stopStreams()
 	for {
 		round := make([]map[string]any, 0, len(ids))
 		settled, watch := true, slices.Clone(ids)
@@ -334,7 +335,7 @@ func waitTasksDone(ctx context.Context, s *server, ids []string) (any, error) {
 		}
 		if !streamDown && (wake == nil || slices.ContainsFunc(watch, func(id string) bool { return !slices.Contains(watched, id) })) {
 			stopStream()
-			streamCtx, stop := context.WithCancel(ctx)
+			streamCtx, stop := context.WithCancel(streams)
 			stopStream = stop
 			wake, watched = cdc.OpenSessionWakes(streamCtx, watch, open), watch
 			streamDown = wake == nil
