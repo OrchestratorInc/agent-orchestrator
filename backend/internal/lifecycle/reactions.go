@@ -235,6 +235,9 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 	ident := prIdentity(o)
 	var nudges []pendingNudge
 	var ciPolicyErr error
+	// Every comment but the PR author's replies, before the actionable filter:
+	// the open-thread count covers threads whose text is never sent.
+	var threadComments []domain.PullRequestComment
 
 	if !needsInput {
 		reviews, err := m.store.ListPRReviews(ctx, o.URL)
@@ -252,7 +255,8 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		if pr, ok, err := m.store.GetPR(ctx, o.URL); err == nil && ok {
 			prAuthor = pr.Author
 		}
-		o.Comments = prCommentObservations(withoutPRAuthorReplies(comments, prAuthor))
+		threadComments = withoutPRAuthorReplies(comments, prAuthor)
+		o.Comments = prCommentObservations(threadComments)
 
 		if o.CI == domain.CIFailing {
 			pr, ok, err := m.store.GetPR(ctx, o.URL)
@@ -372,7 +376,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			feedback = append(feedback, n)
 		}
 	}
-	openThreads := m.openReviewThreads(o.URL, unresolvedReviewComments(o.Comments))
+	openThreads := m.openReviewThreads(o.URL, threadComments)
 	feedbackSent := false
 	for _, n := range nudges {
 		if n.isReviewFeedback() {
@@ -1130,20 +1134,26 @@ func reviewFeedbackMessage(o ports.PRObservation, ident string, due []pendingNud
 
 // openReviewThreads counts the PR's unresolved review threads, delivered
 // before or not and whether or not their feedback is sent to the worker, minus
-// those a send-time re-read reported resolved. Only the count covers threads
-// whose feedback is withheld; their text is never sent. A comment without a
-// thread counts as its own.
-func (m *Manager) openReviewThreads(prURL string, comments []ports.PRCommentObservation) int {
+// those a send-time re-read reported resolved. It includes a bot's thread with
+// no file or line, whose text is never sent. A comment outside any thread
+// counts as its own only when it is actionable: a bot's status comment cannot
+// be resolved, so counting it would leave the count above zero for good.
+func (m *Manager) openReviewThreads(prURL string, comments []domain.PullRequestComment) int {
 	m.react.mu.Lock()
 	resolved := m.react.resolvedThreads[prURL]
 	threads := make(map[string]bool, len(comments))
 	for _, c := range comments {
+		if c.Resolved {
+			continue
+		}
 		thread := strings.TrimSpace(c.ThreadID)
 		switch {
 		case thread != "" && resolved[thread]:
 			continue
+		case thread == "" && !domain.IsActionableReviewComment(c.Resolved, c.IsBot, c.File, c.Line):
+			continue
 		case thread == "":
-			thread = "\x00" + commentNudgeKey(prURL, c)
+			thread = "\x00" + strings.TrimSpace(c.ID)
 		}
 		threads[thread] = true
 	}

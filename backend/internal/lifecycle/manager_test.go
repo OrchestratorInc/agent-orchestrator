@@ -2590,6 +2590,10 @@ func TestPRObservation_OpenThreadCountIncludesWithheldThreads(t *testing.T) {
 	st.comments["pr1"] = []domain.PullRequestComment{
 		{ID: "1", ThreadID: "T1", Author: "alice", File: "a.go", Line: 1, Body: "fix this", AutoInjectReview: true},
 		{ID: "2", ThreadID: "T2", Author: "bob", File: "b.go", Line: 2, Body: "withheld text", AutoInjectReview: false},
+		// A bot's thread with no file or line: counted, its text not sent.
+		{ID: "3", ThreadID: "T3", Author: "review-bot[bot]", IsBot: true, Body: "unanchored bot thread", AutoInjectReview: true},
+		// A bot's status comment outside any thread cannot be resolved: not counted.
+		{ID: "4", Author: "review-bot[bot]", IsBot: true, Body: "walkthrough", AutoInjectReview: true},
 	}
 	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
 		t.Fatal(err)
@@ -2598,11 +2602,11 @@ func TestPRObservation_OpenThreadCountIncludesWithheldThreads(t *testing.T) {
 		t.Fatalf("want one message, got %v", msg.msgs)
 	}
 	got := msg.msgs[0]
-	if !strings.Contains(got, "fix this") || strings.Contains(got, "withheld text") {
+	if !strings.Contains(got, "fix this") || strings.Contains(got, "withheld text") || strings.Contains(got, "unanchored bot thread") || strings.Contains(got, "walkthrough") {
 		t.Fatalf("want only the delivered thread's text:\n%s", got)
 	}
-	if !strings.Contains(got, " 2 unresolved review thread(s) are open on this PR.") {
-		t.Fatalf("want both open threads counted:\n%s", got)
+	if !strings.Contains(got, " 3 unresolved review thread(s) are open on this PR.") {
+		t.Fatalf("want the three open threads counted:\n%s", got)
 	}
 }
 
