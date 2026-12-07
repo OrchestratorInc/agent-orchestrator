@@ -723,15 +723,16 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 
 // wakeWithRetry tries the wake once more when the first attempt ran out of
 // time, since a slow agent can still start. Any other failure, such as a
-// history load the agent refused, is returned at once. The provider may report
-// AO's own deadline as its error, so the attempt's context decides, not the
-// error. Each attempt resumes the stopped agent: a failed wake has already
-// cleared the hibernation marker.
+// history load the agent refused, is returned at once. An attempt ran out of
+// time when its own context expired, or when a shorter deadline inside it did:
+// the history load has its own, shorter limit and the driver reports it as a
+// context deadline. Each attempt resumes the stopped agent: a failed wake has
+// already cleared the hibernation marker.
 func (s *Service) wakeWithRetry(ctx context.Context, id domain.SessionID) error {
 	for attempt := 1; ; attempt++ {
 		wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatWakeLimit)
 		err := s.wakeChat(wakeCtx, id)
-		timedOut := err != nil && wakeCtx.Err() != nil
+		timedOut := err != nil && (wakeCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded))
 		cancel()
 		if !timedOut {
 			return err

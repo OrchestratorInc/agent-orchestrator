@@ -918,6 +918,12 @@ func (d *Driver) resumeSession(
 				return d.resumeFresh(ctx, conv, init, launchCfg, cfg, additional, mcpServers)
 			}
 			conv.discard()
+			// As in RefreshHistory: when AO's own context ended, the SDK's
+			// synthetic -32603 carries that context error, not a provider
+			// verdict, so it must not read as a history load failure.
+			if contextErr := resumeCtx.Err(); contextErr != nil {
+				return nil, fmt.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
+			}
 			return nil, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", err))
 		}
 		configOptions = resp.ConfigOptions

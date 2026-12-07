@@ -1021,6 +1021,42 @@ func TestBackgroundWakeRetriesAWakeThatRanOutOfTime(t *testing.T) {
 	t.Fatalf("queued message was not delivered after the retry; wake attempts=%d", calls.Load())
 }
 
+// The history load has a shorter deadline than the wake attempt. When that
+// deadline cuts the load short, the attempt's own context is still live, and
+// the wake is tried again all the same.
+func TestBackgroundWakeRetriesAWakeWhoseHistoryLoadRanOutOfTime(t *testing.T) {
+	defer chatsvc.SetChatWakeLimit(time.Second)()
+	_, svc, resumed, calls := backgroundWakeHarness(t, func(ctx context.Context, n int32) error {
+		if n > 1 {
+			return nil
+		}
+		loadCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		<-loadCtx.Done()
+		if ctx.Err() != nil {
+			t.Errorf("the attempt's own deadline expired; the test needs the load's to expire first")
+		}
+		return fmt.Errorf("resume agent: chat resume failed: ACP session/load: %w", loadCtx.Err())
+	})
+	turn, err := svc.Send(context.Background(), testSession, ports.ChatUserMessage{
+		Text: "send while cold", ClientMessageID: "cold-load-retry",
+	})
+	if err != nil || turn.State != domain.TurnStateQueued {
+		t.Fatalf("cold send = %+v, %v", turn, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := resumed.sentTexts(); len(got) == 1 && got[0] == "send while cold" {
+			if calls.Load() != 2 {
+				t.Fatalf("wake attempts = %d, want 2", calls.Load())
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("queued message was not delivered after the retry; wake attempts=%d", calls.Load())
+}
+
 // When every attempt runs out of time, the queued message fails with an error
 // that says so, rather than blaming the agent's history.
 func TestBackgroundWakeFailsQueuedMessageAfterEveryAttemptRanOutOfTime(t *testing.T) {
