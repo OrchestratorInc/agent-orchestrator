@@ -315,3 +315,25 @@ func TestDeviceDTOReadsBothLeases(t *testing.T) {
 		t.Fatalf("decoded %+v", held)
 	}
 }
+
+// A connected phone is the user's own: the agent is told so, and what to
+// leave alone on it.
+func TestWriteDeviceLease_SaysAPhoneIsTheUsers(t *testing.T) {
+	lease := &deviceLeaseDTO{SessionID: "aa-47", Provider: "local", Reason: "Runs on this machine",
+		Device: deviceSummaryDTO{ID: "69101XEA33V537", Name: "Google Pixel 10a", Platform: "android", Booted: true, Physical: true}}
+	var phone strings.Builder
+	if err := writeDeviceLease(&phone, sessionDeviceDTO{Lease: lease}, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(phone.String(), "the user's own phone") || !strings.Contains(phone.String(), "ANDROID_SERIAL=69101XEA33V537") {
+		t.Fatalf("phone lease output:\n%s", phone.String())
+	}
+	lease.Device = deviceSummaryDTO{ID: "emulator-5554", Name: "Pixel_9", Platform: "android", Booted: true}
+	var emulator strings.Builder
+	if err := writeDeviceLease(&emulator, sessionDeviceDTO{Lease: lease}, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(emulator.String(), "own phone") {
+		t.Fatalf("emulator lease called a phone:\n%s", emulator.String())
+	}
+}

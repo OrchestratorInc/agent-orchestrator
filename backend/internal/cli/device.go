@@ -33,6 +33,9 @@ type deviceSummaryDTO struct {
 	Platform string `json:"platform"`
 	Version  string `json:"version,omitempty"`
 	Booted   bool   `json:"booted"`
+	// Physical is a phone connected to this machine, not a simulator or
+	// emulator.
+	Physical bool `json:"physical,omitempty"`
 }
 
 type deviceLeaseDTO struct {
@@ -149,7 +152,7 @@ func newDeviceCommand(ctx *commandContext) *cobra.Command {
 			return writeDeviceLease(cmd.OutOrStdout(), out, jsonOutput, true)
 		},
 	}
-	open.Flags().StringVar(&deviceID, "device", "", "simulator UDID, emulator serial, or device name")
+	open.Flags().StringVar(&deviceID, "device", "", "simulator UDID, emulator or connected phone serial, or device name")
 	cmd.AddCommand(open)
 
 	cmd.AddCommand(&cobra.Command{
@@ -292,6 +295,12 @@ func writeDeviceLease(w io.Writer, out sessionDeviceDTO, jsonOutput, howTo bool)
 	}
 	if _, err := fmt.Fprintf(w, "Opened %s%s via %s: %s.\nThe user is watching it in the Device tab.\n", l.Device.Name, version, l.Provider, l.Reason); err != nil {
 		return err
+	}
+	if l.Device.Physical {
+		// Not a throwaway emulator: the user's own phone, with their apps and data.
+		if _, err := fmt.Fprintln(w, "This is the user's own phone, connected to this machine. Install and test your app on it, but do not uninstall other apps, clear their data, or change its settings."); err != nil {
+			return err
+		}
 	}
 	// Builds must aim at this device: other sessions' devices may be running.
 	aim := "--device " + l.Device.ID + " or -destination id=" + l.Device.ID
