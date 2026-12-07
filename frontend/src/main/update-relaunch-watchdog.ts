@@ -223,7 +223,13 @@ export function armLinuxRelaunchWatchdog(options: ArmOptions): boolean {
 	}
 	// A stale acknowledgement from an earlier attempt must never make this one
 	// look successful.
-	removeWatchdogArtifacts(options.stateDir);
+	try {
+		removeWatchdogArtifacts(options.stateDir);
+	} catch {
+		// A stale, non-removable marker must not block the install. Report a
+		// failed arm so the caller falls back to the writable preflight only.
+		return false;
+	}
 	const record: RelaunchWatchdogRecord = {
 		version: options.version,
 		appImage: options.appImage,

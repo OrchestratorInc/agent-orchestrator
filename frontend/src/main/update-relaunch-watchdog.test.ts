@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -161,6 +161,26 @@ describe("armLinuxRelaunchWatchdog", () => {
 			restore();
 		}
 	});
+
+	it("treats an unremovable stale marker as a failed arm", () => {
+		if (typeof process.getuid === "function" && process.getuid() === 0) return;
+		const restore = stubLinux();
+		const dir = restartDir();
+		writeFileSync(file("relaunch-ack.json"), "stale\n");
+		chmodSync(dir, 0o555);
+		try {
+			const spawnProcess = vi.fn(() => fakeChild());
+			let result: boolean | undefined;
+			expect(() => {
+				result = arm({ spawnProcess });
+			}).not.toThrow();
+			expect(result).toBe(false);
+			expect(spawnProcess).not.toHaveBeenCalled();
+		} finally {
+			chmodSync(dir, 0o755);
+			restore();
+		}
+	});
 });
 
 describe("acknowledgeUpdateRelaunch", () => {
@@ -242,7 +262,7 @@ describe("recordLinuxRelaunchDestination", () => {
 	});
 });
 
-describe("Linux relaunch watchdog script", () => {
+describe.skipIf(process.platform === "win32")("Linux relaunch watchdog script", () => {
 	it("succeeds once the updated app writes its acknowledgement", () => {
 		writeFileSync(file("relaunch-ack.json"), "2.0.0\n");
 		const result = runScript({ oldPid: "2147483647", fallback: "/nonexistent/AppImage" });
