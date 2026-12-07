@@ -451,7 +451,7 @@ describe("an about:blank page", () => {
 		await open({ ...page, url: "about:blank", title: "" });
 		await showFrame();
 		await act(async () => nodes("OpenURLPrompt")[0].props.onSubmit("wikipedia.org"));
-		await act(async () => { client().handlers.onStatus("reconnecting"); client().handlers.onStatus("open"); });
+		await act(async () => { client().handlers.onStatus("connecting"); client().handlers.onStatus("open"); });
 		await open({ ...page, url: "https://www.wikipedia.org/", title: "Wikipedia", loading: true });
 		expect(nodes("Image")).toHaveLength(0);
 		expect(nodes("EmptyState").some((node) => node.props.busy)).toBe(true);
