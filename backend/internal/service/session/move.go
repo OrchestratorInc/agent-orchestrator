@@ -802,7 +802,13 @@ func (s *Service) MoveTargets(ctx context.Context, repoKey, branch string) ([]Mo
 		return nil, err
 	}
 	var out []MoveTarget
-	sameRepo := s.moveRepoMatcher(ctx, repoKey)
+	// A project whose origin has another key may be the same repository
+	// renamed, which takes a GitHub lookup. Bounded so a slow or hung GitHub
+	// does not hold the listing (and any exact-key target) back; a lookup cut
+	// short still finishes in the resolver and is cached for the next listing.
+	lookupCtx, cancel := context.WithTimeout(ctx, moveTargetsRepoWait)
+	defer cancel()
+	sameRepo := s.moveRepoMatcher(lookupCtx, repoKey)
 	for _, project := range projects {
 		if !project.ArchivedAt.IsZero() || project.Kind.WithDefault() != domain.ProjectKindSingleRepo ||
 			!sameRepo(project.RepoOriginURL) {
@@ -816,6 +822,9 @@ func (s *Service) MoveTargets(ctx context.Context, repoKey, branch string) ([]Mo
 	}
 	return out, nil
 }
+
+// moveTargetsRepoWait bounds MoveTargets' GitHub lookups altogether.
+const moveTargetsRepoWait = 3 * time.Second
 
 // moveRepoMatcher reports whether a project's origin is the repository a move
 // names by repoKey: the same key, or, for github.com, an origin GitHub resolves

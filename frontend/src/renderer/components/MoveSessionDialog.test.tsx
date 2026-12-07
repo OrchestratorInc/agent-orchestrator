@@ -383,7 +383,8 @@ it("moves a session whose origin still has the repository's old name through the
 	daemon.repo = "git@github.com:old-owner/other.git";
 	daemon.canonical = { canonicalRepo: "acme/other", canonicalRepoId: 77 };
 	cloud.installations = [appInstallation];
-	cloud.appRepos = [grantedOther];
+	// The App's list has not caught up with the rename yet: only its id matches.
+	cloud.appRepos = [{ ...grantedOther, fullName: "acme/other-before", htmlUrl: "https://github.com/acme/other-before" }];
 	cloud.createGitHubProject.mockRejectedValue(new CloudCpError("You already have a project for this repository in this workspace.", { status: 409, code: "project_repository_exists" }));
 	// Cloud's project still has the old URL, past the first page the dialog read.
 	cloud.listProjects.mockImplementation(async (_org: string, query?: { cursor?: string }) =>
