@@ -30,6 +30,9 @@ type LANManager struct {
 	tunnel      http.Handler // lanTunnelPath, behind the same auth
 	hooks       http.Handler
 	loopback    http.Handler // loopbackTunnelPath, behind the same auth
+	lend        http.Handler
+	auth        func(http.Handler) http.Handler
+	guard       func(http.Handler) http.Handler
 	defaultPort int
 	log         *slog.Logger
 	state       *authState // shared with authMiddleware; SetPasswordHash writes through here
@@ -58,6 +61,8 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 		log:         loggerOrDefault(log),
 		state:       state,
 		lock:        lock,
+		auth:        auth,
+		guard:       func(h http.Handler) http.Handler { return h },
 	}
 	m.tunnel = auth(http.HandlerFunc(m.serveTunnel))
 	m.hooks = lanControlBlock(handler)
@@ -159,6 +164,7 @@ func NewMobileLAN(handler http.Handler, hostID string, defaultPort int, log *slo
 	guard := expectedHostGuard(hostID)
 	m := NewLANManager(guard(handler), &authState{}, defaultPort, log, sink)
 	m.loopback = guard(m.loopback)
+	m.guard = guard
 	return m
 }
 
@@ -398,6 +404,10 @@ func (m *LANManager) dispatch() http.Handler {
 		}
 		if r.URL.Path == loopbackTunnelPath {
 			m.loopback.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == lendPath {
+			m.serveLendPath(w, r)
 			return
 		}
 		m.handler.ServeHTTP(w, r)
