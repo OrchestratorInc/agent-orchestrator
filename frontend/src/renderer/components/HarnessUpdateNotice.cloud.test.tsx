@@ -56,34 +56,55 @@ describe("AO Cloud in the startup update notice", () => {
 	});
 	afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-	it("folds Cloud into the harness's entry, and one Update covers both", async () => {
+	it("gives this computer's and Cloud's updates separate cards, each with its own Update", async () => {
 		mockLocal(true);
 		cloud.value = cloudClaude(true);
 		mountNotice();
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
-		// One entry for the harness: no card of Cloud's own.
-		const cards = within(notice).getAllByRole("article");
-		expect(cards).toHaveLength(1);
-		const card = cards[0]!;
-		const targets = within(card).getByText("This computer and Cloud");
-		await userEvent.hover(targets);
-		expect(await screen.findByRole("tooltip")).toHaveTextContent("This computer: v2.1.291 → v2.1.322. Cloud: v2.1.287 → v2.1.322.");
-		await userEvent.click(within(card).getByRole("button", { name: "Update" }));
-		await waitFor(() => expect(cloud.value!.startUpdate).toHaveBeenCalledWith("claude-code"));
+		expect(within(notice).getAllByRole("article")).toHaveLength(2);
+		const localCard = within(notice).getByRole("article", { name: "Claude Code" });
+		const cloudCard = within(notice).getByRole("article", { name: "Claude Code update available on Cloud" });
+		expect(localCard).toHaveTextContent("v2.1.291");
+		expect(localCard).not.toHaveTextContent("Cloud");
+		expect(cloudCard).toHaveTextContent("v2.1.287");
+		expect(cloudCard).toHaveTextContent("New Cloud sessions start on the new version.");
+
+		await userEvent.click(within(localCard).getByRole("button", { name: "Update" }));
 		await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.objectContaining({ params: { path: { agent: "claude-code" } } })));
+		expect(cloud.value!.startUpdate).not.toHaveBeenCalled();
+		await userEvent.click(within(cloudCard).getByRole("button", { name: "Update" }));
+		await waitFor(() => expect(cloud.value!.startUpdate).toHaveBeenCalledWith("claude-code"));
 	});
 
-	it("shows an admin a Cloud-only update as the harness's entry", async () => {
+	it("shows an admin a Cloud-only update as a Cloud card", async () => {
 		mockLocal(false);
 		cloud.value = cloudClaude(true);
 		mountNotice();
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
-		const card = within(notice).getByRole("article", { name: "Claude Code" });
-		expect(card).toHaveTextContent("Cloud");
+		expect(within(notice).getAllByRole("article")).toHaveLength(1);
+		const card = within(notice).getByRole("article", { name: "Claude Code update available on Cloud" });
 		expect(card).toHaveTextContent("v2.1.287");
 		expect(card).toHaveTextContent("v2.1.322");
 		await userEvent.click(within(card).getByRole("button", { name: "Update" }));
 		await waitFor(() => expect(cloud.value!.startUpdate).toHaveBeenCalledWith("claude-code"));
+		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything());
+	});
+
+	it("stacks several Cloud updates in their own card, with their own Update all", async () => {
+		mockLocal(true);
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [
+			cloudHarnessEntry("claude-code", { current: "2.1.287", latest: "2.1.322", editable: true }),
+			cloudHarnessEntry("codex", { current: "0.165.0", latest: "0.167.0", editable: true }),
+		] });
+		mountNotice();
+		const notice = await screen.findByRole("region", { name: "Agent updates available" });
+		// This computer's one update keeps its own card; Cloud's two share a stack.
+		expect(within(notice).getByRole("article", { name: "Claude Code" })).toBeInTheDocument();
+		const stack = within(notice).getByRole("group", { name: "2 Cloud agent updates" });
+		await userEvent.click(within(stack).getByRole("button", { name: "Update all" }));
+		await waitFor(() => expect(cloud.value!.startUpdate).toHaveBeenCalledTimes(2));
+		expect(cloud.value!.startUpdate).toHaveBeenCalledWith("claude-code");
+		expect(cloud.value!.startUpdate).toHaveBeenCalledWith("codex");
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything());
 	});
 
@@ -99,11 +120,11 @@ describe("AO Cloud in the startup update notice", () => {
 		mockLocal(true);
 		mountNotice();
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
-		expect(within(notice).queryByText("This computer and Cloud")).toBeNull();
-		expect(within(notice).queryByText("Cloud")).toBeNull();
+		expect(within(notice).getAllByRole("article")).toHaveLength(1);
+		expect(within(notice).queryByRole("article", { name: /Cloud/ })).toBeNull();
 	});
 
-	it("waits for Cloud's answer, so an entry never gains its Cloud target after it shows", async () => {
+	it("waits for Cloud's answer, so its card never appears after the notice shows", async () => {
 		mockLocal(true);
 		cloud.value = cloudHarnessVersions(undefined);
 		const view = mountNotice();
@@ -113,18 +134,23 @@ describe("AO Cloud in the startup update notice", () => {
 		cloud.value = cloudClaude(true);
 		view.rerender(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessUpdateNotice enabled /></TooltipProvider></QueryClientProvider>);
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
-		expect(within(notice).getByText("This computer and Cloud")).toBeInTheDocument();
+		expect(within(notice).getByRole("article", { name: "Claude Code update available on Cloud" })).toBeInTheDocument();
 	});
 
-	it("dismisses both places' updates with the entry", async () => {
+	it("dismisses each place's update on its own", async () => {
 		mockLocal(true);
 		cloud.value = cloudClaude(true);
 		mountNotice();
 		const notice = await screen.findByRole("region", { name: "Agent updates available" });
+		const dismissals = () => JSON.parse(localStorage.getItem("ao.harness-update-dismissals.v1") ?? "[]") as string[];
 		await userEvent.click(within(notice).getByRole("button", { name: "Dismiss Claude Code update" }));
+		await waitFor(() => expect(within(notice).queryByRole("article", { name: "Claude Code" })).toBeNull());
+		expect(within(notice).getByRole("article", { name: "Claude Code update available on Cloud" })).toBeInTheDocument();
+		expect(dismissals()).toEqual([JSON.stringify(["local", "claude-code", "2.1.322"])]);
+
+		await userEvent.click(within(notice).getByRole("button", { name: "Dismiss Claude Code Cloud update" }));
 		await waitFor(() => expect(screen.queryByRole("region", { name: "Agent updates available" })).toBeNull());
-		const dismissed = JSON.parse(localStorage.getItem("ao.harness-update-dismissals.v1") ?? "[]") as string[];
-		expect(dismissed).toEqual(expect.arrayContaining([
+		expect(dismissals()).toEqual(expect.arrayContaining([
 			JSON.stringify(["local", "claude-code", "2.1.322"]),
 			JSON.stringify(["ao-cloud", "claude-code", "2.1.322"]),
 		]));

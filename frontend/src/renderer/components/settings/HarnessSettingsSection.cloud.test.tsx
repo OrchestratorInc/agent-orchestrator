@@ -112,138 +112,134 @@ async function openHarness(agentId: string): Promise<HTMLElement> {
 	});
 }
 
-function cloudLine(page: HTMLElement): HTMLElement {
-	const lines = page.querySelectorAll<HTMLElement>("[data-harness-cloud-line]");
-	expect(lines).toHaveLength(1);
-	return lines[0]!;
+/** The Cloud view's Installation card, the one place AO Cloud's release is shown. */
+function cloudInstallation(page: HTMLElement): HTMLElement {
+	const cards = page.querySelectorAll<HTMLElement>("[data-cloud-harness-installation]");
+	expect(cards).toHaveLength(1);
+	return cards[0]!.closest("section")!;
+}
+
+function renderCloudView() {
+	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return import("./harness/CloudHarnessContent").then(({ CloudHarnessContent }) =>
+		render(<QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search="" /></TooltipProvider></QueryClientProvider>));
 }
 
 const local = (agent: string) => expect.objectContaining({ params: { path: { agent } } });
 
-describe("AO Cloud on the Harness page", () => {
+describe("AO Cloud on the Local view", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		cloud.value = undefined;
 	});
 	afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-	it("offers one Update for a harness that needs one on this computer and on Cloud", async () => {
+	it("leaves Cloud out: the row's Update covers this computer alone", async () => {
 		mockLocal({ codex: "behind_latest" });
 		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.165.0", latest: "0.167.0", editable: true })] });
 		renderSection();
-		// One row for the harness, whose one mark covers both places.
-		expect(document.querySelectorAll('button[data-agent="codex"]')).toHaveLength(1);
-		const listRow = document.querySelector<HTMLElement>('button[data-agent="codex"]')!;
-		expect(await within(listRow).findByRole("img", { name: "Updates available on this computer and Cloud" })).toBeInTheDocument();
+		const listRow = await waitFor(() => document.querySelector<HTMLElement>('button[data-agent="codex"]')!);
+		// The list's mark is this computer's update, not Cloud's.
+		expect(await within(listRow).findByRole("img", { name: "v0.167.0 available" })).toBeInTheDocument();
 
 		const page = await openHarness("codex");
-		const line = cloudLine(page);
-		expect(line).toHaveTextContent("Cloud");
-		expect(line).toHaveTextContent("v0.165.0");
-		expect(line).toHaveTextContent("v0.167.0 available");
-		// The line is part of the installation row, not a card of its own, and has no button of its own.
-		expect(within(line).queryByRole("button", { name: "Update" })).toBeNull();
-		expect(screen.getAllByRole("heading", { name: "Installation" })).toHaveLength(1);
-		const updates = within(page).getAllByRole("button", { name: "Update" });
-		expect(updates).toHaveLength(1);
-		// Which places it covers shows on hover.
-		await userEvent.hover(updates[0]!);
-		expect(await screen.findByRole("tooltip")).toHaveTextContent("Updates this computer and Cloud");
-
-		await userEvent.click(updates[0]!);
-		await waitFor(() => expect(cloud.value!.startUpdate).toHaveBeenCalledWith("codex"));
+		expect(page.querySelector("[data-cloud-harness-installation]")).toBeNull();
+		expect(page).not.toHaveTextContent("v0.165.0");
+		const update = within(page).getByRole("button", { name: "Update" });
+		await userEvent.hover(update);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(screen.queryByRole("tooltip")).toBeNull();
+		await userEvent.click(update);
 		await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/install", local("codex")));
+		expect(cloud.value!.startUpdate).not.toHaveBeenCalled();
 	});
 
-	it("lets an admin update Cloud alone when only Cloud has an update", async () => {
+	it("marks nothing on the local list when only Cloud has an update", async () => {
 		mockLocal({ codex: "current" });
 		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.165.0", latest: "0.167.0", editable: true })] });
 		renderSection();
 		const listRow = await waitFor(() => document.querySelector<HTMLElement>('button[data-agent="codex"]')!);
-		expect(await within(listRow).findByRole("img", { name: "v0.167.0 available on Cloud" })).toBeInTheDocument();
 		const page = await openHarness("codex");
-		expect(cloudLine(page)).toHaveTextContent("v0.167.0 available");
-		const update = await within(page).findByRole("button", { name: "Update" });
-		await userEvent.hover(update);
-		expect(await screen.findByRole("tooltip")).toHaveTextContent("Updates Cloud");
-		await userEvent.click(update);
+		expect(within(page).queryByRole("button", { name: "Update" })).toBeNull();
+		expect(within(listRow).queryByRole("img")).toBeNull();
+	});
+});
+
+describe("AO Cloud updates on the Cloud view", () => {
+	beforeEach(async () => {
+		await appI18n.changeLanguage("en");
+		providerConnections.value = [];
+		layout.wide = false;
+	});
+	afterEach(() => cleanup());
+
+	it("lets an admin update Cloud from its own Installation card", async () => {
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.165.0", latest: "0.167.0", editable: true })] });
+		await renderCloudView();
+		const listRow = await waitFor(() => document.querySelector<HTMLElement>('button[data-agent="codex"]')!);
+		expect(within(listRow).getByRole("img", { name: "v0.167.0 available" })).toBeInTheDocument();
+
+		const card = cloudInstallation(await openHarness("codex"));
+		expect(card).toHaveTextContent("Installed version");
+		expect(card).toHaveTextContent("Used by new Cloud sessions");
+		expect(card).toHaveTextContent("v0.165.0");
+		expect(card).toHaveTextContent("v0.167.0 available");
+		await userEvent.click(within(card).getByRole("button", { name: "Update" }));
 		await waitFor(() => expect(cloud.value!.startUpdate).toHaveBeenCalledWith("codex"));
-		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything());
+	});
+
+	it("explains why a failed update did not save, and offers it again", async () => {
+		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.165.0", latest: "0.167.0", editable: true })] }, {
+			startUpdate: vi.fn(async () => ({ error: "Cloud is unreachable" })),
+		});
+		await renderCloudView();
+		const card = cloudInstallation(await openHarness("codex"));
+		await userEvent.click(within(card).getByRole("button", { name: "Update" }));
+		expect(await within(card).findByRole("alert")).toHaveTextContent("Cloud is unreachable");
+		expect(within(card).getByRole("button", { name: "Retry update" })).toBeInTheDocument();
 	});
 
 	it("shows a member Cloud's version read-only, with no update to make", async () => {
-		mockLocal({ codex: "current" });
 		cloud.value = cloudHarnessVersions({ editable: false, agents: [cloudHarnessEntry("codex", { current: "0.165.0", latest: "0.167.0", editable: false })] });
-		renderSection();
+		await renderCloudView();
 		const listRow = await waitFor(() => document.querySelector<HTMLElement>('button[data-agent="codex"]')!);
-		const page = await openHarness("codex");
-		const line = cloudLine(page);
-		expect(line).toHaveTextContent("v0.165.0");
-		expect(line).not.toHaveTextContent("available");
-		expect(within(page).queryByRole("button", { name: "Update" })).toBeNull();
+		const card = cloudInstallation(await openHarness("codex"));
+		expect(card).toHaveTextContent("v0.165.0");
+		expect(card).toHaveTextContent("Only organization owners and admins can change the Cloud version.");
+		expect(card).not.toHaveTextContent("available");
+		expect(within(card).queryByRole("button", { name: "Update" })).toBeNull();
 		expect(within(listRow).queryByRole("img")).toBeNull();
-		await userEvent.click(within(line).getByRole("button", { name: /Cloud/ }));
-		expect(line).toHaveTextContent("Only organization owners and admins can change the Cloud version.");
-		expect(within(line).queryByRole("button", { name: "Use AO-tested version" })).toBeNull();
+		await userEvent.click(within(card).getByRole("button", { name: "Details" }));
+		expect(within(card).queryByRole("button", { name: "Use AO-tested version" })).toBeNull();
 	});
 
-	it("keeps Cloud's line quiet when nothing needs an update", async () => {
-		mockLocal({ codex: "current" });
+	it("says Cloud is on the latest release when nothing needs an update", async () => {
 		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.165.0", editable: true })] });
-		renderSection();
+		await renderCloudView();
 		const listRow = await waitFor(() => document.querySelector<HTMLElement>('button[data-agent="codex"]')!);
-		const page = await openHarness("codex");
-		const line = cloudLine(page);
-		expect(line).toHaveTextContent("Cloudv0.165.0");
-		expect(line).not.toHaveTextContent("available");
-		expect(line).not.toHaveTextContent("failed");
-		expect(within(line).getAllByRole("button")).toHaveLength(1); // only the details toggle
-		expect(within(page).queryByRole("button", { name: "Update" })).toBeNull();
+		const card = cloudInstallation(await openHarness("codex"));
+		expect(card).toHaveTextContent("Latest");
+		expect(card).not.toHaveTextContent("available");
+		expect(within(card).queryByRole("button", { name: "Update" })).toBeNull();
 		expect(within(listRow).queryByRole("img")).toBeNull();
 	});
 
-	it("holds Cloud's line in place while its versions load", async () => {
-		mockLocal({ codex: "current" });
-		cloud.value = cloudHarnessVersions(undefined);
-		const view = renderSection();
-		const page = await openHarness("codex");
-		const loading = cloudLine(page);
-		expect(loading).toHaveTextContent("Checking…");
-		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.165.0", editable: true })] });
-		view.rerender(<QueryClientProvider client={new QueryClient()}><TooltipProvider><HarnessSettingsSection /></TooltipProvider></QueryClientProvider>);
-		await waitFor(() => expect(document.querySelector("[data-harness-cloud-line]")).toHaveTextContent("v0.165.0"));
-		expect(document.querySelectorAll("[data-harness-cloud-line]")).toHaveLength(1);
-	});
-
-	it("shows a failed install on Cloud in the same row, with the way back to the AO-tested version", async () => {
-		mockLocal({ codex: "current" });
+	it("shows a failed install on Cloud, with the way back to the AO-tested version", async () => {
 		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", {
 			current: "0.167.0", tested: "0.165.0", editable: true,
 			failed: { error: "the download did not match the registry's integrity", output: "npm ERR! E500" },
 		})] });
-		renderSection();
+		await renderCloudView();
 		const listRow = await waitFor(() => document.querySelector<HTMLElement>('button[data-agent="codex"]')!);
-		await waitFor(() => expect(listRow.querySelector(".bg-error")).not.toBeNull());
-		const page = await openHarness("codex");
-		const line = cloudLine(page);
-		expect(line).toHaveTextContent("Update failed");
-		await userEvent.click(within(line).getByRole("button", { name: /Cloud/ }));
-		expect(line).toHaveTextContent("A Cloud session couldn't install it and ran the AO-tested v0.165.0.");
-		expect(line).toHaveTextContent("the download did not match the registry's integrity");
-		expect(line).toHaveTextContent("npm ERR! E500");
-		await userEvent.click(within(line).getByRole("button", { name: "Use AO-tested version" }));
+		expect(listRow.querySelector(".bg-error")).not.toBeNull();
+		const card = cloudInstallation(await openHarness("codex"));
+		expect(card).toHaveTextContent("Update failed");
+		await userEvent.click(within(card).getByRole("button", { name: "Details" }));
+		expect(card).toHaveTextContent("A Cloud session couldn't install it and ran the AO-tested v0.165.0.");
+		expect(card).toHaveTextContent("the download did not match the registry's integrity");
+		expect(card).toHaveTextContent("npm ERR! E500");
+		await userEvent.click(within(card).getByRole("button", { name: "Use AO-tested version" }));
 		await waitFor(() => expect(cloud.value!.resetVersion).toHaveBeenCalledWith("codex"));
-	});
-
-	it("gives Cloud its own Update when the harness is not installed here", async () => {
-		mockLocal({ codex: "current" });
-		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("cursor", { current: "2026.08.11-e8db854", latest: "2026.11.05-86047df", editable: true })] });
-		renderSection();
-		const page = await openHarness("cursor");
-		const line = cloudLine(page);
-		await userEvent.click(within(line).getByRole("button", { name: "Update" }));
-		await waitFor(() => expect(cloud.value!.startUpdate).toHaveBeenCalledWith("cursor"));
-		expect(within(page).getByRole("button", { name: "Install" })).toBeInTheDocument();
 	});
 });
 
