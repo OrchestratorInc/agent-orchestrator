@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/cursor"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -1902,5 +1903,148 @@ func TestWorkspaceIntegrationDestroyStaleAddLockStillPreservesDirtyWork(t *testi
 	}
 	if _, err := os.Stat(filepath.Join(info.Path, "agent-work.txt")); err != nil {
 		t.Fatalf("dirty work lost: %v", err)
+	}
+}
+
+func TestDestroyDiscardsOnlyUnchangedCursorStandingRule(t *testing.T) {
+	git := requireGit(t)
+	const rule = ".cursor/rules/ao-agent-orchestrator.mdc"
+	for _, tc := range []struct {
+		name, ignore, change string
+		wantDirty            bool
+	}{
+		{name: "project ignore", ignore: "*.secret\n"},
+		{name: "explicit negation", ignore: "!/ao-agent-orchestrator.mdc\n"},
+		{name: "missing hooks", ignore: "*.secret\n", change: "no hooks"},
+		{name: "other changes", ignore: "*.secret\n", change: "other", wantDirty: true},
+		{name: "edited managed rule", ignore: "*.secret\n", change: "edit", wantDirty: true},
+		{name: "staged managed rule", ignore: "*.secret\n", change: "stage", wantDirty: true},
+		{name: "tracked managed rule", ignore: "*.secret\n", change: "tracked", wantDirty: true},
+		{name: "user rule", ignore: "*.secret\n", change: "user", wantDirty: true},
+		{name: "symlink rule", ignore: "*.secret\n", change: "symlink", wantDirty: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			tmp := t.TempDir()
+			repo := setupOriginClone(t, git, tmp)
+			ignorePath := filepath.Join(repo, ".cursor", "rules", ".gitignore")
+			if err := os.MkdirAll(filepath.Dir(ignorePath), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(ignorePath, []byte(tc.ignore), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, git, repo, "add", ".cursor/rules/.gitignore")
+			runGit(t, git, repo, "commit", "-m", "project-owned rules ignore")
+			w, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(w.waitForDiscards)
+			info := ports.WorkspaceInfo{ProjectID: "proj", SessionID: "managed", Branch: "worker", Path: filepath.Join(tmp, "managed", "proj", "managed")}
+			if err := os.MkdirAll(filepath.Dir(info.Path), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, git, repo, "worktree", "add", "-b", info.Branch, info.Path, "refs/heads/main")
+			rulePath := filepath.Join(info.Path, filepath.FromSlash(rule))
+			plugin := cursor.New()
+			cfg := ports.WorkspaceHookConfig{
+				SessionID: "managed", WorkspacePath: info.Path, DataDir: filepath.Join(tmp, "data"),
+				Env:          map[string]string{"CURSOR_DATA_DIR": filepath.Join(tmp, "cursor")},
+				SystemPrompt: "synthetic role",
+			}
+			if err := plugin.GetAgentHooks(ctx, cfg); err != nil {
+				t.Fatal(err)
+			}
+			before, err := os.ReadFile(filepath.Join(info.Path, ".cursor", "rules", ".gitignore"))
+			if err != nil || string(before) != tc.ignore {
+				t.Fatalf("project ignore changed: %q %v", before, err)
+			}
+			switch tc.change {
+			case "no hooks":
+				if err := os.Remove(filepath.Join(info.Path, ".cursor", "hooks.json")); err != nil {
+					t.Fatal(err)
+				}
+			case "other":
+				if err := os.WriteFile(filepath.Join(info.Path, "agent.txt"), []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "edit":
+				f, err := os.OpenFile(rulePath, os.O_APPEND|os.O_WRONLY, 0o600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = f.WriteString("keep this edit\n")
+				if closeErr := f.Close(); err != nil || closeErr != nil {
+					t.Fatalf("edit: %v %v", err, closeErr)
+				}
+			case "stage":
+				runGit(t, git, info.Path, "add", rule)
+			case "tracked":
+				runGit(t, git, info.Path, "add", rule)
+				runGit(t, git, info.Path, "commit", "-m", "keep original rule in repo history")
+				cfg.SystemPrompt = "different synthetic role"
+				if err := plugin.GetAgentHooks(ctx, cfg); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink":
+				body, err := os.ReadFile(rulePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				target := filepath.Join(tmp, "outside-rule")
+				if err := os.WriteFile(target, body, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(rulePath); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, rulePath); err != nil {
+					t.Skipf("symlink unavailable: %v", err)
+				}
+			case "user":
+				if err := os.WriteFile(rulePath, []byte("project-author's rule"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(repo, filepath.FromSlash(rule)), []byte("sibling rule"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			siblingStatus := gitOutput(t, git, repo, "status", "--porcelain", "--untracked-files=all")
+			if !strings.Contains(siblingStatus, "?? "+rule) {
+				t.Fatalf("sibling rule hidden: %s", siblingStatus)
+			}
+			status := gitOutput(t, git, info.Path, "status", "--porcelain", "--untracked-files=all")
+			if !tc.wantDirty && status != "?? "+rule {
+				t.Fatalf("setup did not make only the generated rule untracked: %q", status)
+			}
+			err = w.Destroy(ctx, info)
+			if tc.wantDirty {
+				if !errors.Is(err, ports.ErrWorkspaceDirty) {
+					t.Fatalf("status %q: wanted ErrWorkspaceDirty, got %v", status, err)
+				}
+				if _, err := os.Stat(rulePath); err != nil {
+					t.Fatalf("user rule disappeared: %v", err)
+				}
+				if tc.change == "other" {
+					if got, err := os.ReadFile(filepath.Join(info.Path, "agent.txt")); err != nil || string(got) != "keep" {
+						t.Fatalf("real edit changed: %q %v", got, err)
+					}
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("status %q: clean teardown failed: %v", status, err)
+				}
+				if _, err := os.Stat(info.Path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("worktree still on disk: %v", err)
+				}
+				if listing := gitOutput(t, git, repo, "worktree", "list", "--porcelain"); strings.Contains(listing, "branch refs/heads/"+info.Branch) {
+					t.Fatalf("still registered: %s", listing)
+				}
+			}
+			if got := gitOutput(t, git, repo, "status", "--porcelain", "--untracked-files=all"); got != siblingStatus {
+				t.Fatalf("sibling status changed: %q -> %q", siblingStatus, got)
+			}
+		})
 	}
 }
