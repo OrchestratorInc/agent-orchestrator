@@ -177,6 +177,8 @@ import {
 	stepInProgress,
 	type TurnOutcomeLogin,
 	type TurnOutcomeRetryControl,
+	BubbleLeadReply,
+	BubbleReplies,
 	ChatHostId,
 } from "./ChatTimelineItems";
 import { chatFailureReason } from "../../lib/chat-failure-reason";
@@ -7163,6 +7165,8 @@ const TurnGroup = memo(function TurnGroup({
 	const batched = useContext(BatchedReportsContext);
 	const updateIndex = useContext(WorkerUpdateIndexContext);
 	const endedSpawns = useContext(EndedSpawnsContext);
+	// A chat drawn as bubbles keeps only the replies: no "Worked for" over them.
+	const bubbleReplies = useContext(BubbleReplies);
 	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const { steps: subagentSteps, live: subagentsLive, stopped: subagentsStopped } = groupSubagents(group);
@@ -7495,7 +7499,7 @@ const TurnGroup = memo(function TurnGroup({
 	const foldedWork = (): ReactNode[] => renderWorkerRuns(foldedRuns);
 	const showsWorked = Boolean(
 		// A message refused for its login did no work, so it gets no "Worked for".
-		outcome && !onlyRead && !loginNoteMessageId && (hasFoldedWork || workedDurationMs !== undefined),
+		outcome && !onlyRead && !loginNoteMessageId && !bubbleReplies && (hasFoldedWork || workedDurationMs !== undefined),
 	);
 	body.push(
 		<AnimatePresence key="turn-worked" initial={false}>
@@ -7524,7 +7528,9 @@ const TurnGroup = memo(function TurnGroup({
 	// with no scroll box of their own. They go straight into the turn's flat list, so
 	// a step keeps its element as later ones land under it and an image the reader
 	// opened from it stays open. Once the turn settles they fold beneath "Worked for".
-	if (!outcome) body.push(...renderWorkerRuns(workedRuns));
+	// A bubbles chat keeps the steps out of it: the live row names the one under way,
+	// and only what is said (replies, steers, questions and errors) shows while it works.
+	if (!outcome) body.push(...renderWorkerRuns(bubbleReplies ? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || isReplyRun(run)) : workedRuns));
 	// Settled steers still carry the reports they delivered.
 	if (outcome) body.push(...renderWorkerRuns(noticeRuns));
 	// Under the reply, so the reply streams in above the tree, and above the reply's
@@ -7532,9 +7538,17 @@ const TurnGroup = memo(function TurnGroup({
 	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
 	if (finalRun) body.push(finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
 	if (spawnTree && !finalReply) body.push(spawnTree);
+	// A bubbles chat shows one face per response, beside its first bubble: the reply
+	// once the turn settles (the rest folded away), the first one written while it runs.
+	const leadReplyId = !bubbleReplies
+		? undefined
+		: outcome
+			? finalReply ? finalRun?.items[0]?.id : undefined
+			: group.items.find((item) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "")?.id;
 	return (
-		// Positioned, so the live row that popLayout lifts out of the flow as the turn
-		// settles fades where it was rather than against some outer ancestor.
+		<BubbleLeadReply.Provider value={leadReplyId}>
+		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn
+		    settles fades where it was rather than against some outer ancestor. */}
 		<div className="relative flex min-w-0 flex-col gap-2.5">
 			{body}
 			{/* The live row comes straight after the steps, so the step it names sits
@@ -7607,6 +7621,7 @@ const TurnGroup = memo(function TurnGroup({
 				/>
 			) : null}
 		</div>
+		</BubbleLeadReply.Provider>
 	);
 });
 
@@ -9326,6 +9341,12 @@ function isHumanRun(item: ConversationItem | undefined): boolean {
 }
 
 /** Conversation records that stay readable outside a settled turn's folded work. */
+/** A run of the agent's own words: what a bubbles chat keeps of a turn's work. */
+function isReplyRun(run: TimelineRun): boolean {
+	const item = run.items[0];
+	return run.kind === "single" && item?.kind === "message" && item.role === "assistant";
+}
+
 function isNoticeRun(run: TimelineRun): boolean {
 	// Read as the run draws them: a failed spawn's call carries the daemon's reason once merged.
 	const items: readonly ConversationItem[] = run.items;

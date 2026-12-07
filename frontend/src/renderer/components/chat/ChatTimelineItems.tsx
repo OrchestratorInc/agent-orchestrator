@@ -152,7 +152,7 @@ import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
-import { CHAT_BUBBLE_SHAPE } from "./chatBubble";
+import { CHAT_BUBBLE_SHAPE, REPLY_BUBBLE_CLASS } from "./chatBubble";
 import type { TimelineMention } from "../../lib/cloud-mentions";
 import { LatticeLoader } from "./LatticeLoader";
 import { ScriptRunPanel } from "../ScriptRunPanel";
@@ -1358,6 +1358,19 @@ export const LiveWorkingMarkOverride = createContext<ReactNode>(undefined);
 /** On in a chat whose turns offer Copy only, with no Roll back or Fork (a bot's chat). */
 export const TurnActionsCopyOnly = createContext(false);
 
+/**
+ * On in a chat drawn as bubbles (a bot's Bubbles style): the agent's replies sit
+ * in bubbles and a settled turn shows no "Worked for". Everything else is the same chat.
+ */
+export const BubbleReplies = createContext(false);
+
+/**
+ * In a bubbles chat, the reply that opens its turn's response. It carries the
+ * chat's face (LiveWorkingMarkOverride) beside its bubble; the turn's later
+ * bubbles line up under it without one, so a response shows one face.
+ */
+export const BubbleLeadReply = createContext<string | undefined>(undefined);
+
 /** On while a chat keeps its "Setting up session" row out of view (a bot nobody has written to yet); a failed start still shows. */
 export const HideLiveStartup = createContext(false);
 
@@ -1883,6 +1896,11 @@ export const AssistantMessage = memo(function AssistantMessage({
 	retry?: TurnOutcomeRetryControl;
 }) {
 	const visibleText = useSmoothStreamingText(message);
+	const bubble = useContext(BubbleReplies);
+	// A bubbles chat with a face of its own keeps a slot beside every bubble, filled on the response's first.
+	const face = useContext(LiveWorkingMarkOverride);
+	const leadReply = useContext(BubbleLeadReply);
+	const faceSlot = bubble && face !== undefined;
 	const renderingStreaming = message.streaming || visibleText.length < message.text.length;
 	// Copy copies the stored markdown, so it need not wait for the typewriter to catch
 	// up. Rollback acts on the turn, so it waits for it to settle. While the turn is
@@ -1903,7 +1921,19 @@ export const AssistantMessage = memo(function AssistantMessage({
 			data-chat-message-revision={!renderingStreaming ? message.revision : undefined}
 			data-chat-message-role={!renderingStreaming ? message.role : undefined}
 		>
-			<div data-chat-message-body=""><ChatMarkdown text={visibleText} streaming={renderingStreaming} /></div>
+			<div className={faceSlot ? "flex items-start gap-2" : "contents"}>
+			{faceSlot ? (
+				<span className="flex w-5 shrink-0 justify-center pt-2.5" data-bubble-face={leadReply === message.id ? "" : undefined}>
+					{leadReply === message.id ? face : null}
+				</span>
+			) : null}
+			<div className={faceSlot ? "min-w-0 flex-1" : "contents"}>
+			<div
+				data-chat-message-body=""
+				className={bubble ? REPLY_BUBBLE_CLASS : undefined}
+			>
+				<ChatMarkdown text={visibleText} streaming={renderingStreaming} />
+			</div>
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
 			{showActions ? (
 				// One action row for the completed answer, not one after every prose
@@ -1918,6 +1948,8 @@ export const AssistantMessage = memo(function AssistantMessage({
 					timestamp={message.createdAt}
 				/>
 			) : null}
+			</div>
+			</div>
 		</div>
 	);
 });

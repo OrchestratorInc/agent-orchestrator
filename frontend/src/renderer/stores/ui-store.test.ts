@@ -506,6 +506,32 @@ describe("chat send key preference", () => {
 	});
 });
 
+describe("bot chat style preference", () => {
+	beforeEach(() => {
+		window.localStorage.clear();
+		vi.resetModules();
+		useUiStore.setState({ botChatStyles: {} });
+	});
+
+	it("opens every bot in Bubbles by default, ignoring unknown or unreadable saved values", async () => {
+		expect((await bootStore()).getState().botChatStyles).toEqual({});
+		vi.resetModules();
+		window.localStorage.setItem("ao.botChatStyles", JSON.stringify({ b1: "cards", b2: "full", b3: "bubbles" }));
+		expect((await bootStore()).getState().botChatStyles).toEqual({ b2: "full" });
+		vi.resetModules();
+		window.localStorage.setItem("ao.botChatStyles", "not json");
+		expect((await bootStore()).getState().botChatStyles).toEqual({});
+	});
+
+	it("keeps each bot's style apart and across a renderer restart", async () => {
+		useUiStore.getState().setBotChatStyle("b1", "full");
+		useUiStore.getState().setBotChatStyle("b2", "full");
+		useUiStore.getState().setBotChatStyle("b2", "bubbles");
+		expect(useUiStore.getState().botChatStyles).toEqual({ b1: "full" });
+		expect((await bootStore()).getState().botChatStyles).toEqual({ b1: "full" });
+	});
+});
+
 describe("Cloud review persistence", () => {
 	beforeEach(() => {
 		useUiStore.setState({ inspectorSessions: {} });
