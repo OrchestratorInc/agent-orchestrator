@@ -162,7 +162,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.Automat
 	if input.Harness != "" && !input.Harness.IsKnown() {
 		return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_HARNESS", "Unknown automation harness", nil)
 	}
-	if err := checkEffort(input.Harness, input.Effort); err != nil {
+	if err := checkEffort(input.Kind, input.Harness, input.Effort); err != nil {
 		return domain.Automation{}, err
 	}
 	now := s.clock().UTC()
@@ -344,10 +344,12 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_PROMPT", "Automation prompt must be between 1 byte and 100 KiB", nil)
 		}
 	}
+	kindChanged := false
 	if input.Kind != nil {
 		if *input.Kind != domain.KindWorker && *input.Kind != domain.KindOrchestrator {
 			return domain.Automation{}, apierr.Invalid("INVALID_AUTOMATION_KIND", "Automation kind must be worker or orchestrator", nil)
 		}
+		kindChanged = rec.Kind != *input.Kind
 		rec.Kind = *input.Kind
 	}
 	if input.Harness != nil {
@@ -376,7 +378,13 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 		// Check against the harness the update leaves. A harness change without
 		// an effort clears it above, and an update that leaves effort alone
 		// keeps a stored value as it is, so renaming never starts failing.
-		if err := checkEffort(rec.Harness, rec.Effort); err != nil {
+		if err := checkEffort(rec.Kind, rec.Harness, rec.Effort); err != nil {
+			return domain.Automation{}, err
+		}
+	} else if kindChanged {
+		// A kept effort that the new kind's runs would always refuse fails
+		// the update rather than every later run.
+		if err := checkEffortMode(rec.Kind, rec.Harness, rec.Effort); err != nil {
 			return domain.Automation{}, err
 		}
 	}
@@ -461,11 +469,33 @@ func (s *Service) Update(ctx context.Context, id domain.AutomationID, input Upda
 // only the model catalog or the agent's CLI can judge, an effort with no
 // harness set (the project default decides at run time), and the model id are
 // left for the run to check.
-func checkEffort(harness domain.AgentHarness, effort string) error {
+func checkEffort(kind domain.SessionKind, harness domain.AgentHarness, effort string) error {
 	if err := sessionmanager.CheckEffortOffline(harness, effort); err != nil {
 		return apierr.Invalid("UNSUPPORTED_EFFORT", err.Error(), nil)
 	}
+	return checkEffortMode(kind, harness, effort)
+}
+
+// checkEffortMode refuses a Copilot effort on an orchestrator automation.
+// Copilot takes effort only in its Terminal, and an orchestrator run always
+// starts in Chat. A worker run is started in Terminal instead (see
+// automationSessionMode).
+func checkEffortMode(kind domain.SessionKind, harness domain.AgentHarness, effort string) error {
+	if harness == domain.HarnessCopilot && kind == domain.KindOrchestrator && strings.TrimSpace(effort) != "" {
+		return apierr.Invalid("UNSUPPORTED_EFFORT", "Copilot takes a reasoning effort only in Terminal mode, and orchestrator automations run in Chat", nil)
+	}
 	return nil
+}
+
+// automationSessionMode is the session mode a run requests. A Copilot worker
+// with an effort runs in Terminal, the only mode where Copilot takes one, so
+// the saved effort does not depend on the daemon's default mode. Every other
+// run leaves the mode to the spawn's defaults.
+func automationSessionMode(definition domain.Automation) domain.SessionMode {
+	if definition.Harness == domain.HarnessCopilot && definition.Kind == domain.KindWorker && strings.TrimSpace(definition.Effort) != "" {
+		return domain.SessionModeTUI
+	}
+	return ""
 }
 
 // validateScratchpad holds a Scratchpad automation, one with no project, to the
