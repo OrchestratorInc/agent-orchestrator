@@ -122,16 +122,29 @@ func TestSend_ReportsTheDaemonsDeliveryState(t *testing.T) {
 }
 
 func TestSend_JSONCarriesTheDeliveryState(t *testing.T) {
-	t.Setenv("AO_SESSION_ID", "")
-	clearCallerEnv(t)
-	cfg := setConfigEnv(t)
-	srv, _ := sendServer(t, http.StatusOK, `{"ok":true,"sessionId":"demo-1","message":"hi","delivery":"queued"}`)
-	writeRunFileFor(t, cfg, srv)
+	for _, tc := range []struct {
+		response string
+		want     any
+	}{
+		{`,"delivery":"queued"`, "queued"},
+		// A state this CLI does not know is reported as accepted, as the plain line does.
+		{`,"delivery":"something-new"`, "accepted"},
+		// An older daemon reports none, and the field stays absent.
+		{``, nil},
+	} {
+		t.Run(tc.response, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "")
+			clearCallerEnv(t)
+			cfg := setConfigEnv(t)
+			srv, _ := sendServer(t, http.StatusOK, `{"ok":true,"sessionId":"demo-1","message":"hi"`+tc.response+`}`)
+			writeRunFileFor(t, cfg, srv)
 
-	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "demo-1", "hi", "--json")
-	var got map[string]any
-	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got["deliveryState"] != "queued" || got["sessionId"] != "demo-1" {
-		t.Fatalf("send --json = %q (%v), want one object with deliveryState queued", out, err)
+			out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "demo-1", "hi", "--json")
+			var got map[string]any
+			if err != nil || json.Unmarshal([]byte(out), &got) != nil || got["deliveryState"] != tc.want || got["sessionId"] != "demo-1" {
+				t.Fatalf("send --json = %q (%v), want one object with deliveryState %v", out, err, tc.want)
+			}
+		})
 	}
 }
 

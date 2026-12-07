@@ -304,10 +304,18 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 		if err != nil {
 			return "", err
 		}
-		if opts.result != nil {
-			opts.result.DeliveryState = response.Delivery
+		delivery := response.Delivery
+		switch delivery {
+		case "", "seen_active", "dispatched", "queued", "accepted":
+			// Empty is an older daemon that reports no state.
+		default:
+			// A state this CLI does not know only says the daemon accepted it.
+			delivery = "accepted"
 		}
-		return response.Delivery, nil
+		if opts.result != nil {
+			opts.result.DeliveryState = delivery
+		}
+		return delivery, nil
 	}
 	return "", c.steerMessage(ctx, path, message, sender, name, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
 }
