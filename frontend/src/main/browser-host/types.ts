@@ -641,8 +641,11 @@ export type BrowserSessionEntry = {
 		screencast?: BrowserScreencast;
 		tabId?: string;
 		lastStateKey?: string;
-		// What the phone last asked for; a retargeted capture keeps it.
+		// What the phone last asked for, merged into one complete setting; a
+		// retargeted capture keeps it.
 		quality?: Partial<BrowserStreamQuality>;
+		// The stream's frame numbers, kept across retargeted captures.
+		sequence?: bigint;
 	};
   // Bounded browser diagnostics exposed only through an explicit errors query.
   signals: {

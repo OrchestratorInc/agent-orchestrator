@@ -210,6 +210,46 @@ describe("BrowserScreencast", () => {
 			await cast.stop();
 		});
 
+		it("restarts capture again when the same quality is asked after a failed restart", async () => {
+			const { cast, sendCommand } = setup();
+			await cast.start();
+			sendCommand.mockImplementationOnce(async () => undefined).mockImplementationOnce(async (method: string) => {
+				if (method === "Page.startScreencast") throw new Error("target gone");
+				return undefined;
+			});
+			await expect(cast.setQuality({ quality: 50, maxFps: 15 })).rejects.toThrow("target gone");
+			sendCommand.mockClear();
+			await cast.setQuality({ quality: 50, maxFps: 15 });
+			expect(sendCommand).toHaveBeenCalledWith("Page.startScreencast", expect.objectContaining({ quality: 50 }));
+			await cast.stop();
+		});
+
+		it("continues the stream's frame numbers, so an old capture's report can't release new frames", async () => {
+			vi.useFakeTimers();
+			try {
+				let listener: ((event: unknown, method: string, params: Record<string, unknown>) => void) | undefined;
+				const sendCommand = vi.fn(async (_method: string, _params?: Record<string, unknown>) => undefined);
+				const emit = vi.fn();
+				const cast = new BrowserScreencast({ on: (_e: "message", next: typeof listener) => { listener = next; }, off: vi.fn(), sendCommand }, emit, vi.fn(), undefined, undefined, 100n);
+				await cast.start();
+				cast.frameWritten(0n);
+				listener?.({}, "Page.screencastFrame", { sessionId: 1, data: jpeg(700, 360).toString("base64") });
+				await vi.advanceTimersByTimeAsync(0);
+				expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({ sequence: 101n }));
+				// A late report for the replaced capture's frame 100 doesn't release frame 101.
+				cast.frameWritten(100n);
+				await vi.advanceTimersByTimeAsync(0);
+				const acks = () => sendCommand.mock.calls.filter(([method]) => method === "Page.screencastFrameAck");
+				expect(acks()).toHaveLength(0);
+				cast.frameWritten(101n);
+				await vi.advanceTimersByTimeAsync(0);
+				expect(acks()).toHaveLength(1);
+				await cast.stop();
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		it("holds each ack to the frame rate the phone asked for", async () => {
 			vi.useFakeTimers();
 			try {

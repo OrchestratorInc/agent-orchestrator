@@ -29,6 +29,9 @@ export class BrowserScreencast {
 	private lastJPEG?: Buffer;
 	private inputGeneration = 0;
 	private quality = DEFAULT_QUALITY;
+	// Whether the screencast is running at this.quality: a failed restart
+	// leaves it stopped, and the same quality asked again must restart it.
+	private capturing = false;
 	private minFrameMs = 0;
 	// Set once the daemon first reports a frame written to the phone: from then
 	// on each frame's ack waits for it (an older daemon never reports).
@@ -47,7 +50,12 @@ export class BrowserScreencast {
 		private readonly fail: (code: string, message: string) => void,
 		private readonly viewport: () => { width: number; height: number } = () => ({ width: 1280, height: 720 }),
 		private readonly needsHiddenPaint: () => boolean = () => true,
+		// Where frame numbers continue from: a capture that replaces another for
+		// the same stream keeps one sequence, so a late "written" report for the
+		// old capture's frames can't pass the new capture's unwritten ones.
+		startSequence = 0n,
 	) {
+		this.sequence = startSequence;
 		this.listener = (_event, method, params) => {
 			if (method !== "Page.screencastFrame" || this.stopped) return;
 			void this.consume(params);
@@ -59,6 +67,7 @@ export class BrowserScreencast {
 		try {
 			await this.debug.sendCommand("Page.enable");
 			await this.startCapture();
+			this.capturing = true;
 			if (!this.stopped) {
 				this.lastFrameAt = Date.now();
 				this.fallbackTimer = setInterval(() => void this.captureHiddenFrame(), 500);
@@ -85,15 +94,23 @@ export class BrowserScreencast {
 		const quality = clamp(next.quality, 40, 80, this.quality);
 		const maxFps = clamp(next.maxFps, 5, 30, 30);
 		this.minFrameMs = Math.round(1_000 / maxFps);
-		if (quality === this.quality || this.stopped) {
+		if ((quality === this.quality && this.capturing) || this.stopped) {
 			this.quality = quality;
 			return;
 		}
 		this.quality = quality;
 		// Frames Chromium waits on would be lost with the old capture.
 		this.releaseAllAcks();
+		this.capturing = false;
 		await this.debug.sendCommand("Page.stopScreencast").catch(() => undefined);
-		if (!this.stopped) await this.startCapture();
+		if (this.stopped) return;
+		await this.startCapture();
+		this.capturing = true;
+	}
+
+	/** The last frame number this capture handed out. */
+	get lastSequence(): bigint {
+		return this.sequence;
 	}
 
 	/** The daemon wrote frame `sequence` to the phone. */

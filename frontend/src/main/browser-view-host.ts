@@ -3589,7 +3589,10 @@ export function createBrowserViewHost(
 		if (!live) return;
 		const previousScreencast = live.screencast;
 		live.screencast = undefined;
-		if (previousScreencast) await previousScreencast.stop();
+		if (previousScreencast) {
+			live.sequence = previousScreencast.lastSequence;
+			await previousScreencast.stop();
+		}
 		if (session.live !== live) return;
 		const entry = activeEntry(session);
 		await ensureDebugger(entry);
@@ -3608,6 +3611,7 @@ export function createBrowserViewHost(
 			(code, message) => live.sink.error(code, message),
 			() => liveViewport(session),
 			() => !session.visible || options.mainWindow.isMinimized?.() === true || options.mainWindow.isVisible?.() === false,
+			live.sequence ?? 0n,
 		);
 		live.screencast = cast;
 		live.tabId = entry.tabId;
@@ -3806,7 +3810,9 @@ export function createBrowserViewHost(
 	async function handleRemoteQuality(sessionId: string, input: Partial<BrowserStreamQuality>): Promise<void> {
 		const session = liveSession(sessionId);
 		if (!session?.live) throw browserError("BROWSER_REMOTE_NOT_VIEWED", "Remote browser stream is not active");
-		const quality = { quality: input?.quality, maxFps: input?.maxFps };
+		// A partial request changes only what it names: a retargeted capture
+		// must restart at the effective quality, not the default.
+		const quality = { quality: input?.quality ?? session.live.quality?.quality, maxFps: input?.maxFps ?? session.live.quality?.maxFps };
 		session.live.quality = quality;
 		await session.live.screencast?.setQuality(quality);
 	}

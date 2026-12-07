@@ -176,6 +176,12 @@ func (b *Broker) send(ctx context.Context, control Control) error {
 	}
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
+	// A command that waited out its deadline for the write lock is dropped
+	// before any bytes go out: writing it with an expired deadline would fail
+	// and tear down the shared host connection for every stream.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetWriteDeadline(deadline)
 	} else {

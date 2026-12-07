@@ -266,8 +266,11 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 				// layer behind; or one that failed to load) starts no request, so no
 				// onLoad or onError will come: the queue moves on now. The queue lets
 				// one frame through at a time, so that layer's request has finished.
+				// A frame parked as pending (a layer still decoding, kept through a
+				// reconnect) is not done: it loads into a layer once that one settles,
+				// and its own load releases the queue.
 				const requested = ([0, 1] as const).some((layer) => next.uris[layer] === uri && current.uris[layer] !== uri);
-				if (!requested) frameDone(uri);
+				if (!requested && next.pending !== uri) frameDone(uri);
 			} catch {
 				setStatus("error");
 				setError("This mobile build couldn't display the browser frame.");

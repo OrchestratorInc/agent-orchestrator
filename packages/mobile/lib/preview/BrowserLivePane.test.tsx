@@ -780,6 +780,37 @@ describe("live browser frames", () => {
 		}
 	});
 
+	it("keeps the queue waiting while a new frame is parked behind a layer still decoding", async () => {
+		vi.useFakeTimers();
+		try {
+			await render();
+			await open();
+			await showFrame();
+			const first = sources()[0]!;
+			await loadLayer(first);
+			// A frame starts decoding behind the first, then the stream drops.
+			await act(async () => { client().handlers.onFrame({ sequence: 2n, capturedAtMs: 2n, width: 1280, height: 800, jpeg: jpeg(2) }); });
+			expect(sources()).toContain(encoded(2));
+			await act(async () => client().handlers.onStatus("error", "The browser stream ended."));
+			await act(async () => { vi.advanceTimersByTime(1_000); });
+			await open();
+			// The new stream's frames: 3 waits behind the layer still decoding 2,
+			// so 4 must wait in the queue, not replace it.
+			await act(async () => {
+				client().handlers.onFrame({ sequence: 3n, capturedAtMs: 3n, width: 1280, height: 800, jpeg: jpeg(3) });
+				client().handlers.onFrame({ sequence: 4n, capturedAtMs: 4n, width: 1280, height: 800, jpeg: jpeg(4) });
+			});
+			expect(sources()).not.toContain(encoded(4));
+			await loadLayer(encoded(2));
+			expect(sources()).toContain(encoded(3));
+			expect(sources()).not.toContain(encoded(4));
+			await loadLayer(encoded(3));
+			expect(sources()).toContain(encoded(4));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("moves on when a frame fails to decode", async () => {
 		await render();
 		await open();
