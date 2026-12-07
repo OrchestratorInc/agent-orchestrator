@@ -707,7 +707,7 @@ export interface ChatWorkspaceProps {
 	/** Opens the Files inspector focused on one changed path. */
 	onOpenFile?: (path: string, line?: number) => void;
 	/** Opens a chat file path in the OS default app on local desktop (e.g. Cmd/Ctrl-click). */
-	onOpenFileDefault?: (path: string) => void;
+	onOpenFileDefault?: (path: string) => void | Promise<void>;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
 	onOpenArtifact?: (target: { path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;

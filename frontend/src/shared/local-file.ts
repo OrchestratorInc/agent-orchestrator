@@ -78,9 +78,42 @@ const UNPREVIEWABLE_BINARY_EXTENSIONS: ReadonlySet<string> = new Set([
 	".app", ".exe", ".msi", ".msp", ".dll", ".dylib", ".so", ".command", ".workflow", ".action",
 ]);
 
+/** Whether a path uses Windows drive or UNC syntax (so backslashes are path separators, not literal POSIX filename chars). */
+export function isWindowsStylePath(filePath: string): boolean {
+	return /^[a-zA-Z]:[\\/]|^\\\\/.test(filePath);
+}
+
+/** Splits a path into display segments while preserving literal backslashes in POSIX filenames. */
+export function splitFilePathSegments(filePath: string): string[] {
+	return isWindowsStylePath(filePath) ? filePath.split(/[\\/]/) : filePath.split("/");
+}
+
+/** Returns the trailing filename of a path without splitting literal backslashes in POSIX names. */
+export function filePathBasename(filePath: string): string {
+	return splitFilePathSegments(filePath).pop() || filePath;
+}
+
 /** Whether a path's extension is a known binary format that Orchestrator does not preview in-app. */
 export function isUnpreviewableBinaryPath(filePath: string): boolean {
-	const name = filePath.slice(Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\")) + 1);
+	const name = filePathBasename(filePath);
 	const dot = name.lastIndexOf(".");
 	return dot > 0 && UNPREVIEWABLE_BINARY_EXTENSIONS.has(name.slice(dot).toLowerCase());
+}
+
+/** Common text/code extensions so unknown-manifest clicks skip extra IPC probes for ordinary source files. */
+const KNOWN_TEXT_EXTENSIONS: ReadonlySet<string> = new Set([
+	".c", ".cc", ".cjs", ".conf", ".cpp", ".cs", ".css", ".csv", ".diff", ".env",
+	".go", ".gql", ".graphql", ".h", ".hpp", ".htm", ".html", ".ini", ".java",
+	".js", ".json", ".jsonc", ".jsonl", ".jsx", ".kt", ".kts", ".less", ".log",
+	".lua", ".markdown", ".md", ".mdx", ".mermaid", ".mjs", ".mmd", ".patch",
+	".php", ".pl", ".plist", ".proto", ".py", ".rb", ".rs", ".sass", ".scala",
+	".scss", ".sh", ".sql", ".svg", ".swift", ".tf", ".tfvars", ".toml", ".ts",
+	".tsv", ".tsx", ".txt", ".vue", ".xml", ".yaml", ".yml", ".zig", ".zsh",
+]);
+
+/** Whether a path has a well-known text/code extension. */
+export function isKnownTextFilePath(filePath: string): boolean {
+	const name = filePathBasename(filePath);
+	const dot = name.lastIndexOf(".");
+	return dot > 0 && KNOWN_TEXT_EXTENSIONS.has(name.slice(dot).toLowerCase());
 }

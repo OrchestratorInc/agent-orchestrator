@@ -177,7 +177,7 @@ import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
 import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { isAbsoluteFileReference, matchWorkspaceFilePath, normalizeWorkspaceFileReference } from "../lib/workspace-file-path";
-import { isUnpreviewableBinaryPath } from "../../shared/local-file";
+import { isKnownTextFilePath, isUnpreviewableBinaryPath } from "../../shared/local-file";
 import { fileMediaKind } from "../lib/file-media";
 import { openLocalFileInDefaultApp } from "../lib/open-default-app";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
@@ -2947,7 +2947,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			try {
 				const inspected = await aoBridge.localFile.inspect({ sessionId, path: reference });
 				if (activeSessionKeyRef.current !== originKey) return true;
-				if (inspected.kind === "media" || inspected.kind === "text") {
+				if (inspected.kind === "media" || (inspected.kind === "text" && !inspected.truncated)) {
 					queryClient.setQueryData(
 						sessionLocalFileQueryKey(sessionId, inspected.path),
 						localFileDetailFromInspect(sessionId, inspected),
@@ -2973,9 +2973,10 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	);
 
 	const maybeOpenWorkspaceBinaryInDefaultApp = useCallback(
-		async (relativePath: string, manifestBinary: boolean, options: FileOpenOptions | undefined, originKey: string): Promise<boolean> => {
+		async (relativePath: string, manifestBinary: boolean | undefined, options: FileOpenOptions | undefined, originKey: string): Promise<boolean> => {
 			if (!canOpenLocalDesktopFile || options?.mode === "diff" || fileMediaKind(relativePath)) return false;
-			if (!manifestBinary && !isUnpreviewableBinaryPath(relativePath)) return false;
+			if (manifestBinary === false && !isUnpreviewableBinaryPath(relativePath)) return false;
+			if (manifestBinary === undefined && !isUnpreviewableBinaryPath(relativePath) && isKnownTextFilePath(relativePath)) return false;
 			try {
 				const inspected = await aoBridge.localFile.inspect({ sessionId, path: relativePath });
 				if (activeSessionKeyRef.current !== originKey) return true;
@@ -3001,10 +3002,16 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				await openLocalFileInDefaultApp({ sessionId, path: reference });
 				return;
 			}
-			const data = await fetchWorkspaceFiles();
-			if (activeSessionKeyRef.current !== originKey) return;
-			const matched = matchWorkspaceFilePath(rawPath, data.files ?? []);
-			await openLocalFileInDefaultApp({ sessionId, path: matched });
+			let target = reference;
+			try {
+				const data = await fetchWorkspaceFiles();
+				if (activeSessionKeyRef.current !== originKey) return;
+				target = matchWorkspaceFilePath(rawPath, data.files ?? []);
+			} catch {
+				if (activeSessionKeyRef.current !== originKey) return;
+				// Fall back to opening the relative reference directly; openLocalFileInDefaultApp reports errors.
+			}
+			await openLocalFileInDefaultApp({ sessionId, path: target });
 		},
 	);
 
@@ -3019,8 +3026,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				const data = await fetchWorkspaceFiles();
 				if (activeSessionKeyRef.current !== originKey) return;
 				const matched = matchWorkspaceFilePath(rawPath, data.files ?? []);
-				const manifestBinary = Boolean(data.files?.find((entry) => entry.path === matched)?.binary);
-				if (await maybeOpenWorkspaceBinaryInDefaultApp(matched, manifestBinary, options, originKey)) return;
+				const manifestEntry = data.files?.find((entry) => entry.path === matched);
+				if (await maybeOpenWorkspaceBinaryInDefaultApp(matched, manifestEntry?.binary, options, originKey)) return;
 				if (activeSessionKeyRef.current !== originKey) return;
 				openCenterFile(matched, options);
 				return;
@@ -3033,8 +3040,8 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				const cachedFiles = queryClient.getQueryData<WorkspaceFilesResponse>(
 					sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId).queryKey,
 				)?.files;
-				const manifestBinary = Boolean(cachedFiles?.find((entry) => entry.path === resolved.path)?.binary);
-				if (await maybeOpenWorkspaceBinaryInDefaultApp(resolved.path, manifestBinary, options, originKey)) return;
+				const manifestEntry = cachedFiles?.find((entry) => entry.path === resolved.path);
+				if (await maybeOpenWorkspaceBinaryInDefaultApp(resolved.path, manifestEntry?.binary, options, originKey)) return;
 				if (activeSessionKeyRef.current !== originKey) return;
 				openCenterFile(resolved.path, options);
 				return;

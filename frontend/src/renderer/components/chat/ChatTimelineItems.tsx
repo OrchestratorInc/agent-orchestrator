@@ -5217,7 +5217,7 @@ export function TurnChangedFiles({
 										<Pressable
 											onClick={(event) => {
 												if ((event.metaKey || event.ctrlKey) && !event.altKey && openFileDefault) {
-													openFileDefault(tooltipPath);
+													void openFileDefault(tooltipPath);
 													return;
 												}
 												onOpenFile(tooltipPath);
@@ -5233,7 +5233,15 @@ export function TurnChangedFiles({
 									</TooltipContent>
 								</Tooltip>
 							) : (
-								<div className={rowClass}>
+								<div
+									className={rowClass}
+									onClick={openFileDefault ? (event) => {
+										if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+											event.preventDefault();
+											void openFileDefault(tooltipPath);
+										}
+									} : undefined}
+								>
 									<span className="sr-only">{status.label}</span>
 									<WorkspaceEntryIcon kind="file" name={fileBasename(openPath)} />
 									<FileLocationLabel

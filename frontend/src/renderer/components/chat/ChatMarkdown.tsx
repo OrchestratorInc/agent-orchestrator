@@ -138,7 +138,7 @@ const OpenChatLink = createContext<{
 	sessionId?: string;
 	open?: (url: string) => void;
 	openFile?: (path: string, line?: number) => void;
-	openFileDefault?: (path: string) => void;
+	openFileDefault?: (path: string) => void | Promise<void>;
 	remoteHost?: boolean;
 	hostLocalLinks?: boolean;
 	sessionLinkHostId?: string;
@@ -191,7 +191,7 @@ export function ChatLinkProvider({
 	sessionId?: string;
 	onLinkOpen?: (url: string) => void;
 	onFileOpen?: (path: string, line?: number) => void;
-	onFileOpenDefault?: (path: string) => void;
+	onFileOpenDefault?: (path: string) => void | Promise<void>;
 	remoteHost?: boolean;
 	hostLocalLinks?: boolean;
 	sessionLinkHostId?: string;
@@ -667,6 +667,16 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 						? () => <MarkdownFrontmatterPreview path={markdownPreviewPath} source={markdownFileSource!} />
 					: undefined}
 			onClick={(event) => {
+				if (openFileDefault && (event.metaKey || event.ctrlKey) && !event.altKey) {
+					const defaultTarget = (sessionLink ? menuPath : undefined)
+						?? openInFiles
+						?? (filePath && hrefTarget && !sessionLink && !isWebLink(hrefTarget) ? workspaceFileOpenTarget(hrefTarget, filePath) : undefined);
+					if (defaultTarget) {
+						event.preventDefault();
+						void openFileDefault(defaultTarget);
+						return;
+					}
+				}
 				if (href && sessionLink) {
 					event.preventDefault();
 					onSessionLinkOpen?.(href);
@@ -677,14 +687,6 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				if (pullRequest && href && openPullRequest && !event.metaKey && !event.ctrlKey && !event.altKey && openPullRequest(href)) {
 					event.preventDefault();
 					return;
-				}
-				if (openFileDefault && (event.metaKey || event.ctrlKey) && !event.altKey) {
-					const defaultTarget = openInFiles ?? (filePath && hrefTarget && !sessionLink && !isWebLink(hrefTarget) ? workspaceFileOpenTarget(hrefTarget, filePath) : undefined);
-					if (defaultTarget) {
-						event.preventDefault();
-						openFileDefault(defaultTarget);
-						return;
-					}
 				}
 				if (openInFiles && onFileOpen) {
 					event.preventDefault();
@@ -853,7 +855,7 @@ export function useWorkspaceFile(path: string | undefined) {
 		filePath,
 		target,
 		open: (line?: number) => (line == null ? openFile(target) : openFile(target, line)),
-		openDefault: openFileDefault ? () => openFileDefault(target) : undefined,
+		openDefault: openFileDefault ? () => { void openFileDefault(target); } : undefined,
 	};
 }
 

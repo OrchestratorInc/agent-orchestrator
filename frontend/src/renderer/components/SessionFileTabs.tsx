@@ -3,6 +3,7 @@ import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
 import type { FilesSource } from "../hooks/useSessionWorkspaceFiles";
+import { filePathBasename } from "../../shared/local-file";
 import { openLocalFileInDefaultApp } from "../lib/open-default-app";
 import type { SessionFileTabState } from "../lib/session-file-tabs";
 import { useUiStore } from "../stores/ui-store";
@@ -16,7 +17,7 @@ import { Pressable } from "./ui/pressable";
 import { WorkspaceEntryIcon } from "./WorkspaceEntryIcon";
 
 function basename(path: string): string {
-	return path.split(/[\\/]/).pop() || path;
+	return filePathBasename(path);
 }
 
 export function SessionFileTabs({
@@ -154,7 +155,7 @@ export function useFileTabMenuEntries(file: FileTabMenuTarget | undefined): Menu
 			});
 		};
 		return [
-			{ kind: "item", id: "open-in-default-app", disabled: remote, icon: <ExternalLink aria-hidden="true" />, label: t("chat.path.openDefaultApp"), onSelect: () => { void openLocalFileInDefaultApp({ sessionId, path, root: "artifact" }); } },
+			{ kind: "item", id: "open-in-default-app", disabled: remote || !window.ao?.localFile, icon: <ExternalLink aria-hidden="true" />, label: t("chat.path.openDefaultApp"), onSelect: () => { void openLocalFileInDefaultApp({ sessionId, path, root: "artifact" }); } },
 			{ kind: "item", id: "show-in-file-manager", disabled: remote, icon: <FolderOpen aria-hidden="true" />, label: t("artifacts.showIn", { name: fileManagerName() }), onSelect: () => showIn("file-manager", fileManagerName()) },
 			{ kind: "item", id: "show-in-terminal", disabled: remote, icon: <SquareTerminal aria-hidden="true" />, label: t("artifacts.showIn", { name: terminalName() }), onSelect: () => showIn("terminal", terminalName()) },
 			{ kind: "separator", id: "artifact-sep" },

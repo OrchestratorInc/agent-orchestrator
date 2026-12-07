@@ -86,8 +86,10 @@ describe("local file service", () => {
 		await mkdir(workspace, { recursive: true });
 		const textPath = path.join(dir, "notes.md");
 		const docxPath = path.join(dir, "spec.docx");
+		const rtfPath = path.join(dir, "letter.rtf");
 		await writeFile(textPath, "# Hello\nworld", "utf8");
 		await writeFile(docxPath, Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0xff]));
+		await writeFile(rtfPath, "{\\rtf1\\ansi Hello world}", "utf8");
 
 		const service = createLocalFileService({
 			platform: process.platform,
@@ -107,6 +109,10 @@ describe("local file service", () => {
 
 		const bin = await service.inspect({ sessionId: "sess-1", path: docxPath });
 		expect(bin.kind).toBe("binary");
+
+		// ASCII-encoded unpreviewable formats like .rtf must classify as binary for default-app handoff.
+		const rtf = await service.inspect({ sessionId: "sess-1", path: rtfPath });
+		expect(rtf.kind).toBe("binary");
 
 		// A multi-byte emoji split at the byte cap must still decode as UTF-8 text.
 		const emojiBytes = Buffer.from("abc😀", "utf8");

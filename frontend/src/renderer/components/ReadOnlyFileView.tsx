@@ -20,6 +20,7 @@ import { SelectionAskButton } from "./diffs/SelectionAskButton";
 import { codeReference, useCodeSelection } from "./diffs/useCodeSelection";
 import { usePersistentGutterUtility } from "./diffs/usePersistentGutterUtility";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
+import { filePathBasename } from "../../shared/local-file";
 import { openLocalFileInDefaultApp } from "../lib/open-default-app";
 import { fileManagerName } from "./ArtifactActionsMenu";
 import { Button } from "./ui/button";
@@ -239,7 +240,7 @@ function BinaryArtifactPreview({ path, sessionId, local }: { path: string; sessi
 	const { t } = useTranslation();
 	const open = useOpenSessionArtifacts();
 	const [openingDefault, setOpeningDefault] = useState(false);
-	const extension = /\.[^.]+$/.exec(path.split(/[\\/]/).pop() ?? "")?.[0];
+	const extension = /\.[^.]+$/.exec(filePathBasename(path))?.[0];
 	const openDefault = async () => {
 		setOpeningDefault(true);
 		try {

@@ -7,6 +7,7 @@ import type { Protocol } from "electron";
 import { fileMediaKind } from "../../../packages/shared/files/file-formats";
 import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import {
+	isUnpreviewableBinaryPath,
 	LOCAL_FILE_HOST,
 	LOCAL_FILE_SCHEME,
 	type LocalFileInspectInput,
@@ -407,6 +408,10 @@ export function createLocalFileService(deps: LocalFileServiceDeps): LocalFileSer
 					size: info.size,
 					mtimeMs: info.mtimeMs,
 				};
+			}
+			// Known unpreviewable formats (including ASCII-encoded ones like .rtf) hand off to their default app.
+			if (isUnpreviewableBinaryPath(realTarget)) {
+				return { kind: "binary", path: realTarget, size: info.size, mtimeMs: info.mtimeMs };
 			}
 			const readLimit = Math.min(info.size, MAX_LOCAL_TEXT_BYTES + 1);
 			const raw = readLimit > 0 ? await readBoundedBytes(realTarget, readLimit) : new Uint8Array(0);

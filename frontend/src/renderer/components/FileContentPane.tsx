@@ -59,6 +59,7 @@ import { MermaidBlock } from "./chat/MermaidBlock";
 import { isDelimitedTextPath } from "../lib/delimited-text";
 import { VscodeGoToFileIcon } from "./icons/VscodeGoToFileIcon";
 import { isMermaidPath, isSvgPath } from "../lib/image-files";
+import { filePathBasename, splitFilePathSegments } from "../../shared/local-file";
 
 export type FileViewMode = FileDisplayMode;
 export type FileOpenOptions = { annotationRange?: FileAnnotationRange; source?: FilesSource; previousPath?: string; center?: boolean; commitSha?: string; editing?: boolean; line?: number; mode?: FileViewMode; scope?: WorkspaceDiffScope };
@@ -438,7 +439,7 @@ export function FileContentPane({
 	const markdownAvailable = canRenderMarkdown(path, detail);
 	const renderedAvailable = markdownAvailable || canRenderSvg(path, detail) || canRenderTable(path, detail) || canRenderMermaid(path, detail);
 	const hasDisplayModeChoice = !singleView && !mediaOnly && (detail.status !== "unmodified" || renderedAvailable);
-	const fileName = path.split(/[\\/]/).pop() || path;
+	const fileName = filePathBasename(path);
 	const newerLiveText = canReadLiveText && liveText.data?.exists && !liveText.data.binary && !liveText.data.truncated && liveText.dataUpdatedAt >= query.dataUpdatedAt && liveText.data.content !== detail.content;
 	const displayDetail = newerLiveText ? { ...detail, content: liveText.data!.content, size: liveText.data!.size, fileFingerprint: liveText.data!.revision } : detail;
 	const editable = source.kind !== "snapshot" && source.kind !== "local" && !newerLiveText && detail.editable && Boolean(detail.fileFingerprint) && !(source.kind === "artifact" && source.readOnly);
@@ -527,7 +528,7 @@ export function FileContentPane({
 			<TooltipContent side="bottom">{label}</TooltipContent>
 		</Tooltip>
 	);
-	const pathSegments = detail.path.split(/[\\/]/);
+	const pathSegments = splitFilePathSegments(detail.path);
 	// HTML has no Rich preview here: its rendered view is the session's Browser,
 	// which serves the live workspace file, so not for a commit or deleted file.
 	const browserPage = openInBrowser && source.kind === "workspace" && !commitSha && !detail.deleted && /\.html?$/i.test(detail.path);

@@ -830,8 +830,8 @@ protocol.registerSchemesAsPrivileged([
 	// the app:// renderer may show them.
 	{ scheme: ARTIFACT_SNAPSHOT_SCHEME, privileges: { standard: true, secure: true } },
 	// User-opened local media files outside the session workspace (main/local-file.ts).
-	// Token-gated per open; stream + supportFetchAPI enable <video>/<audio> Range seeks and PDF.js fetches.
-	{ scheme: LOCAL_FILE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+	// Token-gated per open; corsEnabled + supportFetchAPI + stream enable PDF.js fetches and <video>/<audio> Range seeks.
+	{ scheme: LOCAL_FILE_SCHEME, privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true, stream: true } },
 ]);
 
 // Only the app's single instance claims (or, for a loopback dev build,
