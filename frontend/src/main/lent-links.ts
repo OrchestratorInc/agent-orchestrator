@@ -1,3 +1,4 @@
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import { WebSocket } from "ws";
 import { remoteBrowserSessionId } from "./browser-host/utils";
 import { connectBrowserRuntime, type BrowserRuntimeCommand, type BrowserRuntimeLinkHandle } from "./browser-runtime-link";
@@ -37,7 +38,7 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 
 	const stopped = (kind: Kind) => {
 		const message = `${deps.identity().name} stopped sharing its ${kind} with this computer.`;
-		return Object.assign(new Error(message), { code: "LEND_STOPPED" });
+		return new AoError("LEND_STOPPED", message);
 	};
 
 	const abortKind = (link: Link, kind: Kind) => {

@@ -1,4 +1,5 @@
 import { desktopPostHogEnabled } from "./main/posthog-policy";
+import { AoError } from "../../packages/shared/telemetry/ao-error";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
@@ -4295,14 +4296,16 @@ const remotesIpc = registerRemotesIpc(ipcMain, {
 	},
 	localIdentity: remotesLocalIdentity,
 	onLendChange: () => void refreshLentLinks(),
+	lendState: (hostId) => lendStates.get(hostId),
 });
+const notifyLendChanged = () => getShellWebContents()?.send("remotes:lendChanged");
 const lendStates = new Map<string, "connected" | "unreachable">();
 let lentLinks: ReturnType<typeof startLentLinks> | undefined;
 let lendHosts: RemoteEntry[] = [];
 let lendIdentity = { hostId: "", name: "" };
 const lentComputerUse = async (route: "tools" | "call", hostId: string, body: unknown, signal: AbortSignal): Promise<unknown> => {
 	if (daemonStatus.state !== "ready" || !daemonStatus.port) {
-		throw Object.assign(new Error("Orchestrator is not running on this Mac."), { code: "COMPUTER_USE_UNAVAILABLE" });
+		throw new AoError("COMPUTER_USE_UNAVAILABLE", "Orchestrator is not running on this Mac.");
 	}
 	const base = `http://127.0.0.1:${daemonStatus.port}/api/v1/computer-use/lent`;
 	const response = route === "tools"
@@ -4312,7 +4315,7 @@ const lentComputerUse = async (route: "tools" | "call", hostId: string, body: un
 		});
 	const payload = await response.json().catch(() => ({})) as { code?: string; message?: string; tools?: unknown };
 	if (!response.ok) {
-		throw Object.assign(new Error(payload.message || `Computer use failed (${response.status}).`), { code: payload.code || "COMPUTER_USE_FAILED" });
+		throw new AoError(payload.code || "COMPUTER_USE_FAILED", payload.message || `Computer use failed (${response.status}).`);
 	}
 	return route === "tools" ? payload.tools : payload;
 };
@@ -4321,6 +4324,7 @@ const refreshLentLinks = async (): Promise<void> => {
 	if (!hostId) return;
 	lendIdentity = { hostId, name: await computerName() };
 	lendHosts = await remotesIpc.lendHosts();
+	notifyLendChanged();
 	lentBrowserHostIds = lendHosts.flatMap((entry) => (entry.lend?.browser && entry.hostId ? [entry.hostId] : []));
 	void browserLiveCopy?.setHosts(lentBrowserHostIds);
 	if (lentLinks) {
@@ -4333,7 +4337,7 @@ const refreshLentLinks = async (): Promise<void> => {
 		identity: () => lendIdentity,
 		execute: (sessionId, action, args, signal) => {
 			if (!browserViewHost) {
-				throw Object.assign(new Error("Browser target owner is unavailable"), { code: "BROWSER_TARGET_UNAVAILABLE" });
+				throw new AoError("BROWSER_TARGET_UNAVAILABLE", "Browser target owner is unavailable");
 			}
 			return browserViewHost.execute(sessionId, action, args, signal);
 		},
@@ -4341,7 +4345,10 @@ const refreshLentLinks = async (): Promise<void> => {
 		moved: (movedHostId, to) => void remotesIpc.lendMoved(movedHostId, to).catch((error: unknown) => {
 			console.warn("[lend] could not save the move", error);
 		}),
-		state: (stateHostId, state) => lendStates.set(stateHostId, state),
+		state: (stateHostId, state) => {
+			lendStates.set(stateHostId, state);
+			notifyLendChanged();
+		},
 	});
 };
 onDaemonReady = () => void refreshLentLinks();

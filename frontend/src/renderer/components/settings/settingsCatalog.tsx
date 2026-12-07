@@ -10,6 +10,7 @@ import { BrowserChromeSection } from "./BrowserChromeSection";
 import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
 import { BrowserPasswordsSection } from "./BrowserPasswordsSection";
 import { BrowserProfilesSection } from "./BrowserProfilesSection";
+import { OtherComputersSection } from "./OtherComputersSection";
 import { CoderSettingsSection } from "./CoderSettingsSection";
 import { ComputeSettingsSection } from "./ComputeSettingsSection";
 import { ComputerUseSection } from "./ComputerUseSection";
@@ -169,6 +170,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				<BrowserDownloadsSection />
 				<BrowserChromeSection />
 				<BrowserApprovalsSection />
+				<OtherComputersSection kind="browser" />
 			</>
 		),
 	},

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { IncompatibleRemoteVersionError, checkHostUpdate, pairDevice, probeRemote, readAuthErrorCode, readHostUpdate, readRemoteIdentity, startHostUpdate, type HostUpdateView, type PairDeviceResult, type RemoteHealth } from "./remote-request";
-import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote } from "./remotes-ipc";
+import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote, type LendState } from "./remotes-ipc";
 import type { RemoteRegistry } from "./remote-registry";
 import { ACCOUNT_TOKEN, DEVICE_TOKEN_PREFIX, addRemote, holdsAccountToken, holdsPairingPassword, readRemotes, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
 import { captureMainError, ExpectedIpcError } from "./main-error-capture";
@@ -56,6 +56,8 @@ export type RemotesIpcDeps = {
 	accountDirectoryTimeoutMs?: number;
 	/** Called after a lend row is saved, so the lent links follow it. */
 	onLendChange?: () => void;
+	/** Whether the link for a host with a lend row on is up. */
+	lendState?: (hostId: string) => LendState | undefined;
 	probe?: (entry: RemoteEntry) => Promise<RemoteHealth>;
 	identity?: (entry: Pick<RemoteEntry, "url">) => Promise<string>;
 	pair?: (entry: Pick<RemoteEntry, "url" | "hostId">, secret: string, device: { name: string; platform: string }) => Promise<PairDeviceResult>;
@@ -90,7 +92,7 @@ export function registerRemotesIpc(
 	{
 		file, registry, requireAccount, getAccountId, localIdentity, cloudRequest, accountDirectoryTimeoutMs = 10_000,
 		probe = probeRemote, identity = readRemoteIdentity, pair = pairDevice, authErrorCode = readAuthErrorCode, deviceName = computerName,
-		onLendChange = () => undefined,
+		onLendChange = () => undefined, lendState,
 		hostUpdate = { read: readHostUpdate, start: startHostUpdate, check: checkHostUpdate },
 	}: RemotesIpcDeps,
 ): RemotesIpc {
@@ -214,7 +216,7 @@ export function registerRemotesIpc(
 			await accountID();
 			const localHostId = await localIdentity();
 			const entries = await owned();
-			return toHostViews(entries.filter((entry) => !localHostId || entry.hostId !== localHostId));
+			return toHostViews(entries.filter((entry) => !localHostId || entry.hostId !== localHostId), lendState);
 		} catch (error) {
 			// Electron only serializes the message of an IPC rejection. Send
 			// coded failures as a structured result for the renderer bridge.
@@ -420,11 +422,6 @@ export function registerRemotesIpc(
 		// take more than a minute.
 		await accountHosts("PUT", `/${encodeURIComponent(issued.hostId)}`, { body: issued.registration });
 	});
-	// "Run computer use on": the local daemon forwards this computer's
-	// computer-use calls to the chosen machine, so it needs the credential this
-	// desktop holds for it. It goes from here straight to the daemon's
-	// loopback-only route; the renderer only ever names the machine. A session
-	// ID names the chat it was chosen from, which moves to it.
 	ipcMain.handle("remotes:setLend", (_event, hostId: string, kind: LendKind, on: boolean) => ordered(() => setLend(hostId, kind, on === true)));
 	const updatableHost = async (url: string) => {
 		const account = await accountID();
