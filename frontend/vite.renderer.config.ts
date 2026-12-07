@@ -264,21 +264,28 @@ const stripGithubMarkdownHas: Plugin = {
 	},
 };
 
-const USED_SYNTAX_THEMES = new Set(["github-light", "github-dark", "pierre-light", "pierre-dark"]);
+const PRESERVED_SYNTAX_THEME_MODULES = new Set([
+	"index",
+	"loader",
+	"github-light",
+	"github-dark",
+	"pierre-light",
+	"pierre-dark",
+]);
 const PRUNED_THEME_ID = "\0ao-pruned-syntax-theme";
 
 function isPrunableSyntaxThemeSpecifier(source: string): boolean {
 	const match = /^(?:@shikijs\/themes|shiki\/themes|@pierre\/theme|@pierre\/highlights\/themes)\/([^/]+)$/.exec(source);
 	if (!match?.[1]) return false;
 	const name = match[1].replace(/\.[cm]?js$/, "");
-	return name !== "index" && !USED_SYNTAX_THEMES.has(name);
+	return !PRESERVED_SYNTAX_THEME_MODULES.has(name);
 }
 
 function isPrunableSyntaxThemePath(id: string): boolean {
 	const normalized = id.replace(/\\/g, "/").split("?")[0] ?? "";
 	const match = /\/node_modules\/(?:@shikijs\/themes\/dist|@pierre\/theme\/dist|@pierre\/highlights\/dist\/themes)\/([^/]+)\.[cm]?js$/.exec(normalized);
 	if (!match?.[1]) return false;
-	return match[1] !== "index" && !USED_SYNTAX_THEMES.has(match[1]);
+	return !PRESERVED_SYNTAX_THEME_MODULES.has(match[1]);
 }
 
 // AO renders diffs and file views exclusively with github-light / github-dark
