@@ -25,6 +25,8 @@ export type OpeningWait =
 		sawLoading: boolean;
 		/** The last state's loading flag. */
 		loading: boolean;
+		/** Frames received when Open URL was sent. */
+		framesAtOpen: number;
 		/** When the new page reported loaded (ms), or null. */
 		loadedAt: number | null;
 		/** When a navigation the host never made gives up (ms). */
@@ -32,7 +34,7 @@ export type OpeningWait =
 	};
 
 export type OpeningEvent =
-	| { kind: "open"; tab: string | undefined; now: number }
+	| { kind: "open"; tab: string | undefined; frames: number; now: number }
 	/** A page state; the stream's own reconnect (no page) is not one. */
 	| { kind: "state"; blank: boolean; loading: boolean; tab: string | undefined; frames: number; now: number }
 	| { kind: "frame"; frames: number }
@@ -56,7 +58,7 @@ export function openingWakeAt(wait: OpeningWait): number | null {
 export function openingStep(wait: OpeningWait, event: OpeningEvent): OpeningWait {
 	if (event.kind === "session") return idleWait;
 	if (event.kind === "open") {
-		return { kind: "opening", tab: event.tab, leftBlankAt: null, sawLoading: false, loading: false, loadedAt: null, deadline: event.now + OPENING_TIMEOUT_MS };
+		return { kind: "opening", tab: event.tab, framesAtOpen: event.frames, leftBlankAt: null, sawLoading: false, loading: false, loadedAt: null, deadline: event.now + OPENING_TIMEOUT_MS };
 	}
 	if (wait.kind === "idle") return wait;
 	switch (event.kind) {
@@ -67,8 +69,13 @@ export function openingStep(wait: OpeningWait, event: OpeningEvent): OpeningWait
 			if (event.blank) return { ...wait, tab, leftBlankAt: null, sawLoading: false, loading: event.loading, loadedAt: null };
 			const leftBlankAt = wait.leftBlankAt ?? event.frames;
 			const sawLoading = wait.sawLoading || event.loading;
-			// Loaded after being seen loading: the grace starts (see openingWakeAt).
-			const loadedAt = event.loading ? null : wait.sawLoading ? wait.loadedAt ?? event.now : wait.loadedAt;
+			// Loaded, after being seen loading or with a frame drawn since Open URL
+			// (a desktop sends a fast page's first frame before the state naming
+			// its URL, and that state may already say loaded): the grace starts
+			// (see openingWakeAt). Loaded with neither is Cloud's URL arriving
+			// before its loading flag, which keeps waiting.
+			const drawn = event.frames > wait.framesAtOpen;
+			const loadedAt = event.loading ? null : wait.sawLoading || drawn ? wait.loadedAt ?? event.now : wait.loadedAt;
 			return { ...wait, tab, leftBlankAt, sawLoading, loading: event.loading, loadedAt };
 		}
 		case "frame":

@@ -341,7 +341,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	const navigate = useCallback((action: NavigateAction) => send({ type: "navigate", payload: { action } }), [send]);
 	const [prompting, setPrompting] = useState(false);
 	const openURL = useCallback((url: string) => {
-		if (blankURL) stepWait({ kind: "open", tab: page?.activeTabId || undefined, now: Date.now() });
+		if (blankURL) stepWait({ kind: "open", tab: page?.activeTabId || undefined, frames: framesReceived.current, now: Date.now() });
 		send({ type: "navigate", payload: { action: "open", url } });
 	}, [blankURL, page?.activeTabId, send, stepWait]);
 	const closePrompt = useCallback(() => setPrompting(false), []);
