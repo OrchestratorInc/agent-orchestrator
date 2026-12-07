@@ -534,8 +534,15 @@ function UpdateProgress({ agentId, job }: { agentId: AgentId; job?: InstallJob }
 	const [now, setNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (!running || !Number.isFinite(startedAt)) return;
-		const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-		return () => window.clearInterval(timer);
+		const update = () => {
+			if (!document.hidden) setNow(Date.now());
+		};
+		const timer = window.setInterval(update, 1_000);
+		document.addEventListener("visibilitychange", update);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", update);
+		};
 	}, [running, startedAt]);
 	if (!job || !running) return null;
 	const stage = installStage(job);
