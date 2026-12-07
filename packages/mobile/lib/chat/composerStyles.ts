@@ -4,6 +4,7 @@ import { rowDividerWidth } from "../divider";
 import type { Theme } from "../theme";
 import { fontScaleCap, radius, space, touchTarget, type } from "../tokens";
 import { composerGlassSupported } from "./composer-glass";
+import { COMPOSER_FIELD_MAX_FLOOR, composerFieldMaxHeight } from "./composerLayout";
 
 // The composer dock and pill shared by the session chat (ChatComposer) and the
 // reviewer chat (ReviewerComposer), so the two cannot drift apart. Each composer
@@ -16,14 +17,12 @@ import { composerGlassSupported } from "./composer-glass";
 export const COMPOSER_HEIGHT = touchTarget + space.xs * 2;
 export const COMPOSER_FIELD_HEIGHT = 44;
 /**
- * Where the pill stops growing and the field starts scrolling instead.
- *
- * Main's numbers, kept because they were tuned against the same transcript: about
- * six lines of a reply's worth of prompt, so the composer can never swallow the
- * conversation it is writing into.
+ * Where the pill stops growing and the field starts scrolling instead, at the
+ * least: about six lines. `useComposerFieldSize` lets a taller window give a
+ * long prompt more room (see composerLayout).
  */
 export const COMPOSER_MAX_HEIGHT = 150;
-export const COMPOSER_FIELD_MAX_HEIGHT = 138;
+export const COMPOSER_FIELD_MAX_HEIGHT = COMPOSER_FIELD_MAX_FLOOR;
 export const COMPOSER_LINE_HEIGHT = type.subheadline.lineHeight;
 /** Where the field's text stops growing with the reader's text size, as body copy does. */
 export const COMPOSER_FONT_SCALE_CAP = fontScaleCap.body;
@@ -34,15 +33,21 @@ export const COMPOSER_FONT_SCALE_CAP = fontScaleCap.body;
  * and its padding outgrew them and the placeholder was cut top and bottom.
  * They grow with the text up to its cap. `fontScale` is the system's own, for
  * what has to be rebuilt when it changes.
+ *
+ * The cap also follows the window: a phone gives a long prompt about nine
+ * lines before the field scrolls, a short window keeps the six-line floor.
  */
 export function useComposerFieldSize() {
-	const { fontScale } = useWindowDimensions();
+	const { fontScale, height } = useWindowDimensions();
 	const scale = Math.min(Math.max(fontScale || 1, 1), COMPOSER_FONT_SCALE_CAP);
-	return useMemo(() => ({
-		fontScale,
-		field: { minHeight: Math.round(COMPOSER_FIELD_HEIGHT * scale), maxHeight: Math.round(COMPOSER_FIELD_MAX_HEIGHT * scale) },
-		row: { maxHeight: Math.round(COMPOSER_MAX_HEIGHT * scale) },
-	}), [fontScale, scale]);
+	return useMemo(() => {
+		const fieldMax = Math.max(Math.round(COMPOSER_FIELD_MAX_HEIGHT * scale), composerFieldMaxHeight(height));
+		return {
+			fontScale,
+			field: { minHeight: Math.round(COMPOSER_FIELD_HEIGHT * scale), maxHeight: fieldMax },
+			row: { maxHeight: fieldMax + Math.round((COMPOSER_MAX_HEIGHT - COMPOSER_FIELD_MAX_HEIGHT) * scale) },
+		};
+	}, [fontScale, height, scale]);
 }
 /**
  * The chat composer's filled controls, drawn this tall inside their touch

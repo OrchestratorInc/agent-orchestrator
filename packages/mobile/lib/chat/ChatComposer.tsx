@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { ServerConfig } from "../config";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
+import { useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { ActivityIndicator, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -34,7 +35,9 @@ import { ChatAttachmentMenu, ComposerMenuAnchor } from "./ChatAttachmentMenu";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerGlass, composerGlassSupported } from "./composer-glass";
 import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
-import { COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
+import { COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_LINE_HEIGHT, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
+import { composerDraftIsLong } from "./composerLayout";
+import { chatSheetRoute } from "./chatSheetRegistry";
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
 import { EffortSliderHost } from "../effort-slider-host";
@@ -341,6 +344,7 @@ function Composer({
 	const styles = useThemedStyles(makeStyles);
 	const fieldSize = useComposerFieldSize();
 	const iconFeedback = usePressFeedback("icon");
+	const router = useRouter();
 	const buttonFeedback = usePressFeedback("button");
 	const sendFeedback = usePressFeedback("button", { tone: "onAccent" });
 	// The keyboard's own progress, 0 closed to 1 open. This is the same value the
@@ -379,6 +383,8 @@ function Composer({
 	const [localError, setLocalError] = useState<string>();
 	const [submitting, setSubmitting] = useState(false);
 	const [focused, setFocused] = useState(false);
+	// Three lines or more: the controls row offers the full-screen editor.
+	const [draftLong, setDraftLong] = useState(false);
 	// Return on a hardware keyboard: typing carries on in the field after the send.
 	const keyboardSend = useKeyboardSendRefocus(inputRef, submitting);
 	const [promotingQueuedTurnId, setPromotingQueuedTurnId] = useState<string>();
@@ -664,6 +670,10 @@ function Composer({
 			setSubmitting(false);
 		}
 	}, [text, quotes, attachments, steerEligible, sendWaits, onSteer, onSend, onSendStart, onAcknowledgeSend, draftKey, canSubmit, keyboardSend.begin, attachmentKey, dismissAttachmentNotice]);
+	// The full-screen editor sends long after it opened: it calls the send that
+	// matches the draft as it is then, not as it was when the editor opened.
+	const latestSubmit = useRef(submit);
+	latestSubmit.current = submit;
 
 	// Pasting is a way to attach too, so it follows the same gate as the menu.
 	const pasteLayout = useImagePaste(stopped || submitting || attachmentsUnavailable ? null : (assets, overflow) => {
@@ -854,6 +864,30 @@ function Composer({
 		style={({ pressed }) => [styles.steerAction, pressed && iconFeedback.pressed]}
 	>
 		<View style={styles.steerDisc}><AppSymbol name={steer} size={iconSize.sm} color={t.accent} /></View>
+	</Pressable> : null;
+	const openEditor = () => {
+		haptics.tap();
+		router.push(chatSheetRoute({
+			kind: "composer-editor",
+			initialText: latestText.current,
+			placeholder,
+			sendLabel: active || starting ? "Queue message" : "Send message",
+			canSendEmpty: quotes.length > 0 || attachments.length > 0,
+			onChange: (value) => { watchFieldBriefly(); latestText.current = value; setText(value); },
+			onSend: () => { void latestSubmit.current("send"); },
+			onClosed: (closedAt) => setCursor(closedAt),
+		}));
+	};
+	// A long draft opens full screen, from beside the send it would otherwise wait on.
+	const expandAction = draftLong && Boolean(text.trim()) ? <Pressable
+		accessibilityRole="button"
+		accessibilityLabel="Expand editor"
+		disabled={locked || stopped || submitting}
+		android_ripple={iconFeedback.android_ripple}
+		onPress={openEditor}
+		style={({ pressed }) => [styles.expandAction, pressed && iconFeedback.pressed]}
+	>
+		<AppSymbol name="expandPage" size={iconSize.sm} color={t.textSecondary} />
 	</Pressable> : null;
 	const attachMenu = <ChatAttachmentMenu disabled={locked || stopped || submitting || Boolean(attachmentsUnavailable)} canAttachFile={Boolean(canEmbedFiles || fileUploads)} onChoosePhoto={() => void addImage()} onChooseFile={() => void addFile()} />;
 	// A denied mic still dictates from here: its tap opens Settings, where the
@@ -1155,7 +1189,13 @@ function Composer({
 					<HardwareReturn style={[styles.inputSlot, dictating && styles.hiddenField]} enabled={!sendBlocked} onReturn={(modifiers) => { void submit(hardwareReturnIntent(modifiers), "keyboard"); }}>
 						<TextInput
 							ref={inputRef}
-							onLayout={pasteLayout}
+							onLayout={(event) => {
+								pasteLayout(event);
+								// The field's own height, grown by its text: read to offer the
+								// editor, never to size the field.
+								const long = composerDraftIsLong(event.nativeEvent.layout.height, fieldSize.field.minHeight, COMPOSER_LINE_HEIGHT * (fieldSize.field.minHeight / COMPOSER_FIELD_HEIGHT));
+								if (long !== draftLong) setDraftLong(long);
+							}}
 							accessibilityLabel="Message the agent"
 							editable={!stopped && !submitting && !locked}
 							value={text}
@@ -1184,6 +1224,7 @@ function Composer({
 						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider }} permissions={{ choices: permissions.choices, slider: permissions.slider }} />
 					</View>
 					{steerAction}
+					{expandAction}
 				</Animated.View>
 				{/* The corner controls, pinned to the pill's bottom corners in both
 				    shapes. The round button changes face in place, as the new-task
@@ -1319,6 +1360,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	tabular: { fontVariant: ["tabular-nums"] },
 	// As tall as the row; it yields before the controls do.
 	steerAction: { width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
+	expandAction: { width: touchTarget, height: touchTarget, borderRadius: radius.pill, overflow: "hidden", alignItems: "center", justifyContent: "center" },
 	dictation: { minHeight: COMPOSER_FIELD_HEIGHT },
 	// Out of the layout but still mounted, with its draft and its place.
 	hiddenField: { display: "none" },

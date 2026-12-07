@@ -24,6 +24,7 @@ const screenRoutes = [
 	"artifact-version/[sessionId].tsx",
 	"artifacts/[sessionId].tsx",
 	"connect.tsx",
+	"composer-editor.tsx",
 	"conversation-actions.tsx",
 	"files/[sessionId]/file.tsx",
 	"files/[sessionId]/index.tsx",

@@ -14,6 +14,7 @@ describe("chat sheet registry", () => {
 
 	it.each([
 		["conversation-usage", "/sheets/conversation-usage"],
+		["composer-editor", "/composer-editor"],
 	] as const)("routes %s through a native sheet route", (kind, pathname) => {
 		const route = chatSheetRoute({ kind } as never);
 		expect(route.pathname).toBe(pathname);

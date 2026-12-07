@@ -34,10 +34,29 @@ export type AccountPickerEntry = {
 
 export type AccountPickerState = { options: PickerOption[]; selected: string };
 
+/**
+ * The composer's draft, opened full screen for a long prompt. The editor writes
+ * every change straight back to the composer, so the draft, its saving and its
+ * send all stay the composer's own.
+ */
+export type ComposerEditorEntry = {
+	kind: "composer-editor";
+	initialText: string;
+	placeholder: string;
+	sendLabel: string;
+	/** Quotes or attachments go with it, so an empty text can still be sent. */
+	canSendEmpty: boolean;
+	onChange(text: string): void;
+	onSend(): void;
+	/** The editor is gone; `cursor` is where its caret last was. */
+	onClosed(cursor: number): void;
+};
+
 export type ChatSheetEntry =
 	| ConversationActionsEntry
 	| AccountPickerEntry
-	| ConversationUsageEntry;
+	| ConversationUsageEntry
+	| ComposerEditorEntry;
 
 const entries = new Map<string, ChatSheetEntry>();
 let sequence = 0;
@@ -59,6 +78,7 @@ export function chatSheetRoute(entry: ChatSheetEntry) {
 		"account-picker": "/sheets/account",
 		// Outside sheets/ for its own options: iOS bars it, the other sheets do not.
 		"conversation-actions": "/conversation-actions",
+		"composer-editor": "/composer-editor",
 	}[entry.kind];
 	return { pathname, params: { sheetKey } } as const;
 }
