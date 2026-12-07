@@ -7669,9 +7669,8 @@ func (m *Manager) aoSkillPointer(chat bool) string {
 	}
 	return pointer + "\n\n" +
 		"## Showing pages in chat\n\n" +
-		"When a chart, table, diagram, or mockup is clearer than text, call `html_preview`, then `html_render`. " +
-		"If you cannot see them, search your tools for them. " +
-		"If you find nothing, read `" + renderFile + "` and use `ao render`. " +
+		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
+		"call `html_preview` then `html_render` (search tools if hidden; else read `" + renderFile + "` and run `ao render`). " +
 		"Do not use a built-in visualize skill."
 }
 
