@@ -72,7 +72,15 @@ export function KanbanColumnGlyph({ column, nextStep, decorative, className, tra
 			title={label}
 			{...rest}
 		>
-			<Glyph className={cn("size-full", known === "building" && "animate-spin motion-reduce:animate-none")} />
+			{known === "building" ? (
+				// The span spins, not the SVG: Chromium composites animations
+				// only on HTML elements, so a spinning SVG repaints every frame.
+				<span className="block size-full animate-spin motion-reduce:animate-none" data-kanban-glyph-spin="">
+					<Glyph className="size-full" />
+				</span>
+			) : (
+				<Glyph className="size-full" />
+			)}
 		</span>
 	);
 }
