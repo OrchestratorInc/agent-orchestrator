@@ -445,13 +445,15 @@ describe("file cards in the timeline", () => {
 		expect(own).not.toContain("note");
 		// OpenCode's envelope: numbered lines, a closing note after it, a </file> inside it.
 		const enveloped = card({ output: "<file>\n00001| const end = \"</file>\";\n00002| done();\n</file>\n(End of file)" });
-		expect(enveloped).toContain('const end = "</file>";');
-		expect(enveloped).toContain("done();");
+		expect(enveloped).toContain('1const end = "</file>";2done();');
 		expect(enveloped).not.toContain("End of file");
 		// Any other read is the file as it is: a literal </file> and a TSV's numbers stay.
 		const plain = card({ output: 'const end = "</file>";\nmore();' });
 		expect(plain).toContain("more();");
 		expect(card({ output: "1\talice\n2\tbob" })).toContain("1\talice");
+		expect(card({ output: "<file>\n<name>Sample</name>\n</file>" })).toContain("<file><name>Sample</name></file>");
+		expect(card({ output: "<file>\n00001| numbered\nplain text\n</file>" })).toContain("<file>00001| numberedplain text</file>");
+		expect(card({ output: "<file>\n00001| literal </file>" })).toContain("<file>00001| literal </file>");
 	});
 
 	it("gives a command's read a card only when its harness reported a clean exit", () => {
