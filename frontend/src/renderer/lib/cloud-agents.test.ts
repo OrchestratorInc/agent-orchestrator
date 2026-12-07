@@ -109,3 +109,13 @@ describe("isCloudHarnessConnected", () => {
 		expect(isCloudHarnessConnected(undefined, "codex")).toBe(false);
 	});
 });
+
+describe("cloudAgentInfos with custom model endpoints", () => {
+	it("counts a harness with a usable endpoint as ready without its own login", () => {
+		const ready = (infos: ReturnType<typeof cloudAgentInfos>, id: string) => infos.find((info) => info.id === id)?.effectiveReadiness;
+		expect(ready(cloudAgentInfos([]), "claude-code")).toBe("not_ready");
+		expect(ready(cloudAgentInfos([], new Set(["claude-code"])), "claude-code")).toBe("ready");
+		expect(ready(cloudAgentInfos([], new Set(["claude-code"])), "codex")).toBe("not_ready");
+		expect(ready(cloudAgentInfos([connection("codex")], new Set(["claude-code"])), "codex")).toBe("ready");
+	});
+});

@@ -33,6 +33,7 @@ import { useSettings } from "../hooks/useSettings";
 import { useOfferedModels } from "../hooks/useOfferedModels";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { invalidateCloudModelCatalogs, useCloudModelCatalog } from "../hooks/useCloudModelCatalog";
+import { CUSTOM_MODEL_SESSIONS_FEATURE, customConnectionCatalog, endpointReadyHarnesses, usableHarnessConnection, useCloudCustomModels } from "../hooks/useCloudCustomModels";
 import { cloudModelCatalogGap, cloudModelVerdict, listsLocalModelsForCloud } from "../lib/cloud-model-catalog";
 import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
@@ -99,6 +100,8 @@ type CreateTaskInput = {
 	branch?: string;
 	agent?: DelegateAgent;
 	model?: string;
+	/** A Cloud task's custom model endpoint (modelConnectionId): model is one of its models. */
+	modelConnectionId?: string;
 	effort?: string;
 	mode?: "chat" | "tui";
 	approvalMode?: ApprovalMode;
@@ -391,6 +394,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					displayName: input.brief.trim().slice(0, 100) || input.agent,
 					prompt: input.brief,
 					...(input.model ? { model: input.model } : {}),
+					...(input.modelConnectionId ? { modelConnectionId: input.modelConnectionId } : {}),
 					...(input.effort ? { reasoningEffort: input.effort } : {}),
 					...(input.mode ? { interfaceMode: input.mode } : {}),
 					// Only a permission the user picked, as for a local task; without
@@ -656,7 +660,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Cloud projects support the control-plane agents listed in CLOUD_AGENT_PROVIDERS
 	// (the single source), with readiness derived from the user's provider connections.
 	const cloudConnectionsQuery = useProviderConnections();
-	const cloudAgents = useMemo(() => cloudAgentInfos(cloudConnectionsQuery.data), [cloudConnectionsQuery.data]);
+	// With custom model sessions, a harness with a usable endpoint of its own
+	// is ready without its own login, and its tasks run on the endpoint.
+	const endpointSessions = isCloudProject && cloudOffering.features.includes(CUSTOM_MODEL_SESSIONS_FEATURE);
+	const customModels = useCloudCustomModels(cloudOrg?.id, endpointSessions);
+	const customConnections = endpointSessions ? customModels.data?.connections : undefined;
+	const endpointHarnesses = useMemo(() => endpointReadyHarnesses(customConnections), [customConnections]);
+	const cloudAgents = useMemo(() => cloudAgentInfos(cloudConnectionsQuery.data, endpointHarnesses), [cloudConnectionsQuery.data, endpointHarnesses]);
 	const readyFallbackAgent = agentCatalog && (isStandalone || projectQuery.data) ? buildRankedAgentOptions({
 		agents: agentCatalog.agents,
 		priorityRank: DEFAULT_AGENT_PRIORITY_RANK,
@@ -715,7 +725,14 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// Cloud worker on the same CLI version and credential reported, or the ones
 	// its pinned CLI release supports. Neither depends on this computer's login.
 	const cloudCatalogAgent = isCloudProject && (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(selectedAgent);
-	const cloudCatalogState = useCloudModelCatalog({ orgId: cloudOrg?.id, agent: selectedAgent, enabled: cloudCatalogAgent });
+	// A harness with its own endpoint runs the endpoint's models, which take
+	// the place of Cloud's list for it, as in Settings.
+	const endpointConnection = usableHarnessConnection(customConnections, selectedAgent);
+	const endpointCatalog = useMemo(() => endpointConnection ? customConnectionCatalog(endpointConnection) : undefined, [endpointConnection]);
+	const harnessCatalogState = useCloudModelCatalog({ orgId: cloudOrg?.id, agent: selectedAgent, enabled: cloudCatalogAgent && !endpointConnection });
+	const cloudCatalogState = endpointCatalog
+		? { ...harnessCatalogState, catalog: endpointCatalog, gap: undefined, loading: false }
+		: harnessCatalogState;
 	const cloudModelCatalogQuery = cloudCatalogState.query;
 	const cloudCatalog = cloudCatalogState.catalog;
 	// Until the catalog arrives no listed model vouches for the effort, so a task
@@ -1365,6 +1382,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 				attachments: attachmentPayloads.length > 0 ? attachmentPayloads : undefined,
 				taskPreparation: submittedPreparation || undefined,
 			};
+			// The endpoint of the agent this task starts, retries included.
+			const taskEndpoint = request.agent ? usableHarnessConnection(customConnections, request.agent) : undefined;
+			if (taskEndpoint) request.modelConnectionId = taskEndpoint.id;
 			const { taskPreparation: _, attachments: _attachments, ...requestPayload } = request;
 			const payload = JSON.stringify({ ...requestPayload, attachmentIds: attachments.map((attachment) => attachment.id) });
 			if (requestRef.current?.payload !== payload) {

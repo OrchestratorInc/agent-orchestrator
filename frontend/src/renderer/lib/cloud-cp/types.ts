@@ -851,6 +851,12 @@ export interface CloudCpCreateSessionRequest {
 	 * omitted uses the harness default.
 	 */
 	model?: string;
+	/**
+	 * One of the caller's custom model endpoints the session runs on, with
+	 * model one of its models (its default when omitted). Sent only when the
+	 * organization's offering lists custom-model-sessions.
+	 */
+	modelConnectionId?: string;
 	reasoningEffort?: string;
 	/**
 	 * Approval mode the opening prompt's turn runs with, for a session that

@@ -15,10 +15,13 @@ import type {
 	CloudCpCustomModelProtocol,
 	CloudCpUpdateCustomModelConnectionRequest,
 } from "../lib/cloud-cp";
+import type { CloudModelCatalog } from "../lib/cloud-model-catalog";
 import type { AgentEndpointStatus, SetAgentEndpointRequest } from "./useAgentEndpoint";
 import { useCloudCp } from "./useCloudCp";
 
 export const CUSTOM_MODEL_ENDPOINTS_FEATURE = "custom-model-endpoints";
+/** The offering feature that says sessions run on saved endpoints (modelConnectionId). */
+export const CUSTOM_MODEL_SESSIONS_FEATURE = "custom-model-sessions";
 export const cloudCustomModelsQueryKey = ["cloud-custom-model-connections"] as const;
 
 /** A model ID is one word: spaces and commas never belong in it. */
@@ -90,6 +93,34 @@ export const CLOUD_ENDPOINT_PROTOCOLS: Readonly<Partial<Record<string, CloudCpCu
 export function harnessConnection(connections: readonly CloudCpCustomModelConnection[] | undefined, agentId: string): CloudCpCustomModelConnection | undefined {
 	const protocol = CLOUD_ENDPOINT_PROTOCOLS[agentId];
 	return protocol ? connections?.find((connection) => connection.name === agentId && connection.protocol === protocol) : undefined;
+}
+
+/** A harness's own endpoint when a session can run on it: not blocked, with
+ * at least one model, and listing the harness (Codex only once a check found
+ * the endpoint serves the Responses API). */
+export function usableHarnessConnection(connections: readonly CloudCpCustomModelConnection[] | undefined, agentId: string): CloudCpCustomModelConnection | undefined {
+	const connection = harnessConnection(connections, agentId);
+	return connection && connection.listStatus !== "blocked" && connection.harnesses.includes(agentId as never) &&
+		customConnectionModels(connection).length > 0
+		? connection
+		: undefined;
+}
+
+/** The harnesses a session can start on through their own endpoint, so a
+ * client counts them ready without a login of their own. */
+export function endpointReadyHarnesses(connections: readonly CloudCpCustomModelConnection[] | undefined): ReadonlySet<string> {
+	return new Set(Object.keys(CLOUD_ENDPOINT_PROTOCOLS).filter((agentId) => usableHarnessConnection(connections, agentId)));
+}
+
+/** An endpoint's models as a Cloud model list, for the pickers that read one:
+ * its default (else its first model) is the list's default. */
+export function customConnectionCatalog(connection: CloudCpCustomModelConnection): CloudModelCatalog {
+	const models = customConnectionModels(connection);
+	const defaultId = models.some((model) => model.id === connection.defaultModelId) ? connection.defaultModelId : models[0]?.id;
+	return {
+		source: "worker",
+		models: models.map((model) => ({ id: model.id, displayName: model.displayName || model.id, default: model.id === defaultId })),
+	};
 }
 
 /** The connection as the local endpoint row reads a daemon endpoint. A key the
