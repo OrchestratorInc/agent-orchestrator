@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useUiStore } from "../stores/ui-store";
-import { closePRTab, movePRTabToCenter, movePRTabToSidebar, openPR, openPRTab, prSidebarView, resetPRTabs, usePRTabs } from "./pr-tabs";
+import { closePRTab, movePRTabToCenter, movePRTabToSidebar, notePRTabSection, openPR, openPRTab, prSidebarView, resetPRTabs, usePRTabs } from "./pr-tabs";
 
 const url = "https://github.com/org/repo/pull/7";
 
@@ -104,6 +104,18 @@ describe("moving a PR's tab between the center pane and the sidebar", () => {
 		act(() => { openPRTab("s1", url, "comments"); });
 		act(() => { movePRTabToSidebar("s1", url); });
 		expect(tabs.result.current.sidebar).toMatchObject({ url, section: "comments" });
+		act(() => { movePRTabToCenter("s1", url); });
+		expect(tabs.result.current.request).toMatchObject({ url, section: "comments" });
+	});
+
+	it("opens on the part the reader had on screen, not the one last asked for", () => {
+		const tabs = renderHook(() => usePRTabs("s1"));
+		act(() => { openPRTab("s1", url, "comments"); });
+		// The reader went back to the description in the pane.
+		notePRTabSection("s1", url, "summary");
+		act(() => { movePRTabToSidebar("s1", url); });
+		expect(tabs.result.current.sidebar).toMatchObject({ url, section: "summary" });
+		notePRTabSection("s1", url, "comments");
 		act(() => { movePRTabToCenter("s1", url); });
 		expect(tabs.result.current.request).toMatchObject({ url, section: "comments" });
 	});

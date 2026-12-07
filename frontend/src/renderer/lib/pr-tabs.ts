@@ -36,6 +36,22 @@ const update = (sessionKey: string, next: PRTabsState) => {
 	notify();
 };
 
+// The part of each PR its pane has on screen, as the reader last left it. A
+// request only says what was asked for; the reader may have moved on since.
+const shownSections = new Map<string, Map<string, PRTabSection>>();
+
+/** A PR's pane reports the part it shows, so a tab moved to the other side opens on the same one. */
+export function notePRTabSection(sessionKey: string, url: string, section: PRTabSection): void {
+	let sections = shownSections.get(sessionKey);
+	if (!sections) shownSections.set(sessionKey, (sections = new Map()));
+	sections.set(url, section);
+}
+
+function shownPRTabSection(sessionKey: string, url: string): PRTabSection | undefined {
+	for (const [shownUrl, section] of shownSections.get(sessionKey) ?? []) if (samePRUrl(shownUrl, url)) return section;
+	return undefined;
+}
+
 /** Opens a PR as a tab, or brings its tab forward, on the part asked for. */
 export function openPRTab(sessionKey: string, url: string, section: PRTabSection = "summary"): void {
 	const current = bySession.get(sessionKey) ?? EMPTY;
@@ -79,7 +95,7 @@ export function movePRTabToSidebar(sessionKey: string, url: string, before: stri
 	const view = ui.inspectorSessions[sessionKey]?.openTabs?.find((tab) => samePRUrl(prSidebarUrl(tab), url)) ?? prSidebarView(url);
 	// The tab keeps the part it was showing: read it before the tab closes.
 	const request = bySession.get(sessionKey)?.request;
-	const section = request?.url === url ? request.section : "summary";
+	const section = shownPRTabSection(sessionKey, url) ?? (request?.url === url ? request.section : "summary");
 	closePRTab(sessionKey, url);
 	showPRInSidebar(sessionKey, prSidebarUrl(view)!, section);
 	ui.openInspectorTab(sessionKey, view);
@@ -100,9 +116,9 @@ export function movePRTabToSidebar(sessionKey: string, url: string, before: stri
 export function movePRTabToCenter(sessionKey: string, url: string): void {
 	const ui = useUiStore.getState();
 	const view = ui.inspectorSessions[sessionKey]?.openTabs?.find((tab) => samePRUrl(prSidebarUrl(tab), url));
-	// The tab keeps the part the sidebar was asked to show.
+	// The tab keeps the part the sidebar was showing.
 	const sidebar = bySession.get(sessionKey)?.sidebar;
-	const section = sidebar && samePRUrl(sidebar.url, url) ? sidebar.section : "summary";
+	const section = shownPRTabSection(sessionKey, url) ?? (sidebar && samePRUrl(sidebar.url, url) ? sidebar.section : "summary");
 	if (view) ui.closeInspectorTab(sessionKey, view);
 	openPRTab(sessionKey, url, section);
 }
@@ -156,5 +172,6 @@ export function prTabUrl(key: string | undefined): string | undefined {
 /** Test helper: closes every PR tab. */
 export function resetPRTabs(): void {
 	bySession.clear();
+	shownSections.clear();
 	notify();
 }
