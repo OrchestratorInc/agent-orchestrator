@@ -6,8 +6,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"maps"
@@ -20,6 +18,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/processalive"
@@ -58,7 +57,7 @@ func (m *Manager) importReplayedThrough(ctx context.Context, id domain.SessionID
 	}
 	conversation, err := store.ConversationForSession(ctx, id)
 	if err != nil {
-		return 0, fmt.Errorf("read the imported history boundary: %w", err)
+		return 0, errors.Errorf("read the imported history boundary: %w", err)
 	}
 	return conversation.LatestSequence, nil
 }
@@ -120,7 +119,11 @@ func (m *Manager) applyImportedConfigEnv(ctx context.Context, rec domain.Session
 	if hooks.configValue != nil {
 		value = hooks.configValue(ref.ConfigDir)
 	}
+	accountHome := env[key]
 	setProtectedEnv(env, key, value, envKeysCaseInsensitive)
+	if rec.Harness == domain.HarnessAgy && !sameDirectory(accountHome, value) {
+		m.dropImportedAccountSignIn(ctx, rec, env)
+	}
 }
 
 // relocateImportedSession lets a provider that finds a session by the directory
@@ -164,7 +167,7 @@ func (m *Manager) relocateImportedSession(ctx context.Context, rec domain.Sessio
 		Env:               maps.Clone(env),
 	})
 	if err != nil {
-		return rec, fmt.Errorf("%w: %w", importNotice("Orchestrator could not prepare this conversation for its workspace. See the Orchestrator daemon log for details."), agentlaunch.RedactError(err, env))
+		return rec, errors.Errorf("%w: %w", importNotice("Orchestrator could not prepare this conversation for its workspace. See the Orchestrator daemon log for details."), agentlaunch.RedactError(err, env))
 	}
 	if source.ResumeCwd == launchPath {
 		return rec, nil
@@ -194,7 +197,7 @@ func (m *Manager) importLaunch(ctx context.Context, operation string, rec domain
 	if source.ResumeCwd != "" {
 		pinned, err := pinnedImportLaunchPath(workspace, source.ResumeCwd)
 		if err != nil {
-			return rec, "", relaunchFailed("import launch directory", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
+			return rec, "", relaunchFailed("import launch directory", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 		}
 		launchPath = pinned
 	} else if source.WorkingSubdir != "" {
@@ -205,7 +208,7 @@ func (m *Manager) importLaunch(ctx context.Context, operation string, rec domain
 	}
 	rec, err := m.relocateImportedSession(ctx, rec, launchPath, env)
 	if err != nil {
-		return rec, "", relaunchFailed("import relocation", fmt.Errorf("%s %s: %w", operation, rec.ID, err))
+		return rec, "", relaunchFailed("import relocation", errors.Errorf("%s %s: %w", operation, rec.ID, err))
 	}
 	return rec, launchPath, nil
 }
@@ -486,7 +489,7 @@ func importGit(ctx context.Context, path string, args ...string) ([]byte, error)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("read source Git state: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return nil, errors.Errorf("read source Git state: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }
@@ -497,7 +500,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 	}
 	agent, ok := m.agents.Agent(rec.Harness)
 	if !ok {
-		return rec, fmt.Errorf("no agent adapter for harness %q", rec.Harness)
+		return rec, errors.Errorf("no agent adapter for harness %q", rec.Harness)
 	}
 	source := rec.Metadata.ImportSource
 	deferSourceProbe := source.Prepared && rec.Metadata.WorkspacePath != "" &&
@@ -512,7 +515,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 			return rec, err
 		}
 		if available == ports.NativeSessionAvailabilityUnavailable {
-			return rec, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, importNotice("the original provider history is missing; restore it and retry"))
+			return rec, errors.Errorf("%w: %w", ports.ErrChatResumeFailed, importNotice("the original provider history is missing; restore it and retry"))
 		}
 	}
 	release := m.acquireWorkspaceGate(rec.ProjectID)
@@ -732,7 +735,7 @@ func (m *Manager) prepareImportedWorkspace(ctx context.Context, rec domain.Sessi
 		}
 		if copyFrom != "" {
 			if err := copyImportedWorkspace(ctx, copyFrom, ws.Path, overrides, importCopyMarker(ws.Path, rec.ID)); err != nil {
-				return rec, fmt.Errorf("copy original files: %w", err)
+				return rec, errors.Errorf("copy original files: %w", err)
 			}
 		}
 	}
@@ -1215,7 +1218,7 @@ func copyImportedWorkspace(ctx context.Context, source, destination string, over
 		cmd := process.CommandContext(ctx, "git", "-C", filepath.Join(destination, state.rel), "apply", "--cached", "--binary", "-")
 		cmd.Stdin = bytes.NewReader(state.staged)
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("preserve staged edits: %w: %s", err, out)
+			return errors.Errorf("preserve staged edits: %w: %s", err, out)
 		}
 	}
 	for _, before := range states {

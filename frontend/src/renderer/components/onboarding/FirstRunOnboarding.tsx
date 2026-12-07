@@ -18,6 +18,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import type { MessageKey } from "../../i18n";
 import { useAgentAuthPlans, useStartAgentAuth } from "../../hooks/useAgentAuth";
+import { useDocumentFlag } from "../../hooks/useElementFlag";
 import {
 	type AgentReadiness,
 	agentReadinessQueryKey,
@@ -27,14 +28,14 @@ import {
 } from "../../hooks/useAgentReadinessQuery";
 import { useCloudGate } from "../../hooks/useCloudGate";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
-import { useMigrationOffer } from "../../hooks/useMigrationOffer";
 import {
 	githubAuthRequirementQueryOptions,
 	systemRequirementsQueryKey,
 	useGitHubAuthRequirement,
 	useSystemRequirementsGate,
 } from "../../hooks/useSystemRequirementsGate";
-import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { useCloudOrg } from "../../hooks/useCloudOrg";
+import { useCloudProjectsQuery, useSharedCloudWorkspacesQuery, useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
 import type { AgentId } from "../../lib/agent-options";
 import { DEFAULT_AGENT_PRIORITY_RANK, defaultProjectAgents, preferredAgentList } from "../../lib/agent-select-options";
 import { toReviewerHarnessId } from "../../lib/reviewer-harnesses";
@@ -44,8 +45,10 @@ import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machi
 import { aoBridge } from "../../lib/bridge";
 import { useCloudSession } from "../../lib/cloud-session";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
+import { cloudOfferBadgeLabel, useCloudOfferBadge } from "../../lib/cloud-free";
 import type { OnboardingStep } from "../../lib/onboarding-steps";
 import {
+	apiErrorCode,
 	beginOnboardingRun,
 	completeOnboardingRun,
 	ensureOnboardingStepViewed,
@@ -87,6 +90,7 @@ import { landAfterSetup } from "./FirstTaskFunnel";
 import { agentRowState, closeLoginWorkflow, InstallDocsLink, InstallProblem, InstallProgress, useAgentInstalls, useGhInstall, useLoginLifetime, useOnboardingLogin, useVerifyWhileSigningIn, verifyAgentSignIn, type AgentRowState } from "./ToolInstalls";
 import { PreviewStage, type PreviewCard, type ScenePage } from "./OnboardingPreviews";
 import { SchematicPhoneScreen, SchematicScene, type SceneFocus } from "./OnboardingSchematic";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 // Four pages: what Orchestrator is (with its three-part story playing in the
 // preview), the optional account, the tools a worker needs (GitHub CLI and a
@@ -117,7 +121,7 @@ const SUGGESTED_AGENTS = ["claude-code", "codex"];
 // Where to get the GitHub CLI when it can't be installed from here.
 const GITHUB_CLI_URL = "https://cli.github.com/";
 // --duration-normal and --ease-out, for motion's JS-driven transitions.
-const FADE = { duration: 0.15, ease: [0.23, 1, 0.32, 1] } as const;
+const FADE = { duration: MOTION_S.normal, ease: EASE_OUT } as const;
 /** The copy column's width beside the stage. */
 const COPY_WIDTH = 520;
 
@@ -134,7 +138,7 @@ const CI_POINT = 2;
 /** How far the welcome's other steps recede while one plays. */
 const INACTIVE_POINT_OPACITY = 0.35;
 /** The welcome's steps come up and recede on this curve. */
-const CAPTION_EASE = [0.23, 1, 0.32, 1] as const;
+const CAPTION_EASE = EASE_OUT;
 /** How long each part of the story holds before the next plays. */
 const POINT_HOLD_MS = [4200, 3800, 10200] as const;
 /** The order the example work settles (task indexes), a beat apart, in the CI
@@ -173,11 +177,21 @@ function storeStep(step: Step | null) {
 export function FirstRunOnboarding() {
 	const { daemonStatus } = useShell();
 	const workspaceQuery = useWorkspaceQuery();
-	const migrationOffer = useMigrationOffer();
+	// The workspace query reports only the local list as loaded. Cloud projects,
+	// own and shared, count as projects too, so wait for them while they load; a signed-out
+	// (disabled) or failed cloud query does not hold onboarding back.
+	// The own-project query stays disabled until the organization resolves, so
+	// that lookup is waited on first.
+	const cloudOrg = useCloudOrg();
+	const cloudProjects = useCloudProjectsQuery();
+	const sharedWorkspaces = useSharedCloudWorkspacesQuery();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const [status, setStatus] = useState<"loading" | "pending" | "seen">("loading");
 	const [open, setOpen] = useState(false);
+	// The page the flow shows now, reported by the flow itself (storage only
+	// resumes a run and can fail to write).
+	const [liveStep, setLiveStep] = useState<Step | null>(null);
 	const setOnboardingOpen = useUiStore((state) => state.setFirstRunOnboardingOpen);
 	useEffect(() => {
 		setOnboardingOpen(open);
@@ -187,7 +201,9 @@ export function FirstRunOnboarding() {
 	const ready =
 		(usesPreviewWorkspaceData || daemonStatus.state === "ready") &&
 		workspaceQuery.isSuccess &&
-		(usesPreviewWorkspaceData || !migrationOffer.isPending);
+		!cloudOrg.isLoading &&
+		!cloudProjects.isLoading &&
+		!sharedWorkspaces.isLoading;
 
 	useEffect(() => {
 		let mounted = true;
@@ -207,14 +223,14 @@ export function FirstRunOnboarding() {
 
 	useEffect(() => {
 		if (status !== "pending" || !ready || open) return;
-		if (projectCount > 0 || migrationOffer.data?.show) {
+		if (projectCount > 0) {
 			// A run left open on an earlier launch ends here, for the person.
 			supersedeOnboardingRun();
 			markSeen();
 			return;
 		}
 		setOpen(true);
-	}, [migrationOffer.data?.show, open, projectCount, ready, status]);
+	}, [open, projectCount, ready, status]);
 
 	// Developer mode's Replay onboarding: start again from the first page,
 	// whatever the first-run flag and the projects say.
@@ -246,10 +262,23 @@ export function FirstRunOnboarding() {
 		setOpen(true);
 	}, [replayRequest]);
 
+	// A project registered from outside the app while the welcome page is up
+	// (`ao setup` or `ao project add` in a terminal, often run by a coding
+	// agent) means setup already happened: close the flow instead of walking
+	// the person through it. Only on the first page, so a person who has
+	// started the flow is never interrupted, and never during a replay.
+	useEffect(() => {
+		if (!open || runKind.current === "replay" || projectCount === 0 || liveStep !== "welcome") return;
+		supersedeOnboardingRun();
+		setOpen(false);
+		markSeen();
+	}, [open, projectCount, liveStep]);
+
 	if (!open) return null;
 	return (
 		<OnboardingFlow
 			runKind={runKind.current}
+			onStepChange={setLiveStep}
 			onFinish={({ skipped = false } = {}) => {
 				completeOnboardingRun(skipped ? "skipped_setup" : "finished");
 				setOpen(false);
@@ -262,13 +291,18 @@ export function FirstRunOnboarding() {
 				// Setup done: Home (not whatever page was behind the onboarding),
 				// with Add Project open over it. A skipped setup has no harness to
 				// run a project's agents with, so it lands on Home without it.
-				void landAfterSetup(() => navigate({ to: "/" }), { skipped, replay: runKind.current === "replay" });
+				void landAfterSetup(() => navigate({ to: "/" }), {
+					skipped,
+					replay: runKind.current === "replay",
+					// Project lookups still loading (a sign-in during setup): not in the test.
+					hasProject: projectCount > 0 || !ready,
+				});
 			}}
 		/>
 	);
 }
 
-function OnboardingFlow({ runKind, onFinish }: { runKind: OnboardingRunKind; onFinish: (options?: { skipped?: boolean }) => void }) {
+function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: OnboardingRunKind; onFinish: (options?: { skipped?: boolean }) => void; onStepChange?: (step: Step) => void }) {
 	const { t } = useTranslation();
 	// Settings open over the app (a harness's installers, from Your tools).
 	const settingsAside = useUiStore((state) => state.settingsModal?.scope === "global");
@@ -276,7 +310,13 @@ function OnboardingFlow({ runKind, onFinish }: { runKind: OnboardingRunKind; onF
 	const setStep = (next: Step) => {
 		storeStep(next);
 		setStepState(next);
+		// Tell the parent right away, so its close-on-project check never
+		// acts on the page the person just left.
+		onStepChange?.(next);
 	};
+	useEffect(() => {
+		onStepChange?.(step);
+	}, [onStepChange, step]);
 	const index = STEPS.indexOf(step);
 	// Started, or resumed on a later launch, before any page reports its view.
 	const openedOn = useRef(step);
@@ -433,6 +473,7 @@ function OnboardingFlow({ runKind, onFinish }: { runKind: OnboardingRunKind; onF
 		return {};
 	}
 	const toolAgents = useToolAgents();
+	useDocumentFlag("data-first-run-onboarding", !settingsAside);
 	const scene = (
 		<OnboardingScene
 			step={step}
@@ -455,7 +496,7 @@ function OnboardingFlow({ runKind, onFinish }: { runKind: OnboardingRunKind; onF
 		    see _shell.tsx), except while Settings has it step aside. */}
 		<FocusScope asChild loop trapped={!settingsAside}>
 		<div
-			className={cn("first-run-onboarding onboarding-backdrop fixed inset-0 z-[calc(var(--z-overlay)-1)] flex flex-col bg-background text-foreground", settingsAside && "hidden")}
+			className={cn("first-run-onboarding fixed inset-0 z-[calc(var(--z-overlay)-1)] flex flex-col bg-background text-foreground", settingsAside && "hidden")}
 			data-testid="first-run-onboarding"
 			// Settings opened from here (a harness's installers): step aside, keeping the page.
 			data-aside={settingsAside ? "" : undefined}
@@ -665,8 +706,7 @@ function RowSpinner() {
 /** One row of a shared list (settings card: filled, no outline, hairline
  * dividers): optional leading glyph, label, and a trailing state or the single
  * action that fixes it. */
-/** The steps' row lists: an opaque surface with a hairline edge, so the
- * halftone wallpaper never shows through the rows. */
+/** The steps' row lists: an opaque surface with a hairline edge. */
 const ROW_LIST = "overflow-hidden rounded-xl border border-border bg-(--schematic-solid)";
 /** CheckRows as an open list, without the box or the lines between rows. */
 const OPEN_ROW_LIST = "[&>li]:!border-t-0 [&>li]:!px-0";
@@ -962,11 +1002,11 @@ function WelcomeStep({ point, onNext }: { point: number; onNext: () => void }) {
 // ── 1. Sign in (optional) ───────────────────────────────────────────────────
 
 /** Why an account is worth it: what only an account unlocks. */
-const SIGN_IN_PERKS: Array<{ icon: AppIcon; title: MessageKey; detail: MessageKey; pro?: boolean }> = [
+const SIGN_IN_PERKS: Array<{ icon: AppIcon; title: MessageKey; detail: MessageKey; priced?: boolean }> = [
 	{ icon: Smartphone, title: "firstRun.signInPerkMobile", detail: "firstRun.signInPerkMobileDetail" },
 	{ icon: Monitor, title: "firstRun.signInPerkRemote", detail: "firstRun.signInPerkRemoteDetail" },
-	// Cloud sandboxes come with a paid plan.
-	{ icon: Cloud, title: "firstRun.signInPerkCloud", detail: "firstRun.signInPerkCloudDetail", pro: true },
+	// Orchestrator Cloud names its price: the free first hour when it is offered, else Starter.
+	{ icon: Cloud, title: "firstRun.signInPerkCloud", detail: "firstRun.signInPerkCloudDetail", priced: true },
 ];
 
 function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void }) {
@@ -979,6 +1019,7 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 	const account = cloud.status === "authenticated" ? cloud.session : null;
 	const accountName = account ? (account.user.displayName?.trim() || account.user.email) : "";
 	const browserWaiting = waiting && !localAuth.available;
+	const cloudBadge = useCloudOfferBadge();
 	// Signed in (the browser came back, or the email dialog closed signed in):
 	// nothing is left to do here, so the page moves on by itself. Only once.
 	const advanced = useRef(false);
@@ -1021,14 +1062,18 @@ function SignInStep({ onNext, onSkip }: { onNext: () => void; onSkip: () => void
 			) : (
 				<>
 				<ul className={OPEN_ROW_LIST}>
-					{SIGN_IN_PERKS.map(({ icon: Icon, title, detail, pro }) => (
+					{SIGN_IN_PERKS.map(({ icon: Icon, title, detail, priced }) => (
 						<CheckRow
 							key={title}
 							icon={<Icon className="size-icon-md text-muted-foreground" />}
 							label={
 								<span className="inline-flex items-center gap-1.5">
 									{t(title)}
-									{pro ? <Badge variant="outline" className="h-4 px-1.5 text-2xs">{t("firstRun.proBadge")}</Badge> : null}
+									{priced && cloudBadge ? (
+										<Badge variant="outline" className="h-4 px-1.5 text-2xs" data-testid="cloud-offer-badge" data-offer={cloudBadge.kind}>
+											{cloudOfferBadgeLabel(cloudBadge, t)}
+										</Badge>
+									) : null}
 								</span>
 							}
 							detail={t(detail)}
@@ -1213,7 +1258,8 @@ function ToolsStep({ onNext, onSkip, login }: {
 				startedAt: Date.now(),
 			});
 		} catch (error) {
-			finishOnboardingAction("agent_sign_in", "failed", { target: agentId, reason: "start_failed" });
+			// useStartAgentAuth throws the API body wrapped as the Error's cause.
+			finishOnboardingAction("agent_sign_in", "failed", { target: agentId, reason: "start_failed", errorCode: apiErrorCode(error instanceof Error ? error.cause : error) });
 			setAuthError(error instanceof Error ? error.message : String(error));
 		}
 	};

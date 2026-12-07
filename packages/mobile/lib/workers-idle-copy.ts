@@ -1,4 +1,5 @@
 import { relativeTime } from "./notificationView";
+import { reachStatus, type MachineReach } from "./machineConnection";
 import type { ConnStatus } from "./store";
 
 export type WorkersIdleInput = {
@@ -46,11 +47,15 @@ export function workersIdleCopy({ machines, connection, lastFinishedAt, now = Da
  * the whole fleet); an empty list falls back to the single-host `connection`.
  */
 export function idleFleet(
-	hosts: readonly { name: string; connection: ConnStatus }[],
+	hosts: readonly { name: string; connection: ConnStatus; reach?: MachineReach }[],
 	connection: ConnStatus,
 ): Pick<WorkersIdleInput, "machines" | "connection"> {
 	if (hosts.length === 0) return { machines: [], connection };
-	const fleet: ConnStatus = hosts.some((host) => host.connection === "open") ? "open"
-		: hosts.some((host) => host.connection === "connecting") ? "connecting" : "closed";
-	return { machines: hosts.filter((host) => host.connection === fleet).map((host) => host.name), connection: fleet };
+	// Read from each machine's reach: one whose route is being checked again
+	// after a resume is still the connected machine it was, and one being
+	// retried is still offline, never "connecting".
+	const statuses = hosts.map((host) => ({ name: host.name, status: reachStatus(host) }));
+	const fleet: ConnStatus = statuses.some((host) => host.status === "open") ? "open"
+		: statuses.some((host) => host.status === "connecting") ? "connecting" : "closed";
+	return { machines: statuses.filter((host) => host.status === fleet).map((host) => host.name), connection: fleet };
 }

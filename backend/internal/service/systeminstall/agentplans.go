@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -368,11 +370,11 @@ func (s requestPlanner) resolveAgentMethod(target Target, method string, operati
 			continue
 		}
 		if plan.Unsupported {
-			return Plan{}, fmt.Errorf("%w: install method %q is not available: %s", ErrInstallMethod, method, plan.Reason)
+			return Plan{}, errors.Errorf("%w: install method %q is not available: %s", ErrInstallMethod, method, plan.Reason)
 		}
 		return plan, nil
 	}
-	return Plan{}, fmt.Errorf("%w: unknown install method %q for %s", ErrInstallMethod, method, target)
+	return Plan{}, errors.Errorf("%w: unknown install method %q for %s", ErrInstallMethod, method, target)
 }
 
 func (s requestPlanner) planPiOfficialInstaller() Plan {

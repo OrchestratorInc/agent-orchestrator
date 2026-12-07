@@ -1,8 +1,9 @@
+import { CloudSuggestionLidRow } from "../cloud-suggestions/CloudSuggestionLidRow";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Coffee, Copy, Eye, EyeOff, Globe, Info, Loader2, MonitorSmartphone, QrCode, RotateCcw, Smartphone, TriangleAlert } from "@/components/app-icons";
+import { Check, Coffee, Copy, Eye, EyeOff, Globe, Info, Loader2, MonitorSmartphone, Network, QrCode, RotateCcw, Smartphone, TriangleAlert } from "@/components/app-icons";
 import { apiClient } from "../../lib/api-client";
 import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../../lib/mobile-pairing-code";
 import { mobileStatusQueryKey } from "../../lib/mobile-status-key";
@@ -17,7 +18,7 @@ import { linkThisComputer } from "../../lib/link-this-computer";
 import { isDevelopmentBuild } from "../../lib/build-channel";
 import { captureRendererEvent } from "../../lib/telemetry";
 import { ANDROID_PLAY_STORE_URL, IOS_APP_STORE_URL } from "./ConnectMobileGetApp";
-import { reasonMessage, type SetupMode } from "./ConnectMobileSetup";
+import { type SetupMode } from "./ConnectMobileSetup";
 import { PAIRING_QR_VERSION, QrCanvas } from "./QrCanvas";
 import { PairingQr } from "./PairingQr";
 import { scramblePairingCodes } from "./qrScramble";
@@ -230,6 +231,7 @@ interface MobileStatus {
 	accountLinked?: boolean;
 	/** User intent, independent of whether cloudflared is installed or running. */
 	noPublicTunnel?: boolean;
+	useTailscale?: boolean;
 	browserRemoteAccess?: boolean;
 	/** This machine's stable identity, echoed into the pairing code so the phone
 	 * can verify the endpoints it races. Optional: a daemon predating the
@@ -356,7 +358,7 @@ function rememberKeepAwake(keepAwake: KeepAwakeStatus | undefined) {
 export function ConnectMobileContent({ active }: { active: boolean }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const [copied, setCopied] = useState<"code" | "password" | null>(null);
+	const [copied, setCopied] = useState<"code" | "password" | "address" | null>(null);
 	const [passwordShown, setPasswordShown] = useState(false);
 	const [optimisticEnabled, setOptimisticEnabled] = useState<boolean | null>(null);
 	// The code crossfades only after the user has generated or regenerated one
@@ -395,7 +397,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	const linkIfSignedIn = async (
 		password: string,
 		hostId: string,
-		options?: { ifListed?: boolean },
+		options?: { ifListed?: boolean; url?: string },
 	): Promise<{ linked: string; added: string; failed: boolean }> => {
 		setLinkError("");
 		// A development build must not publish its temporary ~/.ao/dev identity
@@ -429,6 +431,10 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		}
 		return started.data;
 	};
+	const relinkAtTailnet = (data: { useTailscale?: boolean; securePairing?: { host: string }; password?: string; hostId?: string }) =>
+		data.useTailscale && data.securePairing?.host
+			? linkIfSignedIn(data.password ?? "", data.hostId ?? "", { ifListed: true, url: `https://${data.securePairing.host}` })
+			: undefined;
 
 	// Opened from the sidebar's Connect mobile, the user asked to pair a phone.
 	const settingsModal = useUiStore((state) => state.settingsModal);
@@ -484,7 +490,10 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 			// link usually lands before the quick tunnel's address is advertised.
 			const { data, error } = await apiClient.POST("/api/v1/mobile/enable");
 			if (error) throw apiErrorException(error);
-			if (!signedIn) return data;
+			if (!signedIn || data?.useTailscale) {
+				if (data) await relinkAtTailnet(data);
+				return data;
+			}
 			invalidate(); // the code shows while the computer is linked
 			return linkAndStartRemoteAccess(data?.password ?? "", data?.hostId ?? "");
 		},
@@ -528,6 +537,8 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 						.then((ready) => ready && linkThisComputer(cloudBaseUrl, accountId, data.hostId ?? "", data.password ?? "", { ifListed: true, url: ready.url }))
 						.catch(reportLinkError);
 				}
+			} else if (data) {
+				await relinkAtTailnet(data);
 			}
 			return data;
 		},
@@ -654,7 +665,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	// No connector on this machine at all: cloudflared is absent and nothing
 	// installs it. Pairing still works on the local network, so this is a
 	// caveat to state rather than a failure to block on.
-	const remoteAccessUnavailable = status?.tunnel ? status.tunnel.supported === false : false;
+	const remoteAccessUnavailable = !status?.useTailscale && status?.tunnel?.supported === false;
 	const localOnly = status ? localOnlyReason({ ...status, enabled }) : null;
 	const viaTailscale = status?.endpoints?.some((e) => e.kind === "tailscale") ?? false;
 	const secureBlocked = mode === "tailscale" && (status?.securePairing?.enabled ?? false) && !secureActive;
@@ -678,8 +689,9 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		setLinkError("");
 	};
 
-	const copy = async (what: "code" | "password") => {
-		const text = what === "code" ? pairingCode : status?.password;
+	const tailscaleLink = status?.useTailscale && status.securePairing?.active ? `https://${status.securePairing.host}` : "";
+	const copy = async (what: "code" | "password" | "address") => {
+		const text = what === "code" ? pairingCode : what === "address" ? tailscaleLink : status?.password;
 		if (!text) return;
 		try {
 			await navigator.clipboard.writeText(text);
@@ -785,7 +797,6 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 				endpoints: status?.endpoints ?? [],
 			})
 		: null;
-	const secureReasonText = reasonMessage(status.securePairing?.reason ?? "", t);
 	const unreachable = enabled && !qrValue && noEndpointAvailable;
 	const remoteAccessOn = qrValue !== null && (status.endpoints?.some((e) => e.kind === "tunnel") ?? false);
 
@@ -834,7 +845,16 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		<PairingPanel
 			code={code}
 			note={
-				remoteAccessOn ? (
+				qrValue && tailscaleLink ? (
+					<p
+						className="flex items-center justify-center gap-1.5 text-xs leading-5 text-settings-muted"
+						data-testid="mobile-through-tailscale"
+						role="status"
+					>
+						<Network className="size-3.5 shrink-0" aria-hidden="true" />
+						{t("mobile.throughTailscale", "Through Tailscale")}
+					</p>
+				) : remoteAccessOn ? (
 					<div
 						className="flex flex-col items-center text-center text-xs leading-5 text-settings-muted"
 						data-testid="mobile-remote-access-on"
@@ -862,8 +882,22 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 				{qrValue && (
 					<dl className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-6 gap-y-1 text-control leading-6">
 						<dt className="text-settings-muted">{t("mobile.address")}</dt>
-						<dd className="min-w-0 truncate font-mono text-settings-label" data-testid="mobile-pairing-address">
-							{`${activeHost}:${activePort}`}
+						<dd className="flex min-w-0 items-center">
+							<span className="min-w-0 truncate font-mono text-settings-label" data-testid="mobile-pairing-address">
+								{tailscaleLink || `${activeHost}:${activePort}`}
+							</span>
+							{tailscaleLink && (
+								<Button
+									type="button"
+									variant="quiet"
+									size="icon-xs"
+									className="ml-2 shrink-0"
+									aria-label={copied === "address" ? t("mobile.addressCopied", "Address copied") : t("mobile.copyAddress", "Copy address")}
+									onClick={() => void copy("address")}
+								>
+									{copied === "address" ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+								</Button>
+							)}
 						</dd>
 						<dt className="text-settings-muted">{t("mobile.pairingCode")}</dt>
 						<dd className="flex min-w-0 items-center">
@@ -944,15 +978,8 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 
 				{unreachable && (
 					<p className="mt-5 flex items-start gap-1.5 text-control leading-5 text-warning">
-						<TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+						<TriangleAlert className="mt-0.75 size-3.5 shrink-0" aria-hidden="true" />
 						{mode === "tailscale" ? t("mobile.noTailscaleHost") : t("mobile.noPairingHost")}
-					</p>
-				)}
-
-				{/* TLS on the tailnet: shown only when it failed. */}
-				{status.tailscaleHost && secureReasonText && (
-					<p data-testid="secure-pairing-reason" className="mt-4 text-control leading-5 text-warning">
-						{secureReasonText}
 					</p>
 				)}
 
@@ -978,7 +1005,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 					</p>
 				)}
 
-				{qrValue && signInConfigured && !signedIn && !status?.tunnel?.fixed && (
+				{qrValue && signInConfigured && !signedIn && !status.useTailscale && !status?.tunnel?.fixed && (
 					<p className="mt-4 text-xs leading-5 text-settings-muted" data-testid="mobile-sign-in-hint" role="status">
 						{t("mobile.signInForFixedAddress", "Sign in to Orchestrator to give this computer an address that stays the same after restarts.")}
 					</p>
@@ -1084,7 +1111,7 @@ function KeepAwakeRow({
 		: keepAwake.lidReason || lidUnavailable
 			? t(`mobile.keepAwake.lidReason.${keepAwake.lidReason || "unsupported"}`, "Closed-lid keep awake is unavailable. Update or restart the Orchestrator desktop app to retry.")
 			: t("mobile.keepAwake.lidIdle", "Closed-lid wake is starting.");
-	return (
+	const row = (
 		<SettingsRow
 			data-testid="mobile-keep-awake"
 			icon={Coffee}
@@ -1096,7 +1123,7 @@ function KeepAwakeRow({
 						<TooltipTrigger asChild>
 							<Pressable
 								aria-label={t("mobile.keepAwake.details")}
-								className="ml-1 inline-flex align-[-0.125em] text-settings-muted hover:text-foreground"
+								className="ml-1 inline-flex align-[calc(0.35em-7px)] text-settings-muted hover:text-foreground"
 							>
 								<Info className="size-3.5" aria-hidden="true" />
 							</Pressable>
@@ -1119,6 +1146,15 @@ function KeepAwakeRow({
 				onCheckedChange={onCheckedChange}
 			/>
 		</SettingsRow>
+	);
+	// The alternative to keeping this Mac awake: run the agents in Orchestrator Cloud.
+	return keepAwake.enabled && keepAwake.lidClosed === true ? (
+		<>
+			{row}
+			<CloudSuggestionLidRow />
+		</>
+	) : (
+		row
 	);
 }
 

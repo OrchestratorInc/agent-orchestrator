@@ -53,6 +53,8 @@ function CommandDialog({
 }) {
 	const { className: bodyClassName, ...restCommandProps } = commandProps ?? {};
 	const nonModal = modal === false;
+	// No open or close animation: the palette is a keyboard tool opened
+	// many times a day, and motion on a shortcut reads as delay.
 	const content = (
 		<Dialog.Content
 			data-slot="command-dialog-content"
@@ -61,7 +63,7 @@ function CommandDialog({
 			data-telemetry-surface={telemetrySurface}
 			{...contentProps}
 			className={cn(
-				"fixed left-1/2 top-command-palette z-overlay w-command-palette -translate-x-1/2 overflow-hidden rounded-[var(--radius-command-palette)] border border-[var(--color-border-command-palette)] overlay-glass text-foreground shadow-[var(--shadow-command-palette)] outline-none data-[state=open]:animate-modal-in data-[state=closed]:animate-modal-out motion-reduce:animate-none",
+				"fixed left-1/2 top-command-palette z-overlay w-command-palette -translate-x-1/2 overflow-hidden rounded-[var(--radius-command-palette)] border border-[var(--color-border-command-palette)] overlay-glass text-foreground shadow-[var(--shadow-command-palette)] outline-none",
 				className,
 			)}
 		>
@@ -91,7 +93,7 @@ function CommandDialog({
 					<>
 						<div
 							data-slot="command-dialog-overlay"
-							className="dialog-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out motion-reduce:animate-none"
+							className="dialog-overlay"
 							onWheel={(event) => event.preventDefault()}
 						/>
 						<FocusScope loop trapped>{content}</FocusScope>
@@ -100,7 +102,7 @@ function CommandDialog({
 					<>
 						<Dialog.Overlay
 							data-slot="command-dialog-overlay"
-							className="dialog-overlay data-[state=open]:animate-overlay-in data-[state=closed]:animate-overlay-out motion-reduce:animate-none"
+							className="dialog-overlay"
 						/>
 						{content}
 					</>

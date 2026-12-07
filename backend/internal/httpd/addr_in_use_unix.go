@@ -3,8 +3,9 @@
 package httpd
 
 import (
-	"errors"
 	"syscall"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 func isAddrInUse(err error) bool {

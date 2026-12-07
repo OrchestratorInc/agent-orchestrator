@@ -4,6 +4,7 @@ import type { CloudCpBillingSummary, CloudCpMeResponse, CloudCpOffering, CloudCp
 import { paidPlanBadge } from "../hooks/useCloudBilling";
 import {
 	ATTACHMENTS_FEATURE,
+	BYO_COMPUTE_FEATURE,
 	CLOUD_MAX_ATTACHMENT_BYTES,
 	billingModeFromSummary,
 	cachedCloudBillingMode,
@@ -208,5 +209,23 @@ describe("paidPlanBadge", () => {
 		expect(paidPlanBadge(paid)).toBe("Starter");
 		expect(paidPlanBadge({ ...paid, billingMode: "contract" })).toBeNull();
 		expect(paidPlanBadge({ ...paid, exempt: true })).toBeNull();
+	});
+});
+
+describe("bring-your-own compute in the offering", () => {
+	it("lists the compute providers only with byo_compute in features", () => {
+		const withFeature: CloudCpMeResponse = {
+			user, organizations: [org("o1")],
+			offering: offering({ providers: ["freestyle"], kind: "b2c", features: [BYO_COMPUTE_FEATURE], computeProviders: ["daytona", "e2b"] }),
+		};
+		expect(resolveCloudOffering(withFeature)?.computeProviders).toEqual(["daytona", "e2b"]);
+		const withoutFeature: CloudCpMeResponse = {
+			user, organizations: [org("o1")],
+			offering: offering({ providers: ["freestyle"], kind: "b2c", computeProviders: ["daytona"] }),
+		};
+		expect(resolveCloudOffering(withoutFeature)?.computeProviders).toEqual([]);
+		// An older control plane never says, so nothing is offered.
+		const older: CloudCpMeResponse = { user, organizations: [org("o1")], sandboxProviders: { available: ["freestyle"], default: "freestyle" } };
+		expect(resolveCloudOffering(older)?.computeProviders).toBeUndefined();
 	});
 });

@@ -27,6 +27,8 @@ vi.mock("./KeyboardResumeResync", () => ({ KeyboardResumeResync: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: "SafeAreaProvider" }));
 vi.mock("./ThemeProvider", () => ({ ThemeProvider: "ThemeProvider", useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "dark" }) }));
 vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }) }));
+const boardSections = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined }));
+vi.mock("./boardSectionsStore", () => ({ loadBoardSections: () => boardSections.gate ?? Promise.resolve() }));
 vi.mock("./store", () => ({ AppProvider: "AppProvider" }));
 vi.mock("./cloud/CloudProvider", () => ({ CloudProvider: "CloudProvider" }));
 vi.mock("./OnboardingGate", () => ({ OnboardingGate: () => null }));
@@ -57,6 +59,24 @@ async function renderRoot(platform: string) {
 }
 
 const pushedPages = ["session/[id]", "review/[sessionId]", "reviewer/[reviewId]", "shell/[handleId]", "preview/[id]", "files/[sessionId]/index", "files/[sessionId]/file", "project/[id]"];
+
+describe("root splash", () => {
+	// A board drawn before its saved folds are read opens Pinned and then snaps
+	// it shut a tick later.
+	it("draws nothing until the board's saved folds are read", async () => {
+		let release = () => {};
+		boardSections.gate = new Promise((resolve) => { release = resolve; });
+		const renderer = await renderRoot("ios");
+		try {
+			expect(renderer.toJSON()).toBeNull();
+			await act(async () => { release(); await boardSections.gate; });
+			expect(renderer.toJSON()).not.toBeNull();
+		} finally {
+			boardSections.gate = undefined;
+			act(() => renderer.unmount());
+		}
+	});
+});
 
 describe("root stack", () => {
 	// A cold start on a deep link or a notification tap lands with the board

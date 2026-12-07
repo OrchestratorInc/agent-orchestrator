@@ -1,4 +1,5 @@
-import { act, render } from "@testing-library/react";
+import { act, render as rtlRender } from "@testing-library/react";
+import { TooltipProvider } from "./ui/tooltip";
 import { useRef, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SwipeNavigation } from "./SwipeNavigation";
@@ -7,6 +8,10 @@ import { useUiStore } from "../stores/ui-store";
 import { useCanGoForward } from "./TitlebarNav";
 import { claimSwipe } from "../lib/swipe-ownership";
 import type { ScrollPhase } from "../../shared/scroll-phase";
+
+// Code blocks' copy buttons carry tooltips, which need the app's provider.
+const render: typeof rtlRender = ((ui: Parameters<typeof rtlRender>[0], options?: Parameters<typeof rtlRender>[1]) =>
+	rtlRender(ui, { wrapper: TooltipProvider, ...options })) as typeof rtlRender;
 
 type HistoryListener = (event: { location: { state: { __TSR_index: number } }; action: { type: string } }) => void;
 

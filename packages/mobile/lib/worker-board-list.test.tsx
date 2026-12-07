@@ -7,6 +7,7 @@ const fixtures = vi.hoisted(() => ({
 	platform: "ios",
 	scrollToOffset: vi.fn(),
 	theme: new Proxy({}, { get: (_, key) => `#${String(key)}` }),
+	storage: new Map<string, string>(),
 }));
 
 vi.mock("expo-router", async () => {
@@ -45,6 +46,10 @@ vi.mock("react-native-reanimated", async () => {
 	return { LayoutAnimationConfig: ({ children }: { children: React.ReactNode }) => React.createElement(React.Fragment, null, children) };
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaListener: "SafeAreaListener" }));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
+	getItem: async (key: string) => fixtures.storage.get(key) ?? null,
+	setItem: async (key: string, value: string) => { fixtures.storage.set(key, value); },
+} }));
 vi.mock("./store", () => ({ useApp: () => ({
 	projects: [], allProjects: [], currentHostId: "mac", connection: "open", hostStates: [],
 	kill: vi.fn(), renameWorker: vi.fn(), setWorkerPinned: vi.fn(), restore: vi.fn(), resumeAgent: vi.fn(),
@@ -66,6 +71,8 @@ vi.mock("./pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: u
 vi.mock("./refreshControlColors", () => ({ refreshControlColors: () => ({}) }));
 
 import { updatesPillTop, WorkerBoardList } from "./worker-board-list";
+import { setSectionFolded } from "./boardSectionsStore";
+import { fontScaleCap } from "./tokens";
 
 let renderer: ReactTestRenderer;
 
@@ -103,7 +110,13 @@ beforeEach(() => {
 	fixtures.scrollToOffset.mockClear();
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
-afterEach(() => { act(() => renderer?.unmount()); vi.unstubAllGlobals(); });
+afterEach(() => {
+	act(() => renderer?.unmount());
+	// The folds are the phone's, kept for the life of the app: each case starts open.
+	setSectionFolded("pinned", false);
+	fixtures.storage.clear();
+	vi.unstubAllGlobals();
+});
 
 describe("updatesPillTop", () => {
 	it("keeps the pill below whichever is lower: the header's bottom or the bar", () => {
@@ -139,6 +152,21 @@ describe("WorkerBoardList's updated pill", () => {
 		act(() => pill()!.props.onPress());
 		expect(shownOrder()).toEqual(["older", "newer"]);
 		expect(pill()).toBeUndefined();
+	});
+
+	// At rest the pill sits on the first section header, which folds when it is
+	// Pinned: a touch margin past the capsule took header taps that missed it.
+	it("takes only the taps that land on the capsule", () => {
+		holdNews();
+		expect(pill()!.props.hitSlop).toBeUndefined();
+	});
+
+	// Uncapped, the largest text size grew it to 263pt wide, over the "Pinned"
+	// label and chevron it rests beside.
+	it("caps its label's text size as a pill, like the section label beside it", () => {
+		holdNews();
+		const label = pill()!.findByType("Text" as never);
+		expect(label.props.maxFontSizeMultiplier).toBe(fontScaleCap.chrome);
 	});
 
 	it("scrolls to the top on a page that passes no list ref, as a project's page does", () => {
@@ -202,5 +230,75 @@ describe("WorkerBoardList's updated pill", () => {
 		// More news, accepted in place by the next poll: a new snapshot, no tap.
 		act(() => { renderer.update(board([worker("older", "2026-11-01T04:00:00Z"), newer])); });
 		expect(fixtures.scrollToOffset).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("WorkerBoardList's Pinned section", () => {
+	const pinnedWorker = (id: string, at: string) => ({ ...worker(id, at), isPinned: true, pinnedAt: at }) as DashboardSession;
+	const pinA = pinnedWorker("pin-a", "2026-11-01T05:00:00Z");
+	const pinB = pinnedWorker("pin-b", "2026-11-01T06:00:00Z");
+	const headers = () => renderer.root.findAllByType("ListSectionHeader" as never);
+	const header = (label: string) => headers().find((node) => node.props.label === label);
+	const rowFor = (id: string) => renderer.root.findAllByType("WorkerListRow" as never).find((row) => row.props.session.id === id);
+
+	it("folds and unfolds from its header, the same way however often it is toggled", () => {
+		act(() => { renderer = create(board([pinA, pinB, older, newer])); });
+		const openOrder = shownOrder();
+		expect(openOrder).toEqual(expect.arrayContaining(["pin-a", "pin-b", "older", "newer"]));
+		for (let i = 0; i < 25; i++) {
+			act(() => header("Pinned")!.props.onToggle());
+			expect(header("Pinned")!.props.open).toBe(false);
+			expect(shownOrder()).toEqual(openOrder.filter((id) => !id.startsWith("pin-")));
+			act(() => header("Pinned")!.props.onToggle());
+			expect(header("Pinned")!.props.open).toBe(true);
+			expect(shownOrder()).toEqual(openOrder);
+		}
+	});
+
+	it("leaves the other live sections without a toggle", () => {
+		act(() => { renderer = create(board([pinA, older])); });
+		for (const node of headers()) {
+			if (node.props.label !== "Pinned") expect(node.props.onToggle).toBeUndefined();
+		}
+	});
+
+	// A worker pinned into a folded section would vanish from the board, with
+	// nothing on screen saying where it went.
+	it("opens again when a worker is pinned while it is folded", async () => {
+		act(() => { renderer = create(board([pinA, older])); });
+		act(() => header("Pinned")!.props.onToggle());
+		expect(header("Pinned")!.props.open).toBe(false);
+		await act(async () => { await rowFor("older")!.props.onSetPinned(true); });
+		expect(header("Pinned")!.props.open).toBe(true);
+	});
+
+	it("stays folded when the board is rebuilt, as after a relaunch", async () => {
+		act(() => { renderer = create(board([pinA, older])); });
+		act(() => header("Pinned")!.props.onToggle());
+		act(() => renderer.unmount());
+		act(() => { renderer = create(board([pinA, older])); });
+		expect(header("Pinned")!.props.open).toBe(false);
+		expect(shownOrder()).toEqual(["older"]);
+		await act(async () => { await Promise.resolve(); });
+		expect(fixtures.storage.get("ao.boardSections")).toBe(JSON.stringify(["pinned"]));
+	});
+
+	// One choice for the phone, like desktop's sidebar sections: a project's page
+	// folds Pinned the same way the Workers tab does.
+	it("stays folded when the board moves to another set of workers", () => {
+		act(() => { renderer = create(board([pinA, older], { identityKey: "all" })); });
+		act(() => header("Pinned")!.props.onToggle());
+		act(() => { renderer.update(board([pinB, newer], { identityKey: "project-2" })); });
+		expect(header("Pinned")!.props.open).toBe(false);
+		expect(shownOrder()).toEqual(["newer"]);
+	});
+
+	it("stays folded when a worker is unpinned", async () => {
+		act(() => { renderer = create(board([pinA, pinB, older])); });
+		act(() => header("Pinned")!.props.onToggle());
+		act(() => { renderer.update(board([pinA, pinB, older])); });
+		expect(header("Pinned")!.props.open).toBe(false);
+		await act(async () => { await rowFor("older")!.props.onSetPinned(false); });
+		expect(header("Pinned")!.props.open).toBe(false);
 	});
 });

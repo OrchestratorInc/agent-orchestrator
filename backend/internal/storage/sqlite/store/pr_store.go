@@ -956,7 +956,7 @@ func commentFromGen(c gen.PRComment) domain.PullRequestComment {
 func genReviewThreadParams(prURL string, th domain.PullRequestReviewThread) gen.UpsertPRReviewThreadParams {
 	return gen.UpsertPRReviewThreadParams{
 		PRURL: prURL, ThreadID: th.ThreadID, Path: th.Path,
-		Line: int64(th.Line), Resolved: boolInt(th.Resolved),
+		Line: int64(th.Line), Side: th.Side, Resolved: boolInt(th.Resolved),
 		IsBot: boolInt(th.IsBot), SemanticHash: th.SemanticHash,
 		UpdatedAt: th.UpdatedAt,
 	}
@@ -964,7 +964,7 @@ func genReviewThreadParams(prURL string, th domain.PullRequestReviewThread) gen.
 
 func reviewThreadFromGen(th gen.PRReviewThread) domain.PullRequestReviewThread {
 	return domain.PullRequestReviewThread{
-		ThreadID: th.ThreadID, Path: th.Path, Line: int(th.Line),
+		ThreadID: th.ThreadID, Path: th.Path, Line: int(th.Line), Side: th.Side,
 		Resolved: th.Resolved != 0, IsBot: th.IsBot != 0,
 		SemanticHash: th.SemanticHash, UpdatedAt: th.UpdatedAt,
 	}

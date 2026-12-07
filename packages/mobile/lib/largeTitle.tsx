@@ -85,8 +85,13 @@ export function largeTitleCollapsed(y: number): boolean {
  * for each filter. A new list starts at its top without reporting a scroll, so
  * the title and the seam go back to their resting state when the key changes
  * instead of describing the list that was replaced.
+ *
+ * `titleAtRest: false` leaves the bar untitled at the top, for a page whose
+ * first rows already say what it is; the title fades in at the bar's own size
+ * once the list scrolls past `collapseAt` (a content offset, default
+ * `LARGE_TITLE_COLLAPSE_AT`).
  */
-export function useLargeTitle(title: string, onScroll?: ScrollHandler, { accessory, backdrop = "lift", resetKey }: { accessory?: ReactNode; backdrop?: LargeTitleBackdrop; resetKey?: string } = {}): {
+export function useLargeTitle(title: string, onScroll?: ScrollHandler, { accessory, backdrop = "lift", resetKey, titleAtRest = true, collapseAt = LARGE_TITLE_COLLAPSE_AT }: { accessory?: ReactNode; backdrop?: LargeTitleBackdrop; resetKey?: string; titleAtRest?: boolean; collapseAt?: number } = {}): {
 	header: ReactElement | null;
 	edge: ReactElement | null;
 	onScroll: ScrollHandler | undefined;
@@ -109,6 +114,8 @@ export function useLargeTitle(title: string, onScroll?: ScrollHandler, { accesso
 	}, []);
 	const collapsed = useSharedValue(0);
 	const last = useRef(0);
+	/** The list's latest offset, so a moved `collapseAt` is weighed without waiting for a scroll. */
+	const lastOffset = useRef(0);
 	// A solid bar's seam, or a lifted frost's tail: up while the list is off the top.
 	const scrolled = useSharedValue(0);
 	const lastScrolled = useRef(0);
@@ -121,19 +128,29 @@ export function useLargeTitle(title: string, onScroll?: ScrollHandler, { accesso
 		if (lastScrolled.current !== 0) scrolled.value = 0;
 		last.current = 0;
 		lastScrolled.current = 0;
+		lastOffset.current = 0;
 	}, [android, collapsed, resetKey, scrolled]);
+	// A page whose content above the list changes height (a banner going) moves
+	// `collapseAt` with the list at rest: the title follows without a scroll.
+	useLayoutEffect(() => {
+		if (!android) return;
+		const next = lastOffset.current > collapseAt ? 1 : 0;
+		if (next !== last.current) collapsed.value = next;
+		last.current = next;
+	}, [android, collapseAt, collapsed]);
 	useLayoutEffect(() => {
 		if (!android) return;
 		// Set once: the title reads the shared value, so collapsing never
 		// registers the header again.
 		navigation.setOptions({
-			headerTitle: () => <BarTitle title={title} collapsed={collapsed} />,
+			headerTitle: () => <BarTitle title={title} collapsed={collapsed} atRest={titleAtRest} />,
 			headerTransparent: true,
 			headerStyle: { backgroundColor: "transparent" },
 		});
-	}, [android, collapsed, navigation, title]);
+	}, [android, collapsed, navigation, title, titleAtRest]);
 	const handle = useCallback<ScrollHandler>((event) => {
-		const next = largeTitleCollapsed(event.nativeEvent.contentOffset.y) ? 1 : 0;
+		lastOffset.current = event.nativeEvent.contentOffset.y;
+		const next = lastOffset.current > collapseAt ? 1 : 0;
 		if (next !== last.current) collapsed.value = next;
 		last.current = next;
 		if (solid || lift) {
@@ -142,7 +159,7 @@ export function useLargeTitle(title: string, onScroll?: ScrollHandler, { accesso
 			lastScrolled.current = off;
 		}
 		onScroll?.(event);
-	}, [collapsed, lift, onScroll, scrolled, solid]);
+	}, [collapseAt, collapsed, lift, onScroll, scrolled, solid]);
 	const header = android ? (
 		<View>
 			<View style={{ height: headerHeight }} />
@@ -228,13 +245,16 @@ export function splitStops(stops: readonly FrostStop[], at: number): { body: Fro
 	return { body, tail };
 }
 
-function BarTitle({ title, collapsed }: { title: string; collapsed: SharedValue<number> }) {
+function BarTitle({ title, collapsed, atRest = true }: { title: string; collapsed: SharedValue<number>; atRest?: boolean }) {
 	const t = useTheme();
 	// Scaled rather than re-laid out at a new size, from its leading edge so it
-	// stays put against the bar's start.
-	const scaled = useAnimatedStyle(() => ({
-		transform: [{ scale: withTiming(1 - collapsed.value * (1 - BAR_TITLE_SIZE / type.title1.fontSize), { duration: SCALE_MS }) }],
-	}));
+	// stays put against the bar's start. Without a title at rest it keeps the
+	// bar's size and fades in instead. Opacity is set in both: Reanimated keeps
+	// a key the style stops setting, and a title faded out while the page had
+	// none at rest stayed hidden once it did.
+	const scaled = useAnimatedStyle(() => (atRest
+		? { opacity: 1, transform: [{ scale: withTiming(1 - collapsed.value * (1 - BAR_TITLE_SIZE / type.title1.fontSize), { duration: SCALE_MS }) }] }
+		: { opacity: withTiming(collapsed.value, { duration: SCALE_MS }), transform: [{ scale: BAR_TITLE_SIZE / type.title1.fontSize }] }));
 	return (
 		<Animated.Text accessibilityRole="header" numberOfLines={1} style={[styles.bar, { color: t.textPrimary }, scaled]}>
 			{title}

@@ -1,7 +1,7 @@
 ---
 title: 安装
 description: 下载 Orchestrator 桌面应用，并连接你的编程工具。
-translatedFrom: e613300aa514
+translatedFrom: 282b3a04bf68
 ---
 
 如需最新的稳定版桌面构建，请从 [Orchestrator 官方下载页面](https://orchestrator.inc/download/)开始。该页面还列出了每夜构建和移动应用。如果你想直接获取桌面安装包，请从下面选择：
@@ -66,9 +66,21 @@ brew install --cask agent-orchestrator
 alias ao='"/Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao"'
 ```
 
-在 macOS 上，或在通过 `.deb` 或 `.rpm` 安装的 Linux 上，不使用 cask 也想用简短的 `ao` 命令，请在 **Settings → General** 中打开 **Developer mode**，然后选择 **Global ao command** 旁边的 **Link**。请参阅[运行 CLI](/cli#run-the-cli)。AppImage 安装无法链接。
+在 macOS 上，或在通过 `.deb` 或 `.rpm` 安装的 Linux 上，不使用 cask 也想用简短的 `ao` 命令，请打开 **Settings → General**，然后选择 **ao command** 旁边的 **Install**。全新安装会在首次启动时自动创建此链接，前提是 `PATH` 中还没有 `ao`，并且 `/usr/local/bin`、`/opt/homebrew/bin`（macOS）、`~/.local/bin` 或 `~/bin` 之一在 `PATH` 中且无需密码即可写入。如果这些文件夹都无法使用，**Install** 会把链接放在 `~/.local/bin`，并提供 **Add to PATH**，它会在你的 shell 启动文件（`.zshrc`、fish 的 `config.fish`，或 Linux 上的 `.bashrc`）中添加一行。请参阅[运行 CLI](/cli#run-the-cli)。AppImage 安装不会显示此行。
 
 运行 `ao status` 确认它可以使用。操作项目和会话的命令需要桌面应用处于打开状态，因为这些命令连接的守护进程由应用运行。要从编程代理操作 Orchestrator，请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
+
+<span id="set-up-from-a-terminal-or-a-coding-agent" />
+## 从终端或编程代理设置
+
+`ao` 可以使用后，一条命令就能让仓库准备就绪，再一条命令即可交给它一个任务：
+
+```bash
+ao setup --json
+ao task start "<brief>" --wait
+```
+
+`ao setup` 会启动（或复用）守护进程，检查编程代理和 GitHub 访问权限，并注册包含当前目录的仓库。如果需要先由人来操作（例如登录 GitHub），它会以退出码 `10` 结束，并在 `next_actions` 中列出要运行的确切命令。`ao task start --wait` 把任务说明发送给项目的编排器，并在任务真正开始后返回。之后用 `ao task status <task-id>` 或 `ao task wait <task-id>` 跟进。请参阅[从你的编程代理使用 Orchestrator](/agent-setup)。
 
 <span id="prerequisites" />
 ## 前提条件
@@ -156,12 +168,7 @@ gh auth status
 
 `0.10.3` 是最后一个 npm 版本。该包作为现有用户的旧版过渡保留，不会再获得新的产品功能。从该安装运行 `ao start` 会获取并打开桌面构建。它留在 `PATH` 中的 `ao` 仍是 `0.10.3`，与当前应用不匹配，因此请优先使用[应用自带的 `ao`](#where-ao-is)。
 
-```bash
-npm install -g @aoagents/ao
-ao start
-```
-
-新用户应直接安装桌面应用。
+如果已经安装，运行 `ao start` 即可获取并打开桌面构建。新用户应直接安装桌面应用。
 
 </div>
 </details>

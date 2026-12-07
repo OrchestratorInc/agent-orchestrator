@@ -15,7 +15,7 @@ function Nav() {
 		<>
 			<SettingsSidebarNav layer={layer} />
 			{/* Mirrors the sidebar footer's Back row. */}
-			<Pressable disabled={layer.cueBusy} onClick={layer.close}>{t("settings.back")}</Pressable>
+			<Pressable onClick={layer.close}>{t("settings.back")}</Pressable>
 		</>
 	);
 }
@@ -27,9 +27,9 @@ function CenterPane() {
 }
 
 /** Test-only stand-in for the shell: settings sidebar section beside the settings pane. */
-export function SettingsDialog() {
+export function SettingsDialog({ routedProjectIsCloud }: { routedProjectIsCloud?: boolean } = {}) {
 	return (
-		<SettingsProvider>
+		<SettingsProvider routedProjectIsCloud={routedProjectIsCloud}>
 			<TooltipProvider>
 				<SidebarProvider>
 					<Nav />

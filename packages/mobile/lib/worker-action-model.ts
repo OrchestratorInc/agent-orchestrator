@@ -29,9 +29,17 @@ export type WorkerActionState = {
 	terminated: boolean;
 	/** The runtime is stopped but the session is alive; the agent can be resumed. */
 	stopped: boolean;
+	/** False for a terminated session the daemon cannot restore (see canRestore). */
+	restorable?: boolean;
 	hasPr: boolean;
 	/** An Orchestrator Cloud session. */
 	cloud?: boolean;
+	/**
+	 * Shared with this person from another organization: the session is its
+	 * owner's to pin, rename, archive, resume or restore, so its menu offers
+	 * none of them, as the desktop's sidebar doesn't.
+	 */
+	shared?: boolean;
 };
 
 /**
@@ -42,8 +50,14 @@ export type WorkerActionState = {
  */
 export function workerContextActions(state: WorkerActionState): WorkerAction[] {
 	const actions: WorkerAction[] = [{ id: "open", title: "Open" }];
+	if (state.shared) {
+		if (state.hasPr) actions.push({ id: "openPr", title: "Review pull request" });
+		return actions;
+	}
 
-	if (state.terminated) actions.push({ id: "restore", title: "Restore session" });
+	if (state.terminated) {
+		if (state.restorable !== false) actions.push({ id: "restore", title: "Restore session" });
+	}
 	else if (state.stopped) actions.push({ id: "resume", title: "Resume agent" });
 
 	actions.push(state.pinned ? { id: "unpin", title: "Unpin" } : { id: "pin", title: "Pin" });

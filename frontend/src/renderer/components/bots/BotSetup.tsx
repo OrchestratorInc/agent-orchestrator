@@ -1,0 +1,586 @@
+import { Check, ExternalLink, FolderOpen, GitFork, TriangleAlert } from "@/components/app-icons";
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { type Bot, botRepoInputs, checkBotRepo, useBots, useReplaceBotRepos } from "../../hooks/useBots";
+import { useWorkspaceQuery } from "../../hooks/useWorkspaceQuery";
+import { apiErrorCode, apiErrorMessage } from "../../lib/api-client";
+import { aoBridge } from "../../lib/bridge";
+import {
+	answerSetup,
+	type BotSetupRecord,
+	type BotSetupStep,
+	botRepoCandidates,
+	isLater,
+	openSetupStep,
+	reopenSetupStep,
+	setupSteps,
+} from "../../lib/bot-setup";
+import { botColorVar } from "../../lib/bot-palette";
+import { cn } from "../../lib/utils";
+import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../../types/workspace";
+import { formatMessageTimestamp } from "../chat/ChatTimelineItems";
+import { Button } from "../ui/button";
+import { Input } from "../ui/input";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { BotMascot } from "./BotMascot";
+import { useBotRepoAdding } from "./BotRepoAdder";
+import { type BotRepoSetUp, BotRepoSetupQueue, type BotRepoToSetUp } from "./BotRepoSetup";
+
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+/** A question, open or answered, as a card in the bot's message. */
+const CARD_CLASS = "w-full max-w-[35rem] rounded-2xl bg-card px-1.5 pb-1.5 ring-1 ring-border";
+
+/** A choice's letter, filled in the bot's colour once picked. */
+function LetterBadge({ letter, color, picked, children }: { letter?: string; color: string; picked?: boolean; children?: ReactNode }) {
+	return (
+		<span
+			aria-hidden="true"
+			className={cn(
+				"flex size-[1.375rem] shrink-0 items-center justify-center rounded-md text-[0.6875rem] font-semibold",
+				picked ? "text-neutral-950" : "text-muted-foreground ring-1 ring-inset ring-foreground/10",
+			)}
+			style={picked ? { backgroundColor: botColorVar(color) } : undefined}
+		>
+			{children ?? letter}
+		</span>
+	);
+}
+
+/** The question each setup step asks: every bot is an orchestrator, so only its repos. */
+const SETUP_QUESTION_KEYS = { repos: "bots.setup.reposQuestion" } as const satisfies Record<BotSetupStep, string>;
+
+function SetupRecord({ bot, record, step, onChange, disabled }: {
+	bot: Bot;
+	record: BotSetupRecord;
+	step: BotSetupStep;
+	onChange?: () => void;
+	disabled?: boolean;
+}) {
+	const { t } = useTranslation();
+	const question = t(SETUP_QUESTION_KEYS[step]);
+	const answer = record[step];
+	const change = onChange ? (
+		<Button variant="quiet" size="xs" className="ml-auto shrink-0 text-muted-foreground" disabled={disabled} onClick={onChange}>
+			{t("bots.setup.change")}
+		</Button>
+	) : null;
+	const rowClass = "flex min-h-10 min-w-0 items-center gap-3 px-2.5 py-1 text-sm text-foreground";
+	let rows: ReactNode;
+	if (!answer || isLater(answer)) {
+		rows = (
+			<div className={rowClass}>
+				<span className="min-w-0 truncate text-muted-foreground">{t("bots.setup.later")}</span>
+				{change}
+			</div>
+		);
+	} else {
+		rows = answer.names.map((name, index) => {
+			// By folder: two picked folders can share a name. Records saved before paths were kept match by name.
+			const path = answer.paths?.[index];
+			const github = answer.onGitHub?.find((repo) => (path && repo.path ? repo.path === path : repo.name === name));
+			const url = github?.url;
+			return (
+				<div key={`${index}:${name}`} className={rowClass}>
+					<LetterBadge color={bot.color} picked><Check className="size-3" /></LetterBadge>
+					<span className="flex min-w-0 flex-1 flex-col">
+						<span className="truncate">{name}</span>
+						{github ? (
+							<span className="truncate text-xs text-muted-foreground">
+								{github.private === undefined
+									? t("bots.setup.onGitHubRepo", { repository: github.repository })
+									: t("bots.setup.onGitHub", { repository: github.repository, visibility: t(github.private ? "bots.repoSetup.private" : "bots.repoSetup.public") })}
+							</span>
+						) : null}
+					</span>
+					{url ? (
+						<Button variant="secondary" size="xs" className="shrink-0" onClick={() => void aoBridge.app.openExternal(url)}>
+							{t("bots.repoSetup.openOnGitHub")}
+							<ExternalLink aria-hidden="true" />
+						</Button>
+					) : null}
+					{index === 0 ? change : null}
+				</div>
+			);
+		});
+	}
+	return (
+		<li className={cn(CARD_CLASS, "pt-2.5")} data-setup-record={step}>
+			<p className="px-3 pt-0.5 pb-1.5 text-sm text-muted-foreground">{question}</p>
+			{rows}
+		</li>
+	);
+}
+
+/**
+ * A bot's setup answers as a record in its chat: each question and the answer
+ * given. Shown in the thread only; none of it is sent to the bot.
+ */
+export function BotSetupRecords({ bot, record, onChange, disabled }: {
+	bot: Bot;
+	record: BotSetupRecord;
+	/** Reopens a question; absent once setup is done. */
+	onChange?: (step: BotSetupStep) => void;
+	disabled?: boolean;
+}) {
+	const { t } = useTranslation();
+	const answered = setupSteps(record).filter((step) => record[step]);
+	if (answered.length === 0) return null;
+	return (
+		<ol aria-label={t("bots.setup.answers")} className="flex flex-col gap-3.5">
+			{answered.map((step) => (
+				<SetupRecord key={step} bot={bot} record={record} step={step} disabled={disabled} onChange={onChange ? () => onChange(step) : undefined} />
+			))}
+		</ol>
+	);
+}
+
+type Choice = {
+	id: string;
+	label: string;
+	hint?: string;
+	badge?: string;
+	/** Shown on hover (a repo's path). */
+	title?: string;
+	/** Set on a choice that toggles (a repo): its letter fills in once picked. */
+	checked?: boolean;
+	/** Why a picked choice can't be used (a folder that can never be a bot's repo): shown on a warning icon. */
+	warning?: string;
+	/** Opens a field for the user's own words. */
+	field?: { placeholder: string; onSubmit: (text: string) => void };
+	onChoose?: () => void;
+};
+
+function ChoiceBody({ letter, choice, color }: { letter: string; choice: Choice; color: string }) {
+	return (
+		<>
+			<LetterBadge letter={letter} color={color} picked={choice.checked} />
+			<span className="flex min-w-0 flex-1 flex-col">
+				<span className="truncate text-sm text-foreground">{choice.label}</span>
+				{choice.hint ? <span className="truncate text-xs text-muted-foreground">{choice.hint}</span> : null}
+			</span>
+			{choice.badge && !choice.warning ? <span className="shrink-0 text-xs text-muted-foreground">{choice.badge}</span> : null}
+		</>
+	);
+}
+
+const choiceClass = (active: boolean) =>
+	cn(
+		"flex min-h-10 w-full min-w-0 items-center justify-start gap-3 whitespace-normal rounded-[0.625rem] px-2.5 py-1 text-left focus-visible:ring-2 focus-visible:ring-ring/60",
+		// A picked row keeps no fill of its own: only its letter fills.
+		"aria-pressed:before:opacity-0 aria-pressed:hover:before:opacity-100 aria-pressed:before:bg-interactive-hover",
+		active && "bg-accent/50",
+	);
+
+/**
+ * One open question as a card of lettered choices, with its actions in a footer
+ * row. Answer by click, by the letter key, or with the arrows and Enter. A
+ * choice with a field opens it in place; Enter there saves it and Escape closes
+ * it. A choice that toggles (a repo) fills its letter in the bot's colour.
+ */
+function QuestionCard({ question, hint, color, choices, busy, error, footerStart, footerEnd }: {
+	question: string;
+	hint?: string;
+	/** The bot's look, which fills a picked choice's letter. */
+	color: string;
+	choices: Choice[];
+	busy: boolean;
+	error?: string;
+	footerStart?: ReactNode;
+	footerEnd?: ReactNode;
+}) {
+	const cardRef = useRef<HTMLDivElement>(null);
+	const choiceRefs = useRef<(HTMLButtonElement | null)[]>([]);
+	// No row is marked until the pointer or the arrow keys land on one.
+	const [active, setActive] = useState(-1);
+	const [fieldOpen, setFieldOpen] = useState<string>();
+	const [draft, setDraft] = useState("");
+	useEffect(() => {
+		setActive(-1);
+		setFieldOpen(undefined);
+		setDraft("");
+		cardRef.current?.focus({ preventScroll: true });
+	}, [question]);
+
+	const choose = (index: number) => {
+		const choice = choices[index];
+		if (!choice || busy) return;
+		setActive(index);
+		if (choice.field) {
+			setFieldOpen(choice.id);
+			return;
+		}
+		choice.onChoose?.();
+	};
+
+	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+		if (event.target instanceof HTMLInputElement || event.metaKey || event.ctrlKey || event.altKey) return;
+		// The footer's buttons (Continue, Add later, Open a folder, Clone) keep their own keys.
+		const inFooter = event.target instanceof Element && Boolean(event.target.closest("[data-setup-footer]"));
+		const letter = LETTERS.indexOf(event.key.toUpperCase());
+		if (event.key.length === 1 && letter >= 0 && letter < choices.length) {
+			if (inFooter) return;
+			event.preventDefault();
+			choose(letter);
+		} else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && choices.length > 0) {
+			if (inFooter) return;
+			event.preventDefault();
+			const step = event.key === "ArrowDown" ? 1 : -1;
+			// From the focused choice when there is one, else the highlighted row.
+			const focused = choiceRefs.current.findIndex((element) => element === event.target);
+			const from = focused >= 0 ? focused : active;
+			const next = from < 0 ? (step > 0 ? 0 : choices.length - 1) : (from + step + choices.length) % choices.length;
+			setActive(next);
+			// Focus follows, so Enter runs the highlighted choice.
+			choiceRefs.current[next]?.focus();
+		} else if (event.key === "Enter" && event.target === cardRef.current) {
+			event.preventDefault();
+			choose(active);
+		}
+	};
+
+	return (
+		<div
+			ref={cardRef}
+			tabIndex={-1}
+			role="group"
+			aria-label={question}
+			onKeyDown={onKeyDown}
+			className={cn(CARD_CLASS, "pt-3 outline-none")}
+			data-setup-question=""
+		>
+			<p className={cn("px-3 pt-0.5 text-sm font-medium text-foreground", hint ? "pb-0.5" : "pb-2")}>{question}</p>
+			{hint ? <p className="px-3 pb-2 text-xs text-muted-foreground">{hint}</p> : null}
+			<ul className="flex flex-col">
+				{choices.map((choice, index) => {
+					const letter = LETTERS[index] ?? "";
+					if (choice.field && fieldOpen === choice.id) {
+						const submit = () => {
+							const text = draft.trim();
+							if (text) choice.field?.onSubmit(text);
+						};
+						return (
+							<li key={choice.id} className="flex min-h-10 items-center gap-3 px-2.5 py-1">
+								<LetterBadge letter={letter} color={color} />
+								<Input
+									aria-label={choice.label}
+									autoFocus
+									value={draft}
+									maxLength={4096}
+									disabled={busy}
+									placeholder={choice.field.placeholder}
+									onChange={(event) => setDraft(event.target.value)}
+									onKeyDown={(event) => {
+										if (event.key === "Enter") {
+											event.preventDefault();
+											submit();
+										}
+										if (event.key === "Escape") {
+											event.preventDefault();
+											setFieldOpen(undefined);
+											cardRef.current?.focus();
+										}
+									}}
+									className="h-8"
+								/>
+							</li>
+						);
+					}
+					return (
+						<li key={choice.id} className="relative">
+							<Button
+								ref={(element) => {
+									choiceRefs.current[index] = element;
+								}}
+								type="button"
+								variant="ghost"
+								size="none"
+								disabled={busy}
+								title={choice.title}
+								aria-pressed={choice.checked}
+								className={choiceClass(active === index)}
+								onMouseEnter={() => setActive(index)}
+								onMouseLeave={() => setActive(-1)}
+								onClick={() => choose(index)}
+							>
+								<ChoiceBody letter={letter} choice={choice} color={color} />
+							</Button>
+							{choice.warning ? (
+								<Tooltip>
+									<TooltipTrigger asChild>
+										<Button
+											type="button"
+											variant="ghost"
+											size="none"
+											aria-label={choice.warning}
+											className="absolute top-1/2 right-2.5 flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-status-needs-you ring-1 ring-inset ring-status-needs-you hover:bg-transparent"
+											data-setup-warning=""
+										>
+											<TriangleAlert aria-hidden="true" className="size-3.5" />
+										</Button>
+									</TooltipTrigger>
+									<TooltipContent className="max-w-64">{choice.warning}</TooltipContent>
+								</Tooltip>
+							) : null}
+						</li>
+					);
+				})}
+			</ul>
+			{error ? <p role="alert" className="px-3 pt-1 text-sm text-error">{error}</p> : null}
+			{footerStart || footerEnd ? (
+				<div className="mx-1 mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-border px-0.5 pt-2 pb-0.5" data-setup-footer="">
+					{footerStart}
+					<span className="flex-1" />
+					{footerEnd}
+				</div>
+			) : null}
+		</div>
+	);
+}
+
+/** When the bot was made, the first time in its chat: "Today 2:58 PM", "Yesterday 2:58 PM", then the date. */
+function createdLabel(iso: string, language: string): string {
+	const created = new Date(iso);
+	if (Number.isNaN(created.getTime())) return "";
+	const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+	const daysAgo = Math.round((day(new Date()) - day(created)) / 86_400_000);
+	if (daysAgo !== 0 && daysAgo !== 1) return formatMessageTimestamp(iso);
+	const relative = new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(daysAgo === 0 ? 0 : -1, "day");
+	// The time alone: the chat's timestamp for a message from the same day.
+	return `${relative.charAt(0).toLocaleUpperCase(language)}${relative.slice(1)} ${formatMessageTimestamp(iso, created)}`;
+}
+
+/** The bot's greeting, opening its setup and, once setup is done, its chat: the time, then its face and hello. */
+export function BotSetupGreeting({ bot }: { bot: Bot }) {
+	const { t, i18n } = useTranslation();
+	return (
+		<>
+			<p className="self-center text-xs tabular-nums text-muted-foreground">{createdLabel(bot.createdAt, i18n.language)}</p>
+			<p className="flex items-center gap-2.5 text-sm text-foreground">
+				<BotMascot color={bot.color} size="sm" />
+				<span className="min-w-0">{t("bots.setup.intro", { name: bot.name })}</span>
+			</p>
+		</>
+	);
+}
+
+/** The bot's line once its repos are picked, under the setup answers. */
+export function BotSetupReady({ bot }: { bot: Bot }) {
+	const { t } = useTranslation();
+	return (
+		<p className="flex items-center gap-2.5 text-sm text-foreground" data-setup-ready="">
+			<BotMascot color={bot.color} size="sm" />
+			<span className="min-w-0">{t("bots.setup.ready")}</span>
+		</p>
+	);
+}
+
+/**
+ * A new bot's setup, asked at the top of its chat as the bot's first message:
+ * the time and a greeting, then its question (every bot is an orchestrator,
+ * so only its repos), each answered question kept as a record with Change. Answers
+ * save to the bot through the API and are never sent to it as messages. The
+ * last answer marks the setup done; the chat stays as it is.
+ */
+export function BotSetup({ bot, record, onRecord }: {
+	bot: Bot;
+	record: BotSetupRecord;
+	onRecord: (record: BotSetupRecord) => void;
+}) {
+	const { t } = useTranslation();
+	const replaceRepos = useReplaceBotRepos();
+	const { data: bots = [] } = useBots();
+	const { data: workspaces = [] } = useWorkspaceQuery();
+	const [error, setError] = useState<string>();
+	// Picked folders that aren't Git repos on a remote yet, set up one at a time before the repos are saved.
+	const [toSetUp, setToSetUp] = useState<BotRepoToSetUp[]>();
+	const [checking, setChecking] = useState(false);
+	// What the check said of each newly picked folder: one that can never be a bot's repo is flagged on its row.
+	const [blocked, setBlocked] = useState<Record<string, string>>({});
+	// The newest check of each folder; an older one that settles later is ignored.
+	const checkIds = useRef<Record<string, number>>({});
+	// Folders already set up on GitHub, kept until the repos are saved so a retry still names where they went.
+	const [setUpDone, setSetUpDone] = useState<Record<string, BotRepoSetUp>>({});
+	const step = openSetupStep(record);
+	const busy = replaceRepos.isPending || checking;
+
+	const projects = useMemo(
+		() => workspaces
+			.filter((workspace) => !workspace.hostId && workspace.kind !== CLOUD_PROJECT_KIND && workspace.id !== STANDALONE_WORKSPACE_ID && !workspace.standaloneAgent && workspace.path)
+			.map((workspace) => ({ path: workspace.path, name: workspace.name })),
+		[workspaces],
+	);
+	const candidates = useMemo(() => botRepoCandidates(bots, projects), [bots, projects]);
+	// Repos picked before Continue; it starts from the bot's own.
+	const [picked, setPicked] = useState<string[]>(() => bot.repos.map((repo) => repo.path));
+	const [added, setAdded] = useState<{ path: string; name: string }[]>([]);
+	useEffect(() => setError(undefined), [step]);
+
+	const save = async (work: () => Promise<unknown>, next: () => BotSetupRecord) => {
+		setError(undefined);
+		try {
+			await work();
+			onRecord(next());
+		} catch (err) {
+			setError(apiErrorMessage(err, t("bots.saveFailed")));
+		}
+	};
+
+	const nameOf = (path: string) =>
+		bot.repos.find((repo) => repo.path === path)?.name
+		?? [...candidates, ...added].find((repo) => repo.path === path)?.name
+		?? (path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path);
+	const setRepos = (paths: string[], setUp: BotRepoSetUp[] = []) =>
+		save(
+			() => replaceRepos.mutateAsync({
+				botId: bot.id,
+				repos: paths.map((path) => botRepoInputs(bot.repos).find((repo) => repo.path === path) ?? { path }),
+			}),
+			() => answerSetup(record, "repos", {
+				names: paths.map(nameOf),
+				paths,
+				...(setUp.length
+					? { onGitHub: setUp.map((repo) => ({ path: repo.path, name: nameOf(repo.path), repository: repo.repository, url: repo.url, ...(repo.private === undefined ? {} : { private: repo.private }) })) }
+					: {}),
+			}),
+		);
+	const keptSetUp = (paths: string[], kept = setUpDone) => paths.flatMap((path) => (kept[path] ? [kept[path]] : []));
+	const keepSetUp = (setUp: BotRepoSetUp[]) => {
+		const kept = { ...setUpDone, ...Object.fromEntries(setUp.map((repo) => [repo.path, repo])) };
+		setSetUpDone(kept);
+		return kept;
+	};
+	// Checks a folder as it is picked, so one that can't join says so on its row at once.
+	const checkPicked = (path: string) => {
+		if (bot.repos.some((repo) => repo.path === path)) return;
+		const id = (checkIds.current[path] ?? 0) + 1;
+		checkIds.current[path] = id;
+		const current = () => checkIds.current[path] === id;
+		void checkBotRepo(path).then(
+			() => {
+				if (current()) setBlocked(({ [path]: _cleared, ...rest }) => rest);
+			},
+			(err: unknown) => {
+				if (!current()) return;
+				// Only a refusal about the folder itself (a BOT_FOLDER_* or BOT_REPO_* code) blocks it. Anything
+				// else (the daemon restarting, a dropped request) leaves it to Continue, which checks again.
+				if (/^BOT_(FOLDER|REPO)_/.test(apiErrorCode(err) ?? "")) {
+					setBlocked((blockedNow) => ({ ...blockedNow, [path]: apiErrorMessage(err, t("bots.repos.addFailed")) }));
+				} else {
+					setBlocked(({ [path]: _cleared, ...rest }) => rest);
+				}
+			},
+		);
+	};
+	// A folder joins only once it's a Git repo on a remote: check the new ones first.
+	const continueRepos = async (paths: string[]) => {
+		setError(undefined);
+		setChecking(true);
+		let pending: BotRepoToSetUp[];
+		try {
+			const fresh = paths.filter((path) => !bot.repos.some((repo) => repo.path === path));
+			const checks = await Promise.all(fresh.map(async (path) => ({ path, check: await checkBotRepo(path) })));
+			pending = checks.filter((item) => !item.check.ready);
+		} catch (err) {
+			setError(apiErrorMessage(err, t("bots.repos.addFailed")));
+			return;
+		} finally {
+			setChecking(false);
+		}
+		if (pending.length) setToSetUp(pending);
+		else await setRepos(paths, keptSetUp(paths));
+	};
+	// Add later leaves the bot with no repo, clearing ones picked before a Change.
+	const reposLater = () =>
+		save(
+			() => (bot.repos.length > 0 ? replaceRepos.mutateAsync({ botId: bot.id, repos: [] }) : Promise.resolve()),
+			() => answerSetup(record, "repos", { later: true }),
+		);
+	const addRepo = (path: string) => {
+		setAdded((current) => (current.some((repo) => repo.path === path) ? current : [...current, { path, name: nameOf(path) }]));
+		setPicked((current) => (current.includes(path) ? current : [...current, path]));
+		checkPicked(path);
+	};
+	const togglePicked = (path: string) => {
+		const on = !picked.includes(path);
+		setPicked((current) => (on ? [...current, path] : current.filter((item) => item !== path)));
+		if (on) checkPicked(path);
+	};
+	const pickedBlocked = picked.some((path) => blocked[path]);
+	const adding = useBotRepoAdding({ onAdd: addRepo, existingPaths: picked });
+
+	let choices: Choice[] = [];
+	let footerStart: ReactNode;
+	let footerEnd: ReactNode;
+	const later = (onClick: () => void) => (
+		<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={onClick}>
+			{t("bots.setup.later")}
+		</Button>
+	);
+	if (step === "repos") {
+		const shown = [...candidates, ...added.filter((repo) => !candidates.some((candidate) => candidate.path === repo.path)).map((repo) => ({ ...repo, lastUsed: false }))];
+		choices = shown.map((repo): Choice => ({
+			id: repo.path,
+			label: repo.name,
+			title: repo.path,
+			badge: repo.lastUsed ? t("bots.setup.lastUsed") : undefined,
+			checked: picked.includes(repo.path),
+			warning: picked.includes(repo.path) ? blocked[repo.path] : undefined,
+			onChoose: () => togglePicked(repo.path),
+		}));
+		footerStart = (
+			<>
+				<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={() => adding.openFolder()}>
+					<FolderOpen aria-hidden="true" />
+					{t("bots.repos.openFolder")}
+				</Button>
+				<Button variant="quiet" size="sm" className="text-muted-foreground" disabled={busy} onClick={() => adding.openClone()}>
+					<GitFork aria-hidden="true" />
+					{t("bots.repos.clone")}
+				</Button>
+			</>
+		);
+		footerEnd = (
+			<>
+				{later(() => void reposLater())}
+				<Button variant="primary" size="sm" disabled={busy || picked.length === 0 || pickedBlocked} onClick={() => void continueRepos(picked)}>
+					{t("bots.setup.continue")}
+				</Button>
+			</>
+		);
+	}
+
+	return (
+		<div className="flex flex-col gap-3.5" data-bot-setup="">
+			<BotSetupGreeting bot={bot} />
+			<BotSetupRecords bot={bot} record={record} disabled={busy} onChange={(answered) => onRecord(reopenSetupStep(record, answered))} />
+			{step === "repos" && toSetUp ? (
+				<BotRepoSetupQueue
+					items={toSetUp}
+					look={bot.color}
+					onReady={(setUp) => {
+						const kept = keepSetUp(setUp);
+						setToSetUp(undefined);
+						void setRepos(picked, keptSetUp(picked, kept));
+					}}
+					onPickOther={(path, setUp) => {
+						keepSetUp(setUp);
+						setToSetUp(undefined);
+						setPicked((current) => current.filter((item) => item !== path));
+					}}
+				/>
+			) : step ? (
+				<QuestionCard
+					question={t(SETUP_QUESTION_KEYS[step])}
+					hint={t("bots.setup.pickMore")}
+					color={bot.color}
+					choices={choices}
+					busy={busy}
+					error={error}
+					footerStart={footerStart}
+					footerEnd={footerEnd}
+				/>
+			) : null}
+			{adding.elements}
+		</div>
+	);
+}

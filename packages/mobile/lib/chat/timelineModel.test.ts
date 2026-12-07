@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, countActivityNodes, editableHumanTurns, groupConversationByTurn, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
+import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, countActivityNodes, editableHumanTurns, groupConversationByTurn, newestLiveGroupIndex, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
 import * as timelineModel from "./timelineModel";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, ConversationTurn } from "./types";
 
@@ -118,6 +118,110 @@ describe("mobile Chat timeline model", () => {
 			{ turnId: "t2", message: { text: "Queued task" } },
 		]);
 		expect(readableConversationItems(value).map((item) => item.id)).not.toContain("u2");
+	});
+
+	it("keeps a queued turn's PR feedback in the timeline, one group per PR", () => {
+		const nudge = (count: number, number: number) => [
+			`The following ${count} unresolved review comment(s) are on PR #${number} as of just now.`,
+			...Array.from({ length: count }, (_, index) => `\n${index + 1}. a.ts:${index + 1} (@coderabbitai[bot]):\nRename this.`),
+			"\nAddress each comment and push fixes.",
+			`PR: https://github.com/o/r/pull/${number}`,
+		].join("\n");
+		const value = snapshot();
+		const feedback = (id: string, turnId: string, sequence: number, number: number): ConversationItem =>
+			({ kind: "message", id, turnId, sequence, revision: 1, role: "user", origin: "automation", text: nudge(1, number), streaming: false, createdAt: "" });
+		value.turns = [
+			{ id: "t1", state: "running", requestedAt: "2026-08-05T00:00:00Z" },
+			{ id: "q1", state: "queued", requestedAt: "2026-08-05T00:00:01Z", anchorSequence: 5 },
+			{ id: "q2", state: "queued", requestedAt: "2026-08-05T00:00:02Z", anchorSequence: 6 },
+			{ id: "q3", state: "queued", requestedAt: "2026-08-05T00:00:03Z", anchorSequence: 7 },
+			{ id: "q4", state: "queued", requestedAt: "2026-08-05T00:00:04Z", anchorSequence: 8 },
+		];
+		value.items = [
+			value.items[0]!,
+			feedback("f1", "q1", 5, 12),
+			feedback("f2", "q2", 6, 12),
+			feedback("f3", "q3", 7, 13),
+			{ kind: "message", id: "h4", turnId: "q4", sequence: 8, revision: 1, role: "user", origin: "human", text: "next", streaming: false, createdAt: "" },
+		];
+		expect(readableConversationItems(value).map((item) => item.id)).toEqual(["u1", "f1", "f2", "f3"]);
+		expect(groupConversationByTurn(value).map((group) => [group.key, group.items.map((item) => item.id)])).toEqual([
+			["turn-t1", ["u1"]],
+			["turn-q1", ["f1", "f2"]],
+			["turn-q3", ["f3"]],
+		]);
+	});
+
+	// The daemon's anchorSequence for a message a provider switch released from a held
+	// queue: its prompt was recorded before the "Switched" row, but it ran on the new agent,
+	// so the whole turn, its answer included, reads below that row (#9719).
+	it("places a turn released by a provider switch below its Switched row", () => {
+		const value = snapshot();
+		const message = (id: string, turnId: string, sequence: number, role: "user" | "assistant"): ConversationItem =>
+			({ kind: "message", id, turnId, sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text: id, streaming: false, createdAt: "" });
+		value.turns = [
+			{ id: "done", state: "completed", providerTurnId: "p1", requestedAt: "2026-12-05T00:00:00Z" },
+			{ id: "limited", state: "failed", providerTurnId: "p2", requestedAt: "2026-12-05T00:00:01Z" },
+			{ id: "held", state: "completed", providerTurnId: "p3", requestedAt: "2026-12-05T00:00:02Z", anchorSequence: 5.5 },
+			{ id: "sent", state: "completed", providerTurnId: "p4", requestedAt: "2026-12-05T00:00:03Z" },
+		];
+		const switched: ConversationActivity = {
+			kind: "activity", id: "b:provider-switch", sequence: 5, revision: 0, activityKind: "system", status: "completed",
+			summary: "Switched provider from claude-code to codex", createdAt: "", detail: { event: "provider_switch", sourceHarness: "claude-code", targetHarness: "codex" },
+		};
+		value.items = [
+			message("u-done", "done", 1, "user"), message("u-limited", "limited", 2, "user"), message("u-held", "held", 3, "user"),
+			message("a-done", "done", 4, "assistant"), switched, message("u-sent", "sent", 6, "user"),
+			message("a-held", "held", 7, "assistant"), message("a-sent", "sent", 8, "assistant"),
+		];
+		expect(groupConversationByTurn(value).map((group) => [group.key, group.items.map((item) => item.id)])).toEqual([
+			["turn-done", ["u-done", "a-done"]],
+			["turn-limited", ["u-limited"]],
+			["loose-5", ["b:provider-switch"]],
+			["turn-held", ["u-held", "a-held"]],
+			["turn-sent", ["u-sent", "a-sent"]],
+		]);
+	});
+
+	it("keeps queued feedback for the same number in another repository apart", () => {
+		const nudge = (repo: string) => [
+			"The following 1 unresolved review comment(s) are on PR #12 as of just now.",
+			"\n1. a.ts:1 (@coderabbitai[bot]):\nRename this.",
+			"\nAddress each comment and push fixes.",
+			`PR: https://github.com/acme/${repo}/pull/12`,
+		].join("\n");
+		const value = snapshot();
+		const feedback = (id: string, turnId: string, sequence: number, repo: string): ConversationItem =>
+			({ kind: "message", id, turnId, sequence, revision: 1, role: "user", origin: "automation", text: nudge(repo), streaming: false, createdAt: "" });
+		value.turns = [
+			{ id: "t1", state: "running", requestedAt: "2026-08-05T00:00:00Z" },
+			{ id: "q1", state: "queued", requestedAt: "2026-08-05T00:00:01Z", anchorSequence: 5 },
+			{ id: "q2", state: "queued", requestedAt: "2026-08-05T00:00:02Z", anchorSequence: 6 },
+			{ id: "q3", state: "queued", requestedAt: "2026-08-05T00:00:03Z", anchorSequence: 7 },
+		];
+		value.items = [value.items[0]!, feedback("api1", "q1", 5, "api"), feedback("web1", "q2", 6, "web"), feedback("web2", "q3", 7, "web")];
+		expect(groupConversationByTurn(value).map((group) => group.items.map((item) => item.id))).toEqual([["u1"], ["api1"], ["web1", "web2"]]);
+	});
+
+	it("keeps a just-sent turn the newest live row when PR feedback queues behind it", () => {
+		const value = snapshot();
+		value.turns = [
+			{ id: "t1", state: "completed", providerTurnId: "p1", requestedAt: "2026-08-05T00:00:00Z" },
+			{ id: "t2", state: "running", requestedAt: "2026-08-05T00:00:01Z", anchorSequence: 3 },
+			{ id: "q1", state: "queued", requestedAt: "2026-08-05T00:00:02Z", anchorSequence: 5 },
+		];
+		value.items = [
+			value.items[0]!,
+			{ ...value.items[2]!, sequence: 2 },
+			{ kind: "message", id: "sent", turnId: "t2", sequence: 3, revision: 1, role: "user", origin: "human", text: "Also handle the keyboard", streaming: false, createdAt: "" },
+			{ kind: "message", id: "ci", turnId: "q1", sequence: 5, revision: 1, role: "user", origin: "automation", text: "CI is failing on PR #12.\n\nFailed: lint (failed)\n\nUse the included log tail and failure URL first.\nPR: https://github.com/o/r/pull/12", streaming: false, createdAt: "" },
+		];
+		const groups = groupConversationByTurn(value);
+		expect(groups.map((group) => group.key)).toEqual(["turn-t1", "turn-t2", "turn-q1"]);
+		// The sent turn keeps its room: the queued line draws below it.
+		expect(newestLiveGroupIndex(groups)).toBe(1);
+		expect(newestLiveGroupIndex(groups.slice(0, 2))).toBe(1);
+		expect(newestLiveGroupIndex([])).toBe(-1);
 	});
 
 	it("shows a starting session's opening brief as sent instead of queued", () => {
@@ -495,5 +599,21 @@ describe("steers split a turn", () => {
 		const value = chat("queued", [user("u", 1, "go"), steer("s1", 10)]);
 		const groups = groupConversationByTurn(value, value.items);
 		expect(groups.map(ids)).toEqual([["u", "s1"]]);
+	});
+});
+
+describe("sameActivities", () => {
+	const activity = (id: string): ConversationActivity => ({ kind: "activity", id, turnId: "t", sequence: 1, revision: 1, activityKind: "command", status: "completed", summary: id, createdAt: "" } as ConversationActivity);
+	const a = activity("a");
+	const b = activity("b");
+
+	it("matches a new array holding the same activities", () => {
+		expect(timelineModel.sameActivities([a, b], [a, b])).toBe(true);
+	});
+
+	it("misses when an activity was replaced, added or moved", () => {
+		expect(timelineModel.sameActivities([a, b], [a, { ...b }])).toBe(false);
+		expect(timelineModel.sameActivities([a], [a, b])).toBe(false);
+		expect(timelineModel.sameActivities([a, b], [b, a])).toBe(false);
 	});
 });

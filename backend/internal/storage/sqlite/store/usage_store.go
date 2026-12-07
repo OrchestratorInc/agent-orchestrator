@@ -1351,10 +1351,9 @@ func int64PtrWhen(v int64, ok bool) *int64 {
 
 // ListUsageReportEvents reads every timestamped usage event in [since, until).
 func (s *Store) ListUsageReportEvents(ctx context.Context, since, until time.Time) ([]domain.UsageReportEvent, error) {
-	const layout = "2006-01-02 15:04:05"
 	rows, err := s.qr.ListUsageReportEvents(ctx, gen.ListUsageReportEventsParams{
-		SinceUtc: since.UTC().Format(layout),
-		UntilUtc: until.UTC().Format(layout),
+		SinceUtc: sql.NullTime{Time: since.UTC(), Valid: true},
+		UntilUtc: sql.NullTime{Time: until.UTC(), Valid: true},
 	})
 	if err != nil {
 		return nil, err

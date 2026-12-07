@@ -1,34 +1,15 @@
-import { apiErrorException } from "../lib/api-error-exception";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useQueries } from "@tanstack/react-query";
 import { StickyNote } from "@/components/app-icons";
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { useUiStore } from "../stores/ui-store";
 import { useTranslation } from "react-i18next";
+import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { labelForHost } from "../lib/host-clients";
-import { apiClient } from "../lib/api-client";
+import { ProjectIcon } from "./ProjectIcon";
 import { TaskComposer } from "./TaskComposer";
 import { CLOUD_PROJECT_KIND, isScratchpadWorkspace, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
-import { type CanonicalGitHubRepo, repositoryOwnerAvatar } from "../lib/repository-avatar";
-
-function ProjectOwnerAvatar({ avatar, className }: { avatar: { owner: string; url: string }; className: string }) {
-	return (
-		<span className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-card bg-muted font-medium text-muted-foreground ${className}`} aria-hidden="true">
-			<span className="text-[0.65em] leading-none">{avatar.owner.charAt(0).toUpperCase()}</span>
-			<img
-				key={avatar.url}
-				width={18}
-				height={18}
-				className="absolute inset-0 size-full rounded-full object-cover"
-				src={avatar.url}
-				alt=""
-				onError={(event) => { event.currentTarget.style.visibility = "hidden"; }}
-			/>
-		</span>
-	);
-}
 
 type NewTaskDialogProps = {
 	open: boolean;
@@ -50,59 +31,12 @@ export function NewTaskDialog({ open, projectId, hostId, onProjectChange, onCrea
 	// from the new chat page.
 	// Cloud standalone agents are the Scratchpad's, not projects to start a task in.
 	const projects = useMemo(() => workspaces.filter((workspace) => workspace.kind === CLOUD_PROJECT_KIND && !isScratchpadWorkspace(workspace)), [workspaces]);
-	const localProjects = useMemo(() => hostId ? [] : projects.filter((project) => project.kind !== CLOUD_PROJECT_KIND), [hostId, projects]);
-	const localProjectDetails = useQueries({
-		queries: localProjects.map((project) => ({
-			queryKey: ["project", project.id],
-			enabled: open,
-			staleTime: 30_000,
-			queryFn: async () => {
-				const { data, error } = await apiClient.GET("/api/v1/projects/{id}", {
-					params: { path: { id: project.id } },
-				});
-				if (error) throw apiErrorException(error);
-				if (data?.status !== "ok") return undefined;
-				return data.project;
-			},
-		})),
-	});
-	const projectAvatars = useMemo(() => new Map(projects.map((project) => {
-		const seen = new Set<string>();
-		const detailsIndex = localProjects.findIndex((localProject) => localProject.id === project.id);
-		const details = detailsIndex >= 0 ? localProjectDetails[detailsIndex]?.data : undefined;
-		const primaryRepo = details && "repo" in details && typeof details.repo === "string" ? details.repo : "";
-		const workspaceRepos = details && "workspaceRepos" in details ? details.workspaceRepos ?? [] : project.workspaceRepos ?? [];
-		const canonical = details && "canonicalRepo" in details
-			? { repo: details.canonicalRepo, ownerAvatarUrl: details.canonicalOwnerAvatarUrl }
-			: undefined;
-		const repositories: { repo: string; canonical?: CanonicalGitHubRepo }[] = [
-			...(primaryRepo ? [{ repo: primaryRepo, canonical }] : []),
-			...workspaceRepos,
-		];
-		const avatars = repositories.flatMap(({ repo, canonical }) => {
-			const avatar = repositoryOwnerAvatar(repo, canonical);
-			if (!avatar) return [];
-			const identity = `${new URL(avatar.url).hostname}/${avatar.owner.toLowerCase()}`;
-			if (seen.has(identity)) return [];
-			seen.add(identity);
-			return [avatar];
-		});
-		return [project.id, avatars] as const;
-	})), [localProjectDetails, localProjects, projects]);
+	// The same icon the sidebar draws for each project.
+	const projectAvatars = useProjectAvatars(projects);
 	const selectedProjectId = projectId ?? STANDALONE_WORKSPACE_ID;
 	const selectedProject = projects.find((project) => project.id === selectedProjectId);
 	const selectedProjectName = selectedProject?.name ?? t("standalone.workspaceName");
-	const selectedProjectAvatar = projectAvatars.get(selectedProjectId)?.[0];
 	const projectOptions = projects.map((project) => ({ value: project.id, label: project.name }));
-	useEffect(() => {
-		if (!open) return;
-		for (const avatars of projectAvatars.values()) {
-			for (const avatar of avatars) {
-				const image = new Image();
-				image.src = avatar.url;
-			}
-		}
-	}, [open, projectAvatars]);
 	return (
 		<Dialog.Root open={open && !settingsOpen} onOpenChange={onOpenChange}>
 			<Dialog.Portal>
@@ -122,29 +56,22 @@ export function NewTaskDialog({ open, projectId, hostId, onProjectChange, onCrea
 							menuItemClassName="gap-1!"
 							renderTrigger={() => (
 								<span className="inline-flex min-w-0 items-center gap-1.5">
-									{selectedProjectId === STANDALONE_WORKSPACE_ID ? (
-										<StickyNote aria-hidden="true" className="size-[0.85em] shrink-0 -translate-y-px text-muted-foreground" />
-									) : selectedProjectAvatar ? (
-										<ProjectOwnerAvatar avatar={selectedProjectAvatar} className="size-[1em]" />
+									{selectedProject ? (
+										<span aria-hidden="true" className="inline-flex shrink-0 -translate-y-px">
+											<ProjectIcon avatarUrl={projectAvatars.get(projectAvatarKey(selectedProject))} expanded={false} name={selectedProject.name} seed={selectedProject.path || selectedProject.id} />
+										</span>
 									) : <StickyNote aria-hidden="true" className="size-[0.85em] shrink-0 -translate-y-px text-muted-foreground" />}
 									<span className="min-w-0 -translate-y-px truncate">{selectedProjectName}</span>
 								</span>
 							)}
 							renderMenuItem={(option) => {
-								const avatars = projectAvatars.get(option.value) ?? [];
+								const project = projects.find((candidate) => candidate.id === option.value);
 								return (
 									<>
-										<span className="relative flex w-5 shrink-0 items-center justify-center">
-											{option.value === STANDALONE_WORKSPACE_ID ? (
-												<StickyNote aria-hidden="true" className="size-4! -translate-y-px text-muted-foreground" />
-											) : (
-												<span className="flex items-center -space-x-2">
-													{avatars.slice(0, 2).map((avatar) => (
-														<ProjectOwnerAvatar key={`${avatar.owner}:${avatar.url}`} avatar={avatar} className="size-[18px]" />
-													))}
-												</span>
-											)}
-											{avatars.length > 2 ? <span className="absolute -bottom-1 -right-1 flex size-3 items-center justify-center rounded-full border border-card bg-muted text-[8px] text-muted-foreground">+{avatars.length - 2}</span> : null}
+										<span aria-hidden="true" className="flex w-5 shrink-0 items-center justify-center">
+											{project ? (
+												<ProjectIcon avatarUrl={projectAvatars.get(projectAvatarKey(project))} expanded={false} name={project.name} seed={project.path || project.id} />
+											) : <StickyNote aria-hidden="true" className="size-4! text-muted-foreground" />}
 										</span>
 										<span className="min-w-0 truncate text-settings-label">{option.label}</span>
 									</>

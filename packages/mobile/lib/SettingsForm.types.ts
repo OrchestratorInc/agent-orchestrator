@@ -33,6 +33,8 @@ export const settingsIcons = {
 	feature: { ios: "lightbulb", android: "lightbulb" },
 	// Orchestrator Cloud's page and its coding agents' pages.
 	organization: { ios: "building.2", android: "group" },
+	// Open a shared session, by the mark shared projects carry.
+	shared: symbols.shared,
 	// The organization's plan and its usage, on Orchestrator Cloud's page.
 	plan: { ios: "gauge.medium", android: "speed" },
 	usageWindow: { ios: "clock", android: "history" },
@@ -124,6 +126,11 @@ export type SettingsAccountRowProps = {
 	name: string;
 	email?: string;
 	avatar: ReactElement;
+	/** In place of the email: what is wrong with the account (a session that expired). */
+	status?: { label: string; tone?: SettingsTone };
+	/** The row's own action, named at its end; the whole row does it. */
+	action?: string;
+	onPress?: () => void;
 	loading?: boolean;
 	testID?: string;
 };

@@ -2,6 +2,7 @@
 // block typechecks; vitest itself must be pointed at this file explicitly
 // (package.json test script) because it only auto-discovers vite.config.*.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { defineConfig } from "vitest/config";
 import type { Plugin } from "vite";
 import { fileURLToPath, URL } from "node:url";
@@ -11,6 +12,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
 import { DEFAULT_POSTHOG_HOST } from "./src/shared/posthog-config";
 import { parseTeamsFlag } from "./src/shared/teams-flag";
+import { devApiProxy } from "./vite.dev-api";
 import { sentrySourceMaps } from "./vite.sentry";
 
 // Read once, when the renderer is built or served: a value that is neither
@@ -121,14 +123,31 @@ const CLOUD_CP_WS_ORIGINS = CLOUD_CP_ORIGINS.map((origin) => origin.replace(/^ht
 // all: a missing source works in dev and fails only in a packaged build, as
 // the cloud-terminal block in #4666 and the blob: attachment tiles did. Check
 // any new resource scheme against this list by hand.
-export function contentSecurityPolicy(mode: "build" | "serve"): string {
+export function inlineScriptHashes(html: string): string[] {
+	const hashes: string[] = [];
+	for (const match of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) {
+		const hash = createHash("sha256").update(match[1]).digest("base64");
+		hashes.push(`'sha256-${hash}'`);
+	}
+	return hashes;
+}
+
+export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: readonly string[] = []): string {
+	const scriptSrc = [
+		"script-src 'self' 'wasm-unsafe-eval'",
+		mode === "serve" ? "'unsafe-inline'" : "",
+		...scriptHashes,
+	]
+		.filter(Boolean)
+		.join(" ");
 	return [
 		"default-src 'self'",
 		// 'wasm-unsafe-eval' lets @pierre/highlights compile its WebAssembly module;
 		// it does not permit JS eval. react-refresh injects its inline preamble in
 		// serve mode; a hash is impractical because the preamble changes with the
-		// plugin version.
-		mode === "serve" ? "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'" : "script-src 'self' 'wasm-unsafe-eval'",
+		// plugin version. Packaged builds allow only hashed inline scripts (e.g.
+		// the pre-paint theme bootstrap in index.html).
+		scriptSrc,
 		"style-src 'self' 'unsafe-inline'",
 		// Repository avatars can come from self-hosted SCM instances whose origins
 		// are only known at runtime. Keep the broad exception limited to images;
@@ -185,14 +204,20 @@ export function contentSecurityPolicy(mode: "build" | "serve"): string {
 const injectCspMeta: Plugin = {
 	name: "inject-csp-meta",
 	apply: "build",
-	transformIndexHtml() {
-		return [
-			{
-				tag: "meta",
-				attrs: { "http-equiv": "Content-Security-Policy", content: contentSecurityPolicy("build") },
-				injectTo: "head-prepend",
-			},
-		];
+	transformIndexHtml: {
+		order: "post",
+		handler(html) {
+			return [
+				{
+					tag: "meta",
+					attrs: {
+						"http-equiv": "Content-Security-Policy",
+						content: contentSecurityPolicy("build", inlineScriptHashes(html)),
+					},
+					injectTo: "head-prepend",
+				},
+			];
+		},
 	},
 };
 
@@ -221,7 +246,26 @@ const productUiReactBoundary: Plugin = {
 	},
 };
 
+const stripGithubMarkdownHas: Plugin = {
+	name: "strip-github-markdown-has",
+	enforce: "pre",
+	transform(code, id) {
+		if (!id.replace(/\\/g, "/").includes("github-markdown-css/github-markdown.css")) return null;
+		// github-markdown-css ships four `:has(>p,>div,...)` / `:has(+.zeroclipboard-container)`
+		// rules for GitHub.com clipboard widgets. Bare `p` and `div` inside `:has()`
+		// register in Blink's global ancestor-invalidation filter and add ~0.5 ms to
+		// every DOM insert anywhere in the app even when no markdown file is open.
+		return {
+			code: code
+				.replace(/\.markdown-body\s+a:has\([^}]*\}\s*/g, "")
+				.replace(/\.markdown-body\s+\.highlight\s+pre:has\([^}]*\}\s*/g, ""),
+			map: null,
+		};
+	},
+};
+
 const sentry = sentrySourceMaps();
+const devApi = devApiProxy();
 
 export default defineConfig({
 	define: {
@@ -262,21 +306,17 @@ export default defineConfig({
 			},
 		},
 	},
+	// Workers (the diff parser) build with their own plugin list, so they need
+	// their own Sentry plugin to get a debug ID; build.sourcemap covers their maps.
+	worker: {
+		plugins: () => sentrySourceMaps().plugins,
+	},
 	// Dev proxy for VITE_NO_ELECTRON=1 browser preview — forwards /api and /mux
-	// to the daemon so the renderer can be tested against a running daemon from
-	// a plain browser without an Electron shell.
+	// to the daemon named by AO_DEV_API_TARGET. The daemon still refuses the
+	// browser's own same-origin requests (cors.go), so only header-less tooling
+	// gets through. Unset, nothing is forwarded (vite.dev-api.ts).
 	server: {
-		proxy: {
-			"/api": {
-				target: process.env.AO_DEV_API_TARGET ?? "http://127.0.0.1:3001",
-				changeOrigin: false,
-			},
-			"/mux": {
-				target: process.env.AO_DEV_API_TARGET ?? "http://127.0.0.1:3001",
-				changeOrigin: false,
-				ws: true,
-			},
-		},
+		proxy: devApi.proxy,
 	},
 	plugins: [
 		TanStackRouterVite({
@@ -286,9 +326,11 @@ export default defineConfig({
 			autoCodeSplitting: true,
 		}),
 		productUiReactBoundary,
+		stripGithubMarkdownHas,
 		react(),
 		tailwindcss(),
 		injectCspMeta,
+		...devApi.plugins,
 		...sentry.plugins,
 	],
 	test: {
