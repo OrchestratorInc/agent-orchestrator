@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Activity, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -2373,6 +2373,43 @@ describe("SessionInspector PR section", () => {
     } finally {
       stop();
       vi.useRealTimers();
+    }
+  });
+
+  it("re-enables Add to chat when the PR tab is hidden in Activity and revealed again", async () => {
+    const received: string[] = [];
+    let setModeRef: ((mode: "visible" | "hidden") => void) | null = null;
+    const stop = subscribeChatComposerText(sessionUiKey("sess-1"), (text) => {
+      received.push(text);
+      // Mirror switching back to Chat as soon as a PR comment is added.
+      setModeRef?.("hidden");
+      return true;
+    });
+    try {
+      const summary = conversationPR();
+      const respond = commonGetsResponder();
+      getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+        ? { data: { prs: [summary], linkedPrs: [] } }
+        : respond(path));
+      const targetSession = session([pr(summary.number, summary.state, { url: summary.url })]);
+      function Harness() {
+        const [mode, setMode] = useState<"visible" | "hidden">("visible");
+        setModeRef = setMode;
+        return <Activity mode={mode}><PRTabPane session={targetSession} url={summary.url} /></Activity>;
+      }
+      renderWithQuery(<Harness />, undefined, (client) => seedPRSummaries(client, [summary]));
+      const add = async () => {
+        const comments = within(await screen.findByTestId("pr-comments"));
+        await userEvent.click(within(comments.getByRole("article", { name: "src/search.ts:12" })).getByRole("button", { name: "Actions for src/search.ts:12" }));
+        await userEvent.click(await screen.findByRole("menuitem", { name: "Add to chat" }));
+      };
+      await add();
+      // Reveal the PR tab again; the cancelled confirmation timer must not leave "Added to chat" stuck.
+      act(() => { setModeRef?.("visible"); });
+      await add();
+      expect(received).toHaveLength(2);
+    } finally {
+      stop();
     }
   });
 
