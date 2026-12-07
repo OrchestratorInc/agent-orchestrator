@@ -659,5 +659,8 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		useUiStore.setState({ newDesktopUi: true });
 		renderSidebar({ workspaces: [project] });
 		expect(document.querySelector("[data-sidebar-topnav]")).not.toHaveTextContent("Automations");
+		const footer = document.querySelector<HTMLElement>("[data-sidebar-footer-expanded]")!;
+		expect(within(footer).getByRole("button", { name: "Automations" })).toBeInTheDocument();
+		expect(within(footer).getByRole("button", { name: "Artifacts" })).toBeInTheDocument();
 	});
 });

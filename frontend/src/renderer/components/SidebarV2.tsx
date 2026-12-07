@@ -876,7 +876,8 @@ export const SidebarV2 = memo(function SidebarV2({
 			if (attempts === 0) {
 				const activeSession = [...workspaces, ...remoteWorkspaces]
 					.flatMap((workspace) => workspace.sessions)
-					.find((session) => session.id === activeSessionKey);
+					// Two computers can each have a session with this id: match the host too.
+					.find((session) => session.id === activeSessionKey && (session.hostId ?? "") === (selection.activeRemoteHostId ?? ""));
 				if (activeSession && !isOrchestratorSession(activeSession)) {
 					const view = useSidebarViewStore.getState();
 					const key = sessionUiKey(activeSession.id, activeSession.hostId);
@@ -889,7 +890,7 @@ export const SidebarV2 = memo(function SidebarV2({
 		frame = requestAnimationFrame(() => requestAnimationFrame(reveal));
 		return () => cancelAnimationFrame(frame);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [activeSessionKey]);
+	}, [activeSessionKey, selection.activeRemoteHostId]);
 
 	// agent-orchestrator's sidebar resize: drag the right edge (200-420px,
 	// persisted), double-click to reset to 240px. Drives --ao-sidebar-w on :root,
@@ -1188,8 +1189,21 @@ export const SidebarV2 = memo(function SidebarV2({
 	}), [density, groupBy, projectLookup]);
 	const remoteProjects = useMemo(() => {
 		const hostLabels = new Map(remoteHosts.map((host) => [host.hostId, host.label]));
-		return remoteWorkspaces.map((workspace) => ({ workspace, hostLabel: (workspace.hostId && hostLabels.get(workspace.hostId)) || workspace.hostId || "" }));
+		// A computer that went offline keeps its cached projects in the list.
+		const connected = new Set(remoteHosts.filter((host) => host.status === "connected").map((host) => host.hostId));
+		return remoteWorkspaces.map((workspace) => ({
+			workspace,
+			hostLabel: (workspace.hostId && hostLabels.get(workspace.hostId)) || workspace.hostId || "",
+			connected: Boolean(workspace.hostId && connected.has(workspace.hostId)),
+		}));
 	}, [remoteHosts, remoteWorkspaces]);
+	// A Cloud standalone agent shared with the person has no board: it opens its one session.
+	const openProjectFromMenu = (projectId: string) => {
+		const workspace = projectWorkspaces.find((candidate) => candidate.id === projectId);
+		const agentSession = workspace?.standaloneAgent ? workerSessions(workspace.sessions)[0] : undefined;
+		if (agentSession) selection.goSession(projectId, agentSession.id);
+		else selection.goProject(projectId);
+	};
 
 	return (
 		// Pinned sidebars start below shell chrome.
@@ -1349,7 +1363,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							<ProjectsNavMenu
 								active={Boolean(selection.activeProjectId && !selection.activeSessionId)}
 								avatars={projectAvatars}
-								onOpenProject={selection.goProject}
+								onOpenProject={openProjectFromMenu}
 								onOpenRemoteProject={onOpenRemoteProject}
 								projects={projectWorkspaces}
 								remoteProjects={remoteProjects}
@@ -1614,7 +1628,7 @@ projects={workspaceError ? null : (
 									active={Boolean(selection.activeProjectId && !selection.activeSessionId)}
 									avatars={projectAvatars}
 									compact
-									onOpenProject={selection.goProject}
+									onOpenProject={openProjectFromMenu}
 									onOpenRemoteProject={onOpenRemoteProject}
 									projects={projectWorkspaces}
 									remoteProjects={remoteProjects}
@@ -2897,7 +2911,7 @@ function SessionsSectionHeader({
 	onMarkAllRead,
 }: {
 	projects: readonly WorkspaceSummary[];
-	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
+	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
 	avatars: ReadonlyMap<string, string>;
 	onMarkAllRead: () => void;
 }) {
@@ -2951,8 +2965,9 @@ function SessionsSectionHeader({
 							<span className="min-w-0 flex-1 truncate">{project.name}</span>
 						</DropdownMenuItem>
 					))}
-					{/* A connected computer's projects, named with the computer they are on. */}
-					{remoteProjects.filter(({ workspace }) => takesNewSession(workspace)).map(({ workspace, hostLabel }) => (
+					{/* A connected computer's projects, named with the computer they are on.
+					    One that is offline cannot start a session. */}
+					{remoteProjects.filter(({ workspace, connected }) => connected && takesNewSession(workspace)).map(({ workspace, hostLabel }) => (
 						<DropdownMenuItem key={sessionUiKey(workspace.id, workspace.hostId)} onSelect={() => requestNewTask(workspace.id, workspace.hostId)}>
 							<ProjectIcon className="size-4" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
 							<span className="min-w-0 flex-1 truncate">{workspace.name}</span>
@@ -3126,6 +3141,14 @@ function ScratchpadSection({
 		() => sortedWorkerSessions(workspace.sessions).filter(scratchpadListsSession),
 		[workspace.sessions],
 	);
+	// A shortcut can open a session in here while the group is shut. Open it
+	// for that session; only a change of session does this, so shutting the
+	// group while staying on one of its sessions holds.
+	const activeSessionId = selection.activeSessionId;
+	useEffect(() => {
+		if (activeSessionId && visibleSessions.some((session) => session.id === activeSessionId)) setCollapsed(false);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [activeSessionId]);
 	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
 	// Projectless pinned sessions lead this list, as a project's lead its own.
 	const sessions = useMemo(() => orderGroupSessions(visibleSessions, sessionOrder), [sessionOrder, visibleSessions]);
@@ -4505,7 +4528,7 @@ const SessionRow = memo(function SessionRow({
 									<span
 										className={cn(
 											"flex h-5 min-w-0 items-center gap-1.5",
-											session.isPinned ? "pr-6" : indicator ? "pr-sidebar-session-activity" : "pr-10",
+											indicator ? "pr-sidebar-session-activity" : session.isPinned ? "pr-6" : "pr-10",
 											!reorder?.isDragging && "group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 										)}
 									>
@@ -4727,7 +4750,8 @@ const SessionActions = memo(function SessionActions({
 				    mark sits, so hovering adds archive beside it without moving it. */}
 				{pinned && !detailed ? pinButton : null}
 			</div>
-			{pinned ? <SessionPinMark /> : detailed ? <SessionActivityLabel session={session} /> : <SessionMessageAge session={session} />}
+			{/* A detailed row has no status mark, so what a pinned session needs outranks its resting pin. */}
+			{pinned && !(detailed && getSessionRowIndicator(session)) ? <SessionPinMark /> : detailed ? <SessionActivityLabel session={session} /> : <SessionMessageAge session={session} />}
 		</div>
 	);
 });

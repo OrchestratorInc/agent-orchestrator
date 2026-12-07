@@ -140,17 +140,31 @@ export function TitlebarNav({
     };
   }, [showBrand, leftSidebarV2]);
 
+  // The sidebar's width variable is written to the sidebar's own elements, not
+  // to this row, so v2's toggle reads the sidebar's width from the element.
+  const [sidebarWidth, setSidebarWidth] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (!leftSidebarV2 || !showBrand) return;
+    const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
+    if (!sidebar) return;
+    const measure = () => setSidebarWidth(sidebar.offsetWidth || undefined);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(sidebar);
+    return () => observer.disconnect();
+  }, [leftSidebarV2, showBrand]);
+
   // Left sidebar v2, open: only the toggle, lined up over the sidebar's Search
   // button (the sidebar header's 12px inset, then the 28px button). The brand
   // is the sidebar's own top row, and the arrows wait for the sidebar to shut.
-  // The same width chain as the sidebar's edge, so it follows a resized sidebar.
+  // Until the sidebar is measured it sits at the default width.
   if (leftSidebarV2 && showBrand) {
     return (
       <nav
         aria-label={t("shell.titlebarNavLabel")}
         className={`fixed ${topClass} z-titlebar flex ${heightClass} items-center`}
         data-slot="titlebar-nav"
-        style={{ left: "calc(var(--ao-sidebar-w, var(--sidebar-width)) - 40px)" }}
+        style={{ left: sidebarWidth ? `${sidebarWidth - 40}px` : "calc(var(--sidebar-width) - 40px)" }}
       >
         <TitlebarButton label={t("shell.collapseSidebar")} onClick={toggleSidebar} shortcut="toggle-sidebar">
           <PanelLeft className="size-icon-lg" aria-hidden="true" />

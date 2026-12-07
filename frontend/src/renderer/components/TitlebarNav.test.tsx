@@ -52,6 +52,20 @@ describe("TitlebarNav", () => {
 		if (!open) expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
 	});
 
+	it("places Left sidebar v2's toggle from the sidebar's own width, so a resized or restored width moves it", () => {
+		useUiStore.setState({ developerMode: true, leftSidebarV2: true });
+		const sidebar = document.createElement("div");
+		sidebar.setAttribute("data-slot", "sidebar-container");
+		Object.defineProperty(sidebar, "offsetWidth", { configurable: true, value: 320 });
+		document.body.append(sidebar);
+		try {
+			render(<TitlebarNav />);
+			expect(screen.getByRole("navigation", { name: "Window navigation" }).style.left).toBe("280px");
+		} finally {
+			sidebar.remove();
+		}
+	});
+
 	it("leaves only the toggle, at the sidebar's right end, while Left sidebar v2 is on and the sidebar is open", () => {
 		useUiStore.setState({ developerMode: true, leftSidebarV2: true });
 		const { container, rerender } = render(<TitlebarNav />);
@@ -61,7 +75,7 @@ describe("TitlebarNav", () => {
 		expect(container.querySelector('[data-slot="titlebar-history"]')).toBeNull();
 		expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
 		expect(nav).not.toHaveClass("left-titlebar-cluster-left");
-		expect(nav.style.left).toBe("calc(var(--ao-sidebar-w, var(--sidebar-width)) - 40px)");
+		expect(nav.style.left).toBe("calc(var(--sidebar-width) - 40px)");
 		// Shut, it is the usual cluster beside the traffic lights.
 		useUiStore.setState({ isSidebarOpen: false });
 		rerender(<TooltipProvider><TitlebarNav /></TooltipProvider>);
