@@ -15,7 +15,7 @@ const LABELS: Record<ArtifactMenuAction, string> = {
 	open: "Open",
 	"share-link": "Share link",
 	"copy-link": "Copy link",
-	publish: "Publish…",
+	publish: "Publish",
 	ask: "Ask the agent",
 	copy: "Copy contents",
 	history: "Version history",
@@ -40,7 +40,7 @@ type OpenMenu = { artifact: SessionArtifact; actions: ArtifactMenuAction[]; run:
 
 /** An action's words; a published file's link is managed rather than published. */
 function actionLabel(action: ArtifactMenuAction, artifact: SessionArtifact): string {
-	return action === "publish" && artifact.shareUrl ? "Manage link…" : LABELS[action];
+	return action === "publish" && artifact.shareUrl ? "Manage link" : LABELS[action];
 }
 
 /**

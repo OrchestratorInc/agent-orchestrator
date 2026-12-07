@@ -54,7 +54,6 @@ export const settingsIcons = {
 	remove: symbols.delete,
 	// An artifact's share link: publishing it, who can open it, and a page's files.
 	share: symbols.share,
-	access: symbols.globe,
 	pageFiles: symbols.file,
 } as const satisfies Record<string, { ios: IOSSymbol; android: MaterialDrawableName }>;
 
@@ -204,6 +203,8 @@ export type SettingsChoiceOption<T extends string> = SettingsOption<T> & {
 export type SettingsChoiceSectionProps<T extends string> = {
 	/** Names the choice for screen readers; the page title already shows it. */
 	label: string;
+	/** Heads the choices, on a page that holds more than this one choice. */
+	title?: string;
 	options: readonly SettingsChoiceOption<T>[];
 	selectedValue: T;
 	onValueChange(next: T): void;

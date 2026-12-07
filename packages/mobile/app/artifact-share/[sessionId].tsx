@@ -22,7 +22,7 @@ import type { CloudArtifactShareAccess, CloudArtifactShareList } from "../../lib
 import { userFacingError } from "../../lib/connectionError";
 import { haptics } from "../../lib/haptics";
 import { hostRouteMatches } from "../../lib/hostRoute";
-import { SettingsButtonRow, SettingsForm, SettingsPickerRow, SettingsSection, SettingsValueRow } from "../../lib/SettingsForm";
+import { SettingsButtonRow, SettingsChoiceSection, SettingsForm, SettingsSection, SettingsValueRow } from "../../lib/SettingsForm";
 import { HostScope, useApp } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
 import { Button, EmptyState } from "../../lib/ui";
@@ -299,9 +299,14 @@ function ArtifactShareContent() {
 				{cloud && !backend?.canChange ? <SettingsValueRow icon="cancel" label="Can't publish" value="Only the person who started this session can share its files." tone="bad" /> : null}
 			</SettingsSection>
 			{privateLinks ? (
-				<SettingsSection title="Access">
-					<SettingsPickerRow icon="access" label="Who can open it" options={ACCESS_OPTIONS} selectedValue={access} onValueChange={(next) => void changeAccess(next)} disabled={busy} />
-				</SettingsSection>
+				<SettingsChoiceSection
+					title="Who can open it"
+					label="Who can open it"
+					options={ACCESS_OPTIONS}
+					selectedValue={access}
+					onValueChange={(next) => { if (!busy) void changeAccess(next); }}
+					testID="artifact-share-access"
+				/>
 			) : null}
 			{publishing ? (
 				<SettingsSection>

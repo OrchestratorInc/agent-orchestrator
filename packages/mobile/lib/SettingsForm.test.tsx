@@ -213,4 +213,13 @@ describe("the iOS settings form", () => {
 		rows[1].props.onPress();
 		expect(onValueChange).toHaveBeenCalledWith("ayu");
 	});
+
+	it("heads a choice section with its title", () => {
+		const root = render(
+			<SettingsChoiceSection label="Who can open it" title="Who can open it" options={[{ value: "a", label: "A" }]} selectedValue="a" onValueChange={vi.fn()} />,
+		);
+		expect(root.findAll((node) => node.props.children === "Who can open it")).not.toHaveLength(0);
+		const untitled = render(<SettingsChoiceSection label="Who can open it" options={[{ value: "a", label: "A" }]} selectedValue="a" onValueChange={vi.fn()} />);
+		expect(untitled.findAll((node) => node.props.children === "Who can open it")).toHaveLength(0);
+	});
 });

@@ -378,10 +378,10 @@ export function SettingsPickerRow<T extends string>({ icon, label, options, sele
  * of our own rather than an inline Picker: its checkmark is the system accent
  * and follows neither the picker's tint nor the section's, so it stayed blue.
  */
-export function SettingsChoiceSection<T extends string>({ options, selectedValue, onValueChange, footer, testID }: SettingsChoiceSectionProps<T>) {
+export function SettingsChoiceSection<T extends string>({ title, options, selectedValue, onValueChange, footer, testID }: SettingsChoiceSectionProps<T>) {
 	const t = useTheme();
 	return (
-		<SettingsSection footer={footer} testID={testID}>
+		<SettingsSection title={title} footer={footer} testID={testID}>
 			{options.map((option) => {
 				const selected = option.value === selectedValue;
 				return (
