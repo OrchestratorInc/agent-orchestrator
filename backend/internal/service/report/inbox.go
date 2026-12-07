@@ -224,12 +224,17 @@ func (b BotInbox) Workers(ctx context.Context, recipient domain.ReportRecipient)
 	return recs, true, nil
 }
 
-// RecipientFor is the bot of a bot home session.
-func (BotInbox) RecipientFor(session domain.SessionRecord) (domain.ReportRecipient, bool) {
+// RecipientFor is the bot of a bot home session. A bot being deleted has
+// none, so a message to its home does not take reports that should wait.
+func (b BotInbox) RecipientFor(session domain.SessionRecord) (domain.ReportRecipient, bool) {
 	if session.Kind != domain.KindBot || session.BotID == "" {
 		return "", false
 	}
-	return domain.BotReportRecipient(session.BotID), true
+	recipient := domain.BotReportRecipient(session.BotID)
+	if b.deleting(recipient) {
+		return "", false
+	}
+	return recipient, true
 }
 
 func (b BotInbox) deleting(recipient domain.ReportRecipient) bool {

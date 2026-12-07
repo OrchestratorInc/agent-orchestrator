@@ -354,3 +354,17 @@ func TestBotInboxEndsAHomeRestoredWhileItsBotWasDeleted(t *testing.T) {
 		})
 	}
 }
+
+// A message to the home of a bot being deleted carries no reports: they wait
+// like the coordinator's own delivery does.
+func TestBotHomePiggybackWaitsWhileTheBotIsDeleted(t *testing.T) {
+	deleting := true
+	inbox := BotInbox{Deleting: func(domain.BotID) bool { return deleting }}
+	if r, ok := inbox.RecipientFor(botHome()); ok {
+		t.Fatalf("recipient = %q while the bot is being deleted, want none", r)
+	}
+	deleting = false
+	if r, ok := inbox.RecipientFor(botHome()); !ok || r != domain.BotReportRecipient("b") {
+		t.Fatalf("recipient = %q, %v; want the bot", r, ok)
+	}
+}
