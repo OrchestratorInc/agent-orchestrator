@@ -3634,6 +3634,18 @@ describe("ChatWorkspace timeline", () => {
 		expect(openShell).toHaveBeenCalledOnce();
 	});
 
+	it("keeps the stopped notice when the chat box is hidden", async () => {
+		const user = userEvent.setup();
+		const resume = vi.fn();
+		render(<ChatWorkspace snapshot={{ ...chatFixtureSettled, controller: { state: "stopped" } }} onResumeAgent={resume} hideComposer />);
+
+		// A bot's setup hides the chat box; the notice and its Resume stay reachable.
+		expect(screen.getByRole("alert")).toHaveTextContent("The agent controller stopped");
+		expect(screen.getByRole("alert").closest(".chat-composer-band-tray")).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Resume agent" }));
+		expect(resume).toHaveBeenCalledOnce();
+	});
+
 	// #7759: the controller died mid-turn, so the durable turn is still "running" — but
 	// the stopped banner owns that state. The live row with its spinner and elapsed
 	// timer must go, or it would keep counting for hours next to a stopped controller.

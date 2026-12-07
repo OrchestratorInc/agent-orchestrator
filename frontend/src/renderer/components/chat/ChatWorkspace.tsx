@@ -2477,7 +2477,8 @@ function ChatWorkspaceContent({
 		transitioning: controllerTransitioning || agentResuming,
 		automaticWakePending: suppressStopped,
 		reconnecting: startupReconnecting,
-		onResume: newWorkDisabled ? undefined : onResumeAgent,
+		// A hidden notice must not keep re-checking: that would resume an archived chat unasked.
+		onResume: newWorkDisabled || resumeHidden ? undefined : onResumeAgent,
 		resuming: resumingAgent,
 		resumeError: resumeError,
 		resumeOpenElsewhere: resumeOpenElsewhere,
@@ -2503,6 +2504,10 @@ function ChatWorkspaceContent({
 		() => (chatLogin.band ? <ChatLoginBand {...chatLogin.band} /> : controllerBand),
 		[chatLogin.band, controllerBand],
 	);
+	// Where there is no chat box to hang it on, the same band stands as its own card.
+	const standaloneBand = composerTrayBand
+		? <div className="rounded-[var(--radius-chat-composer)] border border-border bg-surface">{composerTrayBand}</div>
+		: null;
 
 	return (
  <FileAnnotationContext.Provider value={fileReferenceDelivery === "text" && !fileAnnotationResolver ? undefined : { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration, resolver: fileAnnotationResolver }}>
@@ -2745,6 +2750,8 @@ function ChatWorkspaceContent({
 						    prompts stand in a stack above it. The top padding is that stack's
 						    room, measured with the prompts shown so it holds while they come and
 						    go, and so the composer sits where the centered group used to put it. */}
+						{/* A hidden chat box (a bot's setup) still shows what blocks the chat. */}
+						{hideComposer && standaloneBand ? <div className="shrink-0 px-4 pb-3"><div className="mx-auto w-full max-w-3xl">{standaloneBand}</div></div> : null}
 						<div
 							ref={composerDockRef}
 							hidden={hideComposer}
@@ -2816,8 +2823,8 @@ function ChatWorkspaceContent({
 										<ImportedAgentBlocked agent={session.provider} block={importBlock} />
 									) : session?.mode === "tui" && session.needsResume ? (
 										<>
-											{/* No chat box to hang it on: the notice stands on its own. */}
-											{controllerBand ? <div className="rounded-[var(--radius-chat-composer)] border border-border bg-surface">{controllerBand}</div> : null}
+											{/* No chat box to hang it on: the band stands on its own. */}
+											{standaloneBand}
 											<p className="py-3 text-sm text-muted-foreground" role="status">{t("sessionImport.terminalArchive")}</p>
 										</>
 									) : <ChatComposer
