@@ -3829,14 +3829,14 @@ ipcMain.handle("theme:set-window-translucent", (_event, enabled: unknown) => {
 	if (process.platform !== "darwin" || typeof enabled !== "boolean") {
 		return { applied: true, requiresRestart: false };
 	}
-	writeWindowTranslucencyPreference(app.getPath("userData"), enabled);
+	const persisted = writeWindowTranslucencyPreference(app.getPath("userData"), enabled);
 	if (!mainWindow || mainWindow.isDestroyed()) {
-		return { applied: !enabled, requiresRestart: enabled };
+		return { applied: !enabled, requiresRestart: enabled && persisted };
 	}
 	windowTranslucent = enabled;
 	syncNativeWindowBackground(true);
-	const requiresRestart = enabled && !mainWindowTransparent;
-	return { applied: !requiresRestart, requiresRestart };
+	const needsTransparentWindow = enabled && !mainWindowTransparent;
+	return { applied: !needsTransparentWindow, requiresRestart: needsTransparentWindow && persisted };
 });
 
 ipcMain.handle("theme:set-interface-v2", (_event, enabled: unknown) => {

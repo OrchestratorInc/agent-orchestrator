@@ -117,15 +117,17 @@ export function readWindowTranslucencyPreference(dir: string): boolean {
 	return true;
 }
 
-export function writeWindowTranslucencyPreference(dir: string, enabled: boolean): void {
+export function writeWindowTranslucencyPreference(dir: string, enabled: boolean): boolean {
 	try {
 		mkdirSync(dir, { recursive: true });
 		const target = path.join(dir, WINDOW_TRANSLUCENCY_FILENAME);
 		const tmp = `${target}.${process.pid}.tmp`;
 		writeFileSync(tmp, JSON.stringify({ enabled }), "utf8");
 		renameSync(tmp, target);
+		return true;
 	} catch (error) {
 		console.warn("AO: failed to persist window translucency preference:", error);
+		return false;
 	}
 }
 

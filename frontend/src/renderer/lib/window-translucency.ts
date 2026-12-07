@@ -50,7 +50,9 @@ export function applyWindowTranslucency(enabled: boolean): void {
 	if (typeof document === "undefined") return;
 	const seq = ++applySeq;
 	if (enabled) {
-		document.documentElement.dataset.windowTranslucent = "true";
+		if (!translucencyRestartRequired) {
+			document.documentElement.dataset.windowTranslucent = "true";
+		}
 	} else {
 		delete document.documentElement.dataset.windowTranslucent;
 		setTranslucencyRestartRequired(false);
@@ -61,7 +63,7 @@ export function applyWindowTranslucency(enabled: boolean): void {
 			if (seq !== applySeq) return;
 			const requiresRestart = Boolean(enabled && result && result.requiresRestart);
 			setTranslucencyRestartRequired(requiresRestart);
-			if (requiresRestart) {
+			if (enabled && result && !result.applied) {
 				delete document.documentElement.dataset.windowTranslucent;
 			}
 		})
