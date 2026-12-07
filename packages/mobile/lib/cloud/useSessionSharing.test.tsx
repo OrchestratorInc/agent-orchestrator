@@ -183,6 +183,36 @@ it("shows the access Cloud last confirmed when every change to a grant is refuse
 	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "standard" });
 });
 
+it("goes back to the access a read confirmed while a change was on its way", async () => {
+	const ann = entry({ grantId: "g1", subject: { kind: "user", email: "ann@x.io", name: "Ann" } });
+	const client = sharingClient({ access: { entries: [ann] } });
+	let refuseA!: (error: Error) => void;
+	let refuseB!: (error: Error) => void;
+	client.updateShareEntry
+		.mockImplementationOnce(() => new Promise((_done, fail) => { refuseA = fail; }))
+		.mockImplementationOnce(() => new Promise((_done, fail) => { refuseB = fail; }));
+	await mount(client);
+	let a!: Promise<void>;
+	act(() => { a = sharing.update(ann, "editor", "standard"); });
+	// Another device makes it Trusted, and a read sees that while the change is on its way.
+	client.state.access = { entries: [{ ...ann, role: "editor", modeCap: "trusted" }] };
+	act(() => sharing.refresh());
+	await flush();
+	let b!: Promise<void>;
+	act(() => { b = sharing.update(sharing.entries[0]!, "viewer", "read-only"); });
+	client.state.access = new Error("offline");
+	await act(async () => {
+		refuseB(new Error("nope"));
+		await expect(b).rejects.toThrow("nope");
+	});
+	await act(async () => {
+		refuseA(new Error("nope"));
+		await expect(a).rejects.toThrow("nope");
+	});
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "trusted" });
+});
+
 it("turns off the links Cloud has now, not only the ones the page showed", async () => {
 	const client = sharingClient({ links: [link({ id: "a" })] });
 	await mount(client);

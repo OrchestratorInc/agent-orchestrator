@@ -119,7 +119,12 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 				if (teamsUnavailable(error)) return null;
 				throw error;
 			});
-			if (read === reads.current.access) setAccess({ data, loading: false });
+			if (read !== reads.current.access) return;
+			// What Cloud says now is what a refused change goes back to, whatever was confirmed before.
+			for (const [id, state] of edits.current) {
+				if (state.pending > 0) state.confirmed = data?.entries.find((other) => other.grantId === id);
+			}
+			setAccess({ data, loading: false });
 		} catch (error) {
 			if (read === reads.current.access) setAccess((current) => ({ data: current.data, error, loading: false }));
 		}
