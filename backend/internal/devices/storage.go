@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -114,36 +115,21 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 	if len(roots) == 0 {
 		return swept
 	}
-	workspaces, err := s.cfg.Workspaces(ctx)
+	targets, err := s.sweepTargets(ctx, roots)
 	if err != nil {
 		s.log.Warn("device storage sweep: list sessions", "err", err)
 		return swept
 	}
-	now := s.cfg.Now()
-	// stale and live hold each worktree as written and as resolved, so a
-	// DerivedData folder recorded either way matches it.
-	var stale, live []string
-	var staleTrees []string
-	for _, ws := range workspaces {
-		if ws.Path == "" || !inside(roots, ws.Path) {
-			continue
-		}
-		if ws.Busy || ws.LastActive.IsZero() || now.Sub(ws.LastActive) < staleBuildsAfter {
-			live = append(live, identities(ws.Path)...)
-			continue
-		}
-		if info, err := os.Stat(ws.Path); err != nil || !info.IsDir() {
-			continue
-		}
-		staleTrees = append(staleTrees, filepath.Clean(ws.Path))
-		stale = append(stale, identities(ws.Path)...)
-	}
-	for _, worktree := range staleTrees {
+	s.emptySweptDir()
+	for _, worktree := range targets.trees {
 		for _, dir := range buildOutputDirs(worktree) {
 			if ctx.Err() != nil {
 				return swept
 			}
 			if !removable(worktree, dir) || tracksFiles(ctx, worktree, dir) {
+				continue
+			}
+			if !s.stillSweepable(ctx, roots, func(t sweepTargets) bool { return slices.Contains(t.trees, worktree) }) {
 				continue
 			}
 			if freed, ok := s.removeDir(dir); ok {
@@ -163,7 +149,10 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 				return swept
 			}
 			dir := filepath.Join(derived, entry.Name())
-			if !derivedDataGone(ctx, dir, roots, stale, live) {
+			if !derivedDataGone(ctx, dir, roots, targets.stale, targets.live) {
+				continue
+			}
+			if !s.stillSweepable(ctx, roots, func(t sweepTargets) bool { return derivedDataGone(ctx, dir, roots, t.stale, t.live) }) {
 				continue
 			}
 			if freed, ok := s.removeDir(dir); ok {
@@ -176,6 +165,55 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 		s.log.Info("device storage sweep", "build_outputs_bytes", swept.BuildOutputs, "derived_data_bytes", swept.DerivedData, "folders", len(swept.Removed))
 	}
 	return swept
+}
+
+// sweepTargets is what one look at the sessions allows the sweep to delete.
+type sweepTargets struct {
+	// trees are the worktrees of sessions untouched for staleBuildsAfter.
+	trees []string
+	// stale and live hold each worktree as written and as resolved, so a
+	// DerivedData folder recorded either way matches it.
+	stale, live []string
+}
+
+// sweepTargets sorts the sessions' worktrees into stale and live.
+func (s *Service) sweepTargets(ctx context.Context, roots []string) (sweepTargets, error) {
+	var targets sweepTargets
+	workspaces, err := s.cfg.Workspaces(ctx)
+	if err != nil {
+		return targets, err
+	}
+	now := s.cfg.Now()
+	for _, ws := range workspaces {
+		if ws.Path == "" || !inside(roots, ws.Path) {
+			continue
+		}
+		if ws.Busy || ws.LastActive.IsZero() || now.Sub(ws.LastActive) < staleBuildsAfter {
+			targets.live = append(targets.live, identities(ws.Path)...)
+			continue
+		}
+		if info, err := os.Stat(ws.Path); err != nil || !info.IsDir() {
+			continue
+		}
+		targets.stale = append(targets.stale, identities(ws.Path)...)
+		targets.trees = append(targets.trees, filepath.Clean(ws.Path))
+	}
+	// Two sessions can share a worktree (an ended orchestrator and the one
+	// that replaced it): one still in use keeps its build outputs.
+	targets.trees = slices.DeleteFunc(targets.trees, func(tree string) bool {
+		ids := identities(tree)
+		return insideAny(targets.live, ids) || insideAny(ids, targets.live)
+	})
+	return targets, nil
+}
+
+// stillSweepable asks the sessions again right before a folder is deleted:
+// the sweep spends a while on git and plist reads, and a session that came
+// back to work in the meantime may be building into it. When the sessions
+// cannot be read, nothing is deleted.
+func (s *Service) stillSweepable(ctx context.Context, roots []string, allowed func(sweepTargets) bool) bool {
+	targets, err := s.sweepTargets(ctx, roots)
+	return err == nil && allowed(targets)
 }
 
 // derivedDataGone reports whether a DerivedData folder was built for a
@@ -202,10 +240,11 @@ func derivedDataGone(ctx context.Context, dir string, roots, stale, live []strin
 }
 
 // worktreeExists reports whether the git worktree holding path is still
-// there: some folder between the managed root and path holds a .git entry.
+// there: path or some folder between it and the managed root holds a .git
+// entry (Xcode records the worktree itself for a Swift package).
 // The workspace file itself may be gone (renamed) while its worktree stays.
 func worktreeExists(roots []string, path string) bool {
-	for dir := filepath.Dir(filepath.Clean(path)); inside(roots, dir); dir = filepath.Dir(dir) {
+	for dir := filepath.Clean(path); inside(roots, dir); dir = filepath.Dir(dir) {
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
 			return true
 		} else if !errors.Is(err, fs.ErrNotExist) {
@@ -236,12 +275,42 @@ func insideAny(roots, paths []string) bool {
 	return false
 }
 
-// removeDir deletes a folder and returns the bytes it held.
+// renameDir moves a folder. A variable for tests.
+var renameDir = os.Rename
+
+// sweptDir is where the sweep moves a folder before deleting it.
+func (s *Service) sweptDir() string { return filepath.Join(s.cfg.DataDir, "devices", "swept") }
+
+// emptySweptDir deletes what an earlier sweep moved aside but failed to
+// delete.
+func (s *Service) emptySweptDir() {
+	if err := os.RemoveAll(s.sweptDir()); err != nil {
+		s.log.Warn("device storage sweep: empty swept folder", "err", err)
+	}
+}
+
+// removeDir deletes a folder and returns the bytes it held. It moves the
+// folder out of its place in one step first, so a build that starts while a
+// large folder is being deleted makes a new one rather than writing into one
+// half gone. A folder on another volume than AO's data is deleted in place.
 func (s *Service) removeDir(dir string) (int64, bool) {
 	size := dirSize(dir)
-	if err := os.RemoveAll(dir); err != nil {
+	target := dir
+	if err := os.MkdirAll(s.sweptDir(), 0o700); err == nil {
+		if aside, err := os.MkdirTemp(s.sweptDir(), "folder-"); err == nil {
+			if err := renameDir(dir, filepath.Join(aside, "x")); err == nil {
+				target = aside
+			} else {
+				_ = os.Remove(aside)
+			}
+		}
+	}
+	if err := os.RemoveAll(target); err != nil {
 		s.log.Warn("device storage sweep: delete", "dir", dir, "err", err)
-		return 0, false
+		// Moved aside, it is out of the build's way; the next sweep deletes it.
+		if target == dir {
+			return 0, false
+		}
 	}
 	return size, true
 }
@@ -321,8 +390,8 @@ func isPlatformProject(dir, platform string) bool {
 // removable reports whether a build folder is a real folder of the worktree's
 // own repository: no symlink on the way to it (one may point anywhere, even
 // at tracked files elsewhere in the worktree that git would not see through
-// the alias), and no nested repository or submodule above it, whose files the
-// worktree's git does not list.
+// the alias), and no nested repository or submodule in it or above it, whose
+// files the worktree's git does not list.
 func removable(worktree, dir string) bool {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
@@ -340,7 +409,7 @@ func removable(worktree, dir string) bool {
 	if err != nil || resolved != filepath.Join(root, rel) {
 		return false
 	}
-	for d := filepath.Dir(dir); strictlyInside(worktree, d); d = filepath.Dir(d) {
+	for d := dir; strictlyInside(worktree, d); d = filepath.Dir(d) {
 		if _, err := os.Lstat(filepath.Join(d, ".git")); !errors.Is(err, fs.ErrNotExist) {
 			return false
 		}

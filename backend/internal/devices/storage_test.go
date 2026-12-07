@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -429,5 +430,162 @@ func TestTheSweepMatchesLiveWorktreesThroughASymlinkedDataDir(t *testing.T) {
 	svc.sweepStorage(context.Background())
 	if !exists(renamed) {
 		t.Fatal("deleted DerivedData of a session in use recorded through a symlinked data dir")
+	}
+}
+
+// A session that comes back to work while the sweep is busy elsewhere keeps
+// its build folders: the sweep asks again right before each deletion.
+func TestTheSweepKeepsFoldersOfASessionThatResumesMidSweep(t *testing.T) {
+	lab := newStorageLab(t)
+	mkdir(t, lab.app("ios", "App.xcworkspace"))
+	derived := lab.derivedFor("Resumed-fff", lab.app("ios", "App.xcworkspace"))
+	svc := lab.service()
+	calls := 0
+	svc.cfg.Workspaces = func(context.Context) ([]WorkspaceInfo, error) {
+		calls++
+		ws := WorkspaceInfo{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}
+		if calls > 1 {
+			ws.Busy = true
+		}
+		return []WorkspaceInfo{ws}, nil
+	}
+	if swept := svc.sweepStorage(context.Background()); len(swept.Removed) != 0 {
+		t.Fatalf("deleted %v from a session that resumed", swept.Removed)
+	}
+	for _, kept := range []string{lab.app("android", "app", "build"), lab.app("ios", "build"), derived} {
+		if !exists(kept) {
+			t.Errorf("deleted %s", kept)
+		}
+	}
+	if calls < 2 {
+		t.Fatalf("listed the sessions %d times, want a fresh look before deleting", calls)
+	}
+}
+
+// A session that stays idle all through the sweep is swept as before, and
+// nothing deleted is left behind in the folder it was moved to.
+func TestTheSweepMovesFoldersAsideAndEmptiesThem(t *testing.T) {
+	lab := newStorageLab(t)
+	mkdir(t, lab.app("ios", "App.xcworkspace"))
+	derived := lab.derivedFor("Idle-ggg", lab.app("ios", "App.xcworkspace"))
+	leftover := filepath.Join(lab.dataDir, "devices", "swept", "folder-old", "x", "obj.o")
+	mkfile(t, leftover, "left by a failed delete")
+	var moved []string
+	prev := renameDir
+	renameDir = func(from, to string) error {
+		moved = append(moved, from)
+		return os.Rename(from, to)
+	}
+	t.Cleanup(func() { renameDir = prev })
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	swept := lab.service().sweepStorage(context.Background())
+	if exists(lab.app("android", "app", "build")) || exists(derived) {
+		t.Fatalf("kept folders of a session idle all through the sweep: %v", swept.Removed)
+	}
+	if !slices.Equal(moved, swept.Removed) {
+		t.Fatalf("moved %v aside, deleted %v: want every folder moved before it is deleted", moved, swept.Removed)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(lab.dataDir, "devices", "swept")); len(entries) != 0 {
+		t.Fatalf("left %d folders in the swept folder", len(entries))
+	}
+}
+
+// A folder that cannot be moved (another volume) is deleted where it is.
+func TestTheSweepDeletesInPlaceWhenAFolderCannotBeMoved(t *testing.T) {
+	lab := newStorageLab(t)
+	prev := renameDir
+	renameDir = func(string, string) error { return &os.LinkError{Op: "rename", Err: errCrossDevice} }
+	t.Cleanup(func() { renameDir = prev })
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	swept := lab.service().sweepStorage(context.Background())
+	if exists(lab.app("android", "app", "build")) || swept.BuildOutputs == 0 {
+		t.Fatalf("kept a build folder it could not move: %+v", swept)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(lab.dataDir, "devices", "swept")); len(entries) != 0 {
+		t.Fatalf("left %d empty folders in the swept folder", len(entries))
+	}
+}
+
+var errCrossDevice = errors.New("cross-device link")
+
+// A folder moved aside but not fully deleted is out of the build's way all
+// the same; the next sweep finishes deleting it.
+func TestTheSweepFinishesAFailedDeleteOnTheNextRun(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root deletes from read-only folders")
+	}
+	lab := newStorageLab(t)
+	locked := lab.app("android", "app", "build", "locked")
+	mkfile(t, filepath.Join(locked, "f"), "f")
+	if err := os.Chmod(locked, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	swept := filepath.Join(lab.dataDir, "devices", "swept")
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(swept, func(path string, d os.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(path, 0o700)
+			}
+			return nil
+		})
+	})
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	first := lab.service().sweepStorage(context.Background())
+	if exists(lab.app("android", "app", "build")) || !slices.Contains(first.Removed, lab.app("android", "app", "build")) {
+		t.Fatalf("build folder not moved out of the worktree: %v", first.Removed)
+	}
+	if entries, _ := os.ReadDir(swept); len(entries) != 1 {
+		t.Fatalf("swept folder holds %d entries, want the one that failed to delete", len(entries))
+	}
+	_ = filepath.WalkDir(swept, func(path string, d os.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	lab.service().sweepStorage(context.Background())
+	if exists(swept) {
+		t.Fatal("next sweep left the folder that failed to delete")
+	}
+}
+
+// An ended session and the live one that replaced it can share a worktree:
+// the live one keeps its build outputs.
+func TestTheSweepKeepsBuildOutputsOfAWorktreeAnotherSessionStillUses(t *testing.T) {
+	lab := newStorageLab(t)
+	lab.spaces = []WorkspaceInfo{
+		{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)},
+		{Path: lab.worktree + string(filepath.Separator), LastActive: storageNow.Add(-100 * time.Hour), Busy: true},
+	}
+	if swept := lab.service().sweepStorage(context.Background()); len(swept.Removed) != 0 {
+		t.Fatalf("deleted %v from a worktree a busy session uses", swept.Removed)
+	}
+}
+
+// Xcode records the worktree itself as the workspace of a Swift package; a
+// worktree no session lists but that is still there keeps its DerivedData.
+func TestTheSweepKeepsDerivedDataRecordedForAWorktreeRoot(t *testing.T) {
+	lab := newStorageLab(t)
+	other := filepath.Join(lab.dataDir, "worktrees", "proj", "s-2")
+	mkfile(t, filepath.Join(other, ".git"), "gitdir: x\n")
+	pkg := lab.derivedFor("Package-hhh", other)
+	lab.service().sweepStorage(context.Background())
+	if !exists(pkg) {
+		t.Fatal("deleted DerivedData of a worktree that still exists")
+	}
+}
+
+// A build folder that is itself a repository is not a build output: its
+// files and history are not the outer worktree's to delete.
+func TestTheSweepLeavesABuildFolderThatIsARepository(t *testing.T) {
+	lab := newStorageLab(t)
+	mkdir(t, lab.app("android", "app", "build", ".git"))
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	swept := lab.service().sweepStorage(context.Background())
+	if !exists(lab.app("android", "app", "build", ".git")) {
+		t.Fatal("deleted a nested repository")
+	}
+	if exists(lab.app("ios", "build")) {
+		t.Fatalf("kept an ordinary build folder: %v", swept.Removed)
 	}
 }
