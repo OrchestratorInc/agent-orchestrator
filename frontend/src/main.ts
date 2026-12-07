@@ -1040,8 +1040,11 @@ function rememberSideLaunchState(state: { appRunId: string; sides: unknown[]; nu
 function armSideStateBackstop(): void {
 	if (sideStateTimer) return;
 	sideStateTimer = setInterval(() => {
-		if (sideLaunchRecovery.status === "ready" || sideCloseController.hasPending()) sideLaunchRecovery.captureCloseInBackground();
+		const pending = sideCloseController.hasPending();
+		if (!pending && (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())) return;
+		if (sideLaunchRecovery.status === "ready" || pending) sideLaunchRecovery.captureCloseInBackground();
 	}, SIDE_STATE_BACKSTOP_MS);
+	sideStateTimer.unref?.();
 }
 
 const sideLaunchRecovery = new SideLaunchRecovery({
@@ -5373,6 +5376,26 @@ app.whenReady().then(async () => {
 	app.on("browser-window-focus", () => recheckSavedSignIn(cloudDataDir()));
 	void refreshGitHubOwners();
 	const authority = new TelemetryPolicyAuthority({ dataDir: desktopDataDir, packagedDefault: app.isPackaged, platform: process.platform });
+	let telemetryRetryTimer: ReturnType<typeof setInterval> | null = null;
+	const syncTelemetryRetryTimer = (view: TelemetryPolicyView) => {
+		const retryable = telemetryPolicyRetryable(view);
+		if (retryable && !telemetryRetryTimer) {
+			telemetryRetryTimer = setInterval(() => {
+				if (!telemetryPolicyRetryable(policyController.snapshot())) {
+					if (telemetryRetryTimer) {
+						clearInterval(telemetryRetryTimer);
+						telemetryRetryTimer = null;
+					}
+					return;
+				}
+				void policyController.retryPendingCleanup();
+			}, 1_000);
+			telemetryRetryTimer.unref();
+		} else if (!retryable && telemetryRetryTimer) {
+			clearInterval(telemetryRetryTimer);
+			telemetryRetryTimer = null;
+		}
+	};
 	const policyController = new DesktopTelemetryController({
 		authority,
 		environmentAllowsEvents: rendererTelemetryEnabled(process.env, app.isPackaged),
@@ -5380,6 +5403,7 @@ app.whenReady().then(async () => {
 		clearTransportCache: () => clearMainSentryCache(app.getPath("userData")),
 		clearRendererQueues: clearRendererTelemetryQueues,
 		broadcast: (view) => {
+			syncTelemetryRetryTimer(view);
 			for (const shellContents of trustedShellWebContents.values()) if (!shellContents.isDestroyed()) shellContents.send(TELEMETRY_POLICY_CHANGED_CHANNEL, view);
 		},
 	});
@@ -5389,7 +5413,7 @@ app.whenReady().then(async () => {
 	// Handled main failures (including any held from before this point) go
 	// through the same consent check as renderer captures.
 	setMainErrorSink((capture) => { policyController.captureMain(capture); });
-	setInterval(() => { if (telemetryPolicyRetryable(policyController.snapshot())) void policyController.retryPendingCleanup(); }, 1_000).unref();
+	syncTelemetryRetryTimer(policyController.snapshot());
 	// Capture install provenance BEFORE relocation. moveToApplicationsFolder()
 	// relaunches from /Applications WITHOUT forwarding our --installed-via arg, and
 	// code past a successful move never runs in this instance, so a post-move-only
