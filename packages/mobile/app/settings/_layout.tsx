@@ -27,6 +27,9 @@ export default function SettingsLayout() {
 			    page renames itself to the agent. */}
 			<Stack.Screen name="cloud/index" options={{ title: "Orchestrator Cloud" }} />
 			<Stack.Screen name="cloud/agent/[agent]" options={{ title: "Coding agent" }} />
+			{/* A team's page renames itself to the team once it loads. */}
+			<Stack.Screen name="cloud/teams/index" options={{ title: "Teams" }} />
+			<Stack.Screen name="cloud/teams/[team]" options={{ title: "Team" }} />
 		</Stack>
 	);
 }

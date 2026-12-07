@@ -1,0 +1,251 @@
+import { createElement, useEffect, type ReactNode } from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CloudShareCandidate, CloudTeam, CloudTeamDetail, CloudTeamMember } from "./types";
+
+// Renders the Teams list and a team's page with React Native's views as host
+// elements and a fake Cloud client, so each control can be pressed and the
+// calls it makes read back.
+
+type AlertButton = { text: string; style?: string; onPress?: () => void };
+
+const fixtures = vi.hoisted(() => ({
+	theme: new Proxy({}, { get: () => "#000000" }),
+	alerts: [] as Array<{ title: string; message: string; buttons: AlertButton[] }>,
+	router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
+	cloud: undefined as unknown as Record<string, unknown>,
+	candidates: [] as CloudShareCandidate[],
+}));
+
+function host(name: string) {
+	return function HostView({ children, ...props }: { children?: ReactNode }) {
+		return createElement(name, props, children);
+	};
+}
+
+vi.mock("react-native", () => ({
+	Platform: { OS: "ios" },
+	View: "View",
+	Text: "Text",
+	TextInput: "TextInput",
+	Pressable: "Pressable",
+	ScrollView: "ScrollView",
+	Alert: { alert: (title: string, message: string, buttons: AlertButton[]) => fixtures.alerts.push({ title, message, buttons }) },
+	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
+}));
+vi.mock("expo-router", () => ({
+	Stack: { Screen: host("StackScreen") },
+	useRouter: () => fixtures.router,
+	useFocusEffect: (effect: () => void) => useEffect(effect, [effect]),
+}));
+vi.mock("../ThemeProvider", () => ({
+	useTheme: () => fixtures.theme,
+	useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme),
+}));
+vi.mock("../useHeaderOverlap", () => ({ useGlassBarInset: () => 0 }));
+vi.mock("../Spinner", () => ({ Spinner: "Spinner" }));
+vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("../ui", () => ({ Button: "Button", EmptyState: "EmptyState" }));
+vi.mock("../haptics", () => ({ haptics: new Proxy({}, { get: () => () => {} }) }));
+vi.mock("../textSelection", () => ({ textSelectionColors: () => ({}) }));
+vi.mock("./CloudProvider", () => ({ useCloud: () => fixtures.cloud }));
+vi.mock("./ShareMenu", () => ({ ShareMenu: "ShareMenu" }));
+vi.mock("./useShareCandidates", () => ({ useShareCandidates: () => ({ candidates: fixtures.candidates, loading: false }) }));
+vi.mock("./shareParts", () => ({
+	makeShareStyles: () => new Proxy({}, { get: () => ({}) }),
+	Section: host("Section"),
+	Card: host("Card"),
+	Row: ({ leading, trailing, ...props }: { leading?: ReactNode; trailing?: ReactNode }) => createElement("Row", props, leading, trailing),
+	OptionRow: host("OptionRow"),
+	NewTeamRow: host("NewTeamRow"),
+	PeopleSearchField: host("PeopleSearchField"),
+	PersonAvatar: host("PersonAvatar"),
+	TeamTile: host("TeamTile"),
+}));
+
+const { TeamScreen } = await import("./TeamScreen");
+const { TeamsScreen } = await import("./TeamsScreen");
+
+const member = (id: string, extra: Partial<CloudTeamMember> = {}): CloudTeamMember => ({
+	id, teamId: "t1", role: "member", invited: false, you: false, workspaceMember: false, addedAt: "2026-12-01T00:00:00Z", ...extra,
+});
+const team = (extra: Partial<CloudTeam> = {}): CloudTeam => ({ id: "t1", name: "Core", memberCount: 3, canManage: true, yourRole: "owner", ...extra });
+
+function detail(extra: Partial<CloudTeamDetail> = {}): CloudTeamDetail {
+	return {
+		team: team(),
+		members: [
+			member("me", { name: "Asha", email: "asha@x.io", role: "owner", you: true, workspaceMember: true }),
+			member("ann", { name: "Ann", email: "ann@x.io" }),
+			member("bo", { email: "bo@x.io", invited: true }),
+		],
+		...extra,
+	};
+}
+
+function fakeClient(start: CloudTeamDetail) {
+	let current = start;
+	return {
+		listTeams: vi.fn(async () => ({ teams: [team({ sharedSessions: 2 }), team({ id: "t2", name: "Design", yourRole: "member", memberCount: 1 })] })),
+		getTeam: vi.fn(async () => current),
+		renameTeam: vi.fn(async (_org: string, _team: string, name: string) => {
+			current = { ...current, team: { ...current.team, name } };
+			return current;
+		}),
+		addTeamMembers: vi.fn(async (_org: string, _team: string, people: Array<{ email: string }>) => {
+			current = { ...current, members: [...(current.members ?? []), ...people.map(({ email }) => member(`new-${email}`, { email, invited: true }))] };
+			return current;
+		}),
+		teamMemberImpact: vi.fn(async () => ({ people: 1, sessions: 2, projects: 0, keeps: [] })),
+		removeTeamMember: vi.fn(async () => undefined),
+		teamImpact: vi.fn(async () => ({ people: 2, sessions: 1, projects: 1, keeps: [] })),
+		deleteTeam: vi.fn(async () => undefined),
+	};
+}
+
+let renderer: ReactTestRenderer | undefined;
+let client: ReturnType<typeof fakeClient>;
+
+async function render(element: ReactNode) {
+	await act(async () => { renderer = create(element as never); });
+	await act(async () => {});
+	return renderer!;
+}
+const byTestId = (id: string) => renderer!.root.find((node: ReactTestInstance) => node.props.testID === id && typeof node.type === "string");
+const allByType = (type: string) => renderer!.root.findAllByType(type as never);
+async function answer(action: string) {
+	const alert = fixtures.alerts.at(-1)!;
+	await act(async () => { alert.buttons.find((button) => button.text === action)!.onPress!(); });
+	await act(async () => {});
+}
+
+beforeEach(() => {
+	fixtures.alerts.length = 0;
+	fixtures.candidates = [];
+	fixtures.router.push.mockReset();
+	fixtures.router.back.mockReset();
+	client = fakeClient(detail());
+	fixtures.cloud = { status: "ready", org: { id: "o1" }, client, me: { user: { email: "asha@x.io" } } };
+});
+afterEach(() => {
+	act(() => renderer?.unmount());
+	renderer = undefined;
+});
+
+describe("TeamsScreen", () => {
+	it("lists the workspace's teams with their size, share count and role, and opens one", async () => {
+		await render(<TeamsScreen />);
+		expect(client.listTeams).toHaveBeenCalledWith("o1");
+		const row = byTestId("teams-row-t1");
+		expect(row.props.accessibilityLabel).toBe("Core, 3 people · 2 sessions shared, Owner");
+		await act(async () => row.props.onPress());
+		expect(fixtures.router.push).toHaveBeenCalledWith({ pathname: "/settings/cloud/teams/[team]", params: { team: "t1" } });
+	});
+
+	it("opens New team for this workspace", async () => {
+		await render(<TeamsScreen />);
+		await act(async () => byTestId("teams-new").props.onPress());
+		expect(fixtures.router.push).toHaveBeenCalledWith({ pathname: "/cloud/new-team", params: { orgId: "o1", request: expect.any(String) } });
+	});
+
+	it("says when there are no teams yet", async () => {
+		client.listTeams.mockResolvedValueOnce({ teams: [] });
+		await render(<TeamsScreen />);
+		expect(byTestId("teams-empty")).toBeTruthy();
+	});
+});
+
+describe("TeamScreen", () => {
+	it("shows the team's people, offering Remove only for someone else who isn't the last owner", async () => {
+		await render(<TeamScreen teamId="t1" />);
+		expect(client.getTeam).toHaveBeenCalledWith("o1", "t1");
+		const titles = allByType("Row").map((row) => row.props.title);
+		expect(titles).toEqual(["Asha (you)", "Ann", "bo@x.io"]);
+		expect(allByType("ShareMenu").map((menu) => menu.props.testID)).toEqual(["team-member-actions-ann", "team-member-actions-bo"]);
+		expect(allByType("Section").map((section) => section.props.title)).toEqual(["Name", "People · 3"]);
+	});
+
+	it("removes someone after saying what they lose", async () => {
+		await render(<TeamScreen teamId="t1" />);
+		await act(async () => byTestId("team-member-actions-ann").props.onSelect("remove"));
+		expect(client.teamMemberImpact).toHaveBeenCalledWith("o1", "t1", "ann");
+		expect(fixtures.alerts.at(-1)).toMatchObject({ title: "Remove Ann from Core?", message: "Ann loses 2 sessions shared with Core." });
+		await answer("Remove");
+		expect(client.removeTeamMember).toHaveBeenCalledWith("o1", "t1", "ann");
+		expect(allByType("Row").map((row) => row.props.title)).toEqual(["Asha (you)", "bo@x.io"]);
+	});
+
+	it("keeps someone when the removal is cancelled", async () => {
+		await render(<TeamScreen teamId="t1" />);
+		await act(async () => byTestId("team-member-actions-ann").props.onSelect("remove"));
+		await answer("Cancel");
+		expect(client.removeTeamMember).not.toHaveBeenCalled();
+		expect(allByType("Row")).toHaveLength(3);
+	});
+
+	it("deletes the team after the impact check, and goes back", async () => {
+		await render(<TeamScreen teamId="t1" />);
+		const button = byTestId("team-delete").findByType("Button" as never);
+		await act(async () => button.props.onPress());
+		expect(client.teamImpact).toHaveBeenCalledWith("o1", "t1");
+		expect(fixtures.alerts.at(-1)).toMatchObject({
+			title: "Delete Core?",
+			message: "2 people lose what was shared with Core: 1 session and 1 project. Anything shared with them another way stays. This can't be undone.",
+		});
+		await answer("Delete team");
+		expect(client.deleteTeam).toHaveBeenCalledWith("o1", "t1");
+		expect(fixtures.router.back).toHaveBeenCalled();
+	});
+
+	it("says so when the impact check fails, and changes nothing", async () => {
+		client.teamImpact.mockRejectedValueOnce(new Error("offline"));
+		await render(<TeamScreen teamId="t1" />);
+		await act(async () => byTestId("team-delete").findByType("Button" as never).props.onPress());
+		expect(fixtures.alerts).toHaveLength(0);
+		expect(client.deleteTeam).not.toHaveBeenCalled();
+		expect(byTestId("team-error").props.children).toBe("Couldn't check what this changes: offline");
+	});
+
+	it("renames the team when editing ends, and puts the name back if Cloud refuses", async () => {
+		await render(<TeamScreen teamId="t1" />);
+		const field = () => byTestId("team-name");
+		await act(async () => field().props.onChangeText("  Platform "));
+		await act(async () => field().props.onEndEditing());
+		await act(async () => {});
+		expect(client.renameTeam).toHaveBeenCalledWith("o1", "t1", "Platform");
+		expect(allByType("StackScreen").at(-1)!.props.options.title).toBe("Platform");
+
+		client.renameTeam.mockRejectedValueOnce(new Error("taken"));
+		await act(async () => field().props.onChangeText("Design"));
+		await act(async () => field().props.onEndEditing());
+		await act(async () => {});
+		expect(allByType("StackScreen").at(-1)!.props.options.title).toBe("Platform");
+		expect(field().props.value).toBe("Design");
+		expect(byTestId("team-error").props.children).toBe("Couldn't save the change: taken");
+	});
+
+	it("adds someone picked from the people field, marking who's already in", async () => {
+		fixtures.candidates = [
+			{ kind: "user", name: "Ann", email: "ann@x.io" },
+			{ kind: "user", name: "Cy", email: "cy@x.io", workspaceMember: true },
+		];
+		await render(<TeamScreen teamId="t1" />);
+		await act(async () => byTestId("team-people-field").props.onChange("a"));
+		const options = allByType("OptionRow");
+		expect(options.map((option) => [option.props.option.title, option.props.option.blocked])).toEqual([["Ann", "listed"], ["Cy", undefined]]);
+		expect(options[0]!.props.listedLabel).toBe("In the team");
+		await act(async () => options[1]!.props.onPress());
+		await act(async () => {});
+		expect(client.addTeamMembers).toHaveBeenCalledWith("o1", "t1", [{ email: "cy@x.io" }]);
+		expect(allByType("Row").map((row) => row.props.title)).toContain("cy@x.io");
+	});
+
+	it("shows a team someone can't manage without the controls", async () => {
+		client.getTeam.mockResolvedValue(detail({ team: team({ canManage: false, yourRole: "member" }) }));
+		await render(<TeamScreen teamId="t1" />);
+		expect(allByType("PeopleSearchField")).toHaveLength(0);
+		expect(allByType("ShareMenu")).toHaveLength(0);
+		expect(allByType("TextInput")).toHaveLength(0);
+		expect(renderer!.root.findAll((node) => node.props.testID === "team-delete")).toHaveLength(0);
+	});
+});

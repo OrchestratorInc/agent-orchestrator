@@ -45,7 +45,9 @@ import type {
 	CloudSharedProject,
 	CloudSharedSessionParticipants,
 	CloudCreateShareGrantsRequest,
+	CloudTeam,
 	CloudTeamDetail,
+	CloudTeamImpact,
 	CloudCreateShareLinkRequest,
 	CloudShareAccess,
 	CloudShareCandidate,
@@ -339,6 +341,28 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** Makes a team the caller owns, with people by email; those Cloud doesn't know join when they sign in. */
 		createTeam: (orgId: string, body: { name: string; members: Array<{ email: string }> }) =>
 			json<CloudTeamDetail>("POST", `${org(orgId)}/teams`, { body }),
+		// ---- Teams: the desktop's Settings › Teams routes.
+		/** The workspace's teams. */
+		listTeams: (orgId: string, signal?: AbortSignal) =>
+			json<{ teams: CloudTeam[] }>("GET", `${org(orgId)}/teams`, { signal }),
+		/** A team, its people and what's shared with it. */
+		getTeam: (orgId: string, teamId: string, signal?: AbortSignal) =>
+			json<CloudTeamDetail>("GET", `${org(orgId)}/teams/${seg(teamId)}`, { signal }),
+		renameTeam: (orgId: string, teamId: string, name: string) =>
+			json<CloudTeamDetail>("PATCH", `${org(orgId)}/teams/${seg(teamId)}`, { body: { name } }),
+		deleteTeam: (orgId: string, teamId: string) =>
+			send("DELETE", `${org(orgId)}/teams/${seg(teamId)}`).then(() => undefined),
+		/** Who loses what if the team is deleted. */
+		teamImpact: (orgId: string, teamId: string, signal?: AbortSignal) =>
+			json<CloudTeamImpact>("GET", `${org(orgId)}/teams/${seg(teamId)}/impact`, { signal }),
+		/** Adds people by email; those Cloud doesn't know join when they sign in. */
+		addTeamMembers: (orgId: string, teamId: string, members: Array<{ email: string }>) =>
+			json<CloudTeamDetail>("POST", `${org(orgId)}/teams/${seg(teamId)}/members`, { body: { members } }),
+		removeTeamMember: (orgId: string, teamId: string, memberId: string) =>
+			send("DELETE", `${org(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}`).then(() => undefined),
+		/** What one person loses if removed. */
+		teamMemberImpact: (orgId: string, teamId: string, memberId: string, signal?: AbortSignal) =>
+			json<CloudTeamImpact>("GET", `${org(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}/impact`, { signal }),
 		updateShareEntry: (orgId: string, projectId: string, grantId: string, body: { role: CloudShareRole; modeCap?: CloudShareModeCap }) =>
 			json<{ entry: CloudShareEntry }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/shares/access/${seg(grantId)}`, { body }),
 		/** Stops a grant of any kind: a link redemption, a person, an email or a team. */

@@ -768,16 +768,52 @@ export type CloudShareCandidate = {
 	workspaceMember?: boolean;
 };
 
-/** A workspace team, as Cloud answers for one just made. */
+/** A named group of people in a workspace that sessions and projects are shared with. */
 export type CloudTeam = {
 	id: string;
 	name: string;
 	/** Everyone in the team, invited emails included. */
 	memberCount: number;
+	orgId?: string;
+	/** The caller's role in the team; absent when they aren't in it. */
+	yourRole?: "owner" | "member";
+	/** Owners and workspace admins can change the team. */
+	canManage?: boolean;
+	sharedSessions?: number;
+	sharedProjects?: number;
+	createdAt?: string;
+	updatedAt?: string;
 };
 
-/** A team and, unused here, its members and shares. */
-export type CloudTeamDetail = { team: CloudTeam };
+export type CloudTeamMember = {
+	id: string;
+	teamId: string;
+	/** Set once the workspace knows who this is. */
+	userId?: string;
+	/** Absent for people outside the caller's workspace. */
+	email?: string;
+	/** Absent until the person is known to the workspace. */
+	name?: string;
+	role: "owner" | "member";
+	/** Added by email and hasn't opened Orchestrator since. */
+	invited: boolean;
+	you: boolean;
+	/** Already in the team's workspace, so shares can't change what they can do. */
+	workspaceMember: boolean;
+	addedAt: string;
+};
+
+/** A team with its people and, unused here, what's shared with it. */
+export type CloudTeamDetail = { team: CloudTeam; members?: CloudTeamMember[]; shares?: CloudShareEntry[] };
+
+/** What removing someone or deleting a team takes away. */
+export type CloudTeamImpact = {
+	people: number;
+	sessions: number;
+	projects: number;
+	/** What a removed person still reaches another way. */
+	keeps: string[];
+};
 
 export type CloudCreateShareGrantsRequest = {
 	sessionId?: string;
