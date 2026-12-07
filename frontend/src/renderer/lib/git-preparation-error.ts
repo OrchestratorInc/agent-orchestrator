@@ -28,10 +28,15 @@ export function toolOutput(error: string): string {
 	return output === "" ? text : output;
 }
 
-/** Known failures, checked in order against the whole error. */
-const KNOWN_FAILURES: { test: RegExp; message: string }[] = [
+/**
+ * Known failures of creating the GitHub repository (gh repo create and the
+ * first push), checked in order against what gh or git printed. Only that
+ * step talks to GitHub, and only the tool's output is matched: the full error
+ * also names the folder and the command, which must not decide the cause.
+ */
+const GITHUB_FAILURES: { test: RegExp; message: string }[] = [
 	{
-		test: /executable file not found|command not found|no such file or directory.*\bgh\b|"gh": /i,
+		test: /exec: "gh": executable file not found|\bgh: (?:command )?not found/i,
 		message: "GitHub CLI (gh) is not installed. Install it from cli.github.com, run `gh auth login`, then try again.",
 	},
 	{
@@ -47,7 +52,7 @@ const KNOWN_FAILURES: { test: RegExp; message: string }[] = [
 		message: "GitHub does not accept this repository name. Use only letters, digits, \".\", \"-\" and \"_\" (no spaces or commas), up to 100 characters.",
 	},
 	{
-		test: /HTTP 403|Resource not accessible|permission to create|must have admin rights|forbidden/i,
+		test: /HTTP 403|Resource not accessible|permission to create|must have admin rights/i,
 		message: "Your GitHub account cannot create repositories for this owner. Pick another owner, or ask an owner of that organization for access.",
 	},
 	{
@@ -60,7 +65,9 @@ const KNOWN_FAILURES: { test: RegExp; message: string }[] = [
 export function gitPreparationErrorText(event: { action: string; error?: string | null }): GitPreparationErrorText {
 	const raw = (event.error ?? "").trim();
 	const detail = raw === "" ? undefined : toolOutput(raw);
-	const known = KNOWN_FAILURES.find((failure) => failure.test.test(raw));
+	const known = event.action === "create_remote_repository" && detail
+		? GITHUB_FAILURES.find((failure) => failure.test.test(detail))
+		: undefined;
 	if (known) return { message: known.message, ...(detail ? { detail } : {}) };
 	// The repository exists by now; only the push of the first commit failed.
 	if (event.action === "create_remote_repository" && /^push initial commit:/i.test(raw)) {

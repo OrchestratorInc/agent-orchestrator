@@ -28,6 +28,25 @@ describe("gitPreparationErrorText", () => {
 		expect(text.detail).toBe(toolOutput(error));
 	});
 
+	it.each([
+		["a folder whose path contains a GitHub-sounding word", "git_commit", "create initial commit: git -C /Users/x/forbidden-notes -c user.name=Agent Orchestrator commit --allow-empty -m initial commit: exit status 1: error: unable to write new index file", "Orchestrator could not create the first commit in this folder."],
+		["a commit hook whose tool is missing", "git_commit", "create initial commit: git -C /repo/notes commit --allow-empty -m initial commit: exit status 1: .git/hooks/pre-commit: line 2: eslint: command not found", "Orchestrator could not create the first commit in this folder."],
+		["git itself missing", "git_init", 'initialize repository: git -C /repo/notes init: exec: "git": executable file not found in $PATH', "Orchestrator could not initialize a Git repository in this folder."],
+		["a 403 printed by a step that is not GitHub creation", "set_remote", "set origin remote: git -C /repo/notes remote add origin x: exit status 1: HTTP 403", "Orchestrator could not add the remote to this repository."],
+	])("does not blame GitHub for %s", (_case, action, error, message) => {
+		const text = gitPreparationErrorText({ action, error });
+		expect(text.message).toBe(message);
+		expect(text.detail).toBe(toolOutput(error));
+	});
+
+	it("blames GitHub CLI only when gh itself is missing", () => {
+		const text = gitPreparationErrorText({
+			action: "create_remote_repository",
+			error: 'push initial commit: git -C /repo/notes push -u origin HEAD: exec: "git": executable file not found in $PATH',
+		});
+		expect(text.message).not.toMatch(/GitHub CLI/);
+	});
+
 	it("says the repository exists when only the first push failed", () => {
 		const text = gitPreparationErrorText({
 			action: "create_remote_repository",
