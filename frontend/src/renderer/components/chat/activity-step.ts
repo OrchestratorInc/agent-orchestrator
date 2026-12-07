@@ -78,6 +78,8 @@ export function activityCommandStep(activity: ConversationActivity): CommandStep
  * The step a command activity shows. Codex reports a web search as a command with
  * no command line, only a summary, so that case is read from the summary.
  */
+const CHAINED_OR_WRAPPED_SHELL = /(?:&&|\|\||\n)|^(?:\S*\/)?(?:ba|z|da|k|fi)?sh\s+-[A-Za-z]*c\s+/;
+
 function describeActivityCommandStep(activity: ConversationActivity): CommandStep {
 	const command = ranCommand(activity.detail);
 	if (command) {
@@ -104,22 +106,28 @@ function describeActivityCommandStep(activity: ConversationActivity): CommandSte
 	// is shown as written unless it clearly contains shell chaining or a shell wrapper.
 	const backticked = title.length > 2 && title.startsWith("`") && title.endsWith("`");
 	if (backticked && summary) return describeCommandStep(summary);
-	if (title && /(?:&&|\|\||\n)|^(?:\S*\/)?(?:ba|z|da|k|fi)?sh\s+-[A-Za-z]*c\s+/.test(title)) {
+	if (title && CHAINED_OR_WRAPPED_SHELL.test(title)) {
 		return describeCommandStep(unwrapShellCommand(title));
 	}
 	return title && !NAMELESS_TITLE.test(title) ? { done: title, live: title, icon: "run" } : GENERIC_STEP;
 }
 
 /**
- * The command from a backticked summary when a provider sent no `detail.command`
- * (e.g. Claude Code). Expanded rows use this so the full `$` command stays reachable.
+ * The shell command recovered from `activity.summary` when a provider sent no
+ * `detail.command` (a backticked command title, or a raw chained/wrapped shell line).
+ * Expanded rows use this so the full `$` command stays reachable.
  */
-export function backtickedSummaryCommand(activity: ConversationActivity): string | undefined {
+export function summaryShellCommand(activity: ConversationActivity): string | undefined {
 	if (activity.activityKind !== "command" || ranCommand(activity.detail)) return undefined;
 	const title = activity.summary.trim();
-	if (title.length <= 2 || !title.startsWith("`") || !title.endsWith("`")) return undefined;
-	const summary = title.replace(/^`+|`+$/g, "").trim();
-	return summary ? unwrapShellCommand(summary) : undefined;
+	if (title.length > 2 && title.startsWith("`") && title.endsWith("`")) {
+		const summary = title.replace(/^`+|`+$/g, "").trim();
+		return summary ? unwrapShellCommand(summary) : undefined;
+	}
+	if (title && CHAINED_OR_WRAPPED_SHELL.test(title)) {
+		return unwrapShellCommand(title);
+	}
+	return undefined;
 }
 
 /**
@@ -435,7 +443,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * claims something that did not happen.
  */
 export function pastTenseHoldsOnFailure(step: Pick<CommandStep, "done">): boolean {
-	return /^(?:Ran|Read|Viewed|Checked(?! out)|Listed|Searched|Found|Fetched|Waited|Type-checked|Called|Used|Asked)\b/.test(step.done);
+	return /^(?:Ran|Read|Viewed|Checked(?! out)|Listed|Searched|Found|Fetched|Waited|Type-checked|Called|Used|Asked|Queried|Inspected)\b/.test(step.done);
 }
 
 /** Name one shell command line. Anything unrecognized becomes "Ran <program>". */
@@ -1323,7 +1331,7 @@ function terraformStep(args: string[]): CommandStep {
 }
 
 function pythonPkgStep(binary: string, args: string[]): CommandStep {
-	const values = positionals(args);
+	const values = positionals(args, UV_RUN_VALUE_FLAGS);
 	const sub = values[0];
 	if (sub === "install" || sub === "add" || sub === "sync") {
 		const packages = sub === "sync" ? [] : values.slice(1).filter((word) => !word.startsWith("."));
@@ -1331,7 +1339,26 @@ function pythonPkgStep(binary: string, args: string[]): CommandStep {
 	}
 	if ((binary === "uv" || binary === "poetry") && sub === "run" && values[1]) {
 		const tool = values[1];
-		const rest = args.slice(args.indexOf(tool) + 1);
+		let toolIndex = -1;
+		let seenRun = false;
+		for (let i = 0; i < args.length; i += 1) {
+			const arg = args[i]!;
+			if (arg === "--") {
+				toolIndex = i + 1;
+				break;
+			}
+			if (arg.startsWith("-")) {
+				if (UV_RUN_VALUE_FLAGS.has(arg)) i += 1;
+				continue;
+			}
+			if (!seenRun) {
+				seenRun = true;
+				continue;
+			}
+			toolIndex = i;
+			break;
+		}
+		const rest = toolIndex >= 0 ? args.slice(toolIndex + 1) : [];
 		if (INTERPRETERS.has(binaryName(tool))) return interpreterStep(binaryName(tool), rest);
 		return toolStep(binaryName(tool), rest) ?? fallbackStep(binaryName(tool));
 	}
@@ -2158,6 +2185,7 @@ const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-creat
 const AO_BROWSER_OBSERVERS = new Set(["console", "errors", "snapshot", "screenshot", "get", "eval", "text", "find", "wait"]);
 const DATABASE_CLIS = new Set(["psql", "sqlite3", "mysql", "mariadb", "redis-cli", "mongosh"]);
 const KUBECTL_VALUE_FLAGS = new Set(["-n", "--namespace", "-c", "--container", "-f", "--filename", "-l", "--selector", "-o", "--output", "--context", "--kubeconfig"]);
+const UV_RUN_VALUE_FLAGS = new Set(["--with", "-w", "--python", "-p", "--directory", "-C", "--project", "--group", "--extra", "--env-file", "-r", "--requirement"]);
 const GH_VALUE_FLAGS = new Set(["-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-L", "--limit", "-s", "--state", "-A", "--author", "-B", "--base", "-H", "--head", "-b", "--body", "--title", "-l", "--label", "-X", "--method", "-f", "--raw-field", "-F", "--field", "--input"]);
 const PACKAGE_MANAGER_VALUE_FLAGS = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "--cwd"]);
 const INTERPRETER_VALUE_FLAGS = new Set(["-r", "--require", "--import", "--loader", "-W", "-X"]);

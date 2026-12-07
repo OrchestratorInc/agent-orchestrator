@@ -115,6 +115,15 @@ describe("step rows and their threads", () => {
 		expect(cmd.container.querySelector("[data-command-line]")).toHaveTextContent(chained);
 		cmd.unmount();
 
+		// A chained shell summary with no detail.command stays expandable onto the full command.
+		const bareChained = render(<ActivityRow activity={activity({ summary: chained, detail: {} })} />);
+		const bareToggle = bareChained.container.querySelector(".activity-row-toggle")!;
+		expect(bareToggle).toHaveTextContent("Fetched updates");
+		expect(bareToggle).not.toBeDisabled();
+		fireEvent.click(bareToggle);
+		expect(bareChained.container.querySelector("[data-command-line]")).toHaveTextContent(chained);
+		bareChained.unmount();
+
 		const rawQuery = 'site:docs.github.com "if: ${{ !cancelled() }}" OR "always()"';
 		const search = render(<ActivityRow activity={activity({ summary: `Searched the web for ${rawQuery}` })} />);
 		const searchToggle = search.container.querySelector(".activity-row-toggle")!;

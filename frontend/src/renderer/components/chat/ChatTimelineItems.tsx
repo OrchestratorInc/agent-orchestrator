@@ -178,7 +178,7 @@ import {
 	commandBinaryLabel,
 	isNonzeroCommandExit,
 } from "./activity-command";
-import { activityCommandStep, activityToolStep, backtickedSummaryCommand, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, type CommandStep, type StepIcon } from "./activity-step";
+import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
 import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
@@ -2157,7 +2157,11 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 				{/* Keyed by kind (and by step text during startup), so a new kind or
 				    startup stage fades in cleanly while the live mark stays mounted. */}
 				{label && labelKind ? (
-					<span key={labelKind === "startup" ? `startup:${label}` : labelKind} className={cn(labelEntrance && "chat-live-label", "min-w-0 truncate")} data-testid="live-working-task">
+					<span
+						key={labelKind === "startup" ? `startup:${label}` : labelKind}
+						className={cn(labelEntrance && "chat-live-label", hasStructuredTarget ? "flex min-w-0 items-center" : "min-w-0 truncate")}
+						data-testid="live-working-task"
+					>
 						{reconnect && !startupLabel ? (
 							<span className={LIVE_RECONNECT_CHIP}>
 								<span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
@@ -2628,7 +2632,6 @@ function GenericActivityRow({
 			// bordered row's icon sits after 11px of padding (11 + 15 / 2), a compact one at 7px.
 			style={{ "--step-icon-x": compactSummary || notice ? "7px" : "18.5px" } as CSSProperties}
 		>
-			<div className="contents">
 			<Pressable
 				onClick={() => toggle(!open)}
 				disabled={!hasBody}
@@ -2748,7 +2751,6 @@ function GenericActivityRow({
 					/>
 				) : null}
 			</Pressable>
-			</div>
 
 			<AnimatePresence initial={false}>
 				{open && hasBody ? (
@@ -2818,7 +2820,7 @@ function genericActivityHasBody(activity: ConversationActivity): boolean {
  * command line in the detail. Prose titles never yield one.
  */
 function summaryCommand(activity: ConversationActivity): string | undefined {
-	return backtickedSummaryCommand(activity);
+	return summaryShellCommand(activity);
 }
 
 /** What a step's row opens onto: the command and its output, a patch, or a file list. */
@@ -4186,7 +4188,8 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 				{activity.summary ? (() => {
 					const raw = activity.summary.trim();
 					const longOrChained = raw.length > 48 || /(?:&&|\|\||\||\n)/.test(raw);
-					const summarized = longOrChained && detail?.command ? describeCommandStep(detail.command) : undefined;
+					const cmd = longOrChained ? (ranCommand(detail) ?? raw) : undefined;
+					const summarized = cmd ? describeCommandStep(cmd) : undefined;
 					const shown = summarized
 						? [summarized.done, summarized.site, summarized.target].filter(Boolean).join(" ")
 						: shortenPaths(activity.summary);

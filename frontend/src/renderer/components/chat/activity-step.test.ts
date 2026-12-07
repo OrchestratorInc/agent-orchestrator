@@ -278,6 +278,10 @@ describe("describeCommandStep", () => {
 		expect(describeCommandStep("gh release view v0.15.10")).toMatchObject({ done: "Viewed release", target: "v0.15.10", icon: "release" });
 		expect(done("kubectl get pods -n prod")).toBe("Inspected cluster pods");
 		expect(done("terraform plan")).toBe("Planned infrastructure");
+		expect(done("uv run --with pytest pytest tests/")).toBe("Ran tests");
+		expect(done("uv run --with ruff ruff format")).toBe("Formatted files");
+		expect(pastTenseHoldsOnFailure({ done: "Queried database" })).toBe(true);
+		expect(pastTenseHoldsOnFailure({ done: "Inspected cluster" })).toBe(true);
 		expect(done("node -e 'console.log(1)'")).toBe("Ran node");
 		// `-` is stdin, usually a heredoc, not a script named "-".
 		expect(done("python3 - <<'PY'\nprint(1)\nPY")).toBe("Ran python3");
