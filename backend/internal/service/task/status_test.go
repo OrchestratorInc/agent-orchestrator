@@ -689,3 +689,14 @@ func TestLatestSkipsAReportTurnBeforeItsAcknowledgement(t *testing.T) {
 	}
 	want(t, st, StateRunning, "has not reached")
 }
+
+func TestLatestCountsAPersonMessageMergedIntoAReportTurn(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.turn("orch", "R", domain.TurnStateRunning, 2, reportBatch())
+	f.turn("orch", "Q", domain.TurnStateCompleted, 3, personMessage(), promotedTo("R"))
+	st := read(t, f, nil, "orch", TurnLatest)
+	if st.TurnID != "R" || st.State != StateRunning {
+		t.Fatalf("latest = %s/%s, want R running", st.TurnID, st.State)
+	}
+}

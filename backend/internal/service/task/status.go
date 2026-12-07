@@ -222,12 +222,25 @@ func (s *Service) reportOnlyTurns(ctx context.Context, conv string, turns []doma
 	if err != nil {
 		return nil, err
 	}
+	promoted := map[string]string{}
+	for _, t := range turns {
+		if t.PromotedTo != "" {
+			promoted[t.ID] = t.PromotedTo
+		}
+	}
 	out, other := map[string]bool{}, map[string]bool{}
 	for _, m := range senders {
-		if m.Origin == domain.MessageOriginAutomation && m.SenderSessionID == "" && !m.AuthoredByUser && strings.HasPrefix(m.ClientMessageID, domain.ReportBatchKeyPrefix) {
-			out[m.TurnID] = true
-		} else {
-			other[m.TurnID] = true
+		report := m.Origin == domain.MessageOriginAutomation && m.SenderSessionID == "" && !m.AuthoredByUser && strings.HasPrefix(m.ClientMessageID, domain.ReportBatchKeyPrefix)
+		id := m.TurnID
+		for range 8 {
+			if report {
+				out[id] = true
+			} else {
+				other[id] = true
+			}
+			if id = promoted[id]; id == "" {
+				break
+			}
 		}
 	}
 	for id := range other {
