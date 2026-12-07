@@ -53,6 +53,8 @@
 	"sideChat.closeFailedOpen": "Could not delete this side chat. You can keep using it.",
 	"sideChat.closeCleanupPending": "This side chat is closed, but its agent is still stopping. Cleanup will retry automatically.",
 	"sideChat.closeUnconfirmed": "Could not confirm shutdown. This side chat is temporarily read-only.",
+	"tabDock.toCenter": "Release to open it as a tab",
+	"tabDock.toSidebar": "Release to move it to the sidebar",
 	"tray.awakeActive": "Stay Awake: keeping this Mac awake",
 	"tray.awakeUnknown": "Stay Awake: status unavailable",
 	"report.action": "Report a problem",

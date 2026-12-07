@@ -54,6 +54,8 @@
 	"sideChat.closeFailedOpen": "No se pudo eliminar este chat lateral. Puedes seguir usándolo.",
 	"sideChat.closeCleanupPending": "Este chat lateral está cerrado, pero su agente aún se está deteniendo. La limpieza se reintentará automáticamente.",
 	"sideChat.closeUnconfirmed": "No se pudo confirmar el cierre. Este chat lateral es temporalmente de solo lectura.",
+	"tabDock.toCenter": "Suelta para abrirlo como pestaña",
+	"tabDock.toSidebar": "Suelta para moverlo a la barra lateral",
 	"tray.awakeActive": "Mantener despierto: este Mac se mantiene activo",
 	"tray.awakeUnknown": "Mantener despierto: estado no disponible",
 	"report.action": "Informar de un problema",

@@ -81,7 +81,10 @@ describe("step rows and their threads", () => {
 		const edit = render(<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "Edit a.ts", detail: { protocol: "acp", toolKind: "edit", input: {} } } as Partial<ConversationActivity>)} />);
 		expect(edit.container.querySelector(".icon-file-pen")).not.toBeNull();
 		edit.unmount();
-		const other = render(<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "list_issues", detail: { toolName: "list_issues", server: "linear", arguments: {} } } as Partial<ConversationActivity>)} />);
+		const issueTool = render(<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "list_issues", detail: { toolName: "list_issues", server: "linear", arguments: {} } } as Partial<ConversationActivity>)} />);
+		expect(issueTool.container.querySelector(".icon-circle-dot")).not.toBeNull();
+		issueTool.unmount();
+		const other = render(<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "ping", detail: { toolName: "ping", server: "custom", arguments: {} } } as Partial<ConversationActivity>)} />);
 		expect(other.container.querySelector(".icon-wrench")).not.toBeNull();
 		other.unmount();
 		const question = render(<ActivityRow activity={activity({ activityKind: "mcp_tool", summary: "Where?", detail: { protocol: "acp", toolKind: "other", input: { questions: [{ question: "Where?" }] } } } as Partial<ConversationActivity>)} />);
@@ -99,6 +102,60 @@ describe("step rows and their threads", () => {
 
 		render(<ActivityRow activity={activity({ summary: "rg", detail: { command: "rg TODO src", output: "", exitCode: 1 } })} />);
 		expect(document.querySelector("[data-step-file-chip]")).toBeNull();
+		expect(document.querySelector('[data-step-chip="target"]')).toHaveTextContent("TODO");
+	});
+
+	it("renders clean human labels and compact chips for chained commands and operator-heavy web searches", () => {
+		const chained = `git grep -n 'always()' .github/workflows/ && echo "---" && git status -s && git fetch origin main`;
+		const cmd = render(<ActivityRow activity={activity({ summary: chained, detail: { command: chained, exitCode: 0 } })} />);
+		const cmdToggle = cmd.container.querySelector(".activity-row-toggle")!;
+		expect(cmdToggle).toHaveTextContent("Fetched updates");
+		expect(cmdToggle.textContent).not.toContain("&&");
+		fireEvent.click(cmdToggle);
+		expect(cmd.container.querySelector("[data-command-line]")).toHaveTextContent(chained);
+		cmd.unmount();
+
+		// A chained shell summary with no detail.command stays expandable onto the full command.
+		const bareChained = render(<ActivityRow activity={activity({ summary: chained, detail: {} })} />);
+		const bareToggle = bareChained.container.querySelector(".activity-row-toggle")!;
+		expect(bareToggle).toHaveTextContent("Fetched updates");
+		expect(bareToggle).not.toBeDisabled();
+		fireEvent.click(bareToggle);
+		expect(bareChained.container.querySelector("[data-command-line]")).toHaveTextContent(chained);
+		bareChained.unmount();
+
+		const rawQuery = 'site:docs.github.com "if: ${{ !cancelled() }}" OR "always()"';
+		const search = render(<ActivityRow activity={activity({ summary: `Searched the web for ${rawQuery}` })} />);
+		const searchToggle = search.container.querySelector(".activity-row-toggle")!;
+		expect(searchToggle.querySelector('[data-step-chip="site"]')).toHaveTextContent("docs.github.com");
+		expect(searchToggle.querySelector('[data-step-chip="query"]')).toHaveTextContent("if: ${{ !cancelled() }}, always()");
+		expect(searchToggle.textContent).not.toContain("site:");
+		expect(searchToggle.textContent).not.toContain(" OR ");
+		fireEvent.click(searchToggle);
+		expect(search.container.textContent).toContain(rawQuery);
+		search.unmount();
+
+		// A rawCommand-only row stays expandable onto the unwrapped command.
+		const rawOnly = render(<ActivityRow activity={activity({ summary: "npm", detail: { rawCommand: "bash -lc 'npm test'" } })} />);
+		const rawToggle = rawOnly.container.querySelector(".activity-row-toggle")!;
+		expect(rawToggle).not.toBeDisabled();
+		fireEvent.click(rawToggle);
+		expect(rawOnly.container.querySelector("[data-command-line]")).toHaveTextContent("$ npm test");
+		rawOnly.unmount();
+
+		// Non-command auto-review prose is kept intact rather than parsed as a shell command.
+		const netReview = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "auto_review",
+					summary: "Auto-approved network access to api.production.example.com (low risk)",
+					detail: { status: "approved", host: "api.production.example.com", riskLevel: "low" },
+				})}
+			/>,
+		);
+		expect(netReview.container.querySelector('[data-step-chip="target"]')).toHaveTextContent(
+			"Auto-approved network access to api.production.example.com (low risk)",
+		);
 	});
 
 	it("hangs a run's steps on one thread and an opened step's box under its icon, with no line of its own", () => {
@@ -129,9 +186,9 @@ describe("step rows and their threads", () => {
 		);
 		expect(container.querySelector("[data-activity-rail]")).toBeNull();
 		fireEvent.click(container.querySelector(".activity-row-toggle")!);
-		// Titled with its command, it opens straight onto the Shell card, no $ line again.
+		// Collapsed row shows the human label; opening reveals the $ command line and Shell card.
 		expect(container.querySelector("[data-activity-rail] [data-command-shell]")).not.toBeNull();
-		expect(container.querySelector("[data-command-line]")).toBeNull();
+		expect(container.querySelector("[data-command-line]")).toHaveTextContent("$ npm test");
 		// The row starts that line under its icon (styles.css), marked rather than found by `:has()`.
 		expect(container.querySelector(".activity-row-toggle")).toHaveAttribute("data-step-open");
 	});
@@ -323,6 +380,18 @@ describe("step rows and their threads", () => {
 		expect(reviewTargets).toEqual(["git status", "low risk"]);
 		expect(reviewButton.querySelector("svg.icon-chevron-right")?.getAttribute("class")).toContain("group-hover/run:text-muted-foreground");
 		autoReview.unmount();
+
+		const longAutoReview = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "auto_review",
+					summary: "rg 'ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow' frontend",
+					detail: { decision: "approve", command: "rg 'ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow' frontend" },
+				})}
+			/>,
+		);
+		expect(longAutoReview.container.querySelector("[data-step-chip='target']")?.textContent).toBe("Searched for ActivityRow +3");
+		longAutoReview.unmount();
 
 		const styles = readFileSync(resolve(import.meta.dirname, "../../styles.css"), "utf8");
 		expect(styles).toMatch(/\.activity-summary-label,\s*\.activity-row-label,\s*\.activity-row-target,\s*\.activity-row-icon\s*\{\s*transition:\s*none;/);
