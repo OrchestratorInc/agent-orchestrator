@@ -1074,7 +1074,11 @@ func projectDisplayName(row domain.ProjectRecord) string {
 }
 
 func normalizePath(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
+	// Keep a path that names an existing entry as given, since a folder's name
+	// may start or end with whitespace; trim only one that does not.
+	if _, err := os.Lstat(raw); err != nil || strings.TrimSpace(raw) == "" {
+		raw = strings.TrimSpace(raw)
+	}
 	if raw == "" {
 		return "", apierr.Invalid("PATH_REQUIRED", "Repository path is required", nil)
 	}

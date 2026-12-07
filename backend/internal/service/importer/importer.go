@@ -199,6 +199,9 @@ func (m *Manager) Validate(ctx context.Context, in ImportValidationInput) (Impor
 		NextStep:       ImportNextStepContinue,
 	}
 	info, statErr := os.Stat(path)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return invalidImportResult(importKind, path, "PATH_NOT_FOUND"), nil
+	}
 	if statErr != nil {
 		return invalidImportResult(importKind, path, "INVALID_PATH"), nil //nolint:nilerr // validation failures are reported in-band so the UI can show blocking errors
 	}
@@ -637,7 +640,12 @@ func importGitHubPreparationIncomplete(ctx context.Context, path string) bool {
 }
 
 func normalizeImportPath(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
+	// A folder's name may start or end with whitespace ("test   "), so keep a
+	// path that names an existing entry as given; trim only one that does not,
+	// such as a pasted path with a stray space or newline around it.
+	if _, err := os.Lstat(raw); err != nil || strings.TrimSpace(raw) == "" {
+		raw = strings.TrimSpace(raw)
+	}
 	if raw == "" {
 		return "", errors.New("path is required")
 	}

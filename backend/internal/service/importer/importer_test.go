@@ -158,7 +158,7 @@ func TestValidateProjectImportMissingPathReturnsBlockingError(t *testing.T) {
 	if result.IsValid || result.NextStep != ImportNextStepError {
 		t.Fatalf("result = %#v, want invalid error", result)
 	}
-	wantActions(t, result.BlockingErrors, []string{"INVALID_PATH"})
+	wantActions(t, result.BlockingErrors, []string{"PATH_NOT_FOUND"})
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Validate created missing path: %v", err)
 	}
@@ -1213,5 +1213,43 @@ func TestPrepareGitRejectsInvalidGitHubRepositoryName(t *testing.T) {
 				t.Fatal("gh repo create ran for an invalid repository name")
 			}
 		})
+	}
+}
+
+func TestValidateProjectImportKeepsWhitespaceInFolderName(t *testing.T) {
+	ctx := context.Background()
+	for _, name := range []string{"test   ", "  notes", "tesr,,,,"} {
+		t.Run(name, func(t *testing.T) {
+			folder := filepath.Join(t.TempDir(), name)
+			if err := os.Mkdir(folder, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			svc := New(Deps{Store: newFakeStore()})
+
+			result, err := svc.Validate(ctx, ImportValidationInput{ImportKind: ImportKindProject, Path: folder})
+			if err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			if !result.IsValid || result.NextStep != ImportNextStepPrepareGit {
+				t.Fatalf("result = %#v, want prepare_git", result)
+			}
+			if result.Root.RepoPath != folder {
+				t.Fatalf("repo path = %q, want %q", result.Root.RepoPath, folder)
+			}
+		})
+	}
+}
+
+func TestValidateProjectImportTrimsWhitespaceAroundPastedPath(t *testing.T) {
+	ctx := context.Background()
+	folder := t.TempDir()
+	svc := New(Deps{Store: newFakeStore()})
+
+	result, err := svc.Validate(ctx, ImportValidationInput{ImportKind: ImportKindProject, Path: "  " + folder + "\n"})
+	if err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if !result.IsValid || result.Root.RepoPath != folder {
+		t.Fatalf("result = %#v, want valid %q", result, folder)
 	}
 }
