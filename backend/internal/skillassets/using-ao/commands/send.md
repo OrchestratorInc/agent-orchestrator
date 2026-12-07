@@ -34,7 +34,7 @@ A plain send prints one line with what the daemon knew when it answered:
 
 | Line | What the daemon knows |
 |---|---|
-| `Orchestrator delivered the message to mer-3, and the agent was seen taking it up.` | A terminal agent that reports prompt submission (Claude Code and the agents that use its hooks) was seen starting on this message. |
+| `Orchestrator delivered the message to mer-3, and the agent was seen taking it up.` | A terminal agent that reports prompt submission (Claude Code and the agents that use its hooks) recorded this message's own submission. The session merely going active is not enough, since another turn can explain it. |
 | `Orchestrator started a new turn in mer-3 with the message and handed it to the provider; the agent has not been seen taking it up yet.` | A Chat session started a turn with it. |
 | `Orchestrator queued the message for mer-3; it is delivered when the running turn ends, the session wakes, or its interface switch finishes.` | It waits behind a running Chat turn, a sleeping session, or an interface switch. |
 | `Orchestrator accepted the message for mer-3; delivery to the agent is not confirmed.` | It was written to the agent, or recorded, with no signal that the agent took it up. An older daemon always gives this line. |

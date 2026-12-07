@@ -13006,8 +13006,10 @@ func TestSend_ConfirmsAndNudgesUntilActive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	if state != ports.MessageDeliverySeenActive {
-		t.Fatalf("delivery state = %q, want seen_active once the session went active", state)
+	// The session went active, but no marker ties that turn to this message: a
+	// concurrent send could have started it. Activity alone is not uptake.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted when only activity was seen", state)
 	}
 	if len(msg.msgs) != 2 {
 		t.Fatalf("Send calls = %d, want 2 (initial + one nudge)", len(msg.msgs))
@@ -13117,6 +13119,57 @@ func TestSend_ActiveBeforeTheWriteIsNotSeenActive(t *testing.T) {
 
 			state, err := m.SendWithDeliveryState(context.Background(), "s1", "also update the changelog", nil,
 				ports.MessageDeliveryOptions{AuthoredByUser: true})
+			if err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if state != tc.want {
+				t.Fatalf("delivery state = %q, want %q", state, tc.want)
+			}
+		})
+	}
+}
+
+func TestSend_ActivityFromAnotherSendIsNotSeenActive(t *testing.T) {
+	// The session is idle when this send reads it. While this message is
+	// written, another send's turn starts, so the session reads active. That
+	// activity belongs to the other message; only this delivery's own durable
+	// marker may report this message as taken up.
+	for _, tc := range []struct {
+		name        string
+		ownMarker   bool
+		senderOther bool
+		want        ports.MessageDeliveryState
+	}{
+		{"another send's turn, no marker for this one", false, false, ports.MessageDeliveryAccepted},
+		{"another session's send, no marker kind at all", false, true, ports.MessageDeliveryAccepted},
+		{"this delivery's own marker recorded", true, false, ports.MessageDeliverySeenActive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			base := time.Now().Add(-time.Hour)
+			st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: "claude-code",
+				Activity: domain.Activity{State: domain.ActivityIdle},
+				Metadata: domain.SessionMetadata{LatestUserPromptAt: base}})
+			msg := &fakeMessenger{onSend: func(id domain.SessionID, message string) {
+				if message == "" {
+					return
+				}
+				rec := st.sessions[id]
+				rec.Activity.State = domain.ActivityActive // the other send's turn
+				if tc.ownMarker {
+					// This prompt's own submission, recorded after the delivery instant.
+					rec.Metadata.LatestUserPromptAt = time.Now().Add(time.Hour)
+					rec.UpdatedAt = rec.Metadata.LatestUserPromptAt
+				}
+				st.sessions[id] = rec
+			}}
+			m := newSendTestManager(t, signalingAgent{}, msg, st)
+
+			options := ports.MessageDeliveryOptions{AuthoredByUser: true}
+			if tc.senderOther {
+				options = ports.MessageDeliveryOptions{SenderSessionID: "orchestrator-1"}
+			}
+			state, err := m.SendWithDeliveryState(context.Background(), "s1", "also update the changelog", nil, options)
 			if err != nil {
 				t.Fatalf("Send: %v", err)
 			}

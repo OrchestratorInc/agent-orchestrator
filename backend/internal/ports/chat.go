@@ -551,8 +551,11 @@ type MessageDeliveryState string
 
 const (
 	// MessageDeliverySeenActive: a terminal agent was seen taking up this
-	// message, from its prompt-submit signal or this delivery's own durable
-	// acceptance marker. Only harnesses that report both signals can reach it.
+	// message: confirmation ran and this delivery's own durable acceptance
+	// marker was recorded (the prompt-submit hook for a user prompt, or the
+	// matching coordination checkpoint). Session activity alone never reaches
+	// it, since another turn can explain it. Only harnesses that report both
+	// prompt-submit and blocked signals run confirmation.
 	MessageDeliverySeenActive MessageDeliveryState = "seen_active"
 	// MessageDeliveryDispatched: a Chat session started a new turn with the
 	// message and handed it to the provider. The provider's own turn-started
