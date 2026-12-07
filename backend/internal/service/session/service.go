@@ -2579,68 +2579,63 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 	}
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
 	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
-	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeTUI {
-		sess.LastTerminalTurnError = s.latestTerminalTurnError(ctx, rec.ID)
-	}
 	return sess, nil
 }
 
-// terminalTurnErrorReader is the optional store read behind
-// LastTerminalTurnError.
-type terminalTurnErrorReader interface {
-	LatestTerminalTurnError(ctx context.Context, id domain.SessionID) (string, error)
-}
-
-// latestTerminalTurnError is the error a terminal session's newest turn ended
-// on. Like LastTurnError it only annotates the read model: a failed read
-// leaves it empty.
-func (s *Service) latestTerminalTurnError(ctx context.Context, id domain.SessionID) string {
-	reader, ok := s.store.(terminalTurnErrorReader)
-	if !ok {
-		return ""
-	}
-	turnError, err := reader.LatestTerminalTurnError(ctx, id)
-	if err != nil {
-		if s.logger != nil {
-			s.logger.Warn("latest terminal turn error", "session", id, "err", err)
-		}
-		return ""
-	}
-	return turnError
-}
-
-// failedLatestTurnLister is the optional store read behind LastTurnError.
+// failedLatestTurnLister is the optional store read behind LastTurnError for
+// Chat sessions.
 type failedLatestTurnLister interface {
 	ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error)
 }
 
-// failedLatestTurns maps each session whose latest Chat turn failed to that
-// turn's error. Like the terminal title it only annotates the read model, so a
-// failed read leaves the field empty instead of failing the board.
+// failedLatestTerminalTurnLister is the optional store read behind
+// LastTurnError for Terminal UI sessions.
+type failedLatestTerminalTurnLister interface {
+	ListFailedLatestTerminalTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error)
+}
+
+// failedLatestTurns maps each session whose latest turn failed to that turn's
+// error: a Chat turn from the conversation, a Terminal UI turn from the
+// provider error its stop hook reported. Like the terminal title it only
+// annotates the read model, so a failed read leaves the field empty instead of
+// failing the board. List and get both read it here, so they agree.
 func (s *Service) failedLatestTurns(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]string {
-	ids := make([]domain.SessionID, 0, len(records))
+	var chat, terminal []domain.SessionID
 	for _, rec := range records {
-		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-			ids = append(ids, rec.ID)
+		switch domain.NormalizeSessionMode(rec.Mode) {
+		case domain.SessionModeChat:
+			chat = append(chat, rec.ID)
+		case domain.SessionModeTUI:
+			terminal = append(terminal, rec.ID)
 		}
 	}
-	lister, ok := s.store.(failedLatestTurnLister)
-	if !ok || len(ids) == 0 {
-		return nil
-	}
-	rows, err := lister.ListFailedLatestTurns(ctx, ids)
-	if err != nil {
-		if s.logger != nil {
-			s.logger.Warn("list failed latest turns", "err", err)
+	out := map[domain.SessionID]string{}
+	if lister, ok := s.store.(failedLatestTurnLister); ok && len(chat) > 0 {
+		rows, err := lister.ListFailedLatestTurns(ctx, chat)
+		if err != nil {
+			if s.logger != nil {
+				s.logger.Warn("list failed latest turns", "err", err)
+			}
 		}
-		return nil
-	}
-	for id, message := range rows {
-		if strings.TrimSpace(message) == "" {
-			rows[id] = "the agent's turn failed without an error message"
+		for id, message := range rows {
+			if strings.TrimSpace(message) == "" {
+				message = "the agent's turn failed without an error message"
+			}
+			out[id] = message
 		}
 	}
-	return rows
+	if lister, ok := s.store.(failedLatestTerminalTurnLister); ok && len(terminal) > 0 {
+		rows, err := lister.ListFailedLatestTerminalTurns(ctx, terminal)
+		if err != nil {
+			if s.logger != nil {
+				s.logger.Warn("list failed latest terminal turns", "err", err)
+			}
+		}
+		for id, message := range rows {
+			out[id] = message
+		}
+	}
+	return out
 }
 
 // storedTerminalTitles is cosmetic: a failed read falls back to existing labels

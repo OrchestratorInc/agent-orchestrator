@@ -284,11 +284,11 @@ Hands a task to Orchestrator and reports, through its exit code, whether the age
 ao task start "Fix the failing login test" --wait --json
 ```
 
-Who receives the task depends on who runs the command. When a coding agent runs it (detected from its environment, `AI_AGENT` first), a single worker session takes the task directly, since the agent already did the planning; `--orchestrator` sends it to the project's orchestrator instead. When a person runs it, the orchestrator receives the task, plans it, and starts workers; `--worker` sends it to a single worker. Passing both flags is a usage error. Without `--project`, Orchestrator uses `AO_PROJECT_ID`, then the closest (most specific) registered project that contains the current directory. It exits `2` as a usage error when no project contains it, or when several tie for the closest match.
+By default the project's orchestrator receives the task, plans it, and starts workers. With `--worker`, a single worker session takes the task directly. Without `--project`, Orchestrator uses `AO_PROJECT_ID`, then the closest (most specific) registered project that contains the current directory. It exits `2` as a usage error when no project contains it, or when several tie for the closest match.
 
 | Command | Purpose |
 | --- | --- |
-| `ao task start "<brief>"` | Start the task. Flags: `--project <id>`, `--worker` or `--orchestrator`, `--agent <id>` and `--base <branch>` (worker tasks only), `--wait`, `--until started\|done` (with `--wait`; default `started`), `--timeout <duration>` (default `120s`, or `30m` with `--until done`), `--json`. |
+| `ao task start "<brief>"` | Start the task. Flags: `--project <id>`, `--worker`, `--agent <id>` and `--base <branch>` (worker tasks only), `--wait`, `--until started\|done` (with `--wait`; default `started`), `--timeout <duration>` (default `120s`, or `30m` with `--until done`), `--json`. |
 | `ao task status <task-id>` | Report the task's status once. Supports `--json`. |
 | `ao task wait <task-id>` | Wait until the task has started, failed, or needs you; with `--until done`, until it is done, failed, or needs you. Supports `--until`, `--timeout` and `--json`. |
 

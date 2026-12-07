@@ -647,31 +647,6 @@ func TestSetupStartWorkerReportsTask(t *testing.T) {
 	}
 }
 
-func TestSetupStartFromACodingAgentGoesToOneWorker(t *testing.T) {
-	d := newSetupDaemon(t) // clears the caller env, so set it after
-	t.Setenv(registry.CallerAIAgentEnv, "codex")
-	repo := gitRepo(t, true)
-	registerOnPost(d, repo, "example/calc")
-	d.set("POST /api/v1/orchestrators/delegate", 202, `{"ok":true,"workerId":"calc-1"}`)
-	d.set("GET /api/v1/sessions/calc-1", 200, `{"session":{"id":"calc-1","harness":"codex","mode":"chat","provisionState":"ready","activity":{"state":"active"}}}`)
-	d.set("GET /api/v1/sessions/calc-1/conversation", 200, `{"turns":[{"id":"t1","state":"running"}]}`)
-
-	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", repo, "--start", "fix the calc bug", "--json")
-	if err != nil {
-		t.Fatalf("err = %v\n%s", err, out)
-	}
-	if d.saw("POST /api/v1/orchestrators") {
-		t.Fatal("an agent-run setup sent the task to the orchestrator")
-	}
-	res := decodeSetup(t, out)
-	if res.Task == nil || res.Task.TaskID != "calc-1" {
-		t.Fatalf("task = %+v", res.Task)
-	}
-	if start := stepNamed(t, res, "start"); !strings.Contains(start.Detail, "here codex") || !strings.Contains(start.Detail, "--orchestrator") {
-		t.Fatalf("start step = %+v", start)
-	}
-}
-
 func TestSetupStartWaitingOnUserExits3(t *testing.T) {
 	d := newSetupDaemon(t)
 	repo := gitRepo(t, true)
@@ -715,8 +690,6 @@ func TestSetupUsageErrors(t *testing.T) {
 	setConfigEnv(t)
 	cases := [][]string{
 		{"setup", "--worker"},
-		{"setup", "--orchestrator"},
-		{"setup", "--start", "x", "--worker", "--orchestrator"},
 		{"setup", "--check", "--dry-run"},
 		{"setup", "--check", "--start", "x"},
 		{"setup", "--start", "  "},
@@ -2318,24 +2291,5 @@ func TestSetupStartUnsubmittedTerminalBriefKeepsTheSubmitInstruction(t *testing.
 	if start.Status != setupFixed || !strings.Contains(start.Detail, "do not start it again") ||
 		!strings.Contains(start.Detail, "submit the brief waiting in its terminal") || start.Fix != "ao task wait "+res.Task.TaskID {
 		t.Fatalf("start step = %+v", start)
-	}
-}
-
-// The apply command names the route the preview resolved, so whoever runs it,
-// a person from a plain shell or a coding agent, starts the same session kind.
-func TestSetupApplyCommandKeepsTheResolvedRoute(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		opts setupOptions
-		want string
-	}{
-		{"agent-routed worker", setupOptions{path: "/r", start: "fix it", worker: true, agentRouted: "codex"}, "ao setup --path /r --start 'fix it' --worker"},
-		{"default orchestrator", setupOptions{path: "/r", start: "fix it"}, "ao setup --path /r --start 'fix it' --orchestrator"},
-		{"explicit orchestrator", setupOptions{path: "/r", start: "fix it", orchestrator: true}, "ao setup --path /r --start 'fix it' --orchestrator"},
-		{"no task", setupOptions{path: "/r"}, "ao setup --path /r"},
-	} {
-		if cmd := setupApplyCommand(&setupResult{}, tc.opts); cmd != tc.want {
-			t.Errorf("%s: apply command = %q, want %q", tc.name, cmd, tc.want)
-		}
 	}
 }

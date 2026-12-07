@@ -141,17 +141,43 @@ func (q *Queries) InsertTerminalTurn(ctx context.Context, arg InsertTerminalTurn
 	return err
 }
 
-const latestTerminalTurnError = `-- name: LatestTerminalTurnError :one
-SELECT CAST(COALESCE((SELECT t.turn_error FROM session_terminal_turns AS t WHERE t.session_id = ?1 ORDER BY t.id DESC LIMIT 1), '') AS TEXT) AS turn_error
+const listFailedLatestTerminalTurns = `-- name: ListFailedLatestTerminalTurns :many
+SELECT t.session_id, t.turn_error
+FROM json_each(?1) AS j
+JOIN session_terminal_turns AS t ON t.session_id = CAST(j.value AS TEXT)
+WHERE t.id = (SELECT MAX(n.id) FROM session_terminal_turns AS n WHERE n.session_id = t.session_id)
+  AND t.turn_error <> ''
 `
 
-// The error the session's newest turn ended on, ” when it answered or is
-// still open.
-func (q *Queries) LatestTerminalTurnError(ctx context.Context, sessionID string) (string, error) {
-	row := q.db.QueryRowContext(ctx, latestTerminalTurnError, sessionID)
-	var turn_error string
-	err := row.Scan(&turn_error)
-	return turn_error, err
+type ListFailedLatestTerminalTurnsRow struct {
+	SessionID string
+	TurnError string
+}
+
+// The sessions (a JSON array of ids) whose newest terminal turn ended on a
+// provider error, with that error. A session whose newest turn answered, is
+// still open, or failed without a reported error is left out.
+func (q *Queries) ListFailedLatestTerminalTurns(ctx context.Context, sessionIds interface{}) ([]ListFailedLatestTerminalTurnsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFailedLatestTerminalTurns, sessionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListFailedLatestTerminalTurnsRow{}
+	for rows.Next() {
+		var i ListFailedLatestTerminalTurnsRow
+		if err := rows.Scan(&i.SessionID, &i.TurnError); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTerminalTurns = `-- name: ListTerminalTurns :many

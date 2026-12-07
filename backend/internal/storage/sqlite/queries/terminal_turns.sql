@@ -48,10 +48,15 @@ SET agent_response = '', turn_error = sqlc.arg(turn_error), responded_at = sqlc.
 WHERE session_terminal_turns.id = (SELECT MAX(t.id) FROM session_terminal_turns AS t WHERE t.session_id = sqlc.arg(session_id))
   AND session_terminal_turns.responded_at IS NULL;
 
--- name: LatestTerminalTurnError :one
--- The error the session's newest turn ended on, '' when it answered or is
--- still open.
-SELECT CAST(COALESCE((SELECT t.turn_error FROM session_terminal_turns AS t WHERE t.session_id = sqlc.arg(session_id) ORDER BY t.id DESC LIMIT 1), '') AS TEXT) AS turn_error;
+-- name: ListFailedLatestTerminalTurns :many
+-- The sessions (a JSON array of ids) whose newest terminal turn ended on a
+-- provider error, with that error. A session whose newest turn answered, is
+-- still open, or failed without a reported error is left out.
+SELECT t.session_id, t.turn_error
+FROM json_each(sqlc.arg(session_ids)) AS j
+JOIN session_terminal_turns AS t ON t.session_id = CAST(j.value AS TEXT)
+WHERE t.id = (SELECT MAX(n.id) FROM session_terminal_turns AS n WHERE n.session_id = t.session_id)
+  AND t.turn_error <> '';
 
 -- name: ClearTerminalTurnError :exec
 -- Forgets the error the session's newest turn ended on once a newer turn

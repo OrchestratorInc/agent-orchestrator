@@ -729,6 +729,30 @@ func TestCloudTaskStartAndStatus(t *testing.T) {
 	wantOutput(t, out, `"status": "needs_input"`)
 }
 
+// The Cloud client has no reports or background tasks routes, so a wait until
+// done reads neither, and a finished turn is done with its reply instead of
+// waiting out the timeout on refused reads.
+func TestCloudTaskWaitUntilDoneFinishes(t *testing.T) {
+	f := newCloudFake(t)
+	f.sessions["s1"] = cloudSessionJSON("s1", "p1", "worker", nil)
+	f.events["s1"] = []cloudFakeEvent{
+		{1, "chat.user_message", map[string]any{"turnId": "t1", "text": "go"}, "2026-12-05T09:00:00Z"},
+		{2, "chat.turn_started", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:01Z"},
+		{3, "chat.assistant_delta", map[string]any{"turnId": "t1", "itemId": "a", "text": "All fixed."}, "2026-12-05T09:00:02Z"},
+		{4, "chat.turn_completed", map[string]any{"turnId": "t1"}, "2026-12-05T09:00:03Z"},
+	}
+	out, err := f.run(t, "task", "wait", "s1:t1", "--until", "done", "--json")
+	if err != nil {
+		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
+	}
+	wantOutput(t, out, `"status": "done"`, `"reply": "All fixed."`)
+	for _, req := range f.requests {
+		if strings.Contains(req.path, "reports") || strings.Contains(req.path, "background-tasks") {
+			t.Fatalf("a Cloud wait read %s %s", req.method, req.path)
+		}
+	}
+}
+
 func TestCloudTaskStartUsesTheNewestOrchestrator(t *testing.T) {
 	f := newCloudFake(t)
 	f.sessions["o1"] = cloudSessionJSON("o1", "p1", "orchestrator", map[string]any{"createdAt": "2026-12-05T08:00:00Z"})

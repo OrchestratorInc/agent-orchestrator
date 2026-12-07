@@ -4,19 +4,9 @@ Hand a task to Orchestrator and learn from the exit code whether the agent
 really picked it up. Use it from scripts or from a coding agent outside
 Orchestrator, for example when a user says "send this task to Orchestrator".
 
-Who gets the task depends on who runs the command:
-
-- **A coding agent** (detected from `AI_AGENT` or the tags coding agents set in
-  their shells): one worker session takes it directly. It skips the
-  orchestrator's planning turn, so it is much faster. `start` prints a
-  `route:` line saying so. Pass `--orchestrator` when the task needs planning
-  across several workers.
-- **A person**: the project's orchestrator receives the task, plans it, and
-  starts workers. Pass `--worker` for one focused change, such as a bug fix or
-  failing tests.
-
-`--worker` and `--orchestrator` pick the route either way; passing both is a
-usage error (exit `2`).
+By default the project's orchestrator receives the task, plans it, and starts
+workers. With `--worker`, a single worker session takes it directly; use that
+for a small, one-off change.
 
 If Codex refuses the session's model because the signed-in account cannot use
 it, the task fails with the models the account lists and the exact
@@ -43,8 +33,7 @@ ao task wait <task-id> [--until started|done] [--timeout <duration>] [--json]
 | Flag | Meaning | Default / Required |
 |---|---|---|
 | `-p, --project string` | Project id | `AO_PROJECT_ID`, then the registered project that contains the current directory |
-| `--worker` | Give the task to one worker | On when a coding agent runs it |
-| `--orchestrator` | Give the task to the project's orchestrator | On when a person runs it |
+| `--worker` | Give the task to one worker instead of the orchestrator | Off |
 | `--agent string` | Agent for the worker (worker tasks only) | The project's worker agent |
 | `--base string` | Base branch for the worker (worker tasks only) | The project's default branch |
 | `--wait` | Wait until the task has started, failed, or needs the user | Off |
@@ -277,8 +266,7 @@ that worker with `ao session get <id>`.
 ## Examples
 
 ```bash
-# Send a task and wait until it has started (one worker when a coding agent
-# runs this, the orchestrator when a person does)
+# Send a task to the orchestrator and wait until it has started
 ao task start "Fix the failing login test" --wait --json
 ```
 
@@ -292,11 +280,6 @@ ao task wait my-app-3 --until done --json
 ```bash
 # A small one-off change for a single worker on a specific agent
 ao task start "Bump the lodash version" --worker --agent codex --wait --json
-```
-
-```bash
-# A larger task the orchestrator should plan across several workers
-ao task start "Migrate the API client to the new auth flow" --orchestrator --wait --json
 ```
 
 ```bash

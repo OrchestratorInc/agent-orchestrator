@@ -17,7 +17,7 @@ It runs these steps in order. Each one reports `{step, status, detail, fix}`, wi
 3. **github:** checks that the GitHub CLI is signed in. It never runs `gh auth login`. For a repository with a `github.com` remote, a missing or signed-out `gh` is `needs_human`. Otherwise it is advisory: `skipped`, with its fix in `next_actions`, and setup can still be ready.
 4. **project:** registers `--path` (default: `AO_PROJECT_ID`'s project inside an Orchestrator session, otherwise the git repository around the current directory; a linked worktree resolves to its main repository) with those agents as worker and orchestrator, or reuses its existing registration. On a registered project it fills in a role that has no saved agent, but replaces a saved agent only when you pass an agent flag **and** `--yes`; otherwise it reports `needs_human`. A repository with no remote gets its checked-out branch as the default branch. Setup uses `origin`, or the first remote when there is no `origin`. A branch on another remote is saved remote-qualified, such as `upstream/main`. If that remote's default branch cannot be resolved (never fetched, unreachable), setup uses its `main` or `master` tracking branch if the repository has one. Otherwise it reports `needs_human`, and `next_actions` gives the fix: `git -C <repo> fetch <remote> && git -C <repo> remote set-head <remote> --auto`. If the remote stays unreachable, set the branch on a registered project with `ao project set-config <id> --default-branch <branch>`. It never picks the checked-out branch there, which may be a feature branch.
 5. **first-run:** a registered project makes the desktop app skip its first-run screens.
-6. **start:** only with `--start "<task>"`. Pass the user's own request as the task. When a coding agent runs setup, it goes to one worker, which does the work directly and is much faster; pass `--orchestrator` when the task needs planning across several workers. When a person runs it, it goes to the project's orchestrator; `--worker` sends it to one worker. Setup waits until it has started.
+6. **start:** only with `--start "<task>"`. Pass the user's own request as the task. It goes to the project's orchestrator, or to one worker with `--worker`, and setup waits until it has started.
 7. **verify:** `ready` is true when nothing is left to do.
 
 Exit codes:
@@ -39,7 +39,7 @@ With `--json` the output is `{ready, agent, project, steps, next_actions, task}`
 | `--agent <id>` | Agent to use, from `ao agent ls`. Default: a registered project's saved agents, then the calling agent, then the first ready agent. |
 | `--worker-agent <id>` / `--orchestrator-agent <id>` | Use a different agent for one role. |
 | `--start "<task>"` | Start this task once setup is ready. |
-| `--worker` / `--orchestrator` | With `--start`, pick who gets the task: one worker (the default when a coding agent runs setup) or the project's orchestrator (the default when a person does). |
+| `--worker` | With `--start`, give the task to one worker instead of the orchestrator. |
 | `--yes` | Replace the agents already saved on a registered project with the ones you passed. Without it, setup keeps them and asks. |
 | `--check` | Report what is set up and what is missing. Changes no setup state and starts nothing. It still runs read-only checks, such as the agents' own sign-in status commands and a bounded, non-interactive `git ls-remote` for the default branch, and records the usual CLI usage event. It exits 10 until setup is complete. |
 | `--dry-run` | Show what setup would do. Writes nothing. |

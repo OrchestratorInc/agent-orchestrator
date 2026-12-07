@@ -297,38 +297,48 @@ func TestSessionReadsCarryTheLatestTurnError(t *testing.T) {
 	}
 }
 
-// terminalTurnErrorStore answers the latest terminal turn error per session.
+// terminalTurnErrorStore answers the failed latest terminal turn per session.
 type terminalTurnErrorStore struct {
 	*fakeStore
 	errors map[domain.SessionID]string
 }
 
-func (f terminalTurnErrorStore) LatestTerminalTurnError(_ context.Context, id domain.SessionID) (string, error) {
-	return f.errors[id], nil
+func (f terminalTurnErrorStore) ListFailedLatestTerminalTurns(_ context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error) {
+	out := map[domain.SessionID]string{}
+	for _, id := range ids {
+		if e := f.errors[id]; e != "" {
+			out[id] = e
+		}
+	}
+	return out, nil
 }
 
-// A Terminal UI session's single read carries the error its latest turn ended
-// on; a Chat session never does, and a list leaves it out.
-func TestSessionGetCarriesTheLatestTerminalTurnError(t *testing.T) {
+// A Terminal UI session's failed latest turn reads as lastTurnError, the same
+// in a single get and in a list; a Chat session never takes a terminal row's
+// error.
+func TestSessionReadsCarryTheLatestTerminalTurnError(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Mode: domain.SessionModeTUI, Activity: domain.Activity{State: domain.ActivityIdle}}
 	st.sessions["mer-2"] = domain.SessionRecord{ID: "mer-2", ProjectID: "mer", Mode: domain.SessionModeChat, Activity: domain.Activity{State: domain.ActivityIdle}}
 	svc := &Service{store: terminalTurnErrorStore{fakeStore: st, errors: map[domain.SessionID]string{
 		"mer-1": "model_not_found: no such model", "mer-2": "model_not_found: no such model",
 	}}}
-	if sess, err := svc.Get(context.Background(), "mer-1"); err != nil || sess.LastTerminalTurnError != "model_not_found: no such model" {
-		t.Fatalf("terminal get = %q, %v", sess.LastTerminalTurnError, err)
-	}
-	if sess, err := svc.Get(context.Background(), "mer-2"); err != nil || sess.LastTerminalTurnError != "" {
-		t.Fatalf("chat get = %q, %v; want none", sess.LastTerminalTurnError, err)
+	want := map[domain.SessionID]string{"mer-1": "model_not_found: no such model", "mer-2": ""}
+	for id, w := range want {
+		if sess, err := svc.Get(context.Background(), id); err != nil || sess.LastTurnError != w {
+			t.Fatalf("get %s = %q, %v; want %q", id, sess.LastTurnError, err, w)
+		}
 	}
 	list, err := svc.List(context.Background(), ListFilter{ProjectID: "mer"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(list) != 2 {
+		t.Fatalf("list = %d sessions", len(list))
+	}
 	for _, sess := range list {
-		if sess.LastTerminalTurnError != "" {
-			t.Fatalf("list %s = %q; want none", sess.ID, sess.LastTerminalTurnError)
+		if sess.LastTurnError != want[sess.ID] {
+			t.Fatalf("list %s = %q; want %q", sess.ID, sess.LastTurnError, want[sess.ID])
 		}
 	}
 }

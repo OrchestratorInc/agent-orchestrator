@@ -25,7 +25,6 @@ import (
 	"github.com/spf13/cobra"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 )
@@ -162,11 +161,8 @@ type taskResult struct {
 	// goneWorkers: the orchestrator finished and the only workers not done
 	// can no longer be read (for example deleted sessions); not printed.
 	goneWorkers []string
-	// route is the line `task start` prints when a coding agent's run sent
-	// the task to one worker (not printed in --json).
-	route string
-	sess  *taskSession
-	cause error
+	sess        *taskSession
+	cause       error
 }
 
 // taskWorkerReport is one worker of an orchestrator task in `--until done`
@@ -252,18 +248,14 @@ func (e taskExitError) Error() string { return e.msg }
 func (e taskExitError) Unwrap() error { return e.cause }
 
 type taskStartOptions struct {
-	project      string
-	agent        string
-	base         string
-	worker       bool
-	orchestrator bool
-	// agentRouted: no route flag was given and a coding agent ran the
-	// command, so the task went to one worker (printed, not in --json).
-	agentRouted string
-	wait        bool
-	until       string
-	timeout     time.Duration
-	json        bool
+	project string
+	agent   string
+	base    string
+	worker  bool
+	wait    bool
+	until   string
+	timeout time.Duration
+	json    bool
 }
 
 type taskWaitOptions struct {
@@ -277,10 +269,8 @@ func newTaskCommand(ctx *commandContext) *cobra.Command {
 		Use:   "task",
 		Short: "Start a task and check whether it really started",
 		Long: "Start a task on a project and check whether the agent really picked it up.\n\n" +
-			"Run by a person, the project's orchestrator receives the task, plans it, and starts workers.\n" +
-			"Run by a coding agent (detected from its environment, AI_AGENT first), one worker session\n" +
-			"takes it directly, which skips the orchestrator's planning turn and is much faster.\n" +
-			"--worker and --orchestrator pick the route either way.\n\n" +
+			"By default the project's orchestrator receives the task, plans it, and starts workers.\n" +
+			"With --worker a single worker session takes it directly.\n\n" +
 			"Exit codes: 0 started (running or done) when the command waits; a one-shot read (status, or start\n" +
 			"without --wait) also exits 0 while starting or queued, so check status. 1 failed,\n" +
 			"2 usage error, 3 waiting on the user,\n" +
@@ -316,7 +306,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 	opts := taskStartOptions{timeout: defaultTaskTimeout}
 	cmd := &cobra.Command{
 		Use:   "start <brief>",
-		Short: "Send a task to one worker (coding agents) or the project's orchestrator (people)",
+		Short: "Send a task to the project's orchestrator (or one worker with --worker)",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			brief := strings.TrimSpace(args[0])
@@ -329,11 +319,6 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			if cmd.Flags().Changed("until") && !opts.wait {
 				return usageError{fmt.Errorf("--until applies only with --wait")}
 			}
-			worker, routed, err := taskRoute(opts.worker, opts.orchestrator)
-			if err != nil {
-				return err
-			}
-			opts.worker, opts.agentRouted = worker, routed
 			untilDone, err := parseTaskUntil(cmd, opts.until, &opts.timeout)
 			if err != nil {
 				return err
@@ -376,9 +361,6 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 			if res.sess != nil {
 				agent, model, effort := taskPicks(*res.sess, cfg, opts)
 				res.Agent, res.Model, res.Effort = &agent, &model, &effort
-				if !opts.json && opts.agentRouted != "" {
-					res.route = agentRouteLine(opts.agentRouted)
-				}
 			}
 			if untilDone {
 				return ctx.writeTaskDoneResult(cmd, res, opts.json)
@@ -388,8 +370,7 @@ func newTaskStartCommand(ctx *commandContext) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVarP(&opts.project, "project", "p", "", "Project id (default: AO_PROJECT_ID or the registered project that contains the current directory)")
-	f.BoolVar(&opts.worker, "worker", false, "Start one worker session on the task instead of sending it to the orchestrator (the default when a coding agent runs this)")
-	f.BoolVar(&opts.orchestrator, "orchestrator", false, "Send the task to the project's orchestrator, which plans it and starts workers (the default when a person runs this)")
+	f.BoolVar(&opts.worker, "worker", false, "Start one worker session on the task instead of sending it to the orchestrator ")
 	f.StringVar(&opts.agent, "agent", "", "Agent for the worker (worker tasks only; default: the project's worker agent)")
 	f.StringVar(&opts.base, "base", "", "Base branch for the worker (worker tasks only; default: the project's default branch)")
 	f.BoolVar(&opts.wait, "wait", false, "Wait until the task has started, failed, or needs the user")
@@ -620,7 +601,7 @@ func (c *commandContext) writeTaskResult(cmd *cobra.Command, res taskResult, asJ
 	return taskResultExit(res)
 }
 
-// writeTaskLines prints a task result's status, sessions, route, picks and
+// writeTaskLines prints a task result's status, sessions, picks and
 // fix lines.
 func writeTaskLines(out io.Writer, res taskResult) error {
 	line := fmt.Sprintf("task %s: %s", res.TaskID, res.Status)
@@ -635,11 +616,6 @@ func writeTaskLines(out io.Writer, res taskResult) error {
 	}
 	if len(res.SessionIDs) > 0 {
 		if _, err := fmt.Fprintf(out, "  sessions: %s\n", strings.Join(res.SessionIDs, ", ")); err != nil {
-			return err
-		}
-	}
-	if res.route != "" {
-		if _, err := fmt.Fprintf(out, "  %s\n", res.route); err != nil {
 			return err
 		}
 	}
@@ -688,32 +664,6 @@ func taskResultExit(res taskResult) error {
 		return taskExitError{code: taskExitStillQueued, msg: "task wait interrupted: " + msg}
 	}
 	return nil
-}
-
-// taskRoute decides whether a task goes to one worker. A route flag wins;
-// without one, a coding agent running the command (detected from its
-// environment) gets one worker, which skips the orchestrator's planning turn,
-// and a person gets the orchestrator. routed names the detected agent when
-// that default chose the worker.
-func taskRoute(worker, orchestrator bool) (toWorker bool, routed string, err error) {
-	switch {
-	case worker && orchestrator:
-		return false, "", usageError{errors.New("--worker and --orchestrator cannot be used together")}
-	case worker:
-		return true, "", nil
-	case orchestrator:
-		return false, "", nil
-	}
-	if match, ok := registry.DetectCaller(os.Getenv); ok {
-		return true, string(match.Harness), nil
-	}
-	return false, "", nil
-}
-
-// agentRouteLine tells a coding agent why its task went to one worker and how
-// to have the orchestrator plan it instead.
-func agentRouteLine(agent string) string {
-	return "route: one worker (the default when a coding agent, here " + agent + ", runs this; pass --orchestrator to have the orchestrator plan it)"
 }
 
 func failedTask(id string, sessions []string, reason, fix string) taskResult {
@@ -1164,10 +1114,10 @@ type taskSession struct {
 	IsTerminated   bool      `json:"isTerminated"`
 	ProvisionState string    `json:"provisionState"`
 	ProvisionError string    `json:"provisionError"`
-	// LastTerminalTurnError is the error a terminal session's newest turn
-	// ended on, as the agent reported it ("model_not_found: ..."). An older
-	// daemon does not send it.
-	LastTerminalTurnError string `json:"lastTerminalTurnError"`
+	// LastTurnError is the error the session's newest turn ended on, as the
+	// agent reported it ("model_not_found: ..."). Read here for a terminal
+	// session only; an older daemon does not send it for one.
+	LastTurnError string `json:"lastTurnError"`
 	// Status is the daemon's derived status; "no_signal" marks a terminal
 	// session whose agent has reported no activity since it started.
 	Status   string `json:"status"`
@@ -1314,7 +1264,8 @@ type reportList struct {
 // carries them was shared with other work. An older daemon ignores since and
 // returns them all, which reads the same.
 func (c *commandContext) readReports(ctx context.Context, projectID string, since time.Time) reportList {
-	if projectID == "" {
+	if projectID == "" || c.onCloud() {
+		// The Cloud client has no reports today, so there are none to wait on.
 		return reportList{}
 	}
 	var out struct {
@@ -2974,7 +2925,7 @@ func evaluateTerminalHistory(sess taskSession, hist *taskTerminalHistory, id tas
 		// The agent is back at its prompt and the turn recorded no reply: it
 		// ended on an error (a usage limit, a failed request). The daemon
 		// keeps the error the agent reported for the session's newest turn.
-		if turnError := strings.TrimSpace(sess.LastTerminalTurnError); turnError != "" && hist.newerTurns(idx) == 0 {
+		if turnError := strings.TrimSpace(sess.LastTurnError); turnError != "" && hist.newerTurns(idx) == 0 {
 			return terminalTurnFailed(sess, turnError)
 		}
 		return terminalTurnEndedWithoutReply(sess, "the agent stopped without replying to the task (terminal session); its turn likely ended on an error such as a usage limit or a failed request. It was submitted, so do not start it again")
@@ -3335,6 +3286,10 @@ type taskBackgroundTasks struct {
 // after laterWork (when set: the moment a later turn for other work started
 // running) belongs to that work, not this task.
 func (c *commandContext) liveBackgroundTask(ctx context.Context, session string, laterWork time.Time) (string, bool, error) {
+	if c.onCloud() {
+		// The Cloud client reports no background tasks today.
+		return "", false, nil
+	}
 	var got taskBackgroundTasks
 	if err := c.getJSON(ctx, "sessions/"+url.PathEscape(session)+"/background-tasks", &got); err != nil {
 		// Only a route an older daemon lacks means no background tasks. Any

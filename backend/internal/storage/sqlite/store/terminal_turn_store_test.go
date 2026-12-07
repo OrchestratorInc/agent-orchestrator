@@ -169,11 +169,14 @@ func TestTerminalTurnFailureKeepsTheErrorOfTheNewestTurn(t *testing.T) {
 	at := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
 	latest := func() string {
 		t.Helper()
-		got, err := s.LatestTerminalTurnError(ctx, session.ID)
+		got, err := s.ListFailedLatestTerminalTurns(ctx, []domain.SessionID{session.ID, "no-such-session"})
 		if err != nil {
-			t.Fatalf("latest terminal turn error: %v", err)
+			t.Fatalf("list failed latest terminal turns: %v", err)
 		}
-		return got
+		if _, ok := got["no-such-session"]; ok {
+			t.Fatalf("a session with no turns read an error: %v", got)
+		}
+		return got[session.ID]
 	}
 	request := func(text string) {
 		t.Helper()

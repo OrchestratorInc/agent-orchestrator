@@ -70,14 +70,10 @@ type setupOptions struct {
 	orchestratorAgent string
 	start             string
 	worker            bool
-	orchestrator      bool
-	// agentRouted names the coding agent whose run sent --start to one worker
-	// by default; empty when a flag or a person chose the route.
-	agentRouted string
-	yes         bool
-	check       bool
-	dryRun      bool
-	json        bool
+	yes               bool
+	check             bool
+	dryRun            bool
+	json              bool
 	// target is the repository resolved once per run.
 	target *resolvedTarget
 }
@@ -172,10 +168,8 @@ func newSetupCommand(ctx *commandContext) *cobra.Command {
 			"otherwise the coding agent running this command (from its environment, AI_AGENT first),\n" +
 			"otherwise the first ready agent. Setup never signs anything in\n" +
 			"and never installs an agent: it prints the exact command for a person to run.\n\n" +
-			"With --start \"<task>\" it also starts a task and waits until the task has started. Run by a\n" +
-			"coding agent, the task goes to one worker, which skips the orchestrator's planning turn and is\n" +
-			"much faster; run by a person, it goes to the project's orchestrator. --worker and\n" +
-			"--orchestrator pick the route either way.\n\n" +
+			"With --start \"<task>\" it also starts a task, on the project's orchestrator by default or on\n" +
+			"one worker with --worker, and waits until the task has started.\n\n" +
 			"Exit codes: 0 ready, 10 a person must act first (see next_actions), 1 failed, 2 usage error,\n" +
 			"3 the task started with --start is waiting on the user, 4 that task was submitted but the wait\n" +
 			"ended before it was confirmed: still queued, not yet confirmed, or interrupted (do not start it again).\n" +
@@ -203,8 +197,7 @@ func newSetupCommand(ctx *commandContext) *cobra.Command {
 	f.StringVar(&opts.workerAgent, "worker-agent", "", "Agent for worker sessions (default: --agent's choice)")
 	f.StringVar(&opts.orchestratorAgent, "orchestrator-agent", "", "Agent for the orchestrator (default: --agent's choice)")
 	f.StringVar(&opts.start, "start", "", "Start this task once setup is ready")
-	f.BoolVar(&opts.worker, "worker", false, "With --start, give the task to one worker (the default when a coding agent runs this)")
-	f.BoolVar(&opts.orchestrator, "orchestrator", false, "With --start, give the task to the project's orchestrator (the default when a person runs this)")
+	f.BoolVar(&opts.worker, "worker", false, "With --start, give the task to one worker instead of the orchestrator")
 	f.BoolVar(&opts.yes, "yes", false, "Allow setup to replace agents already saved on a registered project")
 	f.BoolVar(&opts.check, "check", false, "Report what is set up and what is missing; write nothing and start nothing")
 	f.BoolVar(&opts.dryRun, "dry-run", false, "Show what setup would do; write nothing")
@@ -224,15 +217,8 @@ func (o *setupOptions) validate(cmd *cobra.Command) error {
 		return usageError{errors.New("--start needs a task brief")}
 	}
 	o.start = strings.TrimSpace(o.start)
-	if (o.worker || o.orchestrator) && o.start == "" {
-		return usageError{errors.New("--worker and --orchestrator only apply with --start")}
-	}
-	if o.start != "" {
-		worker, routed, err := taskRoute(o.worker, o.orchestrator)
-		if err != nil {
-			return err
-		}
-		o.worker, o.agentRouted = worker, routed
+	if o.worker && o.start == "" {
+		return usageError{errors.New("--worker only applies with --start")}
 	}
 	if o.check && o.dryRun {
 		return usageError{errors.New("--check and --dry-run cannot be used together")}
@@ -413,13 +399,8 @@ func setupApplyCommand(res *setupResult, opts setupOptions) string {
 	// Not yet submitted: the rerun should start the task too.
 	if opts.start != "" && res.Task == nil {
 		cmd += " --start " + setupShellQuote(opts.start)
-		// Name the route the preview resolved (opts.worker is set by
-		// taskRoute), so the command starts the same session kind whether a
-		// person or a coding agent runs it.
 		if opts.worker {
 			cmd += " --worker"
-		} else {
-			cmd += " --orchestrator"
 		}
 	}
 	return cmd
@@ -1954,9 +1935,6 @@ func (c *commandContext) setupStartStep(ctx context.Context, opts setupOptions, 
 	target := "the project's orchestrator"
 	if opts.worker {
 		target = "one worker"
-	}
-	if opts.agentRouted != "" {
-		target += " (the default when a coding agent, here " + opts.agentRouted + ", runs setup; pass --orchestrator to have the orchestrator plan it)"
 	}
 	if opts.dryRun || res.pending || res.Project == nil || res.Project.ID == "" {
 		res.pending = true

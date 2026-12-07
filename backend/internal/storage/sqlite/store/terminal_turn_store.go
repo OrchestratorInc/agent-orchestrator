@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -80,15 +81,27 @@ func (s *Store) ClearTerminalTurnError(ctx context.Context, id domain.SessionID)
 	return nil
 }
 
-// LatestTerminalTurnError returns the error the session's newest terminal turn
-// ended on: ” when that turn answered, is still open, or failed without a
-// reported error, and when the session has no terminal turns.
-func (s *Store) LatestTerminalTurnError(ctx context.Context, id domain.SessionID) (string, error) {
-	turnError, err := s.qr.LatestTerminalTurnError(ctx, string(id))
-	if err != nil {
-		return "", fmt.Errorf("latest terminal turn error: %w", err)
+// ListFailedLatestTerminalTurns maps each of the sessions whose newest
+// terminal turn ended on a provider error to that error. A session whose
+// newest turn answered, is still open, failed without a reported error, or
+// that has no terminal turns is left out.
+func (s *Store) ListFailedLatestTerminalTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error) {
+	out := make(map[domain.SessionID]string)
+	if len(ids) == 0 {
+		return out, nil
 	}
-	return turnError, nil
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, fmt.Errorf("marshal session ids: %w", err)
+	}
+	rows, err := s.qr.ListFailedLatestTerminalTurns(ctx, string(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("list failed latest terminal turns: %w", err)
+	}
+	for _, row := range rows {
+		out[domain.SessionID(row.SessionID)] = row.TurnError
+	}
+	return out, nil
 }
 
 // ListTerminalTurns returns a session's stored terminal turns, oldest first.

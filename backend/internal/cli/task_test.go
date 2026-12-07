@@ -1865,13 +1865,13 @@ func TestTaskStatusTerminalTurnErrorNamesIt(t *testing.T) {
 		reason    []string
 		fix       []string
 	}{
-		"model": {`,"lastTerminalTurnError":"model_not_found: There's an issue with the selected model (claude-nonexistent-9)."`, 1, "failed",
+		"model": {`,"lastTurnError":"model_not_found: There's an issue with the selected model (claude-nonexistent-9)."`, 1, "failed",
 			[]string{"could not use its model claude-nonexistent-9", "There's an issue with the selected model"},
 			[]string{"ao session switch repo-2 --model claude-haiku-5-5", "ao agent models claude-code", "ao send --session repo-2"}},
-		"bare model code": {`,"lastTerminalTurnError":"model_not_found"`, 1, "failed",
+		"bare model code": {`,"lastTurnError":"model_not_found"`, 1, "failed",
 			[]string{"could not use its model claude-nonexistent-9 and did not run the task (terminal session)"},
 			[]string{"ao session switch repo-2 --model claude-haiku-5-5"}},
-		"usage limit": {`,"lastTerminalTurnError":"rate_limit: You've hit your limit."`, 3, "needs_input",
+		"usage limit": {`,"lastTurnError":"rate_limit: You've hit your limit."`, 3, "needs_input",
 			[]string{"ended on an error (terminal session): rate_limit: You've hit your limit.", "do not start it again"},
 			[]string{"ao session get repo-2"}},
 		"older daemon": {``, 3, "needs_input",
@@ -2876,48 +2876,22 @@ func routeDaemon(t *testing.T) *taskDaemon {
 	return d
 }
 
-func TestTaskStartRoutesACodingAgentToOneWorker(t *testing.T) {
+// The route does not depend on who runs the command: a coding agent's start
+// goes to the orchestrator too, unless it passes --worker.
+func TestTaskStartFromACodingAgentStillGetsTheOrchestrator(t *testing.T) {
 	t.Setenv(registry.CallerAIAgentEnv, "codex")
 	d := routeDaemon(t)
 	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo")
 	if err != nil {
 		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
 	}
-	if !d.saw("POST /api/v1/orchestrators/delegate") || d.saw("POST /api/v1/orchestrators") {
-		t.Fatalf("an agent's task should go to one worker, not the orchestrator")
-	}
-	if !strings.Contains(out, "route: one worker (the default when a coding agent, here codex, runs this; pass --orchestrator") {
-		t.Fatalf("output does not say why the task went to one worker:\n%s", out)
-	}
-}
-
-func TestTaskStartOrchestratorFlagOverridesTheAgentRoute(t *testing.T) {
-	t.Setenv(registry.CallerAIAgentEnv, "codex")
-	d := routeDaemon(t)
-	out, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--orchestrator")
-	if err != nil {
-		t.Fatalf("exit = %d: %v\n%s", ExitCode(err), err, out)
-	}
 	if d.saw("POST /api/v1/orchestrators/delegate") || !d.saw("POST /api/v1/orchestrators") {
-		t.Fatalf("--orchestrator should send the task to the orchestrator")
-	}
-	if strings.Contains(out, "route:") {
-		t.Fatalf("a chosen route needs no explanation:\n%s", out)
+		t.Fatalf("a coding agent's task should go to the orchestrator")
 	}
 }
 
-func TestTaskStartAPersonStillGetsTheOrchestrator(t *testing.T) {
-	d := routeDaemon(t)
-	if _, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo"); err != nil {
-		t.Fatalf("exit = %d: %v", ExitCode(err), err)
-	}
-	if d.saw("POST /api/v1/orchestrators/delegate") || !d.saw("POST /api/v1/orchestrators") {
-		t.Fatalf("without a coding agent the task should go to the orchestrator")
-	}
-}
-
-func TestTaskStartRejectsBothRoutes(t *testing.T) {
-	_, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--worker", "--orchestrator")
+func TestTaskStartHasNoOrchestratorFlag(t *testing.T) {
+	_, _, err := executeCLI(t, fakeClockDeps(), "task", "start", "fix calc", "--project", "repo", "--orchestrator")
 	if got := ExitCode(err); got != 2 {
 		t.Fatalf("exit = %d (%v), want 2", got, err)
 	}

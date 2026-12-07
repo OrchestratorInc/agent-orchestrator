@@ -9527,9 +9527,7 @@ export interface components {
             lastEventAt: string;
             /** Format: date-time */
             lastInteractionAt?: null | string;
-            /** @description Error a Terminal UI session's latest turn ended on, as the agent reported it (for example an unknown model); absent once a newer turn starts. Set on a single-session read only. Best effort: its absence does not prove the latest turn succeeded. */
-            lastTerminalTurnError?: string;
-            /** @description Error of the session's latest Chat turn when that turn failed; absent once a newer turn starts. Best effort: also absent when the turn could not be read, so its absence does not prove the latest turn succeeded. */
+            /** @description Error of the session's latest turn when that turn failed (a Chat turn, or a Terminal UI turn whose agent reported a provider error such as an unknown model); absent once a newer turn starts. Best effort: also absent when the turn could not be read, so its absence does not prove the latest turn succeeded. */
             lastTurnError?: string;
             /** Format: date-time */
             lastUserMessageAt?: null | string;
