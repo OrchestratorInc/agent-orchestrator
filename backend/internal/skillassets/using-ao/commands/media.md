@@ -33,5 +33,8 @@ ao media "$TMPDIR/demo.mp4" --title "Login flow"
   `artifact: true` in `media_post`). Do this only when the user asks to keep
   the file, then run `ao artifact add` on the path it prints so the file is
   listed. If your shell cannot reach the daemon, share both the returned path
-  and session ID (`$AO_SESSION_ID`), and give the user
-  `AO_SESSION_ID=<session-id> ao artifact add <path>` to register it.
+  and session ID (`AO_SESSION_ID`) and give the user the registration command
+  for their shell:
+  - POSIX: `AO_SESSION_ID=<session-id> ao artifact add "<path>"`
+  - PowerShell: `$env:AO_SESSION_ID="<session-id>"; ao artifact add "<path>"`
+  - Command Prompt: `set "AO_SESSION_ID=<session-id>" && ao artifact add "<path>"`
