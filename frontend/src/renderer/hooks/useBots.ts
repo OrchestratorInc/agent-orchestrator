@@ -68,11 +68,16 @@ export function isBotNotFound(error: unknown): boolean {
 	return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "BOT_NOT_FOUND";
 }
 
+/** One bot's query, for callers that read it outside a component (the bot page's loader). */
+export const botQueryOptions = (botId: string) => ({
+	queryKey: botQueryKey(botId),
+	queryFn: ({ signal }: { signal?: AbortSignal }) => getBot(botId, signal),
+});
+
 export function useBot(botId: string | undefined) {
 	const queryClient = useQueryClient();
 	return useQuery({
-		queryKey: botQueryKey(botId ?? ""),
-		queryFn: ({ signal }) => getBot(botId as string, signal),
+		...botQueryOptions(botId ?? ""),
 		enabled: Boolean(botId),
 		refetchInterval: botId ? BOTS_REFETCH_MS : false,
 		initialData: () => queryClient.getQueryData<Bot[]>(botsQueryKey)?.find((bot) => bot.id === botId),
@@ -108,17 +113,22 @@ export const botLastMessageQueryKey = (homeSessionId: string) => ["bots", "last-
  * the home session's conversation reduced by {@link latestBotMessagePreview}.
  * Null while the chat has nothing to show.
  */
+/** The last-message query, for callers that read it outside a component (the bot page's loader). */
+export const botLastMessageQueryOptions = (homeSessionId: string) => ({
+	queryKey: botLastMessageQueryKey(homeSessionId),
+	queryFn: async ({ signal }: { signal?: AbortSignal }): Promise<BotMessagePreview | null> => {
+		const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}/conversation", {
+			params: { path: { sessionId: homeSessionId }, query: { limit: BOT_LAST_MESSAGE_TAIL, outputLimit: BOT_LAST_MESSAGE_OUTPUT_LIMIT } },
+			signal,
+		});
+		if (error) throw error;
+		return latestBotMessagePreview(data?.messages ?? []) ?? null;
+	},
+});
+
 export function useBotLastMessage(homeSessionId: string | undefined) {
 	return useQuery({
-		queryKey: botLastMessageQueryKey(homeSessionId ?? ""),
-		queryFn: async ({ signal }): Promise<BotMessagePreview | null> => {
-			const { data, error } = await apiClient.GET("/api/v1/sessions/{sessionId}/conversation", {
-				params: { path: { sessionId: homeSessionId as string }, query: { limit: BOT_LAST_MESSAGE_TAIL, outputLimit: BOT_LAST_MESSAGE_OUTPUT_LIMIT } },
-				signal,
-			});
-			if (error) throw error;
-			return latestBotMessagePreview(data?.messages ?? []) ?? null;
-		},
+		...botLastMessageQueryOptions(homeSessionId ?? ""),
 		enabled: Boolean(homeSessionId),
 		refetchInterval: homeSessionId ? BOT_LAST_MESSAGE_REFETCH_MS : false,
 	});

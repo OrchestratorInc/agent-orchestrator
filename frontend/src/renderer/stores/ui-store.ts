@@ -44,6 +44,11 @@ export function useBotChatStyle(botId: string): BotChatStyle {
 	return useUiStore((state) => state.botChatStyles[botId] ?? "bubbles");
 }
 
+/** Whether the bot's right panel is open: kept per bot, like a session's panel, for as long as the app runs. */
+export function useBotPanelOpen(botId: string): boolean {
+	return useUiStore((state) => state.botPanels[botId] ?? false);
+}
+
 export type GlobalSettingsSection =
 	| "general"
 	| "harness"
@@ -373,6 +378,8 @@ export type UiState = {
 	chatSendKeyMode: ChatSendKeyMode;
 	/** Each bot's chat style by bot id; a bot not here opens in Bubbles. */
 	botChatStyles: Record<string, BotChatStyle>;
+	/** Each bot's right panel, open or closed. Not saved: like a session's panel, it starts closed on launch. */
+	botPanels: Record<string, boolean>;
 	navigationGestures: boolean;
 	/** Clicking a project in the sidebar opens its orchestrator instead of the board. Default on. */
 	openOrchestratorOnProjectClick: boolean;
@@ -467,6 +474,7 @@ export type UiState = {
 	markTerminalSelectHintShown: () => void;
 	setChatSendKeyMode: (mode: ChatSendKeyMode) => void;
 	setBotChatStyle: (botId: string, style: BotChatStyle) => void;
+	setBotPanelOpen: (botId: string, open: boolean) => void;
 	setNavigationGestures: (enabled: boolean) => void;
 	setOpenOrchestratorOnProjectClick: (enabled: boolean) => void;
 	markProjectClickOrchestratorNoticeSeen: () => void;
@@ -818,6 +826,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	terminalSelectHintShown: getLocalStorage()?.getItem(terminalSelectHintShownStorageKey) === "true",
 	chatSendKeyMode: initialChatSendKeyMode(),
 	botChatStyles: initialBotChatStyles(),
+	botPanels: {},
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
 	openOrchestratorOnProjectClick: getLocalStorage()?.getItem(openOrchestratorOnProjectClickStorageKey) !== "false",
 	projectClickOrchestratorNoticeSeen: getLocalStorage()?.getItem(projectClickOrchestratorNoticeSeenStorageKey) === "true",
@@ -1033,6 +1042,10 @@ export const useUiStore = create<UiState>((set, get) => ({
 			// Storage is full or blocked: the style still applies, until the app restarts.
 		}
 		set({ botChatStyles });
+	},
+	setBotPanelOpen: (botId, open) => {
+		if ((get().botPanels[botId] ?? false) === open) return;
+		set({ botPanels: { ...get().botPanels, [botId]: open } });
 	},
 	updateInstallPromptOpen: false,
 	moveSessionTarget: null,

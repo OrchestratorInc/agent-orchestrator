@@ -1,9 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render as renderRaw, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { navigate, query, calls } = vi.hoisted(() => ({
+const { navigate, readAhead, query, calls } = vi.hoisted(() => ({
 	navigate: vi.fn(),
+	readAhead: vi.fn(),
 	query: { data: undefined as unknown[] | undefined, isLoading: false, error: null as unknown },
 	calls: [] as unknown[][],
 }));
@@ -16,7 +19,11 @@ vi.mock("../../hooks/useBots", () => ({
 	},
 }));
 
+vi.mock("../../lib/bot-navigation", () => ({ readBotSessionAhead: readAhead }));
+
 import { BotSessionList } from "./BotSessionList";
+
+const render = (ui: ReactElement) => renderRaw(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
 
 const session = (over: object) => ({
 	id: "w1",
@@ -32,6 +39,7 @@ const session = (over: object) => ({
 describe("BotSessionList", () => {
 	beforeEach(() => {
 		navigate.mockReset();
+		readAhead.mockReset().mockResolvedValue(undefined);
 		calls.length = 0;
 		query.data = undefined;
 		query.isLoading = false;
@@ -46,7 +54,19 @@ describe("BotSessionList", () => {
 		expect(screen.getByText("Working")).toBeInTheDocument();
 		expect(screen.getByText("Mergeable")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: /Bump deps/ }));
-		expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w2" } });
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w2" } }));
+	});
+
+	it("keeps the bot on screen until the session's chat is read, then opens it", async () => {
+		query.data = [session({})];
+		let finish = () => {};
+		readAhead.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
+		render(<BotSessionList botId="b1" homeSessionId="home-1" />);
+		await userEvent.click(screen.getByRole("button", { name: /Fix login/ }));
+		expect(readAhead).toHaveBeenCalledWith(expect.anything(), "w1");
+		expect(navigate).not.toHaveBeenCalled();
+		finish();
+		await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/sessions/$sessionId", params: { sessionId: "w1" } }));
 	});
 
 	it("says when there are none", () => {

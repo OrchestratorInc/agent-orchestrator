@@ -1,8 +1,10 @@
 import { getDisplayStatusLabel, NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "@aoagents/product-ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { type BotSession, useBotSessions } from "../../hooks/useBots";
 import { toWorkspaceSession } from "../../hooks/useWorkspaceQuery";
+import { readBotSessionAhead } from "../../lib/bot-navigation";
 import { formatTimeTerse } from "../../lib/format-time";
 import { getSessionStatusDotView } from "../../lib/session-presentation";
 import { cn } from "../../lib/utils";
@@ -25,6 +27,9 @@ export function BotSessionList({ botId, homeSessionId, framed = true }: {
 }) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
+	const queryClient = useQueryClient();
+	// The bot stays on screen until the session can draw its chat, then the session opens in its place.
+	const open = (sessionId: string) => void readBotSessionAhead(queryClient, sessionId).then(() => navigate({ to: "/sessions/$sessionId", params: { sessionId } }));
 	const { data: sessions, isLoading, error } = useBotSessions(botId, homeSessionId);
 	if (!homeSessionId) return null;
 	if (isLoading) return <p className="text-sm text-muted-foreground">{t("bots.sessions.loading")}</p>;
@@ -42,7 +47,7 @@ export function BotSessionList({ botId, homeSessionId, framed = true }: {
 					<li key={session.id}>
 						<Pressable
 							className={cn(NAV_ROW_HIGHLIGHT_HOST_CLASS, "relative flex w-full min-w-0 items-center gap-2.5 text-sm focus-visible:ring-2 focus-visible:ring-ring/60", framed ? "min-h-10 px-3" : "min-h-8 rounded-md px-1.5")}
-							onClick={() => void navigate({ to: "/sessions/$sessionId", params: { sessionId: session.id } })}
+							onClick={() => open(session.id)}
 						>
 							<NavRowHighlight />
 							<span aria-hidden="true" className={cn("relative size-2 shrink-0 rounded-full", dot.className, dot.breathe && "animate-pulse motion-reduce:animate-none")} />
