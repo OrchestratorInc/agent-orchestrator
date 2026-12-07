@@ -55,17 +55,17 @@ const (
 )
 
 var (
-	// ErrNotFound: no such snapshot, file in a snapshot, or artifact file.
+	// ErrNotFound means no such snapshot, file in a snapshot, or artifact file.
 	ErrNotFound = errors.New("not found")
-	// ErrInvalid: not a file in the session's artifacts that can be published.
+	// ErrInvalid means not a file in the session's artifacts that can be published.
 	ErrInvalid = errors.New("not a publishable artifact file")
-	// ErrTooLarge: the snapshot would be larger than MaxSnapshotBytes.
+	// ErrTooLarge means the snapshot would be larger than MaxSnapshotBytes.
 	ErrTooLarge = errors.New("too large to prepare for publishing")
-	// ErrChanged: the file changed while it was copied.
+	// ErrChanged means the file changed while it was copied.
 	ErrChanged = errors.New("the file changed while it was being prepared")
-	// ErrBusy: too many snapshots, or a part is already being sent.
+	// ErrBusy means too many snapshots, or a part is already being sent.
 	ErrBusy = errors.New("busy")
-	// ErrBadRequest: a part request that does not fit the snapshot.
+	// ErrBadRequest means a part request that does not fit the snapshot.
 	ErrBadRequest = errors.New("bad part request")
 )
 
@@ -325,14 +325,14 @@ func resolve(realRoot, relPath string) (string, *os.File, fs.FileInfo, error) {
 	if !ok {
 		return "", nil, nil, ErrInvalid
 	}
-	real, err := filepath.EvalSymlinks(filepath.Join(realRoot, filepath.FromSlash(clean)))
+	resolved, err := filepath.EvalSymlinks(filepath.Join(realRoot, filepath.FromSlash(clean)))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", nil, nil, ErrNotFound
 		}
 		return "", nil, nil, ErrInvalid
 	}
-	relative, err := filepath.Rel(realRoot, real)
+	relative, err := filepath.Rel(realRoot, resolved)
 	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
 		return "", nil, nil, ErrInvalid
 	}
@@ -340,7 +340,7 @@ func resolve(realRoot, relPath string) (string, *os.File, fs.FileInfo, error) {
 	if relative == versionsDir || strings.HasPrefix(relative, versionsDir+"/") {
 		return "", nil, nil, ErrInvalid
 	}
-	if info, err := os.Stat(real); err == nil && !info.Mode().IsRegular() {
+	if info, err := os.Stat(resolved); err == nil && !info.Mode().IsRegular() {
 		return "", nil, nil, ErrInvalid
 	}
 	// Opened through os.Root, which refuses anything that leaves realRoot.
@@ -353,7 +353,7 @@ func resolve(realRoot, relPath string) (string, *os.File, fs.FileInfo, error) {
 	}
 	// The path may have been swapped since it was resolved: what is open must
 	// be the file it resolved to.
-	if now, err := os.Stat(real); err != nil || !os.SameFile(now, info) {
+	if now, err := os.Stat(resolved); err != nil || !os.SameFile(now, info) {
 		_ = source.Close()
 		return "", nil, nil, ErrChanged
 	}

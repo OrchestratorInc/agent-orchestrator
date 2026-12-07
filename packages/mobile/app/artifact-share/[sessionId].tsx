@@ -117,7 +117,9 @@ function ArtifactShareContent() {
 					if (orgId) next.cloudSha = (await client.listSessionArtifacts(orgId, sessionId, signal)).artifacts.find((file) => file.path === path)?.sha256;
 				} else if (config) {
 					next.projectId = (await getSession(config, sessionId)).projectId;
-					try {
+					// A link is named by the session's project, as on the desktop.
+					if (!next.projectId) next.prepareError = "Only files in a project's sessions can be shared.";
+					else try {
 						discard();
 						next.snapshot = await prepareArtifactSnapshot(config, sessionId, path, { signal });
 						snapshotRef.current = next.snapshot.id;

@@ -123,23 +123,30 @@ func (c *SessionsController) uploadArtifactSnapshot(w http.ResponseWriter, r *ht
 	envelope.WriteJSON(w, http.StatusAccepted, ArtifactSnapshotResponse{Snapshot: snapshotView(view)})
 }
 
+// snapshotErrors maps each snapshot error to its status, kind, code and message.
+var snapshotErrors = []struct {
+	err     error
+	status  int
+	kind    string
+	code    string
+	message string
+}{
+	{artifactsnapshot.ErrNotFound, http.StatusNotFound, "not_found", "ARTIFACT_SNAPSHOT_NOT_FOUND", "No such artifact file or snapshot"},
+	{artifactsnapshot.ErrInvalid, http.StatusBadRequest, "bad_request", "ARTIFACT_NOT_PUBLISHABLE", "Only files in the session's artifacts folder can be shared"},
+	{artifactsnapshot.ErrBadRequest, http.StatusBadRequest, "bad_request", "INVALID_SNAPSHOT_PARTS", "These parts do not fit the snapshot"},
+	{artifactsnapshot.ErrTooLarge, http.StatusRequestEntityTooLarge, "bad_request", "ARTIFACT_TOO_LARGE", "This file is too large to share from here"},
+	{artifactsnapshot.ErrChanged, http.StatusConflict, "conflict", "ARTIFACT_CHANGED", "The file changed while it was being prepared for sharing"},
+	{artifactsnapshot.ErrBusy, http.StatusConflict, "conflict", "ARTIFACT_SNAPSHOT_BUSY", "Another share is in progress; try again in a moment"},
+}
+
 func writeSnapshotError(w http.ResponseWriter, r *http.Request, err error) {
-	switch {
-	case errors.Is(err, artifactsnapshot.ErrNotFound):
-		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "ARTIFACT_SNAPSHOT_NOT_FOUND", "No such artifact file or snapshot", nil)
-	case errors.Is(err, artifactsnapshot.ErrInvalid):
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "ARTIFACT_NOT_PUBLISHABLE", "Only files in the session's artifacts folder can be shared", nil)
-	case errors.Is(err, artifactsnapshot.ErrBadRequest):
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_SNAPSHOT_PARTS", "These parts do not fit the snapshot", nil)
-	case errors.Is(err, artifactsnapshot.ErrTooLarge):
-		envelope.WriteAPIError(w, r, http.StatusRequestEntityTooLarge, "bad_request", "ARTIFACT_TOO_LARGE", "This file is too large to share from here", nil)
-	case errors.Is(err, artifactsnapshot.ErrChanged):
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "ARTIFACT_CHANGED", "The file changed while it was being prepared for sharing", nil)
-	case errors.Is(err, artifactsnapshot.ErrBusy):
-		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict", "ARTIFACT_SNAPSHOT_BUSY", "Another share is in progress; try again in a moment", nil)
-	default:
-		envelope.WriteError(w, r, err)
+	for _, known := range snapshotErrors {
+		if errors.Is(err, known.err) {
+			envelope.WriteAPIError(w, r, known.status, known.kind, known.code, known.message, nil)
+			return
+		}
 	}
+	envelope.WriteError(w, r, err)
 }
 
 func snapshotView(view artifactsnapshot.View) ArtifactSnapshot {
