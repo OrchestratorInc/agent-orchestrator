@@ -77,6 +77,9 @@ var legacyActorlessSystemCLICommands = map[string]struct{}{
 }
 
 var legacyActorlessUserCLICommands = map[string]struct{}{
+	"ao app":           {},
+	"ao app highlight": {},
+
 	"ao account":                                {},
 	"ao account default":                        {},
 	"ao account ls":                             {},

@@ -291,7 +291,12 @@ export function FirstRunOnboarding() {
 				// Setup done: Home (not whatever page was behind the onboarding),
 				// with Add Project open over it. A skipped setup has no harness to
 				// run a project's agents with, so it lands on Home without it.
-				void landAfterSetup(() => navigate({ to: "/" }), { skipped, replay: runKind.current === "replay" });
+				void landAfterSetup(() => navigate({ to: "/" }), {
+					skipped,
+					replay: runKind.current === "replay",
+					// Project lookups still loading (a sign-in during setup): not in the test.
+					hasProject: projectCount > 0 || !ready,
+				});
 			}}
 		/>
 	);

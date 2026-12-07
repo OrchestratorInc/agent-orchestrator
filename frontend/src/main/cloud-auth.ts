@@ -1092,11 +1092,12 @@ export function installCloudIPC(
     const token = await getCloudAccessToken(dataDir);
     if (!token) throw new Error("Sign in to Orchestrator Cloud before connecting a provider.");
     
+    const basePath = base.pathname.replace(/\/+$/, "");
     if (activeProviderAuthAbort) activeProviderAuthAbort.abort();
     activeProviderAuthAbort = new AbortController();
     let credential;
     try {
-      credential = await providerAuthFlow(provider).authenticate(dataDir, activeProviderAuthAbort.signal);
+      credential = await providerAuthFlow(provider).authenticate(dataDir, activeProviderAuthAbort.signal, { apiBase: `${base.origin}${basePath}/api/cloud/v1`, token });
     } finally {
       activeProviderAuthAbort = null;
     }
@@ -1115,7 +1116,6 @@ export function installCloudIPC(
       };
     }
 
-    const basePath = base.pathname.replace(/\/+$/, "");
     // Cloud agent credentials are always personal: the caller's own connection,
     // usable in every org they belong to.
     const save = account === "new"

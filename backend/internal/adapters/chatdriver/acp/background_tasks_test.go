@@ -107,6 +107,31 @@ func TestBackgroundTasksACPNativeReadFailureDoesNotPretendEmpty(t *testing.T) {
 	}
 }
 
+func TestBackgroundTasksNativeListKeepsAnnouncedSubagentRuns(t *testing.T) {
+	native := func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error) {
+		return []ports.ChatBackgroundTask{{ID: "dev", Kind: "shell", State: "running", Stoppable: true}}, nil
+	}
+	c := &conversation{backgroundTasks: native, announcedSubagents: &AnnouncedSubagents{}}
+	// Subagent runs are only observed, so the reading is partial before any is.
+	tasks, err := c.BackgroundTasks(context.Background())
+	if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 1 || tasks[0].ID != "dev" {
+		t.Fatalf("tasks=%+v err=%v; want the native list, partial", tasks, err)
+	}
+	now := time.Now()
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: announcedTaskID("child-a"), Kind: "agent", State: "running"}, now)
+	// A shell the agent launched is in the native list already.
+	c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: "call_dev", Kind: "shell", State: "running"}, now)
+	tasks, err = c.BackgroundTasks(context.Background())
+	if !errors.Is(err, ports.ErrBackgroundTasksPartial) || len(tasks) != 2 || tasks[0].ID != "dev" || tasks[1].ID != announcedTaskID("child-a") {
+		t.Fatalf("tasks=%+v err=%v; want the native list and the subagent run, partial", tasks, err)
+	}
+	// Without announced subagents the native list is the whole inventory.
+	c = &conversation{backgroundTasks: native}
+	if tasks, err := c.BackgroundTasks(context.Background()); err != nil || len(tasks) != 1 {
+		t.Fatalf("tasks=%+v err=%v; want the native list, complete", tasks, err)
+	}
+}
+
 func TestBackgroundTasksNativeAsyncLifecycleAcrossTurns(t *testing.T) {
 	c := &conversation{sessionID: "native"}
 	for _, raw := range []string{
