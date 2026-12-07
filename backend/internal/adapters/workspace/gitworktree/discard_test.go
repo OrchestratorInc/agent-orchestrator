@@ -108,69 +108,10 @@ func TestDestroyDiscardStillRefusesDirtyWorktree(t *testing.T) {
 	}
 }
 
-// Deinit clears submodule working trees so a later refusal has to put them
-// back; otherwise a worktree reported as preserved is missing its checkouts.
-func TestDiscardRestoresCheckedOutSubmodulesWhenThePostMoveCheckRefuses(t *testing.T) {
-	root := t.TempDir()
-	repo := t.TempDir()
-	ws, err := New(Options{ManagedRoot: root, RepoResolver: StaticRepoResolver{"proj": repo}})
-	if err != nil {
-		t.Fatalf("new: %v", err)
-	}
-	path := filepath.Join(ws.managedRoot, "proj", "sess")
-	if err := os.MkdirAll(path, 0o750); err != nil {
-		t.Fatalf("mkdir worktree: %v", err)
-	}
-	for name, body := range map[string]string{
-		".gitmodules":   "[submodule \"sm\"]\n\tpath = sm\n",
-		"committed.txt": "committed\n",
-	} {
-		if err := os.WriteFile(filepath.Join(path, name), []byte(body), 0o600); err != nil {
-			t.Fatalf("seed %s: %v", name, err)
-		}
-	}
-
-	var restoreArgs []string
-	ws.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
-		joined := strings.Join(args, " ")
-		switch {
-		case strings.Contains(joined, "worktree list --porcelain"):
-			return []byte("worktree " + path + "\nbranch refs/heads/feature/one\n"), nil
-		case strings.Contains(joined, "submodule foreach"):
-			return []byte("sm\x00sm\x00"), nil
-		case strings.Contains(joined, "submodule update"):
-			restoreArgs = append([]string(nil), args...)
-			return nil, nil
-		case strings.Contains(joined, "submodule deinit"):
-			return nil, nil
-		case strings.Contains(joined, "config --local --null --list"):
-			return []byte("submodule.sm.url\n/remote\x00"), nil
-		case strings.Contains(joined, "status --porcelain"):
-			if strings.Contains(joined, discardedDirName) {
-				return []byte("?? late.txt\n"), nil
-			}
-			return nil, nil
-		default:
-			return nil, nil
-		}
-	}
-
-	handled, err := ws.discardWorktree(context.Background(), repo, path)
-	if !handled || !errors.Is(err, ports.ErrWorkspaceDirty) {
-		t.Fatalf("discardWorktree = handled %v, err %v; want handled true and ErrWorkspaceDirty", handled, err)
-	}
-	if want := "submodule update --init --checkout -- sm"; !strings.Contains(strings.Join(restoreArgs, " "), want) {
-		t.Fatalf("restore call = %#v, want %q", restoreArgs, want)
-	}
-	if _, statErr := os.Stat(path); statErr != nil {
-		t.Fatalf("refused worktree was not restored: %v", statErr)
-	}
-}
-
-// A failed restore must not fall through to the git-driven path: that path
-// cannot remove a worktree with restored submodules, so its generic error would
-// hide that the preserved checkouts are still missing.
-func TestDiscardReportsFailedSubmoduleRestoreWhenThePostMoveProbeIsInconclusive(t *testing.T) {
+// Submodule content must be checked at the moved location. The rename breaks
+// each submodule's relative core.worktree, so the probe reads it through the
+// captured gitdir and still sees a write that landed after the clean pre-check.
+func TestDiscardRefusesWhenSubmoduleContentChangesAfterThePreCheck(t *testing.T) {
 	root := t.TempDir()
 	repo := t.TempDir()
 	ws, err := New(Options{ManagedRoot: root, RepoResolver: StaticRepoResolver{"proj": repo}})
@@ -185,23 +126,24 @@ func TestDiscardReportsFailedSubmoduleRestoreWhenThePostMoveProbeIsInconclusive(
 		t.Fatalf("seed .gitmodules: %v", err)
 	}
 
+	const gitdir = "/repo/.git/worktrees/sess/modules/sm"
 	ws.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.Contains(joined, "worktree list --porcelain"):
 			return []byte("worktree " + path + "\nbranch refs/heads/feature/one\n"), nil
 		case strings.Contains(joined, "submodule foreach"):
-			return []byte("sm\x00sm\x00"), nil
-		case strings.Contains(joined, "submodule update"):
-			return nil, errors.New("restore failed")
-		case strings.Contains(joined, "submodule deinit"):
-			return nil, nil
-		case strings.Contains(joined, "config --local --null --list"):
-			return nil, nil
-		case strings.Contains(joined, "status --porcelain"):
-			if strings.Contains(joined, discardedDirName) {
-				return nil, errors.New("status probe failed")
+			return []byte("sm\x00sm\x00" + gitdir + "\x00"), nil
+		case strings.Contains(joined, "--git-dir "+gitdir):
+			switch {
+			case strings.Contains(joined, "rev-parse HEAD"):
+				return []byte("abc\n"), nil
+			case strings.Contains(joined, "ls-files"):
+				return []byte("160000 abc 0\tsm\n"), nil
+			default:
+				return []byte(" M f\n"), nil
 			}
+		case strings.Contains(joined, "status --porcelain"):
 			return nil, nil
 		default:
 			return nil, nil
@@ -209,8 +151,8 @@ func TestDiscardReportsFailedSubmoduleRestoreWhenThePostMoveProbeIsInconclusive(
 	}
 
 	handled, err := ws.discardWorktree(context.Background(), repo, path)
-	if !handled || err == nil || !strings.Contains(err.Error(), "restore failed") {
-		t.Fatalf("discardWorktree = handled %v, err %v; want handled true and restore failure", handled, err)
+	if !handled || !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("discardWorktree = handled %v, err %v; want handled true and ErrWorkspaceDirty", handled, err)
 	}
 	if _, statErr := os.Stat(path); statErr != nil {
 		t.Fatalf("refused worktree was not restored: %v", statErr)

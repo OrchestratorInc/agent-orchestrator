@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -844,29 +843,15 @@ func (w *Workspace) DeletePreparedBranch(ctx context.Context, info ports.Workspa
 	return nil
 }
 
-// deinitSubmodules clears checked-out submodule working trees before destroy
-// renames or removes the worktree. A checked-out submodule records core.worktree
-// relative to the gitdir; after the discard rename that path no longer resolves,
-// so `git status` fails and discardWorktree falls back to `git worktree remove`,
-// which refuses a worktree whose index still carries gitlinks. Deinitializing
-// first removes the submodule working trees (leaving the gitlinks in the index),
-// so the clean-status fast path works.
+// captureSubmodules records the populated submodule checkouts before destroy
+// renames the worktree. A checked-out submodule stores core.worktree relative
+// to its gitdir, so after the rename the superproject status cannot recurse into
+// it; carrying each gitdir lets the post-rename probe read it with
+// --git-dir/--work-tree instead of deinitializing the checkout first.
 //
-// Submodule init state lives in the repository's common config, which sibling
-// worktrees share. Deinit unsets the whole submodule.<name> section there, so
-// capture and restore it: otherwise a later `git submodule update` in another
-// worktree can silently leave its submodule on the wrong commit.
-//
-// A clean status is required first: deinit without --force still refuses local
-// changes, and this probe turns that into the same typed refusal before any
-// working tree is touched. If a writer lands a file between the probe and
-// deinit, the unforced deinit refuses as well; that refusal is classified as
-// dirty below.
-//
-// The returned checkouts are the submodules that were populated before deinit.
-// Callers must pass them to restoreSubmoduleCheckouts if a later step refuses
-// the teardown, so a preserved worktree keeps its checked-out submodules.
-func (w *Workspace) deinitSubmodules(ctx context.Context, path string) ([]submoduleCheckout, error) {
+// A clean status is required first, so a worktree that is already dirty is
+// refused before it is renamed.
+func (w *Workspace) captureSubmodules(ctx context.Context, path string) ([]submoduleCheckout, error) {
 	if _, err := os.Stat(filepath.Join(path, ".gitmodules")); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, nil
@@ -880,123 +865,38 @@ func (w *Workspace) deinitSubmodules(ctx context.Context, path string) ([]submod
 	if dirty {
 		return nil, fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
 	}
-	shared, err := w.localSubmoduleConfig(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	checkedOut, err := w.initializedSubmodules(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	_, deinitErr := w.run(ctx, w.binary, submoduleDeinitArgs(path)...)
-	// Restoration must outlive a teardown context that expired mid-deinit;
-	// otherwise the shared config is left incomplete and a retry cannot recover
-	// it because the snapshot is taken after the loss.
-	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), submoduleRestoreTimeout)
-	defer cancel()
-	restoreErr := w.restoreSubmoduleConfig(restoreCtx, path, shared)
-	if deinitErr != nil {
-		// Deinit can clear some working trees before refusing; put only those
-		// back. A still-populated submodule may hold a commit landed after the
-		// clean probe, and updating it would reset HEAD and hide the refusal.
-		checkoutErr := w.restoreSubmoduleCheckouts(restoreCtx, path, clearedSubmodules(path, checkedOut))
-		joined := errors.Join(restoreErr, checkoutErr)
-		if dirtyNow, probeErr := w.isDirty(restoreCtx, path); probeErr == nil && dirtyNow {
-			return checkedOut, errors.Join(fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty), joined)
-		}
-		return checkedOut, fmt.Errorf("gitworktree: deinit submodules in %q: %w", path, errors.Join(deinitErr, joined))
-	}
-	if restoreErr != nil {
-		checkoutErr := w.restoreSubmoduleCheckouts(restoreCtx, path, clearedSubmodules(path, checkedOut))
-		return checkedOut, errors.Join(restoreErr, checkoutErr)
-	}
-	return checkedOut, nil
-}
-
-// submoduleRestoreTimeout bounds config and checkout restoration. It is detached
-// from the teardown context so a cancelled request does not strand shared state.
-const submoduleRestoreTimeout = 30 * time.Second
-
-type submoduleConfigEntry struct {
-	key   string
-	value string
-}
-
-// restoreSubmoduleConfig puts back the entries deinit removed. Entries still
-// present are left untouched: a global like submodule.active can be
-// multi-valued, and re-adding it would duplicate values.
-func (w *Workspace) restoreSubmoduleConfig(ctx context.Context, path string, entries []submoduleConfigEntry) error {
-	if len(entries) == 0 {
-		return nil
-	}
-	remaining, err := w.localSubmoduleConfig(ctx, path)
-	if err != nil {
-		return err
-	}
-	present := make(map[string]struct{}, len(remaining))
-	for _, entry := range remaining {
-		present[entry.key] = struct{}{}
-	}
-	for _, entry := range entries {
-		if _, ok := present[entry.key]; ok {
-			continue
-		}
-		if _, err := w.run(ctx, w.binary, "-C", path, "config", "--local", "--add", entry.key, entry.value); err != nil {
-			return fmt.Errorf("gitworktree: restore submodule config %q in %q: %w", entry.key, path, err)
-		}
-	}
-	return nil
-}
-
-func (w *Workspace) localSubmoduleConfig(ctx context.Context, path string) ([]submoduleConfigEntry, error) {
-	out, err := w.run(ctx, w.binary, "-C", path, "config", "--local", "--null", "--list")
-	if err != nil {
-		return nil, fmt.Errorf("gitworktree: read submodule config in %q: %w", path, err)
-	}
-	var entries []submoduleConfigEntry
-	for _, record := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
-		if record == "" {
-			continue
-		}
-		key, value, ok := strings.Cut(record, "\n")
-		if !ok {
-			// A bare key is a valueless boolean (true). Restore it as the
-			// equivalent explicit true so its meaning survives deinit.
-			value = "true"
-		}
-		if !strings.HasPrefix(key, "submodule.") {
-			continue
-		}
-		entries = append(entries, submoduleConfigEntry{key: key, value: value})
-	}
-	return entries, nil
+	return w.initializedSubmodules(ctx, path)
 }
 
 // submoduleCheckout is one populated submodule working tree. parent is the
-// directory to run the restore command from (relative to the worktree root),
-// and path is the submodule path relative to that directory.
+// display path of the containing submodule (empty at the worktree root), and
+// path is the submodule path relative to that parent.
 type submoduleCheckout struct {
 	displayPath string
 	parent      string
 	path        string
-	depth       int
+	gitdir      string
 }
 
-// initializedSubmodules lists the submodules currently checked out in path,
-// including nested ones. submodule foreach only visits initialized submodules,
-// so it reports exactly the working trees deinit will clear. Output is
-// NUL-delimited because Git accepts paths containing newlines and spaces.
+// initializedSubmodules lists the populated submodules, including nested ones,
+// with their absolute gitdirs. submodule foreach only visits initialized
+// submodules, so it reports exactly the working trees destroy will delete.
+// Output is NUL-delimited because Git accepts paths containing newlines and
+// spaces.
 func (w *Workspace) initializedSubmodules(ctx context.Context, path string) ([]submoduleCheckout, error) {
-	out, err := w.run(ctx, w.binary, "-C", path, "submodule", "foreach", "--recursive", "--quiet", `printf '%s\0%s\0' "$displaypath" "$sm_path"`)
+	out, err := w.run(ctx, w.binary, "-C", path, "submodule", "foreach", "--recursive", "--quiet", `printf '%s\0%s\0%s\0' "$displaypath" "$sm_path" "$(git rev-parse --absolute-git-dir)"`)
 	if err != nil {
 		return nil, fmt.Errorf("gitworktree: list checked-out submodules in %q: %w", path, err)
 	}
 	fields := strings.Split(string(out), "\x00")
 	var submodules []submoduleCheckout
-	for i := 0; i+1 < len(fields); i += 2 {
-		displayPath, smPath := fields[i], fields[i+1]
-		if displayPath == "" && smPath == "" {
+	for i := 0; i+2 < len(fields); i += 3 {
+		displayPath, smPath, gitdir := fields[i], fields[i+1], fields[i+2]
+		if displayPath == "" && smPath == "" && gitdir == "" {
 			continue
+		}
+		if gitdir == "" {
+			return nil, fmt.Errorf("gitworktree: missing gitdir for submodule %q in %q", displayPath, path)
 		}
 		parent := ""
 		if displayPath != smPath {
@@ -1010,50 +910,80 @@ func (w *Workspace) initializedSubmodules(ctx context.Context, path string) ([]s
 			displayPath: displayPath,
 			parent:      parent,
 			path:        smPath,
-			depth:       strings.Count(displayPath, "/"),
+			gitdir:      gitdir,
 		})
 	}
 	return submodules, nil
 }
 
-// clearedSubmodules keeps the checkouts deinit actually removed. A submodule
-// with its .git entry still present was left initialized, so restoring it would
-// reset a commit made after the clean probe and erase the dirty refusal.
-func clearedSubmodules(path string, submodules []submoduleCheckout) []submoduleCheckout {
-	var cleared []submoduleCheckout
-	for _, sm := range submodules {
-		if _, err := os.Stat(filepath.Join(path, filepath.FromSlash(sm.displayPath), ".git")); err == nil {
-			continue
-		}
-		cleared = append(cleared, sm)
+// isDirtyIgnoringSubmodules probes only the worktree's own files. The rename
+// broke each submodule's relative core.worktree, so the superproject status
+// cannot recurse safely; submodule content is checked separately.
+func (w *Workspace) isDirtyIgnoringSubmodules(ctx context.Context, path string) (bool, error) {
+	out, err := w.run(ctx, w.binary, "-C", path, "status", "--porcelain", "--ignore-submodules=all")
+	if err != nil {
+		return false, fmt.Errorf("gitworktree: status %q: %w", path, err)
 	}
-	return cleared
+	return strings.TrimSpace(string(out)) != "", nil
 }
 
-// restoreSubmoduleCheckouts rechecks out the submodules deinit cleared. The
-// gitlinks and shared config are already back, so a checkout update without
-// --force restores the indexed commits, never runs a custom update command, and
-// never discards local work. Parents are restored before their nested children,
-// and each child runs from its own parent so no unpopulated submodule is
-// initialized.
-func (w *Workspace) restoreSubmoduleCheckouts(ctx context.Context, path string, submodules []submoduleCheckout) error {
-	if len(submodules) == 0 {
-		return nil
+// submodulesDirty reports whether any populated submodule differs from the
+// superproject at movedPath, and whether the probe was conclusive. It runs at
+// the moved location with explicit gitdirs because the rename broke each
+// submodule's relative core.worktree. Each checkout is checked for working
+// tree, index, and untracked changes, and its HEAD is compared to the gitlink
+// in its parent's index, so a commit made after the pre-check is not silently
+// deleted.
+func (w *Workspace) submodulesDirty(ctx context.Context, movedPath string, submodules []submoduleCheckout) (dirty, conclusive bool) {
+	gitdirs := make(map[string]string, len(submodules))
+	for _, sm := range submodules {
+		gitdirs[sm.displayPath] = sm.gitdir
 	}
-	ordered := append([]submoduleCheckout(nil), submodules...)
-	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].depth < ordered[j].depth })
-	var errs []error
-	for _, sm := range ordered {
-		dir := path
-		if sm.parent != "" {
-			dir = filepath.Join(path, filepath.FromSlash(sm.parent))
+	for _, sm := range submodules {
+		worktree := filepath.Join(movedPath, filepath.FromSlash(sm.displayPath))
+		out, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "status", "--porcelain", "--ignore-submodules=all")
+		if err != nil {
+			return false, false
 		}
-		args := []string{"-C", dir, "submodule", "update", "--init", "--checkout", "--", sm.path}
-		if _, err := w.run(ctx, w.binary, args...); err != nil {
-			errs = append(errs, fmt.Errorf("gitworktree: restore submodule checkout %q in %q: %w", sm.displayPath, path, err))
+		if strings.TrimSpace(string(out)) != "" {
+			return true, true
+		}
+
+		head, err := w.run(ctx, w.binary, "--git-dir", sm.gitdir, "--work-tree", worktree, "rev-parse", "HEAD")
+		if err != nil {
+			return false, false
+		}
+
+		var indexed []byte
+		if sm.parent == "" {
+			indexed, err = w.run(ctx, w.binary, "-C", movedPath, "ls-files", "--stage", "--", ":(literal)"+sm.path)
+		} else {
+			parentGitdir, ok := gitdirs[sm.parent]
+			if !ok {
+				return false, false
+			}
+			parentWT := filepath.Join(movedPath, filepath.FromSlash(sm.parent))
+			indexed, err = w.run(ctx, w.binary, "--git-dir", parentGitdir, "--work-tree", parentWT, "ls-files", "--stage", "--", ":(literal)"+sm.path)
+		}
+		if err != nil {
+			return false, false
+		}
+		lines := strings.Split(strings.TrimSpace(string(indexed)), "\n")
+		if len(lines) == 0 || lines[0] == "" {
+			return false, false
+		}
+		entry := strings.Fields(lines[0])
+		if len(entry) < 3 {
+			return false, false
+		}
+		if entry[2] != "0" || len(lines) > 1 {
+			return true, true
+		}
+		if strings.TrimSpace(string(head)) != entry[1] {
+			return true, true
 		}
 	}
-	return errors.Join(errs...)
+	return false, true
 }
 
 func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (ports.WorkspaceReclaim, error) {

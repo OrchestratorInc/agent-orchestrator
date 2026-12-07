@@ -690,7 +690,7 @@ func TestWorkspaceIntegrationDestroyWorktreeWithCheckedOutSubmodule(t *testing.T
 	}
 }
 
-func TestWorkspaceIntegrationRestoreSubmoduleCheckoutsRestoresNested(t *testing.T) {
+func TestWorkspaceIntegrationWorktreeDirtyDetectsNestedWriteAfterRename(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()
 	repo, _, _ := setupOriginCloneWithNestedSubmodule(t, git, tmp)
@@ -705,30 +705,35 @@ func TestWorkspaceIntegrationRestoreSubmoduleCheckoutsRestoresNested(t *testing.
 		t.Fatalf("create: %v", err)
 	}
 	runGit(t, git, info.Path, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive")
-	nested := filepath.Join(info.Path, "sm", "nested", "NESTED.md")
-	if _, err := os.Stat(nested); err != nil {
-		t.Fatalf("nested submodule not checked out: %v", err)
+
+	submodules, err := ws.captureSubmodules(ctx, info.Path)
+	if err != nil {
+		t.Fatalf("captureSubmodules: %v", err)
+	}
+	if len(submodules) != 2 {
+		t.Fatalf("captured %d submodules, want 2 (sm and sm/nested)", len(submodules))
 	}
 
-	checkouts, err := ws.deinitSubmodules(ctx, info.Path)
-	if err != nil {
-		t.Fatalf("deinitSubmodules: %v", err)
+	discarded, moved := ws.discard(info.Path)
+	if !moved {
+		t.Fatal("discard did not move the worktree")
 	}
-	if len(checkouts) != 2 {
-		t.Fatalf("captured %d checkouts, want 2 (sm and sm/nested)", len(checkouts))
+	defer ws.undiscard(discarded, info.Path)
+	if dirty, conclusive := ws.worktreeDirty(ctx, discarded, submodules); dirty || !conclusive {
+		t.Fatalf("clean moved worktree = dirty %v, conclusive %v; want clean, conclusive", dirty, conclusive)
 	}
-	if _, err := os.Stat(nested); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("nested checkout after deinit stat err = %v, want not exist", err)
+
+	wip := filepath.Join(discarded, "sm", "nested", "WIP.txt")
+	if err := os.WriteFile(wip, []byte("late write\n"), 0o600); err != nil {
+		t.Fatalf("write nested wip: %v", err)
 	}
-	if err := ws.restoreSubmoduleCheckouts(ctx, info.Path, clearedSubmodules(info.Path, checkouts)); err != nil {
-		t.Fatalf("restoreSubmoduleCheckouts: %v", err)
+	if dirty, conclusive := ws.worktreeDirty(ctx, discarded, submodules); !dirty || !conclusive {
+		t.Fatalf("nested write = dirty %v, conclusive %v; want dirty, conclusive", dirty, conclusive)
 	}
-	if _, err := os.Stat(nested); err != nil {
-		t.Fatalf("nested checkout not restored: %v", err)
+	if err := os.Remove(wip); err != nil {
+		t.Fatalf("remove nested wip: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(info.Path, "sm", "SUB.md")); err != nil {
-		t.Fatalf("parent checkout not restored: %v", err)
-	}
+	ws.undiscard(discarded, info.Path)
 	if err := ws.Destroy(ctx, info); err != nil {
 		t.Fatalf("destroy: %v", err)
 	}
@@ -738,10 +743,10 @@ func TestWorkspaceIntegrationDestroySubmoduleKeepsSiblingWorktreeUsable(t *testi
 	git := requireGit(t)
 	tmp := t.TempDir()
 	repo, oldTip, newTip := setupOriginCloneWithSubmodule(t, git, tmp)
-	// Deinit unsets the whole submodule.<name> section, not only url/active.
+	// Destroy must not perturb the shared submodule config, including entries
+	// deinit used to unset and a valueless boolean that matters under
+	// submodule.active=not-sm.
 	runGit(t, git, repo, "config", "submodule.sm.update", "checkout")
-	// Make the valueless boolean form matter: submodule.active excludes sm, so
-	// only a bare `active` entry keeps it enabled for submodule updates.
 	runGit(t, git, repo, "config", "submodule.active", "not-sm")
 	runGit(t, git, repo, "config", "--unset-all", "submodule.sm.active")
 	configPath := filepath.Join(repo, ".git", "config")

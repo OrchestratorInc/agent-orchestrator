@@ -40,7 +40,6 @@ func TestCommandArgs(t *testing.T) {
 		// uncommitted agent work (review item RA).
 		{"remove", worktreeRemoveArgs(repo, path), []string{"-C", repo, "worktree", "remove", path}},
 		{"prune", worktreePruneArgs(repo), []string{"-C", repo, "worktree", "prune"}},
-		{"submodule deinit", submoduleDeinitArgs(path), []string{"-C", path, "submodule", "deinit", "--all"}},
 		{"list", worktreeListPorcelainArgs(repo), []string{"-C", repo, "worktree", "list", "--porcelain"}},
 		{"status", statusPorcelainArgs(path), []string{"-C", path, "status", "--porcelain", "--ignore-submodules=none"}},
 	}
@@ -1249,7 +1248,7 @@ func TestInitializedSubmodulesListsNestedAndPreservesPathBytes(t *testing.T) {
 	ws := &Workspace{
 		binary: "git",
 		run: func(context.Context, string, ...string) ([]byte, error) {
-			return []byte("sm\x00sm\x00sm/nested\x00nested\x00 sp \x00 sp \x00"), nil
+			return []byte("sm\x00sm\x00/git/sm\x00sm/nested\x00nested\x00/git/sm/modules/nested\x00 sp \x00 sp \x00/git/sp\x00"), nil
 		},
 	}
 
@@ -1258,138 +1257,100 @@ func TestInitializedSubmodulesListsNestedAndPreservesPathBytes(t *testing.T) {
 		t.Fatalf("initializedSubmodules: %v", err)
 	}
 	want := []submoduleCheckout{
-		{displayPath: "sm", parent: "", path: "sm", depth: 0},
-		{displayPath: "sm/nested", parent: "sm", path: "nested", depth: 1},
-		{displayPath: " sp ", parent: "", path: " sp ", depth: 0},
+		{displayPath: "sm", parent: "", path: "sm", gitdir: "/git/sm"},
+		{displayPath: "sm/nested", parent: "sm", path: "nested", gitdir: "/git/sm/modules/nested"},
+		{displayPath: " sp ", parent: "", path: " sp ", gitdir: "/git/sp"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("initializedSubmodules = %#v, want %#v", got, want)
 	}
 }
 
-func TestRestoreSubmoduleCheckoutsRestoresParentsBeforeNested(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "wt")
-	var calls [][]string
-	ws := &Workspace{
-		binary: "git",
-		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
-			calls = append(calls, append([]string(nil), args...))
-			return nil, nil
-		},
+func TestSubmodulesDirtyDetectsContentAndCommitChanges(t *testing.T) {
+	const gitdir = "/repo/.git/worktrees/wt/modules/sm"
+	tests := []struct {
+		name           string
+		status         string
+		head           string
+		indexed        string
+		headErr        bool
+		wantDirty      bool
+		wantConclusive bool
+	}{
+		{name: "clean", head: "abc", indexed: "160000 abc 0\tsm\n", wantConclusive: true},
+		{name: "content", status: " M f\n", head: "abc", indexed: "160000 abc 0\tsm\n", wantDirty: true, wantConclusive: true},
+		{name: "commit", head: "def", indexed: "160000 abc 0\tsm\n", wantDirty: true, wantConclusive: true},
+		{name: "unmerged", head: "abc", indexed: "160000 abc 1\tsm\n160000 def 2\tsm\n", wantDirty: true, wantConclusive: true},
+		{name: "probe error", head: "abc", indexed: "160000 abc 0\tsm\n", headErr: true},
 	}
-
-	err := ws.restoreSubmoduleCheckouts(context.Background(), path, []submoduleCheckout{
-		{displayPath: "sm/nested", parent: "sm", path: "nested", depth: 1},
-		{displayPath: " sp ", parent: "", path: " sp ", depth: 0},
-		{displayPath: "sm", parent: "", path: "sm", depth: 0},
-	})
-	if err != nil {
-		t.Fatalf("restoreSubmoduleCheckouts: %v", err)
-	}
-	want := [][]string{
-		{"-C", path, "submodule", "update", "--init", "--checkout", "--", " sp "},
-		{"-C", path, "submodule", "update", "--init", "--checkout", "--", "sm"},
-		{"-C", filepath.Join(path, "sm"), "submodule", "update", "--init", "--checkout", "--", "nested"},
-	}
-	if !reflect.DeepEqual(calls, want) {
-		t.Fatalf("restore calls = %#v, want %#v", calls, want)
-	}
-}
-
-// A partial deinit must not touch a submodule it left populated: a commit
-// landed after the clean probe would be reset, and the dirty refusal erased.
-func TestDeinitSubmodulesRestoresOnlyClearedCheckouts(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "proj", "sess")
-	if err := os.MkdirAll(filepath.Join(path, "sm", ".git"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path, ".gitmodules"), []byte("[submodule \"sm\"]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	var restorePaths []string
-	ws := &Workspace{
-		binary: "git",
-		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
-			joined := strings.Join(args, " ")
-			switch {
-			case strings.Contains(joined, "status --porcelain"):
-				return nil, nil
-			case strings.Contains(joined, "config --local --null --list"):
-				return []byte("submodule.sm.url\n/x\x00submodule.gone.url\n/y\x00"), nil
-			case strings.Contains(joined, "submodule foreach"):
-				return []byte("sm\x00sm\x00gone\x00gone\x00"), nil
-			case strings.Contains(joined, "submodule deinit"):
-				return nil, errors.New("deinit refused")
-			case strings.Contains(joined, "submodule update"):
-				restorePaths = append(restorePaths, args[len(args)-1])
-				return nil, nil
-			default:
-				return nil, nil
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var lsArgs []string
+			ws := &Workspace{
+				binary: "git",
+				run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+					joined := strings.Join(args, " ")
+					switch {
+					case strings.Contains(joined, "status --porcelain"):
+						return []byte(tt.status), nil
+					case strings.Contains(joined, "rev-parse HEAD"):
+						if tt.headErr {
+							return nil, errors.New("probe failed")
+						}
+						return []byte(tt.head), nil
+					case strings.Contains(joined, "ls-files"):
+						lsArgs = append([]string(nil), args...)
+						return []byte(tt.indexed), nil
+					default:
+						return nil, nil
+					}
+				},
 			}
-		},
-	}
-
-	if _, err := ws.deinitSubmodules(context.Background(), path); err == nil {
-		t.Fatal("deinitSubmodules succeeded, want deinit error")
-	}
-	if !reflect.DeepEqual(restorePaths, []string{"gone"}) {
-		t.Fatalf("restored checkouts = %v, want [gone]", restorePaths)
-	}
-}
-
-// A teardown deadline can expire after deinit removed the shared submodule
-// config. Restoration must run on a detached context or a retry captures the
-// incomplete config and cannot recover it for surviving worktrees.
-func TestDeinitSubmodulesRestoresConfigAfterContextCancellation(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "proj", "sess")
-	if err := os.MkdirAll(path, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path, ".gitmodules"), []byte("[submodule \"sm\"]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	configReads := 0
-	var restoreCtxErr error
-	var restoreArgs []string
-	ws := &Workspace{
-		binary: "git",
-		run: func(callCtx context.Context, _ string, args ...string) ([]byte, error) {
-			joined := strings.Join(args, " ")
-			switch {
-			case strings.Contains(joined, "status --porcelain"):
-				return nil, nil
-			case strings.Contains(joined, "submodule foreach"):
-				return nil, nil
-			case strings.Contains(joined, "config --local --null --list"):
-				configReads++
-				if configReads == 1 {
-					return []byte("submodule.sm.url\n/remote\x00"), nil
+			dirty, conclusive := ws.submodulesDirty(context.Background(), "/moved", []submoduleCheckout{{displayPath: "sm", path: "sm", gitdir: gitdir}})
+			if dirty != tt.wantDirty || conclusive != tt.wantConclusive {
+				t.Fatalf("submodulesDirty = dirty %v, conclusive %v; want %v, %v", dirty, conclusive, tt.wantDirty, tt.wantConclusive)
+			}
+			if len(lsArgs) > 0 {
+				if got := lsArgs[len(lsArgs)-1]; got != ":(literal)sm" {
+					t.Fatalf("ls-files pathspec = %q, want :(literal)sm", got)
 				}
+			}
+		})
+	}
+}
+
+func TestSubmodulesDirtyUsesNestedParentIndex(t *testing.T) {
+	const parentGitdir = "/repo/.git/worktrees/wt/modules/sm"
+	const nestedGitdir = "/repo/.git/worktrees/wt/modules/sm/modules/nested"
+	var lsArgs []string
+	ws := &Workspace{
+		binary: "git",
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "status --porcelain"):
 				return nil, nil
-			case strings.Contains(joined, "submodule deinit"):
-				cancel()
-				return nil, nil
-			case strings.Contains(joined, "config --local --add"):
-				restoreCtxErr = callCtx.Err()
-				restoreArgs = append([]string(nil), args...)
-				return nil, nil
+			case strings.Contains(joined, "rev-parse HEAD"):
+				return []byte("abc"), nil
+			case strings.Contains(joined, "ls-files"):
+				lsArgs = append([]string(nil), args...)
+				return []byte("160000 abc 0\tnested\n"), nil
 			default:
 				return nil, nil
 			}
 		},
 	}
-
-	if _, err := ws.deinitSubmodules(ctx, path); err != nil {
-		t.Fatalf("deinitSubmodules: %v", err)
+	dirty, conclusive := ws.submodulesDirty(context.Background(), "/moved", []submoduleCheckout{
+		{displayPath: "sm", path: "sm", gitdir: parentGitdir},
+		{displayPath: "sm/nested", parent: "sm", path: "nested", gitdir: nestedGitdir},
+	})
+	if dirty || !conclusive {
+		t.Fatalf("submodulesDirty = dirty %v, conclusive %v; want clean, conclusive", dirty, conclusive)
 	}
-	if restoreCtxErr != nil {
-		t.Fatalf("restoration ran on a canceled context: %v", restoreCtxErr)
+	if !strings.Contains(strings.Join(lsArgs, " "), "--git-dir "+parentGitdir) {
+		t.Fatalf("ls-files args = %#v, want parent gitdir %s", lsArgs, parentGitdir)
 	}
-	if got := strings.Join(restoreArgs, " "); !strings.Contains(got, "submodule.sm.url /remote") {
-		t.Fatalf("restore args = %q, want submodule.sm.url /remote", got)
+	if got := lsArgs[len(lsArgs)-1]; got != ":(literal)nested" {
+		t.Fatalf("ls-files pathspec = %q, want :(literal)nested", got)
 	}
 }

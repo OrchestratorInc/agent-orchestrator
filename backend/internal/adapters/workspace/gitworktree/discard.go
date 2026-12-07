@@ -130,12 +130,22 @@ func (w *Workspace) worktreeRegistration(ctx context.Context, repo, path string)
 // worktreeRegistration: an unreadable status is not a clean status. It takes a
 // path rather than the worktree's registered location because the fast path
 // asks about the directory after it has been moved aside.
-func (w *Workspace) worktreeDirty(ctx context.Context, path string) (dirty, conclusive bool) {
-	dirty, err := w.isDirty(ctx, path)
+func (w *Workspace) worktreeDirty(ctx context.Context, path string, submodules []submoduleCheckout) (dirty, conclusive bool) {
+	if len(submodules) == 0 {
+		dirty, err := w.isDirty(ctx, path)
+		if err != nil {
+			return false, false
+		}
+		return dirty, true
+	}
+	dirty, err := w.isDirtyIgnoringSubmodules(ctx, path)
 	if err != nil {
 		return false, false
 	}
-	return dirty, true
+	if dirty {
+		return true, true
+	}
+	return w.submodulesDirty(ctx, path, submodules)
 }
 
 // discardWorktree is Destroy's fast path: it applies the same checks git would
@@ -151,28 +161,16 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	if !conclusive || locked {
 		return false, nil
 	}
-	// Clear checked-out submodules only after the registration probe ruled out
+	// Capture checked-out submodules only after the registration probe ruled out
 	// an operator lock: a locked worktree must stay exactly as it was when
-	// Destroy refuses it.
-	checkedOut, err := w.deinitSubmodules(ctx, path)
+	// Destroy refuses it. This also makes the clean-status requirement above the
+	// same typed refusal before anything is renamed.
+	submodules, err := w.captureSubmodules(ctx, path)
 	if err != nil {
 		return true, err
 	}
-	// A refusal after this point must restore the submodule working trees, or
-	// the caller would preserve a worktree whose submodules were cleared.
-	restoreSubmodules := func(cause error) error {
-		if len(checkedOut) == 0 {
-			return cause
-		}
-		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), submoduleRestoreTimeout)
-		defer cancel()
-		return errors.Join(cause, w.restoreSubmoduleCheckouts(restoreCtx, path, clearedSubmodules(path, checkedOut)))
-	}
 	discarded, moved := w.discard(path)
 	if !moved {
-		if err := restoreSubmodules(nil); err != nil {
-			return true, err
-		}
 		return false, nil
 	}
 	// Dirtiness is judged AFTER the move, deliberately. Checking first and
@@ -185,24 +183,18 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	// worktree stays registered until the prune below, which is what keeps
 	// `git status` answerable at the new location.
 	if registered {
-		dirty, conclusive := w.worktreeDirty(ctx, discarded)
+		dirty, conclusive := w.worktreeDirty(ctx, discarded, submodules)
 		if !conclusive {
 			w.undiscard(discarded, path)
-			if err := restoreSubmodules(nil); err != nil {
-				return true, err
-			}
 			return false, nil
 		}
 		if dirty {
 			w.undiscard(discarded, path)
-			return true, restoreSubmodules(fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty))
+			return true, fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
 		}
 	}
 	if _, err := w.run(ctx, w.binary, worktreePruneArgs(repo)...); err != nil {
 		w.undiscard(discarded, path)
-		if restoreErr := restoreSubmodules(nil); restoreErr != nil {
-			return true, restoreErr
-		}
 		return false, nil //nolint:nilerr // the git-driven path re-runs prune and reports the failure
 	}
 	// Past this point the registration is gone, so restoring the directory is
@@ -218,7 +210,7 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	}
 	if stillRegistered {
 		w.undiscard(discarded, path)
-		return true, restoreSubmodules(fmt.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune", path))
+		return true, fmt.Errorf("gitworktree: refusing to remove %q: path is still registered after git worktree prune", path)
 	}
 	w.removeInBackground(discarded)
 	return true, nil
