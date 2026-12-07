@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -14,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -48,7 +47,7 @@ func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, work
 		}
 		clean, err := safeRelPath(rel)
 		if err != nil {
-			return fmt.Errorf(".worktreeinclude %q: %w", rel, err)
+			return errors.Errorf(".worktreeinclude %q: %w", rel, err)
 		}
 		if _, err := os.Lstat(filepath.Join(workspacePath, clean)); err == nil {
 			continue
@@ -87,11 +86,11 @@ func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, work
 		}
 		clean, err := safeRelPath(rel)
 		if err != nil {
-			return fmt.Errorf(".worktreeinclude %q: %w", rel, err)
+			return errors.Errorf(".worktreeinclude %q: %w", rel, err)
 		}
 		info, err := source.Lstat(clean)
 		if err != nil {
-			return fmt.Errorf(".worktreeinclude %q: %w", clean, err)
+			return errors.Errorf(".worktreeinclude %q: %w", clean, err)
 		}
 		if !info.Mode().IsRegular() {
 			continue
@@ -109,7 +108,7 @@ func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, work
 	// A stopped daemon cannot remove its temporary copies. Keep them out of
 	// Git even when the worktree is resumed without provisioning again.
 	if err := workspace.AddExclude(ctx, ports.WorkspaceInfo{ProjectID: domain.ProjectID(project.ID), Path: workspacePath}, ".ao-include-*"); err != nil {
-		return fmt.Errorf(".worktreeinclude: protect temporary copies: %w", err)
+		return errors.Errorf(".worktreeinclude: protect temporary copies: %w", err)
 	}
 	protected, err := worktreeIncludeGit(ctx, workspacePath, []byte(strings.Join(gitPaths, "\x00")+"\x00"), "check-ignore", "-z", "--stdin")
 	if err != nil {
@@ -121,12 +120,12 @@ func copyWorktreeInclude(ctx context.Context, project domain.ProjectRecord, work
 	}
 	for _, path := range gitPaths {
 		if !ignoredPaths[path] {
-			return fmt.Errorf(".worktreeinclude %q: the session does not ignore this path; add it to the branch's .gitignore, then try again", path)
+			return errors.Errorf(".worktreeinclude %q: the session does not ignore this path; add it to the branch's .gitignore, then try again", path)
 		}
 	}
 	for _, item := range copies {
 		if err := copyNewRegularFile(ctx, source, target, item.rel, item.temporary); err != nil {
-			return fmt.Errorf(".worktreeinclude %q: %w", item.rel, err)
+			return errors.Errorf(".worktreeinclude %q: %w", item.rel, err)
 		}
 	}
 	return nil
@@ -145,9 +144,9 @@ func worktreeIncludeGit(ctx context.Context, projectPath string, stdin []byte, a
 	}
 	if err != nil {
 		if exit != nil {
-			return nil, fmt.Errorf(".worktreeinclude: git %s: %w: %s", args[0], err, strings.TrimSpace(string(exit.Stderr)))
+			return nil, errors.Errorf(".worktreeinclude: git %s: %w: %s", args[0], err, strings.TrimSpace(string(exit.Stderr)))
 		}
-		return nil, fmt.Errorf(".worktreeinclude: git %s: %w", args[0], err)
+		return nil, errors.Errorf(".worktreeinclude: git %s: %w", args[0], err)
 	}
 	return out, nil
 }

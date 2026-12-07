@@ -23,6 +23,8 @@ func TestDetectCI(t *testing.T) {
 		wantContainer bool
 	}{
 		{name: "plain", env: nil, exists: none},
+		{name: "desktop authoritative CI", env: map[string]string{"AO_TELEMETRY_CI": "1"}, exists: none, wantCI: true},
+		{name: "desktop ignores login shell CI", env: map[string]string{"AO_TELEMETRY_CI": "0", "CI": "1"}, exists: none},
 		{name: "CI=true", env: map[string]string{"CI": "true"}, exists: none, wantCI: true},
 		{name: "CI=1", env: map[string]string{"CI": "1"}, exists: none, wantCI: true},
 		{name: "CI=false", env: map[string]string{"CI": "false"}, exists: none},

@@ -1,0 +1,304 @@
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ServerConfig } from "../config";
+import { UnreachableError } from "../connectionError";
+import type { ChatImage } from "./types";
+
+const { request, storage, stored, ApiError } = vi.hoisted(() => {
+	const stored = new Map<string, string>();
+	class ApiError extends Error {
+		constructor(readonly status: number, message: string, readonly code?: string) { super(message); }
+	}
+	return { request: vi.fn(), stored, ApiError, storage: {
+		getItem: vi.fn(async (key: string) => stored.get(key) ?? null),
+		setItem: vi.fn(async (key: string, value: string) => { stored.set(key, value); }),
+		removeItem: vi.fn(async (key: string) => { stored.delete(key); }),
+	} };
+});
+vi.mock("../api", () => ({ apiRequest: request, ApiError, ATTACHMENT_REQUEST_TIMEOUT_MS: 1 }));
+const hashing = vi.hoisted(() => ({ hold: null as null | Promise<void> }));
+vi.mock("expo-crypto", async () => { const { createHash } = await import("node:crypto"); return { CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: async (_algorithm: string, data: string) => { await hashing.hold; return createHash("sha256").update(data).digest("hex"); } }; });
+vi.mock("../config", () => ({ machineIdentity: () => "qa-host", authHeaders: () => ({}), httpBase: () => "http://qa-host" }));
+vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
+vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
+vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
+vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
+import { LOST_SEND_RESEND_DELAYS_MS, SEND_CONNECTION_LOST_COPY, useMobileConversation, type MobileConversation } from "./useConversation";
+import { attachmentFingerprint, pendingSendKey } from "./pendingSend";
+
+const config = {} as ServerConfig;
+const images: ChatImage[] = [{ mimeType: "image/png", data: "aGVsbG8=" }];
+const key = pendingSendKey("qa-host", "qa-session");
+const stagedText = "Look at this\n\n.ao/attachments/old.png";
+let renderer: ReactTestRenderer | undefined;
+let conversation: MobileConversation;
+/** What the machine answers a recovery check with: a status code, or "sent". */
+let recovery: "sent" | "CHAT_MESSAGE_NOT_RECEIVED" | "CHAT_STEER_UNCERTAIN";
+function Harness() { conversation = useMobileConversation(config, "qa-host", "qa-session"); return null; }
+
+const posts = (suffix: string) => request.mock.calls.filter((call) => call[2]?.method === "POST" && String(call[1]).endsWith(suffix));
+
+async function mountWithFailedSend(record: Record<string, unknown>) {
+	stored.set(key, JSON.stringify(record));
+	await act(async () => { renderer = create(<Harness />); });
+	expect(conversation.pendingSends).toMatchObject([{ id: record.id, state: "failed", restored: true }]);
+	request.mockClear();
+}
+
+beforeEach(() => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	stored.clear(); vi.clearAllMocks(); recovery = "CHAT_MESSAGE_NOT_RECEIVED";
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (path.endsWith("/steer-or-send")) {
+			if (recovery !== "sent") throw new ApiError(recovery === "CHAT_MESSAGE_NOT_RECEIVED" ? 404 : 409, "recovery", recovery);
+			return { json: async () => ({ outcome: "sent" }) };
+		}
+		return { json: async () => path.endsWith("/attachments")
+			? { paths: [".ao/attachments/new.png"] }
+			: init?.method === "POST" ? { turnId: "qa-turn", duplicate: false }
+			: { controller: "ready", capabilities: ["images"], messages: [] } };
+	});
+});
+afterEach(async () => { hashing.hold = null; vi.useRealTimers(); if (renderer) await act(async () => renderer!.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+
+it("resends a restored image message that never reached the machine, under its own id", async () => {
+	await mountWithFailedSend({ id: "lost-1", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	await act(async () => { await conversation.retrySend("lost-1"); });
+	const sent = posts("/messages");
+	expect(sent).toHaveLength(1);
+	expect(JSON.parse(String(sent[0][2].body))).toMatchObject({ clientMessageId: "lost-1", text: stagedText });
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("keeps the old refusal when the machine cannot say whether it has the message", async () => {
+	recovery = "CHAT_STEER_UNCERTAIN";
+	await mountWithFailedSend({ id: "lost-2", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	await act(async () => { await expect(conversation.retrySend("lost-2")).rejects.toThrow("This attachment message was not found"); });
+	expect(posts("/messages")).toEqual([]);
+});
+
+it("does not resend a record from before staging was saved: its files may not be named in the text", async () => {
+	await mountWithFailedSend({ id: "lost-3", draftText: "Look at this", text: "Look at this", hasAttachments: true, kind: "send" });
+	await act(async () => { await expect(conversation.retrySend("lost-3")).rejects.toThrow("This attachment message was not found"); });
+	expect(posts("/messages")).toEqual([]);
+});
+
+it("sends a new image message from the composer once the failed one is known to be missing", async () => {
+	await mountWithFailedSend({ id: "lost-4", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	let id = "";
+	await act(async () => { id = await conversation.send("Look at this", images); });
+	expect(id).not.toBe("lost-4");
+	expect(posts("/attachments")).toHaveLength(1);
+	expect(JSON.parse(String(posts("/messages")[0][2].body))).toMatchObject({ clientMessageId: id });
+	expect(conversation.pendingSends.find((item) => item.id === "lost-4")).toBeUndefined();
+});
+
+it("does not send the same message twice when the machine already has it", async () => {
+	recovery = "sent";
+	await mountWithFailedSend({ id: "landed-1", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, attachmentsKey: await attachmentFingerprint(images), kind: "send" });
+	let id = "";
+	await act(async () => { id = await conversation.send("Look at this", images); });
+	expect(id).toBe("landed-1");
+	expect(posts("/attachments")).toEqual([]);
+	expect(posts("/messages")).toEqual([]);
+	expect(stored.has(key)).toBe(false);
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("refuses before uploading anything when the machine cannot say", async () => {
+	recovery = "CHAT_STEER_UNCERTAIN";
+	await mountWithFailedSend({ id: "lost-5", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, kind: "send" });
+	await act(async () => { await expect(conversation.send("Look at this", images)).rejects.toThrow("Resolve the previous message first"); });
+	expect(posts("/attachments")).toEqual([]);
+	expect(conversation.pendingSends).toMatchObject([{ id: "lost-5", state: "failed" }]);
+});
+
+it("saves that an image message's files are on the machine, and says a dropped connection is the cause", async () => {
+	await act(async () => { renderer = create(<Harness />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (path.endsWith("/attachments")) return { json: async () => ({ paths: [".ao/attachments/new.png"] }) };
+		if (init?.method === "POST") throw new UnreachableError("offline");
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	let failed: unknown;
+	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+	expect(failed).toMatchObject({ deliveryUncertain: true });
+	expect(JSON.parse(stored.get(key)!)).toMatchObject({ hasAttachments: true, attachmentsStaged: true });
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed", error: SEND_CONNECTION_LOST_COPY }]);
+	// Sent again by itself while the connection stayed gone, then given up on.
+	expect(posts("/messages")).toHaveLength(LOST_SEND_RESEND_DELAYS_MS.length + 1);
+});
+
+/** Each POST /messages answered in turn: a thrown error, or accepted. */
+async function sendWithAnswers(answers: (Error | "ok")[]) {
+	await act(async () => { renderer = create(<Harness />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) {
+			const answer = answers.shift() ?? "ok";
+			if (answer !== "ok") throw answer;
+			return { json: async () => ({ turnId: "qa-turn", duplicate: false }) };
+		}
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	const outcome: { id?: string; failed?: unknown } = {};
+	await act(async () => { void conversation.send("Are you there?").then((id) => { outcome.id = id; }, (cause) => { outcome.failed = cause; }); });
+	await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+	return outcome;
+}
+
+it("sends a text message again by itself when its connection dropped, under the same id", async () => {
+	const outcome = await sendWithAnswers([new UnreachableError("offline"), new UnreachableError("timeout"), "ok"]);
+	expect(outcome.failed).toBeUndefined();
+	const ids = posts("/messages").map((call) => JSON.parse(String(call[2].body)).clientMessageId);
+	expect(ids).toHaveLength(3);
+	expect(new Set(ids)).toEqual(new Set([outcome.id]));
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("does not send again when the machine answered with an error", async () => {
+	const outcome = await sendWithAnswers([new ApiError(400, "bad", "CHAT_BAD_REQUEST")]);
+	expect(outcome.failed).toMatchObject({ deliveryUncertain: true });
+	expect(posts("/messages")).toHaveLength(1);
+	expect(conversation.pendingSends).toMatchObject([{ state: "failed" }]);
+});
+
+it("sends other images with the same text, even when the machine has the earlier message", async () => {
+	recovery = "sent";
+	await mountWithFailedSend({ id: "landed-2", draftText: "Look at this", text: stagedText, hasAttachments: true, attachmentsStaged: true, attachmentsKey: await attachmentFingerprint(images), kind: "send" });
+	let id = "";
+	await act(async () => { id = await conversation.send("Look at this", [{ mimeType: "image/png", data: "b3RoZXI=" }]); });
+	expect(id).not.toBe("landed-2");
+	expect(posts("/attachments")).toHaveLength(1);
+	expect(JSON.parse(String(posts("/messages")[0][2].body))).toMatchObject({ clientMessageId: id });
+});
+
+it("sends the same text to another agent, even when the machine has the earlier message", async () => {
+	recovery = "sent";
+	await mountWithFailedSend({ id: "landed-3", draftText: "Look at this", text: "Look at this", hasAttachments: false, kind: "send", providerSwitch: { targetHarness: "codex" } });
+	let id = "";
+	await act(async () => { id = await conversation.send("Look at this", undefined, undefined, undefined, { targetHarness: "claude-code" }); });
+	expect(id).not.toBe("landed-3");
+	const switched = posts("/provider-switch");
+	expect(switched).toHaveLength(1);
+	expect(JSON.parse(String(switched[0][2].body))).toMatchObject({ targetHarness: "claude-code" });
+});
+
+function RouteHarness({ cfg, id = "qa-session", wait }: { cfg: ServerConfig | null; id?: string; wait: () => Promise<ServerConfig> }) {
+	conversation = useMobileConversation(cfg, "qa-host", id, { waitForConnection: wait });
+	return null;
+}
+
+it("does not send again when the chat was left while the resend waited for a route", async () => {
+	let release!: (found: ServerConfig) => void;
+	const wait = vi.fn(() => new Promise<ServerConfig>((resolve) => { release = resolve; }));
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	await act(async () => { void conversation.send("Are you there?").catch(() => {}); });
+	// The route is gone, so the resend waits for one.
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0]); });
+	expect(wait).toHaveBeenCalled();
+	// Left for another chat, then the route comes back.
+	await act(async () => renderer!.update(<RouteHarness cfg={null} id="other-session" wait={wait} />));
+	await act(async () => { release(config); await vi.advanceTimersByTimeAsync(30_000); });
+	expect(posts("/messages")).toHaveLength(1);
+});
+
+it("does not send again when the chat was left and opened again while the resend waited for a route", async () => {
+	let release!: (found: ServerConfig) => void;
+	const wait = vi.fn(() => new Promise<ServerConfig>((resolve) => { release = resolve; }));
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={wait} />); });
+	request.mockImplementation(async (_cfg, path: string, init?: RequestInit) => {
+		if (init?.method === "POST" && path.endsWith("/messages")) throw new UnreachableError("offline");
+		return { json: async () => ({ controller: "ready", capabilities: ["images"], messages: [] }) };
+	});
+	vi.useFakeTimers();
+	await act(async () => { void conversation.send("Are you there?").catch(() => {}); });
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	await act(async () => { await vi.advanceTimersByTimeAsync(LOST_SEND_RESEND_DELAYS_MS[0]); });
+	expect(wait).toHaveBeenCalled();
+	// Away and back to the same chat, then the route comes back.
+	await act(async () => renderer!.update(<RouteHarness cfg={null} id="other-session" wait={wait} />));
+	await act(async () => renderer!.update(<RouteHarness cfg={null} wait={wait} />));
+	await act(async () => { release(config); await vi.advanceTimersByTimeAsync(30_000); });
+	expect(posts("/messages")).toHaveLength(1);
+});
+
+it("does not upload or send when the chat was left while the send hashed its files", async () => {
+	let finish!: () => void;
+	hashing.hold = new Promise<void>((resolve) => { finish = resolve; });
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={vi.fn()} />); });
+	request.mockClear();
+	let failed: unknown;
+	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
+	// Away and back while the files hash.
+	await act(async () => renderer!.update(<RouteHarness cfg={config} id="other-session" wait={vi.fn()} />));
+	await act(async () => renderer!.update(<RouteHarness cfg={config} wait={vi.fn()} />));
+	await act(async () => { finish(); await Promise.resolve(); });
+	expect(failed).toMatchObject({ message: expect.stringContaining("conversation changed") });
+	expect(posts("/attachments")).toEqual([]);
+	expect(posts("/messages")).toEqual([]);
+});
+
+it("does not upload or send when the chat closed while the send hashed its files", async () => {
+	let finish!: () => void;
+	hashing.hold = new Promise<void>((resolve) => { finish = resolve; });
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={vi.fn()} />); });
+	request.mockClear();
+	let failed: unknown;
+	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
+	await act(async () => renderer!.unmount());
+	renderer = undefined;
+	await act(async () => { finish(); await Promise.resolve(); });
+	expect(failed).toMatchObject({ message: expect.stringContaining("conversation changed") });
+	expect(posts("/attachments")).toEqual([]);
+	expect(posts("/messages")).toEqual([]);
+});
+
+it("does not send or reserve when the chat was left while the files uploaded", async () => {
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={vi.fn()} />); });
+	request.mockClear();
+	const base = request.getMockImplementation()!;
+	let finishUpload!: () => void;
+	const uploading = new Promise<void>((resolve) => { finishUpload = resolve; });
+	request.mockImplementation(async (...args: Parameters<typeof base>) => {
+		if (String(args[1]).endsWith("/attachments")) await uploading;
+		return base(...args);
+	});
+	let failed: unknown;
+	await act(async () => { void conversation.send("Look at this", images).catch((cause) => { failed = cause; }); });
+	expect(posts("/attachments")).toHaveLength(1);
+	await act(async () => renderer!.update(<RouteHarness cfg={config} id="other-session" wait={vi.fn()} />));
+	await act(async () => renderer!.update(<RouteHarness cfg={config} wait={vi.fn()} />));
+	await act(async () => { finishUpload(); });
+	expect(failed).toMatchObject({ message: expect.stringContaining("conversation changed") });
+	expect(posts("/messages")).toEqual([]);
+	expect(stored.has(key)).toBe(false);
+	expect(conversation.pendingSends).toEqual([]);
+});
+
+it("keeps a send reserved as the chat was left, to retry, instead of sending it", async () => {
+	await act(async () => { renderer = create(<RouteHarness cfg={config} wait={vi.fn()} />); });
+	request.mockClear();
+	let finishWrite!: () => void;
+	const writing = new Promise<void>((resolve) => { finishWrite = resolve; });
+	storage.setItem.mockImplementationOnce(async (name: string, value: string) => { await writing; stored.set(name, value); });
+	let failed: unknown;
+	await act(async () => { void conversation.send("Hello").catch((cause) => { failed = cause; }); });
+	// Away and back while the record is written: the return reads no record yet.
+	await act(async () => renderer!.update(<RouteHarness cfg={config} id="other-session" wait={vi.fn()} />));
+	await act(async () => renderer!.update(<RouteHarness cfg={config} wait={vi.fn()} />));
+	await act(async () => { finishWrite(); });
+	expect(failed).toMatchObject({ message: expect.stringContaining("conversation changed") });
+	expect(posts("/messages")).toEqual([]);
+	expect(stored.has(key)).toBe(true);
+	expect(conversation.pendingSends).toMatchObject([{ draftText: "Hello", state: "failed", restored: true }]);
+});

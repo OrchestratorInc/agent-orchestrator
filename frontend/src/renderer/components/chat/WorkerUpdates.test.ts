@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationItem, ConversationMessage } from "../../types/conversation";
+import { humanVisibleText } from "./ChatTimelineItems";
 import {
 	isWorkerLead,
 	piggybackedUpdates,
@@ -90,6 +91,16 @@ describe("worker updates", () => {
 		expect(workerUpdatesOf(human)).toEqual([]);
 		expect(piggybackedUpdates(human).map((update) => update.sessionId)).toEqual(["proj-286", "proj-288"]);
 		expect(piggybackedUpdates(message({ origin: "human", text: "How is it going?" }))).toEqual([]);
+	});
+
+	it("hides a bot's settings from the user's message and reads no reports from them", () => {
+		const settings = "\n\n<ao-bot-context>\nYour settings changed since your last turn.\n</ao-bot-context>";
+		const human = message({ origin: "human", text: `Add the docs repo${settings}` });
+		expect(humanVisibleText(human.text)).toBe("Add the docs repo");
+		expect(piggybackedUpdates(human)).toEqual([]);
+		const withReports = message({ origin: "human", text: `How is it going?\n\n<ao-worker-reports>\n${batch}\n</ao-worker-reports>${settings}` });
+		expect(humanVisibleText(withReports.text)).toBe("How is it going?");
+		expect(piggybackedUpdates(withReports).map((update) => update.sessionId)).toEqual(["proj-286", "proj-288"]);
 	});
 
 	it("takes a short first line as the headline, else the first sentence", () => {

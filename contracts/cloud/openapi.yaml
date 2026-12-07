@@ -34,10 +34,13 @@ tags:
   - name: Push Devices
   - name: Billing
   - name: Automations
+  - name: Service Keys
+  - name: Compute
 paths:
   /api/cloud/v1/me:
     get:
       operationId: getCurrentAccount
+      x-ao-key-level: read
       tags: [Account]
       responses:
         "200":
@@ -132,6 +135,7 @@ paths:
   /api/cloud/v1/me/providers:
     get:
       operationId: listUserProviderConnections
+      x-ao-key-level: read
       tags: [Providers]
       responses:
         "200":
@@ -155,7 +159,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode]
+          enum: [claude-code, codex, cursor, opencode, agy]
     put:
       operationId: putUserAgentConnection
       tags: [Providers]
@@ -186,13 +190,63 @@ paths:
           description: The personal coding-agent credential was disconnected.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/providers/agy/google-sign-in:
+    post:
+      operationId: exchangeAgyGoogleSignIn
+      tags: [Providers]
+      description: >-
+        Completes the desktop app's Google sign-in for agy (Google Antigravity).
+        The app runs the PKCE authorization with a loopback redirect and sends
+        the code here; the control plane exchanges it as agy's OAuth client,
+        whose secret only it holds, and returns the sign-in to save as the
+        caller's google_oauth agy login. Nothing is stored by this call.
+        Errors: invalid_request (400), google_sign_in_refused (400, sign in
+        again), google_unavailable (502), agy_sign_in_unconfigured (503, the
+        control plane has no agy OAuth client secret).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, codeVerifier, redirectUri]
+              properties:
+                code:
+                  type: string
+                  description: Google's authorization code.
+                codeVerifier:
+                  type: string
+                  description: The PKCE verifier of the authorization request.
+                redirectUri:
+                  type: string
+                  description: >-
+                    The authorization request's loopback redirect,
+                    http://127.0.0.1:<port>/oauth-callback.
+      responses:
+        "200":
+          description: The agy sign-in, to save with PUT /me/providers/agy or an agent account.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credentialType, secret]
+                properties:
+                  credentialType:
+                    type: string
+                    enum: [google_oauth]
+                  secret:
+                    type: string
+                    description: The agy sign-in document (Google tokens and account email).
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/agent-accounts:
     get:
       operationId: listAgentAccounts
       tags: [Providers]
       description: >-
         The authenticated user's coding-agent accounts: every login or key
-        they saved for Claude Code, Codex, Cursor and opencode. Present only
+        they saved for Claude Code, Codex, Cursor, opencode and agy. Present only
         on a control plane whose CurrentAccount reports agentAccounts.
       responses:
         "200":
@@ -233,6 +287,115 @@ paths:
                 properties:
                   agentAccount:
                     $ref: "#/components/schemas/CloudAgentAccount"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/agent-accounts/token-usage:
+    get:
+      operationId: listAgentAccountTokenUsage
+      tags: [Providers]
+      description: >-
+        The model tokens each of the authenticated user's coding-agent
+        accounts used in a time window, across the organizations its sessions
+        ran in, in total and by model. The control plane counts the usage
+        each model response reports as it forwards it, so an account appears
+        once a session has used it, and an account removed since is still
+        listed. Counting is by the hour: since is rounded down and until up
+        to the hour. Cursor accounts never appear: Cursor's model traffic
+        does not pass through the control plane. Present only on a control
+        plane whose CurrentAccount reports agentAccounts. The window is
+        validated, not clamped: since must be before until (after rounding),
+        and a time that is not RFC 3339, or a window over 400 days, is
+        refused with 400 invalid_request. Usage is kept for 400 days.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Start of the window; 30 days before until when absent.
+        - name: until
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: End of the window; now when absent. The window can be at most 400 days.
+      responses:
+        "200":
+          description: Each account's usage in the window; accounts without any are omitted.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [since, until, agentAccountTokenUsage]
+                properties:
+                  since:
+                    type: string
+                    format: date-time
+                    description: The window's start, rounded down to the hour.
+                  until:
+                    type: string
+                    format: date-time
+                    description: The window's end, rounded up to the hour.
+                  agentAccountTokenUsage:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CloudAgentAccountTokenUsage"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/token-usage/hours:
+    get:
+      operationId: listTokenUsageHours
+      tags: [Providers]
+      description: >-
+        Every hourly row of the model tokens the authenticated user's
+        coding-agent accounts used in a time window, per session, account,
+        model API and model, oldest first, with each session's title,
+        harness and project, so a client can chart, price and break down the
+        usage by period and session. The window is read as
+        listAgentAccountTokenUsage reads it: since is rounded down and until
+        up to the hour, 30 days by default, at most 400, and an invalid
+        window is refused with 400 invalid_request. Cursor sessions never
+        appear. Unlike listAgentAccountTokenUsage, it needs no agentAccounts.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: Start of the window; 30 days before until when absent.
+        - name: until
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+          description: End of the window; now when absent. The window can be at most 400 days.
+      responses:
+        "200":
+          description: The window's hourly rows, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [since, until, tokenUsageHours]
+                properties:
+                  since:
+                    type: string
+                    format: date-time
+                    description: The window's start, rounded down to the hour.
+                  until:
+                    type: string
+                    format: date-time
+                    description: The window's end, rounded up to the hour.
+                  tokenUsageHours:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CloudTokenUsageHour"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/me/agent-accounts/{accountId}:
@@ -323,6 +486,47 @@ paths:
                 properties:
                   agentAccount:
                     $ref: "#/components/schemas/CloudAgentAccount"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/agent-accounts/limits:
+    get:
+      operationId: listAgentAccountLimits
+      tags: [Providers]
+      description: >-
+        The latest reading of each of the authenticated user's subscription
+        accounts' limits: its usage windows (such as the five-hour session
+        and the weekly limit) and whether the vendor is refusing it. The
+        control plane reads them from the responses of the sessions running
+        on an account, so an account appears once it has been used, and a
+        reading can be as old as that use. Accounts without plan limits (API
+        keys) never appear. Present only on a control plane whose
+        CurrentAccount reports agentAccounts.
+      parameters:
+        - name: refresh
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+          description: >-
+            Ask the vendor first for every account it can answer for (a Codex
+            ChatGPT login), at most once a minute per account. A request the
+            vendor fails, or one asked too soon, leaves the account's last
+            reading. A Claude login is never asked: its readings come only
+            from its sessions.
+      responses:
+        "200":
+          description: The latest limits reading of each account that has one.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agentAccountLimits]
+                properties:
+                  agentAccountLimits:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CloudAgentAccountLimits"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/me/artifact-shares:
@@ -1070,7 +1274,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode]
+          enum: [claude-code, codex, cursor, opencode, agy]
     get:
       operationId: listUserAgentModels
       tags: [Providers]
@@ -1097,6 +1301,343 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/custom-model-connections:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listCustomModelConnections
+      tags: [Providers]
+      description: >-
+        The caller's custom model connections in this organization, with
+        their models, and the harnesses whose new sessions use one by
+        default (harnessDefaults). A connection is a model API the user runs
+        or rents (a gateway, a self-hosted server, a router) at a base URL,
+        with an optional key; it is personal: no one else, an organization
+        admin included, reads or uses it. Present only when the
+        offering.features of this organization (its entry in /me
+        organizations, matched by id) lists custom-model-endpoints; a
+        client never probes for it. The answer comes from what the control
+        plane stored and never waits on the endpoint: a list older than a
+        few hours is refreshed in the background, and the stale one is
+        returned with its listedAt. Both the New Task and the in-session
+        model pickers read custom models from here, never from
+        listUserAgentModels or sessionChatModels, which list only the
+        harness's own models. When this organization's offering.features
+        also lists custom-model-sessions, a harness in a usable
+        connection's harnesses can start a session on it
+        (modelConnectionId) without a native login for that harness, so a
+        client counts it as ready; without it, a client offers the
+        connections for management only. A connection is usable when its
+        listStatus is not blocked and it offers at least one model: its
+        models or its manualModels is not empty. A blocked connection is
+        never usable, whatever models it lists.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: The ETag of the copy the client already has.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Every custom model connection of the caller in this organization.
+          headers:
+            ETag:
+              description: Changes whenever any of the caller's connections or harness defaults here changes.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CustomModelConnectionList"
+        "304":
+          description: Nothing changed since the If-None-Match ETag.
+          headers:
+            ETag:
+              description: The same ETag the client sent.
+              schema:
+                type: string
+        "403":
+          description: CUSTOM_MODELS_DISABLED. The organization does not offer custom model endpoints.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createCustomModelConnection
+      tags: [Providers]
+      description: >-
+        Saves a custom model connection, encrypting its key, then asks the
+        endpoint for its models (bounded to a few seconds) and answers with
+        what it found. The save succeeds even when listing fails: listStatus
+        and listError say why, and the user can add model IDs by hand
+        (manualModels). The control plane reaches only public https
+        addresses; a host that resolves to a private, loopback, link-local
+        or otherwise internal address is saved with listStatus blocked and
+        is never contacted or proxied to. 400 INVALID_BASE_URL for a URL
+        that is not https or carries a user name, password, query or
+        fragment; 409 NAME_TAKEN for a name the caller already uses here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCustomModelConnectionInput"
+      responses:
+        "201":
+          description: The connection was saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connection]
+                properties:
+                  connection:
+                    $ref: "#/components/schemas/CustomModelConnection"
+        "400":
+          description: INVALID_BASE_URL, or invalid_request for another invalid field.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "403":
+          description: CUSTOM_MODELS_DISABLED. The organization does not offer custom model endpoints.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: NAME_TAKEN. The caller already has a connection with this name here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/custom-model-connections/{connectionId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/CustomModelConnectionId"
+    get:
+      operationId: getCustomModelConnection
+      tags: [Providers]
+      responses:
+        "200":
+          description: The connection.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connection]
+                properties:
+                  connection:
+                    $ref: "#/components/schemas/CustomModelConnection"
+        default:
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateCustomModelConnection
+      tags: [Providers]
+      description: >-
+        Changes any of the connection's fields; omitted ones are kept. A new
+        base URL, protocol, auth style or key clears the listed models and
+        lists them again, as a save does; manual models are kept, and a new
+        base URL or protocol marks each one unchecked and sets
+        capabilities.responses to null, so codex leaves harnesses until a
+        verify call with probe responses succeeds on the new address. A
+        base URL on another origin (scheme, host or port) moves the key to
+        a different recipient, so when the connection has a key the request
+        must also send apiKey, a new key or null to remove it; without one
+        it is refused with 422 CUSTOM_MODEL_KEY_REQUIRED and nothing
+        changes. A new base URL on the same origin keeps the key. A harness
+        default on the connection (harnessDefaults) stays saved when the
+        change drops its agent from harnesses; new sessions skip it while
+        the agent is not in harnesses and use it again once it is
+        (setCustomModelHarnessDefault). Sessions running on the connection
+        use the new key or address from their next model request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateCustomModelConnectionInput"
+      responses:
+        "200":
+          description: The updated connection.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connection]
+                properties:
+                  connection:
+                    $ref: "#/components/schemas/CustomModelConnection"
+        "422":
+          description: >-
+            CUSTOM_MODEL_KEY_REQUIRED. The new base URL is on another origin
+            and the request neither sent a new key nor removed the old one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteCustomModelConnection
+      tags: [Providers]
+      description: >-
+        Removes the connection, its key and any harness default on it.
+        Sessions running on it can no longer reach it: their next model
+        request fails with a message saying the connection was removed.
+      responses:
+        "204":
+          description: The connection was removed.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/custom-model-connections/{connectionId}/refresh:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/CustomModelConnectionId"
+    post:
+      operationId: refreshCustomModelConnection
+      tags: [Providers]
+      description: >-
+        Lists the endpoint's models again now. A failed refresh keeps the
+        models listed before and sets listStatus and listError. 409
+        REFRESH_TOO_SOON (details.retryAfterSeconds) within 30 seconds of
+        the connection's last listing.
+      responses:
+        "200":
+          description: The connection after the refresh.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connection]
+                properties:
+                  connection:
+                    $ref: "#/components/schemas/CustomModelConnection"
+        "409":
+          description: REFRESH_TOO_SOON.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "429":
+          description: rate_limited. The caller refreshed or verified too many times in the last minute.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/custom-model-connections/{connectionId}/models/verify:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/CustomModelConnectionId"
+    post:
+      operationId: verifyCustomModel
+      tags: [Providers]
+      description: >-
+        Sends the endpoint one minimal request for the model (a one-token
+        chat or messages call, or a responses call with probe responses) and
+        records the outcome on the model (its check, checkedAt and
+        checkError in models or manualModels, kept on later reads), and with
+        probe responses whether the endpoint serves the Responses API
+        (capabilities.responses), which Codex needs. Responses support is
+        recorded for the endpoint, not the model: once it is true, Codex may
+        run any of the connection's models, and a client offers them all for
+        Codex. A model the endpoint then refuses over the Responses API fails
+        its session's turn with the control plane's message and its check
+        becomes failed. It costs the endpoint's owner a few tokens, so a
+        client sends it only when the user asks.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifyCustomModelInput"
+      responses:
+        "200":
+          description: The outcome and the connection with it recorded.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [connection, result]
+                properties:
+                  connection:
+                    $ref: "#/components/schemas/CustomModelConnection"
+                  result:
+                    $ref: "#/components/schemas/CustomModelCheckResult"
+        "429":
+          description: rate_limited. The caller refreshed or verified too many times in the last minute.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/custom-model-defaults/{agent}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - name: agent
+        in: path
+        required: true
+        schema:
+          $ref: "#/components/schemas/CloudAgentHarness"
+    put:
+      operationId: setCustomModelHarnessDefault
+      tags: [Providers]
+      description: >-
+        Makes new sessions of the agent in this organization run on one of
+        the caller's connections, with its defaultModelId, instead of the
+        agent's own login. It applies to a create, an orchestrator's spawn
+        or an automation run that names none of model, modelConnectionId
+        and agentAccountId and has no project model for the session's role.
+        A worker an orchestrator spawns first inherits the orchestrator's
+        model when it can, and takes this default only after that, in the
+        order CreateWorkerChildInput model gives. A session that names a
+        model, a connection or an account runs as it asks. Sessions already
+        running keep their model. A default is skipped, and the session
+        takes the next fallback (the harness default on its own login), while
+        its connection is not usable, does not list the agent in harnesses
+        (codex after a new base URL or protocol, until verified again) or
+        has no defaultModelId; it stays saved and applies again once the
+        connection qualifies. Offered only when this organization's
+        offering.features (its entry in /me organizations) lists
+        custom-model-sessions. 422 CUSTOM_MODEL_HARNESS_UNSUPPORTED when the
+        connection cannot run the agent (its harnesses), 422
+        CUSTOM_MODEL_NO_DEFAULT when the connection has no defaultModelId.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetCustomModelHarnessDefaultInput"
+      responses:
+        "200":
+          description: The agent's default.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [harnessDefault]
+                properties:
+                  harnessDefault:
+                    $ref: "#/components/schemas/CustomModelHarnessDefault"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: clearCustomModelHarnessDefault
+      tags: [Providers]
+      description: New sessions of the agent run on its own login again.
+      responses:
+        "204":
+          description: The agent has no custom default.
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/github/user:
@@ -1185,6 +1726,7 @@ paths:
       - $ref: "#/components/parameters/OrgId"
     get:
       operationId: listProjects
+      x-ao-key-level: read
       tags: [Projects]
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -1236,6 +1778,7 @@ paths:
       - $ref: "#/components/parameters/ProjectId"
     get:
       operationId: getProject
+      x-ao-key-level: read
       tags: [Projects]
       responses:
         "200":
@@ -1287,8 +1830,33 @@ paths:
       - $ref: "#/components/parameters/ProjectId"
     patch:
       operationId: updateProjectSettings
+      x-ao-key-level: manage
       tags: [Projects]
-      description: Merge supplied settings only. Omitted fields are preserved, nested role objects merge, and reviewers replace the array. Null is rejected.
+      parameters:
+        - name: X-AO-Client-Agents
+          in: header
+          required: false
+          description: Comma-separated agents this client supports. If omitted, the server assumes claude-code, codex, cursor and opencode and protects stored roles using agents unknown to that client.
+          schema:
+            type: string
+      description: >-
+        Merge supplied settings only. Omitted fields are preserved, nested role
+        objects merge, and reviewers normally replace the array. A null request
+        body is rejected.
+
+        X-AO-Client-Agents declares the agents a client supports. Omitting it
+        declares only claude-code, codex, cursor and opencode. For a client that
+        does not declare agy support, an empty reviewers array preserves an
+        existing agy reviewer instead of removing it.
+
+        For the same client, if a stored worker or orchestrator uses agy and
+        the patch sends that role as claude-code with its stored model unchanged,
+        the server preserves the agy agent while applying the remaining
+        agentConfig fields and other settings. Changing the model together with
+        that fallback agent is rejected with HTTP 422 validation_error. Choices of
+        agents other than claude-code, null worker or orchestrator roles, and a
+        nonempty reviewers array apply as supplied. Projects without agy roles
+        and clients that declare agy support follow the normal merge rules.
       requestBody:
         required: true
         content:
@@ -1840,6 +2408,7 @@ paths:
       - $ref: "#/components/parameters/OrgId"
     get:
       operationId: listAutomations
+      x-ao-key-level: read
       tags: [Automations]
       description: >-
         The organization's automations, newest first, each with its latest
@@ -1868,6 +2437,7 @@ paths:
           $ref: "#/components/responses/Error"
     post:
       operationId: createAutomation
+      x-ao-key-level: operate
       tags: [Automations]
       description: >-
         Schedule a prompt for a project's worker to run in AO Cloud. It runs
@@ -1919,6 +2489,7 @@ paths:
       - $ref: "#/components/parameters/AutomationId"
     get:
       operationId: getAutomation
+      x-ao-key-level: read
       tags: [Automations]
       description: One automation of the organization, with its latest run.
       responses:
@@ -1937,6 +2508,7 @@ paths:
           $ref: "#/components/responses/Error"
     patch:
       operationId: updateAutomation
+      x-ao-key-level: operate
       tags: [Automations]
       description: >-
         Change an automation; omitted fields keep their values. Only the
@@ -1974,6 +2546,7 @@ paths:
           $ref: "#/components/responses/Error"
     delete:
       operationId: deleteAutomation
+      x-ao-key-level: manage
       tags: [Automations]
       description: >-
         Delete an automation and its run history. The session of a run in
@@ -1991,6 +2564,7 @@ paths:
       - $ref: "#/components/parameters/AutomationId"
     get:
       operationId: listAutomationRuns
+      x-ao-key-level: read
       tags: [Automations]
       description: The automation's runs, newest occurrence first.
       parameters:
@@ -2007,6 +2581,7 @@ paths:
           $ref: "#/components/responses/Error"
     post:
       operationId: runAutomationNow
+      x-ao-key-level: operate
       tags: [Automations]
       description: >-
         Run the automation now, as the caller with their own credential for
@@ -2064,11 +2639,80 @@ paths:
                 $ref: "#/components/schemas/AutomationSubscription"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/service-keys:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listServiceKeys
+      tags: [Service Keys]
+      description: >-
+        The caller's service keys in this organization, revoked ones
+        included, newest first. 403 SERVICE_KEY_FORBIDDEN for a service key.
+      responses:
+        "200":
+          description: The caller's service keys.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceKeyList"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createServiceKey
+      tags: [Service Keys]
+      description: >-
+        Makes the caller a service key (aok_) for scripts, CI and bots. It
+        acts as the caller, only in this organization, held to its level
+        (see bearerAuth): it never does more than the caller may, and stops
+        working when the caller leaves the organization. The secret is in
+        this response only; the control plane keeps its SHA-256 and last 4
+        characters. 403 SERVICE_KEY_FORBIDDEN for a service key. 422
+        validation_error for a missing or too-long name, an unknown level or
+        expiresInDays out of range.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateServiceKeyInput"
+      responses:
+        "201":
+          description: The new key and its secret, shown once.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreatedServiceKey"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/service-keys/{keyId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ServiceKeyId"
+    delete:
+      operationId: revokeServiceKey
+      tags: [Service Keys]
+      description: >-
+        Revokes one of the caller's service keys at once: calls with it
+        answer 401. Revoking a revoked key also answers 204; anyone else's
+        key is 404.
+      responses:
+        "204":
+          description: The key is revoked.
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/chat-search:
     parameters:
       - $ref: "#/components/parameters/OrgId"
     get:
       operationId: searchChats
+      x-ao-key-level: read
       tags: [Sessions]
       description: >-
         Returns, newest first, the chat messages of the organization's
@@ -2105,6 +2749,7 @@ paths:
       - $ref: "#/components/parameters/OrgId"
     get:
       operationId: listSessions
+      x-ao-key-level: read
       tags: [Sessions]
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -2124,6 +2769,7 @@ paths:
           $ref: "#/components/responses/Error"
     post:
       operationId: createSession
+      x-ao-key-level: operate
       tags: [Sessions]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -2144,6 +2790,16 @@ paths:
                 properties:
                   session:
                     $ref: "#/components/schemas/Session"
+        "402":
+          description: >-
+            CREDITS_REQUIRED. The session would run on the organization's own
+            compute, or past the plan's usage limit on credits, and its usage
+            credits cannot cover it. details carries balanceMinutes,
+            neededMinutes, usage (byoc or overflow) and, for overflow, limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/wake:
@@ -2174,6 +2830,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: getSession
+      x-ao-key-level: read
       tags: [Sessions]
       responses:
         "200":
@@ -2190,6 +2847,7 @@ paths:
           $ref: "#/components/responses/Error"
     delete:
       operationId: deleteSession
+      x-ao-key-level: manage
       tags: [Sessions]
       parameters:
         - name: deleteArtifacts
@@ -2253,6 +2911,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: restoreSession
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Restores a deleted session under the same id: it is no longer
@@ -2367,7 +3026,9 @@ paths:
         old one if that fails. Only the session's creator may move it. 409
         AGENT_ACCOUNT_UNCHANGED for the account it runs on, 422
         AGENT_ACCOUNT_UNUSABLE for an account that is not signed in or is
-        another agent's.
+        another agent's. A claude-code or codex session running on a custom
+        model connection (customModel) uses no account: 409
+        CUSTOM_MODEL_BOUND.
       requestBody:
         required: true
         content:
@@ -2846,6 +3507,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: listSessionChildren
+      x-ao-key-level: read
       tags: [Sessions]
       description: >-
         Lists the sessions this orchestrator spawned, newest first, with each
@@ -2863,12 +3525,36 @@ paths:
                 $ref: "#/components/schemas/SessionChildrenPage"
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/token-usage:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSessionTokenUsage
+      tags: [Sessions]
+      description: >-
+        The model tokens the session's coding agent used, in total and by
+        model, its reviews included. The control plane counts the usage each
+        model response reports as it forwards it; metered is false for a
+        coding agent whose model traffic does not pass through it (Cursor),
+        whose usage is then not counted. Available to anyone who can see the
+        session. An older control plane answers 404.
+      responses:
+        "200":
+          description: The session's token usage.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CloudSessionTokenUsage"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/artifacts:
     parameters:
       - $ref: "#/components/parameters/OrgId"
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: listSessionArtifacts
+      x-ao-key-level: read
       tags: [Artifacts]
       description: >-
         Lists the session's committed artifact files, sorted by path. Reads
@@ -2913,6 +3599,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: createSessionArtifactAccess
+      x-ao-key-level: read
       tags: [Artifacts]
       description: >-
         Returns a short-lived path prefix that serves this session's artifact
@@ -3169,6 +3856,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: listSessionPullRequests
+      x-ao-key-level: read
       tags: [Pull Requests]
       responses:
         "200":
@@ -3185,6 +3873,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: getSessionReviewState
+      x-ao-key-level: read
       tags: [Reviews]
       responses:
         "200":
@@ -3425,6 +4114,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     post:
       operationId: sendMessage
+      x-ao-key-level: operate
       tags: [Sessions]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -4123,6 +4813,7 @@ paths:
       - $ref: "#/components/parameters/TurnId"
     post:
       operationId: cancelTurn
+      x-ao-key-level: operate
       tags: [Sessions]
       description: >-
         Stop a turn. Allowed for the person whose message started it, the
@@ -4469,6 +5160,7 @@ paths:
       - $ref: "#/components/parameters/TurnId"
     post:
       operationId: steerTurn
+      x-ao-key-level: operate
       tags: [Sessions]
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -4700,6 +5392,7 @@ paths:
           format: uuid
     post:
       operationId: decideChatApproval
+      x-ao-key-level: operate
       tags: [Sessions]
       description: Answer an approval prompt. Allowed for the same people who may stop its turn (see cancelTurn); anyone else gets 403.
       requestBody:
@@ -4723,6 +5416,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: replayClientEvents
+      x-ao-key-level: read
       tags: [Events]
       parameters:
         - $ref: "#/components/parameters/After"
@@ -4776,6 +5470,7 @@ paths:
       - $ref: "#/components/parameters/SessionId"
     get:
       operationId: streamClientEvents
+      x-ao-key-level: read
       tags: [Events]
       parameters:
         - $ref: "#/components/parameters/After"
@@ -5086,7 +5781,7 @@ paths:
         required: true
         schema:
           type: string
-          enum: [claude-code, codex, cursor, opencode]
+          enum: [claude-code, codex, cursor, opencode, agy]
     put:
       operationId: putAgentProviderConnection
       tags: [Providers]
@@ -5129,6 +5824,18 @@ paths:
         an organization offered more than one provider may set it (409
         no_provider_choice otherwise); a provider the deployment does not offer
         is 403 provider_forbidden. An empty defaultProvider clears the choice.
+        With bring-your-own compute (byo_compute), {"defaultProvider": "byo",
+        "computeConnectionId": "<id>"} makes one of the organization's compute
+        connections its default instead, as Coder would be: new projects
+        record it and sessions go there when neither the request nor the
+        project picks one. The connection must be one of the organization's
+        (404 not_found), of a provider it is offered (404 BYO_COMPUTE_DISABLED),
+        and able to run sessions (409 COMPUTE_CONNECTION_INVALID or
+        COMPUTE_NOT_PREPARED). A built-in defaultProvider, or empty, clears the
+        connection; the built-in choice is kept while a connection is the
+        default. An organization with one built-in provider and bring-your-own
+        compute may choose between them. Only organization owners and admins
+        set it, for either kind (403 ORG_ADMIN_REQUIRED).
       requestBody:
         required: true
         content:
@@ -5142,6 +5849,24 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Offering"
+        "403":
+          description: ORG_ADMIN_REQUIRED for a member who is not an owner or admin; provider_forbidden for a built-in the organization may not use.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: BYO_COMPUTE_DISABLED when bring-your-own compute, or the connection's provider, is not offered to the organization; not_found for a connection that is not the organization's.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED when the connection cannot run sessions; no_provider_choice for a built-in choice without one.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/harness-versions:
@@ -5390,6 +6115,276 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/CoderTemplateParameter"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/compute/providers:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listComputeProviders
+      tags: [Compute]
+      description: >-
+        The compute providers the organization may connect its own account
+        of (bring-your-own compute), with what each can do and the fields its
+        connection takes. Offered only when /me offering.features lists
+        byo_compute; the list is offering.computeProviders. Any member may
+        read it. 404 BYO_COMPUTE_DISABLED when the deployment or the
+        organization does not offer bring-your-own compute.
+      responses:
+        "200":
+          description: The providers, in the order a client offers them.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeProviderList"
+        "404":
+          $ref: "#/components/responses/ByoComputeDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/compute/connections:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+    get:
+      operationId: listComputeConnections
+      tags: [Compute]
+      description: >-
+        The organization's own compute accounts (any member), newest first,
+        each with its validation and prepare state and how many of its
+        sessions are active. A connection's secrets are never returned. The
+        organization's own Coder connection is listed with readOnly true; it
+        keeps its own route (coder-config). 404 BYO_COMPUTE_DISABLED as for
+        listComputeProviders.
+      responses:
+        "200":
+          description: The connections.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnectionList"
+        "404":
+          $ref: "#/components/responses/ByoComputeDisabled"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createComputeConnection
+      tags: [Compute]
+      description: >-
+        Connect a compute account (organization owners and admins; 403
+        ORG_ADMIN_REQUIRED otherwise). config holds the provider's non-secret
+        fields and secrets its secret fields, by field key, as
+        listComputeProviders lists them. Secrets are encrypted at rest and
+        never returned or logged; only the control plane calls the provider
+        with them, and they never enter a sandbox. The connection starts
+        unvalidated with nothing prepared: validate it, then prepare the
+        account when its provider needs preparing (requiresPrepare). 422
+        validation_error for an unknown provider, a missing required field or
+        a field the provider does not take; 404 BYO_COMPUTE_DISABLED as for
+        listComputeProviders, or for a provider the organization is not
+        offered.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateComputeConnectionInput"
+      responses:
+        "201":
+          description: The connection, without its secrets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnection"
+        "403":
+          description: ORG_ADMIN_REQUIRED. Only organization owners and admins connect compute.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          $ref: "#/components/responses/ByoComputeDisabled"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/compute/connections/{connectionId}:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ComputeConnectionId"
+    get:
+      operationId: getComputeConnection
+      tags: [Compute]
+      description: One of the organization's compute connections, without its secrets (any member).
+      responses:
+        "200":
+          description: The connection.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnection"
+        "404":
+          description: BYO_COMPUTE_DISABLED, or not_found for a connection the organization does not have.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateComputeConnection
+      tags: [Compute]
+      description: >-
+        Rename a connection, change its non-secret config, or rotate its
+        secrets (organization owners and admins). config and secrets merge by
+        field key: a key left out keeps its stored value. A change to config
+        or secrets returns the connection to unvalidated (and a config change
+        that moves it to another account or region to prepare state none),
+        so it is validated again before new sessions run on it. Sessions
+        already running keep running. A change to apiUrl or domain must
+        enter the secrets again (422 validation_error otherwise), so a stored
+        key is never sent to a new address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateComputeConnectionInput"
+      responses:
+        "200":
+          description: The connection, without its secrets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnection"
+        "403":
+          description: ORG_ADMIN_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "404":
+          description: BYO_COMPUTE_DISABLED, or not_found for a connection the organization does not have.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        default:
+          $ref: "#/components/responses/Error"
+    delete:
+      operationId: deleteComputeConnection
+      tags: [Compute]
+      description: >-
+        Remove a connection and its stored secrets (organization owners and
+        admins). Refused with 409 COMPUTE_CONNECTION_IN_USE while a session
+        that has not ended runs on it, and without force also while an ended
+        session's sandbox is not deleted yet; force=true removes it then,
+        leaving such sandboxes in the customer's account. Projects whose
+        default was this connection go back to AO Cloud.
+      parameters:
+        - name: force
+          in: query
+          required: false
+          description: Remove it even though ended sessions still reference it.
+          schema:
+            type: boolean
+      responses:
+        "204":
+          description: The connection was removed.
+        "403":
+          description: ORG_ADMIN_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            COMPUTE_CONNECTION_IN_USE: sessions that have not ended still run
+            on the connection; end them first. COMPUTE_CONNECTION_CLEANING_UP
+            (without force): no session runs on it, but ended sessions'
+            sandboxes are still being removed from the account;
+            details.sandboxesRemaining says how many, and force=true removes
+            the connection anyway, leaving them there.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/compute/connections/{connectionId}/validate:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ComputeConnectionId"
+    post:
+      operationId: validateComputeConnection
+      tags: [Compute]
+      description: >-
+        Check the connection with one cheap read-only call to the provider
+        (organization owners and admins). The answer is the connection with
+        its new validation state: valid, or invalid with the provider's
+        errorCode (invalid_credentials, permission_denied, invalid_config,
+        not_found, quota_exceeded, rate_limited, region_unavailable,
+        unreachable, or a code added later). A provider that cannot be reached
+        is a 200 with state invalid, not a 5xx.
+      responses:
+        "200":
+          description: The connection with its validation result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnection"
+        "403":
+          description: ORG_ADMIN_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/compute/connections/{connectionId}/prepare:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ComputeConnectionId"
+    post:
+      operationId: prepareComputeConnection
+      tags: [Compute]
+      description: >-
+        Start preparing the account (organization owners and admins): AO
+        builds its base image, template or snapshot in the customer's
+        account, so sessions start from it. It runs in the background; the
+        answer is the connection with prepare state running, and the
+        connection list shows its progress until it is ready or failed.
+        Preparing again replaces the earlier build. 409
+        COMPUTE_CONNECTION_INVALID unless the connection validated; a
+        provider that needs no preparation (requiresPrepare false) answers
+        with state ready at once.
+      responses:
+        "202":
+          description: Preparing started; the connection with prepare state running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnection"
+        "200":
+          description: The provider needs no preparation; the connection with prepare state ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ComputeConnection"
+        "403":
+          description: ORG_ADMIN_REQUIRED.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+        "409":
+          description: >-
+            COMPUTE_CONNECTION_INVALID (validate the connection first) or
+            COMPUTE_PREPARE_RUNNING (one prepare runs at a time).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/worker/bootstrap:
@@ -6312,7 +7307,16 @@ paths:
         plans do not apply and nothing is enforced. A self-serve organization
         without an entitled subscription (active, trialing, or past due
         within the grace period) is on Free, which runs no billed sessions:
-        creating or waking one answers 402 PLAN_REQUIRED. Usage counts every
+        creating or waking one answers 402 PLAN_REQUIRED. While the free first
+        hour applies (freeCloud.eligible), a Free organization runs on the
+        Starter plan's limits instead; once it is used, running free sessions
+        pause (pausedReason free_cloud_used, work kept) and creating or waking
+        one answers 402 FREE_CLOUD_USED, with the same envelope as
+        PLAN_REQUIRED and the message "Your free hour in Orchestrator Cloud is
+        used. Start a 7-day trial to keep going.". PLAN_REQUIRED stays for a
+        Free organization whose person is not eligible, or when no allowance
+        is configured. When the organization becomes entitled, sessions paused
+        for free_cloud_used resume on their own. Usage counts every
         running billed session per minute. Plans lists what the organization
         can buy, cheapest first, for self-serve organizations only; a plan
         also sold yearly carries that price as yearly, and billingInterval
@@ -6328,6 +7332,193 @@ paths:
                 $ref: "#/components/schemas/BillingSummary"
         "400":
           $ref: "#/components/responses/BadRequest"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/usage/daily:
+    get:
+      operationId: getOrgDailyBillingUsage
+      tags: [Billing]
+      description: |
+        The organization's session hours on each of the last `days` local
+        days in `timeZone`, today included, oldest first, with zero for a day
+        nothing ran, for any member. Session hours count every minute a
+        billed session ran, as plan usage does, so two sessions running for
+        an hour are two session hours; unlike the billing summary's usage,
+        time run before a subscription or a manual reset is counted too.
+        404 BILLING_DISABLED where the deployment has no billing.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+        - name: days
+          in: query
+          required: false
+          description: How many local days to list, today included. Defaults to 7.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 7
+        - name: timeZone
+          in: query
+          required: false
+          description: The IANA time zone whose days to list, such as Europe/Berlin. Defaults to UTC.
+          schema:
+            type: string
+            default: UTC
+      responses:
+        "200":
+          description: The organization's daily session hours.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DailyBillingUsage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/public/free-cloud:
+    get:
+      operationId: getPublicFreeCloud
+      tags: [Billing]
+      security: []
+      description: >-
+        Whether this deployment offers the free first hour of Orchestrator
+        Cloud, and how many working minutes it gives, for a client that is
+        not signed in yet or has not read its organization's billing summary.
+        Needs no sign-in and says nothing about any person or organization:
+        whether someone can still use the allowance is the billing summary's
+        freeCloud once they sign in. enabled is false, and minutesTotal 0,
+        when no allowance is configured. Clients may cache the answer for five
+        minutes.
+      responses:
+        "200":
+          description: The deployment's free first hour.
+          headers:
+            Cache-Control:
+              description: public, max-age=300
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicFreeCloud"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/credits:
+    get:
+      operationId: getOrgCredits
+      tags: [Billing]
+      description: >-
+        The account's usage credits (balance, what a top-up can buy at the
+        current price) and its ledger, newest first. 404 CREDITS_DISABLED
+        when the control plane does not meter credits.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The credits and a page of the ledger.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreditLedger"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/credits/checkout:
+    post:
+      operationId: createCreditCheckout
+      tags: [Billing]
+      description: >-
+        Starts a top-up: a Stripe Checkout (one payment) of credits whole
+        credits at the current price, within the offer's bounds; the buyer
+        enters their card there. The credits are added once Stripe reports
+        it paid. 400 INVALID_CREDIT_AMOUNT outside the bounds, 503
+        TOPUP_UNAVAILABLE when credits cannot be bought now.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credits]
+              properties:
+                credits:
+                  type: integer
+                  minimum: 1
+      responses:
+        "200":
+          description: The Checkout page to open.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [url]
+                properties:
+                  url:
+                    type: string
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/billing/credits/overflow:
+    get:
+      operationId: getCreditOverflow
+      tags: [Billing]
+      description: Whether the account runs on credits past its plan's usage limits.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+      responses:
+        "200":
+          description: The setting.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreditOverflowSetting"
+        default:
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: setCreditOverflow
+      tags: [Billing]
+      description: >-
+        Turns running on credits past the plan's usage window or week on or
+        off (off by default). On, sessions keep running, and new or resumed
+        ones start, past the limit while credits hold them; the plan's
+        running slots still apply.
+      parameters:
+        - $ref: "#/components/parameters/OrgId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreditOverflowSetting"
+      responses:
+        "200":
+          description: The setting now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreditOverflowSetting"
+        "403":
+          description: >-
+            ORG_ADMIN_REQUIRED for a member who is not an owner or admin
+            (only they turn it on or off); forbidden for someone outside the
+            organization.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/notifications:
@@ -6905,7 +8096,13 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      bearerFormat: JWT
+      description: |
+        A signed-in person's access token (a JWT), or a service key (aok_,
+        createServiceKey). A key acts as its creator, only in its
+        organization, and only on operations marked x-ao-key-level whose
+        level its own level reaches. Any other call with a key answers 403
+        SERVICE_KEY_FORBIDDEN. Text a key sends to a session is prefixed
+        with "[via <key name>] ".
     workerAuth:
       type: apiKey
       in: header
@@ -6924,6 +8121,14 @@ components:
         `worker:transport` for workspace and terminal transport, and
         `worker:notification` for durable agent notification intake.
   parameters:
+    ComputeConnectionId:
+      name: connectionId
+      in: path
+      required: true
+      description: The compute connection's ID.
+      schema:
+        type: string
+        format: uuid
     ArtifactShareLinkId:
       name: linkId
       in: path
@@ -6941,6 +8146,20 @@ components:
         format: uuid
     AgentAccountId:
       name: accountId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CustomModelConnectionId:
+      name: connectionId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    ServiceKeyId:
+      name: keyId
       in: path
       required: true
       schema:
@@ -7198,6 +8417,15 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorEnvelope"
+    ByoComputeDisabled:
+      description: >-
+        BYO_COMPUTE_DISABLED. Bring-your-own compute is off for the
+        deployment or not offered to the organization (offering.features
+        lacks byo_compute).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
     ValidationError:
       description: The request is syntactically valid but violates a resource constraint.
       content:
@@ -7416,6 +8644,177 @@ components:
           description: Plans the organization can choose, cheapest first; empty unless billingMode is self_serve.
           items:
             $ref: "#/components/schemas/PlanOffer"
+        freeCloud:
+          type: object
+          description: >-
+            The free first hour: a one-time allowance of working minutes per
+            person. A minute counts when at least one of the organization's
+            cloud sessions had an agent turn running in it. Absent when the
+            server has no allowance configured.
+          required: [enabled, eligible, minutesTotal, minutesUsed, minutesLeft, exhausted, idlePauseMinutes]
+          properties:
+            enabled:
+              type: boolean
+              description: The allowance is configured and this organization's kind can use it.
+            eligible:
+              type: boolean
+              description: This organization can use free minutes right now (not entitled, and the person has not used the allowance elsewhere).
+            minutesTotal:
+              type: integer
+            minutesUsed:
+              type: integer
+            minutesLeft:
+              type: integer
+            exhausted:
+              type: boolean
+            idlePauseMinutes:
+              type: integer
+              description: Free sandboxes pause after this many idle minutes and stop counting.
+        nudgeSignals:
+          type: object
+          additionalProperties: false
+          description: >-
+            What the desktop's upgrade suggestion and quiet-cloud reminder are
+            decided from. Sent only while offering.nudges is on, for a
+            self-serve organization; absent otherwise and from older control
+            planes.
+          required: [limitDays, windowDays]
+          properties:
+            limitDays:
+              type: integer
+              minimum: 0
+              description: Days within windowDays on which the organization reached a usage window, its week or its running slots, counted once per UTC day.
+            windowDays:
+              type: integer
+              minimum: 1
+              description: How far back limitDays looks, in days.
+            lastSessionAt:
+              type: string
+              format: date-time
+              description: When one of the organization's cloud sessions last started, was written to or had an agent working. Absent when it never ran one.
+        credits:
+          $ref: "#/components/schemas/CreditSummary"
+    CreditSummary:
+      type: object
+      additionalProperties: false
+      description: >-
+        The account's usage credits, when the control plane meters them
+        (offering.features lists credits). One credit is one session-hour;
+        amounts are in credit-minutes (60 per credit).
+      required: [enabled, balance, balanceMinutes, pendingMinutes, overflowEnabled, low]
+      properties:
+        enabled:
+          type: boolean
+        balance:
+          type: number
+          description: balanceMinutes in credits.
+        balanceMinutes:
+          type: integer
+          format: int64
+          description: What is left to spend; negative after a refund or dispute took back credits already spent.
+        pendingMinutes:
+          type: integer
+          format: int64
+          description: Metered usage not written to the ledger yet (already counted in balanceMinutes).
+        overflowEnabled:
+          type: boolean
+          description: Keep sessions running, and start or resume them, on credits past the plan's usage limits.
+        low:
+          type: boolean
+        nextExpiry:
+          type: string
+          format: date-time
+        nextExpiryMinutes:
+          type: integer
+          format: int64
+        topUp:
+          $ref: "#/components/schemas/CreditTopUpOffer"
+    CreditTopUpOffer:
+      type: object
+      additionalProperties: false
+      description: >-
+        What a top-up can buy: any whole number of credits from minCredits to
+        maxCredits, each at unitAmount (the current price of one credit, in
+        the currency's smallest unit). Absent when credits cannot be bought
+        now.
+      required: [minCredits, maxCredits, unitAmount, currency]
+      properties:
+        minCredits:
+          type: integer
+        maxCredits:
+          type: integer
+        unitAmount:
+          type: integer
+          format: int64
+        currency:
+          type: string
+    CreditEntry:
+      type: object
+      additionalProperties: false
+      required: [id, kind, amountMinutes, amount, balanceAfterMinutes, createdAt]
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [grant, purchase, debit, adjustment, expiry]
+        amountMinutes:
+          type: integer
+          format: int64
+        amount:
+          type: number
+        balanceAfterMinutes:
+          type: integer
+          format: int64
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+        usageKind:
+          type: string
+          enum: [byoc, overflow]
+        sessionId:
+          type: string
+        provider:
+          type: string
+        usageFrom:
+          type: string
+          format: date-time
+        usageTo:
+          type: string
+          format: date-time
+        plan:
+          type: string
+        amountCents:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        note:
+          type: string
+    CreditLedger:
+      type: object
+      additionalProperties: false
+      required: [credits, entries]
+      properties:
+        credits:
+          $ref: "#/components/schemas/CreditSummary"
+        entries:
+          type: array
+          items:
+            $ref: "#/components/schemas/CreditEntry"
+        nextCursor:
+          type: string
+          description: Pass as cursor for older entries; absent on the last page.
+    CreditOverflowSetting:
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled:
+          type: boolean
     PlanLimits:
       type: object
       additionalProperties: false
@@ -7483,6 +8882,33 @@ components:
           type: integer
         runningWorkers:
           type: integer
+    DailyBillingUsage:
+      type: object
+      additionalProperties: false
+      required: [timeZone, days]
+      properties:
+        timeZone:
+          type: string
+          description: The time zone the days are in.
+        days:
+          type: array
+          description: One entry per local day, oldest first, today last.
+          items:
+            $ref: "#/components/schemas/DailySessionHours"
+    DailySessionHours:
+      type: object
+      additionalProperties: false
+      required: [date, sessionHours]
+      properties:
+        date:
+          type: string
+          format: date
+          description: The local day, YYYY-MM-DD.
+        sessionHours:
+          type: number
+          format: double
+          minimum: 0
+          description: The session hours run that day.
     PlanOffer:
       type: object
       additionalProperties: false
@@ -7537,6 +8963,22 @@ components:
           type: integer
           minimum: 1
           description: Days of free trial that a Checkout at this price starts. Present only while the organization can still start a free trial of it.
+    PublicFreeCloud:
+      type: object
+      additionalProperties: false
+      description: The deployment's free first hour, as a client that is not signed in sees it.
+      required: [enabled, minutesTotal]
+      properties:
+        enabled:
+          type: boolean
+          description: The deployment offers the free first hour.
+        minutesTotal:
+          type: integer
+          minimum: 0
+          description: Working minutes the free first hour gives each person; 0 when it is not offered.
+        tryCloud:
+          type: boolean
+          description: A client that is not signed in may suggest Orchestrator Cloud (offering.nudges on, with tryCloud). Absent when it may not, and from older control planes.
     PutPushDeviceInput:
       type: object
       additionalProperties: false
@@ -8019,7 +9461,14 @@ components:
       properties:
         defaultProvider:
           type: string
-          description: A provider from the organization's offering, or empty to clear the choice.
+          description: >-
+            A provider from the organization's offering, empty to clear the
+            choice, or byo with computeConnectionId to make one of the
+            organization's compute connections the default.
+        computeConnectionId:
+          type: string
+          format: uuid
+          description: The compute connection to make the default, with defaultProvider byo only (400 invalid_request otherwise).
     DataRetention:
       type: object
       additionalProperties: false
@@ -8321,6 +9770,15 @@ components:
             else, then the deployment default when offered, then the first
             provider, then empty (no cloud sessions). A new project records
             this provider, so changing it later moves no existing project.
+        defaultComputeConnectionId:
+          type: [string, "null"]
+          description: >-
+            The organization's compute connection that is its default cloud
+            sandbox (bring-your-own compute), or null: none set, the connection
+            deleted, or bring-your-own compute not offered. defaultProvider
+            stays the built-in default (never byo), which sessions fall back to.
+            Always sent by a control plane that can make a connection the
+            default; absent from older ones.
         billingMode:
           type: string
           enum: [self_serve, contract, "off"]
@@ -8347,22 +9805,46 @@ components:
             be deleted without stopping a started turn (deleteQueuedMessage),
             queued-steer when a queued message can be steered into the running
             turn (steerQueuedMessage), automations when cloud automations can
-            be scheduled (createAutomation), orchestrator-on-coder when a project
+            be scheduled (createAutomation), service-keys when members make
+            API keys (createServiceKey), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
             and freestyle, and the organization may run Coder as its own
             (customCoder), session.branch and session.transcriptImport for
-            sessions moving here from another machine, and mentions when this
+            sessions moving here from another machine, session.nameFromPrompt
+            when createSession takes nameFromPrompt and titles such a session
+            from its prompt, and mentions when this
             control plane offers @mentions of people and teams and comment
             threads (asides) in shared sessions, with the Threads view and its
             read state, "Also send to agent", the personal inbox across
             organizations (the /me notification, notification event and
             notification preference operations) and the mentioned and
-            aside_reply notifications.
+            aside_reply notifications, custom-model-endpoints when the
+            organization's members may save and manage their own model
+            endpoints (listCustomModelConnections and the other
+            custom-model-connections operations), and custom-model-sessions
+            when, in addition, sessions run on them: session creates, worker
+            spawns and chat settings accept modelConnectionId, harness
+            defaults (setCustomModelHarnessDefault) apply, and a session
+            reports customModel. A control plane lists custom-model-sessions
+            only with custom-model-endpoints; without custom-model-sessions a
+            client sends no modelConnectionId and counts no harness as ready
+            through a connection.
             Without mentions, those operations answer 501 not_implemented and
             a message's or steer's mentions are ignored (it goes to the agent
             as plain text and notifies nobody); a client shows none of the
-            feature. Empty when none apply.
+            feature. byo_compute when the organization may run sessions on
+            its own compute accounts (the Compute operations, a session's
+            computeConnectionId and a project's defaultComputeConnectionId):
+            the deployment has bring-your-own compute on, the organization
+            holds the byo-compute capability (or byo-compute:<type> for one
+            provider) and usage credits are on for it. Without byo_compute
+            the Compute operations answer 404 BYO_COMPUTE_DISABLED and a
+            client shows none of it. credits when the control plane meters
+            usage credits (the credit operations under Billing,
+            BillingSummary.credits, 402 CREDITS_REQUIRED); without it those
+            operations answer 404 CREDITS_DISABLED and a client shows no
+            credits. Empty when none apply.
           items:
             type: string
         maxAttachmentBytes:
@@ -8394,6 +9876,409 @@ components:
             (AO_CLOUD_CODER_WORKER_WORKING_FOLDER). When false, a project's
             working folder applies only with the workspace user. Absent from
             older control planes; clients treat absent as false.
+        cloudSuggestions:
+          type: object
+          description: >-
+            When the desktop suggests Orchestrator Cloud while people work
+            locally, and the Add Project Cloud tile's copy experiment. Every
+            field is optional; a client uses the default named in each field
+            when it is absent, and when the whole object is absent (older
+            control planes).
+          properties:
+            workersMin:
+              type: integer
+              description: The orchestrator is about to start at least this many workers. Default 4.
+            memoryUsedPct:
+              type: integer
+              description: While memory use is at least this percentage (or on battery, see onBattery). Default 85.
+            onBattery:
+              type: boolean
+              description: Running on battery counts as strain for the workers trigger. Default true.
+            parallelSessionsMin:
+              type: integer
+              description: Local sessions running at once that trigger a suggestion. Default 5.
+            longSessionMinutes:
+              type: integer
+              description: Run time after which a low battery suggests continuing in the cloud. Default 30.
+            batteryLowPct:
+              type: integer
+              description: Battery level, not charging, for the long-session trigger. Default 20.
+            lidClosed:
+              type: boolean
+              description: Offer Orchestrator Cloud next to the lid-closed setting. Default true.
+            snoozeDays:
+              type: integer
+              description: How long "Not now" or "Don't suggest" stays quiet, in days. Default 7.
+            maxPerSession:
+              type: integer
+              description: Most suggestions in one session. Default 1.
+            requireGithubRemote:
+              type: boolean
+              description: Suggest only when the cloud can clone the repository (it has a GitHub remote). Default true.
+            tileCopySplitPct:
+              type: integer
+              description: Percentage of installs that see the new Orchestrator Cloud tile copy in Add Project. Default 50.
+            enabled:
+              type: boolean
+              description: Suggestions are on for this organization. Default true.
+        nudges:
+          type: object
+          description: >-
+            The desktop's in-app nudges: warnings as a plan's usage window or
+            week fills up, the next plan for an organization that keeps
+            reaching its limits, Try Cloud for people who only work locally,
+            and a reminder for a paid organization whose cloud went quiet.
+            Sent only while the deployment has them on; a client shows no
+            nudge when the object is absent (older control planes too). Every
+            other field is optional; a client uses the default named in each
+            field when it is absent.
+          properties:
+            enabled:
+              type: boolean
+              description: The deployment shows nudges. Default false.
+            nearLimit:
+              type: boolean
+              description: Warn as a usage window or week fills up, and say when it resets once full. Default true.
+            upgrade:
+              type: boolean
+              description: Suggest the next plan to an organization that keeps reaching its limits. Default true.
+            tryCloud:
+              type: boolean
+              description: Suggest Orchestrator Cloud to people who only work locally. Default true.
+            reengage:
+              type: boolean
+              description: Remind a paid organization whose cloud sessions went quiet. Default true.
+            warnPct:
+              type: integer
+              description: The first warning, as a percentage of the window or week used. Default 75.
+            urgentPct:
+              type: integer
+              description: The second warning, which offers the upgrade. Default 90.
+            upgradeLimitDays:
+              type: integer
+              description: Days with a limit reached (BillingSummary nudgeSignals.limitDays) that suggest the next plan. Default 2.
+            signalDays:
+              type: integer
+              description: How far back nudgeSignals look, in days. Default 7.
+            upgradeSnoozeDays:
+              type: integer
+              description: How long a dismissed upgrade suggestion stays quiet, in days. Default 14.
+            reengageDays:
+              type: integer
+              description: Days without a cloud session before the reminder. Default 10.
+            reengageSnoozeDays:
+              type: integer
+              description: How long a dismissed reminder stays quiet, in days. Default 30.
+            tryCloudMinTasks:
+              type: integer
+              description: Local tasks a person starts before Try Cloud shows. Default 5.
+            tryCloudMaxShows:
+              type: integer
+              description: Most times Try Cloud shows on one install. Default 3.
+            tryCloudGapDays:
+              type: integer
+              description: Days between two showings of Try Cloud. Default 7.
+        computeProviders:
+          type: array
+          description: >-
+            The compute provider types the organization may connect its own
+            account of (listComputeProviders), sent with byo_compute in
+            features and omitted without it. Clients must tolerate types
+            added later.
+          items:
+            type: string
+    ComputeProviderList:
+      type: object
+      additionalProperties: false
+      required: [providers]
+      properties:
+        providers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ComputeProvider"
+    ComputeProvider:
+      type: object
+      additionalProperties: false
+      description: >-
+        A compute provider an organization may connect its own account of.
+        type is a stable key: freestyle (Freestyle, the customer's own
+        account), daytona, e2b or boat (boat.dev). Clients must tolerate types
+        added later and show them by label.
+      required: [type, label, capabilities, fields]
+      properties:
+        type:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,31}$"
+        label:
+          type: string
+          description: The provider's display name, e.g. "Daytona".
+        capabilities:
+          $ref: "#/components/schemas/ComputeProviderCapabilities"
+        fields:
+          type: array
+          description: >-
+            What a connection of this provider takes, in the order a form
+            shows them. A secret field goes in a create's or update's
+            secrets, every other kind in its config.
+          items:
+            $ref: "#/components/schemas/ComputeProviderField"
+    ComputeProviderCapabilities:
+      type: object
+      additionalProperties: false
+      required: [pause, snapshot, maxLifetimeMinutes, regions, sizes, gpu]
+      properties:
+        pause:
+          type: boolean
+          description: The provider pauses a sandbox natively, keeping memory and disk.
+        snapshot:
+          type: boolean
+          description: The provider snapshots a sandbox and restores it.
+        maxLifetimeMinutes:
+          type: [integer, "null"]
+          minimum: 1
+          description: >-
+            The longest a sandbox may run before the provider stops it; AO
+            pauses or snapshots it before then. Null when there is no limit.
+        regions:
+          type: array
+          description: Region keys a connection may pick; empty when the provider has one region or none to pick.
+          items:
+            type: string
+        sizes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ComputeProviderSize"
+        gpu:
+          type: boolean
+          description: The provider offers GPU sandboxes.
+        requiresPrepare:
+          type: boolean
+          description: >-
+            Sessions need the account prepared first (prepareComputeConnection
+            builds AO's base image, template or snapshot in it). Absent means
+            true.
+    ComputeProviderSize:
+      type: object
+      additionalProperties: false
+      required: [key, label, vcpus, memoryGiB]
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        vcpus:
+          type: number
+          minimum: 0
+        memoryGiB:
+          type: number
+          minimum: 0
+    ComputeProviderField:
+      type: object
+      additionalProperties: false
+      required: [key, label, kind, required]
+      properties:
+        key:
+          type: string
+          pattern: "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+        label:
+          type: string
+        kind:
+          type: string
+          enum: [secret, string, url, select, text]
+          description: >-
+            secret is write-only (an API key or token): sent in secrets,
+            never returned, shown masked. text is multi-line (a CA
+            certificate). select takes one of options.
+        required:
+          type: boolean
+        options:
+          type: array
+          description: The choices of a select field.
+          items:
+            $ref: "#/components/schemas/ComputeProviderFieldOption"
+        help:
+          type: string
+          description: One short line on where to find the value.
+        placeholder:
+          type: string
+          description: An example value, never a default.
+    ComputeProviderFieldOption:
+      type: object
+      additionalProperties: false
+      required: [value, label]
+      properties:
+        value:
+          type: string
+        label:
+          type: string
+    ComputeConnectionList:
+      type: object
+      additionalProperties: false
+      required: [connections]
+      properties:
+        connections:
+          type: array
+          items:
+            $ref: "#/components/schemas/ComputeConnection"
+    ComputeConnection:
+      type: object
+      additionalProperties: false
+      description: >-
+        One of the organization's own compute accounts. Sessions may run on
+        it once validation is valid and, for a provider that needs it
+        (requiresPrepare), prepare is ready; otherwise a create that picks it
+        is refused with COMPUTE_CONNECTION_INVALID or COMPUTE_NOT_PREPARED.
+      required: [id, provider, label, config, createdAt, validation, prepare, sessionsActive]
+      properties:
+        id:
+          type: string
+          format: uuid
+        provider:
+          type: string
+          description: The provider's type (ComputeProvider.type).
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+        config:
+          type: object
+          description: The connection's non-secret field values, by field key.
+          additionalProperties:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        validation:
+          $ref: "#/components/schemas/ComputeConnectionValidation"
+        prepare:
+          $ref: "#/components/schemas/ComputeConnectionPrepare"
+        sessionsActive:
+          type: integer
+          minimum: 0
+          description: Sessions on the connection that have not ended (running or paused).
+        usable:
+          type: boolean
+          description: Sessions may start on it now (valid, and prepared when its provider needs it).
+        readOnly:
+          type: boolean
+          description: >-
+            The organization's own Coder connection, listed here and managed in
+            its own settings (coder-config); it takes none of the Compute
+            changes. Absent for every other connection.
+    ComputeConnectionValidation:
+      type: object
+      additionalProperties: false
+      required: [state, checkedAt]
+      properties:
+        state:
+          type: string
+          enum: [unvalidated, valid, invalid]
+        checkedAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the provider was last checked; null while unvalidated.
+        errorCode:
+          type: string
+          description: >-
+            Why the provider refused: invalid_credentials, permission_denied,
+            invalid_config, not_found, quota_exceeded, rate_limited,
+            region_unavailable, unreachable, or a code added later. Present
+            only while invalid.
+        message:
+          type: string
+          description: The provider's answer, redacted, for display as-is.
+    ComputeConnectionPrepare:
+      type: object
+      additionalProperties: false
+      required: [state, updatedAt]
+      properties:
+        state:
+          type: string
+          enum: [none, running, ready, failed]
+        updatedAt:
+          type: [string, "null"]
+          format: date-time
+          description: When the state last changed; null while none.
+        required:
+          type: boolean
+          description: Sessions on the connection need it ready (the provider's requiresPrepare).
+        percent:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: How far a running prepare is, when the provider reports it.
+        errorCode:
+          type: string
+          description: Why preparing failed (a provider error code as in validation, build_failed, or interrupted when its control plane stopped). Present only while failed.
+        message:
+          type: string
+          description: The failure, redacted, for display as-is.
+    CreateComputeConnectionInput:
+      type: object
+      additionalProperties: false
+      required: [provider, label, config, secrets]
+      properties:
+        provider:
+          type: string
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+        config:
+          type: object
+          additionalProperties:
+            type: string
+        secrets:
+          type: object
+          description: The provider's secret fields, by field key. Write-only.
+          additionalProperties:
+            type: string
+            minLength: 1
+    UpdateComputeConnectionInput:
+      type: object
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+        config:
+          type: object
+          description: Non-secret fields to change, by field key; others keep their value.
+          additionalProperties:
+            type: string
+        secrets:
+          type: object
+          description: Secret fields to rotate, by field key; others keep their stored value. Write-only.
+          additionalProperties:
+            type: string
+            minLength: 1
+    SessionCompute:
+      type: object
+      additionalProperties: false
+      description: >-
+        Where the session runs: ao_cloud is AO's own compute; byo is one of
+        the organization's own compute accounts (connectionId). provider is
+        the sandbox provider's type either way.
+      required: [kind, provider]
+      properties:
+        kind:
+          type: string
+          enum: [ao_cloud, byo]
+        provider:
+          type: string
+        connectionId:
+          type: string
+          format: uuid
+          description: The organization's compute connection; present only for byo.
+    SessionFailureOwner:
+      type: string
+      enum: [provider, worker, control_plane]
+      description: >-
+        Whose failure it was: provider is the compute provider (on byo
+        compute, the customer's own account, which providerErrorCode then
+        names), worker is AO's worker in the sandbox, control_plane is AO
+        Cloud itself. Clients must tolerate values added later.
     SandboxProviders:
       type: object
       additionalProperties: false
@@ -8406,6 +10291,87 @@ components:
             type: string
         default:
           type: string
+    ServiceKeyLevel:
+      type: string
+      description: >-
+        What a service key may do, each level allowing everything the one
+        before it does. read looks. operate also starts, messages and stops
+        sessions and runs automations. manage also deletes them and changes
+        project settings. Each operation a key can call carries
+        x-ao-key-level, the level it needs.
+      enum: [read, operate, manage]
+    ServiceKey:
+      type: object
+      additionalProperties: false
+      required: [id, name, level, last4, createdBy, createdAt, expiresAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        level:
+          $ref: "#/components/schemas/ServiceKeyLevel"
+        last4:
+          type: string
+          description: The secret's last 4 characters, to tell keys apart.
+        createdBy:
+          type: string
+          format: uuid
+          description: The user who made the key; it acts as them.
+        createdByName:
+          type: string
+          description: The creator's display name, when known.
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: [string, "null"]
+          format: date-time
+          description: Null never expires.
+        lastUsedAt:
+          type: [string, "null"]
+          format: date-time
+          description: Updated at most every 5 minutes.
+        revokedAt:
+          type: [string, "null"]
+          format: date-time
+    ServiceKeyList:
+      type: object
+      additionalProperties: false
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/ServiceKey"
+    CreateServiceKeyInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        level:
+          $ref: "#/components/schemas/ServiceKeyLevel"
+          description: Absent is operate.
+        expiresInDays:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 365
+          description: Absent is 30; null never expires.
+    CreatedServiceKey:
+      type: object
+      additionalProperties: false
+      required: [key, secret]
+      properties:
+        key:
+          $ref: "#/components/schemas/ServiceKey"
+        secret:
+          type: string
+          description: The aok_ secret, returned only here. Scripts send it as AO_API_KEY.
     CurrentAccount:
       type: object
       additionalProperties: false
@@ -8441,6 +10407,28 @@ components:
             The control plane keeps several accounts per coding agent
             (listAgentAccounts) and moves a session between them
             (switchSessionAgentAccount). Absent or false otherwise.
+        serviceKey:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [id, name, orgId, level, expiresAt]
+          description: >-
+            The service key the request authenticated with; absent or null
+            for a person. user is then the key's creator, and organizations
+            lists only the key's organization.
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+            orgId:
+              type: string
+              format: uuid
+            level:
+              $ref: "#/components/schemas/ServiceKeyLevel"
+            expiresAt:
+              type: [string, "null"]
+              format: date-time
     AgentCapability:
       type: string
       enum:
@@ -8518,9 +10506,192 @@ components:
           type: boolean
         nextCursor:
           type: string
+    CloudTokenCounts:
+      type: object
+      additionalProperties: false
+      required: [requests, requestsWithoutUsage, inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, reasoningTokens, totalTokens]
+      description: >-
+        Model token usage. The token counts do not overlap: inputTokens is
+        uncached input, so inputTokens, cacheCreationInputTokens,
+        cacheReadInputTokens and outputTokens add up to totalTokens.
+      properties:
+        requests:
+          type: integer
+          minimum: 0
+          description: Model responses that reported their usage.
+        requestsWithoutUsage:
+          type: integer
+          minimum: 0
+          description: >-
+            Model responses that did not, such as a stream that ended before
+            its usage was sent. Their tokens are not counted.
+        inputTokens:
+          type: integer
+          minimum: 0
+          description: Input tokens read without a cache.
+        outputTokens:
+          type: integer
+          minimum: 0
+          description: Output tokens, reasoning included.
+        cacheCreationInputTokens:
+          type: integer
+          minimum: 0
+          description: Input tokens written to the prompt cache (Anthropic models).
+        cacheReadInputTokens:
+          type: integer
+          minimum: 0
+          description: Input tokens read from the prompt cache.
+        reasoningTokens:
+          type: integer
+          minimum: 0
+          description: The part of outputTokens spent reasoning, where the vendor reports it.
+        totalTokens:
+          type: integer
+          minimum: 0
+    CloudTokenUsageByModel:
+      type: object
+      additionalProperties: false
+      required: [upstream, model, requests, requestsWithoutUsage, inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, reasoningTokens, totalTokens]
+      description: CloudTokenCounts for one model on one model API.
+      properties:
+        upstream:
+          type: string
+          description: >-
+            The model API the requests went to, such as anthropic, openai,
+            chatgpt, openrouter or opencode.
+        model:
+          type: string
+          description: The model as the vendor named it; empty when it did not.
+        requests:
+          type: integer
+          minimum: 0
+        requestsWithoutUsage:
+          type: integer
+          minimum: 0
+        inputTokens:
+          type: integer
+          minimum: 0
+        outputTokens:
+          type: integer
+          minimum: 0
+        cacheCreationInputTokens:
+          type: integer
+          minimum: 0
+        cacheReadInputTokens:
+          type: integer
+          minimum: 0
+        reasoningTokens:
+          type: integer
+          minimum: 0
+        totalTokens:
+          type: integer
+          minimum: 0
+    CloudSessionTokenUsage:
+      type: object
+      additionalProperties: false
+      required: [sessionId, metered, total, byModel]
+      properties:
+        sessionId:
+          type: string
+          format: uuid
+        metered:
+          type: boolean
+          description: >-
+            False when the session's coding agent sends its model traffic
+            straight to its vendor (Cursor), so its usage is not counted.
+        total:
+          $ref: "#/components/schemas/CloudTokenCounts"
+        byModel:
+          type: array
+          items:
+            $ref: "#/components/schemas/CloudTokenUsageByModel"
+    CloudAgentAccountTokenUsage:
+      type: object
+      additionalProperties: false
+      required: [accountId, agent, total, byModel]
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        agent:
+          $ref: "#/components/schemas/CloudAgentHarness"
+        total:
+          $ref: "#/components/schemas/CloudTokenCounts"
+        byModel:
+          type: array
+          items:
+            $ref: "#/components/schemas/CloudTokenUsageByModel"
+    CloudTokenUsageHour:
+      type: object
+      additionalProperties: false
+      required: [hour, orgId, sessionId, sessionTitle, harness, projectId, projectName, accountId, agent, upstream, model, requests, requestsWithoutUsage, inputTokens, outputTokens, cacheCreationInputTokens, cacheReadInputTokens, reasoningTokens, totalTokens]
+      description: >-
+        CloudTokenCounts for one hour of one session's use of one model,
+        through one agent account. sessionId is always set: an hour goes with
+        its session. sessionTitle, harness, projectId and projectName are
+        empty strings when the caller can no longer see the session (they
+        left its organization, say), and the project fields are empty for a
+        session without a project.
+      properties:
+        hour:
+          type: string
+          format: date-time
+          description: The start of the hour, in UTC.
+        orgId:
+          type: string
+          format: uuid
+        sessionId:
+          type: string
+          format: uuid
+        sessionTitle:
+          type: string
+        harness:
+          type: string
+          description: The session's coding agent now.
+        projectId:
+          type: string
+        projectName:
+          type: string
+        accountId:
+          type: string
+          format: uuid
+        agent:
+          $ref: "#/components/schemas/CloudAgentHarness"
+        upstream:
+          type: string
+          description: >-
+            The model API the requests went to, such as anthropic, openai,
+            chatgpt, openrouter or opencode.
+        model:
+          type: string
+          description: The model as the vendor named it; empty when it did not.
+        requests:
+          type: integer
+          minimum: 0
+        requestsWithoutUsage:
+          type: integer
+          minimum: 0
+        inputTokens:
+          type: integer
+          minimum: 0
+        outputTokens:
+          type: integer
+          minimum: 0
+        cacheCreationInputTokens:
+          type: integer
+          minimum: 0
+        cacheReadInputTokens:
+          type: integer
+          minimum: 0
+        reasoningTokens:
+          type: integer
+          minimum: 0
+        totalTokens:
+          type: integer
+          minimum: 0
     CloudAgentHarness:
       type: string
-      enum: [claude-code, codex, cursor, opencode]
+      enum: [claude-code, codex, cursor, opencode, agy]
     ProjectAgentConfig:
       type: object
       additionalProperties: false
@@ -8622,6 +10793,8 @@ components:
           description: '"standalone" for a project created without a repository; "scratch" for one whose repository AO created.'
         layout:
           $ref: "#/components/schemas/ProjectLayout"
+        defaultComputeConnectionId:
+          $ref: "#/components/schemas/ProjectDefaultComputeConnectionId"
     ProjectLayout:
       type: string
       enum: [workspace]
@@ -9066,6 +11239,22 @@ components:
           $ref: "#/components/schemas/ProjectAgentsCanUseSudo"
         trackerIntake:
           $ref: "#/components/schemas/ProjectTrackerIntake"
+        defaultComputeConnectionId:
+          $ref: "#/components/schemas/ProjectDefaultComputeConnectionId"
+    ProjectDefaultComputeConnectionId:
+      oneOf:
+        - type: string
+          format: uuid
+        - type: "null"
+      description: >-
+        The compute connection the project's new sessions run on when the
+        client picks none: the desktop offers it first in its compute picker
+        and sends it as the create's computeConnectionId, and an orchestrator
+        is created on it. Null or absent is AO Cloud. Written only when
+        offering.features lists byo_compute (422 validation_error
+        otherwise); a write that names a connection the organization does
+        not have is 422 validation_error. Removing the connection sets it
+        back to null.
     ProjectOrchestratorSandboxProvider:
       type: string
       enum: [freestyle, coder]
@@ -9119,11 +11308,13 @@ components:
       additionalProperties: false
       description: >-
         Issue intake: while enabled, every open GitHub issue of the project's
-        repository (or repo) that assignee matches gets one worker session,
-        started as the organization owner or admin who last saved the rule.
-        Only issues opened by the repository's owners, members and
-        collaborators are taken; an issue anyone else opens is skipped. The
-        sessions intake starts get none of the project's environment
+        repository (or repo) that assignee matches, and that carries label
+        when one is set, gets one worker session, started as the organization
+        owner or admin who last saved the rule. Issues the repository's
+        owners, members and collaborators open are taken. An issue an AO
+        agent opened is taken only when the rule has a label and the issue
+        carries it. An issue anyone else opens is skipped. The sessions
+        intake starts get none of the project's environment
         variables. An enabled rule needs an assignee. A patch merges into the
         stored rule. Setting it requires an organization owner or admin.
       properties:
@@ -9140,6 +11331,11 @@ components:
           type: string
           maxLength: 200
           description: A GitHub login, "*" for any assigned issue, or "none" for unassigned issues.
+        label:
+          type: string
+          maxLength: 200
+          pattern: '^[^,]*$'
+          description: A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too.
     ProjectEnvironment:
       type: object
       additionalProperties: false
@@ -11045,11 +13241,33 @@ components:
           type: string
           maxLength: 500
           description: >-
-            Coding-agent model the worker runs (harness-native id). One the
-            account cannot run is refused with MODEL_UNAVAILABLE. Omitted, the
-            worker runs the project's worker model; without one, a worker on the
-            orchestrator's harness runs the orchestrator's current model, else
-            the harness default.
+            Coding-agent model the worker runs (harness-native id, or with
+            modelConnectionId one of the connection's models). One the
+            account cannot run is refused with MODEL_UNAVAILABLE. Given
+            without modelConnectionId, the worker runs it on the harness's
+            own login and inherits no connection. With neither field, the
+            worker takes the first of: the project's worker model, on the
+            harness's own login; the orchestrator's custom model connection
+            (customModel) with the orchestrator's model, when the connection
+            still exists, the worker's harness is in its harnesses and the
+            model is still in its models or manualModels; the
+            orchestrator's current model, when the worker runs on the
+            orchestrator's harness and the orchestrator runs on that
+            harness's own login; the orchestrator's creator's custom default
+            for the worker's harness (setCustomModelHarnessDefault); the
+            harness default.
+        modelConnectionId:
+          type: string
+          format: uuid
+          description: >-
+            One of the orchestrator's creator's custom model connections the
+            worker runs on, as modelConnectionId on a session create: with
+            model one of its models, and without model its defaultModelId
+            (422 CUSTOM_MODEL_NO_DEFAULT when it has none). It takes
+            precedence over the orchestrator's connection, the project's
+            worker model and any harness default. Send it only when the
+            organization's offering.features (its entry in /me organizations)
+            lists custom-model-sessions.
         reasoningEffort:
           type: string
           enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
@@ -12502,6 +14720,12 @@ components:
           type: string
         reviewerHarness:
           type: string
+        reviewerModel:
+          type: string
+          description: The model the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent.
+        reviewerEffort:
+          type: string
+          description: The reasoning effort the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent.
         autoReviewEnabled:
           type: boolean
         autoInjectCI:
@@ -12535,6 +14759,14 @@ components:
             Reasoning effort the session's turns run with now: its owner's Chat
             pick, else the effort it launched with. Omitted when that is the
             model's default.
+        customModel:
+          description: >-
+            The custom model connection the session's agent runs on now; null
+            or absent when it runs on the harness's own login, and from a
+            control plane without custom-model-sessions.
+          oneOf:
+            - $ref: "#/components/schemas/SessionCustomModel"
+            - type: "null"
         deniedCommands:
           type: array
           items:
@@ -12555,6 +14787,13 @@ components:
           type: string
         runtimeError:
           type: string
+        pausedReason:
+          type: string
+          description: >-
+            Why the control plane paused the session's sandbox, other than
+            for being idle: free_cloud_used while the organization's free
+            first hour is used (its work is kept, and it resumes on its own
+            once the organization is entitled). Absent for any other session.
         startupError:
           $ref: "#/components/schemas/SessionStartupError"
         coderWorkspaceUrl:
@@ -12567,6 +14806,8 @@ components:
             a bring-your-own Coder connection, from the session's creation
             (the workspace may not exist yet); never set for AO's managed
             Coder or other providers.
+        compute:
+          $ref: "#/components/schemas/SessionCompute"
         activeTurn:
           $ref: "#/components/schemas/Turn"
         isTerminated:
@@ -13990,6 +16231,16 @@ components:
             each of the session's repositories' state: branch, an operation
             left in progress, lock files, commits not on origin, uncommitted
             changes), agent_start_failed and conversation_restore_failed.
+        failureOwner:
+          $ref: "#/components/schemas/SessionFailureOwner"
+        providerErrorCode:
+          type: string
+          description: >-
+            The compute provider's own reason, with failureOwner provider:
+            unauthorized, forbidden, not_found, quota_exceeded, rate_limited,
+            region_unavailable, unreachable, lifetime_exceeded, or a code
+            added later. Recorded on every start, wake and resume failure on
+            byo compute.
     CreateSessionInput:
       type: object
       additionalProperties: false
@@ -14010,11 +16261,25 @@ components:
           description: >-
             The creator's account for harness the session runs on; the
             harness's default account when omitted. Accepted only by a
-            control plane whose CurrentAccount reports agentAccounts.
+            control plane whose CurrentAccount reports agentAccounts. Naming
+            an account picks the harness's own login, so the harness's custom
+            default (setCustomModelHarnessDefault) does not apply; sent
+            together with modelConnectionId it is refused with 400
+            invalid_request.
         displayName:
           type: string
           minLength: 1
           maxLength: 100
+        nameFromPrompt:
+          type: boolean
+          description: >-
+            displayName is a provisional name the client cut from the prompt,
+            not one the user chose; omitted means false. For a worker with a prompt and no branch,
+            the control plane may replace it with a title generated from the
+            prompt once the session starts, unless the session was renamed
+            first. Send it only when /me offering.features lists
+            session.nameFromPrompt: an older control plane rejects the whole
+            create.
         prompt:
           type: string
           maxLength: 65536
@@ -14027,6 +16292,29 @@ components:
           description: >-
             Coding-agent model the session launches with (harness-native id, e.g.
             "anthropic/claude-opus-4-8"). Optional; empty uses the harness default.
+        modelConnectionId:
+          type: string
+          format: uuid
+          description: >-
+            One of the caller's custom model connections (listCustomModelConnections)
+            the session runs on: model is then one of its models, and empty
+            runs its defaultModelId; a connection with no defaultModelId
+            needs model, else 422 CUSTOM_MODEL_NO_DEFAULT. The harness must be
+            in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED)
+            and needs no login of its own; a model in neither its models nor
+            its manualModels is refused with MODEL_UNAVAILABLE, and a
+            connection that is not the caller's with 404
+            CUSTOM_MODEL_CONNECTION_NOT_FOUND. The session's model requests
+            go through the control plane's model proxy, which holds the key
+            and contacts only public https addresses: the sandbox gets a
+            proxy credential scoped to the session, never the key, so
+            collaborators on a shared session cannot read it. It is never sent
+            with agentAccountId (400 invalid_request). With none of it, model
+            and agentAccountId, the session runs the harness's custom default
+            (setCustomModelHarnessDefault) when it has one and the project
+            sets no model for the session's role. Send it only when the
+            organization's offering.features (its entry in /me organizations)
+            lists custom-model-sessions.
         reasoningEffort:
           type: string
           enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
@@ -14055,6 +16343,25 @@ components:
         sandboxProviderConnectionId:
           type: string
           format: uuid
+        computeConnectionId:
+          type: string
+          pattern: "^(|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+          description: >-
+            One of the organization's own compute connections to run the
+            session on (bring-your-own compute), or an empty string for AO
+            Cloud. Absent, a worker of a project with an active orchestrator
+            runs on the orchestrator's compute, any other session on the
+            project's config.defaultComputeConnectionId while bring-your-own
+            compute is on, else AO Cloud. Send it only when /me
+            offering.features lists byo_compute. A child an orchestrator
+            spawns runs on its orchestrator's compute unless the spawn names
+            another. Refused with 404 BYO_COMPUTE_DISABLED
+            without the feature, 409 COMPUTE_CONNECTION_INVALID for a
+            connection that has not validated, 409 COMPUTE_NOT_PREPARED for
+            one whose provider needs preparing and is not prepared, and 402
+            CREDITS_REQUIRED when the organization's usage credits cannot
+            cover it. A failure the provider reports later is the session's
+            startupError with failureOwner provider.
         requestedOutput:
           $ref: "#/components/schemas/RequestedOutput"
         interfaceMode:
@@ -14128,6 +16435,28 @@ components:
           description: >-
             Coding-agent model the session launches with (harness-native id, e.g.
             "anthropic/claude-opus-4-8"). Optional; empty uses the harness default.
+        modelConnectionId:
+          type: string
+          format: uuid
+          description: >-
+            One of the caller's custom model connections (listCustomModelConnections)
+            the session runs on: model is then one of its models, and empty
+            runs its defaultModelId; a connection with no defaultModelId
+            needs model, else 422 CUSTOM_MODEL_NO_DEFAULT. The harness must be
+            in the connection's harnesses (422 CUSTOM_MODEL_HARNESS_UNSUPPORTED)
+            and needs no login of its own; a model in neither its models nor
+            its manualModels is refused with MODEL_UNAVAILABLE, and a
+            connection that is not the caller's with 404
+            CUSTOM_MODEL_CONNECTION_NOT_FOUND. The session's model requests
+            go through the control plane's model proxy, which holds the key
+            and contacts only public https addresses: the sandbox gets a
+            proxy credential scoped to the session, never the key, so
+            collaborators on a shared session cannot read it. Without it,
+            and without model, the session runs the harness's custom default
+            (setCustomModelHarnessDefault) when it has one and the project
+            sets no model for the session's role. Send it only when the
+            organization's offering.features (its entry in /me organizations)
+            lists custom-model-sessions.
         reasoningEffort:
           type: string
           enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
@@ -14156,6 +16485,25 @@ components:
         sandboxProviderConnectionId:
           type: string
           format: uuid
+        computeConnectionId:
+          type: string
+          pattern: "^(|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+          description: >-
+            One of the organization's own compute connections to run the
+            session on (bring-your-own compute), or an empty string for AO
+            Cloud. Absent, a worker of a project with an active orchestrator
+            runs on the orchestrator's compute, any other session on the
+            project's config.defaultComputeConnectionId while bring-your-own
+            compute is on, else AO Cloud. Send it only when /me
+            offering.features lists byo_compute. A child an orchestrator
+            spawns runs on its orchestrator's compute unless the spawn names
+            another. Refused with 404 BYO_COMPUTE_DISABLED
+            without the feature, 409 COMPUTE_CONNECTION_INVALID for a
+            connection that has not validated, 409 COMPUTE_NOT_PREPARED for
+            one whose provider needs preparing and is not prepared, and 402
+            CREDITS_REQUIRED when the organization's usage credits cannot
+            cover it. A failure the provider reports later is the session's
+            startupError with failureOwner provider.
         requestedOutput:
           $ref: "#/components/schemas/RequestedOutput"
         interfaceMode:
@@ -14214,6 +16562,13 @@ components:
             - $ref: "#/components/schemas/CloudReviewerHarness"
             - type: string
               maxLength: 0
+        reviewerModel:
+          type: string
+          maxLength: 500
+          description: The model the session's reviewer agent runs with. Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one.
+        reviewerEffort:
+          type: string
+          description: The reasoning effort the session's reviewer agent runs with (Claude Code low, medium, high or max; Codex also xhigh). Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one.
         autoReviewEnabled:
           type: boolean
         autoInjectCI:
@@ -14702,6 +17057,18 @@ components:
           type: string
         reviewerHarness:
           type: string
+        reviewerModel:
+          type: string
+          description: The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer.
+        reviewerEffort:
+          type: string
+          description: The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer.
+        inheritedReviewerModel:
+          type: string
+          description: The model reviewerHarness runs with when reviewerModel is empty (the project's reviewer for that agent, or the session agent's own); empty is the agent's default.
+        inheritedReviewerEffort:
+          type: string
+          description: The effort reviewerHarness runs with when reviewerEffort is empty; empty is the model's default.
         availableReviewerHarnesses:
           type: array
           items:
@@ -14956,6 +17323,41 @@ components:
         model:
           type: string
           pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'
+          description: >-
+            A model of the harness's own or, on a custom model connection,
+            one of its models or manualModels. To return to the connection's
+            default, send its defaultModelId; on a session running on a
+            connection, an absent model keeps the current one, so an effort,
+            mode or approval change keeps the model. Every model here matches the
+            pattern, a custom one too: a custom model whose ID does not can
+            be chosen only when the session is created (model on a session
+            create), and a session running one reports it in customModel,
+            with model omitted here (never an empty string).
+        modelConnectionId:
+          description: >-
+            In an answer or a session.live frame, the custom model connection
+            the session runs on now; null when it runs on the harness's own
+            models, and absent from a control plane without
+            custom-model-sessions. The connection is personal, so only its
+            owner (the session's creator) gets its ID here; for everyone
+            else it is absent while the session runs on a connection, and
+            Session.customModel names the connection and model. In a request
+            it is read on its own, whatever else the request changes: absent
+            keeps the connection the session runs on, so a model change then
+            names one of its models, and an effort, mode or approval change
+            keeps both; null moves to the harness's own
+            models, with model one of them; a connection ID moves to that
+            connection, with model one of its models. Moving an opencode
+            session onto, between or off connections takes effect from its
+            next turn; a claude-code or codex session answers 409
+            CUSTOM_MODEL_RESTART_REQUIRED, and changes model only within the
+            connection it runs on. Send it only when the organization's
+            offering.features (its entry in /me organizations) lists
+            custom-model-sessions.
+          oneOf:
+            - type: string
+              format: uuid
+            - type: "null"
         reasoningEffort:
           type: string
           enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
@@ -16327,7 +18729,7 @@ components:
               type: boolean
     ProviderName:
       type: string
-      enum: [daytona, claude-code, codex, cursor, opencode, github, coder, nodeops]
+      enum: [daytona, claude-code, codex, cursor, opencode, agy, github, coder, nodeops]
     ProviderPublicConfig:
       type: object
       additionalProperties: false
@@ -16340,7 +18742,7 @@ components:
           enum: [us, eu]
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, personal_access_token, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key]
+          enum: [oauth_token, api_key, access_token, auth_json, personal_access_token, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
         baseUrl:
           type: string
           format: uri
@@ -16368,7 +18770,7 @@ components:
       properties:
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
         secret:
           type: string
           minLength: 1
@@ -16423,7 +18825,7 @@ components:
           description: The name the user gave the account; empty when they gave none.
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
         isDefault:
           type: boolean
           description: New sessions of the agent run on it.
@@ -16448,6 +18850,68 @@ components:
         updatedAt:
           type: string
           format: date-time
+    CloudAgentAccountLimits:
+      type: object
+      additionalProperties: false
+      required: [accountId, agent, windows, source, observedAt]
+      description: >-
+        One reading of a subscription account's limits, from a response the
+        account's session got or from the vendor's usage endpoint.
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        agent:
+          $ref: "#/components/schemas/CloudAgentHarness"
+        status:
+          type: string
+          enum: [allowed, allowed_warning, rejected]
+          description: >-
+            allowed, allowed_warning (close to a limit) or rejected (the
+            vendor refuses the account's requests until limitedUntil); absent
+            when the reading does not say.
+        windows:
+          type: array
+          description: The account's usage windows; empty when the reading named none.
+          items:
+            $ref: "#/components/schemas/CloudAgentAccountLimitWindow"
+        limitedUntil:
+          type: string
+          format: date-time
+          description: When a rejected account can be used again, when the vendor said.
+        source:
+          type: string
+          enum: [response_headers, usage_endpoint]
+          description: >-
+            response_headers for a reading from a response one of the
+            account's sessions got, usage_endpoint for one the control plane
+            asked the vendor for.
+        observedAt:
+          type: string
+          format: date-time
+          description: When the reading was taken.
+    CloudAgentAccountLimitWindow:
+      type: object
+      additionalProperties: false
+      required: [id, label, usedPercent]
+      properties:
+        id:
+          type: string
+          description: Stable for the window across readings, such as five_hour or seven_day.
+        label:
+          type: string
+          description: The window's display name, such as "Session (5h)" or "Weekly".
+        usedPercent:
+          type: number
+          minimum: 0
+          maximum: 100
+        resetsAt:
+          type: string
+          format: date-time
+        durationMinutes:
+          type: integer
+          minimum: 0
+          description: The window's length, 300 for the five-hour session and 10080 for a weekly limit; absent when the vendor does not say.
     AddAgentAccountInput:
       type: object
       additionalProperties: false
@@ -16460,7 +18924,7 @@ components:
           maxLength: 80
         credentialType:
           type: string
-          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key]
+          enum: [oauth_token, api_key, access_token, auth_json, opencode_api_key, anthropic_api_key, openai_api_key, openrouter_api_key, google_oauth]
         secret:
           type: string
           minLength: 1
@@ -16499,6 +18963,346 @@ components:
           format: uuid
         policy:
           $ref: "#/components/schemas/SessionInterfaceTransitionPolicy"
+    CustomModelProtocol:
+      type: string
+      enum: [anthropic, openai]
+      description: >-
+        The API the endpoint speaks: anthropic for the Messages API
+        (/v1/messages), openai for Chat Completions (/v1/chat/completions)
+        and, where it serves one, the Responses API (/v1/responses).
+    CustomModelAuthStyle:
+      type: string
+      enum: [auto, bearer, x-api-key, api-key]
+      description: >-
+        How the key is sent: an Authorization bearer token, an x-api-key
+        header, or an api-key header (Azure OpenAI). auto uses the one the
+        endpoint accepted when its models were listed, else the protocol's
+        usual one.
+    CustomModelListStatus:
+      type: string
+      enum: [pending, ok, unsupported, auth_failed, unreachable, blocked, invalid_response]
+      description: >-
+        The outcome of the last listing: pending before the first one ends,
+        ok when the endpoint listed its models, unsupported when it has no
+        model list (add model IDs by hand), auth_failed when it refused the
+        key, unreachable when it did not answer, blocked when its address is
+        not a public one the control plane contacts, invalid_response when
+        its answer was not a model list. A client treats a value it does not
+        know as a failure.
+    CustomModelCheck:
+      type: string
+      enum: [unchecked, ok, failed]
+      description: >-
+        Whether the endpoint ran the model: unchecked until a verify call or
+        a session's request says, ok once it answered, failed when it said
+        the model does not exist.
+    CustomListedModel:
+      type: object
+      additionalProperties: false
+      required: [id, displayName, check]
+      description: >-
+        A model the endpoint listed, with the outcome a verify call or a
+        session's request recorded for it. A new listing keeps the check of
+        a model it lists again.
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 200
+        displayName:
+          type: string
+          maxLength: 200
+        check:
+          $ref: "#/components/schemas/CustomModelCheck"
+        checkedAt:
+          type: string
+          format: date-time
+        checkError:
+          type: string
+          maxLength: 500
+    CustomManualModel:
+      type: object
+      additionalProperties: false
+      required: [id, displayName, check]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 200
+        displayName:
+          type: string
+          maxLength: 200
+        check:
+          $ref: "#/components/schemas/CustomModelCheck"
+        checkedAt:
+          type: string
+          format: date-time
+        checkError:
+          type: string
+          maxLength: 500
+    CustomManualModelInput:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 200
+        displayName:
+          type: string
+          maxLength: 200
+    CustomModelConnection:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - name
+        - baseUrl
+        - protocol
+        - authStyle
+        - hasApiKey
+        - listStatus
+        - models
+        - manualModels
+        - harnesses
+        - capabilities
+        - createdAt
+        - updatedAt
+      description: >-
+        A model endpoint the caller saved. Its key is never returned. The
+        one exception to its being personal: people who can read a session
+        running on it see its name and the session's model
+        (Session.customModel), never its ID, base URL or key.
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 80
+        baseUrl:
+          type: string
+          description: The base URL as saved, normalized.
+        apiBase:
+          type: string
+          description: >-
+            The root the endpoint's model API answered under (baseUrl, or
+            baseUrl with /v1). Absent until a listing found it.
+        protocol:
+          $ref: "#/components/schemas/CustomModelProtocol"
+        authStyle:
+          $ref: "#/components/schemas/CustomModelAuthStyle"
+        hasApiKey:
+          type: boolean
+        defaultModelId:
+          type: string
+          description: >-
+            The model a session on this connection runs when it names none,
+            and the one a harness default (setCustomModelHarnessDefault) runs.
+            Absent when none was chosen.
+        listStatus:
+          $ref: "#/components/schemas/CustomModelListStatus"
+        listError:
+          type: string
+          maxLength: 500
+          description: Why the last listing failed, in the control plane's words; never the endpoint's own text.
+        listedAt:
+          type: string
+          format: date-time
+          description: When the endpoint last listed its models. Absent before the first successful listing.
+        models:
+          type: array
+          description: >-
+            The models the endpoint listed, at most 200. Each takes no
+            reasoning effort. A listed model whose ID is longer than 200
+            characters is left out: no session, verify call or manual model
+            takes an ID that long.
+          items:
+            $ref: "#/components/schemas/CustomListedModel"
+        manualModels:
+          type: array
+          maxItems: 50
+          description: >-
+            Model IDs the user added by hand, and models a session ran that
+            the endpoint does not list.
+          items:
+            $ref: "#/components/schemas/CustomManualModel"
+        harnesses:
+          type: array
+          description: >-
+            The harnesses that can run this connection's models: opencode for
+            either protocol, claude-code for anthropic, codex for openai while
+            capabilities.responses is true. Never cursor.
+          items:
+            $ref: "#/components/schemas/CloudAgentHarness"
+        capabilities:
+          $ref: "#/components/schemas/CustomModelCapabilities"
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CustomModelCapabilities:
+      type: object
+      additionalProperties: false
+      properties:
+        responses:
+          description: >-
+            Whether the endpoint serves the Responses API, from a verify call
+            with probe responses; null until one ran, and again after a new
+            base URL or protocol (updateCustomModelConnection). It holds for
+            the whole endpoint: when true, Codex may run any of the
+            connection's models.
+          oneOf:
+            - type: boolean
+            - type: "null"
+    CustomModelHarnessDefault:
+      type: object
+      additionalProperties: false
+      required: [agent, connectionId]
+      properties:
+        agent:
+          $ref: "#/components/schemas/CloudAgentHarness"
+        connectionId:
+          type: string
+          format: uuid
+    CustomModelConnectionList:
+      type: object
+      additionalProperties: false
+      required: [connections, harnessDefaults]
+      properties:
+        connections:
+          type: array
+          items:
+            $ref: "#/components/schemas/CustomModelConnection"
+        harnessDefaults:
+          type: array
+          description: The agents whose new sessions run on one of these connections by default.
+          items:
+            $ref: "#/components/schemas/CustomModelHarnessDefault"
+    CreateCustomModelConnectionInput:
+      type: object
+      additionalProperties: false
+      required: [name, baseUrl, protocol]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        baseUrl:
+          type: string
+          minLength: 1
+          maxLength: 2048
+          description: An https URL, such as https://llm.example.com or https://openrouter.ai/api/v1.
+        protocol:
+          $ref: "#/components/schemas/CustomModelProtocol"
+        authStyle:
+          $ref: "#/components/schemas/CustomModelAuthStyle"
+          default: auto
+        apiKey:
+          type: string
+          minLength: 1
+          maxLength: 8192
+          writeOnly: true
+          description: Optional; an endpoint that needs no key takes none.
+        defaultModelId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        manualModels:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/CustomManualModelInput"
+    UpdateCustomModelConnectionInput:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        baseUrl:
+          type: string
+          minLength: 1
+          maxLength: 2048
+        protocol:
+          $ref: "#/components/schemas/CustomModelProtocol"
+        authStyle:
+          $ref: "#/components/schemas/CustomModelAuthStyle"
+        apiKey:
+          description: A new key; null removes the key. Omitted keeps it.
+          writeOnly: true
+          oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 8192
+            - type: "null"
+        defaultModelId:
+          description: >-
+            The connection's default model; null clears it, along with any
+            harness default on the connection.
+          oneOf:
+            - type: string
+              minLength: 1
+              maxLength: 200
+            - type: "null"
+        manualModels:
+          type: array
+          maxItems: 50
+          description: Replaces the whole list. A model kept from before keeps its check.
+          items:
+            $ref: "#/components/schemas/CustomManualModelInput"
+    VerifyCustomModelInput:
+      type: object
+      additionalProperties: false
+      required: [modelId]
+      properties:
+        modelId:
+          type: string
+          minLength: 1
+          maxLength: 200
+        probe:
+          type: string
+          enum: [chat, responses]
+          default: chat
+          description: chat calls the protocol's own API (messages or chat completions); responses calls the Responses API.
+    CustomModelCheckResult:
+      type: object
+      additionalProperties: false
+      required: [check]
+      properties:
+        check:
+          $ref: "#/components/schemas/CustomModelCheck"
+        message:
+          type: string
+          maxLength: 500
+    SetCustomModelHarnessDefaultInput:
+      type: object
+      additionalProperties: false
+      required: [connectionId]
+      properties:
+        connectionId:
+          type: string
+          format: uuid
+    SessionCustomModel:
+      type: object
+      additionalProperties: false
+      required: [connectionName, modelId]
+      description: The custom model connection a session's agent runs on.
+      properties:
+        connectionId:
+          type: string
+          format: uuid
+          description: >-
+            Absent once the connection was removed, and for anyone but the
+            connection's owner (the session's creator).
+        connectionName:
+          type: string
+        modelId:
+          type: string
     RedactedProviderConnection:
       type: object
       additionalProperties: false

@@ -1,5 +1,5 @@
 import type { ConversationActivity } from "../../types/conversation";
-import { mcpToolName } from "../../lib/mcp-tool";
+import { mcpToolName, selectedToolNames } from "../../lib/mcp-tool";
 
 /**
  * How a shell command or an agent's built-in tool reads in the chat: what it did,
@@ -46,17 +46,52 @@ export interface CommandStep {
 	/** The whole target for the tooltip when `target` is shortened to a basename. */
 	targetTitle?: string;
 	icon: StepIcon;
+	/**
+	 * Set when a settled row shows the command itself rather than `done`: any command
+	 * that is not a plain file read, search, list or write (see `isFileStepCommand`).
+	 * `done` and `live` still name it for the live line and the run's header.
+	 */
+	command?: string;
 }
 
 const GENERIC_STEP: CommandStep = { done: "Ran command", live: "Running command", icon: "run" };
 
 /**
+ * Parsed once per activity: the timeline re-renders about once a second during a
+ * turn, and a run's rows, its header mark and its folding all ask for the same step.
+ * A new revision of an activity is a new object, so a cached step never goes stale.
+ */
+const commandSteps = new WeakMap<ConversationActivity, CommandStep>();
+
+export function activityCommandStep(activity: ConversationActivity): CommandStep {
+	let step = commandSteps.get(activity);
+	if (!step) {
+		step = describeActivityCommandStep(activity);
+		commandSteps.set(activity, step);
+	}
+	return step;
+}
+
+/**
  * The step a command activity shows. Codex reports a web search as a command with
  * no command line, only a summary, so that case is read from the summary.
  */
-export function activityCommandStep(activity: ConversationActivity): CommandStep {
-	const command = activity.detail?.command?.trim();
-	if (command) return describeCommandStep(command);
+function describeActivityCommandStep(activity: ConversationActivity): CommandStep {
+	const command = ranCommand(activity.detail);
+	if (command) {
+		const step = namedCommandStep(command);
+		// `for s in 1 2; do ao session get app-$s; done` names "app-$s", which no
+		// step acted on. Claude Code sends its own description of the call; that
+		// says what happened, so it names the row instead.
+		// What expands is read from the command as written: unwrapping `bash -lc "…"` also
+		// drops the outer quotes that expand `$s` before the script's own quotes apply.
+		const written = activity.detail?.rawCommand?.trim() || activity.detail?.command?.trim() || command;
+		if (!isUnexpanded(step.target, written)) return withCommandTitle(step, command);
+		const input = activity.detail?.input;
+		const description = isRecord(input) && typeof input.description === "string" ? input.description.trim() : "";
+		const named = description ? { done: description, live: description, icon: step.icon } : withoutUnexpandedTarget(step, written);
+		return withCommandTitle(named, command);
+	}
 
 	const title = activity.summary.trim();
 	const summary = title.replace(/^`+|`+$/g, "");
@@ -67,8 +102,127 @@ export function activityCommandStep(activity: ConversationActivity): CommandStep
 	// be prose that starts like one ("make the build pass", "touch up README"), so it
 	// is shown as written rather than read as a command.
 	const backticked = title.length > 2 && title.startsWith("`") && title.endsWith("`");
-	if (backticked && summary) return describeCommandStep(summary);
+	if (backticked && summary) return withCommandTitle(describeCommandStep(summary), summary);
 	return title && !NAMELESS_TITLE.test(title) ? { done: title, live: title, icon: "run" } : GENERIC_STEP;
+}
+
+/**
+ * A row shows the command itself unless it only reads, searches, lists or writes
+ * files, which it names by what it touched ("Read a.ts", "Searched for TODO").
+ * A name like "Type-checked" or "Ran node" hides what actually ran. Orchestrator's
+ * own `ao` commands keep their sentences: they are its actions, not a shell's.
+ */
+/**
+ * The command as it ran. A harness that wraps it (`/bin/zsh -lc '…'`) keeps the
+ * original in `rawCommand`; its `command` drops the wrapper but keeps the quoting
+ * inside, so `echo 'hi'` would read `echo '\''hi'\''`. The original, unwrapped here
+ * with the shell's own quoting, is what ran and what copy should give.
+ */
+export function ranCommand(detail: { command?: string; rawCommand?: string } | undefined): string | undefined {
+	const raw = detail?.rawCommand?.trim();
+	if (raw) {
+		const script = unwrapShellCommand(raw);
+		if (script !== raw) return script;
+	}
+	const command = detail?.command?.trim();
+	return command ? unwrapShellCommand(command) : undefined;
+}
+
+function withCommandTitle(step: CommandStep, command: string): CommandStep {
+	if (isFileStepCommand(command) || mainSegment(unwrapShellCommand(command))?.binary === "ao") return step;
+	return { ...step, command: unwrapShellCommand(command) };
+}
+
+/**
+ * The script a login-shell wrapper runs, `/bin/zsh -lc 'npm test'` as `npm test`, up to
+ * two levels deep. A wrapper whose script is not its last, whole, quoted word is kept.
+ */
+export function unwrapShellCommand(command: string): string {
+	let text = command.trim();
+	for (let depth = 0; depth < 2; depth += 1) {
+		const wrapped = /^(?:\S*\/)?(?:ba|z|da|k|fi)?sh\s+-[A-Za-z]*c\s+(['"])([\s\S]*)\1$/.exec(text);
+		if (!wrapped) break;
+		const [, quote, script] = wrapped as unknown as [string, string, string];
+		if (quote === "'") {
+			// A single-quoted script can only hold a quote as '\''.
+			if (script.replace(/'\\''/g, "").includes("'")) break;
+			text = script.replace(/'\\''/g, "'").trim();
+		} else {
+			if (/(?<!\\)"/.test(script)) break;
+			text = script.replace(/\\(["\\$`])/g, "$1").trim();
+		}
+	}
+	return text;
+}
+
+/** Programs that only steer or narrate a file step: they neither make one nor stop one. */
+const FILE_STEP_NOISE = new Set(["cd", "pushd", "popd", "export", "set", "unset", "true", ":", "echo", "printf", "pwd", "wc", "sort", "uniq", "cut", "tr", "sleep"]);
+const FILE_STEP_READERS = new Set(["cat", "bat", "batcat", "nl", "less", "more", "tac", "head", "tail"]);
+const FILE_STEP_SEARCHERS = new Set(["grep", "egrep", "fgrep", "rgrep", "rg", "ag", "ack", "fd", "fdfind"]);
+/** Flags whose next word is a value, not the file or folder a reader or lister names. */
+const FILE_STEP_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
+	head: new Set(["-n", "-c", "--lines", "--bytes"]),
+	tail: new Set(["-n", "-c", "--lines", "--bytes"]),
+	ls: new Set(["--ignore", "-I", "--hide"]),
+	tree: new Set(["-L", "-I", "-P", "--ignore"]),
+};
+const FILE_STEP_LISTERS = new Set(["ls", "tree"]);
+
+/**
+ * Whether a shell command only reads, searches, lists or writes files: every stage of
+ * every chained command, pipes included, is `cat`/`head`/`sed -n 'A,Bp'`, `grep`/`rg`/
+ * `find -name`, `ls`/`tree`, or a `>` redirect, `tee` or `sed -i`, with `cd`, `echo`,
+ * `wc` and the like around them. Anything else, or anything built at run time with
+ * `$(…)`, `${…}` or backticks, is shown as the command.
+ */
+export function isFileStepCommand(command: string): boolean {
+	const text = unwrapShellCommand(command);
+	if (!text || text.length > 2000 || /\$\(|\$\{|`/.test(text)) return false;
+	let fileStep = false;
+	for (const line of logicalLines(text)) {
+		const stages: Word[][] = [[]];
+		for (const word of tokenize(line)) {
+			if (word.operator) stages.push([]);
+			else stages.at(-1)!.push(word);
+		}
+		for (const words of stages) {
+			if (words.length === 0) continue;
+			const segment = toSegment(words);
+			if (!segment) continue;
+			const { binary, args } = segment;
+			if (FILE_STEP_NOISE.has(binary)) {
+				if (segment.writeTarget) fileStep = true;
+				continue;
+			}
+			// A read or list that names no file or folder (a bare `ls -la`) has nothing to
+			// name the row by: it is filler, like `echo`, and on its own stays a command.
+			if (FILE_STEP_READERS.has(binary) || FILE_STEP_LISTERS.has(binary)) {
+				if (segment.writeTarget || positionals(args, FILE_STEP_VALUE_FLAGS[binary] ?? EMPTY).length > 0) fileStep = true;
+				continue;
+			}
+			if (FILE_STEP_SEARCHERS.has(binary) || binary === "tee") {
+				// `fd -x rm` runs a command on each match: that is the step, not the search.
+				if ((binary === "fd" || binary === "fdfind") && args.some((arg) => /^(?:-x|-X|--exec|--exec-batch)(?:=|$)/.test(arg))) return false;
+				fileStep = true;
+				continue;
+			}
+			if (binary === "sed") {
+				const script = positionals(args, SED_VALUE_FLAGS)[0];
+				if (!sedInPlace(args) && !(args.includes("-n") && script !== undefined && /^\d+(?:,\d+)?p$/.test(script))) return false;
+				fileStep = true;
+				continue;
+			}
+			if (binary === "find") {
+				const named = args.some((arg) => /^-i?(?:name|path)$/.test(arg));
+				const acts = args.some((arg) => /^-(?:delete|exec|execdir|ok|okdir)$/.test(arg));
+				if (!named || acts) return false;
+				fileStep = true;
+				continue;
+			}
+			return false;
+		}
+	}
+	return fileStep;
 }
 
 /** A provider's title that names no particular command, so it says nothing a row can use. */
@@ -112,8 +266,42 @@ export function activityToolStep(activity: ConversationActivity): CommandStep | 
 			return toolSearchStep(input("query"));
 	}
 	const label = activity.summary.trim();
+	// A call with a tool name this does not know keeps its own title.
+	const untitled = detail.providerToolName ? undefined : untitledToolStep(label, detail.toolKind, detail.input, input);
+	if (untitled) return untitled;
 	const icon = detail.toolKind ? TOOL_KIND_ICONS[detail.toolKind] : undefined;
 	return label && icon ? { done: label, live: label, icon } : undefined;
+}
+
+/**
+ * A harness that sends no tool name titles a call with its raw argument.
+ * Antigravity: a web search `"<query>" on Web` (quotes escaped), a read
+ * `File <path>`, anything else `Run <tool_name>`; others a search as the grep it
+ * ran. Shown as written those read as leaked syntax, so the step is named in
+ * words from the call's kind and input instead.
+ */
+function untitledToolStep(
+	title: string,
+	toolKind: string | undefined,
+	rawInput: unknown,
+	input: (key: string) => string | undefined,
+): CommandStep | undefined {
+	const web = /^"([\s\S]*)" on Web$/i.exec(title);
+	if (web) return webSearchStep(input("query") ?? web[1]!.replace(/\\(["\\])/g, "$1"));
+	if (toolKind === "read") {
+		const file = input("file_path") ?? input("path") ?? input("Path") ?? /^File (.+)$/.exec(title)?.[1]?.trim();
+		if (file) return readStep([file]);
+	}
+	// Another ACP harness titles a file search ``Find `*.ts` `` or a grep command line.
+	const pattern = input("pattern");
+	if (toolKind === "search" && pattern) return /^Find\b/.test(title) ? findStep(pattern) : searchStep(pattern);
+	const run = /^Run ([A-Za-z][\w-]*)$/.exec(title);
+	if (!run) return undefined;
+	if (isRecord(rawInput) && Array.isArray(rawInput.questions)) return { done: "Asked a question", live: "Asking a question", icon: "tool" };
+	// Antigravity describes each call in `toolSummary` ("Check available agy models").
+	const summary = input("toolSummary");
+	if (summary) return { done: summary, live: summary, icon: "tool" };
+	return { done: "Used", live: "Using", target: run[1]!.replace(/[_-]+/g, " ").trim(), icon: "tool" };
 }
 
 /**
@@ -136,8 +324,18 @@ function webSearchStep(query: string | undefined): CommandStep {
 }
 
 function toolSearchStep(query: string | undefined): CommandStep {
-	const names = query && /^select:/i.test(query) ? query.slice("select:".length).split(",").map((name) => name.trim()).filter(Boolean) : [];
-	if (names.length > 0) return { done: "Loaded tools", live: "Loading tools", target: names.join(", "), icon: "tool" };
+	const names = selectedToolNames(query);
+	// AO's own tools read as what they are for, not as their internal names.
+	if (names.length > 0 && names.every((name) => name.startsWith("mcp__ao__canvas_"))) {
+		return { done: "Loaded the canvas tools", live: "Loading the canvas tools", icon: "tool" };
+	}
+	if (names.length > 0 && names.every((name) => name.startsWith("mcp__ao__"))) {
+		return { done: "Loaded Orchestrator tools", live: "Loading Orchestrator tools", icon: "tool" };
+	}
+	if (names.length > 0) {
+		const shown = names.map((name) => /^mcp__.+?__(.+)$/.exec(name)?.[1] ?? name);
+		return { done: "Loaded tools", live: "Loading tools", target: shown.join(", "), icon: "tool" };
+	}
 	return { done: "Searched tools", live: "Searching tools", target: query || undefined, icon: "tool" };
 }
 
@@ -151,11 +349,99 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * claims something that did not happen.
  */
 export function pastTenseHoldsOnFailure(step: Pick<CommandStep, "done">): boolean {
-	return /^(?:Ran|Read|Viewed|Checked(?! out)|Listed|Searched|Found|Fetched|Waited|Type-checked|Called)\b/.test(step.done);
+	return /^(?:Ran|Read|Viewed|Checked(?! out)|Listed|Searched|Found|Fetched|Waited|Type-checked|Called|Used|Asked)\b/.test(step.done);
 }
 
 /** Name one shell command line. Anything unrecognized becomes "Ran <program>". */
 export function describeCommandStep(command: string): CommandStep {
+	return withoutUnexpandedTarget(namedCommandStep(command), command);
+}
+
+/**
+ * `ao session get app-$s` in a loop checks app-13, app-14 and so on, never a
+ * session called "app-$s", so the row does not name one. The command is named
+ * again with every word the shell would expand left empty, which gives each
+ * step its own label for no target: "Checked session", "Read file", "Previewed
+ * the page".
+ */
+function withoutUnexpandedTarget(step: CommandStep, command: string): CommandStep {
+	if (!isUnexpanded(step.target, command)) return step;
+	// `bash -lc 'grep "$PATTERN" src'`: the variable is in the script, so that is what is named again.
+	const inline = inlineScript(command);
+	if (inline !== undefined && !expandsInShell(command)) return withoutUnexpandedTarget(step, inline);
+	// `FOO=$BAR grep …` keeps `FOO=` so the assignment is still skipped, not read as the program.
+	const blankWord = (word: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.exec(word)?.[0].concat('""') ?? '""';
+	const blank = namedCommandStep(command.replace(SHELL_TOKENS, (word) => (OPERATORS.has(word) || !expandsInShell(word) ? word : blankWord(word))));
+	// The same step, now naming nothing the shell had yet to expand. Every git step
+	// shares an icon, so the verb is compared: `git checkout -b ""` reads as a switch.
+	const verb = (each: CommandStep) => each.done.split(" ")[0];
+	if (verb(blank) === verb(step) && blank.icon === step.icon && !isUnexpanded(blank.target, command)) {
+		// `cp "$a" "$b"` leaves " → " and `rm "$a" b.txt` ", b.txt": a target with an empty side names nothing whole.
+		const whole = (text: string | undefined) => !text || text.split(/ → |, /).every((part) => part.trim() !== "");
+		return blank.target && whole(blank.target) && whole(blank.targetTitle) ? blank : untargeted(blank);
+	}
+	return untargeted(step);
+}
+
+/** A step with its target dropped, worded so it does not end waiting for one. */
+function untargeted(step: CommandStep): CommandStep {
+	const { target: _target, targetTitle: _title, ...rest } = step;
+	const label = NO_TARGET_LABELS[rest.done];
+	return label ? { ...rest, done: label[0], live: label[1] } : rest;
+}
+
+/** Labels that name a target ("Appended to", "Read") and their wording without one. */
+const NO_TARGET_LABELS: Partial<Record<string, [done: string, live: string]>> = {
+	"Appended to": ["Appended to file", "Appending to file"],
+	Wrote: ["Wrote file", "Writing file"],
+	Edited: ["Edited file", "Editing file"],
+	Read: ["Read file", "Reading file"],
+	Listed: ["Listed files", "Listing files"],
+	"Searched for": ["Searched files", "Searching files"],
+	"Searched the web for": ["Searched the web", "Searching the web"],
+	"Looked for": ["Looked for a file", "Looking for a file"],
+	"Checked for": ["Checked for a command", "Checking for a command"],
+	"Changed permissions on": ["Changed permissions", "Changing permissions"],
+	"Switched to": ["Switched branch", "Switching branch"],
+	Previewed: ["Previewed the page", "Previewing the page"],
+	Opened: ["Opened a page", "Opening a page"],
+	Started: ["Started a session", "Starting a session"],
+	Ran: ["Ran command", "Running command"],
+};
+
+/** Whether the shell expands something in this text: not inside single quotes, not escaped. */
+function expandsInShell(text: string): boolean {
+	const unquoted = text.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, (quoted) => (quoted.startsWith("'") ? "" : quoted));
+	return hasShellExpansion(unquoted.replace(/\\./g, ""));
+}
+
+/**
+ * Whether a step's target is text the shell expands when the command runs. Inside
+ * single quotes `$s` is literal, so `ao session get 'app-$s'` names its session.
+ */
+function isUnexpanded(target: string | undefined, command: string): boolean {
+	if (!target || !hasShellExpansion(target)) return false;
+	// The outer shell expands first: `bash -lc "ao session get 'app-$s'"` expands `$s`
+	// before the inner quotes are read, while `\$s` and single-quoted text stay literal.
+	if (expandsInShell(command)) return true;
+	// `bash -c 'ao session get app-$s'` runs its quoted script as shell code, where `$s` expands.
+	const inline = inlineScript(command);
+	return inline !== undefined && isUnexpanded(target, inline);
+}
+
+/** The script of a `bash -c` / `-lc` / `-ic` command, when it is not the command itself. */
+function inlineScript(command: string): string | undefined {
+	const segment = mainSegment(command);
+	const inline = segment && SHELLS.has(segment.binary) ? flagValue(segment.args, ["-c", "-lc", "-ic"]) : undefined;
+	return inline !== command ? inline : undefined;
+}
+
+/** A word the shell would still expand: `$s`, `${name}`, `$(cmd)`, `$1`, `$$`, a backtick. */
+function hasShellExpansion(value: string): boolean {
+	return /\$[A-Za-z_{(0-9@*#?!$-]|`/.test(value);
+}
+
+function namedCommandStep(command: string): CommandStep {
 	const lookup = conditionalFileLookup(command);
 	if (lookup) return { done: "Looked for", live: "Looking for", target: lookup, icon: "search" };
 	const step = describeKnownCommand(command);
@@ -179,6 +465,101 @@ function isAOSpawn(segment: Segment, depth: number): boolean {
 	if (depth > 1 || !SHELLS.has(segment.binary)) return false;
 	const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);
 	return inline !== undefined && commandSegments(inline, true).some((inner) => isAOSpawn(inner, depth + 1));
+}
+
+/** The sessions the command ends with `ao session kill <id>`, here or in a `bash -lc` script. */
+export function aoKilledSessions(command: string): string[] {
+	return everyStage(command).flatMap((segment) => killedBy(segment, 0));
+}
+
+/**
+ * The session a kill call's row names ("Terminated s-1"), when the call ran that kill.
+ * A call whose row names another program (`Ran cleanup`) shows no kill.
+ */
+export function aoKillShownBy(activity: ConversationActivity): string | undefined {
+	const step = activityCommandStep(activity);
+	if (step.done !== "Terminated" || !step.target) return undefined;
+	return aoKilledSessions(ranCommand(activity.detail) ?? activity.summary).includes(step.target) ? step.target : undefined;
+}
+
+function killedBy(segment: Segment, depth: number): string[] {
+	if (segment.binary === "ao") {
+		// `ao session kill s-1 --help` only asks how the command works.
+		if (segment.args.includes("--help") || segment.args.includes("-h")) return [];
+		const [area, action, id] = positionals(segment.args, AO_VALUE_FLAGS);
+		return area === "session" && action === "kill" && id ? [id] : [];
+	}
+	if (depth > 1 || !SHELLS.has(segment.binary)) return [];
+	const inline = flagValue(segment.args, ["-c", "-lc", "-ic"]);
+	return inline === undefined ? [] : everyStage(inline).flatMap((inner) => killedBy(inner, depth + 1));
+}
+
+/**
+ * Every program a command runs, each pipeline stage included: `printf '' | ao session
+ * kill x` runs the kill, though a summary of the command names only its first stage.
+ * A function's body runs where the function is called, not where it is defined.
+ */
+function everyStage(command: string): Segment[] {
+	const words = logicalLines(command, true).flatMap((line): Word[] => [...tokenize(line), { text: ";", operator: true }]);
+	return stagesOf(words, new Map(), 0);
+}
+
+/** The stages `words` run, with each call to a function in `functions` read as its body. */
+function stagesOf(words: Word[], functions: Map<string, Word[]>, depth: number): Segment[] {
+	const segments: Segment[] = [];
+	let stage: Word[] = [];
+	const endStage = () => {
+		const segment = stage.length > 0 ? toSegment(stage) : undefined;
+		// Only a bare name calls a function: `/bin/echo` runs the program, not `echo() {…}`.
+		const body = segment && segment.binaryPath === segment.binary ? functions.get(segment.binary) : undefined;
+		// A function that calls itself, or one nested deeper than this, is not followed.
+		if (body) segments.push(...(depth < 3 ? stagesOf(body, functions, depth + 1) : []));
+		else if (segment) segments.push(segment);
+		stage = [];
+	};
+	for (let index = 0; index < words.length; index += 1) {
+		const word = words[index]!;
+		const body = stage.length === 0 && !word.operator ? functionBody(words, index) : undefined;
+		if (body !== undefined) {
+			const end = blockEnd(words, body);
+			const name = word.text === "function" ? words[index + 1]?.text : word.text;
+			if (name) functions.set(name, words.slice(body + 1, end));
+			index = end;
+		} else if (word.operator) endStage();
+		else stage.push(word);
+	}
+	endStage();
+	return segments;
+}
+
+/** `name() {` or `function name {` at `index`: where the function's body opens. */
+function functionBody(words: Word[], index: number): number | undefined {
+	const isOperator = (at: number, text: string) => words[at]?.operator === true && words[at]!.text === text;
+	let at: number;
+	if (words[index]!.text === "function" && !words[index]!.quoted) {
+		at = index + 2;
+		if (isOperator(at, "(") && isOperator(at + 1, ")")) at += 2;
+	} else if (isOperator(index + 1, "(") && isOperator(index + 2, ")")) {
+		at = index + 3;
+	} else {
+		return undefined;
+	}
+	while (isOperator(at, ";")) at += 1;
+	const open = words[at];
+	return open && !open.quoted && (open.text === "{" || open.text === "(") ? at : undefined;
+}
+
+/** Where the `{ … }` or `( … )` block opening at `start` closes, or the end if it never does. */
+function blockEnd(words: Word[], start: number): number {
+	const [open, close] = words[start]!.text === "{" ? ["{", "}"] : ["(", ")"];
+	let depth = 0;
+	for (let index = start; index < words.length; index += 1) {
+		const word = words[index]!;
+		if (word.quoted) continue;
+		if (word.text === open) depth += 1;
+		else if (word.text === close && --depth === 0) return index;
+	}
+	return words.length;
 }
 
 /**
@@ -762,6 +1143,7 @@ function aoStep(args: string[]): CommandStep {
 				return { done: "Took over PR", live: "Taking over PR", target: number ? `#${number}` : undefined, icon: "pr" };
 			}
 			if (action === "ls" || action === "list") return { done: "Listed sessions", live: "Listing sessions", icon: "list" };
+			if (action === "kill") return { done: "Terminated", live: "Terminating", target: values[2], icon: "tool" };
 			return { done: "Checked session", live: "Checking session", target: values[2], icon: "tool" };
 		case "project":
 			return { done: "Checked projects", live: "Checking projects", icon: "list" };
@@ -1138,13 +1520,14 @@ function scanLine(text: string, open: string | undefined): { text: string; quote
 type Word = { text: string; operator?: boolean; quoted?: boolean };
 
 const OPERATORS = new Set(["&&", "||", "|", ";", "&", "(", ")"]);
+// A word runs until whitespace or an operator; quoted text and `$(...)` stay in one
+// word, and `2>&1` and `&>` stay whole so their `&` is not read as "run in the
+// background".
+const SHELL_TOKENS = /&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|>&\d*|[^\s|;&()"'])+/g;
 
 function tokenize(line: string): Word[] {
 	const words: Word[] = [];
-	// A word runs until whitespace or an operator; quoted text and `$(...)` stay in one
-	// word, and `2>&1` and `&>` stay whole so their `&` is not read as "run in the
-	// background".
-	for (const raw of line.match(/&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|>&\d*|[^\s|;&()"'])+/g) ?? []) {
+	for (const raw of line.match(SHELL_TOKENS) ?? []) {
 		if (OPERATORS.has(raw)) words.push({ text: raw, operator: true });
 		// A word that opens with a quote is literal text: `">"` is a pattern, not a redirect.
 		else words.push({ text: unquote(raw), quoted: /^["']/.test(raw) });

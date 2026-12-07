@@ -58,6 +58,9 @@ import { aoBridge } from "../lib/bridge";
 import { CloudCpError } from "../lib/cloud-cp";
 import { CODER_PROVIDER } from "../lib/cloud-offering";
 import { useCloudSession } from "../lib/cloud-session";
+import { cloudOfferBadgeLabel, useCloudOffer } from "../lib/cloud-free";
+import { reportProjectPlacementBackedOut, reportProjectPlacementChosen, reportProjectPlacementShown } from "../lib/cloud-telemetry";
+import { placementCloudCopy, useCloudTileCopyVariant } from "../lib/cloud-tile-experiment";
 import { useUiStore } from "../stores/ui-store";
 import { useShellMaybe } from "../lib/shell-context";
 import {
@@ -77,6 +80,7 @@ import { GitHubSetupPanel, WithGitHubState } from "./FirstRunSteps";
 import { GitHubIcon } from "./GitHubIcon";
 import CloneRepositoryDialog, { type CloneRepositoryDetails, type CloneRepositorySelection } from "./CloneRepositoryDialog";
 import { PathRow } from "./PathRow";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Checkbox } from "./ui/checkbox";
@@ -1440,6 +1444,7 @@ function CloudProjectCard({
 	const coderWorkspaceNamePrefixInvalid = coderSetup.workspaceNamePrefixInvalid;
 
 	const [submitError, setSubmitError] = useState<string | null>(null);
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [isCreating, setIsCreating] = useState(false);
 	useReportBusy(isCreating, onBusyChange);
 	const finishCreate = useFinishCloudProjectCreate();
@@ -1519,10 +1524,9 @@ function CloudProjectCard({
 		} catch (err) {
 			// A repository backs at most one active project per workspace; the
 			// control plane rejects a duplicate with `project_repository_exists`.
-			// That is not a failure the user needs to act on (the project they
-			// asked for already exists), so open that project instead of showing
-			// a conflict error. If it cannot be located, close quietly rather
-			// than surface a message the user cannot act on.
+			// The project they asked for already exists, so open it and say so:
+			// opening it silently reads as if a new project was created. If it
+			// cannot be located, say where to find it instead.
 			if (
 				err instanceof CloudCpError &&
 				err.code === "project_repository_exists" &&
@@ -1551,14 +1555,15 @@ function CloudProjectCard({
 					}
 					await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 					if (existingId !== undefined) {
+						showGlobalToast(t("createProject.cloudProjectExistsTitle"), t("createProject.cloudProjectExistsBody"));
 						onCreated(existingId);
 						return;
 					}
 				} catch {
-					// Lookup failed: fall through to the quiet close below.
+					// Lookup failed: fall through to the message below.
 				}
+				setSubmitError(t("createProject.cloudProjectExistsNotFound"));
 				setIsCreating(false);
-				(onClose ?? onBack)();
 				return;
 			}
 			setSubmitError(err instanceof Error ? err.message : t("createProject.couldNotAdd"));
@@ -1734,6 +1739,61 @@ function CloudProjectCard({
 	);
 }
 
+type PlacementTile = (key: string, icon: ReactNode, label: string, hint: string, onClick?: () => void, badge?: string, data?: Record<`data-${string}`, string>) => ReactNode;
+
+/**
+ * The placement step's two tiles: On this computer, and the cloud tile, whose
+ * copy is an experiment (cloud-tile-experiment.ts). Mounted for one showing of
+ * the step: it reports the step shown once its price badge is known, the
+ * choice, or backing out when the flow closes on it without one. Each event
+ * carries the copy variant and the badge it showed.
+ */
+function PlacementTiles({ tile, hasRemoteHosts, onLocal, onCloud }: { tile: PlacementTile; hasRemoteHosts: boolean; onLocal: () => void; onCloud?: () => void }) {
+	const { t } = useTranslation();
+	const variant = useCloudTileCopyVariant();
+	const offer = useCloudOffer();
+	const copy = placementCloudCopy(variant, offer.badge);
+	const context = { variant, badge: copy.badge?.kind ?? "none", signedIn: offer.signedIn } as const;
+	const contextRef = useRef(context);
+	contextRef.current = context;
+	const showing = useRef<"pending" | "shown" | "chosen">("pending");
+	useEffect(() => {
+		if (showing.current !== "pending" || !offer.ready) return;
+		showing.current = "shown";
+		reportProjectPlacementShown(contextRef.current);
+	}, [offer.ready]);
+	useEffect(() => () => {
+		if (showing.current === "shown") reportProjectPlacementBackedOut(contextRef.current);
+	}, []);
+	const choose = (placement: "local" | "cloud") => {
+		if (showing.current === "shown") reportProjectPlacementChosen(contextRef.current, placement);
+		showing.current = "chosen";
+		if (placement === "local") onLocal();
+		else onCloud?.();
+	};
+	return (
+		<>
+			{tile(
+				"local",
+				<Laptop className="size-6" aria-hidden="true" />,
+				// With remote machines connected, the machine picker lives behind this tile.
+				hasRemoteHosts ? t("createProject.placementMachines") : t("createProject.placementLocal"),
+				hasRemoteHosts ? t("createProject.placementMachinesDesc") : t("createProject.placementLocalDesc"),
+				() => choose("local"),
+			)}
+			{tile(
+				"cloud",
+				<Cloud className="size-6" aria-hidden="true" />,
+				t(copy.title),
+				t(copy.hint),
+				() => choose("cloud"),
+				copy.badge ? cloudOfferBadgeLabel(copy.badge, t) : undefined,
+				{ "data-cloud-tile-variant": variant, "data-testid": "placement-cloud" },
+			)}
+		</>
+	);
+}
+
 /** Shared source chooser for first-run and subsequent project creation. */
 function ImportSourcePicker({
 	cloudEnabled = false,
@@ -1816,6 +1876,12 @@ function ImportSourcePicker({
 	}, [step]);
 	const showBack = cloudOffered && !askPlacement;
 	const hasRemoteHosts = remoteHosts.length > 0 && Boolean(onSelectHost);
+	// Each return to the placement step is a new showing for its events, even
+	// when the step's fading-out tiles are brought back instead of remounted.
+	const placementShowing = useRef({ step, count: 0 });
+	if (placementShowing.current.step !== step) {
+		placementShowing.current = { step, count: placementShowing.current.count + (step === "placement" ? 1 : 0) };
+	}
 	const backToPlacement = () => {
 		if (hostId) onSelectHost?.(undefined);
 		onLocalChosenChange(false);
@@ -1824,18 +1890,23 @@ function ImportSourcePicker({
 		onClose?.();
 		onCreateStandaloneAgent?.();
 	};
-	// Both steps use the same tile so they read as one family.
-	const tile = (key: string, icon: ReactNode, label: string, hint: string, onClick?: () => void) => (
+	// Both steps use the same tile so they read as one family. A badge (the
+	// Cloud tile's price) sits after the label and is read with it.
+	const tile = (key: string, icon: ReactNode, label: string, hint: string, onClick?: () => void, badge?: string, data?: Record<`data-${string}`, string>) => (
 		<Pressable
 			key={key}
 			className="group flex flex-col items-start gap-5 rounded-lg bg-interactive-hover p-4 hover:bg-interactive-active disabled:pointer-events-none disabled:opacity-50"
-			aria-label={label}
+			aria-label={badge ? `${label}, ${badge}` : label}
 			disabled={disabled}
 			onClick={onClick}
+			{...data}
 		>
 			<span className="flex shrink-0 text-muted-foreground group-hover:text-foreground">{icon}</span>
 			<span className="min-w-0">
-				<span className="block text-body font-medium text-foreground">{label}</span>
+				<span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-body font-medium text-foreground">
+					{label}
+					{badge ? <Badge variant="outline" className="h-4 px-1.5 text-2xs font-medium" data-testid="cloud-offer-badge">{badge}</Badge> : null}
+				</span>
 				<span className="mt-1 block text-pretty text-label leading-5 text-muted-foreground">{hint}</span>
 			</span>
 		</Pressable>
@@ -1896,15 +1967,13 @@ function ImportSourcePicker({
 			<AnimatePresence mode="popLayout" initial={false}>
 			{!gateKnown ? null : askPlacement ? (
 				<motion.div key="placement" data-step="placement" {...fade} className="grid grid-cols-2 gap-3 px-4 pb-4">
-					{tile(
-						"local",
-						<Laptop className="size-6" aria-hidden="true" />,
-						// With remote machines connected, the machine picker lives behind this tile.
-						hasRemoteHosts ? t("createProject.placementMachines") : t("createProject.placementLocal"),
-						hasRemoteHosts ? t("createProject.placementMachinesDesc") : t("createProject.placementLocalDesc"),
-						() => onLocalChosenChange(true),
-					)}
-					{tile("cloud", <Cloud className="size-6" aria-hidden="true" />, t("createProject.placementCloud"), t("createProject.placementCloudDesc"), onCloudSelect)}
+					<PlacementTiles
+						key={placementShowing.current.count}
+						tile={tile}
+						hasRemoteHosts={hasRemoteHosts}
+						onLocal={() => onLocalChosenChange(true)}
+						onCloud={onCloudSelect}
+					/>
 				</motion.div>
 			) : (
 				<motion.div key="sources" data-step="sources" {...fade}>

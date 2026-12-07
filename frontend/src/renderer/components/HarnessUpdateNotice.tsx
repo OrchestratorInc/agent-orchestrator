@@ -15,7 +15,10 @@ import { AGENT_OPTIONS, agentLabel, type AgentId } from "../lib/agent-options";
 import { aoBridge } from "../lib/bridge";
 import { cn } from "../lib/utils";
 import { useUiStore } from "../stores/ui-store";
+import { installerProgress } from "../lib/installer-progress";
 import { AgentAvatar } from "./AgentAvatar";
+import { formatElapsed } from "./BackgroundTasks";
+import { installPercent, installStage, showsInstallProgress } from "./settings/harness/describe-harness";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -78,6 +81,7 @@ export function HarnessUpdateNotice({ enabled }: { enabled: boolean }) {
 	});
 	const openSettings = useUiStore((state) => state.openGlobalSettings);
 	const settingsOpen = useUiStore((state) => state.settingsModal !== null);
+	const projectClickNoticeOpen = useUiStore((state) => state.projectClickOrchestratorNoticeOpen);
 	// AO Cloud is one more place a harness runs: its update joins that
 	// harness's entry, for someone who may change it, never a card of its own.
 	const cloud = useCloudHarnessVersions(enabled);
@@ -190,9 +194,9 @@ export function HarnessUpdateNotice({ enabled }: { enabled: boolean }) {
 		}
 	};
 
-	// Settings is a modal that blocks pointer and focus outside it; its Harness
-	// page offers the same updates there.
-	if (settingsOpen || !readinessComplete || readiness.isError) return null;
+	// Settings and the one-time project-click notice are modals that block
+	// pointer and focus outside them; keep this notice hidden underneath.
+	if (settingsOpen || projectClickNoticeOpen || !readinessComplete || readiness.isError) return null;
 	// Only advertise updates AO can run without a login or manual maintenance.
 	// Wait for these checks so ineligible harnesses never flash in the stack. A
 	// failed background refetch keeps the cached data, so an update in flight
@@ -370,6 +374,7 @@ export function HarnessUpdateNotice({ enabled }: { enabled: boolean }) {
 				</Tooltip>
 				: <Button size="sm" variant="secondary" onClick={() => openSettings("harness", { focusAgentId: agentId, harnessView: "local", preserveProject: true })}>{t("settings.harness.viewDetails")}</Button>}
 			</div>
+			{busy ? <UpdateProgress agentId={agentId} job={job} /> : null}
 			{/* One click to the Harness page with this failure's diagnostics open, ready to copy. */}
 			{error && !busy ? <div className="mt-2 flex flex-col items-start gap-1.5">
 				<p role="alert" className="line-clamp-3 break-words text-caption text-error">{error}</p>
@@ -517,6 +522,45 @@ const UPDATED_MS = 4_000;
  * the whole transparent shell above the page, which then swallows every click
  * and scroll meant for the browser. This notice never does that. It turns
  * invisible while the live page overlaps it, and stays measurable meanwhile. */
+/**
+ * A running update's progress under its button: the installer's percentage
+ * (or a sweep when it states none), what it is doing, and how long it has run,
+ * so a slow download reads as progress rather than a stuck "Updating…".
+ */
+function UpdateProgress({ agentId, job }: { agentId: AgentId; job?: InstallJob }) {
+	const { t } = useTranslation();
+	const running = showsInstallProgress(job);
+	const startedAt = job?.startedAt ? Date.parse(job.startedAt) : Number.NaN;
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (!running || !Number.isFinite(startedAt)) return;
+		const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+		return () => window.clearInterval(timer);
+	}, [running, startedAt]);
+	if (!job || !running) return null;
+	const stage = installStage(job);
+	const percent = installPercent(job);
+	const doing = stage === "verifying"
+		? t("settings.harness.progress.verifyingDetail")
+		: installerProgress(job.progress, t)
+			?? (percent !== undefined
+				? t(stage === "installing" ? "settings.harness.progress.installingPercent" : "settings.harness.progress.downloadingPercent", { percent })
+				: job.progress?.detail || t("settings.harness.progress.downloadingNow"));
+	const elapsed = Number.isFinite(startedAt) ? t("settings.harness.updateElapsed", { time: formatElapsed(now - startedAt) }) : undefined;
+	const label = t("settings.harness.updateProgressLabel", { agent: agentLabel(agentId) });
+	return <div className="mt-2 flex flex-col gap-1.5" data-testid="harness-update-progress">
+		{percent !== undefined ? <div key="determinate" className="ao-install-progress" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+			<div className="ao-install-progress__bar ao-install-progress__bar--determinate" style={{ width: `${percent}%` }} />
+		</div> : <div key="indeterminate" className="ao-install-progress" role="progressbar" aria-label={label}>
+			<div className="ao-install-progress__bar" />
+		</div>}
+		<p className="flex min-w-0 gap-2 text-caption text-muted-foreground">
+			<span className="min-w-0 flex-1 truncate" title={doing}>{doing}</span>
+			{elapsed ? <span className="shrink-0 tabular-nums">{elapsed}</span> : null}
+		</p>
+	</div>;
+}
+
 function NoticeFrame({ label, children }: { label: string; children: ReactNode }) {
 	const browserRect = useLiveBrowserViewportRect();
 	const panel = useCenterPanelBox();

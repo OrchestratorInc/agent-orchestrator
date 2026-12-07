@@ -29,6 +29,15 @@ type ProviderSwitchResult struct {
 	Warnings        []string
 }
 
+// ProviderSwitchState describes the active chat when a switch-and-send succeeds.
+// A duplicate delivery can report a different agent from the one in the request.
+type ProviderSwitchState struct {
+	Harness        AgentHarness `json:"harness"`
+	ConversationID string       `json:"conversationId"`
+	ActiveBranchID string       `json:"activeBranchId,omitempty"`
+	LatestSequence int64        `json:"latestSequence"`
+}
+
 // ProviderSwitchRequest is what a switch to another provider asks for.
 type ProviderSwitchRequest struct {
 	TargetHarness  AgentHarness

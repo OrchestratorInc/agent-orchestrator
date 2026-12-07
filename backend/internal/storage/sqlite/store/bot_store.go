@@ -48,7 +48,6 @@ func (s *Store) InsertBot(ctx context.Context, bot domain.Bot, repos []domain.Bo
 		OwnerID:   ownerID,
 		Name:      bot.Name,
 		Color:     bot.Color,
-		Objective: bot.Objective,
 		Settings:  settings,
 		Runtime:   runtime,
 		CreatedAt: bot.CreatedAt,
@@ -101,7 +100,7 @@ func (s *Store) ListBots(ctx context.Context, ownerID string) ([]domain.Bot, err
 	return out, nil
 }
 
-// UpdateBot replaces a bot's definition: name, color, objective and settings.
+// UpdateBot replaces a bot's definition: name, color and settings.
 // It reports whether the bot existed, and domain.ErrBotNameExists when a
 // rename collides with another live bot of the same owner.
 func (s *Store) UpdateBot(ctx context.Context, bot domain.Bot) (bool, error) {
@@ -114,7 +113,6 @@ func (s *Store) UpdateBot(ctx context.Context, bot domain.Bot) (bool, error) {
 	affected, err := s.qw.UpdateBotDefinition(ctx, gen.UpdateBotDefinitionParams{
 		Name:      bot.Name,
 		Color:     bot.Color,
-		Objective: bot.Objective,
 		Settings:  settings,
 		UpdatedAt: bot.UpdatedAt,
 		ID:        bot.ID,
@@ -185,23 +183,6 @@ func (s *Store) ListBotRepos(ctx context.Context, botID domain.BotID) ([]domain.
 		return nil, fmt.Errorf("list repos for bot %s: %w", botID, err)
 	}
 	return botReposFromGen(rows)
-}
-
-// GetBotRepoByName resolves the repo `ao spawn --repo <name>` names. Only a
-// repo the bot owns is found, which is the spawn allow-list.
-func (s *Store) GetBotRepoByName(ctx context.Context, botID domain.BotID, name string) (domain.BotRepo, bool, error) {
-	row, err := s.qr.GetBotRepoByName(ctx, gen.GetBotRepoByNameParams{BotID: botID, Name: name})
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.BotRepo{}, false, nil
-	}
-	if err != nil {
-		return domain.BotRepo{}, false, fmt.Errorf("select repo %s of bot %s: %w", name, botID, err)
-	}
-	repo, err := botRepoFromGen(row)
-	if err != nil {
-		return domain.BotRepo{}, false, err
-	}
-	return repo, true, nil
 }
 
 // ReplaceBotRepos makes repos the bot's whole repo list. A repo whose name
@@ -379,7 +360,6 @@ func botFromGen(row gen.Bot) (domain.Bot, error) {
 		OwnerID:       row.OwnerID,
 		Name:          row.Name,
 		Color:         row.Color,
-		Objective:     row.Objective,
 		Settings:      settings,
 		Runtime:       row.Runtime,
 		HomeSessionID: idValue(row.HomeSessionID),
@@ -432,4 +412,48 @@ func idValue[T ~string](id *T) T {
 		return ""
 	}
 	return *id
+}
+
+// SetSessionBotRepos records the bot repos a worker was started on, in the
+// order they were chosen, in one transaction. Each repo must belong to the
+// session's bot (domain.ErrBotRepoNotOwned otherwise).
+func (s *Store) SetSessionBotRepos(ctx context.Context, sessionID domain.SessionID, repos []domain.BotRepoID) error {
+	if len(repos) == 0 {
+		return nil
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.txQueries(tx)
+	botID, err := q.GetSessionBot(ctx, sessionID)
+	if err != nil {
+		return fmt.Errorf("read bot of session %s: %w", sessionID, err)
+	}
+	for position, repo := range repos {
+		owner, err := q.GetBotRepoOwner(ctx, repo)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && (botID == nil || owner != *botID)) {
+			return fmt.Errorf("record repo %s of session %s: %w", repo, sessionID, domain.ErrBotRepoNotOwned)
+		}
+		if err != nil {
+			return fmt.Errorf("read owner of repo %s: %w", repo, err)
+		}
+		if err := q.InsertSessionBotRepo(ctx, gen.InsertSessionBotRepoParams{SessionID: sessionID, BotRepoID: repo, Position: int64(position)}); err != nil {
+			return fmt.Errorf("record repo %s of session %s: %w", repo, sessionID, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// ListSessionBotRepoIDs returns the bot repos a worker was started on that
+// the bot still has, in the order they were chosen. A worker spawned before they were recorded has none.
+func (s *Store) ListSessionBotRepoIDs(ctx context.Context, sessionID domain.SessionID) ([]domain.BotRepoID, error) {
+	ids, err := s.qr.ListSessionBotRepoIDs(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list repos of session %s: %w", sessionID, err)
+	}
+	return ids, nil
 }

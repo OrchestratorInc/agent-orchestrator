@@ -17,7 +17,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 const (
@@ -308,25 +307,25 @@ func (w *Workspace) remoteExists(ctx context.Context, repo, remote string) (bool
 // out the requested branch, and returns where it landed.
 func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (ports.WorkspaceInfo, error) {
 	if err := validateConfig(cfg); err != nil {
-		return ports.WorkspaceInfo{}, atPlace(errid.WorkspaceGitworktreeConfigValidateCauses, err)
+		return ports.WorkspaceInfo{}, err
 	}
 	repo, err := w.repoPathForConfig(cfg)
 	if err != nil {
-		return ports.WorkspaceInfo{}, atPlace(errid.WorkspaceGitworktreeRepoResolveCauses, err)
+		return ports.WorkspaceInfo{}, err
 	}
 	if err := w.enableWorktreeConfig(ctx, repo); err != nil {
-		return ports.WorkspaceInfo{}, atPlace(errid.WorkspaceGitworktreeWorktreeConfigEnableCauses, err)
+		return ports.WorkspaceInfo{}, err
 	}
 	if err := w.validateBranch(ctx, repo, cfg.Branch); err != nil {
-		return ports.WorkspaceInfo{}, atPlace(errid.WorkspaceGitworktreeBranchValidateCauses, err)
+		return ports.WorkspaceInfo{}, err
 	}
 	if cfg.RequireNewBranch {
 		exists, err := w.branchNameTaken(ctx, repo, cfg.Branch, true)
 		if err != nil {
-			return ports.WorkspaceInfo{}, atPlace(errid.WorkspaceGitworktreeNewBranchCheckCauses, err)
+			return ports.WorkspaceInfo{}, err
 		}
 		if exists {
-			return ports.WorkspaceInfo{}, atPlace(errid.WorkspaceGitworktreeNewBranchCheckCauses, fmt.Errorf("%w: %q", ports.ErrWorkspaceBranchAlreadyExists, cfg.Branch))
+			return ports.WorkspaceInfo{}, fmt.Errorf("%w: %q", ports.ErrWorkspaceBranchAlreadyExists, cfg.Branch)
 		}
 	}
 	if cfg.FreshBranch && !cfg.RequireNewBranch {
@@ -334,30 +333,26 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 		for suffix := 2; ; suffix++ {
 			exists, err := w.branchNameTaken(ctx, repo, cfg.Branch, true)
 			if err != nil {
-				return ports.WorkspaceInfo{}, atPlace(errid.WorkspaceGitworktreeNewBranchCheckCauses, err)
+				return ports.WorkspaceInfo{}, err
 			}
 			if !exists {
 				break
 			}
 			if suffix > 100 {
-				return ports.WorkspaceInfo{}, errid.Wrap(
-					errid.ForCause(errid.WorkspaceGitworktreeNewBranchCheckCauses, errid.WorkspaceGitworktreeCauseNoFreeBranch),
-					fmt.Errorf("gitworktree: no unused branch for %q", cfg.Branch))
+				return ports.WorkspaceInfo{}, fmt.Errorf("gitworktree: no unused branch for %q", cfg.Branch)
 			}
 			cfg.Branch = fmt.Sprintf("%s-%d", requested, suffix)
 		}
 	}
 	path, err := w.managedPath(cfg)
 	if err != nil {
-		return ports.WorkspaceInfo{}, atPlace(errid.WorkspaceGitworktreePathBuildCauses, err)
+		return ports.WorkspaceInfo{}, err
 	}
 	if info, ok, err := w.existingWorktree(ctx, repo, path, cfg); err != nil {
-		return ports.WorkspaceInfo{}, atPlace(errid.WorkspaceGitworktreeExistingWorktreeCheckCauses, err)
+		return ports.WorkspaceInfo{}, err
 	} else if ok {
 		if cfg.FreshBranch {
-			return ports.WorkspaceInfo{}, errid.Wrap(
-				errid.ForCause(errid.WorkspaceGitworktreeExistingWorktreeCheckCauses, errid.CauseAlreadyExists),
-				fmt.Errorf("gitworktree: prepared workspace path %q already exists", path))
+			return ports.WorkspaceInfo{}, fmt.Errorf("gitworktree: prepared workspace path %q already exists", path)
 		}
 		refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, cfg.Branch, cfg.BaseBranch)
 		if err != nil {
@@ -379,14 +374,14 @@ func (w *Workspace) Create(ctx context.Context, cfg ports.WorkspaceConfig) (port
 		}
 		seedSHA, err = w.revParse(ctx, repo, seedRef)
 		if err != nil {
-			return ports.WorkspaceInfo{}, atPlace(errid.WorkspaceGitworktreeStartPointResolveCauses, err)
+			return ports.WorkspaceInfo{}, err
 		}
 	}
 	if cfg.FreshBranch && cfg.StartRef != "" {
 		seedRef = cfg.StartRef
 		seedSHA, err = w.revParse(ctx, repo, seedRef)
 		if err != nil {
-			return ports.WorkspaceInfo{}, atPlace(errid.WorkspaceGitworktreeStartRefResolveCauses, err)
+			return ports.WorkspaceInfo{}, err
 		}
 	}
 	baseRef, err := w.addWorktree(ctx, repo, path, cfg.Branch, cfg.BaseBranch, cfg.BaseRef, seedRef, true, cfg.RequireNewBranch)
@@ -1293,7 +1288,7 @@ func (w *Workspace) ObserveWorkspace(ctx context.Context, info ports.WorkspaceIn
 	// Unit and record separators avoid ambiguity from spaces in subjects. Git
 	// subjects cannot contain a newline, and the bounded output is local-only.
 	logFormat := "%H%x1f%s%x1f%aI%x1e"
-	logOut, err := w.run(ctx, w.binary, "-C", path, "log", "-n", fmt.Sprintf("%d", maxObservedWorkspaceCommits), "--pretty=format:"+logFormat)
+	logOut, err := w.run(ctx, w.binary, "-C", path, "log", "--encoding=UTF-8", "-n", fmt.Sprintf("%d", maxObservedWorkspaceCommits), "--pretty=format:"+logFormat)
 	if err != nil {
 		return ports.WorkspaceObservation{}, fmt.Errorf("gitworktree: observe log: %w", err)
 	}
@@ -1540,11 +1535,10 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 	// 500. A typed sentinel lets the HTTP layer surface a 409.
 	records, err := w.listRecords(ctx, repo)
 	if err != nil {
-		return "", atPlace(errid.WorkspaceGitworktreeWorktreeListCauses, err)
+		return "", err
 	}
 	if conflict, ok := findWorktreeByBranch(records, branch); ok && filepath.Clean(conflict.Path) != filepath.Clean(path) {
-		return "", atPlace(errid.WorkspaceGitworktreeCheckoutConflictCheckCauses,
-			fmt.Errorf("%w: %q is checked out at %q", ErrBranchCheckedOutElsewhere, branch, conflict.Path))
+		return "", fmt.Errorf("%w: %q is checked out at %q", ErrBranchCheckedOutElsewhere, branch, conflict.Path)
 	}
 	// A registration at path whose directory is gone makes a plain add fail
 	// ("is a missing but already registered worktree; use 'add -f' to
@@ -1553,23 +1547,23 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 	// it feeds are as close together as git allows.
 	force, err := staleRegistrationForPath(records, path)
 	if err != nil {
-		return "", atPlace(errid.WorkspaceGitworktreeStaleRegistrationCheckCauses, err)
+		return "", err
 	}
 	// The opposite leftover: a folder at path that git no longer registers.
 	// `git worktree add` refuses any non-empty path ("'<path>' already
 	// exists"), which for a fixed path such as a project's orchestrator
 	// worktree blocks every later add there (issue #7358).
 	if err := w.clearOrphanedWorktreePath(ctx, repo, path, records); err != nil {
-		return "", atPlace(errid.WorkspaceGitworktreeOrphanedPathClearCauses, err)
+		return "", err
 	}
 
 	localBranch, err := w.refExists(ctx, repo, "refs/heads/"+branch)
 	if err != nil {
-		return "", atPlace(errid.WorkspaceGitworktreeLocalBranchCheckCauses, err)
+		return "", err
 	}
 	if localBranch {
 		if requireNewBranch {
-			return "", atPlace(errid.WorkspaceGitworktreeLocalBranchCheckCauses, fmt.Errorf("%w: %q", ports.ErrWorkspaceBranchAlreadyExists, branch))
+			return "", fmt.Errorf("%w: %q", ports.ErrWorkspaceBranchAlreadyExists, branch)
 		}
 		// Create needs a freshly resolved base for accurate initial diffs even
 		// when the requested branch already exists. Restore already has durable
@@ -1579,15 +1573,14 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 			refs, err := w.resolveWorktreeRefsWithBudget(ctx, repo, branch, baseBranch)
 			if err != nil {
 				if errors.Is(err, errNoBaseRef) {
-					return "", atPlace(errid.WorkspaceGitworktreeBaseRefsResolveCauses,
-						fmt.Errorf("%w: %q has no local head, no remote, and no tag — run `git fetch` then retry", ErrBranchNotFetched, branch))
+					return "", fmt.Errorf("%w: %q has no local head, no remote, and no tag — run `git fetch` then retry", ErrBranchNotFetched, branch)
 				}
 				return "", err
 			}
 			baseRef = refs.baseRef
 		}
 		if _, err := w.run(ctx, w.binary, worktreeAddBranchArgs(repo, path, branch, force)...); err != nil {
-			return "", fmt.Errorf("gitworktree: worktree add existing branch %q: %w", branch, atPlace(errid.WorkspaceGitworktreeWorktreeAddExistingBranchCauses, err))
+			return "", fmt.Errorf("gitworktree: worktree add existing branch %q: %w", branch, err)
 		}
 		return baseRef, nil
 	}
@@ -1596,8 +1589,7 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 		err = resolveErr
 		if err != nil {
 			if errors.Is(err, errNoBaseRef) {
-				return "", atPlace(errid.WorkspaceGitworktreeBaseRefsResolveCauses,
-					fmt.Errorf("%w: %q has no local head, no remote, and no tag — run `git fetch` then retry", ErrBranchNotFetched, branch))
+				return "", fmt.Errorf("%w: %q has no local head, no remote, and no tag — run `git fetch` then retry", ErrBranchNotFetched, branch)
 			}
 			return "", err
 		}
@@ -1611,7 +1603,7 @@ func (w *Workspace) addWorktree(ctx context.Context, repo, path, branch, baseBra
 		seedRef = baseRef
 		requestedRef := "origin/" + branch
 		if exists, err := w.refExists(ctx, repo, requestedRef); err != nil {
-			return "", atPlace(errid.WorkspaceGitworktreeRemoteBranchCheckCauses, err)
+			return "", err
 		} else if exists {
 			seedRef = requestedRef
 		}
@@ -1775,10 +1767,6 @@ func (w *Workspace) isOrphanedWorktreeOf(ctx context.Context, repo, path string)
 // addWorktree for it takes the existing-branch path, and workspaceProjectBranch
 // simply picks the next free candidate.
 func (w *Workspace) addNewBranchWorktree(ctx context.Context, repo, branch, path, baseRef string, force bool) error {
-	return atPlace(errid.WorkspaceGitworktreeWorktreeAddNewBranchCauses, w.addNewBranchWorktreeOnce(ctx, repo, branch, path, baseRef, force))
-}
-
-func (w *Workspace) addNewBranchWorktreeOnce(ctx context.Context, repo, branch, path, baseRef string, force bool) error {
 	_, err := w.run(ctx, w.binary, worktreeAddNewBranchArgs(repo, branch, path, baseRef, force)...)
 	if err == nil {
 		return nil
@@ -2023,17 +2011,11 @@ func (w *Workspace) resolveWorktreeRefs(ctx, remoteCtx context.Context, repo, br
 			if requestedExists {
 				return worktreeRefs{seedRef: requestedRef, baseRef: requestedRef}, nil
 			}
-			unresolved := fmt.Errorf(
+			return worktreeRefs{}, fmt.Errorf(
 				"%w: %s; %s and retry",
 				ErrDefaultBranchUnresolved, strings.TrimPrefix(err.Error(), gitdefault.ErrUnresolved.Error()+": "),
 				w.defaultBranchRemedy(ctx, repo),
 			)
-			// The text is reworded, so the chain is gone; keep the ID of the
-			// gitdefault place that failed.
-			if id, ok := errid.Of(err); ok {
-				unresolved = errid.Wrap(id, unresolved)
-			}
-			return worktreeRefs{}, unresolved
 		}
 		return worktreeRefs{}, fmt.Errorf("gitworktree: resolve repository default for %q: %w", repo, err)
 	}
@@ -2173,8 +2155,7 @@ func (w *Workspace) defaultBranchRemedy(ctx context.Context, repo string) string
 func (w *Workspace) resolveWorktreeRefsWithBudget(ctx context.Context, repo, branch, baseBranch string) (worktreeRefs, error) {
 	remoteCtx, cancelRemote := context.WithTimeout(ctx, defaultBranchResolutionBudget)
 	defer cancelRemote()
-	refs, err := w.resolveWorktreeRefs(ctx, remoteCtx, repo, branch, baseBranch)
-	return refs, atPlace(errid.WorkspaceGitworktreeBaseRefsResolveCauses, err)
+	return w.resolveWorktreeRefs(ctx, remoteCtx, repo, branch, baseBranch)
 }
 
 func (w *Workspace) resolveWorktreeRefsFromDefault(ctx context.Context, repo, branch, defaultBranch string) (worktreeRefs, error) {
@@ -2656,6 +2637,3 @@ func (e commandError) Error() string {
 }
 
 func (e commandError) Unwrap() error { return e.err }
-
-// Output is git's own output, without the command line.
-func (e commandError) Output() string { return e.output }

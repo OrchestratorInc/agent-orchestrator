@@ -22,6 +22,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -135,6 +136,9 @@ type setupResult struct {
 	// project keeps.
 	readiness []agentReadinessSnapshot
 	checked   map[string]bool
+	// refreshed is set once setup asked the daemon to check every agent's
+	// installation again, so one run does that at most once.
+	refreshed bool
 	// agentSaveable is set when the chosen agents may be saved on the
 	// project: they passed, or only wait on a person (sign in, install).
 	// The project then keeps the person's choice for the next run, rather
@@ -602,6 +606,15 @@ func (c *commandContext) setupAgentStep(ctx context.Context, opts setupOptions, 
 		step.Status, step.Detail = setupFailed, "could not read agent readiness: "+err.Error()
 		return step
 	}
+	// A cached "not installed" outlives an install made after the daemon
+	// looked. With no installed agent at all, check installations again
+	// before choosing one, so the rerun setup asks for finds the new CLI.
+	if !res.readOnly && firstReadyAgent(readiness.Agents) == "" && c.setupRefreshAgents(ctx, res) {
+		if readiness, err = c.ensureAgentReadiness(ctx, nil, "display"); err != nil {
+			step.Status, step.Detail = setupFailed, "could not read agent readiness after checking installations again: "+err.Error()
+			return step
+		}
+	}
 	byID := map[string]agentReadinessSnapshot{}
 	for _, a := range readiness.Agents {
 		byID[a.ID] = a
@@ -747,6 +760,18 @@ func (c *commandContext) setupSavedAgents(ctx context.Context, opts setupOptions
 	return project.Config
 }
 
+// setupRefreshAgents asks the daemon to check every agent's installation
+// again, at most once per run, and reports whether it did. A daemon that
+// cannot (an older one without the route) leaves the cached readings, as
+// before; the refresh is only a chance to see a newer install.
+func (c *commandContext) setupRefreshAgents(ctx context.Context, res *setupResult) bool {
+	if res.refreshed {
+		return false
+	}
+	res.refreshed = true
+	return c.postJSON(ctx, "agents/refresh", struct{}{}, nil) == nil
+}
+
 // setupCheckAgent probes one agent now and says whether it can run: not
 // supported fails, not installed or signed out needs a person.
 func (c *commandContext) setupCheckAgent(ctx context.Context, id string, res *setupResult) (setupAgentCheck, error) {
@@ -761,8 +786,20 @@ func (c *commandContext) setupCheckAgent(ctx context.Context, id string, res *se
 		// readiness the agent step already loaded instead; the agent's own
 		// status command below still checks the sign-in.
 		probe = setupProbeFromReadiness(res.readiness, id)
-	} else if err := c.postJSON(ctx, "agents/"+url.PathEscape(id)+"/probe", struct{}{}, &probe); err != nil {
-		return setupAgentCheck{}, fmt.Errorf("could not check agent %s: %w", id, err)
+	} else {
+		probePath := "agents/" + url.PathEscape(id) + "/probe"
+		if err := c.postJSON(ctx, probePath, struct{}{}, &probe); err != nil {
+			return setupAgentCheck{}, fmt.Errorf("could not check agent %s: %w", id, err)
+		}
+		// A probe re-reads the sign-in but keeps a cached "not installed", so
+		// an agent CLI installed after the daemon looked (the usual "install
+		// it, then run `ao setup` again") would stay missing until the daemon
+		// restarts. After a refresh, probe once more.
+		if probe.Supported && !probe.Installed && c.setupRefreshAgents(ctx, res) {
+			if err := c.postJSON(ctx, probePath, struct{}{}, &probe); err != nil {
+				return setupAgentCheck{}, fmt.Errorf("could not check agent %s after checking installations again: %w", id, err)
+			}
+		}
 	}
 	check := setupAgentCheck{status: setupOK, auth: probe.Agent.AuthStatus}
 	// The daemon's probe cannot always prove a sign-in either way (it says
@@ -1299,13 +1336,9 @@ func (c *commandContext) setupProjectStep(ctx context.Context, opts setupOptions
 				step.Detail += fmt.Sprintf(" with worker %s and orchestrator %s", res.Agent.Worker, res.Agent.Orchestrator)
 			}
 			res.Project = &setupProject{Path: path}
-			// Preview the base-branch rule the real run applies after
+			// Preview the base-branch rule the real run applies when
 			// registering, so the preview needs the same person the run does.
-			preview := projectDetails{Path: path}
-			if origin, err := c.deps.CommandOutputInDir(ctx, path, "git", "remote", "get-url", "origin"); err == nil {
-				preview.Repo = strings.TrimSpace(string(origin))
-			}
-			if plan := c.setupBaseBranch(ctx, preview); plan.why != "" {
+			if plan := c.setupNewProjectBranch(ctx, path); plan.why != "" {
 				if plan.branch == "" {
 					step.Status = setupNeedsHuman
 					step.Detail = fmt.Sprintf("%s is not registered; %s, so Orchestrator could not pick a base branch", path, plan.why)
@@ -1327,6 +1360,13 @@ func (c *commandContext) setupProjectStep(ctx context.Context, opts setupOptions
 				Worker:       roleOverride{Agent: res.Agent.Worker},
 				Orchestrator: roleOverride{Agent: res.Agent.Orchestrator},
 			}
+		}
+		plan := c.setupNewProjectBranch(ctx, path)
+		if plan.branch != "" {
+			if req.Config == nil {
+				req.Config = &projectConfig{}
+			}
+			req.Config.DefaultBranch = plan.branch
 		}
 		var added projectResult
 		err := c.postJSON(ctx, "projects", req, &added)
@@ -1361,6 +1401,9 @@ func (c *commandContext) setupProjectStep(ctx context.Context, opts setupOptions
 		default:
 			project = added.Project
 			actions = append(actions, fmt.Sprintf("registered %s as project %s", project.Path, project.ID))
+			if plan.branch != "" && project.DefaultBranch == plan.branch {
+				actions = append(actions, fmt.Sprintf("set default branch to %s (%s)", plan.branch, plan.why))
+			}
 		}
 	}
 
@@ -1724,6 +1767,15 @@ func (p setupBranchPlan) manual(projectID string) string {
 		return ""
 	}
 	return fmt.Sprintf("; if %s is unreachable, set the base yourself with `ao project set-config %s --default-branch <branch>`", p.remote, projectID)
+}
+
+// setupNewProjectBranch is the base branch a first registration saves: none
+// when the daemon resolves one from the repository's own metadata.
+func (c *commandContext) setupNewProjectBranch(ctx context.Context, path string) setupBranchPlan {
+	if found, err := gitdefault.New("git", nil).Inspect(ctx, path); err == nil && found.Branch != "" {
+		return setupBranchPlan{}
+	}
+	return c.setupBaseBranch(ctx, projectDetails{Path: path})
 }
 
 // setupBaseBranch decides the base branch for an "auto" default branch, which

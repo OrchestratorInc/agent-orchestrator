@@ -2,10 +2,11 @@ package shellterm
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"os"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -58,7 +59,7 @@ func (s *Service) ReopenShellTerminal(ctx context.Context, in ReopenShellTermina
 		return ShellTerminal{}, apierr.Internal("SHELL_TERMINAL_NO_SESSION_LOOKUP", "Session lookup is unavailable")
 	}
 	if _, _, err := s.sessions.SessionWorkspace(ctx, rec.SessionID); err != nil {
-		return ShellTerminal{}, fmt.Errorf("reopen shell terminal: resolve session %s: %w", rec.SessionID, err)
+		return ShellTerminal{}, errors.Errorf("reopen shell terminal: resolve session %s: %w", rec.SessionID, err)
 	}
 	release, err := s.acquireSessionGate(ctx, rec.SessionID)
 	if err != nil {
@@ -93,7 +94,7 @@ func (s *Service) ReopenShellTerminal(ctx context.Context, in ReopenShellTermina
 	if projectID != "" {
 		projectEnv, err = s.projects.ProjectEnv(ctx, projectID)
 		if err != nil {
-			return ShellTerminal{}, fmt.Errorf("reopen shell terminal: resolve project environment: %w", err)
+			return ShellTerminal{}, errors.Errorf("reopen shell terminal: resolve project environment: %w", err)
 		}
 	}
 	launch, err := s.prepareUserShell(rec.SessionID, in.Shell, projectEnv)
@@ -148,7 +149,7 @@ func (s *Service) ReopenShellTerminal(ctx context.Context, in ReopenShellTermina
 func (s *Service) endedShellTerminal(ctx context.Context, handleID string) (ShellTerminalRecord, error) {
 	rec, found, err := s.store.SelectShellTerminalByHandleID(ctx, handleID)
 	if err != nil {
-		return ShellTerminalRecord{}, fmt.Errorf("reopen shell terminal %s: %w", handleID, err)
+		return ShellTerminalRecord{}, errors.Errorf("reopen shell terminal %s: %w", handleID, err)
 	}
 	if !found {
 		return ShellTerminalRecord{}, apierr.NotFound("SHELL_TERMINAL_NOT_FOUND", "No such shell terminal: "+handleID)

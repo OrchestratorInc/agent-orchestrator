@@ -163,12 +163,23 @@ describe("the composer and the keyboard", () => {
 	// left it over the last line until the list jumped up after the keyboard.
 	it("pads the conversation for the composer fully open, local and Cloud alike", () => {
 		for (const source of [screenSource, cloudScreenSource]) {
-			expect(source).toContain("setComposerHeight(Math.round(height + composerDeficit.value - composerFieldGrowth.value))");
+			expect(source).toContain("useComposerPadding(composerDeficit, composerFieldGrowth, composerMeasured, COMPOSER_SETTLE_MS,");
+			// A composer that opened before takes its settled padding at once (composerOpening).
+			expect(source).toContain("if (measured) composerOpens.settledAt(padding);");
 			expect(source).toContain("openDeficit={composerDeficit}");
+			// Only a padding settled once the composer worked out its pill is remembered (useComposerPadding).
+			expect(source).toContain("openDeficitMeasured={composerMeasured}");
 			// Lines typed lift the conversation on the UI thread instead of through its padding.
 			expect(source).toContain("fieldGrowth={composerFieldGrowth}");
 			expect(source).toContain("composerGrowth={composerFieldGrowth}");
+			// The conversation opens already padded for it (ChatTimeline's `insetsPending`).
+			expect(source).toContain("insetsPending={composerHeight === 0}");
+			// Drawn alike before, its padding is known at its first layout, so the opening does not wait out the settle hidden.
+			expect(source).toContain("const known = composerOpens.laidOut(height, composerIsCard.current);\n\t\tif (known !== undefined) setComposerHeight(known);");
+			expect(source).toContain("composerOpens.settledAt(padding);");
 		}
+		// Measured once the field row has laid out (or a request card stands in), after the deficit is written.
+		expect(composerSource).toContain("if (openDeficitMeasured && !openDeficitMeasured.value && (!pillShown || pillBase.value > 0)) openDeficitMeasured.value = true;");
 	});
 	// Focus reaches JS late, so a pill opened by its own state opened after the keyboard had landed.
 	it("opens the pill with the keyboard, reading the shared values in each worklet", () => {

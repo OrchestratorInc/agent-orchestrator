@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { isCommandPaletteEnabled, isDevelopmentBuild, isNightlyBuild, isTeamsEnabled, parseNightlyVersion } from "./build-channel";
 

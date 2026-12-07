@@ -32,6 +32,7 @@ import {
 	interruptReviewerConversation,
 	promoteQueuedConversationTurn,
 	recoverSentConversationMessage,
+	conversationMessageStatus,
 	type ConversationPage,
 } from "./api";
 import type { ChatConfigOption, ChatExcerpt, ChatImage, ChatModel, ChatResource, ChatSkill, ConversationSnapshot, TurnSettings } from "./types";
@@ -47,10 +48,18 @@ import { conversationSaver, loadSavedConversation } from "./savedConversations";
 import { withAttachmentReferences } from "./messageAttachments";
 import { isEmptyTurnOptionCatalog, loadTurnOptionCatalog } from "./turnOptionsCatalog";
 import { rememberedTurnOptions, rememberTurnOptions, type TurnOptions } from "./lastTurnOptions";
-import { NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
+import { isUnreachableError, NOT_PAIRED_ACTION_COPY, RECONNECTING_ACTION_COPY } from "../connectionError";
+
+/** A send stopped because the chat it started in was left while it got ready. */
+const CONVERSATION_CHANGED_COPY = "Not sent: the conversation changed while it waited for the connection.";
+/** A send whose connection dropped before the machine answered. */
+export const SEND_CONNECTION_LOST_COPY = "The connection dropped while sending.";
+/** Waits before each automatic resend of a send whose connection dropped. */
+export const LOST_SEND_RESEND_DELAYS_MS = [1_000, 3_000, 6_000, 10_000];
+const LOST_SEND_RESEND_MAX_ATTEMPT_MS = 60_000;
 import { timeConnectionWait, type ConnectionWaitAction } from "../telemetry/connectionWaits";
 import { excerptDraftText } from "./responseQuotes";
-import { clearPendingSend, needsAttachmentRecovery, pendingSendKey, readPendingSend, reservePendingSend } from "./pendingSend";
+import { attachmentFingerprint, clearPendingSend, needsAttachmentRecovery, receivedAsSameMessage, pendingSendConflict, pendingSendKey, readPendingSend, reservePendingSend, type PendingSendRecord } from "./pendingSend";
 
 // The base pace lives with the pacing rule; tests read it from here.
 export { REFRESH_INTERVAL_MS };
@@ -71,6 +80,10 @@ export type PendingSend = {
 	resources?: ChatResource[];
 	excerpts?: ChatExcerpt[];
 	hasAttachments: boolean;
+	/** Its images are on the machine and named in `text` (see PendingSendRecord). */
+	attachmentsStaged?: boolean;
+	/** Which files it carried (attachmentFingerprint). */
+	attachmentsKey?: string;
 	restored?: boolean;
 	/** A send that also switches the chat's agent; see switchProviderAndSend. */
 	providerSwitch?: ProviderSwitchInput;
@@ -185,6 +198,10 @@ export function useMobileConversation(
 	// connection is reconnecting, not unpaired: the screen stays up through an
 	// app switch and an endpoint race, so actions can be tried in that window.
 	const offline = cfg ? "" : machine ? RECONNECTING_ACTION_COPY : NOT_PAIRED_ACTION_COPY;
+	// The newest route: a resend after a dropped connection takes the one the
+	// app re-raced to (Wi-Fi to cellular), not the one the send was lost on.
+	const cfgRef = useRef(cfg);
+	cfgRef.current = cfg;
 	const waitForConnectionRef = useRef(options?.waitForConnection);
 	waitForConnectionRef.current = options?.waitForConnection;
 	const machineRef = useRef(machine);
@@ -201,6 +218,10 @@ export function useMobileConversation(
 		if (machineIdentity(found) !== machineRef.current) throw new Error(RECONNECTING_ACTION_COPY);
 		return found;
 	}, [cfg, machine, offline]);
+	// The newest `connection`: a resend waits on the current route, not the one
+	// captured when the send started (which still holds the route it lost).
+	const connectionRef = useRef(connection);
+	connectionRef.current = connection;
 	const withConnection = useCallback(
 		async <T,>(action: (cfg: ServerConfig) => Promise<T>): Promise<T> => action(await connection()),
 		[connection],
@@ -239,6 +260,9 @@ export function useMobileConversation(
 	// in, restore into or be retried from the next one.
 	const pendingKeyRef = useRef(pendingKey);
 	pendingKeyRef.current = pendingKey;
+	// Counts moves between conversations: leaving one and coming back gives the
+	// same key again, so a send that must not outlive its visit checks this too.
+	const pendingVisit = useRef(0);
 	const cacheKeyRef = useRef(cacheKey);
 	cacheKeyRef.current = cacheKey;
 	const setPendingSendsFor = useCallback((key: string, update: (old: PendingSend[]) => PendingSend[]) => {
@@ -439,6 +463,7 @@ export function useMobileConversation(
 	}, [refresh, refreshQueue]);
 
 	useEffect(() => {
+		pendingVisit.current++;
 		setPendingSends([]);
 		setCompletedRetry(undefined);
 		setDiscardedSend(undefined);
@@ -450,12 +475,7 @@ export function useMobileConversation(
 		if (!pendingKey) return;
 		let active = true;
 		void readPendingSend(pendingKey).then((saved) => {
-			if (active && saved) setPendingSends((old) => upsertPending(old, {
-				...saved, state: "failed", restored: true,
-				error: options?.reviewId && saved.hasAttachments
-					? "Check review history. If the reply is absent, discard it here, then reattach the files and send again."
-					: "Delivery may have succeeded. Retry with the same message or discard it after checking the conversation.",
-			}));
+			if (active && saved) setPendingSends((old) => upsertPending(old, restoredPendingSend(saved, options?.reviewId)));
 		}).catch((cause) => { if (active) setError(conversationActionError(cause)); });
 		return () => { active = false; };
 	}, [pendingKey, options?.reviewId]);
@@ -589,17 +609,26 @@ export function useMobileConversation(
 				}
 			}
 			setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "sending", error: undefined }));
-			try {
+			const attempt = async (route: ServerConfig) => {
+				let recovered = false;
 				if (needsAttachmentRecovery(Boolean(pending.restored), pending.hasAttachments, Boolean(pending.attachments?.length || pending.resources?.length))) {
 					if (options?.reviewId) throw new Error("Check review history first. If the reply is absent, discard it here, then reattach the files and send again.");
 					try {
 						await recoverSentConversationMessage(route, sessionId, pending.id);
+						recovered = true;
 					} catch (cause) {
-						if (conversationErrorCode(cause) === "CHAT_STEER_UNCERTAIN") {
+						const code = conversationErrorCode(cause);
+						// Never arrived: its text names the images already on the machine,
+						// so it goes again whole, under the same id.
+						const resend = code === "CHAT_MESSAGE_NOT_RECEIVED" && pending.attachmentsStaged;
+						if (!resend && (code === "CHAT_STEER_UNCERTAIN" || code === "CHAT_MESSAGE_NOT_RECEIVED")) {
 							throw new Error("This attachment message was not found. Discard it here, then reattach the files and send again.");
 						}
-						throw cause;
+						if (!resend) throw cause;
 					}
+				}
+				if (recovered) {
+					// The machine has it: nothing to send.
 				} else if (pending.kind === "steer") {
 					await steerConversation(route, sessionId, pending.text, pending.id);
 				} else {
@@ -618,10 +647,37 @@ export function useMobileConversation(
 					if (providerSwitch) await switchProviderAndSend(route, sessionId, providerSwitch, message);
 					else await (options?.reviewId ? sendReviewerConversationMessage : sendConversationMessage)(route, options?.reviewId ?? sessionId, message);
 				}
+			};
+			try {
+				// A send lost on the way (no answer at all: the phone moved networks or
+				// lost signal) goes again by itself, under the same id, over the newest
+				// route. The machine keeps one message per id, so one that did arrive is
+				// not sent twice. Only an answer from the machine, or a connection that
+				// stays gone, fails it. Leaving the chat ends it, even after coming back.
+				const visit = pendingVisit.current;
+				const here = () => mounted.current && pendingKeyRef.current === pendingKey && pendingVisit.current === visit;
+				for (let tries = 0; ; tries++) {
+					const startedAt = Date.now();
+					try {
+						await attempt(route);
+						break;
+					} catch (cause) {
+						const delay = LOST_SEND_RESEND_DELAYS_MS[tries];
+						// A long upload that ran out its time is not silently redone.
+						if (!isUnreachableError(cause) || delay === undefined || Date.now() - startedAt > LOST_SEND_RESEND_MAX_ATTEMPT_MS || !here()) throw cause;
+						await new Promise((resolve) => setTimeout(resolve, delay));
+						if (!here()) throw cause;
+						route = cfgRef.current ?? await connectionRef.current(pending.kind === "steer" ? "steer" : "send");
+						// The wait for a route can outlast the chat: left meanwhile, it is not sent.
+						if (!here()) throw cause;
+					}
+				}
 				setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== pending.id));
 				await refresh();
 			} catch (cause) {
-				const message = conversationActionError(cause);
+				// Lost on the way, the machine itself is not in doubt: the phone moved
+				// networks or lost signal mid-send.
+				const message = isUnreachableError(cause) ? SEND_CONNECTION_LOST_COPY : conversationActionError(cause);
 				if (pending.kind === "steer" && pendingKeyRef.current === pendingKey) setActionCodes((old) => ({ ...old, steer: conversationErrorCode(cause) }));
 				setPendingSendsFor(pendingKey, (old) => upsertPending(old, { ...pending, state: "failed", error: message }));
 				// The record stays for the banner's Retry, which resends it under the
@@ -660,17 +716,53 @@ export function useMobileConversation(
 		}
 		// Moved to another conversation while this waited: it is not that one's
 		// to send, and the composer it came from keeps its draft.
-		if (pendingKeyRef.current !== key) throw new Error("Not sent: the conversation changed while it waited for the connection.");
+		if (pendingKeyRef.current !== key) throw new Error(CONVERSATION_CHANGED_COPY);
 		// A new send's entry goes now; a resend's stays waiting until its delivery
 		// takes it over, or `restore` puts it back.
 		if (!replaced) restore();
 		return { cfg: found, restore };
 	}, [cfg, connection, pendingKey, setPendingSendsFor]);
 
+	// A send prepares (hashes its files, settles a failed one, uploads them,
+	// reserves its record) before it delivers anything: left meanwhile (closed,
+	// or another chat, even to come back), it is not sent.
+	const sameVisit = useCallback(() => {
+		const key = pendingKeyRef.current;
+		const visit = pendingVisit.current;
+		return () => {
+			if (!mounted.current || pendingKeyRef.current !== key || pendingVisit.current !== visit) throw new Error(CONVERSATION_CHANGED_COPY);
+		};
+	}, []);
+
+	// Left after its record was reserved: the record stays, and the chat offers
+	// it with Retry and Discard. A visit that came back may have read storage
+	// before the record was written, so it is added here too.
+	const keepReserved = useCallback((key: string, saved: PendingSendRecord) => {
+		setPendingSendsFor(key, (old) => upsertPending(old, restoredPendingSend(saved, options?.reviewId)));
+	}, [options?.reviewId, setPendingSendsFor]);
+
+	// A failed send that a new one would be refused behind (other text, or new
+	// files) is settled with the machine first, before anything is uploaded:
+	// received or never arrived, it is cleared and the new send goes; only a
+	// machine that cannot say keeps the refusal. Returns the failed send's id
+	// when the machine has it and the new send is the same message.
+	const settleFailedSend = useCallback(async (route: ServerConfig, candidate: Pick<PendingSendRecord, "kind" | "draftText" | "providerSwitch" | "hasAttachments" | "attachmentsKey">): Promise<string | undefined> => {
+		const failed = pendingSendsRef.current.find((item) => item.state === "failed");
+		if (!failed || !pendingKey || options?.reviewId) return undefined;
+		const conflict = pendingSendConflict(failed, candidate);
+		if (!conflict) return undefined;
+		const status = await conversationMessageStatus(route, sessionId, failed.id);
+		if (status === "unknown") throw new Error(conflict);
+		await clearPendingSend(pendingKey, failed.id);
+		setPendingSendsFor(pendingKey, (old) => old.filter((item) => item.id !== failed.id));
+		return status === "received" && receivedAsSameMessage(failed, candidate) ? failed.id : undefined;
+	}, [options?.reviewId, pendingKey, sessionId, setPendingSendsFor]);
+
 	const send = useCallback(
 		async (text: string, attachments?: ChatImage[], resources?: ChatResource[], excerpts?: ChatExcerpt[], providerSwitch?: ProviderSwitchInput, requestedId?: string) => {
 			if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 			const id = requestedId ?? clientMessageId();
+			const stillHere = sameVisit();
 			// Before anything is reserved: a record written here that never reaches
 			// `pendingSends` would block the next send with nothing to resolve.
 			const { cfg, restore } = await connectionForSend({
@@ -681,19 +773,40 @@ export function useMobileConversation(
 			let nativeAttachments = attachments;
 			let saved: Awaited<ReturnType<typeof reservePendingSend>>;
 			try {
+				const attachmentsKey = await attachmentFingerprint(attachments, resources);
+				const delivered = await settleFailedSend(cfg, {
+					kind: "send", draftText: excerptDraftText(text, excerpts), hasAttachments: Boolean(attachments?.length || resources?.length),
+					...(attachmentsKey ? { attachmentsKey } : {}),
+					...(providerSwitch ? { providerSwitch } : {}),
+				});
+				if (delivered) {
+					restore();
+					return delivered;
+				}
+				stillHere();
 				if (attachments?.length) {
 					if (options?.reviewId && !sessionId.trim()) throw new Error("Attachments are unavailable until the worker session is linked.");
 					if (excerpts?.length && !options?.reviewId) await requireConversationExcerptSupport(cfg, sessionId);
 					const paths = await stageConversationAttachments(cfg, sessionId, attachments);
 					message = withAttachmentReferences(message, paths);
 					if (!snapshot?.capabilities?.includes("images")) nativeAttachments = undefined;
+					stillHere();
 				}
 				saved = await reservePendingSend(pendingKey, {
 					id, draftText: excerptDraftText(text, excerpts), text: message, excerpts, hasAttachments: Boolean(attachments?.length || resources?.length), kind: "send",
+					...(attachments?.length && !resources?.length ? { attachmentsStaged: true } : {}),
+					...(attachmentsKey ? { attachmentsKey } : {}),
 					...(providerSwitch ? { providerSwitch } : {}),
 				});
 			} catch (cause) {
 				restore();
+				throw cause;
+			}
+			try {
+				stillHere();
+			} catch (cause) {
+				restore();
+				keepReserved(pendingKey, saved);
 				throw cause;
 			}
 			await deliver({
@@ -703,7 +816,7 @@ export function useMobileConversation(
 			}, cfg);
 			return saved.id;
 		},
-		[connectionForSend, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
+		[connectionForSend, settleFailedSend, sameVisit, keepReserved, options?.reviewId, sessionId, snapshot?.capabilities, deliver, pendingKey],
 	);
 
 	const retrySend = useCallback(
@@ -731,18 +844,32 @@ export function useMobileConversation(
 	const steer = useCallback(async (text: string, requestedId?: string) => {
 		if (!pendingKey) throw new Error(NOT_PAIRED_ACTION_COPY);
 		const id = requestedId ?? clientMessageId();
+		const stillHere = sameVisit();
 		const { cfg, restore } = await connectionForSend({ id, draftText: text, text, hasAttachments: false, kind: "steer", state: "waiting" });
 		let saved: Awaited<ReturnType<typeof reservePendingSend>>;
 		try {
+			const delivered = await settleFailedSend(cfg, { kind: "steer", draftText: text, hasAttachments: false });
+			if (delivered) {
+				restore();
+				return delivered;
+			}
+			stillHere();
 			saved = await reservePendingSend(pendingKey, { id, draftText: text, text, hasAttachments: false, kind: "steer" });
 		} catch (cause) {
 			restore();
 			throw cause;
 		}
+		try {
+			stillHere();
+		} catch (cause) {
+			restore();
+			keepReserved(pendingKey, saved);
+			throw cause;
+		}
 		await deliver({ ...saved, state: "sending", restored: saved.id !== id }, cfg);
 		setActionCodes((old) => ({ ...old, steer: undefined }));
 		return saved.id;
-	}, [connectionForSend, pendingKey, deliver]);
+	}, [connectionForSend, settleFailedSend, sameVisit, keepReserved, pendingKey, deliver]);
 	const cancelQueuedTurn = useCallback(
 		(turnId: string) => runAction("queue", () => withConnection((c) => cancelQueuedConversationTurn(c, sessionId, turnId))),
 		[withConnection, runAction, sessionId],
@@ -879,6 +1006,16 @@ export function useMobileConversation(
 
 export function clientMessageId(): string {
 	return `mobile-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/** A reserved send that did not go out in this visit, offered with Retry and Discard. */
+function restoredPendingSend(saved: PendingSendRecord, reviewId?: string): PendingSend {
+	return {
+		...saved, state: "failed", restored: true,
+		error: reviewId && saved.hasAttachments
+			? "Check review history. If the reply is absent, discard it here, then reattach the files and send again."
+			: "Delivery may have succeeded. Retry with the same message or discard it after checking the conversation.",
+	};
 }
 
 function upsertPending(items: PendingSend[], next: PendingSend): PendingSend[] {

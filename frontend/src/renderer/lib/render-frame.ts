@@ -186,9 +186,30 @@ export function readRenderContentHeight(data: unknown): number | undefined {
 	return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : undefined;
 }
 
+/** The longest link a framed page may ask to open. */
+const MAX_LINK_LENGTH = 8192;
+
+/**
+ * A link a framed page asked to open, or undefined to drop it. The page can
+ * send this with any URL, so it is trusted for nothing: only an absolute http
+ * or https URL with a host and no user name or password opens, never
+ * javascript:, data:, file: or another program's scheme. Returns the URL as
+ * the parser reads it.
+ */
 export function readRenderLinkRequest(data: unknown): string | undefined {
-	const url = rpc(data, "ui/open-link")?.url;
-	return typeof url === "string" && /^https?:\/\//i.test(url) ? url : undefined;
+	const raw = rpc(data, "ui/open-link")?.url;
+	if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_LINK_LENGTH) return undefined;
+	let url: URL;
+	try {
+		url = new URL(raw);
+	} catch {
+		return undefined;
+	}
+	if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+	if (url.username || url.password || !url.hostname) return undefined;
+	// Parsing can lengthen it (percent-encoding, punycode): bound what opens.
+	if (url.href.length > MAX_LINK_LENGTH) return undefined;
+	return url.href;
 }
 
 export function readRenderImageRequest(data: unknown): { src: string; alt: string } | undefined {
