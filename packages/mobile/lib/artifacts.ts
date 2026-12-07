@@ -24,6 +24,8 @@ export type SessionArtifact = {
 	 * has (see withVerifiedShareLinks), or Cloud's own for a Cloud session.
 	 */
 	shareUrl?: string;
+	/** Who shareUrl opens for: anyone, or only the people it is shared with (restricted). */
+	shareAccess?: "anyone" | "restricted";
 	/**
 	 * The link the machine reports for the file. Anything on that machine can
 	 * write it, so it is never shown: it only finds the person's own link.
@@ -77,7 +79,7 @@ export function parseArtifacts(raw: unknown, { verifiedLinks = false }: { verifi
 	const out: SessionArtifact[] = [];
 	for (const item of raw) {
 		if (!item || typeof item !== "object") continue;
-		const { path, name, kind, size, updatedAt, shareUrl, registered, previousPaths } = item as Record<string, unknown>;
+		const { path, name, kind, size, updatedAt, shareUrl, shareAccess, registered, previousPaths } = item as Record<string, unknown>;
 		if (typeof path !== "string" || !isSafeArtifactPath(path)) continue;
 		const link = artifactShareUrl(shareUrl);
 		out.push({
@@ -86,7 +88,7 @@ export function parseArtifacts(raw: unknown, { verifiedLinks = false }: { verifi
 			kind: kind === "html" || kind === "markdown" ? kind : "file",
 			size: typeof size === "number" && size >= 0 ? size : 0,
 			updatedAt: typeof updatedAt === "string" ? updatedAt : "",
-			...(link ? (verifiedLinks ? { shareUrl: link } : { reportedShareUrl: link }) : {}),
+			...(link ? (verifiedLinks ? { shareUrl: link, ...(shareAccess === "anyone" || shareAccess === "restricted" ? { shareAccess } : {}) } : { reportedShareUrl: link }) : {}),
 			...(registered === true ? { registered } : {}),
 			...(Array.isArray(previousPaths) ? { previousPaths: previousPaths.filter((entry): entry is string => typeof entry === "string") } : {}),
 		});

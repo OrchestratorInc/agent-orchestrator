@@ -142,7 +142,8 @@ function ArtifactCard({ artifact, backend, sessionId, visible, refreshes, versio
 }) {
 	const styles = useThemedStyles(makeStyles);
 	const age = relativeTime(artifact.updatedAt);
-	const meta = [artifact.shareUrl ? "Public" : "", age, formatArtifactSize(artifact.size)].filter(Boolean).join(" · ");
+	const visibility = artifact.shareUrl ? (artifact.shareAccess === "restricted" ? "Private" : "Public") : "";
+	const meta = [visibility, age, formatArtifactSize(artifact.size)].filter(Boolean).join(" · ");
 	return (
 		<Pressable
 			accessibilityRole="button"

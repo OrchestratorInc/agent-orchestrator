@@ -155,7 +155,7 @@ describe("a cloud session's artifacts backend", () => {
 	it("shows the public link of a file its creator published, for the version on the link", async () => {
 		const sha = (digit: string) => digit.repeat(64);
 		const listArtifactShares = vi.fn(async () => ({ limit: 5, used: 3, shares: [
-			{ id: "l1", name: "report.html", sha256: sha("a"), contentUrl: "https://l1.orchestratorusercontent.com/", viewerUrl: "https://orchestrator.inc/artifact/l1" },
+			{ id: "l1", name: "report.html", sha256: sha("a"), contentUrl: "https://l1.orchestratorusercontent.com/", viewerUrl: "https://orchestrator.inc/artifact/l1", access: "restricted" as const },
 			{ id: "l2", name: "notes.md", sha256: sha("b"), contentUrl: "https://l2.orchestratorusercontent.com/" },
 			{ id: "l3", name: "old.md", sha256: sha("c"), contentUrl: "https://l3.orchestratorusercontent.com/", revokedAt: "2026-11-09T10:00:00Z" },
 			{ id: "l4", name: "changed.md", sha256: sha("d"), contentUrl: "https://l4.orchestratorusercontent.com/" },
@@ -174,6 +174,9 @@ describe("a cloud session's artifacts backend", () => {
 			"old.md": undefined,
 			"changed.md": undefined,
 		});
+		// Who each opens for; a link with no access stated opens for anyone.
+		const access = Object.fromEntries((await backend(client({ listSessionArtifacts, listArtifactShares })).list("s1")).filter((file) => file.shareUrl).map((file) => [file.path, file.shareAccess]));
+		expect(access).toEqual({ "out/report.html": "restricted", "notes.md": "anyone" });
 		// Only the session's creator publishes its files, so nobody else's list asks.
 		listArtifactShares.mockClear();
 		expect((await backend(client({ listSessionArtifacts, listArtifactShares }), false).list("s1")).every((file) => !file.shareUrl)).toBe(true);

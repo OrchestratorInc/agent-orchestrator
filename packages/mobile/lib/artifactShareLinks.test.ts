@@ -44,6 +44,16 @@ describe("verifyShareLinks", () => {
 		expect(verifyShareLinks(files, null, records, "host-1", "sess-1").every((file) => !file.shareUrl)).toBe(true);
 	});
 
+	it("says who each verified link opens for", () => {
+		const withPrivate = { ...shares, shares: [{ ...shares.shares[0]!, access: "restricted" as const }, shares.shares[1]!] };
+		const records = { [JSON.stringify(["host-1", "sess-1", "notes.md"])]: "s2" };
+		expect(verifyShareLinks(files, withPrivate, records, "host-1", "sess-1").map((file) => [file.path, file.shareAccess])).toEqual([
+			["notes.md", "anyone"],
+			["report.html", "restricted"],
+			["chart.png", undefined],
+		]);
+	});
+
 	it("drops a link already on a file unless it verifies", () => {
 		const stale = [{ ...files[0]!, shareUrl: "https://evil.example/phish" }];
 		expect(verifyShareLinks(stale, shares, {}, "host-1", "sess-1")[0]?.shareUrl).toBeUndefined();

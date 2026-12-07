@@ -127,9 +127,10 @@ export function verifyShareLinks(
 	sessionId: string,
 ): SessionArtifact[] {
 	return files.map((file) => {
-		const { shareUrl: _unverified, ...rest } = file;
+		const { shareUrl: _unverified, shareAccess: _access, ...rest } = file;
 		const link = shares ? verifiedShareLink(shares.shares, { recordedShareId: recordedShareId(all, host, sessionId, file), machineUrl: file.reportedShareUrl }) : undefined;
-		return link ? { ...rest, shareUrl: shareLinkUrl(link) } : rest;
+		// A link with no access stated is from a control plane without private links: anyone.
+		return link ? { ...rest, shareUrl: shareLinkUrl(link), shareAccess: link.access ?? "anyone" } : rest;
 	});
 }
 

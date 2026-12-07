@@ -145,18 +145,18 @@ async function inCloudWords<T>(run: () => Promise<T>): Promise<T> {
  * last path segment). A file committed again since keeps no link here: the
  * link still serves the version it was published at.
  */
-export function withCloudShareLinks(artifacts: readonly CloudArtifact[], shares: readonly CloudArtifactShare[]): Array<CloudArtifact & { shareUrl?: string }> {
-	const links = new Map<string, string>();
+export function withCloudShareLinks(artifacts: readonly CloudArtifact[], shares: readonly CloudArtifactShare[]): Array<CloudArtifact & { shareUrl?: string; shareAccess?: "anyone" | "restricted" }> {
+	const links = new Map<string, { url: string; access: "anyone" | "restricted" }>();
 	for (const share of shares) {
 		if (share.revokedAt) continue;
 		const url = share.viewerUrl ?? share.contentUrl;
-		if (url) links.set(`${share.sha256}\n${share.name}`, url);
+		if (url) links.set(`${share.sha256}\n${share.name}`, { url, access: share.access ?? "anyone" });
 	}
 	if (!links.size) return [...artifacts];
 	return artifacts.map((artifact) => {
 		const name = artifact.path.split("/").pop() || artifact.name;
-		const url = artifact.sha256 ? links.get(`${artifact.sha256}\n${name}`) ?? links.get(`${artifact.sha256}\n${artifact.name}`) : undefined;
-		return url ? { ...artifact, shareUrl: url } : artifact;
+		const link = artifact.sha256 ? links.get(`${artifact.sha256}\n${name}`) ?? links.get(`${artifact.sha256}\n${artifact.name}`) : undefined;
+		return link ? { ...artifact, shareUrl: link.url, shareAccess: link.access } : artifact;
 	});
 }
 
