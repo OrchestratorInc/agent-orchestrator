@@ -138,7 +138,7 @@ const activityIcon: Record<ActivityKind, typeof SquareTerminal> = {
 import { cn } from "../../lib/utils";
 import { caretNotation, stripAnsi } from "../../lib/ansi";
 import { getApiBaseUrl } from "../../lib/api-client";
-import { readArtifactRef, readRenderRef } from "../../lib/render-frame";
+import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-frame";
 import { aoToolView, mcpToolArguments, mcpToolName, type AOToolView } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
@@ -147,7 +147,7 @@ import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
-import { FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
+import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
@@ -158,6 +158,7 @@ import { LatticeLoader } from "./LatticeLoader";
 import { ScriptRunPanel } from "../ScriptRunPanel";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { RenderFrame } from "./RenderFrame";
+import { InlineMedia } from "./InlineMedia";
 import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { ConversationBranchNavigator } from "./ConversationBranchNavigator";
 import { ConversationContentItems } from "./ConversationContentItems";
@@ -1097,24 +1098,35 @@ export function useFreshFailureReport(state: string | undefined, failedAt: strin
 }
 
 function RetryTurnButton({ retry }: { retry: TurnOutcomeRetryControl }) {
+	// Icon-only like copy and roll back beside it; the tooltip names it the same way.
+	const tip = retry.pending ? "Retrying…" : retry.disabled ? "Wait for the current turn to finish" : "Retry this turn";
+	const blocked = Boolean(retry.pending || retry.disabled);
 	return (
-		<Button
-			type="button"
-			variant="quiet"
-			size="sm"
-			onClick={retry.onRetry}
-			disabled={retry.pending || retry.disabled}
-			aria-label="Retry this turn"
-			data-telemetry-id="chat.retry"
-			title={retry.error ?? (retry.disabled ? "Wait for the current turn to finish" : "Send this prompt again as a new turn")}
-			data-testid="retry-turn"
-		>
-			<RotateCw
-				aria-hidden="true"
-				className={cn("size-3", retry.pending && "animate-spin motion-reduce:animate-none")}
-			/>
-			{retry.pending ? "Retrying…" : "Retry"}
-		</Button>
+		<Tooltip>
+			<TooltipTrigger asChild>
+				{/* aria-disabled, not disabled: a disabled button takes no focus or pointer, so
+				    its tooltip (why it can't retry now) could never be reached. */}
+				<Button
+					type="button"
+					variant="quiet"
+					size="icon-sm"
+					onClick={blocked ? undefined : retry.onRetry}
+					aria-disabled={blocked || undefined}
+					aria-label={retry.pending ? "Retrying…" : "Retry this turn"}
+					aria-busy={retry.pending || undefined}
+					// A blocked click sends nothing, so it is not counted as a retry.
+					data-telemetry-id={blocked ? undefined : "chat.retry"}
+					data-testid="retry-turn"
+					className="aria-disabled:cursor-default aria-disabled:opacity-50"
+				>
+					<RotateCw
+						aria-hidden="true"
+						className={cn("size-3.5", retry.pending && "animate-spin motion-reduce:animate-none")}
+					/>
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{tip}</TooltipContent>
+		</Tooltip>
 	);
 }
 
@@ -1172,9 +1184,11 @@ export function TurnActions({
 								type="button"
 								variant="quiet"
 								size="icon-sm"
-								onClick={onRollback}
-								disabled={rollbackDisabled}
+								// aria-disabled keeps its tooltip reachable while it can't be used.
+								onClick={rollbackDisabled ? undefined : onRollback}
+								aria-disabled={rollbackDisabled || undefined}
 								aria-label="Roll back to here"
+								className="aria-disabled:cursor-default aria-disabled:opacity-50"
 							>
 								<Undo2 aria-hidden="true" className="size-3.5" />
 							</Button>
@@ -2263,6 +2277,7 @@ export const ActivityRow = memo(function ActivityRow({
 	// AO records pages as system rows; a page named by any other row (a cloud
 	// session's, say) is not one this daemon serves.
 	const renderRef = activity.activityKind === "system" ? readRenderRef(activity.detail) : undefined;
+	const mediaRef = activity.activityKind === "system" ? readMediaRef(activity.detail) : undefined;
 	const artifactRef = activity.activityKind === "system" ? readArtifactRef(activity.detail) : undefined;
 
 	let content: ReactNode;
@@ -2278,9 +2293,9 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
-	else if (renderRef || artifactRef) content = (
+	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
-			{renderRef ? <RenderFrame render={renderRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
+			{renderRef ? <RenderFrame render={renderRef} /> : mediaRef ? <InlineMedia media={mediaRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
 		</div>
 	);
 	else content = <GenericActivityRow activity={activity} repeats={repeats} />;
@@ -2371,7 +2386,7 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 					<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 					<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
 					{descriptor?.state === "failed" ? (
-						<span className="text-xs text-destructive">{t("chat.action.status.failed")}</span>
+						<span className="activity-row-target shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
 					) : null}
 					{descriptor?.state === "cancelled" ? (
 						<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">{t("chat.action.status.cancelled")}</span>
@@ -2572,10 +2587,7 @@ function GenericActivityRow({
 				) : (
 					<Icon
 						aria-hidden="true"
-						className={cn(
-							"w-[15px] shrink-0 text-center",
-							activity.status === "failed" ? "text-destructive" : "activity-row-icon text-muted-foreground/70",
-						)}
+						className="activity-row-icon w-[15px] shrink-0 text-center text-muted-foreground/70"
 						size={14}
 					/>
 				)}
@@ -2631,11 +2643,9 @@ function GenericActivityRow({
 								? "activity-row-label text-control font-normal text-muted-foreground group-hover/activity:text-foreground"
 								: "font-medium",
 							!compactSummary &&
-								(activity.status === "failed"
-									? "text-destructive"
-									: notice
-										? "font-normal text-muted-foreground"
-										: "text-foreground"),
+								(notice
+									? "font-normal text-muted-foreground"
+									: "text-foreground"),
 						)}
 						title={compactSummary ? undefined : noticeLabel ?? label}
 						onPointerEnter={compactSummary ? (event) => {
@@ -2795,15 +2805,20 @@ function GenericActivityBody({ activity, commandTitled = false, filesThreaded = 
 		return <CommandExploreBody activity={activity} showCommand={!commandTitled} />;
 	}
 	// Several edited files: their own list, hung on the row's thread by the caller.
-	if (filesThreaded && isFileChange && files.length > 1) return <FileChangeList files={files} />;
+	if (filesThreaded && isFileChange && files.length > 1) return <FileChangeList files={files} cwd={detail?.cwd} />;
+	// One edited file: open straight onto its card, which names the file. Listing the
+	// same name again under "Edited name" is noise.
+	if (isFileChange && files.length === 1 && fileChangePatch(files[0])) {
+		return <FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />;
+	}
 	return (
 		<div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
-			{/* One file: open straight onto its patch. Listing the same
-			    basename again under "Edited name" is noise. */}
-			{files.length === 1 && fileChangePatch(files[0]) ? (
-				<Patch patch={fileChangePatch(files[0])!} truncated={files[0].patchTruncated} />
+			{/* Files this step names that are not threaded from its row: a folded run of
+			    edits, or a step that carries files beside its own details. */}
+			{!isFileChange && files.length === 1 && fileChangePatch(files[0]) ? (
+				<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />
 			) : null}
-			{files.length > 1 ? <FileChangeList files={files} /> : null}
+			{files.length > 1 ? <FileChangeList files={files} cwd={detail?.cwd} /> : null}
 			{!isFileChange && detail?.command ? (
 				// Said explicitly rather than implied by the label: "Ran command"
 				// alone never tells the reader what ran, and the collapsed row
@@ -3276,14 +3291,15 @@ function ActivityState({
 	// A spawn that failed reads in words, as its run line counts it, not as a process exit.
 	if (isSpawnFailure(activity)) return <span className="activity-row-target shrink-0 text-xs text-muted-foreground">failed</span>;
 	if (status === "failed") {
+		const nonzeroExit = isNonzeroCommandExit(activity);
 		return (
 			<span
 				className={cn(
-					"shrink-0 font-mono text-xs tabular-nums",
-					isNonzeroCommandExit(activity) ? "activity-row-target text-muted-foreground/70" : "text-destructive",
+					"activity-row-target shrink-0 text-xs",
+					nonzeroExit ? "font-mono tabular-nums text-muted-foreground/70" : "text-muted-foreground",
 				)}
 			>
-				{detail?.exitCode !== undefined ? `exit ${detail.exitCode}` : "failed"}
+				{nonzeroExit ? `exit ${detail?.exitCode}` : "failed"}
 			</span>
 		);
 	}
@@ -3325,7 +3341,7 @@ function ActivityState({
  * expanded edit reads the same as the turn-level changed-files list. Hovering the
  * basename shows the full location; a file that carries a patch can still open it.
  */
-export function FileChangeList({ files }: { files: FileChangeFile[] }) {
+export function FileChangeList({ files, cwd }: { files: FileChangeFile[]; cwd?: string }) {
 	if (!files.length) return null;
 	// Two files with one name (`src/a/index.ts`, `src/b/index.ts`) show their folder too.
 	const names = new Map<string, number>();
@@ -3336,6 +3352,7 @@ export function FileChangeList({ files }: { files: FileChangeFile[] }) {
 				<FileChangeRow
 					key={`${file.oldPath ?? ""}→${file.path}`}
 					file={file}
+					cwd={cwd}
 					name={(names.get(fileBasename(file.path)) ?? 0) > 1 ? parentAndName(file.path) : undefined}
 				/>
 			))}
@@ -3349,7 +3366,12 @@ function parentAndName(path: string): string {
 	return parts.slice(-2).join("/");
 }
 
-function FileChangeRow({ file, name }: { file: FileChangeFile; /** Shown in place of the base name, when two files share it. */ name?: string }) {
+function FileChangeRow({ file, cwd, name }: {
+	file: FileChangeFile;
+	cwd?: string;
+	/** Shown in place of the base name, when two files share it. */
+	name?: string;
+}) {
 	const [open, setOpen] = useState(false);
 	const status = diffStatusMark[file.status ?? "modified"] ?? diffStatusMark.modified;
 	const hasPatch = Boolean(file.patch);
@@ -3401,7 +3423,7 @@ function FileChangeRow({ file, name }: { file: FileChangeFile; /** Shown in plac
 			{/* The diff starts where the row's text does, under "Edited". */}
 			{open ? (
 				<ActivityStepBody className="activity-file-inset">
-					<Patch patch={file.patch!} truncated={file.patchTruncated} />
+					<FileChangePatchCard file={file} hints={{ cwd }} />
 				</ActivityStepBody>
 			) : null}
 		</li>
@@ -3409,22 +3431,18 @@ function FileChangeRow({ file, name }: { file: FileChangeFile; /** Shown in plac
 }
 
 /**
- * One file's unified diff.
- *
- * Highlighted by the same engine the prose fences use — `diff` is one of the shipped
- * grammars — rather than by a second highlighter that would double the payload and
- * eventually disagree with the first.
- *
- * An added file's "patch" is its whole contents with no hunk header, which the diff
- * grammar renders as plain text. That is the right outcome: there is no diff to
- * colour, only a new file to read.
+ * One file's patch, as the diff card reads it (`chatDiff`): built from the editor's
+ * old and new text when it sent them, else the provider's own patch. An added file
+ * from a tool that sends the file whole (Codex) is its plain contents, which the card
+ * shows whole.
  */
 function fileChangePatch(file: FileChangeFile | undefined): string | undefined {
 	if (!file) return undefined;
-	if (file.patch) return file.patch;
-	if (file.oldText === undefined && file.newText === undefined) return undefined;
-	const oldLines = file.oldText?.split("\n") ?? [];
-	const newLines = file.newText?.split("\n") ?? [];
+	// The texts say exactly where each one ends; a patch made from them cannot (ACP
+	// stores both while the change is under the cap).
+	if (file.oldText === undefined && file.newText === undefined) return file.patch || undefined;
+	const oldLines = textLines(file.oldText);
+	const newLines = textLines(file.newText);
 	const header = `--- ${file.path}\n+++ ${file.path}`;
 	return [
 		header,
@@ -3433,19 +3451,44 @@ function fileChangePatch(file: FileChangeFile | undefined): string | undefined {
 	].join("\n");
 }
 
-function Patch({ patch, truncated }: { patch: string; truncated?: boolean }) {
+/**
+ * A text's lines. Its own terminating newline ends its last line rather than starting
+ * an empty one, so a reader never sees it as a blank line added or removed; a real
+ * blank line stays.
+ */
+function textLines(text: string | undefined): string[] {
+	if (!text) return [];
+	const lines = text.replace(/\r\n?/g, "\n").split("\n");
+	if (lines.at(-1) === "") lines.pop();
+	return lines;
+}
+
+/**
+ * Built once per file: a live turn re-renders about once a second, and an editor's
+ * old and new text would otherwise be diffed again on each. A new revision of an
+ * activity brings new file objects, so a cached patch never goes stale.
+ */
+const filePatches = new WeakMap<FileChangeFile, string | undefined>();
+function cachedFileChangePatch(file: FileChangeFile): string | undefined {
+	if (!filePatches.has(file)) filePatches.set(file, fileChangePatch(file));
+	return filePatches.get(file);
+}
+
+function FileChangePatchCard({ file, hints }: { file: FileChangeFile; hints: { cwd?: string; summary?: string } }) {
+	const patch = cachedFileChangePatch(file);
+	if (!patch) return null;
 	return (
-		// `chat-code` is what the token colours are scoped to, so a patch without it
-		// tokenizes correctly and renders in one flat colour.
-			<div className="mb-1 mt-0.5 overflow-hidden bg-background">
-			<ToolDiffCode text={patch} />
-			{truncated ? (
-				<p className="border-t border-border px-2.5 py-1.5 text-xs leading-relaxed text-warning">
-					This patch is longer than Orchestrator stores, so it stops early. The whole change is in the
-					worktree and in the turn&rsquo;s diff.
-				</p>
-			) : null}
-		</div>
+		<FileDiffCard
+			path={file.path}
+			oldPath={file.oldPath}
+			label={fileCardPath(file.path, hints)}
+			patch={patch}
+			status={file.status}
+			additions={file.additions}
+			deletions={file.deletions}
+			truncated={file.patchTruncated}
+			wholeFile={file.wholeFile}
+		/>
 	);
 }
 
@@ -3614,12 +3657,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 				{step?.target ? (
 					// Laid out like a command step: verb, then what it acted on.
 					<span className="flex min-w-0 items-center gap-1 text-control font-normal">
-						<strong
-							className={cn(
-								"activity-row-label shrink-0 text-control font-normal",
-								failed ? "text-destructive" : "text-muted-foreground group-hover/activity:text-foreground",
-							)}
-						>
+						<strong className="activity-row-label shrink-0 text-control font-normal text-muted-foreground group-hover/activity:text-foreground">
 							{tool}
 						</strong>
 						{" "}
@@ -3627,10 +3665,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 					</span>
 				) : (
 					<strong
-						className={cn(
-							"activity-row-label min-w-0 truncate text-control font-normal",
-							failed ? "text-destructive" : "text-muted-foreground",
-						)}
+						className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground"
 						title={tool}
 					>
 						<span>{tool}</span>
@@ -3647,7 +3682,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 						className="size-3 shrink-0 animate-spin self-center text-muted-foreground/60"
 					/>
 				) : failed ? (
-					<span className="shrink-0 text-xs text-destructive">failed</span>
+					<span className="activity-row-target shrink-0 text-xs text-muted-foreground">failed</span>
 				) : activity.status === "recovered" ? (
 					<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">outcome unknown</span>
 				) : activity.status === "cancelled" ? (
@@ -3710,7 +3745,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 	return (
 		<div className="flex flex-col gap-2 pb-2.5">
 			{detail?.error ? (
-				<p className="border border-destructive/30 bg-background px-2.5 py-1.5 text-xs leading-relaxed text-destructive">
+				<p className="whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2 text-xs leading-relaxed text-muted-foreground">
 					{detail.error}
 				</p>
 			) : null}
@@ -3744,6 +3779,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	const reducedMotion = useReducedMotion();
 	const failed = view.state === "failed";
 	const hasBody = Boolean((failed && view.error) || view.lines?.length || view.text);
+	const hasMutedLines = Boolean(view.lines?.some((entry) => entry.tone !== "error"));
 	const stepLine = useStepLine();
 
 	return (
@@ -3757,10 +3793,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 			>
 				<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 				<strong
-					className={cn(
-						"activity-row-label min-w-0 truncate text-control font-normal",
-						failed ? "text-destructive" : "text-muted-foreground",
-					)}
+					className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground"
 					title={view.label}
 				>
 					<span>{view.label}</span>
@@ -3790,7 +3823,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 						<ActivityStepBody text>
 						<div className="flex flex-col gap-1 pb-1">
 							{failed && view.error ? (
-								<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-destructive">
+								<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
 									{view.error}
 								</p>
 							) : null}
@@ -3799,10 +3832,13 @@ function AOToolRow({ view }: { view: AOToolView }) {
 									key={`${index}:${line.text}`}
 									className={cn(
 										"whitespace-pre-wrap break-words text-xs leading-relaxed",
-										line.tone === "error" ? "text-destructive" : "text-muted-foreground",
+										line.tone === "error" ? "font-medium text-foreground" : "text-muted-foreground",
 									)}
 								>
 									{line.text}
+									{line.tone === "error" && hasMutedLines ? (
+										<span className="font-normal text-muted-foreground"> · failed</span>
+									) : null}
 								</p>
 							))}
 							{view.text ? (

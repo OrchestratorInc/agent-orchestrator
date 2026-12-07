@@ -7407,14 +7407,16 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 	}
 	chatPointer := m.aoSkillPointer(true)
 	for _, want := range []string{
-		"When a chart, table, diagram, or mockup is clearer than text, call `html_preview`, then `html_render`. If you cannot see them, search your tools for them. If you find nothing, read `",
-		"` and use `ao render`. Do not use a built-in visualize skill.",
+		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
+			"call `html_preview` then `html_render` (search tools if hidden; else read `",
+		"` and run `ao render`). Do not use a built-in visualize skill.",
+		"To post a photo or video inline, call `media_post` (or run `ao media <file>`; see `",
 	} {
 		if !strings.Contains(chatPointer, want) {
 			t.Fatalf("chat pointer missing %q:\n%s", want, chatPointer)
 		}
 	}
-	if words := len(strings.Fields(chatPointer)); words > 285 {
+	if words := len(strings.Fields(chatPointer)); words > 300 {
 		t.Fatalf("always-on AO skill pointer grew to %d words; keep details in routed command guides:\n%s", words, chatPointer)
 	}
 	if strings.Contains(agent.lastLaunch.Prompt, "You are the human-facing orchestrator") {

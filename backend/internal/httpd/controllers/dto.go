@@ -4821,6 +4821,44 @@ type RenderIDParam struct {
 	RenderID string `path:"renderId" description:"Render identifier returned when the page was published."`
 }
 
+// PublishMediaRequest posts a photo or video inline in the current chat thread.
+type PublishMediaRequest struct {
+	UploadID string `json:"uploadId,omitempty" description:"Pending upload identifier from POST /api/v1/attachment-uploads. Preferred for streaming files of any size."`
+	Data     string `json:"data,omitempty" description:"Base64-encoded photo or video bytes for small direct requests. Mutually exclusive with uploadId."`
+	Title    string `json:"title,omitempty" maxLength:"200" description:"Optional short title for the photo or video."`
+	Caption  string `json:"caption,omitempty" maxLength:"500" description:"Optional caption displayed beneath the photo or video."`
+	Filename string `json:"filename,omitempty" maxLength:"255" description:"Original file name, used as a default title and format hint."`
+	Artifact bool   `json:"artifact,omitempty" description:"Also keep the photo or video as a session artifact."`
+}
+
+// PublishMediaResponse names the stored photo or video and the timeline row showing it.
+type PublishMediaResponse struct {
+	MediaID       string `json:"mediaId"`
+	ActivityID    string `json:"activityId"`
+	Kind          string `json:"kind" enum:"image,video"`
+	MimeType      string `json:"mimeType"`
+	Bytes         int64  `json:"bytes"`
+	Path          string `json:"path"`
+	ArtifactPath  string `json:"artifactPath,omitempty" description:"With artifact: the absolute path of the kept media file."`
+	ArtifactError string `json:"artifactError,omitempty" description:"With artifact: why the media file was not kept. The media is still posted."`
+}
+
+// SaveMediaArtifactRequest keeps a posted photo or video as a session artifact.
+type SaveMediaArtifactRequest struct {
+	Title string `json:"title" minLength:"1" maxLength:"200" description:"Name for the file. Characters a file system refuses are replaced."`
+}
+
+// SaveMediaArtifactResponse names the file the media was kept as.
+type SaveMediaArtifactResponse struct {
+	Path string `json:"path" description:"The file, relative to the session's artifact directory."`
+	Name string `json:"name"`
+}
+
+// MediaIDParam names a posted photo or video.
+type MediaIDParam struct {
+	MediaID string `path:"mediaId" description:"Media identifier returned when the photo or video was posted."`
+}
+
 // ConversationBranchIDParam names one durable provider-thread branch.
 type ConversationBranchIDParam struct {
 	BranchID string `path:"branchId" description:"Conversation branch identifier, from a snapshot branch navigation point."`
@@ -5193,6 +5231,9 @@ type AgentAccountUsageQuery struct {
 type AgentAccountResponse struct {
 	ID       string                      `json:"id"`
 	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
+	// Harness is the agent that runs on the account, so a client matches a
+	// session's harness to its accounts without its own copy of the providers.
+	Harness domain.AgentHarness `json:"harness,omitempty"`
 	// Device marks the computer's own login, which AO launches with the CLI's
 	// config folder untouched.
 	Device bool `json:"device"`

@@ -34,15 +34,11 @@ type BrowserDaemon interface {
 
 // NewDaemonClient calls the daemon the run file names, as the ao CLI does.
 func NewDaemonClient() Daemon {
-	return daemonClient{
-		http:     &http.Client{Timeout: 2 * time.Minute},
-		longHTTP: &http.Client{},
-	}
+	return daemonClient{http: &http.Client{Timeout: 2 * time.Minute}}
 }
 
 type daemonClient struct {
-	http     *http.Client
-	longHTTP *http.Client
+	http *http.Client
 }
 
 const agentTokenEnv = "AO_TOKEN"
@@ -84,6 +80,21 @@ func (d daemonClient) PostJSONWithOptions(ctx context.Context, path string, body
 	return d.do(ctx, http.MethodPost, path, body, out, opts)
 }
 
+// streamDaemon is implemented by daemonClient to stream raw file bytes to the
+// daemon without buffering large files in memory.
+type streamDaemon interface {
+	PostStream(ctx context.Context, path string, body io.Reader, contentType string, out any) error
+}
+
+func (d daemonClient) PostStream(ctx context.Context, path string, body io.Reader, contentType string, out any) error {
+	resp, err := d.sendReader(ctx, http.MethodPost, path, body, contentType, 0, DaemonRequestOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return decodeDaemonResponse(resp, out)
+}
+
 func (d daemonClient) Stream(ctx context.Context, path string) (io.ReadCloser, error) {
 	resp, err := d.send(ctx, http.MethodGet, path, nil, DaemonRequestOptions{})
 	if err != nil {
@@ -97,6 +108,24 @@ func (d daemonClient) Stream(ctx context.Context, path string) (io.ReadCloser, e
 }
 
 func (d daemonClient) send(ctx context.Context, method, path string, body any, opts DaemonRequestOptions) (*http.Response, error) {
+	var reader io.Reader = http.NoBody
+	contentType := ""
+	if body != nil {
+		payload, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		reader = bytes.NewReader(payload)
+		contentType = "application/json"
+	}
+	timeout := d.http.Timeout
+	if opts.Timeout > 0 {
+		timeout = opts.Timeout
+	}
+	return d.sendReader(ctx, method, path, reader, contentType, timeout, opts)
+}
+
+func (d daemonClient) sendReader(ctx context.Context, method, path string, body io.Reader, contentType string, timeout time.Duration, opts DaemonRequestOptions) (*http.Response, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
@@ -108,32 +137,19 @@ func (d daemonClient) send(ctx context.Context, method, path string, body any, o
 	if info == nil || !processalive.Alive(info.PID) {
 		return nil, errors.New("the Orchestrator daemon is not running")
 	}
-	var reader io.Reader = http.NoBody
-	if body != nil {
-		payload, err := json.Marshal(body)
-		if err != nil {
-			return nil, err
-		}
-		reader = bytes.NewReader(payload)
-	}
-	client := d.http
-	if opts.Timeout > 0 {
-		if d.longHTTP != nil {
-			client = d.longHTTP
-		} else {
-			client = &http.Client{}
-		}
+	if body == nil {
+		body = http.NoBody
 	}
 	if !strings.HasPrefix(path, "/") {
 		path = "/api/v1/" + path
 	}
 	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, info.Port, path)
-	req, err := http.NewRequestWithContext(ctx, method, url, reader) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
+	req, err := http.NewRequestWithContext(ctx, method, url, body) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
 	if err != nil {
 		return nil, err
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	if id := callerSession(); id != "" {
 		req.Header.Set(caller.Header, id)
@@ -149,6 +165,21 @@ func (d daemonClient) send(ctx context.Context, method, path string, body any, o
 	for key, value := range opts.Headers {
 		if strings.TrimSpace(key) != "" && value != "" {
 			req.Header.Set(key, value)
+		}
+	}
+	client := *d.http
+	client.Timeout = timeout
+	if timeout == 0 {
+		// Bound stalled daemon responses after the upload body finishes without
+		// imposing a total request timeout that would cut off large uploads.
+		base, ok := client.Transport.(*http.Transport)
+		if !ok || base == nil {
+			base, _ = http.DefaultTransport.(*http.Transport)
+		}
+		if base != nil {
+			tr := base.Clone()
+			tr.ResponseHeaderTimeout = 2 * time.Minute
+			client.Transport = tr
 		}
 	}
 	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
@@ -169,6 +200,10 @@ func (d daemonClient) do(ctx context.Context, method, path string, body, out any
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	return decodeDaemonResponse(resp, out)
+}
+
+func decodeDaemonResponse(resp *http.Response, out any) error {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var e struct{ Message, Code, RequestID string }
 		_ = json.NewDecoder(resp.Body).Decode(&e)

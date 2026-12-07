@@ -293,6 +293,11 @@ export default defineConfig({
 			},
 		},
 	},
+	// Workers (the diff parser) build with their own plugin list, so they need
+	// their own Sentry plugin to get a debug ID; build.sourcemap covers their maps.
+	worker: {
+		plugins: () => sentrySourceMaps().plugins,
+	},
 	// Dev proxy for VITE_NO_ELECTRON=1 browser preview — forwards /api and /mux
 	// to the daemon named by AO_DEV_API_TARGET. The daemon still refuses the
 	// browser's own same-origin requests (cors.go), so only header-less tooling
