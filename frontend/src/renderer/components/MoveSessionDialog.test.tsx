@@ -16,6 +16,8 @@ const { daemon, navigate, cloud, uploadCloudTranscript } = vi.hoisted(() => ({
 	daemon: {
 		posts: {} as Record<string, PostReply>, repo: "", preview: {} as Reply, transcript: {} as Reply, targets: {} as Reply, agents: [] as unknown[],
 		localProjects: [] as { id: string }[], postCalls: [] as { path: string; body: unknown }[], defaultBranch: "main",
+		// GitHub's current name and id for a renamed origin (canonicalRepo, canonicalRepoId).
+		canonical: {} as Record<string, unknown>,
 	},
 	uploadCloudTranscript: vi.fn(),
 	navigate: vi.fn(),
@@ -42,7 +44,7 @@ vi.mock("../lib/host-clients", () => ({
 					? daemon.transcript
 					: path === "/api/v1/sessions/move/targets"
 						? daemon.targets
-						: { data: { project: { id: "app", name: "app", defaultBranch: daemon.defaultBranch, repo: daemon.repo } } }),
+						: { data: { project: { id: "app", name: "app", defaultBranch: daemon.defaultBranch, repo: daemon.repo, ...daemon.canonical } } }),
 		POST: vi.fn(async (path: string, init?: { body?: unknown }) => {
 			daemon.postCalls.push({ path, body: init?.body });
 			const reply = daemon.posts[path];
@@ -119,6 +121,7 @@ beforeEach(() => {
 	cloud.userId = "user-1";
 	cloud.connections = [{ provider: "claude-code", label: "default", validationState: "valid" }];
 	daemon.defaultBranch = "main";
+	daemon.canonical = {};
 	useUnsettledMoveStore.getState().set(":app-1", undefined);
 	cloud.features = ["session.branch"];
 	cloud.projects = [{ id: "cloud-proj", displayName: "app", repositoryUrl: "https://github.com/Acme/App" }];
@@ -372,6 +375,28 @@ it("moves into the organization's existing Cloud project when Cloud says it has 
 	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-unlisted", "cloud-9"));
 	expect(cloud.createSession.mock.calls[0][1]).toMatchObject({ projectId: "cloud-unlisted" });
+});
+
+it("moves a session whose origin still has the repository's old name through the App, into its Cloud project under either name", async () => {
+	daemon.posts = moveReplies;
+	// The repository moved from old-owner to acme; the checkout's origin still has the old name.
+	daemon.repo = "git@github.com:old-owner/other.git";
+	daemon.canonical = { canonicalRepo: "acme/other", canonicalRepoId: 77 };
+	cloud.installations = [appInstallation];
+	cloud.appRepos = [grantedOther];
+	cloud.createGitHubProject.mockRejectedValue(new CloudCpError("You already have a project for this repository in this workspace.", { status: 409, code: "project_repository_exists" }));
+	// Cloud's project still has the old URL, past the first page the dialog read.
+	cloud.listProjects.mockImplementation(async (_org: string, query?: { cursor?: string }) =>
+		query?.cursor === "p2"
+			? { items: [{ id: "cloud-unlisted", repositoryUrl: "https://github.com/old-owner/other" }], page: { hasMore: false } }
+			: { items: [{ id: "cloud-else", repositoryUrl: "https://github.com/acme/else" }], page: { hasMore: true, nextCursor: "p2" } });
+	cloud.createSession.mockResolvedValue({ session: { id: "cloud-9" } });
+	renderDialog();
+	const user = userEvent.setup();
+	expect(await screen.findByText("New Cloud project for your existing repository")).toBeTruthy();
+	await user.click(screen.getByRole("button", { name: "Move to cloud" }));
+	await waitFor(() => expect(navigate).toHaveBeenCalledWith("cloud-unlisted", "cloud-9"));
+	expect(cloud.createGitHubProject).toHaveBeenCalledWith("org-1", { githubRepositoryId: "77", displayName: "app" }, expect.anything());
 });
 
 it("asks to install the GitHub App on a repository it does not reach, and moves nothing", async () => {

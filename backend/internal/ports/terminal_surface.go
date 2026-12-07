@@ -48,3 +48,13 @@ type TerminalSurfaceObservation struct {
 type TerminalSurfaceInspector interface {
 	InspectTerminalSurface(output string) TerminalSurfaceObservation
 }
+
+// TurnAnimatingTerminal is an optional agent-adapter capability. It promises
+// that the provider TUI redraws its rendered screen (a spinner or an elapsed
+// timer) for the whole of every turn, model waits included. Only then does a
+// screen that stays unchanged with no command running show that no turn is in
+// flight. A TUI that can sit still during a slow model reply must not
+// implement it.
+type TurnAnimatingTerminal interface {
+	AnimatesTerminalDuringTurns() bool
+}

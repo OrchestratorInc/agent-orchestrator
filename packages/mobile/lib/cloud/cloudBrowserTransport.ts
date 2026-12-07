@@ -1,6 +1,5 @@
 import { AoError } from "../../../shared/telemetry/ao-error";
-import { toViewState, type BrowserCapabilities, type BrowserCommand, type BrowserControl, type BrowserDialog, type BrowserFrame, type BrowserPickedFile, type BrowserTransport, type BrowserTransportHandlers, type BrowserViewState, type FocusedEditable } from "../browserTransport";
-import { HEARTBEAT_INTERVAL_MS } from "../browserStreamSupervisor";
+import { toViewState, type BrowserCapabilities, type BrowserCommand, type BrowserControl, type BrowserDialog, type BrowserFrame, type BrowserPickedFile, type BrowserTransport, type BrowserTransportHandlers, type BrowserViewState, type FocusedEditable, HEARTBEAT_INTERVAL_MS } from "../browserTransport";
 import { request } from "../request";
 import { CLOUD_API_PREFIX, cloudWebSocketBase } from "./config";
 
