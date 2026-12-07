@@ -7000,5 +7000,9 @@
 	"shell.titlebarNavLabel": "窗口导航",
 	"titlebar.menuBar": "菜单栏",
 	"markdownPreview.loading": "正在加载文件预览",
-	"markdownPreview.frontmatterReadFailed": "无法读取此文件的 frontmatter。"
+	"markdownPreview.frontmatterReadFailed": "无法读取此文件的 frontmatter。",
+	"chat.path.openDefaultApp": "在默认应用中打开",
+	"files.openInDefaultApp": "在默认应用中打开",
+	"files.defaultApp.executableRevealed": "已在 {{name}} 中显示 — 不会自动打开可执行文件。",
+	"files.defaultApp.openFailed": "无法在默认应用中打开文件"
 }

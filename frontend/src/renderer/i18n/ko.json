@@ -7018,5 +7018,9 @@
 	"shell.titlebarNavLabel": "창 탐색",
 	"titlebar.menuBar": "메뉴 막대",
 	"markdownPreview.loading": "파일 미리보기 로드 중",
-	"markdownPreview.frontmatterReadFailed": "이 파일의 프런트매터를 읽을 수 없습니다。"
+	"markdownPreview.frontmatterReadFailed": "이 파일의 프런트매터를 읽을 수 없습니다。",
+	"chat.path.openDefaultApp": "기본 앱에서 열기",
+	"files.openInDefaultApp": "기본 앱에서 열기",
+	"files.defaultApp.executableRevealed": "{{name}}에 표시됨 — 실행 파일은 자동으로 열리지 않습니다.",
+	"files.defaultApp.openFailed": "기본 앱에서 파일을 열 수 없습니다"
 }

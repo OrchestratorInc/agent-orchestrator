@@ -706,6 +706,8 @@ export interface ChatWorkspaceProps {
 	onOpenFiles?: () => void;
 	/** Opens the Files inspector focused on one changed path. */
 	onOpenFile?: (path: string, line?: number) => void;
+	/** Opens a chat file path in the OS default app on local desktop (e.g. Cmd/Ctrl-click). */
+	onOpenFileDefault?: (path: string) => void;
 	/** Opens one of the session's artifacts in the inspector's Artifacts tab, by its artifact path. */
 	onOpenArtifact?: (target: { path: string }) => void;
 	onOpenFileAnnotation?: OpenFileAnnotation;
@@ -1056,6 +1058,7 @@ function ChatWorkspaceContent({
 	rollbackError,
 	onOpenFiles,
 	onOpenFile,
+	onOpenFileDefault,
 	onOpenArtifact,
 	onOpenFileAnnotation,
 	fileAnnotationResolver,
@@ -2654,6 +2657,7 @@ function ChatWorkspaceContent({
 							sessionId={snapshot.sessionId}
 							onLinkOpen={onLinkOpen}
 							onFileOpen={onOpenFile}
+							onFileOpenDefault={onOpenFileDefault}
 							onSessionLinkOpen={onSessionLinkOpen}
 							onPullRequestOpen={onPullRequestOpen}
 							remoteHost={Boolean(activeRemoteHostId)}

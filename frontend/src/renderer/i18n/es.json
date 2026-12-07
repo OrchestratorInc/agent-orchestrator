@@ -7245,5 +7245,9 @@
 	"shell.titlebarNavLabel": "Navegación de la ventana",
 	"titlebar.menuBar": "Barra de menús",
 	"markdownPreview.loading": "Cargando vista previa del archivo",
-	"markdownPreview.frontmatterReadFailed": "No se pudo leer el frontmatter de este archivo."
+	"markdownPreview.frontmatterReadFailed": "No se pudo leer el frontmatter de este archivo.",
+	"chat.path.openDefaultApp": "Abrir en la app predeterminada",
+	"files.openInDefaultApp": "Abrir en la app predeterminada",
+	"files.defaultApp.executableRevealed": "Mostrado en {{name}} — los archivos ejecutables no se abren automáticamente.",
+	"files.defaultApp.openFailed": "No se pudo abrir el archivo en la app predeterminada"
 }

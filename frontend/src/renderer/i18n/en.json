@@ -6998,5 +6998,9 @@
 	"shell.titlebarNavLabel": "Window navigation",
 	"titlebar.menuBar": "Menu bar",
 	"markdownPreview.loading": "Loading file preview",
-	"markdownPreview.frontmatterReadFailed": "This file's frontmatter could not be read."
+	"markdownPreview.frontmatterReadFailed": "This file's frontmatter could not be read.",
+	"chat.path.openDefaultApp": "Open in default app",
+	"files.openInDefaultApp": "Open in default app",
+	"files.defaultApp.executableRevealed": "Revealed in {{name}} — executable files aren't opened automatically.",
+	"files.defaultApp.openFailed": "Could not open file in default app"
 }

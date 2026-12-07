@@ -367,6 +367,10 @@ if (typeof window !== "undefined") {
 			openArtifactInBrowser: async () => undefined,
 			copyWorkspacePath: async () => undefined,
 		},
+		localFile: {
+			inspect: async () => { throw new Error("That file no longer exists."); },
+			openInDefaultApp: async () => ({ outcome: "opened" as const }),
+		},
 		telemetry: {
 			getBootstrap: async () => null,
 			getAnalyticsOptOut: async () => false,

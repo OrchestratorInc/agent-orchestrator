@@ -245,6 +245,14 @@ export const aoBridge: AoBridge =
 				throw new Error("Desktop app is required to copy a workspace path.");
 			},
 		},
+		localFile: {
+			inspect: async () => {
+				throw new Error("Desktop app is required to open local files.");
+			},
+			openInDefaultApp: async () => {
+				throw new Error("Desktop app is required to open local files.");
+			},
+		},
 		telemetry: {
 			getBootstrap: async () => null,
 			getAnalyticsOptOut: async () => false,

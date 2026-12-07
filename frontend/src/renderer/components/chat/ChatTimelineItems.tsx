@@ -142,7 +142,7 @@ import { readArtifactRef, readRenderRef } from "../../lib/render-frame";
 import { aoToolView, mcpToolArguments, mcpToolName, type AOToolView } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
-import { ActivityTitle, ChatMarkdown, OriginPreviewMarkdown, SessionLabelLink, UserMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ChatMarkdown, OriginPreviewMarkdown, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
@@ -5120,6 +5120,7 @@ export function TurnChangedFiles({
 	items?: ConversationItem[];
 }) {
 	const [expanded, setExpanded] = useState(false);
+	const openFileDefault = useChatFileDefaultOpen();
 	const pathHints = useMemo(() => turnPathHints(items), [items]);
 	if (diff.files.length === 0) return null;
 
@@ -5201,7 +5202,13 @@ export function TurnChangedFiles({
 								<Tooltip>
 									<TooltipTrigger asChild>
 										<Pressable
-											onClick={() => onOpenFile(tooltipPath)}
+											onClick={(event) => {
+												if ((event.metaKey || event.ctrlKey) && !event.altKey && openFileDefault) {
+													openFileDefault(tooltipPath);
+													return;
+												}
+												onOpenFile(tooltipPath);
+											}}
 											aria-label={`Open ${openPath} in Files`}
 											className={rowClass}
 										>

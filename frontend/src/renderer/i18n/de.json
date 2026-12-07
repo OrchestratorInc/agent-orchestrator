@@ -7018,5 +7018,9 @@
 	"shell.titlebarNavLabel": "Fensternavigation",
 	"titlebar.menuBar": "Menüleiste",
 	"markdownPreview.loading": "Dateivorschau wird geladen",
-	"markdownPreview.frontmatterReadFailed": "Das Frontmatter dieser Datei konnte nicht gelesen werden."
+	"markdownPreview.frontmatterReadFailed": "Das Frontmatter dieser Datei konnte nicht gelesen werden.",
+	"chat.path.openDefaultApp": "In Standard-App öffnen",
+	"files.openInDefaultApp": "In Standard-App öffnen",
+	"files.defaultApp.executableRevealed": "In {{name}} angezeigt — ausführbare Dateien werden nicht automatisch geöffnet.",
+	"files.defaultApp.openFailed": "Datei konnte nicht in der Standard-App geöffnet werden"
 }

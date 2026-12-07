@@ -6998,5 +6998,9 @@
 	"shell.titlebarNavLabel": "Pencere gezinmesi",
 	"titlebar.menuBar": "Menü çubuğu",
 	"markdownPreview.loading": "Dosya önizlemesi yükleniyor",
-	"markdownPreview.frontmatterReadFailed": "Bu dosyanın ön bilgisi okunamadı."
+	"markdownPreview.frontmatterReadFailed": "Bu dosyanın ön bilgisi okunamadı.",
+	"chat.path.openDefaultApp": "Varsayılan uygulamada aç",
+	"files.openInDefaultApp": "Varsayılan uygulamada aç",
+	"files.defaultApp.executableRevealed": "{{name}} içinde gösterildi — çalıştırılabilir dosyalar otomatik olarak açılmaz.",
+	"files.defaultApp.openFailed": "Dosya varsayılan uygulamada açılamadı"
 }

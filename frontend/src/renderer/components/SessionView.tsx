@@ -172,8 +172,11 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { useHostConnection } from "../hooks/useHostConnection";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { HOST_UNREACHABLE_CODES, sessionUiKey } from "../lib/hosts";
-import { resolveSessionWorkspacePath, sessionWorkspaceFilesQueryOptions } from "../hooks/useSessionWorkspaceFiles";
+import { localFileDetailFromInspect, resolveSessionWorkspacePath, sessionLocalFileQueryKey, sessionWorkspaceFilesQueryOptions } from "../hooks/useSessionWorkspaceFiles";
 import { isAbsoluteFileReference, matchWorkspaceFilePath, normalizeWorkspaceFileReference } from "../lib/workspace-file-path";
+import { isUnpreviewableBinaryPath } from "../../shared/local-file";
+import { fileMediaKind } from "../lib/file-media";
+import { openLocalFileInDefaultApp } from "../lib/open-default-app";
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { filesProjectKind } from "../lib/files-review-selection";
 import { aoBridge } from "../lib/bridge";
@@ -2901,18 +2904,85 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		[handleOpenArtifact, hostId, queryClient, refreshWorkspaces, session?.artifactFiles, sessionId],
 	);
 
+	const canOpenLocalDesktopFile = !hostId && !session?.cloud && Boolean(window.ao?.localFile);
+
+	const openLocalDesktopFile = useCallback(
+		async (reference: string, options?: FileOpenOptions, toastOnError = true): Promise<boolean> => {
+			try {
+				const inspected = await aoBridge.localFile.inspect({ sessionId, path: reference });
+				if (inspected.kind === "media" || inspected.kind === "text") {
+					queryClient.setQueryData(
+						sessionLocalFileQueryKey(sessionId, inspected.path),
+						localFileDetailFromInspect(sessionId, inspected),
+					);
+					openCenterFile(inspected.path, { ...options, mode: "file", source: { kind: "local" } });
+					return true;
+				}
+				await openLocalFileInDefaultApp({ sessionId, path: inspected.path });
+				return true;
+			} catch (error) {
+				if (toastOnError) {
+					showGlobalToast(
+						t("files.error.loadFile"),
+						error instanceof Error && error.message.trim() ? error.message : reference,
+						"error",
+					);
+				}
+				return false;
+			}
+		},
+		[openCenterFile, queryClient, sessionId, showGlobalToast, t],
+	);
+
+	const maybeOpenWorkspaceBinaryInDefaultApp = useCallback(
+		async (relativePath: string, manifestBinary: boolean, options?: FileOpenOptions): Promise<boolean> => {
+			if (!canOpenLocalDesktopFile || options?.mode === "diff" || fileMediaKind(relativePath)) return false;
+			if (!manifestBinary && !isUnpreviewableBinaryPath(relativePath)) return false;
+			try {
+				const inspected = await aoBridge.localFile.inspect({ sessionId, path: relativePath });
+				if (inspected.kind === "binary" || inspected.kind === "directory") {
+					await openLocalFileInDefaultApp({ sessionId, path: relativePath });
+					return true;
+				}
+			} catch {
+				// Let the workspace file pane report missing or unreadable workspace files.
+			}
+			return false;
+		},
+		[canOpenLocalDesktopFile, sessionId],
+	);
+
+	const handleOpenFileDefault = useCallback(
+		async (rawPath: string) => {
+			if (!canOpenLocalDesktopFile) return;
+			const reference = normalizeWorkspaceFileReference(rawPath);
+			if (isAbsoluteFileReference(reference)) {
+				await openLocalFileInDefaultApp({ sessionId, path: reference });
+				return;
+			}
+			const data = await fetchWorkspaceFiles();
+			const matched = matchWorkspaceFilePath(rawPath, data.files ?? []);
+			await openLocalFileInDefaultApp({ sessionId, path: matched });
+		},
+		[canOpenLocalDesktopFile, fetchWorkspaceFiles, sessionId],
+	);
+
 	const revealResolvedWorkspaceFile = useCallback(
 		async (rawPath: string, options?: FileOpenOptions) => {
 			const reference = normalizeWorkspaceFileReference(rawPath);
 			if (!isAbsoluteFileReference(reference)) {
 				const data = await fetchWorkspaceFiles();
-				openCenterFile(matchWorkspaceFilePath(rawPath, data.files ?? []), options);
+				const matched = matchWorkspaceFilePath(rawPath, data.files ?? []);
+				const manifestBinary = Boolean(data.files?.find((entry) => entry.path === matched)?.binary);
+				if (await maybeOpenWorkspaceBinaryInDefaultApp(matched, manifestBinary, options)) return;
+				openCenterFile(matched, options);
 				return;
 			}
 			// The renderer is never told where a session's worktree lives, so the
 			// daemon decides which root an absolute path belongs to.
 			const resolved = await resolveSessionWorkspacePath(sessionId, reference, hostId);
 			if (resolved?.kind === "workspace") {
+				if (await maybeOpenWorkspaceBinaryInDefaultApp(resolved.path, false, options)) return;
 				openCenterFile(resolved.path, options);
 				return;
 			}
@@ -2921,9 +2991,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				return;
 			}
 			if (resolved?.kind === "artifact" && await revealResolvedArtifact(resolved.path)) return;
+			if (resolved?.kind === "artifact" && canOpenLocalDesktopFile && await openLocalDesktopFile(reference, options, false)) return;
 			if (resolved?.kind === "outside") {
-				// The Files panel serves only the worktree, so a tab could only say it
-				// cannot open this. Say that without leaving a dead tab behind.
+				if (canOpenLocalDesktopFile) {
+					await openLocalDesktopFile(reference, options);
+					return;
+				}
+				// Remote/cloud/web clients cannot read arbitrary paths off the host.
 				showGlobalToast(t("files.error.outsideWorkspace"), reference);
 				return;
 			}
@@ -2932,7 +3006,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			// file that happens to share its name.
 			openCenterFile(reference, options);
 		},
-		[fetchWorkspaceFiles, hostId, openCenterFile, revealResolvedArtifact, sessionId, showGlobalToast, t],
+		[canOpenLocalDesktopFile, fetchWorkspaceFiles, hostId, maybeOpenWorkspaceBinaryInDefaultApp, openCenterFile, openLocalDesktopFile, revealResolvedArtifact, sessionId, showGlobalToast, t],
 	);
 
 	const handleOpenFiles = useCallback(() => {
@@ -3662,6 +3736,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									}
 									onOpenFiles={browserOnly ? undefined : handleOpenFiles}
 									onOpenFile={handleOpenFile}
+									onOpenFileDefault={canOpenLocalDesktopFile ? handleOpenFileDefault : undefined}
 									onOpenArtifact={hasInspector ? handleOpenArtifact : undefined}
          onOpenFileAnnotation={(reference,resolution)=>{
           if(reference.sessionId!==sessionId || resolution.state==="unavailable")return;
