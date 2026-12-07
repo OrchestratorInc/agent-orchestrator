@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { gitPreparationErrorText, toolOutput } from "./git-preparation-error";
+
+const ghFailure = (output: string) =>
+	`create GitHub repository: gh repo create acme/notes --private: exit status 1: ${output}`;
+
+describe("toolOutput", () => {
+	it("keeps only what the tool printed", () => {
+		expect(toolOutput(ghFailure("GraphQL: Name already exists on this account (createRepository)"))).toBe("GraphQL: Name already exists on this account (createRepository)");
+	});
+
+	it("keeps the whole error when no tool output is marked", () => {
+		expect(toolOutput("commit hook failed")).toBe("commit hook failed");
+	});
+});
+
+describe("gitPreparationErrorText", () => {
+	it.each([
+		[ghFailure("GraphQL: Name already exists on this account (createRepository)"), /already exists for this owner/],
+		[ghFailure("To get started with GitHub CLI, please run:  gh auth login"), /not signed in/],
+		['create GitHub repository: gh repo create acme/notes --private: exec: "gh": executable file not found in $PATH', /not installed/],
+		[ghFailure("HTTP 403: Resource not accessible by integration"), /cannot create repositories for this owner/],
+		[ghFailure("error connecting to api.github.com: dial tcp: lookup api.github.com: no such host"), /could not reach GitHub/],
+		[ghFailure('expected the "[HOST/]OWNER/REPO" format, got "acme/notes, ideas"'), /does not accept this repository name/],
+	])("explains %s", (error, message) => {
+		const text = gitPreparationErrorText({ action: "create_remote_repository", error });
+		expect(text.message).toMatch(message);
+		expect(text.detail).toBe(toolOutput(error));
+	});
+
+	it("says the repository exists when only the first push failed", () => {
+		const text = gitPreparationErrorText({
+			action: "create_remote_repository",
+			error: "push initial commit: git -C /repo/notes push -u origin HEAD: exit status 1: remote: Repository not found.",
+		});
+		expect(text.message).toMatch(/created, but pushing the first commit/);
+		expect(text.detail).toBe("remote: Repository not found.");
+	});
+
+	it("falls back to the step that failed, keeping the error as detail", () => {
+		expect(gitPreparationErrorText({ action: "git_commit", error: "commit hook failed" })).toEqual({
+			message: "Orchestrator could not create the first commit in this folder.",
+			detail: "commit hook failed",
+		});
+	});
+
+	it("has no detail when the daemon sent no error", () => {
+		expect(gitPreparationErrorText({ action: "git_init" })).toEqual({ message: "Orchestrator could not initialize a Git repository in this folder." });
+	});
+});

@@ -2106,7 +2106,9 @@ describe("CreateProjectFlow project import validation", () => {
 			await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 			await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
 
-		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toMatch(/failed while running Initial commit/i));
+		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toBe("Orchestrator could not create the first commit in this folder."));
+		expect(screen.getAllByText("Orchestrator could not create the first commit in this folder.").length).toBeGreaterThan(0);
+		expect(screen.getByText("commit hook failed")).toBeInTheDocument();
 		await waitFor(() => expect(screen.getByRole("dialog", { name: "Prepare project" })).toHaveClass("modal-shake"));
 		expect(screen.getAllByText("Done")).toHaveLength(1);
 		expect(screen.getAllByText("Needs attention")).toHaveLength(1);

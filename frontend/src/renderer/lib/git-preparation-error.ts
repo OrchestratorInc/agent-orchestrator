@@ -1,0 +1,70 @@
+// A Git setup step that failed while adding a local folder as a project
+// (POST /api/v1/imports/prepare-git) reports the daemon's error, shaped
+// "<step>: <command>: exit status N: <what git or gh printed>". This turns it
+// into a sentence saying what went wrong and what to do, keeping what the
+// tool printed as a detail.
+
+export type GitPreparationErrorText = {
+	/** What went wrong and what to do about it. */
+	message: string;
+	/** What git or gh printed, when it adds to message. */
+	detail?: string;
+};
+
+const ACTION_FAILED: Record<string, string> = {
+	git_init: "Orchestrator could not initialize a Git repository in this folder.",
+	git_commit: "Orchestrator could not create the first commit in this folder.",
+	create_remote_repository: "Orchestrator could not create the GitHub repository.",
+	set_remote: "Orchestrator could not add the remote to this repository.",
+};
+
+/** The part of a daemon error that git or gh printed, without the step and command it ran. */
+export function toolOutput(error: string): string {
+	const text = error.trim();
+	const matches = [...text.matchAll(/exit status \d+: ?/g)];
+	const last = matches.at(-1);
+	if (last?.index === undefined) return text;
+	const output = text.slice(last.index + last[0].length).trim();
+	return output === "" ? text : output;
+}
+
+/** Known failures, checked in order against the whole error. */
+const KNOWN_FAILURES: { test: RegExp; message: string }[] = [
+	{
+		test: /executable file not found|command not found|no such file or directory.*\bgh\b|"gh": /i,
+		message: "GitHub CLI (gh) is not installed. Install it from cli.github.com, run `gh auth login`, then try again.",
+	},
+	{
+		test: /gh auth login|not logged in|authentication required|HTTP 401|bad credentials/i,
+		message: "GitHub CLI is not signed in. Run `gh auth login`, then try again.",
+	},
+	{
+		test: /name already exists|already exists on this account/i,
+		message: "A repository with this name already exists for this owner. Choose another name, then try again.",
+	},
+	{
+		test: /name (?:may only contain|is invalid|can only contain)|invalid repository name|expected the "\[HOST\/\]OWNER\/REPO" format/i,
+		message: "GitHub does not accept this repository name. Use only letters, digits, \".\", \"-\" and \"_\" (no spaces or commas), up to 100 characters.",
+	},
+	{
+		test: /HTTP 403|Resource not accessible|permission to create|must have admin rights|forbidden/i,
+		message: "Your GitHub account cannot create repositories for this owner. Pick another owner, or ask an owner of that organization for access.",
+	},
+	{
+		test: /could not resolve host|network is unreachable|connection (?:refused|reset|timed out)|i\/o timeout|dial tcp|TLS handshake/i,
+		message: "Orchestrator could not reach GitHub. Check your internet connection, then try again.",
+	},
+];
+
+/** A failed Git setup step as text for the person adding the project. */
+export function gitPreparationErrorText(event: { action: string; error?: string | null }): GitPreparationErrorText {
+	const raw = (event.error ?? "").trim();
+	const detail = raw === "" ? undefined : toolOutput(raw);
+	const known = KNOWN_FAILURES.find((failure) => failure.test.test(raw));
+	if (known) return { message: known.message, ...(detail ? { detail } : {}) };
+	// The repository exists by now; only the push of the first commit failed.
+	if (event.action === "create_remote_repository" && /^push initial commit:/i.test(raw)) {
+		return { message: "The GitHub repository was created, but pushing the first commit to it failed. Try again to push it.", ...(detail ? { detail } : {}) };
+	}
+	return { message: ACTION_FAILED[event.action] ?? "A Git setup step failed for this folder.", ...(detail ? { detail } : {}) };
+}

@@ -90,6 +90,7 @@ import { Pressable } from "./ui/pressable";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Switch } from "./ui/switch";
 import { EASE_OUT, MOTION_S } from "@/lib/motion";
+import { gitPreparationErrorText } from "@/lib/git-preparation-error";
 
 export type CreateProjectInput = {
 	path: string;
@@ -785,7 +786,7 @@ export function CreateProjectFlow({
 				setProjectApprovedActions(data.validation.root.requiredActions);
 				const failed = data.events.find((event) => event.state === "error");
 				if (failed) {
-					reportProjectError(projectPreparationFailureMessage(failed));
+					reportProjectError(gitPreparationErrorText(failed).message);
 					return;
 				}
 				if (!data.validation.isValid || data.validation.nextStep === "error") {
@@ -1241,10 +1242,6 @@ function isValidProjectRemote(value: string): boolean {
 function persistSuggestedProjectRemoteUrl(remoteUrl: string) {
 	if (typeof window === "undefined") return;
 	window.localStorage.setItem(LAST_IMPORT_REMOTE_URL_KEY, remoteUrl.trim());
-}
-
-function projectPreparationFailureMessage(event: GitPreparationEvent): string {
-	return `${displayImportPath(event.repoPath)} failed while running ${gitActionLabel(event.action)}. Review the step below, then retry or go back.`;
 }
 
 function shouldScanCreateFailure(message: string): boolean {
@@ -2383,13 +2380,26 @@ function ProjectImportDialog({
 									)}
 									{latestEvents.length > 0 ? (
 										<div className="space-y-1.5 rounded-md border border-border/70 bg-background/30 p-3" aria-live="polite">
-											{latestEvents.map((event) => (
-												<div key={`${event.repoPath}:${event.action}`} className="flex items-center gap-2 text-label">
+											{latestEvents.map((event) => {
+												const failure = event.state === "error" ? gitPreparationErrorText(event) : null;
+												return (
+												<div key={`${event.repoPath}:${event.action}`} className="space-y-1">
+												<div className="flex items-center gap-2 text-label">
 													{event.state === "success" ? <CheckCircle2 className="size-3.5 text-emerald-500" aria-hidden="true" /> : event.state === "error" ? <XCircle className="size-3.5 text-destructive" aria-hidden="true" /> : <CircleDashed className={cn("size-3.5", event.state === "running" ? "animate-spin text-primary" : "text-muted-foreground")} aria-hidden="true" />}
 													<span className="min-w-0 flex-1 truncate">{displayImportPath(event.repoPath)} · {gitActionLabel(event.action)}</span>
 													<span className="text-muted-foreground">{event.state === "success" ? t("createProject.projectSetupComplete", { defaultValue: "Done" }) : event.state === "error" ? t("createProject.projectSetupError", { defaultValue: "Needs attention" }) : event.state === "running" ? t("createProject.projectSetupInProgress", { defaultValue: "In progress" }) : t("createProject.projectSetupQueued", { defaultValue: "Queued" })}</span>
 												</div>
-											))}
+												{failure ? (
+													<div className="space-y-1 pl-5.5" role="alert">
+														<p className="text-pretty text-label leading-5 text-destructive">{failure.message}</p>
+														{failure.detail && failure.detail !== failure.message ? (
+															<p className="whitespace-pre-wrap break-words font-mono text-caption leading-4 text-muted-foreground [overflow-wrap:anywhere]">{failure.detail}</p>
+														) : null}
+													</div>
+												) : null}
+												</div>
+												);
+											})}
 										</div>
 									) : null}
 									{missingApprovals.length > 0 ? (
