@@ -8260,6 +8260,13 @@ html[data-new-desktop-ui] .center-panel-shell--edge-snap > .center-panel-surface
 	contain: layout style;
 }
 
+/* Expanded sidebar section scrollers already clip to their scrollport; paint
+ * containment lets Chromium skip re-layerizing masked sidebar rows when the
+ * center panel or window resizes. */
+[data-slot="sidebar"][data-state="expanded"] [data-sidebar-section-scroller] {
+	contain: layout style paint;
+}
+
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shell--bare {
 	--size-inspector-tabs: 0px;
 	--spacing-inspector-tabs: 0px;
