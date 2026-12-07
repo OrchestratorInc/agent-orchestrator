@@ -4,11 +4,12 @@ import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "../../hooks/useBots";
 
-const { update } = vi.hoisted(() => ({ update: vi.fn() }));
+const { update, setObjective } = vi.hoisted(() => ({ update: vi.fn(), setObjective: vi.fn() }));
 
 vi.mock("../../hooks/useBots", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useBots")>()),
 	useUpdateBot: () => ({ mutate: update, isPending: false, error: null }),
+	useSetBotObjective: () => ({ mutate: setObjective, isPending: false, error: null }),
 }));
 vi.mock("./BotPanel", () => ({ BotReposSection: () => <p>repos card</p> }));
 vi.mock("./DeleteBotDialog", () => ({
@@ -36,7 +37,10 @@ const bot: Bot = {
 const section = (name: string) => userEvent.click(screen.getByRole("navigation").querySelector(`button:nth-of-type(${["General", "Objective", "Repos", "Pull requests", "Approvals"].indexOf(name) + 1})`) as HTMLElement);
 
 describe("BotSettingsDialog", () => {
-	beforeEach(() => update.mockReset());
+	beforeEach(() => {
+		update.mockReset();
+		setObjective.mockReset();
+	});
 
 	it("opens on General with the name and the agent, and no look or role", () => {
 		render(<BotSettingsDialog bot={bot} open onOpenChange={vi.fn()} />);
@@ -83,7 +87,8 @@ describe("BotSettingsDialog", () => {
 		await userEvent.clear(field);
 		await userEvent.type(field, "  Keep CI green  ");
 		fireEvent.blur(field);
-		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, objective: "Keep CI green" } }, expect.anything());
+		expect(setObjective).toHaveBeenCalledWith({ botId: "b1", objective: "Keep CI green" }, expect.anything());
+		expect(update).not.toHaveBeenCalled();
 	});
 
 	it("keeps an unsaved draft when the bot's objective changes, and follows it when untouched", async () => {
@@ -97,10 +102,7 @@ describe("BotSettingsDialog", () => {
 		rerender(<TooltipProvider><BotSettingsDialog bot={changed("Changed again")} open onOpenChange={vi.fn()} /></TooltipProvider>);
 		expect(field).toHaveValue("Set by the bot and mine");
 		fireEvent.blur(field);
-		expect(update).toHaveBeenCalledWith(
-			{ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, objective: "Set by the bot and mine" } },
-			expect.anything(),
-		);
+		expect(setObjective).toHaveBeenCalledWith({ botId: "b1", objective: "Set by the bot and mine" }, expect.anything());
 	});
 
 	it("puts the objective back instead of saving an empty one", async () => {
@@ -109,7 +111,7 @@ describe("BotSettingsDialog", () => {
 		const field = screen.getByRole("textbox", { name: "Objective" });
 		await userEvent.clear(field);
 		fireEvent.blur(field);
-		expect(update).not.toHaveBeenCalled();
+		expect(setObjective).not.toHaveBeenCalled();
 		expect(field).toHaveValue("Ship it");
 	});
 
@@ -120,7 +122,7 @@ describe("BotSettingsDialog", () => {
 		const own: Bot = { ...bot, settings: { ...bot.settings, objective: "Ship it" } };
 		rerender(<TooltipProvider><BotSettingsDialog bot={own} open onOpenChange={vi.fn()} /></TooltipProvider>);
 		await userEvent.click(screen.getByRole("button", { name: "Reset to default" }));
-		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, objective: undefined } });
+		expect(setObjective).toHaveBeenCalledWith({ botId: "b1", objective: "" });
 	});
 
 	it("lets the user allow the bot to change its objective", async () => {

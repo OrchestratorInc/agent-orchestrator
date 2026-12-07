@@ -2,15 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { type AppIcon, Folder, GitPullRequest, Settings, ShieldCheck, Star } from "@/components/app-icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { type Bot, type BotSettings, useUpdateBot } from "../../hooks/useBots";
-
-/**
- * The one settings save the dialog's sections share. A save sends the whole
- * settings object, so while one is in flight every settings control waits:
- * the next save then starts from the settings that save stored, and cannot
- * put back a value the first one changed.
- */
-type SettingsSave = ReturnType<typeof useUpdateBot>;
+import { type Bot, type BotSettings, useSetBotObjective, useUpdateBot } from "../../hooks/useBots";
 import { agentLabel } from "../../lib/agent-options";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
@@ -28,6 +20,14 @@ import { Textarea } from "../ui/textarea";
 import { BotMascot } from "./BotMascot";
 import { BotReposSection } from "./BotPanel";
 import { DeleteBotDialog } from "./DeleteBotDialog";
+
+/**
+ * The one settings save the dialog's sections share. A save sends the whole
+ * settings object, so while one is in flight every settings control waits:
+ * the next save then starts from the settings that save stored, and cannot
+ * put back a value the first one changed.
+ */
+type SettingsSave = ReturnType<typeof useUpdateBot>;
 
 type SectionId = "general" | "objective" | "repos" | "pullRequests" | "approvals";
 
@@ -120,6 +120,10 @@ function GeneralSection({ bot, onDelete }: { bot: Bot; onDelete: () => void }) {
  */
 function ObjectiveSection({ bot, update }: { bot: Bot; update: SettingsSave }) {
 	const { t } = useTranslation();
+	// The text saves through the objective route alone, so it never writes
+	// back other settings read earlier, such as a permission revoked since.
+	const setObjective = useSetBotObjective();
+	const busy = update.isPending || setObjective.isPending;
 	const own = bot.settings.objective ?? "";
 	const [value, setValue] = useState(bot.objective);
 	// A draft the user has not saved yet. The bot can change its own objective
@@ -136,7 +140,7 @@ function ObjectiveSection({ bot, update }: { bot: Bot; update: SettingsSave }) {
 			return;
 		}
 		// A failed save keeps the draft, so it can be saved again.
-		update.mutate({ botId: bot.id, settings: { ...bot.settings, objective: next } }, { onSuccess: () => setDirty(false) });
+		setObjective.mutate({ botId: bot.id, objective: next }, { onSuccess: () => setDirty(false) });
 	};
 	return (
 		<div className="flex flex-col gap-4.5">
@@ -148,7 +152,7 @@ function ObjectiveSection({ bot, update }: { bot: Bot; update: SettingsSave }) {
 						value={value}
 						maxLength={MAX_OBJECTIVE_LENGTH}
 						rows={6}
-						disabled={update.isPending}
+						disabled={busy}
 						onChange={(event) => {
 							setDirty(true);
 							setValue(event.target.value);
@@ -160,10 +164,10 @@ function ObjectiveSection({ bot, update }: { bot: Bot; update: SettingsSave }) {
 							<Button
 								variant="ghost"
 								size="sm"
-								disabled={update.isPending}
+								disabled={busy}
 								onClick={() => {
 									setDirty(false);
-									update.mutate({ botId: bot.id, settings: { ...bot.settings, objective: undefined } });
+									setObjective.mutate({ botId: bot.id, objective: "" });
 								}}
 							>
 								{t("bots.settings.objectiveReset")}
@@ -176,12 +180,12 @@ function ObjectiveSection({ bot, update }: { bot: Bot; update: SettingsSave }) {
 						id={`bot-${bot.id}-objectiveEditable`}
 						aria-label={t("bots.settings.objectiveEditable")}
 						checked={bot.settings.objectiveEditable ?? false}
-						disabled={update.isPending}
+						disabled={busy}
 						onCheckedChange={(checked) => update.mutate({ botId: bot.id, settings: { ...bot.settings, objectiveEditable: checked || undefined } })}
 					/>
 				</SettingsRow>
 			</SettingsSection>
-			<SaveError error={update.error} />
+			<SaveError error={setObjective.error ?? update.error} />
 		</div>
 	);
 }

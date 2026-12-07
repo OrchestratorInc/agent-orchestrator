@@ -20,6 +20,7 @@ vi.mock("../../hooks/useBots", () => ({
 	useBots: () => ({ data: state.bots }),
 	useBotLastMessage: (homeSessionId?: string) => ({ data: homeSessionId ? lastMessages[homeSessionId] ?? null : null }),
 	useUpdateBot: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+	useSetBotObjective: () => ({ mutate: vi.fn(), isPending: false, error: null }),
 }));
 vi.mock("./DeleteBotDialog", () => ({
 	DeleteBotDialog: ({ bot, open }: { bot: { name: string }; open: boolean }) =>

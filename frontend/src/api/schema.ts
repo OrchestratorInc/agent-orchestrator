@@ -12297,7 +12297,7 @@ export interface components {
         };
         SetBotObjectiveRequest: {
             /** @description The bot's whole new objective, at most 8000 bytes of UTF-8 (not characters). Required; an empty string goes back to the default objective. */
-            objective: null | string;
+            objective: string;
         };
         SetBrowserRemoteAccessRequest: {
             enabled: boolean;

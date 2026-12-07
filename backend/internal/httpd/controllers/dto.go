@@ -6090,7 +6090,7 @@ type UpdateBotRequest struct {
 type SetBotObjectiveRequest struct {
 	// Objective is a pointer so an omitted or null objective is refused
 	// rather than read as a reset; "" resets on purpose.
-	Objective *string `json:"objective" maxLength:"8000" description:"The bot's whole new objective, at most 8000 bytes of UTF-8 (not characters). Required; an empty string goes back to the default objective."`
+	Objective *string `json:"objective" nullable:"false" maxLength:"8000" description:"The bot's whole new objective, at most 8000 bytes of UTF-8 (not characters). Required; an empty string goes back to the default objective."`
 }
 
 // ReplaceBotReposRequest is the body of PUT /api/v1/bots/{botId}/repos.
