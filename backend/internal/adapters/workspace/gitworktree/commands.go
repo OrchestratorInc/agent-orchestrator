@@ -68,14 +68,6 @@ func worktreePruneArgs(repo string) []string {
 	return []string{"-C", repo, "worktree", "prune"}
 }
 
-// submoduleDeinitArgs clears every submodule working tree before Destroy
-// renames or removes the worktree. It deliberately omits --force: deinit then
-// refuses rather than deleting a file that a stray writer landed after the
-// clean-status probe, and the refusal is classified as dirty by the caller.
-func submoduleDeinitArgs(path string) []string {
-	return []string{"-C", path, "submodule", "deinit", "--all"}
-}
-
 // statusPorcelainArgs probes the worktree at path for uncommitted changes or
 // untracked files — the condition `git worktree remove` (without --force)
 // refuses on — so Destroy can classify a refusal as ports.ErrWorkspaceDirty.
