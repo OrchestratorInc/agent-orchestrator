@@ -682,6 +682,9 @@ describe("transport contract", () => {
 		// A blank page has no address to start from.
 		await act(async () => fake.record.handlers!.onState({ ...page, url: "", title: "" }));
 		expect(nodes("OpenURLPrompt")[0].props.defaultValue).toBeUndefined();
+		// Nor does a Cloud blank tab, which reports "about:blank" (review of #10348).
+		await act(async () => fake.record.handlers!.onState({ ...page, url: "about:blank", title: "" }));
+		expect(nodes("OpenURLPrompt")[0].props.defaultValue).toBeUndefined();
 		await act(async () => fake.record.handlers!.onStatus("error", "gone"));
 		expect(openURLRef.current).toBeNull();
 		act(() => { screen.unmount(); });

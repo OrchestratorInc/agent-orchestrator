@@ -43,7 +43,7 @@ const byID = (id: string): ReactTestInstance => screen!.root.find((node) => node
 describe("OpenURLPrompt on iOS", () => {
 	it("starts on the page's address, all of it selected, in plain words", () => {
 		show({ defaultValue: "https://www.facebook.com/" });
-		expect(byID("open-url-input").props).toMatchObject({ defaultValue: "https://www.facebook.com/", selectTextOnFocus: true, autoFocus: true, keyboardType: "url", clearButtonMode: "while-editing", returnKeyType: "go", selectionColor: "sel" });
+		expect(byID("open-url-input").props).toMatchObject({ defaultValue: "https://www.facebook.com/", autoFocus: true, keyboardType: "url", clearButtonMode: "while-editing", returnKeyType: "go", selectionColor: "sel" });
 		const texts = screen!.root.findAll((node) => (node.type as unknown) === "Text").map((node) => node.props.children);
 		expect(texts).toContain("Opens in the page you're viewing.");
 	});
@@ -85,6 +85,20 @@ describe("OpenURLPrompt on iOS", () => {
 		act(() => byID("open-url-input").props.onFocus());
 		act(() => { vi.runAllTimers(); });
 		expect(setSelection).toHaveBeenCalledWith(0, "https://www.google.com/".length);
+	});
+
+	// Review of #10348: after an edit, leaving the field and tapping it again
+	// selected everything (selectTextOnFocus), and the next key wiped the edit.
+	it("selects the address only on the first focus, never again", () => {
+		vi.useFakeTimers();
+		show({ defaultValue: "https://www.google.com/" });
+		expect(byID("open-url-input").props.selectTextOnFocus).toBeUndefined();
+		act(() => byID("open-url-input").props.onFocus());
+		act(() => { vi.runAllTimers(); });
+		expect(setSelection).toHaveBeenCalledTimes(1);
+		act(() => byID("open-url-input").props.onFocus());
+		act(() => { vi.runAllTimers(); });
+		expect(setSelection).toHaveBeenCalledTimes(1);
 	});
 
 	it("leaves the selection alone once the person has edited the address", () => {

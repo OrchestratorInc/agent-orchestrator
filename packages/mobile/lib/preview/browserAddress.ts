@@ -17,3 +17,12 @@ export function browserAddress(url: string | undefined): string | undefined {
 	// A page that isn't encrypted says so where its address is shown.
 	return parsed.protocol === "http:" && host !== "localhost" && host !== "127.0.0.1" ? `Not secure · ${host}` : host;
 }
+
+/**
+ * A page with no address worth editing: none yet, an `about:` page (a Cloud
+ * blank tab reports "about:blank"), or a browser's own new-tab page.
+ */
+export function isBlankPageURL(url: string | undefined): boolean {
+	if (!url) return true;
+	return url.startsWith("about:") || /^chrome:\/\/new-?tab/.test(url);
+}

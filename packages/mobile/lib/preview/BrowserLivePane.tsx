@@ -22,6 +22,7 @@ import { useToast } from "../useToast";
 import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, type BrowserControls, type BrowserTab } from "./browserControls";
 import { FRAME_ZOOM_SNAP, pinchZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
 import { LoadingBar } from "./LoadingBar";
+import { isBlankPageURL } from "./browserAddress";
 import { OpenURLPrompt } from "./OpenURLPrompt";
 
 type BrowserStatus = "connecting" | "open" | "reconnecting" | "error";
@@ -472,7 +473,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 		</View>
 		{bottomBar}
 		{/* Starts on the page's own address, selected, as a browser's address bar does. */}
-		<OpenURLPrompt visible={prompting} onSubmit={openURL} onDismiss={closePrompt} defaultValue={page && !blank ? page.url : undefined} />
+		<OpenURLPrompt visible={prompting} onSubmit={openURL} onDismiss={closePrompt} defaultValue={page && !isBlankPageURL(page.url) ? page.url : undefined} />
 		<ToastHost toast={toast} bottomOffset={toolbarShown ? toolbarClearance + space.md : undefined} />
 	</View>;
 }
