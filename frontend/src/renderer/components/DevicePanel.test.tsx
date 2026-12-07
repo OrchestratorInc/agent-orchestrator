@@ -387,6 +387,14 @@ describe("DevicePanel", () => {
 		});
 	});
 
+	it("connects to a held phone the daemon has no word on yet instead of calling it unplugged", async () => {
+		mockApi({ lease: { ...androidLease, device: { id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", booted: false, physical: true } } });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("status", { name: "Connecting…" })).toBeInTheDocument();
+		expect(screen.queryByText("Not connected. Plug it in to continue.")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+	});
+
 	it("says to plug a held phone back in, offers no Start, and never shuts a phone down", async () => {
 		mockApi({ lease: { ...androidLease, device: { id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", booted: false, physical: true, problem: "disconnected" } } });
 		renderPanel(<DevicePanel isActive sessionId="ao-1" />);

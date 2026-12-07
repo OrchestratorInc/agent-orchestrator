@@ -826,13 +826,17 @@ function DeviceScreen({
 	// device or its stream connects. He waits, still, while a start is asked for
 	// and while there is no room for the device (it starts on its own once there
 	// is). Start appears only for a failure that will not clear by itself.
-	const loading = lease.starting === true || (device.booted && (!hasFrame || state !== "live"));
+	// A held phone the daemon has no word on yet (it just started and has not
+	// listed devices) is being connected to: it says a phone is unplugged once it
+	// knows.
+	const phoneConnecting = device.physical === true && !device.booted && !device.problem;
+	const loading = lease.starting === true || phoneConnecting || (device.booted && (!hasFrame || state !== "live"));
 	const waiting = !device.booted && !loading && (starting || waitingForRoom);
 	const resting = !device.booted && !loading && !waiting;
 	// A connected phone that cannot be used (unplugged, debugging not allowed)
 	// is never started from here: it says what to do on it, and streams again by
 	// itself once it can.
-	const phoneProblem = device.physical ? (phoneProblemKey(device.problem) ?? (device.booted ? undefined : "device.phoneDisconnected")) : undefined;
+	const phoneProblem = device.physical ? phoneProblemKey(device.problem) : undefined;
 	const startRef = useRef(onStart);
 	startRef.current = onStart;
 	useEffect(() => {
@@ -1000,7 +1004,7 @@ function DeviceScreen({
 					/>
 					{loading || waiting || resting ? (
 						<div
-							aria-label={loading && device.booted ? t(state === "reconnecting" ? "device.reconnecting" : "device.connecting") : phoneProblem && resting ? t(phoneProblem) : t(waiting && waitingForRoom ? "device.waitingForRoom" : loading || waiting ? "device.waking" : asleep ? "device.asleepLive" : "device.offLive", { name: device.name })}
+							aria-label={loading && (device.booted || phoneConnecting) ? t(state === "reconnecting" ? "device.reconnecting" : "device.connecting") : phoneProblem && resting ? t(phoneProblem) : t(waiting && waitingForRoom ? "device.waitingForRoom" : loading || waiting ? "device.waking" : asleep ? "device.asleepLive" : "device.offLive", { name: device.name })}
 							className={cn("absolute inset-0 flex flex-col items-center justify-center gap-4", loading && hasFrame && device.booted ? "bg-black/60" : "bg-black")}
 							role="status"
 						>
