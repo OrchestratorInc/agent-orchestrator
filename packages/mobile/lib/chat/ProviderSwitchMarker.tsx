@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { Animated, StyleSheet, Text, View } from "react-native";
 import { AgentLogo } from "../AgentLogo";
 import { getAgentModels, type AgentModelInfo } from "../api";
@@ -18,7 +18,8 @@ import type { ConversationActivity } from "./types";
  * and the model it ran, the outgoing one dim and the new one bright.
  */
 export function ProviderSwitchMarker({ activity }: { activity: ConversationActivity }) {
-	return <ProviderSwitchLine change={readProviderSwitch(activity.detail)} />;
+	// A Cloud switch still running reads "Switching" (cloud/agentSwitch's withRunningAgentSwitch).
+	return <ProviderSwitchLine change={readProviderSwitch(activity.detail)} switching={activity.detail?.switching === true} />;
 }
 
 /**
@@ -63,6 +64,13 @@ function Side({ side, bright }: { side: ProviderSwitchSide; bright?: boolean }) 
 	);
 }
 
+/**
+ * Where a marker reads each agent's model names, when not from the paired
+ * machine: a Cloud session's come from Cloud's catalogs.
+ */
+export type SwitchModelSource = (harness: string) => Promise<readonly { id: string; label: string }[]>;
+export const SwitchModelSourceContext = createContext<SwitchModelSource | null>(null);
+
 // The marker stores model ids; their names come from each agent's catalog on
 // the session's machine, fetched once per machine and agent.
 const catalogs = new Map<string, Promise<readonly AgentModelInfo[]>>();
@@ -81,15 +89,17 @@ function recordedModels(cfg: ServerConfig, harness: string): Promise<readonly Ag
 	return pending;
 }
 
-function useRecordedModels(harness: string, wanted: boolean): readonly AgentModelInfo[] {
+function useRecordedModels(harness: string, wanted: boolean): readonly { id: string; label: string }[] {
 	const { config } = useApp();
-	const [models, setModels] = useState<readonly AgentModelInfo[]>([]);
+	const source = useContext(SwitchModelSourceContext);
+	const [models, setModels] = useState<readonly { id: string; label: string }[]>([]);
 	useEffect(() => {
-		if (!config || !wanted || !harness) return;
+		if (!wanted || !harness || (!source && !config)) return;
 		let cancelled = false;
-		recordedModels(config, harness).then((next) => { if (!cancelled) setModels(next); }, () => {});
+		const read = source ? source(harness) : recordedModels(config!, harness);
+		read.then((next) => { if (!cancelled) setModels(next); }, () => {});
 		return () => { cancelled = true; };
-	}, [config, harness, wanted]);
+	}, [config, harness, source, wanted]);
 	return models;
 }
 

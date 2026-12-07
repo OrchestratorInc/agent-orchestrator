@@ -3886,6 +3886,33 @@ type RegisterPushDeviceRequest struct {
 	Platform   string `json:"platform,omitempty" enum:"ios,android" description:"Device platform."`
 	DeviceName string `json:"deviceName,omitempty" description:"Human-friendly device label."`
 	HostName   string `json:"hostName,omitempty" description:"This phone's label for the host; used in OS push notification titles."`
+	// Optional so a tokenless identity announce, and builds without the phone's
+	// notification settings, leave the stored choice alone.
+	Notifications *PushDeviceNotifications `json:"notifications,omitempty" description:"Which of this daemon's notifications the phone wants pushed, from the phone's own settings. Omitted: the choice the phone last sent stands (every notification for a phone that never sent one). The choice is kept with the installId: a registration without one is matched only by its token, so after the token rotates it starts again from every notification."`
+}
+
+// PushDeviceNotifications is which of a daemon's notifications a phone wants pushed.
+type PushDeviceNotifications struct {
+	Enabled    bool     `json:"enabled" description:"False when the phone has muted this machine: none of its notifications are pushed."`
+	MutedKinds []string `json:"mutedKinds,omitempty" maxItems:"32" itemMinLength:"1" itemMaxLength:"64" description:"Notification kinds the phone does not want pushed, such as pr_merged or other. Unknown kinds are ignored. At most 32, each at most 64 characters."`
+
+	enabledPresent bool
+}
+
+// UnmarshalJSON tells an omitted or null enabled from an explicit false, which
+// stops every push from this machine.
+func (n *PushDeviceNotifications) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		Enabled    *bool    `json:"enabled"`
+		MutedKinds []string `json:"mutedKinds"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	n.Enabled = wire.Enabled != nil && *wire.Enabled
+	n.enabledPresent = wire.Enabled != nil
+	n.MutedKinds = wire.MutedKinds
+	return nil
 }
 
 // PushDeviceResponse is the stored view of a registered push device.
@@ -5193,6 +5220,9 @@ type AgentAccountUsageQuery struct {
 type AgentAccountResponse struct {
 	ID       string                      `json:"id"`
 	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
+	// Harness is the agent that runs on the account, so a client matches a
+	// session's harness to its accounts without its own copy of the providers.
+	Harness domain.AgentHarness `json:"harness,omitempty"`
 	// Device marks the computer's own login, which AO launches with the CLI's
 	// config folder untouched.
 	Device bool `json:"device"`

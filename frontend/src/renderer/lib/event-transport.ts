@@ -6,7 +6,7 @@ import { computeSseRetryDelayMs } from "./sse-backoff";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { sessionScmSummaryQueryKey } from "../hooks/useSessionScmSummary";
-import { conversationQueryKey, conversationQueryRoot, conversationSettled, forgetRemoteConversationRereads, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
+import { conversationControllerState, conversationQueryKey, conversationQueryRoot, forgetRemoteConversationRereads, refreshLocalConversationTail, refreshRemoteConversationOnce } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
@@ -20,6 +20,7 @@ import { baseUrlForHost, connectedHosts, subscribeConnectedHosts } from "./host-
 import { probeRemoteSse } from "./remote-sse-probe";
 import { persistLocalChats } from "./local-chat-cache";
 import { persistRemoteCache } from "./remote-chat-cache";
+import { idOnlySessionUpdate as isIdOnlySessionUpdate, sessionUpdateRefreshesChat } from "../../../../packages/shared/chat/conversation-refresh";
 
 export type EventTransport = {
 	connect: () => () => void;
@@ -278,10 +279,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 									invalidate(shellTerminalsQueryKeyForHost(hostId));
 									conversationOnly = true;
 								} else if (decoded.type === "session_updated" && sessionId && typeof payload?.interfaceTransitionId !== "string") {
-									idOnlySessionUpdate = payload !== undefined && Object.keys(payload).every((key) => key === "id" || key === "sessionId");
+									idOnlySessionUpdate = isIdOnlySessionUpdate(payload);
 									// A chat that is starting or waking leaves "connecting" on a
-									// session update; a ready chat learns nothing from an id-only one.
-									if (!idOnlySessionUpdate || !conversationSettled(queryClient, sessionId, hostId)) refreshOpenRemoteChat(hostId, sessionId);
+									// session update (sessionUpdateRefreshesChat).
+									if (sessionUpdateRefreshesChat(payload, conversationControllerState(queryClient, sessionId, hostId))) refreshOpenRemoteChat(hostId, sessionId);
 								}
 							} catch {
 								// A malformed event still refreshes the host's lists below.
@@ -527,16 +528,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							typeof payload?.interfaceTransitionId !== "string" &&
 							typeof payload?.shellTerminalHandleId !== "string"
 						) {
-							idOnlySessionUpdate =
-								payload !== undefined && Object.keys(payload).every((key) => key === "id" || key === "sessionId");
-							// Async chat startup changes the session's provisionState, but
-							// does not emit a conversationId, and the controller turning
-							// ready writes nothing of its own: whichever session update
-							// follows is what lets an open chat leave "connecting". Once the
-							// chat is ready or working, an id-only update (usage bookkeeping,
-							// cleanup facts, agent-switch rows) changes nothing in it, and
-							// refetching for each one reloaded its whole page every few seconds.
-							if (!idOnlySessionUpdate || !conversationSettled(queryClient, decoded.sessionId)) {
+							idOnlySessionUpdate = isIdOnlySessionUpdate(payload);
+							// What lets a starting chat leave "connecting" (sessionUpdateRefreshesChat).
+							if (sessionUpdateRefreshesChat(payload, conversationControllerState(queryClient, decoded.sessionId))) {
 								pendingConversationSessions.add(decoded.sessionId);
 							}
 							// Native identity and provisioning changes carry the session-row

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { SessionInterfaceTransition } from "../chat/api";
 import { mobileInterfaceTransitionIsActive, mobileInterfaceTransitionIsCancellable } from "../session/interfaceTransition";
-import type { InterfaceTransitionBackend } from "../session/interfaceTransitionBackend";
+import type { InterfaceSwitchSettings, InterfaceTransitionBackend } from "../session/interfaceTransitionBackend";
 import { INTERFACE_HANDOFF_WAIT_MS, type InterfaceHandoff } from "../session/useInterfaceHandoff";
 import type { CloudClient } from "./client";
 import { CloudError, cloudErrorMessage } from "./errors";
@@ -16,12 +16,7 @@ import type { CloudInterfaceTransition, CloudSession } from "./types";
 export function cloudInterfaceTransitionBackend(client: CloudClient, orgId: string): InterfaceTransitionBackend {
 	return {
 		status: (sessionId) => client.getInterfaceTransition(orgId, sessionId),
-		// The chat's model and effort go only with a switch to Terminal UI: Cloud refuses them otherwise.
-		start: async (sessionId, targetMode, policy, settings) => (await client.startInterfaceTransition(orgId, sessionId, {
-			targetMode, policy,
-			...(targetMode === "tui" && settings?.model ? { model: settings.model } : {}),
-			...(targetMode === "tui" && settings?.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
-		})).transition,
+		start: async (sessionId, targetMode, policy, settings) => (await client.startInterfaceTransition(orgId, sessionId, cloudTransitionInput(targetMode, policy, settings))).transition,
 		cancel: async (sessionId) => { await client.cancelInterfaceTransition(orgId, sessionId); },
 		// The control plane answers only "ok": the hook reads the status again.
 		acknowledgeNotice: async (sessionId, transitionId) => {
@@ -29,6 +24,21 @@ export function cloudInterfaceTransitionBackend(client: CloudClient, orgId: stri
 			return undefined;
 		},
 		describe: (cause) => ({ message: cloudErrorMessage(cause), status: cause instanceof CloudError ? cause.status : undefined }),
+	};
+}
+
+/**
+ * What a switch asks Cloud. The chat's model and effort go only with a switch
+ * to Terminal UI, which Cloud refuses them otherwise; an agent switch
+ * (`targetHarness`) carries the new agent's, in either mode.
+ */
+export function cloudTransitionInput(targetMode: "chat" | "tui", policy: "drain" | "interrupt", settings?: InterfaceSwitchSettings) {
+	const withModel = Boolean(settings?.targetHarness) || targetMode === "tui";
+	return {
+		targetMode, policy,
+		...(settings?.targetHarness ? { targetHarness: settings.targetHarness } : {}),
+		...(withModel && settings?.model ? { model: settings.model } : {}),
+		...(withModel && settings?.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
 	};
 }
 

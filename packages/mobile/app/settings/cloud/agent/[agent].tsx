@@ -6,6 +6,8 @@ import { Alert, Platform, StyleSheet, View } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { backOr } from "../../../../lib/backNavigation";
 import {
+	AGY_LOOPBACK_PATH,
+	agyLoopbackRedirect,
 	CLAUDE_LOOPBACK_PATH,
 	claudeLoopbackRedirect,
 	CODEX_LOOPBACK_PATH,
@@ -14,10 +16,12 @@ import {
 	finishClaudeLogin,
 	finishCodexBrowserLogin,
 	finishCodexLogin,
+	startAgyLogin,
 	startClaudeLogin,
 	startCodexBrowserLogin,
 	startCodexLogin,
 	waitForCodexApproval,
+	type AgyLogin,
 	type ClaudeLogin,
 	type CodexBrowserLogin,
 	type CodexDeviceCode,
@@ -27,7 +31,7 @@ import {
 	agentConnection,
 	agentConnectionState,
 	CLOUD_AGENT_LABELS,
-	CLOUD_CREDENTIAL_METHODS,
+	cloudCredentialMethods,
 	credentialTypeLabel,
 	isCloudAgent,
 	type AgentConnectionState,
@@ -76,6 +80,16 @@ function fieldLabel(method: CloudCredentialMethod): string {
 	if (method.credentialType === "oauth_token") return "Token";
 	return "API key";
 }
+
+/** Whose page each browser sign-in opens, as the page names it. */
+const SIGN_IN_PAGE: Readonly<Record<string, { account: string; site: string }>> = {
+	"claude-code": { account: "Claude", site: "claude.com" },
+	codex: { account: "ChatGPT", site: "auth.openai.com" },
+	agy: { account: "Google", site: "accounts.google.com" },
+};
+
+/** Claude and ChatGPT offer a code sign-in for a phone that can't catch the redirect; Google offers agy none. */
+const hasCodeSignIn = (agent: string) => agent === "claude-code" || agent === "codex";
 
 /** The saved credential's state, as the page's first row says it. */
 function describeState(state: AgentConnectionState | null): { value: string; tone: SettingsTone; note?: string } {
@@ -218,8 +232,9 @@ export default function CloudAgentScreen() {
 
 	const state = connectionsLoaded ? agentConnectionState(connections, agent) : null;
 	const how = credentialTypeLabel(agentConnection(connections, agent));
-	const methods = CLOUD_CREDENTIAL_METHODS[agent];
-	const provider = agent === "claude-code" ? "Claude" : "ChatGPT";
+	const methods = cloudCredentialMethods(agent);
+	const signInPage = SIGN_IN_PAGE[agent] ?? { account: label, site: label };
+	const provider = signInPage.account;
 
 	const save = async (credentialType: string, value: string) => {
 		const { providerConnection } = await client.putProviderConnection(agent, credentialType, value);
@@ -277,11 +292,13 @@ export default function CloudAgentScreen() {
 	const signInWithBrowser = (method: CloudCredentialMethod) => {
 		const mine = beginAttempt();
 		void run(async () => {
-			let session: BrowserSignIn<ClaudeLogin> | BrowserSignIn<CodexBrowserLogin>;
+			let session: BrowserSignIn<ClaudeLogin> | BrowserSignIn<CodexBrowserLogin> | BrowserSignIn<AgyLogin>;
 			try {
 				session = agent === "claude-code"
 					? await prepareBrowserSignIn<ClaudeLogin>(0, CLAUDE_LOOPBACK_PATH)
-					: await prepareBrowserSignIn<CodexBrowserLogin>(CODEX_LOOPBACK_PORT, CODEX_LOOPBACK_PATH);
+					: agent === "agy"
+						? await prepareBrowserSignIn<AgyLogin>(0, AGY_LOOPBACK_PATH)
+						: await prepareBrowserSignIn<CodexBrowserLogin>(CODEX_LOOPBACK_PORT, CODEX_LOOPBACK_PATH);
 			} catch (cause) {
 				if (!owns(mine)) return;
 				if (cause instanceof BrowserSignInUnavailable) { signInWithCode(method); return; }
@@ -289,6 +306,9 @@ export default function CloudAgentScreen() {
 			}
 			// Left or cancelled while the listener started: it stops, and nothing opens.
 			if (!owns(mine)) { session.cancel(); return; }
+			// Ends a code exchange still talking to the provider when the
+			// sign-in is cancelled or the page left (Google's for agy).
+			const exchange = new AbortController();
 			// Ending the attempt makes run() leave busy alone once its step
 			// settles, so cancelling clears it here, as cancelCodex does.
 			const cancel = () => {
@@ -296,6 +316,7 @@ export default function CloudAgentScreen() {
 					endAttempt();
 					setBusy(false);
 				}
+				exchange.abort();
 				session.cancel();
 			};
 			// Cancelled before the browser opened, or while the credential was
@@ -327,6 +348,14 @@ export default function CloudAgentScreen() {
 					const code = await (session as BrowserSignIn<ClaudeLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
 					setFlow({ kind: "browser", method, cancel, saving: true });
 					secretValue = await exchangeClaudeCode(login, code, loginDeps);
+				} else if (agent === "agy") {
+					const login = await startAgyLogin(loginDeps, agyLoopbackRedirect(session.port));
+					stillWanted();
+					const code = await (session as BrowserSignIn<AgyLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
+					setFlow({ kind: "browser", method, cancel, saving: true });
+					// The control plane exchanges the code with agy's client secret,
+					// which only it holds, as it does for the desktop.
+					secretValue = await client.exchangeAgyGoogleSignIn({ code, codeVerifier: login.verifier, redirectUri: login.redirectUri }, exchange.signal);
 				} else {
 					const login = await startCodexBrowserLogin(loginDeps);
 					stillWanted();
@@ -355,6 +384,15 @@ export default function CloudAgentScreen() {
 		setError(null);
 		setSecret("");
 		const mine = beginAttempt();
+		if (!hasCodeSignIn(agent)) {
+			// Reached from a browser sign-in whose listener couldn't start: that
+			// step's run() no longer owns the attempt, so busy is cleared here.
+			setFlow({ kind: "choose" });
+			setBusy(false);
+			haptics.error();
+			setError(`${provider} sign-in couldn't start on this phone. Try again.`);
+			return;
+		}
 		if (agent === "claude-code") {
 			void run(async () => {
 				const login = await startClaudeLogin(loginDeps);
@@ -520,8 +558,8 @@ export default function CloudAgentScreen() {
 			// Back without the redirect: the code sign-in first, the browser again second.
 			<SettingsForm testID="cloud-agent-form">
 				<SettingsSection title={`Finish signing in to ${provider}`}>
-					<SettingsButtonRow icon="enterCode" label="Use a code instead" onPress={useCode} testID="cloud-agent-use-code" />
-					<SettingsButtonRow icon="openExternal" label={`Open ${agent === "claude-code" ? "claude.com" : "auth.openai.com"} again`} onPress={reopen} testID="cloud-agent-reopen-browser" />
+					{hasCodeSignIn(agent) ? <SettingsButtonRow icon="enterCode" label="Use a code instead" onPress={useCode} testID="cloud-agent-use-code" /> : null}
+					<SettingsButtonRow icon="openExternal" label={`Open ${signInPage.site} again`} onPress={reopen} testID="cloud-agent-reopen-browser" />
 				</SettingsSection>
 				<SettingsSection>
 					<SettingsButtonRow icon="cancel" label="Cancel" onPress={() => { cancel(); backToChoose(); }} testID="cloud-agent-cancel" />
@@ -539,7 +577,7 @@ export default function CloudAgentScreen() {
 				</SettingsSection>
 				{saving ? null : (
 					<SettingsSection>
-						<SettingsButtonRow icon="enterCode" label="Use a code instead" onPress={useCode} testID="cloud-agent-use-code" />
+						{hasCodeSignIn(agent) ? <SettingsButtonRow icon="enterCode" label="Use a code instead" onPress={useCode} testID="cloud-agent-use-code" /> : null}
 						<SettingsButtonRow icon="cancel" label="Cancel" onPress={() => { cancel(); backToChoose(); }} testID="cloud-agent-cancel" />
 					</SettingsSection>
 				)}

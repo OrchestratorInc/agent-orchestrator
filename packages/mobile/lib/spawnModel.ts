@@ -185,27 +185,38 @@ export function defaultEffortModel(harness: string, models: readonly AgentModelI
 const CLAUDE_FAMILIES = ["fable", "opus", "sonnet", "haiku"];
 
 /**
- * The model a Claude family alias ("opus") runs, for its effort levels: the
- * family's newest model that takes effort. The alias carries no levels of its
- * own; the CLI resolves it to that model, and the server checks a level
- * against it (session_manager's newestClaudeFamilyModel).
+ * The model a Claude family alias ("opus", "haiku[1m]") stands for: the
+ * family's newest model, as the CLI resolves it, among those `accepts` keeps.
+ * The catalog comes alphabetical, so a family's oldest model is listed first.
+ * Undefined for a value that is no family alias.
  */
-export function claudeAliasModel(models: readonly AgentModelInfo[], alias: string): AgentModelInfo | undefined {
+export function newestClaudeFamilyModel<T extends { id: string; label: string }>(models: readonly T[], alias: string, accepts: (model: T) => boolean = () => true): T | undefined {
 	const family = alias.trim().toLowerCase().replace(/\[1m\]$/, "");
 	if (!CLAUDE_FAMILIES.includes(family)) return undefined;
-	let best: AgentModelInfo | undefined;
+	let best: T | undefined;
 	let bestVersion: number[] = [];
 	for (const model of models) {
-		if (!model.efforts?.length) continue;
+		// The alias's own row ("opus", labeled "Opus 5.5") is not a model of its own.
+		if (CLAUDE_FAMILIES.includes(model.id.toLowerCase().replace(/\[.*\]$/, "")) || !accepts(model)) continue;
 		const version = claudeFamilyVersion(model, family);
 		if (version && (!best || compareVersions(version, bestVersion) > 0)) [best, bestVersion] = [model, version];
 	}
 	return best;
 }
 
+/**
+ * The model a Claude family alias runs, for its effort levels: the family's
+ * newest model that takes effort. The alias carries no levels of its own; the
+ * server checks a level against that model (session_manager's
+ * newestClaudeFamilyModel).
+ */
+export function claudeAliasModel(models: readonly AgentModelInfo[], alias: string): AgentModelInfo | undefined {
+	return newestClaudeFamilyModel(models, alias, (model) => Boolean(model.efforts?.length));
+}
+
 // major.minor from a model's label or id, or undefined outside the family.
 // Snapshot dates run past two digits and are ignored.
-function claudeFamilyVersion(model: AgentModelInfo, family: string): number[] | undefined {
+function claudeFamilyVersion(model: { id: string; label: string }, family: string): number[] | undefined {
 	for (const text of [model.label, model.id]) {
 		const lower = text.toLowerCase().replace(/\(.*?\)|\[.*?\]/g, "");
 		if (!lower.includes(family)) continue;
