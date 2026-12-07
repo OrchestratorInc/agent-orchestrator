@@ -94,7 +94,9 @@ function admitMainSentryEvent(event: Sentry.ErrorEvent | null, sampled: boolean,
 	const alwaysSent = alwaysSentEvent(event);
 	if (!alwaysSent && !fullRate && !sampled) return null;
 	if (!budget(event.fingerprint ?? [])) return null;
-	return { ...event, tags: { ...event.tags, plan: currentPlan, sample_rate: alwaysSent || fullRate ? "1" : ERROR_SAMPLE_RATE } };
+	// Main sends renderer events too, and one desktop process runs both, so its
+	// platform and arch describe every event.
+	return { ...event, tags: { ...event.tags, plan: currentPlan, sample_rate: alwaysSent || fullRate ? "1" : ERROR_SAMPLE_RATE, "os.name": process.platform, arch: process.arch } };
 }
 
 const CAPTURE_KEYS = new Set(["consentGeneration", "kind", "level", "message", "tags", "exception"]);

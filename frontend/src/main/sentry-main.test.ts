@@ -189,6 +189,16 @@ describe("Electron main Sentry configuration", () => {
 		expect(JSON.stringify(event)).not.toMatch(/alice|private-repo|node:internal/);
 	});
 
+	it("tags main and renderer events with the OS name and CPU architecture", async () => {
+		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent | null;
+		transport.capture({ consentGeneration: "generation-1", kind: "exception", message: "", exception: { type: "TypeError", frames: [] } });
+		const renderer = beforeSend(sdk.captureEvent.mock.calls[0]?.[0] as ErrorEvent);
+		const main = beforeSend({ type: undefined, exception: { values: [{ type: "RangeError" }] } });
+		for (const event of [renderer, main]) expect(event?.tags).toMatchObject({ "os.name": process.platform, arch: process.arch });
+		expect([renderer?.tags?.surface, main?.tags?.surface]).toEqual(["renderer", "electron-main"]);
+	});
+
 	it("matches daemon Sentry environments for stable, nightly, and development versions", async () => {
 		vi.stubEnv("AO_TELEMETRY_APP_VERSION", undefined);
 		vi.stubEnv("AO_ELECTRON_SENTRY_DSN", undefined);
