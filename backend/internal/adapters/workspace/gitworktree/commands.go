@@ -68,6 +68,13 @@ func worktreePruneArgs(repo string) []string {
 	return []string{"-C", repo, "worktree", "prune"}
 }
 
+// submoduleDeinitArgs clears every submodule working tree before Destroy
+// renames or removes the worktree. -f is safe only after the worktree was
+// confirmed clean; Destroy never discards dirty work.
+func submoduleDeinitArgs(path string) []string {
+	return []string{"-C", path, "submodule", "deinit", "-f", "--all"}
+}
+
 // statusPorcelainArgs probes the worktree at path for uncommitted changes or
 // untracked files — the condition `git worktree remove` (without --force)
 // refuses on — so Destroy can classify a refusal as ports.ErrWorkspaceDirty.
