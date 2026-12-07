@@ -1,0 +1,24 @@
+$ curl -s http://127.0.0.1:3500/api/v1/approvals   # an app that sends no kinds (older desktop or phone)
+{"pending":[]}
+
+
+$ curl -s "http://127.0.0.1:3500/api/v1/approvals?kinds=credential-request"   # this PR's apps
+{
+ "pending": [
+  {
+   "id": "apr_f3aa321f4a483c375fab14f0",
+   "kind": "credential-request",
+   "sessionId": "ao-lab-proj3-1",
+   "site": "",
+   "url": "https://the-internet.herokuapp.com/login",
+   "pageTitle": "The Internet",
+   "action": "Sign in to https://the-internet.herokuapp.com",
+   "category": "credential",
+   "reason": "An agent needs to sign in and no login is saved for this site. Save one to Orchestrator's vault (the agent never sees it), or sign in yourself in the Browser panel.",
+   "origin": "https://the-internet.herokuapp.com",
+   "projectId": "ao-lab-proj3",
+   "createdAt": "2026-12-07T21:06:23.961731+05:30",
+   "expiresAt": "2026-12-07T21:07:53.961731+05:30"
+  }
+ ]
+}
