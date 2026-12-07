@@ -268,7 +268,9 @@ jobs:
           if-no-files-found: error
       # The conductor uploads these to the ao-electron Sentry project with
       # `sentry-cli sourcemaps upload`; debug IDs match them to the shipped
-      # bundles. This workflow holds no Sentry token.
+      # bundles. This workflow holds no Sentry token. .vite/build holds main and
+      # the three preloads (preload, annotate-preload, privacy-guide-preload);
+      # the renderer assets include the diff-parser worker.
       - name: Upload Sentry source maps
         uses: actions/upload-artifact@v4
         with:
