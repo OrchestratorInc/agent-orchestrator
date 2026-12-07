@@ -1,7 +1,7 @@
 // Package hostinstall installs a headless Orchestrator host package
-// (ao-host-<os>-<arch>.tar.gz) under ~/.ao/host: it verifies and unpacks the
-// package into a new release, switches ~/.ao/host/current to it, writes the
-// ao launcher, and removes releases nothing uses any more.
+// (ao-host-<os>-<arch>.tar.gz) under ~/.ao/host and keeps ~/.ao/install.json,
+// the record of which install owns the ao command: the desktop app when it is
+// installed, otherwise the host package.
 package hostinstall
 
 import (
@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,13 +18,25 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // LauncherMarker identifies a launcher an Orchestrator installer wrote.
 const LauncherMarker = "# Orchestrator CLI (written by install.sh; safe to delete)"
+
+// Owners of the ao command.
+const (
+	OwnerApp  = "app"
+	OwnerHost = "host"
+)
 
 const releaseTimeLayout = "20060102150405"
 
@@ -32,54 +45,117 @@ var (
 	required    = []string{"daemon/ao", "daemon/ao-chat-host", "daemon/ao-mcp", "acp-runtime/node/bin/node", "acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js", "tmux/bin/tmux"}
 )
 
-// Daemon is what is known about the running daemon before the install.
-type Daemon struct {
-	// Unknown means a daemon may be running from a release this install
-	// cannot name, so no release is removed.
-	Unknown   bool
-	Exe       string
-	StartedAt time.Time
+// Record is ~/.ao/install.json.
+type Record struct {
+	Owner     string   `json:"owner"`
+	AO        string   `json:"ao"`
+	Version   string   `json:"version"`
+	Launchers []string `json:"launchers,omitempty"`
 }
 
 // Options configure one install.
 type Options struct {
-	Home   string
-	BinDir string
-	Bundle string
-	SHA256 string
-	Daemon Daemon
-	Now    func() time.Time
-	Pid    int
-	Run    func(ctx context.Context, name string, args ...string) (string, error)
+	Home           string
+	BinDir         string
+	Bundle         string
+	SHA256         string
+	AllowDowngrade bool
+	// DaemonExe is the running daemon's executable, if a daemon runs.
+	DaemonExe string
+	Now       func() time.Time
+	Pid       int
+	Run       func(ctx context.Context, name string, args ...string) (string, error)
+	Mapped    func(ctx context.Context) ([]string, error)
 }
 
 // Result reports what an install did.
 type Result struct {
-	Version  string
-	Release  string
+	Version string
+	Release string
+	// AppAO is the app's ao when the app owns the ao command, in which case
+	// nothing was installed.
+	AppAO    string
 	Launcher string
 	// LauncherSkipped is the existing launcher path left unchanged because
 	// another program owns it.
 	LauncherSkipped string
-	// DaemonRelease is the older release the running daemon still uses.
-	DaemonRelease string
-	Removed       []string
-	PruneSkipped  bool
+	RestartDaemon   bool
+	Removed         []string
+	PruneSkipped    bool
 }
 
 // Root is the host install folder under home.
 func Root(home string) string { return filepath.Join(home, ".ao", "host") }
 
-// Install installs opts.Bundle and switches the host to it.
+// RecordPath is the install record under home.
+func RecordPath(home string) string { return filepath.Join(home, ".ao", "install.json") }
+
+// ReadRecord reads the install record; a missing record is the zero Record.
+func ReadRecord(home string) (Record, error) {
+	var rec Record
+	data, err := os.ReadFile(RecordPath(home))
+	if errors.Is(err, os.ErrNotExist) {
+		return rec, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &rec)
+	}
+	if err != nil {
+		return Record{}, fmt.Errorf("read %s: %w", RecordPath(home), err)
+	}
+	return rec, nil
+}
+
+func writeRecord(home string, rec Record) error {
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	file := RecordPath(home)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	tmp := fmt.Sprintf("%s.%d.tmp", file, os.Getpid())
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, file); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// Install installs opts.Bundle and switches the host to it, unless the app
+// owns the ao command: then it only points the launcher at the app's ao.
 func Install(ctx context.Context, opts Options) (Result, error) {
-	root := Root(opts.Home)
-	releases := filepath.Join(root, "releases")
-	currentLink := filepath.Join(root, "current")
 	if opts.SHA256 != "" {
 		if err := checkSHA256(opts.Bundle, opts.SHA256); err != nil {
 			return Result{}, err
 		}
 	}
+	rec, err := ReadRecord(opts.Home)
+	if err != nil {
+		return Result{}, err
+	}
+	root := Root(opts.Home)
+	if rec.Owner == OwnerApp && executable(rec.AO) {
+		result := Result{Version: rec.Version, AppAO: rec.AO}
+		launcher, written, err := writeLauncher(opts.BinDir, rec.AO, root)
+		if err != nil {
+			return Result{}, fmt.Errorf("write %s: %w", launcher, err)
+		}
+		if !written {
+			result.LauncherSkipped = launcher
+			return result, nil
+		}
+		result.Launcher = launcher
+		rec.Launchers = appendNew(rec.Launchers, launcher)
+		return result, writeRecord(opts.Home, rec)
+	}
+
+	releases := filepath.Join(root, "releases")
+	currentLink := filepath.Join(root, "current")
 	if info, err := os.Lstat(currentLink); err == nil && info.Mode()&os.ModeSymlink == 0 {
 		return Result{}, fmt.Errorf("refusing to replace %s: it is not a symlink", currentLink)
 	}
@@ -103,6 +179,9 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if !opts.AllowDowngrade && rec.Owner == OwnerHost && older(version, rec.Version) {
+		return Result{}, fmt.Errorf("ao %s is older than the installed ao %s; pass --allow-downgrade to install it anyway", version, rec.Version)
+	}
 
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -110,11 +189,6 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 	}
 	previousText, _ := os.Readlink(currentLink)
 	previous := releaseOf(root, realRoot, previousText)
-	names, err := releaseNames(releases)
-	if err != nil {
-		return Result{}, err
-	}
-	running, known := daemonRelease(root, realRoot, names, opts.Daemon)
 
 	name := opts.Now().Format(releaseTimeLayout) + fmt.Sprintf("-%d", opts.Pid)
 	release := filepath.Join(releases, name)
@@ -126,44 +200,168 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 		_ = os.RemoveAll(release)
 		return Result{}, err
 	}
+	ao := filepath.Join(currentLink, "resources", "daemon", "ao")
 	result := Result{Version: version, Release: release}
+	launcher, written, err := writeLauncher(opts.BinDir, ao, root)
+	if err != nil {
+		restoreErr := restoreLink(currentLink, previousText)
+		if restoreErr == nil {
+			_ = os.RemoveAll(release)
+		}
+		return Result{}, errors.Join(fmt.Errorf("write %s: %w", launcher, err), restoreErr)
+	}
+	launchers := rec.Launchers
+	if written {
+		result.Launcher = launcher
+		launchers = appendNew(launchers, launcher)
+	} else {
+		result.LauncherSkipped = launcher
+	}
+	if err := writeRecord(opts.Home, Record{Owner: OwnerHost, AO: ao, Version: version, Launchers: launchers}); err != nil {
+		return Result{}, err
+	}
+	result.RestartDaemon = opts.DaemonExe != "" && (within(root, opts.DaemonExe) || within(realRoot, opts.DaemonExe))
+	result.Removed, err = prune(ctx, opts.Home, map[string]bool{name: true, previous: true}, name, opts.Mapped)
+	result.PruneSkipped = err != nil
+	return result, nil
+}
 
-	if opts.BinDir != "" {
-		launcher, written, err := writeLauncher(opts.BinDir, filepath.Join(currentLink, "resources", "daemon", "ao"))
+// Adopt records the app's ao (exe, version) as the owner of the ao command:
+// it points every existing launcher an Orchestrator installer wrote at exe and
+// removes the host releases no live process, service or launcher uses.
+func Adopt(ctx context.Context, home, exe, version string, mapped func(context.Context) ([]string, error)) (Result, error) {
+	rec, err := ReadRecord(home)
+	if err != nil {
+		return Result{}, err
+	}
+	root := Root(home)
+	releases := filepath.Join(root, "releases")
+	_, statErr := os.Stat(releases)
+	hostInstalled := statErr == nil
+	if rec.Owner == OwnerApp && rec.AO == exe && rec.Version == version && !hostInstalled {
+		return Result{}, nil
+	}
+	var launchers []string
+	var errs []error
+	for _, launcher := range appendNew(rec.Launchers, filepath.Join(home, ".local", "bin", "ao")) {
+		if _, err := os.Lstat(launcher); err != nil || !ownedLauncher(launcher, exe, root) {
+			continue
+		}
+		launchers = append(launchers, launcher)
+		if err := replaceLauncher(launcher, exe); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := writeRecord(home, Record{Owner: OwnerApp, AO: exe, Version: version, Launchers: launchers}); err != nil {
+		return Result{}, err
+	}
+	result := Result{Version: version, AppAO: exe}
+	if hostInstalled {
+		result.Removed, err = prune(ctx, home, map[string]bool{}, "", mapped)
+		result.PruneSkipped = err != nil
+		errs = append(errs, err)
+		currentLink := filepath.Join(root, "current")
+		if _, err := os.Stat(currentLink); errors.Is(err, os.ErrNotExist) {
+			_ = os.Remove(currentLink)
+		}
+		_ = os.Remove(releases)
+	}
+	return result, errors.Join(errs...)
+}
+
+func executable(file string) bool {
+	info, err := os.Stat(file)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+}
+
+func older(version, than string) bool {
+	version, than = "v"+strings.TrimPrefix(version, "v"), "v"+strings.TrimPrefix(than, "v")
+	return semver.IsValid(version) && semver.IsValid(than) && semver.Compare(version, than) < 0
+}
+
+func appendNew(list []string, item string) []string {
+	if slices.Contains(list, item) {
+		return list
+	}
+	return append(slices.Clone(list), item)
+}
+
+// Mapped lists the executable files this user's live processes run from.
+func Mapped(ctx context.Context) ([]string, error) {
+	switch runtime.GOOS {
+	case "linux":
+		dirs, err := os.ReadDir("/proc")
 		if err != nil {
-			restoreErr := restoreLink(currentLink, previousText)
-			if restoreErr == nil {
-				_ = os.RemoveAll(release)
+			return nil, err
+		}
+		var files []string
+		for _, dir := range dirs {
+			if exe, err := os.Readlink(filepath.Join("/proc", dir.Name(), "exe")); err == nil {
+				files = append(files, exe)
 			}
-			return Result{}, errors.Join(fmt.Errorf("write %s: %w", launcher, err), restoreErr)
 		}
-		if written {
-			result.Launcher = launcher
-		} else {
-			result.LauncherSkipped = launcher
+		return files, nil
+	case "darwin":
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		out, err := process.CommandContext(ctx, "/usr/sbin/lsof", "-w", "-a", "-u", strconv.Itoa(os.Getuid()), "-d", "txt", "-Fn").Output()
+		if err != nil {
+			return nil, fmt.Errorf("list running programs: %w", err)
 		}
+		var files []string
+		for _, line := range strings.Split(string(out), "\n") {
+			if file, ok := strings.CutPrefix(line, "n"); ok {
+				files = append(files, file)
+			}
+		}
+		return files, nil
 	}
+	return nil, errors.ErrUnsupported
+}
 
-	if running != "" && running != name {
-		result.DaemonRelease = filepath.Join(releases, running)
+func prune(ctx context.Context, home string, keep map[string]bool, newest string, mapped func(context.Context) ([]string, error)) ([]string, error) {
+	root := Root(home)
+	releases := filepath.Join(root, "releases")
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
 	}
-	if !known {
-		result.PruneSkipped = true
-		return result, nil
+	names, err := releaseNames(releases)
+	if err != nil {
+		return nil, err
 	}
-	keep := map[string]bool{name: true, previous: true, running: true}
-	for _, pinned := range serviceReleases(opts.Home, names) {
+	files, err := mapped(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := ReadRecord(home)
+	if err != nil {
+		return nil, err
+	}
+	for _, launcher := range rec.Launchers {
+		if target := launcherTarget(launcher); target != "" {
+			if resolved, err := filepath.EvalSymlinks(target); err == nil {
+				files = append(files, resolved)
+			}
+		}
+	}
+	for _, file := range files {
+		keep[releaseOf(root, realRoot, file)] = true
+	}
+	current, _ := filepath.EvalSymlinks(filepath.Join(root, "current"))
+	for _, pinned := range serviceReleases(home, root, names, releaseOf(root, realRoot, current)) {
 		keep[pinned] = true
 	}
+	var removed []string
 	for _, old := range names {
-		if keep[old] || old > name {
+		if keep[old] || newest != "" && old > newest {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(releases, old)); err == nil {
-			result.Removed = append(result.Removed, filepath.Join(releases, old))
+			removed = append(removed, filepath.Join(releases, old))
 		}
 	}
-	return result, nil
+	return removed, nil
 }
 
 func checkSHA256(file, want string) error {
@@ -360,35 +558,7 @@ func within(base, p string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func daemonRelease(root, realRoot string, names []string, d Daemon) (string, bool) {
-	if d.Unknown {
-		return "", false
-	}
-	if d.Exe == "" {
-		return "", true
-	}
-	if name := releaseOf(root, realRoot, d.Exe); name != "" {
-		return name, true
-	}
-	resolved, err := filepath.EvalSymlinks(d.Exe)
-	inHost := within(root, d.Exe) || within(realRoot, d.Exe)
-	if err != nil {
-		return "", !inHost
-	}
-	if !inHost && releaseOf(root, realRoot, resolved) == "" {
-		return "", true
-	}
-	started := d.StartedAt.Local().Format(releaseTimeLayout)
-	current := ""
-	for _, name := range names {
-		if name[:len(releaseTimeLayout)] <= started {
-			current = name
-		}
-	}
-	return current, current != ""
-}
-
-func serviceReleases(home string, names []string) []string {
+func serviceReleases(home, root string, names []string, current string) []string {
 	config := os.Getenv("XDG_CONFIG_HOME")
 	if config == "" {
 		config = filepath.Join(home, ".config")
@@ -412,6 +582,9 @@ func serviceReleases(home string, names []string) []string {
 			if strings.Contains(string(data), "/releases/"+name+"/") {
 				pinned = append(pinned, name)
 			}
+		}
+		if strings.Contains(string(data), filepath.Join(root, "current")+"/") {
+			pinned = append(pinned, current)
 		}
 	}
 	return pinned
@@ -442,30 +615,34 @@ func launcherScript(target string) string {
 	return "#!/bin/sh\n" + LauncherMarker + "\nexec " + quoted + " \"$@\"\n"
 }
 
-func writeLauncher(binDir, target string) (string, bool, error) {
+func writeLauncher(binDir, target, root string) (string, bool, error) {
 	launcher := filepath.Join(binDir, "ao")
-	if !ownedLauncher(launcher, target) {
+	if !ownedLauncher(launcher, target, root) {
 		return launcher, false, nil
 	}
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return launcher, false, err
 	}
-	tmp := filepath.Join(binDir, fmt.Sprintf(".ao.%d", os.Getpid()))
+	return launcher, true, replaceLauncher(launcher, target)
+}
+
+func replaceLauncher(launcher, target string) error {
+	tmp := filepath.Join(filepath.Dir(launcher), fmt.Sprintf(".ao.%d", os.Getpid()))
 	if err := os.WriteFile(tmp, []byte(launcherScript(target)), 0o755); err != nil {
-		return launcher, false, err
+		return err
 	}
 	if err := os.Chmod(tmp, 0o755); err != nil {
 		_ = os.Remove(tmp)
-		return launcher, false, err
+		return err
 	}
 	if err := os.Rename(tmp, launcher); err != nil {
 		_ = os.Remove(tmp)
-		return launcher, false, err
+		return err
 	}
-	return launcher, true, nil
+	return nil
 }
 
-func ownedLauncher(launcher, target string) bool {
+func ownedLauncher(launcher, target, root string) bool {
 	info, err := os.Lstat(launcher)
 	if errors.Is(err, os.ErrNotExist) {
 		return true
@@ -474,12 +651,33 @@ func ownedLauncher(launcher, target string) bool {
 		return false
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		existing, err := os.Readlink(launcher)
-		return err == nil && existing == target
+		existing := launcherTarget(launcher)
+		return existing == target || existing != "" && within(root, existing)
 	}
 	if !info.Mode().IsRegular() || info.Size() > 4096 {
 		return false
 	}
 	data, err := os.ReadFile(launcher)
 	return err == nil && slices.Contains(strings.Split(string(data), "\n"), LauncherMarker)
+}
+
+func launcherTarget(launcher string) string {
+	if target, err := os.Readlink(launcher); err == nil {
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(launcher), target)
+		}
+		return target
+	}
+	data, err := os.ReadFile(launcher)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if quoted, ok := strings.CutPrefix(line, "exec '"); ok {
+			if quoted, ok = strings.CutSuffix(quoted, `' "$@"`); ok {
+				return strings.ReplaceAll(quoted, `'\''`, "'")
+			}
+		}
+	}
+	return ""
 }

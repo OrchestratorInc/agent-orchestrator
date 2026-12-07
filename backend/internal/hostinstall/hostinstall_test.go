@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -73,6 +74,7 @@ func options(t *testing.T, home, file string, now time.Time) Options {
 			}
 			return "ok", nil
 		},
+		Mapped: func(context.Context) ([]string, error) { return nil, nil },
 	}
 }
 
@@ -282,34 +284,25 @@ func TestInstallRefusesNonLinkCurrent(t *testing.T) {
 func TestInstallPrunesOnlyUnusedReleases(t *testing.T) {
 	names := []string{"20261201000000-1", "20261202000000-1", "20261203000000-1", "20261204000000-1", "20261205000000-1"}
 	for name, tc := range map[string]struct {
-		daemon func(home string) Daemon
+		mapped func(home string) ([]string, error)
 		keep   []string
 	}{
-		"no daemon": {
-			daemon: func(string) Daemon { return Daemon{} },
+		"nothing runs from a release": {
+			mapped: func(string) ([]string, error) { return []string{"/usr/bin/login"}, nil },
 			keep:   []string{names[4]},
 		},
-		"daemon names its release": {
-			daemon: func(home string) Daemon {
-				return Daemon{Exe: filepath.Join(Root(home), "releases", names[1], "resources", "daemon", "ao")}
+		"processes run from older releases": {
+			mapped: func(home string) ([]string, error) {
+				real, err := filepath.EvalSymlinks(Root(home))
+				return []string{
+					filepath.Join(Root(home), "releases", names[1], "resources", "acp-runtime", "node", "bin", "node"),
+					filepath.Join(real, "releases", names[2], "resources", "tmux", "bin", "tmux"),
+				}, err
 			},
-			keep: []string{names[1], names[4]},
+			keep: []string{names[1], names[2], names[4]},
 		},
-		"daemon through current started before two installs": {
-			daemon: func(home string) Daemon {
-				return Daemon{
-					Exe:       filepath.Join(Root(home), "current", "resources", "daemon", "ao"),
-					StartedAt: time.Date(2026, 12, 2, 12, 0, 0, 0, time.Local),
-				}
-			},
-			keep: []string{names[1], names[4]},
-		},
-		"daemon from another install": {
-			daemon: func(string) Daemon { return Daemon{Exe: "/Applications/Orchestrator.app/Contents/Resources/daemon/ao"} },
-			keep:   []string{names[4]},
-		},
-		"unknown daemon": {
-			daemon: func(string) Daemon { return Daemon{Unknown: true} },
+		"the scan fails": {
+			mapped: func(string) ([]string, error) { return nil, errors.New("no lsof") },
 			keep:   names,
 		},
 	} {
@@ -322,7 +315,7 @@ func TestInstallPrunesOnlyUnusedReleases(t *testing.T) {
 				t.Fatal(err)
 			}
 			opts := options(t, home, bundle(t), installTime)
-			opts.Daemon = tc.daemon(home)
+			opts.Mapped = func(context.Context) ([]string, error) { return tc.mapped(home) }
 			res, err := Install(context.Background(), opts)
 			if err != nil {
 				t.Fatal(err)
@@ -331,10 +324,188 @@ func TestInstallPrunesOnlyUnusedReleases(t *testing.T) {
 			if got := remaining(t, home); !slices.Equal(got, want) {
 				t.Fatalf("releases = %v, want %v", got, want)
 			}
-			if res.PruneSkipped != opts.Daemon.Unknown {
+			if res.PruneSkipped != (name == "the scan fails") {
 				t.Fatalf("PruneSkipped = %v", res.PruneSkipped)
 			}
 		})
+	}
+}
+
+func TestInstallRecordsOwnerAndRefusesDowngrade(t *testing.T) {
+	home := t.TempDir()
+	opts := options(t, home, bundle(t), installTime)
+	opts.DaemonExe = filepath.Join(Root(home), "current", "resources", "daemon", "ao")
+	res, err := Install(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := ReadRecord(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Record{Owner: OwnerHost, AO: filepath.Join(Root(home), "current", "resources", "daemon", "ao"), Version: "1.2.3", Launchers: []string{res.Launcher}}
+	if rec.Owner != want.Owner || rec.AO != want.AO || rec.Version != want.Version || !slices.Equal(rec.Launchers, want.Launchers) || !res.RestartDaemon {
+		t.Fatalf("record = %+v, result = %+v", rec, res)
+	}
+
+	opts.Now = func() time.Time { return installTime.Add(time.Minute) }
+	opts.Run = func(_ context.Context, name string, _ ...string) (string, error) {
+		if strings.HasSuffix(name, "/daemon/ao") {
+			return "1.2.3-nightly.1", nil
+		}
+		return "ok", nil
+	}
+	if _, err := Install(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "older") {
+		t.Fatalf("err = %v", err)
+	}
+	if names := remaining(t, home); len(names) != 1 {
+		t.Fatalf("a refused downgrade left releases %v", names)
+	}
+	opts.AllowDowngrade = true
+	if _, err := Install(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func appAO(t *testing.T) string {
+	t.Helper()
+	ao := filepath.Join(t.TempDir(), "Orchestrator.app", "Contents", "Resources", "daemon", "ao")
+	if err := os.MkdirAll(filepath.Dir(ao), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ao, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return ao
+}
+
+func TestInstallPointsLauncherAtAppWhenAppOwnsAO(t *testing.T) {
+	home := t.TempDir()
+	ao := appAO(t)
+	if _, err := Adopt(context.Background(), home, ao, "2.0.0", nil); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Install(context.Background(), options(t, home, bundle(t), installTime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.AppAO != ao || res.Version != "2.0.0" || res.Release != "" {
+		t.Fatalf("result = %+v", res)
+	}
+	if _, err := os.Stat(Root(home)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("installed a second copy next to the app")
+	}
+	if script, _ := os.ReadFile(res.Launcher); string(script) != launcherScript(ao) {
+		t.Fatalf("launcher = %q", script)
+	}
+	if rec, _ := ReadRecord(home); rec.Owner != OwnerApp || !slices.Equal(rec.Launchers, []string{res.Launcher}) {
+		t.Fatalf("record = %+v", rec)
+	}
+}
+
+func TestAdoptRepointsOwnLaunchersAndRetiresHost(t *testing.T) {
+	home := t.TempDir()
+	opts := options(t, home, bundle(t), installTime)
+	first, err := Install(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts.Now = func() time.Time { return installTime.Add(time.Minute) }
+	if _, err := Install(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	foreign := filepath.Join(home, "bin", "ao")
+	if err := os.MkdirAll(filepath.Dir(foreign), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(foreign, []byte("#!/bin/sh\necho mine\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := ReadRecord(home)
+	rec.Launchers = append(rec.Launchers, foreign)
+	if err := writeRecord(home, rec); err != nil {
+		t.Fatal(err)
+	}
+
+	ao := appAO(t)
+	live := filepath.Join(first.Release, "resources", "daemon", "ao-chat-host")
+	res, err := Adopt(context.Background(), home, ao, "2.0.0", func(context.Context) ([]string, error) { return []string{live}, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(opts.BinDir, "ao")
+	if script, _ := os.ReadFile(launcher); string(script) != launcherScript(ao) {
+		t.Fatalf("launcher = %q", script)
+	}
+	if data, _ := os.ReadFile(foreign); string(data) != "#!/bin/sh\necho mine\n" {
+		t.Fatalf("foreign launcher changed: %q", data)
+	}
+	if got := remaining(t, home); !slices.Equal(got, []string{filepath.Base(first.Release)}) || len(res.Removed) != 1 {
+		t.Fatalf("releases = %v, removed = %v", got, res.Removed)
+	}
+	if _, err := os.Lstat(filepath.Join(Root(home), "current")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("current still points at a removed release")
+	}
+	if rec, _ := ReadRecord(home); rec.Owner != OwnerApp || rec.AO != ao || !slices.Equal(rec.Launchers, []string{launcher}) {
+		t.Fatalf("record = %+v", rec)
+	}
+}
+
+func TestAdoptKeepsReleasesAServiceOrLauncherUses(t *testing.T) {
+	home := t.TempDir()
+	opts := options(t, home, bundle(t), installTime)
+	if _, err := Install(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	plist := filepath.Join(home, "Library", "LaunchAgents", "dev.aoagents.self-hosted.plist")
+	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(plist, []byte("<string>"+filepath.Join(Root(home), "current", "resources", "daemon", "ao")+"</string>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Adopt(context.Background(), home, appAO(t), "2.0.0", func(context.Context) ([]string, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := remaining(t, home); len(got) != 1 {
+		t.Fatalf("removed the release a service runs: %v", got)
+	}
+}
+
+func TestAdoptWritesNoLauncherForAppOnlyUsers(t *testing.T) {
+	home := t.TempDir()
+	ao := appAO(t)
+	mapped := func(context.Context) ([]string, error) { t.Fatal("scanned without a host install"); return nil, nil }
+	for range 2 {
+		if _, err := Adopt(context.Background(), home, ao, "2.0.0", mapped); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".local", "bin", "ao")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("wrote a launcher for an app-only user")
+	}
+	if rec, _ := ReadRecord(home); rec.Owner != OwnerApp || rec.AO != ao || rec.Version != "2.0.0" {
+		t.Fatalf("record = %+v", rec)
+	}
+}
+
+func TestMappedListsThisProcess(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("no process scan on " + runtime.GOOS)
+	}
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := Mapped(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(files, exe) {
+		t.Fatalf("scan of %d files misses %s", len(files), exe)
 	}
 }
 
