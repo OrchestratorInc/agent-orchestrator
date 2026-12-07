@@ -110,7 +110,8 @@ func TestDestroyDiscardStillRefusesDirtyWorktree(t *testing.T) {
 
 // Submodule content must be checked at the moved location. The rename breaks
 // each submodule's relative core.worktree, so the probe reads it through the
-// captured gitdir and still sees a write that landed after the clean pre-check.
+// submodule's own gitdir and still sees a write that landed after the clean
+// pre-check.
 func TestDiscardRefusesWhenSubmoduleContentChangesAfterThePreCheck(t *testing.T) {
 	root := t.TempDir()
 	repo := t.TempDir()
@@ -122,18 +123,24 @@ func TestDiscardRefusesWhenSubmoduleContentChangesAfterThePreCheck(t *testing.T)
 	if err := os.MkdirAll(path, 0o750); err != nil {
 		t.Fatalf("mkdir worktree: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(path, ".gitmodules"), []byte("[submodule \"sm\"]\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(path, ".gitmodules"), []byte("[submodule \"sm\"]\n\tpath = sm\n"), 0o600); err != nil {
 		t.Fatalf("seed .gitmodules: %v", err)
 	}
-
 	const gitdir = "/repo/.git/worktrees/sess/modules/sm"
+	if err := os.MkdirAll(filepath.Join(path, "sm"), 0o750); err != nil {
+		t.Fatalf("mkdir submodule: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "sm", ".git"), []byte("gitdir: "+gitdir+"\n"), 0o600); err != nil {
+		t.Fatalf("seed submodule .git: %v", err)
+	}
+
 	ws.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		joined := strings.Join(args, " ")
 		switch {
 		case strings.Contains(joined, "worktree list --porcelain"):
 			return []byte("worktree " + path + "\nbranch refs/heads/feature/one\n"), nil
-		case strings.Contains(joined, "submodule foreach"):
-			return []byte("sm\x00sm\x00" + gitdir + "\x00"), nil
+		case strings.Contains(joined, "config --file"):
+			return []byte("submodule.sm.path\nsm\x00"), nil
 		case strings.Contains(joined, "--git-dir "+gitdir):
 			switch {
 			case strings.Contains(joined, "rev-parse HEAD"):
