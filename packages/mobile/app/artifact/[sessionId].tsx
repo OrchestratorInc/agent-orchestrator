@@ -38,6 +38,7 @@ import { MermaidDiagram } from "../../lib/MermaidDiagram";
 import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
+import { ToastHost } from "../../lib/Toast";
 import { useGlassBarInset } from "../../lib/useHeaderOverlap";
 import { toolbarIcon } from "../../lib/toolbarIcon";
 import { font, fontScaleCap, iconSize, radius, space, type } from "../../lib/tokens";
@@ -83,6 +84,7 @@ export default function ArtifactViewerScreen() {
 
 function ArtifactViewerContent() {
 	const glassInset = useGlassBarInset();
+	const insets = useSafeAreaInsets();
 	// `ask` opens a comment on the whole file, from the gallery's Ask the agent.
 	const { sessionId: rawId, path: rawPath, hostId: routeHostId, ask: askParam } = useLocalSearchParams<{ sessionId: string; path?: string; hostId?: string; ask?: string }>();
 	const sessionId = String(rawId ?? "");
@@ -126,7 +128,7 @@ function ArtifactViewerContent() {
 	const pageIndex = artifact && pages ? pages.indexOf(artifact) : -1;
 	const pageCount = pages?.length ?? 0;
 	const leave = useCallback(() => backOr(router), [router]);
-	const { openMenu, menu } = useArtifactActions(sessionId, backend, leave);
+	const { openMenu, menu, toast } = useArtifactActions(sessionId, backend, leave);
 	const openHistory = useCallback((target: SessionArtifact) => {
 		router.push({ pathname: "/sheets/artifact-history", params: { sessionId, path: target.path, name: target.name, hostId: routeHostId } });
 	}, [routeHostId, router, sessionId]);
@@ -300,6 +302,7 @@ function ArtifactViewerContent() {
 				<ReviewButton count={review.comments.length} bottomOffset={filmstrip ? STRIP_HEIGHT + space.sm : 0} onPress={openReview} />
 			)}
 			{menu}
+			<ToastHost toast={toast} bottomOffset={filmstrip ? insets.bottom + STRIP_HEIGHT + space.sm : undefined} />
 		</View>
 	);
 }
