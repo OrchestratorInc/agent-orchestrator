@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -278,26 +279,67 @@ func hookAgentSessionIDForHarness(agent string, payload []byte) string {
 		id, _ := activitydispatch.AgentSessionID(agent, payload)
 		return id
 	}
-	if domain.AgentHarness(agent) == domain.HarnessDroid && droidTaskChildHook(payload) {
-		// A Task subagent's SessionStart runs in the child's own native session
-		// and names the parent in calling_session_id. Resuming the AO session
-		// must reopen the root conversation, so the child's ID is never saved.
-		return ""
-	}
 	if activitydispatch.SupportsHarness(domain.AgentHarness(agent)) {
 		return hookAgentSessionID(payload)
 	}
 	return ""
 }
 
-// droidTaskChildHook reports whether a Droid hook payload comes from a Task
-// subagent's session: Droid sets calling_session_id to the parent's ID there.
-func droidTaskChildHook(payload []byte) bool {
+// isDroidTaskChildEvent reports whether a Droid hook ran in a Task subagent's
+// own session, whose events must not move the AO session's resume target or
+// activity (a child's Stop is not the root going idle, nor its SessionEnd the
+// root exiting). Only the child's SessionStart names its parent, in
+// calling_session_id, so that start records the child's session_id under the
+// AO session; later hooks carrying a recorded ID are dropped too. Without
+// AO_DATA_DIR only the start itself can be recognized.
+func isDroidTaskChildEvent(agent, aoSessionID string, payload []byte) bool {
+	if domain.AgentHarness(agent) != domain.HarnessDroid {
+		return false
+	}
 	var p struct {
+		SessionID        string `json:"session_id"`
 		CallingSessionID string `json:"calling_session_id"`
 	}
 	_ = json.Unmarshal(normalizeHookPayload(payload), &p)
-	return strings.TrimSpace(p.CallingSessionID) != ""
+	childID := strings.TrimSpace(p.SessionID)
+	if strings.TrimSpace(p.CallingSessionID) != "" {
+		if childID != "" {
+			recordDroidTaskChild(aoSessionID, childID)
+		}
+		return true
+	}
+	return childID != "" && droidTaskChildRecorded(aoSessionID, childID)
+}
+
+// droidTaskChildMarker is the marker file for one Task child of an AO session,
+// named by a digest so any native ID is a safe file name.
+func droidTaskChildMarker(aoSessionID, childID string) string {
+	dataDir := strings.TrimSpace(os.Getenv("AO_DATA_DIR"))
+	if dataDir == "" || !sessionIDPattern.MatchString(aoSessionID) {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(childID))
+	return filepath.Join(dataDir, "hooks", aoSessionID, "droid-task-children", hex.EncodeToString(sum[:16]))
+}
+
+func recordDroidTaskChild(aoSessionID, childID string) {
+	path := droidTaskChildMarker(aoSessionID, childID)
+	if path == "" || os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // path is rooted in AO's own data dir
+	if err == nil {
+		_ = f.Close()
+	}
+}
+
+func droidTaskChildRecorded(aoSessionID, childID string) bool {
+	path := droidTaskChildMarker(aoSessionID, childID)
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // hookAgentSessionID extracts the native resume handle shared by Agy, Copilot,
@@ -979,6 +1021,9 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 		return c.runCursorPermissionHook(ctx, agent, event, sessionID, payload)
 	}
 
+	if isDroidTaskChildEvent(agent, sessionID, payload) {
+		return nil
+	}
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)
 	if agent == string(domain.HarnessAgy) && event == "stop" && !hasActivity {
 		return nil
@@ -1241,6 +1286,9 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 		if err := json.NewEncoder(c.deps.Out).Encode(out); err != nil {
 			c.reportHookFailure(agent, event, reviewSessionID, fmt.Errorf("write permission response: %w", err))
 		}
+		return nil
+	}
+	if isDroidTaskChildEvent(agent, reviewSessionID, payload) {
 		return nil
 	}
 	state, hasActivity := activitydispatch.Derive(agent, event, payload)

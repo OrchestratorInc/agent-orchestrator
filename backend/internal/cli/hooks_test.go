@@ -3376,45 +3376,71 @@ func TestClaudeHookAnswersComputerUsePermissionRefusal(t *testing.T) {
 	}
 }
 
-func TestHooksDroidTaskChildStartKeepsRootResumeID(t *testing.T) {
+func TestHooksDroidTaskChildEventsKeepRootResumeIDAndActivity(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "ao-7")
 	cfg := setConfigEnv(t)
 	srv, capture := activityServer(t, http.StatusOK, `{"ok":true}`)
 	writeRunFileFor(t, cfg, srv)
-	run := func(payload string) setActivityAPIRequest {
+	// run reports whether the hook posted, and what.
+	run := func(event, payload string) (setActivityAPIRequest, bool) {
 		t.Helper()
 		capture.body = ""
-		if _, _, err := executeCLI(t, Deps{In: strings.NewReader(payload), ProcessAlive: func(int) bool { return true }}, "hooks", "droid", "session-start"); err != nil {
+		hits := capture.hits
+		if _, _, err := executeCLI(t, Deps{In: strings.NewReader(payload), ProcessAlive: func(int) bool { return true }}, "hooks", "droid", event); err != nil {
 			t.Fatal(err)
 		}
-		var req setActivityAPIRequest
-		if capture.body != "" {
-			if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
-				t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
-			}
+		if capture.hits == hits {
+			return setActivityAPIRequest{}, false
 		}
-		return req
+		var req setActivityAPIRequest
+		if err := json.Unmarshal([]byte(capture.body), &req); err != nil {
+			t.Fatalf("decode body: %v\nbody=%s", err, capture.body)
+		}
+		return req, true
 	}
 
-	if got := run(`{"session_id":"droid-root","hook_event_name":"SessionStart","source":"startup"}`).AgentSessionID; got != "droid-root" {
-		t.Fatalf("root start reported native ID %q, want droid-root", got)
+	if req, _ := run("session-start", `{"session_id":"droid-root","hook_event_name":"SessionStart","source":"startup"}`); req.AgentSessionID != "droid-root" {
+		t.Fatalf("root start reported native ID %q, want droid-root", req.AgentSessionID)
 	}
-	// The Task child's own start must not replace the root's resume target.
-	if got := run(`{"session_id":"droid-child","calling_session_id":"droid-root","hook_event_name":"SessionStart","source":"startup"}`).AgentSessionID; got != "" {
-		t.Fatalf("Task child start reported native ID %q, want none", got)
+	// The Task child's start names its parent; nothing about it is reported.
+	if req, posted := run("session-start", `{"session_id":"droid-child","calling_session_id":"droid-root","hook_event_name":"SessionStart","source":"startup"}`); posted {
+		t.Fatalf("Task child start posted %+v, want nothing", req)
+	}
+	// Its later hooks carry no parent field, only the child's own ID.
+	for _, child := range []struct{ event, payload string }{
+		{"stop", `{"session_id":"droid-child","hook_event_name":"Stop"}`},
+		{"notification", `{"session_id":"droid-child","hook_event_name":"Notification","message":"needs input"}`},
+		{"session-end", `{"session_id":"droid-child","hook_event_name":"SessionEnd","reason":"other"}`},
+	} {
+		if req, posted := run(child.event, child.payload); posted {
+			t.Fatalf("Task child %s posted %+v, want nothing", child.event, req)
+		}
+	}
+	// The root's own events still report, with the root's ID.
+	if req, posted := run("stop", `{"session_id":"droid-root","hook_event_name":"Stop"}`); !posted || req.AgentSessionID != "droid-root" || req.State != "idle" {
+		t.Fatalf("root stop = %+v posted=%v, want idle with droid-root", req, posted)
 	}
 	// A real root restart (no parent link) still replaces the ID.
-	if got := run(`{"session_id":"droid-root-2","hook_event_name":"SessionStart","source":"startup"}`).AgentSessionID; got != "droid-root-2" {
-		t.Fatalf("root restart reported native ID %q, want droid-root-2", got)
+	if req, _ := run("session-start", `{"session_id":"droid-root-2","hook_event_name":"SessionStart","source":"startup"}`); req.AgentSessionID != "droid-root-2" {
+		t.Fatalf("root restart reported native ID %q, want droid-root-2", req.AgentSessionID)
 	}
 }
 
-func TestHookAgentSessionIDForHarnessOnlyDroidHonorsCallingSession(t *testing.T) {
-	payload := []byte(`{"session_id":"child","calling_session_id":"parent"}`)
-	if got := hookAgentSessionIDForHarness("droid", payload); got != "" {
-		t.Fatalf("droid child ID = %q, want none", got)
+func TestDroidTaskChildRecordIsScopedToItsAOSession(t *testing.T) {
+	t.Setenv("AO_DATA_DIR", t.TempDir())
+	if !isDroidTaskChildEvent("droid", "ao-7", []byte(`{"session_id":"child","calling_session_id":"root"}`)) {
+		t.Fatal("child start not recognized")
 	}
-	if got := hookAgentSessionIDForHarness("droid", []byte(`{"session_id":"root","calling_session_id":"  "}`)); got != "root" {
-		t.Fatalf("droid root with blank parent = %q, want root", got)
+	if !isDroidTaskChildEvent("droid", "ao-7", []byte(`{"session_id":"child"}`)) {
+		t.Fatal("recorded child's later event not recognized")
+	}
+	if isDroidTaskChildEvent("droid", "ao-8", []byte(`{"session_id":"child"}`)) {
+		t.Fatal("another AO session inherited the child record")
+	}
+	if isDroidTaskChildEvent("droid", "ao-7", []byte(`{"session_id":"root","calling_session_id":"  "}`)) {
+		t.Fatal("blank parent field treated as a child")
+	}
+	if isDroidTaskChildEvent("codex", "ao-7", []byte(`{"session_id":"child"}`)) {
+		t.Fatal("non-Droid harness filtered")
 	}
 }
