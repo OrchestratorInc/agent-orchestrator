@@ -16282,7 +16282,7 @@ paths:
           description: Not Found
         "416":
           content:
-            application/json:
+            text/plain:
               schema:
                 type: string
           description: Requested Range Not Satisfiable

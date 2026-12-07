@@ -2791,8 +2791,9 @@ func shellTerminalOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 			contentTypes: map[int]string{
-				http.StatusOK:             "application/octet-stream",
-				http.StatusPartialContent: "application/octet-stream",
+				http.StatusOK:                           "application/octet-stream",
+				http.StatusPartialContent:               "application/octet-stream",
+				http.StatusRequestedRangeNotSatisfiable: "text/plain",
 			},
 		},
 		{

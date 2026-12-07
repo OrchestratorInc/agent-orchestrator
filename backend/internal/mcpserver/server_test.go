@@ -87,6 +87,7 @@ func serveMCPLines(t *testing.T, lines []string) []mcpReply {
 
 type mcpListedTool struct {
 	Name        string
+	Description string
 	InputSchema struct {
 		Properties map[string]map[string]any
 		Required   []string
@@ -151,6 +152,12 @@ func TestMCPListsBothTools(t *testing.T) {
 	}
 	if len(canvasNames) != len(canvasTools) {
 		t.Fatalf("canvas tools = %v, want all %d", canvasNames, len(canvasTools))
+	}
+	for _, tool := range tools {
+		// Harnesses such as Antigravity ACP drop MCP tools whose description exceeds 2,048 chars.
+		if tool.Description == "" || len(tool.Description) > 2048 {
+			t.Errorf("%s description is %d chars, want 1..2048", tool.Name, len(tool.Description))
+		}
 	}
 	for _, tool := range tools[:2] {
 		// html_render can write an artifact file, so only html_preview is read-only.
