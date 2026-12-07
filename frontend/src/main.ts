@@ -1667,8 +1667,18 @@ async function createWindowInternal(): Promise<void> {
 	mainWindow.on("unmaximize", pushMaximized);
 	// Whether the person is using the app follows the window's focus and visibility.
 	const refreshAttention = () => desktopAttention?.refresh();
-	mainWindow.on("focus", refreshAttention);
-	mainWindow.on("blur", refreshAttention);
+	const pushFocused = () => {
+		if (!mainWindow || mainWindow.isDestroyed()) return;
+		getShellWebContents()?.send("window:focused", mainWindow.isFocused());
+	};
+	mainWindow.on("focus", () => {
+		refreshAttention();
+		pushFocused();
+	});
+	mainWindow.on("blur", () => {
+		refreshAttention();
+		pushFocused();
+	});
 	mainWindow.on("show", refreshAttention);
 	mainWindow.on("hide", refreshAttention);
 	mainWindow.on("minimize", refreshAttention);
@@ -3770,6 +3780,7 @@ ipcMain.handle("window:getZoomFactor", () => {
 });
 ipcMain.handle("window:isFullScreen", () => mainWindow?.isFullScreen() ?? false);
 ipcMain.handle("window:isMaximized", () => mainWindow?.isMaximized() ?? false);
+ipcMain.handle("window:isFocused", () => mainWindow?.isFocused() ?? true);
 
 // Drive Electron's nativeTheme from the app's theme preference so embedded
 // preview WebContentsViews (which follow prefers-color-scheme) flip in step with
