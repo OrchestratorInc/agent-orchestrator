@@ -853,6 +853,7 @@ type fakeAgent struct {
 	loadUpdates       []acpsdk.SessionUpdate
 	loadUpdateBatches [][]acpsdk.SessionUpdate
 	blockLoadCall     int
+	blockResume       bool
 	loadStarted       chan struct{}
 	failLoadFrom      int   // LoadSession calls >= this number return failLoadErr
 	failLoadErr       error // the SDK coerces a plain error into -32603
@@ -1158,11 +1159,16 @@ func (a *fakeAgent) NewSession(ctx context.Context, params acpsdk.NewSessionRequ
 	}
 	return acpsdk.NewSessionResponse{SessionId: "claude-session-1", ConfigOptions: a.newConfig}, nil
 }
-func (a *fakeAgent) ResumeSession(_ context.Context, params acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
+func (a *fakeAgent) ResumeSession(ctx context.Context, params acpsdk.ResumeSessionRequest) (acpsdk.ResumeSessionResponse, error) {
 	a.mu.Lock()
 	a.resumeParams = params
 	a.resumeCalls++
+	block := a.blockResume
 	a.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return acpsdk.ResumeSessionResponse{}, ctx.Err()
+	}
 	return acpsdk.ResumeSessionResponse{}, nil
 }
 func (a *fakeAgent) UnstableForkSession(ctx context.Context, params acpsdk.UnstableForkSessionRequest) (acpsdk.UnstableForkSessionResponse, error) {
@@ -2627,6 +2633,41 @@ func TestResumeLoadErrorKeepsASignInDemandPastTheDeadline(t *testing.T) {
 	err = resumeLoadError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
 	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ports.ErrChatHistoryLoadFailed) {
 		t.Fatalf("resumeLoadError = %v, want a deadline, not a history load failure", err)
+	}
+}
+
+// session/resume takes the same rule as session/load: a resume cut short by
+// its own deadline reports that deadline.
+func TestACPDriverResumeReportsASessionResumeCutShortByItsDeadline(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities: &acpsdk.AgentCapabilities{
+			SessionCapabilities: acpsdk.SessionCapabilities{Resume: &acpsdk.SessionResumeCapabilities{}},
+		},
+		blockResume: true,
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityResume: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err := driver.Resume(ctx, ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Resume error = %v, want ErrChatResumeFailed wrapping context.DeadlineExceeded", err)
+	}
+}
+
+func TestResumeSessionErrorKeepsASignInDemandPastTheDeadline(t *testing.T) {
+	err := resumeSessionError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
+	if !errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("resumeSessionError = %v, want ErrChatAuthRequired and no deadline", err)
 	}
 }
 
