@@ -40,9 +40,9 @@ func TestCommandArgs(t *testing.T) {
 		// uncommitted agent work (review item RA).
 		{"remove", worktreeRemoveArgs(repo, path), []string{"-C", repo, "worktree", "remove", path}},
 		{"prune", worktreePruneArgs(repo), []string{"-C", repo, "worktree", "prune"}},
-		{"submodule deinit", submoduleDeinitArgs(path), []string{"-C", path, "submodule", "deinit", "-f", "--all"}},
+		{"submodule deinit", submoduleDeinitArgs(path), []string{"-C", path, "submodule", "deinit", "--all"}},
 		{"list", worktreeListPorcelainArgs(repo), []string{"-C", repo, "worktree", "list", "--porcelain"}},
-		{"status", statusPorcelainArgs(path), []string{"-C", path, "status", "--porcelain"}},
+		{"status", statusPorcelainArgs(path), []string{"-C", path, "status", "--porcelain", "--ignore-submodules=none"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

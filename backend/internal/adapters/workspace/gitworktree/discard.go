@@ -151,6 +151,12 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	if !conclusive || locked {
 		return false, nil
 	}
+	// Clear checked-out submodules only after the registration probe ruled out
+	// an operator lock: a locked worktree must stay exactly as it was when
+	// Destroy refuses it.
+	if err := w.deinitSubmodules(ctx, path); err != nil {
+		return true, err
+	}
 	discarded, moved := w.discard(path)
 	if !moved {
 		return false, nil
