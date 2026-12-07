@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { machineIdentity, type ServerConfig } from "../config";
+import { sessionUpdateRefreshesChat } from "../../../shared/chat/conversation-refresh";
 import {
 	cancelQueuedConversationTurn,
 	compactConversation,
@@ -295,6 +296,9 @@ export function useMobileConversation(
 	// The agent the chat runs, for a retried switch's send (see deliver).
 	const harnessRef = useRef(snapshot?.harness);
 	harnessRef.current = snapshot?.harness;
+	// Read by the event subscription, which must not resubscribe as it changes.
+	const controllerStateRef = useRef(snapshot?.controller.state);
+	controllerStateRef.current = snapshot?.controller.state;
 	const hasConversation = Boolean(snapshot);
 	// A new agent's catalog starts empty: the outgoing agent's models and
 	// options are never offered for it, even when its first load fails. Loads
@@ -543,9 +547,19 @@ export function useMobileConversation(
 		const eventSessionId = options?.eventSessionId ?? sessionId;
 		if (!cfg || unavailable || !eventSessionId) return;
 		return subscribeConversationEvents(cfg, eventSessionId, (event) => {
-			if (event.payload?.conversationId) scheduleRefresh();
+			const payload = event.payload;
+			if (payload?.conversationId) scheduleRefresh();
+			// A starting chat learns it is up only from the session's own update
+			// (sessionUpdateRefreshesChat). A reviewer's chat is not the session's.
+			else if (
+				!options?.reviewId &&
+				event.type === "session_updated" &&
+				typeof payload?.interfaceTransitionId !== "string" &&
+				typeof payload?.shellTerminalHandleId !== "string" &&
+				sessionUpdateRefreshesChat(payload, controllerStateRef.current)
+			) scheduleRefresh();
 		});
-	}, [cfg, options?.eventSessionId, sessionId, scheduleRefresh, unavailable]);
+	}, [cfg, options?.eventSessionId, options?.reviewId, sessionId, scheduleRefresh, unavailable]);
 
 	// Poll the conversation on paths where the event stream cannot deliver.
 	// Over a Cloudflare quick tunnel the subscription above never fires — the
