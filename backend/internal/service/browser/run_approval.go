@@ -105,7 +105,11 @@ func (s *Service) handleRuntimeDOMApproval(
 	case "locator.dragto", "dragto", "drag":
 		normalizedAction = "drag"
 	default:
-		normalizedAction = rawAction
+		return browserruntime.ApprovalCheckReply{
+			Approved: false,
+			Code:     "BROWSER_ACTION_DENIED",
+			Reason:   fmt.Sprintf("Unsupported browser DOM approval action %q", req.Action),
+		}
 	}
 
 	if normalizedAction != "setinputfiles" {
@@ -118,6 +122,22 @@ func (s *Service) handleRuntimeDOMApproval(
 		verdict = approval.Classify(judged, mode)
 		if normalizedAction == "drag" && verdict.NeedsApproval {
 			verdict.Summary = dragRunSummary(req.Detail, target.Name, target.PageURL)
+		}
+		identified := req.Identified && (strings.TrimSpace(target.Role) != "" || strings.TrimSpace(target.Name) != "" || target.IsSubmit)
+		if !verdict.NeedsApproval && (!identified || req.Partial) {
+			// The element (or its form) could not be read: ask rather than guess.
+			// Only an inspected unreadable element (e.g. <canvas>) may be remembered
+			// for the site; a failed or partial inspection stays a script and always asks.
+			category := approval.CategoryScript
+			if !req.Partial && req.Target != nil && strings.TrimSpace(req.Target.Tag) != "" {
+				category = approval.CategoryUnidentified
+			}
+			verdict = approval.Verdict{
+				NeedsApproval: true,
+				Category:      category,
+				Summary:       unidentifiedRunSummary(normalizedAction, req.Detail, target.PageURL),
+				Reason:        "Orchestrator could not read what this acts on, so it asks first.",
+			}
 		}
 	}
 
@@ -482,6 +502,39 @@ func fileAttachRunSummary(targetName, pageURL string) string {
 	text := "Attach local files"
 	if label != "" {
 		text = fmt.Sprintf("Attach local files to %q", label)
+	}
+	if host := approval.Host(pageURL); host != "" {
+		text += " on " + host
+	}
+	return text
+}
+
+func unidentifiedRunSummary(action, detail, pageURL string) string {
+	detail = strings.TrimSpace(detail)
+	var text string
+	switch action {
+	case "press":
+		if detail != "" {
+			text = fmt.Sprintf("Press %s", detail)
+		} else {
+			text = "Press key"
+		}
+	case "drag":
+		if detail != "" {
+			text = fmt.Sprintf("Drag %s onto unidentified element", detail)
+		} else {
+			text = "Drag onto unidentified element"
+		}
+	default:
+		verb := "Click"
+		if action == "dblclick" {
+			verb = "Double-click"
+		}
+		if detail != "" {
+			text = fmt.Sprintf("%s at %s", verb, detail)
+		} else {
+			text = fmt.Sprintf("%s unidentified element", verb)
+		}
 	}
 	if host := approval.Host(pageURL); host != "" {
 		text += " on " + host
