@@ -200,8 +200,10 @@ type Service struct {
 	// ends (see boot).
 	bootDone map[string]chan struct{}
 	// background counts work started for a boot that outlives it
-	// (restoreStream); Shutdown waits for it.
+	// (restoreStream), and a wireless pairing under way; Shutdown waits for it.
 	background sync.WaitGroup
+	// pairing is the wireless pairing under way or last done, if any.
+	pairing *pairingRun
 }
 
 // errUnavailable refuses device work while the desktop app's Developer mode is off.
@@ -952,7 +954,7 @@ func (s *Service) Status(ctx context.Context) Status {
 	out.Platforms = s.cfg.Provider.Platforms(ctx)
 	if out.State == SetupReady {
 		if devices, err := s.cfg.Provider.List(ctx); err == nil {
-			out.Devices = devices
+			out.Devices = onePerPhone(devices, out.Leases)
 		} else {
 			out.Error = err.Error()
 		}
@@ -1502,7 +1504,9 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 // another phone's too.
 func deviceKey(d ports.DeviceInfo) string {
 	if d.Physical {
-		return string(d.Platform) + ":device:" + d.ID
+		// By the phone's own serial: over USB and over Wi-Fi it is one phone,
+		// held by one session.
+		return string(d.Platform) + ":device:" + phoneSerial(d.ID)
 	}
 	if d.Platform == ports.DevicePlatformAndroid && d.Name != "" {
 		return "android:" + d.Name
@@ -1972,9 +1976,12 @@ func (s *Service) lookUpListed(ctx context.Context, device ports.DeviceInfo, age
 	// By deviceKey: an emulator is its AVD, not the serial it last ran under,
 	// which another emulator may hold now (woken from sleep, the leased AVD
 	// must not be taken for that one).
+	// A phone is looked up by the connection it was leased over: its device
+	// calls go there, so with that one gone it is not connected, whatever
+	// other connection it has.
 	key := deviceKey(device)
 	for _, d := range devices {
-		if deviceKey(d) == key {
+		if deviceKey(d) == key && (!device.Physical || d.ID == device.ID) {
 			return d, true, aged, true
 		}
 	}
@@ -2288,6 +2295,11 @@ func (s *Service) Shutdown() error {
 		s.stopReaper()
 		<-s.reaperDone
 	}
+	s.mu.Lock()
+	if s.pairing != nil {
+		s.pairing.cancel()
+	}
+	s.mu.Unlock()
 	s.background.Wait()
 	return s.cfg.Provider.Close()
 }

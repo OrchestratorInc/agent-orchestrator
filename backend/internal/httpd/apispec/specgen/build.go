@@ -450,6 +450,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersDeviceLease":                              "DeviceLease",
 	"ControllersDeviceStatusResponse":                     "DeviceStatusResponse",
 	"ControllersDeviceAvailabilityRequest":                "DeviceAvailabilityRequest",
+	"ControllersWirelessPairingView":                      "WirelessPairing",
+	"ControllersWirelessPairingResponse":                  "WirelessPairingResponse",
 	"ControllersDeviceAvailabilityResponse":               "DeviceAvailabilityResponse",
 	"ControllersSessionDeviceResponse":                    "SessionDeviceResponse",
 	"ControllersOpenSessionDeviceRequest":                 "OpenSessionDeviceRequest",
@@ -1744,6 +1746,23 @@ func deviceOperations() []operation {
 			method: http.MethodPost, path: "/api/v1/devices/setup", id: "setupDevices", tag: "devices",
 			summary: "Turn device support on: install the pinned device tools and start the device hub",
 			resps:   []respUnit{{http.StatusAccepted, controllers.DeviceStatusResponse{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/devices/wireless-pairings", id: "startDeviceWirelessPairing", tag: "devices",
+			summary: "Make a QR code an Android phone scans to pair over Wireless debugging, and pair with the phone that scans it",
+			resps:   []respUnit{{http.StatusCreated, controllers.WirelessPairingResponse{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/devices/wireless-pairings/{pairingId}", id: "getDeviceWirelessPairing", tag: "devices",
+			summary:    "Report how pairing a phone over Wireless debugging is going",
+			pathParams: []any{controllers.WirelessPairingIDParam{}},
+			resps:      []respUnit{{http.StatusOK, controllers.WirelessPairingResponse{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/devices/wireless-pairings/{pairingId}", id: "cancelDeviceWirelessPairing", tag: "devices",
+			summary:    "Stop waiting for a phone to scan a pairing code",
+			pathParams: []any{controllers.WirelessPairingIDParam{}},
+			resps:      []respUnit{{http.StatusNoContent, nil}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/device", id: "getSessionDevice", tag: "devices",

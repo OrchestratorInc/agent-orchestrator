@@ -718,7 +718,7 @@ func (p *Provider) listReport(ctx context.Context) ([]ports.DeviceInfo, map[port
 		if d.Physical && ports.DevicePlatform(d.Platform) != ports.DevicePlatformAndroid {
 			continue
 		}
-		out = append(out, ports.DeviceInfo{ID: d.ID, Name: d.Name, Platform: ports.DevicePlatform(d.Platform), Version: d.Version, Booted: d.Booted, Tablet: tabletModel(d.DeviceFrame), Physical: d.Physical})
+		out = append(out, ports.DeviceInfo{ID: d.ID, Name: d.Name, Platform: ports.DevicePlatform(d.Platform), Version: d.Version, Booted: d.Booted, Tablet: tabletModel(d.DeviceFrame), Physical: d.Physical, Wireless: d.Physical && wirelessSerial(d.ID)})
 	}
 	sims, bootIDs, simErr := p.unlistedSimulators(ctx, out)
 	if simErr != nil {
@@ -868,7 +868,7 @@ func (p *Provider) unreadyPhones(ctx context.Context, listed []ports.DeviceInfo)
 			}
 		}
 		known[fields[0]] = true
-		phones = append(phones, ports.DeviceInfo{ID: fields[0], Name: name, Platform: ports.DevicePlatformAndroid, Physical: true, Problem: problem})
+		phones = append(phones, ports.DeviceInfo{ID: fields[0], Name: name, Platform: ports.DevicePlatformAndroid, Physical: true, Problem: problem, Wireless: wirelessSerial(fields[0])})
 	}
 	return phones
 }
