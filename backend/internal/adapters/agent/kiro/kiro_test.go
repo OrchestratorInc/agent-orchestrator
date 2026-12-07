@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
@@ -197,7 +196,7 @@ func TestGetLaunchCommandDoesNotRewritePreparedAgentConfig(t *testing.T) {
 	if err := json.Unmarshal(data, &topLevel); err != nil {
 		t.Fatal(err)
 	}
-	if got := string(topLevel["prompt"]); got != `"`+kiroPromptURI(promptFile)+`"` {
+	if got := string(topLevel["prompt"]); got != `"standing AO instructions"` {
 		t.Fatalf("agent prompt = %q, want file URI", got)
 	}
 	var model string
@@ -507,11 +506,8 @@ func TestGetAgentHooksInstallsKiroHooks(t *testing.T) {
 	if err := json.Unmarshal(topLevel["prompt"], &prompt); err != nil {
 		t.Fatalf("decode prompt from %s: %v", data, err)
 	}
-	if prompt != kiroPromptURI(promptFile) {
-		t.Fatalf("prompt = %q, want system prompt file URI", prompt)
-	}
-	if strings.Contains(string(data), "standing AO instructions") {
-		t.Fatalf("agent file leaked prompt body:\n%s", data)
+	if prompt != "standing AO instructions" {
+		t.Fatalf("prompt = %q, want inline standing instructions", prompt)
 	}
 
 	var config kiroHookFile
@@ -569,23 +565,66 @@ func TestGetAgentHooksCreatesNamedKiroAgentFile(t *testing.T) {
 	if err := json.Unmarshal(data, &config); err != nil {
 		t.Fatal(err)
 	}
-	if config.Prompt == nil || *config.Prompt != kiroPromptURI(promptFile) {
-		t.Fatalf("prompt = %#v, want system prompt file URI", config.Prompt)
+	if config.Prompt == nil || *config.Prompt != "exact orchestrator system prompt" {
+		t.Fatalf("prompt = %#v, want inline standing instructions", config.Prompt)
 	}
 }
 
-func TestGetAgentHooksRequiresSystemPromptFile(t *testing.T) {
-	plugin := &Plugin{resolvedBinary: "kiro-cli"}
-	err := plugin.GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{
-		SessionID:     "sess-1",
-		SystemPrompt:  "standing AO instructions",
-		WorkspacePath: t.TempDir(),
-	})
-	if err == nil {
-		t.Fatal("expected error for system prompt without prompt file")
-	}
-	if !strings.Contains(err.Error(), "system prompt file required") {
-		t.Fatalf("err = %v, want system prompt file required", err)
+func TestGetAgentHooksPromptInputs(t *testing.T) {
+	const text = "  Préserve exact \"quoted\" instructions.\nSecond line.\n"
+	for _, test := range []struct {
+		name, inline, contents, want       string
+		useFile, useMissingFile, wantError bool
+	}{
+		{name: "inline only", inline: text, want: text},
+		{name: "inline wins without reading file", inline: text, useMissingFile: true, want: text},
+		{name: "file only", contents: text, useFile: true, want: text},
+		{name: "blank file", contents: " \t\r\n", useFile: true},
+		{name: "no prompt", inline: " \t\n"},
+		{name: "missing file", useMissingFile: true, wantError: true},
+		{name: "invalid UTF-8 file", contents: "\xff", useFile: true, wantError: true},
+		{name: "invalid UTF-8 inline", inline: "\xff", wantError: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			workspace := filepath.Join(t.TempDir(), "worktree with spaces")
+			var file string
+			if test.useFile {
+				file = kiroPromptFile(t, test.contents)
+			} else if test.useMissingFile {
+				file = filepath.Join(t.TempDir(), "missing prompt.md")
+			}
+			cfg := ports.WorkspaceHookConfig{
+				WorkspacePath: workspace, SystemPrompt: test.inline, SystemPromptFile: file,
+			}
+			err := New().GetAgentHooks(t.Context(), cfg)
+			if test.wantError {
+				if err == nil {
+					t.Fatal("invalid prompt file did not fail")
+				}
+				if _, err := os.Stat(kiroAgentPath(workspace)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("invalid input created an agent file: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(kiroAgentPath(workspace))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var config kiroHookFile
+			if err := json.Unmarshal(data, &config); err != nil {
+				t.Fatal(err)
+			}
+			if test.want == "" {
+				if config.Prompt != nil {
+					t.Fatalf("blank prompt should be null, got %q", *config.Prompt)
+				}
+			} else if config.Prompt == nil || *config.Prompt != test.want {
+				t.Fatalf("prompt did not preserve exact text; want %q, got %s", test.want, data)
+			}
+		})
 	}
 }
 
@@ -808,11 +847,25 @@ func TestGetRestoreCommandReappliesSystemPromptAgent(t *testing.T) {
 	plugin := &Plugin{resolvedBinary: "kiro-cli"}
 	workspace := t.TempDir()
 	promptFile := kiroPromptFile(t, "restore AO rules")
+	// Simulate a workspace last prepared by an AO build that wrote absolute URIs.
+	path := kiroAgentPath(workspace)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := json.Marshal(map[string]any{
+		"name": "ao", "prompt": "file://" + filepath.ToSlash(promptFile), "welcomeMessage": "keep this",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := plugin.GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{
 		Config:           ports.AgentConfig{Model: "project-model"},
 		DataDir:          t.TempDir(),
 		SessionID:        "sess-1",
-		SystemPrompt:     "restore AO rules",
+		SystemPrompt:     "  ", // A file-only restore has no inline prompt.
 		SystemPromptFile: promptFile,
 		WorkspacePath:    workspace,
 	}); err != nil {
@@ -848,8 +901,11 @@ func TestGetRestoreCommandReappliesSystemPromptAgent(t *testing.T) {
 	if err := json.Unmarshal(data, &config); err != nil {
 		t.Fatal(err)
 	}
-	if string(config["prompt"]) != `"`+kiroPromptURI(promptFile)+`"` {
+	if string(config["prompt"]) != `"restore AO rules"` {
 		t.Fatalf("agent config = %#v, want restore prompt", config)
+	}
+	if string(config["welcomeMessage"]) != `"keep this"` {
+		t.Fatalf("repair discarded existing profile settings: %#v", config)
 	}
 	var model string
 	if err := json.Unmarshal(config["model"], &model); err != nil {
@@ -1048,8 +1104,4 @@ func kiroPromptFile(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return path
-}
-
-func kiroPromptURI(path string) string {
-	return "file://" + filepath.ToSlash(path)
 }
