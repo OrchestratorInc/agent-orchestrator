@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
@@ -279,6 +282,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
 			Canvas:                   canvas.NewStore(cfg.DataDir),
+			Snapshots:                artifactSnapshots(cfg.DataDir),
 			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
 			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
 			AgentBrowserToken:        cfg.AgentBrowserToken,
@@ -669,4 +673,13 @@ func accessDeviceName(devices *mobilebridge.AccessDevices) func(id string) (stri
 		}
 		return "", false
 	}
+}
+
+// artifactSnapshots keeps the snapshots of artifacts a phone publishes under
+// the data dir; none without one.
+func artifactSnapshots(dataDir string) *artifactsnapshot.Store {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil
+	}
+	return artifactsnapshot.New(filepath.Join(dataDir, "artifact-snapshots"))
 }

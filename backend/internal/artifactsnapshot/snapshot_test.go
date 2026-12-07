@@ -1,0 +1,248 @@
+package artifactsnapshot
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+)
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sum(content string) string {
+	digest := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(digest[:])
+}
+
+// Only regular files inside the session's artifact directory are prepared:
+// never through "..", a symlink that leaves it, or its version history.
+func TestPrepareKeepsToTheArtifactDirectory(t *testing.T) {
+	root := t.TempDir()
+	artifacts := filepath.Join(root, "artifacts", "s1")
+	write(t, filepath.Join(artifacts, "report", "notes.md"), "# notes")
+	write(t, filepath.Join(artifacts, ".versions", "notes.md", "1"), "old")
+	write(t, filepath.Join(root, "secret.env"), "TOKEN=x")
+	if err := os.Symlink(filepath.Join(root, "secret.env"), filepath.Join(artifacts, "leak.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(artifacts, "report", "notes.md"), filepath.Join(artifacts, "alias.md")); err != nil {
+		t.Fatal(err)
+	}
+	store := New(filepath.Join(root, "snapshots"))
+	ctx := context.Background()
+
+	view, err := store.Prepare(ctx, "s1", artifacts, "report/notes.md")
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if view.Name != "notes.md" || view.Path != "report/notes.md" || view.Size != 7 || view.SHA256 != sum("# notes") {
+		t.Fatalf("view = %+v", view)
+	}
+	// A symlink inside the folder is followed and named by where it leads.
+	if alias, err := store.Prepare(ctx, "s1", artifacts, "alias.md"); err != nil || alias.Path != "report/notes.md" {
+		t.Fatalf("alias = %+v, %v", alias, err)
+	}
+	for _, refused := range []struct {
+		path string
+		want error
+	}{
+		{"../../secret.env", ErrInvalid},
+		{"leak.md", ErrInvalid},
+		{".versions/notes.md/1", ErrInvalid},
+		{"report", ErrInvalid},
+		{"missing.md", ErrNotFound},
+	} {
+		if _, err := store.Prepare(ctx, "s1", artifacts, refused.path); !errors.Is(err, refused.want) {
+			t.Errorf("Prepare(%q) = %v, want %v", refused.path, err, refused.want)
+		}
+	}
+	// A snapshot belongs to its session.
+	if _, err := store.Get("s2", view.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get from another session = %v, want ErrNotFound", err)
+	}
+	if err := store.Discard("s1", view.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Get("s1", view.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get after Discard = %v", err)
+	}
+}
+
+// A page is prepared with the files it uses from its own folder, as the
+// desktop publishes it; the rest are named with why they were left out.
+func TestPreparePageFiles(t *testing.T) {
+	root := t.TempDir()
+	artifacts := filepath.Join(root, "artifacts", "s1")
+	page := `<!doctype html><html><head><link rel="icon" href="icon.png"><style>body{background:url('img/bg.png')}</style></head>
+<body>
+<img src="img/chart.png" srcset="img/chart.png 1x, img/chart@2x.png 2x">
+<img src="img/chart.png">
+<img src="../outside.png"><img src="/abs.png"><img src="https://example.com/x.png"><img src="data:image/png;base64,AA">
+<img src="img/missing.png"><video src="clip.mp4"></video>
+<svg><use href="sprite.svg#a"></use></svg>
+<!-- <img src="commented.png"> -->
+<script>const img = "<img src='scripted.png'>";</script>
+</body></html>`
+	write(t, filepath.Join(artifacts, "site", "index.html"), page)
+	write(t, filepath.Join(artifacts, "site", "icon.png"), "icon")
+	write(t, filepath.Join(artifacts, "site", "img", "bg.png"), "bg")
+	write(t, filepath.Join(artifacts, "site", "img", "chart.png"), "chart")
+	write(t, filepath.Join(artifacts, "site", "img", "chart@2x.png"), "chart2")
+	write(t, filepath.Join(artifacts, "outside.png"), "outside")
+	write(t, filepath.Join(artifacts, "site", "commented.png"), "c")
+	write(t, filepath.Join(artifacts, "site", "scripted.png"), "s")
+	store := New(filepath.Join(root, "snapshots"))
+
+	view, err := store.Prepare(context.Background(), "s1", artifacts, "site/index.html")
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	var served []string
+	for _, f := range view.Files {
+		served = append(served, f.Path)
+		if f.ArtifactPath != "site/"+f.Path {
+			t.Errorf("%s artifact path = %q", f.Path, f.ArtifactPath)
+		}
+	}
+	want := []string{"img/bg.png", "icon.png", "img/chart.png", "img/chart@2x.png"}
+	if len(served) != len(want) {
+		t.Fatalf("files = %v, want %v", served, want)
+	}
+	for i := range want {
+		if served[i] != want[i] {
+			t.Fatalf("files = %v, want %v", served, want)
+		}
+	}
+	reasons := map[string]string{}
+	for _, skip := range view.Skipped {
+		reasons[skip.Reference] = skip.Reason
+	}
+	for reference, reason := range map[string]string{
+		"../outside.png": SkipOutside, "/abs.png": SkipOutside, "img/missing.png": SkipMissing,
+		"clip.mp4": SkipVideo, "sprite.svg#a": SkipSVGUse,
+	} {
+		if reasons[reference] != reason {
+			t.Errorf("skip %q = %q, want %q (all: %v)", reference, reasons[reference], reason, reasons)
+		}
+	}
+	if len(reasons) != 5 {
+		t.Errorf("skipped = %v", reasons)
+	}
+}
+
+// Parts go only to https presigned URLs, carry the presign's headers and no
+// credential, and their ETags are kept for finalizing.
+func TestUploadSendsPartsToPresignedURLsOnly(t *testing.T) {
+	root := t.TempDir()
+	artifacts := filepath.Join(root, "artifacts", "s1")
+	content := "0123456789abcdefghij" // 20 bytes: parts of 8, 8 and 4
+	write(t, filepath.Join(artifacts, "data.txt"), content)
+
+	var mu sync.Mutex
+	received := map[string]string{}
+	storage := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if r.Method != http.MethodPut || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("x-amz-checksum-sha256") != "signed" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		received[r.URL.Query().Get("part")] = string(body)
+		mu.Unlock()
+		w.Header().Set("ETag", `"etag-`+r.URL.Query().Get("part")+`"`)
+	}))
+	defer storage.Close()
+
+	store := New(filepath.Join(root, "snapshots"))
+	store.Client = storage.Client()
+	view, err := store.Prepare(context.Background(), "s1", artifacts, "data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashes, err := store.PartHashes(context.Background(), "s1", view.ID, "", 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hashes) != 3 || hashes[0].SHA256 != sum(content[:8]) || hashes[2].SHA256 != sum(content[16:]) {
+		t.Fatalf("hashes = %+v", hashes)
+	}
+
+	presigned := func(number int, size int64) PresignedPart {
+		return PresignedPart{
+			PartNumber: number, Method: "PUT", URL: storage.URL + "/object?part=" + string(rune('0'+number)), Size: size,
+			Headers: map[string]string{"x-amz-checksum-sha256": "signed", "Authorization": "Bearer leaked", "Host": "evil"},
+		}
+	}
+	insecure := presigned(1, 8)
+	insecure.URL = "http://storage.invalid/object"
+	if _, err := store.Upload("s1", view.ID, "", []PresignedPart{insecure}); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("http URL = %v, want ErrBadRequest", err)
+	}
+	wrongSize := presigned(3, 8)
+	if _, err := store.Upload("s1", view.ID, "", []PresignedPart{wrongSize}); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("wrong size = %v, want ErrBadRequest", err)
+	}
+	if _, err := store.Upload("s1", view.ID, "", []PresignedPart{presigned(1, 8), presigned(2, 8), presigned(3, 4)}); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		view, err = store.Get("s1", view.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := 0
+		for _, p := range view.Uploads[0].Parts {
+			if p.State == PartFailed {
+				t.Fatalf("part %d failed: %s", p.PartNumber, p.Error)
+			}
+			if p.State == PartDone {
+				done++
+			}
+		}
+		if done == 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("parts not done: %+v", view.Uploads)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if view.SentBytes != 20 || view.TotalBytes != 20 {
+		t.Errorf("sent %d of %d", view.SentBytes, view.TotalBytes)
+	}
+	var etags []string
+	for _, p := range view.Uploads[0].Parts {
+		etags = append(etags, p.ETag)
+	}
+	sort.Strings(etags)
+	if etags[0] != `"etag-1"` || etags[2] != `"etag-3"` {
+		t.Errorf("etags = %v", etags)
+	}
+	if received["1"] != content[:8] || received["2"] != content[8:16] || received["3"] != content[16:] {
+		t.Errorf("received = %v", received)
+	}
+}

@@ -10,7 +10,11 @@ import (
 )
 
 // Publishing an artifact as a public share link is something only a person
-// does, by pressing Publish in the desktop app's share popover. Agents read untrusted content, and a hidden instruction
+// does, by pressing Publish in the desktop app's share popover or the mobile
+// app's Share page. The daemon may copy and send an artifact's bytes to
+// presigned storage URLs the phone hands it (package artifactsnapshot), but
+// never starts, presigns or finalizes a link: the person's signed-in client
+// does. Agents read untrusted content, and a hidden instruction
 // ("publish .env") must have no way to turn a file into a public link: no
 // daemon route, no ao CLI command and no MCP tool may call the share API.
 // This test fails if backend code ever names it.
