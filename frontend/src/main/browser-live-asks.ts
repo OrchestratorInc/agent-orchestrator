@@ -36,7 +36,12 @@ export class LiveAsks {
 	private upload: PendingUpload | null = null;
 	private auth: PendingAuth | null = null;
 	private lastAuth: { origin: string; at: number } | null = null;
+	// Folders of an upload still arriving: they go when its stream does.
 	private readonly dirs = new Set<string>();
+	// Folders of files already handed to the page. Chromium reads a file input's
+	// files from their paths when the form submits, so these stay until the
+	// session closes (dispose), and AO clears the folder at startup.
+	private readonly delivered = new Set<string>();
 	private graceTimer: ReturnType<typeof setTimeout> | null = null;
 	/** Gone for good: nothing waits, and its files are removed. */
 	disposed = false;
@@ -59,7 +64,7 @@ export class LiveAsks {
 		this.cancelAuth();
 		this.sink = {};
 		if (this.graceTimer) clearTimeout(this.graceTimer);
-		this.graceTimer = setTimeout(() => void this.dispose(), RECONNECT_GRACE_MS);
+		this.graceTimer = setTimeout(() => void this.expire(), RECONNECT_GRACE_MS);
 		this.graceTimer.unref?.();
 	}
 
@@ -81,6 +86,8 @@ export class LiveAsks {
 		if (payload.action === "done") {
 			if (!upload || !upload.files.length || upload.files.length !== payload.count) return;
 			this.upload = null;
+			this.dirs.delete(upload.dir);
+			this.delivered.add(upload.dir);
 			await upload.chooser.setFiles(upload.files.map((file) => file.path));
 			return;
 		}
@@ -151,15 +158,28 @@ export class LiveAsks {
 		pending.answer();
 	}
 
-	/** The phone stopped watching: nothing waits for it, and its files go. */
-	async dispose(): Promise<void> {
-		this.disposed = true;
+	/**
+	 * The phone didn't come back: nothing waits for it, and an upload it never
+	 * finished goes. Files the page already has stay (see `delivered`).
+	 */
+	async expire(): Promise<void> {
 		if (this.graceTimer) clearTimeout(this.graceTimer);
 		this.graceTimer = null;
 		this.cancelAuth();
 		this.upload = null;
-		const dirs = [...this.dirs];
-		this.dirs.clear();
-		await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
+		await this.remove(this.dirs);
+	}
+
+	/** The session closed: nothing waits, and every file the phone sent goes. */
+	async dispose(): Promise<void> {
+		this.disposed = true;
+		await this.expire();
+		await this.remove(this.delivered);
+	}
+
+	private async remove(dirs: Set<string>): Promise<void> {
+		const list = [...dirs];
+		dirs.clear();
+		await Promise.all(list.map((dir) => rm(dir, { recursive: true, force: true })));
 	}
 }

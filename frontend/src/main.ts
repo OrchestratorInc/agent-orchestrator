@@ -409,6 +409,20 @@ const desktopLaunchWorkingDirectory = process.cwd();
 const processStartedAt = process.getCreationTime() ?? performance.timeOrigin;
 const launchTiming = createLaunchTiming(processStartedAt);
 const desktopDataDir = resolveDesktopDataDir(process.env, os.homedir(), desktopLaunchWorkingDirectory, app.isPackaged);
+
+// Where a phone's files for a watched page's file input are kept. Files a page
+// already has stay until its session closes; any left from the last run (the
+// app quit first) are cleared the first time the folder is asked for, at
+// startup, before any session exists.
+let liveUploadsCleared = false;
+function liveUploadDir(): string {
+	const dir = path.join(desktopDataDir, "browser-uploads");
+	if (!liveUploadsCleared) {
+		liveUploadsCleared = true;
+		void rm(dir, { recursive: true, force: true }).catch(() => undefined);
+	}
+	return dir;
+}
 // Read before the daemon can create it: no database means this launch is the
 // first run on this data directory, which ao.launches.timed reports apart.
 const firstRunAtLaunch = !existsSync(path.join(desktopDataDir, "ao.db"));
@@ -1574,8 +1588,9 @@ async function createWindowInternal(): Promise<void> {
 			daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
 		}),
 		browserHistoryStore,
-		// A phone's files for a watched page's file input stay under AO's data dir.
-		liveUploadDir: path.join(desktopDataDir, "browser-uploads"),
+		// A phone's files for a watched page's file input stay under AO's data dir
+		// (cleared at startup: files a page kept until the app quit).
+		liveUploadDir: liveUploadDir(),
 		showFileChooser: async ({ multiple, folder }) => {
 			const options: Electron.OpenDialogOptions = { properties: folder ? ["openDirectory"] : multiple ? ["openFile", "multiSelections"] : ["openFile"] };
 			const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);

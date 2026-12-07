@@ -185,7 +185,29 @@ describe("a phone that reconnects", () => {
 		expect(signIn).toHaveBeenCalledWith();
 		await vi.advanceTimersByTimeAsync(130_000);
 		vi.useRealTimers();
+		// The unfinished upload's files go; the chooser is forgotten.
 		await vi.waitFor(async () => expect(await readdir(dir)).toEqual([]));
-		expect(asks.disposed).toBe(true);
+		await expect(asks.receiveFiles({ action: "chunk", chooser: id, file: 0, name: "a", offset: 0, data: b64("a") })).rejects.toThrow();
+	});
+
+	// Review of #8968: Chromium reads a file input's files from their paths when
+	// the form submits, so files already handed to the page must outlive the
+	// phone's stream, or a submit after the gap sends nothing.
+	it("keeps files the page already has after the gap, until the session closes", async () => {
+		vi.useFakeTimers();
+		const asks = new LiveAsks({ uploadDir: dir }, sink);
+		const setFiles = vi.fn(async (_paths: string[]) => undefined);
+		asks.chooserOpened({ setFiles }, { multiple: false, accept: "", folder: false });
+		const id = chooserId();
+		await asks.receiveFiles({ action: "chunk", chooser: id, file: 0, name: "kept.txt", offset: 0, data: b64("kept") });
+		await asks.receiveFiles({ action: "done", chooser: id, count: 1 });
+		const delivered = setFiles.mock.calls[0]![0][0]!;
+		asks.detach();
+		await vi.advanceTimersByTimeAsync(130_000);
+		vi.useRealTimers();
+		expect(await readFile(delivered, "utf8")).toBe("kept");
+		expect(asks.disposed).toBe(false);
+		await asks.dispose();
+		expect(await readdir(dir)).toEqual([]);
 	});
 });
