@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -921,7 +920,7 @@ func (w *Workspace) populatedSubmodules(ctx context.Context, movedPath string) (
 			}
 			display := subPath
 			if current.display != "" {
-				display = path.Join(current.display, subPath)
+				display = current.display + "/" + subPath
 			}
 			submodules = append(submodules, submoduleCheckout{
 				displayPath: display,
