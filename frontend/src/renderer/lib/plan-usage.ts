@@ -6,6 +6,7 @@
 
 import type { TFunction } from "i18next";
 import type { CloudCpBillingSummary, CloudCpBillingUsage, CloudCpDailySessionHours, CloudCpPlanLimits } from "./cloud-cp/types";
+import { runsOnCredits } from "./nudges/rules";
 
 /** From this share of a limit on, a meter and its banner turn amber. */
 export const WARN_FRACTION = 0.8;
@@ -20,6 +21,8 @@ const DAY_MS = 24 * 60 * 60_000;
  * - weeklyHigh: most of the week's hours are used;
  * - slotsFull: every running or total session slot is taken;
  * - windowHigh: most of the window's hours are used.
+ * While sessions run on credits past the plan's limits, a used-up week or
+ * window pauses nothing, so neither reached banner applies.
  */
 export type PlanUsageBanner =
 	| { kind: "payment" }
@@ -71,8 +74,9 @@ export function planUsageBanner(summary: CloudCpBillingSummary): PlanUsageBanner
 	if (!usage || !limits) return null;
 	const weekly = meterTone(usage.weeklyUsedMinutes, usage.weeklyLimitMinutes);
 	const window = meterTone(usage.windowUsedMinutes, usage.windowLimitMinutes);
-	if (weekly === "full") return { kind: "weeklyReached" };
-	if (window === "full") return { kind: "windowReached" };
+	const onCredits = runsOnCredits(summary);
+	if (weekly === "full" && !onCredits) return { kind: "weeklyReached" };
+	if (window === "full" && !onCredits) return { kind: "windowReached" };
 	if (weekly === "warn") return { kind: "weeklyHigh", percent: percentUsed(usage.weeklyUsedMinutes, usage.weeklyLimitMinutes) };
 	const total = usage.activeOrchestrators + usage.activeWorkers;
 	if (limits.maxActiveSandboxes > 0 && total >= limits.maxActiveSandboxes) return { kind: "slotsFull", slots: limits.maxActiveSandboxes };

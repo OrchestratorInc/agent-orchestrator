@@ -147,6 +147,28 @@ describe("CloudPlanUsage", () => {
 		await waitFor(() => expect(mocks.client.resetBillingUsage).toHaveBeenCalledWith("org-1"));
 	});
 
+	it("keeps sessions running past a used-up week or window on credits: no pause, full meters, live slots", () => {
+		const credits = {
+			enabled: true, balance: 10, balanceMinutes: 600, pendingMinutes: 0, overflowEnabled: true, low: false,
+			topUp: { minCredits: 5, maxCredits: 1000, unitAmount: 100, currency: "usd" },
+		};
+		mocks.summary = summary({ credits, usage: usage({ weeklyUsedMinutes: 170 * 60 }) });
+		const view = renderUsage();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.queryByText(/paused until/)).not.toBeInTheDocument();
+		expect(screen.getByRole("meter", { name: "This week" })).toHaveAttribute("aria-valuenow", String(170 * 60));
+		expect(screen.getByText("Running + paused · 31 free")).toBeInTheDocument();
+		expect(screen.queryByText(/resume after reset/)).not.toBeInTheDocument();
+		view.unmount();
+
+		mocks.summary = summary({ credits, usage: usage({ windowUsedMinutes: 50 * 60 }) });
+		renderUsage();
+		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+		expect(screen.queryByText(/Sessions resume/)).not.toBeInTheDocument();
+		expect(screen.getByRole("meter", { name: "Last 6 hours" })).toHaveAttribute("aria-valuenow", String(50 * 60));
+		expect(screen.getByText("Running + paused · 31 free")).toBeInTheDocument();
+	});
+
 	it("leaves the reset to admins", () => {
 		mocks.canManage = false;
 		mocks.summary = summary({ usage: usage({ weeklyUsedMinutes: 170 * 60 }) });
