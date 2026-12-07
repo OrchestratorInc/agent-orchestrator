@@ -8,7 +8,7 @@ import { ActivityIndicator, Alert, Image, Platform, Pressable, StatusBar, StyleS
 import { ApiError, closeSessionDevice, getDeviceStatus, getSessionDevices, openSessionDevice, pressSessionDeviceButton, withOpenedLease, type DeviceStatus, type DeviceSummary, type SessionDeviceLease, type SessionDevices } from "../../lib/api";
 import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
-import { clampPoint, missingPlatforms, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
+import { clampPoint, missingPlatforms, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameFailed, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
 import { DeviceTouchRipple, type RipplePoint } from "../../lib/DeviceTouchRipple";
 import { DeviceStreamView } from "../../modules/device-stream";
 import { useDeviceQuality } from "../../lib/deviceQuality";
@@ -506,8 +506,11 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 						onLoad={(event) => {
 							const { width, height } = event.nativeEvent.source;
 							if (width && height) setAspect(width / height);
-							setLayers((current) => frameLoaded(current, layer));
+							setLayers((current) => frameLoaded(current, layer, uri));
 						}}
+						// A frame that fails to decode frees its layer, or the newest frame
+						// would wait behind it for good.
+						onError={() => setLayers((current) => frameFailed(current, layer, uri))}
 						source={{ uri }}
 						style={[StyleSheet.absoluteFill, { zIndex: layers.front === layer ? 1 : 0 }]}
 					/> : null;

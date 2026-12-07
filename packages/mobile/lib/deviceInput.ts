@@ -116,7 +116,7 @@ export function openDeviceInput(cfg: ServerConfig, url: string): WebSocket {
 	return socket;
 }
 
-export { emptyFrameLayers, frameLoaded, withFrame, type FrameLayers } from "./frameLayers";
+export { emptyFrameLayers, frameFailed, frameLoaded, withFrame, type FrameLayers } from "./frameLayers";
 
 /**
  * Why this machine cannot run each platform it cannot run (Xcode, the Android

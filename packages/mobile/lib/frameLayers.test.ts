@@ -15,8 +15,8 @@ function random(seed: number) {
 
 type Event =
 	| { kind: "frame"; uri: string }
-	| { kind: "load"; layer: 0 | 1; uri: string }
-	| { kind: "error"; layer: 0 | 1; uri: string }
+	| { kind: "load"; layer: 0 | 1; uri: string; bare?: boolean }
+	| { kind: "error"; layer: 0 | 1; uri: string; bare?: boolean }
 	| { kind: "reconnect" };
 
 const URIS = ["A", "B", "C"];
@@ -24,8 +24,9 @@ const URIS = ["A", "B", "C"];
 function step(layers: FrameLayers, event: Event): FrameLayers {
 	switch (event.kind) {
 		case "frame": return withFrame(layers, event.uri);
-		case "load": return frameLoaded(layers, event.layer, event.uri);
-		case "error": return frameFailed(layers, event.layer, event.uri);
+		// The device viewer passes no uri; the browser pane does.
+		case "load": return frameLoaded(layers, event.layer, event.bare ? undefined : event.uri);
+		case "error": return frameFailed(layers, event.layer, event.bare ? undefined : event.uri);
 		case "reconnect": return reconnected(layers);
 	}
 }
@@ -44,15 +45,15 @@ function check(seed: number, length: number) {
 		// no longer match): a real Image only completes what it was given.
 		const held = layers.uris.filter((uri): uri is string => uri !== null);
 		const event: Event = roll < 0.4 ? { kind: "frame", uri: pick(URIS) }
-			: roll < 0.8 ? { kind: "load", layer: pick([0, 1] as const), uri: held.length && next() < 0.8 ? pick(held) : pick(URIS) }
-			: roll < 0.9 ? { kind: "error", layer: pick([0, 1] as const), uri: pick(URIS) }
+			: roll < 0.8 ? { kind: "load", layer: pick([0, 1] as const), uri: held.length && next() < 0.8 ? pick(held) : pick(URIS), bare: seed % 2 === 0 }
+			: roll < 0.9 ? { kind: "error", layer: pick([0, 1] as const), uri: held.length && next() < 0.5 ? pick(held) : pick(URIS), bare: seed % 2 === 0 }
 			: { kind: "reconnect" };
 		trace.push(event);
 		const before = layers;
 		layers = step(layers, event);
 		if (event.kind === "frame") { latest = event.uri; received.add(event.uri); }
 		if (event.kind === "reconnect") { latest = null; received = new Set(); }
-		if (event.kind === "load" && before.uris[event.layer] === event.uri) anyDecoded = true;
+		if (event.kind === "load" && (event.bare ? before.uris[event.layer] !== null : before.uris[event.layer] === event.uri)) anyDecoded = true;
 		const where = () => `seed ${seed}, step ${i}: ${JSON.stringify(trace.slice(-8))} -> ${JSON.stringify(layers)}`;
 		// (a) Once this generation's newest frame has decoded in a layer, it is in front and live, with no further events.
 		const newestDecoded = latest !== null && ([0, 1] as const).some((layer) => layers.uris[layer] === latest && layers.decoded[layer]);
