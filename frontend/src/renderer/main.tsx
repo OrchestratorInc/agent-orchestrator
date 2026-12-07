@@ -18,6 +18,7 @@ import { applyAnalyticsOptOut, applyRendererTelemetryPolicy, bindRendererErrorHa
 import { aoBridge } from "./lib/bridge";
 import { startDaemonFailureTelemetry } from "./lib/daemon-telemetry";
 import { startUpdateTelemetry } from "./lib/update-telemetry";
+import { installAppHighlight } from "./lib/app-highlight";
 import { startSessionManagementTelemetry } from "./lib/session-management-telemetry";
 import { applyPerformanceOptOut, startPerformanceTelemetry } from "./lib/performance-telemetry";
 import { discardUiUsage, startUiUsageTelemetry } from "./lib/ui-usage-telemetry";
@@ -119,6 +120,8 @@ const bootstrapSessionManagementTelemetry = () => {
 bootstrapSessionManagementTelemetry();
 startDaemonFailureTelemetry();
 startUpdateTelemetry();
+// `ao app highlight`: Electron main asks this window to outline part of the app.
+installAppHighlight();
 
 declare module "@tanstack/react-router" {
 	interface Register {

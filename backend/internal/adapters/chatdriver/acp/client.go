@@ -1017,6 +1017,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 			c.sealUnnamed(cycle, turnID, true, true, emit)
 		}
 		tool := newToolState(update.ToolCall)
+		if !replaying && (c.proc == nil || !c.proc.reconnected || turnID != "") {
+			tool.startedAt = time.Now()
+		}
 		c.mu.Lock()
 		c.tools[tool.id] = tool
 		c.mu.Unlock()
@@ -1346,7 +1349,15 @@ func newToolState(call *acpsdk.SessionUpdateToolCall) *toolState {
 func (c *conversation) mergeToolUpdate(update *acpsdk.SessionToolCallUpdate) *toolState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return mergeToolState(c.tools, update)
+	tool := mergeToolState(c.tools, update)
+	if tool.startedAt.IsZero() && !c.historyReplayActive() && (c.proc == nil || !c.proc.reconnected || c.activeTurn != "") {
+		now := time.Now()
+		tool.startedAt = now
+		if canonical := c.tools[string(update.ToolCallId)]; canonical != nil {
+			canonical.startedAt = now
+		}
+	}
+	return tool
 }
 
 // mergeToolState applies one update to the tool it names in tools and returns a
