@@ -1,7 +1,7 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DashboardSession } from "./api";
-import type { HostedProject } from "./hostedRows";
+import { hostedProjectKey, type HostedProject } from "./hostedRows";
 import type { HostSnapshot } from "./otherHosts";
 
 const fixtures = vi.hoisted(() => {
@@ -442,6 +442,24 @@ describe("Workers spawn action", () => {
 		act(() => { renderer = create(<FleetScreen />); });
 		act(() => startNewTask(() => fixtures.push("/spawn")));
 		expect(fixtures.push).toHaveBeenLastCalledWith({ pathname: "/spawn", params: { hostId: "orchestrator-cloud" } });
+	});
+
+	it("narrows the orchestrator strip to the filtered project, and shows it for that one square", () => {
+		fixtures.hostStates = [
+			snapshot({ hostId: "mac", name: "Mac", ...CONNECTED, error: null, projects: [{ id: "ao", name: "AO" }, { id: "web", name: "Web" }] as never }),
+			snapshot({ hostId: "windows", name: "Windows", ...CONNECTED, error: null, projects: [{ id: "game", name: "Game" }] as never }),
+		];
+		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("web", "Web", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
+		act(() => { renderer = create(<FleetScreen />); });
+		const strip = () => renderer.root.findByType("OrchestratorStrip" as never).props as { rows: { project: { id: string } }[]; minRows: number; selectedProjectKey?: string };
+		expect(strip().rows.map((row) => row.project.id).sort()).toEqual(["ao", "game", "web"]);
+		expect(strip().minRows).toBe(2);
+		choose(filterMenu(), "Game · Windows");
+		expect(strip().rows.map((row) => row.project.id)).toEqual(["game"]);
+		expect(strip().minRows).toBe(1);
+		expect(strip().selectedProjectKey).toBe(hostedProjectKey({ id: "game", hostId: "windows" }));
+		choose(filterMenu(), "All projects");
+		expect(strip().rows).toHaveLength(3);
 	});
 
 	it("carries the project filter into the spawn sheet", () => {
