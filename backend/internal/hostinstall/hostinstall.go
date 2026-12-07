@@ -760,6 +760,9 @@ func launcherTarget(launcher string) string {
 		}
 		return target
 	}
+	if info, err := os.Lstat(launcher); err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
+		return ""
+	}
 	data, err := os.ReadFile(launcher)
 	if err != nil {
 		return ""
