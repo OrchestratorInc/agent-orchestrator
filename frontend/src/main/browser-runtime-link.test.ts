@@ -76,7 +76,7 @@ describe("browser runtime link", () => {
 		const handle = connectBrowserRuntime({ host: address.address, port: address.port }, { execute });
 		handles.push(handle);
 		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
-		await vi.waitFor(() => expect(messages).toContainEqual({ type: "hello", version: 3 }));
+		await vi.waitFor(() => expect(messages).toContainEqual({ type: "hello", version: 4 }));
 
 		serverSocket!.write(
 			`${JSON.stringify({ type: "command", requestId: "r1", sessionId: "s1", action: "snapshot", args: {} })}\n`,
@@ -86,6 +86,7 @@ describe("browser runtime link", () => {
 			expect(execute).toHaveBeenCalledWith(
 				expect.objectContaining({ requestId: "r1" }),
 				expect.any(AbortSignal),
+				expect.objectContaining({ requestApproval: expect.any(Function) }),
 			),
 		);
 		await vi.waitFor(() =>
@@ -241,6 +242,7 @@ describe("browser runtime link", () => {
 			expect(execute).toHaveBeenCalledWith(
 				expect.objectContaining({ args: { text: "café 🎉" } }),
 				expect.any(AbortSignal),
+				expect.objectContaining({ requestApproval: expect.any(Function) }),
 			),
 		);
 		serverSocket!.destroy();
@@ -622,5 +624,140 @@ describe("browser runtime link", () => {
 
 		await vi.waitFor(() => expect(handle.state).toEqual(CONNECTED));
 		await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+	});
+
+	it("multiplexes v4 approval-check / approval-reply with ping/pong while a command runs", async () => {
+		let serverSocket: net.Socket | null = null;
+		const received: Array<Record<string, unknown>> = [];
+		let inbound = "";
+		const address = await listen(
+			net.createServer((socket) => {
+				serverSocket = socket;
+				ackHello(socket);
+				socket.on("data", (chunk) => {
+					inbound += chunk.toString("utf8");
+					const lines = inbound.split("\n");
+					inbound = lines.pop() ?? "";
+					for (const line of lines) {
+						if (!line.trim()) continue;
+						const parsed = JSON.parse(line) as Record<string, unknown>;
+						received.push(parsed);
+						if (parsed.type === "approval-check") {
+							if (!parsed.image) {
+								// Send a ping while approval is pending to confirm out-of-band pongs keep flowing
+								socket.write(`${JSON.stringify({ type: "ping" })}\n`);
+								socket.write(
+									`${JSON.stringify({
+										type: "approval-reply",
+										checkId: parsed.checkId,
+										approved: false,
+										needImage: true,
+									})}\n`,
+								);
+							} else {
+								socket.write(
+									`${JSON.stringify({
+										type: "approval-reply",
+										checkId: parsed.checkId,
+										approved: true,
+									})}\n`,
+								);
+							}
+						}
+					}
+				});
+			}),
+		);
+
+		const handle = connectBrowserRuntime(address, {
+			execute: async (_command, signal, context) => {
+				expect(context?.requestApproval).toBeTypeOf("function");
+				const first = await context!.requestApproval(
+					{ category: "dom", action: "locator.click", url: "https://shop.example", hasRect: true },
+					signal,
+				);
+				expect(first).toEqual({ approved: false, needImage: true });
+				const second = await context!.requestApproval(
+					{ category: "dom", action: "locator.click", url: "https://shop.example", hasRect: true, image: "crop-b64" },
+					signal,
+				);
+				expect(second).toEqual({ approved: true });
+				return { ok: true };
+			},
+		});
+		handles.push(handle);
+		await until(() => handle.state.connected, "connected");
+
+		serverSocket!.write(
+			`${JSON.stringify({ type: "command", requestId: "run-1", sessionId: "s1", action: "run", args: { code: "1" } })}\n`,
+		);
+
+		await vi.waitFor(() =>
+			expect(received).toContainEqual({
+				type: "result",
+				requestId: "run-1",
+				ok: true,
+				result: { ok: true },
+			}),
+		);
+		expect(received).toContainEqual({ type: "pong" });
+		const checks = received.filter((m) => m.type === "approval-check");
+		expect(checks).toHaveLength(2);
+		expect(checks[0]).toMatchObject({ requestId: "run-1", sessionId: "s1", category: "dom" });
+		expect(checks[1]).toMatchObject({ requestId: "run-1", sessionId: "s1", image: "crop-b64" });
+	});
+
+	it("rejects pending approval-check requests on cancel and disconnect", async () => {
+		let serverSocket: net.Socket | null = null;
+		const received: Array<Record<string, unknown>> = [];
+		let inbound = "";
+		const address = await listen(
+			net.createServer((socket) => {
+				serverSocket = socket;
+				ackHello(socket);
+				socket.on("data", (chunk) => {
+					inbound += chunk.toString("utf8");
+					const lines = inbound.split("\n");
+					inbound = lines.pop() ?? "";
+					for (const line of lines) {
+						if (line.trim()) received.push(JSON.parse(line) as Record<string, unknown>);
+					}
+				});
+			}),
+		);
+
+		let cancelErr: unknown;
+		let disconnectErr: unknown;
+		const handle = connectBrowserRuntime(address, {
+			execute: async (command, signal, context) => {
+				try {
+					await context!.requestApproval(
+						{ category: "script", action: "page.evaluate", url: "https://example.com" },
+						signal,
+					);
+				} catch (error) {
+					if (command.requestId === "run-cancel") cancelErr = error;
+					else disconnectErr = error;
+					throw error;
+				}
+				return {};
+			},
+		});
+		handles.push(handle);
+		await until(() => handle.state.connected, "connected");
+
+		serverSocket!.write(
+			`${JSON.stringify({ type: "command", requestId: "run-cancel", sessionId: "s1", action: "run", args: {} })}\n`,
+		);
+		await vi.waitFor(() => expect(received.some((m) => m.type === "approval-check" && m.requestId === "run-cancel")).toBe(true));
+		serverSocket!.write(`${JSON.stringify({ type: "cancel", requestId: "run-cancel" })}\n`);
+		await vi.waitFor(() => expect((cancelErr as { code?: string })?.code).toBe("BROWSER_COMMAND_CANCELED"));
+
+		serverSocket!.write(
+			`${JSON.stringify({ type: "command", requestId: "run-drop", sessionId: "s1", action: "run", args: {} })}\n`,
+		);
+		await vi.waitFor(() => expect(received.some((m) => m.type === "approval-check" && m.requestId === "run-drop")).toBe(true));
+		serverSocket!.destroy();
+		await vi.waitFor(() => expect((disconnectErr as { code?: string })?.code).toBe("BROWSER_COMMAND_CANCELED"));
 	});
 });
