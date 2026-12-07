@@ -19,8 +19,9 @@ Settings sections: `general`, `agents`, `connectors`, `teams`, `notifications`,
 `shortcuts`, `diagnostics`, `updates`, `help`. Some only appear for signed-in
 accounts or in Developer mode; a hidden one opens General.
 
-Project settings sections: `general`, `agents`, `scripts`, `environment`, and for
-Cloud projects `repositories`, `instructions`, `sandbox`, `sharing`.
+Project settings sections: `general`, `agents`, `scripts`, `environment`,
+`instructions` where the project has it, and for Cloud projects `repositories`,
+`sandbox`, `sharing`.
 
 ## A section of a page
 
