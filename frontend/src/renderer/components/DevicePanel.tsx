@@ -16,6 +16,7 @@ import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { DeviceFrame, deviceFrameKind } from "./DeviceFrame";
+import { DevicePairDialog } from "./DevicePairDialog";
 import { AOMascot } from "./AOMascot";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
@@ -561,6 +562,7 @@ function DevicePicker({
 	status: DeviceStatus;
 }) {
 	const { t } = useTranslation();
+	const [pairing, setPairing] = useState(false);
 	const heldBy = new Map(status.leases.map((lease) => [lease.device.id, lease.sessionId]));
 	const devices = status.devices
 		.filter((device) => device.platform === platform)
@@ -581,7 +583,7 @@ function DevicePicker({
 						<div className="min-w-0 flex-1">
 							<p className="truncate text-sm text-foreground">{device.name}</p>
 							<p className="truncate text-xs text-muted-foreground" title={problem ? t(problem) : undefined}>
-								{[device.version, takenByOther ? <SessionTitle key="owner" sessionId={owner} /> : problem ? t(problem) : device.booted && !device.physical ? t("device.running") : undefined]
+								{[device.version, device.wireless ? t("device.wifi") : undefined, takenByOther ? <SessionTitle key="owner" sessionId={owner} /> : problem ? t(problem) : device.booted && !device.physical ? t("device.running") : undefined]
 									.filter(Boolean)
 									.flatMap((part, index) => (index === 0 ? [part] : [" · ", part]))}
 							</p>
@@ -617,6 +619,15 @@ function DevicePicker({
 						{virtual.length > 0 ? <DeviceGroup label={t("device.emulators")}>{rows(virtual)}</DeviceGroup> : null}
 					</>
 				)}
+				{/* A phone without a cable pairs over Wireless debugging. */}
+				{platform === "android" ? (
+					<div>
+						<Button onClick={() => setPairing(true)} size="sm" type="button" variant="ghost">
+							{t("device.pairWifi")}
+						</Button>
+					</div>
+				) : null}
+				{pairing ? <DevicePairDialog onClose={() => setPairing(false)} /> : null}
 			</div>
 		</DevicePage>
 	);

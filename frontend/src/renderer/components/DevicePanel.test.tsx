@@ -6,14 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DevicePanel, isDeviceOn, ROOM_RETRY_MS, withOpenedLease } from "./DevicePanel";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
+const { deleteMock, getMock, postMock } = vi.hoisted(() => ({ deleteMock: vi.fn(), getMock: vi.fn(), postMock: vi.fn() }));
 
 const playMjpeg = vi.fn(() => ({ stop: vi.fn() }));
 const playH264 = vi.fn(() => ({ stop: vi.fn() }));
 vi.mock("../lib/device-stream", () => ({ playMjpeg: (...args: unknown[]) => playMjpeg(...(args as [])), playH264: (...args: unknown[]) => playH264(...(args as [])) }));
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { GET: getMock, POST: postMock },
+	apiClient: { DELETE: deleteMock, GET: getMock, POST: postMock },
 	apiErrorMessage: (error: unknown) => (error && typeof error === "object" && "message" in error ? String(error.message) : ""),
 	getApiBaseUrl: () => "http://127.0.0.1:3001",
 }));
@@ -106,6 +106,7 @@ describe("DevicePanel", () => {
 		vi.unstubAllGlobals();
 		getMock.mockReset();
 		postMock.mockReset();
+		deleteMock.mockReset();
 		playMjpeg.mockClear();
 		playH264.mockClear();
 	});
@@ -404,6 +405,39 @@ describe("DevicePanel", () => {
 		expect(await screen.findByRole("menuitem", { name: "Release device" })).toBeInTheDocument();
 		expect(screen.queryByRole("menuitem", { name: "Shut down device" })).not.toBeInTheDocument();
 		expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", expect.anything());
+	});
+
+	it("pairs a phone over Wi-Fi from a QR code and stops waiting when cancelled", async () => {
+		const androidReady = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }], devices: [], leases: [] });
+		const qr = "WIFI:T:ADB;S:ao-k3m9x2p7qa;P:x7h2m9q4kc;;";
+		let pairing: Record<string, unknown> = { id: "p-1", qr, state: "waiting", expiresAt: "2026-12-07T10:00:00Z" };
+		getMock.mockImplementation(async (path: string) => {
+			if (path === "/api/v1/devices") return { data: androidReady };
+			if (path === "/api/v1/devices/wireless-pairings/{pairingId}") return { data: { pairing } };
+			return { data: { lease: null } };
+		});
+		postMock.mockImplementation(async (path: string) => (path === "/api/v1/devices/wireless-pairings" ? { data: { pairing } } : { data: {} }));
+		deleteMock.mockResolvedValue({});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+
+		// Cancelled while it waits: the daemon stops waiting for a scan.
+		await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+		const dialog = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+		expect(await within(dialog).findByText("Waiting for the phone to scan the code…")).toBeInTheDocument();
+		expect(dialog.querySelector(`[data-qr-value="${qr}"]`)).not.toBeNull();
+		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/devices/wireless-pairings/{pairingId}", { params: { path: { pairingId: "p-1" } } }));
+
+		// Scanned and connected: it says which phone, and closing then stops nothing.
+		deleteMock.mockClear();
+		pairing = { ...pairing, state: "connected", device: { id: "adb-69101XEA33V537-AbCdEf._adb-tls-connect._tcp", name: "Google Pixel 10a", platform: "android", booted: true, physical: true, wireless: true } };
+		await userEvent.click(screen.getByRole("button", { name: "Pair over Wi-Fi" }));
+		const again = await screen.findByRole("dialog", { name: "Pair a phone over Wi-Fi" });
+		expect(await within(again).findByText("Paired with Google Pixel 10a")).toBeInTheDocument();
+		await userEvent.click(within(again).getByRole("button", { name: "Done" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(deleteMock).not.toHaveBeenCalled();
 	});
 
 	it("says a leased device shut down outside AO is off and starts it again", async () => {
