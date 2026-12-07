@@ -2484,6 +2484,43 @@ func TestACPDriverHistoryRefreshHonorsCancellation(t *testing.T) {
 	}
 }
 
+// A refresh cut short by a context that carries its own cause (the chat
+// service bounds each refresh attempt that way) is AO's deadline: the SDK
+// reports the cause's text, and that must not read as the agent's answer.
+func TestACPDriverHistoryRefreshCutShortByACausedDeadlineIsNotAnAnswer(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities:  &acpsdk.AgentCapabilities{LoadSession: true},
+		blockLoadCall: 2,
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer conv.Close()
+	attemptLimit := errors.New("attempt limit reached")
+	ctx, cancel := context.WithTimeoutCause(context.Background(), 200*time.Millisecond, attemptLimit)
+	defer cancel()
+	_, err = conv.(ports.ChatHistoryRefresher).RefreshHistory(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, attemptLimit) {
+		t.Fatalf("RefreshHistory error = %v, want the deadline and its cause", err)
+	}
+	var answered agentAnsweredError
+	if errors.As(err, &answered) {
+		t.Fatalf("RefreshHistory error = %v, AO's own deadline must not be marked as the agent's answer", err)
+	}
+}
+
 // A provider that answers session/load with -32603 while AO's context is still
 // live has failed the replay itself; the refresh must return a dedicated error
 // rather than a generic one the settle loop keeps polling.
@@ -2628,7 +2665,7 @@ func TestACPDriverResumeReportsALoadCutShortByItsDeadline(t *testing.T) {
 // A sign-in demand that arrives as the resume's deadline passes is still the
 // provider's verdict, so it must not turn into a retryable deadline.
 func TestResumeLoadErrorKeepsASignInDemandPastTheDeadline(t *testing.T) {
-	err := resumeLoadError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
+	err := resumeLoadError(requestEnd{context: context.DeadlineExceeded}, acpsdk.NewAuthRequired(nil))
 	if !errors.Is(err, ports.ErrChatAuthRequired) {
 		t.Fatalf("resumeLoadError = %v, want ErrChatAuthRequired", err)
 	}
@@ -2636,12 +2673,12 @@ func TestResumeLoadErrorKeepsASignInDemandPastTheDeadline(t *testing.T) {
 		t.Fatalf("resumeLoadError = %v, a sign-in demand must not read as a deadline", err)
 	}
 
-	err = resumeLoadError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
+	err = resumeLoadError(requestEnd{context: context.DeadlineExceeded}, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
 	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ports.ErrChatHistoryLoadFailed) {
 		t.Fatalf("resumeLoadError = %v, want a deadline, not a history load failure", err)
 	}
 
-	err = resumeLoadError(context.DeadlineExceeded, acpsdk.NewInternalError(nil))
+	err = resumeLoadError(requestEnd{context: context.DeadlineExceeded}, acpsdk.NewInternalError(nil))
 	if !errors.Is(err, ports.ErrChatHistoryLoadFailed) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("resumeLoadError = %v, an agent's own -32603 must stay a history load failure", err)
 	}
@@ -2680,12 +2717,12 @@ func TestACPDriverResumeReportsASessionResumeCutShortByItsDeadline(t *testing.T)
 }
 
 func TestResumeSessionErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
-	err := resumeSessionError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
+	err := resumeSessionError(requestEnd{context: context.DeadlineExceeded}, acpsdk.NewAuthRequired(nil))
 	if !errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("resumeSessionError = %v, want ErrChatAuthRequired and no deadline", err)
 	}
 
-	err = resumeSessionError(context.DeadlineExceeded, acpsdk.NewInvalidParams(nil))
+	err = resumeSessionError(requestEnd{context: context.DeadlineExceeded}, acpsdk.NewInvalidParams(nil))
 	var requestErr *acpsdk.RequestError
 	if !errors.As(err, &requestErr) || requestErr.Code != -32602 || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("resumeSessionError = %v, want the agent's -32602 and no deadline", err)
@@ -2695,7 +2732,7 @@ func TestResumeSessionErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
 		t.Fatalf("resumeSessionError = %v, want it marked as the agent's answer", err)
 	}
 
-	err = resumeSessionError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
+	err = resumeSessionError(requestEnd{context: context.DeadlineExceeded}, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
 	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("resumeSessionError = %v, want a deadline for an error the SDK built", err)
 	}
@@ -2734,7 +2771,7 @@ func TestACPDriverResumeReportsAnInitializeCutShortByItsDeadline(t *testing.T) {
 // An answer the agent sent back to initialize keeps its meaning even when the
 // deadline passed as it arrived.
 func TestInitializeErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
-	err := initializeError(context.DeadlineExceeded, acpsdk.NewMethodNotFound("initialize"))
+	err := initializeError(requestEnd{context: context.DeadlineExceeded}, acpsdk.NewMethodNotFound("initialize"))
 	if !errors.Is(err, ports.ErrChatDriverIncompatible) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("initializeError = %v, want ErrChatDriverIncompatible and no deadline", err)
 	}
@@ -2743,47 +2780,57 @@ func TestInitializeErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
 		t.Fatalf("initializeError = %v, want it marked as the agent's answer", err)
 	}
 
-	err = initializeError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
+	err = initializeError(requestEnd{context: context.DeadlineExceeded}, acpsdk.NewAuthRequired(nil))
 	if !errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("initializeError = %v, want ErrChatAuthRequired and no deadline", err)
 	}
 
-	err = initializeError(nil, acpsdk.NewInternalError(map[string]any{"error": "peer disconnected before response"}))
+	err = initializeError(requestEnd{}, acpsdk.NewInternalError(map[string]any{"error": "peer disconnected before response"}))
 	if !errors.Is(err, ports.ErrChatDriverIncompatible) {
 		t.Fatalf("initializeError = %v, an error with the context still live keeps its existing meaning", err)
 	}
 }
 
-// The SDK fails a request whose context ended with data naming that context
-// error. A reply of the same shape carrying other text is the agent's answer,
+// The SDK fails a request whose context ended with data naming the context's
+// cause. A reply of the same shape carrying other text is the agent's answer,
 // even when it arrives as the deadline passes, so it is not retried as AO's
 // deadline.
 func TestEndedByContextTellsTheSDKsDeadlineFromAnAgentReply(t *testing.T) {
+	deadline := requestEnd{context: context.DeadlineExceeded}
 	sdk := acpsdk.NewInternalError(map[string]any{"error": context.DeadlineExceeded.Error()})
 	reply := acpsdk.NewInternalError(map[string]any{"error": "model not found"})
-	if !endedByContext(context.DeadlineExceeded, sdk) {
+	if !endedByContext(deadline, sdk) {
 		t.Fatal("the SDK's own deadline error was not read as AO's deadline")
 	}
-	if endedByContext(context.DeadlineExceeded, reply) {
+	if endedByContext(deadline, reply) {
 		t.Fatal("an agent reply at the deadline was read as AO's deadline")
 	}
-	if endedByContext(nil, sdk) {
+	if endedByContext(requestEnd{}, sdk) {
 		t.Fatal("an error with the context still live was read as AO's deadline")
 	}
-	if !endedByContext(context.Canceled, errors.New("write failed")) {
+	if !endedByContext(requestEnd{context: context.Canceled}, errors.New("write failed")) {
 		t.Fatal("a local failure after AO's context ended was not read as that context ending")
 	}
-	var answered agentAnsweredError
-	if errors.As(markAnswered(nil, reply), &answered) {
-		t.Fatal("an error of the SDK's shape was marked as an answer while the context was still live")
+
+	// A cause set on the context is what the SDK reports.
+	attemptLimit := errors.New("attempt limit reached")
+	ctx, cancel := context.WithDeadlineCause(context.Background(), time.Now().Add(-time.Second), attemptLimit)
+	defer cancel()
+	caused := endOf(ctx, nil)
+	if !endedByContext(caused, acpsdk.NewInternalError(map[string]any{"error": attemptLimit.Error()})) {
+		t.Fatal("the SDK's error for a context ended with a cause was not read as AO's deadline")
 	}
-	classifiers := map[string]func(contextErr, err error) error{
+	if !errors.Is(caused.context, context.DeadlineExceeded) || !errors.Is(caused.context, attemptLimit) {
+		t.Fatalf("endOf context = %v, want both the deadline and its cause", caused.context)
+	}
+
+	classifiers := map[string]func(requestEnd, error) error{
 		"session/load":   resumeLoadError,
 		"session/resume": resumeSessionError,
 		"initialize":     initializeError,
 	}
 	for name, classify := range classifiers {
-		err := classify(context.DeadlineExceeded, reply)
+		err := classify(deadline, reply)
 		if errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("%s: %v, an agent reply at the deadline must not read as a deadline", name, err)
 		}
@@ -2792,9 +2839,33 @@ func TestEndedByContextTellsTheSDKsDeadlineFromAnAgentReply(t *testing.T) {
 		if !errors.As(err, &answered) {
 			t.Errorf("%s: %v, want an agent reply at the deadline marked as the agent's answer", name, err)
 		}
-		if err := classify(context.DeadlineExceeded, sdk); !errors.Is(err, context.DeadlineExceeded) {
+		if err := classify(deadline, sdk); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("%s: %v, want the SDK's deadline error read as a deadline", name, err)
 		}
+	}
+}
+
+// With the context still live, a reply in the SDK's shape is the agent's answer
+// unless the SDK had its own reason to build it: the connection was gone, or it
+// is the SDK's disconnect text. Those stay unmarked, so a wake can retry them.
+func TestMarkAnsweredKeepsSDKLocalFailuresRetryable(t *testing.T) {
+	reply := acpsdk.NewInternalError(map[string]any{"error": "model not found"})
+	disconnect := acpsdk.NewInternalError(map[string]any{"error": "peer disconnected before response"})
+	var answered agentAnsweredError
+	if !errors.As(markAnswered(requestEnd{}, reply), &answered) {
+		t.Fatal("a reply on a live connection was not marked as the agent's answer")
+	}
+	if errors.As(markAnswered(requestEnd{connLost: true}, reply), &answered) {
+		t.Fatal("an error after the connection closed was marked as the agent's answer")
+	}
+	if errors.As(markAnswered(requestEnd{}, disconnect), &answered) {
+		t.Fatal("the SDK's disconnect error was marked as the agent's answer")
+	}
+	if errors.As(markAnswered(requestEnd{}, errors.New("write failed")), &answered) {
+		t.Fatal("a local error that is not a JSON-RPC reply was marked as the agent's answer")
+	}
+	if text := sdkErrorText(acpsdk.NewInternalError("not a map")); text != "" {
+		t.Fatalf("sdkErrorText = %q, want empty for data that is not a map", text)
 	}
 }
 
