@@ -67,7 +67,7 @@ import { BackgroundTasksPanel } from "./BackgroundTaskPanel";
 import { supportsBackgroundTasks } from "./BackgroundTasks";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { defaultReviewerHarness, WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
-import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, noteSessionStopRequested, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { captureRendererEvent } from "../lib/telemetry";
 import { formatTimeCompact } from "../lib/format-time";
 import { AgentAvatar } from "./AgentAvatar";
@@ -1471,7 +1471,10 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			if (error?.code === "SESSION_TURN_STOP_PENDING") return;
 			if (error) throw apiErrorException(error, `Unable to stop turn (${response.status})`);
 		},
-		onSuccess: (_data, turn) => setStoppedTurn(turn),
+		onSuccess: (_data, turn) => {
+			noteSessionStopRequested(session.id);
+			setStoppedTurn(turn);
+		},
 		onSettled: () => {
 			void queryClient.invalidateQueries({ queryKey: workspaceKey });
 		},
