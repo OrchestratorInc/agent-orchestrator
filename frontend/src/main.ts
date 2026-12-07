@@ -1629,16 +1629,41 @@ async function createWindowInternal(): Promise<void> {
 		});
 	}
 
-	// Resizes fire per frame, so they only push what changed; show, restore,
-	// reload and zoom re-apply the native background in full.
+	// Resizes fire per frame, so debounce native chrome sync during a drag and
+	// flush immediately once a resize settles, skipping unchanged zoom factors;
+	// show, restore, reload and zoom re-apply the native background in full.
+	let lastSentZoomFactor: number | null = null;
+	let resizeChromeTimer: ReturnType<typeof setTimeout> | null = null;
 	const syncWindowChrome = (force = true) => {
+		if (resizeChromeTimer) {
+			clearTimeout(resizeChromeTimer);
+			resizeChromeTimer = null;
+		}
 		if (!mainWindow || shellWebContents.isDestroyed()) return;
 		syncNativeWindowBackground(force);
 		if (process.platform === "darwin") syncMacWindowButtons(mainWindow, shellWebContents, macWindowEdgeExtra);
-		shellWebContents.send("window:zoom", shellWebContents.getZoomFactor());
+		const zoom = shellWebContents.getZoomFactor();
+		if (force || zoom !== lastSentZoomFactor) {
+			lastSentZoomFactor = zoom;
+			shellWebContents.send("window:zoom", zoom);
+		}
 	};
-	// Resize/zoom and fullscreen exit can reset AppKit's button placement.
-	mainWindow.on("resize", () => syncWindowChrome(false));
+	const scheduleResizeChromeSync = () => {
+		if (resizeChromeTimer) clearTimeout(resizeChromeTimer);
+		resizeChromeTimer = setTimeout(() => {
+			resizeChromeTimer = null;
+			syncWindowChrome(false);
+		}, 120);
+	};
+	// Resize settle, zoom, and fullscreen exit can reset AppKit's button placement.
+	mainWindow.on("resize", scheduleResizeChromeSync);
+	mainWindow.on("resized", () => syncWindowChrome(false));
+	mainWindow.on("closed", () => {
+		if (resizeChromeTimer) {
+			clearTimeout(resizeChromeTimer);
+			resizeChromeTimer = null;
+		}
+	});
 	mainWindow.on("show", () => syncWindowChrome());
 	mainWindow.on("restore", () => syncWindowChrome());
 	shellWebContents.on("did-finish-load", () => syncWindowChrome());

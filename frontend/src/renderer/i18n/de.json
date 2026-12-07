@@ -53,6 +53,8 @@
 	"sideChat.closeFailedOpen": "Dieser Side-Chat konnte nicht gelöscht werden. Du kannst ihn weiter verwenden.",
 	"sideChat.closeCleanupPending": "Dieser Side-Chat ist geschlossen, aber sein Agent wird noch beendet. Die Bereinigung wird automatisch erneut versucht.",
 	"sideChat.closeUnconfirmed": "Das Beenden konnte nicht bestätigt werden. Dieser Side-Chat ist vorübergehend schreibgeschützt.",
+	"tabDock.toCenter": "Loslassen, um es als Tab zu öffnen",
+	"tabDock.toSidebar": "Loslassen, um es in die Seitenleiste zu verschieben",
 	"tray.awakeActive": "Wach bleiben: Dieser Mac wird wach gehalten",
 	"tray.awakeUnknown": "Wach bleiben: Status nicht verfügbar",
 	"report.action": "Problem melden",

@@ -53,6 +53,8 @@
 	"sideChat.closeFailedOpen": "このサイドチャットを削除できませんでした。引き続き使用できます。",
 	"sideChat.closeCleanupPending": "このサイドチャットは閉じられましたが、エージェントはまだ停止中です。クリーンアップは自動的に再試行されます。",
 	"sideChat.closeUnconfirmed": "停止を確認できませんでした。このサイドチャットは一時的に読み取り専用です。",
+	"tabDock.toCenter": "離すとタブとして開きます",
+	"tabDock.toSidebar": "離すとサイドバーに移動します",
 	"tray.awakeActive": "スリープ防止：この Mac を起動状態に維持しています",
 	"tray.awakeUnknown": "スリープ防止：状態を取得できません",
 	"report.action": "問題を報告",

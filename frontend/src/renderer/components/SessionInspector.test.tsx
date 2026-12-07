@@ -19,7 +19,8 @@ import { sessionPRDisplaySummaries } from "../lib/pr-display";
 import { resetPRMergeMethods } from "./PRActions";
 import { ADDED_TO_CHAT_MS } from "./PRComments";
 import { PRTabPane } from "./PRTabPane";
-import { resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
+import { panelTabId } from "../lib/dock-panels";
+import { openPRTab, resetPRTabs, showPRInSidebar, usePRTabs } from "../lib/pr-tabs";
 import { TooltipProvider } from "./ui/tooltip";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { cloudPRSummaryToSessionPRSummary, sessionScmSummaryQueryKey, useSessionScmSummary } from "../hooks/useSessionScmSummary";
@@ -3997,6 +3998,34 @@ describe("SessionInspector tabs", () => {
     expect(screen.getByRole("tab", { name: "Subagents" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTestId("subagents-slot")).toBeInTheDocument();
     expect(onViewChange).not.toHaveBeenCalled();
+  });
+
+  it("brings the chat back in front when a docked panel loses its content", async () => {
+    mockCommonGets([], "", []);
+    useUiStore.setState({ developerMode: true, modularSidebar: true });
+    const key = sessionUiKey("sess-1");
+    function Front() {
+      return <output data-testid="front-tab">{usePRTabs(key).active ?? ""}</output>;
+    }
+    const inspector = (subagentsView?: ReactNode) => (
+      <>
+        <SessionInspector session={session([])} sideChatView={<div />} subagentsView={subagentsView} />
+        <Front />
+      </>
+    );
+    openPRTab(key, panelTabId("subagents"));
+    const { rerender, queryClient } = renderWithQuery(inspector(<div data-testid="subagents-slot" />));
+
+    // With its content, the docked panel stays in front.
+    expect(screen.getByTestId("front-tab")).toHaveTextContent("panel:subagents");
+
+    // The chat closes and takes Subagents with it: the tab stays, behind the chat.
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>{inspector()}</TooltipProvider>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("front-tab")).toBeEmptyDOMElement());
   });
 
   it("keeps the Reviews tab available for draft PRs", async () => {

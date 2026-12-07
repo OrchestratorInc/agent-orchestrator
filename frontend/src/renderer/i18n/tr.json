@@ -53,6 +53,8 @@
 	"sideChat.closeFailedOpen": "Bu yan sohbet silinemedi. Kullanmaya devam edebilirsiniz.",
 	"sideChat.closeCleanupPending": "Bu yan sohbet kapatıldı, ancak aracısı hâlâ durduruluyor. Temizleme otomatik olarak yeniden denenecek.",
 	"sideChat.closeUnconfirmed": "Kapatma doğrulanamadı. Bu yan sohbet geçici olarak salt okunur.",
+	"tabDock.toCenter": "Sekme olarak açmak için bırakın",
+	"tabDock.toSidebar": "Kenar çubuğuna taşımak için bırakın",
 	"tray.awakeActive": "Uyanık Tut: bu Mac uyanık tutuluyor",
 	"tray.awakeUnknown": "Uyanık Tut: durum alınamıyor",
 	"report.action": "Sorun bildirin",

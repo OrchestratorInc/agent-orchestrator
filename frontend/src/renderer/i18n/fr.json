@@ -54,6 +54,8 @@
 	"sideChat.closeFailedOpen": "Impossible de supprimer ce chat latéral. Vous pouvez continuer à l’utiliser.",
 	"sideChat.closeCleanupPending": "Ce chat latéral est fermé, mais son agent est encore en cours d’arrêt. Le nettoyage sera réessayé automatiquement.",
 	"sideChat.closeUnconfirmed": "Impossible de confirmer l’arrêt. Ce chat latéral est temporairement en lecture seule.",
+	"tabDock.toCenter": "Relâchez pour l’ouvrir dans un onglet",
+	"tabDock.toSidebar": "Relâchez pour le déplacer dans la barre latérale",
 	"tray.awakeActive": "Maintien en éveil : ce Mac reste éveillé",
 	"tray.awakeUnknown": "Maintien en éveil : état indisponible",
 	"report.action": "Signaler un problème",

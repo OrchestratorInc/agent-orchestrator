@@ -124,21 +124,25 @@ export function TitlebarNav({
     if (!showBrand || leftSidebarV2) return;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     if (!sidebar) return;
-    const fit = () => {
+    let lastSidebarWidth = -1;
+    const fit = (sidebarWidth: number) => {
       const brand = brandRef.current;
-      if (!brand) return;
-      const available = sidebar.offsetWidth - brand.getBoundingClientRect().left - 12;
+      if (!brand || sidebarWidth <= 0) return;
+      if (sidebarWidth === lastSidebarWidth) return;
+      lastSidebarWidth = sidebarWidth;
+      const available = sidebarWidth - brand.getBoundingClientRect().left - 12;
       setBrandMaxWidth(Math.max(24, Math.floor(available)));
     };
-    fit();
-    const observer = new ResizeObserver(fit);
+    fit(sidebar.offsetWidth);
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.borderBoxSize?.[0]?.inlineSize ?? sidebar.offsetWidth;
+      fit(width);
+    });
     observer.observe(sidebar);
-    window.addEventListener("resize", fit);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", fit);
     };
-  }, [showBrand, leftSidebarV2]);
+  }, [isFullScreen, showBrand, zoomFactor, leftSidebarV2]);
 
   // The sidebar's width variable is written to the sidebar's own elements, not
   // to this row, so v2's toggle reads the sidebar's width from the element.
@@ -147,9 +151,12 @@ export function TitlebarNav({
     if (!leftSidebarV2 || !showBrand) return;
     const sidebar = document.querySelector<HTMLElement>('[data-slot="sidebar-container"]');
     if (!sidebar) return;
-    const measure = () => setSidebarWidth(sidebar.offsetWidth || undefined);
-    measure();
-    const observer = new ResizeObserver(measure);
+    setSidebarWidth(sidebar.offsetWidth || undefined);
+    // The observer's own size, so a drag forces no layout.
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.borderBoxSize?.[0]?.inlineSize ?? sidebar.offsetWidth;
+      setSidebarWidth(width ? Math.round(width) : undefined);
+    });
     observer.observe(sidebar);
     return () => observer.disconnect();
   }, [leftSidebarV2, showBrand]);
