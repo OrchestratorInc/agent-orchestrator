@@ -1511,9 +1511,10 @@ func TestBrokerCancelWriteNonePreservesOtherSessions(t *testing.T) {
 					writes++
 					var msg wireMessage
 					if err := json.Unmarshal(p, &msg); err == nil && msg.Type == "command" {
-						if msg.SessionID == "session-1" {
+						switch msg.SessionID {
+						case "session-1":
 							close(cmd1Delivered)
-						} else if msg.SessionID == "session-2" {
+						case "session-2":
 							cmd2Delivered <- msg.RequestID
 						}
 					}

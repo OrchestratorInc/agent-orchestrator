@@ -4,9 +4,11 @@ import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { app, BrowserWindow, WebContentsView } from "electron";
+import { PanelBrowserRuntime } from "@ao/browser-engine-optional/cdp";
 import type { ChromeApi } from "../browser-extension/chrome-api";
 import { TrustedInput } from "../browser-extension/trusted-input";
 import { AgentBrowserRuntime } from "./agent-browser-runtime";
+import { isBrowserEngineAvailable } from "./browser-host/repl-sessions";
 import { createBrowserViewHost } from "./browser-view-host";
 import type { BrowserTabsState } from "./browser-view-host";
 
@@ -165,6 +167,14 @@ async function run(): Promise<void> {
 			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
 			response.end(`<!doctype html><title>Native popup child</title><h1>Child report</h1>
 				<button onclick="this.textContent='Child changed'">Change child</button>`);
+			return;
+		}
+		if (request.url === "/repl-dialog") {
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+			response.end(`<!doctype html><title>REPL dialog fixture</title>
+				<button id="al" onclick="alert('hi'); window.alertDone = true;">Alert</button>
+				<button id="cf" onclick="window.confirmed = confirm('sure?')">Confirm</button>
+				<div id="status">ready</div>`);
 			return;
 		}
 		if (request.url === "/drag-regions") {
@@ -394,10 +404,11 @@ async function run(): Promise<void> {
 	} as never;
 	const ipcHandlers = new Map<string, (...args: unknown[]) => unknown>();
 	const ipcEvents = new Map<string, (...args: unknown[]) => unknown>();
+	let windowContentWidth = 800;
 	const hostOptions = {
 		mainWindow: {
 			contentView: window.contentView,
-			getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
+			getContentBounds: () => ({ x: 0, y: 0, width: windowContentWidth, height: 600 }),
 		} as never,
 		shellWebContents,
 		ipcMain: {
@@ -820,6 +831,226 @@ async function run(): Promise<void> {
 			await nativeSnapshot(sessionId, "Open report link", "t1");
 			await nativeCommand(sessionId, "__destroy-session");
 			process.stdout.write(`browser native tab numbering gap, exact close and ${restart ? "daemon restart" : "queued renderer selection"} integration passed\n`);
+		}
+
+		// Real @orchestratorinc/browser-engine@0.2.4 REPL E2E: dialog guard (#al/#cf),
+		// page.on("dialog"), background-tab cross-origin goto+click, and tab-zoom.ts.
+		if (isBrowserEngineAvailable()) {
+			const replRuntime = new PanelBrowserRuntime();
+			const replHost = createBrowserViewHost({
+				...hostOptions,
+				agentBrowserRuntime: replRuntime,
+				enableApprovals: false,
+			});
+			try {
+				const ensure = ipcHandlers.get("browser:ensure");
+				const setBounds = ipcEvents.get("browser:setBounds");
+				const selectTab = ipcHandlers.get("browser:selectTab");
+				const openUserTabIpc = ipcHandlers.get("browser:openTab");
+				assert.ok(ensure && setBounds && selectTab && openUserTabIpc);
+
+				const replSessionId = "repl-e2e-024";
+				const { viewId } = (await ensure({ sender: shellWebContents }, replSessionId)) as { viewId: string };
+				let revision = 1;
+				forceInitialPresentation = false;
+				setBounds({ sender: shellWebContents }, {
+					viewId,
+					revision: revision++,
+					rect: { x: 0, y: 0, width: 640, height: 480 },
+					visible: true,
+				});
+
+				// Navigate the user's initial tab t1 to /destination (borrowed user tab).
+				const userUrl = `http://127.0.0.1:${address.port}/destination`;
+				const dialogUrl = `http://127.0.0.1:${address.port}/repl-dialog`;
+				const bgUrl = `http://localhost:${address.port}/native-tab?name=Third`;
+				const navigateIpc = ipcHandlers.get("browser:navigate");
+				assert.ok(navigateIpc);
+				await navigateIpc({ sender: shellWebContents }, { viewId, url: userUrl });
+				const userContents = activeWebContents();
+				await waitForFirstFrame(userContents);
+
+				// 1. Agent opens its own tab via openTab() and navigates to /repl-dialog.
+				//    Verify #al and #cf fail fast with BROWSER_DIALOG_OPEN + recover via handleDialog.
+				const openRes = (await replHost.execute(replSessionId, "run", {
+					timeoutMs: 10_000,
+					code: `
+						globalThis.__agentPage = await openTab(${JSON.stringify(dialogUrl)});
+						console.log("OPENED:" + globalThis.__agentPage.url());
+					`,
+				})) as { ok: boolean; output: string; error?: unknown };
+				assert.equal(openRes.ok, true, `openTab failed: ${JSON.stringify(openRes)}`);
+
+				const dialogGuardRes = (await replHost.execute(replSessionId, "run", {
+					timeoutMs: 10_000,
+					code: `
+						const agentPage = globalThis.__agentPage;
+						let alErr = "";
+						try {
+							await agentPage.click("#al");
+						} catch (e) {
+							alErr = String(e?.code || e?.message || e);
+						}
+						await agentPage.handleDialog(false);
+						let cfErr = "";
+						try {
+							await agentPage.click("#cf");
+						} catch (e) {
+							cfErr = String(e?.code || e?.message || e);
+						}
+						await agentPage.handleDialog(false);
+						const confirmedAfterDismiss = await agentPage.evaluate(() => window.confirmed);
+						console.log("RESULT:" + JSON.stringify({ alErr, cfErr, confirmedAfterDismiss }));
+					`,
+				})) as { ok: boolean; output: string; error?: unknown };
+				assert.equal(dialogGuardRes.ok, true, `dialog guard run failed: ${JSON.stringify(dialogGuardRes)}`);
+				const dialogGuardLine = dialogGuardRes.output.split("\n").find((l) => l.startsWith("RESULT:"));
+				assert.ok(dialogGuardLine, `missing RESULT line: ${dialogGuardRes.output}`);
+				const dialogGuardOut = JSON.parse(dialogGuardLine.slice("RESULT:".length)) as {
+					alErr: string;
+					cfErr: string;
+					confirmedAfterDismiss: unknown;
+				};
+				assert.match(dialogGuardOut.alErr, /BROWSER_DIALOG_OPEN|dialog/i);
+				assert.match(dialogGuardOut.cfErr, /BROWSER_DIALOG_OPEN|dialog/i);
+				assert.equal(dialogGuardOut.confirmedAfterDismiss, false);
+				process.stdout.write("REPL 0.2.4 dialog guard (#al/#cf) + handleDialog recovery passed\n");
+
+				// 2. page.on("dialog") auto-handling with zero host workarounds.
+				const onDialogRes = (await replHost.execute(replSessionId, "run", {
+					timeoutMs: 10_000,
+					code: `
+						const seen = [];
+						globalThis.__agentPage.on("dialog", async (dialog) => {
+							seen.push(dialog.type + ":" + dialog.message);
+							await dialog.accept();
+						});
+						await globalThis.__agentPage.click("#al");
+						await globalThis.__agentPage.click("#cf");
+						const state = await globalThis.__agentPage.evaluate(() => ({
+							alertDone: window.alertDone,
+							confirmed: window.confirmed,
+						}));
+						console.log(JSON.stringify({ seen, state }));
+					`,
+				})) as { ok: boolean; output: string; error?: unknown };
+				assert.equal(onDialogRes.ok, true, `page.on('dialog') run failed: ${JSON.stringify(onDialogRes)}`);
+				const onDialogOut = JSON.parse(onDialogRes.output.trim()) as {
+					seen: string[];
+					state: { alertDone: boolean; confirmed: boolean };
+				};
+				assert.deepEqual(onDialogOut.seen, ["alert:hi", "confirm:sure?"]);
+				assert.deepEqual(onDialogOut.state, { alertDone: true, confirmed: true });
+				process.stdout.write("REPL 0.2.4 page.on('dialog') auto-handling passed\n");
+
+				// 3. Background tab cross-origin goto + click while user tab t1 stays in front.
+				const bgRes = (await replHost.execute(replSessionId, "run", {
+					timeoutMs: 10_000,
+					code: `
+						const bg = await openTab();
+						await bg.goto(${JSON.stringify(bgUrl)});
+						await bg.click("button");
+						const text = await bg.evaluate(() => document.querySelector("button")?.textContent);
+						console.log(JSON.stringify({ text }));
+					`,
+				})) as { ok: boolean; output: string; error?: unknown };
+				assert.equal(bgRes.ok, true, `background tab run failed: ${JSON.stringify(bgRes)}`);
+				const bgOut = JSON.parse(bgRes.output.trim()) as { text: string };
+				assert.equal(bgOut.text, "Third changed");
+				assert.equal(userContents.getURL(), userUrl, "user tab t1 must stay untouched");
+				process.stdout.write("REPL 0.2.4 background tab cross-origin goto + click passed\n");
+
+				// 4. Agent-tab desktop-fit zoom (tab-zoom.ts):
+				//    - Borrowed user tab t1 stays 1.0x in 640px narrow panel.
+				//    - Agent-opened tab t2 fits 640/1280 = 0.5x (~1280px innerWidth).
+				//    - Switching away to t1 and back preserves 0.5x (zero flash).
+				//    - setViewportSize toggles explicit-viewport (1.0x) and back (0.5x).
+				//    - Widening to 1000px sets 1.0x; manual zoom sets user-override.
+				assert.ok(Math.abs(userContents.getZoomFactor() - 1) < 0.01, "borrowed user tab must remain at 1.0x");
+				const tabsAfter = (await replHost.execute(replSessionId, "tabs")) as BrowserTabsState;
+				const agentTabId = tabsAfter.tabs[1]!.id;
+				await selectTab({ sender: shellWebContents }, { viewId, tabId: agentTabId });
+				const agentContents = [...browserViews.values()]
+					.map((v) => v.webContents)
+					.find((wc) => Boolean(wc) && !wc.isDestroyed() && wc.getURL() === dialogUrl);
+				assert.ok(agentContents, "agent tab WebContents must exist");
+				assert.ok(
+					Math.abs(agentContents.getZoomFactor() - 0.5) < 0.02,
+					`expected 0.5x desktop-fit zoom at 640px, got ${agentContents.getZoomFactor()}`,
+				);
+				const fittedInnerWidth = (await agentContents.executeJavaScript("window.innerWidth")) as number;
+				assert.ok(
+					fittedInnerWidth >= 1240 && fittedInnerWidth <= 1320,
+					`expected ~1280px innerWidth at 0.5x zoom, got ${fittedInnerWidth}`,
+				);
+
+				// Switch away to user tab t1: agent tab stays at 0.5x in visible panel (zero flash).
+				await selectTab({ sender: shellWebContents }, { viewId, tabId: tabsAfter.tabs[0]!.id });
+				assert.ok(Math.abs(userContents.getZoomFactor() - 1) < 0.01, "user tab stays 1.0x");
+				assert.ok(
+					Math.abs(agentContents.getZoomFactor() - 0.5) < 0.02,
+					"inactive agent tab must preserve fitted zoom for zero-flash switch-back",
+				);
+				await selectTab({ sender: shellWebContents }, { viewId, tabId: agentTabId });
+				assert.ok(Math.abs(agentContents.getZoomFactor() - 0.5) < 0.02);
+
+				// Explicit viewport override from REPL -> 1.0x, then clear -> 0.5x.
+				const vpRes = (await replHost.execute(replSessionId, "run", {
+					code: `
+						await globalThis.__agentPage.setViewportSize({ width: 900, height: 600 });
+						console.log("VP_SET_OK");
+					`,
+				})) as { ok: boolean; output?: string; error?: unknown };
+				assert.equal(vpRes.ok, true, `vpRes failed: ${JSON.stringify(vpRes)}`);
+				assert.ok(
+					Math.abs(agentContents.getZoomFactor() - 1) < 0.02,
+					`explicit-viewport must reset zoom to 1.0x (got ${agentContents.getZoomFactor()})`,
+				);
+
+				// Clear explicit viewport -> restores 0.5x.
+				const vpClear = (await replHost.execute(replSessionId, "run", {
+					code: `
+						await globalThis.__agentPage.setViewportSize(null);
+						console.log("VP_CLEAR_OK");
+					`,
+				})) as { ok: boolean; output?: string; error?: unknown };
+				assert.equal(vpClear.ok, true, `vpClear failed: ${JSON.stringify(vpClear)}`);
+				assert.ok(
+					Math.abs(agentContents.getZoomFactor() - 0.5) < 0.02,
+					`clearing explicit-viewport restores 0.5x (got ${agentContents.getZoomFactor()})`,
+				);
+
+				windowContentWidth = 1100;
+				window.setContentSize(1100, 600);
+				setBounds({ sender: shellWebContents }, {
+					viewId,
+					revision: revision++,
+					rect: { x: 0, y: 0, width: 1000, height: 600 },
+					visible: true,
+				});
+				assert.ok(Math.abs(agentContents.getZoomFactor() - 1) < 0.02, "panel >= 960px must reconcile to 1.0x");
+
+				// Manual user zoom -> user-override survives panel resize.
+				agentContents.setZoomFactor(1.25);
+				agentContents.emit("zoom-changed", {} as never, "in");
+				setBounds({ sender: shellWebContents }, {
+					viewId,
+					revision: revision++,
+					rect: { x: 0, y: 0, width: 640, height: 480 },
+					visible: true,
+				});
+				assert.ok(
+					Math.abs(agentContents.getZoomFactor() - 1.25) < 0.02,
+					`user-override zoom must survive resize, got ${agentContents.getZoomFactor()}`,
+				);
+				process.stdout.write("REPL 0.2.4 agent-tab desktop-fit zoom integration passed\n");
+
+				await replHost.execute(replSessionId, "__destroy-session");
+			} finally {
+				replHost.destroyAll();
+				await replHost.dispose();
+				await replRuntime.dispose();
+			}
 		}
 
 		process.stdout.write("browser action postcondition integration passed\n");

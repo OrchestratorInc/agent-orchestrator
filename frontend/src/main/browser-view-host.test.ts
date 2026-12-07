@@ -8350,3 +8350,127 @@ describe("remote session partitions", () => {
 		expect(sessionBrowserPartition(null, "h_box")).not.toContain("-host-");
 	});
 });
+
+describe("browser REPL host core safety and lifecycle", () => {
+	it("confines writeReplOutputFile inside artifactDir, redirects /tmp with a warning, and blocks symlink escapes", async () => {
+		const { mkdtemp, readFile, realpath, rm, symlink } = await import("node:fs/promises");
+		const os = await import("node:os");
+		const path = await import("node:path");
+		const { writeReplOutputFile } = await import("./browser-host/repl-sessions");
+
+		const sandbox = await mkdtemp(path.join(os.tmpdir(), "ao-repl-out-"));
+		const artifactDir = path.join(sandbox, "artifacts");
+		const outsideDir = path.join(sandbox, "outside");
+		try {
+			const rel = await writeReplOutputFile(artifactDir, "shot.png", new Uint8Array([1, 2, 3]), "page.screenshot");
+			expect(rel.warning).toBeUndefined();
+			expect(await readFile(rel.path)).toEqual(Buffer.from([1, 2, 3]));
+			const realArtifactDir = await realpath(artifactDir);
+
+			const redirected = await writeReplOutputFile(artifactDir, "/tmp/demo.png", new Uint8Array([4, 5]), "page.screenshot");
+			expect(redirected.warning).toContain("Use");
+			expect(redirected.path.startsWith(path.join(realArtifactDir, "tmp"))).toBe(true);
+			expect(await readFile(redirected.path)).toEqual(Buffer.from([4, 5]));
+
+			await expect(
+				writeReplOutputFile(artifactDir, "../escape.png", new Uint8Array([1]), "page.screenshot"),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+			await expect(
+				writeReplOutputFile(artifactDir, "/etc/passwd", new Uint8Array([1]), "page.screenshot"),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+
+			await symlink(outsideDir, path.join(artifactDir, "link-dir"));
+			await expect(
+				writeReplOutputFile(artifactDir, "link-dir/leak.png", new Uint8Array([1]), "page.screenshot"),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+		} finally {
+			await rm(sandbox, { recursive: true, force: true });
+		}
+	});
+
+	it("serializes overlapping runs per session in FIFO order while allowing distinct sessions in parallel", async () => {
+		const { createSessionRunSerializer } = await import("./browser-host/repl-sessions");
+		const withLock = createSessionRunSerializer();
+
+		const events: string[] = [];
+		let releaseFirst!: () => void;
+		const firstGate = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
+		});
+
+		const run1 = withLock("sess-a", undefined, async () => {
+			events.push("a1-start");
+			await firstGate;
+			events.push("a1-end");
+			return 1;
+		});
+		const run2 = withLock("sess-a", undefined, async () => {
+			events.push("a2-start");
+			return 2;
+		});
+		const other = withLock("sess-b", undefined, async () => {
+			events.push("b1");
+			return 3;
+		});
+
+		const canceled = new AbortController();
+		const queuedCanceled = withLock("sess-a", canceled.signal, async () => {
+			events.push("a3-should-not-run");
+			return 4;
+		});
+
+		expect(await other).toBe(3);
+		expect(events).toEqual(["a1-start", "b1"]);
+		canceled.abort();
+		await expect(queuedCanceled).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
+
+		releaseFirst();
+		expect(await Promise.all([run1, run2])).toEqual([1, 2]);
+		expect(events).toEqual(["a1-start", "b1", "a1-end", "a2-start"]);
+	});
+
+	it("downscales oversized REPL display() images and emits viewport coordinate notes", async () => {
+		const { processReplOutputImages } = await import("./browser-host/repl-sessions");
+		const resized = {
+			isEmpty: () => false,
+			getSize: () => ({ width: 1280, height: 720 }),
+			resize: () => resized,
+			toPNG: () => Buffer.from("small-png"),
+			toJPEG: () => Buffer.from("small-jpg"),
+		};
+		const fakeImageApi = {
+			createFromBuffer: () => ({
+				isEmpty: () => false,
+				getSize: () => ({ width: 2560, height: 1440 }),
+				resize: () => resized,
+				toPNG: () => Buffer.from("orig-png"),
+				toJPEG: () => Buffer.from("orig-jpg"),
+			}),
+		};
+		const result = processReplOutputImages(
+			[
+				{
+					mimeType: "image/png",
+					data: Buffer.from("raw").toString("base64"),
+					viewportWidth: 1280,
+					viewportHeight: 720,
+				},
+			],
+			fakeImageApi,
+		);
+		expect(result.warnings).toEqual([]);
+		expect(result.images).toHaveLength(1);
+		expect(result.images[0]).toMatchObject({ width: 1280, height: 720, mimeType: "image/png" });
+	});
+
+	it("refuses browser run with BROWSER_REPL_UNAVAILABLE on legacy runtimes and validates code arguments", async () => {
+		const { isBrowserEngineAvailable } = await import("./browser-host/repl-sessions");
+		const { host } = setupHost();
+		const expectedCode = isBrowserEngineAvailable()
+			? "BROWSER_REPL_UNAVAILABLE"
+			: "BROWSER_ENGINE_UNAVAILABLE";
+		await expect(host.execute("sess-1", "run", { code: "return 1;" })).rejects.toMatchObject({
+			code: expectedCode,
+		});
+	});
+});
