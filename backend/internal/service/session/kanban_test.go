@@ -267,6 +267,24 @@ func TestSessionKanbanBotOnlyUnresolvedThreadHoldsPROutOfReady(t *testing.T) {
 	}
 }
 
+// immybot-365: threads the agent answered and the reviewer left open wait on
+// a person, so the card is not left in Validating with nothing moving it.
+func TestSessionKanbanThreadsTheAgentAnsweredNeedAttention(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", AutoInjectReview: true}
+	st.pr["mer-1"] = domain.PRFacts{
+		URL: "pr1", HeadSHA: "head1", CI: domain.CIPassing, Mergeability: domain.MergeBlocked,
+		Review: domain.ReviewNone, UnresolvedThreads: true, ThreadsAnswered: true,
+	}
+	got, err := (&Service{store: st}).Get(context.Background(), "mer-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.KanbanColumn != domain.KanbanNeedsAttention || got.DisplayStatus != contract.DisplayCommented {
+		t.Fatalf("presentation = %q/%q, want %q/%q", got.KanbanColumn, got.DisplayStatus, domain.KanbanNeedsAttention, contract.DisplayCommented)
+	}
+}
+
 // Unresolved review threads (the THREADS count, AO's own included) hold a PR
 // out of review until someone resolves them.
 func TestSessionKanbanUnresolvedThreadsHoldPROutOfReview(t *testing.T) {

@@ -17,19 +17,22 @@ const (
 	// say.
 	KanbanBuilding KanbanColumn = "building"
 	// KanbanValidating is an open PR still on its way to ready that no person
-	// has to unblock: a draft; AO's own loops (its review pass scheduled,
-	// running, failed, cancelled, or asking for changes, or AO addressing
-	// feedback, fixing CI, or resolving conflicts); CI still running;
-	// or unresolved review threads or a reviewer's changes request.
+	// has to unblock: AO's own loops (its review pass scheduled, running,
+	// failed, cancelled, or asking for changes, or AO addressing feedback,
+	// fixing CI, or resolving conflicts); CI still running; review threads the
+	// agent has not answered yet; or a reviewer's changes request. A draft is
+	// placed by the same rules.
 	KanbanValidating KanbanColumn = "validating"
 	// KanbanNeedsAttention is an open PR with failing CI or merge conflicts
 	// that no AO loop is fixing ("Automatically fix CI failures", which covers
 	// both, is off, or its agent was told about the conflict a while ago and
 	// stopped without resolving it), an open PR whose failing CI, conflict or
 	// review thread the agent left after AO reminded it domain.PRFollowUpLimit
-	// times on the same head, or a session with no live PR whose agent
-	// stopped: idle, waiting on a person, blocked, exited, or silent. A person
-	// has to look.
+	// times on the same head, review threads the agent answered that are
+	// still unresolved, a draft with nothing else left, or a session with no
+	// live PR whose agent stopped (idle, waiting on a person, blocked, exited,
+	// or silent), including one whose output is files waiting on a review. A
+	// person has to look.
 	KanbanNeedsAttention KanbanColumn = "needs_attention"
 	// KanbanNeedsReview is no longer emitted: KanbanReady absorbed it. Older
 	// daemons placed PRs whose next turn was a person's here, so clients keep
@@ -132,6 +135,10 @@ type KanbanPRFacts struct {
 	// whoever wrote it, AO's and bots' included. (The THREADS count in `ao
 	// session ls` leaves out threads only bots wrote.)
 	UnresolvedThreads bool
+	// ThreadsAnswered reports unresolved threads whose newest comments are all
+	// the PR author's: the agent, which posts with that account, answered each
+	// one, and nothing AO runs will move them. They wait on a person.
+	ThreadsAnswered bool
 	// HasChecks reports a check recorded for the PR's CI. Without one the
 	// rollup is empty, which is how a repository with no checks reads; a
 	// cancelled run still lists its checks.
@@ -170,8 +177,6 @@ func derivePRKanbanColumn(session KanbanSessionFacts, pr KanbanPRFacts, now time
 	switch {
 	case pr.Merged || pr.Closed:
 		return KanbanFinished
-	case pr.Draft:
-		return KanbanValidating
 	// AO reminded the agent as often as it will and the work is still there.
 	case followUpsRanOut(pr):
 		return KanbanNeedsAttention
@@ -188,14 +193,25 @@ func derivePRKanbanColumn(session KanbanSessionFacts, pr KanbanPRFacts, now time
 	// auto review is on, every head its own pass has not approved yet, whether
 	// that pass is scheduled, failed, or was cancelled. A cancelled pass holds
 	// even if another harness approved the head. A person's approval on the
-	// provider overrides AO's review.
+	// provider overrides AO's review. Auto review skips drafts, so a draft
+	// does not wait on it.
 	case !externallyApproved(pr) && (pr.ReviewRun.ChangesRequested ||
-		session.AutoReview && (!approvedByAO(pr) || pr.ReviewRun.Cancelled)):
+		session.AutoReview && !pr.Draft && (!approvedByAO(pr) || pr.ReviewRun.Cancelled)):
 		return KanbanValidating
-	// CI still running or unresolved threads: the head may still change, so
-	// nobody should approve or merge it yet.
-	case !ciFinishedGreen(pr, now) || pr.UnresolvedThreads:
+	// CI still running: the head may still change, so nobody should approve
+	// or merge it yet.
+	case !ciFinishedGreen(pr, now):
 		return KanbanValidating
+	// Unresolved threads the agent has not answered: AO relays and follows
+	// them up. Ones it answered wait on the reviewer, a person.
+	case pr.UnresolvedThreads && !pr.ThreadsAnswered:
+		return KanbanValidating
+	case pr.UnresolvedThreads:
+		return KanbanNeedsAttention
+	// A draft with nothing else left, whose agent stopped: someone has to
+	// mark it ready, or tell the agent what is missing.
+	case pr.Draft:
+		return KanbanNeedsAttention
 	// Only a person's approval, where the repository still needs one, and
 	// the merge are left.
 	default:
@@ -435,9 +451,11 @@ func DeriveKanbanPresentation(
 	if workingNow(session.SessionFacts, now, noSignalGrace) {
 		return KanbanPresentation{Column: KanbanBuilding, DisplayStatus: workingDisplayStatus(session, prs)}
 	}
+	// Files waiting on a review are a person's turn, like a stopped agent's
+	// work with no PR.
 	if len(prs) == 0 && session.HasArtifactOutput {
 		return KanbanPresentation{
-			Column:        KanbanValidating,
+			Column:        KanbanNeedsAttention,
 			DisplayStatus: artifactDisplayStatus(session, now, noSignalGrace),
 		}
 	}
@@ -609,8 +627,6 @@ func validatingDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now t
 	// A person's approval overrides AO's own request, as it does for the lane.
 	case pr.ExternalReview.ChangesRequested || pr.ReviewRun.ChangesRequested && !externallyApproved(pr):
 		return DisplayChangesRequested
-	case pr.Draft:
-		return DisplayDraft
 	// A person's approval overrides AO's own review, as it does for the lane,
 	// so what is left (CI, threads) speaks instead.
 	case pr.ReviewRun.Failed && !pr.ReviewRun.Outcome && !externallyApproved(pr):
@@ -620,7 +636,7 @@ func validatingDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now t
 		return DisplayRetryingReview
 	case pr.ReviewRun.Cancelled && !externallyApproved(pr):
 		return DisplayReviewCancelled
-	case session.AutoReview && !approvedByAO(pr) && !externallyApproved(pr):
+	case session.AutoReview && !pr.Draft && !approvedByAO(pr) && !externallyApproved(pr):
 		return DisplayReviewScheduled
 	case pr.UnresolvedThreads:
 		return DisplayCommented
@@ -644,13 +660,20 @@ func needsAttentionDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, n
 	if status, ok := workerNeedsAttention(session, now, noSignalGrace); ok {
 		return status
 	}
-	if pr.CI == CIFailing {
+	switch {
+	case pr.CI == CIFailing:
 		return DisplayCIFailing
-	}
-	if pr.Mergeability == MergeConflicting || !followUpsRanOut(pr) {
+	case pr.Mergeability == MergeConflicting:
+		return DisplayMergeConflicts
+	// Threads the agent answered, or left after AO's follow-ups ran out.
+	case pr.UnresolvedThreads:
+		return DisplayCommented
+	// A draft with nothing else left.
+	case pr.Draft:
+		return DisplayDraft
+	default:
 		return DisplayMergeConflicts
 	}
-	return DisplayCommented
 }
 
 // followUpsRanOut reports open work on the PR that AO stopped following up.

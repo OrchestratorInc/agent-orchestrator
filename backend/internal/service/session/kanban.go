@@ -83,6 +83,7 @@ func toContractKanbanPRFacts(prs []domain.PRFacts, runs []domain.CurrentHeadRevi
 			// Bots' threads count too; ReviewComments covers legacy rows with
 			// no thread record.
 			UnresolvedThreads:  pr.UnresolvedThreads || pr.ReviewComments,
+			ThreadsAnswered:    pr.ThreadsAnswered,
 			ConflictNudgedAt:   pr.ConflictNudgedAt,
 			FollowUpsExhausted: pr.FollowUpsExhausted,
 			HasChecks:          pr.HasChecks,
