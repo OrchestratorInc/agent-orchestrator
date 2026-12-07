@@ -3222,6 +3222,7 @@
 	"archive.deleteArtifactsHint_many": "Não pode ser desfeito.",
 	"archive.artifactsNotDeleted": "Sessão arquivada, artefatos mantidos",
 	"archive.artifactsNotDeletedBody": "Não foi possível excluir os arquivos de artefatos, que continuam no disco.",
+	"archive.childrenNotSettled": "Sessão arquivada, mas algumas das sessões que ela iniciou ficaram como estavam",
 	"archive.dialog": "Tem certeza de que deseja arquivar a sessão?",
 	"deleteSession.dialog": "Excluir esta sessão permanentemente?",
 	"deleteSession.body": "A conversa, os anexos e os artefatos são excluídos de vez. A branch, os pull requests e os totais de uso são mantidos.",

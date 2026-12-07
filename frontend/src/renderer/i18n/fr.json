@@ -3222,6 +3222,7 @@
 	"archive.deleteArtifactsHint_many": "Action irréversible.",
 	"archive.artifactsNotDeleted": "Session archivée, artefacts conservés",
 	"archive.artifactsNotDeletedBody": "Ses fichiers d’artefacts n’ont pas pu être supprimés et sont toujours sur le disque.",
+	"archive.childrenNotSettled": "Session archivée, mais certaines des sessions qu’elle a lancées sont restées telles quelles",
 	"archive.dialog": "Voulez-vous vraiment archiver la session ?",
 	"deleteSession.dialog": "Supprimer définitivement cette session ?",
 	"deleteSession.body": "Sa conversation, ses pièces jointes et ses artefacts sont supprimés pour de bon. Sa branche, ses pull requests et les totaux d’utilisation sont conservés.",
