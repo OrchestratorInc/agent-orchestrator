@@ -5,6 +5,7 @@ import { Stack } from "expo-router";
 import { useMemo, useRef } from "react";
 import { Linking } from "react-native";
 import { LOCAL_NETWORK_HINT } from "./connectionError";
+import { FormFocusContext, useFormFocus } from "./formFocus";
 import { FormFooter, formModifiers, FormPasswordField, FormSection, FormTextField, FormTextFieldRow, sectionModifiers } from "./formFields";
 import { Spinner } from "./Spinner";
 import { useTheme, useThemeState } from "./ThemeProvider";
@@ -23,6 +24,11 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 	// dark theme.
 	const connectRef = useRef(form.connect);
 	connectRef.current = form.connect;
+	// Connect takes focus off the form first (see useFormFocus): a fast connect
+	// closes this page while a field is still first responder, and UIKit aborts.
+	const focus = useFormFocus();
+	const submitRef = useRef(focus.submit);
+	submitRef.current = focus.submit;
 	const headerItems = useMemo(() => (
 		<Stack.Toolbar placement="right">
 			{busy ? (
@@ -30,7 +36,7 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 					<Spinner accessibilityLabel={editing ? "Saving changes" : "Connecting"} />
 				</Stack.Toolbar.View>
 			) : (
-				<Stack.Toolbar.Button accessibilityLabel={editing ? "Save changes" : "Connect"} disabled={!canConnect} style={{ fontWeight: "600" }} onPress={() => void connectRef.current()}>
+				<Stack.Toolbar.Button accessibilityLabel={editing ? "Save changes" : "Connect"} disabled={!canConnect} style={{ fontWeight: "600" }} onPress={() => void submitRef.current(() => connectRef.current())}>
 					{editing ? "Save" : "Connect"}
 				</Stack.Toolbar.Button>
 			)}
@@ -44,68 +50,70 @@ export function ManualConnectSheet(props: ManualConnectProps) {
 	return (
 		<>
 			{headerItems}
-			<Host style={{ flex: 1 }} colorScheme={scheme}>
-				<Form modifiers={formModifiers(t)}>
-					<Section modifiers={sectionModifiers(t)}>
-						<FormTextField
-							label="Name"
-							value={form.machineName}
-							onChangeText={form.setMachineName}
-							// Not an example name: right-aligned and grey, a Form row's
-							// placeholder reads as a filled value, as in Settings.
-							placeholder="Required"
-							maxLength={48}
-							returnKeyType="next"
-							testID="manual-connect-name"
-						/>
-					</Section>
-					<FormSection title="Connection" error={connectionError} hint={form.connectHint} modifiers={sectionModifiers(t)}>
-						{/* The port is a few digits: it shares the host's row, at its end. */}
-						<FormTextFieldRow
-							label="Host"
-							fields={[
-								{
-									label: "Host",
-									value: cfg.host,
-									onChangeText: form.setField("host"),
-									placeholder: "192.168.x.x",
-									autoCapitalize: "none",
-									autoCorrect: false,
-									keyboardType: "url",
-									width: "grow",
-									testID: "manual-connect-host",
-								},
-								{
-									label: "Port",
-									value: cfg.httpPort,
-									onChangeText: form.setField("httpPort"),
-									placeholder: "Port",
-									keyboardType: "number-pad",
-									width: 56,
-									testID: "manual-connect-port",
-								},
-							]}
-						/>
-						<FormPasswordField
-							label="Password"
-							value={cfg.password}
-							onChangeText={form.setField("password")}
-							placeholder="Pairing code or password"
-							testID="manual-connect-password"
-						/>
-					</FormSection>
-					{props.onScanInstead ? (
+			<FormFocusContext value={focus}>
+				<Host style={{ flex: 1 }} colorScheme={scheme}>
+					<Form modifiers={formModifiers(t)}>
 						<Section modifiers={sectionModifiers(t)}>
-							<Button label="Connect with QR code" systemImage="qrcode.viewfinder" onPress={props.onScanInstead} modifiers={busy ? [disabled(true)] : undefined} />
+							<FormTextField
+								label="Name"
+								value={form.machineName}
+								onChangeText={form.setMachineName}
+								// Not an example name: right-aligned and grey, a Form row's
+								// placeholder reads as a filled value, as in Settings.
+								placeholder="Required"
+								maxLength={48}
+								returnKeyType="next"
+								testID="manual-connect-name"
+							/>
 						</Section>
-					) : null}
-					{failure?.showLocalNetworkHint ? (
-						<Section footer={<FormFooter>{LOCAL_NETWORK_HINT}</FormFooter>} modifiers={sectionModifiers(t)}>
-							<Button label="Open settings" systemImage="gearshape" onPress={() => void Linking.openSettings()} />
-						</Section>
-					) : null}
-				</Form>
-			</Host>
+						<FormSection title="Connection" error={connectionError} hint={form.connectHint} modifiers={sectionModifiers(t)}>
+							{/* The port is a few digits: it shares the host's row, at its end. */}
+							<FormTextFieldRow
+								label="Host"
+								fields={[
+									{
+										label: "Host",
+										value: cfg.host,
+										onChangeText: form.setField("host"),
+										placeholder: "192.168.x.x",
+										autoCapitalize: "none",
+										autoCorrect: false,
+										keyboardType: "url",
+										width: "grow",
+										testID: "manual-connect-host",
+									},
+									{
+										label: "Port",
+										value: cfg.httpPort,
+										onChangeText: form.setField("httpPort"),
+										placeholder: "Port",
+										keyboardType: "number-pad",
+										width: 56,
+										testID: "manual-connect-port",
+									},
+								]}
+							/>
+							<FormPasswordField
+								label="Password"
+								value={cfg.password}
+								onChangeText={form.setField("password")}
+								placeholder="Pairing code or password"
+								testID="manual-connect-password"
+							/>
+						</FormSection>
+						{props.onScanInstead ? (
+							<Section modifiers={sectionModifiers(t)}>
+								<Button label="Connect with QR code" systemImage="qrcode.viewfinder" onPress={props.onScanInstead} modifiers={busy ? [disabled(true)] : undefined} />
+							</Section>
+						) : null}
+						{failure?.showLocalNetworkHint ? (
+							<Section footer={<FormFooter>{LOCAL_NETWORK_HINT}</FormFooter>} modifiers={sectionModifiers(t)}>
+								<Button label="Open settings" systemImage="gearshape" onPress={() => void Linking.openSettings()} />
+							</Section>
+						) : null}
+					</Form>
+				</Host>
+			</FormFocusContext>
 		</>
 	);
 }
