@@ -724,6 +724,9 @@ export const SidebarV2 = memo(function SidebarV2({
 	// List behavior (force-open sections, lifted Show more caps) belongs to the
 	// icon rail only; toggling an offcanvas sidebar must not change any list.
 	const isIconRail = isCollapsed && collapsible === "icon";
+	// The collapsed rail of the new desktop UI: the bottom row fades out with the
+	// labels, so its destinations move to icons at the top, as in the icon rail.
+	const isCollapsedRail = isCollapsed && collapsible === "rail";
 	useTelemetrySurface("sidebar", !isCollapsed || isIconRail);
 	const [expandedChromeVisible, setExpandedChromeVisible] = useState(!isCollapsed);
 	// One IPC subscription for both footer variants of the restart-to-update prompt.
@@ -1294,7 +1297,7 @@ export const SidebarV2 = memo(function SidebarV2({
 			<>
 			{/* Keep Search + section chrome fixed above the scrollable sidebar content. */}
 			<div data-sidebar-topnav="" className="flex shrink-0 flex-col gap-0 px-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
-				{isIconRail ? (
+				{isIconRail || isCollapsedRail ? (
 				<>
 				{commandPaletteEnabled ? (
 					<SidebarGroup className="p-0 pb-1 group-data-[collapsible=icon]:pb-1">
@@ -1358,7 +1361,7 @@ export const SidebarV2 = memo(function SidebarV2({
 				{/* At the collapsed rail the bots list fades out with the sections, so
 				    each bot stays reachable here as its face. */}
 				{/* Bounded and scrolling, so many bots never push the rail past the window. */}
-				{isCollapsed && collapsible === "rail" ? (
+				{isCollapsedRail ? (
 					<SidebarMenu className="scrollbar-none mb-3 max-h-[40vh] min-h-0 gap-0.5 overflow-y-auto" data-sidebar-bots-rail="">
 						<BotsSidebarRail
 							renderBot={({ bot, active, open }) => (
@@ -1373,8 +1376,8 @@ export const SidebarV2 = memo(function SidebarV2({
 			</div>
 
 			<SidebarContent
-				aria-hidden={(isCollapsed && collapsible === "rail") || undefined}
-				inert={isCollapsed && collapsible === "rail"}
+				aria-hidden={isCollapsedRail || undefined}
+				inert={isCollapsedRail}
 				data-sidebar-sections=""
 				className="scrollbar-none gap-0 px-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5"
 			>

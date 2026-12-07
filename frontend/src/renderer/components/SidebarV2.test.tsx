@@ -644,4 +644,18 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-orchestrator-detail]')).toHaveTextContent("Not started");
 		expect(useSidebarViewStore.getState()).toMatchObject({ orchestratorDensity: "detailed", orchestratorSort: "name" });
 	});
+
+	it("keeps the bottom row's destinations as icons in the collapsed rail", () => {
+		useUiStore.setState({ newDesktopUi: true });
+		renderSidebar({ workspaces: [project], initialOpen: false });
+		const topNav = document.querySelector("[data-sidebar-topnav]");
+		expect(topNav).toHaveTextContent("Automations");
+		expect(topNav).toHaveTextContent("Artifacts");
+	});
+
+	it("leaves those destinations to the bottom row while the sidebar is open", () => {
+		useUiStore.setState({ newDesktopUi: true });
+		renderSidebar({ workspaces: [project] });
+		expect(document.querySelector("[data-sidebar-topnav]")).not.toHaveTextContent("Automations");
+	});
 });
