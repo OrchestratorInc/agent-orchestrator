@@ -94,7 +94,6 @@ import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
-import { useCommandPaletteEnabled } from "../hooks/useCommandPaletteEnabled";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { cloudSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -131,6 +130,9 @@ import {
 	DropdownMenuRadioItem,
 	DropdownMenuSeparator,
 	DropdownMenuShortcut,
+	DropdownMenuSub,
+	DropdownMenuSubContent,
+	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import {
@@ -735,7 +737,6 @@ export const SidebarV2 = memo(function SidebarV2({
 	// Daemon status for the smoke suite's sr-only mirror in the footer. Null when
 	// rendered outside the shell (unit tests) — the mirror simply doesn't render.
 	const daemonStatus = useShellMaybe()?.daemonStatus ?? null;
-	const commandPaletteEnabled = useCommandPaletteEnabled();
 	const settingsPage = useSettingsPage();
 	const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
 	// Cloud projects count only while the control plane keeps artifacts, as on the Artifacts page.
@@ -1265,7 +1266,7 @@ export const SidebarV2 = memo(function SidebarV2({
 							</BuildInfoTooltip>
 						</span>
 					</Pressable>
-					{commandPaletteEnabled && !isIconRail ? (
+					{!isIconRail ? (
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button
@@ -1314,15 +1315,13 @@ export const SidebarV2 = memo(function SidebarV2({
 			<div data-sidebar-topnav="" className="flex shrink-0 flex-col gap-0 px-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
 				{isIconRail || isCollapsedRail ? (
 				<>
-				{commandPaletteEnabled ? (
-					<SidebarGroup className="p-0 pb-1 group-data-[collapsible=icon]:pb-1">
-						<SidebarGroupContent>
-							<SidebarMenu className="gap-1 group-data-[collapsible=icon]:gap-1">
-								<SidebarSearchButton onOpen={() => setCommandPaletteOpen(true)} />
-							</SidebarMenu>
-						</SidebarGroupContent>
-					</SidebarGroup>
-				) : null}
+				<SidebarGroup className="p-0 pb-1 group-data-[collapsible=icon]:pb-1">
+					<SidebarGroupContent>
+						<SidebarMenu className="gap-1 group-data-[collapsible=icon]:gap-1">
+							<SidebarSearchButton onOpen={() => setCommandPaletteOpen(true)} />
+						</SidebarMenu>
+					</SidebarGroupContent>
+				</SidebarGroup>
 				<SidebarMenu className="mb-4 gap-1 group-data-[collapsible=icon]:gap-1">
 					<SidebarMenuItem>
 						<SidebarTopNavRow
@@ -2162,7 +2161,7 @@ const ProjectItem = memo(function ProjectItem({
 		const archivedCount = isStandalone ? 0 : workerSessions(workspace.sessions).filter(isArchivedSession).length;
 		return [
 			// A new task in someone else's agent is a dead end: it takes no session but its own.
-			...(!isAgent
+			...(!isAgent && !workspace.shared
 				? [{
 					kind: "item" as const,
 					id: "new-task",
@@ -2919,7 +2918,15 @@ function SessionsSectionHeader({
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	// The list holds every project's sessions, so its archive is the shell's
 	// archive modal with no project chosen: every project and the projectless ones.
-	const onOpenArchive = () => useUiStore.getState().openArchive({ returnFocus: menuFocusReturnTarget() });
+	const onOpenArchive = (hostId?: string) => useUiStore.getState().openArchive({ hostId, returnFocus: menuFocusReturnTarget() });
+	// The list also holds connected computers' sessions; each keeps its own archive.
+	const archiveHosts = useMemo(() => {
+		const hosts = new Map<string, string>();
+		for (const { workspace, hostLabel, connected } of remoteProjects) {
+			if (connected && workspace.hostId && !hosts.has(workspace.hostId)) hosts.set(workspace.hostId, hostLabel);
+		}
+		return [...hosts].map(([hostId, label]) => ({ hostId, label }));
+	}, [remoteProjects]);
 	const takesNewSession = (project: WorkspaceSummary) => !project.shared && !project.standaloneAgent;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const createFolder = useSidebarViewStore((state) => state.createFolder);
@@ -2977,6 +2984,7 @@ function SessionsSectionHeader({
 				</DropdownMenuContent>
 			</DropdownMenu>
 			<SessionsViewMenu
+				archiveHosts={archiveHosts}
 				onMarkAllRead={onMarkAllRead}
 				onNewFolder={() => createFolder(t("shell.untitledFolder"))}
 				onNewProject={requestCreateProject}
@@ -3465,15 +3473,18 @@ function keepMenuOpen(event: Event) {
 }
 
 function SessionsViewMenu({
+	archiveHosts,
 	onNewFolder,
 	onNewProject,
 	onMarkAllRead,
 	onOpenArchive,
 }: {
+	/** Connected computers, each with its own archive beside this computer's. */
+	archiveHosts: readonly { hostId: string; label: string }[];
 	onNewFolder: () => void;
 	onNewProject: () => void;
 	onMarkAllRead: () => void;
-	onOpenArchive: () => void;
+	onOpenArchive: (hostId?: string) => void;
 }) {
 	const { t } = useTranslation();
 	const groupBy = useSidebarViewStore((state) => state.groupBy);
@@ -3533,7 +3544,19 @@ function SessionsViewMenu({
 				</DropdownMenuRadioGroup>
 				<DropdownMenuSeparator />
 				<DropdownMenuItem onSelect={onMarkAllRead}>{t("shell.markAllRead")}</DropdownMenuItem>
-				<DropdownMenuItem onSelect={onOpenArchive}>{t("shell.archivedSessions")}</DropdownMenuItem>
+				{archiveHosts.length > 0 ? (
+					<DropdownMenuSub>
+						<DropdownMenuSubTrigger>{t("shell.archivedSessions")}</DropdownMenuSubTrigger>
+						<DropdownMenuSubContent data-sessions-archive-hosts="">
+							<DropdownMenuItem onSelect={() => onOpenArchive()}>{t("remote.thisComputer")}</DropdownMenuItem>
+							{archiveHosts.map((host) => (
+								<DropdownMenuItem key={host.hostId} onSelect={() => onOpenArchive(host.hostId)}>{host.label}</DropdownMenuItem>
+							))}
+						</DropdownMenuSubContent>
+					</DropdownMenuSub>
+				) : (
+					<DropdownMenuItem onSelect={() => onOpenArchive()}>{t("shell.archivedSessions")}</DropdownMenuItem>
+				)}
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);
@@ -3552,7 +3575,7 @@ function ProjectsNavMenu({
 	/** An icon in the nav strip rather than a full row (the icon rail). */
 	compact?: boolean;
 	projects: readonly WorkspaceSummary[];
-	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
+	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string; connected: boolean }[];
 	avatars: ReadonlyMap<string, string>;
 	active: boolean;
 	onOpenProject: (projectId: string) => void;
@@ -3561,7 +3584,12 @@ function ProjectsNavMenu({
 	const { t } = useTranslation();
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const count = projects.length + remoteProjects.length;
+	const [opening, setOpening] = useState<{ workspace: WorkspaceSummary; nonce: number } | null>(null);
+	const openOrchestrator = (workspace: WorkspaceSummary) =>
+		setOpening((current) => ({ workspace, nonce: (current?.nonce ?? 0) + 1 }));
 	return (
+		<>
+		{opening ? <ProjectOrchestratorOpener key={opening.nonce} workspace={opening.workspace} /> : null}
 		<DropdownMenu>
 			{compact ? (
 				// Tooltip outside the menu trigger, as on the strip's ⋯ button, so the
@@ -3597,26 +3625,23 @@ function ProjectsNavMenu({
 			)}
 			<DropdownMenuContent align="start" side={compact ? "top" : "right"} className="max-h-96 min-w-56 overflow-y-auto" data-projects-nav-menu="">
 				{projects.map((workspace) => (
-					<DropdownMenuItem key={workspace.id} onSelect={() => onOpenProject(workspace.id)}>
-						<ProjectIcon
-							avatarUrl={avatars.get(projectAvatarKey(workspace))}
-							className="size-4"
-							expanded={false}
-							name={workspace.name}
-							seed={workspace.path || workspace.id}
-						/>
-						<span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-					</DropdownMenuItem>
+					<ProjectsNavMenuItem
+						key={workspace.id}
+						avatarUrl={avatars.get(projectAvatarKey(workspace))}
+						onOpen={() => onOpenProject(workspace.id)}
+						onOpenOrchestrator={openOrchestrator}
+						workspace={workspace}
+					/>
 				))}
-				{remoteProjects.map(({ workspace, hostLabel }) => (
-					<DropdownMenuItem
+				{remoteProjects.map(({ workspace, hostLabel, connected }) => (
+					<ProjectsNavMenuItem
 						key={sessionUiKey(workspace.id, workspace.hostId)}
-						onSelect={() => workspace.hostId && onOpenRemoteProject(workspace.hostId, workspace.id)}
-					>
-						<ProjectIcon className="size-4" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
-						<span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-						<DropdownMenuShortcut className="max-w-1/3 truncate tracking-normal">{hostLabel}</DropdownMenuShortcut>
-					</DropdownMenuItem>
+						connected={connected}
+						hostLabel={hostLabel}
+						onOpen={() => workspace.hostId && onOpenRemoteProject(workspace.hostId, workspace.id)}
+						onOpenOrchestrator={openOrchestrator}
+						workspace={workspace}
+					/>
 				))}
 				{count > 0 ? <DropdownMenuSeparator /> : null}
 				<DropdownMenuItem onSelect={requestCreateProject}>
@@ -3625,7 +3650,68 @@ function ProjectsNavMenu({
 				</DropdownMenuItem>
 			</DropdownMenuContent>
 		</DropdownMenu>
+		</>
 	);
+}
+
+/**
+ * One project in the Projects menu. Choosing it follows "Open orchestrator on
+ * project click" as a project row does: the orchestrator where the project can
+ * open or start one, otherwise `onOpen` (its board, or a shared agent's session).
+ */
+function ProjectsNavMenuItem({
+	workspace,
+	avatarUrl,
+	hostLabel,
+	connected = true,
+	onOpen,
+	onOpenOrchestrator,
+}: {
+	workspace: WorkspaceSummary;
+	avatarUrl?: string;
+	hostLabel?: string;
+	connected?: boolean;
+	onOpen: () => void;
+	onOpenOrchestrator: (workspace: WorkspaceSummary) => void;
+}) {
+	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
+	const projectKey = sessionUiKey(workspace.id, workspace.hostId);
+	const busy = useUiStore((state) => state.restartingProjectIds.has(projectKey) || state.provisioningProjectIds.has(projectKey));
+	// A guest may open a shared orchestrator but never start one.
+	const opensOrchestrator = openOrchestratorOnProjectClick
+		&& connected
+		&& !busy
+		&& workspace.id !== STANDALONE_WORKSPACE_ID
+		&& !workspace.standaloneAgent
+		&& (!workspace.shared || Boolean(newestActiveOrchestrator(workspace.sessions)));
+	return (
+		<DropdownMenuItem onSelect={() => (opensOrchestrator ? onOpenOrchestrator(workspace) : onOpen())}>
+			<ProjectIcon avatarUrl={avatarUrl} className="size-4" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
+			<span className="min-w-0 flex-1 truncate">{workspace.name}</span>
+			{hostLabel ? <DropdownMenuShortcut className="max-w-1/3 truncate tracking-normal">{hostLabel}</DropdownMenuShortcut> : null}
+		</DropdownMenuItem>
+	);
+}
+
+/**
+ * Opens (or starts) a project's orchestrator once, on mount. It lives beside the
+ * Projects menu, not in it: a start outlasts the menu, and the action only
+ * follows its session while its owner is still mounted.
+ */
+function ProjectOrchestratorOpener({ workspace }: { workspace: WorkspaceSummary }) {
+	const action = useProjectOrchestratorAction({
+		projectId: workspace.id,
+		project: workspace,
+		orchestrator: newestActiveOrchestrator(workspace.sessions),
+		source: "sidebar",
+		hostId: workspace.hostId,
+	});
+	const openRef = useRef(action.openOrchestrator);
+	openRef.current = action.openOrchestrator;
+	useEffect(() => {
+		openRef.current();
+	}, []);
+	return null;
 }
 
 const FLAT_LIST_CLASS = "mx-0 ml-0 translate-x-0 gap-0.5 border-l-0 px-0 py-0.5";
@@ -5404,13 +5490,18 @@ function CreateProjectButton({
 	// Try Cloud (an in-app nudge) opens the same flow on its Cloud step.
 	const createCloudProjectNonce = useUiStore((state) => state.createCloudProjectNonce);
 	const cloudSourceSignal = useMemo(() => (createCloudProjectNonce > 0 ? { source: "cloud" as const, nonce: createCloudProjectNonce } : null), [createCloudProjectNonce]);
-	const folderDropRequest = useUiStore((state) => state.folderDropRequest);
+	// A drop is offered until a flow takes it: one made while Settings hid this
+	// button opens once it is back, and a taken one is not replayed on remount.
+	const folderDropRequest = useUiStore((state) =>
+		state.folderDropRequest && state.folderDropRequest.nonce !== state.folderDropHandledNonce ? state.folderDropRequest : null);
+	const consumeFolderDropRequest = useUiStore((state) => state.consumeFolderDropRequest);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const [hostId, setHostId] = useState<string>();
 	const host = remoteHosts?.find((candidate) => candidate.hostId === hostId);
 	return (
 		<CreateProjectFlow
 			droppedPath={folderDropRequest}
+			onDroppedPathHandled={consumeFolderDropRequest}
 			existingProjectPaths={existingProjectPaths}
 			remoteHosts={remoteHosts}
 			hostId={hostId}

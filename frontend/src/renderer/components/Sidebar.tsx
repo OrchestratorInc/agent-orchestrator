@@ -2100,7 +2100,7 @@ const ProjectItem = memo(function ProjectItem({
 		const archivedCount = isStandalone ? 0 : workerSessions(workspace.sessions).filter(isArchivedSession).length;
 		return [
 			// A new task in someone else's agent is a dead end: it takes no session but its own.
-			...(!isAgent
+			...(!isAgent && !workspace.shared
 				? [{
 					kind: "item" as const,
 					id: "new-task",
@@ -4497,13 +4497,18 @@ function CreateProjectButton({
 	// Try Cloud (an in-app nudge) opens the same flow on its Cloud step.
 	const createCloudProjectNonce = useUiStore((state) => state.createCloudProjectNonce);
 	const cloudSourceSignal = useMemo(() => (createCloudProjectNonce > 0 ? { source: "cloud" as const, nonce: createCloudProjectNonce } : null), [createCloudProjectNonce]);
-	const folderDropRequest = useUiStore((state) => state.folderDropRequest);
+	// A drop is offered until a flow takes it: one made while Settings hid this
+	// button opens once it is back, and a taken one is not replayed on remount.
+	const folderDropRequest = useUiStore((state) =>
+		state.folderDropRequest && state.folderDropRequest.nonce !== state.folderDropHandledNonce ? state.folderDropRequest : null);
+	const consumeFolderDropRequest = useUiStore((state) => state.consumeFolderDropRequest);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const [hostId, setHostId] = useState<string>();
 	const host = remoteHosts?.find((candidate) => candidate.hostId === hostId);
 	return (
 		<CreateProjectFlow
 			droppedPath={folderDropRequest}
+			onDroppedPathHandled={consumeFolderDropRequest}
 			existingProjectPaths={existingProjectPaths}
 			remoteHosts={remoteHosts}
 			hostId={hostId}

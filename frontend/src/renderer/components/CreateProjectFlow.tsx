@@ -152,6 +152,7 @@ export function CreateProjectFlow({
 	children,
 	connected = true,
 	droppedPath,
+	onDroppedPathHandled,
 	embedded = false,
 	existingProjectNames = [],
 	existingProjectPaths = [],
@@ -182,6 +183,8 @@ export function CreateProjectFlow({
 	// listener). Mirrors openSignal but carries a path: skips straight to the
 	// mode picker with the native OS dialog step skipped.
 	droppedPath?: { path: string; nonce: number } | null;
+	/** Called once per drop this flow takes, so its owner can clear the request. */
+	onDroppedPathHandled?: (nonce: number) => void;
 	// When true, render the Workspace/Project chooser inline (start page) instead
 	// of behind a trigger + dialog. Folder validation + agent sheet stay modal.
 	embedded?: boolean;
@@ -518,10 +521,14 @@ export function CreateProjectFlow({
 
 	// A folder was dropped on the app window. Ignored while the flow already has
 	// UI on screen so an in-progress manual selection is never silently discarded.
-	const lastDropNonce = useRef(droppedPath?.nonce);
+	// A drop still pending at mount arrived while no flow was mounted (Settings
+	// replaces the sidebar body), so it opens now. The owner clears each request
+	// as it is taken, which keeps a later mount from replaying it.
+	const lastDropNonce = useRef<number | undefined>(undefined);
 	useEffect(() => {
 		if (!droppedPath || droppedPath.nonce === lastDropNonce.current) return;
 		lastDropNonce.current = droppedPath.nonce;
+		onDroppedPathHandled?.(droppedPath.nonce);
 		if (isBusy || modePickerOpen || cloneDialogOpen || folderPickerOpen || selectedPath !== null) return;
 		startFlow(droppedPath.path);
 	}, [droppedPath]);
