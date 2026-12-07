@@ -3,8 +3,8 @@ package timestamps
 import (
 	"context"
 	"database/sql"
-	"errors"
-	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // RepresentationDB is the caller's transaction or reserved connection.
@@ -82,7 +82,7 @@ func PreserveRepresentation(ctx context.Context, db RepresentationDB, rewrite fu
 		return err
 	}
 	if end-start != expected {
-		return fmt.Errorf("unexpected timestamp repair writes: observed %d, expected %d", end-start, expected)
+		return errors.Errorf("unexpected timestamp repair writes: observed %d, expected %d", end-start, expected)
 	}
 	return nil
 }
