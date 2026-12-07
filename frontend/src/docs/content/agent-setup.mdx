@@ -25,7 +25,7 @@ If a person wants the desktop app's UI instead, see [Installation](/installation
 
    Exit code `0` means ready. Exit code `10` means a person must act first: run or relay each command in `next_actions`, such as `gh auth login`, then run `ao setup --json` again. `1` means it failed; each entry in `steps` has a `detail` and a `fix`.
 
-3. Hand over the work and confirm it started. Run from a coding agent, the task goes to a single worker, since you already did the planning. Add `--orchestrator` to send it to the project's orchestrator instead, which plans it and starts workers:
+3. Hand over the work and confirm it started. The project's orchestrator receives the task, plans it, and starts workers. Add `--worker` to give a small, already-planned change to a single worker instead:
 
    ```bash
    ao task start "Add tests for ops.py and open a pull request" --wait --json
