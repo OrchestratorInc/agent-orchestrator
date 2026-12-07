@@ -139,6 +139,9 @@ let screen: ReactTestRenderer;
 const onTitle = vi.fn();
 const headerItem = <span key="mode">view menu</span>;
 const nodes = (name: string) => screen.root.findAll((node) => (node.type as unknown) === name);
+// The two frame layers keep their order; the one on screen is raised with zIndex.
+const flatStyle = (image: ReactTestInstance) => Object.assign({}, ...[image.props.style].flat(Infinity)) as Record<string, unknown>;
+const frontImage = () => nodes("Image").find((image) => flatStyle(image).zIndex === 1) ?? nodes("Image")[0];
 const client = () => fixtures.clients.at(-1)!;
 const sent = () => client().sent;
 
@@ -501,7 +504,7 @@ describe("live browser gestures", () => {
 		await open();
 		// The new connection's first frame is A, already decoded behind B: no onLoad will come.
 		await frame(1);
-		expect(String(nodes("Image").at(-1)!.props.source.uri).endsWith(btoa(String.fromCharCode(0xff, 0xd8, 1)))).toBe(true);
+		expect(String(frontImage().props.source.uri).endsWith(btoa(String.fromCharCode(0xff, 0xd8, 1)))).toBe(true);
 		expect(gesture("tap").enabled).toBe(true);
 	});
 
@@ -524,10 +527,10 @@ describe("live browser gestures", () => {
 		await frame(3);
 		// The old A2's load completes late on that layer: it must not promote B undecoded or enable input.
 		await act(async () => { backLayer.props.onLoad({ nativeEvent: { source: { uri: data(2) } } }); });
-		expect(nodes("Image").at(-1)!.props.source.uri).toBe(data(1));
+		expect(frontImage().props.source.uri).toBe(data(1));
 		expect(gesture("tap").enabled).toBe(false);
 		await act(async () => { layerShowing(3).props.onLoad({ nativeEvent: { source: { uri: data(3) } } }); });
-		expect(nodes("Image").at(-1)!.props.source.uri).toBe(data(3));
+		expect(frontImage().props.source.uri).toBe(data(3));
 		expect(gesture("tap").enabled).toBe(true);
 	});
 
@@ -644,7 +647,7 @@ describe("frames on Android", () => {
 	const frameAt = (bytes: number[]) => act(async () => {
 		client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from(bytes).buffer });
 	});
-	const shown = () => nodes("Image").at(-1)!.props.source.uri as string;
+	const shown = () => frontImage().props.source.uri as string;
 
 	it("draws frames with no fade-in, which Android plays on every new source", async () => {
 		await render();
@@ -724,7 +727,7 @@ describe("transport contract", () => {
 		});
 		const [image] = nodes("Image");
 		// The 400×225 frame shows the 1280×720 crop; the 1920×1080 image overflows it, clipped.
-		expect(image.props.style).toEqual({ position: "absolute", left: 0, top: 0, width: 600, height: 337.5 });
+		expect(flatStyle(image)).toEqual({ position: "absolute", left: 0, top: 0, width: 600, height: 337.5, zIndex: 1 });
 		await act(async () => { gesture("tap").onEnd({ x: 400, y: 225 }, true); });
 		expect(fake.record.sent.at(-1)).toMatchObject({ payload: { kind: "pointer", x: 1, y: 1 } });
 	});
