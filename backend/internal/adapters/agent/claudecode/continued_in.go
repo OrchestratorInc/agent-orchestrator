@@ -12,16 +12,12 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/hookutil"
-	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 var _ ports.TranscriptContinuationDetector = (*Plugin)(nil)
 
-const (
-	maxClaudeContinuationHops = 8
-	maxContinuationReplyLen   = 16 << 10
-)
+const maxClaudeContinuationHops = 8
 
 // ContinuationHandoff describes a Claude Code "continued-in" record linking an
 // original transcript to the successor session that took over the conversation.
@@ -137,8 +133,6 @@ func parseContinuationHandoff(path string, records []byte) (ContinuationHandoff,
 				}, true, nil
 			}
 		}
-		// If main-conversation activity occurred after an earlier continued-in,
-		// this transcript is no longer handed off.
 		if isMainConversationTurnRecord(line) {
 			return ContinuationHandoff{}, false, nil
 		}
@@ -147,13 +141,8 @@ func parseContinuationHandoff(path string, records []byte) (ContinuationHandoff,
 }
 
 func isSafeClaudeContinuationID(id string) bool {
-	if id == "" || id == "." || id == ".." || len(id) > 128 {
-		return false
-	}
-	if strings.ContainsAny(id, `/\`) {
-		return false
-	}
-	return filepath.Base(id) == id
+	return id != "" && id != "." && id != ".." && len(id) <= 128 &&
+		!strings.ContainsAny(id, `/\`) && filepath.Base(id) == id
 }
 
 func isMainConversationTurnRecord(line []byte) bool {
@@ -178,11 +167,8 @@ func inspectContinuationTarget(ctx context.Context, cont *ports.TranscriptContin
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err != nil {
+	if err != nil || !info.Mode().IsRegular() {
 		return err
-	}
-	if !info.Mode().IsRegular() {
-		return nil
 	}
 	cont.TargetExists = true
 	tail, err := hookutil.ReadJSONLTail(cont.TargetPath, claudeTurnTailWindow)
@@ -198,23 +184,12 @@ func inspectContinuationTarget(ctx context.Context, cont *ports.TranscriptContin
 }
 
 // classifyContinuationTargetTail walks the successor transcript newest first to
-// determine whether its newest main-conversation turn has ended. It fails safe:
-// any active work marker (user prompt/tool_result, assistant tool_use,
-// api-request, or stop_hook_summary with preventedContinuation) leaves
-// TargetCompleted and TargetEndTurnAt unset.
+// report explicit turn completion (stop_hook_summary without
+// preventedContinuation, turn_duration, or Esc interrupt). Any active work
+// marker (user prompt/tool_result, assistant, api-request, or
+// preventedContinuation) fails safe and leaves TargetCompleted false.
 func classifyContinuationTargetTail(records []byte, cont *ports.TranscriptContinuation) {
-	seenCompletion := false
-	seenCompletedStopSummary := false
-	seenAssistant := false
-	var completedAt time.Time
-	var finalReply string
-
-	finish := func() {
-		cont.TargetCompleted = true
-		cont.TargetCompletedAt = completedAt
-		cont.TargetFinalReply = finalReply
-	}
-
+	var turnDurationAt time.Time
 	for len(records) > 0 {
 		records = bytes.TrimRight(records, "\n")
 		start := bytes.LastIndexByte(records, '\n') + 1
@@ -230,8 +205,7 @@ func classifyContinuationTargetTail(records []byte, cont *ports.TranscriptContin
 			IsSidechain           bool   `json:"isSidechain"`
 			PreventedContinuation bool   `json:"preventedContinuation"`
 			Message               struct {
-				StopReason string          `json:"stop_reason"`
-				Content    json.RawMessage `json:"content"`
+				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
 		if json.Unmarshal(line, &env) != nil || env.IsSidechain {
@@ -240,40 +214,32 @@ func classifyContinuationTargetTail(records []byte, cont *ports.TranscriptContin
 		switch env.Type {
 		case "system":
 			switch env.Subtype {
+			case "turn_duration":
+				if turnDurationAt.IsZero() {
+					if at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(env.Timestamp)); err == nil {
+						turnDurationAt = at
+					}
+				}
 			case "stop_hook_summary":
 				if env.PreventedContinuation {
-					if seenCompletion && (seenCompletedStopSummary || seenAssistant) {
-						// This preventedContinuation belongs to an earlier
-						// attempt before the newer turn completed.
-						finish()
-						return
-					}
-					// A Stop hook kept the newest turn running; never treat it as idle.
 					return
 				}
-				seenCompletedStopSummary = true
-				if !seenCompletion {
-					if at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(env.Timestamp)); err == nil {
-						seenCompletion = true
-						completedAt = at
+				at := turnDurationAt
+				if at.IsZero() {
+					parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(env.Timestamp))
+					if err != nil {
+						return
 					}
+					at = parsed
 				}
-			case "turn_duration":
-				if !seenCompletion {
-					if at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(env.Timestamp)); err == nil {
-						seenCompletion = true
-						completedAt = at
-					}
-				}
-			}
-		case "api-request":
-			if !seenCompletion {
-				// An API request was issued with no completion after it.
+				cont.TargetCompleted = true
+				cont.TargetCompletedAt = at
 				return
 			}
 		case "user":
-			if seenCompletion {
-				finish()
+			if !turnDurationAt.IsZero() {
+				cont.TargetCompleted = true
+				cont.TargetCompletedAt = turnDurationAt
 				return
 			}
 			if IsInterruptMarker(env.Message.Content) {
@@ -283,78 +249,17 @@ func classifyContinuationTargetTail(records []byte, cont *ports.TranscriptContin
 					cont.TargetInterrupted = true
 				}
 			}
-			// Either an interrupt (recorded above) or an active prompt / tool_result.
 			return
-		case "assistant":
-			if seenCompletion {
-				seenAssistant = true
-				if finalReply == "" {
-					finalReply = extractClaudeAssistantText(env.Message.Content)
-				}
-				if finalReply != "" {
-					finish()
-					return
-				}
-				continue
+		case "assistant", "api-request":
+			if !turnDurationAt.IsZero() {
+				cont.TargetCompleted = true
+				cont.TargetCompletedAt = turnDurationAt
 			}
-			if env.Message.StopReason == "end_turn" && !assistantHasToolUse(env.Message.Content) {
-				if at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(env.Timestamp)); err == nil {
-					cont.TargetEndTurnAt = at
-					cont.TargetFinalReply = extractClaudeAssistantText(env.Message.Content)
-				}
-			}
-			// Assistant tool_use, streaming message, or provisional end_turn:
-			// stop walking (end_turn waits for the observer's settle window).
 			return
 		}
 	}
-	if seenCompletion {
-		finish()
+	if !turnDurationAt.IsZero() {
+		cont.TargetCompleted = true
+		cont.TargetCompletedAt = turnDurationAt
 	}
-}
-
-func assistantHasToolUse(content json.RawMessage) bool {
-	var blocks []struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal(content, &blocks) != nil {
-		return false
-	}
-	for _, b := range blocks {
-		if b.Type == "tool_use" || b.Type == "server_tool_use" {
-			return true
-		}
-	}
-	return false
-}
-
-func extractClaudeAssistantText(content json.RawMessage) string {
-	var plain string
-	if json.Unmarshal(content, &plain) == nil {
-		return capContinuationReply(plain)
-	}
-	var blocks []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(content, &blocks) != nil {
-		return ""
-	}
-	var parts []string
-	for _, b := range blocks {
-		if b.Type == "text" {
-			if trimmed := strings.TrimSpace(b.Text); trimmed != "" {
-				parts = append(parts, trimmed)
-			}
-		}
-	}
-	return capContinuationReply(strings.Join(parts, "\n\n"))
-}
-
-func capContinuationReply(value string) string {
-	value = domain.SanitizeControlChars(strings.TrimSpace(value))
-	if len(value) <= maxContinuationReplyLen {
-		return value
-	}
-	return strings.ToValidUTF8(value[:maxContinuationReplyLen], "")
 }

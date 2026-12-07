@@ -28,23 +28,9 @@ const TurnFailureEvent = "stop-failure"
 // reports, matching Codex's Interrupt hook.
 const TurnInterruptEvent = "interrupt"
 
-// TurnContinuationStopEvent is the activity event a transcript-proven
-// continued-in turn completion reports. Using a distinct event rather than
-// "stop" still closes the open terminal turn with the reply and marks the
-// session idle without recording a promptless Stop into Claude's native
-// checkpoint journal (which would invalidate TUI-to-Chat replay verification).
-const TurnContinuationStopEvent = "continuation-stop"
-
-const (
-	// defaultContinuationEndTurnSettle is how long a successor transcript's
-	// bare assistant end_turn (without stop_hook_summary or turn_duration) must
-	// stay quiet before the observer treats it as idle. Exceeding Claude's 30 s
-	// hook timeout ensures a Stop hook with preventedContinuation has finished.
-	defaultContinuationEndTurnSettle = 35 * time.Second
-	// defaultContinuationMissingGrace is the bounded fallback when an original
-	// transcript wrote continued-in but no successor transcript ever appeared.
-	defaultContinuationMissingGrace = 2 * time.Minute
-)
+// defaultContinuationMissingGrace is the bounded fallback when an original
+// transcript wrote continued-in but no successor transcript ever appeared.
+const defaultContinuationMissingGrace = 2 * time.Minute
 
 // turnFailureHarnesses are the harnesses whose terminal turn can end without
 // firing a hook. Codex runs its Stop hook only after a successful turn, so a
@@ -63,8 +49,6 @@ type TurnFailureConfig struct {
 	Tick   time.Duration
 	Logger *slog.Logger
 	Clock  func() time.Time
-	// ContinuationEndTurnSettle overrides defaultContinuationEndTurnSettle when > 0.
-	ContinuationEndTurnSettle time.Duration
 	// ContinuationMissingGrace overrides defaultContinuationMissingGrace when > 0.
 	ContinuationMissingGrace time.Duration
 	// Wake, when set, signals that a session changed (a turn may have started).
@@ -84,15 +68,14 @@ type TurnFailureConfig struct {
 // held, and Finish-then-switch waited for a stop that never came. The 30 second stale-activity observer only recovers that
 // after two minutes, and only when the screen positively shows an idle prompt.
 type TurnFailureObserver struct {
-	sessions                  turnFailureSource
-	sink                      activitySink
-	agents                    ports.AgentResolver
-	tick                      time.Duration
-	clock                     func() time.Time
-	continuationEndTurnSettle time.Duration
-	continuationMissingGrace  time.Duration
-	logger                    *slog.Logger
-	watches                   map[domain.SessionID]*turnFailureWatch
+	sessions                 turnFailureSource
+	sink                     activitySink
+	agents                   ports.AgentResolver
+	tick                     time.Duration
+	clock                    func() time.Time
+	continuationMissingGrace time.Duration
+	logger                   *slog.Logger
+	watches                  map[domain.SessionID]*turnFailureWatch
 
 	wake     <-chan struct{}
 	idleTick time.Duration
@@ -141,26 +124,22 @@ type turnFailureKey struct {
 // NewTurnFailureObserver builds a failed-turn observer.
 func NewTurnFailureObserver(sessions turnFailureSource, sink activitySink, agents ports.AgentResolver, cfg TurnFailureConfig) *TurnFailureObserver {
 	o := &TurnFailureObserver{
-		sessions:                  sessions,
-		sink:                      sink,
-		agents:                    agents,
-		tick:                      cfg.Tick,
-		clock:                     cfg.Clock,
-		continuationEndTurnSettle: cfg.ContinuationEndTurnSettle,
-		continuationMissingGrace:  cfg.ContinuationMissingGrace,
-		logger:                    cfg.Logger,
-		watches:                   make(map[domain.SessionID]*turnFailureWatch),
-		wake:                      cfg.Wake,
-		idleTick:                  cfg.IdleTick,
+		sessions:                 sessions,
+		sink:                     sink,
+		agents:                   agents,
+		tick:                     cfg.Tick,
+		clock:                    cfg.Clock,
+		continuationMissingGrace: cfg.ContinuationMissingGrace,
+		logger:                   cfg.Logger,
+		watches:                  make(map[domain.SessionID]*turnFailureWatch),
+		wake:                     cfg.Wake,
+		idleTick:                 cfg.IdleTick,
 	}
 	if o.tick <= 0 {
 		o.tick = DefaultTurnFailureTick
 	}
 	if o.clock == nil {
 		o.clock = func() time.Time { return time.Now().UTC() }
-	}
-	if o.continuationEndTurnSettle <= 0 {
-		o.continuationEndTurnSettle = defaultContinuationEndTurnSettle
 	}
 	if o.continuationMissingGrace <= 0 {
 		o.continuationMissingGrace = defaultContinuationMissingGrace
@@ -391,43 +370,30 @@ func (o *TurnFailureObserver) reconcileContinuation(ctx context.Context, session
 	cont := watch.continuation
 	now := o.clock()
 	var (
-		guardAt    time.Time
-		signalAt   time.Time
-		event      string
-		what       string
-		linkTarget bool
-		finalReply string
+		guardAt  time.Time
+		signalAt time.Time
+		event    string
+		what     string
 	)
 	switch {
 	case cont.TargetCompleted && !cont.TargetCompletedAt.IsZero():
 		guardAt, signalAt = cont.TargetCompletedAt, cont.TargetCompletedAt
-		linkTarget = true
-		finalReply = cont.TargetFinalReply
 		if cont.TargetInterrupted {
 			event, what = TurnInterruptEvent, "was interrupted after continuation handoff"
 		} else {
-			event, what = TurnContinuationStopEvent, "completed after continuation handoff"
+			// Use the existing stop-failure turn boundary so the observer
+			// idles the stuck turn and clears blocked without rewriting
+			// AgentSessionID or poisoning Claude's native checkpoint journal.
+			event, what = TurnFailureEvent, "completed after continuation handoff"
 		}
-	case cont.TargetExists && !cont.TargetEndTurnAt.IsZero():
-		if now.Sub(cont.TargetEndTurnAt) < o.continuationEndTurnSettle {
-			return
-		}
-		guardAt, signalAt = cont.TargetEndTurnAt, cont.TargetEndTurnAt
-		linkTarget = true
-		finalReply = cont.TargetFinalReply
-		event, what = TurnContinuationStopEvent, "settled after continuation handoff"
 	case !cont.TargetExists && !cont.At.IsZero():
 		if now.Sub(cont.At) < o.continuationMissingGrace {
 			return
 		}
-		// Guard against stale handoffs using cont.At, but stamp the fallback
-		// idle at now so minor clock skew between the last parent hook and
-		// continued-in cannot leave claude_activity_facts.parentState active.
 		guardAt, signalAt = cont.At, now
 		event, what = TurnFailureEvent, "handed off without a successor transcript"
 	default:
-		// Successor transcript exists and is mid-turn (or handoff lacks a
-		// timestamp): keep active while work may still be running.
+		// Successor transcript exists and is mid-turn: stay active.
 		return
 	}
 	if session.Activity.LastActivityAt.IsZero() || guardAt.Before(session.Activity.LastActivityAt) ||
@@ -439,7 +405,7 @@ func (o *TurnFailureObserver) reconcileContinuation(ctx context.Context, session
 		return
 	}
 	revision := session.Revision
-	sig := ports.ActivitySignal{
+	err := o.sink.ApplyActivitySignal(ctx, session.ID, ports.ActivitySignal{
 		Valid:            true,
 		State:            domain.ActivityIdle,
 		Timestamp:        signalAt,
@@ -447,13 +413,8 @@ func (o *TurnFailureObserver) reconcileContinuation(ctx context.Context, session
 		ExpectedHarness:  session.Harness,
 		Event:            event,
 		LaunchID:         session.RuntimeLaunchID,
-	}
-	if linkTarget {
-		sig.AgentSessionID = cont.TargetSessionID
-		sig.TranscriptPath = cont.TargetPath
-		sig.FinalAssistantMessage = finalReply
-	}
-	if err := o.sink.ApplyActivitySignal(ctx, session.ID, sig); err != nil {
+	})
+	if err != nil {
 		if nowErr := o.clock(); watch.errorKey != key || nowErr.Sub(watch.errorLoggedAt) >= turnFailureErrorLogEvery {
 			watch.errorKey, watch.errorLoggedAt = key, nowErr
 			o.logger.Error("turn failure observer: continuation reconciliation failed", "session", session.ID, "err", err)

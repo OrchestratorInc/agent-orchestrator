@@ -709,12 +709,6 @@ type TranscriptContinuation struct {
 	TargetCompleted   bool
 	TargetCompletedAt time.Time
 	TargetInterrupted bool
-	TargetFinalReply  string
-	// TargetEndTurnAt is set when the successor's newest main record is an
-	// assistant end_turn without an explicit stop_hook_summary or turn_duration.
-	// The observer waits a settle window past this time before idling so a Stop
-	// hook with preventedContinuation still has time to run.
-	TargetEndTurnAt time.Time
 }
 
 // TranscriptContinuationDetector is implemented by adapters whose harness can
