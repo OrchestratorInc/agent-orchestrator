@@ -1006,3 +1006,26 @@ func TestSweepPRFollowUpsWaitsOutAChatUsageLimit(t *testing.T) {
 		t.Fatalf("msgs=%v, want the reminder once the hold lifts", f.msg.msgs)
 	}
 }
+
+// A start is counted on disk before it happens: when the count cannot be
+// written the agent is not started, and the count is given back so the work
+// keeps its whole budget for when writes work again.
+func TestSweepPRFollowUpsStartsNoAgentItCouldNotCount(t *testing.T) {
+	f, resume, resumes := stoppedWithDeliveredThread(t)
+	f.st.signatureWriteErr = errors.New("disk full")
+	if err := f.m.SweepPRFollowUps(ctx, resume); err == nil {
+		t.Fatal("want the failed write reported")
+	}
+	if *resumes != 0 {
+		t.Fatalf("resumes = %d, want no start without a recorded count", *resumes)
+	}
+	f.st.signatureWriteErr = nil
+	for range followUpResumeAttempts + 1 {
+		if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if *resumes != followUpResumeAttempts {
+		t.Fatalf("resumes = %d, want the whole budget of %d", *resumes, followUpResumeAttempts)
+	}
+}

@@ -270,7 +270,11 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if len(spent) > 0 {
 			errs = append(errs, m.exhaustFollowUps(ctx, spent))
 		}
-		if len(charged) > 0 {
+		if err != nil {
+			// A start the record does not count could outlast a restart
+			// uncounted: start nothing, and give the count back for a later pass.
+			errs = append(errs, m.refundResumes(ctx, charged))
+		} else if len(charged) > 0 {
 			err := resume(ctx, rec.ID)
 			if errors.Is(err, ErrResumeRefused) {
 				err = m.refundResumes(ctx, charged)
