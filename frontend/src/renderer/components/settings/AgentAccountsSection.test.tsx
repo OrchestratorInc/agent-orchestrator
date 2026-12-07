@@ -440,6 +440,27 @@ it("offers the usage-limit handoff for two agy accounts, whose limits AO reads",
 	expect(await screen.findByRole("switch", { name: "Move to another account at a usage limit" })).toBeInTheDocument();
 });
 
+it("offers Sign in again for a saved agy account whose sign-in agy rejected, under its own email", async () => {
+	const agy = { ...saved, provider: "agy", signedIn: true, loggedIn: true };
+	getMock.mockImplementation((path: string) => Promise.resolve({
+		data: path === "/api/v1/agents/accounts/usage" ? { days: 30, usage: [] }
+			: { accounts: [{ ...agy, id: "acct-c", email: "c@example.com", default: true }, { ...agy, signedIn: false, loggedIn: false }] },
+	}));
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	render(<QueryClientProvider client={queryClient}><TooltipProvider><AgentAccountsPanel provider="agy" /></TooltipProvider></QueryClientProvider>);
+
+	const row = await waitFor(() => {
+		const el = document.querySelector<HTMLElement>('[data-agent-account="acct-b"]');
+		if (!el) throw new Error("no saved agy row");
+		return el;
+	});
+	expect(row).toHaveTextContent("b@example.com");
+	expect(row).toHaveTextContent("Signed out");
+	expect(within(row).getByRole("button", { name: "Sign in again" })).toBeEnabled();
+	expect(within(row).queryByRole("button", { name: "Make default" })).not.toBeInTheDocument();
+	expect(screen.getAllByRole("button", { name: "Sign in again" })).toHaveLength(1);
+});
+
 it("hides the usage-limit handoff after removing the second account", async () => {
 	const user = userEvent.setup();
 	deleteMock.mockReset().mockResolvedValue({ data: { accounts: [device] } });
