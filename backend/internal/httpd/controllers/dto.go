@@ -1784,6 +1784,10 @@ type KillSessionResponse struct {
 	CleanupPending   bool             `json:"cleanupPending,omitempty"`
 	ArtifactsDeleted bool             `json:"artifactsDeleted,omitempty"`
 	KeptArtifactIDs  []string         `json:"keptArtifactIds,omitempty" description:"IDs of artifacts named in deleteArtifactFiles that were kept, though artifactsDeleted is true, because another file was registered at their path during the delete."`
+	// ChildrenError is set when the session was archived but some of the live
+	// sessions it started could not be archived or moved up as asked: why. Those
+	// sessions stay as they were.
+	ChildrenError string `json:"childrenError,omitempty" description:"Set when the session was archived but some of the live sessions it started could not be archived or moved up as asked; those stay as they were."`
 }
 
 // RollbackSessionResponse is the body of POST /api/v1/sessions/{sessionId}/rollback.

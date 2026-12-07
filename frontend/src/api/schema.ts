@@ -12500,6 +12500,8 @@ export interface components {
         };
         KillSessionResponse: {
             artifactsDeleted?: boolean;
+            /** @description Set when the session was archived but some of the live sessions it started could not be archived or moved up as asked; those stay as they were. */
+            childrenError?: string;
             cleanupPending?: boolean;
             freed?: boolean;
             /** @description IDs of artifacts named in deleteArtifactFiles that were kept, though artifactsDeleted is true, because another file was registered at their path during the delete. */
