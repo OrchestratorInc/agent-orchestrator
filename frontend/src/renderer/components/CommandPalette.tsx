@@ -90,7 +90,6 @@ import { useShell } from "../lib/shell-context";
 import { sessionUiKey } from "../lib/hosts";
 import { beginModalHandoff } from "../lib/modal-handoff";
 import { cn } from "../lib/utils";
-import { getSessionRowIndicator } from "../lib/session-presentation";
 import { SessionStatusDot } from "./Sidebar";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import {
@@ -355,7 +354,7 @@ const CommandPaletteBody = memo(function CommandPaletteBody({
 	const sessionHeading = currentSession ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
 			<span className="flex size-icon-md shrink-0 items-center justify-center" aria-hidden="true">
-				<SessionStatusDot indicator={getSessionRowIndicator(currentSession)} session={currentSession} />
+				<SessionStatusDot session={currentSession} />
 			</span>
 			<span className="truncate">{currentSession.title}</span>
 		</span>

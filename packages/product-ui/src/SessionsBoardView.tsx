@@ -10,7 +10,6 @@ import {
 	CircleDotIcon,
 	GitBranchIcon,
 	GitPullRequestIcon,
-	LoaderCircleIcon,
 	MessageSquareIcon,
 } from "./icons";
 import {
@@ -25,6 +24,7 @@ import {
 } from "./session-presentation";
 import type { KanbanColumn, SessionActivity, SessionStatus } from "./session-models";
 import { branchTopic } from "./formatting";
+import { KanbanColumnGlyph } from "./KanbanColumnGlyph";
 import { UserAvatar } from "./UserAvatar";
 import { cn } from "./utils";
 
@@ -96,18 +96,6 @@ export type BoardSessionStatusPresentation = {
 };
 
 export type BoardPullRequestState = "closed" | "open" | "draft" | "merged";
-
-// Display statuses that mean work is still turning, and so earn the spinning
-// loader beside the card's status label: the review the PR is waiting on, or an
-// AO-driven loop working the PR. Settled phrases ("Mergeable", "Approved",
-// "Merged") are deliberately absent — see #4725 and #5081.
-const IN_PROGRESS_DISPLAY_STATUSES = new Set<string>([
-	"Working",
-	"Fixing CI failures",
-	"Addressing comments",
-	"Reviewing",
-	"Retrying review",
-]);
 
 export type BoardReviewerPresentation = {
 	id: string;
@@ -227,11 +215,7 @@ function BoardColumnView<TSession extends BoardSessionPresentation>({
 			data-column={column.column}
 		>
 			<div className="flex h-12 shrink-0 items-center gap-2.5 px-4" data-telemetry-zone="board.column_header">
-				<span
-					data-testid="board-column-swatch"
-					className="size-[var(--size-swatch)] rounded-full"
-					style={{ backgroundColor: column.dot }}
-				/>
+				<KanbanColumnGlyph className="size-icon-sm" column={column.column} data-testid="board-column-glyph" decorative />
 				<span className={cn("text-xs font-medium", column.titleClassName)}>
 					{column.label}
 				</span>
@@ -376,16 +360,6 @@ export function SessionCardView({
 		prs.length > 0 && isFinishedForPullRequestProgress
 			? labels.pr.progress?.(countBoardPullRequests(prs))
 			: undefined;
-	// The loader follows the label: it spins only when the phrase itself names
-	// work in progress, so a card never spins beside a settled phrase. Fall back
-	// to `status` only for a daemon too old to send `displayStatus`.
-	const showStatusLoader =
-		session.statusReadiness === "checking" || (session.statusReadiness !== "unavailable" &&
-		!needsAttention &&
-		(session.displayStatus
-			? IN_PROGRESS_DISPLAY_STATUSES.has(session.displayStatus)
-			: session.status === "working" || session.status === "review_pending"));
-
 	const listSelection = selected !== undefined;
 	const statusLabel = (
 		<span
@@ -399,7 +373,15 @@ export function SessionCardView({
 			data-testid="session-status"
 		>
 			{/* The span spins, not the SVG, so the spin runs on the compositor. */}
-			{showStatusLoader ? <span aria-hidden="true" className="mr-1 block size-icon-xs animate-spin align-middle"><LoaderCircleIcon className="size-full" /></span> : null}
+			{/* The card's lane, as the lane header and the sidebar row show it:
+			    only a working agent's card spins. */}
+			<KanbanColumnGlyph
+				className="mr-1 size-icon-xs"
+				column={column.column}
+				data-testid="session-status-glyph"
+				nextStep={session.nextStep}
+				translate={translate}
+			/>
 			<span className="min-w-0 truncate" title={statusDetail ? `${renderedStatusLabel} · ${statusDetail}` : undefined}>
 				{renderedStatusLabel}
 				{statusDetail ? (

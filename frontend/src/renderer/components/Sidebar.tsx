@@ -84,9 +84,11 @@ import {
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
 } from "../types/workspace";
+import { KanbanColumnGlyph, kanbanColumnGlyphLabel } from "@aoagents/product-ui";
 import {
 	getSessionRowIndicator,
 	isSessionRowWorkingIndicator,
+	productUITranslator,
 	sessionNeedsInput,
 } from "../lib/session-presentation";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
@@ -171,7 +173,7 @@ import { nestInOrder } from "../lib/session-graph";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
-import { applyOrder, EMPTY_GROUP_ORDER, type GroupOrder, isPinnedWorker, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "../lib/sidebar-order";
+import { applyOrder, EMPTY_GROUP_ORDER, type GroupOrder, isPinnedWorker, orderGroupSessions, pinnedFirst, pruneGroupOrder, readyFirst, readyFirstTree, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -683,55 +685,57 @@ function floatAttention(sessions: WorkspaceSession[], hasManualOrder: boolean): 
 	return [...flagged, ...sessions.filter((session) => !flagged.includes(session))];
 }
 
-// A row flags only what the user has something to do about, a spinner while
-// its agent works (ahead of any marker), and otherwise a quiet dot. A marker that appears after the row is on screen pops in once; one already
-// there on mount does not.
-export function SessionStatusDot({ session, indicator }: {
-	session: WorkspaceSession;
-	indicator: ReturnType<typeof getSessionRowIndicator>;
-}) {
-	// A working agent shows the spinner even when its PR has a state to flag:
-	// the agent may be on another PR, and the hover card has the PR detail.
-	// The marker returns once the agent stops.
+// A row shows its session's board lane, as the board's lane header and card
+// do: one glyph per lane, each its own shape, so the sidebar and the board
+// speak one status language. A working agent shows the sidebar's spoke
+// spinner from the moment it is set up, rose while it fixes CI failures. It
+// is always full strength, so every lane's colour keeps its contrast; a
+// session the user has not opened since it changed shows in its title's
+// brightness instead. A glyph that changes while the row is on screen pops in
+// once. Its label and tooltip are the lane and the daemon's next step.
+export function SessionStatusDot({ session }: { session: WorkspaceSession }) {
+	const { t } = useTranslation();
+	const indicator = getSessionRowIndicator(session);
 	const working = isSessionRowWorkingIndicator(indicator);
-	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
-	// Filled until the user has opened the session since it last changed.
+	const column = working ? "building" : session.kanbanColumn;
 	const unread = useSessionUnread(session);
-	const previous = useRef(marker);
+	const previous = useRef(column);
 	const [popped, setPopped] = useState(false);
 	useEffect(() => {
-		if (previous.current !== marker && marker) setPopped(true);
-		previous.current = marker;
-	}, [marker]);
-	// Rows with nothing to flag still get a quiet dot, so every title starts on
-	// the same column: filled while unread, hollow once the user has read it.
-	const stopped =
-		session.activity?.state === "exited" || session.status === "exited" || session.status === "no_signal";
+		if (previous.current !== column && column) setPopped(true);
+		previous.current = column;
+	}, [column]);
+	const translate = productUITranslator(t);
+	const workingLabel = working ? kanbanColumnGlyphLabel("building", session.nextStep, translate) : undefined;
 	return (
-		<span
-			aria-hidden="true"
-			className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5"
-		>
-			{marker ? (
-				<SessionMarkerIcon
-					data-session-status={session.status}
-					marker={marker}
-					onPopEnd={() => setPopped(false)}
-					popped={popped}
-				/>
-			) : working ? (
-				<SessionActivityGlyph
-					data-session-spinner=""
-					data-session-status={session.status}
-					state={indicator === "fixing_ci" ? "fixing_ci" : "working"}
-				/>
-			) : (
-				<SessionActivityGlyph
-					data-session-idle={stopped ? "stopped" : "idle"}
-					data-session-status={session.status}
-					state={unread ? "unread" : "read"}
-				/>
-			)}
+		<span className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5">
+			<span className={cn("inline-flex", popped && "session-marker-pop")} onAnimationEnd={() => setPopped(false)}>
+				{working ? (
+					<span
+						aria-label={workingLabel}
+						className="inline-flex"
+						data-kanban-glyph="building"
+						data-session-unread={unread ? "" : undefined}
+						role="img"
+						title={workingLabel}
+					>
+						<SessionActivityGlyph
+							data-session-spinner=""
+							data-session-status={session.status}
+							state={indicator === "fixing_ci" ? "fixing_ci" : "working"}
+						/>
+					</span>
+				) : (
+					<KanbanColumnGlyph
+						className="-mx-0.5 size-3"
+						column={column}
+						data-session-status={session.status}
+						data-session-unread={unread ? "" : undefined}
+						nextStep={session.nextStep}
+						translate={translate}
+					/>
+				)}
+			</span>
 		</span>
 	);
 }
@@ -1868,7 +1872,8 @@ const ProjectItem = memo(function ProjectItem({
 	// is a dimmed parent row like any archived session.
 	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
 	const { sessions, sessionDepths } = useMemo(() => {
-		const ordered = orderGroupSessions(visibleSessions, sessionOrder, (rest) => floatAttention(rest, sessionOrder.pinned.length + sessionOrder.rest.length > 0));
+		const manualOrder = sessionOrder.pinned.length + sessionOrder.rest.length > 0;
+		const ordered = orderGroupSessions(visibleSessions, sessionOrder, (rest) => (manualOrder ? rest : readyFirst(floatAttention(rest, false))));
 		return sessionTree
 			? treeRows(ordered, workspace.sessions, newestActiveOrchestrator(workspace.sessions)?.id)
 			: { sessions: ordered, sessionDepths: undefined };
@@ -2773,7 +2778,8 @@ function ScratchpadSection({
 	// Projectless pinned sessions lead this list, as a project's lead its own.
 	const sessionTree = useViewPreferencesStore((state) => state.sessionTree);
 	const { sessions, sessionDepths } = useMemo(() => {
-		const ordered = orderGroupSessions(visibleSessions, sessionOrder);
+		const manualOrder = sessionOrder.pinned.length + sessionOrder.rest.length > 0;
+		const ordered = orderGroupSessions(visibleSessions, sessionOrder, (rest) => (manualOrder ? rest : readyFirst(rest)));
 		return sessionTree ? treeRows(ordered, workspace.sessions) : { sessions: ordered, sessionDepths: undefined };
 	}, [sessionOrder, sessionTree, visibleSessions, workspace.sessions]);
 	const pinnedCount = rowsThroughLastPin(sessions);
@@ -3262,7 +3268,8 @@ const SessionRow = memo(function SessionRow({
 		if (Number.isFinite(updated)) markRead(sessionReadKey(session), updated);
 	}, [active, markRead, session]);
 	const shimmer = working && !active;
-	const marker = isSessionRowWorkingIndicator(indicator) ? null : indicator;
+	const unread = useSessionUnread(session);
+	const marker = working ? null : indicator;
 	const queryClient = useQueryClient();
 	const refreshWorkspaces = useCallback(
 		() => queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(session.hostId) }),
@@ -3360,7 +3367,7 @@ const SessionRow = memo(function SessionRow({
 				data-session-row=""
 			>
 				<NavRowHighlight active={active} />
-				<SessionStatusDot indicator={indicator} session={session} />
+				<SessionStatusDot session={session} />
 				<input
 					aria-label={t("shell.renameSession", { title: session.title })}
 					autoFocus
@@ -3484,16 +3491,17 @@ const SessionRow = memo(function SessionRow({
 					ref={dragHandle?.setActivatorNodeRef}
 					type="button"
 				>
-					<SessionStatusDot indicator={indicator} session={session} />
+					<SessionStatusDot session={session} />
 					<span className="flex min-w-0 flex-1 items-center gap-1.5">
 						<span
 							className={cn(
 								// One line that fades at its cut edge instead of an ellipsis and
 								// scrolls to its end while the row is hovered (see .session-title).
 								"session-title min-w-0 flex-1",
-								// Only a session that needs you reads at full brightness; the
-								// rest sit back, so the list has a clear lead.
-								active || isUrgentMarker(marker)
+								// A session that needs you, or that changed since the user
+								// last opened it, reads at full brightness; the rest sit
+								// back, so the list has a clear lead.
+								active || isUrgentMarker(marker) || unread
 									? "text-foreground"
 									: "text-muted-foreground group-hover/session-row:text-foreground",
 								shimmer && "relative",
@@ -4242,7 +4250,9 @@ function ShowMoreRow({
  */
 function treeRows(ordered: WorkspaceSession[], context: WorkspaceSession[], represented?: string) {
 	// A bot's session stays in the Bots section, even as another's ancestor.
-	const rows = nestInOrder(ordered, context.filter((session) => session.id !== represented && !isBotSession(session)));
+	// Among siblings, pins lead, then a subtree that holds a session ready to
+	// merge (a person's review is next), then the rest as they were.
+	const rows = readyFirstTree(nestInOrder(ordered, context.filter((session) => session.id !== represented && !isBotSession(session))));
 	return { sessions: rows.map((row) => row.session), sessionDepths: new Map(rows.map((row) => [row.session.id, row.depth])) };
 }
 

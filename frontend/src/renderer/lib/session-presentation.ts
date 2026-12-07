@@ -25,7 +25,8 @@ import type { TFunction } from "i18next";
 import { appI18n, type MessageKey } from "../i18n";
 import { toKanbanColumn, type SessionActivity, type SessionStatus } from "../types/workspace";
 
-function translator(t: TFunction): ProductUITranslator {
+/** The app's translations, as product-ui's views take them. */
+export function productUITranslator(t: TFunction): ProductUITranslator {
 	return (key, values) => t(key as MessageKey, values);
 }
 
@@ -33,28 +34,28 @@ export function getAgentActivityView(
 	activity?: SessionActivity | null,
 	t: TFunction = appI18n.t,
 ): AgentActivityView {
-	return getPortableAgentActivityView(activity, translator(t));
+	return getPortableAgentActivityView(activity, productUITranslator(t));
 }
 
 export function getSessionStatusView(
 	status: SessionStatus,
 	t: TFunction = appI18n.t,
 ): SessionStatusView {
-	return getPortableSessionStatusView(status, translator(t));
+	return getPortableSessionStatusView(status, productUITranslator(t));
 }
 
 export function getAttentionZoneView(
 	status: SessionStatus,
 	t: TFunction = appI18n.t,
 ): AttentionZoneView {
-	return getPortableAttentionZoneView(status, translator(t));
+	return getPortableAttentionZoneView(status, productUITranslator(t));
 }
 
 export function getAttentionZoneViewForZone(
 	zone: AttentionZone,
 	t: TFunction = appI18n.t,
 ): AttentionZoneView {
-	return getPortableAttentionZoneViewForZone(zone, translator(t));
+	return getPortableAttentionZoneViewForZone(zone, productUITranslator(t));
 }
 
 export type SessionStatusDotView = {
@@ -257,14 +258,14 @@ export function getKanbanColumnView(
 	column: KanbanColumn,
 	t: TFunction = appI18n.t,
 ): KanbanColumnView {
-	return getPortableKanbanColumnView(column, translator(t));
+	return getPortableKanbanColumnView(column, productUITranslator(t));
 }
 
 export function getSessionTimelinePillView(
 	status: SessionTimelinePillStatus,
 	t: TFunction = appI18n.t,
 ): SessionTimelinePillView {
-	return getPortableSessionTimelinePillView(status, translator(t));
+	return getPortableSessionTimelinePillView(status, productUITranslator(t));
 }
 
 /** Live labels for the current locale (getters re-resolve on each access). */

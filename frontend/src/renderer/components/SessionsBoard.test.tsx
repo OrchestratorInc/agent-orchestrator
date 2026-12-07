@@ -792,7 +792,10 @@ describe("SessionsBoard", () => {
 		expect(status.querySelector(".animate-spin")).toBeNull();
 	});
 
-	it("keeps the loader on a Retrying review card", () => {
+	// A card leads its status with its lane's glyph, the one the lane header
+	// and the sidebar row show: AO's review loop is Validating's hourglass, and
+	// only a working agent's card spins.
+	it("leads a Retrying review card with Validating's glyph, not a spinner", () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
 				workspaceWithSessions([
@@ -814,7 +817,10 @@ describe("SessionsBoard", () => {
 		const card = screen.getByText("review-pending-card-task").closest('[data-testid="board-session-card"]') as HTMLElement;
 		const status = within(card).getByTestId("session-status");
 		expect(status).toHaveTextContent("Retrying review");
-		expect(status.querySelector(".animate-spin")).not.toBeNull();
+		const glyph = within(card).getByTestId("session-status-glyph");
+		expect(glyph).toHaveAttribute("data-kanban-glyph", "validating");
+		expect(glyph).toHaveAccessibleName("Validating");
+		expect(status.querySelector(".animate-spin")).toBeNull();
 	});
 
 	// The loader follows the phrase: a working agent gets the "Working" phrase
