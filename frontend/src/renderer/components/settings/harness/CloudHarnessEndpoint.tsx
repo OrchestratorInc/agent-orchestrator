@@ -110,7 +110,10 @@ function EndpointModels({ agentId, connection, custom }: {
 			setPending(null);
 		}
 	};
-	const check = (id: string) => run(`check:${id}`, () => custom.verify(connection.id, id), t("settings.harness.models.saveModelsFailed"));
+	// Codex runs on the Responses API, so its check asks for that: only a check
+	// that found it makes the endpoint usable for a Codex session.
+	const probe = agentId === "codex" ? "responses" : "chat";
+	const check = (id: string) => run(`check:${id}`, () => custom.verify(connection.id, id, probe), t("settings.harness.models.saveModelsFailed"));
 	const makeDefault = (id: string) => run(id, () => custom.update(connection.id, { defaultModelId: id }), t("settings.harness.models.makeDefaultFailed"));
 	const removeModel = (id: string) => run(`remove:${id}`, () => custom.update(connection.id, { manualModels: manualIds.filter((model) => model !== id).map((model) => ({ id: model })) }), t("settings.harness.models.saveModelsFailed"));
 	const typed = cleanCustomModelId(draft);

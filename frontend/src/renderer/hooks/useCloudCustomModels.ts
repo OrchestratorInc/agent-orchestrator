@@ -75,9 +75,11 @@ export function useCloudCustomModels(orgId: string | undefined, enabled = true) 
 			put(connection);
 			return connection;
 		},
-		/** Asks the endpoint to run the model once; the outcome is recorded on the model. */
-		verify: async (connectionId: string, modelId: string): Promise<CloudCpCustomModelCheckResult> => {
-			const { connection, result } = await client.verifyCustomModel(org, connectionId, { modelId, probe: "chat" });
+		/** Asks the endpoint to run the model once; the outcome is recorded on the model.
+		 * A responses probe also records whether the endpoint serves the Responses
+		 * API, which Codex needs before a session can run on it. */
+		verify: async (connectionId: string, modelId: string, probe: "chat" | "responses" = "chat"): Promise<CloudCpCustomModelCheckResult> => {
+			const { connection, result } = await client.verifyCustomModel(org, connectionId, { modelId, probe });
 			put(connection);
 			return result;
 		},

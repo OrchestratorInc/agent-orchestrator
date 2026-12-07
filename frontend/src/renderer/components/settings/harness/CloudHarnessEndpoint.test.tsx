@@ -158,6 +158,23 @@ describe("CloudEndpointModels", () => {
 		expect(field).toHaveValue("");
 	});
 
+	it("checks a Codex endpoint's model on the Responses API, which Codex needs", async () => {
+		const codex = connection({
+			id: "c-2", name: "codex", baseUrl: "https://api.minimax.io", protocol: "openai", harnesses: ["opencode"],
+			listStatus: "ok", listError: undefined, defaultModelId: "MiniMax-M3",
+			models: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "unchecked" }],
+		});
+		cloud.listCustomModelConnections.mockResolvedValue({ connections: [codex], harnessDefaults: [] });
+		cloud.verifyCustomModel.mockResolvedValue({
+			connection: { ...codex, harnesses: ["opencode", "codex"], capabilities: { responses: true }, models: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "ok" }] },
+			result: { check: "ok" },
+		});
+		renderWith(<CloudEndpointModels agentId="codex" orgId="org-1" fallback={null} />);
+		await screen.findByText("MiniMax-M3");
+		await userEvent.click(within(modelRow("MiniMax-M3")).getByRole("button", { name: "Check" }));
+		await waitFor(() => expect(cloud.verifyCustomModel).toHaveBeenCalledWith("org-1", "c-2", { modelId: "MiniMax-M3", probe: "responses" }));
+	});
+
 	it("makes another model the default and removes an added ID, never the default", async () => {
 		const both = connection({
 			defaultModelId: "kimi-k3",
