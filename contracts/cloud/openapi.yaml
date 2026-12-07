@@ -3034,8 +3034,10 @@ paths:
         standalone agent is the caller's own standalone agent, with no access
         to the original's repositories. A fork never owns, pushes to or
         comments on the original's pull requests. The fork is returned while
-        its files and conversation are still being copied; a copy that fails
-        becomes its startupError (fork_capture_failed or
+        its files and conversation are still being copied, with startupError
+        code fork_copy_in_progress. The agent does not start and messages
+        remain queued until copying succeeds and clears that code. A copy that
+        fails replaces it with its startupError (fork_capture_failed or
         fork_seed_apply_failed for clients that send X-AO-Client-Features with
         session-fork), and startup-retry copies again. Anyone who may create a
         session in the original's project may fork it; for a standalone agent
@@ -3272,8 +3274,18 @@ paths:
         whose startupError is fork_capture_failed or fork_seed_apply_failed (or
         repository_checkout_failed reported for one of them): its worker may
         have checked in, and the retry copies the original's files and
-        conversation again. Any other worker-reported startup error (see
-        SessionStartupError) is retried with workspace/checkout instead. While
+        conversation again. These exceptions waive only the worker-check-in
+        condition: an archived or paused session is still unavailable for
+        startup retry. Restore an archived session or resume a paused session
+        first; isTerminated always takes precedence over a retained copy error.
+        Accepting a fork-copy retry atomically replaces its failure with
+        fork_copy_in_progress before returning 202 or scheduling any work.
+        While any initial or retried copy runs, another startup-retry or
+        workspace/checkout returns 409 SESSION_BUSY without starting or
+        restarting a copy. The error clears only on copy success, or is
+        replaced with a copy failure when that attempt ends. Any other
+        worker-reported startup error (see SessionStartupError) is retried
+        with workspace/checkout instead. While
         the session's work is moving
         to another machine (SESSION_MOVING), its terminal agent is not started
         again; agent/restart abandons the move.
@@ -3288,6 +3300,16 @@ paths:
                 properties:
                   session:
                     $ref: "#/components/schemas/Session"
+        "409":
+          description: >-
+            SESSION_BUSY while the fork's initial or retried copy is in progress;
+            no additional copy is started. startup_retry_unavailable when the
+            session is archived, paused or otherwise not meant to be running,
+            or its worker has checked in without a fork-copy failure exception.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/workspace/checkout:
@@ -3311,8 +3333,12 @@ paths:
         as repository_checkout_failed to a legacy client, this request instead
         retries copying the original's files and conversation, just like
         startup-retry, even if checkout had already completed. This fork-copy
-        handling runs before the worker-availability checks, and the copy's
-        error stays until copying succeeds. This is the compatibility recovery
+        handling runs before the worker-availability checks. Accepting the
+        copy atomically replaces the previous failure with
+        fork_copy_in_progress; while it runs this operation and startup-retry
+        return 409 SESSION_BUSY without scheduling another copy. The same
+        running-session requirement and success/failure transitions as
+        startup-retry apply. This is the compatibility recovery
         for clients that do not send X-AO-Client-Features with session-fork.
         Otherwise, answers 409 WORKER_UNAVAILABLE while no worker is connected
         (a woken session's worker connects shortly after the wake) and 409
@@ -14938,7 +14964,12 @@ components:
           $ref: "#/components/schemas/SessionForkOrigin"
         forks:
           type: array
-          description: The sessions forked from this one, oldest first.
+          description: >-
+            Sessions forked from this one that the requesting principal is
+            currently authorized to open, oldest first. Reading or owning the
+            original grants no access to a caller-owned fork. Omit inaccessible
+            forks entirely, including their IDs, titles and deleted metadata;
+            re-evaluate authorization for every response.
           items:
             $ref: "#/components/schemas/SessionForkSummary"
         sourcePRs:
@@ -15018,7 +15049,10 @@ components:
       type: object
       additionalProperties: false
       required: [sessionId, title, exists]
-      description: One session forked from this one.
+      description: >-
+        One session forked from this one that the requesting principal is
+        currently authorized to open. Never returned solely because the
+        principal may read the original; inaccessible forks are omitted.
       properties:
         sessionId:
           type: string
@@ -16660,9 +16694,13 @@ components:
         ready (or the agent started) after the user retries or reopens the
         session (a workspace checkout request). Fork-copy errors are a separate
         exception: their worker may have checked in, but startup-retry must
-        copy again rather than prepare the workspace; the error persists until
-        that copy succeeds. For legacy clients, workspace/checkout retries
-        the fork copy when its error is exposed as repository_checkout_failed.
+        copy again rather than prepare the workspace. Accepting a copy replaces
+        its failure with fork_copy_in_progress; success clears progress and
+        failure records a new copy error. Archived sessions require Restore,
+        paused sessions require resume, and a running copy refuses duplicate
+        recovery requests with 409 SESSION_BUSY. For legacy clients,
+        workspace/checkout retries the fork copy when its error is exposed as
+        repository_checkout_failed.
       properties:
         code:
           type: string
@@ -16691,9 +16729,17 @@ components:
             session-fork; other clients get repository_checkout_failed with
             the same message, recovered by workspace/checkout (which retries
             the fork copy) as well as startup-retry. These copy errors persist
-            until copying succeeds and are retryable even after worker check-in
-            and regardless of the runtime's state. Clients must tolerate codes
-            added later.
+            until a retry is accepted, when they are atomically replaced by
+            fork_copy_in_progress before any copy work is scheduled. This
+            progress code also represents an initial copy and is sent on reads
+            and events; it means retrying without a Retry action or automatic
+            workspace checkout, with messages held even after worker check-in.
+            Success clears it; failure replaces it with a copy failure code.
+            Copy failures can be retried after worker check-in regardless of
+            runtime state, but only while the session is meant to run: archived
+            sessions require Restore, paused sessions require resume. During a
+            copy both recovery endpoints return 409 SESSION_BUSY and never
+            start another copy. Clients must tolerate codes added later.
         message:
           type: string
           description: Human-readable explanation suitable for display as-is.
@@ -18635,7 +18681,14 @@ components:
       type: object
       additionalProperties: false
       required: [sessionId, sequence, type, payload, createdAt]
-      description: A fork of this session was created (forkSession).
+      description: >-
+        A fork of this session was created (forkSession). Delivered on the
+        original's stream only to a principal currently authorized to open the
+        fork. Authorization is checked for each live delivery and replay, not
+        just when this event was recorded; owning or reading the original alone
+        is insufficient. Suppress the entire event for other recipients rather
+        than exposing the fork ID or title. Filtered streams may have sequence
+        gaps; resume cursors still use the original durable sequence.
       properties:
         sessionId:
           type: string

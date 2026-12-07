@@ -67,7 +67,8 @@ export const CLOUD_STARTUP_STEPS: readonly CloudStartupStep[] = ["worktree", "se
  *   worker never checked in (or its compute stopped responding); the control
  *   plane re-runs its bootstrap. It answers 409 startup_retry_unavailable if
  *   the session is not meant to run, or the worker checked in, except that a
- *   fork-copy failure can copy the original again after worker check-in.
+ *   fork-copy failure on a session meant to run can copy the original again
+ *   after worker check-in. A copy already in progress answers SESSION_BUSY.
  * - restore: POST /orgs/{orgId}/sessions/{sessionId}/restore, for an archived session.
  */
 export type CloudRecovery = "workspace_checkout" | "startup_retry" | "restore";
@@ -82,7 +83,7 @@ export const CLOUD_RECOVERY_ENDPOINTS: Readonly<Record<CloudRecovery, string>> =
 type StartupErrorClass =
 	| { reported: "worker"; step: CloudStartupStep; rerunOnOpen: boolean }
 	| { reported: "control_plane" }
-	| { reported: "fork_copy" };
+	| { reported: "fork_copy"; copying?: boolean };
 
 /**
  * Every startup error code the contract lists (SessionStartupError.code). The
@@ -90,7 +91,9 @@ type StartupErrorClass =
  * while the worker runs and are recovered by a workspace checkout; the rest are the
  * control plane's own, recovered by a startup retry once it stops trying.
  * Fork-copy errors form their own class: startup-retry copies again even if
- * the worker has connected or the runtime is still running or retrying.
+ * the worker has connected or the runtime is still running. An accepted copy
+ * reports fork_copy_in_progress instead: no Retry or automatic checkout while
+ * it runs. Archived sessions restore first, and paused copies resume first.
  * Codes added later read as the control plane's (the contract asks clients to
  * tolerate them).
  */
@@ -105,6 +108,7 @@ export const CLOUD_STARTUP_ERROR_CODES: Readonly<Record<string, StartupErrorClas
 	// Fork-copy failures are recovered by startup-retry, not a worker checkout.
 	fork_capture_failed: { reported: "fork_copy" },
 	fork_seed_apply_failed: { reported: "fork_copy" },
+	fork_copy_in_progress: { reported: "fork_copy", copying: true },
 	workspace_not_ready: { reported: "control_plane" },
 	terminal_unavailable: { reported: "control_plane" },
 	unsupported_architecture: { reported: "control_plane" },
@@ -153,6 +157,8 @@ export type CloudStartupProblem =
 	| { kind: "retrying"; code?: string; message: string };
 
 export function cloudStartupProblem(session: CloudSessionFacts): CloudStartupProblem | undefined {
+	// An archived session is restored before any startup recovery can run.
+	if (session.isTerminated) return undefined;
 	const error = session.startupError ?? undefined;
 	const message = error?.message?.trim() || undefined;
 	const detail = error?.detail?.trim() || undefined;
@@ -161,6 +167,8 @@ export function cloudStartupProblem(session: CloudSessionFacts): CloudStartupPro
 	if (error && message) {
 		const known = CLOUD_STARTUP_ERROR_CODES[error.code];
 		if (known?.reported === "fork_copy") {
+			if (session.desiredState === "paused" || session.desiredState === "deleted") return undefined;
+			if (known.copying) return { kind: "retrying", code: error.code, message };
 			return { kind: "startup_failed", code: error.code, message, detail, at: error.at, recovery: "startup_retry" };
 		}
 		// A worker-reported code on a runtime AO parked with no worker connected
@@ -194,6 +202,7 @@ export function cloudStartFailed(problem: CloudStartupProblem | undefined): prob
  * failed Setup, whose scripts only an explicit Retry runs again.
  */
 export function cloudCheckoutOnOpen(session: CloudSessionFacts): boolean {
+	if (session.isTerminated || CLOUD_STARTUP_ERROR_CODES[session.startupError?.code ?? ""]?.reported === "fork_copy") return false;
 	const problem = cloudStartupProblem(session);
 	if (problem?.kind === "workspace_failed") return problem.rerunOnOpen;
 	if (problem?.kind === "startup_failed") return false;
@@ -243,6 +252,12 @@ export type CloudDelivery = { state: "open" } | { state: "held"; reason: CloudDe
 
 export function cloudDelivery(session: CloudSessionFacts): CloudDelivery {
 	if (session.isTerminated) return { state: "held", reason: "archived" };
+	const copy = CLOUD_STARTUP_ERROR_CODES[session.startupError?.code ?? ""];
+	if (copy?.reported === "fork_copy") {
+		if (session.desiredState === "paused") return { state: "held", reason: "paused" };
+		if (session.desiredState === "deleted") return { state: "held", reason: "archived" };
+		if (copy.copying) return { state: "held", reason: "starting" };
+	}
 	if (cloudStartFailed(cloudStartupProblem(session))) return { state: "held", reason: "start_failed" };
 	switch (cloudLifecycleStage(session)) {
 		case "connected": return { state: "open" };

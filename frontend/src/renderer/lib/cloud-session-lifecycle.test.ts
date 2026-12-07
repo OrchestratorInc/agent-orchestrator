@@ -207,9 +207,9 @@ describe("requestCheckoutUntilWorkerAnswers", () => {
 });
 
 describe("fork-copy recovery across lifecycle facts", () => {
-	it("keeps startup-retry available and messages held across 320 fact combinations", () => {
+	it("keeps copy progress, explicit retry and archive precedence across 480 fact combinations", () => {
 		let cases = 0;
-		for (const code of ["fork_capture_failed", "fork_seed_apply_failed"]) {
+		for (const code of ["fork_capture_failed", "fork_seed_apply_failed", "fork_copy_in_progress"]) {
 			for (const runtimeState of [undefined, "running", "failed", "terminated"]) {
 				for (const observedState of [undefined, "running", "failed", "stopped", "terminated"]) {
 					for (const runtimeConnected of [false, true]) {
@@ -224,15 +224,17 @@ describe("fork-copy recovery across lifecycle facts", () => {
 									startupError: { code, message: "Fork copy failed.", detail: "Copy detail." },
 								};
 								const label = JSON.stringify(facts);
-								expect(cloudStartupProblem(facts), label).toMatchObject({
-									kind: "startup_failed",
-									code,
-									recovery: "startup_retry",
-									message: "Fork copy failed.",
-									detail: "Copy detail.",
-								});
+								const copying = code === "fork_copy_in_progress";
+								if (isTerminated || desiredState === "paused") {
+									expect(cloudStartupProblem(facts), label).toBeUndefined();
+								} else if (copying) {
+									expect(cloudStartupProblem(facts), label).toEqual({ kind: "retrying", code, message: "Fork copy failed." });
+								} else {
+									expect(cloudStartupProblem(facts), label).toMatchObject({ kind: "startup_failed", code, recovery: "startup_retry", message: "Fork copy failed.", detail: "Copy detail." });
+								}
 								expect(cloudCheckoutOnOpen(facts), label).toBe(false);
-								expect(cloudDelivery(facts), label).toEqual({ state: "held", reason: isTerminated ? "archived" : "start_failed" });
+								expect(cloudDelivery(facts), label).toEqual({ state: "held", reason: isTerminated ? "archived" : desiredState === "paused" ? "paused" : copying ? "starting" : "start_failed" });
+								if (isTerminated) expect(cloudSessionNotice(facts), label).toEqual({ kind: "archived", recovery: "restore" });
 								cases++;
 							}
 						}
@@ -240,7 +242,7 @@ describe("fork-copy recovery across lifecycle facts", () => {
 				}
 			}
 		}
-		expect(cases).toBe(320);
+		expect(cases).toBe(480);
 		expect(
 			desktopProblem({
 				runtimeConnected: true,
@@ -253,5 +255,21 @@ describe("fork-copy recovery across lifecycle facts", () => {
 				},
 			}),
 		).toMatchObject({ phase: "failed", recovery: "startup_retry" });
+	});
+
+	it("holds delivery and removes Retry until a copy completes, with Restore winning after archive", () => {
+		const facts: CloudSessionFacts = { desiredState: "running", observedState: "running", runtimeState: "running", runtimeConnected: true };
+		const failed = { ...facts, startupError: { code: "fork_seed_apply_failed", message: "Copy failed." } };
+		expect(cloudStartupProblem(failed)).toMatchObject({ kind: "startup_failed", recovery: "startup_retry" });
+		const copying = { ...facts, startupError: { code: "fork_copy_in_progress", message: "Copying the original again." } };
+		expect(cloudStartupProblem(copying)).toEqual({ kind: "retrying", code: "fork_copy_in_progress", message: "Copying the original again." });
+		expect(cloudStartFailed(cloudStartupProblem(copying))).toBe(false);
+		expect(cloudCheckoutOnOpen(copying)).toBe(false);
+		expect(cloudDelivery(copying)).toEqual({ state: "held", reason: "starting" });
+		expect(cloudStartupProblem({ ...copying, isTerminated: true })).toBeUndefined();
+		expect(cloudSessionNotice({ ...copying, isTerminated: true })).toEqual({ kind: "archived", recovery: "restore" });
+		expect(cloudStartupProblem(failed)).toMatchObject({ recovery: "startup_retry" });
+		expect(cloudDelivery({ ...facts, startupError: null })).toEqual({ state: "open" });
+		expect(desktopProblem({ runtimeConnected: true, cloud: { orgId: "o", desiredState: "running", observedState: "running", startupError: { ...copying.startupError, at: "" } } })).toEqual({ phase: "retrying", code: "fork_copy_in_progress", message: "Copying the original again." });
 	});
 });
