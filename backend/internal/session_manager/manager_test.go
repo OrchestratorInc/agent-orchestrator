@@ -9132,6 +9132,36 @@ func TestSpawn_TUICodexEffortIsResolvedAndPersisted(t *testing.T) {
 	}
 }
 
+// TestSpawn_TUICopilotForwardsExplicitEffort asserts a Copilot Terminal spawn
+// with an explicit effort reaches the adapter's launch and is persisted.
+func TestSpawn_TUICopilotForwardsExplicitEffort(t *testing.T) {
+	m, st, rt, _ := newManager()
+	agent := &recordingAgent{}
+	m.agents = singleAgent{agent: agent}
+
+	rec, _, _, err := m.Spawn(ctx, ports.SpawnConfig{
+		ProjectID:      "mer",
+		Kind:           domain.KindWorker,
+		Harness:        domain.HarnessCopilot,
+		RequestedMode:  domain.SessionModeTUI,
+		Prompt:         "do the work",
+		AgentConfig:    ports.AgentConfig{Effort: "high"},
+		EffortOverride: true,
+	})
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	if rt.created != 1 {
+		t.Fatalf("runtime creates = %d, want 1", rt.created)
+	}
+	if agent.lastConfig.Effort != "high" {
+		t.Fatalf("launch effort = %q, want high", agent.lastConfig.Effort)
+	}
+	if stored := st.sessions[rec.ID]; stored.Metadata.Effort != "high" {
+		t.Fatalf("persisted effort = %q, want high", stored.Metadata.Effort)
+	}
+}
+
 // TestSpawn_TUIInheritedEffortIsValidated asserts a Pi, Prime Agent, OMP, or Open Interpreter TUI
 // spawn validates an effort inherited from role settings: a level the model
 // advertises reaches the adapter, and a stale one is cleared before --thinking.
