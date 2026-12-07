@@ -1148,7 +1148,7 @@ func (s *Service) SpawnOrchestrator(
 		for _, orch := range existing {
 			before, live := s.liveSessionBeforeEnd(retireCtx, orch.ID)
 			_ = s.sendRetireNotice(retireCtx, orch.ID)
-			retireErr := s.manager.RetireForReplacement(retireCtx, orch.ID)
+			retireErr := s.manager.RetireForReplacement(ports.WithStopReport(retireCtx), orch.ID)
 			// A failed cleanup can follow a successful terminal transition.
 			s.recordKillOutcome(retireCtx, before, live, retireErr)
 			if retireErr != nil {
@@ -1481,7 +1481,7 @@ func restoreModeView(mode sessionmanager.RestoreMode) RestoreModeView {
 func (s *Service) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 	s.cancelTitleRefinement(id)
 	before, live := s.liveSessionBeforeEnd(ctx, id)
-	freed, err := s.manager.Kill(ctx, id)
+	freed, err := s.manager.Kill(ports.WithStopReport(ctx), id)
 	s.recordKillOutcome(ctx, before, live, err)
 	if err != nil {
 		apiErr := toAPIError(err)
@@ -1499,7 +1499,7 @@ func (s *Service) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
 func (s *Service) RequestKill(ctx context.Context, id domain.SessionID) (sessionmanager.KillResult, error) {
 	s.cancelTitleRefinement(id)
 	before, live := s.liveSessionBeforeEnd(ctx, id)
-	result, err := s.manager.RequestKill(ctx, id)
+	result, err := s.manager.RequestKill(ports.WithStopReport(ctx), id)
 	// Terminal intent is acknowledged even while cleanup still runs: the
 	// session has ended for the user, also when a later step then failed.
 	s.recordKillOutcome(ctx, before, live, err)
@@ -2004,7 +2004,7 @@ func (s *Service) sessionsFromRecords(ctx context.Context, filtered []domain.Ses
 		}
 	}
 	titles := s.storedTerminalTitles(ctx, ids)
-	turnErrors := s.failedLatestTurns(ctx, ids)
+	turnErrors := s.failedLatestTurns(ctx, filtered)
 	out := make([]domain.Session, 0, len(filtered))
 	for _, rec := range filtered {
 		facts, found := cleanupBySession[rec.ID]
@@ -2607,7 +2607,7 @@ func (s *Service) toSession(ctx context.Context, rec domain.SessionRecord) (doma
 		return domain.Session{}, err
 	}
 	sess.TerminalTitle = presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{rec.ID})[rec.ID])
-	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionID{rec.ID})[rec.ID]
+	sess.LastTurnError = s.failedLatestTurns(ctx, []domain.SessionRecord{rec})[rec.ID]
 	return sess, nil
 }
 
@@ -2619,7 +2619,13 @@ type failedLatestTurnLister interface {
 // failedLatestTurns maps each session whose latest Chat turn failed to that
 // turn's error. Like the terminal title it only annotates the read model, so a
 // failed read leaves the field empty instead of failing the board.
-func (s *Service) failedLatestTurns(ctx context.Context, ids []domain.SessionID) map[domain.SessionID]string {
+func (s *Service) failedLatestTurns(ctx context.Context, records []domain.SessionRecord) map[domain.SessionID]string {
+	ids := make([]domain.SessionID, 0, len(records))
+	for _, rec := range records {
+		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			ids = append(ids, rec.ID)
+		}
+	}
 	lister, ok := s.store.(failedLatestTurnLister)
 	if !ok || len(ids) == 0 {
 		return nil

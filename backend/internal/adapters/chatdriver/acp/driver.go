@@ -300,6 +300,9 @@ type Config struct {
 	// MCPSignIn starts the provider's sign-in for one of its own tool servers
 	// and returns the page to open. Nil when the provider has none.
 	MCPSignIn func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (string, error)
+	// MCPToggle turns one of the provider's own tool servers on or off. Nil
+	// when the provider has no switch.
+	MCPToggle func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
 	// EncodeProviderConversationID and DecodeProviderConversationID let a binding
 	// persist ownership metadata around an opaque provider ID while keeping the
 	// raw value on the ACP wire.
@@ -1121,6 +1124,7 @@ func (d *Driver) initialize(
 	conv.stopBackgroundTask = d.cfg.StopBackgroundTask
 	conv.backgroundTaskOutput = d.cfg.BackgroundTaskOutput
 	conv.mcpSignIn = d.cfg.MCPSignIn
+	conv.mcpToggle = d.cfg.MCPToggle
 	conv.decodeConversationID = d.cfg.DecodeProviderConversationID
 	conv.historyNotice = d.cfg.HistoryNotice
 	conv.compactionMessage = d.cfg.CompactionMessage
@@ -1183,6 +1187,9 @@ func (d *Driver) initialize(
 		// The subagents extension: the agent announces each child and streams
 		// its work under the child's session (see spawned_subagents.go).
 		capabilityMeta["subagents"] = true
+	}
+	if d.cfg.AnnouncedSubagents != nil && d.cfg.AnnouncedSubagents.SessionUpdates {
+		conv.legacyWire.advertiseClientCapability(sessionSubagentCapabilityID, map[string]any{})
 	}
 	init, err := conv.conn.Initialize(initCtx, acpsdk.InitializeRequest{
 		Meta: map[string]any{

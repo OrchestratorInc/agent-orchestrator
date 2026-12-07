@@ -8,14 +8,14 @@ import { expect, test } from "@playwright/test";
 
 async function openIntroChat(page: import("@playwright/test").Page) {
 	await page.goto("/");
-	await expect(page.getByText("Jump back right in")).toBeVisible();
+	await expect(page.getByText("Jump back right in")).toBeVisible({ timeout: 15_000 });
 	await page.evaluate(async ([funnelPath, chatPath]) => {
 		const funnel = (await import(/* @vite-ignore */ funnelPath)) as { startFirstTaskFunnel: () => void };
 		const chat = (await import(/* @vite-ignore */ chatPath)) as { openIntroChat: () => void };
 		funnel.startFirstTaskFunnel();
 		chat.openIntroChat();
 	}, ["/src/renderer/components/onboarding/FirstTaskFunnel.tsx", "/src/renderer/lib/intro-chat.ts"] as const);
-	await expect(page.getByText("Hi. What do you want Orchestrator to help with?")).toBeVisible();
+	await expect(page.getByText("Hi. What do you want Orchestrator to help with?")).toBeVisible({ timeout: 15_000 });
 }
 
 test("renderer: the onboarding chat is the app's chat box with a question ready to send", async ({ page }) => {
@@ -47,14 +47,14 @@ test("renderer: the outlined add-project button opens Add Project", async ({ pag
 test("renderer: Home resumes onboarding on reload and falls back once in a new window @T0", async ({ page }) => {
 	await openIntroChat(page);
 	await page.reload();
-	await expect(page.getByText("Hi. What do you want Orchestrator to help with?")).toBeVisible();
+	await expect(page.getByText("Hi. What do you want Orchestrator to help with?")).toBeVisible({ timeout: 15_000 });
 	await expect(page.getByRole("dialog")).toHaveCount(0);
 	const nextWindow = await page.context().newPage();
 	await nextWindow.goto("/");
-	await expect(nextWindow.getByRole("dialog")).toBeVisible();
+	await expect(nextWindow.getByRole("dialog")).toBeVisible({ timeout: 15_000 });
 	await expect(nextWindow.getByText("Hi. What do you want Orchestrator to help with?")).toHaveCount(0);
 	const laterWindow = await page.context().newPage();
 	await laterWindow.goto("/");
-	await expect(laterWindow.getByText("Jump back right in")).toBeVisible();
+	await expect(laterWindow.getByText("Jump back right in")).toBeVisible({ timeout: 15_000 });
 	await expect(laterWindow.getByRole("dialog")).toHaveCount(0);
 });

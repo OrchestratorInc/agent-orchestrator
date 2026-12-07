@@ -311,12 +311,12 @@ export function releaseChannelFrom(settings: { channel?: unknown; feature?: unkn
  * choose". The two disagree exactly when someone switched channels but has not
  * updated yet, and that gap is the adoption-lag signal.
  */
-export type VersionChannel = "stable" | "nightly" | "unknown";
+export type VersionChannel = "stable" | "nightly" | "rc" | "unknown";
 
 export function versionChannelFrom(appVersion: string): VersionChannel {
 	const v = appVersion.trim();
 	if (!v || v === "unknown") return "unknown";
-	return /-nightly\./i.test(v) ? "nightly" : "stable";
+	return /-rc\./i.test(v) ? "rc" : /-nightly\./i.test(v) ? "nightly" : "stable";
 }
 
 export function buildTelemetryContext(
@@ -358,6 +358,7 @@ export function buildTelemetryContext(
 		// What they are actually running.
 		version_channel: versionChannelFrom(version),
 		build_mode: import.meta.env.DEV ? "dev" : "packaged",
+		...(import.meta.env.VITE_AO_OFFICIAL_BUILD === "true" ? { official_build: true } : {}),
 		telemetry_schema_version: TELEMETRY_SCHEMA_VERSION,
 	};
 }

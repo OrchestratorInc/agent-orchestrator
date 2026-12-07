@@ -128,7 +128,7 @@ func ExitCode(err error) int {
 
 func refusedByGrant(err error) bool {
 	var apiErr apiResponseError
-	return errors.As(err, &apiErr) && (apiErr.ErrorBody.Code == "GRANT_REFUSED" || apiErr.ErrorBody.Code == "AGENT_TOKEN_INVALID")
+	return errors.As(err, &apiErr) && (apiErr.ErrorBody.Code == "GRANT_REFUSED" || apiErr.ErrorBody.Code == "AGENT_TOKEN_INVALID" || apiErr.ErrorBody.Code == "SERVICE_KEY_FORBIDDEN")
 }
 
 // Deps holds the small set of side effects the CLI needs. Tests replace these

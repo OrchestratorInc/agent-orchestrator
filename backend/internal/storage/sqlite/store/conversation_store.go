@@ -1273,6 +1273,21 @@ func (s *Store) LatestConversationTurn(ctx context.Context, conversationID strin
 	return turnToDomain(row), nil
 }
 
+// ConversationQueueHeldByFailedTurn reports whether the latest turn on the
+// active branch lineage that is not rolled back, queued or cancelled failed. A
+// failed turn holds the queue whoever authored its prompt: only a completed turn
+// releases queued work, so queued messages behind it are not work in flight.
+func (s *Store) ConversationQueueHeldByFailedTurn(ctx context.Context, conversationID string) (bool, error) {
+	row, err := s.conversationReader(ctx).SelectLatestSettledConversationTurn(ctx, conversationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("select latest settled turn of %s: %w", conversationID, err)
+	}
+	return row.State == domain.TurnStateFailed, nil
+}
+
 // TurnByProviderID is the conversation's turn the provider knows as
 // providerTurnID.
 func (s *Store) TurnByProviderID(ctx context.Context, conversationID, providerTurnID string) (domain.ConversationTurn, error) {
@@ -3695,7 +3710,14 @@ func (s *Store) UpsertActivity(
 				}); settleErr != nil {
 				return fmt.Errorf("settle activity %s: %w", activity.ProviderItemID, settleErr)
 			}
-			return nil
+			// A provider can name the tool or command only in an update (an ACP
+			// tool call starts without its input), so count what this update
+			// newly shows.
+			db, ok := ctx.Value(conversationProjectionDBKey{}).(gen.DBTX)
+			if !ok {
+				db = s.writeDB
+			}
+			return s.recordUsageBrowserToolUpdate(ctx, db, conversationID, row.Kind, row.Summary, row.DetailJson, activity, now)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("lookup activity %s: %w", activity.ProviderItemID, err)
@@ -3746,6 +3768,9 @@ func (s *Store) UpsertActivity(
 			return fmt.Errorf("allocate sequence: %w", seqErr)
 		}
 		if err := s.recordSteerInteraction(ctx, q, db, conversationID, activity, now); err != nil {
+			return err
+		}
+		if err := s.recordUsageBrowserTool(ctx, db, conversationID, activity, now); err != nil {
 			return err
 		}
 		return q.InsertConversationActivity(ctx, gen.InsertConversationActivityParams{
@@ -4317,6 +4342,14 @@ func (s *Store) ApplyProviderTitle(
 
 	var applied bool
 	err = s.inTx(ctx, "apply provider title", func(q *gen.Queries) error {
+		if conversation.AppliedTitle == title {
+			if row, getErr := q.GetSession(ctx, session); getErr == nil && row.DisplayName == title {
+				// Re-announcing the unchanged title (for example on provider resume)
+				// must not bump sessions.updated_at and mark a read chat unread.
+				applied = true
+				return nil
+			}
+		}
 		rows, updateErr := q.ApplyConversationTitleToSession(ctx,
 			gen.ApplyConversationTitleToSessionParams{
 				DisplayName: title,
