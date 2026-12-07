@@ -61,6 +61,11 @@ export type BrowserLivePaneProps = {
 	 */
 	openURLRef?: { current: (() => void) | null };
 	/**
+	 * Whether `openURLRef` can open "Open URL…" now, each time that changes, so
+	 * the header offers it only while it works.
+	 */
+	onCanOpenURL?(canOpen: boolean): void;
+	/**
 	 * The page's own trailing header item, memoised. A screen has one right
 	 * toolbar and the pane draws it while it shows, because on iOS the
 	 * browser's controls go there too, so the page hands its item over.
@@ -76,7 +81,7 @@ export type BrowserLivePaneProps = {
 	browserName?: "desktop browser" | "agent browser";
 };
 
-export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, openURLRef, headerItem = null, transport, browserName = "desktop browser" }: BrowserLivePaneProps) {
+export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, openURLRef, onCanOpenURL, headerItem = null, transport, browserName = "desktop browser" }: BrowserLivePaneProps) {
 	const app = useApp();
 	const { config } = app;
 	// A supplied stream doesn't go through the paired machine, so that
@@ -299,6 +304,11 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 		openURLRef.current = controls.enabled ? controls.onOpenURL : null;
 		return () => { openURLRef.current = null; };
 	}, [controls, openURLRef]);
+	const canOpenURL = controls.enabled;
+	useEffect(() => {
+		onCanOpenURL?.(canOpenURL);
+	}, [canOpenURL, onCanOpenURL]);
+	useEffect(() => () => onCanOpenURL?.(false), [onCanOpenURL]);
 	// Android: a bottom toolbar. iOS: one menu in the header.
 	const toolbarShown = hasBottomToolbar();
 	const bottomBar = useMemo(() => toolbarShown ? browserToolbar(controls) : null, [controls, toolbarShown]);
