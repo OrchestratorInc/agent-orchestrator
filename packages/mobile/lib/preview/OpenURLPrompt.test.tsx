@@ -66,6 +66,21 @@ describe("OpenURLPrompt on iOS", () => {
 		expect(calls).toEqual([]);
 	});
 
+	it("keeps the address it opened on while the page moves underneath it", () => {
+		vi.useFakeTimers();
+		const calls = show({ defaultValue: "https://example.com/a" });
+		// The agent navigates while the card is up: the field and Open stay on A.
+		act(() => {
+			screen!.update(<OpenURLPrompt visible defaultValue="https://example.com/b" onDismiss={() => calls.push("dismiss")} onSubmit={(url) => calls.push(`open ${url}`)} />);
+		});
+		expect(byID("open-url-input").props.defaultValue).toBe("https://example.com/a");
+		act(() => byID("open-url-input").props.onFocus());
+		act(() => { vi.runAllTimers(); });
+		expect(setSelection).toHaveBeenCalledWith(0, "https://example.com/a".length);
+		act(() => byID("open-url-open").props.onPress());
+		expect(calls).toEqual(["dismiss", "open https://example.com/a"]);
+	});
+
 	it("starts empty on a blank page, and cancels without opening", () => {
 		const calls = show();
 		expect(byID("open-url-input").props.defaultValue).toBe("");

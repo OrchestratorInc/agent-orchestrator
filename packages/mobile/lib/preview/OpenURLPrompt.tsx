@@ -20,9 +20,12 @@ export function OpenURLPrompt({ visible, ...props }: OpenURLPromptProps) {
 	return visible ? <OpenURLCard {...props} /> : null;
 }
 
-function OpenURLCard({ onSubmit, onDismiss, defaultValue = "" }: Omit<OpenURLPromptProps, "visible">) {
+function OpenURLCard({ onSubmit, onDismiss, defaultValue: pageAddress = "" }: Omit<OpenURLPromptProps, "visible">) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
+	// The address the card opened on, kept while it's up: if the page moves on
+	// meanwhile, the field and what Open sends stay the same address.
+	const defaultValue = useRef(pageAddress).current;
 	const typed = useRef(defaultValue);
 	const input = useRef<TextInput>(null);
 	// The address is selected once, when the prompt opens and the field first

@@ -42,9 +42,11 @@ export default function CloudBrowserRoute() {
 	const [pageTitle, setPageTitle] = useState<string>();
 	const [pageURL, setPageURL] = useState<string>();
 	const address = browserAddress(pageURL);
-	// The pane fills this in while its browser can take an address.
+	// The pane fills this in while its browser can take an address, and says
+	// when that changes: until then the title is not a button.
 	const openURLRef = useRef<(() => void) | null>(null);
 	const openURL = useCallback(() => openURLRef.current?.(), []);
+	const [canOpenURL, setCanOpenURL] = useState(false);
 
 	useLayoutEffect(() => {
 		const title = pageTitle ?? address ?? "Browser";
@@ -53,9 +55,9 @@ export default function CloudBrowserRoute() {
 			// The site under the title, so a person sees where they are before
 			// typing into it. One header action: the browser's menu.
 			// Tapping it opens "Open URL…" on the page's address.
-			headerTitle: () => <BrowserHeaderTitle title={title} address={address !== title ? address : undefined} actions={1} onPress={openURL} />,
+			headerTitle: () => <BrowserHeaderTitle title={title} address={address !== title ? address : undefined} actions={1} onPress={canOpenURL ? openURL : undefined} />,
 		});
-	}, [navigation, pageTitle, address, openURL]);
+	}, [navigation, pageTitle, address, openURL, canOpenURL]);
 
 	useEffect(() => {
 		if (!orgId || !sessionId || status !== "ready") return;
@@ -92,7 +94,7 @@ export default function CloudBrowserRoute() {
 	}
 	return (
 		<View style={{ flex: 1, paddingTop: glassInset, backgroundColor: t.bgBase }}>
-			<BrowserLivePane sessionID={sessionId} transport={transport} browserName="agent browser" onTitle={onTitle} onAddress={onAddress} openURLRef={openURLRef} />
+			<BrowserLivePane sessionID={sessionId} transport={transport} browserName="agent browser" onTitle={onTitle} onAddress={onAddress} openURLRef={openURLRef} onCanOpenURL={setCanOpenURL} />
 		</View>
 	);
 }

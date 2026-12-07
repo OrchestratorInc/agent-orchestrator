@@ -18,6 +18,8 @@ export type TelemetryInstallContext = {
 	installedAt?: string;
 	isCi: boolean;
 	isContainer: boolean;
+	/** Salted hash of the OS machine ID (main/machine-id.ts); groups install IDs minted on one machine. */
+	machineIdHash?: string;
 };
 
 export type TelemetryBootstrap = {
@@ -84,6 +86,18 @@ export async function readTelemetryInstallContext(input: {
 		isCi: ci.isCi,
 		isContainer: ci.isContainer,
 	};
+}
+
+/**
+ * Adds main/machine-id.ts's hash to a bootstrap that will send. Called after
+ * buildTelemetryBootstrap so builds with telemetry off never run the lookup,
+ * and skipped in a container, whose machine ID usually comes baked into a
+ * shared image.
+ */
+export async function attachMachineIdHash(bootstrap: TelemetryBootstrap, readMachineIdHash: () => Promise<string | undefined>): Promise<void> {
+	if (!bootstrap.install || bootstrap.install.isContainer) return;
+	const machineIdHash = await readMachineIdHash();
+	if (machineIdHash) bootstrap.install.machineIdHash = machineIdHash;
 }
 
 /** Parses the comma-separated deny list. Never throws: an unusable entry is inert. */

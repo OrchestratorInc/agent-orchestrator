@@ -670,13 +670,21 @@ describe("transport contract", () => {
 	it("opens Open URL from outside on the page's own address, only while it can take one", async () => {
 		const fake = fakeTransport();
 		const openURLRef: { current: (() => void) | null } = { current: null };
-		await act(async () => { screen = create(<BrowserLivePane sessionID="cloud-1" transport={fake.factory} browserName="agent browser" openURLRef={openURLRef} />); });
+		// The header offers it only while it works: told each time that changes.
+		const canOpen = vi.fn();
+		await act(async () => { screen = create(<BrowserLivePane sessionID="cloud-1" transport={fake.factory} browserName="agent browser" openURLRef={openURLRef} onCanOpenURL={canOpen} />); });
 		expect(openURLRef.current).toBeNull();
+		expect(canOpen.mock.lastCall).toEqual([false]);
 		await act(async () => {
 			fake.record.handlers!.onStatus("open");
 			fake.record.handlers!.onState(page);
 		});
 		expect(openURLRef.current).toBeTypeOf("function");
+		expect(canOpen.mock.lastCall).toEqual([true]);
+		// A new page while open is no change: nothing more to tell.
+		const told = canOpen.mock.calls.length;
+		await act(async () => fake.record.handlers!.onState({ ...page, title: "Next" }));
+		expect(canOpen.mock.calls).toHaveLength(told);
 		await act(async () => openURLRef.current!());
 		expect(nodes("OpenURLPrompt")[0].props).toMatchObject({ visible: true, defaultValue: "http://localhost:3000/" });
 		// A blank page has no address to start from.
@@ -687,8 +695,12 @@ describe("transport contract", () => {
 		expect(nodes("OpenURLPrompt")[0].props.defaultValue).toBeUndefined();
 		await act(async () => fake.record.handlers!.onStatus("error", "gone"));
 		expect(openURLRef.current).toBeNull();
+		expect(canOpen.mock.lastCall).toEqual([false]);
+		await act(async () => fake.record.handlers!.onStatus("open"));
+		expect(canOpen.mock.lastCall).toEqual([true]);
 		act(() => { screen.unmount(); });
 		expect(openURLRef.current).toBeNull();
+		expect(canOpen.mock.lastCall).toEqual([false]);
 	});
 
 	it("draws only a fullscreen frame's page part, so taps land where it shows", async () => {
