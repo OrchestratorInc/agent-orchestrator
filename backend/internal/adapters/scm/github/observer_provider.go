@@ -63,41 +63,107 @@ func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag
 }
 
 // ListPRsByRepo lists open pull requests in the repository, optionally only
-// those updated at or after updatedAfter (zero = full listing). The REST pulls
-// endpoint has no server-side update filter, so it pages newest-updated first
-// and stops at the first PR updated before updatedAfter. A PR whose updated_at
-// is missing or unparseable is kept, since it cannot be placed before the cursor.
-// The cutoff is never sent as a query parameter: a query string that changed
-// every poll gave each page a new key in the client's response cache.
+// those updated at or after updatedAfter (zero = full listing). It pages
+// newest-updated first and stops at the first PR updated before updatedAfter.
+// A PR whose updatedAt is missing or unparseable is kept, since it cannot be
+// placed before the cursor.
 func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, updatedAfter time.Time) ([]ports.SCMPRObservation, error) {
-	const perPage = 100
 	out := []ports.SCMPRObservation{}
-	for page := 1; ; page++ {
-		q := url.Values{}
-		q.Set("state", "open")
-		q.Set("sort", "updated")
-		q.Set("direction", "desc")
-		q.Set("per_page", strconv.Itoa(perPage))
-		q.Set("page", strconv.Itoa(page))
-		resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "pulls"), q, nil)
+	vars := map[string]any{"owner": repo.Owner, "name": repo.Name}
+	for {
+		data, err := p.client.doGraphQL(ctx, openPRListQuery, vars)
 		if err != nil {
 			return nil, err
 		}
-		var pulls []restListPull
-		if err := json.Unmarshal(resp.Body, &pulls); err != nil {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return nil, fmt.Errorf("github scm: encode open PR list: %w", err)
+		}
+		var page openPRListPage
+		if err := json.Unmarshal(raw, &page); err != nil {
 			return nil, fmt.Errorf("github scm: decode open PR list: %w", err)
 		}
-		for _, pull := range pulls {
-			pr := restListPullToSCM(pull)
+		if page.Repository == nil {
+			return nil, fmt.Errorf("%w: repository %s/%s", ErrNotFound, repo.Owner, repo.Name)
+		}
+		list := page.Repository.PullRequests
+		for _, node := range list.Nodes {
+			pr := node.toSCM()
 			if !pr.UpdatedAtProvider.IsZero() && pr.UpdatedAtProvider.Before(updatedAfter) {
 				return out, nil
 			}
 			out = append(out, pr)
 		}
-		if len(pulls) < perPage {
+		if !list.PageInfo.HasNextPage || list.PageInfo.EndCursor == "" {
 			return out, nil
 		}
+		vars["after"] = list.PageInfo.EndCursor
 	}
+}
+
+const openPRListQuery = `query($owner:String!,$name:String!,$after:String){
+  repository(owner:$owner,name:$name){
+    pullRequests(states:OPEN,first:100,after:$after,orderBy:{field:UPDATED_AT,direction:DESC}){
+      pageInfo{ hasNextPage endCursor }
+      nodes{
+        id url number isDraft title headRefName headRefOid baseRefName baseRefOid
+        headRepository{ nameWithOwner } baseRepository{ nameWithOwner }
+        author{ login avatarUrl } createdAt updatedAt
+      }
+    }
+  }
+}`
+
+type openPRListPage struct {
+	Repository *struct {
+		PullRequests struct {
+			PageInfo struct {
+				HasNextPage bool   `json:"hasNextPage"`
+				EndCursor   string `json:"endCursor"`
+			} `json:"pageInfo"`
+			Nodes []openPRListNode `json:"nodes"`
+		} `json:"pullRequests"`
+	} `json:"repository"`
+}
+
+type openPRListNode struct {
+	ID             string `json:"id"`
+	URL            string `json:"url"`
+	Number         int    `json:"number"`
+	IsDraft        bool   `json:"isDraft"`
+	Title          string `json:"title"`
+	HeadRefName    string `json:"headRefName"`
+	HeadRefOid     string `json:"headRefOid"`
+	BaseRefName    string `json:"baseRefName"`
+	BaseRefOid     string `json:"baseRefOid"`
+	HeadRepository *struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"headRepository"`
+	BaseRepository *struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"baseRepository"`
+	Author *struct {
+		Login     string `json:"login"`
+		AvatarURL string `json:"avatarUrl"`
+	} `json:"author"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+func (n openPRListNode) toSCM() ports.SCMPRObservation {
+	pull := restListPull{URL: n.URL, HTMLURL: n.URL, NodeID: n.ID, Number: n.Number, State: "open", Draft: n.IsDraft, Title: n.Title, CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt}
+	pull.Head.Ref, pull.Head.SHA = n.HeadRefName, n.HeadRefOid
+	pull.Base.Ref, pull.Base.SHA = n.BaseRefName, n.BaseRefOid
+	if n.HeadRepository != nil {
+		pull.Head.Repo.FullName = n.HeadRepository.NameWithOwner
+	}
+	if n.BaseRepository != nil {
+		pull.Base.Repo.FullName = n.BaseRepository.NameWithOwner
+	}
+	if n.Author != nil {
+		pull.User.Login, pull.User.AvatarURL = n.Author.Login, n.Author.AvatarURL
+	}
+	return restListPullToSCM(pull)
 }
 
 // ListOpenPRsByBranch lists the open pull requests whose head is branch in

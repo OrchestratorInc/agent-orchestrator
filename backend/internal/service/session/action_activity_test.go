@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"testing"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -294,6 +296,44 @@ func TestClaimAdmissionRejectionsWriteNoAction(t *testing.T) {
 	}
 	if got := actionsNamed(st.activities, actionPullRequestClaimed); len(got) != 1 || got[0].Status != domain.ActivityStatusFailed {
 		t.Fatalf("attempted claim actions = %+v, want one failure", got)
+	}
+}
+
+func TestClaimCardSaysWhyTheCodeHostCouldNotBeReached(t *testing.T) {
+	timeout := fmt.Errorf("github scm: POST graphql: %w", &url.Error{Op: "Post", URL: "https://api.github.com/graphql", Err: context.DeadlineExceeded})
+	for _, tc := range []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{"timeout", timeout, "The code host did not answer in time. Try again shortly."},
+		{"other failure", errors.New("github scm: 502 bad gateway"), "Could not fetch the pull request from the code host: github scm: 502 bad gateway"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, st, _ := actionFixture(t)
+			rec := st.sessions["mer-1"]
+			rec.Metadata.WorkspacePath = "/ws/mer-1"
+			st.sessions["mer-1"] = rec
+			project := st.projects["mer"]
+			project.RepoOriginURL = "https://github.com/acme/repo"
+			st.projects["mer"] = project
+			ctx := context.WithValue(context.Background(), middleware.RequestIDKey, "req-claim-"+tc.name)
+			svc := NewWithDeps(Deps{Store: st, SCM: fakeSCM{obs: ports.SCMObservation{
+				PR:    ports.SCMPRObservation{URL: "https://github.com/acme/repo/pull/7", Number: 7},
+				Error: tc.cause,
+			}}, PRClaimer: &fakePRClaimer{}})
+
+			if _, err := svc.ClaimPR(ctx, "mer-1", "https://github.com/acme/repo/pull/7", ClaimPROptions{}); !errors.Is(err, ErrSCMUnavailable) || !errors.Is(err, tc.cause) {
+				t.Fatalf("claim = %v, want ErrSCMUnavailable wrapping the cause", err)
+			}
+			claims := actionsNamed(st.activities, actionPullRequestClaimed)
+			if len(claims) != 1 || claims[0].Status != domain.ActivityStatusFailed {
+				t.Fatalf("claim actions = %+v", claims)
+			}
+			if got := decodeAction(t, claims[0]).Error; got != tc.want {
+				t.Fatalf("card error = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

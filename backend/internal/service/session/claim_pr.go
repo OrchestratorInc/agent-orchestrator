@@ -260,6 +260,9 @@ func (s *Service) fetchClaimObservation(ctx context.Context, ref ports.SCMPRRef)
 		return ports.SCMObservation{}, ErrPRNotFound
 	}
 	if !obs.Fetched {
+		if obs.Error != nil {
+			return ports.SCMObservation{}, errors.Errorf("%w: %w", ErrSCMUnavailable, obs.Error)
+		}
 		return ports.SCMObservation{}, ErrSCMUnavailable
 	}
 	return obs, nil

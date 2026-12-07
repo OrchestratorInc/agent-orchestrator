@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -2225,6 +2226,18 @@ func toAPIError(err error) error {
 	return ownership.Preserve(original, mapSessionError(original))
 }
 
+func scmUnavailableMessage(err error) string {
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return "The code host did not answer in time. Try again shortly."
+	}
+	cause := strings.TrimPrefix(err.Error(), ErrSCMUnavailable.Error())
+	if cause = strings.TrimLeft(cause, ": "); cause != "" {
+		return "Could not fetch the pull request from the code host: " + cause
+	}
+	return "Could not fetch the pull request from the code host."
+}
+
 func mapSessionError(err error) error {
 	var relaunchErr *sessionmanager.RelaunchError
 	var importRefusedErr *ports.ImportRefusedError
@@ -2257,6 +2270,8 @@ func mapSessionError(err error) error {
 			"Orchestrator cannot link this account's folder to this computer's history.", nil)
 	case errors.Is(err, sessionmanager.ErrSessionMoved):
 		return apierr.Conflict("SESSION_MOVED", "This session moved to the cloud. Open it there.", nil)
+	case errors.Is(err, ErrSCMUnavailable):
+		return apierr.Unavailable("SCM_UNAVAILABLE", scmUnavailableMessage(err))
 	case errors.Is(err, sessionmanager.ErrNotRestorable):
 		return apierr.Conflict("SESSION_NOT_RESTORABLE", "Session is not restorable", nil)
 	case errors.Is(err, sessionmanager.ErrTerminated):

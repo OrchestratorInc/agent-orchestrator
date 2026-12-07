@@ -145,7 +145,7 @@ func actionSummary(action string) string {
 }
 
 func actionStatusForError(err error) domain.ActivityStatus {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) || (errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, ErrSCMUnavailable)) {
 		return domain.ActivityStatusCancelled
 	}
 	return domain.ActivityStatusFailed

@@ -857,51 +857,6 @@ func contains(ss []string, x string) bool {
 	return false
 }
 
-// TestListPRsByRepoReusesOneCacheEntryAcrossPolls catches the listing growing
-// the response cache by one full page per poll. A since parameter that changed
-// every poll gave each page a new cache key, so a long-running daemon filled the
-// cache with up to cacheMaxEntries copies of a multi-megabyte listing.
-func TestListPRsByRepoReusesOneCacheEntryAcrossPolls(t *testing.T) {
-	f := newFakeGH(t)
-	var conditional int
-	f.on(http.MethodGet, "/repos/acme/widgets/pulls", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Has("since") {
-			t.Errorf("listing sent since=%q, which GitHub ignores", r.URL.Query().Get("since"))
-		}
-		if r.Header.Get("If-None-Match") == `W/"list-v1"` {
-			conditional++
-			w.Header().Set("ETag", `W/"list-v1"`)
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("ETag", `W/"list-v1"`)
-		_, _ = w.Write([]byte(`[{"number":7,"state":"open","updated_at":"2026-11-17T10:00:00Z"}]`))
-	})
-	p := newProviderForTest(t, f)
-	repo := ports.SCMRepo{Provider: "github", Owner: "acme", Name: "widgets"}
-
-	cursor := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
-	for poll := range 3 {
-		pulls, err := p.ListPRsByRepo(ctx(), repo, cursor.Add(-time.Duration(poll)*time.Minute))
-		if err != nil {
-			t.Fatalf("poll %d: %v", poll, err)
-		}
-		if len(pulls) != 1 || pulls[0].Number != 7 {
-			t.Fatalf("poll %d pulls = %+v, want PR 7", poll, pulls)
-		}
-	}
-	if conditional != 2 {
-		t.Fatalf("conditional requests = %d, want 2 revalidations of one cached page", conditional)
-	}
-	p.client.mu.Lock()
-	entries := len(p.client.bodyOut)
-	p.client.mu.Unlock()
-	if entries != 1 {
-		t.Fatalf("cached bodies = %d, want 1 for one page polled three times", entries)
-	}
-}
-
 func TestObserve_ETag304Cached(t *testing.T) {
 	// Second call to the REST pull endpoint must send If-None-Match and
 	// reuse the cached body, while still completing the rest of the
@@ -2779,12 +2734,46 @@ func TestMergeabilityObservation_UnstableOutranksBlockers(t *testing.T) {
 	}
 }
 
-// The pulls endpoint ignores since, so an incremental listing pages
-// newest-updated first and stops at the first PR updated before the cursor.
+func serveOpenPRList(t *testing.T, f *fakeGH, nodes []map[string]any) {
+	t.Helper()
+	f.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Query     string         `json:"query"`
+			Variables map[string]any `json:"variables"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode graphql request: %v", err)
+		}
+		if !strings.Contains(req.Query, "states:OPEN") || !strings.Contains(req.Query, "orderBy:{field:UPDATED_AT,direction:DESC}") {
+			t.Errorf("query does not list open PRs newest-updated first: %s", req.Query)
+		}
+		if strings.Contains(req.Query, "body") || strings.Contains(req.Query, "commits") {
+			t.Errorf("listing query asks for more than the listing reads: %s", req.Query)
+		}
+		start := 0
+		if after, _ := req.Variables["after"].(string); after != "" {
+			start, _ = strconv.Atoi(after)
+		}
+		end := min(start+100, len(nodes))
+		page := map[string]any{
+			"pageInfo": map[string]any{"hasNextPage": end < len(nodes), "endCursor": strconv.Itoa(end)},
+			"nodes":    nodes[start:end],
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequests": page}}})
+	})
+}
+
+// GitHub has no server-side update filter for open PRs, so an incremental
+// listing pages newest-updated first and stops at the first PR updated before
+// the cursor.
 func TestListPRsByRepoStopsAtUpdatedAfter(t *testing.T) {
 	const total = 102
 	newest := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	updatedAt := func(number int) time.Time { return newest.Add(-time.Duration(number) * time.Minute) }
+	nodes := []map[string]any{}
+	for n := 1; n <= total; n++ {
+		nodes = append(nodes, map[string]any{"number": n, "updatedAt": updatedAt(n).Format(time.RFC3339)})
+	}
 	for _, tc := range []struct {
 		name         string
 		after        time.Time
@@ -2797,18 +2786,7 @@ func TestListPRsByRepoStopsAtUpdatedAfter(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeGH(t)
-			f.on(http.MethodGet, "/repos/acme/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
-				q := r.URL.Query()
-				if q.Has("since") || q.Get("state") != "open" || q.Get("sort") != "updated" || q.Get("direction") != "desc" {
-					t.Errorf("query = %v, want state=open sort=updated direction=desc and no since", q)
-				}
-				page, _ := strconv.Atoi(q.Get("page"))
-				pulls := []map[string]any{}
-				for n := (page-1)*100 + 1; n <= min(page*100, total); n++ {
-					pulls = append(pulls, map[string]any{"number": n, "state": "open", "updated_at": updatedAt(n).Format(time.RFC3339)})
-				}
-				_ = json.NewEncoder(w).Encode(pulls)
-			})
+			serveOpenPRList(t, f, nodes)
 			p := newProviderForTest(t, f)
 
 			prs, err := p.ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, tc.after)
@@ -2818,27 +2796,25 @@ func TestListPRsByRepoStopsAtUpdatedAfter(t *testing.T) {
 			if len(prs) != tc.wantPRs || prs[len(prs)-1].Number != tc.wantPRs {
 				t.Fatalf("listed %d PRs, want #1..#%d", len(prs), tc.wantPRs)
 			}
-			if n := f.callsTo(http.MethodGet, "/repos/acme/repo/pulls"); n != tc.wantRequests {
+			if n := f.callsTo(http.MethodPost, "/graphql"); n != tc.wantRequests {
 				t.Fatalf("list requests = %d, want %d", n, tc.wantRequests)
 			}
 		})
 	}
 }
 
-// A missing or malformed updated_at parses to zero. The incremental listing
+// A missing or malformed updatedAt parses to zero. The incremental listing
 // keeps that PR and reads on to the valid rows after it, instead of reading
 // zero as older than the cursor and dropping the rest of the listing.
 func TestListPRsByRepoKeepsUnparseableUpdatedAt(t *testing.T) {
 	after := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	f := newFakeGH(t)
-	f.on(http.MethodGet, "/repos/acme/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode([]map[string]any{
-			{"number": 1, "state": "open", "updated_at": "not-a-time"},
-			{"number": 2, "state": "open"},
-			{"number": 3, "state": "open", "updated_at": after.Add(time.Minute).Format(time.RFC3339)},
-			{"number": 4, "state": "open", "updated_at": after.Add(-time.Minute).Format(time.RFC3339)},
-			{"number": 5, "state": "open", "updated_at": after.Add(-2 * time.Minute).Format(time.RFC3339)},
-		})
+	serveOpenPRList(t, f, []map[string]any{
+		{"number": 1, "updatedAt": "not-a-time"},
+		{"number": 2},
+		{"number": 3, "updatedAt": after.Add(time.Minute).Format(time.RFC3339)},
+		{"number": 4, "updatedAt": after.Add(-time.Minute).Format(time.RFC3339)},
+		{"number": 5, "updatedAt": after.Add(-2 * time.Minute).Format(time.RFC3339)},
 	})
 	p := newProviderForTest(t, f)
 
@@ -2852,6 +2828,34 @@ func TestListPRsByRepoKeepsUnparseableUpdatedAt(t *testing.T) {
 	}
 	if fmt.Sprint(got) != "[1 2 3]" {
 		t.Fatalf("listed PRs %v, want [1 2 3]: keep the unparseable rows, then stop at the first older one", got)
+	}
+}
+
+func TestListPRsByRepoMapsTheGraphQLFields(t *testing.T) {
+	f := newFakeGH(t)
+	serveOpenPRList(t, f, []map[string]any{{
+		"id": "PR_kw1", "url": "https://github.com/acme/repo/pull/7", "number": 7, "isDraft": true, "title": "Fix it",
+		"headRefName": "feat/x", "headRefOid": "aaa", "baseRefName": "main", "baseRefOid": "bbb",
+		"headRepository": map[string]any{"nameWithOwner": "fork/repo"}, "baseRepository": map[string]any{"nameWithOwner": "acme/repo"},
+		"author":    map[string]any{"login": "octo", "avatarUrl": "https://avatars/octo"},
+		"createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-02T00:00:00Z",
+	}, {"number": 8, "headRepository": nil, "author": nil}})
+	p := newProviderForTest(t, f)
+
+	prs, err := p.ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := prs[0]
+	if got.ProviderID != "PR_kw1" || got.URL != "https://github.com/acme/repo/pull/7" || got.HTMLURL != got.URL || got.Number != 7 ||
+		!got.Draft || got.Closed || got.ProviderState != "open" || got.Title != "Fix it" ||
+		got.SourceBranch != "feat/x" || got.HeadSHA != "aaa" || got.TargetBranch != "main" || got.BaseSHA != "bbb" ||
+		got.HeadRepo != "fork/repo" || got.BaseRepo != "acme/repo" || got.Author != "octo" || got.AuthorAvatarURL != "https://avatars/octo" ||
+		got.CreatedAtProvider.IsZero() || got.UpdatedAtProvider.IsZero() {
+		t.Fatalf("mapped PR = %+v", got)
+	}
+	if prs[1].Number != 8 || prs[1].HeadRepo != "" || prs[1].Author != "" {
+		t.Fatalf("PR with a deleted fork and author = %+v", prs[1])
 	}
 }
 
