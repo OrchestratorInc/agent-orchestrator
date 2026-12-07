@@ -522,7 +522,7 @@ func (r *reading) withWorkers(ctx context.Context, out Status) (Status, error) {
 	background := ""
 	if orchestratorDone && turnsEnded {
 		var err error
-		if background, err = r.runningBackground(ctx, r.sess.ID, r.start.RequestedAt); err != nil {
+		if background, err = r.runningBackground(ctx, r.sess.ID, func(at time.Time) bool { return !at.Before(r.start.RequestedAt) }); err != nil {
 			return Status{}, err
 		}
 	}
@@ -584,7 +584,12 @@ func (r *reading) readReports(ctx context.Context) error {
 		case domain.ReportPending, domain.ReportClaimed:
 			w.reporting = append(w.reporting, rep.ID)
 		case domain.ReportAcknowledged:
-			if rep.DeliveredTurnID != "" && !r.answer[r.latestAttempt(r.effective(rep.DeliveredTurnID))] {
+			if rep.DeliveredTurnID == "" || r.answer[r.latestAttempt(r.effective(rep.DeliveredTurnID))] {
+				continue
+			}
+			if _, live, err := r.svc.store.TaskTurnStart(ctx, r.conv, rep.DeliveredTurnID); err != nil {
+				return err
+			} else if live {
 				w.reporting = append(w.reporting, rep.ID)
 			}
 		case domain.ReportFailed:
@@ -666,7 +671,7 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 	case turnFailure(*last) != "":
 		out.State, out.Reason = StateFailed, turnFailure(*last)
 	default:
-		background, err := r.runningBackground(ctx, w.id, w.from)
+		background, err := r.runningBackground(ctx, w.id, w.holds)
 		if err != nil {
 			return Worker{}, err
 		}
@@ -696,7 +701,7 @@ func terminalWorker(out Worker, sess domain.SessionRecord, from time.Time) Worke
 	return out
 }
 
-func (r *reading) runningBackground(ctx context.Context, id domain.SessionID, since time.Time) (string, error) {
+func (r *reading) runningBackground(ctx context.Context, id domain.SessionID, counts func(time.Time) bool) (string, error) {
 	if r.svc.background == nil {
 		return "", nil
 	}
@@ -705,7 +710,7 @@ func (r *reading) runningBackground(ctx context.Context, id domain.SessionID, si
 		return "", errors.Errorf("read background tasks of %s: %w", id, err)
 	}
 	for _, t := range snapshot.Tasks {
-		if (t.State == "running" || t.State == "paused") && (t.StartedAt == nil || !t.StartedAt.Before(since)) {
+		if (t.State == "running" || t.State == "paused") && (t.StartedAt == nil || counts(*t.StartedAt)) {
 			return cmp.Or(t.Description, t.ID), nil
 		}
 	}

@@ -610,6 +610,7 @@ func TestAcknowledgedReportWithAnUnseenAnswerKeepsRunning(t *testing.T) {
 	f.assign("T", "w1", 1)
 	f.turn("w1", "W1", domain.TurnStateCompleted, 1)
 	f.report("r1", "w1", 2, domain.ReportAcknowledged, "A")
+	f.turn("orch", "A", domain.TurnStateRunning, -1, reportBatch())
 	want(t, read(t, f, nil, "orch", "T"), StateRunning, "has not reached")
 }
 
@@ -649,4 +650,28 @@ func TestForeignAssignmentAtTheSameTimeReleasesTheWorker(t *testing.T) {
 	if slices.Contains(st.Watch, "w1") {
 		t.Fatalf("watch = %v", st.Watch)
 	}
+}
+
+func TestRolledBackAnswerDoesNotHoldTheWorker(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.assign("T", "w1", 1)
+	f.turn("w1", "W1", domain.TurnStateCompleted, 1)
+	f.report("r1", "w1", 2, domain.ReportAcknowledged, "rolled-back")
+	want(t, read(t, f, nil, "orch", "T"), StateDone, "1 worker(s) finished")
+}
+
+func TestWorkerBackgroundFromAForeignSpanDoesNotHoldTheTask(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.turn("orch", "U", domain.TurnStateCompleted, 0, personMessage())
+	f.assign("T", "w1", 1)
+	f.assign("U", "w1", 2)
+	f.assign("T", "w1", 4)
+	f.turn("w1", "W1", domain.TurnStateCompleted, 4)
+	foreign, owned := at(3), at(5)
+	bg := fakeBackground{"w1": {{ID: "b1", State: "running", StartedAt: &foreign}}}
+	want(t, read(t, f, bg, "orch", "T"), StateDone, "1 worker(s) finished")
+	bg["w1"][0].StartedAt = &owned
+	want(t, read(t, f, bg, "orch", "T"), StateRunning, "background task b1")
 }
