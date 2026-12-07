@@ -1126,23 +1126,24 @@ describe("MCP tool rows", () => {
 		expect(screen.getByText("Invalid render: the page is empty")).toBeInTheDocument();
 	});
 
-	it("titles another server's tool as tool · server and shows Claude Code's arguments", () => {
+	it("humanizes another server's tool and server chip and shows Claude Code's arguments", () => {
 		render(
 			<ActivityRow activity={{
 				...base, id: "guide", status: "completed", summary: "mcp__claude_ai_Claude_Docs__guide",
 				detail: { providerToolName: "mcp__claude_ai_Claude_Docs__guide", input: { items: ["topic.index"] }, content: content("index") },
 			}} />,
 		);
-		const row = screen.getByRole("button", { name: /guide/ });
-		expect(row).toHaveTextContent("guide· claude_ai_Claude_Docs");
+		const row = screen.getByRole("button", { name: /Guide/ });
+		expect(row).toHaveTextContent("Guide Claude Docs");
+		expect(row.querySelector('[data-step-chip="server"]')).toHaveTextContent("Claude Docs");
 		fireEvent.click(row);
 		expect(screen.getByText("Arguments")).toBeInTheDocument();
 		expect(screen.getByText(/topic\.index/)).toBeInTheDocument();
 	});
 
-	it("says what a running AO call is doing on the live line", () => {
+	it("says what a running AO or external MCP call is doing on the live line", () => {
 		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_preview", detail: { providerToolName: "mcp__ao__html_preview" } })).toBe("Previewing the page");
-		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue" })).toBe("create_issue");
+		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue", detail: { arguments: { title: "Fix login" } } })).toBe("Create issue Fix login");
 	});
 });
 

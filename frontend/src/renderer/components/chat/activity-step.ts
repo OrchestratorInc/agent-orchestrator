@@ -20,6 +20,7 @@ export type StepIcon =
 	| "commit"
 	| "pr"
 	| "issue"
+	| "release"
 	| "web"
 	| "folder-new"
 	| "file-new"
@@ -33,6 +34,9 @@ export type StepIcon =
 	| "check"
 	| "format"
 	| "wait"
+	| "container"
+	| "database"
+	| "cloud"
 	| "tool"
 	| "run";
 
@@ -41,17 +45,15 @@ export interface CommandStep {
 	done: string;
 	/** Present tense, for a running row and the live line: "Reading", "Searching for". */
 	live: string;
+	/** Optional domain chip shown before `target` (e.g. from a `site:docs.github.com` search). */
+	site?: string;
 	/** What the step acted on, shown after the verb: a file, a pattern, a PR number. */
 	target?: string;
-	/** The whole target for the tooltip when `target` is shortened to a basename. */
+	/** The whole target for the tooltip when `target` is shortened or cleaned. */
 	targetTitle?: string;
+	/** Remaining count when a multi-item target or long alternation is trimmed (rendered as `+N`). */
+	extraCount?: number;
 	icon: StepIcon;
-	/**
-	 * Set when a settled row shows the command itself rather than `done`: any command
-	 * that is not a plain file read, search, list or write (see `isFileStepCommand`).
-	 * `done` and `live` still name it for the live line and the run's header.
-	 */
-	command?: string;
 }
 
 const GENERIC_STEP: CommandStep = { done: "Ran command", live: "Running command", icon: "run" };
@@ -86,11 +88,10 @@ function describeActivityCommandStep(activity: ConversationActivity): CommandSte
 		// What expands is read from the command as written: unwrapping `bash -lc "…"` also
 		// drops the outer quotes that expand `$s` before the script's own quotes apply.
 		const written = activity.detail?.rawCommand?.trim() || activity.detail?.command?.trim() || command;
-		if (!isUnexpanded(step.target, written)) return withCommandTitle(step, command);
+		if (!isUnexpanded(step.target, written)) return step;
 		const input = activity.detail?.input;
 		const description = isRecord(input) && typeof input.description === "string" ? input.description.trim() : "";
-		const named = description ? { done: description, live: description, icon: step.icon } : withoutUnexpandedTarget(step, written);
-		return withCommandTitle(named, command);
+		return description ? { done: description, live: description, icon: step.icon } : withoutUnexpandedTarget(step, written);
 	}
 
 	const title = activity.summary.trim();
@@ -100,18 +101,27 @@ function describeActivityCommandStep(activity: ConversationActivity): CommandSte
 	// Without a command line the summary is the provider's title for the call. Claude
 	// Code titles a command with the command itself in backticks. Any other title may
 	// be prose that starts like one ("make the build pass", "touch up README"), so it
-	// is shown as written rather than read as a command.
+	// is shown as written unless it clearly contains shell chaining or a shell wrapper.
 	const backticked = title.length > 2 && title.startsWith("`") && title.endsWith("`");
-	if (backticked && summary) return withCommandTitle(describeCommandStep(summary), summary);
+	if (backticked && summary) return describeCommandStep(summary);
+	if (title && /(?:&&|\|\||\n)|^(?:\S*\/)?(?:ba|z|da|k|fi)?sh\s+-[A-Za-z]*c\s+/.test(title)) {
+		return describeCommandStep(unwrapShellCommand(title));
+	}
 	return title && !NAMELESS_TITLE.test(title) ? { done: title, live: title, icon: "run" } : GENERIC_STEP;
 }
 
 /**
- * A row shows the command itself unless it only reads, searches, lists or writes
- * files, which it names by what it touched ("Read a.ts", "Searched for TODO").
- * A name like "Type-checked" or "Ran node" hides what actually ran. Orchestrator's
- * own `ao` commands keep their sentences: they are its actions, not a shell's.
+ * The command from a backticked summary when a provider sent no `detail.command`
+ * (e.g. Claude Code). Expanded rows use this so the full `$` command stays reachable.
  */
+export function backtickedSummaryCommand(activity: ConversationActivity): string | undefined {
+	if (activity.activityKind !== "command" || ranCommand(activity.detail)) return undefined;
+	const title = activity.summary.trim();
+	if (title.length <= 2 || !title.startsWith("`") || !title.endsWith("`")) return undefined;
+	const summary = title.replace(/^`+|`+$/g, "").trim();
+	return summary ? unwrapShellCommand(summary) : undefined;
+}
+
 /**
  * The command as it ran. A harness that wraps it (`/bin/zsh -lc '…'`) keeps the
  * original in `rawCommand`; its `command` drops the wrapper but keeps the quoting
@@ -126,11 +136,6 @@ export function ranCommand(detail: { command?: string; rawCommand?: string } | u
 	}
 	const command = detail?.command?.trim();
 	return command ? unwrapShellCommand(command) : undefined;
-}
-
-function withCommandTitle(step: CommandStep, command: string): CommandStep {
-	if (isFileStepCommand(command) || mainSegment(unwrapShellCommand(command))?.binary === "ao") return step;
-	return { ...step, command: unwrapShellCommand(command) };
 }
 
 /**
@@ -264,11 +269,28 @@ export function activityToolStep(activity: ConversationActivity): CommandStep | 
 			return urlStep(input("url"));
 		case "ToolSearch":
 			return toolSearchStep(input("query"));
+		case "Write": {
+			const file = input("file_path") ?? input("path");
+			return file ? writeStep(file) : { done: "Wrote file", live: "Writing file", icon: "write" };
+		}
+		case "Edit":
+		case "MultiEdit":
+		case "NotebookEdit": {
+			const file = input("file_path") ?? input("notebook_path") ?? input("path");
+			return file
+				? { done: "Edited", live: "Editing", ...fileTarget(file), icon: "write" }
+				: { done: "Edited file", live: "Editing file", icon: "write" };
+		}
+		case "Bash": {
+			const command = input("command");
+			return command ? describeCommandStep(unwrapShellCommand(command)) : GENERIC_STEP;
+		}
 	}
 	const label = activity.summary.trim();
 	// A call with a tool name this does not know keeps its own title.
 	const untitled = detail.providerToolName ? undefined : untitledToolStep(label, detail.toolKind, detail.input, input);
 	if (untitled) return untitled;
+	if (/^https?:\/\/\S+$/i.test(label)) return urlStep(label);
 	const icon = detail.toolKind ? TOOL_KIND_ICONS[detail.toolKind] : undefined;
 	return label && icon ? { done: label, live: label, icon } : undefined;
 }
@@ -291,6 +313,16 @@ function untitledToolStep(
 	if (toolKind === "read") {
 		const file = input("file_path") ?? input("path") ?? input("Path") ?? /^File (.+)$/.exec(title)?.[1]?.trim();
 		if (file) return readStep([file]);
+	}
+	if (toolKind === "fetch") {
+		const url = input("url") ?? input("Url") ?? (/^https?:\/\/\S+$/i.test(title) ? title : undefined);
+		if (url) return urlStep(url);
+	}
+	if (toolKind === "execute") {
+		const summary = input("toolSummary");
+		if (summary) return { done: summary, live: summary, icon: "run" };
+		const command = input("command") ?? input("CommandLine");
+		if (command) return describeCommandStep(unwrapShellCommand(command));
 	}
 	// Another ACP harness titles a file search ``Find `*.ts` `` or a grep command line.
 	const pattern = input("pattern");
@@ -316,11 +348,65 @@ export function isExploratoryTool(activity: ConversationActivity): boolean {
 
 const TOOL_KIND_ICONS: Partial<Record<string, StepIcon>> = { read: "read", search: "search", fetch: "web" };
 
+/**
+ * Parse a web search query into a clean domain chip (when `site:` is used) and
+ * human-scannable query terms with raw search operators (`site:`, `OR`, `AND`,
+ * `filetype:`, quotes, negative filters) stripped. The raw query stays in `targetTitle`.
+ */
+function parseWebSearchQuery(raw: string): { site?: string; query?: string } {
+	const siteMatch = /(?:^|\s)site:([^\s"')]+)/i.exec(raw);
+	let site: string | undefined;
+	if (siteMatch?.[1]) {
+		const normalized = siteMatch[1]
+			.replace(/^https?:\/\//i, "")
+			.replace(/^www\./i, "")
+			.split("/")[0]
+			?.replace(/[),;:'"]+$/, "");
+		if (normalized) site = normalized;
+	}
+
+	let cleaned = raw
+		.replace(/(?:^|\s)-?(?:site|inurl|allinurl|intitle|allintitle|filetype|ext|inanchor|cache|related):(?:"[^"]*"|\S+)/gi, " ")
+		.replace(/(?:^|\s)-(?:"[^"]*"|[A-Za-z0-9._-]+)/g, " ")
+		.replace(/\s+OR\s+/g, ", ")
+		.replace(/\s+AND\s+/g, " ")
+		.replace(/(?:^|\s)NOT\s+/g, " ")
+		.replace(/"([^"]*)"/g, "$1")
+		.replace(/(^|\s)\(([^()]+)\)(?=\s|$)/g, "$1$2")
+		.replace(/\s*,\s*/g, ", ")
+		.replace(/(?:,\s*){2,}/g, ", ")
+		.replace(/\s+/g, " ")
+		.replace(/^[,;\s]+|[,;\s]+$/g, "");
+
+	// If stripping negative terms left nothing, fall back to keeping them without operators.
+	if (!cleaned && !site) {
+		cleaned = raw.replace(/"([^"]*)"/g, "$1").replace(/\s+/g, " ").trim();
+	}
+	return { site, query: cleaned || undefined };
+}
+
 function webSearchStep(query: string | undefined): CommandStep {
-	const target = query?.trim() || undefined;
-	return target
-		? { done: "Searched the web for", live: "Searching the web for", target, icon: "web" }
-		: { done: "Searched the web", live: "Searching the web", icon: "web" };
+	const raw = query?.trim();
+	if (!raw) return { done: "Searched the web", live: "Searching the web", icon: "web" };
+	const parsed = parseWebSearchQuery(raw);
+	if (parsed.site) {
+		return {
+			done: "Searched",
+			live: "Searching",
+			site: parsed.site,
+			target: parsed.query,
+			targetTitle: raw,
+			icon: "web",
+		};
+	}
+	const target = parsed.query ?? raw;
+	return {
+		done: "Searched the web for",
+		live: "Searching the web for",
+		target,
+		...(target !== raw ? { targetTitle: raw } : {}),
+		icon: "web",
+	};
 }
 
 function toolSearchStep(query: string | undefined): CommandStep {
@@ -385,7 +471,7 @@ function withoutUnexpandedTarget(step: CommandStep, command: string): CommandSte
 
 /** A step with its target dropped, worded so it does not end waiting for one. */
 function untargeted(step: CommandStep): CommandStep {
-	const { target: _target, targetTitle: _title, ...rest } = step;
+	const { target: _target, targetTitle: _title, extraCount: _extra, ...rest } = step;
 	const label = NO_TARGET_LABELS[rest.done];
 	return label ? { ...rest, done: label[0], live: label[1] } : rest;
 }
@@ -682,7 +768,14 @@ function describeSegment(segment: Segment, depth: number): CommandStep | undefin
 
 	if (binary === "git") return gitStep(args);
 	if (binary === "gh") return ghStep(args);
+	if (binary === "glab") return glabStep(args);
 	if (binary === "ao") return aoStep(args);
+	if (binary === "docker" || binary === "podman") return containerStep(binary, args);
+	if (binary === "kubectl") return kubectlStep(args);
+	if (binary === "terraform" || binary === "tofu") return terraformStep(args);
+	if (binary === "uv" || binary === "pip" || binary === "pip3" || binary === "poetry") return pythonPkgStep(binary, args);
+	if (binary === "brew") return brewStep(args);
+	if (DATABASE_CLIS.has(binary)) return { done: "Queried database", live: "Querying database", target: binary, icon: "database" };
 
 	if (binary === "mkdir") return countedStep(positionals(args), "Created folder", "Creating folder", "folders", "folder-new");
 	if (binary === "touch") return countedStep(positionals(args), "Created", "Creating", "files", "file-new");
@@ -725,14 +818,19 @@ function describeSegment(segment: Segment, depth: number): CommandStep | undefin
 
 // --- per-command steps -------------------------------------------------------
 
+const MAX_INLINE_CHIPS = 3;
+
 function readStep(files: string[]): CommandStep {
 	if (files.length === 1) return { done: "Read", live: "Reading", ...fileTarget(files[0]!), icon: "read" };
 	if (files.length > 1) {
+		const shown = files.slice(0, MAX_INLINE_CHIPS);
+		const extraCount = files.length - shown.length;
 		return {
 			done: `Read ${files.length} files`,
 			live: `Reading ${files.length} files`,
-			target: files.map(fileBasename).join(", "),
+			target: shown.map(fileBasename).join(", "),
 			targetTitle: files.join(", "),
+			...(extraCount > 0 ? { extraCount } : {}),
 			icon: "read",
 		};
 	}
@@ -778,10 +876,58 @@ function listStep(path: string | undefined): CommandStep {
 	return { done: "Listed", live: "Listing", target: path, icon: "list" };
 }
 
+/** Split a regex pattern on top-level unescaped `|` alternations. */
+function topLevelAlternations(pattern: string): string[] {
+	const parts: string[] = [];
+	let current = "";
+	let depth = 0;
+	let inClass = false;
+	for (let i = 0; i < pattern.length; i += 1) {
+		const ch = pattern[i]!;
+		if (ch === "\\" && i + 1 < pattern.length) {
+			current += ch + pattern[i + 1]!;
+			i += 1;
+			continue;
+		}
+		if (inClass) {
+			if (ch === "]") inClass = false;
+			current += ch;
+			continue;
+		}
+		if (ch === "[") {
+			inClass = true;
+			current += ch;
+		} else if (ch === "(") {
+			depth += 1;
+			current += ch;
+		} else if (ch === ")") {
+			depth = Math.max(0, depth - 1);
+			current += ch;
+		} else if (ch === "|" && depth === 0) {
+			parts.push(current);
+			current = "";
+		} else {
+			current += ch;
+		}
+	}
+	parts.push(current);
+	return parts.map((part) => part.trim()).filter(Boolean);
+}
+
 function searchStep(pattern: string | undefined): CommandStep {
-	return pattern
-		? { done: "Searched for", live: "Searching for", target: pattern, icon: "search" }
-		: { done: "Searched files", live: "Searching files", icon: "search" };
+	if (!pattern) return { done: "Searched files", live: "Searching files", icon: "search" };
+	const branches = pattern.length > 36 ? topLevelAlternations(pattern) : [];
+	if (branches.length >= 3) {
+		return {
+			done: "Searched for",
+			live: "Searching for",
+			target: branches[0]!,
+			targetTitle: pattern,
+			extraCount: branches.length - 1,
+			icon: "search",
+		};
+	}
+	return { done: "Searched for", live: "Searching for", target: pattern, icon: "search" };
 }
 
 function findStep(pattern: string | undefined): CommandStep {
@@ -805,11 +951,14 @@ function countedStep(
 	if (values.length === 1) return { done, live, ...fileTarget(values[0]!), icon };
 	// "Created folder" → "Created 2 folders"; the verb keeps its first word.
 	const verb = (text: string) => text.split(" ")[0]!;
+	const shown = values.slice(0, MAX_INLINE_CHIPS);
+	const extraCount = values.length - shown.length;
 	return {
 		done: `${verb(done)} ${values.length} ${plural}`,
 		live: `${verb(live)} ${values.length} ${plural}`,
-		target: values.map(fileBasename).join(", "),
+		target: shown.map(fileBasename).join(", "),
 		targetTitle: values.join(", "),
+		...(extraCount > 0 ? { extraCount } : {}),
 		icon,
 	};
 }
@@ -938,6 +1087,24 @@ function gitStep(args: string[]): CommandStep {
 			return { done: "Cloned", live: "Cloning", target: target ? repoName(target) : undefined, targetTitle: target, icon: "git" };
 		case "grep":
 			return searchStep(searchPattern(subArgs));
+		case "tag":
+			if (subArgs.some((arg) => arg === "-d" || arg === "--delete")) {
+				return { done: "Deleted tag", live: "Deleting tag", target, icon: "release" };
+			}
+			if (!target || subArgs.some((arg) => arg === "-l" || arg === "--list")) {
+				return { done: "Listed tags", live: "Listing tags", icon: "release" };
+			}
+			return { done: "Tagged", live: "Tagging", target, icon: "release" };
+		case "worktree": {
+			const action = positionals(subArgs)[0];
+			const path = positionals(subArgs)[1];
+			if (action === "list") return { done: "Listed worktrees", live: "Listing worktrees", icon: "git" };
+			if (action === "add") return { done: "Created worktree", live: "Creating worktree", ...(path ? fileTarget(path) : {}), icon: "git" };
+			if (action === "remove") return { done: "Removed worktree", live: "Removing worktree", ...(path ? fileTarget(path) : {}), icon: "git" };
+			return { done: "Checked worktrees", live: "Checking worktrees", icon: "git" };
+		}
+		case "cherry-pick":
+			return resumedStep(subArgs, "cherry-pick") ?? { done: "Cherry-picked", live: "Cherry-picking", target, icon: "commit" };
 		default:
 			// The repository was read in some other way: rev-parse, remote, ls-files…
 			return { done: "Checked repository", live: "Checking repository", icon: "git" };
@@ -963,7 +1130,7 @@ function stashStep(action: string | undefined): CommandStep {
 }
 
 /** `git merge --abort`, `git rebase --continue`: picking up one already under way. */
-function resumedStep(args: string[], what: "merge" | "rebase"): CommandStep | undefined {
+function resumedStep(args: string[], what: "merge" | "rebase" | "cherry-pick"): CommandStep | undefined {
 	if (args.includes("--abort")) return { done: `Aborted ${what}`, live: `Aborting ${what}`, icon: "git" };
 	if (args.includes("--continue")) return { done: `Continued ${what}`, live: `Continuing ${what}`, icon: "git" };
 	return undefined;
@@ -1015,10 +1182,173 @@ function ghStep(args: string[]): CommandStep {
 				return { done: "Commented on issue", live: "Commenting on issue", target: ref, icon: "issue" };
 		}
 	}
-	if (area === "run") return { done: "Checked CI runs", live: "Checking CI runs", icon: "check" };
+	if (area === "release") return releaseStep(action, values[2]);
+	if (area === "workflow") {
+		if (action === "run") return { done: "Started workflow", live: "Starting workflow", target: values[2], icon: "check" };
+		return { done: "Checked workflows", live: "Checking workflows", target: values[2], icon: "check" };
+	}
+	if (area === "search") {
+		const query = values.slice(2).join(" ").trim() || undefined;
+		return { done: "Searched GitHub", live: "Searching GitHub", target: query, icon: "search" };
+	}
+	if (area === "run") {
+		if (action === "rerun") return { done: "Reran CI", live: "Rerunning CI", target: values[2], icon: "check" };
+		if ((action === "view" || action === "watch") && values[2]) {
+			return { done: "Checked CI run", live: "Checking CI run", target: values[2], icon: "check" };
+		}
+		return { done: "Checked CI runs", live: "Checking CI runs", icon: "check" };
+	}
+	if (area === "auth") return { done: "Checked GitHub auth", live: "Checking GitHub auth", icon: "check" };
 	if (area === "api") return { done: "Called the GitHub API", live: "Calling the GitHub API", target: action, icon: "git" };
 	if (area === "repo" && action === "view") return { done: "Viewed repository", live: "Viewing repository", icon: "git" };
 	return { done: "Ran", live: "Running", target: ["gh", area, action].filter(Boolean).join(" "), icon: "git" };
+}
+
+function releaseStep(action: string | undefined, tag: string | undefined): CommandStep {
+	switch (action) {
+		case "list":
+			return { done: "Listed releases", live: "Listing releases", icon: "release" };
+		case "view":
+			return { done: "Viewed release", live: "Viewing release", target: tag, icon: "release" };
+		case "create":
+			return { done: "Created release", live: "Creating release", target: tag, icon: "release" };
+		case "download":
+			return { done: "Downloaded release", live: "Downloading release", target: tag, icon: "release" };
+		case "delete":
+			return { done: "Deleted release", live: "Deleting release", target: tag, icon: "release" };
+		default:
+			return { done: "Checked releases", live: "Checking releases", target: tag, icon: "release" };
+	}
+}
+
+function glabStep(args: string[]): CommandStep {
+	const values = positionals(args, GH_VALUE_FLAGS);
+	const [area, action] = values;
+	const number = issueNumber(values[2]);
+	const ref = number ? `!${number}` : undefined;
+	if (area === "mr") {
+		switch (action) {
+			case "view":
+				return { done: "Read MR", live: "Reading MR", target: ref, icon: "pr" };
+			case "diff":
+				return { done: "Viewed MR changes", live: "Viewing MR changes", target: ref, icon: "pr" };
+			case "list":
+				return { done: "Listed merge requests", live: "Listing merge requests", icon: "pr" };
+			case "create":
+				return { done: "Opened a merge request", live: "Opening a merge request", icon: "pr" };
+			case "merge":
+				return { done: "Merged MR", live: "Merging MR", target: ref, icon: "pr" };
+		}
+	}
+	if (area === "issue") {
+		const issueRef = number ? `#${number}` : undefined;
+		if (action === "view") return { done: "Read issue", live: "Reading issue", target: issueRef, icon: "issue" };
+		if (action === "list") return { done: "Listed issues", live: "Listing issues", icon: "issue" };
+		if (action === "create") return { done: "Opened an issue", live: "Opening an issue", icon: "issue" };
+	}
+	if (area === "ci") return { done: "Checked CI", live: "Checking CI", icon: "check" };
+	if (area === "release") return releaseStep(action, values[2]);
+	return { done: "Ran", live: "Running", target: ["glab", area, action].filter(Boolean).join(" "), icon: "git" };
+}
+
+function containerStep(binary: string, args: string[]): CommandStep {
+	const values = positionals(args);
+	const sub = values[0] === "compose" ? values[1] : values[0];
+	switch (sub) {
+		case "build":
+			return { done: "Built container", live: "Building container", icon: "container" };
+		case "up":
+		case "start":
+			return { done: "Started containers", live: "Starting containers", icon: "container" };
+		case "down":
+		case "stop":
+			return { done: "Stopped containers", live: "Stopping containers", icon: "container" };
+		case "ps":
+			return { done: "Listed containers", live: "Listing containers", icon: "container" };
+		case "logs":
+			return { done: "Viewed container logs", live: "Viewing container logs", icon: "container" };
+		case "pull":
+			return { done: "Pulled image", live: "Pulling image", icon: "container" };
+		case "images":
+			return { done: "Listed images", live: "Listing images", icon: "container" };
+		case "exec":
+		case "run":
+			return { done: "Ran in container", live: "Running in container", icon: "container" };
+		case "rm":
+		case "rmi":
+			return { done: "Removed container", live: "Removing container", icon: "container" };
+		default:
+			return { done: "Ran", live: "Running", target: [binary, values[0]].filter(Boolean).join(" "), icon: "container" };
+	}
+}
+
+function kubectlStep(args: string[]): CommandStep {
+	const values = positionals(args, KUBECTL_VALUE_FLAGS);
+	const [action, resource] = values;
+	switch (action) {
+		case "get":
+		case "describe":
+			return { done: "Inspected cluster", live: "Inspecting cluster", target: resource, icon: "cloud" };
+		case "logs":
+			return { done: "Viewed pod logs", live: "Viewing pod logs", target: resource, icon: "cloud" };
+		case "apply":
+			return { done: "Applied config", live: "Applying config", icon: "cloud" };
+		case "delete":
+			return { done: "Deleted resource", live: "Deleting resource", target: resource, icon: "delete" };
+		case "rollout":
+			return { done: "Checked rollout", live: "Checking rollout", target: values[2], icon: "cloud" };
+		case "exec":
+			return { done: "Ran in pod", live: "Running in pod", target: resource, icon: "cloud" };
+		default:
+			return { done: "Ran", live: "Running", target: ["kubectl", action].filter(Boolean).join(" "), icon: "cloud" };
+	}
+}
+
+function terraformStep(args: string[]): CommandStep {
+	const action = positionals(args)[0];
+	switch (action) {
+		case "plan":
+			return { done: "Planned infrastructure", live: "Planning infrastructure", icon: "cloud" };
+		case "apply":
+			return { done: "Applied infrastructure", live: "Applying infrastructure", icon: "cloud" };
+		case "init":
+			return { done: "Initialized Terraform", live: "Initializing Terraform", icon: "cloud" };
+		case "destroy":
+			return { done: "Destroyed infrastructure", live: "Destroying infrastructure", icon: "delete" };
+		case "validate":
+			return { done: "Validated Terraform", live: "Validating Terraform", icon: "check" };
+		default:
+			return { done: "Ran", live: "Running", target: ["terraform", action].filter(Boolean).join(" "), icon: "cloud" };
+	}
+}
+
+function pythonPkgStep(binary: string, args: string[]): CommandStep {
+	const values = positionals(args);
+	const sub = values[0];
+	if (sub === "install" || sub === "add" || sub === "sync") {
+		const packages = sub === "sync" ? [] : values.slice(1).filter((word) => !word.startsWith("."));
+		return installStep(packages);
+	}
+	if ((binary === "uv" || binary === "poetry") && sub === "run" && values[1]) {
+		const tool = values[1];
+		const rest = args.slice(args.indexOf(tool) + 1);
+		if (INTERPRETERS.has(binaryName(tool))) return interpreterStep(binaryName(tool), rest);
+		return toolStep(binaryName(tool), rest) ?? fallbackStep(binaryName(tool));
+	}
+	if (binary === "uv" && sub === "pip" && values[1] === "install") {
+		return installStep(values.slice(2).filter((word) => !word.startsWith(".")));
+	}
+	return { done: "Ran", live: "Running", target: [binary, sub].filter(Boolean).join(" "), icon: "install" };
+}
+
+function brewStep(args: string[]): CommandStep {
+	const values = positionals(args);
+	const sub = values[0];
+	if (sub === "install" || sub === "upgrade" || sub === "reinstall") return installStep(values.slice(1));
+	if (sub === "list" || sub === "info" || sub === "search") {
+		return { done: "Checked Homebrew", live: "Checking Homebrew", target: values[1], icon: "install" };
+	}
+	return { done: "Ran", live: "Running", target: ["brew", sub].filter(Boolean).join(" "), icon: "install" };
 }
 
 // Reuse command classification while an activity remains loaded, without retaining discarded history.
@@ -1826,6 +2156,8 @@ const SEARCH_VALUE_FLAGS = new Set([
 ]);
 const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
 const AO_BROWSER_OBSERVERS = new Set(["console", "errors", "snapshot", "screenshot", "get", "eval", "text", "find", "wait"]);
+const DATABASE_CLIS = new Set(["psql", "sqlite3", "mysql", "mariadb", "redis-cli", "mongosh"]);
+const KUBECTL_VALUE_FLAGS = new Set(["-n", "--namespace", "-c", "--container", "-f", "--filename", "-l", "--selector", "-o", "--output", "--context", "--kubeconfig"]);
 const GH_VALUE_FLAGS = new Set(["-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-L", "--limit", "-s", "--state", "-A", "--author", "-B", "--base", "-H", "--head", "-b", "--body", "--title", "-l", "--label", "-X", "--method", "-f", "--raw-field", "-F", "--field", "--input"]);
 const PACKAGE_MANAGER_VALUE_FLAGS = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "--cwd"]);
 const INTERPRETER_VALUE_FLAGS = new Set(["-r", "--require", "--import", "--loader", "-W", "-X"]);
