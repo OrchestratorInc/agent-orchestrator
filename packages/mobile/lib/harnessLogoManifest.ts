@@ -50,4 +50,5 @@ export const HARNESS_LOGO_MANIFEST: Readonly<Record<string, { light: HarnessLogo
 	tau: { light: { asset: "tau", source: "tau.png", hash: "ff41098a54802f44" } },
 	"unreal-agent": { light: { asset: "unreal-agent-light", source: "unreal-agent-light.png", hash: "35ef9fb396ae90b5" }, dark: { asset: "unreal-agent-dark", source: "unreal-agent-dark.png", hash: "c7912cc82c845181" } },
 	vibe: { light: { asset: "vibe", source: "vibe.svg", hash: "0130c29f08b57cf6" } },
+	zcode: { light: { asset: "zcode", source: "zcode.png", hash: "edd87a182097389b" } },
 };

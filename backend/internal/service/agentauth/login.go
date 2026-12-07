@@ -80,6 +80,8 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "Command Code account in browser", false}}
 	case "auggie":
 		return []LoginMethod{{"browser", "Auggie account in browser", false}}
+	case "zcode":
+		return []LoginMethod{{"browser", "Z.ai account in browser", false}}
 	case "opencode", "opencode-v2":
 		return []LoginMethod{{"anthropic_key", "Anthropic API key", true}, {"openai_key", "OpenAI API key", true}, {"openrouter_key", "OpenRouter API key", true}, {"native", "Other native sign-in", false}}
 	case "codewhale":
@@ -1629,6 +1631,10 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 			return []string{"auth", "login", "--headless"}, false, nil
 		case "cursor", "grok", "command-code":
 			return []string{"login"}, false, nil
+		case "zcode":
+			// zcode login zai is the documented browser flow for the Z.ai
+			// coding-plan account; the CLI's --no-browser prints the URL.
+			return []string{"login", "zai"}, false, nil
 		}
 	}
 	if agentID == "opencode" || agentID == "opencode-v2" {
