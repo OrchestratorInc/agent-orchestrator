@@ -421,7 +421,7 @@ type taskAssignmentWriter interface {
 }
 
 func (s *Service) recordAssignment(ctx context.Context, parent, worker domain.SessionID, at time.Time) {
-	if s == nil || parent == "" || worker == "" {
+	if parent == "" || worker == "" {
 		return
 	}
 	writer, ok := s.store.(taskAssignmentWriter)

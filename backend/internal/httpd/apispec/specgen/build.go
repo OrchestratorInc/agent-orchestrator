@@ -182,6 +182,8 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ChatFindOccurrence":                                   "ConversationFindOccurrence",
 	"ControllersBackgroundTaskResponse":                    "BackgroundTaskResponse",
 	"ControllersBackgroundTasksResponse":                   "BackgroundTasksResponse",
+	"ControllersTaskStatusResponse":                        "TaskStatusResponse",
+	"ControllersTaskWorkerResponse":                        "TaskWorkerResponse",
 	"ControllersBackgroundTaskOutputResponse":              "BackgroundTaskOutputResponse",
 	"ControllersListBackgroundTasksResponse":               "ListBackgroundTasksResponse",
 	"ControllersTelemetryIdentityResponse":                 "TelemetryIdentityResponse",
