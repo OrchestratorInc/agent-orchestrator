@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/providers/agy/google-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Completes the desktop app's Google sign-in for agy (Google Antigravity). The app runs the PKCE authorization with a loopback redirect and sends the code here; the control plane exchanges it as agy's OAuth client, whose secret only it holds, and returns the sign-in to save as the caller's google_oauth agy login. Nothing is stored by this call. Errors: invalid_request (400), google_sign_in_refused (400, sign in again), google_unavailable (502), agy_sign_in_unconfigured (503, the control plane has no agy OAuth client secret). */
+        post: operations["exchangeAgyGoogleSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/agent-accounts": {
         parameters: {
             query?: never;
@@ -9603,6 +9620,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exchangeAgyGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Google's authorization code. */
+                    code: string;
+                    /** @description The PKCE verifier of the authorization request. */
+                    codeVerifier: string;
+                    /** @description The authorization request's loopback redirect, http://127.0.0.1:<port>/oauth-callback. */
+                    redirectUri: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The agy sign-in, to save with PUT /me/providers/agy or an agent account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        credentialType: "google_oauth";
+                        /** @description The agy sign-in document (Google tokens and account email). */
+                        secret: string;
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };

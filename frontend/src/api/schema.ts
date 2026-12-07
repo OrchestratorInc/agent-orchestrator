@@ -11096,6 +11096,8 @@ export interface components {
             agent?: string;
             canonicalOwnerAvatarUrl?: string;
             canonicalRepo?: string;
+            /** Format: int64 */
+            canonicalRepoId?: number;
             config?: components["schemas"]["ProjectConfig"];
             defaultBranch: string;
             folderMissing: boolean;
