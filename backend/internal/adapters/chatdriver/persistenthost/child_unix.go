@@ -17,21 +17,26 @@ func configureProviderProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-func startProviderProcess(cmd *exec.Cmd) (func(), error) {
+// providerTree is the provider's process group.
+type providerTree struct{ cmd *exec.Cmd }
+
+func startProviderProcess(cmd *exec.Cmd) (*providerTree, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return func() {}, nil
+	return &providerTree{cmd: cmd}, nil
 }
 
-// killProviderProcess asks the provider's process group to exit before it
-// kills it, so the agent can stop the commands it runs in groups of their own.
-func killProviderProcess(_ context.Context, cmd *exec.Cmd) error {
-	if cmd.Process == nil {
+// kill asks the provider's process group to exit before it kills it, so the
+// agent can stop the commands it runs in groups of their own.
+func (t *providerTree) kill(context.Context) error {
+	if t.cmd.Process == nil {
 		return nil
 	}
-	return aoprocess.TerminateGroup(cmd.Process.Pid, 2*time.Second)
+	return aoprocess.TerminateGroup(t.cmd.Process.Pid, 2*time.Second)
 }
+
+func (t *providerTree) close() {}
 
 // terminateProviderProcess asks the hosted process group to exit.
 func terminateProviderProcess(cmd *exec.Cmd) error {
