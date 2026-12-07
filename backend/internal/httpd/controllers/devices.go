@@ -492,7 +492,7 @@ func deviceStatusView(s devices.Status) DeviceStatusResponse {
 }
 
 func deviceSummaryView(d ports.DeviceInfo) DeviceSummary {
-	return DeviceSummary{ID: d.ID, Name: d.Name, Platform: string(d.Platform), Version: d.Version, Booted: d.Booted}
+	return DeviceSummary{ID: d.ID, Name: d.Name, Platform: string(d.Platform), Version: d.Version, Booted: d.Booted, Physical: d.Physical, Problem: string(d.Problem)}
 }
 
 func deviceLeaseView(l devices.Lease) DeviceLease {

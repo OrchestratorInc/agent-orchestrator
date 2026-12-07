@@ -659,8 +659,9 @@ func tabletModel(model string) bool {
 	return strings.Contains(model, "ipad") || strings.Contains(model, "tablet")
 }
 
-// List returns every simulator and emulator the hub sees, physical devices
-// excluded.
+// List returns every simulator and emulator the hub sees, and the Android
+// phones connected over adb (USB or Wi-Fi debugging), including ones not
+// ready yet (see unreadyPhones).
 func (p *Provider) List(ctx context.Context) ([]ports.DeviceInfo, error) {
 	devices, _, err := p.listReport(ctx)
 	return devices, err
@@ -712,10 +713,12 @@ func (p *Provider) listReport(ctx context.Context) ([]ports.DeviceInfo, map[port
 	}
 	out := make([]ports.DeviceInfo, 0, len(body.Simulators)+len(body.Emulators))
 	for _, d := range append(body.Simulators, body.Emulators...) {
-		if d.Physical {
+		// A connected iPhone has no stream here (the hub's serve-sim is
+		// simulator only).
+		if d.Physical && ports.DevicePlatform(d.Platform) != ports.DevicePlatformAndroid {
 			continue
 		}
-		out = append(out, ports.DeviceInfo{ID: d.ID, Name: d.Name, Platform: ports.DevicePlatform(d.Platform), Version: d.Version, Booted: d.Booted, Tablet: tabletModel(d.DeviceFrame)})
+		out = append(out, ports.DeviceInfo{ID: d.ID, Name: d.Name, Platform: ports.DevicePlatform(d.Platform), Version: d.Version, Booted: d.Booted, Tablet: tabletModel(d.DeviceFrame), Physical: d.Physical})
 	}
 	sims, bootIDs, simErr := p.unlistedSimulators(ctx, out)
 	if simErr != nil {
@@ -731,6 +734,7 @@ func (p *Provider) listReport(ctx context.Context) ([]ports.DeviceInfo, map[port
 		fail(ports.DevicePlatformAndroid, emuErr.Error())
 	}
 	out = append(append(out, sims...), emus...)
+	out = append(out, p.unreadyPhones(ctx, out)...)
 	p.addEmulatorBoots(ctx, out)
 	// Nothing listed and the hub says why (no avdmanager, simctl failing):
 	// that is an error to show, not an empty machine.
@@ -829,6 +833,46 @@ func (p *Provider) unlistedEmulators(ctx context.Context, listed []ports.DeviceI
 	return extra, nil
 }
 
+// unreadyPhones returns the Android phones adb sees but cannot use yet, which
+// the hub leaves out (it lists only ready ones): one waiting for its user to
+// allow USB debugging from this machine, or one adb cannot reach. Listed so a
+// picker can say what to do on the phone rather than show nothing.
+func (p *Provider) unreadyPhones(ctx context.Context, listed []ports.DeviceInfo) []ports.DeviceInfo {
+	out, err := p.run(ctx, adbPath(), "devices", "-l")
+	if err != nil {
+		return nil
+	}
+	known := make(map[string]bool, len(listed))
+	for _, d := range listed {
+		known[d.ID] = true
+	}
+	var phones []ports.DeviceInfo
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || strings.HasPrefix(fields[0], "emulator-") || known[fields[0]] {
+			continue
+		}
+		var problem ports.DeviceProblem
+		switch fields[1] {
+		case "unauthorized", "authorizing":
+			problem = ports.DeviceProblemUnauthorized
+		case "offline":
+			problem = ports.DeviceProblemOffline
+		default:
+			continue // "device" is the hub's; others (bootloader, recovery) are not phones to use
+		}
+		name := "Android phone"
+		for _, f := range fields[2:] {
+			if model, ok := strings.CutPrefix(f, "model:"); ok && model != "" {
+				name = strings.ReplaceAll(model, "_", " ")
+			}
+		}
+		known[fields[0]] = true
+		phones = append(phones, ports.DeviceInfo{ID: fields[0], Name: name, Platform: ports.DevicePlatformAndroid, Physical: true, Problem: problem})
+	}
+	return phones
+}
+
 // runningAVDs maps the name of each running emulator's AVD to its serial.
 func (p *Provider) runningAVDs(ctx context.Context) map[string]string {
 	out, err := p.run(ctx, adbPath(), "devices")
@@ -858,7 +902,7 @@ func (p *Provider) addEmulatorBoots(ctx context.Context, devices []ports.DeviceI
 	var boots map[string]string
 	for i := range devices {
 		d := &devices[i]
-		if d.Platform != ports.DevicePlatformAndroid || !d.Booted || d.Name == "" {
+		if d.Platform != ports.DevicePlatformAndroid || !d.Booted || d.Name == "" || d.Physical {
 			continue
 		}
 		if boots == nil {
@@ -1393,8 +1437,12 @@ func (p *Provider) RestoreStreamQuality(ctx context.Context, device ports.Device
 	}
 }
 
-// Shutdown powers the device off through the hub.
+// Shutdown powers the device off through the hub. Never a connected phone:
+// that is its owner's to turn off.
 func (p *Provider) Shutdown(ctx context.Context, device ports.DeviceInfo) error {
+	if device.Physical {
+		return errors.New("a connected phone is not shut down from here")
+	}
 	var res hubActionResult
 	body := map[string]string{"platform": string(device.Platform), "id": device.ID, "name": device.Name}
 	if err := p.hubJSON(ctx, http.MethodPost, "/api/devices/shutdown", body, &res); err != nil {

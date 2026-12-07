@@ -30106,14 +30106,27 @@ components:
         booted:
           type: boolean
         id:
-          description: Simulator UDID or emulator serial (AVD name while stopped).
+          description: Simulator UDID, emulator serial (AVD name while stopped) or
+            phone serial.
           type: string
         name:
           type: string
+        physical:
+          description: A real phone connected to this machine, not a simulator or
+            emulator.
+          type: boolean
         platform:
           enum:
           - ios
           - android
+          type: string
+        problem:
+          description: 'Why a connected phone cannot be used right now: USB debugging
+            not allowed yet, adb cannot reach it, or it is no longer connected.'
+          enum:
+          - unauthorized
+          - offline
+          - disconnected
           type: string
         version:
           type: string

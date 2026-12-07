@@ -5841,13 +5841,15 @@ type DevicePlatformStatus struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
-// DeviceSummary is one iOS Simulator or Android Emulator.
+// DeviceSummary is one iOS Simulator, Android Emulator or connected phone.
 type DeviceSummary struct {
-	ID       string `json:"id" description:"Simulator UDID or emulator serial (AVD name while stopped)."`
+	ID       string `json:"id" description:"Simulator UDID, emulator serial (AVD name while stopped) or phone serial."`
 	Name     string `json:"name"`
 	Platform string `json:"platform" enum:"ios,android"`
 	Version  string `json:"version,omitempty"`
 	Booted   bool   `json:"booted"`
+	Physical bool   `json:"physical,omitempty" description:"A real phone connected to this machine, not a simulator or emulator."`
+	Problem  string `json:"problem,omitempty" enum:"unauthorized,offline,disconnected" description:"Why a connected phone cannot be used right now: USB debugging not allowed yet, adb cannot reach it, or it is no longer connected."`
 }
 
 // DeviceAgentControl is the agent-device invocation pinned to a session's

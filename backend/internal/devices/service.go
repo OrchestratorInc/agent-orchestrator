@@ -530,6 +530,8 @@ func (s *Service) finishRelease(ctx context.Context, id domain.SessionID, device
 	}()
 	s.releaseControl(ctx, device, "")
 	var err error
+	// A connected phone stays on: released, it is simply free again.
+	shutdown = shutdown && !device.Physical
 	if shutdown {
 		err = s.cfg.Provider.Shutdown(ctx, device)
 	}
@@ -1178,6 +1180,19 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 		}
 		return s.open(ctx, id, req, expect)
 	}
+	if has && (req.DeviceID == "" || req.DeviceID == existing.Device.ID || req.DeviceID == existing.Device.Name) && existing.Device.Physical {
+		// A connected phone is never booted: usable as it is, or the lease
+		// waits for its user to plug it back in or allow debugging.
+		current, ok := s.listedDevice(ctx, existing.Device)
+		if !ok {
+			current = existing.Device
+			current.Booted, current.Problem = false, ports.DeviceProblemDisconnected
+		}
+		if current.Problem != "" || !current.Booted {
+			return Lease{}, phoneNotReady(current)
+		}
+		return s.confirmReopen(ctx, sl, existing, current)
+	}
 	if has && (req.DeviceID == "" || req.DeviceID == existing.Device.ID || req.DeviceID == existing.Device.Name) {
 		current := existing.Device
 		// As listed now: a stopped emulator goes by its AVD name, not the
@@ -1483,7 +1498,12 @@ func (s *Service) open(ctx context.Context, id domain.SessionID, req OpenRequest
 // checks: an emulator's serial (emulator-5554) changes every time it starts
 // and another emulator can take it next, while its AVD name does not. A
 // simulator's UDID never changes. The serial is only for addressing commands.
+// A connected phone keeps its serial, and its name ("Google Pixel 10a") may be
+// another phone's too.
 func deviceKey(d ports.DeviceInfo) string {
+	if d.Physical {
+		return string(d.Platform) + ":device:" + d.ID
+	}
 	if d.Platform == ports.DevicePlatformAndroid && d.Name != "" {
 		return "android:" + d.Name
 	}
@@ -1600,6 +1620,20 @@ func agentControlFailed(device ports.DeviceInfo, err error) error {
 	return apierr.Unavailable("DEVICE_CONTROL_FAILED", "Could not set up the agent's command for "+device.Name+": "+err.Error())
 }
 
+// phoneNotReady says what to do so a connected phone can be used.
+func phoneNotReady(d ports.DeviceInfo) error {
+	why := d.Name + " is not ready."
+	switch d.Problem {
+	case ports.DeviceProblemUnauthorized:
+		why = "Allow USB debugging on " + d.Name + ": unlock it and accept the prompt on its screen."
+	case ports.DeviceProblemOffline:
+		why = d.Name + " is connected but not answering. Unplug it and plug it back in."
+	case ports.DeviceProblemDisconnected:
+		why = d.Name + " is not connected. Plug it in, or turn Wireless debugging back on."
+	}
+	return apierr.Conflict("DEVICE_NOT_READY", why, map[string]any{"problem": string(d.Problem)})
+}
+
 // releaseIfGone ends the session's lease when its device no longer exists (a
 // simulator deleted in Xcode, an AVD removed) and reports whether it did.
 // Only a clean list of the device's platform that lacks it counts as gone.
@@ -1673,13 +1707,17 @@ func pickDevice(devices []ports.DeviceInfo, platform ports.DevicePlatform, wantI
 			if busy[deviceKey(d)] {
 				return ports.DeviceInfo{}, apierr.Conflict("DEVICE_IN_USE", d.Name+" is busy with another session (starting or being released). Try again in a moment.", nil)
 			}
+			if d.Physical && (d.Problem != "" || !d.Booted) {
+				return ports.DeviceInfo{}, phoneNotReady(d)
+			}
 			return d, nil
 		}
-		return ports.DeviceInfo{}, apierr.NotFound("DEVICE_NOT_FOUND", "No simulator or emulator matches "+wantID+".")
+		return ports.DeviceInfo{}, apierr.NotFound("DEVICE_NOT_FOUND", "No simulator, emulator or connected phone matches "+wantID+".")
 	}
 	var free []ports.DeviceInfo
 	for _, d := range devices {
-		if d.Platform != platform {
+		// A connected phone is its owner's: used only when picked by name.
+		if d.Platform != platform || d.Physical {
 			continue
 		}
 		if _, ok := taken[deviceKey(d)]; ok || busy[deviceKey(d)] {
@@ -1860,7 +1898,16 @@ func (s *Service) LiveLeases(ctx context.Context, id domain.SessionID) []Lease {
 // liveLease sets a lease's running and starting state from the device as it
 // is now.
 func (s *Service) liveLease(ctx context.Context, l Lease) Lease {
-	if listed, found, aged := s.viewedDevice(ctx, l.Device); found {
+	listed, found, aged, haveList := s.viewedDevice(ctx, l.Device)
+	if l.Device.Physical {
+		// Unplugged, or debugging no longer allowed: viewers say so instead of
+		// a frozen stream. Missing with no list to look in says nothing.
+		l.Device.Problem = listed.Problem
+		if !found && haveList {
+			l.Device.Booted, l.Device.Problem = false, ports.DeviceProblemDisconnected
+		}
+	}
+	if found {
 		l.Device.Booted = listed.Booted
 		// Viewers poll this while they watch: a reboot outside AO is noticed
 		// within seconds, before anyone taps into a dead touch input. An aged
@@ -1882,7 +1929,7 @@ func (s *Service) liveLease(ctx context.Context, l Lease) Lease {
 // A running emulator is listed by its serial and a stopped one by its AVD
 // name, so Android matches on the name (see deviceKey).
 func (s *Service) listedDevice(ctx context.Context, device ports.DeviceInfo) (ports.DeviceInfo, bool) {
-	listed, found, _ := s.lookUpListed(ctx, device, false)
+	listed, found, _, _ := s.lookUpListed(ctx, device, false)
 	return listed, found
 }
 
@@ -1890,12 +1937,13 @@ func (s *Service) listedDevice(ctx context.Context, device ports.DeviceInfo) (po
 // aged list (not one a boot, wake or release dropped) answers at once and is
 // refreshed behind, so a poll never waits on the device tools (most of a
 // second); the next poll sees the device as it is now. It also says whether
-// the list had aged. Decisions (open, sleep) keep listedDevice.
-func (s *Service) viewedDevice(ctx context.Context, device ports.DeviceInfo) (ports.DeviceInfo, bool, bool) {
+// the list had aged, and whether there was a list to look in at all (not
+// found means gone only then). Decisions (open, sleep) keep listedDevice.
+func (s *Service) viewedDevice(ctx context.Context, device ports.DeviceInfo) (listed ports.DeviceInfo, found, aged, haveList bool) {
 	return s.lookUpListed(ctx, device, true)
 }
 
-func (s *Service) lookUpListed(ctx context.Context, device ports.DeviceInfo, agedOK bool) (ports.DeviceInfo, bool, bool) {
+func (s *Service) lookUpListed(ctx context.Context, device ports.DeviceInfo, agedOK bool) (ports.DeviceInfo, bool, bool, bool) {
 	s.mu.Lock()
 	devices, fresh := s.listed, s.cfg.Now().Sub(s.listedAt) < liveListTTL && s.listed != nil
 	ready := s.state == SetupReady
@@ -1927,10 +1975,10 @@ func (s *Service) lookUpListed(ctx context.Context, device ports.DeviceInfo, age
 	key := deviceKey(device)
 	for _, d := range devices {
 		if deviceKey(d) == key {
-			return d, true, aged
+			return d, true, aged, true
 		}
 	}
-	return ports.DeviceInfo{}, false, aged
+	return ports.DeviceInfo{}, false, aged, devices != nil
 }
 
 // relistBehind refreshes the aged device list in the background, one refresh

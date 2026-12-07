@@ -32,7 +32,28 @@ type DeviceInfo struct {
 	// lastUsedAt, an emulator's process id and start time); empty when the
 	// provider cannot tell.
 	BootID string
+	// Physical marks a real phone or tablet connected to this machine, not a
+	// simulator or emulator. AO never boots, shuts down or puts one to sleep,
+	// and it holds none of this machine's memory.
+	Physical bool
+	// Problem is why a physical device cannot be used right now; empty when
+	// it can.
+	Problem DeviceProblem
 }
+
+// DeviceProblem is why a connected phone cannot be used right now.
+type DeviceProblem string
+
+const (
+	// DeviceProblemUnauthorized means the phone has not allowed USB debugging from
+	// this machine yet (the prompt on its screen).
+	DeviceProblemUnauthorized DeviceProblem = "unauthorized"
+	// DeviceProblemOffline means adb sees the phone but cannot talk to it (a loose
+	// cable, a phone still starting).
+	DeviceProblemOffline DeviceProblem = "offline"
+	// DeviceProblemDisconnected means a held phone is no longer connected.
+	DeviceProblemDisconnected DeviceProblem = "disconnected"
+)
 
 // DeviceUseChecker is implemented by providers that can tell whether a tool
 // outside AO is working on a device right now: a build, a test run, an install
