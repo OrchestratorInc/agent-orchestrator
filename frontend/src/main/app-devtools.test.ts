@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { reloadAppView, toggleAppDevTools } from "./app-devtools";
 
@@ -81,16 +82,21 @@ describe("packaged app view actions", () => {
 	it.each([false, true])("reloads browser pages in packaged builds with ignoreCache=%s", (ignoreCache) => {
 		const page = { reload: vi.fn(), reloadIgnoringCache: vi.fn() };
 		const shell = { reload: vi.fn(), reloadIgnoringCache: vi.fn() };
-		const browserHost = { getLastFocusedPanelContents: () => page, reloadAgentTab: vi.fn().mockReturnValue(false) };
+		const browserHost = { getLastFocusedPanelContents: () => page, reloadAgentTab: vi.fn().mockReturnValue(false), markPersonLoad: vi.fn() };
 		reloadAppView(browserHost as never, () => shell, false, ignoreCache);
 		expect(ignoreCache ? page.reloadIgnoringCache : page.reload).toHaveBeenCalledOnce();
+		// The person's Reload is marked as theirs before it starts, for usage counts.
+		expect(browserHost.markPersonLoad).toHaveBeenCalledWith(page);
+		expect(browserHost.markPersonLoad.mock.invocationCallOrder[0]).toBeLessThan(
+			(ignoreCache ? page.reloadIgnoringCache : page.reload).mock.invocationCallOrder[0]!,
+		);
 		expect(shell.reload).not.toHaveBeenCalled();
 		expect(shell.reloadIgnoringCache).not.toHaveBeenCalled();
 	});
 
 	it("reloads an agent's page normally and its viewer only on force reload", () => {
 		const page = { reload: vi.fn(), reloadIgnoringCache: vi.fn() };
-		const browserHost = { getLastFocusedPanelContents: () => page, reloadAgentTab: vi.fn().mockReturnValue(true) };
+		const browserHost = { getLastFocusedPanelContents: () => page, reloadAgentTab: vi.fn().mockReturnValue(true), markPersonLoad: vi.fn() };
 		reloadAppView(browserHost as never, () => null);
 		expect(browserHost.reloadAgentTab).toHaveBeenCalledOnce();
 		expect(page.reload).not.toHaveBeenCalled();

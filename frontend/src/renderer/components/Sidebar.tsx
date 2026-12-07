@@ -47,6 +47,7 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
+	useId,
 	useLayoutEffect,
 	memo,
 	useMemo,
@@ -54,6 +55,7 @@ import {
 	useState,
 	type CSSProperties,
 	type DragEvent as ReactDragEvent,
+	type KeyboardEvent as ReactKeyboardEvent,
 	type MouseEvent,
 	type ReactNode,
 	type RefObject,
@@ -152,7 +154,8 @@ import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
-import { SettingsSaveStatus, useSettingsPage } from "./SettingsDialog";
+import { SettingsSaveStatus, useSettingsPage, type SettingsSearchResult } from "./SettingsDialog";
+import { Input } from "./ui/input";
 import { useUiStore } from "../stores/ui-store";
 import { useLeaveShareSupported } from "../lib/leave-share";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
@@ -168,7 +171,8 @@ import { CreateProjectFlow, type CloneProjectInput, type CreateProjectInput } fr
 import { ResizeHandle } from "./ResizeHandle";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
-import { BotsSidebarSection } from "./bots/BotsSidebarSection";
+import { BotMascot } from "./bots/BotMascot";
+import { BotsSidebarRail, BotsSidebarSection } from "./bots/BotsSidebarSection";
 import { isBotSession } from "../lib/bots";
 import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
@@ -1210,6 +1214,21 @@ export const Sidebar = memo(function Sidebar({
 						</SidebarMenuItem>
 					) : null}
 				</SidebarMenu>
+				{/* At the collapsed rail the bots list fades out with the sections, so
+				    each bot stays reachable here as its face. */}
+				{/* Bounded and scrolling, so many bots never push the rail past the window. */}
+				{isCollapsed && collapsible === "rail" ? (
+					<SidebarMenu className="scrollbar-none mb-3 max-h-[40vh] min-h-0 gap-0.5 overflow-y-auto" data-sidebar-bots-rail="">
+						<BotsSidebarRail
+							renderBot={({ bot, active, open }) => (
+								<SidebarMenuItem key={bot.id}>
+									{/* 18px: the face is wider than tall, so it draws as wide as the 16px icons. */}
+									<SidebarTopNavRow active={active} icon={<BotMascot color={bot.color} size="xs" className="!size-[18px]" />} label={bot.name} onClick={open} tooltip={bot.name} />
+								</SidebarMenuItem>
+							)}
+						/>
+					</SidebarMenu>
+				) : null}
 			</div>
 
 			<SidebarContent
@@ -1453,6 +1472,7 @@ export const Sidebar = memo(function Sidebar({
 							<TooltipTrigger asChild>
 								<Pressable
 									data-telemetry-id="sidebar.connect_mobile"
+									data-ao-target="mobile-pair"
 									aria-label={t("settings.connectMobile")}
 									className={FOOTER_RAIL_BUTTON_CLASS}
 									onClick={() => selection.goConnectMobile()}
@@ -2604,6 +2624,7 @@ function ScratchpadSection({
 													size="icon-xs"
 													variant="quiet"
 													data-telemetry-id="sidebar.project_new_session"
+													data-ao-target="new-session"
 													aria-label={t("shell.openNewAgent")}
 													className={ROW_ACTION_BUTTON_CLASS}
 													onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
@@ -3363,6 +3384,7 @@ function CloudSignInRow({ tabIndex }: { tabIndex: number }) {
 	return (
 		<Pressable
 			aria-label={t("shell.signIn")}
+			data-ao-target="cloud-sign-in"
 			className={FOOTER_NAV_BUTTON_CLASS}
 			onClick={onSignIn}
 			tabIndex={tabIndex}
@@ -3392,6 +3414,7 @@ function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
 			<TooltipTrigger asChild>
 				<Pressable
 					aria-label={t("shell.signIn")}
+					data-ao-target="cloud-sign-in"
 					className={FOOTER_RAIL_BUTTON_CLASS}
 					onClick={onSignIn}
 					tabIndex={tabIndex}
@@ -3534,6 +3557,7 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 				<TooltipTrigger asChild>
 					<Button
 						aria-label={label}
+						data-ao-target="mobile-pair"
 						onClick={onConnectMobile}
 						tabIndex={tabIndex}
 						className={FOOTER_ICON_BUTTON_SIZE}
@@ -3556,6 +3580,7 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 						<Button
 							aria-label={label}
 							data-testid="footer-mobile-menu"
+							data-ao-target="mobile-pair"
 							tabIndex={tabIndex}
 							className={FOOTER_ICON_BUTTON_SIZE}
 							size="none"
@@ -4007,24 +4032,139 @@ function SidebarTopNavRow({
 	);
 }
 
-/** Settings sections in place of the project tree while the settings page is open. */
+/**
+ * Settings sections in place of the project tree while the settings page is
+ * open, under a search field. While the field holds a query, the settings that
+ * match it replace the sections; picking one opens its page and marks its row.
+ */
 export function SettingsSidebarNav({ layer }: { layer: NonNullable<ReturnType<typeof useSettingsPage>> }) {
 	const { t } = useTranslation();
+	const { state, setOpen } = useSidebar();
+	const { searchQuery: query, setSearchQuery: setQuery } = layer;
+	const [selected, setSelected] = useState(0);
+	const inputRef = useRef<HTMLInputElement>(null);
+	const listId = useId();
+	const searching = query.trim() !== "";
+	const results = searching ? layer.search(query) : [];
+	const selectedIndex = Math.min(selected, results.length - 1);
+	const optionId = (index: number) => `${listId}-${index}`;
+	const pick = (index: number) => {
+		const result = results[index];
+		if (!result) return;
+		setSelected(index);
+		layer.reveal(result);
+	};
+	const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+		if (event.nativeEvent.isComposing) return;
+		// Escape is Settings' own: it clears a query first, wherever focus is.
+		if ((event.key === "ArrowDown" || event.key === "ArrowUp") && results.length > 0) {
+			event.preventDefault();
+			setSelected((selectedIndex + (event.key === "ArrowDown" ? 1 : -1) + results.length) % results.length);
+		} else if (event.key === "Enter" && results.length > 0) {
+			event.preventDefault();
+			pick(selectedIndex);
+		}
+	};
+	useEffect(() => {
+		if (selectedIndex >= 0) document.getElementById(`${listId}-${selectedIndex}`)?.scrollIntoView({ block: "nearest" });
+	}, [listId, selectedIndex, query]);
 	return (
-		<SidebarContent className="scrollbar-none gap-0 px-2" data-sidebar-settings-nav="">
-			<SidebarGroup className="p-0">
-				<SidebarGroupContent>
-					<SidebarMenu aria-label={t("settings.navSectionsAria")} className="gap-0.5" role="navigation">
-						{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
-							<SidebarMenuItem key={id}>
-								<SidebarTopNavRow active={active} disabled={disabled} icon={<Icon aria-hidden="true" />} label={label} onClick={onSelect} tooltip={label} />
-							</SidebarMenuItem>
-						))}
+		<>
+			<div className="flex shrink-0 flex-col px-2 pb-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
+				{state === "collapsed" ? (
+					<SidebarMenu>
+						<SidebarMenuItem>
+							<SidebarTopNavRow
+								icon={<Search aria-hidden="true" />}
+								label={t("settings.searchPlaceholder")}
+								onClick={() => {
+									setOpen(true);
+									requestAnimationFrame(() => inputRef.current?.focus());
+								}}
+								tooltip={t("settings.searchPlaceholder")}
+							/>
+						</SidebarMenuItem>
 					</SidebarMenu>
-				</SidebarGroupContent>
-				<SettingsSaveStatus />
-			</SidebarGroup>
-		</SidebarContent>
+				) : (
+					// Starts below the 50px title-bar band, whose tint on macOS would cut off the field's top edge.
+					<div className="relative mt-1">
+						<Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+						<Input
+							aria-activedescendant={searching && selectedIndex >= 0 ? optionId(selectedIndex) : undefined}
+							aria-autocomplete="list"
+							aria-controls={searching ? listId : undefined}
+							aria-expanded={searching}
+							aria-label={t("settings.searchPlaceholder")}
+							className="h-control-md pl-7 [&::-webkit-search-cancel-button]:hidden"
+							data-field="search"
+							onChange={(event) => {
+								setQuery(event.target.value);
+								setSelected(0);
+							}}
+							onKeyDown={onKeyDown}
+							placeholder={t("settings.searchPlaceholder")}
+							ref={inputRef}
+							role="combobox"
+							spellCheck={false}
+							type="search"
+							value={query}
+						/>
+					</div>
+				)}
+			</div>
+			<SidebarContent className="scrollbar-none gap-0 px-2" data-sidebar-settings-nav="">
+				<SidebarGroup className="p-0">
+					<SidebarGroupContent>
+						{!searching ? (
+							<SidebarMenu aria-label={t("settings.navSectionsAria")} className="gap-0.5" role="navigation">
+								{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
+									<SidebarMenuItem key={id} data-ao-target={id === "harness" ? "settings-agents" : undefined}>
+										<SidebarTopNavRow active={active} disabled={disabled} icon={<Icon aria-hidden="true" />} label={label} onClick={onSelect} tooltip={label} />
+									</SidebarMenuItem>
+								))}
+							</SidebarMenu>
+						) : results.length > 0 ? (
+							<SidebarMenu aria-label={t("settings.searchResultsAria")} className="gap-0.5" id={listId} role="listbox">
+								{results.map((result, index) => (
+									<SidebarMenuItem key={result.id} role="presentation">
+										<SettingsSearchResultRow id={optionId(index)} onSelect={() => pick(index)} result={result} selected={index === selectedIndex} />
+									</SidebarMenuItem>
+								))}
+							</SidebarMenu>
+						) : (
+							<p className="px-2.5 py-2 text-sm text-muted-foreground" id={listId} role="status">
+								{t("settings.searchNoResults")}
+							</p>
+						)}
+					</SidebarGroupContent>
+					<SettingsSaveStatus />
+				</SidebarGroup>
+			</SidebarContent>
+		</>
+	);
+}
+
+/** A Settings search hit, with the page it is on trailing when the hit is a single setting. */
+function SettingsSearchResultRow({ id, onSelect, result, selected }: { id: string; onSelect: () => void; result: SettingsSearchResult; selected: boolean }) {
+	const Icon = result.icon;
+	return (
+		<SidebarMenuButton
+			aria-selected={selected}
+			className={cn(NAV_ROW_CLASS, SIDEBAR_ROW_CLASS, NAV_ROW_HIGHLIGHT_HOST_CLASS, "transition-none")}
+			data-active={selected}
+			id={id}
+			isActive={selected}
+			onClick={onSelect}
+			// Keeps focus in the field, so the arrows and Enter go on working after a click.
+			onMouseDown={(event) => event.preventDefault()}
+			role="option"
+			tabIndex={-1}
+		>
+			<NavRowHighlight active={selected} />
+			<span className="relative z-[1] inline-flex shrink-0 items-center justify-center"><Icon aria-hidden="true" /></span>
+			<span className="relative z-[1] min-w-0 flex-1 truncate text-left">{result.title}</span>
+			{result.focus ? <span className="relative z-[1] ml-auto max-w-[45%] shrink-0 truncate font-sans text-caption text-passive">{result.pageLabel}</span> : null}
+		</SidebarMenuButton>
 	);
 }
 
@@ -4120,6 +4260,7 @@ function CreateProjectButton({
 								size="icon-xs"
 								variant="quiet"
 								data-telemetry-id="sidebar.new_project"
+								data-ao-target="add-project"
 								aria-label={t("shell.newProject")}
 								className={ROW_ACTION_BUTTON_CLASS}
 								disabled={disabled}
@@ -4146,6 +4287,7 @@ function CreateProjectListItem() {
 				<TooltipTrigger asChild>
 					<Button
 						data-telemetry-id="sidebar.new_project"
+								data-ao-target="add-project"
 						aria-label={t("shell.newProject")}
 						className="h-control-board w-full rounded-lg"
 						onClick={() => requestCreateProject()}
