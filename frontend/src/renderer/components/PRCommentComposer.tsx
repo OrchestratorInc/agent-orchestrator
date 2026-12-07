@@ -214,7 +214,8 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 	};
 	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
 		const mod = event.metaKey || event.ctrlKey;
-		if (mod && event.key === "Enter") {
+		// Only the plain chord posts: Alt or Shift held means another shortcut.
+		if (mod && event.key === "Enter" && !event.altKey && !event.shiftKey) {
 			event.preventDefault();
 			void submit();
 		} else if (mod && !event.shiftKey && (event.key === "b" || event.key === "i" || event.key === "k" || event.key === "e")) {
