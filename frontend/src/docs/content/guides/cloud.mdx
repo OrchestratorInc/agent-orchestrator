@@ -42,6 +42,8 @@ HTML artifacts open in a sandboxed view: their scripts run, but they cannot fetc
 
 When you share an HTML page as a link, the files it uses and links to go with it. A file the page links to with a `download` attribute saves under that name when someone clicks it, in a browser or in the app (which asks where to save it, starting in your Downloads folder), and the page can save files it builds, such as a CSV export. Other linked files, such as a PDF, open in the browser. On an Orchestrator Cloud that doesn't serve downloads yet, every linked file opens instead of saving.
 
+The page's videos play inside it, can go fullscreen, and show their `<track>` captions when the `<video>` has a `crossorigin` attribute. MP4, MOV and WebM files up to 1 GiB are included. A video in HEVC or ProRes is included too, but some browsers can't play it, so the share popover names it: export it as an H.264 MP4 to play everywhere. Streaming playlists (`.m3u8`, `.mpd`) are left out.
+
 ## Costs and limits
 
 Plans and prices are on the **Plans** page: open **Settings → Upgrade**. It lists Free, Starter, Pro and Enterprise with their limits, shows your usage this week, and starts Stripe Checkout or the billing portal in your browser. Only organization owners and admins can start or change a plan; other members see the plans and ask one of them. Organizations billed by contract, and deployments without billing, have no Plans page. Your account, organization, and selected sandbox provider determine which Cloud option and agents you can use.

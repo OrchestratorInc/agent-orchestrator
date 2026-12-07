@@ -236,7 +236,7 @@ describe("collectPageFiles", () => {
 
 	it("includes the files beside the page once each and says what it leaves out", async () => {
 		const html = `<img src="images/a.png"><img src="./images/a.png"><img src="b.jpg"><img src="report.html">
-<video src="clip.mp4" poster="b.jpg"></video><video src="take.mkv"></video><video src="theora.ogv"></video><img src="../top.png"><img src="missing.png"><img src="link.png">
+<video src="clip.mp4" poster="b.jpg"></video><video src="take.mkv"></video><video src="theora.ogv"></video><video><source src="live.m3u8"></video><a href="live.mpd">DASH</a><img src="../top.png"><img src="missing.png"><img src="link.png">
 <img src="https://cdn.test/x.png"><img src="_ao/x.png">`;
 		const { files, skipped } = await collectPageFiles(dataDir, "sess-1", "docs/report.html", html);
 		expect(files.map((file) => [file.path, file.file.relativePath, file.file.size])).toEqual([
@@ -247,6 +247,9 @@ describe("collectPageFiles", () => {
 		expect(skipped).toEqual([
 			{ reference: "take.mkv", reason: "video_format" },
 			{ reference: "theora.ogv", reason: "video_format" },
+			// A streaming playlist's segments are video the share host doesn't serve.
+			{ reference: "live.m3u8", reason: "video_stream" },
+			{ reference: "live.mpd", reason: "video_stream" },
 			// Beside the page's folder: only a control plane that serves the page at its own path takes it.
 			{ reference: "../top.png", reason: "cloud_outdated" },
 			{ reference: "missing.png", reason: "missing", relativePath: "docs/missing.png" },

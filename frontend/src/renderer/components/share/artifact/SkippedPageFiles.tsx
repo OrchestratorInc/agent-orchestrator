@@ -78,6 +78,23 @@ export function DownloadPageFiles({ downloads }: { downloads: NonNullable<CloudS
 	);
 }
 
+/**
+ * The videos a published page includes in a codec some browsers can't play
+ * (HEVC or ProRes): a sentence that says how many and what to do, which
+ * opens to name each by its path in the session's artifacts.
+ */
+export function LimitedVideoPageFiles({ videos }: { videos: NonNullable<CloudSharePageFiles["limitedVideos"]> }) {
+	const { t } = useTranslation();
+	return (
+		<PageFilesDisclosure
+			data={{ "data-share-limited-videos": "" }}
+			items={videos.files.map((name) => ({ name }))}
+			more={videos.count - videos.files.length}
+			sentence={t("artifacts.share.pageFiles.limitedVideos", { count: videos.count })}
+		/>
+	);
+}
+
 /** A sentence about some of a page's files, which opens to list them; with none listed, the sentence alone. */
 function PageFilesDisclosure({ sentence, items, more, data }: {
 	sentence: string;

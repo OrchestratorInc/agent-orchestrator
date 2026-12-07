@@ -205,6 +205,20 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["docs/data.csv", "docs/bundle.zip"]);
 	});
 
+	it("names the videos a published page includes that some browsers can't play", async () => {
+		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: {
+			included: 2, skipped: 0, videos: 0, unsupported: false, left: [],
+			limitedVideos: { count: 1, files: ["docs/drone.mov"] },
+		} });
+		const popover = await openPopover(cloudFile);
+		await within(popover).findByText("Published");
+		const toggle = within(popover).getByRole("button", { name: "1 video uses HEVC or ProRes, which some browsers can't play. Export it as an H.264 MP4 to play everywhere." });
+		expect(popover.querySelector("[data-share-limited-videos]")).toBeTruthy();
+		await userEvent.click(toggle);
+		const list = popover.querySelector(`[id="${toggle.getAttribute("aria-controls")}"]`) as HTMLElement;
+		expect(within(list).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["docs/drone.mov"]);
+	});
+
 	it("says a page too large to look in was published without its files", async () => {
 		stub(inspection, links, { status: "published", replaced: false, share, pageFiles: { included: 0, skipped: 0, videos: 0, unsupported: false, left: [], unscanned: true } });
 		const popover = await openPopover(cloudFile);

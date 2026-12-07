@@ -33,7 +33,7 @@
  */
 
 import path from "node:path";
-import { type CloudSharePageFileSkipReason, isUnplayableShareVideo } from "../shared/cloud-share";
+import { type CloudSharePageFileSkipReason, isStreamingPlaylist, isUnplayableShareVideo } from "../shared/cloud-share";
 import { CloudShareError, MAX_SCANNED_PAGE, readShareFileScan, resolveShareFile, type ResolvedShareFile } from "./cloud-share";
 
 /**
@@ -949,6 +949,10 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			// A playable video goes to the control plane, which may still refuse it.
 			if (isUnplayableShareVideo(served)) {
 				found.push({ skip: { reference, reason: "video_format" } });
+				continue;
+			}
+			if (isStreamingPlaylist(served)) {
+				found.push({ skip: { reference, reason: "video_stream" } });
 				continue;
 			}
 			const relative = served;

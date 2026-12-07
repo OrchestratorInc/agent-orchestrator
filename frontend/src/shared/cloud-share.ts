@@ -220,6 +220,18 @@ export function isUnplayableShareVideo(name: string): boolean {
 	return UNPLAYABLE_VIDEO.test(name);
 }
 
+const STREAMING_PLAYLIST = /\.(?:m3u8|mpd)$/i;
+
+/**
+ * Whether a file is a streaming playlist (HLS or DASH), which a player such
+ * as hls.js reads to fetch the video's segments. A shared page's playlist is
+ * left out: its segments are video, which only the control plane's video CDN
+ * serves, and only as whole files.
+ */
+export function isStreamingPlaylist(name: string): boolean {
+	return STREAMING_PLAYLIST.test(name);
+}
+
 /**
  * What the share popover and the Publish button know about a file, read
  * without opening it: from this computer's publish record and the file's
@@ -310,6 +322,14 @@ export interface CloudSharePageFiles {
 	 * Absent when there are none, or the control plane can't save them by name.
 	 */
 	downloads?: { count: number; files: string[] };
+	/**
+	 * The included videos in a codec some browsers can't play (HEVC or
+	 * ProRes; see share-video-codec.ts): their paths in the session's
+	 * artifacts, at most MAX_LISTED_PAGE_FILE_SKIPS of them, and how many in
+	 * all. They are published, and play where the browser can. Absent when
+	 * there are none, or their codec could not be read (a cloud session's).
+	 */
+	limitedVideos?: { count: number; files: string[] };
 }
 
 /** Why a file a shared page uses was not included. */
@@ -318,6 +338,8 @@ export type CloudSharePageFileSkipReason =
 	| "video"
 	/** A video in a format browsers do not play (isUnplayableShareVideo). */
 	| "video_format"
+	/** A streaming playlist (isStreamingPlaylist), whose segments a link can't serve. */
+	| "video_stream"
 	/** A video over the control plane's size limit. */
 	| "too_large"
 	/**

@@ -70,6 +70,7 @@ import {
 } from "./cloud-share";
 import { type ShareLinkRecordStore, artifactRecordKey, shareAccess, shareRecordKey } from "./cloud-share-links";
 import { includePageLibraries, libraryURL, type LibraryFetch } from "./cloud-share-libraries";
+import { browserLimitedVideoCodec } from "./share-video-codec";
 import { BATCHED_PAGE_FILE_LIMITS, collectPageFiles, findPageFiles, isSharePage, LISTED_PAGE_FILE_LIMITS, MAX_PAGE_FILES, pageImportMap, type PageExternalReference, type PageFilesOptions, type PageImportMapEntry, type PageFileSkip } from "./cloud-share-page-files";
 
 /** Filesystem errors that say a file is no longer there to open, or is no longer a plain file. */
@@ -190,6 +191,18 @@ interface PageFilesTaken<F = PageFileSnapshot> {
 	outside?: Array<{ referencedPath: string; relativePath: string }>;
 	/** The libraries copied from CDNs into the link (PageLibraries.copied). */
 	libraries?: { count: number; hosts: string[]; files: string[] };
+	/** The included videos in a codec some browsers can't play, by the path the link serves them at (limitedVideos). */
+	limitedVideos?: string[];
+}
+
+/**
+ * The files of a page's that are videos in a codec some browsers can't play
+ * (share-video-codec.ts), by the path the link serves them at, read from
+ * their snapshots.
+ */
+async function limitedVideos(files: PageFileSnapshot[]): Promise<string[]> {
+	const limited = await Promise.all(files.map(async (used) => (await browserLimitedVideoCodec(used.snapshot.path, used.path)) !== undefined));
+	return files.filter((_, index) => limited[index]).map((used) => used.path);
 }
 
 /**
@@ -291,6 +304,11 @@ function pageFilesOutcome(page: PageFilesTaken<{ path: string; downloadName?: st
 		const relativePath = page.referenced.get(used.path) ?? used.path;
 		return used.downloadName && !leftOut.has(relativePath) ? [relativePath] : [];
 	});
+	// What the link serves that some browsers can't play.
+	const limited = uploaded.unsupported ? [] : (page.limitedVideos ?? []).flatMap((served) => {
+		const relativePath = page.referenced.get(served) ?? served;
+		return leftOut.has(relativePath) ? [] : [relativePath];
+	});
 	// What was left out here is said whether or not the control plane takes files.
 	return {
 		included: uploaded.included,
@@ -303,6 +321,7 @@ function pageFilesOutcome(page: PageFilesTaken<{ path: string; downloadName?: st
 		...(outside.length > 0 ? { outside: { count: outside.length, files: outside.slice(0, MAX_LISTED_PAGE_FILE_SKIPS).map((used) => used.relativePath) } } : {}),
 		...(page.libraries && !uploaded.unsupported ? { libraries: page.libraries } : {}),
 		...(downloads.length > 0 ? { downloads: { count: downloads.length, files: downloads.slice(0, MAX_LISTED_PAGE_FILE_SKIPS) } } : {}),
+		...(limited.length > 0 ? { limitedVideos: { count: limited.length, files: limited.slice(0, MAX_LISTED_PAGE_FILE_SKIPS) } } : {}),
 	};
 }
 
@@ -918,6 +937,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 					if (beside) pageFiles?.outside?.push(beside);
 					if (pageFiles) pageFiles.fingerprints[used.referencedPath] = hostPageFileVersion(used.file.relativePath, result.fingerprint);
 				});
+				pageFiles.limitedVideos = await limitedVideos(pageFiles.files);
 				// The upload sends the snapshots as they downloaded, which may differ from the listed sizes.
 				const downloadedBytes = pageFiles.files.reduce((sum, used) => sum + used.snapshot.size, 0);
 				// What it loads from CDNs is copied in, and it and its files rewritten to load the copies.
@@ -1198,7 +1218,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				// What went beyond the page's folder, of what was copied.
 				const copiedPaths = new Set(referenced.values());
 				const outside = found.outside.filter((used) => copiedPaths.has(used.referencedPath));
-				pageFiles = { files, skipped, fingerprints, referenced, outside, ...(found.entryPath ? { entryPath: found.entryPath } : {}) };
+				pageFiles = { files, skipped, fingerprints, referenced, outside, limitedVideos: await limitedVideos(files), ...(found.entryPath ? { entryPath: found.entryPath } : {}) };
 				// What it loads from CDNs is copied in, and it and its files rewritten to load the copies.
 				const libraries = await copyPageLibraries({ relativePath: resolved.relativePath, html: html ?? "", snapshot: taken, external: found.external, importMaps: found.importMaps }, pageFiles, features, {
 					snapshotDir: deps.snapshotDir(), ...(deps.fetchLibrary ? { fetcher: deps.fetchLibrary } : {}), signal: controller.signal, made: fileSnapshots,

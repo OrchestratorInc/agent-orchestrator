@@ -721,6 +721,44 @@ describe("cloudShare IPC", () => {
 		expect(requests.filter((request) => request.endsWith("/me/artifact-shares"))).toEqual([]);
 	});
 
+	describe("a page whose videos some browsers can't play", () => {
+		/** An ISO box: its size, type and body. */
+		const box = (type: string, ...body: Buffer[]): Buffer => {
+			const inner = Buffer.concat(body);
+			const header = Buffer.alloc(8);
+			header.writeUInt32BE(8 + inner.length, 0);
+			header.write(type, 4, "latin1");
+			return Buffer.concat([header, inner]);
+		};
+		/** A video file whose one track is in format. */
+		const video = (format: string) => Buffer.concat([
+			box("ftyp", Buffer.from("isom\0\0\0\0isom")),
+			box("moov", box("trak", box("mdia", box("minf", box("stbl", box("stsd", Buffer.from([0, 0, 0, 0, 0, 0, 0, 1]), box(format, Buffer.alloc(78)))))))),
+			box("mdat", Buffer.alloc(64)),
+		]);
+
+		it("publishes them, and names those in HEVC or ProRes", async () => {
+			const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+			await fs.writeFile(path.join(docs, "drone.mov"), video("hvc1"));
+			await fs.writeFile(path.join(docs, "intro.mp4"), video("avc1"));
+			await fs.writeFile(path.join(docs, "report.html"), `<video src="drone.mov"></video><video src="intro.mp4"></video>`);
+			const { publish } = setup({ files: true });
+			await expect(publish()).resolves.toMatchObject({
+				status: "published",
+				pageFiles: { included: 2, skipped: 0, limitedVideos: { count: 1, files: ["docs/drone.mov"] } },
+			});
+		});
+
+		it("says nothing when every video plays everywhere", async () => {
+			const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+			await fs.writeFile(path.join(docs, "intro.mp4"), video("avc1"));
+			await fs.writeFile(path.join(docs, "report.html"), `<video src="intro.mp4"></video>`);
+			const result = await setup({ files: true }).publish();
+			expect(result).toMatchObject({ status: "published", pageFiles: { included: 1 } });
+			expect((result as { pageFiles: object }).pageFiles).not.toHaveProperty("limitedVideos");
+		});
+	});
+
 	describe("a page whose links save files", () => {
 		const writePage = async () => {
 			const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
