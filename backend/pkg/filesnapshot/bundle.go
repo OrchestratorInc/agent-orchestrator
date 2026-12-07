@@ -16,12 +16,19 @@ import (
 // hold: an earlier link of its chain is missing, or was fetched out of order.
 var ErrChainBroken = errors.New("snapshot bundle chain is broken")
 
+// ErrEmptyLink means parentRef already contains ref. No bundle was written;
+// the caller must preserve this turn's ref-to-commit association separately
+// when reusing the parent's objects, or request a self-contained base.
+var ErrEmptyLink = errors.New("snapshot bundle link has no new commits")
+
 // BundleChain writes the snapshot under ref, from the git directory gitDir
 // (a repository's, or a plain folder's store), to the bundle file out, so it
 // can be kept away from the folder and fetched back into any store. With an
 // empty parentRef the bundle is a base holding everything ref needs; with
 // parentRef, the previous snapshot of the same chain, it holds only what that
-// one lacks. It returns the commits the receiving store must already hold.
+// one lacks. A base intentionally includes repository history so an empty
+// store can restore it without remote access; later links are incremental.
+// It returns the commits the receiving store must already hold.
 func BundleChain(ctx context.Context, gitDir, ref, parentRef, out string) ([]string, error) {
 	if !strings.HasPrefix(ref, snapshotsPrefix) {
 		return nil, fmt.Errorf("snapshot ref %q is outside %s", ref, snapshotsPrefix)
@@ -39,6 +46,14 @@ func BundleChain(ctx context.Context, gitDir, ref, parentRef, out string) ([]str
 	if parentRef != "" {
 		if !strings.HasPrefix(parentRef, snapshotsPrefix) {
 			return nil, fmt.Errorf("snapshot ref %q is outside %s", parentRef, snapshotsPrefix)
+		}
+		if _, err := inGitDir(ctx, gitDir, nil, "merge-base", "--is-ancestor", ref, parentRef); err == nil {
+			return nil, ErrEmptyLink
+		} else {
+			var command *commandError
+			if !errors.As(err, &command) || command.code != 1 {
+				return nil, gitbundle.Failure(ctx, err)
+			}
 		}
 		args = append(args, "--not", parentRef)
 	}
@@ -67,58 +82,26 @@ func FetchChain(ctx context.Context, gitDir string, bundles []string) error {
 		}
 		missing, err := missingCommits(ctx, gitDir, prerequisites)
 		if err != nil {
-			return failure(ctx, err)
+			return gitbundle.Failure(ctx, err)
 		}
 		if len(missing) > 0 {
 			return fmt.Errorf("%w: %s needs %s", ErrChainBroken, bundle, strings.Join(missing, ", "))
 		}
 		if _, err := inGitDir(ctx, gitDir, nil, "bundle", "verify", "--quiet", bundle); err != nil {
-			return failure(ctx, err)
+			return gitbundle.Failure(ctx, err)
 		}
 		// Capture may replace a turn's snapshot with a non-fast-forward ref.
 		if _, err := inGitDir(ctx, gitDir, nil, "fetch", "--quiet", "--no-write-fetch-head", "--no-prune", bundle, "+"+snapshotsPrefix+"*:"+snapshotsPrefix+"*"); err != nil {
-			return failure(ctx, err)
+			return gitbundle.Failure(ctx, err)
 		}
 	}
 	return nil
 }
 
-// failure is err, or the context's own error when it was cancelled, which is
-// why git failed.
-func failure(ctx context.Context, err error) error {
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
-	}
-	return err
-}
-
-// missingCommits are the commits gitDir lacks. git cat-file --batch-check
-// names each one missing and fails only when it can't read the store, so a
-// missing commit is never confused with another failure: plain cat-file -e
-// exits the same way for both.
 func missingCommits(ctx context.Context, gitDir string, commits []string) ([]string, error) {
-	if len(commits) == 0 {
-		return nil, nil
-	}
-	var input strings.Builder
-	for _, commit := range commits {
-		input.WriteString(commit + "^{commit}\n")
-	}
-	out, err := inGitDir(ctx, gitDir, strings.NewReader(input.String()), "cat-file", "--batch-check=%(objecttype)")
-	if err != nil {
-		return nil, err
-	}
-	types := strings.Split(out, "\n")
-	if len(types) != len(commits) {
-		return nil, fmt.Errorf("git cat-file --batch-check answered %d lines for %d commits", len(types), len(commits))
-	}
-	var missing []string
-	for i, kind := range types {
-		if kind != "commit" {
-			missing = append(missing, commits[i])
-		}
-	}
-	return missing, nil
+	return gitbundle.MissingCommits(ctx, commits, func(ctx context.Context, stdin io.Reader, args ...string) (string, error) {
+		return inGitDir(ctx, gitDir, stdin, args...)
+	})
 }
 
 // inGitDir runs git against the git directory gitDir from an empty folder.

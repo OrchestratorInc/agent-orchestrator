@@ -63,7 +63,7 @@ func TestRollbackWithFilesRestoresTheWorktreeFromBeforeTheTurn(t *testing.T) {
 		t.Fatalf("added.txt survived the rollback: %v", err)
 	}
 	// What the restore overwrote is kept under a ref, not left to gc.
-	saved := filesnapshot.BeforeRollbackRef(string(testSession), second)
+	saved := filesnapshot.BeforeRollbackRef(filesnapshot.Session(testSession), second)
 	if got := gitOutputIn(t, workspace, "show", saved+":added.txt"); got != "second turn" {
 		t.Fatalf("added.txt under %s = %q, want the overwritten contents", saved, got)
 	}

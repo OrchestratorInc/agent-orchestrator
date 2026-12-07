@@ -111,7 +111,7 @@ func (s *Service) SessionForkSource(ctx context.Context, rec domain.SessionRecor
 	if next.ID != "" {
 		// The files as this turn left them are the ones saved before the
 		// next turn started, for rollback.
-		source.FilesSnapshotRef, source.FilesTurnID = filesnapshot.Ref(string(rec.ID), next.ID), next.ID
+		source.FilesSnapshotRef, source.FilesTurnID = filesnapshot.Ref(filesnapshot.Session(rec.ID), next.ID), next.ID
 		// The snapshot is taken as the next turn starts.
 		source.FilesAsOf = next.RequestedAt
 		if next.StartedAt != nil {
