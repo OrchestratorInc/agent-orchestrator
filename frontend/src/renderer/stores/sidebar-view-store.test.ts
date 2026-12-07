@@ -6,21 +6,25 @@ beforeEach(() => {
 	vi.resetModules();
 });
 
-it("defaults to grouping by project in the compact density", async () => {
+it("defaults to one ungrouped list of detailed rows, and compact orchestrators by recency", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
-	expect(useSidebarViewStore.getState()).toMatchObject({ groupBy: "projects", density: "compact", folders: [] });
+	expect(useSidebarViewStore.getState()).toMatchObject({ groupBy: "none", density: "detailed", folders: [], orchestratorDensity: "compact", orchestratorSort: "recent" });
 });
 
 it("restores the view choices and folders after a renderer restart", async () => {
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
-	useSidebarViewStore.getState().setDensity("detailed");
+	useSidebarViewStore.getState().setDensity("compact");
+	useSidebarViewStore.getState().setOrchestratorDensity("detailed");
+	useSidebarViewStore.getState().setOrchestratorSort("name");
 	const id = useSidebarViewStore.getState().createFolder("Launch", ["s-1"]);
 	useSidebarViewStore.getState().setFolderCollapsed(id, true);
 
 	vi.resetModules();
 	const restarted = (await import("./sidebar-view-store")).useSidebarViewStore.getState();
 	expect(restarted.groupBy).toBe("folders");
-	expect(restarted.density).toBe("detailed");
+	expect(restarted.density).toBe("compact");
+	expect(restarted.orchestratorDensity).toBe("detailed");
+	expect(restarted.orchestratorSort).toBe("name");
 	expect(restarted.folders).toEqual([{ id, name: "Launch", sessionKeys: ["s-1"] }]);
 	expect(restarted.collapsedFolderIds).toEqual([id]);
 	// Editing a new folder's name is not a saved state.
@@ -31,7 +35,7 @@ it("ignores saved values it does not know", async () => {
 	window.localStorage.setItem("ao.sidebar.group-by", JSON.stringify("tags"));
 	window.localStorage.setItem("ao.sidebar.density", "{");
 	const { useSidebarViewStore } = await import("./sidebar-view-store");
-	expect(useSidebarViewStore.getState()).toMatchObject({ groupBy: "projects", density: "compact" });
+	expect(useSidebarViewStore.getState()).toMatchObject({ groupBy: "none", density: "detailed" });
 });
 
 it("starts naming a new folder and switches the list to folders", async () => {

@@ -2927,7 +2927,9 @@ function SessionsSectionHeader({
 						<ProjectlessMark className="size-4" />
 						<span className="min-w-0 flex-1 truncate">{t("shell.noProject")}</span>
 					</DropdownMenuItem>
-					{projects.map((project) => (
+					{/* A project shared with this person belongs to its organization, and
+					    a Cloud standalone agent is one session, so neither takes a new one. */}
+					{projects.filter((project) => !project.shared && !project.standaloneAgent).map((project) => (
 						<DropdownMenuItem key={project.id} onSelect={() => requestNewTask(project.id, project.hostId)}>
 							<ProjectIcon
 								avatarUrl={avatars.get(projectAvatarKey(project))}

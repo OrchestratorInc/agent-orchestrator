@@ -132,13 +132,14 @@ export function TitlebarNav({
   // header's 12px inset, then the 28px button.
   if (showBrand) {
     return (
-      <div
+      <nav
+        aria-label={t("shell.titlebarNavLabel")}
         className={`fixed ${topClass} z-titlebar flex ${heightClass} items-center`}
         data-slot="titlebar-nav"
         style={{ left: "calc(var(--sidebar-width) - 40px)" }}
       >
         {toggleButton}
-      </div>
+      </nav>
     );
   }
   return (

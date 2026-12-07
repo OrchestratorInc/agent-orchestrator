@@ -34,22 +34,32 @@ describe("TitlebarNav", () => {
 		useUiStore.setState({ isSidebarOpen: true });
 	});
 
-	it.each([false, true])("keeps the same header row with sidebar open=%s", (open) => {
-		useUiStore.setState({ isSidebarOpen: open });
+	it("keeps the toggle and the history arrows beside the traffic lights while the sidebar is shut", () => {
+		useUiStore.setState({ isSidebarOpen: false });
 		const { container, rerender } = render(<TitlebarNav />);
 		const nav = screen.getByRole("navigation", { name: "Window navigation" });
 		expect(nav).toHaveAttribute("data-slot", "titlebar-nav");
-		if (open) expect(nav).toContainElement(container.querySelector("[data-brand-label]"));
 		expect(nav).toHaveClass("top-0", "h-traffic-light-clearance", "left-titlebar-cluster-left");
 		rerender(<TooltipProvider><TitlebarNav isFullScreen /></TooltipProvider>);
 		expect(nav).toHaveClass("top-0", "h-toolbar", "left-titlebar-cluster-left-fullscreen");
-		// The brand and the history arrows trade places; the hidden one is inert and
-		// aria-hidden (it collapses to width 0 rather than unmounting).
-		const brand = container.querySelector('[data-slot="titlebar-brand"]');
-		const history = container.querySelector('[data-slot="titlebar-history"]');
-		expect(brand?.hasAttribute("aria-hidden")).toBe(!open);
-		expect(history?.hasAttribute("aria-hidden")).toBe(open);
-		if (!open) expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
+		expect(container.querySelector('[data-slot="titlebar-history"]')?.hasAttribute("aria-hidden")).toBe(false);
+		expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
+	});
+
+	it("leaves only the toggle, at the sidebar's right end, while the sidebar is open", () => {
+		const { container, rerender } = render(<TitlebarNav />);
+		const nav = screen.getByRole("navigation", { name: "Window navigation" });
+		expect(nav).toHaveAttribute("data-slot", "titlebar-nav");
+		// The brand is the sidebar's own top row, and the arrows wait for the sidebar to shut.
+		expect(container.querySelector("[data-brand-label]")).toBeNull();
+		expect(container.querySelector('[data-slot="titlebar-history"]')).toBeNull();
+		expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
+		expect(nav).toHaveClass("top-0", "h-traffic-light-clearance");
+		expect(nav).not.toHaveClass("left-titlebar-cluster-left");
+		expect(nav.style.left).toBe("calc(var(--sidebar-width) - 40px)");
+		rerender(<TooltipProvider><TitlebarNav isFullScreen /></TooltipProvider>);
+		expect(nav).toHaveClass("top-0", "h-toolbar");
 	});
 
 	it("nudges the sidebar re-clamp when fullscreen or zoom moves the brand", () => {
