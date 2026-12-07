@@ -210,3 +210,80 @@ func TestBotInboxDoesNotRestoreAHomeBeingDeleted(t *testing.T) {
 		t.Fatalf("restored %v while the bot is being deleted", store.restored)
 	}
 }
+
+// A bot home that keeps failing to start backs its batch off, so a project's
+// reports that fall due later still go out.
+func TestUnavailableBotHomeDoesNotHoldUpOtherReports(t *testing.T) {
+	now := time.Date(2026, 12, 7, 13, 0, 0, 0, time.UTC)
+	store := newBotInboxStore(now)
+	delivery := &coordinatorDelivery{}
+	c := NewCoordinator(CoordinatorDeps{
+		Store: store,
+		Inbox: Inboxes{
+			domain.ReportRecipientProject: ProjectInbox{Sessions: store},
+			domain.ReportRecipientBot: BotInbox{Store: store, Restore: func(context.Context, domain.SessionID) error {
+				return errors.New("harness missing")
+			}},
+		},
+		Delivery: delivery, Now: func() time.Time { return now }, RetryDelay: time.Second,
+	})
+	home := botHome()
+	home.IsTerminated = true
+	store.setSessions(home, earlyOrchestrator())
+	bot := reportAt("bot", "bw1", now, now, "bot decision")
+	bot.State, bot.Recipient = domain.ReportNeedsInput, domain.BotReportRecipient("b")
+	project := reportAt("project", "pw", now, now.Add(time.Second), "project decision")
+	project.State = domain.ReportNeedsInput
+	store.add(bot, project)
+
+	now = now.Add(time.Second)
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := delivery.submitted()
+	if len(got) != 1 || got[0].target != "orch" || !strings.Contains(got[0].message, "project decision") {
+		t.Fatalf("submissions = %#v, want the project report delivered", got)
+	}
+	if store.reports[0].DeliveryState != domain.ReportPending || !strings.Contains(store.reports[0].LastError, "harness missing") {
+		t.Fatalf("bot report = %s (%q), want pending with the reason", store.reports[0].DeliveryState, store.reports[0].LastError)
+	}
+}
+
+// A delete that starts while a report restores the home skips the home as
+// stopped. The inbox then ends the home itself instead of delivering to it.
+func TestBotInboxEndsAHomeRestoredWhileItsBotWasDeleted(t *testing.T) {
+	now := time.Date(2026, 12, 7, 14, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		delete   func(*botInboxStore, *bool)
+		wantGone bool
+	}{
+		{"bot deleted", func(s *botInboxStore, _ *bool) { delete(s.bots, "b") }, true},
+		{"delete running", func(_ *botInboxStore, deleting *bool) { *deleting = true }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newBotInboxStore(now)
+			home := botHome()
+			home.IsTerminated = true
+			store.setSessions(home)
+			deleting := false
+			var killed []domain.SessionID
+			inbox := BotInbox{
+				Store: store,
+				Restore: func(ctx context.Context, id domain.SessionID) error {
+					tc.delete(store, &deleting)
+					return store.restore(ctx, id)
+				},
+				Kill:     func(_ context.Context, id domain.SessionID) error { killed = append(killed, id); return nil },
+				Deleting: func(domain.BotID) bool { return deleting },
+			}
+			_, ok, err := inbox.Target(context.Background(), domain.BotReportRecipient("b"))
+			if ok || errors.Is(err, ErrRecipientGone) != tc.wantGone || (!tc.wantGone && err != nil) {
+				t.Fatalf("target ok=%v err=%v, want no target (gone=%v)", ok, err, tc.wantGone)
+			}
+			if len(killed) != 1 || killed[0] != "home" {
+				t.Fatalf("killed = %v, want the restored home ended", killed)
+			}
+		})
+	}
+}

@@ -369,11 +369,11 @@ func (c *Coordinator) deliver(ctx context.Context, recipient domain.ReportRecipi
 		}
 		return c.fail(ctx, batch, err)
 	}
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return errors.Errorf("%s has no session to take reports now", recipient)
+	if err != nil || !ok {
+		if err == nil {
+			err = errors.Errorf("%s has no session to take reports now", recipient)
+		}
+		return c.waitForTarget(ctx, recipient, err)
 	}
 	batch, err := c.claim(ctx, recipient)
 	if err != nil || len(batch.Reports) == 0 {
@@ -429,6 +429,23 @@ func (c *Coordinator) deliver(ctx context.Context, recipient domain.ReportRecipi
 	// Accepted, so a separate pending batch need not wait out the hold.
 	delete(c.earlyHold, recipient)
 	return nil
+}
+
+// waitForTarget backs off a recipient that cannot take its batch now, such as
+// a project without a live orchestrator or a bot home that failed to start.
+// Left pending, the batch would stay the earliest due and every retry would
+// stop RunDue before any other recipient's reports. The batch keeps its
+// reports and expires like any other.
+func (c *Coordinator) waitForTarget(ctx context.Context, recipient domain.ReportRecipient, cause error) error {
+	batch, err := c.claim(ctx, recipient)
+	if err != nil || len(batch.Reports) == 0 {
+		return err
+	}
+	if c.isExpired(batch) {
+		return c.fail(ctx, batch, cause)
+	}
+	_, err = c.store.DeferReportBatch(ctx, recipient, batch.Token, c.now().UTC().Add(OrchestratorBusyRetry), cause.Error())
+	return err
 }
 
 func newestOrchestrator(recs []domain.SessionRecord) (domain.SessionRecord, bool) {

@@ -52,12 +52,15 @@ func TestCoordinatorRoutesAtAttemptAndLeavesPendingWithoutOrchestrator(t *testin
 	store.add(reportAt("need", "worker", now, now, "decision"))
 	delivery := &coordinatorDelivery{}
 	c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: ProjectInbox{Sessions: store}, Delivery: delivery, Now: func() time.Time { return now }, RetryDelay: time.Second})
-	if delay, err := c.RunDue(context.Background()); err == nil || delay != time.Second {
-		t.Fatalf("no orchestrator delay = %v, err = %v", delay, err)
+	// Without a target the batch backs off instead of staying the earliest
+	// due report, which would stop every other recipient's delivery.
+	if delay, err := c.RunDue(context.Background()); err != nil || delay != OrchestratorBusyRetry {
+		t.Fatalf("no orchestrator delay = %v, err = %v; want a back-off", delay, err)
 	}
-	if store.reports[0].DeliveryState != domain.ReportPending {
-		t.Fatalf("state = %s, want pending", store.reports[0].DeliveryState)
+	if store.reports[0].DeliveryState != domain.ReportPending || store.reports[0].LastError == "" {
+		t.Fatalf("state = %s (%q), want pending with the reason", store.reports[0].DeliveryState, store.reports[0].LastError)
 	}
+	now = now.Add(OrchestratorBusyRetry)
 	store.sessions = []domain.SessionRecord{
 		{ID: "old", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, IsTerminated: true, CreatedAt: now},
 		{ID: "replacement", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, CreatedAt: now.Add(time.Second)},

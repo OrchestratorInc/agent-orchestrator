@@ -20,10 +20,15 @@ type reportInboxStore interface {
 // it was stopped.
 func reportInboxes(store reportInboxStore, bots interface {
 	Restore(context.Context, domain.SessionID) error
+	Kill(context.Context, domain.SessionID) (bool, error)
 }, deleting func(domain.BotID) bool) reportsvc.Inboxes {
+	kill := func(ctx context.Context, id domain.SessionID) error {
+		_, err := bots.Kill(ctx, id)
+		return err
+	}
 	return reportsvc.Inboxes{
 		domain.ReportRecipientProject: reportsvc.ProjectInbox{Sessions: store},
-		domain.ReportRecipientBot:     reportsvc.BotInbox{Store: store, Restore: bots.Restore, Deleting: deleting},
+		domain.ReportRecipientBot:     reportsvc.BotInbox{Store: store, Restore: bots.Restore, Kill: kill, Deleting: deleting},
 	}
 }
 

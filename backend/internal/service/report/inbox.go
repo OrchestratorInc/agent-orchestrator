@@ -129,6 +129,9 @@ type BotInbox struct {
 	Store BotStore
 	// Restore starts a terminated home session again.
 	Restore func(context.Context, domain.SessionID) error
+	// Kill ends a home session restored while its bot was being deleted.
+	// Optional.
+	Kill func(context.Context, domain.SessionID) error
 	// Deleting reports a bot whose delete is running. Its reports wait: they
 	// go with its sessions, or out once a delete that gave up leaves the bot.
 	// Optional.
@@ -154,6 +157,21 @@ func (b BotInbox) Target(ctx context.Context, recipient domain.ReportRecipient) 
 	}
 	if err := b.Restore(ctx, home.ID); err != nil {
 		return domain.SessionRecord{}, false, errors.Errorf("start home session %s for reports: %w", home.ID, err)
+	}
+	// A delete that started while the home was starting skipped it as
+	// stopped, so nothing else would end it. Check the bot again.
+	if current, err := b.home(ctx, recipient); b.deleting(recipient) || errors.Is(err, ErrRecipientGone) || (err == nil && current.ID != home.ID) {
+		if b.Kill != nil {
+			if killErr := b.Kill(ctx, home.ID); killErr != nil {
+				return domain.SessionRecord{}, false, errors.Errorf("end home session %s of a deleted bot: %w", home.ID, killErr)
+			}
+		}
+		if errors.Is(err, ErrRecipientGone) {
+			return domain.SessionRecord{}, false, err
+		}
+		return domain.SessionRecord{}, false, nil
+	} else if err != nil {
+		return domain.SessionRecord{}, false, err
 	}
 	restored, found, err := b.Store.GetSession(ctx, home.ID)
 	if err != nil {
