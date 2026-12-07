@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeEach, expect, it, vi } from "vitest";
 
 // AO Cloud's directory and the daemon's token are faked; the order between

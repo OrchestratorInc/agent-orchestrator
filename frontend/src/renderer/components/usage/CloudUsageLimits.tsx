@@ -1,0 +1,187 @@
+import { TriangleAlert } from "lucide-react";
+import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import { cloudAgentAccountName, isCloudSubscriptionAccount } from "../../hooks/useCloudAgentAccounts";
+import { agentLabel } from "../../lib/agent-options";
+import { agentTone } from "../../lib/agent-tone";
+import type { CloudCpAgentAccount, CloudCpAgentAccountLimitWindow, CloudCpAgentAccountLimits } from "../../lib/cloud-cp";
+import { formatResetTime, usedPercent } from "../../lib/usage-limits";
+import { formatRelativeTime } from "../../lib/usage-format";
+import { cn } from "../../lib/utils";
+import { AgentAvatar } from "../AgentAvatar";
+import { formatPlanName } from "../settings/AgentAccountsSection";
+import { usedTone } from "./UsageLimits";
+
+/** The agents whose plan usage AO Cloud reads, in the local Limits view's order. */
+const CLOUD_LIMIT_AGENTS = ["codex", "claude-code"] as const;
+
+/**
+ * A reading older than this may no longer match the plan: Claude's arrives only
+ * with the account's own Cloud sessions, and the same login can be used elsewhere.
+ */
+export const CLOUD_LIMITS_STALE_AFTER_MS = 60 * 60_000;
+
+/**
+ * The signed-in user's AO Cloud subscription accounts and their plan usage, as
+ * the Limits view shows this computer's logins: one row per limit window with
+ * how much is used and when it resets. Without such accounts it says how to add one.
+ */
+export function CloudUsageLimits({ accounts, limits, now, className }: {
+	accounts: readonly CloudCpAgentAccount[];
+	limits: readonly CloudCpAgentAccountLimits[];
+	now: Date;
+	className?: string;
+}) {
+	const { t, i18n } = useTranslation();
+	const readings = useMemo(() => new Map(limits.map((reading) => [reading.accountId, reading])), [limits]);
+	const groups = useMemo(
+		() => CLOUD_LIMIT_AGENTS
+			.map((agent) => ({ agent, accounts: accounts.filter((account) => account.agent === agent && isCloudSubscriptionAccount(account)) }))
+			.filter((group) => group.accounts.length > 0),
+		[accounts],
+	);
+	// Only subscription logins have plan limits: API keys don't.
+	if (groups.length === 0) {
+		return (
+			<div className={cn("flex flex-col items-center gap-1 py-16 text-center", className)} data-usage-cloud-limits="">
+				<p className="text-control font-medium text-foreground">{t("usage.cloudLimits.empty.title")}</p>
+				<p className="max-w-sm text-xs text-muted-foreground">{t("usage.cloudLimits.empty.body")}</p>
+			</div>
+		);
+	}
+
+	return (
+		<section aria-labelledby="usage-cloud-limits" className={cn("flex flex-col gap-6", className)} data-usage-cloud-limits="">
+			<h2 id="usage-cloud-limits" className="text-control font-medium text-foreground">{t("usage.cloudLimits.title")}</h2>
+			{groups.map((group) => {
+				const checkedAt = latest(group.accounts.map((account) => readings.get(account.id)?.observedAt));
+				return (
+					<section key={group.agent} aria-labelledby={`usage-cloud-limits-${group.agent}`} className="flex flex-col gap-4">
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+							<h3 id={`usage-cloud-limits-${group.agent}`} className="inline-flex items-center gap-2 text-control font-medium text-foreground">
+								<AgentAvatar provider={group.agent} decorative className="size-4" />
+								{agentLabel(group.agent)}
+							</h3>
+							<span className="text-xs text-muted-foreground">{t("usage.limits.accounts", { count: group.accounts.length })}</span>
+							{checkedAt ? (
+								<span className="ms-auto text-xs text-muted-foreground">{t("usage.limits.checked", { value: formatRelativeTime(checkedAt, now, i18n.language) })}</span>
+							) : null}
+						</div>
+						<div className="grid grid-cols-[minmax(7rem,auto)_5.5rem_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-3">
+							{group.accounts.map((account, index) => (
+								<CloudAccountLimitRows key={account.id} account={account} reading={readings.get(account.id)} first={index === 0} now={now} />
+							))}
+						</div>
+					</section>
+				);
+			})}
+		</section>
+	);
+}
+
+function CloudAccountLimitRows({ account, reading, first, now }: {
+	account: CloudCpAgentAccount;
+	reading: CloudCpAgentAccountLimits | undefined;
+	first: boolean;
+	now: Date;
+}) {
+	const { t, i18n } = useTranslation();
+	const windows = reading?.windows ?? [];
+	const plan = formatPlanName(account.plan);
+	const signedOut = account.validationState === "invalid";
+	const observedAt = reading?.observedAt;
+	const stale = observedAt !== undefined && now.getTime() - new Date(observedAt).getTime() > CLOUD_LIMITS_STALE_AFTER_MS;
+	const meta = [
+		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
+		account.isDefault ? t("settings.agentAccounts.default") : null,
+		observedAt && !signedOut ? t("usage.limits.checked", { value: formatRelativeTime(observedAt, now, i18n.language) }) : null,
+		stale && !signedOut ? t("usage.cloudLimits.stale") : null,
+	].filter(Boolean).join(" · ");
+	const limited = limitedUntil(reading, now);
+	let issue: string | null = null;
+	if (signedOut) {
+		issue = observedAt && windows.length > 0
+			? `${t("usage.limits.signedOut")} · ${t("usage.limits.staleFrom", { value: formatRelativeTime(observedAt, now, i18n.language) })}`
+			: t("usage.limits.signedOut");
+	} else if (limited) {
+		const until = limited === true ? null : formatResetTime(limited, now, i18n.language);
+		issue = until ? t("usage.cloudLimits.limitReachedUntil", { value: until }) : t("usage.cloudLimits.limitReached");
+	}
+	return (
+		<>
+			<div className={cn("col-span-full flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5", !first && "mt-4")} data-usage-cloud-account={account.id}>
+				<span className="truncate text-control font-medium text-foreground">{cloudAgentAccountName(account, t)}</span>
+				{meta ? <span className={cn("text-xs", stale && !signedOut ? "text-warning" : "text-muted-foreground")}>{meta}</span> : null}
+				{issue ? (
+					<span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+						<TriangleAlert aria-hidden="true" className="size-icon-sm self-center text-warning" />
+						{issue}
+					</span>
+				) : null}
+			</div>
+			{windows.map((window) => <CloudLimitWindowRow key={window.id} window={window} harness={account.agent} now={now} />)}
+			{!reading && !signedOut ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.cloudLimits.noReading")}</p> : null}
+			{reading && windows.length === 0 && !issue ? <p className="col-span-full text-xs text-muted-foreground">{t("usage.limits.noWindows")}</p> : null}
+		</>
+	);
+}
+
+function CloudLimitWindowRow({ window, harness, now }: { window: CloudCpAgentAccountLimitWindow; harness: string; now: Date }) {
+	const { t, i18n } = useTranslation();
+	const resetAt = window.resetsAt ? new Date(window.resetsAt) : null;
+	// A window that has reset since the reading starts again from nothing.
+	const hasReset = resetAt !== null && resetAt.getTime() <= now.getTime();
+	const used = hasReset ? 0 : Math.round(usedPercent(window.usedPercent));
+	const tone = usedTone(used);
+	const label = cloudWindowLabel(window, t);
+	const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(used / 100);
+	const resets = formatResetTime(window.resetsAt, now, i18n.language);
+	const resetTitle = resetAt && !hasReset
+		? new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "short" }).format(resetAt)
+		: undefined;
+	return (
+		<>
+			<span className="truncate text-control text-foreground">{label}</span>
+			<span className="text-end">
+				<span className="text-heading-sm tabular-nums text-foreground">{percent}</span>
+				<span className="ms-1 text-xs text-muted-foreground">{t("usage.limits.used")}</span>
+			</span>
+			<div
+				role="progressbar"
+				aria-label={t("usage.limits.barLabel", { window: label, value: percent })}
+				aria-valuemin={0}
+				aria-valuemax={100}
+				aria-valuenow={used}
+				className="relative h-2.5 min-w-0 overflow-hidden rounded-full bg-muted"
+			>
+				<div className={cn("h-full rounded-full", tone)} style={{ width: `${used}%`, backgroundColor: tone ? undefined : agentTone(harness) }} />
+			</div>
+			<span className="whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground" title={resetTitle}>
+				{hasReset ? t("usage.cloudLimits.resetSince") : resets ? t("usage.cloudLimits.resets", { value: resets }) : ""}
+			</span>
+		</>
+	);
+}
+
+/** The plan's usual windows by their length, so they read the same in every language; any other keeps the label the control plane sent. */
+export function cloudWindowLabel(window: Pick<CloudCpAgentAccountLimitWindow, "label" | "durationMinutes">, t: TFunction): string {
+	if (window.durationMinutes === 300) return t("usage.cloudLimits.window.fiveHour");
+	if (window.durationMinutes === 7 * 24 * 60) return t("usage.cloudLimits.window.weekly");
+	return window.label;
+}
+
+/** When a refused account can run again: its time, true when refused with no time given, or null once it may run. */
+function limitedUntil(reading: CloudCpAgentAccountLimits | undefined, now: Date): string | true | null {
+	if (reading?.status !== "rejected") return null;
+	if (!reading.limitedUntil) return true;
+	return new Date(reading.limitedUntil).getTime() > now.getTime() ? reading.limitedUntil : null;
+}
+
+function latest(values: ReadonlyArray<string | undefined>): string | null {
+	let best: string | null = null;
+	for (const value of values) {
+		if (value && (best === null || new Date(value).getTime() > new Date(best).getTime())) best = value;
+	}
+	return best;
+}

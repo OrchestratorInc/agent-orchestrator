@@ -61,8 +61,25 @@ export const UI_CONTROLS = [
 	"inspector.tab_subagents",
 	"inspector.tab_background_tasks",
 	"inspector.tab_pr",
+	// Inspector contents
+	"inspector.pr_link",
+	"inspector.comment_send_to_agent",
+	"inspector.comment_resolve",
+	"inspector.comment_view_in_file",
+	"inspector.review_send_to_agent",
+	"inspector.review_rerequest",
+	"inspector.review_open_in_browser",
 	// Board
 	"board.card",
+	"board.pr_link",
+	"board.pr_comments",
+	"board.issue_link",
+	"board.artifact_link",
+	"board.artifact_list_toggle",
+	"board.open_artifacts",
+	// New task and artifacts
+	"task.start",
+	"artifacts.open",
 	// Toasts and banners
 	"toast.action",
 	"toast.dismiss",
@@ -299,7 +316,36 @@ export const USAGE_SUMMARY_COUNTERS = [
 	"error_shown_count",
 	"error_toast_count",
 	"retry_click_count",
+	// Browser panel: what people and agents do inside it. Counts only, never
+	// an address.
+	"browser_user_navigation_addressbar_count",
+	"browser_user_navigation_link_count",
+	"browser_agent_navigation_count",
+	"browser_user_tab_new_count",
+	"browser_device_preset_change_count",
+	"browser_devtools_open_count",
 ] as const;
+
+/** Browser panel actions the usage summary counts. */
+export const BROWSER_USAGE_KINDS = [
+	"addressbar_navigation",
+	"link_navigation",
+	"agent_navigation",
+	"tab_new",
+	"device_preset_change",
+	"devtools_open",
+] as const;
+
+export type BrowserUsageKind = (typeof BROWSER_USAGE_KINDS)[number];
+
+export const BROWSER_USAGE_COUNTERS: Record<BrowserUsageKind, DirectCounter> = {
+	addressbar_navigation: "browser_user_navigation_addressbar_count",
+	link_navigation: "browser_user_navigation_link_count",
+	agent_navigation: "browser_agent_navigation_count",
+	tab_new: "browser_user_tab_new_count",
+	device_preset_change: "browser_device_preset_change_count",
+	devtools_open: "browser_devtools_open_count",
+};
 
 export type UsageSummaryCounter = (typeof USAGE_SUMMARY_COUNTERS)[number];
 

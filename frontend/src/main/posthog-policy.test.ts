@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { DEFAULT_POSTHOG_PROJECT_KEY } from "../shared/posthog-config";
 import { desktopPostHogEnabled } from "./posthog-policy";

@@ -454,6 +454,7 @@ var remotePayloadAllowlist = map[string]map[string]struct{}{
 	},
 	"ao.sessions.spawned": {
 		"created_by":        {},
+		"requested_output":  {},
 		"duration_ms":       {},
 		"spawn_duration_ms": {},
 		"first_for_install": {},
