@@ -7,7 +7,8 @@ import { defineConfig } from "vitest/config";
 import type { Plugin } from "vite";
 import { fileURLToPath, URL } from "node:url";
 import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
-import react from "@vitejs/plugin-react";
+import babel from "@rolldown/plugin-babel";
+import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./src/shared/artifact-snapshot";
 import { DEFAULT_POSTHOG_HOST } from "./src/shared/posthog-config";
@@ -264,6 +265,9 @@ const stripGithubMarkdownHas: Plugin = {
 	},
 };
 
+// AO_REACT_COMPILER=0 disables the React 19 compiler for bisecting.
+const REACT_COMPILER_ENABLED = process.env.AO_REACT_COMPILER !== "0";
+
 const sentry = sentrySourceMaps();
 const devApi = devApiProxy();
 
@@ -328,6 +332,13 @@ export default defineConfig({
 		productUiReactBoundary,
 		stripGithubMarkdownHas,
 		react(),
+		...(REACT_COMPILER_ENABLED
+			? [
+					babel({
+						presets: [reactCompilerPreset({ target: "19" })],
+					}),
+				]
+			: []),
 		tailwindcss(),
 		injectCspMeta,
 		...devApi.plugins,
