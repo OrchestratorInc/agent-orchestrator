@@ -69,6 +69,35 @@ export function onboardingFailureCause(cause: unknown): OnboardingFailureCause |
 }
 
 /**
+ * How the daemon ran an install (InstallJob.method): the package manager or
+ * installer it chose. System targets (gh, git, tmux) report `homebrew` on
+ * macOS and none on Windows, where theirs is always winget.
+ */
+export const ONBOARDING_INSTALL_METHODS = [
+	"homebrew",
+	"npm",
+	"pnpm",
+	"yarn",
+	"bun",
+	"winget",
+	"uv",
+	"pipx",
+	"official-installer",
+	"download",
+	"manual",
+	"other",
+] as const;
+export type OnboardingInstallMethod = (typeof ONBOARDING_INSTALL_METHODS)[number];
+
+const METHODS: ReadonlySet<string> = new Set(ONBOARDING_INSTALL_METHODS);
+
+/** A listed install method, `other` for any other text (a newer daemon's), or none. */
+export function onboardingInstallMethod(method: unknown): OnboardingInstallMethod | undefined {
+	if (typeof method !== "string" || method === "") return undefined;
+	return METHODS.has(method) ? method as OnboardingInstallMethod : "other";
+}
+
+/**
  * Failures that create a Sentry issue: something broke. A login the person
  * did not finish (`not_signed_in`), a platform without an installer
  * (`unsupported`) and an agent that signs in outside AO (`documentation`) are

@@ -2,11 +2,11 @@ package sessionmanager
 
 import (
 	"archive/tar"
-	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -48,7 +48,7 @@ func packTransfer(dir string) (*domain.SessionTransferArchive, bool, error) {
 			break
 		}
 		if names[len(names)-1] != transferConversationName {
-			return nil, false, fmt.Errorf("%w: %d MB", ErrTransferTooLarge, size>>20)
+			return nil, false, errors.Errorf("%w: %d MB", ErrTransferTooLarge, size>>20)
 		}
 		names = names[:len(names)-1]
 		if len(names) == 0 {
@@ -121,10 +121,10 @@ func unpackTransfer(archive, dir string) error {
 			return nil
 		}
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrTransferArchive, err)
+			return errors.Errorf("%w: %w", ErrTransferArchive, err)
 		}
 		if (hdr.Name != transferBundleName && hdr.Name != transferConversationName) || seen[hdr.Name] || hdr.Typeflag != tar.TypeReg || hdr.Size > MaxTransferArchiveBytes {
-			return fmt.Errorf("%w: unexpected entry %q", ErrTransferArchive, hdr.Name)
+			return errors.Errorf("%w: unexpected entry %q", ErrTransferArchive, hdr.Name)
 		}
 		seen[hdr.Name] = true
 		out, err := os.OpenFile(filepath.Join(dir, hdr.Name), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) //nolint:gosec // hdr.Name is one of the two names checked above

@@ -1066,6 +1066,8 @@ func TestWorkspaceIntegrationAutoUsesRequestedRemoteBranchWithoutRemoteHead(t *t
 	branch := "feature/resume"
 	sha := gitOutput(t, git, repo, "rev-parse", "HEAD")
 	runGit(t, git, repo, "update-ref", "refs/remotes/origin/"+branch, sha)
+	runGit(t, git, repo, "update-ref", "refs/remotes/origin/release", sha)
+	runGit(t, git, repo, "update-ref", "-d", "refs/remotes/origin/main")
 	runGit(t, git, repo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
 	origin := gitOutput(t, git, repo, "remote", "get-url", "origin")
 	runGit(t, git, origin, "update-ref", "--no-deref", "HEAD", sha)

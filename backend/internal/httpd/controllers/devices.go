@@ -3,7 +3,6 @@ package controllers
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httputil"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/devices"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -22,18 +22,39 @@ import (
 // DeviceService is the device surface the controller drives.
 type DeviceService interface {
 	Status(ctx context.Context) devices.Status
+	// Support is Status without platforms or devices, answered without
+	// listing anything.
+	Support(ctx context.Context) devices.Status
 	SetAvailable(available bool)
 	Setup(ctx context.Context) (devices.Status, error)
 	Open(ctx context.Context, id domain.SessionID, req devices.OpenRequest) (devices.Lease, error)
-	Lease(id domain.SessionID) (devices.Lease, bool)
-	LiveLease(ctx context.Context, id domain.SessionID) (devices.Lease, bool)
-	Close(ctx context.Context, id domain.SessionID, shutdown bool) error
-	Install(ctx context.Context, id domain.SessionID, artifactPath string) (devices.Lease, error)
-	Launch(ctx context.Context, id domain.SessionID, appID string) (devices.Lease, error)
-	Screenshot(ctx context.Context, id domain.SessionID) ([]byte, error)
-	PressButton(ctx context.Context, id domain.SessionID, button string) error
-	SetQuality(ctx context.Context, id domain.SessionID, quality ports.DeviceStreamQuality) error
-	HubTarget(ctx context.Context, id domain.SessionID) (ports.DeviceHubEndpoint, devices.Lease, context.Context, error)
+	// A session holds at most one device per platform. An empty platform means
+	// the session's only device; with two, actions an agent takes (install,
+	// launch, screenshot, close) refuse, and viewer calls get the most
+	// recently opened.
+	Lease(id domain.SessionID, platform ports.DevicePlatform) (devices.Lease, bool)
+	LiveLeases(ctx context.Context, id domain.SessionID) []devices.Lease
+	Close(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, shutdown bool) error
+	Install(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, artifactPath string) (devices.Lease, error)
+	Launch(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, appID string) (devices.Lease, error)
+	Screenshot(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform) ([]byte, error)
+	PressButton(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, button string) error
+	SetQuality(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform, quality ports.DeviceStreamQuality) error
+	HubTarget(ctx context.Context, id domain.SessionID, platform ports.DevicePlatform) (ports.DeviceHubEndpoint, devices.Lease, context.Context, error)
+	// Watch records a viewer on the session's device of platform until the
+	// returned func runs, so a device someone watches is never put to sleep.
+	Watch(id domain.SessionID, platform ports.DevicePlatform) func()
+}
+
+// devicePlatform reads an optional platform, writing a 400 when it is neither
+// ios nor android.
+func devicePlatform(w http.ResponseWriter, r *http.Request, raw string) (ports.DevicePlatform, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw != "" && raw != string(ports.DevicePlatformIOS) && raw != string(ports.DevicePlatformAndroid) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "PLATFORM_INVALID", "platform must be ios or android", nil)
+		return "", false
+	}
+	return ports.DevicePlatform(raw), true
 }
 
 // DeviceSessionReader reads the session a device route names.
@@ -68,6 +89,10 @@ func (c *DevicesController) Register(r chi.Router) {
 func (c *DevicesController) status(w http.ResponseWriter, r *http.Request) {
 	if c.Svc == nil {
 		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/devices")
+		return
+	}
+	if r.URL.Query().Get("summary") == "true" {
+		envelope.WriteJSON(w, http.StatusOK, deviceStatusView(c.Svc.Support(r.Context())))
 		return
 	}
 	envelope.WriteJSON(w, http.StatusOK, deviceStatusView(c.Svc.Status(r.Context())))
@@ -143,10 +168,23 @@ func (c *DevicesController) get(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	platform, ok := devicePlatform(w, r, r.URL.Query().Get("platform"))
+	if !ok {
+		return
+	}
 	resp := SessionDeviceResponse{}
-	if lease, has := c.Svc.LiveLease(r.Context(), id); has {
-		view := deviceLeaseView(lease)
-		resp.Lease = &view
+	held := c.Svc.LiveLeases(r.Context(), id)
+	pick := -1
+	for i, lease := range held {
+		resp.Leases = append(resp.Leases, deviceLeaseView(lease))
+		// Oldest first: with no platform named the last one, the most recently
+		// opened, is the lease (what a viewer from before two devices shows).
+		if platform == "" || lease.Device.Platform == platform {
+			pick = i
+		}
+	}
+	if pick >= 0 {
+		resp.Lease = &resp.Leases[pick]
 	}
 	envelope.WriteJSON(w, http.StatusOK, resp)
 }
@@ -164,11 +202,11 @@ func (c *DevicesController) open(w http.ResponseWriter, r *http.Request) {
 	if !decodeOptionalJSON(w, r, &in) {
 		return
 	}
-	if in.Platform != "" && in.Platform != string(ports.DevicePlatformIOS) && in.Platform != string(ports.DevicePlatformAndroid) {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "PLATFORM_INVALID", "platform must be ios or android", nil)
+	platform, ok := devicePlatform(w, r, in.Platform)
+	if !ok {
 		return
 	}
-	lease, err := c.Svc.Open(r.Context(), id, devices.OpenRequest{Platform: ports.DevicePlatform(in.Platform), DeviceID: strings.TrimSpace(in.DeviceID)})
+	lease, err := c.Svc.Open(deviceUse(r), id, devices.OpenRequest{Platform: platform, DeviceID: strings.TrimSpace(in.DeviceID)})
 	writeLease(w, r, lease, err)
 }
 
@@ -186,7 +224,11 @@ func (c *DevicesController) install(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	lease, err := c.Svc.Install(r.Context(), id, in.Path)
+	platform, ok := devicePlatform(w, r, in.Platform)
+	if !ok {
+		return
+	}
+	lease, err := c.Svc.Install(r.Context(), id, platform, in.Path)
 	writeLease(w, r, lease, err)
 }
 
@@ -204,7 +246,11 @@ func (c *DevicesController) launch(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	lease, err := c.Svc.Launch(r.Context(), id, in.AppID)
+	platform, ok := devicePlatform(w, r, in.Platform)
+	if !ok {
+		return
+	}
+	lease, err := c.Svc.Launch(r.Context(), id, platform, in.AppID)
 	writeLease(w, r, lease, err)
 }
 
@@ -221,7 +267,11 @@ func (c *DevicesController) closeDevice(w http.ResponseWriter, r *http.Request) 
 	if !decodeOptionalJSON(w, r, &in) {
 		return
 	}
-	if err := c.Svc.Close(r.Context(), id, in.Shutdown); err != nil {
+	platform, ok := devicePlatform(w, r, in.Platform)
+	if !ok {
+		return
+	}
+	if err := c.Svc.Close(deviceUse(r), id, platform, in.Shutdown); err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
@@ -242,11 +292,15 @@ func (c *DevicesController) pressButton(w http.ResponseWriter, r *http.Request) 
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if err := c.Svc.PressButton(r.Context(), id, in.Button); err != nil {
+	platform, ok := devicePlatform(w, r, in.Platform)
+	if !ok {
+		return
+	}
+	if err := c.Svc.PressButton(r.Context(), id, platform, in.Button); err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	lease, _ := c.Svc.Lease(id)
+	lease, _ := c.Svc.Lease(id, platform)
 	writeLease(w, r, lease, nil)
 }
 
@@ -264,11 +318,15 @@ func (c *DevicesController) setQuality(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
 		return
 	}
-	if err := c.Svc.SetQuality(r.Context(), id, ports.DeviceStreamQuality(in.Quality)); err != nil {
+	platform, ok := devicePlatform(w, r, in.Platform)
+	if !ok {
+		return
+	}
+	if err := c.Svc.SetQuality(r.Context(), id, platform, ports.DeviceStreamQuality(in.Quality)); err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	lease, _ := c.Svc.Lease(id)
+	lease, _ := c.Svc.Lease(id, platform)
 	writeLease(w, r, lease, nil)
 }
 
@@ -281,7 +339,11 @@ func (c *DevicesController) screenshot(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	png, err := c.Svc.Screenshot(r.Context(), id)
+	platform, ok := devicePlatform(w, r, r.URL.Query().Get("platform"))
+	if !ok {
+		return
+	}
+	png, err := c.Svc.Screenshot(deviceUse(r), id, platform)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -291,6 +353,17 @@ func (c *DevicesController) screenshot(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(png) //nolint:gosec // G705: device pixels served as image/png with nosniff, never as a document
 
+}
+
+// deviceUse is the request's context, marked as a person looking at the
+// device unless an agent sent it: the Device tab and the phone opening a
+// device or fetching its frames do not hold it against another device someone
+// opens next, an agent's calls do (devices.AsViewer).
+func deviceUse(r *http.Request) context.Context {
+	if fromAgent(r) {
+		return r.Context()
+	}
+	return devices.AsViewer(r.Context())
 }
 
 // hub streams the leased device from the provider's hub. Only the stream,
@@ -305,7 +378,11 @@ func (c *DevicesController) hub(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	endpoint, lease, leaseCtx, err := c.Svc.HubTarget(r.Context(), id)
+	platform, ok := devicePlatform(w, r, r.URL.Query().Get("platform"))
+	if !ok {
+		return
+	}
+	endpoint, lease, leaseCtx, err := c.Svc.HubTarget(r.Context(), id, platform)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -322,6 +399,7 @@ func (c *DevicesController) hub(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusNotFound, "not_found", "DEVICE_HUB_NOT_FOUND", "Not a device stream route", nil)
 		return
 	}
+	defer c.Svc.Watch(id, lease.Device.Platform)()
 	target, err := url.Parse(endpoint.Origin)
 	if err != nil {
 		envelope.WriteError(w, r, err)
@@ -339,10 +417,11 @@ func (c *DevicesController) hub(w http.ResponseWriter, r *http.Request) {
 			req.Out.Host = target.Host
 			req.Out.URL.Path = "/" + tail
 			req.Out.URL.RawPath = ""
-			// repeat and pace are for this proxy, not the hub.
+			// repeat, pace and platform are for this proxy, not the hub.
 			forwarded := req.In.URL.Query()
 			forwarded.Del("repeat")
 			forwarded.Del("pace")
+			forwarded.Del("platform")
 			req.Out.URL.RawQuery = forwarded.Encode()
 			for _, name := range []string{"Authorization", "Proxy-Authorization", "Cookie", "Origin", browserCapabilityHeader} {
 				req.Out.Header.Del(name)
@@ -424,5 +503,7 @@ func deviceLeaseView(l devices.Lease) DeviceLease {
 		Reason:      l.Reason,
 		AgentDevice: DeviceAgentControl{Command: l.AgentControl.Command, Args: append([]string{}, l.AgentControl.Args...)},
 		OpenedAt:    l.OpenedAt,
+		Suspended:   l.Suspended,
+		Starting:    l.Starting,
 	}
 }

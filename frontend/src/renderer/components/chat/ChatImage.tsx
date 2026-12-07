@@ -160,7 +160,7 @@ export function ChatImage({ src, alt, inline, onError: onLoadError }: {
 					onClick={() => setOpen(true)}
 					aria-label={label ? t("chat.image.open", { name: label }) : t("chat.image.openUnnamed")}
 					className={cn(
-						"max-w-full cursor-zoom-in overflow-hidden rounded-md transition-opacity duration-150 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+						"max-w-full cursor-zoom-in overflow-hidden rounded-md transition-opacity duration-normal hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
 						// A tile's edge is on the image, so its border counts inside the 64px.
 						!inAttachmentRow && "border border-border bg-background",
 						inline

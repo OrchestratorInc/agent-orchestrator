@@ -7,6 +7,7 @@ import {
 } from "react";
 import type { ExternalLinkComponent } from "./external-link";
 import {
+	CircleDotIcon,
 	GitBranchIcon,
 	GitPullRequestIcon,
 	LoaderCircleIcon,
@@ -71,7 +72,7 @@ export type BoardSessionPresentation = {
 	/** Paint the plain card surface instead of the status's own tint, such as the terminated red. */
 	plainSurface?: boolean;
 	title: string;
-	trackerIssueId?: string;
+	trackerIssue?: BoardTrackerIssue;
 	updatedAt: string;
 	lastUserMessageAt?: string;
 };
@@ -108,6 +109,14 @@ export type BoardPullRequestPresentation = {
 	reviewers?: BoardReviewerPresentation[];
 	state: BoardPullRequestState;
 	url: string;
+};
+
+export type BoardTrackerIssue = {
+	number: number;
+	repo: string;
+	url: string;
+	/** Stamped by tracker intake, rather than typed at spawn. */
+	intake?: boolean;
 };
 
 export type BoardPullRequestProgress = Record<BoardPullRequestState, number> & {
@@ -240,6 +249,8 @@ export type SessionCardViewProps = {
 	labels: {
 		formatTime: (timestamp: string) => string;
 		intakeIssue: (id: string) => string;
+		/** The label of an issue typed at spawn; falls back to intakeIssue. */
+		issue?: (id: string) => string;
 		pr: BoardPullRequestLabels;
 		updatedAt: (timestamp: string) => string;
 	};
@@ -398,6 +409,19 @@ export function SessionCardView({
 			labels={labels.pr}
 		/>
 	));
+	const ExternalLink = externalLink;
+	const issueLink = session.trackerIssue ? (
+		<ExternalLink
+			ariaLabel={(session.trackerIssue.intake ? labels.intakeIssue : (labels.issue ?? labels.intakeIssue))(`${session.trackerIssue.repo}#${session.trackerIssue.number}`)}
+			className="inline-flex min-w-0 max-w-full items-center gap-x-2 self-start py-0.5 hover:underline"
+			href={session.trackerIssue.url}
+			stopPropagation
+			telemetryId="board.issue_link"
+		>
+			<CircleDotIcon className="size-icon-sm shrink-0" />
+			<span className="truncate text-xs font-medium text-foreground">#{session.trackerIssue.number}</span>
+		</ExternalLink>
+	) : null;
 	const prOverflowToggle = hasOverflowPrs ? (
 		<button
 			aria-expanded={prsExpanded}
@@ -434,7 +458,7 @@ export function SessionCardView({
 					: listSelection
 						? // The list draws the one selection; it switches instantly.
 							"group relative w-full rounded-lg border border-border text-left"
-						: "group relative w-full rounded-lg border border-border text-left transition-[background-color,box-shadow,transform] duration-[120ms] ease-out",
+						: "group relative w-full rounded-lg border border-border text-left transition-[background-color,box-shadow,transform] duration-fast ease-out",
 				!still && ((session.plainSurface ? undefined : badge.cardClassName) ?? "border-border bg-surface"),
 				interactive &&
 					(listSelection
@@ -484,6 +508,7 @@ export function SessionCardView({
 					// Every compact card has the same shape: branch and time on one
 					// line, then the PRs on their own.
 					<div className="mt-1 flex min-w-0 flex-col gap-1 text-2xs text-muted-foreground" data-testid="session-card-meta">
+						{issueLink}
 						<div className="flex min-h-5 min-w-0 items-center gap-2">
 							<div className="flex min-w-0 flex-1 items-center gap-1.5 font-sans">{branchRow}</div>
 							{/* A long status truncates rather than squeezing out the branch;
@@ -515,9 +540,10 @@ export function SessionCardView({
 					</div>
 				) : null}
 			</div>
-			{!compact && prs.length > 0 && (
+			{!compact && (issueLink || prs.length > 0) && (
 				<div className={cn("flex min-w-0 flex-col gap-1.5 pb-1", still ? "px-3" : "px-3.5")}>
 					<div className="flex min-w-0 flex-col gap-y-1 font-sans text-2xs text-muted-foreground">
+						{issueLink}
 						{prGroups}
 						{prOverflowToggle}
 					</div>
@@ -636,6 +662,7 @@ function BoardPullRequestGroup({
 							)}
 							href={pr.url}
 							stopPropagation
+							telemetryId="board.pr_link"
 						>
 			<PullRequestLifecycleIcon state={group.state} />
 			<span className="sr-only">{labels.short}</span>
@@ -661,7 +688,9 @@ function BoardPullRequestGroup({
 								ariaLabel={`${pr.commentCount} comments on PR #${pr.number}`}
 								className={cn("ml-auto inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground", linkClassName)}
 								href={pr.url}
+								section="comments"
 								stopPropagation
+								telemetryId="board.pr_comments"
 							>
 								<MessageSquareIcon aria-hidden="true" className="size-icon-2xs" />
 								{pr.commentCount}

@@ -4,8 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Platform, StyleSheet, View } from "react-native";
 import { backOr } from "../../../../lib/backNavigation";
 import { saveEnvironmentMachine } from "../../../../lib/environmentActions";
-import { activeHost, findHost, type Host } from "../../../../lib/hosts";
+import { activeHost, findHost, followHostId, loadHosts, type Host } from "../../../../lib/hosts";
 import { MachineEditorForm } from "../../../../lib/MachineEditorForm";
+import { hostIdFromMachineRoute, machineRouteId } from "../../../../lib/machineRoute";
 import { Spinner } from "../../../../lib/Spinner";
 import { useApp } from "../../../../lib/store";
 import { useTheme } from "../../../../lib/ThemeProvider";
@@ -17,16 +18,24 @@ export { RouteErrorBoundary as ErrorBoundary } from "../../../../lib/RouteErrorB
 
 /** Edits a paired machine's name, icon, and the route the phone reaches it by. */
 export default function MachineEditScreen() {
-	const { id } = useLocalSearchParams<{ id: string }>();
+	const { id: segment, key } = useLocalSearchParams<{ id: string; key?: string }>();
+	// A machine with no id yet is addressed by a stand-in (lib/machineRoute).
+	const id = hostIdFromMachineRoute(segment);
 	const t = useTheme();
 	const [machine, setMachine] = useState<{ host: Host; isDefault: boolean } | null | undefined>(undefined);
 	useEffect(() => {
 		let current = true;
-		void Promise.all([findHost(id), activeHost()])
+		if (id === null) { setMachine(null); return; }
+		// Opened by its key, a machine with no id is found at the id it may have
+		// adopted since.
+		const found = id === "" && key
+			? loadHosts().then((saved) => saved.find((host) => host.id === followHostId({ id, unidentifiedKey: key }, saved)) ?? null)
+			: findHost(id);
+		void Promise.all([found, activeHost()])
 			.then(([host, selected]) => { if (current) setMachine(host ? { host, isDefault: selected?.id === host.id } : null); })
 			.catch(() => { if (current) setMachine(null); });
 		return () => { current = false; };
-	}, [id]);
+	}, [id, key]);
 
 	return (
 		<View style={[styles.screen, { backgroundColor: t.bgBase }]}>
@@ -110,7 +119,7 @@ function MachineEditor({ host, isDefault }: { host: Host; isDefault: boolean }) 
 		]);
 	});
 	// Leave once the save has landed.
-	useEffect(() => { if (saved) backOr(router, `/settings/machine/${host.id}`); }, [host.id, router, saved]);
+	useEffect(() => { if (saved) backOr(router, `/settings/machine/${machineRouteId(host.id)}`); }, [host.id, router, saved]);
 
 	return (
 		<>

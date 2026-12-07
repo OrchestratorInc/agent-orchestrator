@@ -45,13 +45,13 @@ test("downloaded update keeps the full version readable and actions aligned", as
 
 	await expect(page.getByTestId("update-status-line")).toContainText("Downloaded. Restart to finish updating.");
 
-	// The heading carries the base version; the full nightly stamp sits on its
-	// own monospace line. As one heading it wrapped mid-token and swallowed the
+	// The label carries the base version; the full nightly stamp is its tooltip
+	// and accessible name. As one heading it wrapped mid-token and swallowed the
 	// row, and the primary action grew across it.
 	const version = page.getByTestId("app-version");
 	await expect(version).toHaveText("v0.12.7");
 	await expect(version).toHaveAttribute("aria-label", "Current version - v0.12.7-nightly.202608240525");
-	await expect(page.getByText("0.12.7-nightly.202608240525", { exact: true })).toBeVisible();
+	await expect(version).toHaveAttribute("title", "0.12.7-nightly.202608240525");
 
 	await expect(page.getByRole("button", { name: "Restart & install", exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Check for updates" })).toBeVisible();
@@ -109,7 +109,7 @@ test("@P0 live update flow stays synchronized without reopening Settings", async
 });
 
 for (const width of [1400, 900]) {
-	test(`@P0 download progress track spans the text column at ${width}px`, async ({ page }) => {
+	test(`@P0 download progress fills the Updating button without reflowing the row at ${width}px`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 800 });
 		await installFakeBridge(page, {
 			version: "0.14.10-nightly.202611042028",
@@ -122,24 +122,26 @@ for (const width of [1400, 900]) {
 		const progress = page.getByRole("progressbar", { name: "Download progress" });
 		const statusLine = page.getByTestId("update-status-line");
 		const action = page.getByRole("button", { name: /^Updating…/ });
-		const widths: number[] = [];
+		const fill = action.getByTestId("update-progress-fill");
+		const fills: number[] = [];
+		const buttons: { width: number; height: number }[] = [];
+		const lines: number[] = [];
 		for (const percent of [0, 10, 57, 100]) {
 			await page.evaluate((value) => {
 				window.__aoFakeUpdates!.setStatus({ state: "downloading", version: "0.14.10-nightly.202611052338", percent: value, transferred: value * 1_000_000, total: 100_000_000 });
 			}, percent);
 			await expect(progress).toHaveAttribute("value", String(percent));
-			const bar = (await progress.boundingBox())!;
-			const line = (await statusLine.boundingBox())!;
+			await expect(fill).toHaveAttribute("style", new RegExp(`width: ${percent}%`));
 			const button = (await action.boundingBox())!;
-			// Starts at the text column and runs up to the actions, not just under
-			// the longest text line (the old track stopped under "Built …").
-			expect(Math.abs(bar.x - line.x)).toBeLessThan(1);
-			expect(button.x - (bar.x + bar.width)).toBeGreaterThanOrEqual(0);
-			expect(button.x - (bar.x + bar.width)).toBeLessThan(48);
-			widths.push(bar.width);
+			fills.push((await fill.evaluate((element) => element.getBoundingClientRect().width)));
+			buttons.push({ width: button.width, height: button.height });
+			lines.push((await statusLine.boundingBox())!.height);
 		}
-		// The track never depends on progress; only the fill does.
-		expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(1);
+		// Only the fill moves: the button and the status row keep their size.
+		for (let index = 1; index < fills.length; index += 1) expect(fills[index]).toBeGreaterThanOrEqual(fills[index - 1]!);
+		expect(Math.max(...buttons.map((box) => box.width)) - Math.min(...buttons.map((box) => box.width))).toBeLessThan(1);
+		expect(Math.max(...buttons.map((box) => box.height)) - Math.min(...buttons.map((box) => box.height))).toBeLessThan(1);
+		expect(Math.max(...lines) - Math.min(...lines)).toBeLessThan(1);
 	});
 }
 

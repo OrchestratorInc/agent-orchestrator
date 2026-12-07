@@ -24,6 +24,7 @@ const {
 	navigateMock,
 	notificationShowMock,
 	postMock,
+	getMock,
 	patchMock,
 	workspaceQueryMock,
 	cloudProjectsMock,
@@ -51,6 +52,7 @@ const {
 		navigateMock: vi.fn(),
 		notificationShowMock: vi.fn(),
 		postMock: vi.fn(),
+		getMock: vi.fn(),
 		patchMock: vi.fn(),
 		workspaceQueryMock: vi.fn(),
 		cloudProjectsMock: vi.fn((): { id: string; config?: object }[] | undefined => undefined),
@@ -119,7 +121,7 @@ vi.mock("../hooks/useSessionMemory", async (importOriginal) => {
 });
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { POST: (...args: unknown[]) => postMock(...args), PATCH: (...args: unknown[]) => patchMock(...args) },
+	apiClient: { GET: (...args: unknown[]) => getMock(...args), POST: (...args: unknown[]) => postMock(...args), PATCH: (...args: unknown[]) => patchMock(...args) },
 	apiErrorCode: (error: unknown) => (error as { code?: string } | null)?.code,
 	apiErrorMessage: (_error: unknown, fallback: string) => fallback,
 	getApiBaseUrl: () => "http://127.0.0.1:3001",
@@ -276,6 +278,24 @@ describe("SessionsBoard", () => {
 		renderBoard("p1");
 		expect(screen.queryByRole("button", { name: /^(Task|New task)$/ })).toBeNull();
 		expect(screen.queryByText("No orchestrator is running for this project.")).toBeNull();
+	});
+
+	it("offers a guest Leave project in the header of a project shared as a whole, and the owner none", () => {
+		useUiStore.setState({ leaveShareTarget: null });
+		const worker = boardSession({ id: "s1", title: "Upgrade to React 20", status: "working", cloud: { orgId: "org-elsewhere", shared: true } });
+		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-elsewhere", shared: { byName: "Asha", wholeProject: { byName: "Asha" }, sessions: {} } }], isSuccess: true });
+		renderBoard("p1");
+		fireEvent.click(screen.getByRole("button", { name: "Leave project" }));
+		expect(useUiStore.getState().leaveShareTarget).toMatchObject({ kind: "project", orgId: "org-elsewhere", projectId: "p1" });
+		cleanup();
+		// Only some sessions shared: nothing to leave from the project's header.
+		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-elsewhere", shared: { byName: "Asha", sessions: { s1: {} } } }], isSuccess: true });
+		renderBoard("p1");
+		expect(screen.queryByRole("button", { name: "Leave project" })).toBeNull();
+		cleanup();
+		workspaceQueryMock.mockReturnValue({ data: [{ ...workspaceWithSessions([worker]), kind: "cloud", cloudOrgId: "org-mine" }], isSuccess: true });
+		renderBoard("p1");
+		expect(screen.queryByRole("button", { name: "Leave project" })).toBeNull();
 	});
 
 	it("keeps Task and the missing-orchestrator notice on the owner's own project", () => {
@@ -469,13 +489,31 @@ describe("SessionsBoard", () => {
 		expect(await screen.findByTestId("session-memory-stacked")).toBeInTheDocument();
 	});
 
-	it.each(["single_repo", "multi_repo", "cloud", "standalone", undefined] as const)("hides the cue runner for %s projects", (kind) => {
+	it.each([
+		["acme/demo#42", "https://github.com/acme/demo/issues/42"],
+		["https://github.com/acme/demo/issues/42", "https://github.com/acme/demo/issues/42"],
+		["https://gitlab.com/group/sub/demo/-/issues/42", "https://gitlab.com/group/sub/demo/-/issues/42"],
+	])("links manual issue %s on the board", async (issueId, url) => {
+		getMock.mockResolvedValue({ data: { status: "ok", project: { repo: "git@github.com:acme/demo.git" } } });
 		workspaceQueryMock.mockReturnValue({
-			data: [{ ...workspaceWithSessions([]), kind }],
-			isError: false,
+			data: [workspaceWithSessions([boardSession({ id: "issue-session", title: "Issue task", issueId, status: "idle" })])],
+			isSuccess: true, isError: false,
 		});
 		renderBoard("p1");
-		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
+		const issue = await screen.findByRole("link", { name: /^Issue:/ });
+		expect(issue).toHaveAttribute("href", url);
+		expect(issue).toHaveAttribute("target", "_blank");
+	});
+
+	it.each(["42", "#42", "https://example.com/acme/demo/issues/42"])("leaves %s unlinked on the board", async (issueId) => {
+		getMock.mockResolvedValue({ data: { status: "ok", project: { repo: "git@github.com:acme/demo.git" } } });
+		workspaceQueryMock.mockReturnValue({
+			data: [workspaceWithSessions([boardSession({ id: "issue-session", title: "Issue task", issueId, status: "idle" })])],
+			isSuccess: true, isError: false,
+		});
+		renderBoard("p1");
+		await screen.findByText("Issue task");
+		expect(screen.queryByRole("link", { name: /Issue/ })).not.toBeInTheDocument();
 	});
 
 	it("uses the last human message time rather than generic session updatedAt", () => {
@@ -576,7 +614,6 @@ describe("SessionsBoard", () => {
 		expect(
 			within(screen.getByRole("button", { name: "New task" })).getByText("Task").hasAttribute("data-compact-label"),
 		).toBe(true);
-		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
 	});
 
 	it.each([
@@ -1993,7 +2030,7 @@ describe("SessionsBoard", () => {
 
 		await userEvent.click(screen.getByRole("button", { name: "Archive merged worker" }));
 		await screen.findByRole("dialog");
-		await userEvent.click(screen.getByRole("button", { name: "No" }));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
 		// Radix aims close-time focus at a DialogTrigger; these confirms open

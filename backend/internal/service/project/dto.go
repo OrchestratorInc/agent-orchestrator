@@ -101,6 +101,9 @@ type InitializeRepositoryResult struct {
 
 // UpdateSettingsInput is the body shape for PUT /api/v1/projects/{id}. It
 // atomically replaces the user-facing display name and per-project config.
+// While an orchestrator owns an active Chat conversation, its agent and model
+// are Chat-owned: storage retains the committed selection over this snapshot.
+// Use the session provider-switch/settings APIs to change those fields.
 type UpdateSettingsInput struct {
 	DisplayName string               `json:"displayName" minLength:"1" maxLength:"100"`
 	Config      domain.ProjectConfig `json:"config"`
@@ -122,4 +125,12 @@ type RemoveResult struct {
 type SetPermissionsInput struct {
 	SourceHarness domain.AgentHarness   `json:"sourceHarness,omitempty"`
 	Permissions   domain.PermissionMode `json:"permissions" enum:"default,accept-edits,auto,bypass-permissions"`
+}
+
+// SetInstructionsInput updates one or both per-project instruction fields
+// without overwriting unrelated project configuration. Nil fields keep their
+// current stored values; an empty or whitespace-only string clears that field.
+type SetInstructionsInput struct {
+	AgentRules        *string `json:"agentRules,omitempty"`
+	OrchestratorRules *string `json:"orchestratorRules,omitempty"`
 }

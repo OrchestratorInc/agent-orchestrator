@@ -1,4 +1,4 @@
-import { branchKey } from "../lib/files-review-selection";
+import { annotationSource, branchKey } from "../lib/files-review-selection";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -13,6 +13,7 @@ import {
  Rows3,
  ListChevronsDownUp,
  ListChevronsUpDown,
+ SlidersHorizontal,
 	Search,
 } from "@/components/app-icons";
 import {
@@ -21,7 +22,6 @@ import {
 	clearMissingWorkspace,
 	isMissingWorkspaceError,
 	isWorkspaceNotFoundError,
-	type FilesBranchTarget,
 	type FilesSource,
 	type WorkspaceFilesResponse,
 	useWorkspaceFileConnectionState,
@@ -31,6 +31,10 @@ import { useFilesReviewSelection } from "../hooks/useFilesReviewSelection";
 import { subscribeWorkspaceFileChanges } from "../lib/workspace-file-events";
 import { buildChangedOnlyTree, buildWorkspaceFileTree, sessionWorkspaceTreeQueryOptions, type TreeNode } from "../hooks/useSessionWorkspaceTree";
 import { useFileAnnotation } from "../hooks/useFileAnnotation";
+import { setDiffViewOption, useDiffViewOptions } from "../lib/diff-view-options";
+import { usePRViewEnabled } from "../lib/pr-view";
+import type { WorkspaceSession } from "../types/workspace";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSwitchItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { useUiStore } from "../stores/ui-store";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
@@ -52,13 +56,6 @@ import type { ProjectKind } from "../types/workspace";
 
 const WORKSPACE_SOURCE: FilesSource = { kind: "workspace" };
 
-// The agent reads which branch a comment is about from this.
-function annotationSource(branch: FilesBranchTarget): string {
-	if (branch.kind === "branch") return `Branch ${branch.name}`;
-	if (branch.kind === "pull_request") return `PR #${branch.number} (${branch.url})`;
-	return "Workspace";
-}
-
 function hasReviewableChanges(manifest: WorkspaceFilesResponse): boolean {
 	const { sections } = manifest;
 	return manifest.files.some((file) => file.status !== "unmodified")
@@ -76,9 +73,16 @@ type SessionFileExplorerProps = {
 	projectKind?: ProjectKind;
 	/** The session's branch, shown on the branch picker before its list loads. */
 	checkedOutBranch?: string;
+	/** For the PR comments drawn on their lines; without it the review shows none. */
+	session?: WorkspaceSession;
 	split?: boolean;
 	/** The session's worktree is still being made, so there is nothing to read yet. */
 	workspacePending?: boolean;
+	/** "View in diff": the review thread to bring into view. */
+	threadRequest?: { threadId: string; key: number };
+	onThreadRequestHandled?: () => void;
+	/** The review can't show the requested thread; the caller opens its file at its line instead. */
+	onThreadRequestMissed?: (key: number) => void;
 };
 
 /**
@@ -101,7 +105,11 @@ function SessionFileExplorerContent({
 	onToggleMaximized,
 	projectKind,
 	checkedOutBranch,
+	session,
 	split: controlledSplit,
+	threadRequest,
+	onThreadRequestHandled,
+	onThreadRequestMissed,
 }: Omit<SessionFileExplorerProps, "workspacePending">) {
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState("");
@@ -168,6 +176,16 @@ function SessionFileExplorerContent({
 		setSelectedPath(null);
 		setFilter("");
 	}, [uiKey]);
+	// Nothing to review on the checked-out branch (its PR merged, say): no review
+	// draws to show a requested thread, so the caller opens its file at its line.
+	const noReview = Boolean(filesData) && !hasChanges && !onOtherBranch;
+	const missedThreadKey = useRef<number | undefined>(undefined);
+	useEffect(() => {
+		if (!noReview || !threadRequest || threadRequest.key === missedThreadKey.current) return;
+		missedThreadKey.current = threadRequest.key;
+		onThreadRequestHandled?.();
+		onThreadRequestMissed?.(threadRequest.key);
+	}, [noReview, onThreadRequestHandled, onThreadRequestMissed, threadRequest]);
 
 	useEffect(() => subscribeWorkspaceFileChanges(sessionId, queryClient, hostId), [queryClient, sessionId, hostId]);
 	useEffect(() => {
@@ -277,7 +295,7 @@ function SessionFileExplorerContent({
 	const allFilesTabLabel = !showChanges && splitView ? (treeOpen ? t("files.hideFileTree") : t("files.showFileTree")) : t("files.allFiles");
 
 	const filterField = (
-		<label className={cn("relative min-w-0", filesTopbarHost ? "block w-full" : "w-64 shrink")}>
+		<label className={cn("relative min-w-0", filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
 			<Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" />
 			<Input
 				aria-label={t("files.explorer.filter")}
@@ -289,7 +307,46 @@ function SessionFileExplorerContent({
 		</label>
 	);
 
-	const viewMenu = (
+	const prView = usePRViewEnabled();
+	const viewOptions = useDiffViewOptions();
+	// Everything about how the diff reads, in one menu. The preview beside the
+	// tree has no review under it, so there it is only the layout and wrapping.
+	const viewMenu = prView ? (showLayout ? (
+		<DropdownMenu>
+			<Tooltip>
+				{/* A closing menu hands focus back here, and a tooltip that opens on
+				    that focus would stay over the summary line. The button is named. */}
+				<TooltipTrigger asChild onFocus={(event) => event.preventDefault()}>
+					<DropdownMenuTrigger asChild>
+						<Button aria-label={t("files.viewOptions")} size="icon-sm" type="button" variant="ghost">
+							<SlidersHorizontal aria-hidden="true" className="size-icon-base" />
+						</Button>
+					</DropdownMenuTrigger>
+				</TooltipTrigger>
+				<TooltipContent side="bottom">{t("files.viewOptions")}</TooltipContent>
+			</Tooltip>
+			<DropdownMenuContent align="end" className="min-w-56">
+				<DropdownMenuRadioGroup onValueChange={(value) => setLayout(value === "split")} value={split ? "split" : "unified"}>
+					<DropdownMenuRadioItem className="gap-2" value="unified"><Rows3 aria-hidden="true" className="size-icon-sm text-passive" />{t("files.layoutUnified")}</DropdownMenuRadioItem>
+					<DropdownMenuRadioItem className="gap-2" value="split"><Columns2 aria-hidden="true" className="size-icon-sm text-passive" />{t("files.layoutSplit")}</DropdownMenuRadioItem>
+				</DropdownMenuRadioGroup>
+				<DropdownMenuSeparator />
+				<DropdownMenuSwitchItem checked={viewOptions.wrap} onCheckedChange={(next) => setDiffViewOption("wrap", next)}>{t("files.wrapLines")}</DropdownMenuSwitchItem>
+				<DropdownMenuSwitchItem checked={viewOptions.words} onCheckedChange={(next) => setDiffViewOption("words", next)}>{t("files.highlightWords")}</DropdownMenuSwitchItem>
+				{showChanges ? <DropdownMenuSwitchItem checked={viewOptions.ignoreWhitespace} onCheckedChange={(next) => setDiffViewOption("ignoreWhitespace", next)}>{t("files.ignoreWhitespace")}</DropdownMenuSwitchItem> : null}
+				{showChanges && session ? <DropdownMenuSwitchItem checked={viewOptions.resolvedComments} onCheckedChange={(next) => setDiffViewOption("resolvedComments", next)}>{t("files.showResolvedComments")}</DropdownMenuSwitchItem> : null}
+				{showCollapse ? (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuItem className="gap-2" onSelect={() => setCollapseRequest((current) => ({ expand: reviewAllCollapsed, key: (current?.key ?? 0) + 1 }))}>
+							{reviewAllCollapsed ? <ListChevronsUpDown aria-hidden="true" className="size-icon-sm text-passive" /> : <ListChevronsDownUp aria-hidden="true" className="size-icon-sm text-passive" />}
+							{t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}
+						</DropdownMenuItem>
+					</>
+				) : null}
+			</DropdownMenuContent>
+		</DropdownMenu>
+	) : null) : (
 		<>
 			{showLayout ? (
 				<Tooltip>
@@ -375,6 +432,10 @@ function SessionFileExplorerContent({
 			collapseRequest={collapseRequest}
 			onAllCollapsedChange={setReviewAllCollapsed}
 			scrollRequest={reviewScrollRequest}
+			session={session}
+			threadRequest={threadRequest}
+			onThreadRequestHandled={onThreadRequestHandled}
+			onThreadRequestMissed={onThreadRequestMissed}
 		/>
 	);
 

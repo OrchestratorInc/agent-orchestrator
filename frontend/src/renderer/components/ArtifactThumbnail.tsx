@@ -215,7 +215,7 @@ export function ArtifactThumbnail({ row, previewLive = true, pageHeight = PAGE_H
 			) : table ? (
 				<TableFileView content={content.slice(0, 4000)} path={row.path} />
 			) : mermaid ? (
-				<div className="h-full overflow-hidden p-3"><MermaidBlock code={content} /></div>
+				<div className="h-full overflow-hidden p-3"><MermaidBlock code={content} interactive={false} /></div>
 			) : plainText ? (
 				<pre className="m-0 h-full overflow-hidden whitespace-pre-wrap break-words p-4 font-mono text-caption leading-relaxed text-foreground [mask-image:linear-gradient(to_bottom,black_75%,transparent)]">{text}</pre>
 			) : (

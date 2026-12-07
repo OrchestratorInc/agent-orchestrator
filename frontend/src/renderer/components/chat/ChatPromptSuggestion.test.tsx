@@ -38,7 +38,7 @@ describe("next-message suggestion", () => {
 		const sessionId = "prompt-suggestion-accept";
 		const { field, onSend } = renderComposer({ draftSessionId: sessionId });
 		expect(screen.getByTestId("prompt-suggestion")).toHaveTextContent(suggestion.text);
-		expect(field).toHaveAccessibleDescription(`Suggested next message: ${suggestion.text}. Press Tab to use it, or Escape to dismiss.`);
+		expect(field).toHaveAccessibleDescription(`Ask anything, / for skills, @ for context Suggested next message: ${suggestion.text}. Press Tab to use it, or Escape to dismiss.`);
 		expect(lexicalEditorText(field)).toBe("");
 		expect(readChatSessionDraft(sessionId).composer.text).toBe("");
 

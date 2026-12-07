@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Play, X } from "@/components/app-icons";
+import { MessageSquarePlus, Play, X } from "@/components/app-icons";
 import { isSupportedImageAttachment } from "../../hooks/useFileAttachments";
 import { mediaCrossOrigin } from "../../lib/file-media";
 import { cn } from "../../lib/utils";
@@ -17,7 +17,7 @@ const TILE_CLASS = "relative h-14 shrink-0 rounded-lg border border-border bg-in
 const SQUARE_CLASS = "size-14 overflow-hidden rounded-[inherit]";
 
 /**
- * A tile's corner remove control: a solid disc ringed in the composer's color,
+ * A tile's corner remove control: a solid disc with the tile's own border,
  * so it reads over any picture. Its look lives in `.composer-tile-remove`:
  * the `secondary` button fill turns clear in a translucent window.
  */
@@ -281,6 +281,39 @@ export function ComposerPendingTile({ name, mimeType, statusLabel, cancelLabel, 
 				<span className="h-2 w-12 rounded-sm bg-surface motion-safe:animate-pulse" />
 			</span>
 			{cancel}
+		</li>
+	);
+}
+
+/**
+ * A comment from the design canvas riding with the message: what it says, and
+ * the element and frame it is on. In the composer it has a remove control,
+ * which deletes the comment; above a sent message it is read-only.
+ */
+export function CanvasCommentTile({
+	text,
+	frame,
+	target,
+	removeLabel,
+	onRemove,
+}: {
+	text: string;
+	frame: string;
+	target?: string;
+	removeLabel?: string;
+	onRemove?: () => void;
+}) {
+	const where = target ? `${target} · ${frame}` : frame;
+	return (
+		<li className={cn(TILE_CLASS, "flex w-56 items-center gap-2.5 p-1.5 pr-4")} title={`${text}\n${where}`}>
+			<span aria-hidden="true" className={cn(THUMB_CLASS, "bg-surface text-(--color-brand-logo-text)")}>
+				<MessageSquarePlus className="size-4" />
+			</span>
+			<span className="flex min-w-0 flex-1 flex-col gap-1">
+				<span className="truncate text-sm text-foreground">{text}</span>
+				<span className="truncate text-micro text-muted-foreground">{where}</span>
+			</span>
+			{onRemove && removeLabel ? <ComposerTileRemove label={removeLabel} onRemove={onRemove} /> : null}
 		</li>
 	);
 }

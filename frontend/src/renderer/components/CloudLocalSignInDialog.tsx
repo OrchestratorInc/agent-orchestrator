@@ -126,12 +126,12 @@ export function CloudLocalSignInDialog() {
 				</DialogClose>
 
 				<div className="flex items-center gap-2 px-4 pr-12 pt-3">
-					<DialogTitle className="text-balance text-[18px] font-semibold text-[var(--color-text-import-title)]">{t("cloudLocalAuth.title")}</DialogTitle>
-					<span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+					<DialogTitle className="text-balance text-dialog-title font-semibold text-[var(--color-text-import-title)]">{t("cloudLocalAuth.title")}</DialogTitle>
+					<span className="rounded bg-muted px-1.5 py-0.5 text-micro font-medium uppercase tracking-wide text-muted-foreground">
 						{t("cloudLocalAuth.devBadge")}
 					</span>
 				</div>
-				<DialogDescription className="px-4 pr-12 pt-1 text-pretty text-[13px] leading-5 text-muted-foreground">
+				<DialogDescription className="px-4 pr-12 pt-1 text-pretty text-control leading-5 text-muted-foreground">
 					{t("cloudLocalAuth.description")}
 				</DialogDescription>
 
@@ -157,7 +157,7 @@ export function CloudLocalSignInDialog() {
 								type="email"
 								autoComplete="off"
 								spellCheck={false}
-								className="text-[13px]"
+								className="text-control"
 								disabled={busy}
 								value={email}
 								onChange={(e) => setEmail(e.target.value)}
@@ -174,7 +174,7 @@ export function CloudLocalSignInDialog() {
 									id="cloud-local-displayName"
 									autoComplete="off"
 									spellCheck={false}
-									className="text-[13px]"
+									className="text-control"
 									disabled={busy}
 									value={displayName}
 									onChange={(e) => setDisplayName(e.target.value)}
@@ -189,7 +189,7 @@ export function CloudLocalSignInDialog() {
 									id="cloud-local-orgSlug"
 									autoComplete="off"
 									spellCheck={false}
-									className="text-[13px]"
+									className="text-control"
 									disabled={busy}
 									value={orgSlug}
 									onChange={(e) => setOrgSlug(e.target.value)}
@@ -204,7 +204,7 @@ export function CloudLocalSignInDialog() {
 									id="cloud-local-orgName"
 									autoComplete="off"
 									spellCheck={false}
-									className="text-[13px]"
+									className="text-control"
 									disabled={busy}
 									value={orgName}
 									onChange={(e) => setOrgName(e.target.value)}
@@ -222,7 +222,7 @@ export function CloudLocalSignInDialog() {
 								type="password"
 								autoComplete="off"
 								spellCheck={false}
-								className="text-[13px]"
+								className="text-control"
 								disabled={busy}
 								value={password}
 								onChange={(e) => setPassword(e.target.value)}

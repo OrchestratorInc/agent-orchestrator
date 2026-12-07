@@ -9,6 +9,120 @@
 // The messages are the MCP Apps postMessage methods, so this host could later
 // show upstream MCP apps.
 (function () {
+  // Enabled only by the local artifact viewer, never by a page itself.
+  var findEngine, findBindings = [], findRequest, findAnchor, findAnchorQuery, findOpen = false;
+  var findStop, findUnobserve, findMatches, findMatchesGeneration, findStale = false;
+  function findPost(method, params) {
+    window.parent.postMessage({ jsonrpc: "2.0", method: method, params: params }, "*");
+  }
+  function cancelFind() {
+    if (findStop) findStop.abort();
+    findStop = undefined; findMatches = undefined; findStale = false;
+    if (findEngine) findEngine.clear();
+  }
+  function watchFind() {
+    if (findUnobserve || !findOpen || !document.body) return;
+    // Content that keeps changing must not abort every search: let a running
+    // search finish and paint, then ask for one fresh search. Highlights stay
+    // up until the next result replaces them.
+    findUnobserve = findEngine.observe(document.body, function () {
+      if (!findRequest || !findRequest.query.trim() || !findOpen) return;
+      if (findStop) { findStale = true; return; }
+      findPost("ao/find-changed", { generation: findRequest.generation });
+    });
+  }
+  async function runFind(params) {
+    if (!findEngine || typeof params.query !== "string" || !Number.isSafeInteger(params.generation)) return;
+    if (findRequest && params.generation < findRequest.generation) return;
+    if (!params.query.trim()) { findRequest = params; cancelFind(); return; }
+    var cached = findMatchesGeneration === params.generation && findRequest?.query === params.query ? findMatches : undefined;
+    // Replace the previous search without clearing its highlights: paint swaps them.
+    if (findStop) findStop.abort();
+    findMatches = undefined; findStale = false;
+    if (findRequest?.query !== params.query && findEngine) findEngine.clear();
+    var stop = new AbortController(); findStop = stop;
+    var retain = findAnchorQuery === params.query && !params.reveal && findAnchor;
+    findRequest = params;
+    findPost("ao/find-started", { generation: params.generation });
+    try {
+    var ranges = cached || await findEngine.search(document.body, params.query, stop.signal);
+    if (stop.signal.aborted || findStop !== stop || findRequest !== params) return;
+    findMatches = ranges; findMatchesGeneration = params.generation;
+    var active = Math.max(0, Math.min(ranges.length - 1, Number.isSafeInteger(params.active) ? params.active : 0));
+    var retained = retain ? findEngine.retained(ranges, findAnchor) : -1;
+    if (retained >= 0) active = retained;
+    var range = ranges[active];
+    findAnchorQuery = params.query;
+    findAnchor = findEngine.anchor(range);
+    findEngine.paint(ranges, active, document);
+    if (params.reveal) findEngine.reveal(ranges[active]);
+    findPost("ao/find-result", { generation: params.generation, total: ranges.length, active: active });
+    findStop = undefined;
+    if (findStale) { findStale = false; findPost("ao/find-changed", { generation: params.generation }); }
+    } catch (error) {
+      if (!stop.signal.aborted && findStop === stop) { findStop = undefined; findStale = false; findPost("ao/find-error", { generation: params.generation }); }
+    }
+  }
+  window.addEventListener("message", function (event) {
+    var data = event.data, params = data && data.params;
+    if (event.source !== window.parent || !data || data.jsonrpc !== "2.0" || !params || window.parent === window) return;
+    if (data.method === "ao/find-configure" && params.exceptions && Array.isArray(params.bindings)) {
+      if (!findEngine) {
+        findEngine = createArtifactSearchEngine(params.exceptions);
+        findEditableSelector = createArtifactSearchEngine.fieldSelector + "," + createArtifactSearchEngine.nativeFindSelector;
+        if (!document.body) document.addEventListener("DOMContentLoaded", watchFind, { once: true });
+      }
+      findBindings = params.bindings;
+      findOpen = params.open === true;
+      reportFindFocus();
+      if (findOpen) watchFind();
+      else { cancelFind(); if (findUnobserve) findUnobserve(); findUnobserve = undefined; }
+    } else if (data.method === "ao/find") void runFind(params);
+    else if (data.method === "ao/find-cancel" && Number.isSafeInteger(params.generation) && (!findRequest || params.generation >= findRequest.generation)) {
+      findRequest = { generation: params.generation, query: "" }; cancelFind();
+    }
+  });
+  // Set with the engine, on the host's first configure: before that nothing here
+  // reads it, and the bootstrap must also run where no engine is bundled.
+  var findEditableSelector;
+  var findEditable = false;
+  function editableNode(node) {
+    // Walks out of shadow roots too: an editor may sit inside a component.
+    for (; node; node = node.parentElement || (node.getRootNode && node.getRootNode().host)) {
+      if (node.nodeType === 1 && node.matches(findEditableSelector)) return true;
+    }
+    return false;
+  }
+  // Tells the host whether focus is in the page's own text field or editor,
+  // so an Escape typed there stays the page's and does not close Find.
+  function reportFindFocus() {
+    if (!findEngine) return;
+    var active = document.activeElement;
+    while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+    var editable = editableNode(active);
+    if (editable === findEditable) return;
+    findEditable = editable;
+    findPost("ao/find-focus", { editable: editable });
+  }
+  document.addEventListener("focusin", reportFindFocus, true);
+  document.addEventListener("focusout", function () { setTimeout(reportFindFocus, 0); }, true);
+  document.addEventListener("keydown", function (event) {
+    if (!findEngine || event.isComposing || event.repeat) return;
+    var inEditor = event.composedPath().some(function (node) { return node.nodeType === 1 && node.matches(findEditableSelector); });
+    if (event.key === "Escape") {
+      // While Find is open, a plain Escape outside the page's own fields is
+      // Find's: the page does not also act on it. Main reports the key to the
+      // host, which closes Find, so nothing is posted from here.
+      if (findOpen && !inEditor && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); event.stopImmediatePropagation(); }
+      return;
+    }
+    if (inEditor) return;
+    var matches = findBindings.some(function (binding) {
+      return (String(binding.key).toLowerCase() === String(event.key || "").toLowerCase() || binding.code && binding.code === event.code) &&
+        binding.ctrl === event.ctrlKey && binding.meta === event.metaKey && binding.shift === event.shiftKey && binding.alt === event.altKey;
+    });
+    if (matches) { event.preventDefault(); event.stopImmediatePropagation(); findPost("ao/find-open", {}); }
+  }, true);
   var theme = document.getElementById("ao-theme");
   // Created now, so it precedes the page's own styles and they win over it.
   var display = document.createElement("style");
@@ -124,6 +238,8 @@
     if (typeof p.zoomRevealPx === "number" && p.zoomRevealPx >= 0) revealPx = p.zoomRevealPx;
     if (p.zoom !== undefined) setZoom(p.zoom, p.zoomAnchor);
     if (p.scrollReport !== undefined) scrollReport = p.scrollReport === true;
+    // The artifact viewer's comments (see commentMode below); only a framed page has them.
+    if (p.comments && framed) commentMode.apply(p.comments);
     var to = p.scrollTo;
     if (to && typeof to.x === "number" && typeof to.y === "number" && isFinite(to.x) && isFinite(to.y)) {
       window.clearTimeout(restoreTimer);
@@ -186,7 +302,8 @@
     zoomRequest({ action: action });
   }, true);
   document.addEventListener("click", function (event) {
-    if (!event.isTrusted) return;
+    // In comment mode a click picks an element (below), and no link opens.
+    if (!event.isTrusted || commentMode.picking()) return;
     for (var node of event.composedPath()) {
       if (!node || node.nodeType !== 1 || node.localName !== "a" || !node.hasAttribute("href")) continue;
       try {
@@ -252,6 +369,10 @@
     if (selectionShown) reportSelection(false);
   }, { capture: true, passive: true });
   var reportedHeight, scheduled = false;
+  // Comments on a local artifact page, for the artifact viewer only (see
+  // pkg/pagecomments/comment_mode.js). Created after the link handler above,
+  // so in comment mode a click on a link picks it instead of opening it.
+  var commentMode = createCommentMode(notify, function () { return zoom; });
   function scheduleHeight() {
     if (scheduled) return;
     scheduled = true;

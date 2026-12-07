@@ -8,14 +8,14 @@ package importer
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/gitdefault"
@@ -538,10 +538,10 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 	case GitPreparationActionInit:
 		_, err := importGitOutput(ctx, path, "init", "-b", domain.DefaultBranchName)
 		if err != nil {
-			return fmt.Errorf("initialize repository: %w", err)
+			return errors.Errorf("initialize repository: %w", err)
 		}
 		if _, err := importGitOutput(ctx, path, "config", "--local", gitdefault.ManagedDefaultConfigKey, domain.DefaultBranchName); err != nil {
-			return fmt.Errorf("record default branch: %w", err)
+			return errors.Errorf("record default branch: %w", err)
 		}
 	case GitPreparationActionCommit:
 		// Empty clones already have .git and skip the init action. Record their
@@ -550,14 +550,14 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 			return err
 		}
 		if _, err := importGitOutput(ctx, path, "add", "-A"); err != nil {
-			return fmt.Errorf("stage files: %w", err)
+			return errors.Errorf("stage files: %w", err)
 		}
 		msg := strings.TrimSpace(in.InitialCommitMsg)
 		if msg == "" {
 			msg = "initial commit"
 		}
 		if _, err := importGitOutput(ctx, path, "-c", "user.name=Agent Orchestrator", "-c", "user.email=ao@example.com", "commit", "--allow-empty", "-m", msg); err != nil {
-			return fmt.Errorf("create initial commit: %w", err)
+			return errors.Errorf("create initial commit: %w", err)
 		}
 	case GitPreparationActionSetRemote:
 		if resolveImportOriginURL(path) != "" {
@@ -582,7 +582,7 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 					visibility = "--public"
 				}
 				if _, err := importGhOutputFunc(ctx, path, "repo", "create", repository, visibility); err != nil {
-					return fmt.Errorf("create GitHub repository: %w", err)
+					return errors.Errorf("create GitHub repository: %w", err)
 				}
 				if err := setImportOriginURL(ctx, path, remoteURL); err != nil {
 					return err
@@ -591,10 +591,10 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 				return nil
 			}
 			if _, err := importGitOutputFunc(ctx, path, "config", "--local", importGitHubRepositoryConfigKey, repository); err != nil {
-				return fmt.Errorf("record GitHub repository preparation: %w", err)
+				return errors.Errorf("record GitHub repository preparation: %w", err)
 			}
 			if _, err := importGitOutputFunc(ctx, path, "push", "-u", "origin", "HEAD"); err != nil {
-				return fmt.Errorf("push initial commit: %w", err)
+				return errors.Errorf("push initial commit: %w", err)
 			}
 			return nil
 		}
@@ -606,7 +606,7 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 			return err
 		}
 	default:
-		return fmt.Errorf("unsupported action %q", action)
+		return errors.Errorf("unsupported action %q", action)
 	}
 	return nil
 }
@@ -614,12 +614,12 @@ func runGitPreparationAction(ctx context.Context, path, action string, in GitRep
 func setImportOriginURL(ctx context.Context, path, remoteURL string) error {
 	if importRemoteExists(path, "origin") {
 		if _, err := importGitOutputFunc(ctx, path, "remote", "set-url", "origin", remoteURL); err != nil {
-			return fmt.Errorf("set origin remote: %w", err)
+			return errors.Errorf("set origin remote: %w", err)
 		}
 		return nil
 	}
 	if _, err := importGitOutputFunc(ctx, path, "remote", "add", "origin", remoteURL); err != nil {
-		return fmt.Errorf("add origin remote: %w", err)
+		return errors.Errorf("add origin remote: %w", err)
 	}
 	return nil
 }
@@ -785,7 +785,7 @@ func importGhOutput(ctx context.Context, dir string, args ...string) (string, er
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return string(out), fmt.Errorf("gh %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return string(out), errors.Errorf("gh %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
 }
@@ -860,7 +860,7 @@ func importGitOutput(ctx context.Context, dir string, args ...string) (string, e
 	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git -C %s %s: %w: %s", dir, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return "", errors.Errorf("git -C %s %s: %w: %s", dir, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return string(out), nil
 }

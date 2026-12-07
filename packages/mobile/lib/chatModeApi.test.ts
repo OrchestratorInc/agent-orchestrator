@@ -366,7 +366,8 @@ describe("mobile Chat API boundaries", () => {
 		vi.useFakeTimers();
 		try {
 			let reply!: (res: Response) => void;
-			vi.mocked(fetch).mockResolvedValue(response({ session: { id: "w-1", projectId: "p-1" } }));
+			// A fresh answer per call: the liveness check reads its own.
+			vi.mocked(fetch).mockImplementation(async () => response({ session: { id: "w-1", projectId: "p-1" } }));
 			vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { reply = resolve; }));
 			const pending = request();
 			const [, init] = vi.mocked(fetch).mock.calls[0];
@@ -404,6 +405,157 @@ describe("mobile Chat API boundaries", () => {
 		const [url, init] = vi.mocked(fetch).mock.calls[0];
 		expect(url).toBe("http://ao.test:3011/api/v1/sessions/chat-terminated/restore");
 		expect(init?.method).toBe("POST");
+	});
+
+	it("lets the daemon pick the orchestrator's mode, so it can fall back to Terminal UI itself", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ orchestrator: { id: "o-1", projectId: "p-1" } }, 201));
+		await launchOrchestrator(cfg, "p-1");
+		const [, init] = vi.mocked(fetch).mock.calls[0];
+		const body = JSON.parse(String(init?.body));
+		expect(body).toEqual({ projectId: "p-1", clean: false });
+	});
+
+	it.each([
+		["restore", () => restoreSession(cfg, "w-1"), "http://ao.test:3011/api/v1/sessions/w-1/restore"],
+		["resume", () => resumeSessionAgent(cfg, "w-1"), "http://ao.test:3011/api/v1/sessions/w-1/resume-agent"],
+		["orchestrator start", () => launchOrchestrator(cfg, "p-1"), "http://ao.test:3011/api/v1/orchestrators"],
+		["spawn", () => spawnSession(cfg, { projectId: "p-1" }), "http://ao.test:3011/api/v1/sessions"],
+	])("does not hang up on a %s while the project's Setup runs", async (_name, request, url) => {
+		vi.useFakeTimers();
+		try {
+			let reply!: (res: Response) => void;
+			// The machine keeps answering its liveness checks while Setup runs.
+			vi.mocked(fetch).mockImplementation(async (input) => String(input).endsWith("/api/v1/identity")
+				? response({ hostId: "h-1" })
+				: new Promise<Response>((resolve) => { reply = resolve; }));
+			const pending = request();
+			const [calledUrl, init] = vi.mocked(fetch).mock.calls[0];
+			expect(calledUrl).toBe(url);
+			// A one-step Setup such as a dependency install, well past the ordinary 12 s.
+			await vi.advanceTimersByTimeAsync(10 * 60_000);
+			expect(init?.signal?.aborted).toBe(false);
+			expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/api/v1/identity")).length).toBeGreaterThan(10);
+			reply(response({ ok: true, orchestrator: { id: "o-1" }, session: { id: "w-1", projectId: "p-1" } }, 200));
+			await pending;
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it.each([
+		["stops answering its checks", () => new Promise<Response>(() => {})],
+		["refuses its checks", () => Promise.reject(new TypeError("Network request failed"))],
+		// A tunnel that cannot reach the machine answers for itself.
+		["is behind a tunnel answering 502", () => Promise.resolve(new Response("Bad gateway", { status: 502 }))],
+		["is replaced by another machine at that address", () => Promise.resolve(response({ hostId: "h-other", apiVersion: 1 }))],
+	])("gives up a Setup request within a minute when the machine %s, and lets a retry through", async (_name, identity) => {
+		vi.useFakeTimers();
+		try {
+			let hostUp = false;
+			vi.mocked(fetch).mockImplementation((input) => {
+				if (String(input).endsWith("/api/v1/identity")) return hostUp ? Promise.resolve(response({ hostId: "h-1" })) : identity();
+				// The restore's own socket never errors: a sleeping Mac or a dropped link.
+				return hostUp ? Promise.resolve(response({ ok: true })) : new Promise<Response>(() => {});
+			});
+			const known = { ...cfg, hostId: "h-1" };
+			const stuck = restoreSession(known, "w-1");
+			const outcome = stuck.then(() => "resolved", (error: unknown) => error);
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(await outcome).toBeInstanceOf(UnreachableError);
+			// The shared entry is gone, so the next tap reaches the machine again.
+			hostUp = true;
+			await expect(restoreSession(known, "w-1")).resolves.toBeUndefined();
+			expect(vi.mocked(fetch).mock.calls.filter(([u]) => String(u).endsWith("/w-1/restore"))).toHaveLength(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps whether an archived session has a workspace to restore", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ sessions: [
+			{ id: "w-1", projectId: "p-1", isTerminated: true, workspacePublished: false },
+			{ id: "w-2", projectId: "p-1", isTerminated: true, workspacePublished: true },
+			{ id: "w-3", projectId: "p-1", isTerminated: true },
+			{ id: "w-4", projectId: "p-1", isTerminated: true, workspacePublished: false, needsResume: true },
+		] }));
+		const page = await getArchivedSessions(cfg);
+		expect(page.sessions.map((s) => [s.id, s.workspacePublished, s.needsResume])).toEqual([
+			["w-1", false, undefined], ["w-2", true, undefined], ["w-3", undefined, undefined], ["w-4", false, true],
+		]);
+	});
+
+	it("treats a restore of a session that is already live as done", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ error: "conflict", code: "SESSION_NOT_RESTORABLE", message: "Session is not restorable" }, 409));
+		await expect(restoreSession(cfg, "w-1")).resolves.toBeUndefined();
+	});
+
+	it("treats a resume of an agent the daemon now reports running as done", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "conflict", code: "AGENT_NOT_EXITED", message: "The agent is still running" }, 409))
+			.mockResolvedValueOnce(response({ session: { id: "w-1", projectId: "p-1", status: "working" } }));
+		await expect(resumeSessionAgent(cfg, "w-1")).resolves.toBeUndefined();
+		expect(vi.mocked(fetch).mock.calls[1]?.[0]).toBe("http://ao.test:3011/api/v1/sessions/w-1");
+	});
+
+	// Refused as "not exited" while the daemon still reports it stopped: nothing
+	// was resumed, so the refusal reaches the user instead of a silent no-op.
+	it.each(["exited", "errored"])("keeps the refusal when the daemon still reports the session %s", async (status) => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "conflict", code: "AGENT_NOT_EXITED", message: "The agent is still running" }, 409))
+			.mockResolvedValueOnce(response({ session: { id: "w-1", projectId: "p-1", status } }));
+		await expect(resumeSessionAgent(cfg, "w-1")).rejects.toMatchObject({ status: 409, code: "AGENT_NOT_EXITED" });
+	});
+
+	it("keeps the refusal when the session cannot be read back", async () => {
+		vi.mocked(fetch)
+			.mockResolvedValueOnce(response({ error: "conflict", code: "AGENT_NOT_EXITED", message: "The agent is still running" }, 409))
+			.mockRejectedValueOnce(new TypeError("Network request failed"));
+		await expect(resumeSessionAgent(cfg, "w-1")).rejects.toMatchObject({ status: 409, code: "AGENT_NOT_EXITED" });
+	});
+
+	it("still reports a restore the daemon refused for another reason", async () => {
+		vi.mocked(fetch).mockResolvedValue(response({ error: "conflict", code: "SESSION_OPEN_ELSEWHERE", message: "Open elsewhere" }, 409));
+		await expect(restoreSession(cfg, "w-1")).rejects.toMatchObject({ status: 409, code: "SESSION_OPEN_ELSEWHERE" });
+	});
+
+	it("sends one restore for a session however many times it is asked for at once", async () => {
+		let reply!: (res: Response) => void;
+		vi.mocked(fetch).mockImplementation(async () => response({ ok: true }));
+		vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { reply = resolve; }));
+		const first = restoreSession(cfg, "w-1");
+		const second = restoreSession(cfg, "w-1");
+		const other = restoreSession(cfg, "w-2");
+		reply(response({ ok: true }));
+		await Promise.all([first, second]);
+		await other;
+		const restores = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/w-1/restore"));
+		expect(restores).toHaveLength(1);
+		// A later request is a new restore, not the finished one replayed.
+		await restoreSession(cfg, "w-1");
+		expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/w-1/restore"))).toHaveLength(2);
+	});
+
+	it("does not hold a restore on a new route behind one stuck on the old route", async () => {
+		vi.useFakeTimers();
+		try {
+			vi.mocked(fetch).mockImplementation(async () => response({ ok: true }));
+			vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>(() => {}));
+			// The same machine (same host id), reached over another address.
+			const lan = { ...cfg, hostId: "h-1" };
+			const stuck = restoreSession(lan, "w-1").then(() => "resolved", (error: unknown) => error);
+			const moved = { ...lan, host: "ao-tailnet.test" };
+			await expect(restoreSession(moved, "w-1")).resolves.toBeUndefined();
+			const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+			expect(urls).toEqual([
+				"http://ao.test:3011/api/v1/sessions/w-1/restore",
+				"http://ao-tailnet.test:3011/api/v1/sessions/w-1/restore",
+			]);
+			// The abandoned one ends inside the test: its old route never names the machine.
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(await stuck).toBeInstanceOf(UnreachableError);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("acknowledges the exact durable interface-transition notice", async () => {

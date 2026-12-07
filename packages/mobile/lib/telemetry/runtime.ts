@@ -6,7 +6,8 @@ import { Platform } from "react-native";
 import PostHog from "posthog-react-native";
 import { getTelemetryIdentity, type SessionMode } from "../api";
 import type { ServerConfig } from "../config";
-import { cachedInstallId } from "../installId";
+import { cachedInstallId, installIdCreatedThisLaunch, primeInstallId } from "../installId";
+import { cachedFirstAppVersion, primeFirstAppVersion } from "./firstAppVersion";
 import { setMobileDaemonVersions, setMobileSentryConsent, setMobileSentryPairedInstallId } from "../sentry";
 import { buildMobileContext } from "./context";
 import { ACTIVE_STORAGE_KEY, type ActiveStorage } from "./dailyActive";
@@ -14,15 +15,19 @@ import {
 	MOBILE_DISABLED_EVENTS,
 	MOBILE_POSTHOG_HOST,
 	MOBILE_POSTHOG_KEY,
+	MOBILE_OFFICIAL_BUILD,
 	MOBILE_TELEMETRY_DISABLED,
 } from "./config";
 import { MOBILE_EVENTS } from "./events";
+import { accountTelemetry } from "./accountEvents";
+import type { AccountEvent } from "../account";
 import { checkRateLimit, mergeRateState, type RateLimitState } from "./rateLimit";
 import { createDesktopIdentitySync } from "./identitySync";
 import { createMobileTelemetry, type MobileTelemetry } from "./telemetry";
 import { launchKind, launchProperties, LAUNCH_TIMEOUT_MS, type LaunchOutcome, type StartupMarks } from "./launchTiming";
 import { createUiUsageTracker, type PersistedUiUsage, type UiUsageTracker } from "./uiUsage";
 import { setUiUsageTracker } from "./uiUsageRegistry";
+import { setConnectionWaitSink } from "./connectionWaits";
 
 // The one file that touches the SDK and the native runtime. Everything else in
 // telemetry/ is pure and unit-tested; this wires the real PostHog client and is
@@ -85,11 +90,16 @@ function allowEvent(name: string): boolean {
 	return allowed;
 }
 
+// Preserve the existing crash reporting gate independently of PostHog eligibility.
+export function mobileErrorReportingEnabled(): boolean {
+	return !__DEV__ && !MOBILE_TELEMETRY_DISABLED;
+}
+
 export function initMobileTelemetry(): MobileTelemetry | null {
 	if (telemetry) return telemetry;
 	// Dev gate: a dev client (npm start / Expo Go) must never send to the
 	// production project. Desktop constructs no client unless packaged.
-	if (__DEV__ || MOBILE_TELEMETRY_DISABLED) return null;
+	if (!mobileErrorReportingEnabled() || !MOBILE_POSTHOG_KEY || !MOBILE_OFFICIAL_BUILD || !Device.isDevice) return null;
 
 	const client = new PostHog(MOBILE_POSTHOG_KEY, {
 		host: MOBILE_POSTHOG_HOST,
@@ -105,19 +115,24 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 		"unknown";
 
 	const context = buildMobileContext({
+		officialBuild: MOBILE_OFFICIAL_BUILD,
 		platformOS: Platform.OS,
 		isPhysicalDevice: Device.isDevice === true,
 		dev: __DEV__,
 		appVersion: version,
+		totalMemoryBytes: Device.totalMemory,
 		update: Updates.isEnabled
 			? { id: Updates.updateId, embedded: Updates.isEmbeddedLaunch, channel: Updates.channel }
 			: undefined,
 	});
 
 	loadRateState();
+	// After the install ID is read or created, so a fresh install is known.
+	void primeInstallId().then(() => primeFirstAppVersion(version, installIdCreatedThisLaunch, AsyncStorage), () => undefined);
 	telemetry = createMobileTelemetry(client, context, {
 		disabledEvents: MOBILE_DISABLED_EVENTS,
 		phoneInstallId: cachedInstallId,
+		firstAppVersion: cachedFirstAppVersion,
 		awaitIdentityMigration: true,
 		allow: allowEvent,
 		// Nothing is captured until loadMobileOptOut() has read the saved preference.
@@ -148,6 +163,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 		clear: () => void AsyncStorage.removeItem(UI_USAGE_STORAGE_KEY).catch(() => {}),
 	});
 	setUiUsageTracker(uiUsageTracker);
+	setConnectionWaitSink((event, properties) => live.capture(event, properties));
 	launchTimer = setTimeout(() => void sendLaunch("timeout"), LAUNCH_TIMEOUT_MS);
 	return telemetry;
 }
@@ -155,6 +171,7 @@ export function initMobileTelemetry(): MobileTelemetry | null {
 // The desktop's opt-out is sticky on the phone: it survives unpairing and only a
 // paired desktop that is opted in lifts it.
 const OPT_OUT_STORAGE_KEY = "ao.telemetry.optedOut";
+let receivedDesktopConsent = false;
 const PHONE_IDENTITY_MIGRATION_KEY = "ao.telemetry.phoneIdentity.v2";
 
 /** Restores the persisted opt-out and releases capture. Awaited before the first heartbeat. */
@@ -180,7 +197,8 @@ export async function loadMobileOptOut(): Promise<void> {
 	} catch {
 		/* unreadable storage: stay opted in rather than guess */
 	}
-	telemetry?.restoreOptOut(stored);
+	if (telemetry) telemetry.restoreOptOut(stored);
+	else if (mobileErrorReportingEnabled() && !receivedDesktopConsent) setMobileSentryConsent(!stored);
 	// After the preference, so an opted-out phone never sends a saved window.
 	await restoreUiUsage();
 	preferenceLoaded();
@@ -190,7 +208,15 @@ export async function loadMobileOptOut(): Promise<void> {
 const desktopIdentitySync = createDesktopIdentitySync(
 	getTelemetryIdentity,
 	(identity) => {
-		telemetry?.adoptDesktopIdentity(identity);
+		if (telemetry) telemetry.adoptDesktopIdentity(identity);
+		else if (identity && mobileErrorReportingEnabled()) {
+			receivedDesktopConsent = true;
+			setMobileSentryConsent(!identity.optedOut);
+			void (identity.optedOut
+				? AsyncStorage.setItem(OPT_OUT_STORAGE_KEY, "1")
+				: AsyncStorage.removeItem(OPT_OUT_STORAGE_KEY)
+			).catch(() => {});
+		}
 		setMobileSentryPairedInstallId(identity && !identity.optedOut ? identity.installId ?? null : null);
 	},
 	setMobileDaemonVersions,
@@ -238,6 +264,12 @@ export async function trackFeature<T>(
 		telemetry?.capture(MOBILE_EVENTS.featureUsed, { feature, outcome: "failed", ...context });
 		throw error;
 	}
+}
+
+/** Reports a sign-in outcome or a sign-out with its reason (see accountEvents.ts). */
+export function trackAccountEvent(event: AccountEvent): void {
+	const { name, properties } = accountTelemetry(event);
+	telemetry?.capture(name, properties);
 }
 
 // ---- Launch timing ----------------------------------------------------------

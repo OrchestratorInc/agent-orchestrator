@@ -1,6 +1,7 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ChromeApi } from "./chrome-api";
-import { TrustedInput } from "./trusted-input";
+import { HeldInput, TrustedInput } from "./trusted-input";
 
 type Call = { method: string; params: Record<string, unknown> };
 
@@ -121,6 +122,21 @@ describe("TrustedInput cancellation", () => {
 		await expect(click).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
 		expect(fake.inputTypes()).toEqual(["mouseMoved", "mousePressed"]);
 		expect(fake.counts().detaches).toBe(1);
+	});
+
+	it("lets go of held keys even when it cannot release a held mouse button", async () => {
+		const sent: Call[] = [];
+		const send = async (method: string, params: Record<string, unknown> = {}) => void sent.push({ method, params });
+		const held = new HeldInput();
+		held.track("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 });
+		held.track("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 20, button: "left" });
+		await expect(held.release(send, async () => {
+			throw new Error("Cannot identify held mouse pointer");
+		})).rejects.toThrow("Cannot identify held mouse pointer");
+		// The button stays pressed rather than risk an activating up; the key
+		// has nothing to do with pointer capture.
+		expect(sent.map((call) => `${call.method}:${String(call.params.type)}`)).toEqual(["Input.dispatchKeyEvent:keyUp"]);
+		expect(sent[0]!.params).toMatchObject({ code: "ShiftLeft", modifiers: 0 });
 	});
 
 	it("never attaches when cancelled while waiting for the tab", async () => {

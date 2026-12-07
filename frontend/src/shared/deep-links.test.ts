@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { OPEN_SESSION_DEEP_LINK_CHANNEL, isSessionDeepLink, normalizeSessionDeepLink } from "./deep-links";
 

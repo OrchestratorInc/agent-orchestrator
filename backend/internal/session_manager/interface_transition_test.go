@@ -23,6 +23,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 type transitionStore struct {
@@ -465,6 +466,7 @@ func (untouchedEmptyTransitionAgent) InspectTerminalSurface(string) ports.Termin
 type transitionRuntime struct {
 	*fakeRuntime
 	log                        *[]string
+	budgets                    []time.Duration
 	stopErrors                 []error
 	runtimeOccupied            bool
 	outputForCall              func(int) string
@@ -531,6 +533,9 @@ func (r *transitionRuntime) Destroy(ctx context.Context, handle ports.RuntimeHan
 
 func (r *transitionRuntime) Create(ctx context.Context, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {
 	*r.log = append(*r.log, "start:tui")
+	if deadline, ok := ctx.Deadline(); ok {
+		r.budgets = append(r.budgets, time.Until(deadline))
+	}
 	if r.onCreate != nil {
 		r.onCreate()
 	}
@@ -1549,7 +1554,7 @@ func TestInterfaceTransitionProviderHistoryRecoverySurvivesDaemonRestart(t *test
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 
-	beforeRestart, err := sqlite.Open(dataDir)
+	beforeRestart, err := sqlitetest.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open pre-restart store: %v", err)
 	}
@@ -1587,7 +1592,7 @@ func TestInterfaceTransitionProviderHistoryRecoverySurvivesDaemonRestart(t *test
 		t.Fatalf("close pre-restart store: %v", err)
 	}
 
-	afterRestart, err := sqlite.Open(dataDir)
+	afterRestart, err := sqlite.OpenPreMigrated(dataDir)
 	if err != nil {
 		t.Fatalf("reopen durable store: %v", err)
 	}
@@ -3193,7 +3198,7 @@ func TestRecoverInterruptedClaudeTUIToChatPreservesPoisonedCheckpointThroughResu
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 
-	st, err := sqlite.Open(dataDir)
+	st, err := sqlitetest.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

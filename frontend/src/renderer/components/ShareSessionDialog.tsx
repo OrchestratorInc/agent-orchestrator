@@ -1512,7 +1512,7 @@ function TeamMemberLine({ member, teamId, scope }: { member: CloudCpTeamMemberAc
 	return (
 		<div className="flex min-h-8.5 items-center gap-2.5 py-1" data-share-member="">
 			<PersonAvatar name={member.member.name} email={member.member.email} invited={member.member.invited} size="sm" />
-			<span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground">{name}</span>
+			<span className="min-w-0 flex-1 truncate text-md-sm text-foreground">{name}</span>
 			<span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
 				{text.source ? <><span className="text-foreground">{text.level}</span> · {text.source}</> : text.level}
 			</span>

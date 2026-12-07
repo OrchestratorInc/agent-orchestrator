@@ -86,9 +86,11 @@ describe("useSessionPreviewHover safe triangle", () => {
 		vi.useRealTimers();
 	});
 
-	it("opens the card the moment the pointer enters a row", () => {
+	it("opens the card after a brief hover intent delay and skips quick pass-throughs", () => {
 		render(<Row id="a" />);
 		fireEvent.pointerEnter(screen.getByTestId("row-a"), { clientX: 100, clientY: 40 });
+		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
+		wait(150);
 		expect(screen.getByTestId("card-a")).toBeInTheDocument();
 	});
 
@@ -126,11 +128,12 @@ describe("useSessionPreviewHover safe triangle", () => {
 		expect(screen.getByTestId("card-b")).toBeInTheDocument();
 	});
 
-	it("switches rows at once when the pointer leaves the triangle", () => {
+	it("switches rows smoothly when the pointer leaves the triangle", () => {
 		openFirstRow();
 		fireEvent.pointerLeave(screen.getByTestId("row-a"), { clientX: 120, clientY: 40 });
 		fireEvent.pointerEnter(screen.getByTestId("row-b"), { clientX: 100, clientY: 60 });
 		move(100, 60);
+		wait(60);
 		expect(screen.queryByTestId("card-a")).not.toBeInTheDocument();
 		expect(screen.getByTestId("card-b")).toBeInTheDocument();
 	});

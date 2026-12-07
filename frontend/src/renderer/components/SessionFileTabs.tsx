@@ -132,15 +132,17 @@ export function useFileTabMenuEntries(file: FileTabMenuTarget | undefined): Menu
 	const openArtifacts = useOpenSessionArtifacts();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const artifact = file?.source?.kind === "artifact";
+	const memory = file?.source?.kind === "memory";
 	const copyRelative: MenuEntry[] = file
 		? [{ kind: "item", id: "copy-relative-path", icon: <Copy aria-hidden="true" />, label: t("tabMenu.copyRelativePath"), onSelect: () => copyToClipboard(file.path) }]
 		: [];
-	const pathEntries = useChatPathMenuEntries(file && !artifact ? file.path : undefined, {
+	const pathEntries = useChatPathMenuEntries(file && !artifact && !memory ? file.path : undefined, {
 		scope: file ? { sessionId: file.sessionId, remote: file.remote } : undefined,
 		showUnavailable: true,
 		afterCopy: copyRelative,
 	});
 	if (!file) return [];
+	if (memory) return copyRelative;
 	const { path, source, sessionId, remote } = file;
 	if (artifact) {
 		const showIn = (targetId: "file-manager" | "terminal", name: string) => {

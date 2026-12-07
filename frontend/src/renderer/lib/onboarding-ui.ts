@@ -15,12 +15,12 @@ export const onboardingPanelClass =
 
 export const onboardingPanelTitleClass = "settings-dialog-title px-4 pt-3";
 export const onboardingPanelDescriptionClass =
-	"px-4 pb-3 pt-1 text-[13px] leading-5 text-muted-foreground";
+	"px-4 pb-3 pt-1 text-control leading-5 text-muted-foreground";
 export const onboardingPanelBodyClass = "flex min-h-0 flex-col gap-5 overflow-y-auto px-4 pb-4";
-export const onboardingFormLabelClass = "text-[13px] font-semibold text-[var(--color-text-import-title)]";
-export const onboardingFieldHintClass = "text-pretty text-[12px] leading-5 text-muted-foreground";
-export const onboardingFieldErrorClass = "text-pretty text-[12px] leading-5 text-destructive";
+export const onboardingFormLabelClass = "text-control font-semibold text-[var(--color-text-import-title)]";
+export const onboardingFieldHintClass = "text-pretty text-label leading-5 text-muted-foreground";
+export const onboardingFieldErrorClass = "text-pretty text-label leading-5 text-destructive";
 export const onboardingAlertErrorClass =
-	"rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-pretty text-[12px] leading-5 text-destructive";
+	"rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-pretty text-label leading-5 text-destructive";
 export const onboardingFooterActionsClass = "flex shrink-0 items-center justify-between gap-3 pt-3";
 export const onboardingFooterActionsEndClass = "flex shrink-0 items-center justify-end gap-3 pt-3";

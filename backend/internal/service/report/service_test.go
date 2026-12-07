@@ -90,6 +90,7 @@ func TestCreateDefendsValidationAndOwnership(t *testing.T) {
 		{"missing session", worker, CreateInput{Message: "message"}},
 		{"unknown session", &fakeStore{}, CreateInput{SessionID: "ao-2", State: domain.ReportDone, Note: "done"}},
 		{"orchestrator", &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-1", ProjectID: "ao", Kind: domain.KindOrchestrator}}, CreateInput{SessionID: "ao-1", State: domain.ReportDone, Note: "done"}},
+		{"bot worker", &fakeStore{ok: true, session: domain.SessionRecord{ID: "bw-1", BotID: "bot-1", Kind: domain.KindWorker}}, CreateInput{SessionID: "bw-1", State: domain.ReportDone, Note: "done"}},
 		{"bad state", worker, CreateInput{SessionID: "ao-2", State: "bad", Note: "note"}},
 		{"bad PR", worker, CreateInput{SessionID: "ao-2", Outputs: []domain.ReportOutput{{Kind: domain.ReportOutputPRCreated, Reference: "https://example.com/x"}}}},
 	} {

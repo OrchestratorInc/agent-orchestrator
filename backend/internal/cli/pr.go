@@ -51,6 +51,7 @@ func newPRCommand(ctx *commandContext) *cobra.Command {
 
 func newPRMergeCommand(ctx *commandContext) *cobra.Command {
 	var prURL, expectedHeadSHA string
+	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "merge <pr-number>",
 		Short: "Merge a pull request",
@@ -74,6 +75,9 @@ func newPRMergeCommand(ctx *commandContext) *cobra.Command {
 			if err := ctx.postJSON(cmd.Context(), "prs/"+url.PathEscape(prNumber)+"/merge", req, &res); err != nil {
 				return err
 			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
 			if res.Queue != nil {
 				if res.Queue.Position > 0 {
 					_, err = fmt.Fprintf(cmd.OutOrStdout(), "added PR #%d to the merge queue at position %d\n", res.PRNumber, res.Queue.Position)
@@ -92,11 +96,13 @@ func newPRMergeCommand(ctx *commandContext) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&prURL, "url", "", "Full URL of the tracked pull request (required)")
 	cmd.Flags().StringVar(&expectedHeadSHA, "expected-head-sha", "", "Head commit SHA reviewed and approved for merge (required)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
 	return cmd
 }
 
 func newPRResolveCommentsCommand(ctx *commandContext) *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "resolve-comments <pr-number> [comment-id...]",
 		Short: "Resolve review threads on a pull request (by comment or thread id)",
 		Args:  usageArgs(cobra.MinimumNArgs(1)),
@@ -122,10 +128,15 @@ func newPRResolveCommentsCommand(ctx *commandContext) *cobra.Command {
 			); err != nil {
 				return err
 			}
+			if asJSON {
+				return writeJSON(cmd.OutOrStdout(), res)
+			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "resolved %d review thread(s) on PR #%s\n", res.Resolved, prNumber)
 			return err
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
+	return cmd
 }
 
 func normalizePRNumber(raw string) (string, error) {

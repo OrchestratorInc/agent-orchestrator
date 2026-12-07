@@ -100,8 +100,10 @@ describe("combined mobile wake with the shared hook", () => {
 		const toggle = screen.getByRole("switch", { name: "Keep this Mac awake" });
 		expect(toggle).not.toBeChecked();
 		fireEvent.click(coffee());
-		await waitFor(() => expect(toggle).toBeEnabled());
-		expect(toggle).toBeChecked();
+		await waitFor(() => {
+			expect(toggle).toBeChecked();
+			expect(toggle).toBeEnabled();
+		});
 		expect(coffee()).toHaveAttribute("aria-pressed", "true");
 		expect(test.post).toHaveBeenCalledWith("/api/v1/mobile/keep-awake", { body: { enabled: true, lidClosed: true } });
 		expect(mobile.keepAwake).toMatchObject({ enabled: true, active: true, lidClosed: true });
@@ -143,8 +145,10 @@ describe("combined mobile wake with the shared hook", () => {
 		});
 		const toggle = screen.getByRole("switch", { name: "Keep this Mac awake" });
 		fireEvent.click(coffee());
-		await waitFor(() => expect(toggle).toBeEnabled());
-		expect(coffee()).toHaveAttribute("aria-pressed", "true");
+		await waitFor(() => {
+			expect(coffee()).toHaveAttribute("aria-pressed", "true");
+			expect(toggle).toBeEnabled();
+		});
 		expect(state.sessions.some((s) => !s.endedAt)).toBe(true);
 		expect(toggle).not.toBeChecked();
 		expect(screen.queryByText(/helper setup failed/)).not.toBeInTheDocument();
@@ -161,8 +165,10 @@ describe("combined mobile wake with the shared hook", () => {
 		await showCombinedMobile(bridgeEnabled);
 		const toggle = screen.getByRole("switch", { name: "Keep this Mac awake" });
 		await userEvent.click(toggle);
-		await waitFor(() => expect(toggle).toBeEnabled());
-		expect(toggle).toBeChecked();
+		await waitFor(() => {
+			expect(toggle).toBeChecked();
+			expect(toggle).toBeEnabled();
+		});
 		expect(mobile.keepAwake).toMatchObject({ enabled: true, active: true, lidClosed: true });
 		expect(mobileEnabled).toBe(bridgeEnabled);
 		expect(coffee()).toHaveAttribute("aria-pressed", "true");

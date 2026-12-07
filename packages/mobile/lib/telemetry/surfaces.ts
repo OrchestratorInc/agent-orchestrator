@@ -35,7 +35,9 @@ export const SURFACES = [
 	"device",
 	"shell",
 	"cloud_terminal",
+	"cloud_browser",
 	"cloud_new_project",
+	"cloud_share",
 	"cloud_plan",
 	"conversation_usage",
 	"model_picker",
@@ -49,6 +51,8 @@ export const SURFACES = [
 	"settings_theme",
 	"settings_machine",
 	"settings_cloud",
+	// A link to a route the app does not have, or expo-router's sitemap.
+	"not_found",
 	"other",
 ] as const;
 
@@ -85,7 +89,9 @@ const ROUTES: Record<string, Surface> = {
 	"device/[id]": "device",
 	"shell/[handleId]": "shell",
 	"cloud/terminal": "cloud_terminal",
+	"cloud/browser": "cloud_browser",
 	"cloud/new-project": "cloud_new_project",
+	"cloud/share": "cloud_share",
 	"sheets/cloud-plan": "cloud_plan",
 	"sheets/conversation-usage": "conversation_usage",
 	"sheets/model": "model_picker",
@@ -101,6 +107,8 @@ const ROUTES: Record<string, Surface> = {
 	"settings/machine/[id]/edit": "settings_machine",
 	"settings/cloud": "settings_cloud",
 	"settings/cloud/agent/[agent]": "settings_cloud",
+	"+not-found": "not_found",
+	_sitemap: "not_found",
 };
 
 /** The route key for expo-router's segments: groups like `(tabs)` and `index` dropped. */

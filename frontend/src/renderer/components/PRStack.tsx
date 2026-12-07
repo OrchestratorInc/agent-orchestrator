@@ -9,7 +9,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { canStackOn, stackLayerToRebase, stackRebaseMessage, type PRStack, type PRStackInfo, type PRStackLayer } from "../lib/pr-stack";
-import { openPRTab } from "../lib/pr-tabs";
+import { openPR } from "../lib/pr-tabs";
 import { cn } from "../lib/utils";
 import type { WorkspaceSession } from "../types/workspace";
 import { AppLink } from "./AppLink";
@@ -54,7 +54,8 @@ function LayerName({ layer }: { layer: PRStackLayer }) {
 
 /**
  * One layer of the stack. This PR is plain text, a layer with an AO session opens
- * as a tab in that session, and the rest open on GitHub.
+ * in that session (its right sidebar with the modular sidebar on, else a tab), and
+ * the rest open on GitHub.
  */
 function LayerRow({ current, hostId, layer, session }: { current: boolean; hostId?: string; layer: PRStackLayer; session: WorkspaceSession }) {
 	const { t } = useTranslation();
@@ -64,7 +65,7 @@ function LayerRow({ current, hostId, layer, session }: { current: boolean; hostI
 	const open = () => {
 		const owner = layer.sessionId;
 		if (!owner) return;
-		openPRTab(sessionUiKey(owner, hostId), layer.url);
+		openPR(sessionUiKey(owner, hostId), layer.url);
 		if (owner !== session.id) navigateToSession(session.workspaceId, owner, hostId);
 	};
 	return (

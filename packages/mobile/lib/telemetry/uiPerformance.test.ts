@@ -5,6 +5,7 @@ import {
 	mergePerf,
 	perfProperties,
 	perfPropertyNames,
+	recordLongTask,
 	recordRequest,
 	recordResume,
 	recordResumeFresh,
@@ -70,6 +71,22 @@ describe("perfProperties", () => {
 		expect(perfProperties(perf)).toMatchObject({ stall_count: 2, stall_long_count: 1, stall_total_ms: 850, stall_max_ms: 700 });
 	});
 
+	it("counts JS long tasks, those past 100 ms and 500 ms apart", () => {
+		const perf = emptyPerf();
+		for (const ms of [60, 120.4, 640, Number.NaN, -5, 99.6, 499.6]) recordLongTask(perf, ms);
+		// 99.6 and 499.6 ms fall short of 100 and 500 ms, though they round to them.
+		expect(perfProperties(perf)).toMatchObject({
+			js_long_task_count: 5,
+			js_long_task_ge100_count: 3,
+			js_long_task_ge500_count: 1,
+			js_long_task_total_ms: 1420,
+			js_long_task_max_ms: 640,
+		});
+		const only = emptyPerf();
+		recordLongTask(only, 80);
+		expect(hasPerf(only)).toBe(true);
+	});
+
 	it("times returns to fresh data and counts stale ones", () => {
 		const perf = emptyPerf();
 		for (let i = 0; i < 3; i += 1) recordResume(perf);
@@ -96,7 +113,7 @@ describe("perfProperties", () => {
 	});
 
 	it("leaves out what was not measured", () => {
-		expect(perfProperties(emptyPerf())).toEqual({ measurement_schema_version: 1 });
+		expect(perfProperties(emptyPerf())).toEqual({ measurement_schema_version: 2 });
 		expect(hasPerf(emptyPerf())).toBe(false);
 	});
 
@@ -108,6 +125,7 @@ describe("perfProperties", () => {
 			for (const transport of ["lan", "tailscale", "tunnel", "relay", "unknown"] as const) recordRequest(perf, ms, transport, false);
 		}
 		recordStall(perf, 900);
+		recordLongTask(perf, 700);
 		recordResume(perf);
 		recordSessionOpenDropped(perf);
 		recordRequest(perf, null, "lan", false);
@@ -124,17 +142,39 @@ describe("mergePerf and restorePerf", () => {
 		recordRequest(b, 300, "lan", true);
 		recordStall(a, 200);
 		recordStall(b, 900);
+		recordLongTask(a, 120);
+		recordLongTask(b, 60);
 		recordSessionOpenDropped(a);
 		recordRequest(b, null, "lan", false);
 		const props = perfProperties(mergePerf(a, b));
 		expect(props).toMatchObject({ request_count: 2, request_lan_count: 2, stall_count: 2, stall_max_ms: 900, session_open_dropped_count: 1, request_unanswered_count: 1 });
+		expect(props).toMatchObject({ js_long_task_count: 2, js_long_task_ge100_count: 1, js_long_task_total_ms: 180, js_long_task_max_ms: 120 });
 	});
 
 	it("survives a save and restore, and ignores anything else", () => {
 		const perf = emptyPerf();
 		recordRequest(perf, 250, "tailscale", true);
+		recordLongTask(perf, 300);
 		expect(perfProperties(restorePerf(JSON.parse(JSON.stringify(perf))))).toEqual(perfProperties(perf));
 		expect(restorePerf(undefined)).toEqual(emptyPerf());
 		expect(restorePerf({ sessionOpens: "x" })).toEqual(emptyPerf());
+	});
+
+	// A window saved by the build before the long-task counts keeps what it
+	// counted, but goes out as version 1: its long tasks were never counted, and
+	// counting only the rest of it would pass part of the window off as all of it.
+	it("restores a window saved without long-task counts as not counting them", () => {
+		const perf = emptyPerf();
+		recordRequest(perf, 250, "lan", true);
+		recordStall(perf, 300);
+		const { jsLongTasks: _omitted, ...older } = JSON.parse(JSON.stringify(perf));
+		const restored = restorePerf(older);
+		recordLongTask(restored, 90);
+		const props = perfProperties(restored);
+		expect(props).toMatchObject({ measurement_schema_version: 1, request_count: 1, stall_count: 1 });
+		expect(Object.keys(props).filter((name) => name.startsWith("js_long_task"))).toEqual([]);
+		const merged = mergePerf(emptyPerf(), restored);
+		expect(perfProperties(merged).measurement_schema_version).toBe(1);
+		expect(perfProperties(mergePerf(emptyPerf(), emptyPerf())).measurement_schema_version).toBe(2);
 	});
 });
