@@ -317,6 +317,7 @@ import { ancestorRepositorySetupWarning, resolveCheckedOutBranch, scanImportFold
 import { parseOpenFolderPathArg } from "./main/open-folder-arg";
 import { computerName, registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
 import { startLentLinks } from "./main/lent-links";
+import { startLiveCopy } from "./main/browser-live-copy";
 import { sealSavedPasswords, setPasswordCipher, type RemoteEntry } from "./main/remotes-store";
 import { createLocalHostIdentity } from "./main/remote-request";
 import { RemoteRegistry } from "./main/remote-registry";
@@ -546,6 +547,8 @@ const browserCleanupPromises = new Set<Promise<void>>();
 let browserQuitCleanupPromise: Promise<void> | null = null;
 let browserCleanupComplete = false;
 let browserQuitRequested = false;
+let browserLiveCopy: ReturnType<typeof startLiveCopy> | null = null;
+let lentBrowserHostIds: string[] = [];
 let preserveAgentsOnQuit = false;
 let agentQuitCleanupComplete = false;
 let agentQuitCleanupPromise: Promise<void> | null = null;
@@ -1281,6 +1284,12 @@ async function createWindowInternal(): Promise<void> {
 			path.join(app.getPath("userData"), "Partitions", browserProfilePartition(profileId).replace(/^persist:/, ""), "Cookies"),
 		log: (message) => console.info(message),
 	});
+	browserLiveCopy = startLiveCopy({
+		profileIds: () => browserProfileStore.profiles.map((profile) => profile.id),
+		session: (partition) => session.fromPartition(partition),
+	});
+	app.on("session-created", () => void browserLiveCopy?.setHosts(lentBrowserHostIds));
+	void browserLiveCopy.setHosts(lentBrowserHostIds);
 	const browserHistoryStore = new BrowserHistoryStore({ stateDir: browserProfileStateDir() });
 	const profileImporter = new BrowserProfileImportService({
 		stateDir: browserProfileStateDir(),
@@ -4312,6 +4321,8 @@ const refreshLentLinks = async (): Promise<void> => {
 	if (!hostId) return;
 	lendIdentity = { hostId, name: await computerName() };
 	lendHosts = await remotesIpc.lendHosts();
+	lentBrowserHostIds = lendHosts.flatMap((entry) => (entry.lend?.browser && entry.hostId ? [entry.hostId] : []));
+	void browserLiveCopy?.setHosts(lentBrowserHostIds);
 	if (lentLinks) {
 		lentLinks.update();
 		return;
