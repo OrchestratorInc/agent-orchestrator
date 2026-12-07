@@ -84,10 +84,7 @@ func TailOutput(raw string, dropped bool) ports.ChatBackgroundTaskOutput {
 	if len(lines[last]) > MaxOutputBytes {
 		// A newest line over the budget keeps its end rather than emptying the read.
 		cut := len(lines[last]) - MaxOutputBytes
-		for cut < len(lines[last]) && !utf8.RuneStart(lines[last][cut]) {
-			cut++
-		}
-		lines, dropped = []string{lines[last][cut:]}, true
+		lines, dropped = []string{trimPartialRune(lines[last][cut:])}, true
 	}
 	size := 0
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -102,6 +99,15 @@ func TailOutput(raw string, dropped bool) ports.ChatBackgroundTaskOutput {
 		}
 	}
 	return ports.ChatBackgroundTaskOutput{Text: strings.Join(lines, "\n"), Truncated: dropped}
+}
+
+// trimPartialRune skips continuation bytes at a known byte cutoff so a split
+// rune does not become a replacement character in the formatted output.
+func trimPartialRune(tail string) string {
+	for tail != "" && !utf8.RuneStart(tail[0]) {
+		tail = tail[1:]
+	}
+	return tail
 }
 
 // redraw reduces a line rewritten with \r to what the terminal finally showed.
@@ -261,6 +267,7 @@ func (b *OutputBuffer) Read(key string) (ports.ChatBackgroundTaskOutput, bool) {
 		raw, dropped, midLine = raw[len(raw)-MaxOutputBytes:], true, true
 	}
 	if midLine {
+		raw = trimPartialRune(raw)
 		// The cut can land mid-line; that partial first line is not output,
 		// unless no complete line follows it.
 		if at := strings.IndexByte(strings.TrimRight(raw, "\r\n"), '\n'); at >= 0 {

@@ -192,6 +192,7 @@ func readLogTail(dir, rel string, notBefore, notAfter time.Time) logTail {
 	}
 	raw := string(buffer[:n])
 	if start > 0 {
+		raw = trimPartialRune(raw)
 		// The cut can land mid-line; that partial first line is not output,
 		// unless the newest line alone is longer than the bound: then its
 		// bounded end is all there is to show.
