@@ -71,6 +71,18 @@ export function PageKeyboard({ typing, focused, control, connection, openRequest
 	// The bar sits on the keyboard: with the keyboard gone (Enter, or someone
 	// else took the page), it must not stay over the browser's toolbar.
 	const keyboardShown = useKeyboardState((state) => state.isVisible);
+	// Android's Back (or a swipe down) hides the keyboard but leaves this input
+	// focused, and focusing it again does nothing: the next tap on a page field
+	// brought no keyboard back (Ronish's device test). Let go of it when the
+	// keyboard goes, so that tap's focus opens it again.
+	const keyboardWasShown = useRef(false);
+	useEffect(() => {
+		if (keyboardShown) keyboardWasShown.current = true;
+		else if (keyboardWasShown.current) {
+			keyboardWasShown.current = false;
+			input.current?.blur();
+		}
+	}, [keyboardShown]);
 	// Someone else has the page while one of its fields has focus: said once,
 	// in passing, rather than a keyboard whose keys the desktop would refuse.
 	const holder = control === "desktop" ? "desktop" : control === "agent" ? "agent" : null;
