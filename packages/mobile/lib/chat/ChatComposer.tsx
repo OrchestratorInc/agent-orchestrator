@@ -37,7 +37,7 @@ import { ComposerStartingShimmer } from "./ComposerStartingShimmer";
 import { COMPOSER_DISC, COMPOSER_FIELD_HEIGHT, COMPOSER_FONT_SCALE_CAP, COMPOSER_HEIGHT, COMPOSER_RADIUS, composerStyleRules, useComposerFieldSize } from "./composerStyles";
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
 import type { ChatTurnSettingsControlProps } from "./ChatTurnSettingsControl.types";
-import { EffortSliderOverlay } from "../effort-slider";
+import { EffortSliderHost } from "../effort-slider-host";
 import { PullRequestPickerOverlay } from "../pull-request-picker";
 import type { SessionPullRequests } from "../sessionPullRequests";
 import { usePullRequestPickerOpen } from "../usePullRequestPicker";
@@ -377,13 +377,6 @@ function Composer({
 	const [localError, setLocalError] = useState<string>();
 	const [submitting, setSubmitting] = useState(false);
 	const [focused, setFocused] = useState(false);
-	// The pill's height, for the effort slider floating over it. A percentage
-	// `bottom` resolves against the pill's content box, which leaves out its
-	// padding, and sat the slider that far down over the pill's top edge.
-	// State only while the slider is open: the height changes every frame the
-	// pill animates, and each change re-rendered the composer.
-	const [pillHeight, setPillHeight] = useState(0);
-	const latestPillHeight = useRef(0);
 	// Return on a hardware keyboard: typing carries on in the field after the send.
 	const keyboardSend = useKeyboardSendRefocus(inputRef, submitting);
 	const [promotingQueuedTurnId, setPromotingQueuedTurnId] = useState<string>();
@@ -805,14 +798,19 @@ function Composer({
 	const effort = useChatEffort(settingsProps);
 	// The PR list floats where the effort slider does; one closes the other.
 	const prList = usePullRequestPickerOpen(onOpenPullRequest ? pullRequests?.rows.length ?? 0 : 0, Boolean(requestCard));
-	useEffect(() => { if (effort.open || prList.open) setPillHeight(latestPillHeight.current); }, [effort.open, prList.open]);
+	// The pill's height for the PR list, read when it opens and as the pill
+	// changes while it is up (the effort slider reads it from its switch).
+	const latestPillHeight = useRef(0);
+	const [pillHeight, setPillHeight] = useState<number>();
+	useEffect(() => { if (prList.open) setPillHeight(latestPillHeight.current); }, [prList.open]);
 	// Typing is a tap outside the slider that the keyboard, not the app, hears.
 	const closeEffort = effort.close;
 	const closePRList = prList.close;
 	useEffect(() => { closeEffort(); }, [text, closeEffort]);
 	useEffect(() => { closePRList(); }, [text, closePRList]);
 	const { show: showPRList } = prList;
-	const toggleEffort = () => { closePRList(); effort.toggle(); };
+	// The slider opens through its switch (the effort gauge): the PR list goes as it does.
+	useEffect(() => effort.slider.subscribe(() => { if (effort.slider.isOpen()) closePRList(); }), [effort.slider, closePRList]);
 	const openPullRequests = () => {
 		if (!pullRequests || !onOpenPullRequest) return;
 		if (pullRequests.rows.length < 2) return onOpenPullRequest(pullRequests.lead);
@@ -1106,9 +1104,16 @@ function Composer({
 			/> : null}
 			{/* The field spans the pill between its two controls, so a touch on the
 			    pill focuses it and the pill opens. */}
+			{/* The pill's height goes to the effort slider floating over it, through
+			    its switch, so a change re-renders the slider, not the composer. A
+			    percentage `bottom` resolves against the pill's content box, which
+			    leaves out its padding, and sat the slider that far down over the
+			    pill's top edge. The PR list reads it too, while it is up. */}
 			{requestCard ?? <View style={[styles.composer, stopped && styles.inactive]} onLayout={(event) => {
-				latestPillHeight.current = event.nativeEvent.layout.height;
-				if (effort.open || prList.open) setPillHeight(latestPillHeight.current);
+				const height = event.nativeEvent.layout.height;
+				effort.slider.setBottom(height);
+				latestPillHeight.current = height;
+				if (prList.open) setPillHeight(height);
 			}}>
 				<ComposerGlass radius={COMPOSER_RADIUS} />
 				{starting && !stopped ? <ComposerStartingShimmer /> : null}
@@ -1165,7 +1170,7 @@ function Composer({
 				    drawn when the row opens rather than appearing partway through. */}
 				<Animated.View pointerEvents={expanded ? "box-none" : "none"} style={[styles.controlsRow, { paddingLeft: CORNER_CONTROL, paddingRight: CORNER_CONTROL }, controlsOpening]}>
 					<View style={styles.settingsSlot}>
-						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, open: effort.open, onToggle: toggleEffort }} />
+						<ChatTurnSettingsControl {...settingsProps} otherAgents={otherAgents} effort={{ choices: effort.choices, slider: effort.slider }} />
 					</View>
 					{steerAction}
 				</Animated.View>
@@ -1177,7 +1182,7 @@ function Composer({
 					{roundButton}
 				</View>
 				{/* The effort slider floats just above the pill, over the conversation. */}
-				{effort.open && pillHeight ? <EffortSliderOverlay choices={effort.choices} onChoose={effort.choose} onRelease={effort.release} bottom={pillHeight} /> : null}
+				<EffortSliderHost slider={effort.slider} choices={effort.choices} busy={effort.busy} onChoose={effort.choose} onRelease={effort.commit} onClose={effort.commit} />
 				{/* The session's PR list floats in the same place, over the chips. */}
 				{prList.open && pillHeight && pullRequests && onOpenPullRequest ? <PullRequestPickerOverlay bottom={pillHeight} rows={pullRequests.rows} onChoose={(pr) => { closePRList(); onOpenPullRequest(pr); }} /> : null}
 				</ComposerMenuAnchor>
