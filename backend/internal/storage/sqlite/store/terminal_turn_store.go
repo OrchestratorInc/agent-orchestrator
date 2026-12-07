@@ -49,7 +49,7 @@ func (s *Store) RecordTerminalTurnResponse(ctx context.Context, id domain.Sessio
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.CloseTerminalTurn(ctx, gen.CloseTerminalTurnParams{
-		AgentResponse: strings.TrimSpace(response), RespondedAt: sql.NullTime{Time: at, Valid: true}, SessionID: string(id),
+		AgentResponse: strings.TrimSpace(response), RespondedAt: sql.NullTime{Time: at.UTC(), Valid: true}, SessionID: string(id),
 	}); err != nil {
 		return fmt.Errorf("record terminal turn response: %w", err)
 	}
@@ -63,7 +63,7 @@ func (s *Store) RecordTerminalTurnFailure(ctx context.Context, id domain.Session
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.FailTerminalTurn(ctx, gen.FailTerminalTurnParams{
-		TurnError: strings.TrimSpace(turnError), RespondedAt: sql.NullTime{Time: at, Valid: true}, SessionID: string(id),
+		TurnError: strings.TrimSpace(turnError), RespondedAt: sql.NullTime{Time: at.UTC(), Valid: true}, SessionID: string(id),
 	}); err != nil {
 		return fmt.Errorf("record terminal turn failure: %w", err)
 	}
@@ -76,7 +76,7 @@ func (s *Store) RecordTerminalTurnFailure(ctx context.Context, id domain.Session
 func (s *Store) ClearTerminalTurnError(ctx context.Context, id domain.SessionID, promptedAt time.Time) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if err := s.qw.ClearTerminalTurnError(ctx, gen.ClearTerminalTurnErrorParams{SessionID: string(id), PromptedAt: sql.NullTime{Time: promptedAt, Valid: true}}); err != nil {
+	if err := s.qw.ClearTerminalTurnError(ctx, gen.ClearTerminalTurnErrorParams{SessionID: string(id), PromptedAt: sql.NullTime{Time: promptedAt.UTC(), Valid: true}}); err != nil {
 		return fmt.Errorf("clear terminal turn error: %w", err)
 	}
 	return nil

@@ -62,7 +62,8 @@ type ClearTerminalTurnErrorParams struct {
 // starts without a row of its own (AO's own message opened it), so a later
 // read does not take that old error for the newer turn's. Only an error that
 // ended at or before the newer turn's prompt is cleared: a prompt that
-// arrives late must not erase a later failure.
+// arrives late must not erase a later failure. The store writes both times in
+// UTC, so their text compares in time order.
 func (q *Queries) ClearTerminalTurnError(ctx context.Context, arg ClearTerminalTurnErrorParams) error {
 	_, err := q.db.ExecContext(ctx, clearTerminalTurnError, arg.SessionID, arg.PromptedAt)
 	return err

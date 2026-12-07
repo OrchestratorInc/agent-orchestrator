@@ -63,7 +63,8 @@ WHERE t.id = (SELECT MAX(n.id) FROM session_terminal_turns AS n WHERE n.session_
 -- starts without a row of its own (AO's own message opened it), so a later
 -- read does not take that old error for the newer turn's. Only an error that
 -- ended at or before the newer turn's prompt is cleared: a prompt that
--- arrives late must not erase a later failure.
+-- arrives late must not erase a later failure. The store writes both times in
+-- UTC, so their text compares in time order.
 UPDATE session_terminal_turns
 SET turn_error = ''
 WHERE session_terminal_turns.id = (SELECT MAX(t.id) FROM session_terminal_turns AS t WHERE t.session_id = sqlc.arg(session_id))
