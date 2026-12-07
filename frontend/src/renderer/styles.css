@@ -1021,7 +1021,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 /* Arriving from a floating page the surface is square; the corners snap to
  * the frame instead of morphing while its edge is visible. */
 .center-panel-shell--bare > .center-panel-surface {
-	transition: border-color var(--duration-panel) var(--ease-out);
+	transition: none;
 }
 
 /* The tab bar's header is 1px taller than the band; unfilled, it leaves the
@@ -4789,7 +4789,7 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	height: var(--size-topbar-control);
 	min-width: var(--size-topbar-control);
 	font-size: var(--font-size-sm-md);
-	transition-property: background-color, border-color, color, box-shadow, opacity, gap, padding-inline;
+	transition-property: background-color, border-color, color, box-shadow, opacity;
 }
 
 /* A page's top bar (board, artifacts, automations, usage, settings) spaces its
@@ -4891,11 +4891,6 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	opacity: 1;
 	transform: translateX(0);
 	white-space: nowrap;
-	interpolate-size: allow-keywords;
-	transition:
-		inline-size var(--duration-normal) var(--ease-out),
-		opacity var(--duration-fast) var(--ease-out),
-		transform var(--duration-normal) var(--ease-out);
 }
 
 /* Session switches restore the destination's topbar in its first frame; these
@@ -8242,7 +8237,6 @@ html[data-new-desktop-ui] {
 
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface {
 	--floating-panel-edge: var(--floating-panel-top);
-	transition: --floating-panel-edge var(--ease-shell-panel);
 	-webkit-mask:
 		linear-gradient(#000 0 0) 0 0 / 100% var(--floating-panel-edge) no-repeat,
 		linear-gradient(#000 0 0) 0 calc(var(--floating-panel-edge) + var(--floating-panel-radius)) / 100% calc(100% - var(--floating-panel-edge) - 2 * var(--floating-panel-radius)) no-repeat,
@@ -8253,18 +8247,10 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-s
 		radial-gradient(circle, #000 70%, transparent 71%) 100% 100% / calc(2 * var(--floating-panel-radius)) calc(2 * var(--floating-panel-radius)) no-repeat;
 }
 
-/* The fill and edge run the same transition themselves: an inherited value
- * that is animating on the surface does not reach its pseudo-elements frame
- * by frame. */
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface::before,
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface::after {
 	--floating-panel-edge: var(--floating-panel-top);
 	inset: var(--floating-panel-edge) 0 0;
-	transition: --floating-panel-edge var(--ease-shell-panel);
-}
-
-html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface::after {
-	transition: --floating-panel-edge var(--ease-shell-panel), border-color var(--ease-shell-panel);
 }
 
 /* The panel stays mounted across pages, so moving between a page with a top
