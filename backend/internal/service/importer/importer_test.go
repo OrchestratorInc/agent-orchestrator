@@ -1269,3 +1269,30 @@ func TestValidGitHubRepositoryNameAcceptsDialogNormalizedNames(t *testing.T) {
 		}
 	}
 }
+
+func TestGitPathOutputStripsOnlyGitsTerminator(t *testing.T) {
+	for in, want := range map[string]string{
+		"/repo/test\n":     "/repo/test",
+		"/repo/test   \n":  "/repo/test   ",
+		"/repo/line\n\n":   "/repo/line\n",
+		"/repo/cr\r\n":     "/repo/cr\r",
+		"/repo/no-newline": "/repo/no-newline",
+	} {
+		if got := gitPathOutput(in); got != want {
+			t.Errorf("gitPathOutput(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestIsImportGitRepoForAFolderNameEndingInANewline(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "line\n")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		t.Skipf("filesystem refuses a newline in a name: %v", err)
+	}
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v (%s)", err, out)
+	}
+	if !isImportGitRepo(repo) {
+		t.Fatal("isImportGitRepo = false for a repository whose folder name ends in a newline")
+	}
+}

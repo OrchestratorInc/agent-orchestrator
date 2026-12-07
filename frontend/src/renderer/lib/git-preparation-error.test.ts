@@ -47,6 +47,23 @@ describe("gitPreparationErrorText", () => {
 		expect(text.message).not.toMatch(/GitHub CLI/);
 	});
 
+	it("does not blame GitHub CLI sign-in when a pre-push hook (Git LFS) fails authentication", () => {
+		const text = gitPreparationErrorText({
+			action: "create_remote_repository",
+			error: "push initial commit: git -C /repo/notes push -u origin HEAD: exit status 1: batch request: Authentication required: Authorization error\nerror: failed to push some refs",
+		});
+		expect(text.message).toMatch(/^Pushing the first commit to GitHub failed/);
+		expect(text.detail).toMatch(/^batch request: Authentication required/);
+	});
+
+	it("says GitHub was unreachable when the first push hit a network error", () => {
+		const text = gitPreparationErrorText({
+			action: "create_remote_repository",
+			error: "push initial commit: git -C /repo/notes push -u origin HEAD: exit status 128: fatal: unable to access 'https://github.com/acme/notes.git/': Could not resolve host: github.com",
+		});
+		expect(text.message).toMatch(/could not reach GitHub/);
+	});
+
 	it("says the repository exists when only the first push failed", () => {
 		const text = gitPreparationErrorText({
 			action: "create_remote_repository",

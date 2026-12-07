@@ -28,10 +28,14 @@ export function toolOutput(error: string): string {
 	return output === "" ? text : output;
 }
 
+const NETWORK_FAILURE = {
+	test: /could not resolve host|network is unreachable|connection (?:refused|reset|timed out)|i\/o timeout|dial tcp|TLS handshake/i,
+	message: "Orchestrator could not reach GitHub. Check your internet connection, then try again.",
+};
+
 /**
- * Known failures of creating the GitHub repository (gh repo create and the
- * first push), checked in order against what gh or git printed. Only that
- * step talks to GitHub, and only the tool's output is matched: the full error
+ * Known failures of gh repo create, checked in order against what gh printed. Only
+ * that command's failures are matched, and only the tool's output: the full error
  * also names the folder and the command, which must not decide the cause.
  */
 const GITHUB_FAILURES: { test: RegExp; message: string }[] = [
@@ -55,24 +59,31 @@ const GITHUB_FAILURES: { test: RegExp; message: string }[] = [
 		test: /HTTP 403|Resource not accessible|permission to create|must have admin rights/i,
 		message: "Your GitHub account cannot create repositories for this owner. Pick another owner, or ask an owner of that organization for access.",
 	},
-	{
-		test: /could not resolve host|network is unreachable|connection (?:refused|reset|timed out)|i\/o timeout|dial tcp|TLS handshake/i,
-		message: "Orchestrator could not reach GitHub. Check your internet connection, then try again.",
-	},
+	NETWORK_FAILURE,
 ];
 
 /** A failed Git setup step as text for the person adding the project. */
 export function gitPreparationErrorText(event: { action: string; error?: string | null }): GitPreparationErrorText {
 	const raw = (event.error ?? "").trim();
 	const detail = raw === "" ? undefined : toolOutput(raw);
-	const known = event.action === "create_remote_repository" && detail
-		? GITHUB_FAILURES.find((failure) => failure.test.test(detail))
-		: undefined;
-	if (known) return { message: known.message, ...(detail ? { detail } : {}) };
-	// Only the push failed. The repository may not exist: when origin already
-	// named it, gh repo create did not run.
-	if (event.action === "create_remote_repository" && /^push initial commit:/i.test(raw)) {
-		return { message: "Pushing the first commit to GitHub failed. Check that the repository exists and that you can access it, then try again.", ...(detail ? { detail } : {}) };
+	const withDetail = detail ? { detail } : {};
+	if (event.action === "create_remote_repository" && detail) {
+		// Only the push failed. The repository may not exist: when origin already
+		// named it, gh repo create did not run. git (or a pre-push hook such as
+		// Git LFS) printed this, so gh's diagnoses do not apply; only a network
+		// failure says more than the push message.
+		if (/^push initial commit:/i.test(raw)) {
+			const network = NETWORK_FAILURE.test.test(detail);
+			return {
+				message: network ? NETWORK_FAILURE.message : "Pushing the first commit to GitHub failed. Check that the repository exists and that you can access it, then try again.",
+				...withDetail,
+			};
+		}
+		// gh's diagnoses only when gh repo create (or finding gh) failed.
+		if (/^create GitHub repository:/i.test(raw)) {
+			const known = GITHUB_FAILURES.find((failure) => failure.test.test(detail));
+			if (known) return { message: known.message, ...withDetail };
+		}
 	}
 	return { message: ACTION_FAILED[event.action] ?? "A Git setup step failed for this folder.", ...(detail ? { detail } : {}) };
 }

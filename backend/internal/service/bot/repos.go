@@ -81,15 +81,15 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 	return strings.TrimSpace(string(out)), nil
 }
 
-// gitPathOutput runs git for a path it prints, trimming only the line
-// ending: gitOutput's TrimSpace would strip spaces a folder name ends with.
+// gitPathOutput runs git for a path it prints, trimming only git's one "\n":
+// gitOutput's TrimSpace would strip whitespace a folder name ends with.
 func gitPathOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := aoprocess.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimRight(string(out), "\r\n"), nil
+	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
 // samePath compares two folders after resolving symlinks, so /tmp and
