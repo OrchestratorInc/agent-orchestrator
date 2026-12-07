@@ -1,7 +1,9 @@
 package filesnapshot
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -714,18 +716,35 @@ func TestBundleChainCarriesSnapshotsToAnotherStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := filepath.Join(t.TempDir(), "base.bundle")
-	prerequisites, err := BundleChain(ctx, gitDir, first, "", base)
+	baseLink, err := BundleChain(ctx, gitDir, first, "", base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(prerequisites) != 0 {
-		t.Fatalf("a base needs %v, want nothing", prerequisites)
+	if len(baseLink.Prerequisites) != 0 {
+		t.Fatalf("a base needs %v, want nothing", baseLink.Prerequisites)
 	}
-	link := filepath.Join(t.TempDir(), "link.bundle")
-	if prerequisites, err = BundleChain(ctx, gitDir, second, first, link); err != nil {
+	// Recapture the first ref after its bundle is written. The receiver only
+	// gets the old tip: the next link must not depend on this new live value.
+	write(t, repo, "notes.txt", "recaptured before bundling next link\n")
+	if err := Capture(ctx, repo, first); err != nil {
 		t.Fatal(err)
 	}
-	if len(prerequisites) == 0 {
+	if baseLink.Tip == gitOutput(t, repo, "rev-parse", first) {
+		t.Fatal("recapture did not move the source ref")
+	}
+	// Exercise a later snapshot whose repository HEAD includes the recaptured
+	// tip. Excluding the live first ref would now require that absent commit.
+	runGit(t, repo, "update-ref", "HEAD", gitOutput(t, repo, "rev-parse", first))
+	write(t, repo, "notes.txt", "turn two\n")
+	if err := Capture(ctx, repo, second); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link.bundle")
+	linkInfo, err := BundleChain(ctx, gitDir, second, baseLink.Tip, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(linkInfo.Prerequisites) == 0 {
 		t.Fatal("a link needs nothing; it should build on the base")
 	}
 
@@ -750,7 +769,8 @@ func TestBundleChainCarriesSnapshotsToAnotherStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	replacement := filepath.Join(t.TempDir(), "replacement.bundle")
-	if _, err := BundleChain(ctx, gitDir, first, "", replacement); err != nil {
+	replacementLink, err := BundleChain(ctx, gitDir, first, "", replacement)
+	if err != nil {
 		t.Fatal(err)
 	}
 	third := Ref("s1", "turn-4")
@@ -759,7 +779,7 @@ func TestBundleChainCarriesSnapshotsToAnotherStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := filepath.Join(t.TempDir(), "next.bundle")
-	if _, err := BundleChain(ctx, gitDir, third, first, next); err != nil {
+	if _, err := BundleChain(ctx, gitDir, third, replacementLink.Tip, next); err != nil {
 		t.Fatal(err)
 	}
 	if err := FetchChain(ctx, store, []string{replacement, next}); err != nil {
@@ -795,11 +815,35 @@ func TestBundleChainPreservesRedundantLinks(t *testing.T) {
 	gitDir := filepath.Join(repo, ".git")
 	store := bareStore(t)
 	var bundles []string
-	for _, pair := range [][2]string{{first, ""}, {next, first}, {next, next}} {
+	var parent string
+	var baseObjects uint32
+	for i, ref := range []string{first, next, next} {
 		out := filepath.Join(t.TempDir(), "snapshot.bundle")
-		if prerequisites, err := BundleChain(ctx, gitDir, pair[0], pair[1], out); err != nil || len(prerequisites) != 0 {
-			t.Fatalf("BundleChain(%s, %s) = %v, %v; want self-contained link", pair[0], pair[1], prerequisites, err)
+		link, err := BundleChain(ctx, gitDir, ref, parent, out)
+		if err != nil {
+			t.Fatal(err)
 		}
+		if link.Tip != gitOutput(t, repo, "rev-parse", ref) {
+			t.Fatalf("wrong bundled tip: %s", link.Tip)
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pack := bytes.Index(data, []byte("\n\nPACK"))
+		if pack < 0 || len(data) < pack+14 {
+			t.Fatal("missing pack header")
+		}
+		objects := binary.BigEndian.Uint32(data[pack+10 : pack+14])
+		if i == 0 {
+			baseObjects = objects
+			if len(link.Prerequisites) != 0 {
+				t.Fatal("base has prerequisites")
+			}
+		} else if len(link.Prerequisites) == 0 || objects >= baseObjects {
+			t.Fatalf("redundant link needs %v, packs %d objects vs base %d; want parent prerequisites and smaller pack", link.Prerequisites, objects, baseObjects)
+		}
+		parent = link.Tip
 		bundles = append(bundles, out)
 	}
 	if err := FetchChain(ctx, store, bundles); err != nil {
@@ -815,7 +859,7 @@ func TestBundleChainPreservesRedundantLinks(t *testing.T) {
 	commit := gitOutput(t, repo, "rev-parse", first+"^1")
 	runGit(t, repo, "update-ref", ancestor, commit)
 	out := filepath.Join(t.TempDir(), "ancestor.bundle")
-	if _, err := BundleChain(ctx, gitDir, ancestor, first, out); err != nil {
+	if _, err := BundleChain(ctx, gitDir, ancestor, parent, out); err != nil {
 		t.Fatal(err)
 	}
 	if err := FetchChain(ctx, store, []string{out}); err != nil {
@@ -853,6 +897,10 @@ func TestBundleChainOnlyHandlesSnapshotRefs(t *testing.T) {
 	if _, err := BundleChain(context.Background(), filepath.Join(repo, ".git"), "refs/heads/main", "", out); err == nil {
 		t.Fatal("BundleChain of a branch succeeded")
 	}
+	if _, err := BundleChain(context.Background(), filepath.Join(repo, ".git"), Ref("s1", "turn-2"), Ref("s1", "turn-1"), out); err == nil {
+		t.Fatal("mutable parent ref accepted")
+	}
+
 }
 
 // Paths relative to the caller's folder name the same files they would
@@ -942,7 +990,7 @@ func TestFetchChainReportsOtherFailuresAsThemselves(t *testing.T) {
 	}
 	// A link needs the commits of the link before it, so its check runs.
 	out := filepath.Join(t.TempDir(), "link.bundle")
-	if prerequisites, err := BundleChain(ctx, filepath.Join(repo, ".git"), second, first, out); err != nil || len(prerequisites) == 0 {
+	if prerequisites, err := BundleChain(ctx, filepath.Join(repo, ".git"), second, gitOutput(t, repo, "rev-parse", first), out); err != nil || len(prerequisites.Prerequisites) == 0 {
 		t.Fatalf("BundleChain = %v, %v; want a link with prerequisites", prerequisites, err)
 	}
 	missing := filepath.Join(t.TempDir(), "missing.git")

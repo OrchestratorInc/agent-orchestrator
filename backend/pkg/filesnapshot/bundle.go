@@ -16,46 +16,62 @@ import (
 // hold: an earlier link of its chain is missing, or was fetched out of order.
 var ErrChainBroken = errors.New("snapshot bundle chain is broken")
 
-// BundleChain writes the snapshot under ref, from the git directory gitDir
-// (a repository's, or a plain folder's store), to the bundle file out, so it
-// can be kept away from the folder and fetched back into any store. With an
-// empty parentRef the bundle is a base holding everything ref needs; with
-// parentRef, the previous snapshot of the same chain, it holds only what that
-// one lacks. A base intentionally includes repository history so an empty
-// store can restore it without remote access; later links are incremental.
-// If parentRef already contains ref, the link is self-contained too, so
-// fetching it still records the destination ref. It returns the commits the
-// receiving store must already hold.
-func BundleChain(ctx context.Context, gitDir, ref, parentRef, out string) ([]string, error) {
+// BundleLink identifies the exact snapshot carried by a bundle and the commits
+// the receiving store must already hold before fetching it.
+type BundleLink struct {
+	Tip           string
+	Prerequisites []string
+}
+
+// BundleChain writes ref to out. An empty parentCommit creates a self-contained
+// base, including repository history. Otherwise parentCommit must be the full
+// immutable Tip returned for the preceding link, never a mutable snapshot ref.
+// Redundant links exclude their own parents, retaining the destination ref
+// without shipping repository history again. Tip is read from the written
+// bundle, so recapturing ref afterwards cannot change the next link's base.
+func BundleChain(ctx context.Context, gitDir, ref, parentCommit, out string) (BundleLink, error) {
 	if !strings.HasPrefix(ref, snapshotsPrefix) {
-		return nil, fmt.Errorf("snapshot ref %q is outside %s", ref, snapshotsPrefix)
+		return BundleLink{}, fmt.Errorf("snapshot ref %q is outside %s", ref, snapshotsPrefix)
 	}
-	// git runs from a folder of its own, so every path is made absolute
-	// against the caller's folder first.
+	if parentCommit != "" && ((len(parentCommit) != 40 && len(parentCommit) != 64) || strings.Trim(parentCommit, "0123456789abcdef") != "") {
+		return BundleLink{}, fmt.Errorf("snapshot parent %q must be a full commit ID", parentCommit)
+	}
 	gitDir, err := filepath.Abs(gitDir)
 	if err != nil {
-		return nil, fmt.Errorf("resolve git directory: %w", err)
+		return BundleLink{}, fmt.Errorf("resolve git directory: %w", err)
 	}
 	if out, err = filepath.Abs(out); err != nil {
-		return nil, fmt.Errorf("resolve bundle path: %w", err)
+		return BundleLink{}, fmt.Errorf("resolve bundle path: %w", err)
 	}
 	args := []string{"bundle", "create", "--quiet", out, ref}
-	if parentRef != "" {
-		if !strings.HasPrefix(parentRef, snapshotsPrefix) {
-			return nil, fmt.Errorf("snapshot ref %q is outside %s", parentRef, snapshotsPrefix)
-		}
-		if _, err := inGitDir(ctx, gitDir, nil, "merge-base", "--is-ancestor", ref, parentRef); err != nil {
+	if parentCommit != "" {
+		_, err := inGitDir(ctx, gitDir, nil, "merge-base", "--is-ancestor", ref, parentCommit)
+		if err == nil {
+			args = append(args, "--not", ref+"^@")
+		} else {
 			var command *commandError
 			if !errors.As(err, &command) || command.code != 1 {
-				return nil, gitbundle.Failure(ctx, err)
+				return BundleLink{}, gitbundle.Failure(ctx, err)
 			}
-			args = append(args, "--not", parentRef)
+			args = append(args, "--not", parentCommit)
 		}
 	}
 	if _, err := inGitDir(ctx, gitDir, nil, args...); err != nil {
-		return nil, err
+		return BundleLink{}, err
 	}
-	return gitbundle.Prerequisites(out)
+	heads, err := inGitDir(ctx, gitDir, nil, "bundle", "list-heads", out, ref)
+	if err != nil {
+		return BundleLink{}, err
+	}
+	fields := strings.Fields(heads)
+	if len(fields) != 2 || fields[1] != ref {
+		return BundleLink{}, fmt.Errorf("bundle does not name snapshot %q", ref)
+	}
+	prerequisites, err := gitbundle.Prerequisites(out)
+	if err != nil {
+		return BundleLink{}, err
+	}
+	return BundleLink{Tip: fields[0], Prerequisites: prerequisites}, nil
 }
 
 // FetchChain fetches every snapshot in bundles, oldest first, into the git

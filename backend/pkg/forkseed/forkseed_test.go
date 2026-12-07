@@ -375,7 +375,7 @@ func TestBundleCarriesUnpushedWorkToAFreshClone(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "seed.bundle")
-	prerequisites, err := Bundle(ctx, src, ref, out)
+	prerequisites, err := Bundle(ctx, src, ref, pushed, out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,15 +404,32 @@ func TestBundleCarriesUnpushedWorkToAFreshClone(t *testing.T) {
 
 // A repository with no remote, such as a standalone agent's, bundles its
 // whole history, so an empty repository can take it.
-func TestBundleWithoutRemotesIsSelfContained(t *testing.T) {
+func TestBundleWithoutAnExplicitBaseIgnoresStaleAndForeignRemotes(t *testing.T) {
 	ctx := context.Background()
-	src := sourceRepo(t)
+	origin, src, stale := pushedSource(t)
+	// Rewrite origin without refreshing this source clone's tracking refs.
+	// Also retain its unpushed work under a different remote's namespace.
+	git(t, src, "update-ref", "refs/remotes/personal/main", "HEAD")
+	fresh := filepath.Join(t.TempDir(), "fresh")
+	git(t, filepath.Dir(fresh), "clone", "-q", origin, fresh)
+	git(t, fresh, "checkout", "--orphan", "replacement")
+	git(t, fresh, "commit", "-qm", "rewritten origin")
+	git(t, fresh, "push", "-q", "--force", "origin", "HEAD:main")
+	if got := git(t, src, "rev-parse", "refs/remotes/origin/main"); got != stale {
+		t.Fatalf("tracking ref = %s, want stale %s", got, stale)
+	}
+	receiver := filepath.Join(t.TempDir(), "receiver")
+	git(t, filepath.Dir(receiver), "clone", "-q", "--no-local", origin, receiver)
+	if cmd := exec.Command("git", "-C", receiver, "cat-file", "-e", stale+"^{commit}"); cmd.Run() == nil {
+		t.Fatal("fresh receiver unexpectedly contains obsolete origin history")
+	}
+
 	ref := RefPrefix + "s1"
 	if _, err := Capture(ctx, src, ref); err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "seed.bundle")
-	prerequisites, err := Bundle(ctx, src, ref, out)
+	prerequisites, err := Bundle(ctx, src, ref, "", out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +447,7 @@ func TestBundleWithoutRemotesIsSelfContained(t *testing.T) {
 		t.Fatal(err)
 	}
 	replacement := filepath.Join(t.TempDir(), "replacement.bundle")
-	if _, err := Bundle(ctx, src, ref, replacement); err != nil {
+	if _, err := Bundle(ctx, src, ref, "", replacement); err != nil {
 		t.Fatal(err)
 	}
 	if err := Unbundle(ctx, empty, replacement, ref); err != nil {
@@ -443,13 +460,13 @@ func TestBundleWithoutRemotesIsSelfContained(t *testing.T) {
 
 func TestUnbundleRefusesAMissingPrerequisite(t *testing.T) {
 	ctx := context.Background()
-	_, src, _ := pushedSource(t)
+	_, src, pushed := pushedSource(t)
 	ref := RefPrefix + "s1"
 	if _, err := Capture(ctx, src, ref); err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "seed.bundle")
-	if _, err := Bundle(ctx, src, ref, out); err != nil {
+	if _, err := Bundle(ctx, src, ref, pushed, out); err != nil {
 		t.Fatal(err)
 	}
 	empty := filepath.Join(t.TempDir(), "empty")
@@ -466,8 +483,11 @@ func TestBundleAndUnbundleOnlyHandleSeedRefs(t *testing.T) {
 	ctx := context.Background()
 	src := sourceRepo(t)
 	out := filepath.Join(t.TempDir(), "seed.bundle")
-	if _, err := Bundle(ctx, src, "refs/heads/main", out); err == nil {
+	if _, err := Bundle(ctx, src, "refs/heads/main", "", out); err == nil {
 		t.Fatal("Bundle of a branch succeeded")
+	}
+	if _, err := Bundle(ctx, src, RefPrefix+"s1", "refs/remotes/origin/main", out); err == nil {
+		t.Fatal("mutable receiver base accepted")
 	}
 	if err := Unbundle(ctx, src, out, "refs/heads/main"); err == nil {
 		t.Fatal("Unbundle into a branch succeeded")
@@ -485,7 +505,7 @@ func TestBundleResolvesRelativePaths(t *testing.T) {
 	}
 	work := t.TempDir()
 	t.Chdir(work)
-	if _, err := Bundle(ctx, src, ref, "seed.bundle"); err != nil {
+	if _, err := Bundle(ctx, src, ref, "", "seed.bundle"); err != nil {
 		t.Fatalf("Bundle with a relative path: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(work, "seed.bundle")); err != nil {
@@ -506,7 +526,7 @@ func TestUnbundleReportsOtherFailuresAsThemselves(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "seed.bundle")
-	if _, err := Bundle(ctx, src, ref, out); err != nil {
+	if _, err := Bundle(ctx, src, ref, "", out); err != nil {
 		t.Fatal(err)
 	}
 	notRepo := t.TempDir()

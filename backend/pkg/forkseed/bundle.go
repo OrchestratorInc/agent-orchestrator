@@ -18,22 +18,27 @@ import (
 // them first; gitbundle.Prerequisites lists every one.
 var ErrPrerequisiteMissing = errors.New("forkseed: bundle needs commits the repository lacks")
 
-// Bundle writes the seed under ref, with every commit it needs that no remote
-// holds, to the bundle file out, so another machine's clone of the same
-// remote can take it with Unbundle. A repository with no remote, such as a
-// standalone agent's, bundles its whole history. It returns the commits the
-// receiver must already hold: the remote history the seed builds on.
-func Bundle(ctx context.Context, workspace, ref, out string) ([]string, error) {
+// Bundle writes the seed under ref to out. baseCommit is a full immutable
+// commit ID that the caller has confirmed the receiver holds (for example its
+// freshly fetched remote base), or empty for a self-contained bundle. Local
+// remote-tracking refs are deliberately not trusted: they can be stale or name
+// commits from a different remote. It returns the required receiver commits.
+func Bundle(ctx context.Context, workspace, ref, baseCommit, out string) ([]string, error) {
 	if !strings.HasPrefix(ref, RefPrefix) {
 		return nil, fmt.Errorf("forkseed: ref %q is outside %s", ref, RefPrefix)
 	}
-	// git runs in workspace, so a relative path is made absolute against the
-	// caller's folder first, for git and for reading the header alike.
+	if baseCommit != "" && ((len(baseCommit) != 40 && len(baseCommit) != 64) || strings.Trim(baseCommit, "0123456789abcdef") != "") {
+		return nil, fmt.Errorf("forkseed: base %q must be a full commit ID", baseCommit)
+	}
 	out, err := filepath.Abs(out)
 	if err != nil {
 		return nil, fmt.Errorf("forkseed: resolve bundle path: %w", err)
 	}
-	if _, err := run(ctx, workspace, nil, "bundle", "create", "--quiet", out, ref, "--not", "--remotes"); err != nil {
+	args := []string{"bundle", "create", "--quiet", out, ref}
+	if baseCommit != "" {
+		args = append(args, "--not", baseCommit)
+	}
+	if _, err := run(ctx, workspace, nil, args...); err != nil {
 		return nil, fmt.Errorf("forkseed: create bundle: %w", err)
 	}
 	return gitbundle.Prerequisites(out)
