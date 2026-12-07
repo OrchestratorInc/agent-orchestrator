@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import { workspaceQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiClient } from "../lib/api-client";
@@ -49,7 +50,7 @@ export function ProjectInstructionsSettings({ projectId, onSaveState }: {
 		queryFn: async () => {
 			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: projectId } } });
 			if (error) throw apiErrorException(error);
-			if (data?.status !== "ok") throw new Error(t("settings.project.degraded"));
+			if (data?.status !== "ok") throw new AoError("PROJECT_INSTRUCTIONS_UNAVAILABLE", t("settings.project.degraded"));
 			return data.project as Project;
 		},
 	});

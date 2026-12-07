@@ -1069,6 +1069,10 @@ export interface CloudCpSession {
 	kind: string;
 	harness: string;
 	reviewerHarness?: string;
+	/** The session's own reviewer model; absent inherits the project's reviewer. */
+	reviewerModel?: string;
+	/** The session's own reviewer effort; absent inherits the project's reviewer. */
+	reviewerEffort?: string;
 	autoReviewEnabled?: boolean;
 	displayName: string;
 	branch: string;
@@ -1408,6 +1412,10 @@ export interface CloudCpSessionResponse {
 
 export interface CloudCpUpdateSessionPreferencesRequest {
 	reviewerHarness?: string;
+	/** Empty inherits the project's reviewer; a new reviewerHarness clears it unless named too. */
+	reviewerModel?: string;
+	/** Empty inherits the project's reviewer; a new reviewerHarness clears it unless named too. */
+	reviewerEffort?: string;
 	autoReviewEnabled?: boolean;
 	autoInjectCI?: boolean;
 	autoInjectReview?: boolean;
@@ -1914,6 +1922,14 @@ export interface CloudCpSessionReviewState {
 	sessionId: string;
 	reviewerHandleId?: string;
 	reviewerHarness?: string;
+	/** The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer. */
+	reviewerModel?: string;
+	/** The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer. */
+	reviewerEffort?: string;
+	/** What an empty reviewerModel runs with; empty is the agent's default. Absent from older control planes. */
+	inheritedReviewerModel?: string;
+	/** What an empty reviewerEffort runs with; empty is the model's default. Absent from older control planes. */
+	inheritedReviewerEffort?: string;
 	availableReviewerHarnesses: string[];
 	reviews: CloudCpPRReviewState[];
 	runs: CloudCpAOReviewRun[];

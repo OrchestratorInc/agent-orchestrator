@@ -26,8 +26,10 @@ type spawnAcceptance struct {
 	start         time.Time
 	createdBy     domain.SessionCreator
 	firstEligible bool
-	project       domain.ProjectRecord
-	autoSpawn     *autoSpawnAttempt
+	// firstExempt: the first-run chat's agent, outside the first-session claim.
+	firstExempt bool
+	project     domain.ProjectRecord
+	autoSpawn   *autoSpawnAttempt
 
 	// Set by the observer when the start went asynchronous. Written on the
 	// spawn goroutine before manager.Spawn returns, read after it returns.
@@ -88,6 +90,7 @@ type asyncSpawnAttempt struct {
 	// acceptance is nil for a retry of a failed start.
 	acceptance    *spawnAcceptance
 	firstEligible bool
+	firstExempt   bool
 }
 
 type asyncSpawnAttempts struct {
@@ -147,7 +150,7 @@ func (s *Service) openAsyncSpawn(ctx context.Context, rec domain.SessionRecord) 
 	attempt := &asyncSpawnAttempt{start: s.monoNow()}
 	if acc, ok := ctx.Value(spawnAcceptanceKey{}).(*spawnAcceptance); ok && acc.sessionID == "" {
 		acc.deferred, acc.sessionID = true, rec.ID
-		attempt.start, attempt.acceptance, attempt.firstEligible = acc.start, acc, acc.firstEligible
+		attempt.start, attempt.acceptance, attempt.firstEligible, attempt.firstExempt = acc.start, acc, acc.firstEligible, acc.firstExempt
 		attempt.facts = s.spawnFactsFromRequest(ctx, acc.createdBy, false)
 	} else {
 		// A retry of a failed start: a fresh attempt timed from its own
@@ -159,14 +162,17 @@ func (s *Service) openAsyncSpawn(ctx context.Context, rec domain.SessionRecord) 
 			}
 		}
 		attempt.facts = s.spawnFactsFromRequest(ctx, createdBy, false)
-		attempt.firstEligible = s.onlySession(ctx, rec.ID)
-		s.firstSession.begin(attempt.firstEligible)
+		attempt.firstExempt = !claimsFirstSession(rec.RequestedOutput)
+		if !attempt.firstExempt {
+			attempt.firstEligible = s.onlySession(ctx, rec.ID)
+			s.firstSession.begin(attempt.firstEligible)
+		}
 	}
 	s.asyncSpawns.mu.Lock()
 	if _, raced := s.asyncSpawns.open[rec.ID]; raced {
 		s.asyncSpawns.mu.Unlock()
 		if attempt.acceptance == nil {
-			s.firstSession.finish(s.milestones, attempt.firstEligible, false)
+			s.finishFirstSession(attempt.firstExempt, attempt.firstEligible, false)
 		}
 		return
 	}
@@ -196,7 +202,7 @@ func (s *Service) settleAsyncSpawn(rec domain.SessionRecord, attempt *asyncSpawn
 	}
 	elapsed := s.monoNow().Sub(attempt.start).Milliseconds()
 	// The first_for_install claim is taken only by a start that became usable.
-	firstForInstall, firstKnown := s.firstSession.finish(s.milestones, attempt.firstEligible, ready)
+	firstForInstall, firstKnown := s.finishFirstSession(attempt.firstExempt, attempt.firstEligible, ready)
 	// A start cancelled on purpose (the session was killed mid-start, or the
 	// daemon shut down) reports ao.sessions.spawn_cancelled, not a failure
 	// (emitSpawnFailed). A start that ran out of its time budget
@@ -231,7 +237,7 @@ func (s *Service) onlySession(ctx context.Context, id domain.SessionID) bool {
 		return false
 	}
 	for _, row := range rows {
-		if row.ID != id && !row.IsTaskPreparation {
+		if row.ID != id && !row.IsTaskPreparation && claimsFirstSession(row.RequestedOutput) {
 			return false
 		}
 	}
