@@ -145,10 +145,14 @@ export function activatePRTab(sessionKey: string, url: string): void {
 	update(sessionKey, { ...current, active: url });
 }
 
-/** Another tab came forward: the PR tabs stay open behind it. */
-export function deactivatePRTab(sessionKey: string): void {
+/**
+ * Another tab came forward: the PR tabs stay open behind it. With `only`, the
+ * tab in front steps back only if it is still that one.
+ */
+export function deactivatePRTab(sessionKey: string, only?: string): void {
 	const current = bySession.get(sessionKey);
 	if (!current?.active) return;
+	if (only !== undefined && current.active !== only) return;
 	update(sessionKey, { ...current, active: null });
 }
 

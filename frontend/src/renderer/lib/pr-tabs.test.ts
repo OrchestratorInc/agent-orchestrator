@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useUiStore } from "../stores/ui-store";
-import { closePRTab, movePRTabToCenter, movePRTabToSidebar, notePRTabSection, openPR, openPRTab, prSidebarView, resetPRTabs, usePRTabs } from "./pr-tabs";
+import { closePRTab, deactivatePRTab, movePRTabToCenter, movePRTabToSidebar, notePRTabSection, openPR, openPRTab, prSidebarView, resetPRTabs, usePRTabs } from "./pr-tabs";
 
 const url = "https://github.com/org/repo/pull/7";
 
@@ -163,5 +163,14 @@ describe("moving a PR's tab between the center pane and the sidebar", () => {
 		const inspector = useUiStore.getState().inspectorSessions.s1;
 		expect(inspector?.openTabs).not.toContain(prSidebarView(url));
 		expect(inspector?.view).toBe("files");
+	});
+
+	it("steps a named tab back only while it is still the one in front", () => {
+		openPRTab("s", "a");
+		openPRTab("s", "b");
+		deactivatePRTab("s", "a");
+		expect(renderHook(() => usePRTabs("s")).result.current.active).toBe("b");
+		deactivatePRTab("s", "b");
+		expect(renderHook(() => usePRTabs("s")).result.current.active).toBeNull();
 	});
 });

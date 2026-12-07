@@ -864,12 +864,13 @@ export const SessionInspector = memo(function SessionInspector({
 	// A docked panel in front with nothing to show (its chat closed, so no
 	// Subagents) would cover the chat or terminal with an empty pane. The
 	// tab stays, for when its content returns; what it covered comes forward.
-	const emptyDockedInFront = Boolean(session) && dockedViews.some(
-		(docked) => DOCKABLE_PANELS.has(docked) && prTabState.active === panelTabId(docked) && panelNodes[docked] == null,
-	);
+	const emptyDocked = session
+		? dockedViews.find((docked) => DOCKABLE_PANELS.has(docked) && prTabState.active === panelTabId(docked) && panelNodes[docked] == null)
+		: undefined;
 	useEffect(() => {
-		if (emptyDockedInFront && uiSessionId) deactivatePRTab(uiSessionId);
-	}, [emptyDockedInFront, uiSessionId]);
+		// Only that tab: another one brought forward in the same commit stays in front.
+		if (emptyDocked && uiSessionId) deactivatePRTab(uiSessionId, panelTabId(emptyDocked));
+	}, [emptyDocked, uiSessionId]);
 	return (
 		// SessionInspectorShellView (packages/product-ui) doesn't accept a
 		// className, but styles.css's native-composition transparency cascade
