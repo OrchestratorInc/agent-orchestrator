@@ -15,8 +15,10 @@ ao send <id> "<text>" [flags]
 ```
 
 The two forms are the same. Give the session and the message either as
-arguments or with their flags, not both. Unquoted words after the session are
-joined with single spaces; quote the message to keep its exact spacing.
+arguments or with their flags, not both. Always quote the message as one
+argument. Unquoted words are refused with exit 2, because a word such as
+`--wait` or `--steer` in an unquoted message would be read as a flag. Flags may
+come before or after the two arguments.
 
 ## What it prints
 

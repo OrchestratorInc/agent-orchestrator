@@ -70,12 +70,12 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 	var opts sendOptions
 	var asJSON bool
 	cmd := &cobra.Command{
-		Use:   "send [session] [message...]",
+		Use:   "send [session] [message]",
 		Short: "Send a message to a running agent session",
 		Long: "Send a message to a running agent session.\n\n" +
-			"Name the session and message as arguments (`ao send <session> <message>`)\n" +
-			"or with --session and --message. Words after the session are joined with\n" +
-			"spaces; quote the message to keep its exact spacing.\n\n" +
+			"Name the session and message as arguments (`ao send <session> \"<message>\"`)\n" +
+			"or with --session and --message. Quote the message as one argument: words\n" +
+			"in it that look like flags, such as --wait, would otherwise be read as flags.\n\n" +
 			"A plain send prints that Orchestrator accepted the message. That does not\n" +
 			"confirm the agent received it: a busy Chat session queues it, and a\n" +
 			"terminal agent may not have submitted it yet.\n\n" +
@@ -180,12 +180,19 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 	return err
 }
 
-// applyArgs fills the session and message from `ao send <session> [message...]`,
-// the same shape as `ao pane send <tab> <text>`. A positional value and its
-// flag together are refused rather than one silently winning.
+// applyArgs fills the session and message from `ao send <session> [message]`.
+// The message must be one argument: flags stay interspersed so a trailing
+// --wait or --steer works, which means an unquoted `--steer` inside the
+// message would be taken as a flag and dropped from the text. More than two
+// arguments is that mistake, so it is refused instead of joined. A positional
+// value and its flag together are refused rather than one silently winning.
 func (opts *sendOptions) applyArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return nil
+	}
+	if len(args) > 2 {
+		return usageError{fmt.Errorf("usage: ao send takes the session and one message, got %d arguments; "+
+			"quote the message: ao send %s \"<message>\"", len(args), args[0])}
 	}
 	if cmd.Flags().Changed("session") {
 		return usageError{errors.New("usage: give the session either as an argument or with --session, not both")}
@@ -195,9 +202,9 @@ func (opts *sendOptions) applyArgs(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	if cmd.Flags().Changed("message") {
-		return usageError{errors.New("usage: give the message either as arguments or with --message, not both")}
+		return usageError{errors.New("usage: give the message either as an argument or with --message, not both")}
 	}
-	opts.message = strings.Join(args[1:], " ")
+	opts.message = args[1]
 	return nil
 }
 
