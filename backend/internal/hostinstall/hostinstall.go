@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"os"
 	"os/exec"
@@ -185,7 +186,11 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 		return pointAtApp(opts, rec, version)
 	}
 	if !opts.AllowDowngrade {
-		if installed, err := aoVersion(ctx, opts.Run, filepath.Join(currentLink, "resources", "daemon", "ao")); err == nil && older(version, installed) {
+		installed, err := aoVersion(ctx, opts.Run, filepath.Join(currentLink, "resources", "daemon", "ao"))
+		if err != nil && rec.Owner == OwnerHost {
+			installed = rec.Version
+		}
+		if older(version, installed) {
 			return Result{}, fmt.Errorf("ao %s is older than the installed ao %s; pass --allow-downgrade to install it anyway", version, installed)
 		}
 	}
@@ -248,6 +253,7 @@ func pointAtApp(opts Options, rec Record, version string) (Result, error) {
 	if older(rec.Version, version) {
 		result.NewerThanApp = version
 	}
+	restore := snapshot(filepath.Join(opts.BinDir, "ao"))
 	launcher, written, err := writeLauncher(opts.BinDir, rec.AO, Root(opts.Home))
 	if err != nil {
 		return Result{}, fmt.Errorf("write %s: %w", launcher, err)
@@ -258,7 +264,10 @@ func pointAtApp(opts Options, rec Record, version string) (Result, error) {
 	}
 	result.Launcher = launcher
 	rec.Launchers = appendNew(rec.Launchers, launcher)
-	return result, writeRecord(opts.Home, rec)
+	if err := writeRecord(opts.Home, rec); err != nil {
+		return Result{}, errors.Join(fmt.Errorf("record the install in %s: %w", RecordPath(opts.Home), err), restore())
+	}
+	return result, nil
 }
 
 func lockHost(ctx context.Context, root string) (*datadirlock.Lock, error) {
@@ -294,16 +303,28 @@ func Adopt(ctx context.Context, home, exe, version string, mapped func(context.C
 	}
 	var launchers []string
 	var errs []error
+	var restores []func() error
 	for _, launcher := range appendNew(rec.Launchers, filepath.Join(home, ".local", "bin", "ao")) {
-		if _, err := os.Lstat(launcher); err != nil || !ownedLauncher(launcher, exe, root) {
+		if _, err := os.Lstat(launcher); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return Result{}, err
+		}
+		if !ownedLauncher(launcher, exe, root) {
 			continue
 		}
 		launchers = append(launchers, launcher)
+		restore := snapshot(launcher)
 		if err := replaceLauncher(launcher, exe); err != nil {
 			errs = append(errs, err)
+		} else {
+			restores = append(restores, restore)
 		}
 	}
 	if err := writeRecord(home, Record{Owner: OwnerApp, AO: exe, Version: version, Launchers: launchers}); err != nil {
+		for _, restore := range restores {
+			err = errors.Join(err, restore())
+		}
 		return Result{}, err
 	}
 	result := Result{Version: version, AppAO: exe}
@@ -482,6 +503,9 @@ func unpack(r io.Reader, bundle, dest string) error {
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
+			if _, err := io.Copy(io.Discard, gz); err != nil {
+				return fmt.Errorf("%s is not a valid .tar.gz: %w", bundle, err)
+			}
 			return nil
 		}
 		if err != nil {
@@ -651,7 +675,7 @@ func within(base, p string) bool {
 
 func serviceReleases(home, root string, names []string, current string) []string {
 	config := os.Getenv("XDG_CONFIG_HOME")
-	if config == "" {
+	if !filepath.IsAbs(config) {
 		config = filepath.Join(home, ".config")
 	}
 	var files []string
@@ -670,12 +694,13 @@ func serviceReleases(home, root string, names []string, current string) []string
 		if err != nil {
 			continue
 		}
+		text := html.UnescapeString(string(data))
 		for _, name := range names {
-			if strings.Contains(string(data), "/releases/"+name+"/") {
+			if strings.Contains(text, "/releases/"+name+"/") {
 				pinned = append(pinned, name)
 			}
 		}
-		if strings.Contains(string(data), root+string(filepath.Separator)) {
+		if strings.Contains(text, root+string(filepath.Separator)) {
 			pinned = append(pinned, current)
 		}
 	}
@@ -744,7 +769,7 @@ func ownedLauncher(launcher, target, root string) bool {
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		existing := launcherTarget(launcher)
-		return existing == target || existing != "" && within(root, existing)
+		return existing == target || existing == filepath.Join(root, "current", "resources", "daemon", "ao")
 	}
 	if !info.Mode().IsRegular() || info.Size() > 4096 {
 		return false

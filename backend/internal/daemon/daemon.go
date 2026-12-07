@@ -1671,8 +1671,19 @@ func Run(buildVersion string) (retErr error) {
 	}()
 	go func() {
 		defer sentryobs.RecoverBackground()
-		if err := adoptHostInstall(ctx, buildVersion, cfg.DataDir); err != nil {
-			log.Warn("make the app's ao the ao command", "err", err)
+		for {
+			err := adoptHostInstall(ctx, buildVersion, cfg.DataDir)
+			if !errors.Is(err, datadirlock.ErrLocked) {
+				if err != nil {
+					log.Warn("make the app's ao the ao command", "err", err)
+				}
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(30 * time.Second):
+			}
 		}
 	}()
 

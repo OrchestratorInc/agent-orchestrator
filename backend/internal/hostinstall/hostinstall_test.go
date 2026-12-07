@@ -1,3 +1,5 @@
+//go:build darwin || linux
+
 package hostinstall
 
 import (
@@ -198,6 +200,20 @@ func TestInstallRefusesUnsafePackages(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+	t.Run("damaged gzip trailer", func(t *testing.T) {
+		file := bundle(t)
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data[len(data)-5] ^= 0xff
+		if err := os.WriteFile(file, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Install(context.Background(), options(t, t.TempDir(), file, installTime)); err == nil || !strings.Contains(err.Error(), "not a valid .tar.gz") {
+			t.Fatalf("err = %v", err)
+		}
+	})
 	t.Run("inside link", func(t *testing.T) {
 		file := bundle(t, entry{name: "resources/tmux/bin/t", link: "../../daemon/ao", typ: tar.TypeSymlink})
 		if _, err := Install(context.Background(), options(t, t.TempDir(), file, installTime)); err != nil {
@@ -343,6 +359,21 @@ func TestInstallLeavesForeignLauncherAndReplacesOwnLink(t *testing.T) {
 	if info, _ := os.Lstat(launcher); info.Mode()&os.ModeSymlink != 0 {
 		t.Fatal("the old symlink launcher was not replaced by the script")
 	}
+
+	pinned := filepath.Join(Root(home), "pinned-ao")
+	if err := os.Remove(launcher); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(pinned, launcher); err != nil {
+		t.Fatal(err)
+	}
+	opts.Now = func() time.Time { return installTime.Add(2 * time.Minute) }
+	if res, err = Install(context.Background(), opts); err != nil || res.LauncherSkipped != launcher {
+		t.Fatalf("result = %+v, err = %v", res, err)
+	}
+	if target, _ := os.Readlink(launcher); target != pinned {
+		t.Fatalf("a user's link into the host folder was replaced: %q", target)
+	}
 }
 
 func TestInstallRestoresCurrentWhenLauncherFails(t *testing.T) {
@@ -476,6 +507,25 @@ func TestInstallRecordsOwnerAndRefusesDowngrade(t *testing.T) {
 	if _, err := Install(context.Background(), opts); err != nil {
 		t.Fatal(err)
 	}
+
+	home = t.TempDir()
+	opts = options(t, home, bundle(t), installTime)
+	if _, err := Install(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.Now = func() time.Time { return installTime.Add(time.Minute) }
+	opts.Run = func(_ context.Context, name string, _ ...string) (string, error) {
+		switch {
+		case strings.Contains(name, ".stage-") && strings.HasSuffix(name, "/daemon/ao"):
+			return "1.2.2", nil
+		case strings.HasSuffix(name, "/daemon/ao"):
+			return "", errors.New("killed")
+		}
+		return "ok", nil
+	}
+	if _, err := Install(context.Background(), opts); err == nil || !strings.Contains(err.Error(), "older than the installed ao 1.2.3") {
+		t.Fatalf("a current ao that does not run let a downgrade through: err = %v", err)
+	}
 }
 
 func appAO(t *testing.T) string {
@@ -603,8 +653,30 @@ func TestAdoptRepointsOwnLaunchersAndRetiresHost(t *testing.T) {
 	}
 }
 
-func TestAdoptKeepsReleasesAServiceOrLauncherUses(t *testing.T) {
+func TestAdoptRestoresLaunchersWhenRecordFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores folder permissions")
+	}
 	home := t.TempDir()
+	res, err := Install(context.Background(), options(t, home, bundle(t), installTime))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(res.Launcher)
+	if err := os.Chmod(filepath.Join(home, ".ao"), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(home, ".ao"), 0o755) })
+	if _, err := Adopt(context.Background(), home, appAO(t), "2.0.0", func(context.Context) ([]string, error) { return nil, nil }); err == nil {
+		t.Fatal("adopted without a record")
+	}
+	if after, _ := os.ReadFile(res.Launcher); string(after) != string(before) {
+		t.Fatalf("launcher = %q, want %q", after, before)
+	}
+}
+
+func TestAdoptKeepsReleasesAServiceOrLauncherUses(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "a&b")
 	opts := options(t, home, bundle(t), installTime)
 	if _, err := Install(context.Background(), opts); err != nil {
 		t.Fatal(err)
@@ -613,7 +685,7 @@ func TestAdoptKeepsReleasesAServiceOrLauncherUses(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(plist, []byte("<string>"+filepath.Join(Root(home), "run-daemon.sh")+"</string>"), 0o644); err != nil {
+	if err := os.WriteFile(plist, []byte("<string>"+strings.ReplaceAll(filepath.Join(Root(home), "run-daemon.sh"), "&", "&amp;")+"</string>"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Adopt(context.Background(), home, appAO(t), "2.0.0", func(context.Context) ([]string, error) { return nil, nil }); err != nil {
