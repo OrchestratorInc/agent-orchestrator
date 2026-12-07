@@ -1401,17 +1401,17 @@ export const SidebarV2 = memo(function SidebarV2({
 						    the label itself opens and shuts the list. */}
 						<BotsSidebarSection
 							renderHeader={({ label, open, onToggle, trailing }) => (
-								<div className="flex h-8 shrink-0 items-center gap-0.5 pl-1.5 pr-1 text-caption font-medium text-passive" data-bots-header="">
+								<div className="flex h-9 shrink-0 items-center gap-0.5 pl-1.5 pr-1 text-sm font-medium text-foreground" data-bots-header="">
 									<Pressable
 										aria-expanded={open}
 										aria-label={label}
-										className="min-w-0 flex-1 truncate rounded-sm text-left outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+										className="min-w-0 flex-1 truncate rounded-sm text-left outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring"
 										onClick={onToggle}
 										type="button"
 									>
 										{label}
 									</Pressable>
-									{trailing}
+									<span className="inline-flex shrink-0 items-center [&_button]:text-muted-foreground [&_button:hover]:text-foreground">{trailing}</span>
 								</div>
 							)}
 						/>
@@ -2872,11 +2872,11 @@ function SidebarGroupHeader({
 }
 
 /** A section's header: its name at the rows' text inset, with its buttons at the row's right end. */
-const SECTION_HEADER_BUTTON_CLASS = "size-6! text-muted-foreground hover:text-foreground [&_svg]:size-4!";
+const SECTION_HEADER_BUTTON_CLASS = `size-6! text-muted-foreground hover:text-foreground ${ROW_ACTION_BUTTON_CLASS}`;
 
 function SidebarSectionHeader({ label, children, ...props }: { label: string; children?: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
 	return (
-		<div className="flex h-8 shrink-0 items-center gap-0.5 pl-1.5 pr-1 text-caption font-medium text-passive" {...props}>
+		<div className="flex h-9 shrink-0 items-center gap-0.5 pl-1.5 pr-1 text-sm font-medium text-foreground" {...props}>
 			<span className="min-w-0 flex-1 truncate">{label}</span>
 			{children}
 		</div>
