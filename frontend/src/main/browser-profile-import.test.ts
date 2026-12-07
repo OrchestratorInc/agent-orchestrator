@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { createCipheriv, createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";

@@ -133,6 +133,17 @@ an agent you trust with this machine. A grant limits calls to the daemon. It
 does not confine a process that runs as your OS user.`,
 	}
 	cmd.AddCommand(newTokenCreateCommand(ctx), newTokenListCommand(ctx), newTokenRevokeCommand(ctx))
+	cmd.PersistentFlags().StringVar(&ctx.host, "host", "", "cloud to make, list and revoke your Orchestrator Cloud API keys instead of this machine's tokens")
+	cmd.PersistentFlags().StringVar(&ctx.org, "org", "", "With --host cloud, the Orchestrator Cloud organization to use, by ID, slug or name (default: the desktop's active organization)")
+	cmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		if err := cmd.Root().PersistentPreRunE(cmd, args); err != nil {
+			return err
+		}
+		if ctx.host != "" && !ctx.onCloud() {
+			return usageError{errors.New("ao token takes --host cloud only; make a token for another machine on that machine")}
+		}
+		return nil
+	}
 	return cmd
 }
 
@@ -176,6 +187,15 @@ func newTokenCreateCommand(ctx *commandContext) *cobra.Command {
 		Short: "Make a token and print its secret once",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if ctx.onCloud() {
+				if cmd.Flags().Changed("project") {
+					return usageError{errors.New("--project is not available with --host cloud; an API key works in its whole organization")}
+				}
+				if !cmd.Flags().Changed("level") {
+					level = cloudKeyLevel
+				}
+				return ctx.createCloudKey(cmd.Context(), cmd.OutOrStdout(), args[0], level, expires, asJSON)
+			}
 			if cmd.Flags().Changed("project") && (len(projects) == 0 || slices.ContainsFunc(projects, func(id string) bool { return strings.TrimSpace(id) == "" })) {
 				return usageError{errors.New("--project needs a project id; an empty one would mean every project")}
 			}
@@ -202,9 +222,9 @@ func newTokenCreateCommand(ctx *commandContext) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&level, "level", "read", "Grant level: read, operate or manage")
+	f.StringVar(&level, "level", "read", "Grant level: read, operate or manage; with --host cloud the default is operate")
 	f.StringSliceVarP(&projects, "project", "p", nil, "Limit the grant to this project id; repeat for more")
-	f.StringVar(&expires, "expires", defaultTokenExpiry, "End the token after this span, such as 12h or 30d; never for no end")
+	f.StringVar(&expires, "expires", defaultTokenExpiry, "End the token after this span, such as 12h or 30d; never for no end. With --host cloud: 1d to 365d, or never")
 	f.BoolVar(&asJSON, "json", false, "Output as JSON")
 	return cmd
 }
@@ -217,6 +237,9 @@ func newTokenListCommand(ctx *commandContext) *cobra.Command {
 		Short:   "List this machine's agent tokens",
 		Args:    noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if ctx.onCloud() {
+				return ctx.listCloudKeys(cmd.Context(), cmd.OutOrStdout(), asJSON)
+			}
 			var res struct {
 				Tokens []accessTokenDTO `json:"tokens"`
 			}
@@ -257,6 +280,9 @@ func newTokenRevokeCommand(ctx *commandContext) *cobra.Command {
 		Short: "Revoke a token",
 		Args:  usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if ctx.onCloud() {
+				return ctx.revokeCloudKey(cmd.Context(), cmd.OutOrStdout(), args[0], asJSON)
+			}
 			if err := ctx.deleteJSON(cmd.Context(), "access/tokens/"+url.PathEscape(args[0]), nil); err != nil {
 				return err
 			}
