@@ -489,20 +489,25 @@ function inline(text: string, styles: ReturnType<typeof makeStyles>, linksPressa
 	// `**bold *italic***`, italics ending on the bold's closing run, is a branch of
 	// its own. Every branch gives each `*` exactly one way to match: alternatives
 	// that could both take the same `*` backtrack exponentially on an unclosed `**`.
-	// Italics neither open before nor close after a space, as in CommonMark: `2 * 3 * 4` stays arithmetic.
-	const pattern = /\\(?<escaped>[!-/:-@[-`{-~])|\[(?<label>[^\]]+)\]\((?<href>(?:[^\s()]|\([^\s()]*\))+)\)|<(?<angle>(?:https?|ao):\/\/[^\s>]+)>|`(?<code>[^`]+)`|\*\*\*(?<strongEm>[^*\n]+)\*\*\*|\*\*(?<strongLead>[^*]*)\*(?<strongTail>[^*]+)\*\*\*|\*\*(?<strong>(?:[^*]|\*(?!\*))+)\*\*|__(?<underStrong>(?:[^_]|_(?!_))+)__|~~(?<strike>[^~]+)~~|\*(?<em>[^*\s](?:[^*\n]*[^*\s])?)\*|_(?<underEm>[^_\n]+)_|(?<bare>https?:\/\/[^\s<]+)|(?<session>ao:\/\/sessions\/[^\s<>()]*[^\s<>().,;:!?'"])/g;
+	// Emphasis cannot open before or close after whitespace. Skip an unmatched
+	// delimiter run whole so a shorter delimiter cannot start inside it.
+	const pattern = /\\(?<escaped>[!-/:-@[-`{-~])|\[(?<label>[^\]]+)\]\((?<href>(?:[^\s()]|\([^\s()]*\))+)\)|<(?<angle>(?:https?|ao):\/\/[^\s>]+)>|`(?<code>[^`]+)`|\*\*\*(?![*\s])(?<strongEm>[^*\n]+)(?<!\s)\*\*\*|\*\*(?![*\s])(?<strongLead>[^*]+)\*(?![*\s])(?<strongTail>[^*]+)(?<!\s)\*\*\*|\*\*(?![*\s])(?<strong>(?:[^*]|\*(?!\*))+)(?<!\s)\*\*|__(?![_\s])(?<underStrong>(?:[^_]|_(?!_))+)(?<!\s)__|~~(?![~\s])(?<strike>[^~]+)(?<!\s)~~|\*(?<em>[^*\s](?:[^*\n]*[^*\s])?)\*|_(?![_\s])(?<underEm>[^_\n]+)(?<!\s)_|(?<bare>https?:\/\/[^\s<]+)|(?<session>ao:\/\/sessions\/[^\s<>()]*[^\s<>().,;:!?'"])|(?<literalMarks>\*+|_+|~+)/g;
 	const nodes: ReactNode[] = [];
 	let at = 0;
 	let match: RegExpExecArray | null;
 	while ((match = pattern.exec(text))) {
 		const g = match.groups!;
+		if (g.literalMarks) continue;
+		if ((g.underStrong || g.underEm) && !allowsUnderscoreEmphasis(text, match.index, pattern.lastIndex)) {
+			// Leave the opener in plain text and reconsider everything after it.
+			pattern.lastIndex = match.index + (g.underStrong ? 2 : 1);
+			continue;
+		}
 		if (match.index > at) nodes.push(text.slice(at, match.index));
 		let end = match.index + match[0].length;
 		if (g.escaped !== undefined) {
 			// `\*` is a literal asterisk, not the start of emphasis.
 			nodes.push(g.escaped);
-		} else if ((g.underStrong || g.underEm) && !allowsUnderscoreEmphasis(text, match.index, pattern.lastIndex)) {
-			nodes.push(match[0]);
 		} else if (g.href && !WEB_OR_AO_LINK.test(g.href) && !chatFileReference(g.href)) {
 			// Neither a page nor a file (mailto:, an anchor): keep the Markdown as
 			// written, and keep reading inside it so its code and emphasis render.

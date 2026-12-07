@@ -278,7 +278,12 @@ export function repairStreamingInline(text: string): string {
 	const closeCode = unmatched(body, "`") ? "`" : "";
 	const prose = outsideCode(body + closeCode);
 	const closers = (["**", "~~"] as const)
-		.filter((marker) => countUnescaped(prose, marker) % 2 === 1)
+		.filter((marker) => {
+			// A synthetic closer would show up as extra literal text if the
+			// remaining run cannot open emphasis.
+			const start = prose.lastIndexOf(marker);
+			return start >= 0 && prose[start - 1] !== marker[0] && /\S/.test(prose[start + marker.length] ?? "") && countUnescaped(prose, marker) % 2 === 1;
+		})
 		.sort((a, b) => prose.lastIndexOf(b) - prose.lastIndexOf(a));
 	return text.slice(0, start) + body + closeCode + closers.join("") + trailing;
 }
@@ -288,10 +293,11 @@ function unmatched(text: string, marker: string): boolean {
 	return countUnescaped(marker === "`" ? text : outsideCode(text), marker) % 2 === 1;
 }
 
-/** `text` without its code spans, including one still open at the end; `\`` is a literal backtick, not a span. */
+/** Mask closed code spans and omit any still open at the end. */
 function outsideCode(text: string): string {
-	// A placeholder, not nothing: deleting `\`` would join `*\`*` into a `**` that is not there.
-	const closed = text.replace(/\\`/g, "\u0000").replace(/`[^`]*`/g, "");
+	// A placeholder keeps separate runs apart and counts as non-whitespace
+	// next to an opener that touches inline code.
+	const closed = text.replace(/\\`/g, "\u0000").replace(/`[^`]*`/g, "\u0000");
 	const open = closed.indexOf("`");
 	return open === -1 ? closed : closed.slice(0, open);
 }
