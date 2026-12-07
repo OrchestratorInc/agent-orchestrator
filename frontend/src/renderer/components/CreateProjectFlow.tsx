@@ -167,6 +167,7 @@ export function CreateProjectFlow({
 	firstRunClone = false,
 	onFirstRunDismiss,
 	onFirstRunProgress,
+	onActiveChange,
 	onDismiss,
 	onOpenExistingProject,
 	onSelectHost,
@@ -197,6 +198,7 @@ export function CreateProjectFlow({
 	firstRunClone?: boolean;
 	onFirstRunDismiss?: (action: Exclude<FirstRunPromptAction, "clone">) => void;
 	onFirstRunProgress?: () => void;
+	onActiveChange?: (active: boolean) => void;
 	onDismiss?: () => void;
 	onOpenExistingProject?: (path: string) => void | Promise<void>;
 	onSelectHost?: (hostId?: string) => void;
@@ -259,6 +261,10 @@ export function CreateProjectFlow({
 	const projectImportOpen = projectImportStep !== null && projectValidation !== null;
 	const folderDialogOpen = folderPickerOpen && validationScan !== null;
 	const isBusy = isChoosingPath || isCreating || isInitializing || isPreparingGit || preparedClone.isCleaning;
+	const flowActive = activeView !== null || selectedPath !== null || childTransitioning || isBusy || cloudCreating || remoteBrowse !== null || repositorySetup !== null;
+	useEffect(() => {
+		onActiveChange?.(flowActive);
+	}, [flowActive, onActiveChange]);
 	// Refresh agent checks while the flow is open so the project starts on the
 	// best agent this machine (or host) has right now, not a stale snapshot.
 	const loadAgentDefaults = useProjectAgentDefaults(
