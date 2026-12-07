@@ -3703,6 +3703,7 @@
 	"settings.harness.authClosing": "Closing authentication terminal…",
 	"settings.harness.authTimedOut": "Authentication timed out. Retry to continue.",
 	"settings.harness.cloudNotConnected": "未接続",
+	"settings.harness.cloudEndpointReady": "カスタムエンドポイントで利用可能",
 	"settings.harness.viewCloud": "クラウド",
 	"settings.harness.viewLabel": "エージェントのログイン",
 	"settings.harness.viewLocal": "ローカル",

@@ -3773,6 +3773,7 @@
 	"settings.harness.authClosing": "Closing authentication terminal…",
 	"settings.harness.authTimedOut": "Authentication timed out. Retry to continue.",
 	"settings.harness.cloudNotConnected": "未连接",
+	"settings.harness.cloudEndpointReady": "已可通过自定义端点使用",
 	"settings.harness.viewCloud": "云端",
 	"settings.harness.viewLabel": "智能体登录",
 	"settings.harness.viewLocal": "本地",

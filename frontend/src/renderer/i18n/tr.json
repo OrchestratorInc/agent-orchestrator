@@ -2466,6 +2466,7 @@
 	"settings.harness.authClosing": "Kimlik doğrulama terminali kapatılıyor…",
 	"settings.harness.authTimedOut": "Kimlik doğrulama zaman aşımına uğradı. Devam etmek için yeniden deneyin.",
 	"settings.harness.cloudNotConnected": "Bağlı değil",
+	"settings.harness.cloudEndpointReady": "Özel uç noktanızla hazır",
 	"settings.harness.viewCloud": "Cloud",
 	"settings.harness.viewLabel": "Ajan oturum açma bilgileri",
 	"settings.harness.viewLocal": "Yerel",

@@ -2466,6 +2466,7 @@
 	"settings.harness.authClosing": "Closing authentication terminal…",
 	"settings.harness.authTimedOut": "Authentication timed out. Retry to continue.",
 	"settings.harness.cloudNotConnected": "Not connected",
+	"settings.harness.cloudEndpointReady": "Ready on your custom endpoint",
 	"settings.harness.viewCloud": "Cloud",
 	"settings.harness.viewLabel": "Agent logins",
 	"settings.harness.viewLocal": "Local",
