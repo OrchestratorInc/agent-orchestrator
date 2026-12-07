@@ -41,7 +41,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		SystemPrompt: cfg.SystemPrompt, ProviderScopeID: cfg.ProviderScopeID,
 		SkillSessionID: ports.SkillsOf(cfg.SessionID, cfg.SkillSessionID),
 	}
-	conv, init, live, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
+	conv, init, live, browserEnv, err := d.connect(ctx, launchCfg, cfg.PrepareEnv)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		conv.discard()
 		return nil, err
 	}
-	mcpServers, err := normalizeMCPServers(cfg.MCPServers, init.AgentCapabilities.McpCapabilities)
+	mcpServers, err := normalizeMCPServers(withLiveBrowserCapability(cfg.MCPServers, browserEnv), init.AgentCapabilities.McpCapabilities)
 	if err != nil {
 		conv.discard()
 		return nil, err
@@ -147,7 +147,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceID, lastTurnID string, 
 		Model: cfg.Model, Effort: cfg.Effort, Permissions: cfg.Permissions,
 		SystemPrompt: cfg.SystemPrompt, AdditionalDirectories: cfg.AdditionalDirectories,
 		MCPServers: cfg.MCPServers, ProviderScopeID: cfg.ProviderScopeID,
-	}, reportedID)
+	}, reportedID, browserEnv)
 	if err != nil {
 		return nil, err
 	}
