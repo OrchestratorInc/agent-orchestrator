@@ -34,8 +34,28 @@ describe("chatDiff", () => {
 		expect(lines(chatDiff("-item\n", "deleted").rows)).toEqual([["del", "-item"]]);
 	});
 
-	it("reads an editor's deletion, with its empty new text, as removed lines", () => {
-		expect(lines(chatDiff("--- x\n+++ x\n-gone\n+", "deleted").rows)).toEqual([["del", "gone"]]);
+	it("reads an editor's deletion as removed lines", () => {
+		expect(lines(chatDiff("--- x\n+++ x\n-gone", "deleted").rows)).toEqual([["del", "gone"]]);
+	});
+
+	it("shows a file its producer sent whole as written, even one that opens as a patch", () => {
+		const { rows, numbered } = chatDiff("diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n", "added", true);
+		expect(numbered).toBe(true);
+		expect(rows.filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.newNo, row.text])).toEqual([
+			["add", 1, "diff --git a/x b/x"],
+			["add", 2, "@@ -1 +1 @@"],
+			["add", 3, "-a"],
+			["add", 4, "+b"],
+		]);
+	});
+
+	it("keeps header-like lines inside a hunk with no range", () => {
+		expect(lines(chatDiff("@@ first\n--- old\n+++ new\n@@ second\n-x\n+y").rows)).toEqual([
+			["del", "-- old"],
+			["add", "++ new"],
+			["del", "x"],
+			["add", "y"],
+		]);
 	});
 
 	it("keeps a removed line that reads like a header after the real one", () => {
@@ -70,10 +90,12 @@ describe("chatDiff", () => {
 		]);
 	});
 
-	it("drops both texts' trailing newlines from an edit, so no blank line reads as removed", () => {
-		expect(lines(chatDiff("--- x\n+++ x\n-foo\n-\n+bar\n+").rows)).toEqual([
-			["del", "foo"],
-			["add", "bar"],
+	it("keeps the blank lines of a capped patch, which are the file's own", () => {
+		expect(lines(chatDiff("--- x\n+++ x\n-a\n-\n+b\n+").rows)).toEqual([
+			["del", "a"],
+			["del", ""],
+			["add", "b"],
+			["add", ""],
 		]);
 	});
 
@@ -110,8 +132,8 @@ describe("chatDiff", () => {
 		expect(deleted.rows.filter((row) => row.kind === "del").map((row) => [row.oldNo, row.text])).toEqual([[1, "gone"], [2, "for good"]]);
 	});
 
-	it("numbers a new file from 1 and drops its trailing newline", () => {
-		const { rows, numbered } = chatDiff(`--- ${root}/a.sh\n+++ ${root}/a.sh\n+#!/bin/sh\n+echo hi\n+`, "added");
+	it("numbers a new file from 1", () => {
+		const { rows, numbered } = chatDiff(`--- ${root}/a.sh\n+++ ${root}/a.sh\n+#!/bin/sh\n+echo hi`, "added");
 		expect(numbered).toBe(true);
 		expect(rows.filter((row) => row.kind === "add").map((row) => [row.newNo, row.text])).toEqual([
 			[1, "#!/bin/sh"],
@@ -274,6 +296,30 @@ describe("file cards in the timeline", () => {
 		expect(card?.querySelectorAll('[data-kind="del"]')).toHaveLength(1);
 		expect(card?.querySelectorAll('[data-kind="add"]')).toHaveLength(1);
 		expect(screen.getByRole("button", { name: "Copy diff" })).toBeInTheDocument();
+	});
+
+	it("builds an edit from its old and new text, each text's own newline not a line", () => {
+		const card = (oldText: string, newText: string) => {
+			const view = render(
+				<ActivityRow
+					activity={activity({
+						activityKind: "file_change",
+						summary: "Edit a.txt",
+						// The texts win over the patch made from them, which cannot say where each ended.
+						detail: { files: [{ path: `${root}/a.txt`, status: "modified", additions: 1, deletions: 1, patch: "--- x\n+++ x\n-stale", oldText, newText }] },
+					})}
+				/>,
+			);
+			fireEvent.click(screen.getByRole("button", { name: /a\.txt/ }));
+			const rows = [...document.querySelectorAll("[data-tool-diff-row]")].map((row) => [row.getAttribute("data-kind"), row.textContent?.replace(/^(Added|Removed) /, "").trim()]);
+			view.unmount();
+			return rows;
+		};
+		expect(card("foo\n", "bar\n")).toEqual([["del", "foo"], ["add", "bar"]]);
+		expect(card("gone\n", "")).toEqual([["del", "gone"]]);
+		expect(card("foo\n", "bar")).toEqual([["del", "foo"], ["add", "bar"]]);
+		// A real blank line stays.
+		expect(card("a\n\n", "a\n")).toEqual([["del", "a"], ["del", ""], ["add", "a"]]);
 	});
 
 	it("opens Claude Code's Read onto the file it returned", () => {

@@ -3433,22 +3433,36 @@ function FileChangeRow({ file, cwd, name }: {
 }
 
 /**
- * One file's patch, as the diff card reads it (`chatDiff`): the provider's unified
- * diff, or one built from its old and new text. An added file from a tool that sends
- * the file whole (Codex) is its plain contents, which the card shows whole.
+ * One file's patch, as the diff card reads it (`chatDiff`): built from the editor's
+ * old and new text when it sent them, else the provider's own patch. An added file
+ * from a tool that sends the file whole (Codex) is its plain contents, which the card
+ * shows whole.
  */
 function fileChangePatch(file: FileChangeFile | undefined): string | undefined {
 	if (!file) return undefined;
-	if (file.patch) return file.patch;
-	if (file.oldText === undefined && file.newText === undefined) return undefined;
-	const oldLines = file.oldText?.split("\n") ?? [];
-	const newLines = file.newText?.split("\n") ?? [];
+	// The texts say exactly where each one ends; a patch made from them cannot (ACP
+	// stores both while the change is under the cap).
+	if (file.oldText === undefined && file.newText === undefined) return file.patch || undefined;
+	const oldLines = textLines(file.oldText);
+	const newLines = textLines(file.newText);
 	const header = `--- ${file.path}\n+++ ${file.path}`;
 	return [
 		header,
 		...oldLines.map((line) => `-${line}`),
 		...newLines.map((line) => `+${line}`),
 	].join("\n");
+}
+
+/**
+ * A text's lines. Its own terminating newline ends its last line rather than starting
+ * an empty one, so a reader never sees it as a blank line added or removed; a real
+ * blank line stays.
+ */
+function textLines(text: string | undefined): string[] {
+	if (!text) return [];
+	const lines = text.replace(/\r\n?/g, "\n").split("\n");
+	if (lines.at(-1) === "") lines.pop();
+	return lines;
 }
 
 /**
@@ -3475,6 +3489,7 @@ function FileChangePatchCard({ file, hints }: { file: FileChangeFile; hints: { c
 			additions={file.additions}
 			deletions={file.deletions}
 			truncated={file.patchTruncated}
+			wholeFile={file.wholeFile}
 		/>
 	);
 }

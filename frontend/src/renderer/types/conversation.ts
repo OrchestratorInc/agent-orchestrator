@@ -503,6 +503,8 @@ export interface FileChangeFile {
 	newText?: string;
 	/** The patch was cut at the daemon's cap, so it is not the whole change. */
 	patchTruncated?: boolean;
+	/** `patch` is the file's own contents, not a diff (Codex's added or deleted file). */
+	wholeFile?: boolean;
 }
 
 export interface FileChangeDetail {

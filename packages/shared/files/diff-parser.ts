@@ -44,7 +44,11 @@ const hunkHeaderPattern = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 // per-side line numbers. Line endings are normalized first (Windows \r\n and
 // classic-Mac \r as well as Unix \n) so numbering and marker detection are
 // identical across operating systems.
-export function parseUnifiedDiff(raw: string): DiffRow[] {
+/**
+ * `bodyOnly`: the caller already took off the file's envelope, so inside a hunk no
+ * line is read as a header, however it starts.
+ */
+export function parseUnifiedDiff(raw: string, { bodyOnly = false }: { bodyOnly?: boolean } = {}): DiffRow[] {
 	if (!raw) return [];
 	const lines = raw.replace(/\r\n?/g, "\n").split("\n");
 	if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
@@ -60,7 +64,7 @@ export function parseUnifiedDiff(raw: string): DiffRow[] {
 	for (let index = 0; index < lines.length; index += 1) {
 		const line = lines[index]!;
 		const counting = oldLeft !== undefined && newLeft !== undefined && (oldLeft > 0 || newLeft > 0);
-		if (!counting && gitHeaderPrefixes.some((prefix) => line.startsWith(prefix))) {
+		if (!counting && !(bodyOnly && inHunk) && gitHeaderPrefixes.some((prefix) => line.startsWith(prefix))) {
 			// Outside a hunk it is a header. Inside one whose size is not stated, only a
 			// new file's header ends it: `diff --git`, or a `---` / `+++` pair that opens a
 			// hunk on the next line. An editor's single-file hunk can hold that pair as its

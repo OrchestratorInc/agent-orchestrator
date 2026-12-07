@@ -213,7 +213,7 @@ export type ChatDiff = { rows: DiffRow[]; numbered: boolean };
  * instead of a range) is parsed as one unnumbered hunk per `@@`, except a new file,
  * whose lines are numbered from 1 because there is nothing else they could be.
  */
-export function chatDiff(patch: string, status?: string): ChatDiff {
+export function chatDiff(patch: string, status?: string, wholeFile = false): ChatDiff {
 	const lines = patch.replace(/\r\n?/g, "\n").split("\n");
 	// A tool that sends a new or deleted file whole (Codex) sends its plain text, which
 	// can hold lines that look like a patch (`--- x`, `@@` in a .patch file or notes about
@@ -223,6 +223,8 @@ export function chatDiff(patch: string, status?: string): ChatDiff {
 	const whole = status === "added" ? "+" : status === "deleted" ? "-" : undefined;
 	const opening = lines[0]?.startsWith("--- ") && lines[1]?.startsWith("+++ ") ? 2 : 0;
 	const opensAsPatch = Boolean(lines[0]?.startsWith("diff --git ") || HUNK_RANGE.test(lines[opening] ?? ""));
+	// A producer that says the text is the file's own (Codex) is never read as a patch.
+	if (whole && wholeFile) return wholeFileDiff(lines, whole);
 	if (whole && !opensAsPatch) {
 		const text = lines.at(-1) === "" ? lines.slice(0, -1) : lines;
 		// An editor's whole-file change comes as a `--- x` / `+++ y` pair, then every line
@@ -232,10 +234,7 @@ export function chatDiff(patch: string, status?: string): ChatDiff {
 		const body = text.slice(2);
 		const marked = headed && body.every((line, index) =>
 			line === "" || line.startsWith(whole) || (whole === "-" && line === "+" && index === body.length - 1));
-		if (!marked) {
-			const range = whole === "+" ? `@@ -0,0 +1,${text.length} @@` : `@@ -1,${text.length} +0,0 @@`;
-			return { rows: parseUnifiedDiff([range, ...text.map((line) => whole + line)].join("\n")), numbered: true };
-		}
+		if (!marked) return wholeFileDiff(lines, whole);
 	}
 	// The envelope only: git's own header lines, then one `---`/`+++` pair. A removed line
 	// after it can read `--- comment` (an old `-- comment`); it is the file's own.
@@ -247,20 +246,25 @@ export function chatDiff(patch: string, status?: string): ChatDiff {
 	if (hunks.length > 0 && hunks.every((line) => HUNK_RANGE.test(line))) {
 		return { rows: parseUnifiedDiff(body.join("\n")), numbered: true };
 	}
-	// The new text's own trailing newline is not a line the reader added, and the old
-	// text's, a bare `-` just before the first added line, is not one they removed.
-	if (body.length > 1 && body.at(-1) === "+") {
-		body.pop();
-		const firstAdded = body.findIndex((line) => line.startsWith("+"));
-		if (firstAdded > 0 && body[firstAdded - 1] === "-") body.splice(firstAdded - 1, 1);
-	}
+	// Every line here is the change's own, a bare `-` or `+` too: an edit's texts are
+	// split before they get here (each text's own newline is not a line), and a capped
+	// patch keeps its sides' first lines, blank ones included.
 	// A bare `@@ @@` marks a hunk with no range: the parser does not count its lines.
 	const ranged = body.map((line) => (line.startsWith("@@") ? "@@ @@" : line));
 	if (!ranged[0]?.startsWith("@@")) ranged.unshift("@@ @@");
-	const rows = parseUnifiedDiff(ranged.join("\n"));
+	// The envelope is already off, so a `--- x` / `+++ y` pair here is a removed and an
+	// added line, never a second file's header.
+	const rows = parseUnifiedDiff(ranged.join("\n"), { bodyOnly: true });
 	const added = status === "added" && rows.every((row) => row.kind === "add" || row.kind === "hunk");
 	if (added && hunks.length === 0) return { rows, numbered: true };
 	return { rows: rows.map((row) => ({ ...row, oldNo: null, newNo: null })), numbered: false };
+}
+
+/** A file sent whole, numbered from 1, each line marked as added or removed. */
+function wholeFileDiff(lines: string[], whole: "+" | "-"): ChatDiff {
+	const text = lines.at(-1) === "" ? lines.slice(0, -1) : lines;
+	const range = whole === "+" ? `@@ -0,0 +1,${text.length} @@` : `@@ -1,${text.length} +0,0 @@`;
+	return { rows: parseUnifiedDiff([range, ...text.map((line) => whole + line)].join("\n")), numbered: true };
 }
 
 export function FileDiffCard({
@@ -272,6 +276,7 @@ export function FileDiffCard({
 	additions,
 	deletions,
 	truncated,
+	wholeFile,
 }: {
 	path: string;
 	oldPath?: string;
@@ -281,9 +286,10 @@ export function FileDiffCard({
 	additions: number;
 	deletions: number;
 	truncated?: boolean;
+	wholeFile?: boolean;
 }) {
 	const { t } = useTranslation();
-	const diff = useMemo(() => chatDiff(patch, status), [patch, status]);
+	const diff = useMemo(() => chatDiff(patch, status, wholeFile), [patch, status, wholeFile]);
 	const highlight = useDiffHighlight(diff.rows, path, oldPath);
 	const largest = diff.rows.reduce((max, row) => Math.max(max, row.oldNo ?? 0, row.newNo ?? 0), 0);
 	const gutter = diff.numbered ? `calc(${gutterWidth(largest)} + 1.75rem)` : undefined;
