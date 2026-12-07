@@ -1389,7 +1389,7 @@ func pointer[T any](value T) *T { return &value }
 // included, is its verdict even if the deadline passed as it arrived, so it
 // keeps its own error and is marked as the agent's answer.
 func resumeLoadError(contextErr, err error) error {
-	if contextErr != nil && !agentAnsweredRequest(err) {
+	if endedByContext(contextErr, err) {
 		return fmt.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
 	}
 	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", markAgentAnswered(err)))
@@ -1401,7 +1401,7 @@ func resumeLoadError(contextErr, err error) error {
 // it refused AO's protocol, so the error keeps that context error (a wake
 // retries a deadline) and does not read as an incompatible driver.
 func initializeError(contextErr, err error) error {
-	if contextErr != nil && !agentAnsweredRequest(err) {
+	if endedByContext(contextErr, err) {
 		return fmt.Errorf("ACP initialize did not respond: %w: %w", contextErr, err)
 	}
 	if isACPAuthRequired(err) {
@@ -1413,13 +1413,33 @@ func initializeError(contextErr, err error) error {
 // resumeSessionError classifies a failed session/resume the same way
 // resumeLoadError classifies a failed session/load.
 func resumeSessionError(contextErr, err error) error {
-	if contextErr != nil && !agentAnsweredRequest(err) {
+	if endedByContext(contextErr, err) {
 		return fmt.Errorf("%w: ACP session/resume: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
 	}
 	if isACPAuthRequired(err) {
 		return normalizeACPError("ACP session/resume", markAgentAnswered(err))
 	}
 	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, markAgentAnswered(err))
+}
+
+// endedByContext reports a request that failed because AO's own context ended
+// (contextErr is that context's error once the request returned). The SDK
+// fails such a request with a synthetic error whose data names the context
+// error, so a reply of the same shape carrying other text, such as "model not
+// found" arriving as the deadline passes, is still the agent's answer.
+func endedByContext(contextErr, err error) bool {
+	if contextErr == nil {
+		return false
+	}
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) {
+		return true
+	}
+	if !sdkMadeRequestError(requestErr) {
+		return false
+	}
+	data, _ := requestErr.Data.(map[string]any)
+	return data["error"] == contextErr.Error()
 }
 
 // agentAnsweredRequest reports an error the agent sent back, as opposed to one

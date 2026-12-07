@@ -2754,6 +2754,40 @@ func TestInitializeErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
 	}
 }
 
+// The SDK fails a request whose context ended with data naming that context
+// error. A reply of the same shape carrying other text is the agent's answer,
+// even when it arrives as the deadline passes, so it is not retried as AO's
+// deadline.
+func TestEndedByContextTellsTheSDKsDeadlineFromAnAgentReply(t *testing.T) {
+	sdk := acpsdk.NewInternalError(map[string]any{"error": context.DeadlineExceeded.Error()})
+	reply := acpsdk.NewInternalError(map[string]any{"error": "model not found"})
+	if !endedByContext(context.DeadlineExceeded, sdk) {
+		t.Fatal("the SDK's own deadline error was not read as AO's deadline")
+	}
+	if endedByContext(context.DeadlineExceeded, reply) {
+		t.Fatal("an agent reply at the deadline was read as AO's deadline")
+	}
+	if endedByContext(nil, sdk) {
+		t.Fatal("an error with the context still live was read as AO's deadline")
+	}
+	if !endedByContext(context.Canceled, errors.New("write failed")) {
+		t.Fatal("a local failure after AO's context ended was not read as that context ending")
+	}
+	classifiers := map[string]func(contextErr, err error) error{
+		"session/load":   resumeLoadError,
+		"session/resume": resumeSessionError,
+		"initialize":     initializeError,
+	}
+	for name, classify := range classifiers {
+		if err := classify(context.DeadlineExceeded, reply); errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: %v, an agent reply at the deadline must not read as a deadline", name, err)
+		}
+		if err := classify(context.DeadlineExceeded, sdk); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: %v, want the SDK's deadline error read as a deadline", name, err)
+		}
+	}
+}
+
 func TestNormalizeACPLoadErrorKeepsOtherCodes(t *testing.T) {
 	tests := []struct {
 		name string

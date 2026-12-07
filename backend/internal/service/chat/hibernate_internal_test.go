@@ -84,3 +84,17 @@ func TestWakeTimedOutRetriesAnInitializeThatHitItsOwnDeadline(t *testing.T) {
 		t.Fatal("an initialize the agent refused was retried")
 	}
 }
+
+// An answer the agent sent back keeps its meaning even when a deadline error
+// also ended up in the chain, so the wake does not ask the agent again.
+func TestWakeTimedOutKeepsAnAgentAnswerThatArrivedWithADeadline(t *testing.T) {
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	answer := fmt.Errorf("%w: %w", context.DeadlineExceeded, agentAnswer{errors.New("refused")})
+	if wakeTimedOut(context.Background(), answer) || wakeTimedOut(expired, answer) {
+		t.Fatal("an answer the agent sent back was retried because a deadline was also in the chain")
+	}
+	if !wakeTimedOut(context.Background(), fmt.Errorf("load: %w", context.DeadlineExceeded)) {
+		t.Fatal("AO's own deadline was not retried")
+	}
+}
