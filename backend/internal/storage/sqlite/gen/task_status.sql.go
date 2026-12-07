@@ -449,7 +449,7 @@ func (q *Queries) ListTaskTurnsOpenSince(ctx context.Context, arg ListTaskTurnsO
 }
 
 const listTaskTurnsSince = `-- name: ListTaskTurnsSince :many
-SELECT id, state, error_message, failure_code, requested_at,
+SELECT id, state, error_message, failure_code, requested_at, started_at, completed_at,
        COALESCE(retry_of_turn_id, '') AS retry_of_turn_id,
        COALESCE(promoted_to_turn_id, '') AS promoted_to_turn_id
 FROM conversation_turns
@@ -468,6 +468,8 @@ type ListTaskTurnsSinceRow struct {
 	ErrorMessage     string
 	FailureCode      string
 	RequestedAt      time.Time
+	StartedAt        sql.NullTime
+	CompletedAt      sql.NullTime
 	RetryOfTurnID    string
 	PromotedToTurnID string
 }
@@ -487,6 +489,8 @@ func (q *Queries) ListTaskTurnsSince(ctx context.Context, arg ListTaskTurnsSince
 			&i.ErrorMessage,
 			&i.FailureCode,
 			&i.RequestedAt,
+			&i.StartedAt,
+			&i.CompletedAt,
 			&i.RetryOfTurnID,
 			&i.PromotedToTurnID,
 		); err != nil {

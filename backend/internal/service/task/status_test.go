@@ -28,10 +28,12 @@ type fakeTurn struct {
 }
 
 type fakeStore struct {
-	sessions    map[domain.SessionID]domain.SessionRecord
-	turns       []fakeTurn
-	assignments []domain.TaskAssignment
-	reports     []domain.ReportRecord
+	sessions          map[domain.SessionID]domain.SessionRecord
+	accounts          map[domain.SessionID]*domain.ConversationAccount
+	turns             []fakeTurn
+	assignments       []domain.TaskAssignment
+	reports           []domain.ReportRecord
+	beforeWorkerTurns func()
 }
 
 func newFake() *fakeStore {
@@ -44,6 +46,9 @@ func (f *fakeStore) session(id domain.SessionID, kind domain.SessionKind, mode d
 
 func (f *fakeStore) turn(session domain.SessionID, id string, state domain.TurnState, minute int, opts ...func(*fakeTurn)) {
 	t := fakeTurn{TaskTurn: domain.TaskTurn{ID: id, State: state, RequestedAt: at(minute)}, session: session}
+	if state != domain.TurnStateQueued && state != domain.TurnStateCancelled {
+		t.StartedAt = t.RequestedAt
+	}
 	for _, o := range opts {
 		o(&t)
 	}
@@ -92,6 +97,9 @@ func (f *fakeStore) GetSession(_ context.Context, id domain.SessionID) (domain.S
 }
 
 func (f *fakeStore) ConversationForSession(_ context.Context, id domain.SessionID) (domain.ConversationRecord, error) {
+	if acc, ok := f.accounts[id]; ok {
+		return domain.ConversationRecord{ID: "conv-" + string(id), Account: acc}, nil
+	}
 	for _, t := range f.turns {
 		if t.session == id {
 			return domain.ConversationRecord{ID: "conv-" + string(id)}, nil
@@ -121,6 +129,9 @@ func (f *fakeStore) TaskTurnStart(_ context.Context, conv, turnID string) (domai
 }
 
 func (f *fakeStore) TaskTurnsOpenSince(_ context.Context, conv string, since time.Time) ([]domain.TaskTurn, error) {
+	if f.beforeWorkerTurns != nil {
+		f.beforeWorkerTurns()
+	}
 	var out []domain.TaskTurn
 	for _, t := range f.conv(conv) {
 		if !t.RequestedAt.Before(since) || !ended(t.State) || (!t.endedAt.IsZero() && !t.endedAt.Before(since)) {
@@ -143,6 +154,7 @@ func (f *fakeStore) TaskTurnsSince(_ context.Context, conv string, since time.Ti
 	var out []domain.TaskTurn
 	for _, t := range f.conv(conv) {
 		if !t.RequestedAt.Before(since) {
+			t.CompletedAt = t.endedAt
 			out = append(out, t.TaskTurn)
 		}
 	}
@@ -699,4 +711,82 @@ func TestLatestCountsAPersonMessageMergedIntoAReportTurn(t *testing.T) {
 	if st.TurnID != "R" || st.State != StateRunning {
 		t.Fatalf("latest = %s/%s, want R running", st.TurnID, st.State)
 	}
+}
+
+func TestWorkerFinishingDuringTheReadKeepsRunning(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.assign("T", "w1", 1)
+	f.turn("w1", "W1", domain.TurnStateRunning, 1)
+	f.beforeWorkerTurns = func() {
+		f.report("r1", "w1", 2, domain.ReportPending, "")
+		f.end("W1", domain.TurnStateCompleted, "")
+		f.beforeWorkerTurns = nil
+	}
+	want(t, read(t, f, nil, "orch", "T"), StateRunning, "report has not reached")
+}
+
+func TestParentBackgroundFromALaterTaskDoesNotHoldThisOne(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage(), func(t *fakeTurn) { t.endedAt = at(1) })
+	f.turn("orch", "B", domain.TurnStateRunning, 5, personMessage())
+	later, during := at(6), at(0).Add(30*time.Second)
+	bg := fakeBackground{"orch": {{ID: "b1", Description: "npm test", State: "running", StartedAt: &later}}}
+	want(t, read(t, f, bg, "orch", "T"), StateDone, "finished")
+	bg["orch"][0].StartedAt = &during
+	want(t, read(t, f, bg, "orch", "T"), StateRunning, "npm test")
+}
+
+func TestCancelledWorkFailsTheTask(t *testing.T) {
+	t.Run("a cancelled report answer", func(t *testing.T) {
+		f := orchestrator()
+		f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+		f.assign("T", "w1", 1)
+		f.turn("w1", "W1", domain.TurnStateCompleted, 1)
+		f.report("r1", "w1", 2, domain.ReportAcknowledged, "A")
+		f.turn("orch", "A", domain.TurnStateCancelled, 3, reportBatch())
+		want(t, read(t, f, nil, "orch", "T"), StateFailed, "cancelled")
+	})
+	t.Run("a withdrawn worker prompt", func(t *testing.T) {
+		f := orchestrator()
+		f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+		f.assign("T", "w1", 1)
+		f.turn("w1", "W1", domain.TurnStateCancelled, 1)
+		want(t, read(t, f, nil, "orch", "T"), StateFailed, "cancelled before it started")
+	})
+}
+
+func TestWorkerAskingWhileItsReportWaits(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.assign("T", "w1", 1)
+	f.turn("w1", "W1", domain.TurnStateRunning, 1, pendingRequest())
+	f.report("r1", "w1", 2, domain.ReportPending, "")
+	want(t, read(t, f, nil, "orch", "T"), StateNeedsInput, "worker w1 is waiting")
+}
+
+func TestSignInRequiredBeforeTheFirstTurn(t *testing.T) {
+	f := orchestrator()
+	acc := &domain.ConversationAccount{}
+	acc.RequireLogin("unauthorized", "f1", at(0))
+	f.accounts = map[domain.SessionID]*domain.ConversationAccount{"orch": acc}
+	st := read(t, f, nil, "orch", TurnLatest)
+	want(t, st, StateFailed, "sign in")
+	if st.FailureCode != "auth_required" {
+		t.Fatalf("failure code = %q", st.FailureCode)
+	}
+}
+
+func TestTerminalWorkerBackAtItsPrompt(t *testing.T) {
+	f := orchestrator()
+	f.session("tui", domain.KindWorker, domain.SessionModeTUI)
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.assign("T", "tui", 1)
+	rec := f.sessions["tui"]
+	rec.Activity = domain.Activity{State: domain.ActivityWaitingInput, LastActivityAt: at(3)}
+	f.sessions["tui"] = rec
+	want(t, read(t, f, nil, "orch", "T"), StateDone, "finished")
+	rec.Activity.State = domain.ActivityBlocked
+	f.sessions["tui"] = rec
+	want(t, read(t, f, nil, "orch", "T"), StateNeedsInput, "worker tui is waiting")
 }

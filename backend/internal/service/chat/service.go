@@ -3447,11 +3447,13 @@ func (s *Service) relayChatTurn(
 		}
 		if record.HibernatedAt != nil {
 			turn, err := s.queueWithoutController(ctx, record, msg, false)
-			if err == nil {
-				if turn.ID != "" {
-					s.startBackgroundWake(id)
-				}
+			if err == nil && turn.ID != "" {
+				s.startBackgroundWake(id)
 				return turn.ID, nil
+			}
+			if err == nil {
+				turn, _, err = s.sentMessageRetry(ctx, id, msg)
+				return turn.ID, err
 			}
 			if !errors.Is(err, ErrNotProvisioning) {
 				return "", err

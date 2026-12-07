@@ -135,6 +135,10 @@ func (s *Service) Status(ctx context.Context, id domain.SessionID, turn string) 
 		return Status{}, err
 	}
 	if !found {
+		if (turn == "" || turn == TurnFirst || turn == TurnLatest) && conv.Account != nil && conv.Account.ReauthRequiredAt != nil {
+			out.State, out.Reason, out.FailureCode = StateFailed, "the agent needs to sign in again (auth_required)", "auth_required"
+			return out, nil
+		}
 		return notStarted(out, sess, turn), nil
 	}
 	for range 8 {
@@ -447,6 +451,8 @@ func turnFailure(t domain.TaskTurn) string {
 		return reason
 	case domain.TurnStateInterrupted:
 		return "the agent's turn was interrupted before it finished"
+	case domain.TurnStateCancelled:
+		return "the turn was cancelled before the agent started it"
 	}
 	return ""
 }
@@ -481,16 +487,25 @@ func (r *reading) archived(out Status) Status {
 }
 
 func (r *reading) withWorkers(ctx context.Context, out Status) (Status, error) {
+	read := make([]Worker, len(r.workerList))
+	for i, id := range r.workerList {
+		var err error
+		if read[i], err = r.readWorker(ctx, r.workers[id]); err != nil {
+			return Status{}, err
+		}
+	}
 	if err := r.readReports(ctx); err != nil {
 		return Status{}, err
 	}
 	var asks, stopped, active, failed []string
 	var failReason string
-	for _, id := range r.workerList {
-		w := r.workers[id]
-		worker, err := r.readWorker(ctx, w)
-		if err != nil {
-			return Status{}, err
+	for i, id := range r.workerList {
+		w, worker := r.workers[id], read[i]
+		switch {
+		case w.failed != "":
+			worker = Worker{SessionID: id, State: StateFailed, Reason: w.failed}
+		case len(w.reporting) > 0 && !worker.Asks:
+			worker = Worker{SessionID: id, State: StateRunning, Reason: "its report has not reached the orchestrator yet"}
 		}
 		out.Workers = append(out.Workers, worker)
 		if w.release.IsZero() {
@@ -533,7 +548,7 @@ func (r *reading) withWorkers(ctx context.Context, out Status) (Status, error) {
 	background := ""
 	if orchestratorDone && turnsEnded {
 		var err error
-		if background, err = r.runningBackground(ctx, r.sess.ID, func(at time.Time) bool { return !at.Before(r.start.RequestedAt) }); err != nil {
+		if background, err = r.runningBackground(ctx, r.sess.ID, r.startedInTask); err != nil {
 			return Status{}, err
 		}
 	}
@@ -578,6 +593,16 @@ func (r *reading) withWorkers(ctx context.Context, out Status) (Status, error) {
 	return r.archived(out), nil
 }
 
+func (r *reading) startedInTask(at time.Time) bool {
+	for _, id := range r.order {
+		t := r.turns[id]
+		if (r.own[id] || r.answer[id]) && !t.StartedAt.IsZero() && !at.Before(t.StartedAt) && (t.CompletedAt.IsZero() || !at.After(t.CompletedAt)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *reading) readReports(ctx context.Context) error {
 	if len(r.workerList) == 0 {
 		return nil
@@ -612,14 +637,7 @@ func (r *reading) readReports(ctx context.Context) error {
 
 func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, error) {
 	out := Worker{SessionID: w.id}
-	switch {
-	case w.failed != "":
-		out.State, out.Reason = StateFailed, w.failed
-		return out, nil
-	case len(w.reporting) > 0:
-		out.State, out.Reason = StateRunning, "its report has not reached the orchestrator yet"
-		return out, nil
-	case !w.release.IsZero():
+	if !w.release.IsZero() {
 		out.State, out.Reason = StateDone, "moved on to other work"
 		return out, nil
 	}
@@ -655,9 +673,14 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 		return Worker{}, err
 	}
 	var last *domain.TaskTurn
+	cancelled := false
 	for i := range turns {
 		t := &turns[i]
-		if t.PromotedTo != "" || t.State == domain.TurnStateCancelled {
+		if t.PromotedTo != "" {
+			continue
+		}
+		if t.State == domain.TurnStateCancelled {
+			cancelled = true
 			continue
 		}
 		if !ended(t.State) {
@@ -677,6 +700,8 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 	switch {
 	case last == nil && sess.IsTerminated:
 		out.State, out.Reason = StateFailed, "archived before it started the work"
+	case last == nil && cancelled:
+		out.State, out.Reason = StateFailed, "the work sent to it was cancelled before it started"
 	case last == nil:
 		out.State, out.Reason = StateRunning, "has not picked up the work yet"
 	case turnFailure(*last) != "":
@@ -700,9 +725,9 @@ func terminalWorker(out Worker, sess domain.SessionRecord, from time.Time) Worke
 	switch {
 	case sess.Activity.State == domain.ActivityActive:
 		out.State, out.Reason = StateRunning, "working (terminal session)"
-	case sess.Activity.State == domain.ActivityWaitingInput || sess.Activity.State == domain.ActivityBlocked:
+	case sess.Activity.State == domain.ActivityBlocked:
 		out.State, out.Reason, out.Asks = StateNeedsInput, "waiting for an answer or approval", true
-	case worked && (sess.IsTerminated || sess.Activity.State == domain.ActivityIdle || sess.Activity.State == domain.ActivityExited):
+	case worked && (sess.IsTerminated || sess.Activity.State == domain.ActivityIdle || sess.Activity.State == domain.ActivityWaitingInput || sess.Activity.State == domain.ActivityExited):
 		out.State, out.Reason = StateDone, "finished"
 	case sess.IsTerminated || sess.Activity.State == domain.ActivityExited:
 		out.State, out.Reason = StateFailed, "the agent exited before it worked on the task"

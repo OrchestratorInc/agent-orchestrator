@@ -14,7 +14,7 @@ WHERE worker_session_id IN (sqlc.slice('workers'))
 ORDER BY assigned_at, worker_session_id;
 
 -- name: ListTaskTurnsSince :many
-SELECT id, state, error_message, failure_code, requested_at,
+SELECT id, state, error_message, failure_code, requested_at, started_at, completed_at,
        COALESCE(retry_of_turn_id, '') AS retry_of_turn_id,
        COALESCE(promoted_to_turn_id, '') AS promoted_to_turn_id
 FROM conversation_turns

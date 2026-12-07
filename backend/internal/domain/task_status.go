@@ -18,6 +18,8 @@ type TaskTurn struct {
 	ErrorMessage string
 	FailureCode  string
 	RequestedAt  time.Time
+	StartedAt    time.Time
+	CompletedAt  time.Time
 	RetryOf      string
 	PromotedTo   string
 }

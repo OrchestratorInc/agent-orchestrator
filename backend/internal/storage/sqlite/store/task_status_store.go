@@ -92,7 +92,8 @@ func (s *Store) TaskTurnsSince(ctx context.Context, conversationID string, since
 	for i, row := range rows {
 		out[i] = domain.TaskTurn{
 			ID: row.ID, State: row.State, ErrorMessage: row.ErrorMessage, FailureCode: row.FailureCode,
-			RequestedAt: row.RequestedAt, RetryOf: row.RetryOfTurnID, PromotedTo: row.PromotedToTurnID,
+			RequestedAt: row.RequestedAt, StartedAt: row.StartedAt.Time, CompletedAt: row.CompletedAt.Time,
+			RetryOf: row.RetryOfTurnID, PromotedTo: row.PromotedToTurnID,
 		}
 	}
 	return out, nil
