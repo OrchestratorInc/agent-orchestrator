@@ -1,3 +1,4 @@
+import { AoError } from "../../../shared/telemetry/ao-error";
 import { noteRequestAnswered } from "../answeredRequests";
 import type { ApprovalDecision, CloudApproval } from "../approvals/types";
 import { isTimeoutError, request } from "../request";
@@ -580,6 +581,16 @@ export function createCloudClient(options: CloudClientOptions) {
 		putProviderConnection: (agent: string, credentialType: string, secret: string) =>
 			json<{ providerConnection: CloudProviderConnection }>("PUT", `/me/providers/${seg(agent)}`, { body: { credentialType, secret }, timeoutMs: 30_000 }),
 		deleteProviderConnection: (agent: string) => send("DELETE", `/me/providers/${seg(agent)}`).then(() => undefined),
+		/**
+		 * Finishes agy's Google sign-in, as the desktop does: the control plane
+		 * exchanges the loopback code with agy's OAuth client secret, which only it
+		 * holds, and answers with the google_oauth sign-in to save. Stores nothing.
+		 */
+		exchangeAgyGoogleSignIn: async (input: { code: string; codeVerifier: string; redirectUri: string }, signal?: AbortSignal) => {
+			const answer = await json<{ secret?: unknown }>("POST", "/me/providers/agy/google-sign-in", { body: input, signal, timeoutMs: 30_000 });
+			if (typeof answer.secret !== "string" || answer.secret === "") throw new AoError("AGY_SIGNIN_EXCHANGE_FAILED", "Orchestrator Cloud didn't return the Google sign-in. Try again.");
+			return answer.secret;
+		},
 
 		// ---- Notifications
 		listNotifications: (orgId: string, query: { status?: "unread" | "read" | "all"; cursor?: string; limit?: number } = {}) =>

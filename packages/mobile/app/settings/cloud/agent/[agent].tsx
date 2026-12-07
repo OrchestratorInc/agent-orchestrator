@@ -13,7 +13,6 @@ import {
 	CODEX_LOOPBACK_PATH,
 	CODEX_LOOPBACK_PORT,
 	exchangeClaudeCode,
-	finishAgyLogin,
 	finishClaudeLogin,
 	finishCodexBrowserLogin,
 	finishCodexLogin,
@@ -31,7 +30,6 @@ import {
 import {
 	agentConnection,
 	agentConnectionState,
-	agyClientSecret,
 	CLOUD_AGENT_LABELS,
 	cloudCredentialMethods,
 	credentialTypeLabel,
@@ -55,7 +53,6 @@ import { Button, EmptyState } from "../../../../lib/ui";
 import { useGlassBarInset } from "../../../../lib/useHeaderOverlap";
 import { useToast } from "../../../../lib/useToast";
 import { requestBuffered } from "../../../../lib/request";
-import { AoError } from "../../../../../shared/telemetry/ao-error";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../../../lib/RouteErrorBoundary";
 
@@ -352,13 +349,13 @@ export default function CloudAgentScreen() {
 					setFlow({ kind: "browser", method, cancel, saving: true });
 					secretValue = await exchangeClaudeCode(login, code, loginDeps);
 				} else if (agent === "agy") {
-					const clientSecret = agyClientSecret();
-					if (!clientSecret) throw new AoError("AGY_SIGNIN_UNAVAILABLE", "AGY sign-in isn't available in this build.");
 					const login = await startAgyLogin(loginDeps, agyLoopbackRedirect(session.port));
 					stillWanted();
 					const code = await (session as BrowserSignIn<AgyLogin>).run(login, { onReturnWithoutCallback: offerCode(login.authorizeUrl) });
 					setFlow({ kind: "browser", method, cancel, saving: true });
-					secretValue = await finishAgyLogin(login, code, clientSecret, loginDeps, { signal: exchange.signal });
+					// The control plane exchanges the code with agy's client secret,
+					// which only it holds, as it does for the desktop.
+					secretValue = await client.exchangeAgyGoogleSignIn({ code, codeVerifier: login.verifier, redirectUri: login.redirectUri }, exchange.signal);
 				} else {
 					const login = await startCodexBrowserLogin(loginDeps);
 					stillWanted();
@@ -618,17 +615,9 @@ export default function CloudAgentScreen() {
 	} else {
 		const described = describeState(state);
 		const connected = state !== null && state !== "none";
-		// Only agy can have no way to connect: a build without its Google client
-		// secret. The desktop's release builds have none either, so the page says
-		// sign-in isn't available, as the desktop does, instead of pointing there.
-		const noSignIn = methods.length > 0
-			? undefined
-			: state === "invalid"
-				? `The saved credential stopped working, and ${label} sign-in isn't available in this build.`
-				: !connected ? `${label} sign-in isn't available in this build.` : undefined;
 		form = (
 			<SettingsForm testID="cloud-agent-form">
-				<SettingsSection footer={error ?? noSignIn ?? described.note}>
+				<SettingsSection footer={error ?? described.note}>
 					<SettingsValueRow icon="status" label="Status" value={described.value} tone={described.tone} testID="cloud-agent-status" />
 					{connected && how ? <SettingsValueRow icon="credential" label="Credential" value={how} testID="cloud-agent-credential" /> : null}
 				</SettingsSection>

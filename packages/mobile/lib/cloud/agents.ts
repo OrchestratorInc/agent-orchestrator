@@ -61,21 +61,11 @@ export const CLOUD_CREDENTIAL_METHODS: Readonly<Partial<Record<CloudAgent, reado
 };
 
 /**
- * Google's token exchange needs agy's client secret, which is not in this
- * repository: a build gets it as EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET, as
- * the desktop reads AO_AGY_OAUTH_CLIENT_SECRET. Without it the phone offers no
- * Google sign-in and says it isn't available, as the desktop does.
+ * The ways the phone connects an agent. agy's Google sign-in needs no secret
+ * in the build: the control plane finishes it (client.exchangeAgyGoogleSignIn).
  */
-export function agyClientSecret(): string | undefined {
-	return process.env.EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET?.trim() || undefined;
-}
-
-/**
- * The ways this build can connect an agent. Google's sign-in for agy needs the
- * client secret the build was given, as the desktop's needs its environment's.
- */
-export function cloudCredentialMethods(agent: CloudAgent, agySecret: string | undefined = agyClientSecret()): readonly CloudCredentialMethod[] {
-	return (CLOUD_CREDENTIAL_METHODS[agent] ?? []).filter((method) => method.credentialType !== "google_oauth" || Boolean(agySecret));
+export function cloudCredentialMethods(agent: CloudAgent): readonly CloudCredentialMethod[] {
+	return CLOUD_CREDENTIAL_METHODS[agent] ?? [];
 }
 
 /** The connection Orchestrator Cloud uses for an agent: the personal "default" one. */

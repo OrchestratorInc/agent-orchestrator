@@ -13,14 +13,15 @@
 // - agy: none. Google offers agy's client no code sign-in.
 //
 // Claude yields the long-lived `sk-ant-oat01-…` setup token; Codex yields the
-// auth.json the CLI would write; agy yields the Google sign-in it keeps in its
-// token file. Each is what Orchestrator Cloud stores.
+// auth.json the CLI would write; agy's code goes to the control plane, which
+// exchanges it (with agy's client secret, which only it holds) for the Google
+// sign-in agy keeps in its token file. Each is what Orchestrator Cloud stores.
 //
 // Either result is uploaded with PUT /me/providers/{agent}; the control plane
 // validates it against the provider before storing it. Nothing is kept on the
 // phone.
 
-import { AGY_LOOPBACK_PATH, agyLoopbackRedirect, buildAgyAuthorizeUrl, finishAgySignIn } from "../../../shared/cloud/agy-sign-in";
+import { AGY_LOOPBACK_PATH, agyLoopbackRedirect, buildAgyAuthorizeUrl } from "../../../shared/cloud/agy-sign-in";
 
 export type LoginDeps = {
 	fetch: typeof fetch;
@@ -302,9 +303,4 @@ export async function startAgyLogin(deps: Pick<LoginDeps, "randomBytes" | "sha25
 	const challenge = base64ToUrl(await deps.sha256Base64(verifier));
 	const state = base64Url(deps.randomBytes(32));
 	return { authorizeUrl: buildAgyAuthorizeUrl(redirectUri, challenge, state), verifier, state, redirectUri };
-}
-
-/** Finish agy's sign-in: the loopback code, exchanged with Google, as the sign-in agy keeps. */
-export function finishAgyLogin(login: AgyLogin, code: string, clientSecret: string, deps: Pick<LoginDeps, "fetch">, options: { signal?: AbortSignal; now?: () => Date } = {}): Promise<string> {
-	return finishAgySignIn({ code, redirectUri: login.redirectUri, codeVerifier: login.verifier, clientSecret }, (input, init) => deps.fetch(input, init), options);
 }

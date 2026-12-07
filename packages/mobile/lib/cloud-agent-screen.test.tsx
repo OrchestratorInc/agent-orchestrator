@@ -7,6 +7,7 @@ const fixtures = vi.hoisted(() => ({
 	platform: { OS: "android", Version: 36 },
 	agent: "codex",
 	connections: [] as unknown[],
+	client: { exchangeAgyGoogleSignIn: vi.fn(), putProviderConnection: vi.fn() },
 	prepare: vi.fn(),
 	cancelled: vi.fn(),
 	theme: new Proxy({}, { get: () => "#000000" }),
@@ -52,7 +53,7 @@ vi.mock("./cloud/CloudProvider", () => ({
 	useCloud: () => ({
 		status: "ready",
 		error: null,
-		client: {},
+		client: fixtures.client,
 		account: { id: "account-1" },
 		connections: fixtures.connections,
 		connectionsLoaded: true,
@@ -69,8 +70,7 @@ vi.mock("./cloud/browserSignIn", () => ({
 vi.mock("./cloud/agentLogin", () => ({
 	AGY_LOOPBACK_PATH: "/oauth-callback",
 	agyLoopbackRedirect: (port: number) => `http://127.0.0.1:${port}/oauth-callback`,
-	finishAgyLogin: vi.fn(),
-	startAgyLogin: vi.fn(async () => ({ state: "state", authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth" })),
+	startAgyLogin: vi.fn(async (_deps: unknown, redirectUri: string) => ({ state: "state", verifier: "v1", redirectUri, authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth" })),
 	CLAUDE_LOOPBACK_PATH: "/callback",
 	CODEX_LOOPBACK_PATH: "/auth/callback",
 	CODEX_LOOPBACK_PORT: 1455,
@@ -190,6 +190,8 @@ describe("Cloud coding agent: AGY", () => {
 		fixtures.agent = "agy";
 		fixtures.prepare.mockReset();
 		fixtures.prepare.mockImplementation(async () => browserSession());
+		fixtures.client.exchangeAgyGoogleSignIn.mockReset();
+		fixtures.client.putProviderConnection.mockReset();
 	});
 	afterEach(() => {
 		act(() => tree?.unmount());
@@ -199,7 +201,6 @@ describe("Cloud coding agent: AGY", () => {
 	});
 
 	it("signs in with Google on the loopback, with no code to fall back to", async () => {
-		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "s3cret");
 		await act(async () => { tree = create(<CloudAgentScreen />); });
 		expect(row(tree, "cloud-agent-method-agy-login").props.label).toBe("Sign in with Google");
 		await act(async () => { row(tree, "cloud-agent-method-agy-login").props.onPress(); });
@@ -209,10 +210,39 @@ describe("Cloud coding agent: AGY", () => {
 		expect(tree.root.findAll((node) => node.props.testID === "cloud-agent-use-code")).toEqual([]);
 	});
 
+	// As the desktop since #10161: the control plane exchanges Google's code
+	// with agy's client secret, which no app holds, and the page saves the
+	// sign-in it answers with. A build needs no secret of its own.
+	it("has the control plane finish the sign-in, and saves what it answers", async () => {
+		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "");
+		const session = { port: 51234, run: vi.fn(async () => "the-code"), cancel: vi.fn() };
+		fixtures.prepare.mockImplementation(async () => session);
+		fixtures.client.exchangeAgyGoogleSignIn.mockResolvedValue("{\"token\":{}}");
+		fixtures.client.putProviderConnection.mockResolvedValue({ providerConnection: { validationState: "valid" } });
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		await act(async () => { row(tree, "cloud-agent-method-agy-login").props.onPress(); });
+		await settle();
+		expect(fixtures.client.exchangeAgyGoogleSignIn).toHaveBeenCalledWith(
+			{ code: "the-code", codeVerifier: "v1", redirectUri: "http://127.0.0.1:51234/oauth-callback" },
+			expect.any(AbortSignal),
+		);
+		expect(fixtures.client.putProviderConnection).toHaveBeenCalledWith("agy", "google_oauth", "{\"token\":{}}");
+	});
+
+	it("shows the control plane's refusal and lets the person try again", async () => {
+		fixtures.prepare.mockImplementation(async () => ({ port: 51234, run: vi.fn(async () => "the-code"), cancel: vi.fn() }));
+		fixtures.client.exchangeAgyGoogleSignIn.mockRejectedValue(new Error("Orchestrator Cloud can't finish AGY sign-in right now."));
+		await act(async () => { tree = create(<CloudAgentScreen />); });
+		await act(async () => { row(tree, "cloud-agent-method-agy-login").props.onPress(); });
+		await settle();
+		expect(fixtures.client.putProviderConnection).not.toHaveBeenCalled();
+		expect(row(tree, "cloud-agent-status").parent?.props.footer).toContain("Orchestrator Cloud can't finish AGY sign-in right now.");
+		expect(row(tree, "cloud-agent-method-agy-login").props.disabled).toBe(false);
+	});
+
 	// The listener couldn't start (port taken, say) and agy has no code to fall
 	// back to: the page says so and lets the person try again.
 	it("re-enables Sign in with Google when the listener can't start", async () => {
-		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "s3cret");
 		fixtures.prepare.mockImplementation(async () => { throw new BrowserSignInUnavailable("The port is taken.", "port-busy"); });
 		await act(async () => { tree = create(<CloudAgentScreen />); });
 		await act(async () => { row(tree, "cloud-agent-method-agy-login").props.onPress(); });
@@ -223,30 +253,11 @@ describe("Cloud coding agent: AGY", () => {
 		expect(row(tree, "cloud-agent-status").parent?.props.footer).toBe("Google sign-in couldn't start on this phone. Try again.");
 	});
 
-	// A saved Google sign-in stopped working, on a build that can't sign in
-	// again: nothing below to connect with, so the page says so, as the
-	// desktop does (its release builds can't sign in either).
-	it("says an AGY sign-in that stopped working can't be renewed in a build without Google sign-in", async () => {
-		const invalid = { id: "c1", provider: "agy", label: "default", config: { credentialType: "google_oauth" }, validationState: "invalid", createdAt: "", updatedAt: "" };
-		fixtures.connections = [invalid];
-		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "");
+	it("offers signing in again when a saved Google sign-in stopped working", async () => {
+		fixtures.connections = [{ id: "c1", provider: "agy", label: "default", config: { credentialType: "google_oauth" }, validationState: "invalid", createdAt: "", updatedAt: "" }];
 		await act(async () => { tree = create(<CloudAgentScreen />); });
 		expect(row(tree, "cloud-agent-status").props.value).toBe("Sign in again");
-		expect(row(tree, "cloud-agent-status").parent?.props.footer).toBe("The saved credential stopped working, and AGY sign-in isn't available in this build.");
-		act(() => tree.unmount());
-
-		// A build that can sign in keeps the usual note, with the way to connect below it.
-		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "s3cret");
-		await act(async () => { tree = create(<CloudAgentScreen />); });
 		expect(row(tree, "cloud-agent-status").parent?.props.footer).toBe("The saved credential stopped working. Connect it again below.");
 		expect(row(tree, "cloud-agent-method-agy-login").props.label).toBe("Sign in with Google");
-	});
-
-	it("says AGY sign-in isn't available in a build without agy's Google client, as the desktop does", async () => {
-		vi.stubEnv("EXPO_PUBLIC_AO_AGY_OAUTH_CLIENT_SECRET", "");
-		await act(async () => { tree = create(<CloudAgentScreen />); });
-		expect(tree.root.findAll((node) => String(node.props.testID ?? "").startsWith("cloud-agent-method-"))).toEqual([]);
-		const status = row(tree, "cloud-agent-status");
-		expect(status.parent?.props.footer).toBe("AGY sign-in isn't available in this build.");
 	});
 });
