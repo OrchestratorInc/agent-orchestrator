@@ -636,6 +636,34 @@ func TestInstallDefersToAnAppFoundWithoutARecord(t *testing.T) {
 	if rec, _ := ReadRecord(home); rec.Owner != OwnerApp || rec.AO != opts.AppAO {
 		t.Fatalf("app ownership was not recorded with a foreign launcher: %+v", rec)
 	}
+
+	home = t.TempDir()
+	opts = options(t, home, bundle(t), installTime)
+	opts.BinDir = filepath.Join(home, "bin")
+	first, err := Install(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher := filepath.Join(opts.BinDir, "ao")
+	if err := os.Remove(launcher); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRecord(home, Record{Owner: OwnerHost}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(first.Release, "resources", "daemon", "ao"), launcher); err != nil {
+		t.Fatal(err)
+	}
+	opts.AppAO = appAO(t)
+	if _, err := Install(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Adopt(context.Background(), home, opts.AppAO, "1.2.3", func(context.Context) ([]string, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(remaining(t, home), filepath.Base(first.Release)) {
+		t.Fatal("removed the release a user's link runs after the app took over")
+	}
 }
 
 func TestAdoptRepointsOwnLaunchersAndRetiresHost(t *testing.T) {

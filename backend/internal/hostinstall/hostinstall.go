@@ -266,6 +266,10 @@ func pointAtApp(opts Options, rec Record, version string) (Result, error) {
 	}
 	if !written {
 		result.LauncherSkipped = launcher
+		realRoot, _ := filepath.EvalSymlinks(Root(opts.Home))
+		if resolved, err := filepath.EvalSymlinks(launcher); err == nil && realRoot != "" && within(realRoot, resolved) {
+			rec.Launchers = appendNew(rec.Launchers, launcher)
+		}
 		return result, writeRecord(opts.Home, rec)
 	}
 	result.Launcher = launcher
