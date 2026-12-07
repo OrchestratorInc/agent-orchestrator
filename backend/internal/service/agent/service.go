@@ -983,6 +983,11 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	// either the executable or the configuration behind it invalidates the cache.
 	version := s.discoverer.CatalogFingerprint(ctx, request)
 	inputsChanged := hasCached && cached.BinaryVersion != version
+	// A short listing is confirmed only once its retry time has come, by the
+	// scheduled retry or a later read; a refresh pressed straight after it does
+	// not count. Read before a refresh clears the stored failure below.
+	shortListingConfirmable := hasCached && cached.RefreshState == "error" && cached.RefreshError == errShortListingUnconfirmed.Error() &&
+		!cached.RetryAt.IsZero() && !s.now().Before(cached.RetryAt)
 	explicitlyInvalidated := hasCached && (cached.RefreshState == "queued" || cached.RefreshState == "refreshing")
 	if hasCached && mode == modelLoadCached && cached.BinaryVersion == version {
 		// A command-backed catalog can drift without the binary or its config
@@ -1028,19 +1033,14 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 		_ = s.persistCatalogState(ctx, cached, hasCached, "refreshing", "", time.Time{}, generation)
 	}
 	discovered, discoverErr := s.discoverer.Discover(ctx, request)
-	if discoverErr == nil && confirmsShortListings(agentID) && hasCached && cached.BinaryVersion == version &&
+	if discoverErr == nil && confirmsShortListings(agentID) && !shortListingConfirmable && hasCached && cached.BinaryVersion == version &&
 		!catalogLastSuccess(cached.Catalog).IsZero() && listingOmitsModels(discovered.Models, cached.Catalog.Models) {
 		// A successful listing that drops models from the last good catalog for
-		// the same discovery inputs may be a transient short answer. Confirm it
-		// with one more listing: a model disappears only when both omit it. If
-		// the confirmation fails, the error path below keeps the last good
-		// catalog and schedules a retry instead of trusting the short list.
-		relisted, relistErr := s.discoverer.Discover(ctx, request)
-		if relistErr != nil {
-			discovered, discoverErr = relisted, relistErr
-		} else {
-			discovered = mergeModelListings(relisted, discovered.Models)
-		}
+		// the same discovery inputs may be a transient short answer. Treat it as
+		// a failure: the last good catalog stays (stale) and the normal retry
+		// schedule lists again. Models drop only when a listing at or after the
+		// retry time still omits them.
+		discoverErr = errShortListingUnconfirmed
 	}
 	discovered = applyCustomModelEntryPolicy(discovered, policy)
 	discovered.BinaryVersion = version
@@ -1136,9 +1136,15 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 	return discovered, nil
 }
 
+// errShortListingUnconfirmed marks a listing that dropped models from the
+// last good catalog and is waiting for a later listing to confirm it.
+var errShortListingUnconfirmed = errors.New("model listing omitted models from the last good catalog; keeping them until the next listing confirms")
+
 // confirmsShortListings names agents whose listing command can succeed with an
-// incomplete catalog: `agy models` has answered with a shortened list while
-// its backend was still loading or signing in.
+// incomplete catalog. `agy models` was reported to answer with a shortened
+// list while its backend was still loading or signing in (#10031); how long
+// that lasts is unknown, so confirmation waits for the scheduled retry rather
+// than listing again at once.
 func confirmsShortListings(agentID string) bool {
 	return agentID == "agy"
 }
@@ -1155,32 +1161,6 @@ func listingOmitsModels(listed, previous []ports.AgentModelInfo) bool {
 		}
 	}
 	return false
-}
-
-// mergeModelListings keeps latest's models and order, then appends models only
-// the earlier listing reported. An appended model never becomes a second
-// default.
-func mergeModelListings(latest ports.AgentModelCatalog, earlier []ports.AgentModelInfo) ports.AgentModelCatalog {
-	ids := make(map[string]struct{}, len(latest.Models))
-	hasDefault := false
-	for _, model := range latest.Models {
-		ids[model.ID] = struct{}{}
-		hasDefault = hasDefault || model.IsDefault
-	}
-	models := append([]ports.AgentModelInfo{}, latest.Models...)
-	for _, model := range earlier {
-		if _, ok := ids[model.ID]; ok {
-			continue
-		}
-		ids[model.ID] = struct{}{}
-		if hasDefault {
-			model.IsDefault = false
-		}
-		hasDefault = hasDefault || model.IsDefault
-		models = append(models, model)
-	}
-	latest.Models = models
-	return latest
 }
 
 // keepCatalogUntilSignIn handles discovery skipped because the agent is

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	agentregistry "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/registry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -51,6 +52,24 @@ func (f *scriptedModelDiscoverer) then(steps ...scriptedListing) {
 	f.listings = 0
 }
 
+// testClock is a settable service clock.
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *testClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
 func modelIDs(catalog ports.AgentModelCatalog) []string {
 	ids := make([]string, 0, len(catalog.Models))
 	for _, model := range catalog.Models {
@@ -59,114 +78,158 @@ func modelIDs(catalog ports.AgentModelCatalog) []string {
 	return ids
 }
 
-func newShortListingService(t *testing.T, agentID string) (*Service, *scriptedModelDiscoverer) {
+var fullAgyListing = []string{"gemini-pro", "gemini-flash", "claude-sonnet"}
+
+func newShortListingService(t *testing.T, agentID string) (*Service, *scriptedModelDiscoverer, *testClock) {
 	t.Helper()
 	discoverer := &scriptedModelDiscoverer{
 		fakeModelDiscoverer: &fakeModelDiscoverer{version: "v1"},
-		script:              []scriptedListing{{ids: []string{"gemini-pro", "gemini-flash", "claude-sonnet"}}},
+		script:              []scriptedListing{{ids: fullAgyListing}},
 	}
 	svc := newService([]agentregistry.HarnessAgent{harnessAgent(agentID, agentID, nil)}, &fakeModelCache{}, discoverer)
+	clock := &testClock{now: time.Date(2026, 12, 7, 10, 0, 0, 0, time.Local)}
+	svc.now = clock.Now
+	// Stops the background retry timers this test schedules.
+	ctx, cancel := context.WithCancel(context.Background())
+	svc.ctx = ctx
+	t.Cleanup(cancel)
 	complete, err := svc.Models(context.Background(), agentID, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := modelIDs(complete); !slices.Equal(got, []string{"gemini-pro", "gemini-flash", "claude-sonnet"}) {
+	if got := modelIDs(complete); !slices.Equal(got, fullAgyListing) {
 		t.Fatalf("initial catalog = %v", got)
 	}
-	return svc, discoverer
+	return svc, discoverer, clock
 }
 
-func TestAgyShortListingIsConfirmedBeforeDroppingModels(t *testing.T) {
-	svc, discoverer := newShortListingService(t, "agy")
-	// A transient short answer, then the full list again.
-	discoverer.then(scriptedListing{ids: []string{"gemini-pro"}}, scriptedListing{ids: []string{"gemini-pro", "gemini-flash", "claude-sonnet"}})
-	got, err := svc.Models(context.Background(), "agy", "", true)
+func refreshModels(t *testing.T, svc *Service, agentID string) ports.AgentModelCatalog {
+	t.Helper()
+	got, err := svc.Models(context.Background(), agentID, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return got
+}
+
+func TestAgyShortListingKeepsLastGoodCatalogUntilRetry(t *testing.T) {
+	svc, discoverer, clock := newShortListingService(t, "agy")
+	discoverer.then(scriptedListing{ids: []string{"gemini-pro"}})
+	got := refreshModels(t, svc, "agy")
+	if discoverer.calls() != 1 {
+		t.Fatalf("listings = %d, want no immediate re-list", discoverer.calls())
+	}
+	if ids := modelIDs(got); !slices.Equal(ids, fullAgyListing) {
+		t.Fatalf("catalog after a short listing = %v, want the last good catalog", ids)
+	}
+	if !got.Stale || !got.RefreshRecommended || got.RetryAt == nil {
+		t.Fatalf("stale=%v refreshRecommended=%v retryAt=%v, want a scheduled retry", got.Stale, got.RefreshRecommended, got.RetryAt)
+	}
+	if wait := got.RetryAt.Sub(clock.Now()); wait <= 0 || wait > modelCatalogRetryDelays[0] {
+		t.Fatalf("retry in %s, want within %s", wait, modelCatalogRetryDelays[0])
+	}
+	// A cache-first read keeps the full catalog and still asks for a retry.
+	cached, err := svc.Models(context.Background(), "agy", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(modelIDs(cached), fullAgyListing) || !cached.RefreshRecommended {
+		t.Fatalf("cache-first read = %v refreshRecommended=%v", modelIDs(cached), cached.RefreshRecommended)
+	}
+}
+
+// The review scenario on #10132: the backend stays short across two quick
+// listings, then recovers.
+func TestAgyShortListingsBeforeRetryTimeDoNotDropModels(t *testing.T) {
+	svc, discoverer, clock := newShortListingService(t, "agy")
+	discoverer.then(scriptedListing{ids: []string{"gemini-pro"}}, scriptedListing{ids: []string{"gemini-pro"}}, scriptedListing{ids: fullAgyListing})
+	refreshModels(t, svc, "agy")
+	// A refresh straight after the short answer does not confirm it.
+	if got := refreshModels(t, svc, "agy"); !slices.Equal(modelIDs(got), fullAgyListing) || !got.Stale {
+		t.Fatalf("catalog = %v stale=%v, want the last good catalog kept", modelIDs(got), got.Stale)
+	}
+	clock.advance(modelCatalogRetryDelays[0])
+	got := refreshModels(t, svc, "agy")
+	if !slices.Equal(modelIDs(got), fullAgyListing) || got.Stale || got.RefreshRecommended {
+		t.Fatalf("catalog = %v stale=%v refreshRecommended=%v, want the recovered full list, fresh", modelIDs(got), got.Stale, got.RefreshRecommended)
+	}
+}
+
+func TestAgyModelStillOmittedAtRetryIsRemoved(t *testing.T) {
+	svc, discoverer, clock := newShortListingService(t, "agy")
+	discoverer.then(scriptedListing{ids: []string{"gemini-pro", "gemini-flash"}})
+	refreshModels(t, svc, "agy")
+	clock.advance(modelCatalogRetryDelays[0])
+	got := refreshModels(t, svc, "agy")
 	if discoverer.calls() != 2 {
-		t.Fatalf("listings = %d, want one confirmation re-list", discoverer.calls())
-	}
-	if ids := modelIDs(got); !slices.Equal(ids, []string{"gemini-pro", "gemini-flash", "claude-sonnet"}) {
-		t.Fatalf("catalog after a short listing = %v, want every model kept", ids)
-	}
-}
-
-func TestAgyModelOmittedByBothListingsIsRemoved(t *testing.T) {
-	svc, discoverer := newShortListingService(t, "agy")
-	// claude-sonnet is really gone; the first answer also missed gemini-flash.
-	discoverer.then(scriptedListing{ids: []string{"gemini-pro"}}, scriptedListing{ids: []string{"gemini-pro", "gemini-flash"}})
-	got, err := svc.Models(context.Background(), "agy", "", true)
-	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("listings = %d, want 2", discoverer.calls())
 	}
 	if ids := modelIDs(got); !slices.Equal(ids, []string{"gemini-pro", "gemini-flash"}) {
-		t.Fatalf("catalog = %v, want only the model both listings omitted removed", ids)
+		t.Fatalf("catalog = %v, want the model both listings omitted removed", ids)
 	}
-	if got.Stale || got.LastSuccessAt == nil {
-		t.Fatalf("confirmed catalog stale=%v lastSuccess=%v, want a fresh success", got.Stale, got.LastSuccessAt)
+	if got.Stale || got.LastSuccessAt == nil || got.RefreshRecommended {
+		t.Fatalf("confirmed catalog stale=%v lastSuccess=%v refreshRecommended=%v, want a fresh success", got.Stale, got.LastSuccessAt, got.RefreshRecommended)
 	}
 }
 
-func TestAgyFailedConfirmationKeepsLastGoodCatalogAndRetries(t *testing.T) {
-	svc, discoverer := newShortListingService(t, "agy")
+func TestAgyFailedRetryKeepsLastGoodCatalog(t *testing.T) {
+	svc, discoverer, clock := newShortListingService(t, "agy")
 	discoverer.then(scriptedListing{ids: []string{"gemini-pro"}}, scriptedListing{err: errors.New("agy models: backend unavailable")})
-	got, err := svc.Models(context.Background(), "agy", "", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ids := modelIDs(got); !slices.Equal(ids, []string{"gemini-pro", "gemini-flash", "claude-sonnet"}) {
-		t.Fatalf("catalog = %v, want last good catalog kept", ids)
-	}
-	if !got.Stale || !got.RefreshRecommended {
-		t.Fatalf("stale=%v refreshRecommended=%v, want a scheduled retry", got.Stale, got.RefreshRecommended)
+	refreshModels(t, svc, "agy")
+	clock.advance(modelCatalogRetryDelays[0])
+	got := refreshModels(t, svc, "agy")
+	if !slices.Equal(modelIDs(got), fullAgyListing) || !got.Stale || !got.RefreshRecommended {
+		t.Fatalf("catalog = %v stale=%v refreshRecommended=%v, want last good catalog with a retry", modelIDs(got), got.Stale, got.RefreshRecommended)
 	}
 }
 
-func TestAgyChangedInputsAcceptShortListingWithoutConfirmation(t *testing.T) {
-	svc, discoverer := newShortListingService(t, "agy")
+func TestAgyChangedInputsAcceptShortListing(t *testing.T) {
+	svc, discoverer, _ := newShortListingService(t, "agy")
 	// A different account or configuration: the old choices must not carry over.
 	discoverer.version = "v2"
 	discoverer.then(scriptedListing{ids: []string{"gemini-pro"}})
-	got, err := svc.Models(context.Background(), "agy", "", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if discoverer.calls() != 1 {
-		t.Fatalf("listings = %d, want no confirmation across changed inputs", discoverer.calls())
-	}
-	if ids := modelIDs(got); !slices.Equal(ids, []string{"gemini-pro"}) {
-		t.Fatalf("catalog = %v, want the new inputs' listing", ids)
+	got := refreshModels(t, svc, "agy")
+	if ids := modelIDs(got); !slices.Equal(ids, []string{"gemini-pro"}) || got.Stale {
+		t.Fatalf("catalog = %v stale=%v, want the new inputs' listing", ids, got.Stale)
 	}
 }
 
-func TestAgyCompleteListingNeedsNoConfirmation(t *testing.T) {
-	svc, discoverer := newShortListingService(t, "agy")
-	discoverer.then(scriptedListing{ids: []string{"gemini-pro", "gemini-flash", "claude-sonnet", "gemini-ultra"}})
-	if _, err := svc.Models(context.Background(), "agy", "", true); err != nil {
-		t.Fatal(err)
-	}
-	if discoverer.calls() != 1 {
-		t.Fatalf("listings = %d, want a single listing when nothing was dropped", discoverer.calls())
+func TestAgyCompleteListingIsAcceptedAtOnce(t *testing.T) {
+	svc, discoverer, _ := newShortListingService(t, "agy")
+	discoverer.then(scriptedListing{ids: append(slices.Clone(fullAgyListing), "gemini-ultra")})
+	got := refreshModels(t, svc, "agy")
+	if len(got.Models) != 4 || got.Stale {
+		t.Fatalf("catalog = %v stale=%v, want the larger listing", modelIDs(got), got.Stale)
 	}
 }
 
 func TestOtherAgentsTrustAShortListing(t *testing.T) {
-	svc, discoverer := newShortListingService(t, "codex")
+	svc, discoverer, _ := newShortListingService(t, "codex")
 	discoverer.then(scriptedListing{ids: []string{"gemini-pro"}})
-	got, err := svc.Models(context.Background(), "codex", "", true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if discoverer.calls() != 1 || !slices.Equal(modelIDs(got), []string{"gemini-pro"}) {
-		t.Fatalf("listings=%d catalog=%v, want the single listing trusted", discoverer.calls(), modelIDs(got))
+	got := refreshModels(t, svc, "codex")
+	if !slices.Equal(modelIDs(got), []string{"gemini-pro"}) || got.Stale {
+		t.Fatalf("catalog = %v stale=%v, want the single listing trusted", modelIDs(got), got.Stale)
 	}
 }
 
-func TestMergeModelListingsKeepsOneDefault(t *testing.T) {
-	latest := ports.AgentModelCatalog{Models: []ports.AgentModelInfo{{ID: "a", IsDefault: true}}}
-	merged := mergeModelListings(latest, []ports.AgentModelInfo{{ID: "a"}, {ID: "b", IsDefault: true}})
-	if len(merged.Models) != 2 || merged.Models[1].ID != "b" || merged.Models[1].IsDefault {
-		t.Fatalf("merged = %#v, want b appended without a second default", merged.Models)
+func TestAgyScheduledRetryConfirmsShortListing(t *testing.T) {
+	svc, discoverer, clock := newShortListingService(t, "agy")
+	discoverer.then(scriptedListing{ids: []string{"gemini-pro"}})
+	refreshModels(t, svc, "agy")
+	// Before its retry time, background revalidation serves the kept catalog.
+	early, err := svc.RevalidateModels(context.Background(), "agy", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discoverer.calls() != 1 || !slices.Equal(modelIDs(early), fullAgyListing) {
+		t.Fatalf("early revalidation: listings=%d catalog=%v", discoverer.calls(), modelIDs(early))
+	}
+	clock.advance(modelCatalogRetryDelays[0])
+	got, err := svc.RevalidateModels(context.Background(), "agy", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discoverer.calls() != 2 || !slices.Equal(modelIDs(got), []string{"gemini-pro"}) || got.Stale {
+		t.Fatalf("retry: listings=%d catalog=%v stale=%v, want the confirmed short list", discoverer.calls(), modelIDs(got), got.Stale)
 	}
 }
