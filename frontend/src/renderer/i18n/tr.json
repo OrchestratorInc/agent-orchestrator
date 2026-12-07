@@ -6610,7 +6610,7 @@
 	"bots.settings.open": "Ayarlar",
 	"bots.settings.general": "Genel",
 	"bots.settings.objective": "Hedef",
-	"bots.settings.objectiveHint": "Botun her konuşmada ulaşmaya çalıştığı şey. İş planlamadan önce bunu okur ve bir değişiklik ona hemen ulaşır.",
+	"bots.settings.objectiveHint": "Botun her konuşmada ulaşmaya çalıştığı şey. İş planlamadan veya bir çalışan başlatmadan önce bunu okur, bu yüzden bir değişiklik o andan itibaren geçerli olur.",
 	"bots.settings.objectiveReset": "Varsayılana sıfırla",
 	"bots.settings.objectiveEditable": "Botun hedefini değiştirmesine izin ver",
 	"bots.settings.objectiveEditableHint": "Açıkken bot, örneğin bir kısmı bittiğinde hedefini kendisi güncelleyebilir ve bunu size bildirir. Bunu yalnızca siz açıp kapatabilirsiniz.",

@@ -6052,7 +6052,7 @@
 	"bots.settings.open": "設定",
 	"bots.settings.general": "一般",
 	"bots.settings.objective": "目標",
-	"bots.settings.objectiveHint": "ボットがすべての会話を通じて目指すことです。作業を計画する前にこれを読み、変更はすぐに反映されます。",
+	"bots.settings.objectiveHint": "ボットがすべての会話を通じて目指すことです。作業を計画する前やワーカーを起動する前にこれを読むため、変更はその時点から反映されます。",
 	"bots.settings.objectiveReset": "デフォルトに戻す",
 	"bots.settings.objectiveEditable": "ボットに目標の変更を許可",
 	"bots.settings.objectiveEditableHint": "オンにすると、ボットは一部が完了したときなどに自分で目標を更新し、そのことを知らせます。オン・オフを切り替えられるのはあなただけです。",

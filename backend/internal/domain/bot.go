@@ -114,7 +114,7 @@ type BotSettings struct {
 	// reaches the home session through its prompt and OBJECTIVE.md, which
 	// Orchestrator rewrites whenever it changes. Empty means
 	// DefaultBotObjective.
-	Objective string `json:"objective,omitempty" maxLength:"8000"`
+	Objective string `json:"objective,omitempty" maxLength:"8000" description:"What the bot works toward, at most 8000 bytes of UTF-8 (not characters). Empty means the default objective."`
 	// ObjectiveEditable lets the bot's own sessions change Objective. Only
 	// the user can turn it on or off; off, the daemon refuses an objective
 	// change a bot session asks for.

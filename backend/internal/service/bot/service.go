@@ -99,6 +99,10 @@ type Service struct {
 	logger   *slog.Logger
 	clock    func() time.Time
 	newID    func() string
+	// edits serializes every read, check and write of a bot's definition, so
+	// a save never replaces settings someone else saved after it read them:
+	// an agent's write cannot restore a permission the user just took away.
+	edits sync.Mutex
 }
 
 // New builds a Service.
@@ -277,6 +281,8 @@ func (s *Service) Repos(ctx context.Context, id domain.BotID) ([]domain.BotRepo,
 // Its repos and objective are different: they reach it live through REPOS.md
 // and OBJECTIVE.md.
 func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (domain.Bot, error) {
+	s.edits.Lock()
+	defer s.edits.Unlock()
 	bot, err := s.Get(ctx, id)
 	if err != nil {
 		return domain.Bot{}, err
@@ -298,13 +304,17 @@ func (s *Service) Update(ctx context.Context, id domain.BotID, in UpdateInput) (
 			return domain.Bot{}, err
 		}
 	}
-	return s.save(ctx, bot, objectiveChanged(before, bot.Settings))
+	// Any settings save rewrites the home files, not only one that changes
+	// what they show: a retry after a failed rewrite repairs them.
+	return s.save(ctx, bot, in.Settings != nil || objectiveChanged(before, bot.Settings))
 }
 
 // SetObjective replaces the bot's objective; empty goes back to the default.
 // Its home session learns of it through OBJECTIVE.md. An agent may set it
 // only when the user has allowed the bot to change its objective.
 func (s *Service) SetObjective(ctx context.Context, id domain.BotID, objective string, byAgent bool) (domain.Bot, error) {
+	s.edits.Lock()
+	defer s.edits.Unlock()
 	bot, err := s.Get(ctx, id)
 	if err != nil {
 		return domain.Bot{}, err
@@ -318,13 +328,16 @@ func (s *Service) SetObjective(ctx context.Context, id domain.BotID, objective s
 			return domain.Bot{}, err
 		}
 	}
-	return s.save(ctx, bot, objectiveChanged(before, bot.Settings))
+	// Always rewritten, even when unchanged: a retry after a failed rewrite
+	// repairs the home's files.
+	return s.save(ctx, bot, true)
 }
 
-// save validates and stores bot. With sync, the home session's OBJECTIVE.md
-// (and REPOS.md) is rewritten; the bot is already saved by then, and its home
-// writes it again when it next starts, so a failure there is only logged.
-func (s *Service) save(ctx context.Context, bot domain.Bot, sync bool) (domain.Bot, error) {
+// save validates and stores bot. With rewriteHome, the home session's
+// OBJECTIVE.md (and REPOS.md) is rewritten; the bot is already saved by then,
+// and its home writes them again when it next starts, so a failure there is
+// only logged, and saving the same settings again retries it.
+func (s *Service) save(ctx context.Context, bot domain.Bot, rewriteHome bool) (domain.Bot, error) {
 	if err := bot.Validate(); err != nil {
 		return domain.Bot{}, err
 	}
@@ -336,7 +349,7 @@ func (s *Service) save(ctx context.Context, bot domain.Bot, sync bool) (domain.B
 	if !found {
 		return domain.Bot{}, domain.ErrBotNotFound
 	}
-	if sync {
+	if rewriteHome {
 		if err := s.writeHomeFiles(ctx, bot); err != nil {
 			s.logger.Warn("bot home: sync objective", "bot", bot.ID, "session", bot.HomeSessionID, "error", err)
 		}

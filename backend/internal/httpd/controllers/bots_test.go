@@ -362,6 +362,14 @@ func TestBotsAPI_SetObjectiveTellsTheServiceWhoAsked(t *testing.T) {
 		t.Fatalf("session PUT = %d (%s); byAgent %v", status, body, svc.objectiveByAgent)
 	}
 
+	for _, body := range []string{`{}`, `{"objective":null}`} {
+		svc.objective = "unchanged"
+		got, status, _ := doRequest(t, srv, http.MethodPut, "/api/v1/bots/bot-1/objective", body)
+		if status != http.StatusBadRequest || !strings.Contains(string(got), "BOT_OBJECTIVE_REQUIRED") || svc.objective != "unchanged" {
+			t.Fatalf("PUT %s = %d (%s); service saw %q", body, status, got, svc.objective)
+		}
+	}
+
 	svc.err = domain.ErrBotObjectiveLocked
 	if status, body := put("home-1"); status != http.StatusForbidden || !strings.Contains(string(body), "BOT_OBJECTIVE_LOCKED") {
 		t.Fatalf("locked PUT = %d (%s), want 403 BOT_OBJECTIVE_LOCKED", status, body)

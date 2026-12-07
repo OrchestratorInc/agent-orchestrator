@@ -6052,7 +6052,7 @@
 	"bots.settings.open": "Einstellungen",
 	"bots.settings.general": "Allgemein",
 	"bots.settings.objective": "Ziel",
-	"bots.settings.objectiveHint": "Worauf der Bot in jedem Gespräch hinarbeitet. Er liest es, bevor er Arbeit plant, und eine Änderung erreicht ihn sofort.",
+	"bots.settings.objectiveHint": "Worauf der Bot in jedem Gespräch hinarbeitet. Er liest es, bevor er Arbeit plant oder einen Worker startet, daher gilt eine Änderung ab dann.",
 	"bots.settings.objectiveReset": "Auf Standard zurücksetzen",
 	"bots.settings.objectiveEditable": "Bot darf sein Ziel ändern",
 	"bots.settings.objectiveEditableHint": "Wenn aktiviert, kann der Bot sein Ziel selbst aktualisieren, etwa wenn ein Teil erledigt ist, und sagt dir Bescheid. Nur du kannst das ein- oder ausschalten.",

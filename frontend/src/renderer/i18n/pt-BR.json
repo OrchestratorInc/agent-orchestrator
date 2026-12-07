@@ -6237,7 +6237,7 @@
 	"bots.settings.open": "Configurações",
 	"bots.settings.general": "Geral",
 	"bots.settings.objective": "Objetivo",
-	"bots.settings.objectiveHint": "Aquilo em que o bot trabalha em todas as conversas. Ele lê isso antes de planejar o trabalho, e uma alteração chega a ele na hora.",
+	"bots.settings.objectiveHint": "Aquilo em que o bot trabalha em todas as conversas. Ele lê isso antes de planejar o trabalho ou iniciar um worker, então uma alteração vale a partir daí.",
 	"bots.settings.objectiveReset": "Restaurar o padrão",
 	"bots.settings.objectiveEditable": "Permitir que o bot altere seu objetivo",
 	"bots.settings.objectiveEditableHint": "Quando ativado, o bot pode atualizar o próprio objetivo, por exemplo quando uma parte for concluída, e avisa você. Só você pode ativar ou desativar isso.",

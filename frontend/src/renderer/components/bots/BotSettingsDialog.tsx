@@ -3,6 +3,14 @@ import { type AppIcon, Folder, GitPullRequest, Settings, ShieldCheck, Star } fro
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { type Bot, type BotSettings, useUpdateBot } from "../../hooks/useBots";
+
+/**
+ * The one settings save the dialog's sections share. A save sends the whole
+ * settings object, so while one is in flight every settings control waits:
+ * the next save then starts from the settings that save stored, and cannot
+ * put back a value the first one changed.
+ */
+type SettingsSave = ReturnType<typeof useUpdateBot>;
 import { agentLabel } from "../../lib/agent-options";
 import { apiErrorMessage } from "../../lib/api-client";
 import { cn } from "../../lib/utils";
@@ -110,19 +118,25 @@ function GeneralSection({ bot, onDelete }: { bot: Bot; onDelete: () => void }) {
  * which Orchestrator rewrites at once. The switch is the user's permission
  * for the bot to change it; only the user can turn it on or off.
  */
-function ObjectiveSection({ bot }: { bot: Bot }) {
+function ObjectiveSection({ bot, update }: { bot: Bot; update: SettingsSave }) {
 	const { t } = useTranslation();
-	const update = useUpdateBot();
 	const own = bot.settings.objective ?? "";
 	const [value, setValue] = useState(bot.objective);
-	useEffect(() => setValue(bot.objective), [bot.objective]);
+	// A draft the user has not saved yet. The bot can change its own objective
+	// and the dialog's bot refreshes on a poll; only an untouched field follows.
+	const [dirty, setDirty] = useState(false);
+	useEffect(() => {
+		if (!dirty) setValue(bot.objective);
+	}, [bot.objective, dirty]);
 	const saveObjective = (objective: string) => {
 		const next = objective.trim();
 		if (!next || next === bot.objective) {
+			setDirty(false);
 			setValue(bot.objective);
 			return;
 		}
-		update.mutate({ botId: bot.id, settings: { ...bot.settings, objective: next } });
+		// A failed save keeps the draft, so it can be saved again.
+		update.mutate({ botId: bot.id, settings: { ...bot.settings, objective: next } }, { onSuccess: () => setDirty(false) });
 	};
 	return (
 		<div className="flex flex-col gap-4.5">
@@ -135,7 +149,10 @@ function ObjectiveSection({ bot }: { bot: Bot }) {
 						maxLength={MAX_OBJECTIVE_LENGTH}
 						rows={6}
 						disabled={update.isPending}
-						onChange={(event) => setValue(event.target.value)}
+						onChange={(event) => {
+							setDirty(true);
+							setValue(event.target.value);
+						}}
 						onBlur={() => saveObjective(value)}
 					/>
 					{own ? (
@@ -144,7 +161,10 @@ function ObjectiveSection({ bot }: { bot: Bot }) {
 								variant="ghost"
 								size="sm"
 								disabled={update.isPending}
-								onClick={() => update.mutate({ botId: bot.id, settings: { ...bot.settings, objective: undefined } })}
+								onClick={() => {
+									setDirty(false);
+									update.mutate({ botId: bot.id, settings: { ...bot.settings, objective: undefined } });
+								}}
 							>
 								{t("bots.settings.objectiveReset")}
 							</Button>
@@ -174,9 +194,8 @@ type PRSwitch = "autoReview" | "workersRequestReview" | "autoInjectCI" | "autoIn
  * A change applies to workers started after it; each worker keeps its own
  * switches in its session panel.
  */
-function PullRequestsSection({ bot }: { bot: Bot }) {
+function PullRequestsSection({ bot, update }: { bot: Bot; update: SettingsSave }) {
 	const { t } = useTranslation();
-	const update = useUpdateBot();
 	const settings = bot.settings;
 	const save = (key: PRSwitch, checked: boolean) => {
 		const next: BotSettings = { ...settings, [key]: checked };
@@ -209,9 +228,8 @@ function PullRequestsSection({ bot }: { bot: Bot }) {
 }
 
 /** How many sessions the bot may start for one request before it asks; 0 never asks. */
-function ApprovalsSection({ bot }: { bot: Bot }) {
+function ApprovalsSection({ bot, update }: { bot: Bot; update: SettingsSave }) {
 	const { t } = useTranslation();
-	const update = useUpdateBot();
 	const saved = bot.settings.askBeforeSessions ?? 0;
 	const [value, setValue] = useState(String(saved));
 	useEffect(() => setValue(String(saved)), [saved]);
@@ -267,6 +285,7 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 	const { t } = useTranslation();
 	const [section, setSection] = useState<SectionId>("general");
 	const [deleting, setDeleting] = useState(false);
+	const settingsSave = useUpdateBot();
 	useEffect(() => {
 		if (open) setSection("general");
 	}, [open]);
@@ -344,13 +363,13 @@ export function BotSettingsDialog({ bot, open, onOpenChange }: {
 											}}
 										/>
 									) : section === "objective" ? (
-										<ObjectiveSection bot={bot} />
+										<ObjectiveSection bot={bot} update={settingsSave} />
 									) : section === "repos" ? (
 										<BotReposSection bot={bot} hideTitle grouped />
 									) : section === "pullRequests" ? (
-										<PullRequestsSection bot={bot} />
+										<PullRequestsSection bot={bot} update={settingsSave} />
 									) : (
-										<ApprovalsSection bot={bot} />
+										<ApprovalsSection bot={bot} update={settingsSave} />
 									)}
 								</div>
 							</div>

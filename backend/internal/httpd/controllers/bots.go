@@ -147,7 +147,11 @@ func (c *BotsController) setObjective(w http.ResponseWriter, r *http.Request) {
 	if !decodeBotBody(w, r, &req) {
 		return
 	}
-	bot, err := c.Svc.SetObjective(r.Context(), id, req.Objective, byAgent(r))
+	if req.Objective == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "BOT_OBJECTIVE_REQUIRED", `objective is required; send "" to go back to the default objective`, nil)
+		return
+	}
+	bot, err := c.Svc.SetObjective(r.Context(), id, *req.Objective, byAgent(r))
 	if err != nil {
 		writeBotError(w, r, err)
 		return
@@ -157,7 +161,9 @@ func (c *BotsController) setObjective(w http.ResponseWriter, r *http.Request) {
 
 // byAgent reports a request an agent made, from its session or with an agent
 // token, rather than the user. The bot service refuses agents some objective
-// changes.
+// changes. Agent tokens cannot reach any bot route today (none is in the
+// access catalog, so the gate refuses them first); counting them here keeps
+// the rule in place if bot routes are ever cataloged for tokens.
 func byAgent(r *http.Request) bool {
 	switch access.CallerFrom(r.Context()).Kind {
 	case access.CallerSession, access.CallerToken:

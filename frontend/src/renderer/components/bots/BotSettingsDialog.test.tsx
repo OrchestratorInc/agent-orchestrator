@@ -83,7 +83,24 @@ describe("BotSettingsDialog", () => {
 		await userEvent.clear(field);
 		await userEvent.type(field, "  Keep CI green  ");
 		fireEvent.blur(field);
-		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, objective: "Keep CI green" } });
+		expect(update).toHaveBeenCalledWith({ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, objective: "Keep CI green" } }, expect.anything());
+	});
+
+	it("keeps an unsaved draft when the bot's objective changes, and follows it when untouched", async () => {
+		const { rerender } = render(<BotSettingsDialog bot={bot} open onOpenChange={vi.fn()} />);
+		await section("Objective");
+		const field = screen.getByRole("textbox", { name: "Objective" });
+		const changed = (objective: string): Bot => ({ ...bot, objective });
+		rerender(<TooltipProvider><BotSettingsDialog bot={changed("Set by the bot")} open onOpenChange={vi.fn()} /></TooltipProvider>);
+		expect(field).toHaveValue("Set by the bot");
+		await userEvent.type(field, " and mine");
+		rerender(<TooltipProvider><BotSettingsDialog bot={changed("Changed again")} open onOpenChange={vi.fn()} /></TooltipProvider>);
+		expect(field).toHaveValue("Set by the bot and mine");
+		fireEvent.blur(field);
+		expect(update).toHaveBeenCalledWith(
+			{ botId: "b1", settings: { version: 1, orchestrator: { agent: "codex" }, objective: "Set by the bot and mine" } },
+			expect.anything(),
+		);
 	});
 
 	it("puts the objective back instead of saving an empty one", async () => {

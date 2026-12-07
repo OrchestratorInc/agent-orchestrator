@@ -8324,6 +8324,7 @@ export interface components {
             autoInjectCI?: null | boolean;
             autoInjectReview?: null | boolean;
             autoReview?: boolean;
+            /** @description What the bot works toward, at most 8000 bytes of UTF-8 (not characters). Empty means the default objective. */
             objective?: string;
             objectiveEditable?: boolean;
             orchestrator?: components["schemas"]["RoleOverride"];
@@ -12295,8 +12296,8 @@ export interface components {
             url?: string;
         };
         SetBotObjectiveRequest: {
-            /** @description The bot's whole new objective. Empty goes back to the default objective. */
-            objective: string;
+            /** @description The bot's whole new objective, at most 8000 bytes of UTF-8 (not characters). Required; an empty string goes back to the default objective. */
+            objective: null | string;
         };
         SetBrowserRemoteAccessRequest: {
             enabled: boolean;

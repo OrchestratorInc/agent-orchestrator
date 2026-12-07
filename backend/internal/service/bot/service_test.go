@@ -365,8 +365,16 @@ func TestUpdateNeverMessagesTheHomeSession(t *testing.T) {
 	if updated.Color != "red" || updated.Settings.Worker.Harness != domain.HarnessCodex || updated.Settings.AskBeforeSessions != 2 {
 		t.Fatalf("updated = %+v", updated)
 	}
-	if len(sessions.sent[bot.HomeSessionID]) != 0 || len(*sessions.events) != 0 {
-		t.Fatalf("update reached the home session: sent %q events %v", sessions.sent[bot.HomeSessionID], *sessions.events)
+	// A settings save rewrites the home's files; it never messages, restarts
+	// or otherwise reaches the session itself.
+	var reached []string
+	for _, event := range *sessions.events {
+		if !strings.HasPrefix(event, "write ") {
+			reached = append(reached, event)
+		}
+	}
+	if len(sessions.sent[bot.HomeSessionID]) != 0 || len(reached) != 0 {
+		t.Fatalf("update reached the home session: sent %q events %v", sessions.sent[bot.HomeSessionID], reached)
 	}
 	bad := ""
 	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Name: &bad}); !errors.Is(err, domain.ErrInvalidBotName) {
@@ -822,7 +830,35 @@ func TestAgentMayChangeOtherSettingsWithoutTouchingTheObjective(t *testing.T) {
 	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Settings: &settings, ByAgent: true}); err != nil {
 		t.Fatalf("agent changes askBeforeSessions: %v", err)
 	}
-	if len(*folders.events) != 0 {
-		t.Fatalf("a change OBJECTIVE.md does not show rewrote it: %v", *folders.events)
+	color := "red"
+	if _, err := svc.Update(ctx, bot.ID, UpdateInput{Color: &color}); err != nil {
+		t.Fatal(err)
+	}
+	// A settings save rewrites the home files; a save without settings does not.
+	if want := []string{"write " + string(bot.HomeSessionID)}; strings.Join(*folders.events, ",") != strings.Join(want, ",") {
+		t.Fatalf("home file writes = %v, want %v", *folders.events, want)
+	}
+}
+
+// A rewrite that failed is retried by saving the same objective again, though
+// nothing changes.
+func TestSavingTheSameObjectiveAgainRetriesAFailedRewrite(t *testing.T) {
+	svc, _, _, folders := newTestServiceWithFolders(t)
+	ctx := context.Background()
+	bot, err := svc.Create(ctx, CreateInput{Name: "b", Color: "blue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*folders.events = nil
+	folders.syncErr = errors.New("disk full")
+	if _, err := svc.SetObjective(ctx, bot.ID, "Ship v2", false); err != nil {
+		t.Fatalf("a failed rewrite failed the save: %v", err)
+	}
+	folders.syncErr = nil
+	if _, err := svc.SetObjective(ctx, bot.ID, "Ship v2", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(*folders.events) != 2 {
+		t.Fatalf("home file writes = %v, want the identical retry to write again", *folders.events)
 	}
 }

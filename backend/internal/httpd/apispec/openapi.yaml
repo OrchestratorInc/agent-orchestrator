@@ -24714,6 +24714,8 @@ components:
         autoReview:
           type: boolean
         objective:
+          description: What the bot works toward, at most 8000 bytes of UTF-8 (not
+            characters). Empty means the default objective.
           maxLength: 8000
           type: string
         objectiveEditable:
@@ -34766,10 +34768,12 @@ components:
     SetBotObjectiveRequest:
       properties:
         objective:
-          description: The bot's whole new objective. Empty goes back to the default
-            objective.
+          description: The bot's whole new objective, at most 8000 bytes of UTF-8
+            (not characters). Required; an empty string goes back to the default objective.
           maxLength: 8000
-          type: string
+          type:
+          - "null"
+          - string
       required:
       - objective
       type: object
