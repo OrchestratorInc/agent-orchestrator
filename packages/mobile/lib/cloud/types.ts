@@ -768,6 +768,17 @@ export type CloudShareCandidate = {
 	workspaceMember?: boolean;
 };
 
+/** A workspace team, as Cloud answers for one just made. */
+export type CloudTeam = {
+	id: string;
+	name: string;
+	/** Everyone in the team, invited emails included. */
+	memberCount: number;
+};
+
+/** A team and, unused here, its members and shares. */
+export type CloudTeamDetail = { team: CloudTeam };
+
 export type CloudCreateShareGrantsRequest = {
 	sessionId?: string;
 	subjects: Array<{ teamId: string } | { email: string }>;

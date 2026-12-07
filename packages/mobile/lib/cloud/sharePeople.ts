@@ -1,10 +1,12 @@
 import { looksLikeEmail } from "../../../shared/share/share-access";
-import type { CloudShareCandidate, CloudShareEntry, CloudShareSubject } from "./types";
+import type { CloudShareCandidate, CloudShareEntry, CloudShareSubject, CloudTeam } from "./types";
 
 /** Someone picked to share with: a team, or a person by email. */
 export type ShareRecipient =
 	| { kind: "team"; teamId: string; name: string; memberCount: number }
 	| { kind: "person"; email: string; name?: string };
+
+export type PersonRecipient = Extract<ShareRecipient, { kind: "person" }>;
 
 export function recipientKey(recipient: ShareRecipient): string {
 	return recipient.kind === "team" ? `team:${recipient.teamId}` : `email:${recipient.email.toLowerCase()}`;
@@ -39,21 +41,25 @@ export function takenKeys({ entries, staged, owner }: { entries: readonly CloudS
 /**
  * The suggestions for what was typed, as the desktop's people field offers
  * them: teams first, then people, then the email itself when it is a whole
- * address no suggestion already names.
+ * address no suggestion already names. For a new team's people (`forTeam`)
+ * there are no teams, and workspace members can be picked: they need no
+ * share, but a team can hold them.
  */
-export function shareOptions({ query, candidates, taken, myEmail, peopleLabel }: {
+export function shareOptions({ query, candidates, taken, myEmail, peopleLabel, forTeam = false }: {
 	query: string;
 	candidates: readonly CloudShareCandidate[];
 	taken: ReadonlySet<string>;
 	myEmail: string | undefined;
 	/** "3 people", for a team's second line. */
 	peopleLabel: (count: number) => string;
+	forTeam?: boolean;
 }): ShareOption[] {
 	const me = myEmail?.toLowerCase();
 	const teams: ShareOption[] = [];
 	const people: ShareOption[] = [];
 	for (const candidate of candidates) {
 		if (candidate.kind === "team" && candidate.teamId) {
+			if (forTeam) continue;
 			const recipient: ShareRecipient = { kind: "team", teamId: candidate.teamId, name: candidate.name, memberCount: candidate.memberCount ?? 0 };
 			const key = recipientKey(recipient);
 			teams.push({
@@ -68,7 +74,7 @@ export function shareOptions({ query, candidates, taken, myEmail, peopleLabel }:
 			const key = recipientKey(recipient);
 			const blocked = candidate.email.toLowerCase() === me ? "you" as const
 				: taken.has(key) ? "listed" as const
-					: candidate.workspaceMember ? "workspace" as const
+					: candidate.workspaceMember && !forTeam ? "workspace" as const
 						: undefined;
 			people.push({ key, recipient, title: candidate.name || candidate.email, ...(candidate.name ? { subtitle: candidate.email } : {}), ...(blocked ? { blocked } : {}) });
 		}
@@ -87,4 +93,34 @@ export function shareOptions({ query, candidates, taken, myEmail, peopleLabel }:
 /** The name a picked recipient shows. */
 export function recipientName(recipient: ShareRecipient): string {
 	return recipient.kind === "team" ? recipient.name : recipient.name || recipient.email;
+}
+
+/**
+ * What "New team…" starts with, as on the desktop: the people picked so far,
+ * joined by a whole email typed; other text typed names the team.
+ */
+export function newTeamDraft(staged: readonly ShareRecipient[], typed: string): { people: PersonRecipient[]; name: string } {
+	const people = staged.filter((recipient): recipient is PersonRecipient => recipient.kind === "person");
+	const text = typed.trim();
+	if (!looksLikeEmail(text)) return { people, name: text };
+	const email = text.toLowerCase();
+	return { people: people.some((person) => person.email.toLowerCase() === email) ? people : [...people, { kind: "person", email }], name: "" };
+}
+
+/** The picks once the team is made: its people are in it, so the team stands in for them. */
+export function withNewTeam(staged: readonly ShareRecipient[], team: CloudTeam): ShareRecipient[] {
+	return [
+		...staged.filter((recipient) => recipient.kind === "team" && recipient.teamId !== team.id),
+		{ kind: "team", teamId: team.id, name: team.name, memberCount: team.memberCount },
+	];
+}
+
+/**
+ * The emails a new team gets: the people picked, and a whole email still in
+ * the field, as the desktop's field adds what was typed when it loses focus.
+ */
+export function newTeamMembers(people: readonly PersonRecipient[], typed: string): string[] {
+	const emails = people.map((person) => person.email.toLowerCase());
+	const text = typed.trim().toLowerCase();
+	return looksLikeEmail(text) && !emails.includes(text) ? [...emails, text] : emails;
 }

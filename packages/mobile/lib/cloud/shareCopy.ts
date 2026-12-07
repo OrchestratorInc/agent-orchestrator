@@ -180,3 +180,28 @@ export function linkErrorMessage(error: unknown): string {
 	if (error instanceof Error && error.message === LINK_EXPIRED) return SHARE_COPY.errors.linkExpired;
 	return cloudErrorMessage(error);
 }
+
+// "New team…" in the people field and the page it opens: the desktop's
+// teams.* words.
+export const TEAM_COPY = {
+	newTeam: "New team…",
+	title: "New team",
+	name: "Name",
+	people: "People",
+	addPeople: "Add by name or email",
+	create: "Create",
+	createLabel: "Create team",
+	creating: "Creating team",
+	createFailed: "Couldn't create the team",
+};
+
+/** "a@x.io gets access after signing in…", for people added by an email Cloud doesn't know yet. */
+export function teamPendingText(emails: readonly string[]): string {
+	if (!emails.length) return "";
+	const listed = emails.length <= 3
+		? emails.length === 1 ? emails[0] : `${emails.slice(0, -1).join(", ")} and ${emails[emails.length - 1]}`
+		: `${emails.slice(0, 2).join(", ")} and ${emails.length - 2} more`;
+	return emails.length === 1
+		? `${listed} gets access after signing in to Orchestrator with that email.`
+		: `${listed} get access after signing in to Orchestrator with those emails.`;
+}

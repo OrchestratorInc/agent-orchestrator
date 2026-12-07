@@ -45,6 +45,7 @@ import type {
 	CloudSharedProject,
 	CloudSharedSessionParticipants,
 	CloudCreateShareGrantsRequest,
+	CloudTeamDetail,
 	CloudCreateShareLinkRequest,
 	CloudShareAccess,
 	CloudShareCandidate,
@@ -335,6 +336,9 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** Shares a session or a whole project directly with teams and people by email. */
 		createShareGrants: (orgId: string, projectId: string, body: CloudCreateShareGrantsRequest) =>
 			json<{ entries: CloudShareEntry[] }>("POST", `${org(orgId)}/projects/${seg(projectId)}/shares/direct`, { body }),
+		/** Makes a team the caller owns, with people by email; those Cloud doesn't know join when they sign in. */
+		createTeam: (orgId: string, body: { name: string; members: Array<{ email: string }> }) =>
+			json<CloudTeamDetail>("POST", `${org(orgId)}/teams`, { body }),
 		updateShareEntry: (orgId: string, projectId: string, grantId: string, body: { role: CloudShareRole; modeCap?: CloudShareModeCap }) =>
 			json<{ entry: CloudShareEntry }>("PATCH", `${org(orgId)}/projects/${seg(projectId)}/shares/access/${seg(grantId)}`, { body }),
 		/** Stops a grant of any kind: a link redemption, a person, an email or a team. */

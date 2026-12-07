@@ -35,6 +35,7 @@ const screenRoutes = [
 	"cloud/terminal.tsx",
 	"cloud/share.tsx",
 	"cloud/share-session.tsx",
+	"cloud/new-team.tsx",
 	"browser/[id].tsx",
 	"device/[id].tsx",
 	"settings/theme.tsx",

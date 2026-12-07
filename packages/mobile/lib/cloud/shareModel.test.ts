@@ -10,10 +10,11 @@ import {
 	withCreatedEntries,
 	type ShareLinkFacts,
 } from "../../../shared/share/share-access";
-import { peopleCount } from "./shareCopy";
+import { peopleCount, teamPendingText } from "./shareCopy";
 import { createdShareLinkUrl } from "./shareLinks";
 import { accessChoice, accessMenuGroups, shareMenuActions } from "./shareMenuModel";
-import { shareOptions, takenKeys } from "./sharePeople";
+import { newTeamDraft, newTeamMembers, shareOptions, takenKeys, withNewTeam } from "./sharePeople";
+import { dropNewTeam, newTeamRequest, offerNewTeam } from "./newTeamHandoff";
 import type { CloudShareEntry } from "./types";
 
 const link = (over: Partial<ShareLinkFacts> = {}): ShareLinkFacts => ({
@@ -120,6 +121,68 @@ describe("the people field", () => {
 		expect(shareOptions({ query: "ann@x", candidates: [], taken: new Set(), myEmail: undefined, peopleLabel: peopleCount })).toEqual([]);
 		// The owner already has it all.
 		expect(shareOptions({ query: "owner@x.io", candidates: [], taken, myEmail: undefined, peopleLabel: peopleCount })[0]?.blocked).toBe("listed");
+	});
+});
+
+describe("New team…", () => {
+	it("starts from the people picked, with a whole email typed joining them and other text naming the team", () => {
+		const staged = [
+			{ kind: "team" as const, teamId: "t1", name: "Infra", memberCount: 2 },
+			{ kind: "person" as const, email: "ann@x.io", name: "Ann" },
+		];
+		expect(newTeamDraft(staged, " New@X.io ")).toEqual({ people: [staged[1], { kind: "person", email: "new@x.io" }], name: "" });
+		expect(newTeamDraft(staged, "ANN@x.io").people).toHaveLength(1);
+		expect(newTeamDraft(staged, "Payments ")).toEqual({ people: [staged[1]], name: "Payments" });
+	});
+
+	it("puts the team made in place of the people picked, keeping the teams", () => {
+		const staged = [
+			{ kind: "person" as const, email: "ann@x.io" },
+			{ kind: "team" as const, teamId: "t1", name: "Infra", memberCount: 2 },
+		];
+		expect(withNewTeam(staged, { id: "t9", name: "Payments", memberCount: 3 })).toEqual([
+			{ kind: "team", teamId: "t1", name: "Infra", memberCount: 2 },
+			{ kind: "team", teamId: "t9", name: "Payments", memberCount: 3 },
+		]);
+	});
+
+	it("offers people only, workspace members too, and adds a whole email left in the field", () => {
+		const options = shareOptions({
+			query: "a",
+			candidates: [
+				{ kind: "team", teamId: "t1", name: "Infra", memberCount: 2 },
+				{ kind: "user", name: "Wes", email: "wes@x.io", workspaceMember: true },
+				{ kind: "user", name: "Me", email: "me@x.io" },
+			],
+			taken: new Set(),
+			myEmail: "me@x.io",
+			peopleLabel: peopleCount,
+			forTeam: true,
+		});
+		expect(options.map((option) => [option.title, option.blocked])).toEqual([["Wes", undefined], ["Me", "you"]]);
+		expect(newTeamMembers([{ kind: "person", email: "Ann@x.io" }], " bo@x.io ")).toEqual(["ann@x.io", "bo@x.io"]);
+		expect(newTeamMembers([{ kind: "person", email: "ann@x.io" }], "ANN@x.io")).toEqual(["ann@x.io"]);
+		expect(newTeamMembers([], "bo@x")).toEqual([]);
+	});
+
+	it("says who gets access only once they sign in", () => {
+		expect(teamPendingText(["a@x.io"])).toBe("a@x.io gets access after signing in to Orchestrator with that email.");
+		expect(teamPendingText(["a@x.io", "b@x.io"])).toBe("a@x.io and b@x.io get access after signing in to Orchestrator with those emails.");
+		expect(teamPendingText(["a", "b", "c", "d"])).toBe("a, b and 2 more get access after signing in to Orchestrator with those emails.");
+		expect(teamPendingText([])).toBe("");
+	});
+
+	it("keeps what New team… was asked until the form is done with it", () => {
+		const made: string[] = [];
+		const id = offerNewTeam({ people: [], name: "P" }, (team) => made.push(team.id));
+		const request = newTeamRequest(id);
+		expect(request?.draft.name).toBe("P");
+		dropNewTeam(id);
+		expect(newTeamRequest(id)).toBeUndefined();
+		// The form answers through the request it read, after the map forgot it.
+		request?.onCreated({ id: "t1", name: "P", memberCount: 1 });
+		expect(made).toEqual(["t1"]);
+		expect(newTeamRequest(undefined)).toBeUndefined();
 	});
 });
 

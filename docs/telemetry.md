@@ -1523,7 +1523,8 @@ screenshot. There is no session replay.
   `file_viewer`, `files_review`, `files_branch`, `files_changes`, `artifacts`,
   `artifact`, `artifact_history`, `render`, `preview`, `browser`, `device`,
   `shell`, `cloud_terminal`, `cloud_browser`, `cloud_share_session` (sharing a
-  Cloud session of one's own), `cloud_new_project`, `cloud_plan`,
+  Cloud session of one's own), `cloud_new_team` (a team made from its people
+  field), `cloud_new_project`, `cloud_plan`,
   `conversation_usage`, `model_picker`, `agent_picker`, `account`,
   `machine_name`, `onboarding`, `pair`, `connect`, `settings`,
   `settings_theme`, `settings_machine`, `settings_cloud`, `not_found` (a link
