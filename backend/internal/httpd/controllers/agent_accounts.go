@@ -96,6 +96,7 @@ func agentAccountResponse(view agentaccounts.AccountView) AgentAccountResponse {
 		Email: view.Account.Email, Plan: view.Account.Plan, Default: view.Default, SignedIn: view.SignedIn, LoggedIn: view.LoggedIn,
 		Problem: view.IdentityErr, ProblemKind: view.IdentityProblem, Limits: view.Limits, SameLoginAs: view.SameLoginAs, OrgID: view.OrgID, OrgName: view.OrgName,
 	}
+	out.Harness, _ = domain.AgentHarnessFor(view.Account.Provider)
 	if out.Problem == "" && view.SignedIn {
 		out.Problem, out.ProblemKind = view.LimitsErr, view.LimitsProblem
 	}

@@ -22092,6 +22092,8 @@ components:
           type: boolean
         email:
           type: string
+        harness:
+          type: string
         id:
           type: string
         keyHint:

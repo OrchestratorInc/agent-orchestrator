@@ -397,7 +397,13 @@ describe("ChatWorkspace retry", () => {
 
 		render(<ChatWorkspace snapshot={snapshot} retryControl={{ retry: vi.fn() }} />);
 
-		expect(screen.getByRole("button", { name: "Retry this turn" })).toBeDisabled();
+		// aria-disabled, so it still takes focus and its "Wait for the current turn" tooltip can show.
+		const retry = screen.getByRole("button", { name: "Retry this turn" });
+		expect(retry).toHaveAttribute("aria-disabled", "true");
+		retry.focus();
+		expect(retry).toHaveFocus();
+		// A blocked click sends no retry, so telemetry doesn't count one.
+		expect(retry).not.toHaveAttribute("data-telemetry-id");
 	});
 
 	it("shows a retry refusal next to the affected turn", () => {
@@ -418,16 +424,20 @@ describe("ChatWorkspace retry", () => {
 	});
 
 	it("shows and disables the pending retry on the affected turn", () => {
+		const onRetry = vi.fn();
 		render(
 			<ChatWorkspace
 				snapshot={failedSnapshot()}
-				retryControl={{ retry: vi.fn(), pending: true, turnId: "turn-1" }}
+				retryControl={{ retry: onRetry, pending: true, turnId: "turn-1" }}
 			/>,
 		);
 
-		const retry = screen.getByRole("button", { name: "Retry this turn" });
-		expect(retry).toBeDisabled();
-		expect(retry).toHaveTextContent("Retrying…");
+		// The label itself says so while it runs, and a second press does nothing.
+		const retry = screen.getByRole("button", { name: "Retrying…" });
+		expect(retry).toHaveAttribute("aria-disabled", "true");
+		expect(retry).not.toHaveAttribute("data-telemetry-id");
+		retry.click();
+		expect(onRetry).not.toHaveBeenCalled();
 	});
 
 	/** turn-1 as an event started it: a review comment relayed by Orchestrator. */
