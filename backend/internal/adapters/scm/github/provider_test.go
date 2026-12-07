@@ -883,7 +883,7 @@ func TestListPRsByRepoReusesOneCacheEntryAcrossPolls(t *testing.T) {
 
 	cursor := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	for poll := range 3 {
-		pulls, err := p.ListPRsByRepo(ctx(), repo, cursor.Add(time.Duration(poll)*time.Minute))
+		pulls, err := p.ListPRsByRepo(ctx(), repo, cursor.Add(-time.Duration(poll)*time.Minute))
 		if err != nil {
 			t.Fatalf("poll %d: %v", poll, err)
 		}
@@ -1510,6 +1510,158 @@ func TestCISummaryUnknownConclusionBlocksPassing(t *testing.T) {
 	obs := scmObservationFromGraphQL(ports.SCMPRRef{Repo: ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello"}, Number: 42}, pr)
 	if obs.CI.Summary != string(domain.CIUnknown) || len(obs.CI.FailedChecks) != 0 {
 		t.Fatalf("observer CI = %+v, want unknown without failed checks", obs.CI)
+	}
+}
+
+// Skipped checks count as success, as they do in GitHub's rollup. A head whose
+// current checks were all skipped (a draft PR, path filters, a guard job) used
+// to fall through to CIUnknown, which the PR view shows as "Checks unknown".
+func TestCISummarySkippedChecks(t *testing.T) {
+	inProgress := actionsCheckRun("CI", "build", "", 7)
+	inProgress["status"] = "IN_PROGRESS"
+	cases := []struct {
+		name       string
+		rollup     string
+		nodes      []any
+		hasNext    bool
+		wantLegacy domain.CIState
+		wantSCM    domain.CIState
+		wantChecks int
+	}{
+		{
+			name:       "a single skipped check is passing",
+			rollup:     "SUCCESS",
+			nodes:      []any{actionsCheckRun("CI", "rerun", "SKIPPED", 1)},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 1,
+		},
+		{
+			name:   "several skipped checks are passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				actionsCheckRun("Frontend", "vitest", "SKIPPED", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			// STALE means the check never finished, so it is not a success.
+			name:       "a stale-only head stays unknown",
+			rollup:     "SUCCESS",
+			nodes:      []any{actionsCheckRun("Go", "lint", "STALE", 1)},
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIUnknown, wantChecks: 1,
+		},
+		{
+			name:   "a stale check beside a passed check does not block passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "STALE", 1),
+				actionsCheckRun("Go", "test", "SUCCESS", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			name:   "a stale check beside a skipped check is passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "STALE", 1),
+				actionsCheckRun("Go", "test", "SKIPPED", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			name:   "skipped and passed checks are passing",
+			rollup: "SUCCESS",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				actionsCheckRun("Go", "test", "SUCCESS", 2),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 2,
+		},
+		{
+			// The rollup still counts the superseded failure, so it must not
+			// decide the verdict for a head whose current run only skipped.
+			name:   "a skipped rerun of a superseded failure is passing",
+			rollup: "FAILURE",
+			nodes: []any{
+				actionsCheckRunAt("CI", "rerun", "FAILURE", 10, 1, 1),
+				actionsCheckRunAt("CI", "rerun", "SKIPPED", 20, 2, 1),
+			},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 1,
+		},
+		{
+			name:   "skipped beside a running check is pending",
+			rollup: "PENDING",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				inProgress,
+			},
+			wantLegacy: domain.CIPending, wantSCM: domain.CIPending, wantChecks: 2,
+		},
+		{
+			name:   "skipped beside a failed check is failing",
+			rollup: "FAILURE",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				actionsCheckRun("Go", "test", "FAILURE", 2),
+			},
+			wantLegacy: domain.CIFailing, wantSCM: domain.CIFailing, wantChecks: 2,
+		},
+		{
+			name:   "skipped beside a check without a conclusion stays unknown",
+			rollup: "PENDING",
+			nodes: []any{
+				actionsCheckRun("Go", "lint", "SKIPPED", 1),
+				actionsCheckRun("Go", "build", "", 2),
+			},
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIUnknown, wantChecks: 2,
+		},
+		{
+			// A later page could still hold a failure; the observer then reads
+			// GitHub's aggregate state instead.
+			name:       "a paginated skipped page is not decided from the visible checks",
+			rollup:     "FAILURE",
+			nodes:      []any{actionsCheckRun("Go", "lint", "SKIPPED", 1)},
+			hasNext:    true,
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIFailing, wantChecks: 1,
+		},
+		{
+			name:       "no contexts falls back to the rollup state",
+			rollup:     "SUCCESS",
+			nodes:      []any{},
+			wantLegacy: domain.CIPassing, wantSCM: domain.CIPassing, wantChecks: 0,
+		},
+		{
+			name:       "no contexts and no rollup state is unknown",
+			rollup:     "",
+			nodes:      []any{},
+			wantLegacy: domain.CIUnknown, wantSCM: domain.CIUnknown, wantChecks: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var pr map[string]any
+			basePRFixture().prData(func(m map[string]any) {
+				pr = m
+				roll := statusRollup(m)
+				roll["state"] = tc.rollup
+				roll["contexts"] = map[string]any{"nodes": tc.nodes, "pageInfo": map[string]any{"hasNextPage": tc.hasNext}}
+			})
+			if got := ciSummaryFromGraphQL(pr); got != tc.wantLegacy {
+				t.Fatalf("ciSummaryFromGraphQL = %q, want %q", got, tc.wantLegacy)
+			}
+			obs := scmObservationFromGraphQL(ports.SCMPRRef{Repo: ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello"}, Number: 42}, pr)
+			if obs.CI.Summary != string(tc.wantSCM) {
+				t.Fatalf("observer CI summary = %q, want %q", obs.CI.Summary, tc.wantSCM)
+			}
+			if len(obs.CI.Checks) != tc.wantChecks {
+				t.Fatalf("observer checks = %#v, want %d", obs.CI.Checks, tc.wantChecks)
+			}
+			for _, ch := range obs.CI.FailedChecks {
+				if ch.Status == string(domain.PRCheckSkipped) {
+					t.Fatalf("skipped check %q reported as failed", ch.Name)
+				}
+			}
+		})
 	}
 }
 
@@ -2624,6 +2776,82 @@ func TestMergeabilityObservation_UnstableOutranksBlockers(t *testing.T) {
 				t.Fatalf("Blockers = %v, want %v", got.Blockers, tc.wantBlockers)
 			}
 		})
+	}
+}
+
+// The pulls endpoint ignores since, so an incremental listing pages
+// newest-updated first and stops at the first PR updated before the cursor.
+func TestListPRsByRepoStopsAtUpdatedAfter(t *testing.T) {
+	const total = 102
+	newest := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	updatedAt := func(number int) time.Time { return newest.Add(-time.Duration(number) * time.Minute) }
+	for _, tc := range []struct {
+		name         string
+		after        time.Time
+		wantPRs      int
+		wantRequests int
+	}{
+		{name: "full listing", wantPRs: total, wantRequests: 2},
+		{name: "cursor on the first page keeps the PR updated at it", after: updatedAt(3), wantPRs: 3, wantRequests: 1},
+		{name: "cursor past a full page", after: updatedAt(101), wantPRs: 101, wantRequests: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeGH(t)
+			f.on(http.MethodGet, "/repos/acme/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				if q.Has("since") || q.Get("state") != "open" || q.Get("sort") != "updated" || q.Get("direction") != "desc" {
+					t.Errorf("query = %v, want state=open sort=updated direction=desc and no since", q)
+				}
+				page, _ := strconv.Atoi(q.Get("page"))
+				pulls := []map[string]any{}
+				for n := (page-1)*100 + 1; n <= min(page*100, total); n++ {
+					pulls = append(pulls, map[string]any{"number": n, "state": "open", "updated_at": updatedAt(n).Format(time.RFC3339)})
+				}
+				_ = json.NewEncoder(w).Encode(pulls)
+			})
+			p := newProviderForTest(t, f)
+
+			prs, err := p.ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, tc.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(prs) != tc.wantPRs || prs[len(prs)-1].Number != tc.wantPRs {
+				t.Fatalf("listed %d PRs, want #1..#%d", len(prs), tc.wantPRs)
+			}
+			if n := f.callsTo(http.MethodGet, "/repos/acme/repo/pulls"); n != tc.wantRequests {
+				t.Fatalf("list requests = %d, want %d", n, tc.wantRequests)
+			}
+		})
+	}
+}
+
+// A missing or malformed updated_at parses to zero. The incremental listing
+// keeps that PR and reads on to the valid rows after it, instead of reading
+// zero as older than the cursor and dropping the rest of the listing.
+func TestListPRsByRepoKeepsUnparseableUpdatedAt(t *testing.T) {
+	after := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	f := newFakeGH(t)
+	f.on(http.MethodGet, "/repos/acme/repo/pulls", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"number": 1, "state": "open", "updated_at": "not-a-time"},
+			{"number": 2, "state": "open"},
+			{"number": 3, "state": "open", "updated_at": after.Add(time.Minute).Format(time.RFC3339)},
+			{"number": 4, "state": "open", "updated_at": after.Add(-time.Minute).Format(time.RFC3339)},
+			{"number": 5, "state": "open", "updated_at": after.Add(-2 * time.Minute).Format(time.RFC3339)},
+		})
+	})
+	p := newProviderForTest(t, f)
+
+	prs, err := p.ListPRsByRepo(ctx(), ports.SCMRepo{Provider: "github", Owner: "acme", Name: "repo", Repo: "acme/repo"}, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]int, 0, len(prs))
+	for _, pr := range prs {
+		got = append(got, pr.Number)
+	}
+	if fmt.Sprint(got) != "[1 2 3]" {
+		t.Fatalf("listed PRs %v, want [1 2 3]: keep the unparseable rows, then stop at the first older one", got)
 	}
 }
 

@@ -1,13 +1,14 @@
-import { hashKey, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	CheckWaves,
 	CircleCheck,
 	CircleX,
 	FileDiff,
+	Frame,
 	GitBranch,
 	GitMerge,
 	GitPullRequest,
@@ -19,26 +20,23 @@ import {
 	Settings2,
 } from "@/components/app-icons";
 import { useCloudCp } from "../hooks/useCloudCp";
-import { conversationModelsQueryKey, conversationQueryKey } from "../hooks/useConversation";
+import { useCanvasEnabled, useSessionCanvas } from "../hooks/useSessionCanvas";
 import {
 	isChangedWorkspaceFile,
 	sessionWorkspaceFilesQueryOptions,
 	type WorkspaceFilesResponse,
 } from "../hooks/useSessionWorkspaceFiles";
-import { agentModelDisplayLabel } from "../lib/agent-model-choices";
-import { agentLabel } from "../lib/agent-options";
 import type { ArtifactRow } from "../lib/artifacts";
 import { aoBridge } from "../lib/bridge";
-import { prDisplayTitle, prQuickStatus, samePRUrl, type PRQuickStatus } from "../lib/pr-display";
+import { prChecksBreakdownLabel, prDisplayTitle, prQuickStatus, prReviewers, samePRUrl, type PRChecksBreakdown, type PRQuickStatus, type PRReviewer } from "../lib/pr-display";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
+import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
-import { claudeModelName } from "../lib/cloud-model-catalog";
 import { sessionUiKey } from "../lib/hosts";
 import { isMacPlatform } from "../lib/platform";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { cn } from "../lib/utils";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
-import { answeringModel, type ChatModel, type ConversationSnapshot } from "../types/conversation";
 import {
 	sessionDeliverables,
 	sessionWorkspaceReady,
@@ -48,14 +46,13 @@ import {
 	type SessionArtifact,
 	type WorkspaceSession,
 } from "../types/workspace";
-import { AgentAvatar } from "./AgentAvatar";
+import { PRAvatar } from "./PRComments";
 import { ArtifactThumbnail } from "./ArtifactThumbnail";
 import { SubagentIcon } from "./icons";
 import { MenuKitContext, dropdownMenuKit } from "./menu-model";
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { INSPECTOR_SPRING_MS } from "./SessionInspectorRail";
 import { BOARD_ARTIFACT_EXPANDED_LIMIT, BOARD_ARTIFACT_LIMIT } from "./SessionsBoardAdapters";
-import { formatEffortLabel } from "./settings/EffortPicker";
 import { Button } from "./ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -139,28 +136,9 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, h
 	};
 }
 
-const EMPTY_CHAT_MODELS: ChatModel[] = [];
-
-/**
- * Subscribe reactively to a TanStack Query cache entry without creating a
- * QueryObserver (safe for keys owned by `useInfiniteQuery`).
- */
-function useCachedQueryData<T>(queryKey: readonly unknown[]): T | undefined {
-	const queryClient = useQueryClient();
-	const keyHash = hashKey(queryKey);
-	const subscribe = useCallback(
-		(onStoreChange: () => void) =>
-			queryClient.getQueryCache().subscribe((event) => {
-				if (event.query.queryHash === keyHash) onStoreChange();
-			}),
-		[keyHash, queryClient],
-	);
-	return useSyncExternalStore(subscribe, () => queryClient.getQueryData<T>(queryKey));
-}
-
 /**
  * Compact floating quick-details card for a session: project & branch header +
- * `...` menu, `Changes +X -Y`, separate status and agent/model rows, PR row,
+ * `...` menu, `Changes +X -Y`, PR rows,
  * artifact thumbnail previews, and quick Inspector links.
  */
 export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
@@ -184,24 +162,10 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 	const artifactsUnseen = useUiStore((state) => Boolean(state.inspectorSessions[uiSessionId]?.artifactsUnseen));
 
 	const diff = useSessionDiffStats(session, orchestrator, hostId);
-	const snapshot = useCachedQueryData<InfiniteData<ConversationSnapshot>>(conversationQueryKey(session.id, hostId))?.pages[0];
-	const cachedModels = useCachedQueryData<ChatModel[]>(conversationModelsQueryKey(session.id, hostId)) ?? EMPTY_CHAT_MODELS;
-	const rawModel = snapshot?.settings ? answeringModel(snapshot) : snapshot?.modelReroute?.toModel;
-	const strippedModel = rawModel ? rawModel.slice(rawModel.lastIndexOf("/") + 1).replace(/\[.*$/, "") : undefined;
-	const matchedModel = strippedModel
-		? cachedModels.find((entry) => entry.id === rawModel || entry.id === strippedModel)
-		: undefined;
-	const modelLabel = strippedModel
-		? agentModelDisplayLabel(
-			session.provider,
-			matchedModel?.displayName ?? claudeModelName(strippedModel) ?? strippedModel,
-		)
-		: undefined;
-	const rawEffort = snapshot?.settings?.reasoningEffort || matchedModel?.defaultEffort;
-	const effortLabel = rawEffort ? formatEffortLabel(rawEffort, t) : undefined;
-
-	const providerName = agentLabel(session.provider);
-
+	// The design canvas lives on this computer's daemon, so only a local session has one.
+	const canvasAvailable = useCanvasEnabled(!hostId) && !session.cloud && !hostId;
+	// The inspector beside this card keeps the canvas current; no second stream.
+	const designFrames = useSessionCanvas(session.id, canvasAvailable, false).data?.frames.length ?? 0;
 	const { branch } = sessionBranchPresentation(session);
 	const showBranch = !orchestrator && Boolean(branch);
 	const prs = sortedPRs(session);
@@ -334,29 +298,24 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 				</button>
 			) : null}
 
-			{/* Divider */}
-			<div className="mx-2 my-1.5 border-t border-border" data-quick-details-divider="" />
-
-			{/* Session details: agent/model row */}
-			<div
-				className="flex min-w-0 items-center justify-between gap-2 px-2 py-1.5 text-sm text-foreground"
-				data-quick-details-static-row=""
-				data-testid="quick-details-agent-row"
-				title={[providerName, modelLabel ?? rawModel, effortLabel].filter(Boolean).join(" · ")}
-			>
-				<span className="inline-flex min-w-0 items-center gap-2">
-					<span className="inline-flex size-icon-sm shrink-0 items-center justify-center">
-						<AgentAvatar className="size-3.5 shrink-0" decorative provider={session.provider} />
+			{/* Design: the frames on the session's canvas */}
+			{canvasAvailable && designFrames > 0 ? (
+				<button
+					className="group flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+					data-quick-details-row=""
+					data-testid="quick-details-design-row"
+					onClick={() => jumpTo("canvas")}
+					type="button"
+				>
+					<span className="flex min-w-0 items-center gap-2 text-foreground/85 group-hover:text-foreground">
+						<Frame aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
+						<span className="truncate font-medium">{t("quickDetails.design")}</span>
 					</span>
-					<span className="truncate">{providerName}</span>
-				</span>
-				{modelLabel || effortLabel ? (
-					<span className="inline-flex min-w-0 shrink items-baseline gap-1 text-xs" data-testid="quick-details-agent">
-						{modelLabel ? <span className="truncate text-muted-foreground">{modelLabel}</span> : null}
-						{effortLabel ? <span className="shrink-0 text-passive">{effortLabel}</span> : null}
+					<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">
+						{t("quickDetails.frames", { count: designFrames })}
 					</span>
-				) : null}
-			</div>
+				</button>
+			) : null}
 
 			{/* Pull Requests */}
 			{prs.length > 0 ? (
@@ -366,20 +325,27 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 						{visiblePrs.map((pr) => {
 							const PrIcon = prIcons[pr.state].icon;
 							const summary = prSummary(pr.url);
-							const status = prQuickStatus(pr, summary?.ci.checks);
+							const status = prQuickStatus(pr, summary?.ci.checks, summary?.ci.state);
 							const number = t("pr.others.short", { number: pr.number });
 							const fullTitle = summary?.title?.trim();
 							const title = fullTitle ? prDisplayTitle(fullTitle) : undefined;
+							// Everyone who has reviewed or commented, from their submitted reviews: a
+							// request still unanswered isn't shown, and a re-request doesn't hide
+							// someone who already answered.
+							const submitted = new Set((summary?.review?.reviews ?? []).map((review) => review.reviewerId));
+							const reviewers = submitted.size > 0 ? prReviewers(summary!).filter((reviewer) => submitted.has(reviewer.login)) : [];
+							const checksMeta = status.checks ? <QuickChecksMeta checks={status.checks} label={status.label} /> : status.label;
 							return (
 								<QuickRow
 									icon={<PrIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", prIcons[pr.state].className)} />}
 									key={pr.url || pr.number}
 									label={title || number}
 									labelDetail={title ? number : undefined}
-									meta={status.checks ? <QuickChecksMeta checks={status.checks} label={status.label} /> : status.label}
+									meta={checksMeta}
 									metaClassName={status.className}
+									metaEnd={reviewers.length > 0 ? <QuickReviewers reviewers={reviewers} /> : undefined}
+									stacked
 									title={fullTitle ? `${fullTitle} ${number}` : undefined}
-									wrap
 									onClick={(event) => openPR(pr.url, event, summary?.htmlUrl || pr.url)}
 									testId="quick-details-pr-row"
 								/>
@@ -548,35 +514,174 @@ function QuickOverflowToggle({
 }
 
 /**
- * A PR's checks in little width: a glyph and "2/32", the full wording ("2/32
- * checks failing") read out and shown on hover. A running run's ring fills as
- * its checks pass.
+ * Where each reviewer stands, in GitHub's colours: approved green, changes
+ * requested red, asked to look again (after new commits) amber. A comment
+ * alone gets no mark.
  */
-function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus["checks"]>; label: string }) {
-	const { state, count, total } = checks;
-	const glyph =
-		state === "failed" ? <CircleX aria-hidden="true" className="size-3 shrink-0" />
-			: state === "passed" ? <CircleCheck aria-hidden="true" className="size-3 shrink-0" />
-				: <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
+const reviewerBadge: Record<PRReviewer["status"], { color?: string; label: "pr.review.approved" | "pr.review.changesRequested" | "pr.review.pending" | "pr.tab.reviewerCommented" }> = {
+	approved: { color: "bg-(--color-github-success)", label: "pr.review.approved" },
+	changes_requested: { color: "bg-(--color-github-danger)", label: "pr.review.changesRequested" },
+	pending: { color: "bg-(--color-github-attention)", label: "pr.review.pending" },
+	commented: { label: "pr.tab.reviewerCommented" },
+};
+
+/** A reviewer's verdict as a small dot on their avatar's lower left, edged in the card's colour so it parts from the photo. */
+function ReviewerBadge({ status }: { status: PRReviewer["status"] }) {
+	const { color } = reviewerBadge[status];
+	if (!color) return null;
+	return <span aria-hidden="true" className={cn("absolute bottom-0 left-0 size-1.5 rounded-full ring-1 ring-(--quick-details-fill)", color)} data-review-badge={status} />;
+}
+
+/**
+ * Reviewers' avatars, at most three then "+N", each in a thin ring of the
+ * card's colour. A reviewer with a verdict wears it as a badge on the avatar's
+ * lower left, and the hover says who said what.
+ */
+function QuickReviewers({ reviewers }: { reviewers: readonly Pick<PRReviewer, "login" | "bot" | "status">[] }) {
+	const { t } = useTranslation();
+	const shown = reviewers.slice(0, QUICK_REVIEWERS_SHOWN);
+	const more = reviewers.length - shown.length;
+	const names = t("quickDetails.reviewedBy", { names: reviewers.map((reviewer) => reviewer.login).join(", ") });
+	const verdicts = reviewers.map((reviewer) => `${reviewer.login}: ${t(reviewerBadge[reviewer.status].label)}`);
 	return (
-		<span className="inline-flex items-center gap-1" data-checks-state={state} title={label}>
-			{glyph}
-			<span aria-hidden="true" className="tabular-nums">{count}/{total}</span>
-			<span className="sr-only">{label}</span>
+		<span
+			aria-label={`${names}. ${verdicts.join(", ")}`}
+			className="inline-flex items-center gap-1"
+			data-testid="quick-details-pr-reviewers"
+			role="img"
+			title={[names, ...verdicts].join("\n")}
+		>
+			{shown.map((reviewer) => (
+				<span className="relative inline-flex shrink-0 rounded-full ring-1 ring-(--quick-details-fill)" data-review-status={reviewer.status} key={reviewer.login}>
+					<PRAvatar bot={reviewer.bot} name={reviewer.login} size="sm" />
+					<ReviewerBadge status={reviewer.status} />
+				</span>
+			))}
+			{more > 0 ? <span aria-hidden="true" className="ml-0.5 tabular-nums text-muted-foreground">{t("share.people.more", { count: more })}</span> : null}
 		</span>
 	);
 }
 
-function QuickChecksRing({ fraction }: { fraction: number }) {
-	const circumference = 2 * Math.PI * 4.5;
+const QUICK_REVIEWERS_SHOWN = 3;
+
+/**
+ * A PR's checks in little width: a glyph and "12/32", the full wording ("12/32
+ * checks passed") read out and shown on hover. A running run's ring fills as
+ * its checks pass. Hovering or focusing the row turns the glyph into a ring cut
+ * by where every check stands, in GitHub's colours, and the hover spells it out.
+ * A failing run reads "2 failing · 5 running" instead and holds still on hover.
+ */
+function QuickChecksMeta({ checks, label }: { checks: NonNullable<PRQuickStatus["checks"]>; label: string }) {
+	const { t } = useTranslation();
+	const { state, count, total, breakdown } = checks;
+	const detail = prChecksBreakdownLabel(breakdown);
+	if (state === "failed") {
+		// A failing run says so in words, as GitHub does: "1 failing · 5 running",
+		// its ring filling as checks finish, then a cross. The words already say
+		// what the hover would, so it holds still.
+		const finished = total - breakdown.running;
+		return (
+			<span className="inline-flex items-center gap-1" data-checks-state={state} title={detail ? `${label}\n${detail}` : label}>
+				<span aria-hidden="true" className="inline-flex size-3 shrink-0">
+					{breakdown.running > 0 ? <QuickChecksRing fraction={total > 0 ? finished / total : 0} /> : <CircleX aria-hidden="true" className="size-3" />}
+				</span>
+				<span aria-hidden="true" className="whitespace-nowrap tabular-nums">{t("pr.checks.count.failed", { count })}</span>
+				{breakdown.running > 0 ? (
+					<span aria-hidden="true" className="whitespace-nowrap tabular-nums text-muted-foreground" data-checks-running="">
+						· {t("pr.checks.count.running", { count: breakdown.running })}
+					</span>
+				) : null}
+				<span className="sr-only">{detail ? `${label}, ${detail}` : label}</span>
+			</span>
+		);
+	}
+	const glyph = state === "passed" ? <CircleCheck aria-hidden="true" className="size-3" /> : <QuickChecksRing fraction={total > 0 ? count / total : 0} />;
+	const fade = "transition-opacity duration-150 ease-out motion-reduce:transition-none";
 	return (
-		<svg aria-hidden="true" className="size-3 shrink-0 -rotate-90" viewBox="0 0 12 12">
-			<circle cx="6" cy="6" fill="none" r="4.5" stroke="currentColor" strokeOpacity={0.3} strokeWidth="1.5" />
+		<span className="inline-flex items-center gap-1" data-checks-state={state} title={detail ? `${label}\n${detail}` : label}>
+			<span aria-hidden="true" className="relative inline-flex size-3 shrink-0">
+				<span className={cn("absolute inset-0 inline-flex group-hover:opacity-0 group-focus-visible:opacity-0", fade)}>{glyph}</span>
+				<span className={cn("absolute inset-0 inline-flex opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100", fade)}>
+					<QuickChecksBreakdownRing breakdown={breakdown} />
+				</span>
+			</span>
+			{/* While checks run, the hover trades the count for how many are still running, shimmering like the chat's working line. */}
+			<span aria-hidden="true" className={cn("tabular-nums", breakdown.running > 0 && "group-hover:hidden group-focus-visible:hidden")}>{count}/{total}</span>
+			{breakdown.running > 0 ? (
+				<span aria-hidden="true" className="chat-working-shimmer hidden whitespace-nowrap tabular-nums group-hover:inline group-focus-visible:inline" data-checks-running="">
+					{t("pr.checks.count.running", { count: breakdown.running })}
+				</span>
+			) : null}
+			<span className="sr-only">{detail ? `${label}, ${detail}` : label}</span>
+		</span>
+	);
+}
+
+const RING_RADIUS = 4.5;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+/** The gap between two states' arcs, along the ring. */
+const RING_GAP = 1.4;
+/** The shortest arc drawn, so one check among many still shows. */
+const RING_MIN_ARC = 0.9;
+
+/** Clockwise from the top, the order GitHub's merge box lists them: passed, failed, running, skipped. */
+const RING_SEGMENTS = [
+	{ state: "passed", color: "var(--color-github-success)" },
+	{ state: "failed", color: "var(--color-github-danger)" },
+	{ state: "running", color: "var(--color-github-attention)" },
+	{ state: "skipped", color: "var(--color-github-muted)" },
+] as const satisfies readonly { state: keyof PRChecksBreakdown; color: string }[];
+
+/** Each state's arc on the ring, as a start and a length, with a gap between neighbours. */
+export function quickChecksRingArcs(breakdown: PRChecksBreakdown): { state: keyof PRChecksBreakdown; color: string; start: number; length: number }[] {
+	const shown = RING_SEGMENTS.filter((segment) => breakdown[segment.state] > 0);
+	const total = shown.reduce((sum, segment) => sum + breakdown[segment.state], 0);
+	if (total === 0) return [];
+	const gap = shown.length > 1 ? RING_GAP : 0;
+	const room = RING_CIRCUMFERENCE - gap * shown.length;
+	// Every arc gets the minimum first and the rest is shared by count, so the arcs
+	// always fit the ring however lopsided the split.
+	const spare = room - RING_MIN_ARC * shown.length;
+	let start = 0;
+	return shown.map((segment) => {
+		const length = RING_MIN_ARC + (spare * breakdown[segment.state]) / total;
+		const arc = { ...segment, start, length };
+		start += length + gap;
+		return arc;
+	});
+}
+
+function QuickChecksBreakdownRing({ breakdown }: { breakdown: PRChecksBreakdown }) {
+	return (
+		<svg aria-hidden="true" className="size-3 -rotate-90" data-checks-breakdown="" viewBox="0 0 12 12">
+			{quickChecksRingArcs(breakdown).map((arc) => (
+				<circle
+					cx="6"
+					cy="6"
+					data-checks-arc={arc.state}
+					fill="none"
+					key={arc.state}
+					r={RING_RADIUS}
+					stroke={arc.color}
+					strokeDasharray={`${arc.length} ${RING_CIRCUMFERENCE}`}
+					strokeDashoffset={-arc.start}
+					strokeWidth="1.5"
+				/>
+			))}
+		</svg>
+	);
+}
+
+function QuickChecksRing({ fraction }: { fraction: number }) {
+	const circumference = RING_CIRCUMFERENCE;
+	return (
+		<svg aria-hidden="true" className="size-3 -rotate-90" viewBox="0 0 12 12">
+			<circle cx="6" cy="6" fill="none" r={RING_RADIUS} stroke="currentColor" strokeOpacity={0.3} strokeWidth="1.5" />
 			<circle
 				cx="6"
 				cy="6"
 				fill="none"
-				r="4.5"
+				r={RING_RADIUS}
 				stroke="currentColor"
 				strokeDasharray={`${circumference * Math.min(Math.max(fraction, 0), 1)} ${circumference}`}
 				strokeLinecap="round"
@@ -598,14 +703,16 @@ function QuickRow({
 	onClick,
 	testId,
 	title,
-	wrap = false,
+	stacked = false,
+	metaEnd,
 }: {
 	icon: ReactNode;
 	label: string;
 	/** Quieter text after the label, such as a PR's number after its title. */
 	labelDetail?: string;
-	/** Let the label wrap onto a second line (never more) instead of truncating on one. */
-	wrap?: boolean;
+	/** The label alone on one line; the meta, and `metaEnd` at its far end, on a second line under it. */
+	stacked?: boolean;
+	metaEnd?: ReactNode;
 	count?: number;
 	meta?: ReactNode;
 	title?: string;
@@ -615,11 +722,12 @@ function QuickRow({
 	onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 	testId: string;
 }) {
+	const marquee = useTitleMarquee();
 	return (
 		<button
 			className={cn(
 				"group flex w-full min-w-0 cursor-pointer justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-				wrap ? "items-start" : "items-center",
+				"items-center",
 				muted ? "text-muted-foreground hover:text-foreground" : "text-foreground/85 hover:text-foreground",
 			)}
 			data-muted={muted ? "true" : undefined}
@@ -629,13 +737,19 @@ function QuickRow({
 			title={title}
 			type="button"
 		>
-			{wrap ? (
-				// The icon and the meta sit on the first line; the label and its detail wrap together.
-				<span className="flex min-w-0 items-start gap-2">
-					<span className="flex h-5 shrink-0 items-center">{icon}</span>
-					<span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]" data-quick-row-label="">
-						{label}
-						{labelDetail ? <span className="text-muted-foreground group-hover:text-foreground/85"> {labelDetail}</span> : null}
+			{stacked ? (
+				<span className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5">
+					{icon}
+					<span className="flex min-w-0 items-baseline gap-1" data-quick-row-label="">
+						{/* No ellipsis: a title that doesn't fit fades out and, while hovered, slides to its end, as the sidebar's session titles do. */}
+						<span className="session-title min-w-0" ref={marquee.boxRef}>
+							<span className="session-title-track" ref={marquee.textRef}>{label}</span>
+						</span>
+						{labelDetail ? <span className="shrink-0 text-muted-foreground group-hover:text-foreground/85">{labelDetail}</span> : null}
+					</span>
+					<span className="col-span-2 flex min-h-4 min-w-0 items-center justify-between gap-2 text-xs" data-quick-row-meta="">
+						{meta ? <span className={cn("min-w-0", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : <span />}
+						{metaEnd}
 					</span>
 				</span>
 			) : (
@@ -645,13 +759,13 @@ function QuickRow({
 					{labelDetail ? <span className="shrink-0 text-passive group-hover:text-muted-foreground">{labelDetail}</span> : null}
 				</span>
 			)}
-			<span className={cn("flex shrink-0 items-center gap-1.5", wrap && "h-5")}>
+			{stacked ? null : <span className="flex shrink-0 items-center gap-1.5">
 				{badge ? <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" /> : null}
 				{meta ? <span className={cn("text-xs", metaClassName ?? "text-passive group-hover:text-muted-foreground")}>{meta}</span> : null}
 				{count !== undefined && count > 0 ? (
 					<span className="font-mono text-xs tabular-nums text-passive group-hover:text-muted-foreground">{count}</span>
 				) : null}
-			</span>
+			</span>}
 		</button>
 	);
 }
@@ -828,7 +942,7 @@ export function SessionQuickDetailsFloatingPanel({
 				aria-hidden={hidden}
 				aria-label={t("quickDetails.aria")}
 				className={cn(
-					"board-scrollbar absolute z-[calc(var(--z-chrome)-1)] overflow-x-hidden overflow-y-auto border border-border bg-[color-mix(in_oklch,var(--background)_45%,var(--card))] text-card-foreground shadow-md",
+					"board-scrollbar absolute z-[calc(var(--z-chrome)-1)] overflow-x-hidden overflow-y-auto border border-border bg-(--quick-details-fill) text-card-foreground shadow-md [--quick-details-fill:color-mix(in_oklch,var(--background)_45%,var(--card))]",
 					hidden && "invisible",
 				)}
 				data-embedded={embedded ? "true" : undefined}

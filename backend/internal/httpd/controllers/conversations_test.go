@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,7 @@ type fakeConversationService struct {
 	switchRequest     domain.ProviderSwitchRequest
 	switchErr         error
 	switchResult      domain.ProviderSwitchResult
+	switchState       *domain.ProviderSwitchState
 	history           []domain.HandoffTurn
 	historyTotal      int
 	historyOffset     int
@@ -267,6 +269,11 @@ func (f *fakeConversationService) SignInMCPServer(_ context.Context, _ domain.Se
 	return f.signIn, f.signInErr
 }
 
+func (f *fakeConversationService) SetMCPServerEnabled(_ context.Context, _ domain.SessionID, name string, enabled bool) error {
+	f.signInCalls = append(f.signInCalls, "enabled "+name+" "+strconv.FormatBool(enabled))
+	return f.signInErr
+}
+
 func (f *fakeConversationService) FinishMCPSignIn(_ context.Context, _ domain.SessionID, name, address string) error {
 	f.signInCalls = append(f.signInCalls, "finish "+name+" "+address)
 	return f.signInErr
@@ -279,12 +286,12 @@ func (f *fakeConversationService) SwitchProviderReport(ctx context.Context, _ do
 }
 
 // SwitchProviderAndSend is the service's: a retry after the switch went through finds the target active.
-func (f *fakeConversationService) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, message ports.ChatUserMessage) (domain.ConversationTurn, bool, error) {
+func (f *fakeConversationService) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, message ports.ChatUserMessage) (chatsvc.ProviderSwitchSendResult, error) {
 	if _, err := f.SwitchProviderReport(ctx, id, request); err != nil && !errors.Is(err, domain.ErrProviderAlreadyActive) {
-		return domain.ConversationTurn{}, false, err
+		return chatsvc.ProviderSwitchSendResult{}, err
 	}
 	turn, err := f.Send(ctx, id, message)
-	return turn, true, err
+	return chatsvc.ProviderSwitchSendResult{Turn: turn, Switched: true, State: f.switchState}, err
 }
 
 func (f *fakeConversationService) SessionHistory(_ context.Context, _ domain.SessionID, offset, limit int) ([]domain.HandoffTurn, int, error) {

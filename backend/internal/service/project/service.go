@@ -2,19 +2,21 @@ package project
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -58,6 +60,9 @@ type Manager interface {
 	SetPermissions(ctx context.Context, id domain.ProjectID, in SetPermissionsInput) (Project, error)
 	// ForgetPermissions clears the remembered policy, so new sessions use the agent's own default.
 	ForgetPermissions(ctx context.Context, id domain.ProjectID) (Project, error)
+	// SetInstructions atomically updates standing worker and/or orchestrator
+	// instructions without modifying any other stored project config field.
+	SetInstructions(ctx context.Context, id domain.ProjectID, in SetInstructionsInput) (Project, error)
 
 	// SetConfig replaces a project's per-project config, returning the updated
 	// read-model.
@@ -212,7 +217,7 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 		p.WorkspaceRepos = workspaceReposFromRecords(row.Path, repos)
 	}
 	canonical := m.canonicalGitHubRepo(ctx, p.Repo)
-	p.CanonicalRepo, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.OwnerAvatarURL
+	p.CanonicalRepo, p.CanonicalRepoID, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.ID, canonical.OwnerAvatarURL
 	return GetResult{Status: "ok", Project: &p}, nil
 }
 
@@ -368,6 +373,21 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 			return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 		}
 		projectConfig = *in.Config
+	}
+	// Two project IDs that share their first 12 characters (orch-setup-test,
+	// orch-setup-test2) would otherwise display the same derived prefix. Only a
+	// new project is given an explicit prefix, so existing projects keep the
+	// prefix their orchestrator branch and worktree were named after.
+	// Re-registering a known id (an archived project coming back) keeps the
+	// prefix it already had, which its branches and worktrees still carry.
+	if strings.TrimSpace(projectConfig.SessionPrefix) == "" {
+		if prior, known, err := m.store.GetProject(ctx, string(id)); err == nil && known {
+			if p := strings.TrimSpace(prior.Config.SessionPrefix); p != "" {
+				projectConfig.SessionPrefix = p
+			}
+		} else if prefix := uniqueSessionPrefix(string(id), append(slices.Clone(activeProjects), m.archivedProjects(ctx)...)); prefix != sessionPrefix(string(id)) {
+			projectConfig.SessionPrefix = prefix
+		}
 	}
 
 	registeredAt := time.Now()
@@ -1257,6 +1277,54 @@ func resolveSessionPrefix(row domain.ProjectRecord) string {
 	return sessionPrefix(row.ID)
 }
 
+// archivedProjectLister is the optional store read behind archivedProjects.
+type archivedProjectLister interface {
+	ListArchivedProjects(ctx context.Context) ([]domain.ProjectRecord, error)
+}
+
+// archivedProjects returns the archived project rows, whose session prefixes a
+// new project must not reuse: their branches and worktrees still carry them.
+// A failed read only weakens that check, so it never fails an add.
+func (m *Service) archivedProjects(ctx context.Context) []domain.ProjectRecord {
+	lister, ok := m.store.(archivedProjectLister)
+	if !ok {
+		return nil
+	}
+	rows, err := lister.ListArchivedProjects(ctx)
+	if err != nil {
+		m.logger.Warn("project: list archived projects for the session prefix check", "error", err)
+		return nil
+	}
+	return rows
+}
+
+// uniqueSessionPrefix returns the derived prefix for a new project id, or,
+// when an existing project (active or archived) already uses that prefix, the full id (unique
+// among project ids), suffixed with -2, -3, ... in the rare case an explicit
+// prefix already took it.
+func uniqueSessionPrefix(id string, existing []domain.ProjectRecord) string {
+	taken := make(map[string]bool, len(existing))
+	for _, row := range existing {
+		if row.ID == id {
+			continue
+		}
+		taken[resolveSessionPrefix(row)] = true
+	}
+	prefix := sessionPrefix(id)
+	if !taken[prefix] {
+		return prefix
+	}
+	if !taken[id] {
+		return id
+	}
+	for i := 2; ; i++ {
+		candidate := id + "-" + strconv.Itoa(i)
+		if !taken[candidate] {
+			return candidate
+		}
+	}
+}
+
 func sessionPrefix(id string) string {
 	if id == "" {
 		return "ao"
@@ -1292,11 +1360,7 @@ func (m *Service) SetPermissions(ctx context.Context, id domain.ProjectID, in Se
 	}
 	// Codex default grants full access; remember its portable equivalent so
 	// another harness does not interpret it as its own manual baseline.
-	permissions := in.Permissions
-	if in.SourceHarness == domain.HarnessCodex && permissions == domain.PermissionModeDefault {
-		permissions = domain.PermissionModeBypassPermissions
-	}
-	return m.storePermissions(ctx, id, permissions)
+	return m.storePermissions(ctx, id, domain.PortablePermissionMode(in.SourceHarness, in.Permissions))
 }
 
 // ForgetPermissions clears the remembered approval policy. Existing sessions keep theirs.
@@ -1311,6 +1375,36 @@ func (m *Service) storePermissions(ctx context.Context, id domain.ProjectID, per
 	row, ok, err := m.store.SetProjectPermissions(ctx, string(id), permissions)
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_PERMISSIONS_UPDATE_FAILED", "Failed to update project permissions")
+	}
+	if !ok {
+		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	return m.projectFromRow(ctx, row), nil
+}
+
+// SetInstructions atomically updates a project's standing worker and/or
+// orchestrator instructions inside a single store write transaction.
+func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in SetInstructionsInput) (Project, error) {
+	if err := validateProjectID(id); err != nil {
+		return Project{}, err
+	}
+	if in.AgentRules == nil && in.OrchestratorRules == nil {
+		return Project{}, apierr.Invalid("INVALID_PROJECT_INSTRUCTIONS", "Provide agentRules and/or orchestratorRules", nil)
+	}
+	normalize := func(v *string) *string {
+		if v == nil {
+			return nil
+		}
+		if strings.TrimSpace(*v) == "" {
+			empty := ""
+			return &empty
+		}
+		s := *v
+		return &s
+	}
+	row, ok, err := m.store.SetProjectInstructions(ctx, string(id), normalize(in.AgentRules), normalize(in.OrchestratorRules))
+	if err != nil {
+		return Project{}, apierr.Internal("PROJECT_INSTRUCTIONS_UPDATE_FAILED", "Failed to update project instructions")
 	}
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")

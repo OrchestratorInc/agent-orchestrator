@@ -4,6 +4,7 @@ import { loadAccount } from "./account";
 import { isCloudHost } from "./cloud/mapping";
 import { loadHosts } from "./hosts";
 import type { SpawnAttachment } from "./spawn-attachments";
+import { SPAWN_DRAFT_KEEP_MS } from "./spawnDraftKeep";
 
 // The New task page's draft: the prompt and its attachments, saved on the
 // phone so they survive the phone closing the app in the background (cheaper
@@ -16,8 +17,7 @@ import type { SpawnAttachment } from "./spawn-attachments";
 // signed out (or another signed in), and it is deleted when either happens.
 
 export const SPAWN_DRAFT_KEY = "ao.spawn.draft.v1";
-/** A draft untouched for this long is not restored. */
-export const SPAWN_DRAFT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+export { SPAWN_DRAFT_KEEP_MS };
 
 /** Who a draft was written for: the machine (or Orchestrator Cloud) picked, and the account signed in. */
 export type SpawnDraftOwner = { hostId: string | null; accountId: string | null };
@@ -130,7 +130,20 @@ export function startRefused(error: unknown): boolean {
 
 /** Whether a Start would send exactly what `request` sent: then it reuses its id. */
 export function requestMatches(request: SpawnDraftRequest | undefined, payload: string, attachments: readonly SpawnAttachment[]): request is SpawnDraftRequest {
-	return Boolean(request && request.payload === payload && request.attachments === attachmentsKey(attachments));
+	return Boolean(request && request.attachments === attachmentsKey(attachments) &&
+		(request.payload === payload || request.payload === withoutSentUnpickedEffort(request, payload)));
+}
+
+/**
+ * `payload` without its effort when the request already sent that level
+ * unpicked (Cloud sends the level its gauge shows): picking the level shown
+ * changes nothing the server receives, so it must not change the request id.
+ */
+function withoutSentUnpickedEffort(request: SpawnDraftRequest, payload: string): string | undefined {
+	const picked = payloadField(payload, "effort");
+	if (!picked || picked !== request.effort || payloadField(request.payload, "effort")) return undefined;
+	const { effort: _, ...rest } = JSON.parse(payload) as Record<string, unknown>;
+	return JSON.stringify(rest);
 }
 
 /**

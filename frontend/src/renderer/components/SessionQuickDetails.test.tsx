@@ -2,7 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { conversationModelsQueryKey, conversationQueryKey } from "../hooks/useConversation";
+import { sessionCanvasQueryKey, type SessionCanvas } from "../hooks/useSessionCanvas";
+import { settingsQueryKey } from "../hooks/useSettings";
 import { sessionWorkspaceFilesQueryKey, type WorkspaceFilesResponse } from "../hooks/useSessionWorkspaceFiles";
 import { resetPRTabs, usePRTabs } from "../lib/pr-tabs";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
@@ -14,6 +15,7 @@ import {
 	QUICK_DETAILS_RESERVE_PX,
 	SessionQuickDetailsFloatingPanel,
 	SessionQuickDetailsPanel,
+	quickChecksRingArcs,
 	SessionQuickDetailsTrigger,
 } from "./SessionQuickDetails";
 import { TooltipProvider } from "./ui/tooltip";
@@ -118,7 +120,34 @@ beforeEach(() => {
 });
 
 describe("SessionQuickDetailsPanel", () => {
-	it("shows project, diff stats, separate status & agent/model rows, PR, artifact previews, and quick links without Browser", () => {
+	it("shows a Design row with the canvas's frame count that opens the Canvas tab, only while the canvas is on", () => {
+		const session = makeSession();
+		const queryClient = makeQueryClient();
+		const frame = { title: "Home", x: 0, y: 0, width: 390, height: 844, revision: 1 };
+		queryClient.setQueryData(sessionCanvasQueryKey(session.id), {
+			revision: 2,
+			frames: [{ ...frame, id: "home" }, { ...frame, id: "pricing", x: 470 }],
+			comments: [],
+		} as unknown as SessionCanvas);
+		const onOpenInspectorView = vi.fn();
+		const panel = <SessionQuickDetailsPanel onOpenInspectorView={onOpenInspectorView} orchestrator={false} session={session} subagentsAvailable />;
+
+		// Off by default: no row even though the session has frames.
+		const { unmount } = renderWithProviders(panel, queryClient);
+		expect(screen.queryByTestId("quick-details-design-row")).not.toBeInTheDocument();
+		unmount();
+
+		useUiStore.setState({ developerMode: true });
+		queryClient.setQueryData(settingsQueryKey, { canvas: true });
+		renderWithProviders(panel, queryClient);
+		const row = screen.getByTestId("quick-details-design-row");
+		expect(within(row).getByText("Design")).toBeInTheDocument();
+		expect(within(row).getByText("2 frames")).toBeInTheDocument();
+		fireEvent.click(row);
+		expect(onOpenInspectorView).toHaveBeenCalledWith("canvas");
+	});
+
+	it("shows project, diff stats, PR, artifact previews, and quick links without Browser or an agent/model row", () => {
 		const session = makeSession();
 		const queryClient = makeQueryClient();
 		const filesData: WorkspaceFilesResponse = {
@@ -134,11 +163,6 @@ describe("SessionQuickDetailsPanel", () => {
 			compareBaseRef: "origin/main",
 		};
 		queryClient.setQueryData(sessionWorkspaceFilesQueryKey(session.id), filesData);
-		queryClient.setQueryData(conversationQueryKey(session.id), {
-			pages: [{ settings: { model: "claude-opus-5-5", reasoningEffort: "medium" } }],
-			pageParams: [undefined],
-		});
-
 		renderWithProviders(
 			<SessionQuickDetailsPanel
 				onOpenInspectorView={vi.fn()}
@@ -154,10 +178,9 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(within(diffStats).getByText("+7,026")).toBeInTheDocument();
 		expect(within(diffStats).getByText("-767")).toBeInTheDocument();
 
-		// Agent/model row is rendered with human-readable model + effort, without a separate status row above it.
+		// The agent and model are on the chat's composer already; the card doesn't repeat them.
 		expect(screen.queryByTestId("quick-details-status-row")).not.toBeInTheDocument();
-		expect(screen.getByTestId("quick-details-agent-row")).toHaveTextContent("Claude Code");
-		expect(screen.getByTestId("quick-details-agent")).toHaveTextContent("Opus 5.5Medium");
+		expect(screen.queryByTestId("quick-details-agent-row")).not.toBeInTheDocument();
 		expect(screen.getByText("#42")).toBeInTheDocument();
 
 		// Artifact preview tile is rendered and Browser link is absent.
@@ -362,13 +385,139 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(titled).toHaveTextContent("Fix sidebar shortcuts");
 		// A conventional-commit prefix comes off the row; the hover keeps the whole title.
 		expect(titled).toHaveAttribute("title", "fix(sidebar): fix sidebar shortcuts #141");
-		// A long title wraps once at most.
-		expect(titled.querySelector("[data-quick-row-label]")).toHaveClass("line-clamp-2");
-		expect(within(titled).getByText("1/3 checks failing")).toHaveClass("sr-only");
-		expect(titled.querySelector('[data-checks-state="failed"]')).toHaveTextContent("1/3");
+		// The title keeps to one line, fading (and sliding on hover) instead of wrapping, and the checks sit on the line under it.
+		expect(titled.querySelector("[data-quick-row-label] .session-title .session-title-track")).toHaveTextContent("Fix sidebar shortcuts");
+		expect(titled.querySelector("[data-quick-row-label]")).not.toHaveClass("line-clamp-2");
+		expect(titled.querySelector('[data-quick-row-meta] [data-checks-state="failed"]')).not.toBeNull();
+		expect(within(titled).getByText("1 failing · 1 running, 1 failing · 1 running · 1 passed")).toHaveClass("sr-only");
+		// A failing run that still has checks going says both in words, as GitHub does, never a finished-looking n/m.
+		const failing = titled.querySelector('[data-checks-state="failed"]')!;
+		expect(failing).toHaveTextContent("1 failing· 1 running");
+		expect(failing).not.toHaveTextContent("1/3");
+		expect(failing.querySelector("[data-checks-running]")).toHaveClass("text-muted-foreground");
+		expect(failing).toHaveAttribute("title", "1 failing · 1 running\n1 failing · 1 running · 1 passed");
+		// The words already say what the hover would, so a failing row holds still on hover.
+		expect(failing.querySelector("[data-checks-breakdown]")).toBeNull();
+		expect(failing.innerHTML).not.toContain("group-hover");
 		const untitled = rows.find((row) => row.textContent?.includes("#142"))!;
 		expect(untitled).toHaveTextContent("2/3 checks passed");
 		expect(untitled.querySelector('[data-checks-state="running"]')).not.toBeNull();
+		// While checks run, the hover trades the count for how many still run, shimmering; a finished run keeps its count.
+		expect(untitled.querySelector("[data-checks-running]")).toHaveTextContent("1 running");
+		expect(untitled.querySelector("[data-checks-running]")).toHaveClass("chat-working-shimmer", "hidden", "group-hover:inline");
+		expect(within(untitled).getByText("2/3")).toHaveClass("group-hover:hidden");
+		// A skipped check is part of the ring, in grey, though not of the count.
+		expect([...untitled.querySelectorAll("[data-checks-arc]")].map((arc) => arc.getAttribute("data-checks-arc"))).toEqual(["passed", "running", "skipped"]);
+	});
+
+	it("cuts the checks ring into one arc per state, gaps between, sized by count", () => {
+		const arcs = quickChecksRingArcs({ passed: 7, failed: 1, running: 4, skipped: 1 });
+		expect(arcs.map((arc) => arc.state)).toEqual(["passed", "failed", "running", "skipped"]);
+		const circumference = 2 * Math.PI * 4.5;
+		const drawn = arcs.reduce((sum, arc) => sum + arc.length, 0);
+		// Four gaps of 1.4 share the ring with the arcs.
+		expect(drawn).toBeCloseTo(circumference - 4 * 1.4, 5);
+		expect(arcs[1].start).toBeCloseTo(arcs[0].length + 1.4, 5);
+		// Each arc is the minimum plus its share of the rest, by count.
+		const spare = circumference - 4 * 1.4 - 4 * 0.9;
+		expect(arcs[0].length).toBeCloseTo(0.9 + (spare * 7) / 13, 5);
+		expect(arcs[2].length).toBeCloseTo(0.9 + (spare * 4) / 13, 5);
+		// However lopsided, the last arc ends inside the ring and the small ones keep the minimum.
+		const lopsided = quickChecksRingArcs({ passed: 100, failed: 1, running: 1, skipped: 1 });
+		const last = lopsided[lopsided.length - 1];
+		expect(last.start + last.length).toBeLessThanOrEqual(circumference + 1e-9);
+		expect(Math.min(...lopsided.map((arc) => arc.length))).toBeGreaterThanOrEqual(0.9);
+		// One state alone is a whole ring, with no gap.
+		expect(quickChecksRingArcs({ passed: 3, failed: 0, running: 0, skipped: 0 })).toEqual([
+			{ state: "passed", color: "var(--color-github-success)", start: 0, length: circumference },
+		]);
+		expect(quickChecksRingArcs({ passed: 0, failed: 0, running: 0, skipped: 0 })).toEqual([]);
+	});
+
+	it("shows the avatars of people who reviewed or commented on a PR, not those only asked to", () => {
+		const queryClient = makeQueryClient();
+		const review = (reviewerId: string, verdict: string, submittedAt: string, isBot = false) => ({ reviewerId, verdict, submittedAt, isBot });
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			prs: [
+				{
+					url: "https://github.com/org/repo/pull/141",
+					number: 141,
+					author: "me",
+					ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] },
+					review: { reviews: [review("alice", "approved", "2026-11-23T08:00:00Z"), review("bob", "commented", "2026-11-23T09:00:00Z"), review("me", "commented", "2026-11-23T09:30:00Z"), review("rabbit[bot]", "commented", "2026-11-23T10:00:00Z", true)] },
+					// carol hasn't answered; bob and the bot, asked again, already have.
+					requestedReviewers: [{ login: "carol" }, { login: "bob" }, { login: "rabbit[bot]" }],
+				},
+				{ url: "https://github.com/org/repo/pull/142", number: 142, author: "me", ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] }, review: {} },
+			] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		const fact = (number: number) => ({
+			url: `https://github.com/org/repo/pull/${number}`,
+			number,
+			state: "open" as const,
+			ci: "passing",
+			review: "none",
+			mergeability: "unknown",
+			reviewComments: false,
+			updatedAt: "2026-11-23T08:15:00Z",
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({ prs: [fact(141), fact(142)] })}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		const rows = screen.getAllByTestId("quick-details-pr-row");
+		const reviewed = rows.find((row) => row.textContent?.includes("#141"))!;
+		// The author's own comments and an unanswered request don't count.
+		const facepile = within(reviewed).getByTestId("quick-details-pr-reviewers");
+		expect(facepile).toHaveAttribute("aria-label", "Reviewed by alice, bob, rabbit[bot]. alice: Approved, bob: Review pending, rabbit[bot]: Review pending");
+		expect(facepile).toHaveAttribute("title", "Reviewed by alice, bob, rabbit[bot]\nalice: Approved\nbob: Review pending\nrabbit[bot]: Review pending");
+		// Each avatar wears its reviewer's verdict as a dot in GitHub's colour: approved green, asked to look again amber.
+		const badges = [...facepile.querySelectorAll<HTMLElement>("[data-review-badge]")];
+		expect(badges.map((badge) => badge.dataset.reviewBadge)).toEqual(["approved", "pending", "pending"]);
+		expect(badges[0]).toHaveClass("bg-(--color-github-success)");
+		expect(badges[1]).toHaveClass("bg-(--color-github-attention)");
+		const avatars = facepile.querySelectorAll("img");
+		expect(avatars).toHaveLength(3);
+		// A re-requested bot keeps its square avatar.
+		expect(avatars[2]).toHaveClass("rounded-sm");
+		const unreviewed = rows.find((row) => row.textContent?.includes("#142"))!;
+		expect(within(unreviewed).queryByTestId("quick-details-pr-reviewers")).toBeNull();
+	});
+
+	it("badges a reviewer who asked for changes red and leaves a comment alone unmarked", () => {
+		const queryClient = makeQueryClient();
+		queryClient.setQueryData(sessionScmSummaryQueryKey("sess-1", undefined), {
+			prs: [{
+				url: "https://github.com/org/repo/pull/141",
+				number: 141,
+				author: "me",
+				ci: { state: "passing", autoInjectCI: false, failingChecks: [], checks: [] },
+				review: { reviews: [
+					{ reviewerId: "dave", verdict: "changes_requested", submittedAt: "2026-11-23T08:00:00Z", isBot: false },
+					{ reviewerId: "erin", verdict: "commented", submittedAt: "2026-11-23T09:00:00Z", isBot: false },
+				] },
+			}] as unknown as SessionPRSummary[],
+			linkedPrs: [],
+		});
+		renderWithProviders(
+			<SessionQuickDetailsPanel
+				onOpenInspectorView={vi.fn()}
+				orchestrator={false}
+				session={makeSession({ prs: [{ url: "https://github.com/org/repo/pull/141", number: 141, state: "open", ci: "passing", review: "changes_requested", mergeability: "unknown", reviewComments: false, updatedAt: "2026-11-23T08:15:00Z" }] })}
+				subagentsAvailable={false}
+			/>,
+			queryClient,
+		);
+		const avatars = [...screen.getByTestId("quick-details-pr-reviewers").querySelectorAll<HTMLElement>("[data-review-status]")];
+		expect(avatars.map((avatar) => avatar.dataset.reviewStatus)).toEqual(["changes_requested", "commented"]);
+		expect(avatars[0].querySelector("[data-review-badge]")).toHaveClass("bg-(--color-github-danger)");
+		expect(avatars[1].querySelector("[data-review-badge]")).toBeNull();
 	});
 
 	it("opens a PR in the browser on Cmd/Ctrl-click instead of the sidebar", () => {
@@ -413,44 +562,6 @@ describe("SessionQuickDetailsPanel", () => {
 		fireEvent.click(screen.getByTestId("quick-details-pr-row"));
 		expect(openExternalMock).toHaveBeenLastCalledWith("https://github.com/org/repo/pull/141");
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.isOpen).not.toBe(true);
-	});
-
-	it("updates model and effort reactively when conversation cache populates or changes after mount", () => {
-		const session = makeSession();
-		const queryClient = makeQueryClient();
-
-		renderWithProviders(
-			<SessionQuickDetailsPanel
-				onOpenInspectorView={vi.fn()}
-				orchestrator={false}
-				session={session}
-				subagentsAvailable={false}
-			/>,
-			queryClient,
-		);
-
-		expect(screen.queryByTestId("quick-details-agent")).not.toBeInTheDocument();
-
-		act(() => {
-			queryClient.setQueryData(conversationModelsQueryKey(session.id), [
-				{ id: "claude-sonnet-4-5", displayName: "Sonnet 4.5", defaultEffort: "high" },
-			]);
-			queryClient.setQueryData(conversationQueryKey(session.id), {
-				pages: [{ settings: { model: "claude-sonnet-4-5" } }],
-				pageParams: [undefined],
-			});
-		});
-
-		expect(screen.getByTestId("quick-details-agent")).toHaveTextContent("Sonnet 4.5High");
-
-		act(() => {
-			queryClient.setQueryData(conversationQueryKey(session.id), {
-				pages: [{ settings: { model: "claude-opus-5-5", reasoningEffort: "low" } }],
-				pageParams: [undefined],
-			});
-		});
-
-		expect(screen.getByTestId("quick-details-agent")).toHaveTextContent("Opus 5.5Low");
 	});
 
 	it("triggers archive from the actions menu without turning off global quick details", () => {

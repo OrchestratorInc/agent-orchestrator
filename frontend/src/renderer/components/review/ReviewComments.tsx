@@ -176,9 +176,9 @@ function ReviewPRBlockView({
 	} : actions;
 	const listId = useId();
 	const queryClient = useQueryClient();
-	// The SCM observer reads a PR's threads only for PRs it follows; ask once for the rest.
+	// The SCM observer reads a PR's threads only for PRs it follows; ask for the rest.
 	const detailsFailed = usePRDetailsLoad(block.provider, sessionId, hostId, open);
-	// Resetting the one-shot read runs it again.
+	// Resetting the read runs it again, with its retries.
 	const retryDetails = () => {
 		if (block.provider) void queryClient.resetQueries({ queryKey: prDetailsLoadQueryKey(block.provider.url, hostId) });
 	};

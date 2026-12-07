@@ -124,6 +124,11 @@
 	--color-status-in-review: #f59e0b;
 	--color-status-ready: #4ade80;
 	--color-status-merged: #c084fc;
+	/* GitHub's own dark status colours, for PR checks and reviews, so they read as they do on GitHub. */
+	--color-github-success: #3fb950;
+	--color-github-danger: #f85149;
+	--color-github-attention: #d29922;
+	--color-github-muted: #9198a1;
 	--color-status-idle: var(--muted-foreground);
 	--color-status-exited: var(--destructive);
 	--color-status-terminated: var(--chart-3);
@@ -143,6 +148,9 @@
 	/* Compatibility roles used by non-session surfaces. */
 	--color-working: var(--color-status-working);
 	--color-warning: var(--color-status-needs-you);
+	/* Amber for "close to a limit": warning reads red in the dark theme. Fill with --caution-foreground text. */
+	--caution: #f59e0b;
+	--caution-foreground: #1a1204;
 	--color-success: var(--color-status-ready);
 	--color-success-bright: var(--chart-1);
 	--color-danger: var(--destructive);
@@ -465,6 +473,8 @@
 	--size-branch-chip: 13rem;
 	--size-inspector-min: 280px;
 	--size-textarea-min: 112px;
+	/* One 24px action + 4px right inset + 4px label clearance. */
+	--size-sidebar-project-actions-single: 32px;
 	/* Two 24px actions + one 6px gap + 4px right inset + 4px label clearance. */
 	--size-sidebar-project-actions: 58px;
 	/* A pinned row adds a third 24px action and its 2px gap. */
@@ -812,6 +822,11 @@
 	--color-status-in-review: #d97706;
 	--color-status-ready: #16a34a;
 	--color-status-merged: #9333ea;
+	/* GitHub's light status colours, for the same. */
+	--color-github-success: #1a7f37;
+	--color-github-danger: #d1242f;
+	--color-github-attention: #9a6700;
+	--color-github-muted: #59636e;
 
 	--agent-tone-lightness: 0.6;
 	--agent-tone-chroma: 0.15;
@@ -844,6 +859,8 @@
 
 	--color-working: var(--color-status-working);
 	--color-warning: var(--color-status-needs-you);
+	--caution: #b45309;
+	--caution-foreground: #fffbeb;
 	--color-success: var(--color-status-ready);
 	--color-success-bright: var(--chart-1);
 	--color-danger: var(--destructive);

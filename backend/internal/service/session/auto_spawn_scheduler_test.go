@@ -27,7 +27,7 @@ func TestScheduledRunFailsOnceRealBreakerPauses(t *testing.T) {
 	fc := &fakeCommander{spawnHook: func(context.Context) { attempts++ }, spawnErr: fmt.Errorf("spawn: %w: agent exited", sessionmanager.ErrRuntimeCreate)}
 	sessions := NewWithDeps(Deps{Manager: fc, Store: store, Clock: func() time.Time { return now }})
 	ids := 0
-	scheduler := automation.New(automation.Deps{Store: store, Spawner: sessions, Clock: func() time.Time { return now }, NewID: func() string { ids++; return fmt.Sprint(ids) }})
+	scheduler := automation.New(automation.Deps{Store: store, Spawner: automationSpawner{sessions}, Clock: func() time.Time { return now }, NewID: func() string { ids++; return fmt.Sprint(ids) }})
 	def, err := store.CreateAutomation(ctx, domain.Automation{
 		ID: "automation-1", ProjectID: "mer", DisplayName: "Daily", Prompt: "Review", Kind: domain.KindWorker,
 		RRuleText: "DTSTART:20261127T040000Z\nRRULE:FREQ=DAILY", Timezone: "UTC", Enabled: true, NextRunAt: now, CreatedAt: now, UpdatedAt: now,
@@ -60,4 +60,15 @@ func TestScheduledRunFailsOnceRealBreakerPauses(t *testing.T) {
 	if _, _, _, err := sessions.Spawn(ctx, manualStart); err != nil {
 		t.Fatalf("manual start = %v, want it to run while automatic starts are paused", err)
 	}
+}
+
+type automationSpawner struct{ *Service }
+
+func (s automationSpawner) ResumeAgent(ctx context.Context, id domain.SessionID) error {
+	_, err := s.Service.ResumeAgent(ctx, id)
+	return err
+}
+
+func (s automationSpawner) SendWithClientMessageID(ctx context.Context, id domain.SessionID, message, _ string) error {
+	return s.Send(ctx, id, message, nil)
 }

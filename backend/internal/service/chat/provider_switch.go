@@ -4,11 +4,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -92,28 +93,35 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 	return result, nil
 }
 
+// ProviderSwitchSendResult describes the send and the active chat before releasing the switch lock.
+type ProviderSwitchSendResult struct {
+	Turn     domain.ConversationTurn
+	Switched bool // A failure after this point is a send failure.
+	State    *domain.ProviderSwitchState
+}
+
 // SwitchProviderAndSend switches, then sends msg to the agent it switched to:
 // no other switch runs between the two. A message already delivered is not
 // switched for again, so its retry cannot take the chat back from a later
-// switch. switched says the chat is on the target, so a failure is the send's.
-func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (turn domain.ConversationTurn, switched bool, err error) {
+// switch.
+func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (ProviderSwitchSendResult, error) {
 	if err := validateFileReferenceContent(msg, string(id)); err != nil {
-		return turn, false, err
+		return ProviderSwitchSendResult{}, err
 	}
 	unlock, err := s.lockProviderSwitch(ctx, id)
 	if err != nil {
-		return turn, false, err
+		return ProviderSwitchSendResult{}, err
 	}
 	defer unlock()
 	delivered, err := s.messageDelivered(ctx, id, msg.ClientMessageID)
 	if err != nil {
-		return turn, false, err
+		return ProviderSwitchSendResult{}, err
 	}
 	request.ResumeTurnID = strings.TrimSpace(request.ResumeTurnID)
 	if request.ResumeTurnID != "" {
 		msg, err = s.resumeSwitchMessage(ctx, id, request, msg, delivered)
 		if err != nil {
-			return turn, false, err
+			return ProviderSwitchSendResult{}, err
 		}
 	}
 	if !delivered {
@@ -122,14 +130,30 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		// in. Either way the message runs with what its sender picked.
 		if err := s.switchProvider(ctx, id, request, &domain.ProviderSwitchResult{}); errors.Is(err, domain.ErrProviderAlreadyActive) {
 			if _, err := s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{}); err != nil {
-				return turn, false, err
+				return ProviderSwitchSendResult{}, err
 			}
 		} else if err != nil {
-			return turn, false, err
+			return ProviderSwitchSendResult{}, err
 		}
 	}
-	turn, err = s.Send(ctx, id, msg)
-	return turn, true, err
+	turn, err := s.Send(ctx, id, msg)
+	result := ProviderSwitchSendResult{Turn: turn, Switched: true}
+	if err != nil {
+		return result, err
+	}
+	// Read the position before another switch can commit. A metadata read failure
+	// cannot change the outcome of a message the daemon has already accepted.
+	record, sessionErr := s.requireChatSession(ctx, id)
+	conversation, conversationErr := s.store.ConversationForSession(ctx, id)
+	if err := errors.Join(sessionErr, conversationErr); err != nil {
+		s.log.Warn("read accepted provider switch state", "session", id, "error", err)
+	} else {
+		result.State = &domain.ProviderSwitchState{
+			Harness: record.Harness, ConversationID: conversation.ID,
+			ActiveBranchID: conversation.ActiveBranchID, LatestSequence: conversation.LatestSequence,
+		}
+	}
+	return result, nil
 }
 
 // applyPicksToActiveTarget gives the agent already running the model, effort
@@ -267,7 +291,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	if err != nil {
 		return err
 	} else if !found {
-		return fmt.Errorf("switch %s: %w", id, ports.ErrSessionNotFound)
+		return errors.Errorf("switch %s: %w", id, ports.ErrSessionNotFound)
 	} else if domain.NormalizeSessionMode(stored.Mode) == domain.SessionModeTUI && s.terminalSwitcher != nil {
 		// One builder writes the note for both UIs.
 		started := time.Now()
@@ -414,7 +438,12 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 			}
 			source.AbortHandoff()
 		}
-		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: err.Error(), Cause: err}
+		detail := err.Error()
+		if errors.Is(err, ErrTurnRunning) {
+			// ErrTurnRunning's own text names a rollback; this refusal is a switch.
+			detail = "the agent is still working, or has queued messages to run; switch when it is idle"
+		}
+		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalBusy, Detail: detail, Cause: err}
 	}
 	*result = forced
 	result.FailedApprovals = request.Force && pending
@@ -448,7 +477,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	}
 	stopStarted := time.Now()
 	if err := source.closeForBranchHandoff(operationCtx); err != nil {
-		if err = fmt.Errorf("stop source provider: %w", err); source.State() == ports.ChatControllerStopped {
+		if err = errors.Errorf("stop source provider: %w", err); source.State() == ports.ChatControllerStopped {
 			return restore(err)
 		}
 		return err
@@ -491,7 +520,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	targetStarted := time.Now()
 	target, err := s.startLocked(operationCtx, targetCfg)
 	if err != nil {
-		return fmt.Errorf("start target provider: %w", restore(err))
+		return errors.Errorf("start target provider: %w", restore(err))
 	}
 	source.completeBranchHandoff()
 	abortSource = false

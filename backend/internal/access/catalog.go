@@ -62,16 +62,19 @@ var catalog = []Action{
 	onSession("session.get", LevelRead, http.MethodGet, ""),
 	onSession("session.history", LevelRead, http.MethodGet, "/history"),
 	onSession("session.conversation", LevelRead, http.MethodGet, "/conversation"),
+	onSession("session.artifact-file", LevelRead, http.MethodGet, "/artifact-files/*"),
 	onSession("session.prs", LevelRead, http.MethodGet, "/pr"),
 	onSession("session.reviews", LevelRead, http.MethodGet, "/reviews"),
 	onSession("session.interface-transition", LevelRead, http.MethodGet, "/interface-transition"),
 	everyProject("session.search", LevelRead, http.MethodGet, "/api/v1/search/sessions"),
 	everyProject("orchestrator.list", LevelRead, http.MethodGet, "/api/v1/orchestrators"),
 	everyProject("notification.list", LevelRead, http.MethodGet, "/api/v1/notifications"),
+	everyProject("notification.mark-read", LevelOperate, http.MethodPatch, "/api/v1/notifications/{id}"),
 	{ID: "report.list", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/reports", Project: ProjectQuery, Key: "projectId"},
 
 	{ID: "session.spawn", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/sessions", Project: ProjectBody, Key: "projectId"},
 	{ID: "orchestrator.spawn", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/orchestrators", Project: ProjectBody, Key: "projectId"},
+	{ID: "orchestrator.delegate", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/orchestrators/delegate", Project: ProjectBody, Key: "projectId"},
 	onSession("session.send", LevelOperate, http.MethodPost, "/send"),
 	onSession("session.steer", LevelOperate, http.MethodPost, "/conversation/steer-or-send"),
 	onSession("session.interrupt", LevelOperate, http.MethodPost, "/stop-turn"),
@@ -87,22 +90,23 @@ var catalog = []Action{
 	{ID: "report.create", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/reports", Project: ProjectBodySession, Key: "sessionId"},
 	machine("agent.refresh", LevelOperate, http.MethodPost, "/api/v1/agents/refresh"),
 	machine("agent.ensure-ready", LevelOperate, http.MethodPost, "/api/v1/agents/readiness/ensure"),
+	machine("agent.probe", LevelOperate, http.MethodPost, "/api/v1/agents/{agent}/probe"),
 
 	onSession("session.delete", LevelManage, http.MethodDelete, ""),
 	{ID: "session.cleanup", Level: LevelManage, Method: http.MethodPost, Path: "/api/v1/sessions/cleanup", Project: ProjectQuery, Key: "project"},
 
 	onSession("chat.approval.resolve", LevelOperate, http.MethodPost, "/conversation/approvals/{requestId}/resolve"),
 	onSession("chat.input.resolve", LevelOperate, http.MethodPost, "/conversation/inputs/{requestId}/resolve"),
+	onSession("chat.message.send", LevelOperate, http.MethodPost, "/conversation/messages"),
 
 	everyProject("project.list", LevelRead, http.MethodGet, "/api/v1/projects"),
 	onProject("project.get", LevelRead, http.MethodGet, ""),
-	{ID: "cue.list", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/projects/{projectId}/cues", Project: ProjectParam, Key: "projectId"},
 
-	everyProject("project.add", LevelManage, http.MethodPost, "/api/v1/projects"),
+	everyProject("project.add", LevelOperate, http.MethodPost, "/api/v1/projects"),
 	onProject("project.update", LevelManage, http.MethodPut, ""),
 	onProject("project.configure", LevelManage, http.MethodPut, "/config"),
+	onProject("project.instructions", LevelManage, http.MethodPatch, "/instructions"),
 	onProject("project.remove", LevelManage, http.MethodDelete, ""),
-	{ID: "cue.create", Level: LevelManage, Method: http.MethodPost, Path: "/api/v1/projects/{projectId}/cues", Project: ProjectParam, Key: "projectId"},
 
 	everyProject("pr.merge", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/merge"),
 	everyProject("pr.resolve-comments", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/resolve-comments"),
@@ -114,12 +118,16 @@ var catalog = []Action{
 	everyProject("automation.list", LevelRead, http.MethodGet, "/api/v1/automations"),
 	everyProject("automation.get", LevelRead, http.MethodGet, "/api/v1/automations/{automationId}"),
 	everyProject("automation.runs", LevelRead, http.MethodGet, "/api/v1/automations/{automationId}/runs"),
-	everyProject("automation.create", LevelManage, http.MethodPost, "/api/v1/automations"),
-	everyProject("automation.update", LevelManage, http.MethodPatch, "/api/v1/automations/{automationId}"),
+	everyProject("automation.run", LevelOperate, http.MethodPost, "/api/v1/automations/{automationId}/run"),
+	everyProject("automation.create", LevelOperate, http.MethodPost, "/api/v1/automations"),
+	everyProject("automation.update", LevelOperate, http.MethodPatch, "/api/v1/automations/{automationId}"),
 	everyProject("automation.delete", LevelManage, http.MethodDelete, "/api/v1/automations/{automationId}"),
 
 	machine("agent.list", LevelRead, http.MethodGet, "/api/v1/agents"),
 	machine("agent.models", LevelRead, http.MethodGet, "/api/v1/agents/{agent}/models"),
+	machine("agent.readiness", LevelRead, http.MethodGet, "/api/v1/agents/readiness"),
+	machine("agent.auth-plans", LevelRead, http.MethodGet, "/api/v1/agents/auth-plans"),
+	machine("system.github-auth", LevelRead, http.MethodGet, "/api/v1/system/github-auth"),
 	machine("account.list", LevelRead, http.MethodGet, "/api/v1/agents/accounts"),
 	machine("account.usage", LevelRead, http.MethodGet, "/api/v1/agents/accounts/usage"),
 	{ID: "account.session", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/agents/accounts/sessions/{sessionId}", Project: ProjectSession, Key: "sessionId"},
@@ -133,6 +141,11 @@ var catalog = []Action{
 	everyProject("settings.session-retention", LevelManage, http.MethodPatch, "/api/v1/settings/session-retention"),
 	everyProject("settings.account-handoff", LevelManage, http.MethodPatch, "/api/v1/settings/account-handoff"),
 	everyProject("settings.version-refresh", LevelManage, http.MethodPatch, "/api/v1/settings/version-refresh"),
+
+	machine("webhook.get", LevelRead, http.MethodGet, "/api/v1/webhook"),
+	machine("webhook.test", LevelOperate, http.MethodPost, "/api/v1/webhook/test"),
+	everyProject("webhook.set", LevelManage, http.MethodPut, "/api/v1/webhook"),
+	everyProject("webhook.delete", LevelManage, http.MethodDelete, "/api/v1/webhook"),
 }
 
 // Catalog returns every action a grant can reach, in catalog order.

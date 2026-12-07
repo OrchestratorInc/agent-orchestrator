@@ -1,6 +1,7 @@
 package sessionmanager
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -196,7 +197,9 @@ func TestTaskNamingFallbackAndManualTitle(t *testing.T) {
 		err       error
 		slug      string
 		keepTitle bool
+		prompt    string
 	}{
+		{name: "token label is not the task", err: errors.New("offline"), prompt: "[via api-bot] Fix login redirect"},
 		{name: "generated slug keeps explicit title", result: `{"title":"Replace this title","slug":"login-redirect"}`, slug: "login-redirect", keepTitle: true},
 		{name: "provider error", err: errors.New("offline")},
 		{name: "malformed response", result: "Here is a title"},
@@ -206,7 +209,7 @@ func TestTaskNamingFallbackAndManualTitle(t *testing.T) {
 			m, st, _, _ := newGitTaskPreparationManager(t)
 			m.dataDir = t.TempDir()
 			m.chat = &taskNamingLauncher{result: tt.result, err: tt.err}
-			cfg := asyncChatSpawnConfig("Fix login redirect")
+			cfg := asyncChatSpawnConfig(cmp.Or(tt.prompt, "Fix login redirect"))
 			cfg.NameFromPrompt, cfg.Async, cfg.DisplayName = true, false, "My manual title"
 			cfg.KeepDisplayName = tt.keepTitle
 			rec, _, _, err := m.Spawn(context.Background(), cfg)

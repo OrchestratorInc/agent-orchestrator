@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DevicePanel, ROOM_RETRY_MS } from "./DevicePanel";
+import { DevicePanel, isDeviceOn, ROOM_RETRY_MS, withOpenedLease } from "./DevicePanel";
 import { TooltipProvider } from "./ui/tooltip";
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
@@ -51,6 +51,12 @@ const iosLease = {
 	openedAt: "2026-10-26T00:00:00Z",
 };
 
+const androidLease = {
+	...iosLease,
+	device: { id: "emulator-5554", name: "Pixel 9", platform: "android", version: "Android 16", booted: true },
+	openedAt: "2026-10-26T00:05:00Z",
+};
+
 function status(overrides: Record<string, unknown> = {}) {
 	return {
 		enabled: true,
@@ -65,10 +71,10 @@ function status(overrides: Record<string, unknown> = {}) {
 	};
 }
 
-function mockApi({ deviceStatus = status(), lease = null as unknown }: { deviceStatus?: unknown; lease?: unknown } = {}) {
+function mockApi({ deviceStatus = status(), lease = null as unknown, leases = undefined as unknown[] | undefined }: { deviceStatus?: unknown; lease?: unknown; leases?: unknown[] } = {}) {
 	getMock.mockImplementation(async (path: string) => {
 		if (path === "/api/v1/devices") return { data: deviceStatus };
-		return { data: { lease } };
+		return { data: leases ? { lease, leases } : { lease } };
 	});
 	postMock.mockResolvedValue({ data: {} });
 }
@@ -100,6 +106,8 @@ describe("DevicePanel", () => {
 		vi.unstubAllGlobals();
 		getMock.mockReset();
 		postMock.mockReset();
+		playMjpeg.mockClear();
+		playH264.mockClear();
 	});
 
 	it("offers to set up the tools before anything else", async () => {
@@ -246,32 +254,109 @@ describe("DevicePanel", () => {
 		});
 	});
 
+	it("shows the newest of two devices and switches between them", async () => {
+		const bothAvailable = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }] });
+		mockApi({ deviceStatus: bothAvailable, lease: androidLease, leases: [iosLease, androidLease] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		const switcher = await screen.findByRole("tablist", { name: "Session devices" });
+		expect(switcher).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Android 16" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByText("Pixel 9")).toBeInTheDocument();
+		await waitFor(() => expect(playH264).toHaveBeenCalled());
+		expect((playH264.mock.calls.at(-1) as unknown[])[0]).toContain("platform=android");
+
+		await userEvent.click(screen.getByRole("tab", { name: "iOS 26.5" }));
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		await waitFor(() => expect(playMjpeg).toHaveBeenCalled());
+		expect((playMjpeg.mock.calls.at(-1) as unknown[])[0]).toContain("platform=ios");
+		// The session holds both platforms, so there is nothing to add.
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		expect(screen.queryByRole("menuitem", { name: /^Add / })).not.toBeInTheDocument();
+		// The daemon holds only the Android device once the iOS one is released.
+		postMock.mockImplementation(async (path: string) => {
+			if (path.endsWith("/device/close")) mockApi({ deviceStatus: bothAvailable, lease: androidLease, leases: [androidLease] });
+			return { data: {} };
+		});
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios" } });
+		// Released: the other device is shown, without the switcher.
+		expect(await screen.findByText("Pixel 9")).toBeInTheDocument();
+		expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+	});
+
+	it("keeps keyboard focus on the switch as it changes device", async () => {
+		const bothAvailable = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }] });
+		mockApi({ deviceStatus: bothAvailable, lease: androidLease, leases: [iosLease, androidLease] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		const android = await screen.findByRole("tab", { name: "Android 16" });
+		act(() => android.focus());
+		await userEvent.keyboard("{ArrowLeft}");
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveFocus();
+		// The selected tab controls the panel showing its device.
+		const panel = screen.getByRole("tabpanel", { name: "iOS 26.5" });
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toHaveAttribute("aria-controls", panel.id);
+		expect(within(panel).getByRole("img", { name: /iPhone 17 Pro/ })).toBeInTheDocument();
+		await userEvent.keyboard("{ArrowRight}");
+		expect(await screen.findByText("Pixel 9")).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Android 16" })).toHaveFocus();
+	});
+
+	it("names each switch tab's platform even when the version leaves it out", async () => {
+		const bothAvailable = status({ platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }] });
+		const bare = { ...androidLease, device: { ...androidLease.device, version: "15.0" } };
+		mockApi({ deviceStatus: bothAvailable, lease: bare, leases: [iosLease, bare] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("tab", { name: "Android 15.0" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByRole("tab", { name: "iOS 26.5" })).toBeInTheDocument();
+	});
+
+	it("adds a device of the other platform from the device menu", async () => {
+		const bothAvailable = status({
+			platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }],
+			devices: [...(status().devices as unknown[]), { id: "Pixel_9", name: "Pixel 9", platform: "android", booted: false }],
+		});
+		mockApi({ deviceStatus: bothAvailable, lease: iosLease, leases: [iosLease] });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByText("iPhone 17 Pro")).toBeInTheDocument();
+		expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		await userEvent.click(await screen.findByRole("menuitem", { name: "Add Android device" }));
+		expect(await screen.findByRole("heading", { name: "Android" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Open" }));
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", {
+			params: { path: { sessionId: "ao-1" } },
+			body: { deviceId: "Pixel_9", platform: "android" },
+		});
+	});
+
 	it("streams the leased device and sends taps and buttons over the input socket", async () => {
 		mockApi({ lease: iosLease });
 		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
 		// iOS draws the MJPEG stream on a canvas, without the daemon's repeated frame.
 		await waitFor(() => expect(playMjpeg).toHaveBeenCalled());
-		expect((playMjpeg.mock.calls[0] as unknown[])[0]).toBe("http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/UDID-1/stream.mjpeg?repeat=0");
+		expect((playMjpeg.mock.calls[0] as unknown[])[0]).toBe("http://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/UDID-1/stream.mjpeg?repeat=0&platform=ios");
 		expect(playH264).not.toHaveBeenCalled();
 		expect(screen.getByText("iOS 26.5")).toBeInTheDocument();
 		await waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
 		const socket = FakeSocket.instances[0];
-		expect(socket.url).toBe("ws://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/ws?device=UDID-1");
+		expect(socket.url).toBe("ws://127.0.0.1:3001/api/v1/sessions/ao-1/device/hub/vendor/serve-sim/helper/ws?device=UDID-1&platform=ios");
 		socket.open();
 		// iOS Home goes through the daemon's device driver: the simulator's own
 		// Home button does nothing on a Face ID iPhone.
 		await userEvent.click(await screen.findByRole("button", { name: "Home" }));
-		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/button", { params: { path: { sessionId: "ao-1" } }, body: { button: "home" } });
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/button", { params: { path: { sessionId: "ao-1" } }, body: { button: "home", platform: "ios" } });
 		expect(socket.sent).toHaveLength(0);
 		expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
 
 		// Releasing and shutting down are named in the device menu, as on the phone.
 		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
-		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: {} });
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios" } });
 		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Shut down device" }));
-		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { shutdown: true } });
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios", shutdown: true } });
 	});
 
 	it("says a leased device shut down outside AO is off and starts it again", async () => {
@@ -402,7 +487,7 @@ describe("DevicePanel", () => {
 		getMock.mockImplementation(async (path: string) => (path === "/api/v1/devices" ? { data: status() } : new Promise(() => {})));
 		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Release device" }));
-		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: {} }));
+		await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios" } }));
 		view.rerender(<DevicePanel isActive={false} sessionId="ao-1" />);
 		view.rerender(<DevicePanel isActive sessionId="ao-1" />);
 		await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
@@ -570,7 +655,7 @@ describe("DevicePanel", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Shut down device" }));
 
-		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { shutdown: true } });
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios", shutdown: true } });
 		expect(await screen.findAllByRole("button", { name: "Open" })).toHaveLength(2);
 	});
 
@@ -592,5 +677,46 @@ describe("DevicePanel", () => {
 		renderPanel(<DevicePanel isActive={false} sessionId="ao-1" />);
 		expect(getMock).not.toHaveBeenCalled();
 		expect(FakeSocket.instances).toHaveLength(0);
+	});
+});
+
+describe("isDeviceOn", () => {
+	it("is on only while booted and not asleep", () => {
+		expect(isDeviceOn(iosLease as never)).toBe(true);
+		expect(isDeviceOn({ ...iosLease, device: { ...iosLease.device, booted: false } } as never)).toBe(false);
+		expect(isDeviceOn({ ...iosLease, suspended: true } as never)).toBe(false);
+	});
+});
+
+describe("withOpenedLease", () => {
+	it("puts a woken device in place of its sleeping lease, keeping the newest last", () => {
+		const asleep = { ...iosLease, suspended: true, device: { ...iosLease.device, booted: false } };
+		const woken = { ...iosLease, device: { ...iosLease.device, booted: true } };
+		const next = withOpenedLease({ lease: androidLease, leases: [asleep, androidLease] } as never, woken as never);
+		expect(next.leases).toEqual([woken, androidLease]);
+		expect(next.lease).toEqual(androidLease);
+	});
+
+	it("adds a device of another platform as the newest", () => {
+		const next = withOpenedLease({ lease: iosLease, leases: [iosLease] } as never, androidLease as never);
+		expect(next.leases).toEqual([iosLease, androidLease]);
+		expect(next.lease).toEqual(androidLease);
+	});
+
+	it("makes a device opened in place of an older one the newest", () => {
+		const replaced = { ...iosLease, device: { ...iosLease.device, id: "UDID-2", name: "iPhone Air" }, openedAt: "2026-10-26T00:10:00Z" };
+		const next = withOpenedLease({ lease: androidLease, leases: [iosLease, androidLease] } as never, replaced as never);
+		expect(next.leases).toEqual([androidLease, replaced]);
+		expect(next.lease).toEqual(replaced);
+	});
+
+	it("keeps a newer device of the platform over a late, older open", () => {
+		const newer = { ...iosLease, device: { ...iosLease.device, id: "UDID-2", name: "iPhone Air" }, openedAt: "2026-10-26T00:10:00Z" };
+		const held = { lease: newer, leases: [androidLease, newer] };
+		expect(withOpenedLease(held as never, iosLease as never)).toEqual(held);
+	});
+
+	it("starts from nothing when nothing was read yet", () => {
+		expect(withOpenedLease(undefined, iosLease as never)).toEqual({ lease: iosLease, leases: [iosLease] });
 	});
 });

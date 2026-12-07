@@ -55,9 +55,14 @@ export const tabHoverFadeClassName =
 export const tabWideActionTitleClassName =
 	"pr-[calc(2*var(--size-icon-base)+var(--space-2)+2*var(--space-1))]";
 
-/** A tab's close button or menu, shared so they match. A pure ghost: hover only brightens the glyph, never a fill. */
+/**
+ * A tab's close button or menu, shared so they match. A ghost at full strength:
+ * the glyph is never dimmed and there is no fill, except a wash behind the glyph
+ * on keyboard focus (focus rings are off app-wide), strong enough to read on the
+ * selected tab's fill. The wash is the enlarged hit area, kept behind the glyph.
+ */
 export const terminalTabActionClassName =
-	"relative grid size-icon-base cursor-pointer place-items-center text-passive before:absolute before:-inset-1.5 before:content-[''] hover:text-foreground focus-visible:text-foreground";
+	"relative isolate grid size-icon-base cursor-pointer place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12";
 
 // Laid over the label's own box, growing outward by its padding so the text
 // stays exactly where the label drew it. The ring takes no layout space.

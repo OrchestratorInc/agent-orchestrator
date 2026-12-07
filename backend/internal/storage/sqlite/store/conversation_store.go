@@ -34,6 +34,12 @@ import (
 // storage layer.
 var ErrConversationNotFound = domain.ErrNoConversation
 
+// ReviewBodyDetailLimit is the maximum rune count for a failure detail stored
+// on a review_run row. Long or multi-line provider errors (raw JSON, stack
+// traces) are capped and folded to a single line before storage so they read
+// cleanly in "ao review ls" and worker notice messages.
+const ReviewBodyDetailLimit = 200
+
 // ErrNoQueuedTurn reports an empty send queue. It is an ordinary outcome of
 // draining, not a failure.
 var ErrNoQueuedTurn = domain.ErrNoQueuedTurn
@@ -632,12 +638,23 @@ func (s *Store) CommitProviderSwitch(ctx context.Context, rec domain.SessionReco
 		if err != nil {
 			return fmt.Errorf("allocate provider switch activity sequence: %w", err)
 		}
-		return q.InsertConversationActivity(ctx, gen.InsertConversationActivityParams{
+		if err := q.InsertConversationActivity(ctx, gen.InsertConversationActivityParams{
 			ID: activity.ID, ConversationID: branch.ConversationID, Sequence: sequence,
 			Kind: activity.Kind, Status: activity.Status, Summary: activity.Summary,
 			DetailJson: string(activity.Detail), RequestID: activity.RequestID,
 			ProviderItemID: activity.ProviderItemID, CreatedAt: rec.UpdatedAt, UpdatedAt: rec.UpdatedAt,
-		})
+		}); err != nil {
+			return err
+		}
+		// A forced switch has cancelled its queue by now, so any turn still queued is one
+		// a held queue keeps for the new agent: it runs after this row, not where its
+		// prompt was recorded.
+		if err := q.MarkQueuedTurnsReleasedAfter(ctx, gen.MarkQueuedTurnsReleasedAfterParams{
+			Sequence: sql.NullInt64{Int64: sequence, Valid: true}, ConversationID: branch.ConversationID,
+		}); err != nil {
+			return fmt.Errorf("mark queued turns released after provider switch: %w", err)
+		}
+		return nil
 	})
 }
 
@@ -1198,6 +1215,28 @@ func (s *Store) ListInterruptedSessions(ctx context.Context, ids []domain.Sessio
 	return out, nil
 }
 
+// ListFailedLatestTurns returns, for each of the given sessions whose latest
+// Chat turn failed, that turn's error ("" when the provider gave none).
+// Sessions whose latest turn did not fail are absent from the result.
+func (s *Store) ListFailedLatestTurns(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]string, error) {
+	out := make(map[domain.SessionID]string)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, fmt.Errorf("marshal session ids: %w", err)
+	}
+	rows, err := s.qr.ListFailedLatestTurns(ctx, string(encoded))
+	if err != nil {
+		return nil, fmt.Errorf("list failed latest turns: %w", err)
+	}
+	for _, row := range rows {
+		out[domain.SessionID(row.SessionID)] = row.ErrorMessage
+	}
+	return out, nil
+}
+
 // ConversationForReview looks up the durable conversation owned by a reviewer
 // row rather than by its parent worker session.
 func (s *Store) ConversationForReview(ctx context.Context, reviewID string) (domain.ConversationRecord, error) {
@@ -1232,6 +1271,21 @@ func (s *Store) LatestConversationTurn(ctx context.Context, conversationID strin
 		return domain.ConversationTurn{}, fmt.Errorf("select latest conversation turn: %w", err)
 	}
 	return turnToDomain(row), nil
+}
+
+// ConversationQueueHeldByFailedTurn reports whether the latest turn on the
+// active branch lineage that is not rolled back, queued or cancelled failed. A
+// failed turn holds the queue whoever authored its prompt: only a completed turn
+// releases queued work, so queued messages behind it are not work in flight.
+func (s *Store) ConversationQueueHeldByFailedTurn(ctx context.Context, conversationID string) (bool, error) {
+	row, err := s.conversationReader(ctx).SelectLatestSettledConversationTurn(ctx, conversationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("select latest settled turn of %s: %w", conversationID, err)
+	}
+	return row.State == domain.TurnStateFailed, nil
 }
 
 // TurnByProviderID is the conversation's turn the provider knows as
@@ -1807,7 +1861,37 @@ func (s *Store) SettleTurnWithFailureCode(
 		return fmt.Errorf("settle running activities for turn %s: %w", turn.ID, err)
 	}
 	if turn.HandledByReviewID.Valid {
+		detail := domain.CapSingleLine(domain.SanitizeControlChars(errMessage), ReviewBodyDetailLimit)
+		if detail == "" {
+			// The turn settled as completed with no error (e.g. the reviewer
+			// ran out of allowed commands but AO did not classify it as
+			// failed). Use the reviewer's last assistant message as a human-
+			// readable hint so "ao review ls" shows something useful. The
+			// newest message can be blank or whitespace-only, so take the
+			// first one that is still usable after sanitizing and folding.
+			if texts, msgErr := q.SelectAssistantMessageTextsForTurn(ctx, sql.NullString{String: turn.ID, Valid: true}); msgErr == nil {
+				for _, text := range texts {
+					lastMsg := domain.CapSingleLine(domain.SanitizeControlChars(text), ReviewBodyDetailLimit)
+					if lastMsg == "" {
+						continue
+					}
+					// The assistant message is the reviewer talking to its user
+					// ("I could not complete the review…"), not an AO failure
+					// reason. Mark it as quoted so the CLI and the worker can
+					// tell it apart from an error string; a bare error-shaped
+					// detail reads as AO's own reason and blames the worker
+					// for permission declines it never made.
+					const reviewerLastMessagePrefix = `reviewer's last message: "`
+					budget := ReviewBodyDetailLimit - len(reviewerLastMessagePrefix) - 1
+					if capped := domain.CapSingleLine(lastMsg, budget); capped != "" {
+						detail = reviewerLastMessagePrefix + capped + `"`
+					}
+					break
+				}
+			}
+		}
 		if err := q.FailUnsubmittedReviewBatchForChatTurn(ctx, gen.FailUnsubmittedReviewBatchForChatTurnParams{
+			Detail:  detail,
 			EndedAt: sql.NullTime{Time: now, Valid: true},
 			TurnID:  turn.ID,
 		}); err != nil {
@@ -3084,6 +3168,7 @@ func (s *Store) ReserveQueuedTurnForPromotion(
 		TurnID: row.ID, Text: row.Text, ClientMessageID: row.ClientMessageID,
 		Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0,
 		DeliveryContentJSON: row.DeliveryContentJson,
+		SenderDisplayName:   row.SenderDisplayName,
 	}, nil
 }
 
@@ -3294,6 +3379,11 @@ func (s *Store) ReorderQueuedTurns(
 		if rows == 0 {
 			return fmt.Errorf("%w: %s", ErrQueuedTurnNotAvailable, turnID)
 		}
+	}
+	// Turns a provider switch released show in queue order after its "Switched" row,
+	// so their places follow the new order.
+	if err := q.RerankReleasedQueuedTurns(ctx, conversationID); err != nil {
+		return fmt.Errorf("rerank released queued turns: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit queued turn reorder: %w", err)
@@ -3620,7 +3710,14 @@ func (s *Store) UpsertActivity(
 				}); settleErr != nil {
 				return fmt.Errorf("settle activity %s: %w", activity.ProviderItemID, settleErr)
 			}
-			return nil
+			// A provider can name the tool or command only in an update (an ACP
+			// tool call starts without its input), so count what this update
+			// newly shows.
+			db, ok := ctx.Value(conversationProjectionDBKey{}).(gen.DBTX)
+			if !ok {
+				db = s.writeDB
+			}
+			return s.recordUsageBrowserToolUpdate(ctx, db, conversationID, row.Kind, row.Summary, row.DetailJson, activity, now)
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("lookup activity %s: %w", activity.ProviderItemID, err)
@@ -3671,6 +3768,9 @@ func (s *Store) UpsertActivity(
 			return fmt.Errorf("allocate sequence: %w", seqErr)
 		}
 		if err := s.recordSteerInteraction(ctx, q, db, conversationID, activity, now); err != nil {
+			return err
+		}
+		if err := s.recordUsageBrowserTool(ctx, db, conversationID, activity, now); err != nil {
 			return err
 		}
 		return q.InsertConversationActivity(ctx, gen.InsertConversationActivityParams{
@@ -4242,6 +4342,14 @@ func (s *Store) ApplyProviderTitle(
 
 	var applied bool
 	err = s.inTx(ctx, "apply provider title", func(q *gen.Queries) error {
+		if conversation.AppliedTitle == title {
+			if row, getErr := q.GetSession(ctx, session); getErr == nil && row.DisplayName == title {
+				// Re-announcing the unchanged title (for example on provider resume)
+				// must not bump sessions.updated_at and mark a read chat unread.
+				applied = true
+				return nil
+			}
+		}
 		rows, updateErr := q.ApplyConversationTitleToSession(ctx,
 			gen.ApplyConversationTitleToSessionParams{
 				DisplayName: title,
@@ -5224,6 +5332,12 @@ func turnToDomain(row gen.ConversationTurn) domain.ConversationTurn {
 	}
 	if row.RetryOfTurnID.Valid {
 		turn.RetryOfTurnID = row.RetryOfTurnID.String
+	}
+	if row.ReleasedAfterSequence.Valid {
+		turn.ReleasedAfterSequence = row.ReleasedAfterSequence.Int64
+	}
+	if row.ReleasedRank.Valid {
+		turn.ReleasedRank = row.ReleasedRank.Int64
 	}
 	if row.StartedAt.Valid {
 		started := row.StartedAt.Time

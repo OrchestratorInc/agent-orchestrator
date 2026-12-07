@@ -11,6 +11,7 @@
     "ios": "expo run:ios",
     "typecheck": "tsgo --noEmit",
     "build": "npm run typecheck",
+    "update:production": "eas env:exec production 'node scripts/check-production-telemetry.cjs' && eas update --channel production --environment production",
     "postinstall": "patch-package",
     "test": "vitest run"
   },
