@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CloudCpCustomModelConnection } from "../lib/cloud-cp";
-import { customConnectionCatalog, endpointReadyHarnesses, usableHarnessConnection } from "./useCloudCustomModels";
+import { customConnectionCatalog, customModelSuggestions, endpointReadyHarnesses, usableHarnessConnection } from "./useCloudCustomModels";
 
 const connection = (overrides: Partial<CloudCpCustomModelConnection> = {}): CloudCpCustomModelConnection => ({
 	id: "c-1", name: "claude-code", baseUrl: "https://api.moonshot.ai/anthropic", protocol: "anthropic", authStyle: "auto", hasApiKey: true,
@@ -27,16 +27,20 @@ describe("custom model sessions", () => {
 		expect(endpointReadyHarnesses(undefined).size).toBe(0);
 	});
 
-	it("lists an endpoint's models with its default first choice", () => {
+	it("offers the model IDs the user added with its default first choice, never the endpoint's listed ones", () => {
 		const listed = connection({
 			listStatus: "ok", defaultModelId: "MiniMax-M3-fast",
-			models: [{ id: "MiniMax-M3", displayName: "MiniMax M3", check: "unchecked" }, { id: "MiniMax-M3-fast", displayName: "", check: "unchecked" }],
-			manualModels: [],
+			models: [{ id: "MiniMax-M3", displayName: "MiniMax M3", check: "unchecked" }, { id: "MiniMax-Embed", displayName: "", check: "unchecked" }],
+			manualModels: [{ id: "MiniMax-M3", displayName: "MiniMax M3", check: "ok" }, { id: "MiniMax-M3-fast", displayName: "", check: "unchecked" }],
 		});
 		expect(customConnectionCatalog(listed).models).toEqual([
 			{ id: "MiniMax-M3", displayName: "MiniMax M3", default: false },
 			{ id: "MiniMax-M3-fast", displayName: "MiniMax-M3-fast", default: true },
 		]);
+		// The listed models only suggest IDs: one not added yet is a suggestion.
+		expect(customModelSuggestions(listed).map((model) => model.id)).toEqual(["MiniMax-Embed"]);
+		// An endpoint that lists models but has none added offers no session.
+		expect(usableHarnessConnection([{ ...listed, manualModels: [] }], "claude-code")).toBeUndefined();
 		// Without a default, the first model is the list's.
 		expect(customConnectionCatalog(connection()).models).toEqual([{ id: "kimi-k3", displayName: "kimi-k3", default: true }]);
 	});

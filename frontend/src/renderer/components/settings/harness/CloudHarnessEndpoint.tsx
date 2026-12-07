@@ -1,7 +1,7 @@
 import { CircleCheck, CircleX, LoaderCircle, RefreshCw } from "@/components/app-icons";
 import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { cleanCustomModelId, customConnectionModels, useCloudHarnessEndpoint } from "../../../hooks/useCloudCustomModels";
+import { cleanCustomModelId, customConnectionModels, customModelSuggestions, useCloudHarnessEndpoint } from "../../../hooks/useCloudCustomModels";
 import type { CloudCpCustomModelConnection } from "../../../lib/cloud-cp";
 import { agentModelDisplayLabel } from "../../../lib/agent-model-choices";
 import type { AgentId } from "../../../lib/agent-options";
@@ -56,9 +56,11 @@ export function CloudEndpointSavedRow({ agentId, orgId, disabled, onEdit }: { ag
 }
 
 /** The Models tab's part for a cloud harness with a custom base URL, laid out
- * like the local Models tab with an endpoint saved: the endpoint's models,
- * its default, and for an endpoint that lists none, the IDs added by hand.
- * Each added ID is checked with one short request, so a typo shows at once. */
+ * like the local Models tab with an endpoint saved: the model IDs the user
+ * added, which are the ones sessions offer, and their default. The endpoint's
+ * own list, when it has one, is suggested as an ID is typed. Each added ID is
+ * checked with one short request (for Codex, on the Responses API it needs),
+ * so a typo, or an endpoint Codex cannot use, shows at once. */
 export function CloudEndpointModels({ agentId, orgId, fallback }: {
 	agentId: AgentId;
 	orgId: string;
@@ -86,6 +88,8 @@ function EndpointModels({ agentId, connection, custom }: {
 	const [draft, setDraft] = useState("");
 	const models = customConnectionModels(connection);
 	const manualIds = connection.manualModels.map((model) => model.id);
+	const suggestions = customModelSuggestions(connection);
+	const suggestionsId = useId();
 	const blocked = connection.listStatus === "blocked";
 	const unlisted = !blocked && connection.listStatus !== "pending" && connection.models.length === 0;
 	const statusText: Partial<Record<CloudCpCustomModelConnection["listStatus"], string>> = {
@@ -145,7 +149,9 @@ function EndpointModels({ agentId, connection, custom }: {
 		{problem ? <p role={connection.listStatus === "pending" ? "status" : "alert"} className={cn("text-xs leading-4", connection.listStatus === "pending" ? "text-settings-muted" : "text-error")} data-list-status={connection.listStatus}>
 			{connection.listError && connection.listStatus !== "pending" ? `${problem}: ${connection.listError}` : problem}
 		</p> : null}
-		{unlisted ? <p className="text-xs leading-4 text-settings-muted">{t("settings.harness.models.endpointUnlisted")}</p> : null}
+		{unlisted ? <p className="text-xs leading-4 text-settings-muted">{t("settings.harness.models.endpointUnlisted")}</p>
+			: suggestions.length && !blocked ? <p className="text-xs leading-4 text-settings-muted" data-endpoint-suggestions="">{t("settings.cloudCustomModels.suggestionsHint")}</p>
+			: null}
 		{error ? <p role="alert" className="text-xs leading-4 text-error">{error}</p> : null}
 		{models.length ? <ul className={cn(HARNESS_CARD_CLASS, "settings-thin-scrollbar max-h-80 overflow-y-auto overscroll-contain")} aria-label={t("settings.harness.endpoint.method")}>
 			{models.map((model) => {
@@ -171,27 +177,30 @@ function EndpointModels({ agentId, connection, custom }: {
 						{pending === model.id ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
 						{t("settings.harness.models.makeDefault")}
 					</Button>}
-					{model.manual && !isDefault ? <Button type="button" size="xs" variant="destructive-ghost" className="shrink-0"
+					{isDefault ? null : <Button type="button" size="xs" variant="destructive-ghost" className="shrink-0"
 						aria-label={t("settings.harness.models.removeModelFor", { model: label })}
 						disabled={Boolean(pending)} onClick={() => void removeModel(model.id)}>
 						{pending === `remove:${model.id}` ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
 						{t("settings.harness.models.removeModel")}
-					</Button> : null}
+					</Button>}
 				</li>;
 			})}
 		</ul> : null}
-		{unlisted ? <form className="flex shrink-0 flex-col gap-1.5" data-endpoint-model-entry=""
+		{blocked ? null : <form className="flex shrink-0 flex-col gap-1.5" data-endpoint-model-entry=""
 			onSubmit={(event) => { event.preventDefault(); void addModel(); }}>
 			<label htmlFor={addModelFieldId} className="block text-xs leading-4 text-settings-muted">{t("settings.harness.models.addModelLabel")}</label>
 			<div className="flex min-w-0 items-center gap-2">
 				<Input id={addModelFieldId} className={`${KEY_FIELD_CLASS} min-w-0 flex-1`} value={draft} disabled={Boolean(pending)}
-					autoComplete="off" spellCheck={false} maxLength={200}
+					autoComplete="off" spellCheck={false} maxLength={200} list={suggestions.length ? suggestionsId : undefined}
 					onChange={(event) => setDraft(cleanCustomModelId(event.target.value))} />
 				<Button type="submit" variant="secondary" disabled={!canAdd}>
 					{pending?.startsWith("add:") ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
 					{t("settings.harness.models.addModel")}
 				</Button>
 			</div>
-		</form> : null}
+			{suggestions.length ? <datalist id={suggestionsId} data-endpoint-suggestion-list="">
+				{suggestions.map((model) => <option key={model.id} value={model.id}>{model.displayName && model.displayName !== model.id ? model.displayName : undefined}</option>)}
+			</datalist> : null}
+		</form>}
 	</div>;
 }

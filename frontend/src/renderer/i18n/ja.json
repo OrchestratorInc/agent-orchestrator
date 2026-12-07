@@ -1796,6 +1796,7 @@
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "GitHub トークンを削除できませんでした。",
 	"settings.cloudAgents.signIn": "コーディングエージェントの認証情報を管理するには、Orchestrator Cloud にサインインしてください（左サイドバー）。",
 	"settings.cloudCustomModels.refresh": "モデルを再取得",
+	"settings.cloudCustomModels.suggestionsHint": "セッションで使うモデル ID を追加してください。入力中にエンドポイントのモデル一覧が候補として表示されます。",
 	"settings.cloudCustomModels.status.pending": "モデルを取得中…",
 	"settings.cloudCustomModels.status.authFailed": "キーが拒否されました",
 	"settings.cloudCustomModels.status.unreachable": "接続できません",

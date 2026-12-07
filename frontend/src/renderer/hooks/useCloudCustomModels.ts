@@ -30,11 +30,17 @@ export function cleanCustomModelId(value: string): string {
 	return value.replace(/[\s,]+/g, "");
 }
 
-/** The models a connection offers: the ones it listed, then the ones added by hand. */
+/** The models a connection offers: the IDs the user added. What the endpoint
+ * lists only suggests IDs to add (customModelSuggestions), since a listed
+ * model may be one the key cannot run, or not a chat model at all. */
 export function customConnectionModels(connection: CloudCpCustomModelConnection) {
-	const listed = connection.models.map((model) => ({ ...model, manual: false }));
-	const seen = new Set(listed.map((model) => model.id));
-	return [...listed, ...connection.manualModels.filter((model) => !seen.has(model.id)).map((model) => ({ ...model, manual: true }))];
+	return connection.manualModels;
+}
+
+/** The endpoint's listed models not added yet, suggested as an ID is typed. */
+export function customModelSuggestions(connection: CloudCpCustomModelConnection) {
+	const added = new Set(connection.manualModels.map((model) => model.id));
+	return connection.models.filter((model) => !added.has(model.id));
 }
 
 export function useCloudCustomModels(orgId: string | undefined, enabled = true) {

@@ -158,21 +158,24 @@ describe("CloudEndpointModels", () => {
 		expect(field).toHaveValue("");
 	});
 
-	it("checks a Codex endpoint's model on the Responses API, which Codex needs", async () => {
+	it("checks a model added for Codex on the Responses API at once, which Codex needs", async () => {
 		const codex = connection({
 			id: "c-2", name: "codex", baseUrl: "https://api.minimax.io", protocol: "openai", harnesses: ["opencode"],
-			listStatus: "ok", listError: undefined, defaultModelId: "MiniMax-M3",
+			listStatus: "ok", listError: undefined,
 			models: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "unchecked" }],
 		});
+		const added = { ...codex, defaultModelId: "MiniMax-M3", manualModels: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "unchecked" as const }] };
 		cloud.listCustomModelConnections.mockResolvedValue({ connections: [codex], harnessDefaults: [] });
+		cloud.updateCustomModelConnection.mockResolvedValue({ connection: added });
 		cloud.verifyCustomModel.mockResolvedValue({
-			connection: { ...codex, harnesses: ["opencode", "codex"], capabilities: { responses: true }, models: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "ok" }] },
+			connection: { ...added, harnesses: ["opencode", "codex"], capabilities: { responses: true }, manualModels: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "ok" }] },
 			result: { check: "ok" },
 		});
 		renderWith(<CloudEndpointModels agentId="codex" orgId="org-1" fallback={null} />);
-		await screen.findByText("MiniMax-M3");
-		await userEvent.click(within(modelRow("MiniMax-M3")).getByRole("button", { name: "Check" }));
+		await userEvent.type(await screen.findByLabelText("Add a model ID"), "MiniMax-M3{Enter}");
+		await waitFor(() => expect(cloud.updateCustomModelConnection).toHaveBeenCalledWith("org-1", "c-2", { manualModels: [{ id: "MiniMax-M3" }], defaultModelId: "MiniMax-M3" }));
 		await waitFor(() => expect(cloud.verifyCustomModel).toHaveBeenCalledWith("org-1", "c-2", { modelId: "MiniMax-M3", probe: "responses" }));
+		await waitFor(() => expect(within(modelRow("MiniMax-M3")).getByText("Works")).toBeInTheDocument());
 	});
 
 	it("makes another model the default and removes an added ID, never the default", async () => {
@@ -191,15 +194,20 @@ describe("CloudEndpointModels", () => {
 		await waitFor(() => expect(cloud.updateCustomModelConnection).toHaveBeenCalledWith("org-1", "c-1", { manualModels: [{ id: "kimi-k3" }] }));
 	});
 
-	it("lists a listing endpoint's models with no add field", async () => {
+	it("suggests a listing endpoint's models in the add field instead of offering them all", async () => {
 		cloud.listCustomModelConnections.mockResolvedValue({ connections: [connection({
 			listStatus: "ok", listError: undefined, defaultModelId: "MiniMax-M3",
-			models: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "unchecked" }, { id: "MiniMax-M3-fast", displayName: "MiniMax-M3-fast", check: "unchecked" }],
+			models: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "unchecked" }, { id: "MiniMax-M3-fast", displayName: "MiniMax M3 Fast", check: "unchecked" }],
+			manualModels: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "ok" }],
 		})], harnessDefaults: [] });
 		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
-		await screen.findByText("MiniMax-M3-fast");
+		const field = await screen.findByLabelText("Add a model ID");
+		expect(screen.getByText("Add the model IDs your sessions use. The endpoint's own model list is suggested as you type.")).toBeInTheDocument();
+		// Only the added ID is a model; the listed one not added yet is a suggestion.
 		expect(within(modelRow("MiniMax-M3")).getByText("Default")).toBeInTheDocument();
-		expect(screen.queryByLabelText("Add a model ID")).not.toBeInTheDocument();
+		expect(modelRow("MiniMax-M3-fast")).toBeNull();
+		const list = document.getElementById(field.getAttribute("list") ?? "");
+		expect([...(list?.querySelectorAll("option") ?? [])].map((option) => option.value)).toEqual(["MiniMax-M3-fast"]);
 		expect(screen.queryByText(/doesn't list its models/)).not.toBeInTheDocument();
 	});
 

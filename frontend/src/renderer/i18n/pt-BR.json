@@ -1824,6 +1824,7 @@
 	"settings.cloudAgents.savedGitHubToken.errorRemove": "Não foi possível remover o token do GitHub.",
 	"settings.cloudAgents.signIn": "Entre no Orchestrator Cloud (barra lateral esquerda) para gerenciar as credenciais de agentes de código.",
 	"settings.cloudCustomModels.refresh": "Listar modelos novamente",
+	"settings.cloudCustomModels.suggestionsHint": "Adicione os IDs de modelo que suas sessões usam. A lista de modelos do endpoint é sugerida enquanto você digita.",
 	"settings.cloudCustomModels.status.pending": "Listando modelos…",
 	"settings.cloudCustomModels.status.authFailed": "Chave recusada",
 	"settings.cloudCustomModels.status.unreachable": "Inacessível",
