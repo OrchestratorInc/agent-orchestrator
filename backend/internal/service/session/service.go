@@ -2232,7 +2232,7 @@ func SCMUnavailableMessage(err error) string {
 		return "The code host did not answer in time. Try again shortly."
 	}
 	cause := strings.TrimPrefix(err.Error(), ErrSCMUnavailable.Error())
-	if cause = strings.TrimLeft(cause, ": "); cause != "" {
+	if cause = capActionText(strings.TrimLeft(cause, ": ")); cause != "" {
 		return "Could not fetch the pull request from the code host: " + cause
 	}
 	return "Could not fetch the pull request from the code host."

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -477,5 +478,12 @@ func TestActionJoinsTheCallersRunningTurn(t *testing.T) {
 	}
 	if got := spawn(t, caller.With(context.Background(), "parent"), nil).TurnID; got != "" {
 		t.Fatalf("idle: turn = %q", got)
+	}
+}
+
+func TestSCMUnavailableMessageIsBoundedAndPrintable(t *testing.T) {
+	got := SCMUnavailableMessage(fmt.Errorf("%w: github scm: 502 \x1b[31mred\x1b[0m %s", ErrSCMUnavailable, strings.Repeat("x", 5000)))
+	if strings.ContainsRune(got, 0x1b) || len(got) > 1000 {
+		t.Fatalf("message = %q (len %d)", got, len(got))
 	}
 }
