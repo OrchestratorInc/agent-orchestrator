@@ -43,7 +43,8 @@ function partPaths(part: string): string[] {
 	for (const line of lines.slice(1)) {
 		if (line.startsWith("@@") || line.startsWith("Binary files ")) break;
 		const named = /^(?:--- a\/|\+\+\+ b\/|rename from |rename to |copy from |copy to )(.+)$/.exec(line);
-		if (named && !named[1].startsWith("\"")) paths.add(named[1]);
+		// git ends a ---/+++ path that has a space with a tab.
+		if (named && !named[1].startsWith("\"")) paths.add(named[1].replace(/\t$/, ""));
 	}
 	return [...paths];
 }

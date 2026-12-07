@@ -198,6 +198,10 @@ export function CloudWorkspaceReviewPane({
 			for (const path of batches[index] ?? []) shown.delete(path);
 			for (const group of query.data.groups) for (const path of group.includedPaths) shown.set(path, { patch: filePatch(group.patch, path), workspaceVersion: query.data.workspaceVersion });
 		});
+		// A file no longer requested (deferred now, or its Load diff reset by
+		// a new fingerprint) shows no kept diff, so its Load diff shows again.
+		const requestedPaths = new Set(batches.flat());
+		for (const path of shown.keys()) if (!requestedPaths.has(path)) shown.delete(path);
 		return new Map(shown);
 		// batches is derived from the same render as diffQueries, which changes whenever it does.
 		// eslint-disable-next-line react-hooks/exhaustive-deps

@@ -157,6 +157,22 @@ describe("CloudWorkspaceReviewPane", () => {
 			expect(screen.queryByTestId("diff:src/App.tsx")).not.toBeInTheDocument();
 		});
 
+		it("drops a kept diff for a file the next version no longer requests, so its Load diff shows", async () => {
+			const getWorkspaceReviewDiffs = vi.fn().mockResolvedValueOnce(answer("v1", "first")).mockResolvedValueOnce({ workspaceVersion: "v2", groups: [{ patch: part("src/App.tsx", "second"), truncated: false, includedPaths: ["src/App.tsx"], deferred: [], errors: [] }] });
+			const client = { getWorkspaceReviewDiffs } as unknown as CloudCpClient;
+			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			const { rerender } = render(pane(queryClient, client, twoFiles("v1")));
+			await screen.findByTestId("diff:src/util.ts");
+			// The agent grows util.ts past the size diffed by default.
+			const grown = twoFiles("v2");
+			const util = { ...grown.files[1], size: 600 * 1024, fileFingerprint: "fp:grown" };
+			rerender(pane(queryClient, client, { ...grown, files: [grown.files[0], util], sections: { ...grown.sections, unstaged: [grown.files[0], util] } }));
+			await waitFor(() => expect(getWorkspaceReviewDiffs).toHaveBeenLastCalledWith("org-1", "session-1", expect.objectContaining({ workspaceVersion: "v2", paths: ["src/App.tsx"] })));
+			await userEvent.click(await screen.findByRole("button", { name: "Expand src/util.ts" }));
+			expect(screen.queryByTestId("diff:src/util.ts")).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: "Load diff" })).toBeInTheDocument();
+		});
+
 		// A batch fenced by a version the agent has since changed answers 409
 		// stale, which is not retried: the summary is read again at once.
 		it("reads the summary again once when a batch is stale, and hides the error while it does", async () => {

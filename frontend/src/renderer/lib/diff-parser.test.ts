@@ -121,8 +121,8 @@ const renamed = [
 	"rename from old name.ts",
 	"rename to new name.ts",
 	"index 4444444..5555555 100644",
-	"--- a/old name.ts",
-	"+++ b/new name.ts",
+	"--- a/old name.ts\t",
+	"+++ b/new name.ts\t",
 	"@@ -1 +1 @@",
 	"-x",
 	"+y",
@@ -156,6 +156,7 @@ describe("splitPatchByFile", () => {
 		expect(parts.get("gone.ts")).toBe(deleted);
 		expect(parts.get("logo.png")).toBe(binary);
 		expect(parts.has("fake")).toBe(false);
+		expect(parts.has("old name.ts\t")).toBe(false);
 		// Together the parts are the batch, each once.
 		expect([...new Set(parts.values())].join("")).toBe(batch);
 	});
