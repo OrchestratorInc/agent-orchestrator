@@ -96,6 +96,9 @@ import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
 import { ChatFileIcon, FileChip } from "./ChatFileIcon";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
 import { ChatImage, ChatImageGallery, ChatImageLinkScope, isImageOnlyParagraph } from "./ChatImage";
+import { useChatWorkspaceVideoSrc } from "./chat-image-source";
+import { fileMediaKind, mediaCrossOrigin } from "../../lib/file-media";
+import { VideoPlayer } from "../VideoPlayer";
 import "./code-theme.css";
 import { MOTION_MS } from "@/lib/motion";
 
@@ -715,6 +718,34 @@ export function SessionLabelLink({ href, children, className, preview }: { href:
 	return <MarkdownLink href={href} className={className} preview={preview}>{children}</MarkdownLink>;
 }
 
+function MarkdownVideo({ src, alt }: { src: string; alt?: string }) {
+	const resolved = useChatWorkspaceVideoSrc(src);
+	const insideLink = useContext(InsideMarkdownLink);
+	const [failedSrc, setFailedSrc] = useState<string | null>(null);
+	if (!resolved || resolved === failedSrc) {
+		return <span className="text-muted-foreground">{alt || src}</span>;
+	}
+	return (
+		<span
+			className="my-2 block w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-surface/60 p-2"
+			onClick={insideLink ? (event) => {
+				event.preventDefault();
+				event.stopPropagation();
+			} : undefined}
+		>
+			<VideoPlayer
+				autoPlay={false}
+				crossOrigin={mediaCrossOrigin(resolved)}
+				label={alt || src}
+				onError={() => setFailedSrc(resolved)}
+				src={resolved}
+				className="h-auto [&:fullscreen]:h-full [&:fullscreen_video]:max-h-none"
+				videoClassName="max-h-[28rem] bg-black"
+			/>
+		</span>
+	);
+}
+
 function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	const safeOrigin = useContext(SafeOriginContent);
 	const inert = useContext(InertImages);
@@ -722,6 +753,9 @@ function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
 	const { remoteHost } = useContext(OpenChatLink);
 	if (remoteHost && typeof src === "string" && isHostLocalWebLink(src)) {
 		return <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>{alt || src}</span>;
+	}
+	if (typeof src === "string" && fileMediaKind(src.replace(/[?#].*$/, "")) === "video") {
+		return <MarkdownVideo src={src} alt={alt} />;
 	}
 	return <ChatImage src={src} alt={alt} />;
 }
