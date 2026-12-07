@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardStickyView, useKeyboardState } from "react-native-keyboard-controller";
 import type { BrowserCommand } from "../browserTransport";
@@ -33,6 +33,19 @@ export function PageKeyboardFallback({ send, onClose }: PageKeyboardFallbackProp
 	const styles = useThemedStyles(makeStyles);
 	const input = useRef<TextInput>(null);
 	const keyboardShown = useKeyboardState((state) => state.isVisible);
+	// Android's back hides the keyboard but leaves the input focused, so no blur
+	// comes: the keyboard going away is the close. Unmounted then, the next tap
+	// on Keyboard mounts it afresh, and autoFocus opens the keyboard again.
+	const wasShown = useRef(false);
+	const latestClose = useRef(onClose);
+	latestClose.current = onClose;
+	useEffect(() => {
+		if (keyboardShown) wasShown.current = true;
+		else if (wasShown.current) {
+			wasShown.current = false;
+			latestClose.current();
+		}
+	}, [keyboardShown]);
 	const press = (key: "Enter" | "Backspace" | "ArrowLeft" | "ArrowRight") => {
 		send({ type: "input", payload: { kind: "key", phase: "down", key, code: key } });
 		send({ type: "input", payload: { kind: "key", phase: "up", key, code: key } });

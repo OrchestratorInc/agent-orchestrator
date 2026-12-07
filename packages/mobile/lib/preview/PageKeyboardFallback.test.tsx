@@ -4,6 +4,7 @@ import type { BrowserCommand } from "../browserTransport";
 
 const platform = vi.hoisted(() => ({ OS: "ios" as "ios" | "android" }));
 const handle = vi.hoisted(() => ({ blur: vi.fn() }));
+const keyboard = vi.hoisted(() => ({ visible: true }));
 
 vi.mock("react-native", async () => {
 	const React = await import("react");
@@ -18,7 +19,7 @@ vi.mock("react-native-keyboard-controller", async () => {
 	const React = await import("react");
 	return {
 		KeyboardStickyView: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("KeyboardStickyView", props, children),
-		useKeyboardState: (select: (state: { isVisible: boolean }) => unknown) => select({ isVisible: true }),
+		useKeyboardState: (select: (state: { isVisible: boolean }) => unknown) => select({ isVisible: keyboard.visible }),
 	};
 });
 vi.mock("../ThemeProvider", () => {
@@ -50,6 +51,7 @@ beforeEach(() => {
 	sent = [];
 	closed = 0;
 	platform.OS = "ios";
+	keyboard.visible = true;
 	handle.blur.mockClear();
 });
 afterEach(() => {
@@ -144,6 +146,20 @@ describe("PageKeyboardFallback", () => {
 			expect(value.length).toBeLessThanOrEqual(TEXT_CHUNK);
 			expect(/^[\uDC00-\uDFFF]/.test(value)).toBe(false);
 		}
+	});
+
+	// Review of #10082: Android's back hides the keyboard but leaves the input
+	// focused, so no blur came, and the Keyboard button stayed dead.
+	it("says it's closed when the keyboard is hidden without a blur", () => {
+		keyboard.visible = false;
+		render();
+		expect(closed).toBe(0);
+		keyboard.visible = true;
+		act(() => screen!.update(<PageKeyboardFallback send={(command) => sent.push(command)} onClose={() => { closed++; }} />));
+		expect(closed).toBe(0);
+		keyboard.visible = false;
+		act(() => screen!.update(<PageKeyboardFallback send={(command) => sent.push(command)} onClose={() => { closed++; }} />));
+		expect(closed).toBe(1);
 	});
 
 	it("puts the keyboard away with Done, and says so when it goes", () => {
