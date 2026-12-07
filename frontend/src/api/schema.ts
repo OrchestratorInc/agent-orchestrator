@@ -6270,6 +6270,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/task": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read whether a Chat session's task and the workers it gave work to are done */
+        get: operations["getTaskStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/workspace/branches": {
         parameters: {
             query?: never;
@@ -9670,6 +9687,28 @@ export interface components {
             /** @enum {string} */
             method?: "browser" | "console" | "sso" | "setup_token" | "device_code" | "api_key" | "access_token" | "cloud_project";
             secret?: string;
+        };
+        ControllersTaskStatusResponse: {
+            failureCode?: string;
+            /** @enum {string} */
+            phase?: "provisioning" | "queued" | "awaiting_turn" | "turn_missing";
+            reason: string;
+            reply: string;
+            sessionId: string;
+            /** @enum {string} */
+            status: "queued" | "starting" | "running" | "needs_input" | "failed" | "done";
+            turnId?: string;
+            /** @description Sessions whose session events can change this reading. */
+            watch: string[];
+            workers: components["schemas"]["ControllersTaskWorkerResponse"][];
+        };
+        ControllersTaskWorkerResponse: {
+            /** @description The worker waits on an approval or a question. */
+            asks?: boolean;
+            reason: string;
+            sessionId: string;
+            /** @enum {string} */
+            status: "queued" | "starting" | "running" | "needs_input" | "failed" | "done";
         };
         ControllersUsageCloudHour: {
             /** Format: int64 */
@@ -37472,6 +37511,50 @@ export interface operations {
             };
             /** @description Not Implemented */
             501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    getTaskStatus: {
+        parameters: {
+            query?: {
+                /** @description A turn id, first, or latest (default): the newest turn that is not only worker reports. */
+                turn?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Session identifier, e.g. project-1. */
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ControllersTaskStatusResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

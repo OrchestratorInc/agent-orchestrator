@@ -2223,6 +2223,12 @@ func shellTerminalOperations() []operation {
 			resps:      []respUnit{{http.StatusOK, controllers.ListBackgroundTasksResponse{}}},
 		},
 		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/task", id: "getTaskStatus", tag: "conversations",
+			summary:    "Read whether a Chat session's task and the workers it gave work to are done",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.TaskStatusQuery{}},
+			resps:      []respUnit{{http.StatusOK, controllers.TaskStatusResponse{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}},
+		},
+		{
 			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/background-tasks", id: "getBackgroundTasks", tag: "conversations",
 			summary:    "Inspect native background work without waking the session",
 			pathParams: []any{controllers.SessionIDParam{}},

@@ -1080,6 +1080,11 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		return taskObservation{result: failedTask(id.String(), sessions, err.Error(), "").withCause(err), readFailed: true, transient: isTransientReadErr(err)}
 	}
 	defer func() { obs.result.sess = &sess }()
+	if _, terminalTask := id.terminalSince(); sess.Mode != "tui" && !terminalTask && !c.onCloud() {
+		if read, ok := c.readTaskStatus(ctx, id, sess); ok {
+			return read
+		}
+	}
 	var conv *taskConversation
 	// An archived session's history is still read: a turn that finished
 	// before the session was archived (normal cleanup after merge) stays done.
@@ -1141,11 +1146,8 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 		Reason:     eval.reason,
 		Fix:        eval.fix,
 	}
-	switch eval.failureCode {
-	case "auth_required":
-		res.Fix = c.signInFix(ctx, sess.Harness)
-	case "provider_key_missing":
-		res.Fix = fmt.Sprintf("set up the API key that %s needs in the Orchestrator app's Agent Harnesses settings, then retry", sess.Harness)
+	if fix := c.failureFix(ctx, eval.failureCode, sess.Harness); fix != "" {
+		res.Fix = fix
 	}
 	if res.Status == taskStatusNeedsInput && res.Fix == "" {
 		res.Fix = answerInSessionFix(id.session, id.String())
@@ -1156,6 +1158,71 @@ func (c *commandContext) observeTask(ctx context.Context, id taskID) (obs taskOb
 	}
 	res.phase = eval.phase
 	return taskObservation{result: res, harness: sess.Harness, turnID: eval.turnID, phase: eval.phase, ownFix: eval.fix != ""}
+}
+
+func (c *commandContext) failureFix(ctx context.Context, code, harness string) string {
+	switch code {
+	case "auth_required":
+		return c.signInFix(ctx, harness)
+	case "provider_key_missing":
+		return fmt.Sprintf("set up the API key that %s needs in the Orchestrator app's Agent Harnesses settings, then retry", harness)
+	}
+	return ""
+}
+
+// readTaskStatus reads a Chat task from the daemon's task status. ok is false
+// when the daemon has no such route (one older than this CLI) or the session
+// is a terminal one, and the caller reads the conversation instead, as it does
+// on AO Cloud.
+func (c *commandContext) readTaskStatus(ctx context.Context, id taskID, sess taskSession) (taskObservation, bool) {
+	turn := cmp.Or(id.turn, "first")
+	if id.latest {
+		turn = "latest"
+	}
+	var st struct {
+		Status      string `json:"status"`
+		TurnID      string `json:"turnId"`
+		Phase       string `json:"phase"`
+		Reason      string `json:"reason"`
+		FailureCode string `json:"failureCode"`
+		Workers     []struct {
+			SessionID string `json:"sessionId"`
+			Asks      bool   `json:"asks"`
+		} `json:"workers"`
+	}
+	err := c.getJSON(ctx, "sessions/"+url.PathEscape(id.session)+"/task?turn="+url.QueryEscape(turn), &st)
+	var apiErr apiResponseError
+	if errors.As(err, &apiErr) && (apiErr.StatusCode == http.StatusNotFound || apiErr.ErrorBody.Code == "SESSION_MODE_MISMATCH") {
+		return taskObservation{}, false
+	}
+	sessions := []string{id.session}
+	if err != nil {
+		return taskObservation{
+			result:     failedTask(id.String(), sessions, fmt.Sprintf("read task status of %s: %s", id.session, err.Error()), "").withCause(err),
+			harness:    sess.Harness,
+			readFailed: true,
+			transient:  isTransientReadErr(err),
+		}, true
+	}
+	var asks []string
+	for _, w := range st.Workers {
+		sessions = append(sessions, w.SessionID)
+		if w.Asks {
+			asks = append(asks, w.SessionID)
+		}
+	}
+	res := taskResult{Status: st.Status, TaskID: id.String(), SessionIDs: sessions, Reason: st.Reason, Fix: c.failureFix(ctx, st.FailureCode, sess.Harness), phase: st.Phase}
+	if res.Status == taskStatusNeedsInput {
+		switch len(asks) {
+		case 0:
+			res.Fix = answerInSessionFix(id.session, id.String())
+		case 1:
+			res.Fix = answerInSessionFix(asks[0], id.String())
+		default:
+			res.Fix = answerInSessionsFix(asks, id.String())
+		}
+	}
+	return taskObservation{result: res, harness: sess.Harness, turnID: st.TurnID, phase: st.Phase}, true
 }
 
 // waitingWorkersResult describes the workers that need a person: those with

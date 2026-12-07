@@ -95,27 +95,32 @@ before the brief is typed into it. If the brief still lands in its terminal
 unsubmitted, the command exits `4` with the task id: open that session, submit
 the brief, then follow it with `ao task wait`. Do not start the task again.
 
-For a task sent to a Chat orchestrator, the status covers the workers the
-orchestrator started for the task, not just its own turn:
+For a task sent to a Chat orchestrator, the daemon works the status out and
+it covers everything the task set going, not just the orchestrator's turn:
 
-- `needs_input` if any of those workers needs the user;
-- `running` while the orchestrator or any worker is still working (the reason
-  names the busy workers);
-- `failed` if a worker failed after the orchestrator finished its turn;
-- `done` only when the orchestrator's turn and every worker have finished.
+- the workers the turn started, and workers it sent work to (`ao send` or
+  `session_send` from the orchestrator while that turn ran);
+- the reports those workers file, and the orchestrator turn that answers them;
+  more workers that answer starts belong to the task too;
+- background tasks of the orchestrator or of those workers.
 
-Each worker is read at the turn it is running now (otherwise its latest), so
-follow-up work the orchestrator sends it (such as review findings) keeps the
-task `running`, and an approval pending on the running turn reads
-`needs_input` even when a follow-up is queued behind it. A worker that cannot
-be read keeps the task `running` rather than letting it read `done`. If the
+It reads:
+
+- `needs_input` if the orchestrator or any of those workers needs the user;
+- `running` while any of them is still working, a report has not reached the
+  orchestrator yet, or the orchestrator is still answering one (the reason
+  says which);
+- `failed` if a worker of the current attempt failed, or a report could not be
+  delivered, once the orchestrator's turns have ended;
+- `done` only when all of that has finished.
+
+A worker that a later, unrelated orchestrator turn sends work to leaves the
+task at that point, so its later work does not hold the task open. If the
 orchestrator's turn was retried, only the current attempt's workers can fail
-the task. Workers that already existed before the task are not tracked: nothing
-records which of them the orchestrator messaged for it.
-
-A terminal (TUI) worker is read from its recorded turns the same way. One whose
-agent records no turns never reads `done`, so the task stays `running`; check
-that worker with `ao session get <id>`.
+the task. A terminal (TUI) worker counts as finished once it has worked since
+the task gave it work and is back at its prompt. Tasks started before this
+version have no record of their workers, so only the orchestrator's turn
+counts for them.
 
 ## Reading the result
 
@@ -142,8 +147,8 @@ that worker with `ao session get <id>`.
   task without a turn id, or that delivery could not be confirmed, the task may
   still run, so check the session (`ao session history <id>`) before starting it
   again.
-- `sessionIds` lists the session that runs the task and any workers the
-  orchestrator started for it; their state is part of `status`.
+- `sessionIds` lists the session that runs the task and the workers the
+  task gave work to; their state is part of `status`.
 - A task that finished stays `done` after its session or a worker is archived
   (normal cleanup after a merge). Only a session archived before its turn
   finished makes the task `failed`.

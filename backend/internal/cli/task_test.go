@@ -2654,8 +2654,8 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 	if !strings.HasSuffix(out, want) {
 		t.Fatalf("stdout = %q, want suffix %q", out, want)
 	}
-	if n := strings.Count(strings.Join(d.requests, "\n"), "GET /api/v1/sessions/repo-1"); n != 1 {
-		t.Fatalf("session read %d times, want 1", n)
+	if n := slices.Index(d.requests, "GET /api/v1/sessions/repo-1"); n < 0 || slices.Index(d.requests[n+1:], "GET /api/v1/sessions/repo-1") >= 0 {
+		t.Fatalf("session reads = %v, want one", d.requests)
 	}
 
 	reads := 0
@@ -2715,5 +2715,47 @@ func TestTaskStartPrintsWhatItPicked(t *testing.T) {
 		if got := []string{"agent: " + agent.String(), "model: " + model.String(), "effort: " + effort.String()}; !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: picks = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestTaskStatusReadsTheDaemonTaskStatus(t *testing.T) {
+	orch := `{"session":{"id":"repo-orchestrator","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`
+	for _, tc := range []struct {
+		name, body string
+		exit       int
+		status     string
+		fix        string
+	}{
+		{"done", `{"status":"done","turnId":"t1","reason":"the orchestrator and its 1 worker(s) finished","workers":[{"sessionId":"repo-3","status":"done"}]}`, 0, "done", ""},
+		{"a worker asks", `{"status":"needs_input","turnId":"t1","reason":"worker repo-3 is waiting for your answer or approval","workers":[{"sessionId":"repo-3","status":"needs_input","asks":true}]}`, 3, "needs_input", "answer the pending request in session repo-3"},
+		{"signed out", `{"status":"failed","turnId":"t1","reason":"Not logged in (auth_required)","failureCode":"auth_required"}`, 1, "failed", "claude auth login"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newTaskDaemon(t)
+			d.set("GET /api/v1/sessions/repo-orchestrator", 200, orch)
+			d.set("GET /api/v1/sessions/repo-orchestrator/task", 200, tc.body)
+			out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-orchestrator:t1", "--json")
+			if got := ExitCode(err); got != tc.exit {
+				t.Fatalf("exit = %d (%v), want %d", got, err, tc.exit)
+			}
+			res := decodeTaskResult(t, out)
+			if res["status"] != tc.status || !strings.Contains(res["fix"].(string), tc.fix) {
+				t.Fatalf("result = %v", res)
+			}
+			if !slices.Contains(d.queries(), "turn=t1") || d.saw("GET /api/v1/sessions/repo-orchestrator/conversation") {
+				t.Fatalf("queries = %q, requests = %v", d.queries(), d.requests)
+			}
+		})
+	}
+}
+
+func TestTaskStatusOfATerminalSessionReadsItsActivity(t *testing.T) {
+	d := newTaskDaemon(t)
+	d.set("GET /api/v1/sessions/repo-1", 200, `{"session":{"id":"repo-1","harness":"claude-code","mode":"chat","provisionState":"ready","activity":{"state":"idle"}}}`)
+	d.set("GET /api/v1/sessions/repo-1/task", 409, `{"error":"conflict","code":"SESSION_MODE_MISMATCH","message":"task status needs a Chat session"}`)
+	d.set("GET /api/v1/sessions/repo-1/conversation", 200, `{"turns":[{"id":"t1","state":"completed"}]}`)
+	out, _, err := executeCLI(t, fakeClockDeps(), "task", "status", "repo-1", "--json")
+	if err != nil || decodeTaskResult(t, out)["status"] != "done" || !d.saw("GET /api/v1/sessions/repo-1/conversation") {
+		t.Fatalf("err = %v, out = %s, requests = %v", err, out, d.requests)
 	}
 }

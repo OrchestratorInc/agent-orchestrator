@@ -170,6 +170,9 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 	timeout := min(max(intArg(args, "timeoutSec", defaultWaitSeconds), 1), maxWaitSeconds)
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 	defer cancel()
+	if stringArg(args, "until") == "done" {
+		return waitTasksDone(ctx, s, ids)
+	}
 
 	recheck := waitPollInterval
 	wake := cdc.OpenSessionWakes(ctx, ids, func(ctx context.Context) (io.ReadCloser, error) {
@@ -261,6 +264,93 @@ func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, 
 				wake, recheck = nil, waitPollInterval
 			}
 		case <-time.After(next):
+		}
+	}
+}
+
+type taskStatusReply struct {
+	Status      string           `json:"status"`
+	TurnID      string           `json:"turnId"`
+	Phase       string           `json:"phase"`
+	Reason      string           `json:"reason"`
+	FailureCode string           `json:"failureCode"`
+	Reply       string           `json:"reply"`
+	Workers     []map[string]any `json:"workers"`
+	Watch       []string         `json:"watch"`
+}
+
+func waitTasksDone(ctx context.Context, s *server, ids []string) (any, error) {
+	open := func(ctx context.Context) (io.ReadCloser, error) { return s.daemon.Stream(ctx, "events?after=latest") }
+	var (
+		wake        <-chan struct{}
+		watched     []string
+		streamDown  bool
+		stopStream  = func() {}
+		last        []map[string]any
+		replyBudget = min(maxTurnTextChars, sessionReadBudget/len(ids))
+	)
+	for {
+		round := make([]map[string]any, 0, len(ids))
+		settled, watch := true, slices.Clone(ids)
+		for _, id := range ids {
+			var st taskStatusReply
+			err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, "/task"), nil, &st)
+			if ctx.Err() != nil {
+				break
+			}
+			if err != nil {
+				round = append(round, map[string]any{"id": id, "error": err.Error()})
+				var status daemonStatusError
+				if !errors.As(err, &status) || status.status >= 500 {
+					settled = false
+				}
+				continue
+			}
+			round = append(round, map[string]any{
+				"id": id, "taskStatus": st.Status, "turnId": st.TurnID, "phase": st.Phase, "reason": st.Reason,
+				"failureCode": st.FailureCode, "reply": clip(st.Reply, replyBudget), "workers": st.Workers,
+			})
+			if st.Status != "done" && st.Status != "failed" && st.Status != "needs_input" {
+				settled = false
+			}
+			for _, w := range st.Watch {
+				if !slices.Contains(watch, w) {
+					watch = append(watch, w)
+				}
+			}
+		}
+		if len(round) == len(ids) {
+			last = round
+		}
+		if ctx.Err() != nil {
+			if last == nil {
+				last = round
+			}
+			return map[string]any{"timedOut": true, "sessions": last}, nil
+		}
+		if settled {
+			return map[string]any{"timedOut": false, "sessions": last}, nil
+		}
+		if !streamDown && (wake == nil || slices.ContainsFunc(watch, func(id string) bool { return !slices.Contains(watched, id) })) {
+			stopStream()
+			streamCtx, stop := context.WithCancel(ctx)
+			defer stop()
+			stopStream = stop
+			wake, watched = cdc.OpenSessionWakes(streamCtx, watch, open), watch
+			streamDown = wake == nil
+		}
+		recheck := waitPollInterval
+		if wake != nil {
+			recheck = waitStreamFallback
+		}
+		select {
+		case <-ctx.Done():
+			return map[string]any{"timedOut": true, "sessions": last}, nil
+		case _, ok := <-wake:
+			if !ok {
+				wake, streamDown = nil, true
+			}
+		case <-time.After(recheck):
 		}
 	}
 }

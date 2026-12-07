@@ -415,3 +415,20 @@ func capActionText(value string) string {
 func itoa(value int64) string {
 	return strconv.FormatInt(value, 10)
 }
+
+type taskAssignmentWriter interface {
+	RecordTaskAssignment(ctx context.Context, parent, worker domain.SessionID, at time.Time) error
+}
+
+func (s *Service) recordAssignment(ctx context.Context, parent, worker domain.SessionID, at time.Time) {
+	if s == nil || parent == "" || worker == "" {
+		return
+	}
+	writer, ok := s.store.(taskAssignmentWriter)
+	if !ok {
+		return
+	}
+	if err := writer.RecordTaskAssignment(context.WithoutCancel(ctx), parent, worker, at); err != nil && s.logger != nil {
+		s.logger.Warn("task assignment: write failed", "parent", parent, "worker", worker, "err", err)
+	}
+}

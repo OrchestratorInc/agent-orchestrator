@@ -142,6 +142,7 @@ type ReportRecord struct {
 	AcknowledgedAt     time.Time
 	LastError          string
 	DeliveryBatchID    string
+	DeliveredTurnID    string
 }
 
 // ErrInvalidReport reports an invalid report or delivery transition input.
