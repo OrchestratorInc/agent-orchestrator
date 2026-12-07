@@ -360,7 +360,6 @@ export function SessionCardView({
 			data-kanban-column={statusPresentation ? undefined : column.column}
 			data-testid="session-status"
 		>
-			{/* The span spins, not the SVG, so the spin runs on the compositor. */}
 			{/* The card's lane, as the lane header and the sidebar row show it:
 			    only a working agent's card spins. */}
 			<KanbanColumnGlyph

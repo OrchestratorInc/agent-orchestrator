@@ -30,7 +30,9 @@ describe("KanbanColumnGlyph", () => {
 	it("spins only Working's glyph", () => {
 		for (const lane of LANES) {
 			const { container, unmount } = render(<KanbanColumnGlyph column={lane} />);
-			expect(glyphOf(container).querySelector("svg")!.classList.contains("animate-spin")).toBe(lane === "building");
+			// The span spins, not the SVG, so the spin runs on the compositor.
+			expect(glyphOf(container).querySelector("span.animate-spin") !== null).toBe(lane === "building");
+			expect(glyphOf(container).querySelector("svg")!.classList.contains("animate-spin")).toBe(false);
 			unmount();
 		}
 	});

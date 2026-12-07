@@ -760,7 +760,7 @@ describe("SessionsBoard", () => {
 		expect(working).toHaveAttribute("data-kanban-column", "building");
 		expect(working).toHaveClass("text-status-working");
 		expect(working.style.getPropertyValue("--session-status-tone")).toBe("");
-		expect(working.querySelector('[aria-hidden="true"]')).toHaveClass("animate-spin");
+		expect(working.querySelector('[data-kanban-glyph="building"] .animate-spin')).not.toBeNull();
 	});
 
 	// A multi-PR session aggregates `status` from its worst open PR while
