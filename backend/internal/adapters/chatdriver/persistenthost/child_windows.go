@@ -9,15 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-
-	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 func configureProviderProcess(cmd *exec.Cmd) {
@@ -101,17 +97,13 @@ func resumeProviderProcess(pid int) error {
 	return err
 }
 
-func killProviderProcess(ctx context.Context, cmd *exec.Cmd) error {
+func killProviderProcess(_ context.Context, cmd *exec.Cmd) error {
 	if cmd.Process == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	kill := aoprocess.CommandContext(ctx, "taskkill", "/PID", strconv.Itoa(cmd.Process.Pid), "/T", "/F")
-	if err := kill.Run(); err != nil {
-		return cmd.Process.Kill()
-	}
-	return nil
+	// Use the original process handle: Wait may already have released it,
+	// and the PID can be reused. The Job Object owns descendant cleanup.
+	return cmd.Process.Kill()
 }
 
 // terminateProviderProcess has no graceful equivalent on Windows; the stop
