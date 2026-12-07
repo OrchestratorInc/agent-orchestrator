@@ -220,3 +220,25 @@ func TestExecuteNotConnected(t *testing.T) {
 		t.Fatalf("err = %#v", ce)
 	}
 }
+
+func TestRowsFromSupersededConnectionIgnored(t *testing.T) {
+	dir := t.TempDir()
+	l := New(dir, nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
+	pro.hello(t, KindBrowser)
+	waitServing(t, l, KindBrowser, "MacBook Pro")
+
+	stale, other := net.Pipe()
+	defer stale.Close()
+	defer other.Close()
+	l.setRows(stale, nil)
+
+	if mac, on := l.Serving(KindBrowser); !on || mac != "MacBook Pro" {
+		t.Fatalf("Serving = %q %v, want MacBook Pro kept", mac, on)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "lend.json")); err != nil {
+		t.Fatalf("lend.json: %v, want kept", err)
+	}
+}

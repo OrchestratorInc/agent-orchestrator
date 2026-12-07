@@ -169,7 +169,7 @@ type Broker struct {
 	verifyPeer        func(net.Conn) error
 	exclusive         bool
 	pongAt            time.Time
-	onRows            func([]string)
+	onRows            func(net.Conn, []string)
 
 	liveness livenessConfig
 }
@@ -217,20 +217,20 @@ func (b *Broker) SetPeerVerifier(verify func(net.Conn) error) {
 	b.mu.Unlock()
 }
 
-// OnRows is called with the rows a lending runtime reports in its hello and
-// in every later rows message. Call before ServeConn.
-func (b *Broker) OnRows(fn func(rows []string)) {
+// OnRows is called with the connection and the rows a lending runtime reports
+// in its hello and in every later rows message. Call before ServeConn.
+func (b *Broker) OnRows(fn func(conn net.Conn, rows []string)) {
 	b.mu.Lock()
 	b.onRows = fn
 	b.mu.Unlock()
 }
 
-func (b *Broker) reportRows(rows []string) {
+func (b *Broker) reportRows(conn net.Conn, rows []string) {
 	b.mu.Lock()
 	fn := b.onRows
 	b.mu.Unlock()
 	if fn != nil {
-		fn(rows)
+		fn(conn, rows)
 	}
 }
 
@@ -415,7 +415,7 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 		_ = old.Close()
 	}
 	failPending(pending, ErrUnavailable)
-	b.reportRows(hello.Rows)
+	b.reportRows(conn, hello.Rows)
 	b.log.Info("browser runtime connected", "transport", b.transport, "client", hello.Client, "clientVersion", hello.ClientVersion)
 
 	if hello.Version >= ProtocolVersion {
@@ -441,7 +441,7 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 			continue
 		}
 		if msg.Type == "rows" {
-			b.reportRows(msg.Rows)
+			b.reportRows(conn, msg.Rows)
 			continue
 		}
 		if msg.Type != "result" || msg.RequestID == "" {

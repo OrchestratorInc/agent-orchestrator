@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -47,6 +48,7 @@ type Lender struct {
 	mu      sync.Mutex
 	record  Record
 	current *websocket.Conn
+	conn    net.Conn
 	curMac  Record
 }
 
@@ -96,23 +98,27 @@ func (l *Lender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	ctx := context.WithoutCancel(r.Context())
+	conn := websocket.NetConn(ctx, ws, websocket.MessageBinary)
 	l.mu.Lock()
-	l.current, l.curMac = ws, Record{MacHostID: macID, MacName: macName}
+	l.current, l.conn, l.curMac = ws, conn, Record{MacHostID: macID, MacName: macName}
 	l.mu.Unlock()
 
-	ctx := context.WithoutCancel(r.Context())
-	l.broker.ServeConn(ctx, websocket.NetConn(ctx, ws, websocket.MessageBinary))
+	l.broker.ServeConn(ctx, conn)
 
 	l.mu.Lock()
 	if l.current == ws {
-		l.current, l.curMac = nil, Record{}
+		l.current, l.conn, l.curMac = nil, nil, Record{}
 	}
 	l.mu.Unlock()
 }
 
-func (l *Lender) setRows(rows []string) {
+func (l *Lender) setRows(conn net.Conn, rows []string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if conn != l.conn {
+		return
+	}
 	if len(rows) == 0 {
 		l.record = Record{}
 		if err := os.Remove(l.path); err != nil && !errors.Is(err, os.ErrNotExist) {

@@ -17,7 +17,7 @@ type rowsRecorder struct {
 	seen [][]string
 }
 
-func (r *rowsRecorder) record(rows []string) {
+func (r *rowsRecorder) record(_ net.Conn, rows []string) {
 	r.mu.Lock()
 	r.seen = append(r.seen, rows)
 	r.mu.Unlock()
