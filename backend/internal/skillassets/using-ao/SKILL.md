@@ -63,6 +63,9 @@ trigger: "Using the `ao` CLI, setting up Orchestrator for a user, importing exis
   link `ao://sessions/{project-id}/{session-id}`. Read
   [commands/session.md](commands/session.md) for identity, encoding, and safety
   rules before constructing one.
+- To point the user at a place in the app (a Settings page, Artifacts, Automations,
+  a project's board or settings, or one section of a page), link it, for example
+  `ao://settings/mobile`. Read [commands/links.md](commands/links.md) for every link.
 - When the user asks to bring a repository's Conductor settings (scripts, environment variables, prompt) into Orchestrator, read [commands/conductor.md](commands/conductor.md) first.
 - `--agent` is an alias for `--harness` on `ao spawn`.
 - Every command accepts `-h / --help` for the full flag list.
