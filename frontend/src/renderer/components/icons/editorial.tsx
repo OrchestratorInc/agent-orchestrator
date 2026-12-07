@@ -33,6 +33,7 @@ export const editorialIcons = {
 	LogIn: () => (<><path d="M11.6 3.4H14.3C15.55 3.4 16.55 4.4 16.55 5.65V14.35C16.55 15.6 15.55 16.6 14.3 16.6H11.6" /><path d="M3.45 10H12.2" /><path d="M9.0 6.8L12.2 10L9.0 13.2" /></>),
 	LogOut: () => (<><path d="M8.4 3.4H5.7C4.45 3.4 3.45 4.4 3.45 5.65V14.35C3.45 15.6 4.45 16.6 5.7 16.6H8.4" /><path d="M8.2 10H16.55" /><path d="M13.35 6.8L16.55 10L13.35 13.2" /></>),
 	GitPullRequest: () => (<><circle cx="5.6" cy="5.2" r="1.85" /><circle cx="5.6" cy="14.8" r="1.85" /><circle cx="14.4" cy="14.8" r="1.85" /><path d="M5.6 7.05V12.95" /><path d="M14.4 12.95V7.8C14.4 6.35 13.25 5.2 11.8 5.2H10.2" /><path d="M11.9 3.45L10.05 5.2L11.9 6.95" /></>),
+	GitPullRequestDraft: () => (<><circle cx="5.6" cy="5.2" r="1.85" /><circle cx="5.6" cy="14.8" r="1.85" /><circle cx="14.4" cy="14.8" r="1.85" /><path d="M5.6 7.05V12.95" /><path d="M14.4 5.4H14.41" strokeWidth="2.0" /><path d="M14.4 9.6H14.41" strokeWidth="2.0" /></>),
 	GitMerge: () => (<><circle cx="5.6" cy="5.2" r="1.85" /><circle cx="5.6" cy="14.8" r="1.85" /><circle cx="14.4" cy="14.4" r="1.85" /><path d="M5.6 7.05V12.95" /><path d="M5.6 7.4C5.6 11.1 8.5 14.4 12.55 14.4" /></>),
 	LayoutDashboard: () => (<><rect x="3.0" y="3.2" width="5.8" height="7.6" rx="1.7" /><rect x="11.2" y="3.2" width="5.8" height="4.8" rx="1.7" /><rect x="3.0" y="13.0" width="5.8" height="3.8" rx="1.5" /><rect x="11.2" y="10.2" width="5.8" height="6.6" rx="1.7" /></>),
 	Code2: () => (<><path d="M6.7 6.8L3.4 10L6.7 13.2" /><path d="M13.3 6.8L16.6 10L13.3 13.2" /><path d="M11.1 5.1L8.9 14.9" /></>),
