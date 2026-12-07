@@ -170,7 +170,99 @@ function BotCreationEntry({ startRef }: { startRef: { current: () => Promise<voi
 	return null;
 }
 
+/**
+ * Thin shell kept mounted in the app root so ⌘K / ⌘P always work with zero
+ * idle subscriptions. The heavy palette (useShell, queries, command memos,
+ * Radix Dialog) only mounts while open or finishing its close transition.
+ */
 export const CommandPalette = memo(function CommandPalette() {
+	const enabled = useCommandPaletteEnabled();
+	const isOpen = useUiStore((s) => s.isCommandPaletteOpen);
+	const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
+	const [mounted, setMounted] = useState(isOpen);
+	const [keepMounted, setKeepMounted] = useState(false);
+	const [quickOpenNonce, setQuickOpenNonce] = useState(0);
+	const pendingQuickOpenRef = useRef(false);
+	const keepMountedRef = useRef(false);
+	keepMountedRef.current = keepMounted;
+	const dismissRef = useRef<(() => void) | null>(null);
+	const returnFocusRef = useRef<Element | null>(null);
+
+	useEffect(() => {
+		if (isOpen) {
+			if (!mounted) returnFocusRef.current = document.activeElement;
+			setMounted(true);
+			return;
+		}
+		if (!mounted || keepMounted) return;
+		const timer = window.setTimeout(() => {
+			if (!useUiStore.getState().isCommandPaletteOpen && !keepMountedRef.current) {
+				setMounted(false);
+			}
+		}, 300);
+		return () => window.clearTimeout(timer);
+	}, [isOpen, keepMounted, mounted]);
+
+	useAppShortcut(
+		"command-palette",
+		() => {
+			if (isOpen) {
+				dismissRef.current?.();
+				return;
+			}
+			if (isDialogOrMenuOpen()) return;
+			uiUsage.noteIntent("shortcut");
+			pendingQuickOpenRef.current = false;
+			returnFocusRef.current = document.activeElement;
+			setMounted(true);
+			setOpen(true);
+		},
+		enabled,
+	);
+
+	useAppShortcut(
+		"quick-open-file",
+		() => {
+			if (isOpen) {
+				dismissRef.current?.();
+				return;
+			}
+			if (isDialogOrMenuOpen()) return;
+			uiUsage.noteIntent("shortcut");
+			returnFocusRef.current = document.activeElement;
+			pendingQuickOpenRef.current = true;
+			setQuickOpenNonce((n) => n + 1);
+			setMounted(true);
+			setOpen(true);
+		},
+		enabled,
+	);
+
+	if (!enabled || !mounted) return null;
+	return (
+		<CommandPaletteBody
+			dismissRef={dismissRef}
+			onKeepMountedChange={setKeepMounted}
+			pendingQuickOpenRef={pendingQuickOpenRef}
+			quickOpenNonce={quickOpenNonce}
+			returnFocusRef={returnFocusRef}
+		/>
+	);
+});
+
+const CommandPaletteBody = memo(function CommandPaletteBody({
+	dismissRef,
+	onKeepMountedChange,
+	pendingQuickOpenRef,
+	quickOpenNonce,
+	returnFocusRef,
+}: {
+	dismissRef: { current: (() => void) | null };
+	onKeepMountedChange: (keep: boolean) => void;
+	pendingQuickOpenRef: { current: boolean };
+	quickOpenNonce: number;
+	returnFocusRef: { current: Element | null };
+}) {
 	const { i18n, t } = useTranslation();
 	const enabled = useCommandPaletteEnabled();
 	const navigate = useNavigate();
@@ -220,11 +312,9 @@ export const CommandPalette = memo(function CommandPalette() {
 	viewRef.current = view;
 	const closeResetTimerRef = useRef<number | null>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
-	// Where focus was when the palette opened, so closing hands it back.
-	const returnFocusRef = useRef<Element | null>(null);
 	useEffect(() => useUiStore.subscribe((state, previous) => {
 		if (state.isCommandPaletteOpen && !previous.isCommandPaletteOpen) returnFocusRef.current = document.activeElement;
-	}), []);
+	}), [returnFocusRef]);
 	// Every list view types into the search field: on open, after Back and
 	// after leaving New task. The dialog's focus trap would otherwise pick
 	// its first button.
@@ -427,7 +517,7 @@ export const CommandPalette = memo(function CommandPalette() {
 			const reviewStatesBySessionId: Record<string, PRReviewState[]> = {};
 			results.forEach((result, index) => {
 				const session = sessionsWithOpenPRs[index];
-				if (session && result.data && !result.isFetching && !result.isError) {
+				if (session && result.data && !result.isFetching && !result.isStale && !result.isError) {
 					reviewStatesBySessionId[session.id] = result.data.reviews ?? [];
 				}
 			});
@@ -1238,39 +1328,21 @@ export const CommandPalette = memo(function CommandPalette() {
 		[markCommandPick, runAction],
 	);
 
-	// ⌘K / ⌘⇧P and ⌘P arrive from the main process (it also yields plain Ctrl+K and
-	// Ctrl+P to a focused terminal on Windows/Linux), so they work from xterm and
-	// the Browser view alike.
-	useAppShortcut(
-		"command-palette",
-		() => {
-			if (isOpen) {
-				requestDismiss("close");
-				return;
-			}
-			if (isDialogOrMenuOpen()) return;
-			uiUsage.noteIntent("shortcut");
-			setOpen(true);
-		},
-		enabled,
-	);
-	// Quick open: the palette's file search for the session on screen. Pressed
-	// again while it is showing, it closes, like ⌘K.
-	useAppShortcut(
-		"quick-open-file",
-		() => {
-			if (isOpen) {
-				requestDismiss("close");
-				return;
-			}
-			if (isDialogOrMenuOpen()) return;
-			resetTransient();
-			setView(currentFileTarget ? { mode: "file-search", target: currentFileTarget, parent: "root" } : { mode: "root" });
-			uiUsage.noteIntent("shortcut");
-			setOpen(true);
-		},
-		enabled,
-	);
+	const hasChildModalOpen = createProjectFlowMounted || archiveTarget !== null || removeTarget !== null;
+	useEffect(() => {
+		onKeepMountedChange(hasChildModalOpen);
+		return () => onKeepMountedChange(false);
+	}, [hasChildModalOpen, onKeepMountedChange]);
+
+	dismissRef.current = () => requestDismiss("close");
+	useEffect(() => () => { dismissRef.current = null; }, [dismissRef]);
+
+	useEffect(() => {
+		if (!pendingQuickOpenRef.current) return;
+		pendingQuickOpenRef.current = false;
+		resetTransient();
+		setView(currentFileTarget ? { mode: "file-search", target: currentFileTarget, parent: "root" } : { mode: "root" });
+	}, [quickOpenNonce, pendingQuickOpenRef, currentFileTarget, resetTransient]);
 
 	// Digits belong to the palette's own list while it is open.
 	useEffect(() => {

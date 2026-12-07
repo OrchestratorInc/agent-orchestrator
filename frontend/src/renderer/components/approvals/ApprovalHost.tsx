@@ -121,13 +121,17 @@ function GlobalApprovalCardContent() {
 	// Self-hosted remote hosts gate their agent browsers the same way.
 	const remote = useRemotePendingApprovals({ live: true });
 	const routed = useRoutedSessionKey();
-	const workspaces = useWorkspaceQuery();
-	const navigateToSession = useNavigateToSession();
 	const elsewhere = [...(pending.data ?? []), ...remote].filter((request) => requestKey(request) !== routed);
 	const request = elsewhere[0];
+	if (!request) return null;
+	return <GlobalApprovalCardVisible request={request} more={elsewhere.length - 1} />;
+}
+
+function GlobalApprovalCardVisible({ request, more }: { request: PendingApproval; more: number }) {
+	const workspaces = useWorkspaceQuery();
+	const navigateToSession = useNavigateToSession();
 	const { decide, busy, error } = useDecide(request);
 	const placement = useCornerPlacement();
-	if (!request) return null;
 	let projectId: string | undefined;
 	let title: string | undefined;
 	let provider: AgentAvatarProps["provider"] | undefined;
@@ -151,7 +155,7 @@ function GlobalApprovalCardContent() {
 				sessionLabel={title || request.sessionId}
 				provider={provider}
 				onOpenSession={() => navigateToSession(projectId, request.sessionId, request.hostId)}
-				more={elsewhere.length - 1}
+				more={more}
 			/>
 		</div>
 	);

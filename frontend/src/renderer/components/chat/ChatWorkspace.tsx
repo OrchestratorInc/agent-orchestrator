@@ -220,6 +220,7 @@ import { HumanMessageEditor } from "./HumanMessageEditor";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
+import { isShellSweeping, onShellSweepEnd } from "../../lib/shell-sweep";
 import { ChatImageSourceProvider } from "./chat-image-source";
 import type { AgentSwitchProps } from "./AgentSwitchPicker";
 import type { ComposerPromptSuggestion } from "./ComposerEditor";
@@ -2374,6 +2375,46 @@ function ChatWorkspaceContent({
 	const composerCenteredTopRef = useRef<number | null>(null);
 	const composerFlipDyRef = useRef<number | null>(null);
 	const composerSessionRef = useRef(uiSessionId);
+
+	// Mirror whether an in-flow notice sits above the composer stack onto the
+	// placement ancestor so CSS avoids `[data-composer-placement="dock"]:has(...)`
+	// invalidations across the chat container on every streaming chunk.
+	useLayoutEffect(() => {
+		const box = composerBoxRef.current;
+		const column = box?.parentElement;
+		const placement = box?.closest<HTMLElement>("[data-composer-placement]");
+		if (!box || !column || !placement) return;
+		const sync = () => {
+			let inFlow = false;
+			for (let node = box.previousElementSibling; node; node = node.previousElementSibling) {
+				if (!node.hasAttribute("data-chat-composer-box")) {
+					inFlow = true;
+					break;
+				}
+			}
+			if (!inFlow) {
+				const stack = box.querySelector<HTMLElement>(":scope > [data-chat-composer-stack]");
+				if (stack) {
+					for (let node = stack.previousElementSibling; node; node = node.previousElementSibling) {
+						if (!node.hasAttribute("data-chat-composer-stack") && !node.classList.contains("chat-welcome-leaving")) {
+							inFlow = true;
+							break;
+						}
+					}
+				}
+			}
+			placement.toggleAttribute("data-composer-in-flow-notice", inFlow);
+		};
+		sync();
+		if (typeof MutationObserver === "undefined") return () => placement.removeAttribute("data-composer-in-flow-notice");
+		const obs = new MutationObserver(sync);
+		obs.observe(column, { childList: true });
+		obs.observe(box, { childList: true });
+		return () => {
+			obs.disconnect();
+			placement.removeAttribute("data-composer-in-flow-notice");
+		};
+	}, [conversationEmpty, uiSessionId]);
 
 	useLayoutEffect(() => {
 		const dock = composerDockRef.current;
@@ -4599,12 +4640,24 @@ export function Timeline({
 		setCrowded(crowdsText());
 		const node = scroller.current;
 		if (!minimapEnabled || !node || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
+		let cancelSweepEnd: (() => void) | undefined;
+		const syncCrowded = () => {
 			const crowded = crowdsText();
 			if (crowded !== minimapCrowdedRef.current) setCrowded(crowded);
+		};
+		const observer = new ResizeObserver(() => {
+			if (isShellSweeping()) {
+				cancelSweepEnd?.();
+				cancelSweepEnd = onShellSweepEnd(syncCrowded);
+				return;
+			}
+			syncCrowded();
 		});
 		observer.observe(node);
-		return () => observer.disconnect();
+		return () => {
+			cancelSweepEnd?.();
+			observer.disconnect();
+		};
 	}, [minimapEnabled, minimapSide]);
 	// The chat works these out once, for its login band too. A page find jumped to
 	// brings turns of its own, and a side chat passes none: then they are worked out here.
@@ -6064,7 +6117,8 @@ export function Timeline({
 		hiddenAway.current = false;
 		syncScrollLayout();
 		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(() => {
+		let cancelSweepEnd: (() => void) | undefined;
+		const runResize = () => {
 			const node = scroller.current;
 			if (node && notRendered(node)) {
 				hiddenAway.current = true;
@@ -6081,10 +6135,21 @@ export function Timeline({
 			captureViewportResize(virtualizer);
 			onContentResize.current();
 			loadOlderToFill();
+		};
+		const observer = new ResizeObserver(() => {
+			if (isShellSweeping()) {
+				cancelSweepEnd?.();
+				cancelSweepEnd = onShellSweepEnd(runResize);
+				return;
+			}
+			runResize();
 		});
 		if (scroller.current) observer.observe(scroller.current);
 		if (scrollContent.current) observer.observe(scrollContent.current, { box: "border-box" });
-		return () => observer.disconnect();
+		return () => {
+			cancelSweepEnd?.();
+			observer.disconnect();
+		};
 	}, [groups.length, captureViewportResize, virtualizer, loadOlderToFill]);
 
 	// Opening a mention lands on its message, before the first paint when the
@@ -6550,7 +6615,7 @@ export function Timeline({
 		<div
 			ref={findSurface}
 			data-chat-find-surface=""
-			className="relative flex min-h-0 flex-1 flex-col"
+			className="relative flex min-h-0 flex-1 flex-col [--edge-fade-end-size:var(--space-3)] [--edge-fade-surface:var(--color-bg-primary)]"
 			data-testid="chat-timeline"
 			// The timeline is a fixed-size flex item with its own scroll viewport.
 			// Isolating its layout and paint means Lexical selection/composer updates
@@ -6584,7 +6649,7 @@ export function Timeline({
 				}}
 				onKeyDown={onViewportKeyDown}
 				onPointerDown={onViewportPointerDown}
-				className="chat-scroll-viewport cursor-chat-timeline edge-fade [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
+				className="chat-scroll-viewport cursor-chat-timeline edge-fade edge-fade--surface [--edge-fade-end-size:var(--space-3)] min-h-0 min-w-0 flex-1 select-text overflow-x-hidden overflow-y-auto px-4 pt-5 pb-0"
 				role="log"
 				aria-live="polite"
 				aria-label="Conversation"
@@ -6785,6 +6850,8 @@ export function Timeline({
 					/>
 				</div>
 			</div>
+			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--start" />
+			<span aria-hidden="true" className="edge-fade-cap edge-fade-cap--end" />
 
 				<div
 					ref={scrollTrack}
@@ -9480,11 +9547,22 @@ function WelcomeStack({ heading, pageHeading, lead, showPrompts = true, promptsO
 			onRoom((leadBox?.offsetHeight ?? 0) + heading.offsetHeight + (Number.parseFloat(getComputedStyle(heading).marginBottom) || 0) + ghostHeight);
 		};
 		measure();
-		const observer = new ResizeObserver(measure);
+		let cancelSweepEnd: (() => void) | undefined;
+		const observer = new ResizeObserver(() => {
+			if (isShellSweeping()) {
+				cancelSweepEnd?.();
+				cancelSweepEnd = onShellSweepEnd(measure);
+				return;
+			}
+			measure();
+		});
 		observer.observe(heading);
 		if (ghost) observer.observe(ghost);
 		if (leadBox) observer.observe(leadBox);
-		return () => observer.disconnect();
+		return () => {
+			cancelSweepEnd?.();
+			observer.disconnect();
+		};
 	}, [hasLead, onRoom, showPrompts]);
 	const chips = (onClick?: (text: string) => void) => prompts.map(({ prompt, chip, icon: Icon }) => (
 		<li key={prompt}>

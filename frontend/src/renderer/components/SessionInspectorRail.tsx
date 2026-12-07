@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useReducedMotion } from "motion/react";
-import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useResizable } from "../hooks/useResizable";
 import { INSPECTOR_SEPARATOR_RESERVE_PX, INSPECTOR_SWEEP_END, INSPECTOR_SWEEP_START, inspectorMaxWidthPx } from "../lib/inspector-width";
 import { CLASSIC_INSPECTOR_SPRING, SHELL_SPRING, stepSpring, type SpringState } from "../lib/motion";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { isMacPlatform } from "../lib/platform";
+import { beginShellSweep } from "../lib/shell-sweep";
 import { cn } from "../lib/utils";
 import { useUiStore, type InspectorView } from "../stores/ui-store";
 import { RESIZE_LINE_WIDTH_PX, ResizeHandle } from "./ResizeHandle";
@@ -118,7 +118,6 @@ export function SessionInspectorRail({
 		return Number.isFinite(gap) && gap > 0 ? panel.getBoundingClientRect().left + gap / 2 : null;
 	}, []);
 	const railExpanded = isOpen;
-	useAncestorFlag(gapRef, ".session-split", "data-inspector-expanded", isOpen);
 	const minWidth = useCallback(() => {
 		const split = splitRef.current;
 		if (!split || split.clientWidth <= 0) return sizing.minWidth;
@@ -214,6 +213,7 @@ export function SessionInspectorRail({
 			content?.style.removeProperty("padding-right");
 			splitRef.current?.querySelector<HTMLElement>('[data-slot="quick-details-card"]')?.style.removeProperty("clip-path");
 			panel.style.removeProperty("clip-path");
+			panel.style.removeProperty("will-change");
 			if (sweeping) gap.dispatchEvent(new Event(INSPECTOR_SWEEP_END, { bubbles: true }));
 			return;
 		}
@@ -226,42 +226,59 @@ export function SessionInspectorRail({
 		const springs = springRef.current;
 		// Every retarget, so a long run of toggles keeps the page tracking.
 		gap.dispatchEvent(new Event(INSPECTOR_SWEEP_START, { bubbles: true }));
-		// Interface v2 draws the panel a split gap in from its left edge. The
-		// chat's column gives up exactly what the sweep reveals, so a clip at
-		// the swept edge would butt the panel against the chat and grow the gap
-		// in at the very end. Clipping one split gap further in keeps it there
-		// for the whole sweep; at rest the fill already starts there.
 		const splitGap = Number.parseFloat(getComputedStyle(panel).getPropertyValue("--split-panel-gap")) || 0;
 		const reserve = content
 			? Number.parseFloat(getComputedStyle(content).getPropertyValue("--quick-details-reserve")) || 0
 			: 0;
-		// The rail's fill can be translucent (window translucency), so a Quick
-		// Details card beneath it would show through. Clip the card at the rail's
-		// visible edge each frame: it shows only where the sweep has uncovered it.
-		// The rail's box holds still; the card can still be sliding, so it is read
-		// each frame, before this frame's writes.
 		const card = splitRef.current?.querySelector<HTMLElement>('[data-slot="quick-details-card"]');
 		const panelLeft = panel.getBoundingClientRect().left;
+		const endSweep = beginShellSweep();
+		panel.style.willChange = "clip-path";
+		let paddingSet = false;
+		let lastGapPx = -1;
+		let lastPaddingPx = -1;
+		let lastPanelClip = "";
+		let lastCardClip = "";
 		const paint = () => {
-			const cardRight = card?.getBoundingClientRect().right;
-			gap.style.width = `${springs.gap.x}px`;
+			// Skip the bounding-rect read when Quick Details is collapsed (the
+			// common case): reading it on every frame forced extra layout work.
+			const cardVisible = card && card.dataset.state !== "collapsed";
+			const cardRight = cardVisible ? card.getBoundingClientRect().right : undefined;
+			const gapPx = Math.round(springs.gap.x);
+			if (gapPx !== lastGapPx) {
+				gap.style.width = `${gapPx}px`;
+				lastGapPx = gapPx;
+			}
 			if (card && cardRight !== undefined) {
 				const railEdge = panelLeft + (full - springs.reveal.x) + splitGap;
 				const hidden = cardRight - railEdge;
-				if (hidden > 0) card.style.clipPath = `inset(0 ${hidden}px 0 0)`;
-				else card.style.removeProperty("clip-path");
+				const nextCardClip = hidden > 0 ? `inset(0 ${Math.round(hidden)}px 0 0)` : "";
+				if (nextCardClip !== lastCardClip) {
+					if (nextCardClip) card.style.clipPath = nextCardClip;
+					else card.style.removeProperty("clip-path");
+					lastCardClip = nextCardClip;
+				}
 			}
 			// Read each frame: Quick Details turned off mid-sweep gives its room
 			// back at once instead of holding it until the sweep lands.
 			if (content?.hasAttribute("data-quick-details-docked")) {
-				content.style.paddingRight = `${Math.max(0, reserve - springs.gap.x)}px`;
-			} else content?.style.removeProperty("padding-right");
+				const nextPad = Math.round(Math.max(0, reserve - gapPx));
+				if (nextPad !== lastPaddingPx) {
+					content.style.paddingRight = `${nextPad}px`;
+					lastPaddingPx = nextPad;
+				}
+				paddingSet = true;
+			} else if (paddingSet) {
+				content?.style.removeProperty("padding-right");
+				lastPaddingPx = -1;
+				paddingSet = false;
+			}
 			const covered = full - springs.reveal.x;
-			// Fully open, the clip sits 2px out for the resize line, like the class's.
-			// Barely swept, the open clip holds explicitly: cleared, a closing rail
-			// would fall back to the collapsed class's full clip and vanish for the
-			// first frames, flashing the Quick Details card beneath it.
-			panel.style.clipPath = covered > 0.5 ? `inset(0 0 0 ${covered + splitGap}px)` : `inset(0 0 0 -${RESIZE_LINE_WIDTH_PX}px)`;
+			const nextPanelClip = covered > 0.5 ? `inset(0 0 0 ${Math.round(covered + splitGap)}px)` : `inset(0 0 0 -${RESIZE_LINE_WIDTH_PX}px)`;
+			if (nextPanelClip !== lastPanelClip) {
+				panel.style.clipPath = nextPanelClip;
+				lastPanelClip = nextPanelClip;
+			}
 		};
 		paint();
 		let frame = 0;
@@ -274,13 +291,19 @@ export function SessionInspectorRail({
 			const revealLanded = stepSpring(springs.reveal, target, dt, spring);
 			paint();
 			if (gapLanded && revealLanded) {
+				panel.style.removeProperty("will-change");
+				endSweep();
 				endMotion(motionState);
 				return;
 			}
 			frame = window.requestAnimationFrame(tick);
 		};
 		frame = window.requestAnimationFrame(tick);
-		return () => window.cancelAnimationFrame(frame);
+		return () => {
+			window.cancelAnimationFrame(frame);
+			panel.style.removeProperty("will-change");
+			endSweep();
+		};
 	}, [animate, endMotion, gapWidth, isOpen, motionState, splitRef]);
 	// Settle a full-inspector close before paint once its sweep has landed (or
 	// when it is instant).
@@ -288,6 +311,31 @@ export function SessionInspectorRail({
 		if (isOpen || settledClosed || !onCloseAnimationComplete || animate) return;
 		onCloseAnimationComplete();
 	}, [animate, isOpen, onCloseAnimationComplete, settledClosed]);
+	// Publish rail state onto `.session-split` and `.center-panel-surface` so CSS
+	// can match plain attributes instead of ancestor `:has()` selectors that
+	// otherwise re-evaluate across the entire chat on every DOM insert.
+	const inspectorUnsettled = !settledClosed;
+	useLayoutEffect(() => {
+		const split = splitRef.current ?? gapRef.current?.closest(".session-split");
+		if (!split) return;
+		split.toggleAttribute("data-inspector-expanded", isOpen);
+		split.toggleAttribute("data-inspector-animating", motionMode === "animated");
+		split.toggleAttribute("data-inspector-unsettled", inspectorUnsettled);
+		const surface = split.closest(".center-panel-surface");
+		surface?.toggleAttribute("data-inspector-unsettled", inspectorUnsettled);
+	}, [inspectorUnsettled, isOpen, motionMode, splitRef]);
+	useLayoutEffect(() => {
+		const split = splitRef.current ?? gapRef.current?.closest(".session-split");
+		if (!split) return;
+		const surface = split.closest(".center-panel-surface");
+		return () => {
+			split.removeAttribute("data-inspector-expanded");
+			split.removeAttribute("data-inspector-animating");
+			split.removeAttribute("data-inspector-unsettled");
+			surface?.removeAttribute("data-inspector-unsettled");
+		};
+	}, [splitRef]);
+
 	// Settle the shared container itself once it is swept completely closed.
 	useLayoutEffect(() => {
 		if (railExpanded || railSettledClosed || animate) return;

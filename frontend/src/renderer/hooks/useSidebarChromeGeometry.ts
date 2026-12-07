@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, type RefCallback, type RefObject } from "react";
 import { isMacPlatform } from "../lib/platform";
+import { isShellSweeping } from "../lib/shell-sweep";
 
 /** `rail`: 0 open to 1 at the rail, set only for a sidebar that collapses to one. */
 export type SidebarChromeGeometry = { width: number; progress: number; rail?: number };
@@ -63,6 +64,10 @@ export function useSidebarChromeGeometry(ready: boolean, gapRef: RefObject<HTMLD
 			setSidebarChromeGeometry(rail ? { width, progress: 0, rail: railProgress() } : { width, progress: collapseProgress(width, expandedWidth) });
 		publish();
 		const observer = new ResizeObserver((entries) => {
+			// During an animated sidebar sweep, ui/sidebar.tsx publishes the exact
+			// gap width inside the animation rAF callback before layout, avoiding a
+			// second post-layout style/layout cycle on every frame.
+			if (isShellSweeping()) return;
 			for (const entry of entries) {
 				const size = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
 				if (entry.target === gap) width = size;
@@ -109,23 +114,42 @@ export function useSidebarChromeClearanceRef<T extends HTMLElement>(enabled = tr
 			cleanup.current = null;
 			if (!element || !enabled) return;
 			let railSet = false;
+			let lastWidth = "";
+			let lastProgress = "";
+			let lastRail = "";
 			const apply = (geometry: SidebarChromeGeometry | null) => {
 				if (geometry) {
-					element.style.setProperty(WIDTH_VAR, `${geometry.width}px`);
-					element.style.setProperty(PROGRESS_VAR, String(geometry.progress));
+					const nextWidth = `${geometry.width}px`;
+					if (nextWidth !== lastWidth) {
+						element.style.setProperty(WIDTH_VAR, nextWidth);
+						lastWidth = nextWidth;
+					}
+					const nextProgress = String(geometry.progress);
+					if (nextProgress !== lastProgress) {
+						element.style.setProperty(PROGRESS_VAR, nextProgress);
+						lastProgress = nextProgress;
+					}
 					// Only a rail sidebar (Interface v2) publishes this; otherwise it is
 					// never touched, so the per-frame writes stay as they were.
 					if (geometry.rail !== undefined) {
-						element.style.setProperty(RAIL_VAR, String(geometry.rail));
+						const nextRail = String(geometry.rail);
+						if (nextRail !== lastRail) {
+							element.style.setProperty(RAIL_VAR, nextRail);
+							lastRail = nextRail;
+						}
 						railSet = true;
 					} else if (railSet) {
 						element.style.removeProperty(RAIL_VAR);
+						lastRail = "";
 						railSet = false;
 					}
 				} else {
 					element.style.removeProperty(WIDTH_VAR);
 					element.style.removeProperty(PROGRESS_VAR);
 					if (railSet) element.style.removeProperty(RAIL_VAR);
+					lastWidth = "";
+					lastProgress = "";
+					lastRail = "";
 					railSet = false;
 				}
 			};

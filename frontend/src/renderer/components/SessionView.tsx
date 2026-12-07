@@ -82,6 +82,7 @@ import { CHAT_EVENTS_SAFETY_POLL_MS, CloudSessionChatSurface } from "./chat/Clou
 import { useCloudOpening } from "../lib/cloud-opening";
 import { ReviewerChatSurface } from "./chat/ReviewerChatSurface";
 import { CloudReviewerChatSurface } from "./chat/CloudReviewerChatSurface";
+import { isShellSweeping, onShellSweepEnd } from "../lib/shell-sweep";
 import { SessionInspectorRail, initialInspectorSize, inspectorSizing, sizingGeometryEqual, INSPECTOR_SPRING_MS, INSPECTOR_SPRING_EASING, type InspectorSizing } from "./SessionInspectorRail";
 import { SessionFileExplorer } from "./SessionFileExplorer";
 import { CloudSuggestionSessionBanner } from "./cloud-suggestions/CloudSuggestionSessionBanner";
@@ -92,6 +93,7 @@ import { FreeCloudUsedDock, useFreeCloudUsedSession } from "./FreeCloud";
 import { CloudSessionStartupLoader } from "./CloudSessionStartupLoader";
 import { DirtyFileCloseDialog } from "./DirtyFileCloseDialog";
 import { setUnsavedFileQuitGuard } from "../lib/unsaved-file-guard";
+import type { WorkspaceSession } from "../types/workspace";
 import type { ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
@@ -153,6 +155,7 @@ import {
 	toCloudWorkspaceSession,
 	useCloudSessionQuery,
 	useRemoteSessionProjectKind,
+	sameActivityIgnoringClock,
 	useWorkspaceQuery,
 	useWorkspaceSession,
 	workspaceQueryKeyForHost,
@@ -325,6 +328,7 @@ function SessionInspectorRailHost({
 	restoreMinWidth,
 	sizing,
 	splitRef,
+	splitWidthRef,
 	startTerminalLiveResize,
 	stopTerminalLiveResize,
 }: {
@@ -337,11 +341,15 @@ function SessionInspectorRailHost({
 	restoreMinWidth?: number;
 	sizing: InspectorSizing;
 	splitRef: RefObject<HTMLDivElement | null>;
+	splitWidthRef?: RefObject<number>;
 	startTerminalLiveResize: (labelMode: "compact" | "expanded", topbarLabelMode: "compact" | "expanded") => void;
 	stopTerminalLiveResize: () => void;
 }) {
 	const isOpen = useUiStore((state) => inspectorIsOpen(state.inspectorSessions, uiSessionId));
 	const [settledClosed, setSettledClosed] = useState(!isOpen);
+	// Clear settledClosed during render on open so SessionInspector un-hides in
+	// the same commit instead of triggering a second render inside useEffect.
+	if (isOpen && settledClosed) setSettledClosed(false);
 	const panelVisible = isOpen || !settledClosed;
 	const motionReadyRef = useRef<string | null>(null);
 	const handleCloseAnimationComplete = useCallback(() => {
@@ -356,7 +364,7 @@ function SessionInspectorRailHost({
 	}, [isOpen, uiSessionId, stopTerminalLiveResize, onRestoreSessionLayout]);
 	useEffect(() => {
 		if (motionReadyRef.current !== uiSessionId) return;
-		const groupWidth = splitRef.current?.clientWidth || window.innerWidth;
+		const groupWidth = (splitWidthRef?.current || splitRef.current?.clientWidth) || window.innerWidth;
 		if (isOpen) {
 			setSettledClosed(false);
 			const availableWidth = Math.max(0, groupWidth - INSPECTOR_SEPARATOR_RESERVE_PX);
@@ -394,6 +402,33 @@ function SessionInspectorRailHost({
 			<InspectorPanelVisibleContext.Provider value={panelVisible}>{children}</InspectorPanelVisibleContext.Provider>
 		</SessionInspectorRail>
 	);
+}
+
+/** Whether two session snapshots differ only in per-second activity timestamps. */
+function sameSessionIgnoringActivityClock(a: WorkspaceSession | undefined, b: WorkspaceSession | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	const keysA = Object.keys(a) as (keyof WorkspaceSession)[];
+	const keysB = Object.keys(b) as (keyof WorkspaceSession)[];
+	if (keysA.length !== keysB.length) return false;
+	for (const key of keysA) {
+		if (key === "updatedAt") continue;
+		if (key === "activity") {
+			if (!sameActivityIgnoringClock(a.activity, b.activity)) return false;
+			continue;
+		}
+		if (!Object.is(a[key], b[key])) return false;
+	}
+	return true;
+}
+
+/** Keeps the previous session identity while only activity timestamps tick. */
+function useStableSessionForChat(session: WorkspaceSession | undefined): WorkspaceSession | undefined {
+	const ref = useRef<WorkspaceSession | undefined>(session);
+	if (!sameSessionIgnoringActivityClock(ref.current, session)) {
+		ref.current = session;
+	}
+	return ref.current;
 }
 
 /** The top bar's Quick Details toggle: hidden while the full inspector is open, subscribed on its own like the inspector's. */
@@ -3183,22 +3218,48 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		setQuickDetailsArchiveOpen(false);
 	}, [uiSessionId]);
 
+	const splitWidthRef = useRef(0);
 	const [canDockQuickDetails, setCanDockQuickDetails] = useState(() =>
 		typeof window !== "undefined" ? window.innerWidth >= QUICK_DETAILS_DOCK_MIN_WIDTH_PX + 240 : true,
 	);
 	useEffect(() => {
 		const split = sessionSplitRef.current;
 		if (!split) return;
-		const update = () => {
-			const width = split.clientWidth;
-			if (width > 0) setCanDockQuickDetails(width >= QUICK_DETAILS_DOCK_MIN_WIDTH_PX);
+		const applyWidth = (width: number) => {
+			if (width > 0) {
+				splitWidthRef.current = width;
+				setCanDockQuickDetails(width >= QUICK_DETAILS_DOCK_MIN_WIDTH_PX);
+			}
 		};
+		const update = () => applyWidth(split.clientWidth);
 		update();
 		if (typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(update);
+		let cancelSweepEnd: (() => void) | undefined;
+		const observer = new ResizeObserver((entries) => {
+			if (isShellSweeping()) {
+				cancelSweepEnd?.();
+				cancelSweepEnd = onShellSweepEnd(update);
+				return;
+			}
+			const width = entries[0]?.contentRect.width ?? split.clientWidth;
+			applyWidth(width);
+		});
 		observer.observe(split);
-		return () => observer.disconnect();
+		return () => {
+			cancelSweepEnd?.();
+			observer.disconnect();
+		};
 	}, [hasInspector]);
+	// Signal `.center-panel-surface` that this session view clips its own rounded
+	// body below the topbar via GPU `border-radius` + `overflow: clip`, so CSS
+	// can skip the full-viewport 7-gradient `-webkit-mask`. Only while this view
+	// is actually visible (not covered by Settings or a starting chat).
+	useLayoutEffect(() => {
+		const surface = sessionSplitRef.current?.closest(".center-panel-surface");
+		if (!surface || !mainViewVisible) return;
+		surface.setAttribute("data-native-rounded-body", "");
+		return () => surface.removeAttribute("data-native-rounded-body");
+	}, [mainViewVisible]);
 	const modularSidebar = useModularSidebarEnabled();
 	// A new chat hands over to this view with Quick Details already on, and the
 	// card (in the rail, which waits for the session's record) would appear all at
@@ -3449,6 +3510,34 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 		sessionSplitRef.current?.removeAttribute("data-workspace-resizing");
 		browserEntryWidthFloorRef.current = null;
 	}, []);
+	const chatSession = useStableSessionForChat(session);
+	const handleOpenReviewerChat = useLatestCallback((target: { reviewId: string }) => selectReviewerChat(target.reviewId));
+	const chatInterfaceSwitch = useMemo(
+		() => ({ control: interfaceUi.switchControl, errorNotice: interfaceUi.switchErrorNotice }),
+		[interfaceUi.switchControl, interfaceUi.switchErrorNotice],
+	);
+	const handleOpenFileAnnotation = useLatestCallback(
+		(
+			reference: Parameters<NonNullable<Parameters<typeof SessionChatSurface>[0]["onOpenFileAnnotation"]>>[0],
+			resolution: Parameters<NonNullable<Parameters<typeof SessionChatSurface>[0]["onOpenFileAnnotation"]>>[1],
+		) => {
+			if (reference.sessionId !== sessionId || resolution.state === "unavailable") return;
+			const path = resolution.path ?? reference.path;
+			const source: NonNullable<FileOpenOptions["source"]> = reference.source.kind === "pull_request"
+				? { kind: "pull_request", number: reference.source.number!, url: reference.source.url ?? "", label: `PR #${reference.source.number}`, snapshot: reference.source.snapshot }
+				: reference.source.kind === "artifact"
+				? { kind: "artifact", rawUrl: `${hostId ? baseUrlForHost(hostId) : getApiBaseUrl()}/api/v1/sessions/${encodeURIComponent(sessionId)}/artifact-files/${path.split("/").map(encodeURIComponent).join("/")}?raw=true` }
+				: { kind: "workspace" };
+			openCenterFile(path, {
+				source,
+				previousPath: reference.previousPath,
+				commitSha: reference.commitSha,
+				scope: reference.scope as FileOpenOptions["scope"],
+				mode: isFileViewCapture(reference) ? "file" : "diff",
+				annotationRange: fileAnnotationRange(reference, resolution),
+			});
+		},
+	);
 	// A Cloud tab may arrive before the paginated workspace cache contains its
 	// row. Keep the session surface (and its switch control) mounted while the
 	// direct control-plane lookup is in flight; only show "not found" after
@@ -3524,6 +3613,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							className="relative z-chrome flex h-toolbar w-full shrink-0 overflow-hidden"
 							data-testid="session-topbar-host"
 						/>
+						<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden" data-slot="session-panel-body">
 						{/* Offers Orchestrator Cloud to a long local task on a low battery, and, in the
 						    terminal, to an orchestrator's worker plan (Chat draws that card in the chat). */}
 						{session && !session.cloud && !hostId ? <CloudSuggestionSessionBanner sessionId={session.id} terminal={session.mode !== "chat"} /> : null}
@@ -3614,7 +3704,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							    sessions' chats stay kept while a terminal session is shown; this session's own
 							    chat is dropped when it leaves Chat. */}
 							<KeepRecentAlive activeKey={uiSessionId} show={Boolean(showChatSurface && !session?.cloud)}>
-							{showChatSurface && !session?.cloud ? (
+							{showChatSurface && chatSession && !session?.cloud ? (
 								<SessionTopbarScope>
 								<SessionChatSurface
 									sideChatContainer={sideChatContainer}
@@ -3625,12 +3715,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									assetBaseUrl={remoteBase}
 									hostId={hostId}
 									showApprovals={chatShowsApprovals}
-									session={session}
+									session={chatSession}
 									reviewerTerminal={reviewerTerminal}
 									reviewerChat={reviewerChat}
 									reviewerChatSelected={Boolean(mainReviewerChatId)}
 									onOpenReviewerTerminal={selectReviewerTerminal}
-									onOpenReviewerChat={(target) => selectReviewerChat(target.reviewId)}
+									onOpenReviewerChat={handleOpenReviewerChat}
 									onSessionRenamed={refreshWorkspaces}
 									reviewerTarget={
 										routedTerminalTarget.kind === "reviewer" ? routedTerminalTarget : undefined
@@ -3662,7 +3752,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									agentResuming={quietResume}
 									newWorkDisabled={interfaceUi.newWorkDisabled}
 									onConversationWorkChange={interfaceUi.onConversationWorkChange}
-									interfaceSwitch={{ control: interfaceUi.switchControl, errorNotice: interfaceUi.switchErrorNotice }}
+									interfaceSwitch={chatInterfaceSwitch}
 									onOpenShell={addShellTerminal}
 									openingShell={openShellTerminal.isPending}
 									shellError={
@@ -3671,16 +3761,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									onOpenFiles={browserOnly ? undefined : handleOpenFiles}
 									onOpenFile={handleOpenFile}
 									onOpenArtifact={hasInspector ? handleOpenArtifact : undefined}
-         onOpenFileAnnotation={(reference,resolution)=>{
-          if(reference.sessionId!==sessionId || resolution.state==="unavailable")return;
-          const path=resolution.path??reference.path;
-          const source: NonNullable<FileOpenOptions["source"]> = reference.source.kind==="pull_request"
-           ? {kind:"pull_request",number:reference.source.number!,url:reference.source.url??"",label:`PR #${reference.source.number}`,snapshot:reference.source.snapshot}
-           : reference.source.kind==="artifact"
-           ? {kind:"artifact",rawUrl:`${(hostId?baseUrlForHost(hostId):getApiBaseUrl())}/api/v1/sessions/${encodeURIComponent(sessionId)}/artifact-files/${path.split("/").map(encodeURIComponent).join("/")}?raw=true`}
-           : {kind:"workspace"};
-          openCenterFile(path,{source,previousPath:reference.previousPath,commitSha:reference.commitSha,scope:reference.scope as FileOpenOptions["scope"],mode:isFileViewCapture(reference)?"file":"diff",annotationRange:fileAnnotationRange(reference,resolution)});
-         }}
+									onOpenFileAnnotation={handleOpenFileAnnotation}
 									onOpenLinkInBrowser={browserView.openLink}
 								/>
 								</SessionTopbarScope>
@@ -3893,6 +3974,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							{interfaceUi.notice}
 						</div>
 						</div>
+						</div>
 					</div>
 				</div>
 				{hasInspector ? (
@@ -3934,6 +4016,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						}
 						sizing={sizing}
 						splitRef={sessionSplitRef}
+						splitWidthRef={splitWidthRef}
 						startTerminalLiveResize={startTerminalLiveResize}
 						stopTerminalLiveResize={stopTerminalLiveResize}
 					>

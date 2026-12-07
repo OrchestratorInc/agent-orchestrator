@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, type RefCallback, type RefObject } from "react";
 import { notRendered } from "../lib/page-hidden";
+import { isShellSweeping, onShellSweepEnd } from "../lib/shell-sweep";
 
 /**
  * Scroll edge fades, shared by every scroll container that fades its content
@@ -73,7 +74,13 @@ export function observeEdgeFade(element: HTMLElement, axis: EdgeFadeAxis = "y"):
 		});
 	};
 	let frame: number | null = null;
+	let cancelSweepEnd: (() => void) | undefined;
 	const schedule = () => {
+		if (isShellSweeping()) {
+			cancelSweepEnd?.();
+			cancelSweepEnd = onShellSweepEnd(schedule);
+			return;
+		}
 		if (frame !== null) return;
 		frame = window.requestAnimationFrame(() => {
 			frame = null;
@@ -105,6 +112,7 @@ export function observeEdgeFade(element: HTMLElement, axis: EdgeFadeAxis = "y"):
 	sync();
 	schedule();
 	return () => {
+		cancelSweepEnd?.();
 		element.removeEventListener("scroll", sync);
 		resizeObserver?.disconnect();
 		mutationObserver?.disconnect();

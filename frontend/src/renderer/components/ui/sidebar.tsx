@@ -1,16 +1,20 @@
 "use client";
 
-import { useSidebarChromeGeometry } from "../../hooks/useSidebarChromeGeometry";
+import { hideActiveSessionPreview } from "../../hooks/useSessionPreviewHover";
+import { setSidebarChromeGeometry, useSidebarChromeGeometry } from "../../hooks/useSidebarChromeGeometry";
+import { SHELL_SPRING, stepSpring, type SpringState } from "../../lib/motion";
+import { SHELL_PANEL_SPRING } from "../../lib/motion-spring";
+import { isMacPlatform } from "../../lib/platform";
+import { beginShellSweep } from "../../lib/shell-sweep";
 
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { PanelLeftIcon } from "@/components/app-icons";
-import { motion, useReducedMotion } from "motion/react";
+import { useReducedMotion } from "motion/react";
 import { Slot } from "radix-ui";
 import { useTranslation } from "react-i18next";
 
 import { useIsMobile } from "@/hooks/use-mobile";
-import { shellPanelTransition } from "@/lib/motion-spring";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -141,7 +145,7 @@ function SidebarProvider({
 						...style,
 					} as React.CSSProperties
 				}
-				className={cn("group/sidebar-wrapper flex min-h-svh w-full has-data-[variant=inset]:bg-sidebar", className)}
+				className={cn("group/sidebar-wrapper flex min-h-svh w-full", className)}
 				{...props}
 			>
 				{children}
@@ -169,31 +173,185 @@ function Sidebar({
 	const { isMobile, state, openMobile, setOpenMobile, isReady } = useSidebar();
 	const gapRef = React.useRef<HTMLDivElement>(null);
 	const containerRef = React.useRef<HTMLDivElement>(null);
-	useSidebarChromeGeometry(!isMobile && side === "left" && collapsible !== "none", gapRef, containerRef, collapsible === "rail");
-	// A rail's clip rides the gap's spring in the same frame, so a toggle that
-	// reverses mid-flight turns both together; a CSS clip transition would
-	// replay its reversal in a fraction of its duration and snap ahead.
-	const followRailClip = React.useCallback((latest: { width?: string | number }) => {
-		const container = containerRef.current;
-		if (!container) return;
-		let width = Number.parseFloat(String(latest.width));
-		if (!Number.isFinite(width)) width = gapRef.current?.getBoundingClientRect().width ?? Number.NaN;
-		if (!Number.isFinite(width)) return;
-		const covered = container.offsetWidth - width;
-		if (covered > 0.5) container.style.clipPath = `inset(0 ${covered}px 0 0)`;
-		else container.style.removeProperty("clip-path");
-	}, []);
-	const releaseRailClip = React.useCallback(() => {
-		containerRef.current?.style.removeProperty("clip-path");
-	}, []);
+	const sidebarRootRef = React.useRef<HTMLDivElement>(null);
+	const setRootRef = React.useCallback((node: HTMLDivElement | null) => {
+		sidebarRootRef.current = node;
+		if (resizeScopeRef) resizeScopeRef.current = node;
+	}, [resizeScopeRef]);
+	const isRail = collapsible === "rail";
+	const chromeGeometryActive = !isMobile && side === "left" && collapsible !== "none";
+	useSidebarChromeGeometry(chromeGeometryActive, gapRef, containerRef, isRail);
+
 	const animatesToggle = isReady && !prefersReducedMotion;
-	// Only a spring needs the clip to follow the gap. An instant toggle reports
-	// the gap's old width, which pinned an open sidebar to the rail's clip, so
-	// it leaves the settled clip to styles.css and drops any inline one.
-	const followsRailClip = collapsible === "rail" && animatesToggle;
+	const isOffcanvasCollapsed = state === "collapsed" && collapsible === "offcanvas";
+	const isIconCollapsed = state === "collapsed" && collapsible === "icon";
+	// A rail keeps the container's full width and layout and clips it to the
+	// rail (styles.css), so nothing inside reflows or moves while it narrows.
+	const isRailCollapsed = state === "collapsed" && collapsible === "rail";
+
+	const gapTargetWidth =
+		isOffcanvasCollapsed
+			? "0px"
+			: isRailCollapsed
+				? "var(--sidebar-width-rail)"
+			: isIconCollapsed
+				? variant === "floating" || variant === "inset"
+					? "calc(var(--sidebar-width-icon) + 1rem)"
+					: "var(--sidebar-width-icon)"
+				: "var(--ao-sidebar-w, var(--sidebar-width))";
+	const gapStyle = React.useMemo(() => ({ width: gapTargetWidth }), [gapTargetWidth]);
+
+	// Drive desktop left/right sidebar toggles with one live-layout spring rAF
+	// loop so `<main>`, the sidebar's clip/transform, the macOS inset overlap,
+	// and header clearance move together frame-by-frame in lockstep with zero
+	// forced sync layout reads and zero post-layout ResizeObserver second passes.
+	const springRef = React.useRef<SpringState | null>(null);
+	const prevStateRef = React.useRef(state);
 	React.useLayoutEffect(() => {
-		if (!animatesToggle) releaseRailClip();
-	}, [animatesToggle, state, releaseRailClip]);
+		const prev = prevStateRef.current;
+		prevStateRef.current = state;
+		const gap = gapRef.current;
+		const container = containerRef.current;
+		const root = sidebarRootRef.current;
+		if (!gap || !container || !root || collapsible === "none" || isMobile) return;
+		const clearSweepStyles = () => {
+			container.style.removeProperty("clip-path");
+			container.style.removeProperty("transform");
+			container.style.removeProperty("will-change");
+			root.style.removeProperty("margin-right");
+			root.removeAttribute("data-sidebar-sweeping");
+		};
+		if (!animatesToggle || prev === state || collapsible === "icon") {
+			springRef.current = null;
+			clearSweepStyles();
+			gap.style.width = gapTargetWidth;
+			if (isOffcanvasCollapsed) {
+				container.style.transform = side === "left" ? "translate3d(-100%, 0, 0)" : "translate3d(100%, 0, 0)";
+			}
+			return;
+		}
+
+		// Dismiss any open row preview immediately so Floating UI's autoUpdate
+		// does not run getBoundingClientRect() on <html> every frame mid-collapse.
+		hideActiveSessionPreview();
+
+		const expandedWidth = container.getBoundingClientRect().width;
+		if (expandedWidth <= 0) {
+			springRef.current = null;
+			clearSweepStyles();
+			gap.style.width = gapTargetWidth;
+			return;
+		}
+		const isCollapsed = state === "collapsed";
+		const railWidth = isRail
+			? (Number.parseFloat(getComputedStyle(gap).getPropertyValue("--sidebar-width-rail")) || 48)
+			: 0;
+		const macWindowed = isMacPlatform() && !root.closest(".app-shell-root")?.classList.contains("native-fullscreen");
+		const macInset = macWindowed
+			? (Number.parseFloat(getComputedStyle(root).getPropertyValue("--size-center-panel-inset-mac")) || 8)
+			: 0;
+		const collapsedWidth = isRail ? railWidth : 0;
+		const span = Math.max(1, expandedWidth - collapsedWidth);
+		const target = isCollapsed ? collapsedWidth : expandedWidth;
+
+		if (!springRef.current) {
+			const start = isCollapsed ? expandedWidth : collapsedWidth;
+			springRef.current = { x: start, v: 0 };
+		}
+		const spring = springRef.current;
+		const springConfig = isRail ? SHELL_SPRING : SHELL_PANEL_SPRING;
+
+		root.setAttribute("data-sidebar-sweeping", "true");
+		const endSweep = beginShellSweep();
+		container.style.willChange = isRail ? "clip-path" : "transform";
+
+		let lastGapPx = -1;
+		let lastMarginPx = Number.NaN;
+		let lastClip = "";
+		let lastTx = Number.NaN;
+		const applyFrame = () => {
+			const width = Math.round(Math.max(collapsedWidth, Math.min(expandedWidth, spring.x)));
+			const openFrac = (width - collapsedWidth) / span;
+			if (width !== lastGapPx) {
+				gap.style.width = `${width}px`;
+				lastGapPx = width;
+			}
+			if (macInset > 0) {
+				const marginPx = Math.round(-macInset * openFrac);
+				if (marginPx !== lastMarginPx) {
+					root.style.marginRight = `${marginPx}px`;
+					lastMarginPx = marginPx;
+				}
+			}
+			if (isRail) {
+				const covered = Math.round(expandedWidth - width);
+				const nextClip = covered > 0 ? `inset(0 ${covered}px 0 0)` : "";
+				if (nextClip !== lastClip) {
+					if (nextClip) container.style.clipPath = nextClip;
+					else container.style.removeProperty("clip-path");
+					lastClip = nextClip;
+				}
+			} else {
+				const sign = side === "left" ? -1 : 1;
+				const tx = Math.round(sign * (1 - openFrac) * expandedWidth);
+				if (tx !== lastTx) {
+					container.style.transform = `translate3d(${tx}px, 0, 0)`;
+					lastTx = tx;
+				}
+			}
+			if (chromeGeometryActive && isMacPlatform()) {
+				const railProgress = isRail ? Math.round(Math.max(0, Math.min(1, 1 - openFrac)) * 1000) / 1000 : undefined;
+				setSidebarChromeGeometry(
+					isRail
+						? { width, progress: 0, rail: railProgress }
+						: { width, progress: Math.round(Math.max(0, Math.min(1, 1 - openFrac)) * 1000) / 1000 },
+				);
+			}
+		};
+		applyFrame();
+
+		let frame = 0;
+		let last: number | null = null;
+		let settled = false;
+		const finish = () => {
+			if (settled) return;
+			settled = true;
+			window.cancelAnimationFrame(frame);
+			window.clearTimeout(backstop);
+			springRef.current = null;
+			clearSweepStyles();
+			gap.style.width = gapTargetWidth;
+			if (isOffcanvasCollapsed) {
+				container.style.transform = side === "left" ? "translate3d(-100%, 0, 0)" : "translate3d(100%, 0, 0)";
+			}
+			if (chromeGeometryActive && isMacPlatform()) {
+				setSidebarChromeGeometry(
+					isRail
+						? { width: isCollapsed ? collapsedWidth : expandedWidth, progress: 0, rail: isCollapsed ? 1 : 0 }
+						: { width: isCollapsed ? 0 : expandedWidth, progress: isCollapsed ? 1 : 0 },
+				);
+			}
+			endSweep();
+		};
+		const backstop = window.setTimeout(finish, 800);
+		const tick = (now: number) => {
+			const dt = last === null ? 1 / 60 : (now - last) / 1000;
+			last = now;
+			const landed = stepSpring(spring, target, dt, springConfig);
+			applyFrame();
+			if (landed) {
+				finish();
+				return;
+			}
+			frame = window.requestAnimationFrame(tick);
+		};
+		frame = window.requestAnimationFrame(tick);
+		return () => {
+			window.cancelAnimationFrame(frame);
+			window.clearTimeout(backstop);
+			if (!settled) endSweep();
+		};
+	}, [animatesToggle, chromeGeometryActive, collapsible, gapTargetWidth, isMobile, isOffcanvasCollapsed, isRail, side, state]);
 
 	if (collapsible === "none") {
 		return (
@@ -232,34 +390,6 @@ function Sidebar({
 		);
 	}
 
-	const isOffcanvasCollapsed = state === "collapsed" && collapsible === "offcanvas";
-	const isIconCollapsed = state === "collapsed" && collapsible === "icon";
-	// A rail keeps the container's full width and layout and clips it to the
-	// rail (styles.css), so nothing inside reflows or moves while it narrows.
-	const isRailCollapsed = state === "collapsed" && collapsible === "rail";
-	const containerX = isOffcanvasCollapsed ? (side === "left" ? "-100%" : "100%") : "0%";
-	// Only Interface v2 collapses to a rail, so the rail takes v2's drawer ease.
-	const activeTransition: ReturnType<typeof shellPanelTransition> | { duration: number } = animatesToggle
-		? shellPanelTransition(collapsible === "rail")
-		: { duration: 0 };
-
-	// Target width for the gap placeholder. Animating the actual width lets the
-	// flex sibling <main> follow in real time instead of snapping separately.
-	const gapTargetWidth =
-		isOffcanvasCollapsed
-			? 0
-			: isRailCollapsed
-				? "var(--sidebar-width-rail)"
-			: isIconCollapsed
-				? variant === "floating" || variant === "inset"
-					? "calc(var(--sidebar-width-icon) + 1rem)"
-					: "var(--sidebar-width-icon)"
-				: "var(--ao-sidebar-w, var(--sidebar-width))";
-
-	// Several React HTML event types conflict with Motion's overloaded versions.
-	// Cast once so callers can keep passing through plain div props.
-	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	const motionSafeProps = props as any;
 	const childList = React.Children.toArray(children);
 	const rail = childList.filter((child) => React.isValidElement(child) && child.type === SidebarRail);
 	const rest = childList.filter((child) => !rail.includes(child));
@@ -268,32 +398,22 @@ function Sidebar({
 		<div
 			className="group peer hidden text-sidebar-foreground md:block"
 			data-state={state}
-			data-collapsible={state === "collapsed" ? collapsible : ""}
+			data-collapsible={state === "collapsed" && !isRail ? collapsible : ""}
+			data-rail-collapsed={isRailCollapsed ? "true" : undefined}
 			data-variant={variant}
 			data-side={side}
 			data-slot="sidebar"
-			ref={resizeScopeRef}
+			ref={setRootRef}
 		>
-			{/* Layout gap follows the sidebar width so <main> expands and contracts
-			    smoothly with the shell instead of snapping on a separate CSS timer. */}
-			<motion.div
+			<div
 				data-slot="sidebar-gap"
 				ref={gapRef}
-				initial={false}
-				animate={{ width: gapTargetWidth }}
-				transition={activeTransition}
-				onUpdate={followsRailClip ? followRailClip : undefined}
-				onAnimationComplete={followsRailClip ? releaseRailClip : undefined}
+				style={gapStyle}
 				className="relative shrink-0 bg-transparent"
 			/>
-			{/* Offcanvas open/close rides a Motion x-transform so the whole shell
-			    uses the same curve as the section animations. */}
-			<motion.div
+			<div
 				data-slot="sidebar-container"
 				ref={containerRef}
-				initial={false}
-				animate={{ x: containerX }}
-				transition={activeTransition}
 				className={cn(
 					// Prefer top/bottom over inset-y so callers can clear titlebar chrome
 					// with `top-(--sidebar-chrome-offset)` without fighting inset-y-0.
@@ -307,7 +427,7 @@ function Sidebar({
 						: "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
 					className,
 				)}
-				{...motionSafeProps}
+				{...props}
 			>
 				<div
 					data-sidebar="sidebar"
@@ -322,7 +442,7 @@ function Sidebar({
 						{rest}
 					</div>
 				</div>
-			</motion.div>
+			</div>
 		</div>
 	);
 }
