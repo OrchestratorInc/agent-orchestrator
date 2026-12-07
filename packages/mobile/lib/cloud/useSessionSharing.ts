@@ -127,7 +127,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			if (read !== reads.current.access) return;
 			// What Cloud said is what a refused change goes back to, unless Cloud took a change after the read started.
 			for (const [id, state] of edits.current) {
-				if (state.pending > 0 && state.confirmedAt <= startedAt) state.confirmed = data?.entries.find((other) => other.grantId === id);
+				if (state.confirmedAt <= startedAt) state.confirmed = data?.entries.find((other) => other.grantId === id);
 			}
 			setAccess({ data, loading: false });
 		} catch (error) {
@@ -210,9 +210,18 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	const update = useCallback(async (entry: CloudShareEntry, role: ShareRole, modeCap: ShareModeCap) => {
 		const id = entry.grantId;
 		const known = edits.current.get(id);
+		// A new round of changes starts from what Cloud last confirmed, kept from the round before, so a
+		// read that started before that confirmation still can't replace it.
 		const state: GrantEdits = known && known.pending > 0
 			? known
-			: { latest: 0, pending: 0, confirmed: accessRef.current.data?.entries.find((other) => other.grantId === id), confirmedBy: 0, confirmedAt: 0, latestRefused: false };
+			: {
+				latest: 0,
+				pending: 0,
+				confirmed: known?.confirmed ?? accessRef.current.data?.entries.find((other) => other.grantId === id),
+				confirmedBy: 0,
+				confirmedAt: known?.confirmedAt ?? 0,
+				latestRefused: false,
+			};
 		edits.current.set(id, state);
 		const change = ++state.latest;
 		state.pending += 1;

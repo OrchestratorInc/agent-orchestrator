@@ -245,6 +245,38 @@ it("keeps a change Cloud took over a read that started before it", async () => {
 	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "standard" });
 });
 
+it("keeps a change Cloud took over an older read that answers once the next change has started", async () => {
+	const ann = entry({ grantId: "g1", subject: { kind: "user", email: "ann@x.io", name: "Ann" } });
+	const client = sharingClient({ access: { entries: [ann] } });
+	let takeA!: () => void;
+	let refuseB!: (error: Error) => void;
+	client.updateShareEntry
+		.mockImplementationOnce(() => new Promise((done) => { takeA = () => done({ entry: ann }); }))
+		.mockImplementationOnce(() => new Promise((_done, fail) => { refuseB = fail; }));
+	await mount(client);
+	let a!: Promise<void>;
+	act(() => { a = sharing.update(ann, "editor", "standard"); });
+	// A read starts and sees the access from before A; A lands, then B starts, then the read answers.
+	let answer!: (value: CloudShareAccess) => void;
+	client.getShareAccess.mockImplementationOnce(() => new Promise((done) => { answer = done; }));
+	act(() => sharing.refresh());
+	await act(async () => {
+		takeA();
+		await a;
+	});
+	let b!: Promise<void>;
+	act(() => { b = sharing.update(sharing.entries[0]!, "editor", "trusted"); });
+	await act(async () => { answer({ entries: [ann] }); });
+	await flush();
+	client.state.access = new Error("offline");
+	await act(async () => {
+		refuseB(new Error("nope"));
+		await expect(b).rejects.toThrow("nope");
+	});
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "standard" });
+});
+
 it("turns off the links Cloud has now, not only the ones the page showed", async () => {
 	const client = sharingClient({ links: [link({ id: "a" })] });
 	await mount(client);
