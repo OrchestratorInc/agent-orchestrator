@@ -119,6 +119,7 @@ func (c *BrowserController) status(w http.ResponseWriter, r *http.Request) {
 		Target:        status.Target,
 		Client:        status.Client,
 		ClientVersion: status.ClientVersion,
+		RunsOn:        status.RunsOn,
 	})
 }
 

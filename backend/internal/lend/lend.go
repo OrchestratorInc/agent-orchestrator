@@ -56,7 +56,6 @@ func New(dataDir string, log *slog.Logger) *Lender {
 		log = slog.Default()
 	}
 	l := &Lender{log: log, path: filepath.Join(dataDir, fileName), broker: browserruntime.New(log, "")}
-	l.broker.SetTransport("lent")
 	if data, err := os.ReadFile(l.path); err == nil {
 		_ = json.Unmarshal(data, &l.record)
 	}

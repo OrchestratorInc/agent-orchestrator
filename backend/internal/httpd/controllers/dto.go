@@ -1312,6 +1312,8 @@ type BrowserStatusResponse struct {
 	// Client and ClientVersion identify the connected Chrome extension.
 	Client        string `json:"client,omitempty"`
 	ClientVersion string `json:"clientVersion,omitempty"`
+	// RunsOn names the Mac whose Browser panel runs this computer's steps.
+	RunsOn string `json:"runsOn,omitempty"`
 }
 
 // BrowserChromeChannel is Chrome-mode registration for one Chrome channel.

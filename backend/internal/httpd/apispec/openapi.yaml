@@ -24726,6 +24726,8 @@ components:
         connectedAt:
           format: date-time
           type: string
+        runsOn:
+          type: string
         sessionId:
           type: string
         target:

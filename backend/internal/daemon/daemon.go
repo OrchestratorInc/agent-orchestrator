@@ -1096,6 +1096,7 @@ func Run(buildVersion string) (retErr error) {
 	sessionSearchSvc := startSessionSearch(ctx, store, cfg.StateDir, log)
 	lender := lend.New(cfg.DataDir, log)
 	browserService := browsersvc.New(sessionSvc, browserBroker, browserAuthority)
+	browserService.UseLender(lender)
 	// Consequential agent browser actions wait for the user; the policy and
 	// audit log live under the data dir.
 	var approvals controllers.ApprovalService

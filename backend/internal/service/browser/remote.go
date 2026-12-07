@@ -40,6 +40,9 @@ func (s *Service) ExecuteRemote(ctx context.Context, sessionID domain.SessionID,
 	if err := s.authorize(ctx, sessionID, capability); err != nil {
 		return RemoteResponse{}, err
 	}
+	if _, on := s.lent(); on {
+		return s.executeLentRaw(ctx, sessionID, args)
+	}
 	if s.remote == nil {
 		return RemoteResponse{}, apierr.Unavailable("BROWSER_REMOTE_UNAVAILABLE", "This host has no agent browser service")
 	}
@@ -49,6 +52,22 @@ func (s *Service) ExecuteRemote(ctx context.Context, sessionID domain.SessionID,
 	out, err := s.remote.Forward(ctx, args, files)
 	if err != nil {
 		return RemoteResponse{}, apierr.Unavailable("BROWSER_REMOTE_UNREACHABLE", err.Error())
+	}
+	return out, nil
+}
+
+func (s *Service) executeLentRaw(ctx context.Context, sessionID domain.SessionID, args []string) (RemoteResponse, error) {
+	result, err := s.lender.Execute(ctx, sessionID, "__raw-args", map[string]interface{}{"argv": args})
+	if err != nil {
+		return RemoteResponse{}, err
+	}
+	var out RemoteResponse
+	encoded, err := json.Marshal(result.Value)
+	if err == nil {
+		err = json.Unmarshal(encoded, &out)
+	}
+	if err != nil {
+		return RemoteResponse{}, apierr.Unavailable("BROWSER_RUNTIME_PROTOCOL_ERROR", "The lending Mac returned an invalid result")
 	}
 	return out, nil
 }
