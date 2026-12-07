@@ -186,3 +186,33 @@ func TestClaudeCodeNeverReusesModelsAcrossBinaryChanges(t *testing.T) {
 		t.Fatal("claude-code catalog treated as binary-only change")
 	}
 }
+
+func TestPartialDiscoveryRecordsConfigFingerprintForLaterSelfUpdate(t *testing.T) {
+	cache := &fakeModelCache{}
+	discoverer := &binaryAwareDiscoverer{
+		fakeModelDiscoverer: successfulModelDiscoverer(),
+		binaryVersion:       "cursor-1",
+		configVersion:       "signed-in",
+	}
+	// The first discovery returns models together with an error (a partial
+	// catalog), so it is saved through the failure path.
+	discoverer.err = errors.New("cursor model discovery: partial output")
+	svc := newService([]agentregistry.HarnessAgent{harnessAgent("cursor", "Cursor", nil)}, cache, discoverer)
+	if _, err := svc.Models(context.Background(), "cursor", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if ids, _ := storedModelIDs(t, cache); len(ids) != 1 || ids[0] != "model-one" {
+		t.Fatalf("stored models = %v, want the partial catalog saved", ids)
+	}
+
+	discoverer.binaryVersion = "cursor-2"
+	discoverer.err = errors.New("cursor model discovery timed out after 20s")
+	discoverer.catalog.Models = nil
+	got, err := svc.RevalidateModels(context.Background(), "cursor", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Models) != 1 || got.Models[0].ID != "model-one" {
+		t.Fatalf("catalog = %#v, want the partial catalog kept across the self-update", got)
+	}
+}

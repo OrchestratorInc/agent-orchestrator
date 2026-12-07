@@ -1076,6 +1076,11 @@ func (s *Service) loadModels(ctx context.Context, agentID, projectID string, mod
 			if !cacheMatchesInputs {
 				previous.Catalog.LastSuccessAt = nil
 				previous.Catalog.Metadata = catalogMetadata(request)
+				// These partial models came from the current inputs, so record
+				// them for the binary-only check like a successful discovery.
+				if configVersion, ok := s.catalogConfigFingerprint(ctx, request); ok {
+					previous.Catalog.Metadata[catalogConfigFingerprintKey] = configVersion
+				}
 			}
 			if err := s.saveFailedCatalog(persistCtx, previous, discovered, generation, settledFailure); err != nil {
 				discovered.Warning = appendCacheWarning(discovered.Warning)
@@ -1345,7 +1350,10 @@ func (s *Service) catalogConfigFingerprint(ctx context.Context, request ports.Ag
 
 // onlyBinaryChanged reports whether a cached catalog's discovery inputs differ
 // from the current ones solely because the agent executable changed. Catalogs
-// saved before the configuration fingerprint was recorded never qualify.
+// saved before the configuration fingerprint was recorded never qualify; they
+// gain it on their next discovery that returns models. Paths that save no
+// models (the manual fallback, a first-load sign-in placeholder) do not record
+// it, as there is nothing to keep.
 func (s *Service) onlyBinaryChanged(ctx context.Context, cached ports.AgentModelCatalog, request ports.AgentModelDiscoveryRequest) bool {
 	stored, recorded := cached.Metadata[catalogConfigFingerprintKey]
 	if !recorded {
