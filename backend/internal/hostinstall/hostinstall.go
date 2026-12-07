@@ -273,7 +273,7 @@ func Adopt(ctx context.Context, home, exe, version string, mapped func(context.C
 	releases := filepath.Join(root, "releases")
 	_, statErr := os.Stat(releases)
 	hostInstalled := statErr == nil
-	if rec.Owner == OwnerApp && rec.AO == exe && rec.Version == version && !hostInstalled {
+	if rec.Owner == OwnerApp && rec.AO == exe && rec.Version == version && !hostInstalled && launchersRun(rec.Launchers, exe) {
 		return Result{}, nil
 	}
 	lock, err := lockHost(ctx, root)
@@ -310,6 +310,15 @@ func Adopt(ctx context.Context, home, exe, version string, mapped func(context.C
 		_ = os.Remove(releases)
 	}
 	return result, errors.Join(errs...)
+}
+
+func launchersRun(launchers []string, exe string) bool {
+	for _, launcher := range launchers {
+		if _, err := os.Lstat(launcher); err == nil && launcherTarget(launcher) != exe {
+			return false
+		}
+	}
+	return true
 }
 
 func executable(file string) bool {

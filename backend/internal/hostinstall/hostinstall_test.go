@@ -615,6 +615,38 @@ func TestAdoptWritesNoLauncherForAppOnlyUsers(t *testing.T) {
 	}
 }
 
+func TestAdoptRetriesALauncherItCouldNotUpdate(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores folder permissions")
+	}
+	home := t.TempDir()
+	if _, err := Install(context.Background(), options(t, home, bundle(t), installTime)); err != nil {
+		t.Fatal(err)
+	}
+	none := func(context.Context) ([]string, error) { return nil, nil }
+	if _, err := Adopt(context.Background(), home, appAO(t), "2.0.0", none); err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(home, ".local", "bin")
+	if err := os.Chmod(binDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(binDir, 0o755) })
+	moved := appAO(t)
+	if _, err := Adopt(context.Background(), home, moved, "2.0.0", none); err == nil {
+		t.Fatal("a launcher that could not be updated reported no error")
+	}
+	if err := os.Chmod(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Adopt(context.Background(), home, moved, "2.0.0", none); err != nil {
+		t.Fatal(err)
+	}
+	if script, _ := os.ReadFile(filepath.Join(binDir, "ao")); string(script) != launcherScript(moved) {
+		t.Fatalf("launcher = %q", script)
+	}
+}
+
 func TestMappedListsThisProcess(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("no process scan on " + runtime.GOOS)
