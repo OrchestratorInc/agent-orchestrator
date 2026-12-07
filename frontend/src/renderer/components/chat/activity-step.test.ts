@@ -264,8 +264,10 @@ describe("describeCommandStep", () => {
 		expect(done("while true; do sleep 5; done")).toBe("Waited 5s");
 		expect(done("test -f a.ts && cat a.ts")).toBe("Read a.ts");
 		expect(done('n=0; while true; do s=$(ao session get standalone-2 2>&1); if echo "$s" | grep -q "idle"; then n=$((n+1)); [ $n -ge 2 ] && break; else n=0; fi; sleep 10; done; echo "$s" | head -10')).toBe("Waited for standalone-2");
+		expect(done("while true; do s=`ao session get s-1`; sleep 10; done")).toBe("Waited for s-1");
 		expect(done("while ao session get s-1; do npm test; sleep 10; done")).toBe("Ran tests");
 		expect(done('echo "while sleep ao session get s-1" && npm test')).toBe("Ran tests");
+		expect(done("echo 'while `ao session get s-1` sleep 10' && npm test")).toBe("Ran tests");
 		expect(done('echo "---" && git status -s')).toBe("Checked git status");
 	});
 

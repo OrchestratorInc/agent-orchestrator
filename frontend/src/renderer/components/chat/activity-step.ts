@@ -2044,10 +2044,10 @@ function scanLine(text: string, open: string | undefined): { text: string; quote
 type Word = { text: string; operator?: boolean; quoted?: boolean };
 
 const OPERATORS = new Set(["&&", "||", "|", ";", "&", "(", ")"]);
-// A word runs until whitespace or an operator; quoted text and `$(...)` stay in one
-// word, and `2>&1` and `&>` stay whole so their `&` is not read as "run in the
-// background".
-const SHELL_TOKENS = /&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|>&\d*|[^\s|;&()"'])+/g;
+// A word runs until whitespace or an operator; quoted text, `$(...)`, and
+// backtick substitutions stay in one word, and `2>&1` and `&>` stay whole so
+// their `&` is not read as "run in the background".
+const SHELL_TOKENS = /&&|\|\||&>>?|[|;&()]|(?:"(?:\\.|[^"\\])*"|'[^']*'|\$\((?:[^()]|\([^()]*\))*\)|`(?:\\.|[^`\\])*`|>&\d*|[^\s|;&()"'`])+/g;
 
 function tokenize(line: string): Word[] {
 	const words: Word[] = [];
