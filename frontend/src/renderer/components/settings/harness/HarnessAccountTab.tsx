@@ -60,7 +60,7 @@ export function HarnessAccountTab({ details, hostId, cloud, authWorkflowActive, 
 	const { t } = useTranslation();
 	const { plan, job, isInstalled, authPlan, rowAuthWorkflow, authBusy, installMethod, availableMethods, failed } = details;
 	// Plain-text projection of the captured output; Copy diagnostics keeps the raw capture.
-	const diagnosticOutput = job?.output ? stripAnsi(job.output) : "";
+	const diagnosticOutput = job?.output ? stripAnsi(job.output).trim() : "";
 	// The login panel held focus and its status line. Once it closes on a
 	// verified sign-in, say so here and hand focus to the account's login
 	// action, unless the user has already moved focus somewhere else.

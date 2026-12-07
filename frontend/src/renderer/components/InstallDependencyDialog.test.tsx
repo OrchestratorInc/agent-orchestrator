@@ -164,12 +164,12 @@ describe("InstallAction", () => {
 		expect(view.container.querySelector("pre")?.textContent).toBe(PLAIN_OUTPUT);
 	});
 
-	it("omits the output block when the capture is only control sequences", () => {
+	it("omits the output block when the capture is only control sequences and whitespace", () => {
 		const view = render(
 			<InstallAction
 				primaryLabel="Install"
 				disabled={false}
-				job={{ target: "gh", status: "failed", error: "exit status 1", output: "\x1b[0m" } as never}
+				job={{ target: "gh", status: "failed", error: "exit status 1", output: "\x1b[?25l\x1b[0m\n" } as never}
 				planChecked
 				error={undefined}
 				onInstall={vi.fn()}

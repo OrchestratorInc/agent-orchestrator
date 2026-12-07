@@ -80,4 +80,9 @@ describe("HarnessAccountTab diagnostics", () => {
 		(view.container.querySelector("[data-harness-copy-diagnostics]") as HTMLButtonElement).click();
 		expect(onCopyDiagnostics).toHaveBeenCalledWith(expect.objectContaining({ output: raw }));
 	});
+
+	it("omits the output block when the capture is only control sequences and a newline", () => {
+		const view = renderTab({ details: withDiagnostics("\x1b[?25l\x1b[0m\n"), diagnosticsExpanded: true });
+		expect(view.container.querySelector("[data-harness-diagnostics] pre")).toBeNull();
+	});
 });

@@ -410,7 +410,7 @@ function InstallRow({
 	const running = starting || isActiveInstallJob(job);
 	const failed = job?.status === "failed";
 	const unsupported = job?.status === "unsupported";
-	const output = job?.output ? stripAnsi(job.output) : "";
+	const output = job?.output ? stripAnsi(job.output).trim() : "";
 	// Download attempts and retry backoff first; otherwise what is running on this machine (brew, sudo, npm…), in full.
 	const runningDetail =
 		installerProgress(job?.progress, t) ??
@@ -489,7 +489,7 @@ export function InstallAction({
 	const running = isActiveInstallJob(job);
 	const failed = job?.status === "failed";
 	const unsupported = job?.status === "unsupported";
-	const output = job?.output ? stripAnsi(job.output) : "";
+	const output = job?.output ? stripAnsi(job.output).trim() : "";
 
 	if (!planChecked) {
 		return <p className="text-caption text-settings-muted">{t("startup.checkingInstallOptions")}</p>;

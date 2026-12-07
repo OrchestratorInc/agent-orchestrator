@@ -44,7 +44,7 @@ export function HarnessCloudLine({ state, standaloneUpdate, onUpdate, onReset }:
 	const detailsId = useId();
 	const { details, pending, error } = state;
 	const job = details?.entry.job;
-	const jobOutput = job?.output ? stripAnsi(job.output) : "";
+	const jobOutput = job?.output ? stripAnsi(job.output).trim() : "";
 	const failed = !pending && Boolean(details?.editable && (details.failed || error));
 	return <div data-harness-cloud-line="" className="flex min-w-0 basis-full flex-col gap-2">
 		{/* One line, the same height loading or loaded, so nothing below it moves when the versions arrive. */}
