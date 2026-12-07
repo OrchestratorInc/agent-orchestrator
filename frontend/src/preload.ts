@@ -553,7 +553,7 @@ const api = {
 		// macOS only: swap the painted window background for native vibrancy so
 		// the translucent shell blurs the desktop behind it.
 		setWindowTranslucent: (enabled: boolean) =>
-			ipcRenderer.invoke("theme:set-window-translucent", enabled) as Promise<void>,
+			ipcRenderer.invoke("theme:set-window-translucent", enabled) as Promise<{ applied: boolean; requiresRestart: boolean } | void>,
 		// macOS only: Interface v2 moves the native window buttons with its wider
 		// edge spacing.
 		setInterfaceV2: (enabled: boolean) => ipcRenderer.invoke("theme:set-interface-v2", enabled) as Promise<void>,

@@ -2512,6 +2512,7 @@
 	"settings.chromeAgents.goTo": "Перейти",
 	"settings.windowTranslucency": "Прозрачность окна",
 	"settings.windowTranslucencyHint": "Размывать рабочий стол за окном приложения.",
+	"settings.windowTranslucencyRestartHint": "Перезапустите Orchestrator, чтобы применить изменение.",
 	"settings.harness": "Агенты",
 	"settings.harness.thisComputer": "Этот компьютер",
 	"settings.harness.remoteBrowserAuthNote": "Для входа через браузер может потребоваться браузер на хосте или перенаправление порта обратного вызова.",

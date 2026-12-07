@@ -3596,6 +3596,7 @@
 	"settings.chromeAgents.goTo": "移動",
 	"settings.windowTranslucency": "ウィンドウの透明度",
 	"settings.windowTranslucencyHint": "アプリのウィンドウの背後にあるデスクトップをぼかします。",
+	"settings.windowTranslucencyRestartHint": "適用するには Orchestrator を再起動してください。",
 	"settings.harness": "エージェント",
 	"settings.harness.thisComputer": "このコンピューター",
 	"settings.harness.remoteBrowserAuthNote": "ブラウザーでのサインインには、ホスト上のブラウザーまたはコールバックポートの転送が必要な場合があります。",

@@ -6,6 +6,7 @@ import { THEMES, getThemeDefinition } from "../../lib/theme-palettes";
 import type { AppLocale } from "../../i18n";
 import { useLocaleStore } from "../../stores/locale-store";
 import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
+import { useWindowTranslucencyRestartRequired } from "../../lib/window-translucency";
 import { useUiStore, type ChatSendKeyMode } from "../../stores/ui-store";
 import { useTelemetryPolicyStore } from "../../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../../stores/analytics-opt-out-store";
@@ -840,8 +841,12 @@ function WindowTranslucencyRow() {
 	const { t } = useTranslation();
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
 	const setWindowTranslucency = useUiStore((state) => state.setWindowTranslucency);
+	const restartRequired = useWindowTranslucencyRestartRequired();
+	const description = windowTranslucency && restartRequired
+		? `${t("settings.windowTranslucencyHint")} ${t("settings.windowTranslucencyRestartHint")}`
+		: t("settings.windowTranslucencyHint");
 	return (
-		<SettingsRow label={t("settings.windowTranslucency")} description={t("settings.windowTranslucencyHint")}>
+		<SettingsRow label={t("settings.windowTranslucency")} description={description}>
 			<Switch
 				aria-label={t("settings.windowTranslucency")}
 				checked={windowTranslucency}

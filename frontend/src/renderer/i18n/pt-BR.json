@@ -3675,6 +3675,7 @@
 	"settings.chromeAgents.goTo": "Ir",
 	"settings.windowTranslucency": "Transparência da janela",
 	"settings.windowTranslucencyHint": "Desfoca a área de trabalho atrás da janela do app.",
+	"settings.windowTranslucencyRestartHint": "Reinicie o Orchestrator para aplicar.",
 	"settings.harness": "Agentes",
 	"settings.harness.thisComputer": "Este computador",
 	"settings.harness.remoteBrowserAuthNote": "O login no navegador pode exigir um navegador no host ou encaminhamento da porta de retorno.",
