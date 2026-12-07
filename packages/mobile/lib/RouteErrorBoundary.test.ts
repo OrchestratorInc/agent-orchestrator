@@ -20,6 +20,7 @@ const screenRoutes = [
 	"prs/index.tsx",
 	"(tabs)/compose.tsx",
 	"artifact/[sessionId].tsx",
+	"artifact-share/[sessionId].tsx",
 	"artifact-version/[sessionId].tsx",
 	"artifacts/[sessionId].tsx",
 	"connect.tsx",

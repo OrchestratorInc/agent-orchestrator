@@ -1,0 +1,227 @@
+import type { ArtifactSnapshot } from "./api";
+import { CloudError } from "./cloud/errors";
+import type {
+	CloudArtifactShare,
+	CloudArtifactShareAccess,
+	CloudArtifactShareCompletedPart,
+	CloudArtifactSharePresignedPart,
+	CloudArtifactSharePublishResult,
+	CloudArtifactShareUpload,
+} from "./cloud/types";
+
+// Publishing a machine's artifact as a share link from the phone. The work is
+// split so the phone moves no file bytes and hashes nothing, and the machine
+// never holds the person's Cloud sign-in:
+//
+//   machine: prepares a snapshot (copy + hash), hashes its parts, and PUTs them
+//            to the presigned storage URLs it is handed;
+//   phone:   starts the upload, presigns each part, and finalizes the link,
+//            each with the person's own sign-in, after a tap on Publish.
+//
+// A presigned URL writes one part of one pending upload and storage checks
+// the part's SHA-256 against the one signed; none of them can make a link go
+// live. Only finalizing does, and only the phone can.
+
+/** The Cloud calls publishing makes; the phone's CloudClient. */
+export type PublishCloud = {
+	startArtifactShareUpload(input: { name: string; size: number; sha256: string; project?: string; feature?: string; shareId?: string }, signal?: AbortSignal): Promise<CloudArtifactShareUpload>;
+	startArtifactShareFileUpload(input: { uploadToken: string; path: string; size: number; sha256: string }, signal?: AbortSignal): Promise<CloudArtifactShareUpload>;
+	presignArtifactShareParts(input: { uploadToken: string; parts: Array<{ partNumber: number; sha256: string }> }, signal?: AbortSignal): Promise<{ parts: CloudArtifactSharePresignedPart[] }>;
+	completeArtifactShareFileUpload(input: { uploadToken: string; parts: CloudArtifactShareCompletedPart[] }, signal?: AbortSignal): Promise<{ fileToken: string }>;
+	finalizeArtifactShare(input: { uploadToken: string; parts: CloudArtifactShareCompletedPart[]; access?: CloudArtifactShareAccess; files?: Array<{ fileToken: string }> }, signal?: AbortSignal): Promise<CloudArtifactSharePublishResult>;
+	abortArtifactShareUpload(uploadToken: string): Promise<void>;
+};
+
+/** The machine's snapshot calls, bound to one snapshot. */
+export type PublishMachine = {
+	partHashes(file: string, partSize: number, signal?: AbortSignal): Promise<Array<{ partNumber: number; sha256: string }>>;
+	upload(file: string, parts: CloudArtifactSharePresignedPart[], signal?: AbortSignal): Promise<ArtifactSnapshot>;
+	get(signal?: AbortSignal): Promise<ArtifactSnapshot>;
+};
+
+export type PublishProgress = { sentBytes: number; totalBytes: number };
+
+export type PublishOutcome = CloudArtifactSharePublishResult & {
+	/** For an HTML page: how many of its files the link serves, and how many were left out. */
+	pageFiles?: { included: number; skipped: number };
+};
+
+/** Parts presigned per request (the desktop's batch); a URL may expire before a long upload ends. */
+const PRESIGN_BATCH = 8;
+const POLL_MS = 400;
+
+export function isSharePage(name: string): boolean {
+	return /\.html?$/i.test(name);
+}
+
+/**
+ * The document a link serves, as the desktop names it: the session's project,
+ * the session (and the folder the file is in), and the file's name. Publishing
+ * the same document again from either app updates its one link.
+ */
+export function shareDocument(projectId: string, sessionId: string, path: string): { project: string; feature: string } {
+	const slash = path.lastIndexOf("/");
+	const folder = slash > 0 ? path.slice(0, slash) : "";
+	return { project: projectId, feature: folder ? `${sessionId}/${folder}` : sessionId };
+}
+
+function abortError(): Error {
+	return Object.assign(new Error("Sharing was cancelled."), { name: "AbortError" });
+}
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve, reject) => {
+		if (signal?.aborted) return reject(abortError());
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", stop);
+			resolve();
+		}, ms);
+		const stop = () => {
+			clearTimeout(timer);
+			reject(abortError());
+		};
+		signal?.addEventListener("abort", stop, { once: true });
+	});
+}
+
+/**
+ * Sends one file of the snapshot under `upload`: the machine hashes it in the
+ * upload's parts, the phone presigns them in batches, and the machine PUTs
+ * each batch. A failed part is presigned and sent once more before giving up.
+ */
+async function sendFile(
+	cloud: PublishCloud,
+	machine: PublishMachine,
+	file: string,
+	upload: CloudArtifactShareUpload,
+	onProgress: ((progress: PublishProgress) => void) | undefined,
+	signal: AbortSignal | undefined,
+): Promise<CloudArtifactShareCompletedPart[]> {
+	const hashes = await machine.partHashes(file, upload.partSize, signal);
+	if (hashes.length !== upload.partCount) throw new Error("The machine split this file differently from the upload. Try again.");
+	const completed: CloudArtifactShareCompletedPart[] = [];
+	for (let first = 0; first < hashes.length; first += PRESIGN_BATCH) {
+		const batch = hashes.slice(first, first + PRESIGN_BATCH);
+		let pending = batch;
+		for (let attempt = 0; pending.length; attempt++) {
+			const { parts } = await cloud.presignArtifactShareParts({ uploadToken: upload.uploadToken, parts: pending }, signal);
+			await machine.upload(file, parts, signal);
+			const numbers = new Set(pending.map((part) => part.partNumber));
+			let states: ArtifactSnapshot["uploads"][number]["parts"] = [];
+			for (;;) {
+				await wait(POLL_MS, signal);
+				const snapshot = await machine.get(signal);
+				onProgress?.({ sentBytes: snapshot.sentBytes, totalBytes: snapshot.totalBytes });
+				states = snapshot.uploads.find((entry) => entry.file === file)?.parts.filter((part) => numbers.has(part.partNumber)) ?? [];
+				if (states.length === numbers.size && states.every((part) => part.state === "done" || part.state === "failed")) break;
+			}
+			const failed = states.filter((part) => part.state === "failed");
+			for (const part of states) {
+				if (part.state !== "done" || !part.etag) continue;
+				const signed = batch.find((hash) => hash.partNumber === part.partNumber)!;
+				completed.push({ partNumber: part.partNumber, sha256: signed.sha256, etag: part.etag });
+			}
+			if (!failed.length) break;
+			if (attempt >= 1) throw new Error(`Uploading this file failed: ${failed[0]?.error ?? "storage refused a part"}.`);
+			pending = batch.filter((hash) => failed.some((part) => part.partNumber === hash.partNumber));
+		}
+	}
+	return completed.sort((a, b) => a.partNumber - b.partNumber);
+}
+
+/** Why the control plane left a page's file out, rather than failing the publish. */
+function skipsPageFile(error: unknown): boolean {
+	return error instanceof CloudError && (error.status === 413 || error.status === 415);
+}
+
+/**
+ * Publishes a prepared machine snapshot as a share link. `shareId` updates
+ * that link; `access` is sent only where the control plane offers private
+ * links. Anything that fails before the link is finalized discards the upload.
+ */
+export async function publishMachineSnapshot(
+	cloud: PublishCloud,
+	machine: PublishMachine,
+	input: {
+		snapshot: ArtifactSnapshot;
+		document: { project: string; feature: string };
+		shareId?: string;
+		access?: CloudArtifactShareAccess;
+		onProgress?: (progress: PublishProgress) => void;
+		signal?: AbortSignal;
+	},
+): Promise<PublishOutcome> {
+	const { snapshot, signal, onProgress } = input;
+	const start = await cloud.startArtifactShareUpload({
+		name: snapshot.name,
+		size: snapshot.size,
+		sha256: snapshot.sha256,
+		project: input.document.project,
+		feature: input.document.feature,
+		...(input.shareId ? { shareId: input.shareId } : {}),
+	}, signal);
+	try {
+		const page = isSharePage(snapshot.name);
+		// Null once the control plane says it predates a page's files: the page goes alone.
+		let fileTokens: string[] | null = page ? [] : null;
+		let refused = 0;
+		for (const file of page ? snapshot.files : []) {
+			let fileUpload: CloudArtifactShareUpload;
+			try {
+				fileUpload = await cloud.startArtifactShareFileUpload({ uploadToken: start.uploadToken, path: file.path, size: file.size, sha256: file.sha256 }, signal);
+			} catch (error) {
+				if (error instanceof CloudError && error.status === 404) {
+					fileTokens = null;
+					break;
+				}
+				if (skipsPageFile(error)) {
+					refused += 1;
+					continue;
+				}
+				throw error;
+			}
+			const parts = await sendFile(cloud, machine, file.path, fileUpload, onProgress, signal);
+			const { fileToken } = await cloud.completeArtifactShareFileUpload({ uploadToken: fileUpload.uploadToken, parts }, signal);
+			fileTokens?.push(fileToken);
+		}
+		const parts = await sendFile(cloud, machine, "", start, onProgress, signal);
+		const result = await cloud.finalizeArtifactShare({
+			uploadToken: start.uploadToken,
+			parts,
+			...(input.access ? { access: input.access } : {}),
+			...(fileTokens ? { files: fileTokens.map((fileToken) => ({ fileToken })) } : {}),
+		}, signal);
+		if (!page) return result;
+		const included = fileTokens?.length ?? 0;
+		return { ...result, pageFiles: { included, skipped: snapshot.skipped.length + refused + (fileTokens ? 0 : snapshot.files.length) } };
+	} catch (error) {
+		// Never finalized: discard the parts. Aborting after a failed finalize is harmless.
+		await cloud.abortArtifactShareUpload(start.uploadToken).catch(() => undefined);
+		throw error;
+	}
+}
+
+/** A link's address to give people: its viewer page (a private link's content URL never opens). */
+export function shareLinkUrl(share: Pick<CloudArtifactShare, "viewerUrl" | "contentUrl">): string {
+	return share.viewerUrl ?? share.contentUrl;
+}
+
+/**
+ * The person's active link for a machine's file, or none. Only a link in the
+ * person's own Cloud list counts: a link the phone recorded publishing
+ * (`recordedShareId`), or the URL the machine reports (which the desktop
+ * recorded there) when it is exactly one of those links. Anything else on the
+ * machine could have written that URL, so it is never shown on its own.
+ */
+export function verifiedShareLink(
+	shares: readonly CloudArtifactShare[],
+	{ recordedShareId, machineUrl }: { recordedShareId?: string; machineUrl?: string },
+): CloudArtifactShare | undefined {
+	const active = shares.filter((share) => !share.revokedAt);
+	if (recordedShareId) {
+		const recorded = active.find((share) => share.id === recordedShareId);
+		if (recorded) return recorded;
+	}
+	if (!machineUrl) return undefined;
+	return active.find((share) => share.viewerUrl === machineUrl || share.contentUrl === machineUrl);
+}

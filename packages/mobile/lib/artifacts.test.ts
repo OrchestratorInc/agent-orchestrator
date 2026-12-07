@@ -344,6 +344,11 @@ describe("artifactMenuActions", () => {
 		expect(artifactMenuActions({ path: "report.html", kind: "html", size: 10, shareUrl })).toEqual(["open", "share-link", "copy-link", "ask", "copy", "history", "delete"]);
 		expect(artifactMenuActions({ path: "chart.png", kind: "file", size: 10, shareUrl }, { inViewer: true })).toEqual(["share-link", "copy-link", "ask", "delete"]);
 	});
+
+	it("offers the publish page after the link, where the screen can open it", () => {
+		expect(artifactMenuActions({ path: "report.html", kind: "html", size: 10 }, { canPublish: true })).toEqual(["open", "publish", "ask", "copy", "history", "delete"]);
+		expect(artifactMenuActions({ path: "chart.png", kind: "file", size: 10, shareUrl: "https://orchestrator.inc/s/3f2a9c" }, { inViewer: true, canPublish: true })).toEqual(["share-link", "copy-link", "publish", "ask", "delete"]);
+	});
 });
 
 describe("artifactCommentTarget", () => {

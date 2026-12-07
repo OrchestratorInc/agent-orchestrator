@@ -52,6 +52,10 @@ export const settingsIcons = {
 	add: symbols.add,
 	cancel: symbols.close,
 	remove: symbols.delete,
+	// An artifact's share link: publishing it, who can open it, and a page's files.
+	share: symbols.share,
+	access: symbols.globe,
+	pageFiles: symbols.file,
 } as const satisfies Record<string, { ios: IOSSymbol; android: MaterialDrawableName }>;
 
 export type SettingsIconName = keyof typeof settingsIcons;
