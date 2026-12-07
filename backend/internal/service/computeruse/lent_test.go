@@ -18,6 +18,7 @@ import (
 
 type fakeScreenLender struct {
 	mac     string
+	macID   string
 	on      bool
 	actions []string
 	args    map[string]interface{}
@@ -30,6 +31,8 @@ func (f *fakeScreenLender) Serving(kind string) (string, bool) {
 	}
 	return f.mac, f.on
 }
+
+func (f *fakeScreenLender) MacHostID() string { return f.macID }
 
 func (f *fakeScreenLender) Execute(_ context.Context, _ domain.SessionID, action string, args map[string]interface{}) (browserruntime.Result, error) {
 	f.actions = append(f.actions, action)
@@ -48,6 +51,20 @@ func asJSONValue(t *testing.T, v any) any {
 		t.Fatal(err)
 	}
 	return out
+}
+
+func TestLentScreenIsTheCurrentTarget(t *testing.T) {
+	local := newTestService(t, &fakeDriver{missing: true}, "linux")
+	lender := &fakeScreenLender{mac: "MacBook Pro", macID: "h_mac", on: true}
+	local.UseLender(lender)
+
+	if hostID, label := local.CurrentTarget(context.Background()); hostID != "h_mac" || label != "MacBook Pro" {
+		t.Fatalf("CurrentTarget() = %q, %q, want the lending Mac", hostID, label)
+	}
+	lender.on = false
+	if hostID, label := local.CurrentTarget(context.Background()); hostID != "" || label != "" {
+		t.Fatalf("CurrentTarget() after the row turned off = %q, %q", hostID, label)
+	}
 }
 
 func TestLentScreenRoutesCall(t *testing.T) {

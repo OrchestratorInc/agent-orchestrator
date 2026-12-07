@@ -15,6 +15,7 @@ import (
 // row is on.
 type Lender interface {
 	Serving(kind string) (mac string, on bool)
+	MacHostID() string
 	Execute(ctx context.Context, sessionID domain.SessionID, action string, args map[string]interface{}) (browserruntime.Result, error)
 }
 

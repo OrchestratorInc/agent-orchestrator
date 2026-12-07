@@ -137,12 +137,12 @@ type RemoteOffer struct {
 // RemoteCallRequest is one computer-use call from an agent on another
 // computer.
 type RemoteCallRequest struct {
-	Tool       string         `json:"tool"`
-	Arguments  map[string]any `json:"arguments,omitempty"`
-	SessionID  string         `json:"sessionId,omitempty" description:"The calling computer's AO session; with caller it names this computer's screenshot folder and Cua Driver session for the calls."`
-	Caller     string         `json:"caller,omitempty" description:"Ignored: the paired device whose token authenticated the call is its caller, so sessions with the same ID on two computers stay apart."`
-	CallerName string         `json:"callerName,omitempty" description:"The calling computer's name, shown here while its agents use this computer when its paired device has no registered name."`
-	CallerHostID string       `json:"callerHostId,omitempty" description:"The calling computer's Orchestrator host ID, so its row here matches its saved host."`
+	Tool         string         `json:"tool"`
+	Arguments    map[string]any `json:"arguments,omitempty"`
+	SessionID    string         `json:"sessionId,omitempty" description:"The calling computer's AO session; with caller it names this computer's screenshot folder and Cua Driver session for the calls."`
+	Caller       string         `json:"caller,omitempty" description:"Ignored: the paired device whose token authenticated the call is its caller, so sessions with the same ID on two computers stay apart."`
+	CallerName   string         `json:"callerName,omitempty" description:"The calling computer's name, shown here while its agents use this computer when its paired device has no registered name."`
+	CallerHostID string         `json:"callerHostId,omitempty" description:"The calling computer's Orchestrator host ID, so its row here matches its saved host."`
 }
 
 // RemoteImage is a screenshot sent back to the calling computer.
@@ -579,6 +579,12 @@ func (s *Service) SessionTarget(_ context.Context, sessionID string) (string, er
 // CurrentTarget names the other computer this computer's agents run computer
 // use on, by host ID and name, or "" for both when they run it here.
 func (s *Service) CurrentTarget(context.Context) (hostID, label string) {
+	if mac, on := s.lentScreen(); on {
+		s.mu.Lock()
+		l := s.lender
+		s.mu.Unlock()
+		return l.MacHostID(), mac
+	}
 	state, err := s.remoteState()
 	if err != nil || state.Target == nil {
 		return "", ""

@@ -145,6 +145,13 @@ func (l *Lender) Serving(kind string) (string, bool) {
 	return "", false
 }
 
+// MacHostID is the host ID of the Mac this computer is lent to.
+func (l *Lender) MacHostID() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.record.MacHostID
+}
+
 // Status is the lent runtime status with RunsOn set to the Mac name.
 func (l *Lender) Status() browserruntime.Status {
 	status := l.broker.Status()
