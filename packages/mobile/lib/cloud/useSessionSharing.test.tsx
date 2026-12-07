@@ -11,7 +11,7 @@ vi.mock("expo-secure-store", () => ({
 const { CloudError } = await import("./errors");
 const { forgetShareLinksMadeHere } = await import("./shareLinkUrls");
 const { useSessionSharing } = await import("./useSessionSharing");
-const { LINK_EXPIRED, LINK_OFF } = await import("./shareLinkErrors");
+const { LINK_CHANGED, LINK_EXPIRED, LINK_OFF } = await import("./shareLinkErrors");
 type Sharing = ReturnType<typeof useSessionSharing>;
 
 const CODE = "AbCdEfGhIjKlMnOpQrStUv";
@@ -277,6 +277,27 @@ it("makes no new link when changing a link that expired or was turned off while 
 	// Sharing a new link for it, too.
 	other.listShareLinks.mockResolvedValueOnce({ links: [] });
 	await act(async () => { await expect(sharing.copyNew()).rejects.toThrow(LINK_OFF); });
+	expect(other.createShareLink).not.toHaveBeenCalled();
+});
+
+it("shares a new link only with the access the page showed, never one another device added since", async () => {
+	const watch = link({ id: "a" });
+	const client = sharingClient({ links: [watch] });
+	await mount(client);
+	expect(sharing.copyMode).toBe("new");
+	// Another device adds a link that can write; the one shown still works.
+	const write = link({ id: "b", role: "editor", modeCap: "standard" });
+	client.listShareLinks.mockResolvedValueOnce({ links: [watch, write] });
+	await act(async () => { await sharing.copyNew(); });
+	expect(client.createShareLink).toHaveBeenCalledTimes(1);
+	expect(client.createShareLink).toHaveBeenLastCalledWith("o", "p", expect.objectContaining({ role: "viewer", modeCap: "read-only" }));
+
+	// The one shown was replaced by a link that can write: nothing is made.
+	act(() => renderer?.unmount());
+	const other = sharingClient({ links: [watch] });
+	await mount(other);
+	other.listShareLinks.mockResolvedValueOnce({ links: [write] });
+	await act(async () => { await expect(sharing.copyNew()).rejects.toThrow(LINK_CHANGED); });
 	expect(other.createShareLink).not.toHaveBeenCalled();
 });
 

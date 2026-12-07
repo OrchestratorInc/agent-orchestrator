@@ -1,7 +1,7 @@
 import type { ShareExpiry, ShareModeCap, ShareRole } from "../../../shared/share/share-access";
 import { cloudErrorMessage } from "./errors";
 import type { CloudShareEntry } from "./types";
-import { LINK_EXPIRED, LINK_OFF, LinkRevokeError, MISSING_URL } from "./shareLinkErrors";
+import { LINK_CHANGED, LINK_EXPIRED, LINK_OFF, LinkRevokeError, MISSING_URL } from "./shareLinkErrors";
 
 // The Share page's words: the desktop's (frontend/src/renderer/i18n/en.json,
 // share.*), so a session reads the same shared from either app.
@@ -76,6 +76,7 @@ export const SHARE_COPY = {
 		noToken: "Orchestrator Cloud didn't return the link.",
 		linkExpired: "The link has expired. Turn link access on again to make a new one.",
 		linkOff: "Link access was turned off on another device. Turn it on again to make a new link.",
+		linkChanged: "Link access changed on another device. Check it and try again.",
 	},
 } as const;
 
@@ -183,6 +184,7 @@ export function linkErrorMessage(error: unknown): string {
 	if (error instanceof Error && error.message === MISSING_URL) return SHARE_COPY.errors.noToken;
 	if (error instanceof Error && error.message === LINK_EXPIRED) return SHARE_COPY.errors.linkExpired;
 	if (error instanceof Error && error.message === LINK_OFF) return SHARE_COPY.errors.linkOff;
+	if (error instanceof Error && error.message === LINK_CHANGED) return SHARE_COPY.errors.linkChanged;
 	return cloudErrorMessage(error);
 }
 

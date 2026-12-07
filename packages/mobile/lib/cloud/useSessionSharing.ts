@@ -21,7 +21,7 @@ import {
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
 import { forgetShareLinkUrls, recallShareLinkUrls, rememberShareLinkUrl } from "./shareLinkUrls";
-import { LINK_EXPIRED, LINK_OFF, LinkRevokeError, MISSING_URL } from "./shareLinkErrors";
+import { LINK_CHANGED, LINK_EXPIRED, LINK_OFF, LinkRevokeError, MISSING_URL } from "./shareLinkErrors";
 import { recipientKey, type ShareRecipient } from "./sharePeople";
 import { createdShareLinkUrl } from "./shareLinks";
 import type { CloudShareAccess, CloudShareEntry, CloudShareLink } from "./types";
@@ -358,15 +358,22 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		return made;
 	}, true)();
 	/**
-	 * A new link with the broadest live link's access, for a phone that never
-	 * saw its URL. Never a Trusted one. It needs Cloud's live links first (see
-	 * liveForNewLink).
+	 * A new link with the access of the link the page shows, for a phone that
+	 * never saw its URL. Never a Trusted one. That link must still be live in
+	 * Cloud's list (see liveForNewLink): the copy has exactly the access the
+	 * owner saw, and never one another device gave a link since, so sharing
+	 * never makes a link that can write without asking.
 	 */
 	const copyNew = () => linkChange(async () => {
 		if (!broadest || isTrustedLink(broadest)) throw new Error(MISSING_URL);
-		const { top } = await liveForNewLink();
-		if (isTrustedLink(top)) throw new Error(MISSING_URL);
-		return make(top.role, actualLinkCap(top.role, top.modeCap), hoursLeft(top));
+		const shown = broadest;
+		const { live } = await liveForNewLink();
+		const still = live.find((other) => other.id === shown.id);
+		if (!still) {
+			hoursLeft(shown);
+			throw new Error(LINK_CHANGED);
+		}
+		return make(shown.role, actualLinkCap(shown.role, shown.modeCap), hoursLeft(still));
 	}, false)();
 	const revoke = (link: CloudShareLink, removeJoined: boolean) => linkChange(() => revokeAll([link], removeJoined), true)();
 
