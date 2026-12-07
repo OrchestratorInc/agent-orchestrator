@@ -1,4 +1,7 @@
 import { Activity, type ReactElement, useRef } from "react";
+import { patchMutationObserverForActivity } from "../lib/mutation-observer-activity-fix";
+
+patchMutationObserverForActivity();
 
 /** The chat being shown plus the three before it. */
 export const KEEP_RECENT_ALIVE_MAX = 4;

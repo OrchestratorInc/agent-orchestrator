@@ -47,7 +47,7 @@ import {
 import { Switch } from "../ui/switch";
 import { CloseButton } from "../ui/close-button";
 import { Pressable } from "../ui/pressable";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useShortcutKeys } from "../ui/tooltip";
 import { ModelMenuChoices } from "./ModelMenuChoices";
 import { ProviderMark } from "./ProviderMark";
 import { AccountChip, ProviderMarkWithAccount } from "../AccountBadge";
@@ -175,10 +175,10 @@ export interface PickerSource {
 }
 
 const TRIGGER_CLASS = cn(
-	"h-7 gap-1.5 bg-transparent rounded-lg px-2 text-[12px]! leading-none text-foreground",
+	"h-7 gap-1.5 bg-transparent rounded-lg px-2 text-label! leading-4 text-foreground",
 	GHOST_PILL_CLASS,
 );
-const SUB_CLASS = "chat-settings-menu min-w-48 text-[12px]!";
+const SUB_CLASS = "chat-settings-menu min-w-48 text-label!";
 // Model rows shown before the list scrolls, so a long catalog never stretches the menu.
 const VISIBLE_MODEL_ROWS = 7;
 const DIVIDER = "mt-1 border-t border-border pt-1";
@@ -270,6 +270,10 @@ export function AgentModelPicker({
 	onCloseAutoFocus?: (event: Event) => void;
 }) {
 	const { t } = useTranslation();
+	// The chip's own shortcut, named in its hover title. A Radix tooltip here
+	// would take over the menu trigger's data-state, which its open look uses.
+	const pickerKeys = useShortcutKeys(terminal ? undefined : "model-picker");
+	const pickerShortcut = pickerKeys ? (pickerKeys.every((key) => key.length === 1) ? pickerKeys.join("") : pickerKeys.join("+")) : undefined;
 	const { pending, onPendingChange, projectId, hostId } = agentSwitch;
 	const cloudCatalogOptions = useCloudAgentCatalogOptions(agentSwitch.cloudOrgId);
 	// Each agent's model list: Cloud's for a Cloud task, else this computer's.
@@ -327,7 +331,9 @@ export function AgentModelPicker({
 		() => railAgents.filter((agent) => !agent.unavailable || agent.id === currentHarness || agent.id === pending?.harness),
 		[railAgents, currentHarness, pending?.harness],
 	);
-	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView);
+	// A Cloud picker (its models are the Cloud org's) manages the Cloud agents, even
+	// where the caller, like a new chat in a Cloud project, names no view.
+	const management = useAgentManagementMenu(undefined, hostId, agentSwitch.harnessView ?? (agentSwitch.cloudOrgId ? "cloud" : undefined));
 	const [open, setOpen] = useState(false);
 	// The composer's model menu; a terminal's agent menu is not counted as one.
 	const markModelPick = useTelemetrySurface("model_picker", open && !terminal, { choice: true });
@@ -501,6 +507,19 @@ export function AgentModelPicker({
 		if (oneShot(id)) return t("agentSwitch.terminalOneShot", { agent: agentLabel(id) });
 		return agentSwitch.disabled ? t("agentSwitch.busy") : undefined;
 	};
+	// Left/Right while focused on the model list steps across selectable agents on the rail,
+	// skipping unavailable/blocked agents and the Manage agents gear, wrapping at the ends.
+	const stepAgent = (direction: -1 | 1): boolean => {
+		const currentIndex = agents.findIndex((agent) => agent.id === shownHarness);
+		if (currentIndex < 0 || agents.length < 2) return false;
+		for (let offset = 1; offset < agents.length; offset++) {
+			const candidate = agents[(currentIndex + direction * offset + agents.length) % agents.length];
+			if (candidate.unavailable !== undefined || blockedReason(candidate.id) !== undefined) continue;
+			pickAgent(candidate.id);
+			return true;
+		}
+		return false;
+	};
 	const pendingCompactKind = autoCompactKind(pending?.harness, pending?.model, terminal);
 	// Only while there is nothing to show yet: a reload after a pick keeps the rows in place.
 	const waiting = loading && !pending && source.efforts.length === 0 && source.fast === undefined && source.thinking === undefined;
@@ -637,7 +656,7 @@ export function AgentModelPicker({
 				onPointerEnter={warmCatalogs}
 				onFocus={warmCatalogs}
 				aria-label={terminal ? t("agentSwitch.terminalAgent") : t("agentSwitch.pickerLabel")}
-				title={title ?? (terminal ? t("agentSwitch.switchAnother") : t("agentSwitch.pickerLabel"))}
+				title={title ?? (terminal ? t("agentSwitch.switchAnother") : pickerShortcut ? `${t("agentSwitch.pickerLabel")} (${pickerShortcut})` : t("agentSwitch.pickerLabel"))}
 				className={cn(TRIGGER_CLASS, terminal ? "w-full justify-start" : undefined)}
 				showCaret={false}
 				data-shortcut-target={terminal ? undefined : "model-picker"}
@@ -673,7 +692,18 @@ export function AgentModelPicker({
 			    list to two rows, so the menu is capped by the room beside the trigger instead. A
 			    window too short for it still shrinks the list, which then scrolls. */}
 			<OptionMenuContent align="start" side={terminal ? "right" : "top"} steady
-				className="chat-settings-menu w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-[12px]!"
+				className="chat-settings-menu w-64 max-h-(--radix-dropdown-menu-content-available-height)! text-label!"
+				onKeyDown={(event) => {
+					if (
+						event.target === event.currentTarget
+						&& (event.key === "ArrowLeft" || event.key === "ArrowRight")
+						&& !event.nativeEvent.isComposing
+						&& !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+					) {
+						event.preventDefault();
+						stepAgent(event.key === "ArrowRight" ? 1 : -1);
+					}
+				}}
 				onCloseAutoFocus={(event) => {
 					management.onCloseAutoFocus(event);
 					if (!event.defaultPrevented) onCloseAutoFocus?.(event);
@@ -700,6 +730,7 @@ export function AgentModelPicker({
 					)}
 					footer={settingsFooter}
 					pickable={searchPickable}
+					onBrowseStep={stepAgent}
 				>
 					{(matches, searchActiveID, optionID, query) => query ? matches.map((row, index) => (
 						// Matches are grouped under their agent, the chosen one first. Typing never
@@ -755,10 +786,10 @@ export function AgentModelPicker({
 													{model.unavailableReason ? (
 														<span className="min-w-0">
 															<span className="block truncate">{model.label}</span>
-															<span className="block whitespace-normal text-[10px] text-muted-foreground">{model.unavailableReason}</span>
+															<span className="block whitespace-normal text-micro text-muted-foreground">{model.unavailableReason}</span>
 														</span>
 													) : <span className="min-w-0 truncate">{model.label}</span>}
-													{model.hint ? <span className="ml-2 shrink-0 text-[10px] text-muted-foreground/70">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span> : null}
+													{model.hint ? <span className="ml-2 shrink-0 text-micro text-muted-foreground/70">{model.hint === "default" ? t("agentSwitch.defaultModel") : model.hint}</span> : null}
 												</OptionMenuItem>
 											</Fragment>
 										);
@@ -820,17 +851,17 @@ function AgentRail({ agents, selected, blockedReason, onPick, onSetup, onManage 
 	const scrollRef = useRef<HTMLDivElement>(null);
 	useEdgeFade(scrollRef, "x");
 	const chosenIndex = agents.findIndex((agent) => agent.id === selected);
-	// The chosen agent in view as the menu opens, however far along the rail it sits. The rail's
+	// Keep the chosen agent in view on open and when switched from the model list. The rail's
 	// own scroll is set, not scrollIntoView, which would also scroll the menu and the page.
 	useLayoutEffect(() => {
 		const rail = scrollRef.current;
 		const chosen = rail?.querySelector<HTMLElement>('[aria-checked="true"]');
-		if (!rail || !chosen || chosenIndex <= 0) return;
-		const end = chosen.offsetLeft + chosen.offsetWidth;
-		if (end > rail.clientWidth) rail.scrollLeft = end - rail.clientWidth;
-		// Only on open: a pick is already in view.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
+		if (!rail || !chosen) return;
+		const start = chosen.offsetLeft;
+		const end = start + chosen.offsetWidth;
+		if (start < rail.scrollLeft) rail.scrollLeft = start;
+		else if (end > rail.scrollLeft + rail.clientWidth) rail.scrollLeft = end - rail.clientWidth;
+	}, [selected]);
 	// Home, End and the wrap stay among the agents; the gear after them is reached by Right from the
 	// last agent, and left by Right (to the first agent) or Left (to the last).
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -854,7 +885,7 @@ function AgentRail({ agents, selected, blockedReason, onPick, onSetup, onManage 
 		if (id && next.getAttribute("aria-disabled") !== "true" && id !== selected) onPick(id);
 	};
 	return (
-		<TooltipProvider delayDuration={400} skipDelayDuration={300}>
+		<TooltipProvider>
 			<div className="flex items-center gap-1" onKeyDown={onKeyDown}>
 				<div
 					ref={scrollRef}
@@ -1175,7 +1206,7 @@ export function ComposerErrorNotice(
 			data-composer-notice
 			className="flex min-w-0 items-start gap-2 rounded-t-(--radius-chat-composer) border-b border-destructive/30 bg-destructive/10 px-3 py-2 text-xs"
 		>
-			<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-destructive" />
+			<TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-destructive" />
 			<div className="min-w-0 flex-1">
 				<p className="font-medium text-foreground">{title}</p>
 				<p className="break-words text-muted-foreground">{message}</p>

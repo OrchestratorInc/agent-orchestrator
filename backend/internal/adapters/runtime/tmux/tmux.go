@@ -1110,6 +1110,22 @@ func (r *Runtime) GetStyledOutput(ctx context.Context, handle ports.RuntimeHandl
 	return tailLines(trimTrailingBlankLines(string(out)), lines), nil
 }
 
+// GetStyledViewport captures the current screen, with no scrollback.
+func (r *Runtime) GetStyledViewport(ctx context.Context, handle ports.RuntimeHandle, lines int) (string, error) {
+	id, err := handleID(handle)
+	if err != nil {
+		return "", err
+	}
+	if lines <= 0 {
+		return "", errors.New("tmux runtime: lines must be positive")
+	}
+	out, err := r.runForSession(ctx, id, "capture-pane", "-e", "-t", id, "-p")
+	if err != nil {
+		return "", fmt.Errorf("tmux runtime: capture styled viewport %s: %w", id, err)
+	}
+	return tailLines(trimTrailingBlankLines(string(out)), lines), nil
+}
+
 // Attach opens a fresh attach Stream by spawning `tmux attach-session` on a
 // local PTY, sized rows x cols from birth when known. ctx cancellation closes
 // the PTY.

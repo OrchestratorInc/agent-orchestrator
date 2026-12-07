@@ -89,6 +89,10 @@ type toolState struct {
 	rawOutput      any
 	meta           map[string]any
 	terminalOutput string
+	// parentID is the native id of the subagent launch this tool ran under,
+	// for a provider that names it outside the tool's own metadata.
+	parentID  string
+	startedAt time.Time
 }
 
 type nestedMessageState struct {
@@ -109,6 +113,38 @@ type conversation struct {
 	canDeleteFork        bool
 	// task ID to reference-only native session alias; guarded by mu.
 	backgroundAgentSessions map[string]string
+	// storedSubagents reads the subagents the agent records only in its own
+	// store, for storedLaunch; stored follows them, once a turn launches one.
+	// See stored_subagents.go.
+	storedSubagents *StoredSubagents
+	storedLaunch    LaunchConfig
+	stored          *storedFollower
+	// subagentJournal reads the subagents the agent records only in its own
+	// store, for journalLaunch; journal is the reading, once a turn launches
+	// one. See subagent_journal.go.
+	subagentJournal *SubagentJournal
+	journalLaunch   LaunchConfig
+	journal         *journalFollower
+	// rewriteUpdate is the binding's rewrite of each session update, or nil.
+	// See Config.RewriteUpdates.
+	rewriteUpdate UpdateRewriter
+	// launchTurns is the turn of each subagent launch a binding marked
+	// (claudeCode.toolName), so a child's report that arrives after the turn
+	// still files beside its launch. Guarded by mu. See launch_turns.go.
+	launchTurns map[string]string
+	// announcedSubagents files subagents the agent announces over ACP;
+	// announced holds the children it announced, by session, and
+	// announcedLaunches the launches seen, oldest first. Guarded by mu. See
+	// announced_subagents.go.
+	announcedSubagents *AnnouncedSubagents
+	announced          map[string]*announcedChild
+	announcedLaunches  []*announcedLaunch
+	// announcedChanged asks the persistent host to keep the announced children
+	// again; nil when the host keeps nothing. restoredRuns are the children
+	// whose runs a live reconnect restored open, to read as running again once
+	// the controller has settled what it holds.
+	announcedChanged chan struct{}
+	restoredRuns     []string
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.
@@ -118,6 +154,7 @@ type conversation struct {
 	mu                sync.Mutex
 	sessionID         string
 	reportedSessionID string
+	reportedServers   map[string]ports.ChatMCPServer
 	capabilities      ports.ChatCapabilities
 	prepared          *preparedTurn
 	activeTurn        string
@@ -129,6 +166,7 @@ type conversation struct {
 	accepted          map[string]persistentInteractionCommand
 	messages          map[string]string
 	thoughts          map[string]string
+	thoughtParents    map[string]string // launch of each child's reasoning, kept when it settles
 	nestedMessages    map[string]nestedMessageState
 	tools             map[string]*toolState
 	turnDiffs         *turnDiffAccumulator
@@ -137,6 +175,27 @@ type conversation struct {
 	configOptions     []ports.ChatConfigOption
 	skills            []ports.ChatSkill
 	skillsKnown       bool
+	// childSessions follows subagents that run as sessions of their own, with
+	// the launch environment and workspace their sessions load with; children
+	// is what is known of them. See child_sessions.go.
+	childSessions *ChildSessions
+	childEnv      map[string]string
+	childCwd      string
+	children      *childSessionState
+	// subagentRecords reads subagents the agent records only in its own store,
+	// with the launch environment and workspace it reads them under;
+	// recordFollower is what is known of them. See subagent_records.go.
+	subagentRecords   *SubagentRecords
+	subagentRecordEnv map[string]string
+	subagentRecordCwd string
+	recordFollower    *recordFollower
+	// spawnedSubagents files subagents the agent announces over ACP, and
+	// spawned holds the children it announced, by session. See
+	// spawned_subagents.go.
+	spawnedSubagents *SpawnedSubagents
+	spawned          map[string]*spawnedChild
+	// subagents follows OpenCode 2's child sessions; see opencode_subagents.go.
+	subagents *openCodeSubagents
 	// compactAdvertised is whether the agent's own list, before HideCommand,
 	// named compact; start derives compaction from it, not from the shown skills.
 	compactAdvertised bool
@@ -187,6 +246,14 @@ type conversation struct {
 	// streams without a message id after one goes to a new message, so it
 	// renders after the steer instead of growing the reply above it.
 	steerSegment int
+	// messageSegment and thoughtSegment count unnamed assistant messages and
+	// thoughts sealed mid-turn by an intervening tool call or other item, so
+	// subsequent id-less chunks start a new timeline entry instead of appending
+	// to an earlier message above the tool calls.
+	messageSegment     int
+	thoughtSegment     int
+	openUnnamedMessage string
+	openUnnamedThought string
 	// turnCtx is the running turn's context. A SteerPrompt steer runs its prompt
 	// under it, so cancelling the turn reaches every prompt in it.
 	turnCtx context.Context
@@ -243,6 +310,8 @@ type conversation struct {
 	backgroundTasks              func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
 	stopBackgroundTask           func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error
 	backgroundTaskOutput         func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (ports.ChatBackgroundTaskOutput, error)
+	mcpSignIn                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (string, error)
+	mcpToggle                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
 	historyNotice                func(string) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
 	// compactionMessage: see Config.CompactionMessage.
@@ -340,7 +409,15 @@ type conversation struct {
 	// delivery; normalization of replay batches does not hold it.
 	replayMu      sync.Mutex
 	replaying     bool
-	replayUpdates []acpsdk.SessionNotification
+	replayUpdates []replayUpdate
+}
+
+// replayUpdate is a captured replay notification and the event index it
+// numbers from, shared by the updates one notification was rewritten into;
+// nil for a notification of its own.
+type replayUpdate struct {
+	params     acpsdk.SessionNotification
+	eventIndex *int
 }
 
 var _ ports.ChatConversation = (*conversation)(nil)
@@ -383,6 +460,7 @@ func newConversation(
 		capabilities:     make(ports.ChatCapabilities),
 		messages:         make(map[string]string),
 		thoughts:         make(map[string]string),
+		thoughtParents:   make(map[string]string),
 		nestedMessages:   make(map[string]nestedMessageState),
 		tools:            make(map[string]*toolState),
 		events:           make(chan ports.ChatEvent, eventBuffer),
@@ -621,13 +699,14 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 			c.compactingTurnID = providerTurnID
 			c.compactionBefore = c.contextTokens
 		}
-		c.messages = make(map[string]string)
-		c.steerSegment = 0
-		c.thoughts = make(map[string]string)
-		c.nestedMessages = make(map[string]nestedMessageState)
-		c.tools = make(map[string]*toolState)
+		c.resetTurnItemsLocked()
+		c.followRecordsOnReattachLocked()
 	}
 	c.mu.Unlock()
+	c.pollSubagentRecords()
+	for _, event := range c.reopenRestoredRuns() {
+		c.emit(event)
+	}
 	c.proc.gate.Open()
 	return nil
 }
@@ -1142,11 +1221,7 @@ func (c *conversation) StartDeferredTurn(providerTurnID string) error {
 	c.resetPromptSteeringLocked()
 	c.outstanding = map[int]bool{0: true}
 	sessionID := c.sessionID
-	c.messages = make(map[string]string)
-	c.steerSegment = 0
-	c.thoughts = make(map[string]string)
-	c.nestedMessages = make(map[string]nestedMessageState)
-	c.tools = make(map[string]*toolState)
+	c.resetTurnItemsLocked()
 	c.turnDiffs = nil
 	c.turnDiffTurnID = ""
 	c.providerFailure = nil
@@ -1161,6 +1236,8 @@ func (c *conversation) StartDeferredTurn(providerTurnID string) error {
 func (c *conversation) runTurn(ctx context.Context, sessionID string, turn preparedTurn) {
 	c.settleEndedCycle(turn.endedCycle)
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: turn.id})
+	// A subagent an earlier turn launched can take more work in this one.
+	c.pollSubagentRecords()
 	c.emit(ports.ChatEvent{Kind: ports.ChatEventControllerState, ControllerState: ports.ChatControllerBusy})
 	// ACP message ids are opaque idempotency/correlation keys. Preserve AO's
 	// durable client id when possible so an agent that echoes it from session/load
@@ -1238,7 +1315,7 @@ func (c *conversation) finishPrompt(
 	interrupt := c.interrupt
 	isCompaction := c.compactingTurnID != "" && c.compactingTurnID == turnID
 	compactionFailure := c.compactionFailure
-	answered := len(c.messages) > 0 || len(c.tools) > 0
+	answered := len(c.messages) > 0 || c.messageSegment > 0 || len(c.tools) > 0
 	// "" when the turn started before this controller (a reattached durable
 	// turn): its model is unknown, and the current selection may not be it.
 	turnModel := ""
@@ -1247,6 +1324,10 @@ func (c *conversation) finishPrompt(
 	}
 	c.mu.Unlock()
 	interruptRequested := interrupt != nil && interrupt.turnID == turnID
+	// The children's last steps and reports belong to this turn: file them
+	// before it settles.
+	c.drainSubagentJournal()
+	c.drainSubagentRecords()
 	c.settleOpenItems(turnID, c.keepToolsOutlivingTurn(interruptRequested, resp, err))
 	interruptedLocally := false
 	if interrupt != nil && interrupt.turnID == turnID {
@@ -1270,7 +1351,7 @@ func (c *conversation) finishPrompt(
 			state = domain.TurnStateFailed
 			turnErr = c.markSessionLost(fmt.Errorf("ACP session/prompt: %w", err))
 			sessionLost = true
-		} else if interruptedLocally || errors.Is(err, context.Canceled) {
+		} else if interruptedLocally || errors.Is(err, context.Canceled) || isACPRequestCancelled(err) {
 			state = domain.TurnStateInterrupted
 		} else {
 			state = domain.TurnStateFailed
@@ -1482,11 +1563,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	c.settlingTurn = ""
 	turnCtx, cancel := context.WithCancel(context.Background())
 	c.turnCancel = cancel
-	c.messages = make(map[string]string)
-	c.steerSegment = 0
-	c.thoughts = make(map[string]string)
-	c.nestedMessages = make(map[string]nestedMessageState)
-	c.tools = make(map[string]*toolState)
+	c.resetTurnItemsLocked()
 	c.turnDiffs = nil
 	c.turnDiffTurnID = ""
 	c.providerFailure = nil
@@ -2356,12 +2433,15 @@ func (c *conversation) emit(event ports.ChatEvent) {
 // keepOpen names tools that outlive the turn (see keepToolsOutlivingTurn);
 // they stay running instead of failing with it.
 func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, turnState ...domain.TurnState) {
+	// Child work released by the turn's unnamed launches joins what it settles.
+	c.settleSubagentLaunches(turnID)
 	// Copy what is settled while holding the lock. A late session/update for the
 	// same turn can still write these maps and tool states (processUpdate) while
 	// the items below are emitted, so iterating the live ones raced.
 	c.mu.Lock()
 	messages := maps.Clone(c.messages)
 	thoughts := maps.Clone(c.thoughts)
+	thoughtParents := maps.Clone(c.thoughtParents)
 	nestedMessages := maps.Clone(c.nestedMessages)
 	liveTools := c.tools
 	tools := make(map[string]toolState, len(liveTools))
@@ -2382,9 +2462,14 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	thoughtIDs := sortedKeys(thoughts)
 	for _, id := range thoughtIDs {
 		text := thoughts[id]
-		c.emit(ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
+		event := ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
 			ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
-			ActivityStatus: activityStatus, Summary: "Reasoning", Text: text})
+			ActivityStatus: activityStatus, Summary: "Reasoning", Text: text}
+		if parent := thoughtParents[id]; parent != "" {
+			// The completion's detail replaces the start's, so it keeps the link.
+			event.Detail = reasoningDetail(parent)
+		}
+		c.emit(event)
 	}
 	nestedIDs := sortedKeys(nestedMessages)
 	for _, id := range nestedIDs {
@@ -2504,7 +2589,7 @@ func (c *conversation) promptContent(message ports.ChatUserMessage) ([]acpsdk.Co
 			if item.Data == "" || item.MIMEType == "" {
 				return nil, errors.New("image content requires data and MIME type")
 			}
-			prompt = append(prompt, acpsdk.ImageBlock(item.Data, item.MIMEType))
+			prompt = append(prompt, acpsdk.ImageBlock(item.Data, imageMIMEType(item.Data, item.MIMEType)))
 		case "resource_link":
 			if item.URI == "" || item.Name == "" {
 				return nil, errors.New("resource link requires a URI and name")

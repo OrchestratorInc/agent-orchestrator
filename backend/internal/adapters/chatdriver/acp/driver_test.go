@@ -832,6 +832,9 @@ func TestPersistentACPReconnectAcknowledgesAlreadyCommittedPrompt(t *testing.T) 
 
 type fakeAgent struct {
 	conn *acpsdk.AgentSideConnection
+	// wire is the agent's end of the connection, for a frame the SDK will not
+	// send, such as a notification whose method has no "_" prefix.
+	wire io.Writer
 
 	mu                sync.Mutex
 	initParams        acpsdk.InitializeRequest
@@ -5469,6 +5472,7 @@ func fakeSpawn(agent *fakeAgent) spawnFunc {
 		clientToAgentR, clientToAgentW := io.Pipe()
 		agentToClientR, agentToClientW := io.Pipe()
 		agent.conn = acpsdk.NewAgentSideConnection(agent, agentToClientW, clientToAgentR)
+		agent.wire = agentToClientW
 		var once sync.Once
 		return &process{
 			stdin: clientToAgentW, stdout: agentToClientR,
@@ -5648,6 +5652,28 @@ func TestNormalizeMCPServersStillGatesOptionalTransports(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "does not support") {
 			t.Fatalf("normalizeMCPServers(type %q) error = %v, want capability error", serverType, err)
 		}
+	}
+}
+
+func TestNormalizeMCPServersUsesTheRelayWhenTheAgentHasNoHTTPSupport(t *testing.T) {
+	config := ports.ChatMCPServerConfig{
+		Name: "linear", Type: "http", URL: "http://127.0.0.1:3011/mcp/s/mer-1/connectors/linear",
+		Headers: map[string]string{"Authorization": "Bearer t"},
+		Relay: &ports.ChatMCPServerConfig{
+			Name: "linear", Type: "stdio", Command: "/opt/ao-mcp",
+			Env: map[string]string{"AO_MCP_RELAY_URL": "http://127.0.0.1:3011/mcp/s/mer-1/connectors/linear"},
+		},
+	}
+	servers, err := normalizeMCPServers([]ports.ChatMCPServerConfig{config}, acpsdk.McpCapabilities{})
+	if err != nil || len(servers) != 1 || servers[0].Stdio == nil || servers[0].Http != nil {
+		t.Fatalf("without HTTP support: %+v, %v", servers, err)
+	}
+	if stdio := servers[0].Stdio; stdio.Name != "linear" || stdio.Command != "/opt/ao-mcp" || stdio.Args == nil || len(stdio.Env) != 1 {
+		t.Fatalf("relay server = %+v", stdio)
+	}
+	servers, err = normalizeMCPServers([]ports.ChatMCPServerConfig{config}, acpsdk.McpCapabilities{Http: true})
+	if err != nil || len(servers) != 1 || servers[0].Http == nil || servers[0].Stdio != nil {
+		t.Fatalf("with HTTP support: %+v, %v", servers, err)
 	}
 }
 
@@ -7672,5 +7698,84 @@ func TestACPAsyncTasksRequiresBindingOptIn(t *testing.T) {
 			t.Fatalf("enabled=%v capabilities=%v", enabled, capabilities)
 		}
 		_ = conv.Close()
+	}
+}
+
+// TestOMPACPThinkingOptionReachesSetConfigOption verifies that an OMP ACP
+// session forwards the user's chosen effort level to session/set_config_option
+// as the "thinking" option (the ID OMP advertises under category thought_level).
+// OMP's --thinking flag and its ACP "thinking" option both accept the same
+// level names (minimal, low, medium, high, xhigh) that the picker offers.
+func TestOMPACPThinkingOptionReachesSetConfigOption(t *testing.T) {
+	// OMP advertises "thinking" with category thought_level.
+	agent := &fakeAgent{
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("thinking", "Thinking", "thought_level", "medium",
+				"minimal", "low", "medium", "high", "xhigh"),
+		},
+	}
+	driver := New(Config{
+		Harness: domain.HarnessOMP,
+		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			if effort := strings.TrimSpace(settings.Effort); effort != "" {
+				return []SessionOption{{ID: "thinking", Value: effort}}
+			}
+			return nil
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conv.Close()
+
+	c := conv.(*conversation)
+	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Effort: "high"}); err != nil {
+		t.Fatalf("applyTurnSettings: %v", err)
+	}
+	agent.mu.Lock()
+	got := agent.options["thinking"]
+	agent.mu.Unlock()
+	if got != "high" {
+		t.Fatalf("thinking option sent = %q, want %q", got, "high")
+	}
+}
+
+// TestOMPACPThinkingRejectionSurfacesAsError verifies that when OMP returns
+// an error for the "thinking" option (catalog/runtime disagreement), the error
+// propagates rather than being silently swallowed. This ensures the session
+// does not report an effort level it isn't running at.
+func TestOMPACPThinkingRejectionSurfacesAsError(t *testing.T) {
+	agent := &fakeAgent{
+		newConfig: []acpsdk.SessionConfigOption{
+			selectConfigOption("thinking", "Thinking", "thought_level", "medium",
+				"minimal", "low", "medium", "high", "xhigh"),
+		},
+		configErr: acpsdk.NewInvalidParams("unsupported thinking level"),
+	}
+	driver := New(Config{
+		Harness: domain.HarnessOMP,
+		Launch:  func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionOptions: func(settings ports.ChatTurnSettings) []SessionOption {
+			if effort := strings.TrimSpace(settings.Effort); effort != "" {
+				return []SessionOption{{ID: "thinking", Value: effort}}
+			}
+			return nil
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer conv.Close()
+
+	c := conv.(*conversation)
+	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Effort: "high"}); err == nil {
+		t.Fatal("applyTurnSettings: want error when OMP rejects thinking level, got nil")
 	}
 }

@@ -103,7 +103,7 @@ describe("a sent message", () => {
 	// so what fills it in (Thinking, Working, tools, the reply, its fold) moves
 	// nothing; only a reply that outgrows the room scrolls the list.
 	it("holds room below its turn while it is the newest row", () => {
-		expect(source).toContain("const roomKey = sent && sent.index === groups.length - 1 ? groups[sent.index].key : undefined;");
+		expect(source).toContain("const roomKey = sent && sent.index === newestLiveGroupIndex(groups) ? groups[sent.index].key : undefined;");
 		expect(source).toContain("room={group.key === roomKey ? room : undefined}");
 		expect(source).toContain("return room ? { minHeight: roomOffset + room } : undefined;");
 		// Three quarters of the way up, not all the way.
@@ -192,7 +192,8 @@ describe("following a growing reply", () => {
 	// One glide on the UI thread, retargeted as the end moves, rather than a
 	// jump per update; the opening list and reduced motion snap instead.
 	it("glides to the end while following, and snaps while opening or with reduced motion", () => {
-		expect(source).toContain("const glides = () => keyboardOffset !== undefined && opened && !reduceMotion && viewportHeight.current > 0;");
+		expect(source).toContain("const glides = () => keyboardOffset !== undefined && follow.settled && !reduceMotion && viewportHeight.current > 0;");
+		expect(source).toContain("follow.glides = keyboardOffset !== undefined && !reduceMotion;");
 		expect(source).toContain("if (glides()) glide.glideTo(endOffset(), viewportHeight.current);");
 		expect(source).toContain("const animated = requestedAnimated && !reduceMotion;");
 	});
@@ -298,6 +299,14 @@ describe("jump to latest", () => {
 		expect(source).toContain("if (!followsTail.current || dragging.current) return;");
 		expect(source).toContain("if (followsTail.current && !dragging.current) requestAnimationFrame(followTail);");
 	});
+	// iOS anchored a long chat's opening follow to the spacer below its tall
+	// replies and scrolled back up by the spacer's offset when it was recycled.
+	it("anchors what is on screen only while the person reads above the end", () => {
+		expect(source).toContain("maintainVisibleContentPosition={visibleContentAnchor(Platform.OS, following)}");
+		expect(source).not.toContain("maintainVisibleContentPosition={{");
+		expect(source).toContain("followsTail.current = next;\n\t\tsetFollowing(next);");
+		expect(source.match(/followsTail\.current = /g)).toHaveLength(1);
+	});
 	it("follows again only once the person comes to rest right at the end", () => {
 		expect(source).toContain("const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);");
 	});
@@ -306,12 +315,12 @@ describe("jump to latest", () => {
 	// followed. It must not count against coming to rest at the end, and a
 	// follow that resumes catches up on it.
 	it("keeps the release's verdict through Android's still momentum and catches up when the follow resumes", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; followsTail.current = false; releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		// Only momentum after the person's drag is theirs: Android's for the list's
 		// own send scroll stopped the follow and offered the jump unasked.
 		expect(source).toContain("onMomentumScrollBegin={() => { if (releasedAt.current) dragging.current = true; }}");
-		expect(source).toContain("followsTail.current = released ? resting : followsAfterRest(releasedAt.current, offset, resting);");
+		expect(source).toContain("setFollowsTail(released ? resting : followsAfterRest(releasedAt.current, offset, resting));");
 		expect(source).toContain("if (followsTail.current) requestAnimationFrame(followTail);\n\t};");
 		expect(source).not.toContain("grewWhileDragging");
 	});
@@ -321,7 +330,7 @@ describe("jump to latest", () => {
 	// scroll event.
 	it("offers the jump to the newest message whenever the list is not following", () => {
 		expect(source).toContain("const resting = atTail(event.nativeEvent, keyboardInset.current, RESUME_SLOP);");
-		expect(source).toContain("if (!dragging.current && resting) followsTail.current = true;");
+		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
 		expect(source).toContain("setShowJump(!followsTail.current && !resting);");
 		expect(source).toContain("releasedAt.current = released ? { offset, atEnd: resting } : undefined;\n\t\tsetShowJump(!followsTail.current);");
 	});
@@ -338,13 +347,36 @@ describe("jump to latest", () => {
 	});
 	// Each platform's own floating control (see JumpToLatest), not a bordered pill.
 	it("floats the native control over the list", () => {
-		expect(source).toContain("const jumpToLatest = () => { followsTail.current = true; setShowJump(false); scrollToLatest(true); };");
+		expect(source).toContain("const jumpToLatest = () => { setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
+	});
+	// Android's native follow (nativeFollow, modules/chat-scroll) moves the list
+	// while it follows; every follow JS would make asks it to, so a resume within
+	// RESUME_SLOP or a send's scroll that ended short still reaches the end.
+	it("hands the follow to native code without dropping it", () => {
+		expect(source).toContain("if (follow.native.following()) {\n\t\t\tglide.stop();\n\t\t\tfollow.native.catchUp();\n\t\t\treturn;\n\t\t}");
+		// Once native code has the list, a JS glide started meanwhile stops and native finishes the move.
+		expect(source).toContain("follow.onTaken = () => {\n\t\tglide.stop();\n\t\tfollow.native.catchUp();\n\t};");
+		expect(source).toContain("const sync = () => native.sync(state.opened && state.followsTail.current && !state.dragging.current, state.glides && state.settled);");
+		// An empty conversation draws no list, so native code lets go of it.
+		expect(source).toContain("if (!listShown) follow.native.release();");
+		// Whether to follow is final before the drag lets go of the list.
+		expect(source).toContain("setFollowsTail(released ? resting : followsAfterRest(releasedAt.current, offset, resting));\n\t\t// Only once whether to follow is final: the native follow is handed the\n\t\t// list on this write, and an earlier one passed it a stale answer.\n\t\tdragging.current = false;");
 		// Floating above what sits over the list's end, so it never moves the
 		// composer or the conversation, and fading rather than popping.
 		// It steps aside while the composer is open; only the jump re-renders for it.
-		expect(source).toContain("{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} onPress={jumpToLatest} /> : null}");
-		const screen = readFileSync(new URL("./ChatSessionScreen.tsx", import.meta.url), "utf8");
-		expect(screen).toContain("onExpandedChange={composerOpen.set}");
+		expect(source).toContain("{showJump ? <JumpOverlay hidden={jumpHidden} bottom={bottomInset} drop={composerDeficit} onPress={jumpToLatest} /> : null}");
+		// `bottomInset` holds the composer open; the jump shows only while it is
+		// closed, so it drops by the controls row the closed pill does not draw,
+		// rather than floating that far above the pill.
+		for (const file of ["./ChatSessionScreen.tsx", "../cloud/CloudSessionScreen.tsx"]) {
+			const screen = readFileSync(new URL(file, import.meta.url), "utf8");
+			expect(screen).toContain("onExpandedChange={composerOpen.set}");
+			expect(screen).toContain("composerDeficit={composerDeficit}\n");
+		}
+		expect(source).toContain("bottom: Math.max(0, bottom - (drop ? drop.value : 0))");
+		// Faded as one picture: per-draw fading left the Compose button's shadow
+		// and icon layer behind as an empty box while the list scrolled.
+		expect(source).toContain("exiting={FadeOut.duration(JUMP_FADE_MS)} needsOffscreenAlphaCompositing");
 		expect(source).toContain("<JumpToLatest onPress={onPress} />");
 		expect(source).not.toContain("styles.jump");
 	});
@@ -547,11 +579,44 @@ describe("following the newest message", () => {
 		expect(source).toContain("const cap = setTimeout(() => setOpened(true), OPENING_REVEAL_CAP_MS);");
 	});
 
+	// The composer's height comes in after a short settle, later than the list
+	// held still: the conversation showed padded for no composer, and then slid
+	// up by the composer's height on every open.
+	it("stays hidden until the composer over its end is measured", () => {
+		const settle = source.slice(source.indexOf("const settleOpening = () => {"), source.indexOf("const cap = setTimeout"));
+		expect(settle).toMatch(/if \(insetsPending\) return;\n\t\topeningSettle\.current = setTimeout\(reveal, OPENING_SETTLE_MS\);/);
+		// The padding's own size change restarts the wait, not the inset's arrival.
+		expect(source).not.toMatch(/\[insetsPending\]\);/);
+	});
+
+	// JS busy rendering a long conversation ran the wait out in the same frame
+	// as the opening's scroll to the end, before that scroll had reported: the
+	// conversation showed and then jumped there.
+	it("is shown only resting at the end it opens to", () => {
+		const reveal = source.slice(source.indexOf("const reveal = () => {"), source.indexOf("const settleOpening = () => {"));
+		expect(reveal).toContain("if (followsTail.current && Math.abs(end - scrollOffset.current) > 1 && (scrolledToEnd.current === undefined || Math.abs(end - scrolledToEnd.current) > 1)) {\n\t\t\topeningSettle.current = setTimeout(reveal, OPENING_SETTLE_MS);\n\t\t\treturn;\n\t\t}\n\t\tsetOpened(true);");
+		// Android often reports no event for our own scroll there: waiting on one held every opening to the cap.
+		expect(source).toContain("\t\tscrolledToEnd.current = endOffset();\n\t};");
+	});
+
+	// Rows still measured in the frames after the list appeared (its next
+	// batch), and following there with a glide read as the conversation
+	// scrolling as it opened. Until it holds still once more, follows snap.
+	it("snaps to the end until it has settled after the reveal, and no longer than a moment", () => {
+		const settle = source.slice(source.indexOf("const settleOpening = () => {"), source.indexOf("// Held above the virtualized list"));
+		expect(settle).toMatch(/if \(opened\) \{\n\t\t\topeningSettle\.current = setTimeout\(settleFollow, OPENING_SETTLE_MS\);\n\t\t\treturn;/);
+		expect(settle).toContain("const cap = setTimeout(settleFollow, OPENING_REVEAL_CAP_MS);");
+		expect(settle).toContain("}, [opened]);");
+		// A render as it settled ran the list's next batch, whose rows moved the end it then glided to.
+		expect(source).toContain("const settleFollow = () => {\n\t\tfollow.settled = true;\n\t\tfollow.sync();\n\t};");
+		expect(source).not.toContain("setSettled");
+	});
+
 	it("stops following on the person's own drag and resumes only at rest at the end", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; followsTail.current = false; releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		expect(source).toContain("onMomentumScrollEnd={settle}");
-		expect(source).toContain("if (!dragging.current && resting) followsTail.current = true;");
+		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
 		// A scroll event alone never turns the follow off: rows drawn above change
 		// the content's size mid-drag without the person having left the end.
 		expect(source).not.toMatch(/followsTail\.current = contentSize\.height/);

@@ -34,7 +34,7 @@ vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (make: (theme: object) => unknown) => make(fixtures.theme) }));
 vi.mock("./pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: undefined, pressed: {} }) }));
 vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
-vi.mock("./chat/ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu" }));
+vi.mock("./chat/ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu", ComposerMenuAnchor: ({ children }: { children?: unknown }) => children }));
 vi.mock("./voice/DictationField", () => ({ DictationField: "DictationField" }));
 vi.mock("./chat/useImagePaste", () => ({ useImagePaste: fixtures.useImagePaste }));
 vi.mock("./chat/composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
@@ -101,6 +101,11 @@ describe("SpawnComposer", () => {
 		expect(attach.props).toMatchObject({ disabled: false, canAttachFile: true });
 		attach.props.onChoosePhoto();
 		expect(props.onChoosePhoto).toHaveBeenCalledOnce();
+	});
+
+	it("turns attaching off where the task's target can't take files", async () => {
+		const root = await render(baseProps({ attachDisabled: true }));
+		expect(root.findByType("ChatAttachmentMenu" as never).props.disabled).toBe(true);
 	});
 
 	// Pasting an image is a way to attach, as in a conversation's composer.

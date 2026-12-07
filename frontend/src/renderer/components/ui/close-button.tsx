@@ -14,6 +14,8 @@ export const CloseButton = React.forwardRef<
 >(({ className, floating = false, size = "icon", type = "button", ...props }, ref) => (
 	<Button
 		className={cn(floating && "absolute top-3 right-3 z-(--z-chrome)", className)}
+		// Marks a dialog's corner ✕, which Interface v2 pins at the dialog's inset.
+		data-dialog-x={floating ? "" : undefined}
 		ref={ref}
 		size={size}
 		type={type}

@@ -3,13 +3,12 @@ package session
 import (
 	"cmp"
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
@@ -49,7 +48,7 @@ func (s *Service) DeleteKeepingArtifacts(ctx context.Context, id domain.SessionI
 	dir := sessionartifacts.Dir(s.dataDir, id)
 	hasFiles, err := sessionartifacts.HasFiles(ctx, dir)
 	if err != nil {
-		return fmt.Errorf("delete %s: check artifacts: %w", id, err)
+		return errors.Errorf("delete %s: check artifacts: %w", id, err)
 	}
 	if !hasFiles {
 		return s.Delete(ctx, id, cleanup)
@@ -69,7 +68,7 @@ func (s *Service) DeleteKeepingArtifacts(ctx context.Context, id domain.SessionI
 	// Kept files are read from <dataDir>/artifacts/<id>; ones written
 	// elsewhere could not be found again once the session is gone.
 	if stored := rec.Metadata.ArtifactDir; stored != "" && filepath.Clean(stored) != dir {
-		return fmt.Errorf("delete %s: artifact dir %q is outside the data dir", id, stored)
+		return errors.Errorf("delete %s: artifact dir %q is outside the data dir", id, stored)
 	}
 	title := presentedTerminalTitle(rec, s.storedTerminalTitles(ctx, []domain.SessionID{id})[id])
 	if err := keeper.KeepSessionArtifacts(ctx, domain.KeptArtifactSession{
@@ -218,7 +217,7 @@ func (s *Service) ForgetKeptArtifact(ctx context.Context, id domain.SessionID, p
 		return err
 	}
 	if err := os.RemoveAll(dir); err != nil {
-		return fmt.Errorf("remove kept artifact dir of %s: %w", id, err)
+		return errors.Errorf("remove kept artifact dir of %s: %w", id, err)
 	}
 	return keeper.ForgetKeptArtifactSession(ctx, id)
 }

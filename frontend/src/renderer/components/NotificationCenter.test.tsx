@@ -350,7 +350,7 @@ describe("NotificationCenter", () => {
 		expect(bell?.classList.contains("size-icon-base")).toBe(true);
 		expect(badge?.classList.contains("h-3")).toBe(true);
 		expect(badge?.classList.contains("min-w-3")).toBe(true);
-		expect(badge?.classList.contains("text-[7px]")).toBe(true);
+		expect(badge?.classList.contains("text-glyph-xs")).toBe(true);
 	});
 
 	it("opens once on click without a hover/focus remount and dismisses outside", async () => {
@@ -869,6 +869,26 @@ describe("NotificationCenter", () => {
 			),
 		).toBeInTheDocument();
 		expect(screen.queryByText("Checkout flow is ready to merge")).not.toBeInTheDocument();
+	});
+
+	it("marks a browser approval row with its own shield icon in the needs-you colour", async () => {
+		const approval: NotificationDTO = {
+			...allNotifications[1],
+			id: "ntf_apr",
+			type: "browser_approval",
+			title: "Approval needed",
+			body: "Checkout flow wants to pay on shop.example",
+		};
+		notificationQueryMock.mockImplementation((status: NotificationListStatus) => ({
+			...notificationQueryResult(status),
+			data: { pageParams: [""], pages: [{ notifications: [approval], unreadCount: 1, unresolvedCount: 1 }] },
+		}));
+		renderNotificationCenter();
+		await clickOpen();
+
+		const icon = rowOf("Checkout flow wants to pay on shop.example").querySelector(".icon-shield-alert");
+		expect(icon).not.toBeNull();
+		expect(icon?.parentElement).toHaveClass("text-warning");
 	});
 
 	it("opens the session with the keyboard from a focused row", async () => {

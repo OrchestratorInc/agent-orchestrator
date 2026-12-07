@@ -14,6 +14,7 @@ import { type FilesSource, isWorkspaceNotFoundError, sessionWorkspaceSearchQuery
 import { markFileViewerPerformance } from "../lib/file-viewer-performance";
 import { Button } from "./ui/button";
 import { Skeleton } from "./ui/skeleton";
+import { cssEase, EASE_OUT, MOTION_S } from "@/lib/motion";
 
 type DirectoryState = { key:string; requested:string[]; open:Set<string> };
 
@@ -138,8 +139,8 @@ const TREE_UNSAFE_CSS = `
   }
 `;
 
-const EXPAND_SECONDS = 0.14;
-const EXPAND_EASE = "cubic-bezier(0.25, 0.46, 0.45, 0.94)";
+const EXPAND_SECONDS = MOTION_S.fast;
+const EXPAND_EASE = cssEase(EASE_OUT);
 const EXPAND_SLIDE_PX = 12;
 const EXPAND_WATCH_MS = 600;
 

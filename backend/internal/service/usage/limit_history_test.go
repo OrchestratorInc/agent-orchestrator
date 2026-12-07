@@ -428,3 +428,37 @@ func TestLimitHistoryWindows(t *testing.T) {
 		t.Fatal("15 days accepted; readings are kept for 14")
 	}
 }
+
+func TestLimitHistoryIncludesAgyDeviceLogin(t *testing.T) {
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	reset5h := now.Add(3 * time.Hour)
+	resetWeekly := now.Add(6 * 24 * time.Hour)
+	reader := NewLimitHistoryReader(fakeLimitStore{
+		fakeLimitReadings: fakeLimitReadings{
+			{
+				AccountID: "device-agy", Provider: domain.AgentAccountProviderAgy,
+				WindowID: "gemini-5h", Label: "Gemini · Session (5h)", DurationMinutes: 300,
+				UsedPercent: 12, ResetsAt: &reset5h, ReadAt: now.Add(-15 * time.Minute),
+			},
+			{
+				AccountID: "device-agy", Provider: domain.AgentAccountProviderAgy,
+				WindowID: "gemini-weekly", Label: "Gemini · Weekly", DurationMinutes: 10080,
+				UsedPercent: 3, ResetsAt: &resetWeekly, ReadAt: now.Add(-15 * time.Minute),
+			},
+		},
+	}, fakeConfirmedLogins{
+		"device-agy": {SignedIn: true, LoggedIn: true},
+	})
+	reader.now = func() time.Time { return now }
+
+	history, err := reader.History(context.Background(), 7)
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if len(history.Logins) != 1 || history.Logins[0].Provider != domain.AgentAccountProviderAgy || history.Logins[0].AccountID != "device-agy" {
+		t.Fatalf("logins = %+v, want single device-agy login", history.Logins)
+	}
+	if len(history.Logins[0].Windows) != 2 {
+		t.Fatalf("agy windows = %+v, want 2", history.Logins[0].Windows)
+	}
+}

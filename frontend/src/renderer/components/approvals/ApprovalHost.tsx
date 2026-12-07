@@ -62,7 +62,7 @@ export function SessionApprovalDock({ sessionId, hostId }: { sessionId: string; 
 	if (!request) return null;
 	return (
 		<div className="relative z-chrome shrink-0 px-3 pt-2" data-testid="session-approval-dock">
-			<div className="animate-in fade-in-0 slide-in-from-top-1 duration-200 rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface">
+			<div className="animate-in fade-in-0 slide-in-from-top-1 duration-moderate rounded-[var(--radius-chat-composer)] border border-border-strong bg-surface">
 				<ApprovalPrompt key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
 			</div>
 		</div>
@@ -79,7 +79,7 @@ export function SessionChatApprovalCard({ sessionId, hostId }: { sessionId: stri
 	const { decide, busy, error } = useDecide(request);
 	if (!request) return null;
 	return (
-		<div className="animate-in fade-in-0 duration-200" data-testid="session-approval-card">
+		<div className="animate-in fade-in-0 duration-moderate" data-testid="session-approval-card">
 			<ApprovalChatCard key={request.id} request={request} onDecide={decide} busy={busy} error={error} more={mine.length - 1} />
 		</div>
 	);

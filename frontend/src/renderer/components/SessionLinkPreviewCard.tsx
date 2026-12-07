@@ -261,7 +261,7 @@ const MARKDOWN_PREVIEW_COMPONENTS: Components = {
 	ul: ({ children }) => <ul className="mt-1 list-disc space-y-0.5 pl-4 first:mt-0">{children}</ul>,
 	ol: ({ children, start }) => <ol start={start} className="mt-1 list-decimal space-y-0.5 pl-4 first:mt-0">{children}</ol>,
 	blockquote: ({ children }) => <blockquote className="mt-1 border-l-2 border-border pl-2 text-muted-foreground first:mt-0">{children}</blockquote>,
-	pre: ({ children }) => <pre className="mt-1 overflow-hidden rounded-sm bg-surface px-1.5 py-1 font-mono text-[11px] first:mt-0">{children}</pre>,
+	pre: ({ children }) => <pre className="mt-1 overflow-hidden rounded-sm bg-surface px-1.5 py-1 font-mono text-caption first:mt-0">{children}</pre>,
 	code: ({ children }) => <code className="font-mono text-[0.95em] text-markdown-code">{children}</code>,
 	a: ({ children }) => <span className="text-markdown-link">{children}</span>,
 	img: ({ alt }) => <span className="text-muted-foreground">{alt}</span>,

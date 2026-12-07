@@ -84,7 +84,7 @@ const linkLabel = (name: string) => name.replace(/[[\]()]/g, "_");
  * posts: it goes with the comment then, so a cancelled draft uploads nothing.
  * ⌘B, ⌘I, ⌘K and ⌘E format the selection; ⌘↵ posts and Escape cancels.
  */
-export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error, initial = "", onCancel, onEdit, onSubmit, placeholder, roomy, submitLabel }: {
+export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error, initial = "", onCancel, onDraft, onEdit, onSubmit, placeholder, roomy, submitLabel }: {
 	/**
 	 * Files can be attached. Without it there is no Attach; with blockedReason,
 	 * Attach is off and that says why (no write access to the repository).
@@ -98,6 +98,8 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 	error?: string | null;
 	initial?: string;
 	onCancel?: () => void;
+	/** The text as it changes, for a caller that can lose this box and open it again. */
+	onDraft?: (text: string) => void;
 	/** The draft changed (typed, formatted or given a file), so an error about the last post no longer applies. */
 	onEdit?: () => void;
 	/** Posts the text with the files it links, in the order it links them. */
@@ -109,6 +111,9 @@ export function PRCommentComposer({ attachments, autoFocus, avatar, busy, error,
 }) {
 	const { t } = useTranslation();
 	const [value, setValue] = useState(initial);
+	const draftRef = useRef(onDraft);
+	draftRef.current = onDraft;
+	useEffect(() => { draftRef.current?.(value); }, [value]);
 	// The files the text links, by the number in their link.
 	const [files, setFiles] = useState<ReadonlyMap<number, File>>(() => new Map());
 	const nextFile = useRef(0);

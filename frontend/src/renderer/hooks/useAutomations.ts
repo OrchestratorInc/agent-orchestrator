@@ -92,6 +92,17 @@ export function useDeleteAutomation() {
 	});
 }
 
+export function useRunAutomation() {
+	const client = useQueryClient();
+	return useMutation({
+		mutationFn: async (id: string) => {
+			const { error } = await apiClient.POST("/api/v1/automations/{automationId}/run", { params: { path: { automationId: id } } });
+			if (error) throw apiErrorException(error);
+		},
+		onSettled: () => client.invalidateQueries({ queryKey: automationsQueryKey }),
+	});
+}
+
 export function useAutomationRuns(id: string | null) {
 	return useQuery({
 		queryKey: ["automations", id, "runs"],

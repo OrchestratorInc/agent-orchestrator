@@ -65,8 +65,10 @@ export function composeThemeFor(t: Theme, dark: boolean): ComposeTheme {
 			surfaceContainerHighest: t.bgElevatedHover,
 		},
 		fonts: { regular: font.regular, medium: font.medium, semibold: font.semibold },
-		// Menus, outlined fields and snackbars at the app's control radius
-		// rather than Material's 4dp.
-		extraSmallCorner: radius.md,
+		// Menus and snackbars at the grouped lists' 20dp rather than Material's
+		// 4dp. A menu opens from controls whose corners run 17dp (the composer's
+		// discs) to 30dp (the composer itself), and 12dp read as the one shape
+		// on the screen outside that family. Outlined fields draw their own.
+		extraSmallCorner: radius.xl,
 	};
 }

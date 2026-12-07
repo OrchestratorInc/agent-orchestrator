@@ -64,7 +64,7 @@ export function UnsentMessageStrip(props:
 							aria-label={t(expanded ? "chat.unsent.collapse" : "chat.unsent.expand")}
 							title={t(expanded ? "chat.unsent.collapse" : "chat.unsent.expand")}
 						>
-							<ChevronDown aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none", expanded && "rotate-180")} />
+							<ChevronDown aria-hidden="true" className={cn("size-3.5 shrink-0 transition-transform duration-normal motion-reduce:transition-none", expanded && "rotate-180")} />
 						</Button>
 						<Button type="button" variant="quiet" size="sm" disabled={retryDisabled} onClick={onRetry} title={t("chat.unsent.retryHint")} className="gap-1.5">
 							<RotateCw aria-hidden="true" className="size-3.5 shrink-0" />

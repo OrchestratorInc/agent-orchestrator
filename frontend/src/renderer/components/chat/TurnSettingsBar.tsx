@@ -111,7 +111,7 @@ export interface ApprovalModeLimits {
 }
 
 export const TRIGGER_CLASS = cn(
-	"h-7 gap-1 bg-transparent rounded-lg px-3 text-[length:var(--font-size-base)]! leading-none text-muted-foreground hover:text-foreground data-[state=open]:text-foreground",
+	"h-7 gap-1 bg-transparent rounded-lg px-3 text-[length:var(--font-size-base)]! leading-4 text-muted-foreground hover:text-foreground data-[state=open]:text-foreground",
 	GHOST_PILL_CLASS,
 );
 export const CHAT_MENU_CLASS = "chat-settings-menu text-xs!";
@@ -569,8 +569,8 @@ export function TurnSettingsBar({
 								alert={Boolean(startsInNote)}
 							>
 								{startsInNote ? (
-									<p role="note" className="flex items-start gap-2 px-3 py-2 text-[11px] leading-snug text-destructive">
-										<TriangleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+									<p role="note" className="flex items-start gap-2 px-3 py-2 text-caption leading-snug text-destructive">
+										<TriangleAlert aria-hidden="true" className="mt-[0.8px] size-3.5 shrink-0" />
 										<span>{startsInNote}</span>
 									</p>
 								) : null}
@@ -605,7 +605,7 @@ export function TurnSettingsBar({
 								showCaret
 							>
 								{approvalNote ? (
-									<p role="note" className="px-3 py-2 text-[11px] leading-snug text-muted-foreground">{approvalNote}</p>
+									<p role="note" className="px-3 py-2 text-caption leading-snug text-muted-foreground">{approvalNote}</p>
 								) : null}
 								{approvalOrder.filter((mode) => !approvalModes || approvalModes.includes(mode) || approvalUnavailable(mode)).map((mode) => (
 									unified ? (
@@ -638,7 +638,7 @@ export function TurnSettingsBar({
 											{approvalCopy[mode].label}
 										</span>
 										{approvalUnavailable(mode) ? (
-											<span className="ml-auto pl-3 text-[11px] text-muted-foreground">{approvalUnavailable(mode)}</span>
+											<span className="ml-auto pl-3 text-caption text-muted-foreground">{approvalUnavailable(mode)}</span>
 										) : null}
 									</OptionMenuItem>
 									)
@@ -1320,7 +1320,7 @@ function UnavailableLabel({ label, reason }: { label: string; reason?: string })
 	return (
 		<span className="block min-w-0">
 			<span className="block truncate">{label}</span>
-			<span className="block whitespace-normal text-[10px] text-muted-foreground">{reason}</span>
+			<span className="block whitespace-normal text-micro text-muted-foreground">{reason}</span>
 		</span>
 	);
 }
@@ -1454,11 +1454,11 @@ function PermissionRow({
 	const unrestricted = mode === "bypass-permissions";
 	return (
 		<OptionMenuItem active={active} radio disabled={disabled} onSelect={onSelect} className="items-start gap-3 whitespace-normal">
-			<Icon aria-hidden="true" className={cn("mt-0.5 size-4 shrink-0", unrestricted ? "text-warning" : "text-muted-foreground")} />
+			<Icon aria-hidden="true" className={cn("size-4 shrink-0", unrestricted ? "text-warning" : "text-muted-foreground")} />
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<span className={cn("text-xs", unrestricted ? "text-warning" : "text-foreground")}>{title}</span>
 				{description ? (
-					<span className={cn("text-[11px] leading-snug", unrestricted ? "text-warning/80" : "text-muted-foreground")}>
+					<span className={cn("text-caption leading-snug", unrestricted ? "text-warning/80" : "text-muted-foreground")}>
 						{description}
 					</span>
 				) : null}

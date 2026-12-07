@@ -4,14 +4,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudSessionStartRequestInFlight, useCloudWorkspaceReady } from "../../hooks/useCloudWorkspaceReady";
-import { cloudFilesManifest, cloudFilesReviewDataSource, cloudWorkspaceReviewSummaryQueryOptions, useCloudWorkspaceReviewEvents } from "../../hooks/useCloudWorkspaceReview";
+import { cloudFilesManifest, cloudFilesReviewDataSource, cloudWorkspaceReviewSummaryQueryOptions, reviewSummaryPollingStopped, useCloudWorkspaceReviewEvents } from "../../hooks/useCloudWorkspaceReview";
 import { useFileAnnotation } from "../../hooks/useFileAnnotation";
 import { useFilesReviewSelection, type FilesSelectionStore } from "../../hooks/useFilesReviewSelection";
 import type { FilesSource } from "../../hooks/useSessionWorkspaceFiles";
 import { refreshCloudSessionLifecycle } from "../../hooks/useWorkspaceQuery";
 import { annotationSource } from "../../lib/files-review-selection";
 import { joinWorkspaceRepositoryPath, splitWorkspaceRepositoryPath, withWorkspaceRepository, type CloudCpWorkspaceReviewFileSummary, type CloudCpWorkspaceReviewScope } from "../../lib/cloud-cp";
-import { cloudStartupProblem, isWorkspaceStartupError, resumeCloudSession, retryCloudSessionStartup } from "../../lib/cloud-lifecycle";
+import { cloudStartupProblem, isWorkspaceFailure, resumeCloudSession, retryCloudSessionStartup } from "../../lib/cloud-lifecycle";
 import type { WorkspaceSession } from "../../types/workspace";
 import { useUiStore } from "../../stores/ui-store";
 import { startupRetryErrorText } from "../CloudSessionStartupError";
@@ -72,7 +72,7 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	// resume leaves a session AO parked after a failed start parked. A worker
 	// that could not prepare its workspace is woken instead, and prepares it
 	// again as it starts.
-	const retryStartup = startupProblem?.phase === "failed" && !isWorkspaceStartupError(startupProblem.code);
+	const retryStartup = startupProblem?.phase === "failed" && !isWorkspaceFailure(startupProblem);
 	const restart = () => {
 		if (!orgId || restarting) return;
 		setRestartError(undefined);
@@ -86,9 +86,8 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const split = controlledSplit ?? internalSplit;
 	const repository = useUiStore((state) => state.inspectorSessions[session.id]?.cloudReviewRepository ?? "");
 	const setRepository = useUiStore((state) => state.setCloudReviewRepository);
-	const mainSummaryQuery = useQuery({
-		...cloudWorkspaceReviewSummaryQueryOptions({ client, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady, visible: true }),
-	});
+	const mainSummaryOptions = cloudWorkspaceReviewSummaryQueryOptions({ client, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady, visible: true });
+	const mainSummaryQuery = useQuery({ ...mainSummaryOptions });
 	const repositories = mainSummaryQuery.data?.repositories ?? [];
 	const switchable = repositories.length > 1;
 	const activeRepository = switchable && repositories.some((entry) => !entry.main && entry.present && entry.name === repository) ? repository : "";
@@ -100,10 +99,14 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 	const setShowChanges = (value: boolean) => setReviewUi(session.id, activeRepository, { showChanges: value });
 	const setFilter = (value: string) => setReviewUi(session.id, activeRepository, { filter: value });
 	const scopedClient = withWorkspaceRepository(client, activeRepository || undefined);
-	const siblingSummaryQuery = useQuery({
-		...cloudWorkspaceReviewSummaryQueryOptions({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady && activeRepository !== "", visible: true }),
-	});
+	const siblingSummaryOptions = cloudWorkspaceReviewSummaryQueryOptions({ client: scopedClient, baseUrl, orgId: orgId ?? "", sessionId: session.id, enabled: enabled && workspaceReady && activeRepository !== "", visible: true });
+	const siblingSummaryQuery = useQuery({ ...siblingSummaryOptions });
 	const summaryQuery = activeRepository !== "" ? siblingSummaryQuery : mainSummaryQuery;
+	// A summary that failed too many times in a row is no longer polled: the
+	// panel says so beside its Retry.
+	const summaryPollingStopped = reviewSummaryPollingStopped(queryClient.getQueryCache().find({
+		queryKey: activeRepository !== "" ? siblingSummaryOptions.queryKey : mainSummaryOptions.queryKey, exact: true,
+	}));
 	// The branch or PR under review, picked from the same menus and rules as a
 	// local review. A worker without views lists no branches, so the menu stays
 	// hidden and the review shows the worktree as before.
@@ -179,7 +182,12 @@ export function CloudWorkspaceExplorer({ annotation = noAnnotation, session, isM
 			</div> : null}
 			{!enabled || (summaryQuery.isPending && !workerGone) ? <PanelMessage>{t("files.loading")}</PanelMessage> : summaryQuery.isPending ? (
 				<PanelMessage action={session.isTerminated ? undefined : <RetryButton disabled={restarting} onClick={restart} />}>{restartError ?? startupProblem?.message ?? t("inspector.filesUnavailable")}</PanelMessage>
-			) : summaryQuery.isError ? <PanelMessage action={<RetryButton onClick={() => void summaryQuery.refetch()} />}>{summaryQuery.error.message}</PanelMessage> : showChanges ? (
+			) : summaryQuery.isError ? (
+				<PanelMessage action={<RetryButton disabled={summaryQuery.isFetching} onClick={() => void summaryQuery.refetch()} />}>
+					{summaryQuery.error.message}
+					{summaryPollingStopped ? <span className="mt-1 block" data-testid="cloud-review-polling-stopped">{t("files.reviewPollingStopped")}</span> : null}
+				</PanelMessage>
+			) : showChanges ? (
 				<CloudWorkspaceReviewPane annotation={scopedAnnotation} baseUrl={baseUrl} client={scopedClient} data={summaryQuery.data} filter={filter} key={activeRepository} onBrowseAll={() => setShowChanges(false)} onOpenFile={open} orgId={orgId!} ready={workspaceReady} repository={activeRepository || undefined} review={review} sessionId={session.id} split={split} />
 			) : <CloudFileTree baseUrl={baseUrl} client={scopedClient} filterText={filter} key={activeRepository} onOpenFile={(path) => open(path, { mode: "file" })} orgId={orgId!} ready={workspaceReady} selectedPath={selectedInRepository} sessionId={session.id} />}
 		</section>

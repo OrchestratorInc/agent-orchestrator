@@ -94,15 +94,15 @@ export function useInstallRunner(onSucceeded: () => void, telemetry?: () => Inst
 	telemetryRef.current = telemetry;
 	// The action the install in flight reports as; undefined when it reports nothing.
 	const reportingRef = useRef<InstallTelemetry | undefined>(undefined);
-	const settleTelemetry = (doneTarget: InstallTarget, job: Pick<InstallJob, "status" | "failureCause"> | undefined, startFailed?: { errorCode?: string }) => {
+	const settleTelemetry = (doneTarget: InstallTarget, job: Pick<InstallJob, "status" | "failureCause" | "method"> | undefined, startFailed?: { errorCode?: string }) => {
 		const reporting = reportingRef.current;
 		if (!reporting) return;
 		if (startFailed) {
 			finishOnboardingAction(reporting.action, "failed", { target: doneTarget, reason: "start_failed", errorCode: startFailed.errorCode });
 			return;
 		}
-		const end = installJobOutcome(job?.status, job?.failureCause);
-		if (end) finishOnboardingAction(reporting.action, end.outcome, { target: doneTarget, reason: end.reason, failureCause: end.failureCause });
+		const end = installJobOutcome(job?.status, job?.failureCause, job?.method);
+		if (end) finishOnboardingAction(reporting.action, end.outcome, { target: doneTarget, reason: end.reason, failureCause: end.failureCause, installMethod: end.installMethod });
 	};
 	const markSucceeded = (doneTarget: InstallTarget) => {
 		setSucceededTargets((current) => new Set(current).add(doneTarget));

@@ -416,6 +416,7 @@ export function SessionCardView({
 			className="inline-flex min-w-0 max-w-full items-center gap-x-2 self-start py-0.5 hover:underline"
 			href={session.trackerIssue.url}
 			stopPropagation
+			telemetryId="board.issue_link"
 		>
 			<CircleDotIcon className="size-icon-sm shrink-0" />
 			<span className="truncate text-xs font-medium text-foreground">#{session.trackerIssue.number}</span>
@@ -457,7 +458,7 @@ export function SessionCardView({
 					: listSelection
 						? // The list draws the one selection; it switches instantly.
 							"group relative w-full rounded-lg border border-border text-left"
-						: "group relative w-full rounded-lg border border-border text-left transition-[background-color,box-shadow,transform] duration-[120ms] ease-out",
+						: "group relative w-full rounded-lg border border-border text-left transition-[background-color,box-shadow,transform] duration-fast ease-out",
 				!still && ((session.plainSurface ? undefined : badge.cardClassName) ?? "border-border bg-surface"),
 				interactive &&
 					(listSelection
@@ -661,6 +662,7 @@ function BoardPullRequestGroup({
 							)}
 							href={pr.url}
 							stopPropagation
+							telemetryId="board.pr_link"
 						>
 			<PullRequestLifecycleIcon state={group.state} />
 			<span className="sr-only">{labels.short}</span>
@@ -686,7 +688,9 @@ function BoardPullRequestGroup({
 								ariaLabel={`${pr.commentCount} comments on PR #${pr.number}`}
 								className={cn("ml-auto inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground", linkClassName)}
 								href={pr.url}
+								section="comments"
 								stopPropagation
+								telemetryId="board.pr_comments"
 							>
 								<MessageSquareIcon aria-hidden="true" className="size-icon-2xs" />
 								{pr.commentCount}

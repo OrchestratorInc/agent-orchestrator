@@ -10,20 +10,31 @@ import { createContext, useContext, useMemo, useState, useSyncExternalStore, typ
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { isAbsoluteMarkdownAssetSrc, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
 import type { SessionArtifact, WorkspaceSession } from "../../types/workspace";
-import { isInlineArtifactUrl } from "../../../shared/agent-page-url";
 
-type ChatImageSource = { sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; hostId?: string; artifacts?: SessionArtifact[]; cloud?: WorkspaceSession["cloud"] };
+type ChatImageSource = { sessionId: string; version: number; baseUrl?: string; remoteHost: boolean; hostId?: string; artifacts?: SessionArtifact[]; artifactsLoaded: boolean; cloud?: WorkspaceSession["cloud"] };
 
 const ChatImageSourceContext = createContext<ChatImageSource | undefined>(undefined);
 
-export function ChatImageSourceProvider({ sessionId, assetBaseUrl, remoteHost = false, hostId, artifacts, cloud, children }: { sessionId: string; assetBaseUrl?: string; remoteHost?: boolean; hostId?: string; artifacts?: SessionArtifact[]; cloud?: WorkspaceSession["cloud"]; children: ReactNode }) {
+/**
+ * artifactsLoaded says the session's artifact list has been read even when
+ * `artifacts` is undefined: the daemon leaves an empty list out, so a loaded
+ * session with no artifacts and one not read yet look the same otherwise. It
+ * defaults to whether `artifacts` is set.
+ */
+export function ChatImageSourceProvider({ sessionId, assetBaseUrl, remoteHost = false, hostId, artifacts, artifactsLoaded, cloud, children }: { sessionId: string; assetBaseUrl?: string; remoteHost?: boolean; hostId?: string; artifacts?: SessionArtifact[]; artifactsLoaded?: boolean; cloud?: WorkspaceSession["cloud"]; children: ReactNode }) {
 	// The blob route is no-store, so a mount-specific version makes rewritten
 	// workspace images reload when the chat is reopened.
 	const [version] = useState(() => Date.now());
 	const localBaseUrl = useSyncExternalStore(subscribeApiBaseUrl, getApiBaseUrl, getApiBaseUrl);
 	const baseUrl = remoteHost ? assetBaseUrl : assetBaseUrl ?? localBaseUrl;
-	const value = useMemo(() => ({ sessionId, version, baseUrl, remoteHost, hostId, artifacts, cloud }), [sessionId, version, baseUrl, remoteHost, hostId, artifacts, cloud]);
+	const loaded = artifactsLoaded ?? artifacts !== undefined;
+	const value = useMemo(() => ({ sessionId, version, baseUrl, remoteHost, hostId, artifacts, artifactsLoaded: loaded, cloud }), [sessionId, version, baseUrl, remoteHost, hostId, artifacts, loaded, cloud]);
 	return <ChatImageSourceContext.Provider value={value}>{children}</ChatImageSourceContext.Provider>;
+}
+
+/** Whether the open chat's session artifact list has been read, even if it holds nothing. */
+export function useChatArtifactsLoaded(): boolean {
+	return useContext(ChatImageSourceContext)?.artifactsLoaded ?? false;
 }
 
 /** Resolve an image source for chat, leaving it unchanged outside a session. */
@@ -70,14 +81,13 @@ function findChatArtifact(artifacts: readonly SessionArtifact[] | undefined, pat
 }
 
 /**
- * What the session lists for one of its artifact files, by path: where it is
- * now, the Browser panel URL, and the URL that frames the page inline from its
- * own origin.
+ * Where the session lists one of its artifact files now, with the chat's
+ * session and remote host; undefined when it does not list it, so nothing
+ * offers to open a file the session cannot show.
  */
-export function useChatArtifactLinks(path: string | undefined): { sessionId: string; path: string; previewUrl?: string; inlineUrl?: string } | undefined {
+export function useChatArtifactLinks(path: string | undefined): { sessionId: string; hostId?: string; path: string } | undefined {
 	const source = useContext(ChatImageSourceContext);
 	const artifact = path === undefined ? undefined : findChatArtifact(source?.artifacts, path);
 	if (!source || !artifact) return undefined;
-	const inlineUrl = artifact.inlineUrl && isInlineArtifactUrl(artifact.inlineUrl) ? artifact.inlineUrl : undefined;
-	return { sessionId: source.sessionId, path: artifact.path, previewUrl: artifact.previewUrl, inlineUrl };
+	return { sessionId: source.sessionId, hostId: source.hostId, path: artifact.path };
 }
