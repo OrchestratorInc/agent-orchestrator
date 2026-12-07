@@ -12,8 +12,10 @@ import type {
 	CloudCpCustomModelCheckResult,
 	CloudCpCustomModelConnection,
 	CloudCpCustomModelConnectionList,
+	CloudCpCustomModelProtocol,
 	CloudCpUpdateCustomModelConnectionRequest,
 } from "../lib/cloud-cp";
+import type { AgentEndpointStatus, SetAgentEndpointRequest } from "./useAgentEndpoint";
 import { useCloudCp } from "./useCloudCp";
 
 export const CUSTOM_MODEL_ENDPOINTS_FEATURE = "custom-model-endpoints";
@@ -74,6 +76,58 @@ export function useCloudCustomModels(orgId: string | undefined, enabled = true) 
 			const { connection, result } = await client.verifyCustomModel(org, connectionId, { modelId, probe: "chat" });
 			put(connection);
 			return result;
+		},
+	};
+}
+
+/** The cloud harnesses that take a custom base URL, and the API each speaks. */
+export const CLOUD_ENDPOINT_PROTOCOLS: Readonly<Partial<Record<string, CloudCpCustomModelProtocol>>> = {
+	"claude-code": "anthropic",
+	codex: "openai",
+};
+
+/** A harness's own endpoint: the connection named after it, speaking its API. */
+export function harnessConnection(connections: readonly CloudCpCustomModelConnection[] | undefined, agentId: string): CloudCpCustomModelConnection | undefined {
+	const protocol = CLOUD_ENDPOINT_PROTOCOLS[agentId];
+	return protocol ? connections?.find((connection) => connection.name === agentId && connection.protocol === protocol) : undefined;
+}
+
+/** The connection as the local endpoint row reads a daemon endpoint. A key the
+ * endpoint refused makes it unusable: it needs a new key, as locally. */
+export function cloudEndpointStatus(connection: CloudCpCustomModelConnection | undefined): AgentEndpointStatus {
+	const refused = connection?.listStatus === "auth_failed";
+	return {
+		configured: Boolean(connection) && !refused,
+		...(refused ? { error: connection?.listError || "The endpoint refused the API key." } : {}),
+		...(connection ? { baseUrl: connection.baseUrl } : {}),
+		hasApiKey: connection?.hasApiKey ?? false,
+		authStyles: [],
+		defaultAuthStyle: "bearer",
+		supportsModel: true,
+		...(connection?.defaultModelId ? { model: connection.defaultModelId } : {}),
+		...(connection ? { models: connection.manualModels.map((model) => model.id) } : {}),
+	};
+}
+
+/** One cloud harness's custom base URL, kept in the control plane as a
+ * connection named after the harness. Saving the first one creates it. */
+export function useCloudHarnessEndpoint(orgId: string | undefined, agentId: string, enabled = true) {
+	const protocol = CLOUD_ENDPOINT_PROTOCOLS[agentId];
+	const custom = useCloudCustomModels(orgId, enabled && Boolean(protocol));
+	const connection = harnessConnection(custom.data?.connections, agentId);
+	return {
+		custom,
+		protocol,
+		connection,
+		status: cloudEndpointStatus(connection),
+		save: async (body: SetAgentEndpointRequest) => {
+			const apiKey = body.apiKey?.trim();
+			if (connection) return custom.update(connection.id, { baseUrl: body.baseUrl, ...(apiKey ? { apiKey } : {}) });
+			if (!protocol) throw new Error("This harness takes no custom base URL in AO Cloud.");
+			return custom.create({ name: agentId, baseUrl: body.baseUrl, protocol, authStyle: "auto", ...(apiKey ? { apiKey } : {}) });
+		},
+		remove: async () => {
+			if (connection) await custom.remove(connection.id);
 		},
 	};
 }
