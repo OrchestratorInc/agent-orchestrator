@@ -251,14 +251,19 @@ func TestAcceptedSendRetryReplaysWhenAnotherProcessWrites(t *testing.T) {
 				return h.svc.Send(ctx, testSession, msg)
 			}
 			msg := ports.ChatUserMessage{Text: "already accepted", ClientMessageID: "accepted-send"}
-			if _, err := deliver(msg); err != nil {
+			first, err := deliver(msg)
+			if err != nil {
 				t.Fatal(err)
+			}
+			wantID := ""
+			if scenario.delivery == "relay" {
+				wantID = first.ID
 			}
 			h.svc.SetOtherWriterCheck(func(context.Context, domain.SessionRecord, time.Time) (bool, bool) {
 				return scenario.state == "open", scenario.state != "open"
 			})
-			if turn, err := deliver(msg); err != nil || turn.ID != "" {
-				t.Fatalf("accepted retry = %+v, %v; want a successful no-op", turn, err)
+			if turn, err := deliver(msg); err != nil || turn.ID != wantID {
+				t.Fatalf("accepted retry = %+v, %v; want a successful no-op with turn %q", turn, err, wantID)
 			}
 			changed := msg
 			changed.Text = "different payload"
