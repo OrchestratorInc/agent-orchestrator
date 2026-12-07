@@ -84,15 +84,7 @@ func (l *Lender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	old, oldMac := l.current, l.curMac
 	l.mu.Unlock()
-	if old != nil {
-		if oldMac.MacHostID != macID {
-			_ = old.Close(CloseMoved, "moved:"+macName)
-		} else {
-			_ = old.Close(websocket.StatusNormalClosure, "")
-		}
-	}
 
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
 	if err != nil {
@@ -101,8 +93,16 @@ func (l *Lender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := context.WithoutCancel(r.Context())
 	conn := websocket.NetConn(ctx, ws, websocket.MessageBinary)
 	l.mu.Lock()
+	old, oldMac := l.current, l.curMac
 	l.current, l.conn, l.curMac = ws, conn, Record{MacHostID: macID, MacName: macName}
 	l.mu.Unlock()
+	if old != nil {
+		if oldMac.MacHostID != macID {
+			_ = old.Close(CloseMoved, "moved:"+macName)
+		} else {
+			_ = old.Close(websocket.StatusNormalClosure, "")
+		}
+	}
 
 	l.broker.ServeConn(ctx, conn)
 

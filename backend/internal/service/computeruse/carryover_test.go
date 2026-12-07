@@ -100,3 +100,20 @@ func TestSetRemoteDevice(t *testing.T) {
 		t.Fatalf("on: %+v, %v", settings.Devices, err)
 	}
 }
+
+func TestCarryOverRowLearnsHostIDLater(t *testing.T) {
+	s := carryOverService(t)
+	if _, err := s.RemoteAgentTools(context.Background(), "dev-air", "MacBook Air", ""); err != nil {
+		t.Fatalf("first RemoteAgentTools() error = %v", err)
+	}
+	if _, err := s.RemoteAgentTools(context.Background(), "dev-air", "MacBook Air", "h-air"); err != nil {
+		t.Fatalf("second RemoteAgentTools() error = %v", err)
+	}
+	settings, err := s.RemoteSettings(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(settings.Devices) != 1 || settings.Devices[0].HostID != "h-air" {
+		t.Fatalf("Devices = %+v, want the host ID filled in", settings.Devices)
+	}
+}

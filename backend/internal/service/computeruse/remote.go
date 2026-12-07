@@ -625,6 +625,11 @@ func (s *Service) requireRemoteAllowed(deviceID, name, hostID string) error {
 		if !device.On {
 			return errRemoteOff
 		}
+		if hostID = strings.TrimSpace(hostID); device.HostID == "" && hostID != "" {
+			device.HostID = hostID
+			state.Devices[deviceID] = device
+			return s.remote.save(state)
+		}
 		return nil
 	}
 	if !state.CarryOver || deviceID == "" {
