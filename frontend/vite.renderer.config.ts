@@ -336,6 +336,9 @@ export default defineConfig({
 			? [
 					babel({
 						presets: [reactCompilerPreset({ target: "19" })],
+						// Keep node_modules excluded and skip unit/E2E test files so test
+						// harnesses mutating mock objects are not auto-memoized.
+						exclude: [/[\\/]node_modules[\\/]/, /\.(?:test|spec)\.[cm]?[jt]sx?(?:$|\?)/],
 					}),
 				]
 			: []),
