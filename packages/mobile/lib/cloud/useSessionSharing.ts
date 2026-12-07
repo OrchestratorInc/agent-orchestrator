@@ -73,6 +73,18 @@ function pendingEntry(recipient: ShareRecipient, role: ShareRole, modeCap: Share
 
 type Load<T> = { data?: T; error?: unknown; loading: boolean };
 
+type GrantEdits = {
+	/** The number of the latest change asked. */
+	latest: number;
+	/** Changes still waiting for Cloud. */
+	pending: number;
+	/** The row as Cloud last confirmed it, and the change that did (0: before any). */
+	confirmed?: CloudShareEntry;
+	confirmedBy: number;
+	/** Whether Cloud refused the latest change, so the row shows `confirmed`. */
+	latestRefused: boolean;
+};
+
 export type SessionSharing = ReturnType<typeof useSessionSharing>;
 
 export function useSessionSharing({ client, orgId, projectId, sessionId, userId, active }: {
@@ -94,8 +106,10 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	const reads = useRef({ access: 0, links: 0 });
 	const accessRef = useRef(access);
 	accessRef.current = access;
-	// The latest change asked of each grant, so an older one that fails never undoes it.
-	const edits = useRef(new Map<string, number>());
+	// Each grant's changes on their way: the latest asked, so an older one that
+	// fails never undoes it, and the access Cloud last confirmed, which the row
+	// goes back to when the latest is refused.
+	const edits = useRef(new Map<string, GrantEdits>());
 
 	const readAccess = useCallback(async () => {
 		const read = ++reads.current.access;
@@ -176,24 +190,40 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	}, [client, orgId, projectId, readAccess, sessionId]);
 
 	/**
-	 * Changes what a person or team can do. If Cloud refuses, the row goes back
-	 * and is read again, but only for the latest change to that grant: each
-	 * change sets the whole role and cap, so a newer one still on its way
-	 * decides the row, whatever happens to an older one.
+	 * Changes what a person or team can do. Each change sets the whole role and
+	 * cap, so the latest asked decides the row, whatever happens to an older
+	 * one. If Cloud refuses the latest, the row shows the access Cloud last
+	 * confirmed for the grant (an older change it took, or what it had before)
+	 * and is read again.
 	 */
 	const update = useCallback(async (entry: CloudShareEntry, role: ShareRole, modeCap: ShareModeCap) => {
-		const change = (edits.current.get(entry.grantId) ?? 0) + 1;
-		edits.current.set(entry.grantId, change);
-		const before = accessRef.current.data?.entries.find((other) => other.grantId === entry.grantId);
-		patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === entry.grantId ? { ...other, role, modeCap } : other)) }));
+		const id = entry.grantId;
+		const known = edits.current.get(id);
+		const state: GrantEdits = known && known.pending > 0
+			? known
+			: { latest: 0, pending: 0, confirmed: accessRef.current.data?.entries.find((other) => other.grantId === id), confirmedBy: 0, latestRefused: false };
+		edits.current.set(id, state);
+		const change = ++state.latest;
+		state.pending += 1;
+		state.latestRefused = false;
+		const show = (row: CloudShareEntry) => patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === id ? row : other)) }));
+		patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === id ? { ...other, role, modeCap } : other)) }));
 		try {
-			await client.updateShareEntry(orgId, projectId, entry.grantId, { role, modeCap });
+			await client.updateShareEntry(orgId, projectId, id, { role, modeCap });
+			if (state.confirmed && change > state.confirmedBy) {
+				state.confirmed = { ...state.confirmed, role, modeCap };
+				state.confirmedBy = change;
+				if (state.latestRefused) show(state.confirmed);
+			}
 		} catch (error) {
-			if (edits.current.get(entry.grantId) === change) {
-				if (before) patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === entry.grantId ? before : other)) }));
+			if (state.latest === change) {
+				state.latestRefused = true;
+				if (state.confirmed) show(state.confirmed);
 				void readAccess();
 			}
 			throw error;
+		} finally {
+			state.pending -= 1;
 		}
 	}, [client, orgId, projectId, readAccess]);
 

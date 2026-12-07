@@ -134,6 +134,54 @@ it("keeps a later change to a grant when an earlier one fails after it, and puts
 	expect(client.getShareAccess.mock.calls.length).toBe(reads + 1);
 });
 
+it("shows the access Cloud last confirmed when every change to a grant is refused, even when reading it again fails", async () => {
+	const ann = entry({ grantId: "g1", subject: { kind: "user", email: "ann@x.io", name: "Ann" } });
+	const client = sharingClient({ access: { entries: [ann] } });
+	let first!: { take: () => void; refuse: (error: Error) => void };
+	let second!: (error: Error) => void;
+	client.updateShareEntry
+		.mockImplementationOnce(() => new Promise((done, fail) => { first = { take: () => done({ entry: ann }), refuse: fail }; }))
+		.mockImplementationOnce(() => new Promise((_done, fail) => { second = fail; }));
+	await mount(client);
+	let a!: Promise<void>;
+	let b!: Promise<void>;
+	act(() => { a = sharing.update(ann, "editor", "standard"); });
+	act(() => { b = sharing.update(sharing.entries[0]!, "editor", "trusted"); });
+	client.state.access = new Error("offline");
+	await act(async () => {
+		second(new Error("nope"));
+		await expect(b).rejects.toThrow("nope");
+	});
+	await flush();
+	// The newer change refused: back to what Cloud had, not the older change still on its way.
+	expect(sharing.entries[0]).toMatchObject({ role: "viewer", modeCap: "read-only" });
+	await act(async () => {
+		first.refuse(new Error("nope"));
+		await expect(a).rejects.toThrow("nope");
+	});
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "viewer", modeCap: "read-only" });
+
+	// An older change Cloud takes after the newer one was refused is what the row shows.
+	let c!: Promise<void>;
+	let d!: Promise<void>;
+	client.updateShareEntry
+		.mockImplementationOnce(() => new Promise((done, fail) => { first = { take: () => done({ entry: ann }), refuse: fail }; }))
+		.mockImplementationOnce(() => new Promise((_done, fail) => { second = fail; }));
+	act(() => { c = sharing.update(sharing.entries[0]!, "editor", "standard"); });
+	act(() => { d = sharing.update(sharing.entries[0]!, "editor", "trusted"); });
+	await act(async () => {
+		second(new Error("nope"));
+		await expect(d).rejects.toThrow("nope");
+	});
+	await act(async () => {
+		first.take();
+		await c;
+	});
+	await flush();
+	expect(sharing.entries[0]).toMatchObject({ role: "editor", modeCap: "standard" });
+});
+
 it("turns off the links Cloud has now, not only the ones the page showed", async () => {
 	const client = sharingClient({ links: [link({ id: "a" })] });
 	await mount(client);
