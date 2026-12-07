@@ -436,8 +436,9 @@ func (c *Client) restURL(path string, q url.Values) (string, error) {
 
 func classifyError(resp *http.Response, body []byte) error {
 	msg := githubMessage(body)
+	signal := msg
 	if msg == "" {
-		msg = http.StatusText(resp.StatusCode)
+		msg, signal = http.StatusText(resp.StatusCode), string(body)
 	}
 	switch resp.StatusCode {
 	case http.StatusNotFound:
@@ -453,7 +454,7 @@ func classifyError(resp *http.Response, body []byte) error {
 		// secondary/abuse sets Retry-After (often without the Remaining
 		// header); either case mentions "rate limit" / "abuse" in the body.
 		// Everything else is an auth/permission failure.
-		if isRateLimited(resp, string(body)) {
+		if isRateLimited(resp, signal) {
 			return rateLimited(resp, msg)
 		}
 		return fmt.Errorf("%w: %s", ErrAuthFailed, msg)
