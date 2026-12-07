@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawnSync, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -163,11 +163,10 @@ describe("armLinuxRelaunchWatchdog", () => {
 	});
 
 	it("treats an unremovable stale marker as a failed arm", () => {
-		if (typeof process.getuid === "function" && process.getuid() === 0) return;
 		const restore = stubLinux();
-		const dir = restartDir();
-		writeFileSync(file("relaunch-ack.json"), "stale\n");
-		chmodSync(dir, 0o555);
+		// A directory in place of the marker makes rmSync fail with EISDIR on
+		// every platform; chmod-based restrictions are not enforced on Windows.
+		mkdirSync(file("relaunch-watchdog.json"));
 		try {
 			const spawnProcess = vi.fn(() => fakeChild());
 			let result: boolean | undefined;
@@ -177,7 +176,6 @@ describe("armLinuxRelaunchWatchdog", () => {
 			expect(result).toBe(false);
 			expect(spawnProcess).not.toHaveBeenCalled();
 		} finally {
-			chmodSync(dir, 0o755);
 			restore();
 		}
 	});
