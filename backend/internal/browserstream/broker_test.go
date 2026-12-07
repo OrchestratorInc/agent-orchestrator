@@ -3,6 +3,7 @@ package browserstream
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"math"
 	"net"
@@ -102,6 +103,50 @@ func TestBrokerAuthenticatesStartsAndPublishesLatestFrame(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for frame")
+	}
+}
+
+func TestBrokerDropsExpiredCommandWithoutDisconnecting(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b := New(nil, "secret")
+	server, host := net.Pipe()
+	t.Cleanup(func() { _ = server.Close(); _ = host.Close() })
+	go b.serveConn(ctx, server)
+	if err := writeControl(host, Control{Type: "hello", Version: ProtocolVersion, Token: "secret"}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for !b.Connected() && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	subscribed := make(chan *Subscription, 1)
+	go func() {
+		sub, err := b.Subscribe(context.Background(), "session-1")
+		if err == nil {
+			subscribed <- sub
+		}
+	}()
+	if _, _, err := readPacket(host); err != nil {
+		t.Fatalf("read start: %v", err)
+	}
+	sub := <-subscribed
+	t.Cleanup(sub.Close)
+
+	// A report that waited out its deadline (for the write lock, say) is
+	// dropped: no bytes reach the host and the shared connection stays up.
+	expired, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancelExpired()
+	if err := b.Send(expired, "session-1", "frameWritten", map[string]uint64{"sequence": 1}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Send(expired) = %v, want context.DeadlineExceeded", err)
+	}
+	if !b.Connected() {
+		t.Fatal("an expired command disconnected the host")
+	}
+	// A lifecycle command is never dropped that way: an expired stop still
+	// reaches the write, whose failure disconnects (stopping every capture).
+	if err := b.Send(expired, "session-1", "stop", map[string]string{}); errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Send(expired stop) = %v, want it not dropped as expired", err)
 	}
 }
 

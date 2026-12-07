@@ -1,10 +1,10 @@
 import { Stack } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { addNetworkStateListener } from "expo-network";
 import { AppState, Image, Platform, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { addNetworkStateListener, getNetworkStateAsync } from "expo-network";
 import { scheduleOnRN } from "react-native-worklets";
 import { LocalBrowserTransport } from "../browserLive";
 import { BrowserStreamSupervisor } from "../browserStreamSupervisor";
@@ -21,8 +21,11 @@ import { useReducedMotion } from "../useReducedMotion";
 import { useToast } from "../useToast";
 import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, type BrowserControls, type BrowserTab } from "./browserControls";
 import { FRAME_ZOOM_SNAP, pinchZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
+import { emptyFrameLayers, frameFailed, frameLoaded, isLive, reconnected, withFrame, type FrameLayers } from "../frameLayers";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
+import { FrameQueue } from "./frameQueue";
+import { adjustStreamQuality, initialStreamQuality, streamLink, type StreamLink } from "./streamQuality";
 import { StreamStats } from "./StreamStats";
 
 type BrowserStatus = "connecting" | "open" | "reconnecting" | "error";
@@ -32,8 +35,19 @@ type NavigateAction = "back" | "forward" | "reload" | "stop";
 const DRAG_SLOP = 7;
 /** A held finger still clicks when it lifts, as it always has here. */
 const TAP_MAX_MS = 10_000;
-/** Debug builds measure the stream (StreamStats). */
-const MEASURE_STREAM = typeof __DEV__ !== "undefined" && __DEV__;
+/**
+ * Debug builds measure the stream (StreamStats HUD and log), and so does a
+ * release build made for measuring with EXPO_PUBLIC_AO_STREAM_STATS=1 at build
+ * time (Expo inlines it). Store builds measure only what quality needs.
+ */
+const MEASURE_STREAM = (typeof __DEV__ !== "undefined" && __DEV__) || process.env.EXPO_PUBLIC_AO_STREAM_STATS === "1";
+/** The Hermes JS heap in KB, for the debug log's 10-minute heap check; null off Hermes. */
+function hermesHeapKB(): number | null {
+	const stats = (globalThis as { HermesInternal?: { getInstrumentedStats?: () => { js_heapSize?: number } } }).HermesInternal?.getInstrumentedStats?.();
+	return typeof stats?.js_heapSize === "number" ? Math.round(stats.js_heapSize / 1024) : null;
+}
+/** How often the stream's quality follows the bandwidth it uses. */
+const QUALITY_INTERVAL_MS = 2_000;
 /** The mark a tap leaves on the frame: about a fingertip. */
 const TOUCH_MARK = 36;
 const ignoreActivation = () => {};
@@ -115,11 +129,24 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	const [error, setError] = useState<string>();
 	const [page, setPage] = useState<BrowserViewState | null>(null);
 	const [frameURI, setFrameURI] = useState<string>();
+	// Two images take turns showing the frame. Changing one <Image>'s source
+	// blanks it on Android until the new bitmap decodes, and fades it in over
+	// 300 ms: at several frames a second the page cycled grey and black. A new
+	// frame loads behind the one on screen and takes over once it has loaded
+	// (the device viewer's fix, see frameLayers.ts).
+	const [frameLayers, setFrameLayers] = useState<FrameLayers>(emptyFrameLayers);
+	const layersRef = useRef<FrameLayers>(emptyFrameLayers);
+	const showLayers = useCallback((next: FrameLayers) => {
+		layersRef.current = next;
+		setFrameLayers(next);
+	}, []);
 	// Whether the frame on screen came from the stream that is running now. The
 	// last stream's frame stays up through a reconnect so the page doesn't blank,
 	// but the desktop page may have moved meanwhile: a tap on it could land on
 	// another control, so it takes no gestures until this stream draws its own.
-	const [frameIsLive, setFrameIsLive] = useState(false);
+	// Input goes to the page only while the frame in front is from the stream
+	// running now (see frameLayers.ts).
+	const frameIsLive = isLive(frameLayers);
 	const [frameSize, setFrameSize] = useState({ width: 1, height: 1 });
 	// The page part of a padded fullscreen frame; the frame's size is that part's.
 	const [frameCrop, setFrameCrop] = useState<BrowserFrame["crop"]>();
@@ -134,14 +161,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	const frameWidth = useRef(1);
 	frameWidth.current = frameSize.width;
 	const blank = page !== null && !page.url;
-	// Debug builds measure the stream (StreamStats): a HUD line, and a log line
-	// every 5 s for recording baselines. Release builds measure nothing.
-	const stats = useRef<StreamStats | null>(MEASURE_STREAM ? new StreamStats() : null);
+	// The stream is measured (StreamStats) to pick its quality. Debug builds
+	// also show a HUD line and log a line every 5 s for recording baselines.
+	const stats = useRef<StreamStats | null>(new StreamStats());
 	// When each recent frame source arrived, until its image loads: a newer
 	// frame can replace one before it shows.
 	const arrivedAt = useRef(new Map<string, number>());
-	// The source last handed to the Image: a repeat of it is the same request.
-	const lastSource = useRef<string | undefined>(undefined);
 	const [statsLine, setStatsLine] = useState("");
 	useEffect(() => {
 		if (!MEASURE_STREAM) return;
@@ -149,10 +174,13 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		const timer = setInterval(() => {
 			const now = performance.now();
 			setStatsLine(stats.current?.line(now) ?? "");
-			if (++ticks % 5 === 0) console.log(`[stream-stats] ${JSON.stringify(stats.current?.snapshot(now))}`);
+			if (++ticks % 5 === 0) console.log(`[stream-stats] ${JSON.stringify({ ...stats.current?.snapshot(now), heapKB: hermesHeapKB() })}`);
 		}, 1_000);
 		return () => clearInterval(timer);
 	}, []);
+	// This stream's frames: one decoding in the Image, the newest waiting.
+	const frames = useRef<FrameQueue<BrowserFrame & { arrived: number }> | null>(null);
+	const shownURI = useRef<string | undefined>(undefined);
 	// The source the Image has finished loading: the same source again loads nothing.
 	const loadedSource = useRef<string | undefined>(undefined);
 	const frameShown = useCallback((uri: string) => {
@@ -167,6 +195,14 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		const now = performance.now();
 		stats.current?.shown(now, now - at);
 	}, []);
+	// The Image finished with its source, loaded or not: the next frame may go.
+	const frameDone = useCallback((uri: string) => {
+		// A late load of an image that is no longer shown (the last stream's,
+		// after a reconnect) must not release this stream's queue.
+		if (uri !== shownURI.current) return;
+		frameShown(uri);
+		frames.current?.decoded();
+	}, [frameShown]);
 
 	// The last frame is kept only for the session that drew it.
 	const frameSession = useRef(sessionID);
@@ -174,11 +210,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		if (frameSession.current === sessionID) return;
 		frameSession.current = sessionID;
 		setFrameURI(undefined);
-	}, [sessionID]);
+		showLayers(emptyFrameLayers);
+	}, [sessionID, showLayers]);
 
 	useEffect(() => {
 		setPage(null);
-		setFrameIsLive(false);
+		showLayers(reconnected(layersRef.current));
 		if (!localConfig && !transport) {
 			if (away === "reconnecting") {
 				setStatus("connecting");
@@ -195,6 +232,51 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 			return;
 		}
 		let disposed = false;
+		// Only frames that reach the screen are encoded; one that arrives while
+		// another decodes replaces the one waiting (Review focus 4).
+		const queue = new FrameQueue<BrowserFrame & { arrived: number }>((frame) => {
+			if (disposed) return;
+			try {
+				setFrameSize({ width: frame.width, height: frame.height });
+				setFrameCrop(frame.crop);
+				const uri = browserJPEGDataURI(frame.jpeg);
+				if (stats.current && uri === loadedSource.current && uri === shownURI.current) {
+					// The image on screen already is this frame (a static page's
+					// first frame after a reconnect): the Image won't load again,
+					// so it shows now, with nothing to decode.
+					stats.current.shown(frame.arrived, null);
+				} else if (stats.current) {
+					// The same source again, still loading, is one image request: it
+					// keeps the time it first arrived (its bytes still count on
+					// arrival). After another source it is a new request: timed afresh.
+					if (uri !== shownURI.current || !arrivedAt.current.has(uri)) {
+						arrivedAt.current.delete(uri);
+						arrivedAt.current.set(uri, frame.arrived);
+					}
+					// Bounded: sources that never load are forgotten.
+					if (arrivedAt.current.size > 8) arrivedAt.current.delete(arrivedAt.current.keys().next().value!);
+				}
+				shownURI.current = uri;
+				setFrameURI(uri);
+				const current = layersRef.current;
+				const next = withFrame(current, uri);
+				showLayers(next);
+				// An Image loads only a source newly given to its layer. One a layer
+				// already holds (decoded: the same frame again, or A, B, A from the
+				// layer behind; or one that failed to load) starts no request, so no
+				// onLoad or onError will come: the queue moves on now. The queue lets
+				// one frame through at a time, so that layer's request has finished.
+				// A frame parked as pending (a layer still decoding, kept through a
+				// reconnect) is not done: it loads into a layer once that one settles,
+				// and its own load releases the queue.
+				const requested = ([0, 1] as const).some((layer) => next.uris[layer] === uri && current.uris[layer] !== uri);
+				if (!requested && next.pending !== uri) frameDone(uri);
+			} catch {
+				setStatus("error");
+				setError("This mobile build couldn't display the browser frame.");
+			}
+		});
+		frames.current = queue;
 		setStatus("connecting");
 		setError(undefined);
 		setStale(false);
@@ -219,12 +301,14 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 				}
 				// A new connection's frame is the only one a tap may land on: the
 				// image on screen came from the last one, and the page may have moved.
-				if (next === "connecting" || next === "reconnecting") setFrameIsLive(false);
-				// Each new connection is timed afresh, and the last stream's image
-				// loading is not its first frame.
 				if (next === "connecting" || next === "reconnecting") {
+					showLayers(reconnected(layersRef.current));
+					// Each new connection is timed afresh, and the last stream's image
+					// loading is not its first frame.
 					arrivedAt.current.clear();
 					stats.current?.connecting(performance.now());
+					// Whatever was decoding or waiting belongs to the last stream.
+					frames.current?.reset();
 				}
 				if (next === "open") {
 					setError(undefined);
@@ -251,33 +335,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 				if (disposed) return;
 				const arrived = performance.now();
 				stats.current?.received(arrived, frame.jpeg.byteLength);
-				try {
-					setFrameSize({ width: frame.width, height: frame.height });
-					setFrameCrop(frame.crop);
-					const uri = browserJPEGDataURI(frame.jpeg);
-					if (stats.current && uri === loadedSource.current && uri === lastSource.current) {
-						// The image on screen already is this frame (a static page's
-						// first frame after a reconnect): the Image won't load again,
-						// so it shows now, with nothing to decode.
-						stats.current.shown(arrived, null);
-					} else if (stats.current) {
-						// The same source again, still loading, is one image request: it
-						// keeps the time it first arrived (its bytes still count above).
-						// After another source it is a new request: timed afresh, last.
-						if (uri !== lastSource.current || !arrivedAt.current.has(uri)) {
-							arrivedAt.current.delete(uri);
-							arrivedAt.current.set(uri, arrived);
-						}
-						// Bounded: sources that never load are forgotten.
-						if (arrivedAt.current.size > 8) arrivedAt.current.delete(arrivedAt.current.keys().next().value!);
-					}
-					lastSource.current = uri;
-					setFrameURI(uri);
-					setFrameIsLive(true);
-				} catch {
-					setStatus("error");
-					setError("This mobile build couldn't display the browser frame.");
-				}
+				queue.push({ ...frame, arrived });
 			},
 		});
 		client.current = supervisor;
@@ -285,10 +343,12 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 
 		return () => {
 			disposed = true;
+			if (frames.current === queue) frames.current = null;
 			supervisor.stop();
 			if (client.current === supervisor) client.current = null;
 		};
 	}, [attempt, away, localConfig, onDisabled, rejection, sessionID, showNotice, transport]);
+
 
 	// The bar is titled with the desktop's page while one is showing.
 	const pageTitle = status === "open" && page?.url ? page.title.trim() || undefined : undefined;
@@ -308,6 +368,35 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		const live = client.current?.current;
 		if (live && commandSupported(live.capabilities, command)) live.send(command);
 	}, []);
+	// The network the phone is on, for the stream's quality.
+	const [link, setLink] = useState<StreamLink>("unknown");
+	useEffect(() => {
+		let active = true;
+		void getNetworkStateAsync().then((state) => { if (active) setLink(streamLink(state.type)); }, () => undefined);
+		const subscription = addNetworkStateListener((state) => setLink(streamLink(state.type)));
+		return () => {
+			active = false;
+			subscription.remove();
+		};
+	}, []);
+	// Ask the desktop for a quality that fits the link, then follow the
+	// bandwidth the stream actually uses (only desktops that take it).
+	const takesQuality = status === "open" && client.current?.current?.capabilities.quality === true;
+	useEffect(() => {
+		if (!takesQuality) return;
+		let current = initialStreamQuality(link);
+		send({ type: "quality", payload: current });
+		const timer = setInterval(() => {
+			const kbps = stats.current?.snapshot(performance.now()).kbps ?? 0;
+			// Only a host that paces frames by it has its frame rate stepped.
+			const fps = client.current?.current?.capabilities.fps === true;
+			const next = adjustStreamQuality(current, kbps, link, { fps });
+			if (next === current) return;
+			current = next;
+			send({ type: "quality", payload: current });
+		}, QUALITY_INTERVAL_MS);
+		return () => clearInterval(timer);
+	}, [link, takesQuality, attempt, send]);
 	const navigate = useCallback((action: NavigateAction) => send({ type: "navigate", payload: { action } }), [send]);
 	const [prompting, setPrompting] = useState(false);
 	const openURL = useCallback((url: string) => send({ type: "navigate", payload: { action: "open", url } }), [send]);
@@ -507,7 +596,22 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 					onLayout={onViewportLayout}
 				>
 					<Animated.View pointerEvents="none" style={[styles.overlay, zoomStyle]}>
-						{frameURI && !blank ? <View style={[styles.frame, frameRect]}><Image source={{ uri: frameURI }} resizeMode={frameCrop ? "stretch" : "contain"} style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage} onLoad={stats.current ? () => frameShown(frameURI) : undefined} /></View> : null}
+						{frameURI && !blank ? <View style={[styles.frame, frameRect]}>
+							{/* In a fixed order, as the device viewer's: the layer on screen is
+							    raised over the one loading behind it, so no native view moves. */}
+							{([0, 1] as const).map((layer) => {
+								const uri = frameLayers.uris[layer];
+								return uri ? <Image
+									key={layer}
+									source={{ uri }}
+									fadeDuration={0}
+									onLoad={(event) => { showLayers(frameLoaded(layersRef.current, layer, event?.nativeEvent?.source?.uri ?? uri)); frameDone(uri); }}
+									onError={() => { showLayers(frameFailed(layersRef.current, layer, uri)); frameDone(uri); }}
+									resizeMode={frameCrop ? "stretch" : "contain"}
+									style={[frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage, { zIndex: frameLayers.front === layer ? 1 : 0 }]}
+								/> : null;
+							})}
+						</View> : null}
 					</Animated.View>
 					<Animated.View pointerEvents="none" style={[styles.touchMark, markStyle]} />
 				</View>
@@ -569,8 +673,9 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	// theme instead of drawing black bars in light mode.
 	viewport: { flex: 1, overflow: "hidden", backgroundColor: t.bgBase },
 	frame: { position: "absolute", overflow: "hidden" },
-	frameImage: { width: "100%", height: "100%" },
-	statsHUD: { pointerEvents: "none", position: "absolute", top: 0, left: 0, right: 0, padding: space.xs, backgroundColor: "rgba(0,0,0,0.6)", color: "#8f8", fontSize: 11, fontFamily: "Menlo" },
+	// Absolute: the two frame layers lie on each other, not one under the other.
+	frameImage: { position: "absolute", top: 0, left: 0, width: "100%", height: "100%" },
+	statsHUD: { pointerEvents: "none", position: "absolute", top: 44, left: 0, right: 0, padding: space.xs, backgroundColor: "rgba(0,0,0,0.6)", color: "#8f8", fontSize: 11, fontFamily: "Menlo" },
 	overlay: { ...StyleSheet.absoluteFill },
 	opaque: { backgroundColor: t.bgBase },
 	reconnectingWrap: { ...StyleSheet.absoluteFill, alignItems: "center", paddingTop: space.md },

@@ -20,6 +20,7 @@ const fixtures = vi.hoisted(() => ({
 	errorStatus: null as number | null,
 	platform: { OS: "android" },
 	clients: [] as Array<{ handlers: Handlers; sent: unknown[]; closed: boolean }>,
+	networkType: "WIFI",
 	appState: null as ((state: string) => void) | null,
 	appStateNow: "active",
 	network: null as ((state: { isConnected: boolean }) => void) | null,
@@ -60,9 +61,18 @@ vi.mock("react-native-reanimated", async () => {
 		withTiming: (value: unknown) => value,
 	};
 });
-vi.mock("expo-network", () => ({
-	addNetworkStateListener: (listener: (state: { isConnected: boolean }) => void) => { fixtures.network = listener; return { remove: () => { fixtures.network = null; } }; },
-}));
+vi.mock("expo-network", () => {
+	// The pane listens twice: for coming back online, and for the link's type.
+	const listeners = new Set<(state: { isConnected: boolean; type?: string }) => void>();
+	return {
+		getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true, type: fixtures.networkType }),
+		addNetworkStateListener: (listener: (state: { isConnected: boolean; type?: string }) => void) => {
+			listeners.add(listener);
+			fixtures.network = (state) => { for (const each of [...listeners]) each(state); };
+			return { remove: () => { listeners.delete(listener); if (listeners.size === 0) fixtures.network = null; } };
+		},
+	};
+});
 vi.mock("react-native-worklets", () => ({ scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 34, left: 0 }) }));
 vi.mock("expo-router", async () => {
@@ -81,10 +91,16 @@ vi.mock("expo-router", async () => {
 });
 vi.mock("../browserLive", () => ({
 	LocalBrowserTransport: class {
-		readonly capabilities = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };
+		capabilities: { text: boolean; keys: boolean; viewport: boolean; quality: boolean; control: boolean; dialogs: boolean; fps?: boolean } = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };
 		record: { handlers: Handlers; sent: unknown[]; closed: boolean } | null = null;
 		connect(handlers: Handlers) {
-			this.record = { handlers, sent: [], closed: false };
+			// Like the real transport, quality is taken once the desktop's state says so.
+			const onState = (state: { capabilities?: { quality?: boolean } }) => {
+				const quality = state.capabilities?.quality === true;
+				this.capabilities = { ...this.capabilities, quality, fps: quality };
+				(handlers.onState as (state: unknown) => void)(state);
+			};
+			this.record = { handlers: { ...handlers, onState } as Handlers, sent: [], closed: false };
 			fixtures.clients.push(this.record);
 			handlers.onStatus("connecting");
 		}
@@ -140,6 +156,9 @@ const onTitle = vi.fn();
 const onAddress = vi.fn();
 const headerItem = <span key="mode">view menu</span>;
 const nodes = (name: string) => screen.root.findAll((node) => (node.type as unknown) === name);
+// The two frame layers keep their order; the one on screen is raised with zIndex.
+const flatStyle = (image: ReactTestInstance) => Object.assign({}, ...[image.props.style].flat(Infinity)) as Record<string, unknown>;
+const frontImage = () => nodes("Image").find((image) => flatStyle(image).zIndex === 1) ?? nodes("Image")[0];
 const client = () => fixtures.clients.at(-1)!;
 const sent = () => client().sent;
 
@@ -194,6 +213,7 @@ beforeEach(() => {
 	fixtures.error = null;
 	fixtures.errorStatus = null;
 	fixtures.clients.length = 0;
+	fixtures.networkType = "WIFI";
 	fixtures.appStateNow = "active";
 	onTitle.mockClear();
 	onAddress.mockClear();
@@ -517,6 +537,75 @@ describe("live browser gestures", () => {
 		expect(gesture("pan").enabled).toBe(true);
 	});
 
+	it("after a reconnect, takes no taps until the new connection's own frame is on screen", async () => {
+		await render();
+		await open();
+		await act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0x01]).buffer }); });
+		const oldLayer = nodes("Image")[0];
+		await act(async () => { oldLayer.props.onLoad?.({}); });
+		expect(gesture("tap").enabled).toBe(true);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		// The desktop page moved meanwhile: the new connection's frame differs.
+		await act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0x02]).buffer }); });
+		// Still showing the old image while the new one decodes behind it.
+		expect(gesture("tap").enabled).toBe(false);
+		// A late load of the old connection's layer doesn't count.
+		const stale = nodes("Image").find((image) => image.props.source.uri === oldLayer.props.source.uri)!;
+		await act(async () => { stale.props.onLoad?.({}); });
+		expect(gesture("tap").enabled).toBe(false);
+		const fresh = nodes("Image").find((image) => image.props.source.uri !== oldLayer.props.source.uri)!;
+		await act(async () => { fresh.props.onLoad?.({}); });
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
+	it("after a reconnect, a frame the back layer already shows decoded goes live at once (A, B, then A again)", async () => {
+		await render();
+		await open();
+		const frame = (byte: number) => act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, byte]).buffer }); });
+		const load = (byte: number) => act(async () => { nodes("Image").find((image) => String(image.props.source.uri).endsWith(btoa(String.fromCharCode(0xff, 0xd8, byte))))!.props.onLoad?.({}); });
+		await frame(1); await load(1);
+		await frame(2); await load(2);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		// The new connection's first frame is A, already decoded behind B: no onLoad will come.
+		await frame(1);
+		expect(String(frontImage().props.source.uri).endsWith(btoa(String.fromCharCode(0xff, 0xd8, 1)))).toBe(true);
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
+	it("a late load of a frame that a newer one replaced, or of an older connection's frame, doesn't bring it forward", async () => {
+		await render();
+		await open();
+		const data = (byte: number) => `data:image/jpeg;base64,${btoa(String.fromCharCode(0xff, 0xd8, byte))}`;
+		const frame = (byte: number) => act(async () => { client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, byte]).buffer }); });
+		const layerShowing = (byte: number) => nodes("Image").find((image) => image.props.source.uri === data(byte))!;
+		await frame(1);
+		await act(async () => { layerShowing(1).props.onLoad({ nativeEvent: { source: { uri: data(1) } } }); });
+		// A2 starts loading behind; before it loads, a reconnect brings B, which replaces it there.
+		await frame(2);
+		const backLayer = layerShowing(2);
+		fixtures.config = null;
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+		await act(async () => { screen.update(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+		await open();
+		await frame(3);
+		// The old A2's load completes late on that layer: it must not promote B undecoded or enable input.
+		await act(async () => { backLayer.props.onLoad({ nativeEvent: { source: { uri: data(2) } } }); });
+		expect(frontImage().props.source.uri).toBe(data(1));
+		expect(gesture("tap").enabled).toBe(false);
+		await act(async () => { layerShowing(3).props.onLoad({ nativeEvent: { source: { uri: data(3) } } }); });
+		expect(frontImage().props.source.uri).toBe(data(3));
+		expect(gesture("tap").enabled).toBe(true);
+	});
+
 	it("clicks the page where a tap lands, and ignores the letterbox", async () => {
 		await render();
 		await open();
@@ -549,6 +638,188 @@ describe("live browser gestures", () => {
 		await act(async () => gesture("tap").onEnd({ x: 195 + 97.5, y: 300 }, true));
 		expect(sent()[0]).toEqual({ type: "input", payload: { kind: "wheel", deltaX: 0, deltaY: -30 / (fitted * 2) } });
 		expect(sent()[1]).toEqual({ type: "input", payload: { kind: "pointer", phase: "down", x: 0.625, y: 0.5, button: "left" } });
+	});
+});
+
+describe("live browser quality", () => {
+	const qualities = () => sent().filter((command) => (command as { type: string }).type === "quality").map((command) => (command as { payload: unknown }).payload);
+
+	it("never sends quality to a desktop that does not say it takes it", async () => {
+		await render();
+		await open();
+		await act(async () => { await Promise.resolve(); });
+		expect(qualities()).toEqual([]);
+	});
+
+	it("asks a desktop that takes it for cellular's quality and frame rate", async () => {
+		fixtures.networkType = "CELLULAR";
+		await render();
+		await act(async () => { await Promise.resolve(); });
+		await open({ ...page, capabilities: { quality: true } });
+		expect(qualities()).toEqual([{ quality: 50, maxFps: 15 }]);
+	});
+
+	it("steps the quality down when the stream uses more than the link's budget", async () => {
+		vi.useFakeTimers();
+		try {
+			fixtures.networkType = "CELLULAR";
+			await render();
+			await act(async () => { await Promise.resolve(); });
+			await open({ ...page, capabilities: { quality: true } });
+			// 400 KB in the last second: over cellular's budget.
+			await act(async () => {
+				vi.advanceTimersByTime(1_500);
+				for (let i = 0; i < 4; i++) client().handlers.onFrame({ sequence: BigInt(i + 1), capturedAtMs: 1n, width: 1280, height: 800, jpeg: new Uint8Array(102_400).fill(i).buffer });
+				vi.advanceTimersByTime(500);
+			});
+			expect(qualities().at(-1)).toEqual({ quality: 40, maxFps: 15 });
+			// Still over budget at the lowest quality: the desktop paces frames, so fewer.
+			await act(async () => {
+				vi.advanceTimersByTime(1_500);
+				for (let i = 0; i < 4; i++) client().handlers.onFrame({ sequence: BigInt(i + 5), capturedAtMs: 1n, width: 1280, height: 800, jpeg: new Uint8Array(102_400).fill(i).buffer });
+				vi.advanceTimersByTime(500);
+			});
+			expect(qualities().at(-1)).toEqual({ quality: 40, maxFps: 10 });
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+describe("live browser frames", () => {
+	const jpeg = (marker: number) => Uint8Array.from([0xff, 0xd8, 0xff, marker]).buffer;
+	const encoded = (marker: number) => `data:image/jpeg;base64,${btoa(String.fromCharCode(0xff, 0xd8, 0xff, marker))}`;
+	const sources = () => nodes("Image").map((node) => node.props.source.uri as string);
+	const loadLayer = async (uri: string) => {
+		const image = nodes("Image").find((node) => node.props.source.uri === uri)!;
+		await act(async () => { image.props.onLoad({ nativeEvent: { source: { uri } } }); });
+	};
+	// The two frame layers draw in a fixed order, so which Image is "first"
+	// says nothing; these read what the layers were handed, by source.
+	const failLayer = async (uri: string) => {
+		const image = nodes("Image").find((node) => node.props.source.uri === uri)!;
+		await act(async () => { image.props.onError(); });
+	};
+
+	it("moves on when a frame repeats one whose image failed to load", async () => {
+		await render();
+		await open();
+		await showFrame();
+		const first = sources()[0]!;
+		// The first image fails; the same frame comes again, then a new one.
+		await act(async () => { nodes("Image").find((node) => node.props.source.uri === first)!.props.onError(); });
+		await act(async () => { client().handlers.onFrame({ sequence: 2n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from([0xff, 0xd8, 0xff]).buffer }); });
+		await act(async () => { client().handlers.onFrame({ sequence: 3n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: jpeg(3) }); });
+		expect(sources()).toContain(encoded(3));
+	});
+
+	it("moves on when a frame is already decoded in the layer behind (A, B, A)", async () => {
+		await render();
+		await open();
+		await showFrame();
+		await loadLayer(sources()[0]!);
+		const frame = async (marker: number) => act(async () => { client().handlers.onFrame({ sequence: BigInt(marker), capturedAtMs: 1n, width: 1280, height: 800, jpeg: jpeg(marker) }); });
+		await frame(1);
+		await loadLayer(encoded(1));
+		await frame(2);
+		await loadLayer(encoded(2));
+		// A again: still decoded behind B, so no onLoad will come for it.
+		await frame(1);
+		await frame(3);
+		expect(sources()).toContain(encoded(3));
+	});
+
+
+	it("shows only the newest frame once the one decoding is done, dropping those between", async () => {
+		await render();
+		await open();
+		await showFrame();
+		const first = sources()[0]!;
+		await act(async () => {
+			client().handlers.onFrame({ sequence: 2n, capturedAtMs: 2n, width: 1280, height: 800, jpeg: jpeg(2) });
+			client().handlers.onFrame({ sequence: 3n, capturedAtMs: 3n, width: 1280, height: 800, jpeg: jpeg(3) });
+		});
+		// Still decoding the first: nothing new is handed to an Image yet.
+		expect(sources()).toEqual([first]);
+		await loadLayer(first);
+		// Only the newest goes next; the one between is dropped.
+		expect(sources()).toContain(encoded(3));
+		expect(sources()).not.toContain(encoded(2));
+		await loadLayer(encoded(3));
+		await act(async () => { client().handlers.onFrame({ sequence: 4n, capturedAtMs: 4n, width: 1280, height: 800, jpeg: jpeg(4) }); });
+		// Idle again: the next frame goes at once.
+		expect(sources()).toContain(encoded(4));
+	});
+
+	it("keeps the new stream's frame waiting when the last stream's image loads late", async () => {
+		vi.useFakeTimers();
+		try {
+			await render();
+			await open();
+			await showFrame();
+			// The last stream's image, still loading when the stream fails.
+			const lateLoad = nodes("Image")[0].props.onLoad as () => void;
+			await act(async () => client().handlers.onStatus("error", "The browser stream ended."));
+			// It reconnects by itself.
+			await act(async () => { vi.advanceTimersByTime(1_000); });
+			expect(fixtures.clients).toHaveLength(2);
+			await open();
+			await act(async () => {
+				client().handlers.onFrame({ sequence: 2n, capturedAtMs: 2n, width: 1280, height: 800, jpeg: jpeg(2) });
+				client().handlers.onFrame({ sequence: 3n, capturedAtMs: 3n, width: 1280, height: 800, jpeg: jpeg(3) });
+			});
+			expect(sources()).toContain(encoded(2));
+			expect(sources()).not.toContain(encoded(3));
+			// The old image's load must not release the new stream's queue.
+			await act(async () => { lateLoad(); });
+			expect(sources()).not.toContain(encoded(3));
+			await loadLayer(encoded(2));
+			expect(sources()).toContain(encoded(3));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("keeps the queue waiting while a new frame is parked behind a layer still decoding", async () => {
+		vi.useFakeTimers();
+		try {
+			await render();
+			await open();
+			await showFrame();
+			const first = sources()[0]!;
+			await loadLayer(first);
+			// A frame starts decoding behind the first, then the stream drops.
+			await act(async () => { client().handlers.onFrame({ sequence: 2n, capturedAtMs: 2n, width: 1280, height: 800, jpeg: jpeg(2) }); });
+			expect(sources()).toContain(encoded(2));
+			await act(async () => client().handlers.onStatus("error", "The browser stream ended."));
+			await act(async () => { vi.advanceTimersByTime(1_000); });
+			await open();
+			// The new stream's frames: 3 waits behind the layer still decoding 2,
+			// so 4 must wait in the queue, not replace it.
+			await act(async () => {
+				client().handlers.onFrame({ sequence: 3n, capturedAtMs: 3n, width: 1280, height: 800, jpeg: jpeg(3) });
+				client().handlers.onFrame({ sequence: 4n, capturedAtMs: 4n, width: 1280, height: 800, jpeg: jpeg(4) });
+			});
+			expect(sources()).not.toContain(encoded(4));
+			await loadLayer(encoded(2));
+			expect(sources()).toContain(encoded(3));
+			expect(sources()).not.toContain(encoded(4));
+			await loadLayer(encoded(3));
+			expect(sources()).toContain(encoded(4));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("moves on when a frame fails to decode", async () => {
+		await render();
+		await open();
+		await showFrame();
+		const first = sources()[0]!;
+		await act(async () => { client().handlers.onFrame({ sequence: 2n, capturedAtMs: 2n, width: 1280, height: 800, jpeg: jpeg(2) }); });
+		expect(sources()).not.toContain(encoded(2));
+		await failLayer(first);
+		expect(sources()).toContain(encoded(2));
 	});
 });
 
@@ -626,6 +897,37 @@ describe("live browser recovery", () => {
 	});
 });
 
+describe("frames on Android", () => {
+	const frameAt = (bytes: number[]) => act(async () => {
+		client().handlers.onFrame({ sequence: 1n, capturedAtMs: 1n, width: 1280, height: 800, jpeg: Uint8Array.from(bytes).buffer });
+	});
+	const shown = () => frontImage().props.source.uri as string;
+
+	it("draws frames with no fade-in, which Android plays on every new source", async () => {
+		await render();
+		await open();
+		await frameAt([0xff, 0xd8, 0x01]);
+		await frameAt([0xff, 0xd8, 0x02]);
+		expect(nodes("Image").length).toBeGreaterThan(0);
+		for (const image of nodes("Image")) expect(image.props.fadeDuration).toBe(0);
+	});
+
+	it("keeps the shown frame up until the next one has decoded, so nothing blanks between frames", async () => {
+		await render();
+		await open();
+		await frameAt([0xff, 0xd8, 0x01]);
+		const first = shown();
+		await act(async () => { nodes("Image")[0].props.onLoad?.({ nativeEvent: { source: { width: 1280, height: 800 } } }); });
+		await frameAt([0xff, 0xd8, 0x02]);
+		// The new frame loads behind the one on screen.
+		expect(nodes("Image")).toHaveLength(2);
+		expect(shown()).toBe(first);
+		const next = nodes("Image").find((image) => image.props.source.uri !== first)!;
+		await act(async () => { next.props.onLoad({ nativeEvent: { source: { width: 1280, height: 800 } } }); });
+		expect(shown()).not.toBe(first);
+	});
+});
+
 describe("transport contract", () => {
 	function fakeTransport(capabilities: Partial<BrowserCapabilities> = {}) {
 		const record = { handlers: null as Handlers | null, sent: [] as unknown[], closed: false };
@@ -656,6 +958,34 @@ describe("transport contract", () => {
 		expect(fake.record.closed).toBe(true);
 	});
 
+	it("leaves the frame rate alone on a stream that applies only JPEG quality", async () => {
+		vi.useFakeTimers();
+		try {
+			fixtures.networkType = "CELLULAR";
+			const fake = fakeTransport({ quality: true });
+			await act(async () => { screen = create(<BrowserLivePane sessionID="cloud-1" transport={fake.factory} />); });
+			await act(async () => { await Promise.resolve(); });
+			await act(async () => {
+				fake.record.handlers!.onStatus("open");
+				fake.record.handlers!.onState(page);
+			});
+			// Over cellular's budget for several intervals.
+			for (let round = 0; round < 5; round++) {
+				await act(async () => {
+					vi.advanceTimersByTime(1_500);
+					for (let i = 0; i < 4; i++) fake.record.handlers!.onFrame({ sequence: BigInt(round * 4 + i + 1), capturedAtMs: 1n, width: 1280, height: 800, jpeg: new Uint8Array(102_400).fill(i).buffer });
+					vi.advanceTimersByTime(500);
+				});
+			}
+			const sent = fake.record.sent.filter((command) => (command as { type: string }).type === "quality").map((command) => (command as { payload: unknown }).payload);
+			// Quality goes below the desktop's floor instead.
+			expect(sent.at(-1)).toEqual({ quality: 20, maxFps: 15 });
+			expect(sent.every((payload) => (payload as { maxFps: number }).maxFps === 15)).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("names the agent's browser in its copy for a Cloud stream", async () => {
 		const fake = fakeTransport();
 		await act(async () => { screen = create(<BrowserLivePane sessionID="cloud-1" transport={fake.factory} browserName="agent browser" />); });
@@ -679,7 +1009,7 @@ describe("transport contract", () => {
 		});
 		const [image] = nodes("Image");
 		// The 400×225 frame shows the 1280×720 crop; the 1920×1080 image overflows it, clipped.
-		expect(image.props.style).toEqual({ position: "absolute", left: 0, top: 0, width: 600, height: 337.5 });
+		expect(flatStyle(image)).toEqual({ position: "absolute", left: 0, top: 0, width: 600, height: 337.5, zIndex: 1 });
 		await act(async () => { gesture("tap").onEnd({ x: 400, y: 225 }, true); });
 		expect(fake.record.sent.at(-1)).toMatchObject({ payload: { kind: "pointer", x: 1, y: 1 } });
 	});

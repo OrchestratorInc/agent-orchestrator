@@ -152,6 +152,10 @@ func (b *Broker) unsubscribe(sessionID string, subID uint64) {
 	}
 }
 
+// frameWrittenType is the daemon's best-effort report that a frame reached
+// the phone (backpressure for the desktop's capture).
+const frameWrittenType = "frameWritten"
+
 // Send delivers a validated input/navigation/lease command to the host.
 func (b *Broker) Send(ctx context.Context, sessionID, typ string, payload any) error {
 	b.mu.Lock()
@@ -176,6 +180,16 @@ func (b *Broker) send(ctx context.Context, control Control) error {
 	}
 	b.writeMu.Lock()
 	defer b.writeMu.Unlock()
+	// A frameWritten report is a hint: one that waited out its deadline for
+	// the write lock is dropped before any bytes go out, since writing it with
+	// an expired deadline would fail and tear down the shared host connection
+	// for every stream. Lifecycle commands (stop above all) are never dropped
+	// this way: their failure still disconnects, which stops every capture.
+	if control.Type == frameWrittenType {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetWriteDeadline(deadline)
 	} else {

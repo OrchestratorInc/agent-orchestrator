@@ -201,6 +201,18 @@ describe("cloud browser transport", () => {
 		expect(handlers.onDialog).toHaveBeenCalledWith({ kind: "confirm", message: "Leave?" });
 	});
 
+	it("takes JPEG quality but not a frame-rate cap: the host has no fps field", async () => {
+		const { transport, socket } = await connected();
+		// The controller must not step a cap the host ignores.
+		expect(transport.capabilities.quality).toBe(true);
+		expect(transport.capabilities.fps).not.toBe(true);
+		socket.sent.length = 0;
+		transport.send({ type: "quality", payload: { quality: 30, maxFps: 5 } });
+		expect(socket.sent).toHaveLength(1);
+		const { seq: _seq, ...sent } = socket.sent[0] as { seq?: number };
+		expect(sent).toEqual({ t: "quality", quality: 30 });
+	});
+
 	it("maps commands", async () => {
 		const { transport, socket } = await connected();
 		socket.message({ t: "viewport", w: 1000, h: 500 });

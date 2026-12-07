@@ -31,7 +31,11 @@ export type BrowserCommand =
 	| { type: "quality"; payload: { quality: number; maxFps: number } }
 	| { type: "control"; payload: { action: "take" | "release" } }
 	| { type: "dialog"; payload: { accept: boolean; promptText?: string } };
-export type BrowserCapabilities = { text: boolean; keys: boolean; viewport: boolean; quality: boolean; control: boolean; dialogs: boolean };
+export type BrowserCapabilities = {
+	text: boolean; keys: boolean; viewport: boolean; quality: boolean; control: boolean; dialogs: boolean;
+	/** The quality command's maxFps paces the stream too, not only its JPEG quality. */
+	fps?: boolean;
+};
 export type BrowserStatus = "connecting" | "open" | "closed" | "error";
 export type BrowserDialog = { kind: "alert" | "confirm" | "prompt" | "beforeunload" | "auth"; message: string };
 export type BrowserTransportHandlers = {
