@@ -2866,7 +2866,7 @@ func TestListPRsByRepoKeepsAProxyPageOutOfTheError(t *testing.T) {
 	f := newFakeGH(t)
 	f.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte("<html><body><h1>502 Bad Gateway</h1></body></html>"))
+		_, _ = w.Write([]byte("\uFEFF<html><body><h1>502 Bad Gateway</h1></body></html>"))
 	})
 	p := newProviderForTest(t, f)
 

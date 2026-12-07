@@ -497,7 +497,7 @@ func githubMessage(body []byte) string {
 	if json.Unmarshal(body, &p) == nil && p.Message != "" {
 		return p.Message
 	}
-	if text := strings.TrimSpace(string(body)); !strings.HasPrefix(text, "<") {
+	if text := strings.TrimSpace(strings.TrimPrefix(string(body), "\uFEFF")); !strings.HasPrefix(text, "<") {
 		return text
 	}
 	return ""
