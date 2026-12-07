@@ -1157,6 +1157,10 @@ describe("MCP tool rows", () => {
 	it("says what a running AO or external MCP call is doing on the live line", () => {
 		expect(liveTaskLabel({ ...base, id: "p", status: "running", summary: "mcp__ao__html_preview", detail: { providerToolName: "mcp__ao__html_preview" } })).toBe("Previewing the page");
 		expect(liveTaskLabel({ ...base, id: "g", status: "running", summary: "Called linear/create_issue", detail: { arguments: { title: "Fix login" } } })).toBe("Create issue Fix login");
+		expect(liveTaskLabel({
+			...base, id: "alt", activityKind: "command", status: "running", summary: "rg",
+			detail: { command: "rg 'ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow' frontend" },
+		})).toBe("Searching for ActivityRow +3");
 	});
 
 	it("classifies camelCase MCP tools semantically and ignores inherited prototype keys on server names", () => {

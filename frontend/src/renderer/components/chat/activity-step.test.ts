@@ -268,6 +268,7 @@ describe("describeCommandStep", () => {
 		expect(done("while ao session get s-1; do npm test; sleep 10; done")).toBe("Ran tests");
 		expect(done('echo "while sleep ao session get s-1" && npm test')).toBe("Ran tests");
 		expect(done("echo 'while `ao session get s-1` sleep 10' && npm test")).toBe("Ran tests");
+		expect(done("rg \\`README\\` docs")).toBe("Searched for \\`README\\`");
 		expect(done('echo "---" && git status -s')).toBe("Checked git status");
 	});
 

@@ -2010,7 +2010,12 @@ function liveStepParts(activity: ConversationActivity): LiveStepParts {
  */
 export function liveTaskLabel(activity: ConversationActivity): string {
 	const parts = liveStepParts(activity);
-	return [parts.verb, parts.site, parts.target].filter(Boolean).join(" ");
+	return [
+		parts.verb,
+		parts.site,
+		parts.target,
+		parts.extraCount ? `+${parts.extraCount}` : undefined,
+	].filter(Boolean).join(" ");
 }
 
 /**
