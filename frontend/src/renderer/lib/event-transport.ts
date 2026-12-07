@@ -239,7 +239,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			const scheduleRemoteRefresh = (hostId: string, connection: RemoteConnection) => {
 				if (connection.flushTimer !== undefined) return;
 				const sinceLast = Date.now() - connection.lastEventFlushAt;
-				if (sinceLast >= INVALIDATE_WINDOW_MS) {
+				if (sinceLast < 0 || sinceLast >= INVALIDATE_WINDOW_MS) {
 					connection.lastEventFlushAt = Date.now();
 					refreshRemote(hostId);
 					return;
