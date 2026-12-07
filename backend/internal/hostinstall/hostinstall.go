@@ -253,7 +253,10 @@ func pointAtApp(opts Options, rec Record, version string) (Result, error) {
 	if older(rec.Version, version) {
 		result.NewerThanApp = version
 	}
-	restore := snapshot(filepath.Join(opts.BinDir, "ao"))
+	restore := func() error { return nil }
+	if ownedLauncher(filepath.Join(opts.BinDir, "ao"), rec.AO, Root(opts.Home)) {
+		restore = snapshot(filepath.Join(opts.BinDir, "ao"))
+	}
 	launcher, written, err := writeLauncher(opts.BinDir, rec.AO, Root(opts.Home))
 	if err != nil {
 		return Result{}, fmt.Errorf("write %s: %w", launcher, err)
