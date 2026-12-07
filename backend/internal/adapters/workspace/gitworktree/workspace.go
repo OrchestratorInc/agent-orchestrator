@@ -851,8 +851,16 @@ func (w *Workspace) DeletePreparedBranch(ctx context.Context, info ports.Workspa
 // first removes the submodule working trees (leaving the gitlinks in the index),
 // so the clean-status fast path works.
 //
-// A clean status is required first: -f discards submodule-local changes and
-// destroy must keep refusing a dirty worktree rather than deleting agent work.
+// Submodule init state lives in the repository's common config, which sibling
+// worktrees share. Deinit unsets the whole submodule.<name> section there, so
+// capture and restore it: otherwise a later `git submodule update` in another
+// worktree can silently leave its submodule on the wrong commit.
+//
+// A clean status is required first: deinit without --force still refuses local
+// changes, and this probe turns that into the same typed refusal before any
+// working tree is touched. If a writer lands a file between the probe and
+// deinit, the unforced deinit refuses as well; that refusal is classified as
+// dirty below.
 func (w *Workspace) deinitSubmodules(ctx context.Context, path string) error {
 	if _, err := os.Stat(filepath.Join(path, ".gitmodules")); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -867,10 +875,75 @@ func (w *Workspace) deinitSubmodules(ctx context.Context, path string) error {
 	if dirty {
 		return fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
 	}
-	if _, err := w.run(ctx, w.binary, submoduleDeinitArgs(path)...); err != nil {
-		return fmt.Errorf("gitworktree: deinit submodules in %q: %w", path, err)
+	shared, err := w.localSubmoduleConfig(ctx, path)
+	if err != nil {
+		return err
+	}
+	_, deinitErr := w.run(ctx, w.binary, submoduleDeinitArgs(path)...)
+	restoreErr := w.restoreSubmoduleConfig(ctx, path, shared)
+	if deinitErr != nil {
+		if restoreErr != nil {
+			return fmt.Errorf("gitworktree: deinit submodules in %q: %w", path, errors.Join(deinitErr, restoreErr))
+		}
+		if dirtyNow, probeErr := w.isDirty(ctx, path); probeErr == nil && dirtyNow {
+			return fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
+		}
+		return fmt.Errorf("gitworktree: deinit submodules in %q: %w", path, deinitErr)
+	}
+	if restoreErr != nil {
+		return restoreErr
 	}
 	return nil
+}
+
+type submoduleConfigEntry struct {
+	key   string
+	value string
+}
+
+// restoreSubmoduleConfig puts back the entries deinit removed. Entries still
+// present are left untouched: a global like submodule.active can be
+// multi-valued, and re-adding it would duplicate values.
+func (w *Workspace) restoreSubmoduleConfig(ctx context.Context, path string, entries []submoduleConfigEntry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	remaining, err := w.localSubmoduleConfig(ctx, path)
+	if err != nil {
+		return err
+	}
+	present := make(map[string]struct{}, len(remaining))
+	for _, entry := range remaining {
+		present[entry.key] = struct{}{}
+	}
+	for _, entry := range entries {
+		if _, ok := present[entry.key]; ok {
+			continue
+		}
+		if _, err := w.run(ctx, w.binary, "-C", path, "config", "--local", "--add", entry.key, entry.value); err != nil {
+			return fmt.Errorf("gitworktree: restore submodule config %q in %q: %w", entry.key, path, err)
+		}
+	}
+	return nil
+}
+
+func (w *Workspace) localSubmoduleConfig(ctx context.Context, path string) ([]submoduleConfigEntry, error) {
+	out, err := w.run(ctx, w.binary, "-C", path, "config", "--local", "--null", "--list")
+	if err != nil {
+		return nil, fmt.Errorf("gitworktree: read submodule config in %q: %w", path, err)
+	}
+	var entries []submoduleConfigEntry
+	for _, record := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+		if record == "" {
+			continue
+		}
+		key, value, ok := strings.Cut(record, "\n")
+		if !ok || !strings.HasPrefix(key, "submodule.") {
+			continue
+		}
+		entries = append(entries, submoduleConfigEntry{key: key, value: value})
+	}
+	return entries, nil
 }
 
 func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (ports.WorkspaceReclaim, error) {
@@ -920,9 +993,6 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 				return reclaim, fmt.Errorf("gitworktree: preserve unregistered partial worktree %q: %w", path, ports.ErrWorkspaceDirty)
 			}
 		}
-	}
-	if err := w.deinitSubmodules(ctx, path); err != nil {
-		return reclaim, err
 	}
 	// Move the directory aside rather than waiting out `git worktree remove`'s
 	// walk of an ignored-file mountain; falls through to the git-driven path
