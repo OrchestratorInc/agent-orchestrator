@@ -3825,7 +3825,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									headerActions={sessionHeaderActions}
 									newWorkDisabled={interfaceUi.newWorkDisabled}
 									accountMoving={Boolean(interfaceUi.accountMoveTarget)}
-									accountMoveQueues={interfaceUi.accountMoveQueues}
+									accountMoveQueues={false /* Cloud acceptance during account moves is unverified. */}
 									onConversationWorkChange={interfaceUi.onConversationWorkChange}
 									onOpenFiles={browserOnly ? undefined : prepareFilesInspector}
 									onOpenFile={openCenterFile}
