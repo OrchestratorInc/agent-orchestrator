@@ -64,6 +64,23 @@ function check(seed: number, length: number) {
 		if (isLive(layers)) expect(received.has(layers.uris[layers.front]!), where()).toBe(true);
 		// (c) Once anything has decoded, the front never points at an undecoded layer.
 		if (anyDecoded && layers.uris[layers.front] !== null) expect(layers.decoded[layers.front], where()).toBe(true);
+		// (d) A new frame never cancels a decode in progress behind the front.
+		const back = before.front === 0 ? 1 : 0;
+		if (event.kind === "frame" && before.uris[back] !== null && !before.decoded[back] && before.uris[before.front] !== event.uri) {
+			expect(layers.uris[back], where()).toBe(before.uris[back]);
+		}
+		// (e) With every load completing and no new frames, the newest frame reaches the front, live
+		// (unless its decode failed and it was dropped: the next frame replaces it).
+		if (latest !== null && (layers.uris.includes(latest) || layers.pending === latest)) {
+			let settled = layers;
+			for (let n = 0; n < 6; n++) {
+				const loading = ([0, 1] as const).find((layer) => settled.uris[layer] !== null && !settled.decoded[layer]);
+				if (loading === undefined) break;
+				settled = frameLoaded(settled, loading, settled.uris[loading]!);
+			}
+			expect(settled.uris[settled.front], `${where()} settled -> ${JSON.stringify(settled)}`).toBe(latest);
+			expect(isLive(settled), where()).toBe(true);
+		}
 	}
 }
 
@@ -82,6 +99,24 @@ describe("frame layers under any order of frames, loads, errors and reconnects",
 		layers = withFrame(layers, "A");
 		// A was already decoded: no onLoad will come, so the caller releases it now.
 		expect(frameReady(layers, "A")).toBe(true);
+	});
+
+	// A burst faster than decoding used to replace the loading layer's source on
+	// every frame, so no decode ever finished and the picture froze.
+	it("a burst keeps the decode behind going, holds only the newest frame, and keeps moving", () => {
+		let layers = frameLoaded(withFrame(emptyFrameLayers, "A"), 0, "A");
+		layers = withFrame(layers, "B");
+		layers = withFrame(layers, "C");
+		layers = withFrame(layers, "D");
+		expect(layers.uris).toEqual(["A", "B"]);
+		expect(layers.pending).toBe("D");
+		layers = frameLoaded(layers, 1, "B");
+		expect(layers.uris[layers.front]).toBe("B");
+		expect(layers.uris[0]).toBe("D");
+		expect(layers.pending).toBeNull();
+		layers = frameLoaded(layers, 0, "D");
+		expect(layers.uris[layers.front]).toBe("D");
+		expect(isLive(layers)).toBe(true);
 	});
 
 	it("A, B decoded, then A again comes forward with no new load", () => {
