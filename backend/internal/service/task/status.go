@@ -673,16 +673,17 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 		return Worker{}, err
 	}
 	var last *domain.TaskTurn
-	cancelled := false
+	cancelled, ranAfter := false, false
 	for i := range turns {
 		t := &turns[i]
 		if t.PromotedTo != "" {
 			continue
 		}
 		if t.State == domain.TurnStateCancelled {
-			cancelled = true
+			cancelled = cancelled || !t.RequestedAt.Before(w.from)
 			continue
 		}
+		ranAfter = ranAfter || !t.RequestedAt.Before(w.from)
 		if !ended(t.State) {
 			pending, err := r.svc.store.PendingRequestTurns(ctx, conv.ID)
 			if err != nil {
@@ -700,8 +701,10 @@ func (r *reading) readWorker(ctx context.Context, w *workerWindow) (Worker, erro
 	switch {
 	case last == nil && sess.IsTerminated:
 		out.State, out.Reason = StateFailed, "archived before it started the work"
-	case last == nil && cancelled:
+	case cancelled && !ranAfter:
 		out.State, out.Reason = StateFailed, "the work sent to it was cancelled before it started"
+	case last == nil && conv.Account != nil && conv.Account.ReauthRequiredAt != nil:
+		out.State, out.Reason = StateFailed, "it needs to sign in again (auth_required)"
 	case last == nil:
 		out.State, out.Reason = StateRunning, "has not picked up the work yet"
 	case turnFailure(*last) != "":
@@ -727,7 +730,9 @@ func terminalWorker(out Worker, sess domain.SessionRecord, from time.Time) Worke
 		out.State, out.Reason = StateRunning, "working (terminal session)"
 	case sess.Activity.State == domain.ActivityBlocked:
 		out.State, out.Reason, out.Asks = StateNeedsInput, "waiting for an answer or approval", true
-	case worked && (sess.IsTerminated || sess.Activity.State == domain.ActivityIdle || sess.Activity.State == domain.ActivityWaitingInput || sess.Activity.State == domain.ActivityExited):
+	case worked && sess.Activity.State == domain.ActivityWaitingInput && !sess.IsTerminated:
+		out.State, out.Reason = StateNeedsInput, "back at its prompt: waiting for its next instruction or an approval (terminal session)"
+	case worked && (sess.IsTerminated || sess.Activity.State == domain.ActivityIdle || sess.Activity.State == domain.ActivityExited):
 		out.State, out.Reason = StateDone, "finished"
 	case sess.IsTerminated || sess.Activity.State == domain.ActivityExited:
 		out.State, out.Reason = StateFailed, "the agent exited before it worked on the task"

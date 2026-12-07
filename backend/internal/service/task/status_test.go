@@ -747,6 +747,14 @@ func TestCancelledWorkFailsTheTask(t *testing.T) {
 		f.turn("orch", "A", domain.TurnStateCancelled, 3, reportBatch())
 		want(t, read(t, f, nil, "orch", "T"), StateFailed, "cancelled")
 	})
+	t.Run("a withdrawn prompt queued behind a turn that then finished", func(t *testing.T) {
+		f := orchestrator()
+		f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+		f.turn("w1", "W0", domain.TurnStateCompleted, -1, func(t *fakeTurn) { t.endedAt = at(3) })
+		f.assign("T", "w1", 1)
+		f.turn("w1", "W1", domain.TurnStateCancelled, 1)
+		want(t, read(t, f, nil, "orch", "T"), StateFailed, "cancelled before it started")
+	})
 	t.Run("a withdrawn worker prompt", func(t *testing.T) {
 		f := orchestrator()
 		f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
@@ -785,8 +793,25 @@ func TestTerminalWorkerBackAtItsPrompt(t *testing.T) {
 	rec := f.sessions["tui"]
 	rec.Activity = domain.Activity{State: domain.ActivityWaitingInput, LastActivityAt: at(3)}
 	f.sessions["tui"] = rec
+	st := read(t, f, nil, "orch", "T")
+	want(t, st, StateNeedsInput, "back at its prompt")
+	if st.Asks || st.Workers[0].Asks {
+		t.Fatalf("an ambiguous prompt is not an approval: %+v", st)
+	}
+	rec.Activity.State = domain.ActivityIdle
+	f.sessions["tui"] = rec
 	want(t, read(t, f, nil, "orch", "T"), StateDone, "finished")
 	rec.Activity.State = domain.ActivityBlocked
 	f.sessions["tui"] = rec
 	want(t, read(t, f, nil, "orch", "T"), StateNeedsInput, "worker tui is waiting")
+}
+
+func TestWorkerSignInRequiredBeforeItsFirstTurn(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.assign("T", "w1", 1)
+	acc := &domain.ConversationAccount{}
+	acc.RequireLogin("unauthorized", "f1", at(1))
+	f.accounts = map[domain.SessionID]*domain.ConversationAccount{"w1": acc}
+	want(t, read(t, f, nil, "orch", "T"), StateFailed, "worker w1 failed: it needs to sign in again")
 }
