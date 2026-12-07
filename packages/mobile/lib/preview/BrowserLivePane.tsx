@@ -594,8 +594,9 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 				>
 					<Animated.View pointerEvents="none" style={[styles.overlay, zoomStyle]}>
 						{frameURI && !blank ? <View style={[styles.frame, frameRect]}>
-							{/* The layer on screen draws last, over the one loading behind it. */}
-							{([frameLayers.front === 0 ? 1 : 0, frameLayers.front] as const).map((layer) => {
+							{/* In a fixed order, as the device viewer's: the layer on screen is
+							    raised over the one loading behind it, so no native view moves. */}
+							{([0, 1] as const).map((layer) => {
 								const uri = frameLayers.uris[layer];
 								return uri ? <Image
 									key={layer}
@@ -604,7 +605,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 									onLoad={(event) => { showLayers(frameLoaded(layersRef.current, layer, event?.nativeEvent?.source?.uri ?? uri)); frameDone(uri); }}
 									onError={() => { showLayers(frameFailed(layersRef.current, layer, uri)); frameDone(uri); }}
 									resizeMode={frameCrop ? "stretch" : "contain"}
-									style={frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage}
+									style={[frameCrop ? croppedImageStyle(frameRect, frameCrop) : styles.frameImage, { zIndex: frameLayers.front === layer ? 1 : 0 }]}
 								/> : null;
 							})}
 						</View> : null}

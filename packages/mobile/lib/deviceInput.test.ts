@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "./config";
-import { clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameLoaded, withFrame } from "./deviceInput";
+import { clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameFailed, frameLoaded, withFrame } from "./deviceInput";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() },
@@ -58,6 +58,20 @@ describe("frame layers", () => {
 		expect(layers.front).toBe(1);
 		layers = withFrame(layers, "c");
 		expect(layers).toMatchObject({ uris: ["c", "b"], front: 1, decoded: [false, true] });
+	});
+
+	// With one frame waiting behind a decode, a decode that fails must free its
+	// layer, or the device picture would freeze on A for good.
+	it("a frame that fails to decode behind lets the newest frame through (A shown, B fails, C and D arrive)", () => {
+		let layers = frameLoaded(withFrame(emptyFrameLayers, "a"), 0, "a");
+		layers = withFrame(layers, "b");
+		layers = withFrame(layers, "c");
+		layers = withFrame(layers, "d");
+		expect(layers.uris[layers.front]).toBe("a");
+		layers = frameFailed(layers, 1, "b");
+		expect(layers.uris[1]).toBe("d");
+		layers = frameLoaded(layers, 1, "d");
+		expect(layers.uris[layers.front]).toBe("d");
 	});
 
 	it("a frame already decoded in the back layer comes forward at once: no new load will come for it", () => {
