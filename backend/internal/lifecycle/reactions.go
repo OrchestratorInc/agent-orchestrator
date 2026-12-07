@@ -372,7 +372,7 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 			feedback = append(feedback, n)
 		}
 	}
-	openThreads := openReviewThreads(feedback)
+	openThreads := m.openReviewThreads(o.URL, unresolvedReviewComments(o.Comments))
 	feedbackSent := false
 	for _, n := range nudges {
 		if n.isReviewFeedback() {
@@ -1128,21 +1128,26 @@ func reviewFeedbackMessage(o ports.PRObservation, ident string, due []pendingNud
 	return msg
 }
 
-// openReviewThreads counts the unresolved review threads among a PR's
-// review-feedback nudges, delivered before or not. A comment without a thread
-// counts as its own.
-func openReviewThreads(feedback []pendingNudge) int {
-	threads := make(map[string]bool, len(feedback))
-	for _, n := range feedback {
-		if n.comment == nil {
+// openReviewThreads counts the PR's unresolved review threads, delivered
+// before or not and whether or not their feedback is sent to the worker, minus
+// those a send-time re-read reported resolved. Only the count covers threads
+// whose feedback is withheld; their text is never sent. A comment without a
+// thread counts as its own.
+func (m *Manager) openReviewThreads(prURL string, comments []ports.PRCommentObservation) int {
+	m.react.mu.Lock()
+	resolved := m.react.resolvedThreads[prURL]
+	threads := make(map[string]bool, len(comments))
+	for _, c := range comments {
+		thread := strings.TrimSpace(c.ThreadID)
+		switch {
+		case thread != "" && resolved[thread]:
 			continue
-		}
-		thread := strings.TrimSpace(n.comment.ThreadID)
-		if thread == "" {
-			thread = "\x00" + n.key
+		case thread == "":
+			thread = "\x00" + commentNudgeKey(prURL, c)
 		}
 		threads[thread] = true
 	}
+	m.react.mu.Unlock()
 	return len(threads)
 }
 

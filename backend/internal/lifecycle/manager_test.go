@@ -2582,6 +2582,30 @@ func TestPRObservation_MixedPersistedCommentDecisions(t *testing.T) {
 	}
 }
 
+// The open-thread count covers every unresolved thread on the PR. A thread
+// captured while feedback delivery was off counts, but its text is not sent.
+func TestPRObservation_OpenThreadCountIncludesWithheldThreads(t *testing.T) {
+	m, st, msg := newManager()
+	st.sessions["mer-1"] = working("mer-1")
+	st.comments["pr1"] = []domain.PullRequestComment{
+		{ID: "1", ThreadID: "T1", Author: "alice", File: "a.go", Line: 1, Body: "fix this", AutoInjectReview: true},
+		{ID: "2", ThreadID: "T2", Author: "bob", File: "b.go", Line: 2, Body: "withheld text", AutoInjectReview: false},
+	}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("want one message, got %v", msg.msgs)
+	}
+	got := msg.msgs[0]
+	if !strings.Contains(got, "fix this") || strings.Contains(got, "withheld text") {
+		t.Fatalf("want only the delivered thread's text:\n%s", got)
+	}
+	if !strings.Contains(got, " 2 unresolved review thread(s) are open on this PR.") {
+		t.Fatalf("want both open threads counted:\n%s", got)
+	}
+}
+
 func TestPRObservation_CIFailingAndReviewBothNudge(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")

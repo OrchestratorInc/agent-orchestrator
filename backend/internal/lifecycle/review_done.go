@@ -416,34 +416,82 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 		defer m.react.mu.Unlock()
 		return m.persistPRSignaturesLocked(ctx, prURL)
 	}
+	// Record the relay before Chat can queue it. A relay recorded only after
+	// the send is lost when that write fails, and after a restart its items
+	// look unsent: the next observation would queue them again beside the
+	// first relay, still waiting, under a new id.
 	m.react.mu.Lock()
 	relay := reviewFeedbackBatchClientID(pending, m.react.attempts)
+	undo := m.recordRelayLocked(pending, relay)
+	if prURL != "" {
+		if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
+			undo()
+			m.react.mu.Unlock()
+			return err
+		}
+	}
 	m.react.mu.Unlock()
 	outcome, sendErr := m.guard.Nudge(ports.WithClientMessageID(ctx, relay), id, render(pending))
 	if outcome != sessionguard.Sent {
-		if settled && prURL != "" {
-			m.react.mu.Lock()
-			persistErr := m.persistPRSignaturesLocked(ctx, prURL)
-			m.react.mu.Unlock()
-			return errors.Join(sendErr, persistErr)
+		// Nothing reached Chat: drop the record so the batch goes out whole,
+		// without spending an attempt. A failed rollback write leaves a relay
+		// Chat never saw, which settles as never started and retries.
+		m.react.mu.Lock()
+		defer m.react.mu.Unlock()
+		undo()
+		if prURL == "" {
+			return sendErr
 		}
-		return sendErr
+		return errors.Join(sendErr, m.persistPRSignaturesLocked(ctx, prURL))
 	}
 	delivered, _, readErr := chatRelayState(ctx, chat, id, relay)
+	if !delivered || readErr != nil {
+		return errors.Join(sendErr, readErr)
+	}
 	m.react.mu.Lock()
 	defer m.react.mu.Unlock()
 	for _, n := range pending {
-		m.react.attempts[n.key]++
-		m.react.relays[relayKey(n.key, n.sig)] = relay
-		if delivered && readErr == nil {
-			m.react.seen[n.key] = n.sig
-		}
+		m.react.seen[n.key] = n.sig
 	}
 	var persistErr error
 	if prURL != "" {
 		persistErr = m.persistPRSignaturesLocked(ctx, prURL)
 	}
-	return errors.Join(sendErr, readErr, persistErr)
+	return errors.Join(sendErr, persistErr)
+}
+
+// recordRelayLocked charges an attempt to each item and records relay as the
+// one that carries it, returning the undo. Caller holds m.react.mu, also for
+// the undo.
+func (m *Manager) recordRelayLocked(items []pendingNudge, relay string) func() {
+	type before struct {
+		attempts int
+		relay    string
+		had      bool
+	}
+	prior := make(map[string]before, len(items))
+	for _, n := range items {
+		rk := relayKey(n.key, n.sig)
+		old, had := m.react.relays[rk]
+		prior[n.key] = before{attempts: m.react.attempts[n.key], relay: old, had: had}
+		m.react.attempts[n.key]++
+		m.react.relays[rk] = relay
+	}
+	return func() {
+		for _, n := range items {
+			p := prior[n.key]
+			if p.attempts == 0 {
+				delete(m.react.attempts, n.key)
+			} else {
+				m.react.attempts[n.key] = p.attempts
+			}
+			if p.had {
+				m.react.relays[relayKey(n.key, n.sig)] = p.relay
+			} else {
+				delete(m.react.relays, relayKey(n.key, n.sig))
+			}
+		}
+	}
 }
 
 // A posted review can finish before its findings reach the local SCM snapshot.

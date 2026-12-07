@@ -515,6 +515,48 @@ func TestQueuedReviewFeedbackIsDeliveredOnce(t *testing.T) {
 // A Chat worker gets a review's comments in one relay. While it is queued,
 // nothing is sent again, across a restart too; once it started, a comment that
 // arrives later goes out in a relay of its own (#6830).
+// The relay is recorded before Chat queues it. A record that cannot be
+// written queues nothing, so a restart never finds a queued relay it has no
+// record of, and a comment arriving after the restart goes out alone instead
+// of carrying the queued ones again.
+func TestChatReviewFeedbackIsRecordedBeforeItIsQueued(t *testing.T) {
+	m, st, relay, _ := newChatNoticeManager(t, domain.TurnStateQueued)
+	st.runs = nil
+	st.comments[donePR] = changesRequestedComments()
+	observation := ports.PRObservation{Fetched: true, URL: donePR}
+
+	st.signatureWriteErr = errors.New("database is locked")
+	if err := m.ApplyPRObservation(ctx, "w-1", observation); err == nil {
+		t.Fatal("want the failed record surfaced")
+	}
+	if len(relay.ids) != 0 {
+		t.Fatalf("queued %v without a record of it", relay.ids)
+	}
+
+	st.signatureWriteErr = nil
+	if err := m.ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 1 {
+		t.Fatalf("relays = %v, want both comments in one", relay.ids)
+	}
+
+	// Restart while that relay is still queued, then a new comment arrives.
+	st.comments[donePR] = append(changesRequestedComments(), domain.PullRequestComment{
+		ID: "c3", ThreadID: "T3", ReviewID: "778", Author: "me", File: "c.go", Line: 1, Body: "late finding", AutoInjectReview: true,
+	})
+	if err := New(st, relay).ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 2 {
+		t.Fatalf("relays = %v, want one more for the new comment", relay.ids)
+	}
+	assertContains(t, relay.msgs[1], "The following 1 unresolved review comment(s)", "late finding")
+	if strings.Contains(relay.msgs[1], "nil check") || strings.Contains(relay.msgs[1], "missing test") {
+		t.Fatalf("queued comments sent again after the restart:\n%s", relay.msgs[1])
+	}
+}
+
 func TestChatReviewFeedbackIsOneRelay(t *testing.T) {
 	m, st, relay, _ := newChatNoticeManager(t, domain.TurnStateQueued)
 	st.runs = nil
