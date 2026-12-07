@@ -81,6 +81,8 @@ type GrantEdits = {
 	/** The row as Cloud last confirmed it, and the change that did (0: before any). */
 	confirmed?: CloudShareEntry;
 	confirmedBy: number;
+	/** When Cloud last took a change to it, on the hook's count of changes taken: a read started before then is older. */
+	confirmedAt: number;
 	/** Whether Cloud refused the latest change, so the row shows `confirmed`. */
 	latestRefused: boolean;
 };
@@ -110,9 +112,12 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	// fails never undoes it, and the access Cloud last confirmed, which the row
 	// goes back to when the latest is refused.
 	const edits = useRef(new Map<string, GrantEdits>());
+	// Changes Cloud has taken so far, counted so a read knows which happened after it started.
+	const taken = useRef(0);
 
 	const readAccess = useCallback(async () => {
 		const read = ++reads.current.access;
+		const startedAt = taken.current;
 		setAccess((current) => ({ ...current, loading: current.data === undefined }));
 		try {
 			const data = await client.getShareAccess(orgId, projectId, sessionId).catch((error: unknown) => {
@@ -120,9 +125,9 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 				throw error;
 			});
 			if (read !== reads.current.access) return;
-			// What Cloud says now is what a refused change goes back to, whatever was confirmed before.
+			// What Cloud said is what a refused change goes back to, unless Cloud took a change after the read started.
 			for (const [id, state] of edits.current) {
-				if (state.pending > 0) state.confirmed = data?.entries.find((other) => other.grantId === id);
+				if (state.pending > 0 && state.confirmedAt <= startedAt) state.confirmed = data?.entries.find((other) => other.grantId === id);
 			}
 			setAccess({ data, loading: false });
 		} catch (error) {
@@ -207,7 +212,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		const known = edits.current.get(id);
 		const state: GrantEdits = known && known.pending > 0
 			? known
-			: { latest: 0, pending: 0, confirmed: accessRef.current.data?.entries.find((other) => other.grantId === id), confirmedBy: 0, latestRefused: false };
+			: { latest: 0, pending: 0, confirmed: accessRef.current.data?.entries.find((other) => other.grantId === id), confirmedBy: 0, confirmedAt: 0, latestRefused: false };
 		edits.current.set(id, state);
 		const change = ++state.latest;
 		state.pending += 1;
@@ -219,6 +224,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 			if (state.confirmed && change > state.confirmedBy) {
 				state.confirmed = { ...state.confirmed, role, modeCap };
 				state.confirmedBy = change;
+				state.confirmedAt = ++taken.current;
 				if (state.latestRefused) show(state.confirmed);
 			}
 		} catch (error) {
