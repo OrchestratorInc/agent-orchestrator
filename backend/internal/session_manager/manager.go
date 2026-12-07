@@ -94,7 +94,14 @@ var (
 	// not an orchestrator (orchestrators are promptless by design and relaunch fresh
 	// with the system prompt only). Workers without a task and without a native
 	// session id have nothing meaningful to restore.
-	ErrNotResumable        = errors.New("session: nothing to resume from")
+	ErrNotResumable = errors.New("session: nothing to resume from")
+	// ErrNativeHistoryUnchecked joins ErrNotResumable when a resume that needs
+	// the agent's own conversation could not check for it: nothing started, and
+	// a later try may find it.
+	ErrNativeHistoryUnchecked = errors.New("session: the agent's conversation could not be checked")
+	// ErrStatusUnverified refuses an automatic resume of a session whose status
+	// the daemon could not verify at startup. Only a person's resume recovers it.
+	ErrStatusUnverified    = errors.New("session: status not verified since startup")
 	ErrOperationInProgress = errors.New("session: another session operation is in progress")
 	// ErrTargetAgentUnauthorized is returned only when the target adapter's
 	// local auth probe conclusively reports missing or invalid credentials.
@@ -4418,6 +4425,11 @@ func (m *Manager) resumeAgentWithMode(ctx context.Context, id domain.SessionID, 
 		return result, err
 	}
 	if rec.HibernatedAt == nil && m.SessionStatusReadiness(rec) == "unavailable" {
+		// Recovery relaunches on the restore path, which may start the task over
+		// from its first prompt: AO's own sweeps leave the session to a person.
+		if ctx.Value(automaticResumeKey{}) != nil {
+			return RestoreResult{}, errors.Errorf("resume agent %s: %w", id, ErrStatusUnverified)
+		}
 		m.beginStatusRecovery(id)
 		recoveryCtx, cancel := context.WithTimeout(ctx, m.statusVerificationLimit)
 		defer cancel()
@@ -4630,9 +4642,6 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 	return m.relaunchSessionWithPolicyAndGeneration(ctx, operation, rec, project, ws, &handle, forceFresh, requireNativeHistory, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict, nil)
 }
 
-// relaunchSession relaunches with the default policy. An automatic resume that
-// recovers the session's status ends up here, and keeps its rule: only from
-// the agent's own conversation.
 func (m *Manager) relaunchSession(ctx context.Context, operation string, rec domain.SessionRecord, project domain.ProjectRecord, ws ports.WorkspaceInfo, restartHandle *ports.RuntimeHandle) (RestoreResult, error) {
 	return m.relaunchSessionWithPolicy(
 		ctx,
@@ -4642,7 +4651,7 @@ func (m *Manager) relaunchSession(ctx context.Context, operation string, rec dom
 		ws,
 		restartHandle,
 		false,
-		ctx.Value(automaticResumeKey{}) != nil,
+		false,
 		domain.SessionInterfaceTransitionHistoryStrict,
 	)
 }
@@ -4786,6 +4795,9 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		if probe, ok := agent.(ports.AgentInterfaceHandoffHistoryProbe); ok {
 			ref := ports.SessionRef{ID: string(rec.ID), WorkspacePath: launchPath, DataDir: m.dataDir, Metadata: nativeRestoreMetadata(rec)}
 			exists, probeErr := probe.NativeConversationExists(ctx, ref, rec.Metadata.AgentSessionID, env)
+			if probeErr != nil {
+				probeErr = errors.Join(ErrNativeHistoryUnchecked, probeErr)
+			}
 			if probeErr != nil || !exists {
 				return RestoreResult{}, errors.Errorf("%s %s: native history could not be verified: %w", operation, rec.ID,
 					errors.Join(ErrNotResumable, probeErr))

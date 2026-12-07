@@ -11,7 +11,8 @@ import (
 // A resume refused because the session is busy (a move export holds it) or
 // moving started nothing; one that failed for good still counts.
 func TestSweepResumeErrMarksRefusalsThatStartNothing(t *testing.T) {
-	for _, err := range []error{sessionmanager.ErrResumeInProgress, sessionmanager.ErrMovePending, sessionmanager.ErrInterfaceTransitionInProgress} {
+	for _, err := range []error{sessionmanager.ErrResumeInProgress, sessionmanager.ErrMovePending, sessionmanager.ErrInterfaceTransitionInProgress,
+		sessionmanager.ErrStatusUnverified, errors.Join(sessionmanager.ErrNotResumable, sessionmanager.ErrNativeHistoryUnchecked)} {
 		if got := sweepResumeErr(errors.Errorf("resume agent mer-1: %w", err)); !errors.Is(got, lifecycle.ErrResumeRefused) || !errors.Is(got, err) {
 			t.Fatalf("%v: got %v, want it marked refused and kept", err, got)
 		}
