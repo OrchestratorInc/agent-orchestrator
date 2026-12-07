@@ -522,6 +522,8 @@
 	"contextMeter.compactNow": "今すぐ圧縮",
 	"contextMeter.compacting": "圧縮中…",
 	"contextMeter.compactFailed": "会話履歴を圧縮できませんでした。もう一度お試しください。",
+	"contextMeter.percentUsed": "{{percent}}% 使用",
+	"contextMeter.compactsAt": "{{size}} で圧縮",
 	"agentSwitch.notOffered": "このモデルでは利用できません",
 	"agentSwitch.checkingPermissionModes": "{{agent}} が動作する権限モードを確認しています。少し待ってから送信してください。",
 	"agentSwitch.chatCheckFailed": "{{agent}} をチャットで起動できません: {{reason}}",

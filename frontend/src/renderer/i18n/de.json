@@ -522,6 +522,8 @@
 	"contextMeter.compactNow": "Jetzt komprimieren",
 	"contextMeter.compacting": "Wird komprimiert…",
 	"contextMeter.compactFailed": "Der Gesprächsverlauf konnte nicht komprimiert werden. Versuche es erneut.",
+	"contextMeter.percentUsed": "{{percent}} % belegt",
+	"contextMeter.compactsAt": "Komprimiert bei {{size}}",
 	"agentSwitch.notOffered": "Für dieses Modell nicht verfügbar",
 	"agentSwitch.checkingPermissionModes": "Es wird geprüft, in welchen Berechtigungsmodi {{agent}} läuft. Gleich noch einmal senden.",
 	"agentSwitch.chatCheckFailed": "{{agent}} kann im Chat nicht starten: {{reason}}",

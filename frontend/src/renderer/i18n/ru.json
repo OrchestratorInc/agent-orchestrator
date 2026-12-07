@@ -538,6 +538,8 @@
 	"contextMeter.compactNow": "Сжать сейчас",
 	"contextMeter.compacting": "Сжатие…",
 	"contextMeter.compactFailed": "Не удалось сжать историю разговора. Попробуйте ещё раз.",
+	"contextMeter.percentUsed": "Занято {{percent}}%",
+	"contextMeter.compactsAt": "Сжатие при {{size}}",
 	"agentSwitch.notOffered": "Недоступно для этой модели",
 	"agentSwitch.checkingPermissionModes": "Проверяется, в каких режимах разрешений работает {{agent}}. Отправьте сообщение ещё раз чуть позже.",
 	"agentSwitch.chatCheckFailed": "Не удаётся запустить {{agent}} в чате: {{reason}}",

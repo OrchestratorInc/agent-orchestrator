@@ -534,6 +534,8 @@
 	"contextMeter.compactNow": "Compactar agora",
 	"contextMeter.compacting": "Compactando…",
 	"contextMeter.compactFailed": "Não foi possível compactar o histórico da conversa. Tente novamente.",
+	"contextMeter.percentUsed": "{{percent}}% usado",
+	"contextMeter.compactsAt": "Compacta em {{size}}",
 	"agentSwitch.notOffered": "Indisponível para este modelo",
 	"agentSwitch.checkingPermissionModes": "Verificando em quais modos de permissão {{agent}} roda. Envie de novo em instantes.",
 	"agentSwitch.chatCheckFailed": "{{agent}} não consegue iniciar no chat: {{reason}}",
