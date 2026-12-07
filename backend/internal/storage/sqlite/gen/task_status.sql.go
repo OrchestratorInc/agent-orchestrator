@@ -334,7 +334,7 @@ func (q *Queries) ListTaskAssignmentsByWorkers(ctx context.Context, workers []st
 }
 
 const listTaskTurnSenders = `-- name: ListTaskTurnSenders :many
-SELECT turn_id, origin, authored_by_user, sender_session_id
+SELECT turn_id, origin, authored_by_user, sender_session_id, client_message_id
 FROM conversation_messages
 WHERE conversation_id = ? AND role = 'user' AND turn_id IN (/*SLICE:turns*/?)
 `
@@ -349,6 +349,7 @@ type ListTaskTurnSendersRow struct {
 	Origin          domain.MessageOrigin
 	AuthoredByUser  int64
 	SenderSessionID string
+	ClientMessageID string
 }
 
 func (q *Queries) ListTaskTurnSenders(ctx context.Context, arg ListTaskTurnSendersParams) ([]ListTaskTurnSendersRow, error) {
@@ -376,6 +377,7 @@ func (q *Queries) ListTaskTurnSenders(ctx context.Context, arg ListTaskTurnSende
 			&i.Origin,
 			&i.AuthoredByUser,
 			&i.SenderSessionID,
+			&i.ClientMessageID,
 		); err != nil {
 			return nil, err
 		}

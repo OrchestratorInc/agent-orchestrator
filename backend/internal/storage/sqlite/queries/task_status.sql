@@ -31,7 +31,7 @@ WHERE conversation_id = sqlc.arg(conversation_id) AND rolled_back_at IS NULL
 ORDER BY requested_at, rowid;
 
 -- name: ListTaskTurnSenders :many
-SELECT turn_id, origin, authored_by_user, sender_session_id
+SELECT turn_id, origin, authored_by_user, sender_session_id, client_message_id
 FROM conversation_messages
 WHERE conversation_id = ? AND role = 'user' AND turn_id IN (sqlc.slice('turns'));
 

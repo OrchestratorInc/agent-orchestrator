@@ -132,6 +132,7 @@ func (s *Store) TaskTurnSenders(ctx context.Context, conversationID string, turn
 	for i, row := range rows {
 		out[i] = domain.TaskTurnSender{
 			TurnID: row.TurnID.String, Origin: row.Origin, AuthoredByUser: row.AuthoredByUser != 0, SenderSessionID: row.SenderSessionID,
+			ClientMessageID: row.ClientMessageID,
 		}
 	}
 	return out, nil

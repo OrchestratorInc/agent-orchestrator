@@ -130,7 +130,7 @@ func (s *Service) Status(ctx context.Context, id domain.SessionID, turn string) 
 	if err != nil {
 		return Status{}, err
 	}
-	start, found, err := s.startTurn(ctx, sess, conv.ID, turn)
+	start, found, err := s.startTurn(ctx, conv.ID, turn)
 	if err != nil {
 		return Status{}, err
 	}
@@ -173,7 +173,7 @@ func notStarted(out Status, sess domain.SessionRecord, turn string) Status {
 	return out
 }
 
-func (s *Service) startTurn(ctx context.Context, sess domain.SessionRecord, conv, turn string) (domain.TaskTurn, bool, error) {
+func (s *Service) startTurn(ctx context.Context, conv, turn string) (domain.TaskTurn, bool, error) {
 	switch turn {
 	case TurnFirst:
 		turns, err := s.store.TaskTurnsSince(ctx, conv, time.Time{})
@@ -195,7 +195,7 @@ func (s *Service) startTurn(ctx context.Context, sess domain.SessionRecord, conv
 			if err != nil {
 				return domain.TaskTurn{}, false, err
 			}
-			reportOnly, err := s.reportOnlyTurns(ctx, sess.ProjectID, conv, turns)
+			reportOnly, err := s.reportOnlyTurns(ctx, conv, turns)
 			if err != nil {
 				return domain.TaskTurn{}, false, err
 			}
@@ -212,28 +212,26 @@ func (s *Service) startTurn(ctx context.Context, sess domain.SessionRecord, conv
 }
 
 // reportOnlyTurns are the turns whose only input is report batches the daemon
-// delivered, keyed by the turn the batch was first given.
-func (s *Service) reportOnlyTurns(ctx context.Context, project domain.ProjectID, conv string, turns []domain.TaskTurn) (map[string]bool, error) {
+// delivered.
+func (s *Service) reportOnlyTurns(ctx context.Context, conv string, turns []domain.TaskTurn) (map[string]bool, error) {
 	ids := make([]string, len(turns))
 	for i, t := range turns {
 		ids[i] = t.ID
-	}
-	delivered, err := s.store.ReportsDeliveredToTurns(ctx, project, ids)
-	if err != nil {
-		return nil, err
 	}
 	senders, err := s.store.TaskTurnSenders(ctx, conv, ids)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]bool{}
-	for _, r := range delivered {
-		out[r.DeliveredTurnID] = true
-	}
+	out, other := map[string]bool{}, map[string]bool{}
 	for _, m := range senders {
-		if m.Origin != domain.MessageOriginAutomation || m.SenderSessionID != "" || m.AuthoredByUser {
-			delete(out, m.TurnID)
+		if m.Origin == domain.MessageOriginAutomation && m.SenderSessionID == "" && !m.AuthoredByUser && strings.HasPrefix(m.ClientMessageID, domain.ReportBatchKeyPrefix) {
+			out[m.TurnID] = true
+		} else {
+			other[m.TurnID] = true
 		}
+	}
+	for id := range other {
+		delete(out, id)
 	}
 	return out, nil
 }
@@ -301,7 +299,7 @@ func (r *reading) load(ctx context.Context) error {
 	for _, id := range pending {
 		r.pending[id] = true
 	}
-	r.reportOnly, err = r.svc.reportOnlyTurns(ctx, r.sess.ProjectID, r.conv, turns)
+	r.reportOnly, err = r.svc.reportOnlyTurns(ctx, r.conv, turns)
 	if err != nil {
 		return err
 	}

@@ -136,7 +136,7 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, projectID domain.Pr
 		}
 		batchID := scheduled[0].DeliveryBatchID
 		if batchID == "" {
-			batchID = "report-batch:" + scheduled[0].ID
+			batchID = domain.ReportBatchKeyPrefix + scheduled[0].ID
 			if err := q.AssignPendingReportsToBatch(ctx, gen.AssignPendingReportsToBatchParams{
 				DeliveryBatchID: batchID, ProjectID: string(projectID),
 			}); err != nil {

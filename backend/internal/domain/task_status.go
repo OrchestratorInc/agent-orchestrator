@@ -28,4 +28,5 @@ type TaskTurnSender struct {
 	Origin          MessageOrigin
 	AuthoredByUser  bool
 	SenderSessionID string
+	ClientMessageID string
 }

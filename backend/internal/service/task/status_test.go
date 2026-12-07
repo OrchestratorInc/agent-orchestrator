@@ -74,7 +74,7 @@ func personMessage() func(*fakeTurn) {
 }
 func reportBatch() func(*fakeTurn) {
 	return func(t *fakeTurn) {
-		t.senders = append(t.senders, domain.TaskTurnSender{TurnID: t.ID, Origin: domain.MessageOriginAutomation})
+		t.senders = append(t.senders, domain.TaskTurnSender{TurnID: t.ID, Origin: domain.MessageOriginAutomation, ClientMessageID: domain.ReportBatchKeyPrefix + t.ID})
 	}
 }
 
@@ -674,4 +674,18 @@ func TestWorkerBackgroundFromAForeignSpanDoesNotHoldTheTask(t *testing.T) {
 	want(t, read(t, f, bg, "orch", "T"), StateDone, "1 worker(s) finished")
 	bg["w1"][0].StartedAt = &owned
 	want(t, read(t, f, bg, "orch", "T"), StateRunning, "background task b1")
+}
+
+func TestLatestSkipsAReportTurnBeforeItsAcknowledgement(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.assign("T", "w1", 1)
+	f.turn("w1", "W1", domain.TurnStateCompleted, 1)
+	f.report("r1", "w1", 2, domain.ReportClaimed, "")
+	f.turn("orch", "A", domain.TurnStateCompleted, 3, reportBatch(), reply("answer"))
+	st := read(t, f, nil, "orch", TurnLatest)
+	if st.TurnID != "T" {
+		t.Fatalf("latest = %s, want T", st.TurnID)
+	}
+	want(t, st, StateRunning, "has not reached")
 }

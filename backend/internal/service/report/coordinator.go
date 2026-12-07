@@ -658,7 +658,7 @@ func (b PreparedBatch) IdempotencyKey() string {
 	}
 	sort.Strings(ids)
 	sum := sha256.Sum256([]byte(strings.Join(ids, "\x00")))
-	return "report-batch:" + hex.EncodeToString(sum[:16])
+	return domain.ReportBatchKeyPrefix + hex.EncodeToString(sum[:16])
 }
 
 // Render formats compact attributed report context for an orchestrator.
