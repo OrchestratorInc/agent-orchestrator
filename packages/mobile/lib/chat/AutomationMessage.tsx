@@ -398,12 +398,22 @@ export function PullRequestEvent({ automation, createdAt }: { automation: PullRe
 				: <><Text style={styles.strong}>{authors.join(", ")}</Text> commented on {prLink}</>;
 			// Several reviewers, or a heading that names the review's author: each comment says whose it is.
 			const namedComments = authors.length > 1 || reviews.length > 0;
-			const summaries = reviews.flatMap((review, index) => (review.body ? [
-				<View key={`review-${index}`} style={styles.detailBlock}>
-					{reviews.length > 1 ? <Text style={[styles.headingText, styles.strong]}>@{review.author}</Text> : null}
-					<Folded><GitHubComment body={review.body} /></Folded>
-				</View>,
-			] : []));
+			// Each review keeps a way to its page on the forge, body or not: the heading opens only the PR.
+			const summaries = reviews.flatMap((review, index) => {
+				const openReview = openForge(review.url);
+				if (!review.body && !openReview) return [];
+				return [
+					<View key={`review-${index}`} style={styles.detailBlock}>
+						{reviews.length > 1 || openReview ? (
+							<View style={styles.chipRow}>
+								{reviews.length > 1 ? <Text style={[styles.headingText, styles.strong]}>@{review.author}</Text> : null}
+								{openReview ? <ReviewLink onPress={openReview} /> : null}
+							</View>
+						) : null}
+						{review.body ? <Folded><GitHubComment body={review.body} /></Folded> : null}
+					</View>,
+				];
+			});
 			detail = [...summaries, ...automation.comments.map((comment, index) => (
 				<View key={index} style={styles.detailBlock}>
 					{comment.path || namedComments ? (
@@ -559,9 +569,20 @@ export function PullRequestFeedbackLine({ messages, queued }: { messages: readon
 	);
 }
 
+/** Opens a review on its forge page; only drawn for a URL `forgeURL` allows. */
+function ReviewLink({ onPress }: { onPress: () => void }) {
+	const styles = useThemedStyles(makeStyles);
+	return (
+		<Pressable accessibilityRole="link" accessibilityLabel="View review" hitSlop={8} onPress={onPress} style={({ pressed }) => pressed && styles.pressed}>
+			<Text style={styles.feedbackWhere}>View review</Text>
+		</Pressable>
+	);
+}
+
 /** A changes-requested review sent with its comments, first under the feedback line. */
 function FeedbackReview({ review, prUrl, first }: { review: ReviewSummary; prUrl?: string; first: boolean }) {
 	const styles = useThemedStyles(makeStyles);
+	const openReview = openForge(review.url);
 	return (
 		<View testID="pull-request-feedback-review" style={[styles.feedbackComment, !first && styles.feedbackDivider]}>
 			<View style={styles.chipRow}>
@@ -569,6 +590,12 @@ function FeedbackReview({ review, prUrl, first }: { review: ReviewSummary; prUrl
 				<Text numberOfLines={1} style={[styles.feedbackText, styles.shrink]}>
 					<Text style={styles.strong}>{loginName(review.author)}</Text> requested changes
 				</Text>
+				{openReview ? (
+					<>
+						<Text style={styles.feedbackFaint}>·</Text>
+						<ReviewLink onPress={openReview} />
+					</>
+				) : null}
 			</View>
 			{review.body ? (
 				<View style={styles.feedbackBody}>

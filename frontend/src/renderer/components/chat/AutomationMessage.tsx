@@ -1128,14 +1128,26 @@ function PullRequestEvent({ automation, createdAt }: { automation: PullRequestAu
 				].join(", ") || undefined;
 			}
 			collapsible = true;
-			const summaries = reviews.flatMap((review, index) => (review.body ? [
-				<div key={`review-${index}`} className="min-w-0">
-					{reviews.length > 1 ? <div className="mb-1 text-xs font-medium text-foreground">{`@${review.author}`}</div> : null}
-					<Folded watch={review.body}>
-						<ChatMarkdown text={review.body} safeOrigin rehypePlugins={GITHUB_HTML} />
-					</Folded>
-				</div>,
-			] : []));
+			// Each review keeps a way to its page on the forge, body or not: the heading opens only the PR.
+			const summaries = reviews.flatMap((review, index) => {
+				const link = forgeURL(review.url);
+				if (!review.body && !link) return [];
+				return [
+					<div key={`review-${index}`} className="min-w-0">
+						{reviews.length > 1 || link ? (
+							<div className="mb-1 flex min-w-0 items-center gap-2 text-xs">
+								{reviews.length > 1 ? <span className="shrink-0 font-medium text-foreground">{`@${review.author}`}</span> : null}
+								{link ? <ForgeLink url={link} className="relative z-[1] text-muted-foreground">{t("chat.automation.viewReview")}</ForgeLink> : null}
+							</div>
+						) : null}
+						{review.body ? (
+							<Folded watch={review.body}>
+								<ChatMarkdown text={review.body} safeOrigin rehypePlugins={GITHUB_HTML} />
+							</Folded>
+						) : null}
+					</div>,
+				];
+			});
 			// Several reviewers, or a heading that names the review's author: each comment says whose it is.
 			const namedComments = authors.length > 1 || reviews.length > 0;
 			detail = [...summaries, ...byFile(comments).map((comment, index) => (

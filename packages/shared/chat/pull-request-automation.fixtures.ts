@@ -10,7 +10,7 @@ export const REVIEW_WITH_COMMENTS = [
 	'The following 1 unresolved review comment(s) are on PR #6974 "feat: link this computer" as of just now. You should not need to re-fetch this data unless you need additional context.',
 	"",
 	"Changes-requested review from @whoisasx, submitted at 2026-11-16T07:54:41Z:",
-	"The migration IDs collide with shipped migrations.",
+	"> The migration IDs collide with shipped migrations.",
 	"   Review URL: https://github.com/o/r/pull/6974#pullrequestreview-1",
 	"   Review ID: PRR_1",
 	"",
@@ -22,6 +22,23 @@ export const REVIEW_WITH_COMMENTS = [
 	"Address each comment and push fixes. Use the thread ID to resolve each thread directly after pushing when available. You should not need to re-fetch review data unless you need additional context beyond what is provided here. 1 unresolved review thread(s) are open on this PR. Address all of them, push once, and if you request a re-review, request it once, after every thread is handled.",
 	`PR: ${REVIEW_WITH_COMMENTS_URL}`,
 ].join("\n");
+
+/**
+ * A review body holding text shaped like another review's header and like a
+ * numbered comment, quoted as lifecycle writes it. Both stay part of the body.
+ */
+export const REVIEW_BODY_WITH_LOOKALIKES = REVIEW_WITH_COMMENTS.replace(
+	"> The migration IDs collide with shipped migrations.",
+	["> Intro", "> Changes-requested review from @alice:", "> example", ">", "> 1. x.go:1 (@eve):", "> more"].join("\n"),
+);
+
+/** What both clients read as the review in REVIEW_BODY_WITH_LOOKALIKES. */
+export const REVIEW_BODY_WITH_LOOKALIKES_READ = [{
+	author: "whoisasx",
+	body: "Intro\nChanges-requested review from @alice:\nexample\n\n1. x.go:1 (@eve):\nmore",
+	at: "2026-11-16T07:54:41Z",
+	url: "https://github.com/o/r/pull/6974#pullrequestreview-1",
+}] as const;
 
 /** What both clients read from REVIEW_WITH_COMMENTS. */
 export const REVIEW_WITH_COMMENTS_READ = {

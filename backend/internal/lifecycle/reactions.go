@@ -1223,7 +1223,10 @@ func formatReviewFeedbackMessage(reviews []domain.PullRequestReview, comments []
 }
 
 // writeReviewSummary writes a changes-requested review's header and body into
-// a batched review-feedback message.
+// a batched review-feedback message. Every body line is quoted with "> ", so
+// no text a reviewer writes can read as another review's header or as the
+// comment list that follows; readReviewSummaries in
+// packages/shared/chat/pull-request-automation.ts reads this framing.
 func writeReviewSummary(msg *strings.Builder, review domain.PullRequestReview) {
 	author := domain.SanitizeControlChars(review.Author)
 	if strings.TrimSpace(author) == "" {
@@ -1233,11 +1236,14 @@ func writeReviewSummary(msg *strings.Builder, review domain.PullRequestReview) {
 	if !review.SubmittedAt.IsZero() {
 		fmt.Fprintf(msg, ", submitted at %s", providerEventTime(review.SubmittedAt))
 	}
-	msg.WriteString(":\n")
-	if body := domain.SanitizeControlChars(review.Body); strings.TrimSpace(body) != "" {
-		msg.WriteString(body)
-	} else {
-		msg.WriteString("(no review body)")
+	msg.WriteString(":")
+	if body := strings.TrimSpace(domain.SanitizeControlChars(review.Body)); body != "" {
+		for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+			msg.WriteString("\n>")
+			if line != "" {
+				msg.WriteString(" " + line)
+			}
+		}
 	}
 	if review.URL != "" {
 		fmt.Fprintf(msg, "\n   Review URL: %s", domain.SanitizeControlChars(review.URL))

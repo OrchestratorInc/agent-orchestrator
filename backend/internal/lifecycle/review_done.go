@@ -301,10 +301,12 @@ func reviewFeedbackBatchClientID(items []pendingNudge, attempts map[string]int) 
 // relayKey is where relays records the relay that carried key at sig.
 func relayKey(key, sig string) string { return key + "\x00" + sig }
 
-func chatRelayState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, clientMessageID string) (delivered, queued bool, err error) {
+// chatRelayState reads where a relay stands in Chat. found is false when Chat
+// holds no turn for it at all: the relay never reached Chat.
+func chatRelayState(ctx context.Context, chat reviewNoticeChatStore, id domain.SessionID, clientMessageID string) (delivered, queued, found bool, err error) {
 	turn, _, started, found, err := chat.ReviewNoticeChatDelivery(ctx, id, clientMessageID)
 	delivered = found && (started || turn == domain.TurnStateRunning || turn == domain.TurnStateCompleted || turn == domain.TurnStateRecovered || turn == domain.TurnStateCancelled)
-	return delivered, found && !delivered && turn == domain.TurnStateQueued, err
+	return delivered, found && !delivered && turn == domain.TurnStateQueued, found, err
 }
 
 // sendReviewFeedback sends every item of a PR's review feedback that is still
@@ -388,7 +390,7 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 			if relay == "" {
 				relay = reviewFeedbackClientID(n.key, n.sig, attempts-1)
 			}
-			delivered, queued, err := chatRelayState(ctx, chat, id, relay)
+			delivered, queued, _, err := chatRelayState(ctx, chat, id, relay)
 			if err != nil {
 				return err
 			}
@@ -444,7 +446,20 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 		}
 		return errors.Join(sendErr, m.persistPRSignaturesLocked(ctx, prURL))
 	}
-	delivered, _, readErr := chatRelayState(ctx, chat, id, relay)
+	delivered, _, found, readErr := chatRelayState(ctx, chat, id, relay)
+	if sendErr != nil && readErr == nil && !found {
+		// The guard reports a messenger error as Sent, but Chat holds no turn
+		// for this relay, so it never got there: refund the attempt, as for a
+		// send that was not made. A relay Chat queued or delivered keeps it,
+		// so the batch is not sent twice.
+		m.react.mu.Lock()
+		defer m.react.mu.Unlock()
+		undo()
+		if prURL == "" {
+			return sendErr
+		}
+		return errors.Join(sendErr, m.persistPRSignaturesLocked(ctx, prURL))
+	}
 	if !delivered || readErr != nil {
 		return errors.Join(sendErr, readErr)
 	}

@@ -426,9 +426,16 @@ type chatRelay struct {
 	state domain.TurnState
 	ids   []string
 	msgs  []string
+	// failBefore fails that many sends before Chat records a turn, as a queue
+	// write that fails during an interface transition does.
+	failBefore int
 }
 
 func (r *chatRelay) Send(ctx context.Context, _ domain.SessionID, msg string) error {
+	if r.failBefore > 0 {
+		r.failBefore--
+		return errors.New("chat queue write failed")
+	}
 	id := ports.ClientMessageIDFromContext(ctx)
 	r.ids = append(r.ids, id)
 	r.msgs = append(r.msgs, msg)
@@ -555,6 +562,31 @@ func TestChatReviewFeedbackIsRecordedBeforeItIsQueued(t *testing.T) {
 	if strings.Contains(relay.msgs[1], "nil check") || strings.Contains(relay.msgs[1], "missing test") {
 		t.Fatalf("queued comments sent again after the restart:\n%s", relay.msgs[1])
 	}
+}
+
+// A send that fails before Chat records a turn spends no attempt, however many
+// times it fails: once Chat takes it, the feedback still goes out.
+func TestChatReviewFeedbackFailedBeforeChatSpendsNoAttempt(t *testing.T) {
+	m, st, relay, _ := newChatNoticeManager(t, domain.TurnStateQueued)
+	st.runs = nil
+	st.comments[donePR] = changesRequestedComments()
+	observation := ports.PRObservation{Fetched: true, URL: donePR}
+	relay.failBefore = reviewMaxNudge + 1
+	for range reviewMaxNudge + 1 {
+		if err := m.ApplyPRObservation(ctx, "w-1", observation); err == nil {
+			t.Fatal("want the failed send surfaced")
+		}
+	}
+	if len(relay.ids) != 0 {
+		t.Fatalf("relays = %v, want none while every send fails", relay.ids)
+	}
+	if err := New(st, relay).ApplyPRObservation(ctx, "w-1", observation); err != nil {
+		t.Fatal(err)
+	}
+	if len(relay.ids) != 1 {
+		t.Fatalf("relays = %v, want the feedback sent once Chat takes it", relay.ids)
+	}
+	assertContains(t, relay.msgs[0], "nil check", "missing test")
 }
 
 func TestChatReviewFeedbackIsOneRelay(t *testing.T) {

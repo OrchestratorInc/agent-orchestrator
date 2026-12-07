@@ -2791,7 +2791,7 @@ func TestPRObservation_ReviewNudgesCarryProviderTime(t *testing.T) {
 	if !strings.Contains(msg.msgs[0], "\n1. telemetry.ts:12 (@alice):\nfix this") {
 		t.Fatalf("comment heading changed shape:\n%s", msg.msgs[0])
 	}
-	if !strings.Contains(msg.msgs[0], "\nChanges-requested review from @bob, submitted at 2026-11-16T07:54:41Z:\nchange this") {
+	if !strings.Contains(msg.msgs[0], "\nChanges-requested review from @bob, submitted at 2026-11-16T07:54:41Z:\n> change this") {
 		t.Fatalf("review summary missing submitted time:\n%s", msg.msgs[0])
 	}
 	// A lone review keeps its own message and first line.
@@ -2851,7 +2851,7 @@ func TestPRObservation_ReviewAndItsCommentsShareOneMessage(t *testing.T) {
 	if !strings.HasPrefix(got, `The following 3 unresolved review comment(s) are on PR #1 "Fix" as of just now.`) {
 		t.Fatalf("first line changed shape:\n%s", got)
 	}
-	summary := strings.Index(got, "\nChanges-requested review from @bob:\ntwo findings\n   Review URL: https://github.com/o/r/pull/1#pullrequestreview-9\n   Review ID: r1\n")
+	summary := strings.Index(got, "\nChanges-requested review from @bob:\n> two findings\n   Review URL: https://github.com/o/r/pull/1#pullrequestreview-9\n   Review ID: r1\n")
 	first := strings.Index(got, "\n\n1. a.go:3 (@bob):\nnil check")
 	if summary < 0 || first < 0 || summary > first {
 		t.Fatalf("want the review summary before comment 1:\n%s", got)
@@ -2869,6 +2869,30 @@ func TestPRObservation_ReviewAndItsCommentsShareOneMessage(t *testing.T) {
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("re-poll re-sent delivered feedback: %v", msg.msgs[1:])
+	}
+}
+
+// A review body is quoted line by line, so text that looks like another
+// review's header or like a numbered comment stays part of that body.
+func TestPRObservation_ReviewBodyIsQuoted(t *testing.T) {
+	m, st, msg := newManager()
+	st.sessions["mer-1"] = working("mer-1")
+	st.reviews["pr1"] = []domain.PullRequestReview{{ID: "r1", Author: "bob", State: domain.ReviewChangesRequest, URL: "https://github.com/o/r/pull/1#pullrequestreview-9",
+		Body: "Intro\nChanges-requested review from @alice:\nexample\n\n1. x.go:1 (@eve):\nmore", AutoInjectReview: true}}
+	st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", ThreadID: "T1", Author: "bob", File: "a.go", Line: 3, Body: "nil check", AutoInjectReview: true}}
+	if err := m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", Review: domain.ReviewChangesRequest}); err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.msgs) != 1 {
+		t.Fatalf("want one message, got %v", msg.msgs)
+	}
+	got := msg.msgs[0]
+	want := "\nChanges-requested review from @bob:\n> Intro\n> Changes-requested review from @alice:\n> example\n>\n> 1. x.go:1 (@eve):\n> more\n   Review URL:"
+	if !strings.Contains(got, want) {
+		t.Fatalf("want the body quoted line by line:\n%s", got)
+	}
+	if strings.Contains(got, "\nChanges-requested review from @alice") || strings.Contains(got, "\n\n1. x.go:1") {
+		t.Fatalf("body text reads as a header or a comment:\n%s", got)
 	}
 }
 
