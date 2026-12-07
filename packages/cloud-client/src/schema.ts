@@ -3475,8 +3475,9 @@ export interface paths {
         /** @description Returns the sealed browser profile snapshot of the person who started
          *     the worker's session, in the session's organization. The person is
          *     derived from the session and cannot be supplied by the sandbox. The
-         *     body is ciphertext the control plane cannot read; the sandbox opens
-         *     it with the key from getWorkerBrowserProfileKey. The worker fetches
+         *     body is ciphertext: the control plane stores and serves it as is,
+         *     and the worker decrypts it in the sandbox with the key from
+         *     getWorkerBrowserProfileKey. The worker fetches
          *     the key first, then the snapshot. A wipe deletes the profile and its
          *     key together, and the next key request creates a new key: so a wipe
          *     between the two calls leaves no snapshot (204), and a snapshot that
@@ -5589,7 +5590,7 @@ export interface components {
         /** @description Names new Coder workspaces <prefix>-<short session id> (at most 32 characters). Lowercase letters, digits and single hyphens, starting with a letter and not ending with a hyphen. Empty keeps the default ao-<id>; existing sessions keep their workspace. */
         CoderWorkspaceNamePrefix: string;
         ProjectSettingsConfigPatch: {
-            /** @description Every session in the project opens its browser in a temporary profile: signed out, and cleared when the session ends. A session's own browserProfile choice wins. Absent means off. */
+            /** @description Every session in the project opens its browser in a temporary profile: signed out, and cleared when the session ends. A session's own browserProfile choice wins. Omit it to keep the project's current value; false turns it off. */
             browserTemporary?: boolean;
             /** @description Prefix for new session branches. Empty uses ao; existing sessions are unchanged. */
             sessionPrefix?: string;
