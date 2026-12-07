@@ -9643,7 +9643,6 @@ html[data-window-hidden="true"] *::after {
 
 html[data-window-inactive="true"] :is(
 	.multi-step-loader__dot,
-	.multi-step-loader__text,
 	.chat-working-shimmer,
 	.chat-working-sweep,
 	.chat-working-sweep > span,
@@ -9664,4 +9663,8 @@ html[data-window-inactive="true"] :is(
 ),
 html[data-window-inactive="true"] .animate-attention-card-pulse::before {
 	animation-play-state: paused !important;
+}
+
+html[data-window-inactive="true"] .multi-step-loader__shimmer {
+	animation-play-state: running, paused !important;
 }

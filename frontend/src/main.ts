@@ -1040,9 +1040,7 @@ function rememberSideLaunchState(state: { appRunId: string; sides: unknown[]; nu
 function armSideStateBackstop(): void {
 	if (sideStateTimer) return;
 	sideStateTimer = setInterval(() => {
-		const pending = sideCloseController.hasPending();
-		if (!pending && (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())) return;
-		if (sideLaunchRecovery.status === "ready" || pending) sideLaunchRecovery.captureCloseInBackground();
+		if (sideLaunchRecovery.status === "ready" || sideCloseController.hasPending()) sideLaunchRecovery.captureCloseInBackground();
 	}, SIDE_STATE_BACKSTOP_MS);
 	sideStateTimer.unref?.();
 }
