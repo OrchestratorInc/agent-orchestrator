@@ -1288,3 +1288,41 @@ func TestErrorOriginStack(t *testing.T) {
 	err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{})
 	errorstest.RequireOriginStack(t, err, "adapters/agent/codex")
 }
+
+func TestNativeConversationExistsSkipsUnreadableSiblingFolder(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires POSIX permissions and a non-root user")
+	}
+	p := &Plugin{}
+	id := "019fc430-1234-7abc-8def-0123456789ab"
+	codexHome := t.TempDir()
+	env := map[string]string{"CODEX_HOME": codexHome}
+	sessions := filepath.Join(codexHome, "sessions")
+	denied := filepath.Join(sessions, "2026", "01")
+	if err := os.MkdirAll(denied, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(denied, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(denied, 0o755) })
+
+	// Incomplete scan with no match is inconclusive, not "absent".
+	exists, err := p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
+	if err == nil || exists {
+		t.Fatalf("inconclusive scan: exists=%v err=%v", exists, err)
+	}
+
+	readable := filepath.Join(sessions, "2026", "08", "08")
+	if err := os.MkdirAll(readable, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rollout := filepath.Join(readable, "rollout-2026-08-08T10-00-00-"+id+".jsonl")
+	if err := os.WriteFile(rollout, []byte("{\"type\":\"session_meta\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exists, err = p.NativeConversationExists(context.Background(), ports.SessionRef{}, id, env)
+	if err != nil || !exists {
+		t.Fatalf("positive match past unreadable folder: exists=%v err=%v", exists, err)
+	}
+}
