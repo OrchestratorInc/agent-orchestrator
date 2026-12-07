@@ -1,8 +1,10 @@
 package sessionmanager
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -179,6 +181,53 @@ func TestPrepareTransferWithoutAConversationCarriesTheWork(t *testing.T) {
 	transfer, err := m.PrepareTransfer(ctx, "mer-1", "trfirst00", toB, false)
 	if err != nil || transfer.Native != nil || !transfer.Bundle || transfer.Archive == nil {
 		t.Fatalf("prepare = %+v, %v; want the bundle alone", transfer, err)
+	}
+}
+
+// A Codex session carries its rollout, in the form a move to Orchestrator
+// Cloud does, which receive places for Codex to resume.
+func TestPrepareTransferCarriesACodexConversation(t *testing.T) {
+	const codexID = "019a9b1e-1c0a-7c41-9f3e-5d7a2b8c4e61"
+	m, store, _, _ := newMoveManager(t)
+	home := t.TempDir()
+	m.agents = singleAgent{agent: transcriptAgent{dir: home}}
+	rec := store.sessions["mer-1"]
+	rec.Harness, rec.Metadata.AgentSessionID = domain.HarnessCodex, codexID
+	store.sessions["mer-1"] = rec
+	rollout := filepath.Join(home, "sessions", "2026", "12", "07", "rollout-2026-12-07T10-00-00-"+codexID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(rollout), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"timestamp":"2026-12-07T10:00:00.000Z","type":"session_meta","payload":{"id":"` + codexID + `","timestamp":"2026-12-07T10:00:00.000Z","cwd":"/ws/mer-1"}}` + "\n"
+	if err := os.WriteFile(rollout, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	transfer, err := m.PrepareTransfer(ctx, "mer-1", "trcodex00", toB, false)
+	if err != nil || transfer.Native == nil || transfer.Native.NativeID != codexID {
+		t.Fatalf("prepare = %+v, %v; want the Codex conversation", transfer, err)
+	}
+	path, err := m.TransferArchivePath("mer-1", "trcodex00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	var got []byte
+	for r := tar.NewReader(f); ; {
+		hdr, err := r.Next()
+		if err != nil {
+			break
+		}
+		if hdr.Name == transferConversationName {
+			got, _ = io.ReadAll(r)
+		}
+	}
+	if strings.Contains(string(got), "/ws/mer-1") || !strings.Contains(string(got), codexID) {
+		t.Fatalf("carried rollout = %q; want it with the working folder replaced", got)
 	}
 }
 

@@ -358,15 +358,29 @@ func transferable(rec domain.SessionRecord, project domain.ProjectRecord) error 
 }
 
 // exportTransferConversation writes the agent's own conversation to archive
-// and describes it. Only Claude Code's can move; another agent, or a session
-// whose agent never wrote one, exports none and starts from the handoff note.
+// and describes it. Claude Code's, Codex's, OpenCode 2's and Cursor's can
+// move; another agent, or one that never wrote a conversation, exports none
+// and starts from the handoff note.
 func (m *Manager) exportTransferConversation(ctx context.Context, rec domain.SessionRecord, project domain.ProjectRecord, archive string) (*domain.SessionTransferNative, error) {
-	if rec.Harness != domain.HarnessClaudeCode {
-		return nil, nil
-	}
-	opts, err := m.claudeConversation(ctx, rec, project)
-	if err != nil {
-		m.logger.Warn("transfer: no conversation to move; the destination starts from the handoff note", "sessionID", rec.ID, "error", err)
+	var write func(io.Writer) (domain.SessionTransferNative, error)
+	switch rec.Harness {
+	case domain.HarnessClaudeCode:
+		opts, err := m.claudeConversation(ctx, rec, project)
+		if err != nil {
+			m.logger.Warn("transfer: no conversation to move; the destination starts from the handoff note", "sessionID", rec.ID, "error", err)
+			return nil, nil
+		}
+		write = func(w io.Writer) (domain.SessionTransferNative, error) {
+			manifest, err := nativetransfer.ExportClaude(ctx, w, opts)
+			return domain.SessionTransferNative{NativeID: manifest.NativeID, SourceCwd: manifest.SourceCwd, CLIVersion: manifest.CLIVersion}, err
+		}
+	case domain.HarnessCodex, domain.HarnessOpenCodeV2, domain.HarnessCursor:
+		// The file a move to Orchestrator Cloud carries; receive places it the same way.
+		write = func(w io.Writer) (domain.SessionTransferNative, error) {
+			id, err := m.WriteCloudTranscript(ctx, rec, project, w, MaxTransferArchiveBytes)
+			return domain.SessionTransferNative{NativeID: id, SourceCwd: rec.Metadata.WorkspacePath}, err
+		}
+	default:
 		return nil, nil
 	}
 	tmp := archive + ".tmp"
@@ -374,7 +388,7 @@ func (m *Manager) exportTransferConversation(ctx context.Context, rec domain.Ses
 	if err != nil {
 		return nil, err
 	}
-	manifest, exportErr := nativetransfer.ExportClaude(ctx, f, opts)
+	native, exportErr := write(f)
 	if err := f.Close(); exportErr == nil {
 		exportErr = err
 	}
@@ -386,7 +400,7 @@ func (m *Manager) exportTransferConversation(ctx context.Context, rec domain.Ses
 	if err := os.Rename(tmp, archive); err != nil {
 		return nil, err
 	}
-	return &domain.SessionTransferNative{NativeID: manifest.NativeID, SourceCwd: manifest.SourceCwd, CLIVersion: manifest.CLIVersion}, nil
+	return &native, nil
 }
 
 // claudeConversation says where this computer keeps a Claude Code session's conversation.
