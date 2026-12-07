@@ -270,6 +270,7 @@ export function connectBrowserRuntime(
 			return;
 		}
 		const command = message as BrowserRuntimeCommand;
+		command.sessionId ??= "";
 		if (
 			command.type !== "command" ||
 			typeof command.requestId !== "string" ||

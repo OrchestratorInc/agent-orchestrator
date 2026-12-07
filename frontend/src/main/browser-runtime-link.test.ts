@@ -99,6 +99,27 @@ describe("browser runtime link", () => {
 		);
 	});
 
+	it("runs a command whose empty session ID the daemon left out", async () => {
+		const execute = vi.fn(async () => []);
+		let serverSocket: net.Socket | null = null;
+		const server = net.createServer((socket) => {
+			serverSocket = socket;
+			ackHello(socket);
+		});
+		const handle = connectBrowserRuntime(await listen(server), { execute });
+		handles.push(handle);
+		await vi.waitFor(() => expect(handle.state.connected).toBe(true));
+
+		serverSocket!.write(`${JSON.stringify({ type: "command", requestId: "r1", action: "__computer-use-tools" })}\n`);
+
+		await vi.waitFor(() =>
+			expect(execute).toHaveBeenCalledWith(
+				expect.objectContaining({ requestId: "r1", sessionId: "" }),
+				expect.any(AbortSignal),
+			),
+		);
+	});
+
 	it("reports connecting until hello-ok, and connecting again while an accepted link redials", async () => {
 		useBackoffTimers();
 		let serverSocket: net.Socket | null = null;
