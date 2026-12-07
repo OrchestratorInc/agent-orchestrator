@@ -36,7 +36,7 @@ func TestBrowserLiveSendsHeartbeatsWhileIdle(t *testing.T) {
 			return
 		}
 		defer func() { _ = conn.CloseNow() }()
-		_ = hub.writeBrowserEvents(ctx, conn, events, frames)
+		_ = hub.writeBrowserEvents(ctx, conn, events, frames, nil)
 	}))
 	defer server.Close()
 	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil)
