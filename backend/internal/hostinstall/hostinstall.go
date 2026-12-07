@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -26,6 +27,7 @@ import (
 
 	"golang.org/x/mod/semver"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -73,9 +75,11 @@ type Result struct {
 	Version string
 	Release string
 	// AppAO is the app's ao when the app owns the ao command, in which case
-	// nothing was installed.
-	AppAO    string
-	Launcher string
+	// nothing was installed; NewerThanApp is the package's version when it is
+	// newer than the app's.
+	AppAO        string
+	NewerThanApp string
+	Launcher     string
 	// LauncherSkipped is the existing launcher path left unchanged because
 	// another program owns it.
 	LauncherSkipped string
@@ -139,30 +143,25 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, err
 	}
 	root := Root(opts.Home)
-	if rec.Owner == OwnerApp && executable(rec.AO) {
-		result := Result{Version: rec.Version, AppAO: rec.AO}
-		launcher, written, err := writeLauncher(opts.BinDir, rec.AO, root)
-		if err != nil {
-			return Result{}, fmt.Errorf("write %s: %w", launcher, err)
-		}
-		if !written {
-			result.LauncherSkipped = launcher
-			return result, nil
-		}
-		result.Launcher = launcher
-		rec.Launchers = appendNew(rec.Launchers, launcher)
-		return result, writeRecord(opts.Home, rec)
-	}
-
 	releases := filepath.Join(root, "releases")
 	currentLink := filepath.Join(root, "current")
-	if info, err := os.Lstat(currentLink); err == nil && info.Mode()&os.ModeSymlink == 0 {
-		return Result{}, fmt.Errorf("refusing to replace %s: it is not a symlink", currentLink)
+	appOwned := rec.Owner == OwnerApp && executable(rec.AO)
+	stageIn := ""
+	if !appOwned {
+		if info, err := os.Lstat(currentLink); err == nil && info.Mode()&os.ModeSymlink == 0 {
+			return Result{}, fmt.Errorf("refusing to replace %s: it is not a symlink", currentLink)
+		}
+		if err := os.MkdirAll(releases, 0o755); err != nil {
+			return Result{}, err
+		}
+		lock, err := lockHost(ctx, root)
+		if err != nil {
+			return Result{}, err
+		}
+		defer lock.Release()
+		stageIn = releases
 	}
-	if err := os.MkdirAll(releases, 0o755); err != nil {
-		return Result{}, err
-	}
-	stage, err := os.MkdirTemp(releases, ".stage-")
+	stage, err := os.MkdirTemp(stageIn, ".stage-")
 	if err != nil {
 		return Result{}, err
 	}
@@ -178,6 +177,9 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 	version, err := preflight(ctx, filepath.Join(stage, "resources"), opts.Run)
 	if err != nil {
 		return Result{}, err
+	}
+	if appOwned {
+		return pointAtApp(opts, rec, version)
 	}
 	if !opts.AllowDowngrade && rec.Owner == OwnerHost && older(version, rec.Version) {
 		return Result{}, fmt.Errorf("ao %s is older than the installed ao %s; pass --allow-downgrade to install it anyway", version, rec.Version)
@@ -226,6 +228,32 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 	return result, nil
 }
 
+func pointAtApp(opts Options, rec Record, version string) (Result, error) {
+	result := Result{Version: rec.Version, AppAO: rec.AO}
+	if older(rec.Version, version) {
+		result.NewerThanApp = version
+	}
+	launcher, written, err := writeLauncher(opts.BinDir, rec.AO, Root(opts.Home))
+	if err != nil {
+		return Result{}, fmt.Errorf("write %s: %w", launcher, err)
+	}
+	if !written {
+		result.LauncherSkipped = launcher
+		return result, nil
+	}
+	result.Launcher = launcher
+	rec.Launchers = appendNew(rec.Launchers, launcher)
+	return result, writeRecord(opts.Home, rec)
+}
+
+func lockHost(ctx context.Context, root string) (*datadirlock.Lock, error) {
+	lock, err := datadirlock.AcquireNamed(ctx, root, ".install.lock", 0)
+	if err != nil {
+		return nil, fmt.Errorf("another install is running: %w", err)
+	}
+	return lock, nil
+}
+
 // Adopt records the app's ao (exe, version) as the owner of the ao command:
 // it points every existing launcher an Orchestrator installer wrote at exe and
 // removes the host releases no live process, service or launcher uses.
@@ -240,6 +268,13 @@ func Adopt(ctx context.Context, home, exe, version string, mapped func(context.C
 	hostInstalled := statErr == nil
 	if rec.Owner == OwnerApp && rec.AO == exe && rec.Version == version && !hostInstalled {
 		return Result{}, nil
+	}
+	if hostInstalled {
+		lock, err := lockHost(ctx, root)
+		if err != nil {
+			return Result{}, err
+		}
+		defer lock.Release()
 	}
 	var launchers []string
 	var errs []error
@@ -396,7 +431,6 @@ func unpack(bundle, dest string) error {
 	}
 	defer root.Close()
 	tr := tar.NewReader(gz)
-	links := map[string]bool{}
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -410,7 +444,7 @@ func unpack(bundle, dest string) error {
 			return fmt.Errorf("refusing to unpack %s: %q is outside resources/", bundle, h.Name)
 		}
 		for prefix := path.Dir(name); prefix != "."; prefix = path.Dir(prefix) {
-			if links[prefix] {
+			if info, err := root.Lstat(prefix); err == nil && info.Mode()&os.ModeSymlink != 0 {
 				return fmt.Errorf("refusing to unpack %s: %q is stored beneath a link", bundle, h.Name)
 			}
 		}
@@ -424,7 +458,6 @@ func unpack(bundle, dest string) error {
 			if !linkStaysInside(name, h.Linkname) {
 				return fmt.Errorf("refusing to unpack %s: link %q points outside resources/", bundle, h.Name)
 			}
-			links[name] = true
 			if err = root.MkdirAll(path.Dir(name), 0o755); err == nil {
 				err = root.Symlink(h.Linkname, name)
 			}
@@ -510,8 +543,10 @@ func preflight(ctx context.Context, resources string, run func(context.Context, 
 	if version == "" {
 		return "", errors.New("the packaged ao did not report a version")
 	}
-	for _, check := range [][]string{{"acp-runtime/node/bin/node", "--version"}, {"tmux/bin/tmux", "-V"}} {
-		if _, err := run(ctx, filepath.Join(resources, check[0]), check[1]); err != nil {
+	var exitErr *exec.ExitError
+	for _, check := range [][]string{{"acp-runtime/node/bin/node", "--version"}, {"tmux/bin/tmux", "-V"}, {"daemon/ao-mcp"}, {"daemon/ao-chat-host"}} {
+		_, err := run(ctx, filepath.Join(resources, check[0]), check[1:]...)
+		if err != nil && !(check[0] == "daemon/ao-chat-host" && errors.As(err, &exitErr)) {
 			return "", fmt.Errorf("the packaged %s does not run on this machine: %w", check[0], err)
 		}
 	}

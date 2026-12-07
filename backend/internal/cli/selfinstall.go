@@ -75,6 +75,9 @@ func (c *commandContext) selfInstall(cmd *cobra.Command, bundle, sha string, all
 	out := cmd.OutOrStdout()
 	if res.AppAO != "" {
 		fmt.Fprintf(out, "The Orchestrator app owns ao (%s, version %s) and keeps it up to date; nothing was installed.\n", res.AppAO, res.Version)
+		if res.NewerThanApp != "" {
+			fmt.Fprintf(out, "This package is ao %s, newer than the app's. ao follows the app: use Check for updates in the Orchestrator app to get %s.\n", res.NewerThanApp, res.NewerThanApp)
+		}
 	} else {
 		fmt.Fprintf(out, "Installed ao %s in %s\n", res.Version, res.Release)
 	}

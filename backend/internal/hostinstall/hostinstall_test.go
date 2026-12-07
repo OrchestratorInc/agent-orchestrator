@@ -3,12 +3,14 @@ package hostinstall
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -20,6 +22,7 @@ import (
 type entry struct {
 	name, link string
 	typ        byte
+	mode       int64
 }
 
 func bundle(t *testing.T, extra ...entry) string {
@@ -31,8 +34,15 @@ func bundle(t *testing.T, extra ...entry) string {
 	for _, f := range required {
 		entries = append(entries, entry{name: "resources/" + f, typ: tar.TypeReg})
 	}
-	for _, e := range append(entries, extra...) {
-		h := &tar.Header{Name: e.name, Typeflag: e.typ, Mode: 0o755, Linkname: e.link}
+	for _, e := range extra {
+		if i := slices.IndexFunc(entries, func(x entry) bool { return x.name == e.name }); i >= 0 {
+			entries[i] = e
+		} else {
+			entries = append(entries, e)
+		}
+	}
+	for _, e := range entries {
+		h := &tar.Header{Name: e.name, Typeflag: e.typ, Mode: cmp.Or(e.mode, 0o755), Linkname: e.link}
 		body := []byte("#!/bin/sh\n")
 		if e.typ == tar.TypeReg {
 			h.Size = int64(len(body))
@@ -171,6 +181,19 @@ func TestInstallRefusesUnsafePackages(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
+	t.Run("case variant of a link", func(t *testing.T) {
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(home, "probe"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(home, "PROBE")); err != nil {
+			t.Skip("case-sensitive file system")
+		}
+		file := bundle(t, entry{name: "resources/a", link: ".", typ: tar.TypeSymlink}, entry{name: "resources/A/A/x", link: "../../../..", typ: tar.TypeSymlink})
+		if _, err := Install(context.Background(), options(t, home, file, installTime)); err == nil || !strings.Contains(err.Error(), "beneath a link") {
+			t.Fatalf("err = %v", err)
+		}
+	})
 	t.Run("inside link", func(t *testing.T) {
 		file := bundle(t, entry{name: "resources/tmux/bin/t", link: "../../daemon/ao", typ: tar.TypeSymlink})
 		if _, err := Install(context.Background(), options(t, t.TempDir(), file, installTime)); err != nil {
@@ -201,6 +224,50 @@ func TestInstallRefusesIncompleteOrBrokenPackage(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(Root(opts.Home), "current")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a package that does not run became current")
+	}
+
+	for _, companion := range []string{"daemon/ao-mcp", "daemon/ao-chat-host"} {
+		opts := options(t, t.TempDir(), bundle(t), installTime)
+		run := opts.Run
+		opts.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+			if strings.HasSuffix(name, companion) {
+				return "", errors.New("bad CPU type in executable")
+			}
+			return run(ctx, name, args...)
+		}
+		if _, err := Install(context.Background(), opts); err == nil || !strings.Contains(err.Error(), companion+" does not run") {
+			t.Fatalf("%s: err = %v", companion, err)
+		}
+		if _, err := Install(context.Background(), options(t, t.TempDir(), bundle(t, entry{name: "resources/" + companion, typ: tar.TypeReg, mode: 0o644}), installTime)); err == nil || !strings.Contains(err.Error(), "not executable") {
+			t.Fatalf("%s 0644: err = %v", companion, err)
+		}
+	}
+	js := "resources/acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"
+	if _, err := Install(context.Background(), options(t, t.TempDir(), bundle(t, entry{name: js, typ: tar.TypeReg, mode: 0o644}), installTime)); err != nil {
+		t.Fatal(err)
+	}
+	opts = options(t, t.TempDir(), bundle(t), installTime)
+	run := opts.Run
+	opts.Run = func(ctx context.Context, name string, args ...string) (string, error) {
+		if strings.HasSuffix(name, "ao-chat-host") {
+			return "", &exec.ExitError{}
+		}
+		return run(ctx, name, args...)
+	}
+	if _, err := Install(context.Background(), opts); err != nil {
+		t.Fatalf("a chat host that runs and prints its usage was refused: %v", err)
+	}
+}
+
+func TestInstallRefusesWhileAnotherInstallRuns(t *testing.T) {
+	home := t.TempDir()
+	lock, err := lockHost(context.Background(), Root(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	if _, err := Install(context.Background(), options(t, home, bundle(t), installTime)); err == nil || !strings.Contains(err.Error(), "another install is running") {
+		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -398,8 +465,19 @@ func TestInstallPointsLauncherAtAppWhenAppOwnsAO(t *testing.T) {
 	if script, _ := os.ReadFile(res.Launcher); string(script) != launcherScript(ao) {
 		t.Fatalf("launcher = %q", script)
 	}
-	if rec, _ := ReadRecord(home); rec.Owner != OwnerApp || !slices.Equal(rec.Launchers, []string{res.Launcher}) {
-		t.Fatalf("record = %+v", rec)
+	if rec, _ := ReadRecord(home); rec.Owner != OwnerApp || !slices.Equal(rec.Launchers, []string{res.Launcher}) || res.NewerThanApp != "" {
+		t.Fatalf("record = %+v, result = %+v", rec, res)
+	}
+
+	opts := options(t, home, bundle(t), installTime)
+	opts.Run = func(_ context.Context, name string, _ ...string) (string, error) {
+		if strings.HasSuffix(name, "/daemon/ao") {
+			return "2.1.0", nil
+		}
+		return "ok", nil
+	}
+	if res, err = Install(context.Background(), opts); err != nil || res.NewerThanApp != "2.1.0" || res.AppAO != ao {
+		t.Fatalf("result = %+v, err = %v", res, err)
 	}
 }
 
