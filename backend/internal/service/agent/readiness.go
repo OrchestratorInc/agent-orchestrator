@@ -70,6 +70,24 @@ func (s *Service) EnsureReadiness(ctx context.Context, agentIDs []string, purpos
 	return s.withReadinessUsage(ctx, items)
 }
 
+// EnsureChangedReadiness re-checks only the agents among agentIDs whose
+// binary or sign-in file changed since their last check, and returns their
+// snapshots. A return to the app uses it for unused, signed-in agents.
+func (s *Service) EnsureChangedReadiness(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose) (Readiness, error) {
+	items, err := s.readiness.EnsureIfChanged(ctx, agentIDs, purpose)
+	if err != nil {
+		var unsupported unsupportedAgentError
+		if errors.As(err, &unsupported) {
+			return Readiness{}, apierr.Invalid("UNKNOWN_AGENT_ID", "Unknown agent adapter: "+unsupported.id, map[string]any{"agentId": unsupported.id})
+		}
+		if !purpose.Valid() {
+			return Readiness{}, apierr.Invalid("INVALID_READINESS_PURPOSE", "Purpose must be display or launch", map[string]any{"purpose": purpose})
+		}
+		return Readiness{}, err
+	}
+	return s.withReadinessUsage(ctx, items)
+}
+
 // EnsureInstallationReadiness refreshes installation observations older than
 // the display policy, without authentication checks, and returns every
 // snapshot. Periodic work uses it so a harness installed outside AO since the

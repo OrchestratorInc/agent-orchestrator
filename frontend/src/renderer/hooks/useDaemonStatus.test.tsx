@@ -13,6 +13,7 @@ const {
 	setApiBaseUrlMock,
 	setApiDaemonStatusMock,
 	ensureAgentReadinessMock,
+	ensureChangedAgentReadinessMock,
 	cacheAgentReadinessMock,
 	loadAgentReadinessSnapshotMock,
 } = vi.hoisted(() => ({
@@ -24,6 +25,7 @@ const {
 	setApiBaseUrlMock: vi.fn(),
 	setApiDaemonStatusMock: vi.fn(),
 	ensureAgentReadinessMock: vi.fn(),
+	ensureChangedAgentReadinessMock: vi.fn(),
 	cacheAgentReadinessMock: vi.fn(),
 	loadAgentReadinessSnapshotMock: vi.fn(),
 }));
@@ -44,6 +46,8 @@ vi.mock("../lib/api-client", () => ({
 vi.mock("./useAgentReadinessQuery", async (importOriginal) => ({
 	agentReadinessQueryKey: ["agent-readiness"],
 	ensureAgentReadiness: ensureAgentReadinessMock,
+	ensureChangedAgentReadiness: ensureChangedAgentReadinessMock,
+	focusChangeCheckIds: (await importOriginal<typeof import("./useAgentReadinessQuery")>()).focusChangeCheckIds,
 	cacheAgentReadiness: cacheAgentReadinessMock,
 	loadAgentReadinessSnapshot: loadAgentReadinessSnapshotMock,
 	focusReadinessIds: (await importOriginal<typeof import("./useAgentReadinessQuery")>()).focusReadinessIds,
@@ -87,6 +91,7 @@ beforeEach(() => {
 	setApiBaseUrlMock.mockReset();
 	setApiDaemonStatusMock.mockReset();
 	ensureAgentReadinessMock.mockReset().mockResolvedValue({ agents: [] });
+	ensureChangedAgentReadinessMock.mockReset().mockResolvedValue({ agents: [] });
 	loadAgentReadinessSnapshotMock.mockReset().mockResolvedValue({ agents: focusAgents });
 	cacheAgentReadinessMock.mockReset();
 });
@@ -187,6 +192,8 @@ describe("useDaemonStatus", () => {
 
 		await waitFor(() => expect(ensureAgentReadinessMock).toHaveBeenCalledWith(["used", "missing", "signed-out", "inconclusive", "signed-in-long-ago"], "display"));
 		expect(cacheAgentReadinessMock).toHaveBeenCalledWith(queryClient, { agents: [] });
+		// The signed-in agent checked recently is re-checked only if its files changed.
+		await waitFor(() => expect(ensureChangedAgentReadinessMock).toHaveBeenCalledWith(["signed-in"], "display"));
 	});
 
 	it("re-checks on every return to the app, including the first one after launch", async () => {
@@ -202,7 +209,7 @@ describe("useDaemonStatus", () => {
 		await waitFor(() => expect(ensureAgentReadinessMock).toHaveBeenCalledTimes(2));
 	});
 
-	it("asks for nothing on focus when no agent needs a look", async () => {
+	it("asks only for a change check on focus when no agent needs a full look", async () => {
 		getStatusMock.mockResolvedValue({ state: "ready", port: 4555, pid: 101 });
 		loadAgentReadinessSnapshotMock.mockResolvedValue({ agents: [focusAgents[3]] });
 		const queryClient = fakeQueryClient();
@@ -215,6 +222,8 @@ describe("useDaemonStatus", () => {
 		});
 		// An empty list would mean "every agent" to the daemon.
 		expect(ensureAgentReadinessMock).not.toHaveBeenCalled();
+		// The unused, signed-in agent only gets a look at its files.
+		expect(ensureChangedAgentReadinessMock).toHaveBeenCalledWith(["signed-in"], "display");
 	});
 
 	it("refreshes non-ready status until the daemon is ready", async () => {

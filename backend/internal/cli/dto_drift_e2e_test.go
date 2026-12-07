@@ -69,6 +69,10 @@ func (f *fakeAgentCatalog) EnsureReadiness(context.Context, []string, domain.Age
 	return f.readiness(), nil
 }
 
+func (f *fakeAgentCatalog) EnsureChangedReadiness(context.Context, []string, domain.AgentReadinessPurpose) (agentsvc.Readiness, error) {
+	return f.readiness(), nil
+}
+
 func (f *fakeAgentCatalog) readiness() agentsvc.Readiness {
 	return agentsvc.Readiness{Agents: []domain.AgentReadinessSnapshot{{
 		ID: "codex", Label: "Codex",

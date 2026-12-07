@@ -80,6 +80,10 @@ type readinessEntry struct {
 	failures        int
 	nextRetryAt     time.Time
 	retryGeneration uint64
+	// binaryStamp and credentialStamp are what the last check saw of the
+	// agent's binary and of the credential file its sign-in relied on, so
+	// EnsureIfChanged can tell a change outside AO without running the CLI.
+	binaryStamp, credentialStamp *readinessFileStamp
 }
 
 type readinessCall struct {
@@ -200,6 +204,10 @@ func (c *readinessCoordinator) Snapshot() []domain.AgentReadinessSnapshot {
 }
 
 func (c *readinessCoordinator) Ensure(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose) ([]domain.AgentReadinessSnapshot, error) {
+	// A binary or sign-in file changed outside AO makes a cached result stale.
+	if ids, err := c.normalizeIDs(agentIDs); err == nil && purpose.Valid() {
+		c.invalidateChanged(ids)
+	}
 	return c.ensure(ctx, agentIDs, purpose, readinessInvalidateAll)
 }
 
@@ -504,6 +512,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	auth := domain.AgentAuthenticationObservation{}
 	installFailed := false
 	authFailed := false
+	installPath := ""
 	previousInstallState := domain.AgentInstallationUnknown
 	if needed&readinessInvalidateInstallation != 0 {
 		c.mu.Lock()
@@ -516,7 +525,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 		installFailed = true
 	} else {
 		if needed&readinessInvalidateInstallation != 0 {
-			install, installFailed = c.checkInstallation(item, presenceOnly)
+			install, installFailed = c.checkInstallation(item, presenceOnly, &installPath)
 			if includeAuthentication && !presenceOnly && !installFailed && install.State == domain.AgentInstallationInstalled && previousInstallState != domain.AgentInstallationInstalled {
 				needed |= readinessInvalidateAuthentication
 			}
@@ -541,9 +550,12 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 		}
 	}
 
+	stamps := readinessStampsFor(needed&readinessInvalidateInstallation != 0 && !presenceOnly && !installFailed, install, installPath,
+		!authFailed && auth.ReasonCode != "", auth)
 	recovered := false
 	c.mu.Lock()
 	entry := c.entries[id]
+	stamps.apply(entry)
 	if needed&readinessInvalidateInstallation != 0 {
 		if installFailed {
 			preserveInstallationFailure(&entry.snapshot.Installation, install)
@@ -605,7 +617,7 @@ func (c *readinessCoordinator) runCheck(id string, purpose domain.AgentReadiness
 	}
 }
 
-func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent, presenceOnly bool) (domain.AgentInstallationObservation, bool) {
+func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent, presenceOnly bool, resolvedPath *string) (domain.AgentInstallationObservation, bool) {
 	attempted := c.now()
 	timeout := c.installTimeout
 	if timeout == defaultInstallCheckTimeout {
@@ -633,6 +645,7 @@ func (c *readinessCoordinator) checkInstallation(item agentregistry.HarnessAgent
 		return successfulInstallation(attempted, domain.AgentInstallationUnknown, domain.AgentReadinessReasonInstallIdentityPending, item.Manifest.Name+" is present but its identity has not been confirmed."), false
 	}
 	if err == nil && path != "" {
+		*resolvedPath = path
 		return successfulInstallation(attempted, domain.AgentInstallationInstalled, domain.AgentReadinessReasonInstalled, item.Manifest.Name+" is installed."), false
 	}
 	if errors.Is(err, ports.ErrAgentBinaryNotFound) {

@@ -565,6 +565,10 @@ func (c *lanFakeAgentCatalog) EnsureReadiness(context.Context, []string, domain.
 	return agentsvc.Readiness{}, nil
 }
 
+func (c *lanFakeAgentCatalog) EnsureChangedReadiness(context.Context, []string, domain.AgentReadinessPurpose) (agentsvc.Readiness, error) {
+	return agentsvc.Readiness{}, nil
+}
+
 func (c *lanFakeAgentCatalog) List(context.Context) (agentsvc.Inventory, error) {
 	return agentsvc.Inventory{}, nil
 }

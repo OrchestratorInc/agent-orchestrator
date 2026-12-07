@@ -33,6 +33,22 @@ export async function ensureAgentReadiness(
 	return data as AgentReadiness;
 }
 
+/**
+ * Re-checks only the agents among agentIds whose binary or sign-in file changed
+ * since their last check. Looking runs no process on the daemon.
+ */
+export async function ensureChangedAgentReadiness(
+	agentIds: string[],
+	purpose: AgentReadinessPurpose = "display",
+	hostId?: string,
+): Promise<AgentReadiness> {
+	const { data, error, response } = await (hostId ? clientForHost(hostId) : apiClient).POST("/api/v1/agents/readiness/ensure", {
+		body: { agentIds, purpose, onlyIfChanged: true },
+	});
+	if (error || !data) throw new AgentCheckError("Readiness refresh", error, response?.status);
+	return data as AgentReadiness;
+}
+
 export function mergeAgentReadiness(
 	current: AgentReadiness | undefined,
 	next: AgentReadiness,
@@ -243,6 +259,24 @@ export function focusReadinessIds(agents: AgentReadinessSnapshot[], now = Date.n
 					agent.authentication.state === "unknown" ||
 					AUTH_CHECK_FAILURE_CODES.has(agent.authentication.reasonCode) ||
 					signInCheckOlderThan(agent, now, SIGNED_IN_FOCUS_RECHECK_MS))),
+		)
+		.map((agent) => agent.id);
+}
+
+/**
+ * The installed, unused, signed-in agents a focus leaves out: a return to the
+ * app asks the daemon to re-check them only if their binary or sign-in file
+ * changed, so an uninstall or a sign-out outside AO shows on the next focus
+ * without running every agent's CLI.
+ */
+export function focusChangeCheckIds(agents: AgentReadinessSnapshot[], focusIds: string[]): string[] {
+	const asked = new Set(focusIds);
+	return agents
+		.filter((agent) =>
+			!asked.has(agent.id) &&
+			agent.usageCount === 0 &&
+			agent.installation.state === "installed" &&
+			(agent.authentication.state === "authorized" || agent.authentication.state === "configured"),
 		)
 		.map((agent) => agent.id);
 }

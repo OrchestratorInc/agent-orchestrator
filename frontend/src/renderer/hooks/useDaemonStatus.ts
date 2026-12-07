@@ -9,6 +9,8 @@ import {
 	agentReadinessQueryKey,
 	cacheAgentReadiness,
 	ensureAgentReadiness,
+	ensureChangedAgentReadiness,
+	focusChangeCheckIds,
 	focusReadinessIds,
 	loadAgentReadinessSnapshot,
 } from "./useAgentReadinessQuery";
@@ -108,9 +110,16 @@ export function useDaemonStatus(queryClient: QueryClient = defaultQueryClient) {
 			void refreshStatus()
 				.then(async (nextStatus) => {
 					if (nextStatus?.state !== "ready") return;
-					const ids = focusReadinessIds((await loadAgentReadinessSnapshot(queryClient)).agents);
-					if (ids.length === 0) return;
-					cacheAgentReadiness(queryClient, await ensureAgentReadiness(ids, "display"));
+					const agents = (await loadAgentReadinessSnapshot(queryClient)).agents;
+					const ids = focusReadinessIds(agents);
+					const changeIds = focusChangeCheckIds(agents, ids);
+					// An empty list would mean "every agent" to the daemon.
+					await Promise.all([
+						ids.length > 0 ? ensureAgentReadiness(ids, "display").then((next) => cacheAgentReadiness(queryClient, next)) : undefined,
+						changeIds.length > 0
+							? ensureChangedAgentReadiness(changeIds, "display").then((next) => cacheAgentReadiness(queryClient, next))
+							: undefined,
+					]);
 				})
 				.catch(() => undefined);
 		};
