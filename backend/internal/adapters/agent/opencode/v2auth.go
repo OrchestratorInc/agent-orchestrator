@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // SyncV2Credentials copies newly connected integrations and their active
@@ -32,7 +33,7 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 		return fmt.Errorf("inspect OpenCode credential source: %w", err)
 	}
 
-	export := exec.CommandContext(ctx, binary, "auth", "export", "--standalone")
+	export := aoprocess.CommandContext(ctx, binary, "auth", "export", "--standalone")
 	export.Env = append(os.Environ(), "XDG_DATA_HOME="+sourceHome, "OPENCODE_DATA_DIR=")
 	export.Stderr = io.Discard // Auth commands may include secrets in diagnostics.
 	credentials, err := export.Output()
@@ -51,7 +52,7 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 		return nil
 	}
 
-	importCmd := exec.CommandContext(ctx, binary, "auth", "import", "--standalone")
+	importCmd := aoprocess.CommandContext(ctx, binary, "auth", "import", "--standalone")
 	importCmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dataHome, "OPENCODE_DATA_DIR=")
 	importCmd.Stdin = bytes.NewReader(credentials)
 	importCmd.Stdout = io.Discard
@@ -63,7 +64,7 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 		if !account.Active || account.ID == "" || account.IntegrationID == "" {
 			continue
 		}
-		switchCmd := exec.CommandContext(ctx, binary, "auth", "switch", account.IntegrationID, account.ID, "--standalone")
+		switchCmd := aoprocess.CommandContext(ctx, binary, "auth", "switch", account.IntegrationID, account.ID, "--standalone")
 		switchCmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dataHome, "OPENCODE_DATA_DIR=")
 		switchCmd.Stdout = io.Discard
 		switchCmd.Stderr = io.Discard
