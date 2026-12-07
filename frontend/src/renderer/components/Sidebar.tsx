@@ -3333,7 +3333,10 @@ const SessionRow = memo(function SessionRow({
 			ref={preview.rowRef}
 			{...(insideSortableItem ? preview.triggerProps : undefined)}
 			onFocusCapture={prefetchMenu}
-			onPointerDownCapture={prefetchMenu}
+			onPointerDownCapture={(event) => {
+				if (insideSortableItem) preview.triggerProps.onPointerDownCapture(event);
+				prefetchMenu();
+			}}
 			onPointerEnter={(event) => {
 				if (insideSortableItem) preview.triggerProps.onPointerEnter(event);
 				if (isListDraggingRef?.current) return;
