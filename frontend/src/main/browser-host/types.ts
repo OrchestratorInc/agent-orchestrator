@@ -28,12 +28,15 @@ import type { BrowserSiteBlock } from "../../shared/browser-site-block";
 import type { UserBrowser } from "../user-browser";
 import type {
   BrowserLiveSink,
+  BrowserRemoteAuth,
+  BrowserRemoteFiles,
   BrowserLiveState,
   BrowserRemoteInput,
   BrowserRemoteNavigation,
   BrowserRemoteTabAction,
 } from "../browser-live-types";
 import type { BrowserScreencast } from "../browser-screencast";
+import type { LiveAsks } from "../browser-live-asks";
 import type { NavigationUsageState } from "./navigation-usage";
 
 export type BrowserRect = Pick<Rectangle, "x" | "y" | "width" | "height">;
@@ -345,6 +348,12 @@ export type BrowserPopupOptions = Electron.BrowserWindowConstructorOptions & {
 };
 
 export type BrowserViewHostOptions = {
+  // Where a phone's files for a watched page's file input are kept, under AO's
+  // data directory. Without it, the phone is not asked for files or sign-ins.
+  liveUploadDir?: string;
+  // The desktop's own file chooser, for an input the desktop user opened while
+  // a phone watches (file choosers are intercepted then).
+  showFileChooser?: (options: { multiple: boolean; folder: boolean }) => Promise<string[]>;
   // Whether a tab's URL is AO's own agent-browser viewer (a connected remote
   // host's): only those may report the remote page a tab shows.
   isAgentBrowserUrl?: (url: string) => boolean;
@@ -448,6 +457,8 @@ export type BrowserViewHost = {
 	stopLiveStream: (sessionId: string, streamId: number) => Promise<void>;
 	stopAllLiveStreams: () => Promise<void>;
 	handleRemoteInput: (sessionId: string, input: BrowserRemoteInput) => Promise<void>;
+	handleRemoteAuth: (sessionId: string, answer: BrowserRemoteAuth) => Promise<void>;
+	handleRemoteFiles: (sessionId: string, files: BrowserRemoteFiles) => Promise<void>;
 	handleRemoteNavigation: (sessionId: string, input: BrowserRemoteNavigation) => Promise<void>;
 	handleRemoteTab: (sessionId: string, input: BrowserRemoteTabAction) => Promise<void>;
 	openLivePreview: (sessionId: string, url: string) => Promise<void>;
@@ -517,6 +528,8 @@ export type BrowserEntry = {
   // Compared by identity: an older, aborted load of the same URL must not clear
   // a newer one.
   pendingNavigation?: { url: string };
+  // The live stream's handler for this tab's Page events (file choosers, dialogs).
+  onPageEvent?: (method: string, params: Record<string, unknown>) => void;
   /** Who started this tab's navigations, for usage counts (navigation-usage.ts). */
   navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };
@@ -631,12 +644,18 @@ export type BrowserSessionEntry = {
   };
   nativeOperationQueue: Promise<void>;
   devtoolsPlacement: BrowserDevToolsPlacement;
+	// What the page asked the phone, kept between its streams (LiveAsks.detach).
+	liveAsks?: LiveAsks;
 	live?: {
 		streamId: number;
 		sink: BrowserLiveSink;
 		screencast?: BrowserScreencast;
 		tabId?: string;
 		lastStateKey?: string;
+		// What the page asks the phone (file choosers, sign-ins).
+		asks?: LiveAsks;
+		// The phone's last click or key, which may have opened a file chooser.
+		lastInputAt?: number;
 	};
   // Bounded browser diagnostics exposed only through an explicit errors query.
   signals: {

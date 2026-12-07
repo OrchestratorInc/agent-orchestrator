@@ -290,6 +290,8 @@ import type {
 	BrowserRemoteInput,
 	BrowserRemoteNavigation,
 	BrowserRemoteTabAction,
+	BrowserRemoteAuth,
+	BrowserRemoteFiles,
 } from "./main/browser-live-types";
 import { keepDaemonAlive, shouldLinkOnAttach } from "./main/daemon-owner";
 import { planDaemonScope, raiseOomScoreAdj, type DaemonScopePlan } from "./main/linux-daemon-scope";
@@ -407,6 +409,20 @@ const desktopLaunchWorkingDirectory = process.cwd();
 const processStartedAt = process.getCreationTime() ?? performance.timeOrigin;
 const launchTiming = createLaunchTiming(processStartedAt);
 const desktopDataDir = resolveDesktopDataDir(process.env, os.homedir(), desktopLaunchWorkingDirectory, app.isPackaged);
+
+// Where a phone's files for a watched page's file input are kept. Files a page
+// already has stay until its session closes; any left from the last run (the
+// app quit first) are cleared the first time the folder is asked for, at
+// startup, before any session exists.
+let liveUploadsCleared = false;
+function liveUploadDir(): string {
+	const dir = path.join(desktopDataDir, "browser-uploads");
+	if (!liveUploadsCleared) {
+		liveUploadsCleared = true;
+		void rm(dir, { recursive: true, force: true }).catch(() => undefined);
+	}
+	return dir;
+}
 // Read before the daemon can create it: no database means this launch is the
 // first run on this data directory, which ao.launches.timed reports apart.
 const firstRunAtLaunch = !existsSync(path.join(desktopDataDir, "ao.db"));
@@ -1572,6 +1588,14 @@ async function createWindowInternal(): Promise<void> {
 			daemonPort: () => (daemonStatus.state === "ready" ? daemonStatus.port : undefined),
 		}),
 		browserHistoryStore,
+		// A phone's files for a watched page's file input stay under AO's data dir
+		// (cleared at startup: files a page kept until the app quit).
+		liveUploadDir: liveUploadDir(),
+		showFileChooser: async ({ multiple, folder }) => {
+			const options: Electron.OpenDialogOptions = { properties: folder ? ["openDirectory"] : multiple ? ["openFile", "multiSelections"] : ["openFile"] };
+			const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+			return result.canceled ? [] : result.filePaths;
+		},
 		browserDownloadManager: createBrowserDownloadManager({
 			downloadsDirectory: app.getPath("downloads"),
 			historyPath: path.join(desktopDataDir, "browser-downloads.json"),
@@ -2347,6 +2371,9 @@ async function handleBrowserStreamControl(control: BrowserStreamControl): Promis
 				frame: (frame) => browserStreamLink?.sendFrame({ streamId, ...frame }),
 				state: (state) => { browserStreamLink?.sendControl({ type: "state", streamId, sessionId, payload: state }); },
 				error: (code, message) => { browserStreamLink?.sendControl({ type: "error", streamId, sessionId, code, message }); },
+				ask: (ask) => { browserStreamLink?.sendControl({ type: "ask", streamId, sessionId, payload: ask }); },
+				askClosed: () => { browserStreamLink?.sendControl({ type: "askClosed", streamId, sessionId }); },
+				notice: (message) => { browserStreamLink?.sendControl({ type: "notice", streamId, sessionId, message }); },
 			});
 			return;
 		}
@@ -2361,6 +2388,12 @@ async function handleBrowserStreamControl(control: BrowserStreamControl): Promis
 			return;
 		case "tab":
 			await host.handleRemoteTab(sessionId, control.payload as BrowserRemoteTabAction);
+			return;
+		case "auth":
+			await host.handleRemoteAuth(sessionId, control.payload as BrowserRemoteAuth);
+			return;
+		case "files":
+			await host.handleRemoteFiles(sessionId, control.payload as BrowserRemoteFiles);
 			return;
 		case "preview": {
 			const url = (control.payload as { url?: unknown } | undefined)?.url;
