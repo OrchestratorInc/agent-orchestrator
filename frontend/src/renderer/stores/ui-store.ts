@@ -1027,7 +1027,11 @@ export const useUiStore = create<UiState>((set, get) => ({
 		const botChatStyles = { ...get().botChatStyles };
 		if (style === "full") botChatStyles[botId] = style;
 		else delete botChatStyles[botId];
-		getLocalStorage()?.setItem(botChatStylesStorageKey, JSON.stringify(botChatStyles));
+		try {
+			getLocalStorage()?.setItem(botChatStylesStorageKey, JSON.stringify(botChatStyles));
+		} catch {
+			// Storage is full or blocked: the style still applies, until the app restarts.
+		}
 		set({ botChatStyles });
 	},
 	updateInstallPromptOpen: false,

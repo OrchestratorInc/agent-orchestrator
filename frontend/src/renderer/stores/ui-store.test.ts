@@ -530,6 +530,18 @@ describe("bot chat style preference", () => {
 		expect(useUiStore.getState().botChatStyles).toEqual({ b1: "full" });
 		expect((await bootStore()).getState().botChatStyles).toEqual({ b1: "full" });
 	});
+
+	it("applies the style even when it cannot be saved", () => {
+		const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new DOMException("full", "QuotaExceededError");
+		});
+		try {
+			useUiStore.getState().setBotChatStyle("b1", "full");
+			expect(useUiStore.getState().botChatStyles).toEqual({ b1: "full" });
+		} finally {
+			setItem.mockRestore();
+		}
+	});
 });
 
 describe("Cloud review persistence", () => {
