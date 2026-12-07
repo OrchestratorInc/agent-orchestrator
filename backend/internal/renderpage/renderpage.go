@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/pagecomments"
 )
 
 //go:embed render_bootstrap.js
@@ -17,11 +19,12 @@ var bootstrapJS string
 //go:embed artifact_find.js
 var artifactFindJS string
 
-// bootstrapScript runs the shared find engine and the bootstrap as one classic
-// script. The engine is an ES module for the renderer, so its single export
-// keyword is dropped, and both run inside a function so the engine adds no
-// global name that an agent page could collide with or replace.
-var bootstrapScript = "(function () {\n" + strings.Replace(artifactFindJS, "export function createArtifactSearchEngine(", "function createArtifactSearchEngine(", 1) + "\n" + bootstrapJS + "\n})();"
+// bootstrapScript runs the shared find engine, comment mode
+// (pagecomments.Core) and the bootstrap as one classic script. The engine is
+// an ES module for the renderer, so its single export keyword is dropped, and
+// all run inside a function so neither adds a global name that an agent page
+// could collide with or replace.
+var bootstrapScript = "(function () {\n" + strings.Replace(artifactFindJS, "export function createArtifactSearchEngine(", "function createArtifactSearchEngine(", 1) + "\n" + pagecomments.Core + "\n" + bootstrapJS + "\n})();"
 
 // The variables agent pages style against (documented in commands/render.md).
 // The host replaces this rule before first paint with the reader's live theme.
