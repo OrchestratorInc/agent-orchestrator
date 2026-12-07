@@ -665,7 +665,27 @@ describe("transport contract", () => {
 		});
 		expect(nodes("EmptyState").map((node) => node.props.title)).toContain("Waiting for the agent browser…");
 		expect(nodes("View").some((node) => node.props.accessibilityLabel === "Agent browser, Todo app")).toBe(true);
-		expect(nodes("OpenURLPrompt")[0].props.browserName).toBe("agent browser");
+	});
+
+	it("opens Open URL from outside on the page's own address, only while it can take one", async () => {
+		const fake = fakeTransport();
+		const openURLRef: { current: (() => void) | null } = { current: null };
+		await act(async () => { screen = create(<BrowserLivePane sessionID="cloud-1" transport={fake.factory} browserName="agent browser" openURLRef={openURLRef} />); });
+		expect(openURLRef.current).toBeNull();
+		await act(async () => {
+			fake.record.handlers!.onStatus("open");
+			fake.record.handlers!.onState(page);
+		});
+		expect(openURLRef.current).toBeTypeOf("function");
+		await act(async () => openURLRef.current!());
+		expect(nodes("OpenURLPrompt")[0].props).toMatchObject({ visible: true, defaultValue: "http://localhost:3000/" });
+		// A blank page has no address to start from.
+		await act(async () => fake.record.handlers!.onState({ ...page, url: "", title: "" }));
+		expect(nodes("OpenURLPrompt")[0].props.defaultValue).toBeUndefined();
+		await act(async () => fake.record.handlers!.onStatus("error", "gone"));
+		expect(openURLRef.current).toBeNull();
+		act(() => { screen.unmount(); });
+		expect(openURLRef.current).toBeNull();
 	});
 
 	it("draws only a fullscreen frame's page part, so taps land where it shows", async () => {
