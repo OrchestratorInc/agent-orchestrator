@@ -80,6 +80,9 @@ func TestResolveUnixShellHonorsSelectedPath(t *testing.T) {
 	dir := t.TempDir()
 	fish := filepath.Join(dir, "fish")
 	writeTestExecutable(t, fish)
+	bash := filepath.Join(dir, "bash")
+	writeTestExecutable(t, bash)
+	t.Setenv("PATH", dir)
 	t.Setenv("SHELL", "/bin/sh")
 
 	if argv, fallback := resolveUserLoginShell(fish); fallback || len(argv) != 1 || argv[0] != fish {
@@ -90,8 +93,14 @@ func TestResolveUnixShellHonorsSelectedPath(t *testing.T) {
 			t.Fatalf("%q argv = %v fallback = %v, want $SHELL", auto, argv, fallback)
 		}
 	}
-	if argv, fallback := resolveUserLoginShell(filepath.Join(dir, "missing")); !fallback || len(argv) != 1 || argv[0] != "/bin/sh" {
+	missing := filepath.Join(dir, "missing")
+	if argv, fallback := resolveUserLoginShell(missing); !fallback || len(argv) != 1 || argv[0] != "/bin/sh" {
 		t.Fatalf("missing path argv = %v fallback = %v, want $SHELL with fallback", argv, fallback)
+	}
+
+	t.Setenv("SHELL", missing)
+	if argv, fallback := resolveUserLoginShell("auto"); fallback || len(argv) != 1 || argv[0] != bash {
+		t.Fatalf("stale $SHELL argv = %v fallback = %v, want [%s] without an error", argv, fallback, bash)
 	}
 }
 

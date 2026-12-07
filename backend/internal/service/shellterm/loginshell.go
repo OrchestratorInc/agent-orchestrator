@@ -53,8 +53,8 @@ var windowsShellSelectors = map[string]struct{}{
 
 // defaultUnixShell is the shell a terminal opens when nothing is selected.
 func defaultUnixShell() []string {
-	if shell := os.Getenv("SHELL"); shell != "" {
-		return []string{shell}
+	if path, err := CheckShellPath(os.Getenv("SHELL")); err == nil {
+		return []string{path}
 	}
 	for _, candidate := range []string{"zsh", "bash", "sh"} {
 		if path, err := exec.LookPath(candidate); err == nil {
