@@ -295,7 +295,8 @@ describe("approval hosts", () => {
 
 	// No card offers Allow, or the mode menu behind it, for a request this app
 	// cannot allow: a login request has its own form, and a kind a newer
-	// daemon added can only be denied (the daemon refuses an Allow for it).
+	// daemon added can only be denied, since this app cannot say what allowing
+	// it would do.
 	it.each([
 		["a login request", loginRequest],
 		["a kind this app does not know", futureRequest],

@@ -62,7 +62,8 @@ export type ApprovalCard = {
 	loginRequest?: boolean;
 	/**
 	 * A kind this app does not know (a newer daemon added it). It can only be
-	 * denied here: the daemon refuses an Allow it does not expect.
+	 * denied here: this app cannot say what allowing it would do. That is the
+	 * app's rule; the daemon does not refuse an Allow for it.
 	 */
 	unknownKind?: boolean;
 };

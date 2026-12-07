@@ -353,6 +353,9 @@ func TestLoginRequestsReachOnlyClientsThatNameThem(t *testing.T) {
 		pendingLoginRequest(gate, "s3")
 		waitPending(pending + 1)
 		pendingRequest(gate, "s4")
+		// Both are registered before reading, so the next round starts from a
+		// settled count whichever query the map hands it first.
+		waitPending(pending + 2)
 		var first struct {
 			Kind string `json:"kind"`
 		}

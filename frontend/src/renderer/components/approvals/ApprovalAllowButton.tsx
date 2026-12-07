@@ -64,8 +64,9 @@ export function ApprovalAllowButton({
 }) {
 	const { t } = useTranslation();
 	const siteRule = siteRuleInMenu && offersSiteRule(request);
-	// A kind this app cannot allow (a login request, or one a newer daemon
-	// added) gets no Allow and no mode menu: the daemon refuses an Allow for it.
+	// A kind this app cannot allow (a login request, which the daemon refuses to
+	// allow, or one a newer daemon added, which this app cannot explain) gets
+	// no Allow and no mode menu.
 	const allowable = canAllowApproval(request);
 	const modes = allowable && request.kind !== "credential-use";
 	const host = request.site ? siteHost(request.site) : "";
