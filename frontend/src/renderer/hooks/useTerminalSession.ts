@@ -48,6 +48,15 @@ export type AttachableTerminal = {
 	 */
 	write: (data: Uint8Array, done?: () => void, source?: TerminalWriteSource) => void;
 	writeln: (line: string) => void;
+	/**
+	 * Drop stranded replay-side write accounting after a recovery. The renderer
+	 * counter raised by replay-source writes is zeroed, so output gating (colour
+	 * replies, clipboard writes) resumes even when a stalled write's callback
+	 * never arrives. Writes dispatched afterwards re-raise it normally with
+	 * their own source, keeping replies to recovered history blocked while it
+	 * parses.
+	 */
+	abandonReplayWrites: () => void;
 	/** Move xterm's logical viewport and DOM scrollbar to the latest output. */
 	showLatestOutput: () => void;
 	/**
@@ -168,12 +177,12 @@ const REPLAY_TAIL_CAP_MS = 750;
 // parser task. Real replays are far below this; only a pathological stream trips
 // it, and tripping it ends only the coalesced phase: later bytes still render
 // behind the cover until the tail settles.
-const REPLAY_MAX_BYTES = 1024 * 1024;
+export const REPLAY_MAX_BYTES = 1024 * 1024;
 // A replay below the byte ceiling can still be large enough to monopolize the
 // renderer in one xterm parser task. Feed it in bounded writes behind the same
 // cover and yield between them; the user still sees one final reveal while
 // fullscreen/window input remains responsive.
-const REPLAY_WRITE_BATCH_BYTES = 256 * 1024;
+export const REPLAY_WRITE_BATCH_BYTES = 256 * 1024;
 // Deadline on outstanding write accounting. Every decrement of
 // pendingReplayWrites lives inside a write callback, so a callback that never
 // arrives — a renderer addon that swallows it, a throw on the way in — leaves
@@ -535,14 +544,20 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			clearTimeout(replayWriteDeadlineTimer);
 			replayWriteDeadlineTimer = null;
 		};
+		// Clear and re-arm the stall bound. It measures time since the last write
+		// made progress, not the replay's total age: a healthy 1 MiB scrollback
+		// on a cold machine takes longer than the bound end to end, and recovery
+		// would cut it short for no reason.
+		const armReplayWriteDeadline = () => {
+			clearReplayWriteDeadline();
+			replayWriteDeadlineTimer = setTimeout(
+				() => abandonStalledReplayWrites(),
+				REPLAY_WRITE_DEADLINE_MS,
+			);
+		};
 		const beginReplayWrite = () => {
 			pendingReplayWrites += 1;
-			if (replayWriteDeadlineTimer === null) {
-				replayWriteDeadlineTimer = setTimeout(
-					() => abandonStalledReplayWrites(),
-					REPLAY_WRITE_DEADLINE_MS,
-				);
-			}
+			if (replayWriteDeadlineTimer === null) armReplayWriteDeadline();
 		};
 		const endReplayWrite = () => {
 			pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
@@ -595,7 +610,7 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 			replayBatchDone = done;
 			const writeNext = () => {
 				replayBatchTimer = null;
-				if (replayWritesPreserved) return;
+				if (replayWritesPreserved || replayWritesAbandoned) return;
 				if (!isCurrentAttachment(generation, handle, mux)) return;
 				const current = replayBatchBytes;
 				if (!current) return;
@@ -603,8 +618,11 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				const batch = current.subarray(replayBatchOffset, end);
 				replayBatchOffset = end;
 				writeToTerminal(batch, () => {
-					if (replayWritesPreserved) return;
+					if (replayWritesPreserved || replayWritesAbandoned) return;
 					if (!isCurrentAttachment(generation, handle, mux)) return;
+					// A parsed batch is progress: the deadline restarts from here, so
+					// it only fires when parsing is genuinely stalled.
+					armReplayWriteDeadline();
 					if (replayBatchOffset >= current.length) {
 						const finished = replayBatchDone;
 						replayBatchBytes = null;
@@ -632,14 +650,23 @@ export function useTerminalSession(session: WorkspaceSession | undefined, option
 				clearTimeout(replayBatchTimer);
 				replayBatchTimer = null;
 			}
-			// Whatever the stalled batch never got to is still ours to deliver.
+			// Drop the stranded renderer-side accounting BEFORE re-dispatching the
+			// history: every recovered write below re-raises the renderer counter
+			// with its own source, so replies to recovered history stay blocked
+			// while it parses and the count lands back at exactly zero.
+			terminal.abandonReplayWrites();
+			// Whatever the stalled batch never got to is still ours to deliver —
+			// and it is still history. Writing it as live would let xterm answer
+			// the replay's cursor or colour queries toward the real PTY.
 			if (replayBatchBytes && replayBatchOffset < replayBatchBytes.length) {
-				writeToTerminal(replayBatchBytes.subarray(replayBatchOffset));
+				writeToTerminal(replayBatchBytes.subarray(replayBatchOffset), undefined, initialWriteSource);
 			}
 			replayBatchBytes = null;
 			replayBatchOffset = 0;
 			replayBatchDone = null;
-			for (const bytes of postReplayWriteQueue) writeToTerminal(bytes);
+			for (const bytes of postReplayWriteQueue) {
+				writeToTerminal(bytes, undefined, tailHoldsHistory ? initialWriteSource : "live");
+			}
 			postReplayWriteQueue.length = 0;
 			postReplayWriteActive = false;
 			pendingReplayWrites = 0;

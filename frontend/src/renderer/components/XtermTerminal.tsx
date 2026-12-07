@@ -2112,7 +2112,7 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				const settle = () => {
 					if (settled) return;
 					settled = true;
-					if (source === "replay") pendingReplayWrites--;
+					if (source === "replay") pendingReplayWrites = Math.max(0, pendingReplayWrites - 1);
 					else didParseResizeOutput(outputResizeGeneration);
 					scheduleScrollbarUpdate();
 					done?.();
@@ -2131,6 +2131,14 @@ export function XtermTerminal(props: XtermTerminalProps) {
 				});
 			},
 			showLatestOutput,
+			// Recovery drops stranded replay accounting: writes dispatched after
+			// this re-raise the counter with their own source, so replies to
+			// recovered history stay blocked while it parses. Without the reset a
+			// write whose callback never arrives gates colour replies and
+			// clipboard writes for the rest of this terminal's life.
+			abandonReplayWrites: () => {
+				pendingReplayWrites = 0;
+			},
 			prepareForActivation,
 			requestActivationFocus: () => {
 				// Parked terminals were deliberately blurred on switch-away and the

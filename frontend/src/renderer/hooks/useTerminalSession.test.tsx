@@ -6,6 +6,8 @@ import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
 import type { MuxConnectionState, TerminalMux } from "../lib/terminal-mux";
 import type { WorkspaceSession } from "../types/workspace";
 import {
+	REPLAY_MAX_BYTES,
+	REPLAY_WRITE_BATCH_BYTES,
 	REPLAY_WRITE_DEADLINE_MS,
 	useTerminalSession,
 	type AttachableTerminal,
@@ -102,8 +104,10 @@ type FakeTerminal = AttachableTerminal & {
 	autoCompleteWrites: boolean;
 	throwOnWrite: boolean;
 	lines: string[];
+	writeSources: string[];
 	pendingWriteCallbacks: Array<() => void>;
 	latestOutputRequests: number;
+	abandonReplayWritesCalls: number;
 	typeKeys(data: string): void;
 	paste(data: string): void;
 	compose(data: string): void;
@@ -113,6 +117,7 @@ type FakeTerminal = AttachableTerminal & {
 	protocol(data: string): void;
 	emitResize(cols: number, rows: number): void;
 	completeWrites(): void;
+	completeOneWrite(): void;
 };
 
 function createFakeTerminal(): FakeTerminal {
@@ -125,15 +130,18 @@ function createFakeTerminal(): FakeTerminal {
 		autoCompleteWrites: true,
 		throwOnWrite: false,
 		lines: [],
+		writeSources: [],
 		pendingWriteCallbacks: [],
 		latestOutputRequests: 0,
+		abandonReplayWritesCalls: 0,
 		// Mirrors xterm: the callback fires once the chunk has been parsed.
-		write: (bytes, done) => {
+		write: (bytes, done, source = "live") => {
 			// A renderer addon throwing out of write is the shape the guarded
 			// writer has to absorb: the chunk is lost either way, but the write
 			// accounting must not be.
 			if (terminal.throwOnWrite) throw new Error("write failed");
 			terminal.lines.push(new TextDecoder().decode(bytes));
+			terminal.writeSources.push(source);
 			if (done) {
 				if (terminal.autoCompleteWrites) done();
 				else terminal.pendingWriteCallbacks.push(done);
@@ -142,6 +150,9 @@ function createFakeTerminal(): FakeTerminal {
 		writeln: (line) => terminal.lines.push(line),
 		showLatestOutput: () => {
 			terminal.latestOutputRequests += 1;
+		},
+		abandonReplayWrites: () => {
+			terminal.abandonReplayWritesCalls += 1;
 		},
 		hasMeasuredGrid: true,
 		prepareForActivation: async () => undefined,
@@ -172,6 +183,10 @@ function createFakeTerminal(): FakeTerminal {
 		emitResize: (cols, rows) => resizeListeners.forEach((listener) => listener({ cols, rows })),
 		completeWrites: () => {
 			for (const callback of terminal.pendingWriteCallbacks.splice(0)) callback();
+		},
+		completeOneWrite: () => {
+			const callback = terminal.pendingWriteCallbacks.shift();
+			callback?.();
 		},
 	};
 	return terminal;
@@ -599,6 +614,66 @@ describe("useTerminalSession", () => {
 			terminal.throwOnWrite = false;
 			act(() => muxes[0].emitData("handle-1", "after throw"));
 			expect(terminal.lines).toContain("after throw");
+		});
+
+		it("recovers with history classified as replay and resets the renderer's accounting", () => {
+			const { view, terminal, muxes } = setup();
+			terminal.autoCompleteWrites = false;
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "history with \x1b[6n queries"));
+			act(() => void vi.advanceTimersByTime(60 + 750));
+			act(() => void vi.advanceTimersByTime(REPLAY_WRITE_DEADLINE_MS));
+			expect(view.result.current.replaySettled).toBe(true);
+			// The stalled write's renderer-side slot is dropped, or colour replies
+			// would stay gated for the rest of the terminal's life.
+			expect(terminal.abandonReplayWritesCalls).toBe(1);
+			// Everything flushed by recovery is history, not user-visible live
+			// output: its query answers must not reach the PTY.
+			expect(terminal.writeSources.length).toBeGreaterThan(0);
+			expect(terminal.writeSources.every((source) => source === "replay")).toBe(true);
+			// Rendering resumes as live output right after recovery.
+			act(() => muxes[0].emitData("handle-1", "after recovery"));
+			expect(terminal.writeSources.at(-1)).toBe("live");
+			expect(terminal.lines).toContain("after recovery");
+		});
+
+		it("re-arms the write deadline on batch progress instead of total replay time", () => {
+			const { view, terminal, muxes } = setup();
+			terminal.autoCompleteWrites = false;
+			act(() => muxes[0].emitOpened("handle-1"));
+			// Just under the byte cap, large enough for several bounded batches.
+			act(() => muxes[0].emitData("handle-1", "x".repeat(REPLAY_MAX_BYTES - REPLAY_WRITE_BATCH_BYTES)));
+			act(() => void vi.advanceTimersByTime(60));
+			// Each parsed batch re-arms the deadline: 1.5s per batch stays under
+			// the 2s stall bound while the replay crosses 2s several times over.
+			act(() => terminal.completeOneWrite());
+			act(() => void vi.advanceTimersByTime(1_500));
+			expect(view.result.current.replaySettled).toBe(false);
+			act(() => terminal.completeOneWrite());
+			act(() => void vi.advanceTimersByTime(1_500));
+			expect(view.result.current.replaySettled).toBe(false);
+			// The final batch's callback finishes the replay normally.
+			act(() => terminal.completeOneWrite());
+			act(() => void vi.advanceTimersByTime(300));
+			expect(view.result.current.replaySettled).toBe(true);
+			expect(terminal.abandonReplayWritesCalls).toBe(0);
+		});
+
+		it("ignores a write callback that arrives after recovery", () => {
+			const { view, terminal, muxes } = setup();
+			terminal.autoCompleteWrites = false;
+			act(() => muxes[0].emitOpened("handle-1"));
+			act(() => muxes[0].emitData("handle-1", "replay"));
+			act(() => void vi.advanceTimersByTime(60 + 750 + REPLAY_WRITE_DEADLINE_MS));
+			expect(view.result.current.replaySettled).toBe(true);
+			const reveals = terminal.latestOutputRequests;
+			// The stalled callback lands late: recovery already settled the pane,
+			// and the stray callback must not reveal again or corrupt accounting.
+			act(() => terminal.completeWrites());
+			expect(view.result.current.replaySettled).toBe(true);
+			expect(terminal.latestOutputRequests).toBe(reveals);
+			act(() => muxes[0].emitData("handle-1", "still live"));
+			expect(terminal.lines).toContain("still live");
 		});
 
 		it("streams reviewer-style attachments without the replay gate", () => {
