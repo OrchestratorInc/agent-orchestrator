@@ -168,6 +168,7 @@ import { UsageLimitMarker, UsageLimitNotice } from "./UsageLimitNotice";
 import {
 	ACTIVITY_SUMMARY_BUTTON_CLASS,
 	commandBinaryLabel,
+	isNonzeroCommandExit,
 } from "./activity-command";
 import { activityCommandStep, activityToolStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, type CommandStep, type StepIcon } from "./activity-step";
 import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
@@ -3270,15 +3271,15 @@ function ActivityState({
 	// A spawn that failed reads in words, as its run line counts it, not as a process exit.
 	if (isSpawnFailure(activity)) return <span className="activity-row-target shrink-0 text-xs text-muted-foreground">failed</span>;
 	if (status === "failed") {
-		const hasExitCode = detail?.exitCode !== undefined;
+		const nonzeroExit = isNonzeroCommandExit(activity);
 		return (
 			<span
 				className={cn(
 					"activity-row-target shrink-0 text-xs",
-					hasExitCode ? "font-mono tabular-nums text-muted-foreground/70" : "text-muted-foreground",
+					nonzeroExit ? "font-mono tabular-nums text-muted-foreground/70" : "text-muted-foreground",
 				)}
 			>
-				{hasExitCode ? `exit ${detail.exitCode}` : "failed"}
+				{nonzeroExit ? `exit ${detail?.exitCode}` : "failed"}
 			</span>
 		);
 	}
