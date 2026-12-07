@@ -44,7 +44,7 @@ const (
 const releaseTimeLayout = "20060102150405"
 
 var (
-	releaseName = regexp.MustCompile(`^[0-9]{14}-[0-9]+$`)
+	releaseName = regexp.MustCompile(`^\d{14}-\d+$`)
 	required    = []string{"daemon/ao", "daemon/ao-chat-host", "daemon/ao-mcp", "acp-runtime/node/bin/node", "acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js", "tmux/bin/tmux"}
 )
 
@@ -120,11 +120,11 @@ func writeRecord(home string, rec Record) error {
 		return err
 	}
 	file := RecordPath(home)
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
 		return err
 	}
 	tmp := fmt.Sprintf("%s.%d.tmp", file, os.Getpid())
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, file); err != nil {
@@ -142,14 +142,14 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	defer lock.Release()
+	defer func() { _ = lock.Release() }()
 	rec, err := ReadRecord(opts.Home)
 	if err != nil {
 		return Result{}, err
 	}
 	releases := filepath.Join(root, "releases")
 	currentLink := filepath.Join(root, "current")
-	if !(rec.Owner == OwnerApp && executable(rec.AO)) && executable(opts.AppAO) {
+	if (rec.Owner != OwnerApp || !executable(rec.AO)) && executable(opts.AppAO) {
 		if version, err := aoVersion(ctx, opts.Run, opts.AppAO); err == nil {
 			rec = Record{Owner: OwnerApp, AO: opts.AppAO, Version: version, Launchers: rec.Launchers}
 		}
@@ -165,7 +165,7 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 		if info, err := os.Lstat(currentLink); err == nil && info.Mode()&os.ModeSymlink == 0 {
 			return Result{}, fmt.Errorf("refusing to replace %s: it is not a symlink", currentLink)
 		}
-		if err := os.MkdirAll(releases, 0o755); err != nil {
+		if err := os.MkdirAll(releases, 0o750); err != nil {
 			return Result{}, err
 		}
 		stageIn = releases
@@ -312,7 +312,7 @@ func Adopt(ctx context.Context, home, exe, version string, mapped func(context.C
 	if err != nil {
 		return Result{}, err
 	}
-	defer lock.Release()
+	defer func() { _ = lock.Release() }()
 	if rec, err = ReadRecord(home); err != nil {
 		return Result{}, err
 	}
@@ -389,8 +389,8 @@ func snapshot(file string) func() error {
 
 // Temporary reports whether a resolved app path is a disk image mount or a
 // translocated copy, which goes away.
-func Temporary(path string) bool {
-	return strings.Contains(path, "/AppTranslocation/") || strings.HasPrefix(path, "/Volumes/")
+func Temporary(p string) bool {
+	return strings.Contains(p, "/AppTranslocation/") || strings.HasPrefix(p, "/Volumes/")
 }
 
 func executable(file string) bool {
@@ -423,7 +423,7 @@ func Mapped(ctx context.Context) ([]string, error) {
 		}
 		var files []string
 		for _, dir := range dirs {
-			if exe, err := os.Readlink(filepath.Join("/proc", dir.Name(), "exe")); err == nil {
+			if exe, err := os.Readlink("/proc/" + dir.Name() + "/exe"); err == nil {
 				files = append(files, exe)
 			}
 		}
@@ -496,7 +496,7 @@ func unpackChecked(bundle, want, dest string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	in := io.TeeReader(f, h)
 	if err := unpack(in, bundle, dest); err != nil {
@@ -520,12 +520,12 @@ func unpack(r io.Reader, bundle, dest string) error {
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	tr := tar.NewReader(gz)
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			if _, err := io.Copy(io.Discard, gz); err != nil {
+			if _, err := io.Copy(io.Discard, gz); err != nil { //nolint:gosec // reads the local package to its gzip trailer and discards it
 				return fmt.Errorf("%s is not a valid .tar.gz: %w", bundle, err)
 			}
 			return nil
@@ -542,7 +542,7 @@ func unpack(r io.Reader, bundle, dest string) error {
 				return fmt.Errorf("refusing to unpack %s: %q is stored beneath a link", bundle, h.Name)
 			}
 		}
-		mode := os.FileMode(h.Mode).Perm()
+		mode := os.FileMode(h.Mode & 0o777) //nolint:gosec // permission bits only
 		switch h.Typeflag {
 		case tar.TypeDir:
 			err = root.MkdirAll(name, 0o755)
@@ -613,7 +613,7 @@ func writeEntry(root *os.Root, name string, mode os.FileMode, r io.Reader) error
 		return err
 	}
 	if _, err := io.Copy(f, r); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	return f.Close()
@@ -636,7 +636,7 @@ func preflight(ctx context.Context, resources string, run func(context.Context, 
 	var exitErr *exec.ExitError
 	for _, check := range [][]string{{"acp-runtime/node/bin/node", "--version"}, {"tmux/bin/tmux", "-V"}, {"daemon/ao-mcp"}, {"daemon/ao-chat-host"}} {
 		_, err := run(ctx, filepath.Join(resources, check[0]), check[1:]...)
-		if err != nil && !(check[0] == "daemon/ao-chat-host" && errors.As(err, &exitErr) && exitErr.ExitCode() == 2) {
+		if err != nil && (check[0] != "daemon/ao-chat-host" || !errors.As(err, &exitErr) || exitErr.ExitCode() != 2) {
 			return "", fmt.Errorf("the packaged %s does not run on this machine: %w", check[0], err)
 		}
 	}
@@ -762,7 +762,7 @@ func writeLauncher(binDir, target, root string) (string, bool, error) {
 	if !ownedLauncher(launcher, target, root) {
 		return launcher, false, nil
 	}
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
+	if err := os.MkdirAll(binDir, 0o750); err != nil {
 		return launcher, false, err
 	}
 	return launcher, true, replaceLauncher(launcher, target)
@@ -770,10 +770,10 @@ func writeLauncher(binDir, target, root string) (string, bool, error) {
 
 func replaceLauncher(launcher, target string) error {
 	tmp := filepath.Join(filepath.Dir(launcher), fmt.Sprintf(".ao.%d", os.Getpid()))
-	if err := os.WriteFile(tmp, []byte(launcherScript(target)), 0o755); err != nil {
+	if err := os.WriteFile(tmp, []byte(launcherScript(target)), 0o755); err != nil { //nolint:gosec // the launcher must be executable
 		return err
 	}
-	if err := os.Chmod(tmp, 0o755); err != nil {
+	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // the launcher must be executable
 		_ = os.Remove(tmp)
 		return err
 	}

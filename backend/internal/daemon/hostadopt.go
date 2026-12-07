@@ -16,7 +16,10 @@ import (
 // command and retires the headless host install.
 func adoptHostInstall(ctx context.Context, version, dataDir string) error {
 	home, err := os.UserHomeDir()
-	if err != nil || runtime.GOOS == "windows" || os.Getenv("AO_OWNER") == "" || os.Getenv("AO_APPIMAGE") != "" ||
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" || os.Getenv("AO_OWNER") == "" || os.Getenv("AO_APPIMAGE") != "" ||
 		!semver.IsValid("v"+version) || strings.HasSuffix(version, "-dev") || dataDir != filepath.Join(home, ".ao", "data") {
 		return nil
 	}

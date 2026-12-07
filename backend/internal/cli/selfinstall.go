@@ -83,28 +83,28 @@ func (c *commandContext) selfInstall(cmd *cobra.Command, bundle, sha string, all
 	}
 	out := cmd.OutOrStdout()
 	if res.AppAO != "" {
-		fmt.Fprintf(out, "The Orchestrator app owns ao (%s, version %s) and keeps it up to date; nothing was installed.\n", res.AppAO, res.Version)
+		_, _ = fmt.Fprintf(out, "The Orchestrator app owns ao (%s, version %s) and keeps it up to date; nothing was installed.\n", res.AppAO, res.Version)
 		if res.NewerThanApp != "" {
-			fmt.Fprintf(out, "This package is ao %s, newer than the app's. ao follows the app: use Check for updates in the Orchestrator app to get %s.\n", res.NewerThanApp, res.NewerThanApp)
+			_, _ = fmt.Fprintf(out, "This package is ao %s, newer than the app's. ao follows the app: use Check for updates in the Orchestrator app to get %s.\n", res.NewerThanApp, res.NewerThanApp)
 		}
 	} else {
-		fmt.Fprintf(out, "Installed ao %s in %s\n", res.Version, res.Release)
+		_, _ = fmt.Fprintf(out, "Installed ao %s in %s\n", res.Version, res.Release)
 	}
 	if res.Launcher != "" {
-		fmt.Fprintf(out, "The ao command is %s\n", res.Launcher)
+		_, _ = fmt.Fprintf(out, "The ao command is %s\n", res.Launcher)
 	}
 	if res.LauncherSkipped != "" {
 		ao := res.AppAO
 		if ao == "" {
 			ao = filepath.Join(hostinstall.Root(home), "current", "resources", "daemon", "ao")
 		}
-		fmt.Fprintf(out, "%s was not written by an Orchestrator installer and was left unchanged. Run %s directly.\n", res.LauncherSkipped, ao)
+		_, _ = fmt.Fprintf(out, "%s was not written by an Orchestrator installer and was left unchanged. Run %s directly.\n", res.LauncherSkipped, ao)
 	}
 	if res.RestartDaemon {
-		fmt.Fprintf(out, "The running daemon still uses the previous release. Restart it to use %s.\n", res.Version)
+		_, _ = fmt.Fprintf(out, "The running daemon still uses the previous release. Restart it to use %s.\n", res.Version)
 	}
 	if res.PruneSkipped {
-		fmt.Fprintln(out, "Kept older releases: could not list the running programs that may use them.")
+		_, _ = fmt.Fprintln(out, "Kept older releases: could not list the running programs that may use them.")
 	}
 	return nil
 }

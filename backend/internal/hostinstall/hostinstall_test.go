@@ -446,10 +446,10 @@ func TestInstallPrunesOnlyUnusedReleases(t *testing.T) {
 		},
 		"processes run from older releases": {
 			mapped: func(home string) ([]string, error) {
-				real, err := filepath.EvalSymlinks(Root(home))
+				resolved, err := filepath.EvalSymlinks(Root(home))
 				return []string{
 					filepath.Join(Root(home), "releases", names[1], "resources", "acp-runtime", "node", "bin", "node"),
-					filepath.Join(real, "releases", names[2], "resources", "tmux", "bin", "tmux"),
+					filepath.Join(resolved, "releases", names[2], "resources", "tmux", "bin", "tmux"),
 				}, err
 			},
 			keep: []string{names[1], names[2], names[4]},
