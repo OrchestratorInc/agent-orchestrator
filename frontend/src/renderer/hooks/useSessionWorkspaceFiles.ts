@@ -635,7 +635,7 @@ async function fetchSessionLocalFile(sessionId: string, path: string, errorMessa
 		const inspected = await aoBridge.localFile.inspect({ sessionId, path });
 		return localFileDetailFromInspect(sessionId, inspected);
 	} catch (error) {
-		throw error instanceof Error && error.message.trim() ? error : new Error(errorMessage);
+		throw error instanceof Error && error.message.trim() ? error : new AoError("LOCAL_FILE_INSPECT_FAILED", errorMessage);
 	}
 }
 

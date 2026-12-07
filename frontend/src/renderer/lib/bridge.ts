@@ -247,10 +247,10 @@ export const aoBridge: AoBridge =
 		},
 		localFile: {
 			inspect: async () => {
-				throw new Error("Desktop app is required to open local files.");
+				throw new AoError("LOCAL_FILE_DESKTOP_REQUIRED", "Desktop app is required to open local files.");
 			},
 			openInDefaultApp: async () => {
-				throw new Error("Desktop app is required to open local files.");
+				throw new AoError("LOCAL_FILE_DESKTOP_REQUIRED", "Desktop app is required to open local files.");
 			},
 		},
 		telemetry: {

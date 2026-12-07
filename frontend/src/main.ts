@@ -258,6 +258,7 @@ import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
 import { createArtifactSnapshotStore, registerArtifactSnapshotIpc, registerArtifactSnapshotProtocol } from "./main/artifact-snapshots";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./shared/artifact-snapshot";
+import { AoError } from "../../packages/shared/telemetry/ao-error";
 import { createLocalFileService, registerLocalFileProtocol } from "./main/local-file";
 import { LOCAL_FILE_SCHEME } from "./shared/local-file";
 import { createArtifactSnapshotRenderer } from "./main/artifact-snapshot-window";
@@ -1907,10 +1908,10 @@ const localFileService = createLocalFileService({
 	resolveArtifactDir: resolveSessionArtifactDirForDesktop,
 	openPath: async (filePath) => {
 		const error = await shell.openPath(filePath);
-		if (error) throw new Error(error);
+		if (error) throw new AoError("LOCAL_FILE_OPEN_FAILED", error);
 	},
 	revealPath: async (filePath) => {
-		if (!(await stat(filePath).catch(() => undefined))) throw new Error(`${filePath} does not exist`);
+		if (!(await stat(filePath).catch(() => undefined))) throw new AoError("LOCAL_FILE_NOT_FOUND", `${filePath} does not exist`);
 		shell.showItemInFolder(filePath);
 	},
 	realPath: (candidatePath) => realpath(candidatePath),
@@ -3632,11 +3633,11 @@ ipcMain.handle("editorHandoff:copyWorkspacePath", (event, sessionId: string) => 
 	return editorHandoff.copyWorkspacePath(typeof sessionId === "string" ? sessionId : "");
 });
 ipcMain.handle("localFile:inspect", (event, input) => {
-	if (event.sender !== getShellWebContents()) throw new Error("Untrusted local file request.");
+	if (event.sender !== getShellWebContents()) throw new AoError("LOCAL_FILE_UNTRUSTED_IPC", "Untrusted local file request.");
 	return localFileService.inspect(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
-	if (event.sender !== getShellWebContents()) throw new Error("Untrusted local file request.");
+	if (event.sender !== getShellWebContents()) throw new AoError("LOCAL_FILE_UNTRUSTED_IPC", "Untrusted local file request.");
 	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("app:getVersion", () => app.getVersion());

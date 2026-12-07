@@ -5,6 +5,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import type { Protocol } from "electron";
 import { fileMediaKind } from "../../../packages/shared/files/file-formats";
+import { AoError } from "../../../packages/shared/telemetry/ao-error";
 import {
 	LOCAL_FILE_HOST,
 	LOCAL_FILE_SCHEME,
@@ -330,10 +331,10 @@ export function createLocalFileService(deps: LocalFileServiceDeps): LocalFileSer
 
 	const resolveTarget = async (input: { sessionId: string; path: string; root?: LocalFileRoot }): Promise<{ requestedPath: string; realTarget: string }> => {
 		if (typeof input.sessionId !== "string" || !input.sessionId.trim()) {
-			throw new Error("Session is required.");
+			throw new AoError("LOCAL_FILE_SESSION_REQUIRED", "Session is required.");
 		}
 		if (typeof input.path !== "string" || !input.path.trim() || /[\x00-\x1f]/.test(input.path)) {
-			throw new Error("That path is not valid.");
+			throw new AoError("LOCAL_FILE_INVALID_PATH", "That path is not valid.");
 		}
 		const api = pathAPI(deps.platform);
 		const reference = input.path;
@@ -342,7 +343,7 @@ export function createLocalFileService(deps: LocalFileServiceDeps): LocalFileSer
 			reference.startsWith("//") ||
 			reference.startsWith("\\\\")
 		) {
-			throw new Error("That path is not valid.");
+			throw new AoError("LOCAL_FILE_INVALID_PATH", "That path is not valid.");
 		}
 		const expanded = reference === "~" ? deps.homeDir : reference.startsWith("~/") ? deps.homeDir + reference.slice(1) : reference;
 		const absolute = api.isAbsolute(expanded);
@@ -364,12 +365,12 @@ export function createLocalFileService(deps: LocalFileServiceDeps): LocalFileSer
 			target = deps.platform === "win32" ? unnormalized.replace(/\//g, "\\") : unnormalized;
 		}
 		const realTarget = await realPath(target).catch(() => {
-			throw new Error("That file no longer exists.");
+			throw new AoError("LOCAL_FILE_NOT_FOUND", "That file no longer exists.");
 		});
 		if (!absolute && rootDir) {
 			const realRoot = await realPath(rootDir);
 			if (realTarget !== realRoot && !isInside(api, realRoot, realTarget)) {
-				throw new Error("That path is outside the session directory.");
+				throw new AoError("LOCAL_FILE_OUTSIDE_ROOT", "That path is outside the session directory.");
 			}
 		}
 		return { requestedPath: target, realTarget };
@@ -379,7 +380,7 @@ export function createLocalFileService(deps: LocalFileServiceDeps): LocalFileSer
 		async inspect(input) {
 			const { requestedPath, realTarget } = await resolveTarget(input);
 			const info = await stat(realTarget).catch(() => {
-				throw new Error("That file no longer exists.");
+				throw new AoError("LOCAL_FILE_NOT_FOUND", "That file no longer exists.");
 			});
 			if (info.isDirectory()) {
 				// macOS .app/.pkg/.workflow bundles are directories on disk; report as
@@ -390,7 +391,7 @@ export function createLocalFileService(deps: LocalFileServiceDeps): LocalFileSer
 				return { kind: "directory", path: realTarget };
 			}
 			if (!info.isFile()) {
-				throw new Error("That path is not a regular file.");
+				throw new AoError("LOCAL_FILE_NOT_REGULAR", "That path is not a regular file.");
 			}
 			const mediaKind = fileMediaKind(realTarget);
 			if (mediaKind) {
@@ -428,11 +429,11 @@ export function createLocalFileService(deps: LocalFileServiceDeps): LocalFileSer
 		async openInDefaultApp(input) {
 			const { requestedPath, realTarget } = await resolveTarget(input);
 			const info = await stat(realTarget).catch(() => {
-				throw new Error("That file no longer exists.");
+				throw new AoError("LOCAL_FILE_NOT_FOUND", "That file no longer exists.");
 			});
 			const isDir = info.isDirectory();
 			if (!isDir && !info.isFile()) {
-				throw new Error("That path is not a regular file.");
+				throw new AoError("LOCAL_FILE_NOT_REGULAR", "That path is not a regular file.");
 			}
 			const headerBytes = !isDir && info.size > 0
 				? await readBoundedBytes(realTarget, Math.min(info.size, HEADER_SNIFF_BYTES)).catch(() => undefined)
