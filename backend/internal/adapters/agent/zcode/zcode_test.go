@@ -198,7 +198,10 @@ func TestPromptReadinessHintsWaitsForComposer(t *testing.T) {
 	// an echoed prompt line, an empty composer and a session that never ran),
 	// so readiness must wait for the composer placeholder — with a bounded
 	// timeout so a build that drops it degrades to fixed-delay delivery.
-	if len(hints.Patterns) != 1 || hints.Patterns[0] != "Ask a task about this workspace" {
+	// v0.17 renders "Ask a task about this workspace"; v0.18's composer
+	// placeholder is "Type a prompt". Either placeholder means the composer is
+	// live and keystrokes land.
+	if len(hints.Patterns) != 2 || hints.Patterns[0] != "Ask a task about this workspace" || hints.Patterns[1] != "Type a prompt" {
 		t.Fatalf("hints.Patterns = %#v, want the composer placeholder marker", hints.Patterns)
 	}
 	if hints.Timeout <= 0 {
