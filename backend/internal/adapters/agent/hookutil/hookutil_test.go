@@ -8,7 +8,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 )
@@ -225,4 +227,99 @@ func TestErrorOriginStack(t *testing.T) {
 	}
 	err := EnsureWorkspaceGitignore(dir)
 	errorstest.RequireOriginStack(t, err, "adapters/agent/hookutil")
+}
+
+var errHookFileLocked = errors.New("target held open by another process")
+
+// stubRename routes AtomicWriteFile's publish step through rename, treats
+// only errHookFileLocked as transient, and records each backoff sleep.
+func stubRename(t *testing.T, rename func(source, target string) error) *[]time.Duration {
+	t.Helper()
+	oldRename, oldRetryable, oldSleep := renameFile, renameRetryable, renameSleep
+	t.Cleanup(func() { renameFile, renameRetryable, renameSleep = oldRename, oldRetryable, oldSleep })
+	var sleeps []time.Duration
+	renameFile = rename
+	renameRetryable = func(err error) bool { return errors.Is(err, errHookFileLocked) }
+	renameSleep = func(d time.Duration) { sleeps = append(sleeps, d) }
+	return &sleeps
+}
+
+func assertNoTempFiles(t *testing.T, dir string) {
+	t.Helper()
+	if leftovers, _ := filepath.Glob(filepath.Join(dir, ".ao-tmp-*")); len(leftovers) != 0 {
+		t.Fatalf("temp files left behind: %v", leftovers)
+	}
+}
+
+func TestAtomicWriteFileRetriesATransientLockThenPublishes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "hooks.json")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	sleeps := stubRename(t, func(source, target string) error {
+		calls++
+		if calls <= 2 {
+			return &os.LinkError{Op: "rename", Old: source, New: target, Err: errHookFileLocked}
+		}
+		return os.Rename(source, target)
+	})
+
+	if err := AtomicWriteFile(path, []byte("new"), 0o600); err != nil {
+		t.Fatalf("AtomicWriteFile: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "new" {
+		t.Fatalf("target = %q, %v; want new contents", data, err)
+	}
+	if calls != 3 || len(*sleeps) != 2 {
+		t.Fatalf("renames = %d, sleeps = %v; want 3 renames after 2 backoffs", calls, *sleeps)
+	}
+	assertNoTempFiles(t, dir)
+}
+
+func TestAtomicWriteFileFailureKeepsTheExistingTarget(t *testing.T) {
+	permanent := errors.New("permanent rename failure")
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantCalls int
+	}{
+		// A non-transient error is returned at once, with no backoff.
+		{name: "permanent", err: permanent, wantCalls: 1},
+		// A lock that never clears gives up after the bounded window.
+		{name: "lock outlasts retries", err: errHookFileLocked, wantCalls: renameAttempts},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "hooks.json")
+			if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			sleeps := stubRename(t, func(source, target string) error {
+				calls++
+				return &os.LinkError{Op: "rename", Old: source, New: target, Err: tc.err}
+			})
+
+			err := AtomicWriteFile(path, []byte("new"), 0o600)
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("AtomicWriteFile error = %v; want %v", err, tc.err)
+			}
+			if calls != tc.wantCalls || len(*sleeps) != tc.wantCalls-1 {
+				t.Fatalf("renames = %d, sleeps = %d; want %d renames", calls, len(*sleeps), tc.wantCalls)
+			}
+			var waited time.Duration
+			for _, d := range *sleeps {
+				waited += d
+			}
+			if waited > 2*time.Second {
+				t.Fatalf("retry waited %v; want a bounded window", waited)
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "old" {
+				t.Fatalf("target = %q, %v; want the old contents intact", data, err)
+			}
+			assertNoTempFiles(t, dir)
+		})
+	}
 }
