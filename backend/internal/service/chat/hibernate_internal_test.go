@@ -72,3 +72,15 @@ func TestWakeTimedOutKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
 		t.Fatal("a failure the agent did not answer was not retried past the wake deadline")
 	}
 }
+
+// An initialize that ran out its own handshake limit while the wake attempt
+// still had time is retried, as the agent never answered it.
+func TestWakeTimedOutRetriesAnInitializeThatHitItsOwnDeadline(t *testing.T) {
+	err := fmt.Errorf("ACP initialize did not respond: %w: %w", context.DeadlineExceeded, errors.New("internal error"))
+	if !wakeTimedOut(context.Background(), err) {
+		t.Fatal("an initialize that hit its own deadline was not retried")
+	}
+	if wakeTimedOut(context.Background(), fmt.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, agentAnswer{errors.New("method not found")})) {
+		t.Fatal("an initialize the agent refused was retried")
+	}
+}

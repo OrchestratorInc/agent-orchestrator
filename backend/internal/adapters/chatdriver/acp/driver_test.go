@@ -854,6 +854,7 @@ type fakeAgent struct {
 	loadUpdateBatches [][]acpsdk.SessionUpdate
 	blockLoadCall     int
 	blockResume       bool
+	blockInitialize   bool
 	loadStarted       chan struct{}
 	failLoadFrom      int   // LoadSession calls >= this number return failLoadErr
 	failLoadErr       error // the SDK coerces a plain error into -32603
@@ -1054,13 +1055,18 @@ func (a *fakeAgent) Authenticate(_ context.Context, params acpsdk.AuthenticateRe
 	a.mu.Unlock()
 	return acpsdk.AuthenticateResponse{}, nil
 }
-func (a *fakeAgent) Initialize(_ context.Context, params acpsdk.InitializeRequest) (acpsdk.InitializeResponse, error) {
+func (a *fakeAgent) Initialize(ctx context.Context, params acpsdk.InitializeRequest) (acpsdk.InitializeResponse, error) {
 	a.mu.Lock()
 	a.initParams = params
 	initErr := a.initErr
 	caps := a.capabilities
 	agentInfo := a.agentInfo
+	block := a.blockInitialize
 	a.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return acpsdk.InitializeResponse{}, ctx.Err()
+	}
 	if initErr != nil {
 		return acpsdk.InitializeResponse{}, initErr
 	}
@@ -2692,6 +2698,59 @@ func TestResumeSessionErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
 	err = resumeSessionError(context.DeadlineExceeded, acpsdk.NewInternalError(map[string]any{"error": "context deadline exceeded"}))
 	if !errors.Is(err, ports.ErrChatResumeFailed) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("resumeSessionError = %v, want a deadline for an error the SDK built", err)
+	}
+}
+
+// An initialize cut short by its own deadline is the agent not answering in
+// time, not a refusal of AO's protocol: it reports the deadline, so a wake
+// retries it, and does not blame the driver.
+func TestACPDriverResumeReportsAnInitializeCutShortByItsDeadline(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities:    &acpsdk.AgentCapabilities{LoadSession: true},
+		blockInitialize: true,
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err := driver.Resume(ctx, ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Resume error = %v, want context.DeadlineExceeded", err)
+	}
+	if errors.Is(err, ports.ErrChatDriverIncompatible) {
+		t.Fatalf("Resume error = %v, an initialize that ran out of time must not read as an incompatible driver", err)
+	}
+}
+
+// An answer the agent sent back to initialize keeps its meaning even when the
+// deadline passed as it arrived.
+func TestInitializeErrorKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
+	err := initializeError(context.DeadlineExceeded, acpsdk.NewMethodNotFound("initialize"))
+	if !errors.Is(err, ports.ErrChatDriverIncompatible) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("initializeError = %v, want ErrChatDriverIncompatible and no deadline", err)
+	}
+	var answered agentAnsweredError
+	if !errors.As(err, &answered) {
+		t.Fatalf("initializeError = %v, want it marked as the agent's answer", err)
+	}
+
+	err = initializeError(context.DeadlineExceeded, acpsdk.NewAuthRequired(nil))
+	if !errors.Is(err, ports.ErrChatAuthRequired) || errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("initializeError = %v, want ErrChatAuthRequired and no deadline", err)
+	}
+
+	err = initializeError(nil, acpsdk.NewInternalError(map[string]any{"error": "peer disconnected before response"}))
+	if !errors.Is(err, ports.ErrChatDriverIncompatible) {
+		t.Fatalf("initializeError = %v, an error with the context still live keeps its existing meaning", err)
 	}
 }
 

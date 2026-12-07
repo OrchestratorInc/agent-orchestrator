@@ -1209,12 +1209,10 @@ func (d *Driver) initialize(
 			PlanCapabilities: &acpsdk.PlanCapabilities{},
 		},
 	})
+	contextErr := initCtx.Err()
 	if err != nil {
 		conv.discard()
-		if isACPAuthRequired(err) {
-			return nil, acpsdk.InitializeResponse{}, nil, normalizeACPError("ACP initialize", err)
-		}
-		return nil, acpsdk.InitializeResponse{}, nil, markAgentAnswered(fmt.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err))
+		return nil, acpsdk.InitializeResponse{}, nil, initializeError(contextErr, err)
 	}
 	if d.cfg.ValidateInitialize != nil {
 		if err := d.cfg.ValidateInitialize(init); err != nil {
@@ -1395,6 +1393,21 @@ func resumeLoadError(contextErr, err error) error {
 		return fmt.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
 	}
 	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", markAgentAnswered(err)))
+}
+
+// initializeError classifies a failed initialize from the state of its context
+// when the request returned. When AO's own deadline or cancellation ended it,
+// the SDK's synthetic -32603 means the agent did not answer in time, not that
+// it refused AO's protocol, so the error keeps that context error (a wake
+// retries a deadline) and does not read as an incompatible driver.
+func initializeError(contextErr, err error) error {
+	if contextErr != nil && !agentAnsweredRequest(err) {
+		return fmt.Errorf("ACP initialize did not respond: %w: %w", contextErr, err)
+	}
+	if isACPAuthRequired(err) {
+		return normalizeACPError("ACP initialize", err)
+	}
+	return markAgentAnswered(fmt.Errorf("%w: ACP initialize: %w", ports.ErrChatDriverIncompatible, err))
 }
 
 // resumeSessionError classifies a failed session/resume the same way
