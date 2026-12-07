@@ -860,6 +860,7 @@ vi.mock("./SessionInspector", async () => {
 	const InspectorPanelVisibleContext = createContext(true);
 	return {
 	InspectorPanelVisibleContext,
+	inspectorPanelDef: (id: string) => ({ icon: null, labelKey: id === "reviews" ? "inspector.reviewTab" : "inspector.summary" }),
 	SessionInspector: ({
 		artifactRequest,
 		filesView,
