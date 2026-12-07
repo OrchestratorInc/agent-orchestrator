@@ -3598,6 +3598,7 @@
 	"settings.chromeAgents.goTo": "Öffnen",
 	"settings.windowTranslucency": "Fenstertransparenz",
 	"settings.windowTranslucencyHint": "Den Desktop hinter dem App-Fenster weichzeichnen.",
+	"settings.windowTranslucencyRestartHint": "Starten Sie Orchestrator neu, um die Änderung anzuwenden.",
 	"settings.harness": "Agenten",
 	"settings.harness.thisComputer": "Dieser Computer",
 	"settings.harness.remoteBrowserAuthNote": "Für die Anmeldung im Browser ist möglicherweise ein Browser auf dem Host oder eine Weiterleitung des Callback-Ports erforderlich.",

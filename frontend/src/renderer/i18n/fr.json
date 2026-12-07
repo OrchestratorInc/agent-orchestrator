@@ -3677,6 +3677,7 @@
 	"settings.chromeAgents.goTo": "Ouvrir",
 	"settings.windowTranslucency": "Transparence de la fenêtre",
 	"settings.windowTranslucencyHint": "Flouter le bureau derrière la fenêtre de l’app.",
+	"settings.windowTranslucencyRestartHint": "Redémarrez Orchestrator pour appliquer ce changement.",
 	"settings.harness": "Agents",
 	"settings.harness.thisComputer": "Cet ordinateur",
 	"settings.harness.remoteBrowserAuthNote": "La connexion dans le navigateur peut nécessiter un navigateur sur l’hôte ou la redirection du port de rappel.",

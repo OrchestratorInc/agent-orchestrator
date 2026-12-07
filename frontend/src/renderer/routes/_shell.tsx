@@ -85,7 +85,7 @@ import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { captureOrchestratorReplacementFailure } from "../lib/orchestrator-replacement-telemetry";
 import { applyDocumentTheme, applyDocumentThemeStyle } from "../lib/theme";
 import { applyNewDesktopUi, newDesktopUiEnabled } from "../lib/new-desktop-ui";
-import { applyWindowTranslucency } from "../lib/window-translucency";
+import { applyWindowTranslucency, useWindowTranslucencyRestartRequired } from "../lib/window-translucency";
 import { aoBridge } from "../lib/bridge";
 import { handleModifierLinkClick } from "../lib/external-link-policy";
 import { recordProjectOpened } from "../lib/project-history";
@@ -1389,6 +1389,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// translucent plate over the native vibrancy blur (styles.css, "macOS window
 	// transparency").
 	const windowTranslucent = isMac && windowTranslucency;
+	const windowTranslucencyRestartRequired = useWindowTranslucencyRestartRequired();
+	const activeWindowTranslucent = windowTranslucent && !windowTranslucencyRestartRequired;
 
 	// Match the native window background to the sidebar fill, following both the
 	// mode and the color theme. Deferred a frame so data-theme and
@@ -1396,13 +1398,13 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	// window paints no background, and the read forces a whole-document style
 	// recalc mid-switch, so it is skipped there.
 	useEffect(() => {
-		if (windowTranslucent) return;
+		if (activeWindowTranslucent) return;
 		const frame = requestAnimationFrame(() => {
 			const color = resolveCssColorToHex("--sidebar");
 			if (color) void aoBridge.theme?.setWindowBackground(color);
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [resolvedTheme, themeStyle, windowTranslucent, newDesktopUi]);
+	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);

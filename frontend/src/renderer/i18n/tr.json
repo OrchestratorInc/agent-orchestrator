@@ -2467,6 +2467,7 @@
 	"settings.chromeAgents.goTo": "Git",
 	"settings.windowTranslucency": "Pencere saydamlığı",
 	"settings.windowTranslucencyHint": "Uygulama penceresinin arkasındaki masaüstünü bulanıklaştırır.",
+	"settings.windowTranslucencyRestartHint": "Uygulamak için Orchestrator'ı yeniden başlatın.",
 	"settings.harness": "Ajanlar",
 	"settings.harness.thisComputer": "Bu bilgisayar",
 	"settings.harness.remoteBrowserAuthNote": "Tarayıcıdan oturum açmak için ana makinede bir tarayıcı veya geri çağrı bağlantı noktası yönlendirmesi gerekebilir.",
