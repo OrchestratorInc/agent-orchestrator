@@ -3675,6 +3675,7 @@
 	"settings.chromeAgents.goTo": "Ir",
 	"settings.windowTranslucency": "Transparencia de la ventana",
 	"settings.windowTranslucencyHint": "Desenfoca el escritorio detrás de la ventana de la app.",
+	"settings.windowTranslucencyRestartHint": "Reinicia Orchestrator para aplicar el cambio.",
 	"settings.harness": "Agentes",
 	"settings.harness.thisComputer": "Este equipo",
 	"settings.harness.remoteBrowserAuthNote": "Es posible que el inicio de sesión en el navegador requiera un navegador en el host o el reenvío del puerto de retorno.",

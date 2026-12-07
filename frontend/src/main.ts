@@ -1701,6 +1701,10 @@ async function createWindowInternal(): Promise<void> {
 		if (!mainWindow) return;
 		getShellWebContents()?.send("window:maximized", mainWindow.isMaximized());
 	};
+	const pushFocused = () => {
+		if (!mainWindow || mainWindow.isDestroyed()) return;
+		getShellWebContents()?.send("window:focused", mainWindow.isFocused());
+	};
 	mainWindow.on("enter-full-screen", pushFullScreen);
 	mainWindow.on("leave-full-screen", () => {
 		syncWindowChrome();
@@ -1710,8 +1714,14 @@ async function createWindowInternal(): Promise<void> {
 	mainWindow.on("unmaximize", pushMaximized);
 	// Whether the person is using the app follows the window's focus and visibility.
 	const refreshAttention = () => desktopAttention?.refresh();
-	mainWindow.on("focus", refreshAttention);
-	mainWindow.on("blur", refreshAttention);
+	mainWindow.on("focus", () => {
+		refreshAttention();
+		pushFocused();
+	});
+	mainWindow.on("blur", () => {
+		refreshAttention();
+		pushFocused();
+	});
 	mainWindow.on("show", refreshAttention);
 	mainWindow.on("hide", refreshAttention);
 	mainWindow.on("minimize", refreshAttention);
@@ -3813,6 +3823,7 @@ ipcMain.handle("window:getZoomFactor", () => {
 });
 ipcMain.handle("window:isFullScreen", () => mainWindow?.isFullScreen() ?? false);
 ipcMain.handle("window:isMaximized", () => mainWindow?.isMaximized() ?? false);
+ipcMain.handle("window:isFocused", () => mainWindow?.isFocused() ?? true);
 
 // Drive Electron's nativeTheme from the app's theme preference so embedded
 // preview WebContentsViews (which follow prefers-color-scheme) flip in step with
@@ -3854,11 +3865,17 @@ ipcMain.handle("theme:set-window-background", (_event, color: unknown) => {
 ipcMain.handle("theme:set-window-translucent", (_event, enabled: unknown) => {
 	// No early return when the value is unchanged: each new shell document asks
 	// again, and re-applying is cheap and recovers any native state that drifted.
-	if (process.platform !== "darwin" || typeof enabled !== "boolean") return;
+	if (process.platform !== "darwin" || typeof enabled !== "boolean") {
+		return { applied: true, requiresRestart: false };
+	}
 	writeWindowTranslucencyPreference(app.getPath("userData"), enabled);
-	if (!mainWindow || mainWindow.isDestroyed()) return;
+	if (!mainWindow || mainWindow.isDestroyed()) {
+		return { applied: !enabled, requiresRestart: enabled };
+	}
 	windowTranslucent = enabled;
 	syncNativeWindowBackground(true);
+	const requiresRestart = enabled && !mainWindowTransparent;
+	return { applied: !requiresRestart, requiresRestart };
 });
 
 ipcMain.handle("theme:set-interface-v2", (_event, enabled: unknown) => {

@@ -3596,6 +3596,7 @@
 	"settings.chromeAgents.goTo": "이동",
 	"settings.windowTranslucency": "창 투명도",
 	"settings.windowTranslucencyHint": "앱 창 뒤의 데스크톱을 흐리게 표시합니다.",
+	"settings.windowTranslucencyRestartHint": "적용하려면 Orchestrator를 다시 시작하세요.",
 	"settings.harness": "에이전트",
 	"settings.harness.thisComputer": "이 컴퓨터",
 	"settings.harness.remoteBrowserAuthNote": "브라우저 로그인에는 호스트의 브라우저 또는 콜백 포트 전달이 필요할 수 있습니다.",
