@@ -52,6 +52,11 @@ export const settingsIcons = {
 	add: symbols.add,
 	cancel: symbols.close,
 	remove: symbols.delete,
+	// The kinds of notification, on the Notifications page.
+	chat: symbols.chat,
+	review: symbols.fileSearch,
+	edit: symbols.rename,
+	checkmark: symbols.checkmark,
 } as const satisfies Record<string, { ios: IOSSymbol; android: MaterialDrawableName }>;
 
 export type SettingsIconName = keyof typeof settingsIcons;
