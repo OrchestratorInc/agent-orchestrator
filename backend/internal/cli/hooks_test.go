@@ -2849,8 +2849,8 @@ func TestHooks_CodexHooksFailOpenWhenDaemonHangs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("hook must fail open, got %v", err)
 			}
-			if elapsed := time.Since(start); elapsed > 10*time.Second {
-				t.Fatalf("hook waited %v on a hung daemon; want it bounded by its 200ms deadline", elapsed)
+			if elapsed := time.Since(start); elapsed > 3*time.Second {
+				t.Fatalf("hook waited %v on a hung daemon; want it bounded by its 200ms deadline, well under Codex's 5s kill", elapsed)
 			}
 			if calls.Load() != 1 {
 				t.Fatalf("daemon calls = %d, want 1 (a transport failure is not safe to resend)", calls.Load())
@@ -2884,8 +2884,8 @@ func TestHooks_CodexStdinThatNeverClosesFailsOpen(t *testing.T) {
 	if _, _, err := executeCLI(t, Deps{In: stdin, ProcessAlive: func(int) bool { return true }}, "hooks", "codex", "stop"); err != nil {
 		t.Fatalf("hook must fail open, got %v", err)
 	}
-	if elapsed := time.Since(start); elapsed > 10*time.Second {
-		t.Fatalf("hook waited %v on an open stdin; want it bounded by its 200ms deadline", elapsed)
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("hook waited %v on an open stdin; want it bounded by its 200ms deadline, well under Codex's 5s kill", elapsed)
 	}
 	if calls.Load() != 0 {
 		t.Fatalf("daemon calls = %d, want 0 without a payload", calls.Load())
