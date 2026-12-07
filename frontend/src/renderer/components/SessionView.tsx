@@ -949,7 +949,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	// them here from the inspector's card; the modular sidebar opens them in
 	// its own PR tab, and one comes here when its tab is dragged across.
 	const modularSidebarOn = useModularSidebarEnabled();
-	const prTabs = usePRTabs(uiSessionId);
+	const prTabState = usePRTabs(uiSessionId);
+	// A sidebar panel docked here belongs to the modular sidebar: with it off
+	// the panel is back in the sidebar, and its tab here is not drawn.
+	const prTabs = useMemo(
+		() => modularSidebarOn || !prTabState.open.some((id) => panelTabView(id))
+			? prTabState
+			: { ...prTabState, open: prTabState.open.filter((id) => !panelTabView(id)), active: panelTabView(prTabState.active) ? null : prTabState.active },
+		[modularSidebarOn, prTabState],
+	);
 	const activePRUrl = prTabs.active ?? undefined;
 	// A PR that left the session (moved to another session) takes its tab with it.
 	// The PRs are the ones the inspector shows, its summary as well as the

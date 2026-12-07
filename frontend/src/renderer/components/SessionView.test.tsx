@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs } from "../lib/pr-tabs";
+import { panelTabId } from "../lib/dock-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionView } from "./SessionView";
 import { appShortcutBus } from "../test/app-shortcut-bus";
@@ -1273,6 +1274,20 @@ describe("SessionView", () => {
 		} finally {
 			resetPRTabs();
 			worker.prs = [];
+		}
+	});
+
+	it("draws a docked sidebar panel's tab beside the chat only with the modular sidebar on", () => {
+		try {
+			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true }));
+			openPRTab("sess-1", panelTabId("reviews"));
+			render(<SessionView sessionId="sess-1" />);
+			expect(document.querySelector('[data-docked-panel="reviews"]')).not.toBeNull();
+			// It is not a PR's tab: the session's PR list never closes it.
+			act(() => useUiStore.setState({ modularSidebar: false }));
+			expect(document.querySelector('[data-docked-panel="reviews"]')).toBeNull();
+		} finally {
+			resetPRTabs();
 		}
 	});
 
