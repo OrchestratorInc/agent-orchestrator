@@ -381,6 +381,18 @@ describe("step rows and their threads", () => {
 		expect(reviewButton.querySelector("svg.icon-chevron-right")?.getAttribute("class")).toContain("group-hover/run:text-muted-foreground");
 		autoReview.unmount();
 
+		const longAutoReview = render(
+			<ActivityRow
+				activity={activity({
+					activityKind: "auto_review",
+					summary: "rg 'ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow' frontend",
+					detail: { decision: "approve", command: "rg 'ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow' frontend" },
+				})}
+			/>,
+		);
+		expect(longAutoReview.container.querySelector("[data-step-chip='target']")?.textContent).toBe("Searched for ActivityRow +3");
+		longAutoReview.unmount();
+
 		const styles = readFileSync(resolve(import.meta.dirname, "../../styles.css"), "utf8");
 		expect(styles).toMatch(/\.activity-summary-label,\s*\.activity-row-label,\s*\.activity-row-target,\s*\.activity-row-icon\s*\{\s*transition:\s*none;/);
 		expect(styles).toContain(".activity-summary-button:hover .activity-summary-label");

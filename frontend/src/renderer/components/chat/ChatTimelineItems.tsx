@@ -4211,7 +4211,12 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 					const longOrChained = Boolean(cmd && (cmd.length > 48 || /(?:&&|\|\||\||\n)/.test(cmd)));
 					const summarized = longOrChained && cmd ? describeCommandStep(cmd) : undefined;
 					const shown = summarized
-						? [summarized.done, summarized.site, summarized.target].filter(Boolean).join(" ")
+						? [
+							summarized.done,
+							summarized.site,
+							summarized.target,
+							summarized.extraCount ? `+${summarized.extraCount}` : undefined,
+						].filter(Boolean).join(" ")
 						: shortenPaths(activity.summary);
 					return (
 						<span

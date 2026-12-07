@@ -264,6 +264,8 @@ describe("describeCommandStep", () => {
 		expect(done("while true; do sleep 5; done")).toBe("Waited 5s");
 		expect(done("test -f a.ts && cat a.ts")).toBe("Read a.ts");
 		expect(done('n=0; while true; do s=$(ao session get standalone-2 2>&1); if echo "$s" | grep -q "idle"; then n=$((n+1)); [ $n -ge 2 ] && break; else n=0; fi; sleep 10; done; echo "$s" | head -10')).toBe("Waited for standalone-2");
+		expect(done("while ao session get s-1; do npm test; sleep 10; done")).toBe("Ran tests");
+		expect(done('echo "while sleep ao session get s-1" && npm test')).toBe("Ran tests");
 		expect(done('echo "---" && git status -s')).toBe("Checked git status");
 	});
 
@@ -284,6 +286,7 @@ describe("describeCommandStep", () => {
 		expect(done("uv run --with pytest pytest tests/")).toBe("Ran tests");
 		expect(done("uv run --with ruff ruff format")).toBe("Formatted files");
 		expect(done("git worktree add -b feat ../wt main")).toBe("Created worktree wt");
+		expect(done("git worktree add --orphan ../empty")).toBe("Created worktree empty");
 		expect(pastTenseHoldsOnFailure({ done: "Queried database" })).toBe(true);
 		expect(pastTenseHoldsOnFailure({ done: "Inspected cluster" })).toBe(true);
 		expect(done("node -e 'console.log(1)'")).toBe("Ran node");

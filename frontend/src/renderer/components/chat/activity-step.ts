@@ -1775,17 +1775,161 @@ function conditionalFileLookup(command: string): string | undefined {
 	return name && looksLikeFile(name) && paths.every((path) => path === name) ? name : undefined;
 }
 
-/** A `while`/`until` polling loop that sleeps while checking an Orchestrator session. */
+/** A `while`/`until` polling loop that only checks an Orchestrator session and sleeps. */
 function sessionWaitLoop(command: string): CommandStep | undefined {
-	if (!/\b(?:while|until)\b/.test(command) || !/\bsleep\b/.test(command)) return undefined;
-	if (aoKilledSessions(command).length > 0 || runsAOSpawn(command)) return undefined;
-	const match = /\bao\s+session\s+get\s+(['"]?)([^\s'"|&;)]+)\1/.exec(command);
-	if (!match?.[2]) return undefined;
-	const id = match[2];
-	if (id.startsWith("-") || hasShellExpansion(id)) {
+	const { hasLoop, segments } = inspectPollLoop(command);
+	if (!hasLoop) return undefined;
+
+	let hasSleep = false;
+	let hasSessionGet = false;
+	const sessionIds: string[] = [];
+
+	for (const segment of segments) {
+		if (segment.writeTarget) return undefined;
+		if (segment.binary === "sleep") {
+			hasSleep = true;
+			continue;
+		}
+		if (segment.binary === "ao") {
+			const values = positionals(segment.args, AO_VALUE_FLAGS);
+			if (values[0] !== "session" || values[1] !== "get") return undefined;
+			const id = values[2] ?? flagValue(segment.args, ["--session"]);
+			if (!id) return undefined;
+			hasSessionGet = true;
+			if (!sessionIds.includes(id)) sessionIds.push(id);
+			continue;
+		}
+		if (segment.binary === "sed" && !sedInPlace(segment.args)) continue;
+		if (POLL_FILTER_PROGRAMS.has(segment.binary)) continue;
+		return undefined;
+	}
+
+	if (!hasSleep || !hasSessionGet) return undefined;
+	const id = sessionIds.length === 1 ? sessionIds[0] : undefined;
+	if (!id || id.startsWith("-") || hasShellExpansion(id)) {
 		return { done: "Waited for session", live: "Waiting for session", icon: "wait" };
 	}
 	return { done: "Waited for", live: "Waiting for", target: id, icon: "wait" };
+}
+
+/**
+ * Every executed segment across all pipeline stages and command substitutions
+ * (`$(...)` and backticks, excluding quoted literals and `$((...))`), plus
+ * whether any command group opens a `while`/`until` loop.
+ */
+function inspectPollLoop(command: string, depth = 0): { hasLoop: boolean; segments: Segment[] } {
+	let hasLoop = false;
+	const segments: Segment[] = [];
+	for (const line of logicalLines(command)) {
+		const rawTokens = line.match(SHELL_TOKENS) ?? [];
+		const groups: Word[][] = [[]];
+		for (const raw of rawTokens) {
+			if (OPERATORS.has(raw)) {
+				groups.push([]);
+				continue;
+			}
+			groups.at(-1)!.push({ text: unquote(raw), quoted: /^["']/.test(raw) });
+			if (depth < 3) {
+				for (const inner of extractCommandSubstitutions(raw)) {
+					segments.push(...inspectPollLoop(inner, depth + 1).segments);
+				}
+			}
+		}
+		for (const words of groups) {
+			if (words.length === 0) continue;
+			if (depth === 0 && startsLoop(words)) hasLoop = true;
+			const segment = toSegment(words);
+			if (segment && !NAVIGATION.has(segment.binary) && !SHELL_SYNTAX.has(segment.binary) && !isProbe(segment)) {
+				segments.push(segment);
+			}
+		}
+	}
+	return { hasLoop, segments };
+}
+
+function startsLoop(words: Word[]): boolean {
+	for (const word of words) {
+		if (word.quoted) return false;
+		if (word.text === "while" || word.text === "until") return true;
+		if (word.text === "if" || word.text === "then" || word.text === "else" || word.text === "elif" || word.text === "do" || word.text === "{") continue;
+		return false;
+	}
+	return false;
+}
+
+/** Extracts inner shell text of `$(...)` and backtick substitutions, skipping single-quoted literals and `$((...))`. */
+function extractCommandSubstitutions(raw: string): string[] {
+	const results: string[] = [];
+	let quote: string | undefined;
+	for (let i = 0; i < raw.length; i += 1) {
+		const ch = raw[i]!;
+		if (quote === "'") {
+			if (ch === "'") quote = undefined;
+			continue;
+		}
+		if (ch === "\\") {
+			i += 1;
+			continue;
+		}
+		if (quote === '"') {
+			if (ch === '"') {
+				quote = undefined;
+				continue;
+			}
+		} else if (ch === "'" || ch === '"') {
+			quote = ch;
+			continue;
+		}
+		if (ch === "`") {
+			const start = i + 1;
+			let j = start;
+			for (; j < raw.length; j += 1) {
+				if (raw[j] === "\\") {
+					j += 1;
+					continue;
+				}
+				if (raw[j] === "`") break;
+			}
+			if (j < raw.length) {
+				results.push(raw.slice(start, j));
+				i = j;
+			}
+			continue;
+		}
+		if (ch === "$" && raw[i + 1] === "(" && raw[i + 2] !== "(") {
+			const start = i + 2;
+			let depth = 1;
+			let innerQuote: string | undefined;
+			let j = start;
+			for (; j < raw.length && depth > 0; j += 1) {
+				const c = raw[j]!;
+				if (innerQuote === "'") {
+					if (c === "'") innerQuote = undefined;
+					continue;
+				}
+				if (c === "\\") {
+					j += 1;
+					continue;
+				}
+				if (innerQuote === '"') {
+					if (c === '"') innerQuote = undefined;
+					continue;
+				}
+				if (c === "'" || c === '"') {
+					innerQuote = c;
+				} else if (c === "(") {
+					depth += 1;
+				} else if (c === ")") {
+					depth -= 1;
+				}
+			}
+			if (depth === 0) {
+				results.push(raw.slice(start, j - 1));
+				i = j - 1;
+			}
+		}
+	}
+	return results;
 }
 
 /**
@@ -2206,8 +2350,9 @@ const SEARCH_VALUE_FLAGS = new Set([
 ]);
 const AO_VALUE_FLAGS = new Set(["--session", "--note", "--artifact", "--pr-created", "--pr-reviewed", "--name", "--prompt", "--harness", "--agent", "--model", "--mode", "--effort", "--message", "-m", "--project", "--branch", "--ms", "--timeout", "--tab", "--format", "--url"]);
 const AO_BROWSER_OBSERVERS = new Set(["console", "errors", "snapshot", "screenshot", "get", "eval", "text", "find", "wait"]);
+const POLL_FILTER_PROGRAMS = new Set(["echo", "printf", "date", "grep", "egrep", "fgrep", "rg", "jq", "awk", "cut", "tr", "head", "tail", "wc"]);
 const DATABASE_CLIS = new Set(["psql", "sqlite3", "mysql", "mariadb", "redis-cli", "mongosh"]);
-const GIT_WORKTREE_VALUE_FLAGS = new Set(["-b", "-B", "--orphan", "--reason"]);
+const GIT_WORKTREE_VALUE_FLAGS = new Set(["-b", "-B", "--reason"]);
 const KUBECTL_VALUE_FLAGS = new Set(["-n", "--namespace", "-c", "--container", "-f", "--filename", "-l", "--selector", "-o", "--output", "--context", "--kubeconfig"]);
 const UV_RUN_VALUE_FLAGS = new Set(["--with", "-w", "--python", "-p", "--directory", "-C", "--project", "--group", "--extra", "--env-file", "-r", "--requirement"]);
 const GH_VALUE_FLAGS = new Set(["-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-L", "--limit", "-s", "--state", "-A", "--author", "-B", "--base", "-H", "--head", "-b", "--body", "--title", "-l", "--label", "-X", "--method", "-f", "--raw-field", "-F", "--field", "--input"]);
