@@ -8,7 +8,10 @@
  *
  * Frames are counted by arrival, not compared by bytes: a page can draw the
  * same white as the blank one, and a desktop drops a frame identical to the
- * last, so such a page may send none at all.
+ * last, so such a page may send none at all. A finished load is not enough on
+ * its own: on a Pixel 7 the host said "loaded" before the page's first frame,
+ * so a load ends the wait only on the next frame, or after a short grace with
+ * none (that dropped-frame page).
  */
 export type OpeningWait =
 	| { kind: "idle" }
@@ -22,14 +25,16 @@ export type OpeningWait =
 		sawLoading: boolean;
 		/** The last state's loading flag. */
 		loading: boolean;
-		/** Ms since the Open URL, at which a navigation the host never made gives up. */
+		/** When the new page reported loaded (ms), or null. */
+		loadedAt: number | null;
+		/** When a navigation the host never made gives up (ms). */
 		deadline: number;
 	};
 
 export type OpeningEvent =
 	| { kind: "open"; tab: string | undefined; now: number }
 	/** A page state; the stream's own reconnect (no page) is not one. */
-	| { kind: "state"; blank: boolean; loading: boolean; tab: string | undefined; frames: number }
+	| { kind: "state"; blank: boolean; loading: boolean; tab: string | undefined; frames: number; now: number }
 	| { kind: "frame"; frames: number }
 	| { kind: "tick"; now: number }
 	| { kind: "session" };
@@ -39,10 +44,19 @@ export const idleWait: OpeningWait = { kind: "idle" };
 /** How long an Open URL from a blank tab waits for the host to navigate. */
 export const OPENING_TIMEOUT_MS = 15_000;
 
+/** How long a loaded page may go without a frame before the one on screen is taken as its own. */
+export const LOADED_GRACE_MS = 1_500;
+
+/** When the wait next needs a tick, or null. */
+export function openingWakeAt(wait: OpeningWait): number | null {
+	if (wait.kind !== "opening") return null;
+	return wait.loadedAt === null ? wait.deadline : Math.min(wait.deadline, wait.loadedAt + LOADED_GRACE_MS);
+}
+
 export function openingStep(wait: OpeningWait, event: OpeningEvent): OpeningWait {
 	if (event.kind === "session") return idleWait;
 	if (event.kind === "open") {
-		return { kind: "opening", tab: event.tab, leftBlankAt: null, sawLoading: false, loading: false, deadline: event.now + OPENING_TIMEOUT_MS };
+		return { kind: "opening", tab: event.tab, leftBlankAt: null, sawLoading: false, loading: false, loadedAt: null, deadline: event.now + OPENING_TIMEOUT_MS };
 	}
 	if (wait.kind === "idle") return wait;
 	switch (event.kind) {
@@ -50,18 +64,20 @@ export function openingStep(wait: OpeningWait, event: OpeningEvent): OpeningWait
 			// Only a real change of active tab cancels: an unnamed tab is adopted.
 			if (wait.tab !== undefined && event.tab !== undefined && event.tab !== wait.tab) return idleWait;
 			const tab = wait.tab ?? event.tab;
-			if (event.blank) return { ...wait, tab, leftBlankAt: null, sawLoading: false, loading: event.loading };
+			if (event.blank) return { ...wait, tab, leftBlankAt: null, sawLoading: false, loading: event.loading, loadedAt: null };
 			const leftBlankAt = wait.leftBlankAt ?? event.frames;
 			const sawLoading = wait.sawLoading || event.loading;
-			// Loaded after being seen loading: a page that drew the blank page's
-			// white sent no new frame, and the frame on screen is already its own.
-			if (wait.sawLoading && !event.loading) return idleWait;
-			return { ...wait, tab, leftBlankAt, sawLoading, loading: event.loading };
+			// Loaded after being seen loading: the grace starts (see openingWakeAt).
+			const loadedAt = event.loading ? null : wait.sawLoading ? wait.loadedAt ?? event.now : wait.loadedAt;
+			return { ...wait, tab, leftBlankAt, sawLoading, loading: event.loading, loadedAt };
 		}
 		case "frame":
 			// A frame that arrived after the URL left blank is the new page's.
 			return wait.leftBlankAt !== null && event.frames > wait.leftBlankAt ? idleWait : wait;
 		case "tick":
+			// Loaded and no frame through the grace: the page drew the blank
+			// page's white, and the frame on screen is already its own.
+			if (wait.loadedAt !== null && event.now >= wait.loadedAt + LOADED_GRACE_MS) return idleWait;
 			if (event.now < wait.deadline) return wait;
 			// The host never navigated: the empty state again.
 			if (wait.leftBlankAt === null) return idleWait;

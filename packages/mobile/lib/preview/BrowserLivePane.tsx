@@ -23,7 +23,7 @@ import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, typ
 import { FRAME_ZOOM_SNAP, pinchZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
-import { idleWait, openingStep, type OpeningEvent, type OpeningWait } from "./openingWait";
+import { idleWait, openingStep, openingWakeAt, type OpeningEvent, type OpeningWait } from "./openingWait";
 
 type BrowserStatus = "connecting" | "open" | "reconnecting" | "error";
 type NavigateAction = "back" | "forward" | "reload" | "stop";
@@ -147,10 +147,11 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		setWait(next);
 	}, []);
 	const opening = wait.kind === "opening";
-	// The deadline is checked by the clock from the Open URL itself.
+	// The deadline (from the Open URL itself) and a loaded page's grace are checked by the clock.
 	useEffect(() => {
-		if (wait.kind !== "opening") return;
-		const timer = setTimeout(() => stepWait({ kind: "tick", now: Date.now() }), Math.max(0, wait.deadline - Date.now()));
+		const wakeAt = openingWakeAt(wait);
+		if (wakeAt === null) return;
+		const timer = setTimeout(() => stepWait({ kind: "tick", now: Date.now() }), Math.max(0, wakeAt - Date.now()));
 		return () => clearTimeout(timer);
 	}, [stepWait, wait]);
 
@@ -227,7 +228,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 				if (disposed) return;
 				pageWidth.current = state.width;
 				// A reconnect's empty page (setPage(null)) is not a state, so it doesn't cancel the wait.
-				stepWait({ kind: "state", blank: isBlankPageURL(state.url), loading: state.loading, tab: state.activeTabId || undefined, frames: framesReceived.current });
+				stepWait({ kind: "state", blank: isBlankPageURL(state.url), loading: state.loading, tab: state.activeTabId || undefined, frames: framesReceived.current, now: Date.now() });
 				setPage(state);
 			},
 			onFrame: (frame) => {
@@ -532,3 +533,4 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 export function isBlankPageURL(url: string): boolean {
 	return !url || /^about:blank(?:[?#]|$)/.test(url) || url === "about:srcdoc";
 }
+

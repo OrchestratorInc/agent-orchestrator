@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { idleWait, OPENING_TIMEOUT_MS, openingStep, type OpeningEvent, type OpeningWait } from "./openingWait";
+import { idleWait, LOADED_GRACE_MS, OPENING_TIMEOUT_MS, openingStep, type OpeningEvent, type OpeningWait } from "./openingWait";
 
 // A seeded property test: after Open URL on a blank tab, the host's messages
 // (the url, the loading flag, frames, tab lists, the stream reconnecting) come
@@ -23,6 +23,7 @@ function check(seed: number) {
 	// The oracle's facts since the Open URL.
 	let leftBlankAt: number | null = null;
 	let sawLoading = false;
+	let loadedAt: number | null = null;
 	let switched = false;
 	const trace: string[] = [];
 	for (let i = 0; i < 30 && wait.kind === "opening"; i++) {
@@ -31,22 +32,22 @@ function check(seed: number) {
 		if (roll < 0.2) {
 			// The host navigates (once) or reports the same url again.
 			world.blank = world.blank && next() < 0.3;
-			event = { kind: "state", blank: world.blank, loading: world.loading, tab: world.tab, frames: world.frames };
+			event = { kind: "state", blank: world.blank, loading: world.loading, tab: world.tab, frames: world.frames, now: world.now };
 		} else if (roll < 0.4) {
 			world.loading = next() < 0.6;
-			event = { kind: "state", blank: world.blank, loading: world.loading, tab: world.tab, frames: world.frames };
+			event = { kind: "state", blank: world.blank, loading: world.loading, tab: world.tab, frames: world.frames, now: world.now };
 		} else if (roll < 0.65) {
 			world.frames += 1;
 			event = { kind: "frame", frames: world.frames };
 		} else if (roll < 0.75) {
 			// The tab list names the active tab late (Cloud starts with none).
 			if (world.tab === undefined) world.tab = "t1";
-			event = { kind: "state", blank: world.blank, loading: world.loading, tab: world.tab, frames: world.frames };
+			event = { kind: "state", blank: world.blank, loading: world.loading, tab: world.tab, frames: world.frames, now: world.now };
 		} else if (roll < 0.8) {
 			// A real switch to another tab.
 			world.tab = "t2";
 			switched = switched || wait.tab !== undefined;
-			event = { kind: "state", blank: world.blank, loading: world.loading, tab: world.tab, frames: world.frames };
+			event = { kind: "state", blank: world.blank, loading: world.loading, tab: world.tab, frames: world.frames, now: world.now };
 		} else {
 			world.now += Math.floor(next() * 6000);
 			event = { kind: "tick", now: world.now };
@@ -56,16 +57,18 @@ function check(seed: number) {
 		trace.push(JSON.stringify(event));
 		if (event.kind === "state" && !event.blank) {
 			if (leftBlankAt === null) leftBlankAt = event.frames;
-			if (before.kind === "opening" && before.sawLoading && !event.loading) { /* loaded */ }
+			if (event.loading) loadedAt = null;
+			else if (sawLoading && loadedAt === null) loadedAt = event.now;
 			sawLoading ||= event.loading;
 		}
-		if (event.kind === "state" && event.blank) { leftBlankAt = null; sawLoading = false; }
+		if (event.kind === "state" && event.blank) { leftBlankAt = null; sawLoading = false; loadedAt = null; }
 		const where = `seed ${seed}: ${trace.slice(-8).join(" ")}`;
 		if (wait.kind === "idle") {
 			const newFrame = leftBlankAt !== null && world.frames > leftBlankAt && event.kind === "frame";
-			const loaded = event.kind === "state" && !event.blank && !event.loading && before.kind === "opening" && before.sawLoading;
+			// Loaded, then no frame through the grace.
+			const loaded = event.kind === "tick" && loadedAt !== null && world.now >= loadedAt + LOADED_GRACE_MS;
 			const gaveUp = event.kind === "tick" && world.now >= OPENING_TIMEOUT_MS && (leftBlankAt === null || !world.loading);
-			// Stops only for: the new page's own frame, the new page loaded, the deadline (never over a still-loading page), or a real tab switch.
+			// Stops only for: the new page's own frame, a load with no frame through the grace, the deadline (never over a still-loading page), or a real tab switch.
 			expect(newFrame || loaded || gaveUp || switched, where).toBe(true);
 			// Never shows the blank page's frame as the new page: a frame from before the url changed doesn't count.
 			if (newFrame) expect(world.frames, where).toBeGreaterThan(leftBlankAt!);
@@ -77,7 +80,7 @@ function check(seed: number) {
 }
 
 describe("the wait after Open URL, under any order of host messages", () => {
-	it("stops only for the new page's frame, its load, the deadline or a tab switch, over 3000 seeds", () => {
+	it("stops only for the new page's frame, a frameless load past the grace, the deadline or a tab switch, over 3000 seeds", () => {
 		for (let seed = 1; seed <= 3000; seed++) check(seed);
 	}, 30_000);
 
@@ -85,7 +88,7 @@ describe("the wait after Open URL, under any order of host messages", () => {
 		let wait = openingStep(idleWait, { kind: "open", tab: "t1", now: 0 });
 		wait = openingStep(wait, { kind: "frame", frames: 4 });
 		expect(wait.kind).toBe("opening");
-		wait = openingStep(wait, { kind: "state", blank: false, loading: true, tab: "t1", frames: 4 });
+		wait = openingStep(wait, { kind: "state", blank: false, loading: true, tab: "t1", frames: 4, now: 0 });
 		expect(wait.kind).toBe("opening");
 		wait = openingStep(wait, { kind: "frame", frames: 5 });
 		expect(wait.kind).toBe("idle");
@@ -93,24 +96,32 @@ describe("the wait after Open URL, under any order of host messages", () => {
 
 	it("a url reported not loading before its loading flag doesn't end the wait (Cloud sends them apart)", () => {
 		let wait = openingStep(idleWait, { kind: "open", tab: "t1", now: 0 });
-		wait = openingStep(wait, { kind: "state", blank: false, loading: false, tab: "t1", frames: 3 });
+		wait = openingStep(wait, { kind: "state", blank: false, loading: false, tab: "t1", frames: 3, now: 0 });
+		expect(openingStep(wait, { kind: "tick", now: 5_000 }).kind).toBe("opening");
+	});
+
+	// On a Pixel 7 the host said loading, then loaded, then sent the page's first frame.
+	it("a load ends the wait on the next frame, or with none after the grace", () => {
+		let wait = openingStep(idleWait, { kind: "open", tab: "t1", now: 0 });
+		wait = openingStep(wait, { kind: "state", blank: false, loading: true, tab: "t1", frames: 3, now: 100 });
+		wait = openingStep(wait, { kind: "state", blank: false, loading: false, tab: "t1", frames: 3, now: 200 });
 		expect(wait.kind).toBe("opening");
-		wait = openingStep(wait, { kind: "state", blank: false, loading: true, tab: "t1", frames: 3 });
-		wait = openingStep(wait, { kind: "state", blank: false, loading: false, tab: "t1", frames: 3 });
-		expect(wait.kind).toBe("idle");
+		expect(openingStep(wait, { kind: "frame", frames: 4 }).kind).toBe("idle");
+		expect(openingStep(wait, { kind: "tick", now: 200 + LOADED_GRACE_MS - 1 }).kind).toBe("opening");
+		expect(openingStep(wait, { kind: "tick", now: 200 + LOADED_GRACE_MS }).kind).toBe("idle");
 	});
 
 	it("past the deadline a still-loading new page keeps waiting; a never-navigated tab gives up", () => {
 		let wait = openingStep(idleWait, { kind: "open", tab: "t1", now: 0 });
-		wait = openingStep(wait, { kind: "state", blank: false, loading: true, tab: "t1", frames: 3 });
+		wait = openingStep(wait, { kind: "state", blank: false, loading: true, tab: "t1", frames: 3, now: 0 });
 		expect(openingStep(wait, { kind: "tick", now: 20_000 }).kind).toBe("opening");
 		expect(openingStep(openingStep(idleWait, { kind: "open", tab: "t1", now: 0 }), { kind: "tick", now: 15_000 }).kind).toBe("idle");
 	});
 
 	it("adopts a tab named late, and only a real switch cancels", () => {
 		let wait = openingStep(idleWait, { kind: "open", tab: undefined, now: 0 });
-		wait = openingStep(wait, { kind: "state", blank: true, loading: false, tab: "t1", frames: 3 });
+		wait = openingStep(wait, { kind: "state", blank: true, loading: false, tab: "t1", frames: 3, now: 0 });
 		expect(wait).toMatchObject({ kind: "opening", tab: "t1" });
-		expect(openingStep(wait, { kind: "state", blank: true, loading: false, tab: "t2", frames: 3 }).kind).toBe("idle");
+		expect(openingStep(wait, { kind: "state", blank: true, loading: false, tab: "t2", frames: 3, now: 0 }).kind).toBe("idle");
 	});
 });
