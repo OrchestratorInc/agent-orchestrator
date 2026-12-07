@@ -823,6 +823,17 @@ describe("the pull request pill on a row", () => {
 		act(() => renderer.unmount());
 	});
 
+	// An idle worker whose PR work a loop will pick up says when, so it does not
+	// read as stalled; one with nothing to say draws no extra line.
+	it("says what happens next to its PR work", () => {
+		const renderer = render({ prs: [{ number: 15, state: "open" }] as never, nextStep: "Follow-up due 11:16 (reminded 1 of 3)" });
+		expect(renderer.root.findByProps({ testID: "worker-next-step" }).props.children).toBe("Follow-up due 11:16 (reminded 1 of 3)");
+		act(() => renderer.unmount());
+		const quiet = render({ prs: [{ number: 15, state: "open" }] as never, nextStep: null });
+		expect(quiet.root.findAllByProps({ testID: "worker-next-step" })).toHaveLength(0);
+		act(() => quiet.unmount());
+	});
+
 	it("draws no +N for a single pull request", () => {
 		const renderer = render({ prs: [{ number: 15, state: "open" }] as never });
 		expect(renderer.root.findByProps({ testID: "worker-pr-pill" }).findAllByType("Text" as never)).toHaveLength(1);

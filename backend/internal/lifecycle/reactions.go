@@ -300,43 +300,33 @@ func (m *Manager) applyPRObservation(ctx context.Context, id domain.SessionID, o
 		}
 	}
 
-	// Only the merge-conflict nudge needs a store read (the parent-stack check).
-	// A read error there must NOT discard the CI/review nudges already queued
-	// above — returning early here would re-introduce the "one condition
-	// suppresses the others" coupling this queue was built to remove. So on error
-	// we skip only the merge-conflict nudge (it self-heals on the next poll) and
-	// defer the error past the send loop, still surfacing it so the observer logs
-	// and re-polls.
+	// Only the merge-conflict nudge needs a store read (its switch). A read
+	// error there must NOT discard the CI/review nudges already queued above —
+	// returning early here would re-introduce the "one condition suppresses the
+	// others" coupling this queue was built to remove. So on error we skip only
+	// the merge-conflict nudge (it self-heals on the next poll) and defer the
+	// error past the send loop, still surfacing it so the observer logs and
+	// re-polls.
 	var blockedCheckErr error
 	if o.Mergeability == domain.MergeConflicting {
 		// The session's "Automatically fix CI failures" switch also covers merge
 		// conflicts, so a session reviewing someone else's PR with the switch off
 		// is never told to rebase it. Fail closed: an unreadable policy skips
-		// this nudge and is surfaced below, like the parent-stack check.
+		// this nudge and is surfaced below.
+		//
+		// A PR stacked on another open PR is nudged too. The provider judges
+		// it against its base, the parent's branch, so a conflict there is one
+		// with the parent's current head (usually after the parent rebased),
+		// and the parent landing never clears it: rebasing onto that branch
+		// does, and the agent can do it now.
 		pr, prFound, prErr := m.store.GetPR(ctx, o.URL)
-		var skip bool
-		var err error
 		switch {
 		case prErr != nil:
-			err = errors.Errorf("load CI injection policy for %s: %w", o.URL, prErr)
+			blockedCheckErr = errors.Errorf("load CI injection policy for %s: %w", o.URL, prErr)
 		case !prFound:
-			err = errors.Errorf("load CI injection policy for %s: PR not found", o.URL)
-		case !pr.AutoInjectCI:
-			skip = true
-		default:
-			// Only the bottom of a stack is eligible for the rebase nudge. A PR
-			// stacked on an open parent is expected to report conflicts against
-			// its parent branch until the parent merges and it retargets, so
-			// nudging the agent to rebase it now would be noise. Mergeability
-			// UNKNOWN (the brief post-retarget recompute window) never reaches
-			// here.
-			skip, err = m.prBlockedByOpenParent(ctx, id, o.URL)
-		}
-		switch {
-		case err != nil:
-			blockedCheckErr = err
-		case !skip:
-			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: mergeConflictSignature(o.Mergeability, pr.HeadSHA), msg: mergeConflictMessage(ident, o.URL), maxAttempts: 0, urgent: true})
+			blockedCheckErr = errors.Errorf("load CI injection policy for %s: PR not found", o.URL)
+		case pr.AutoInjectCI:
+			nudges = append(nudges, pendingNudge{key: mergeConflictKey(o.URL), sig: mergeConflictSignature(o.Mergeability, pr.HeadSHA), msg: mergeConflictMessage(ident, o.TargetBranch, o.URL), maxAttempts: 0, urgent: true})
 		}
 	}
 	// The definitively-cleared re-arm (#4528) runs above the dead-session gate,
@@ -491,9 +481,15 @@ func commentNudgeKey(prURL string, comment ports.PRCommentObservation) string {
 // it (domain.MergeConflictNudgeKey) so they cannot drift.
 func mergeConflictKey(prURL string) string { return domain.MergeConflictNudgeKey(prURL) }
 
-// mergeConflictMessage asks the agent to rebase the PR named ident.
-func mergeConflictMessage(ident, prURL string) string {
-	msg := "There are merge conflicts on " + ident + ". Rebase onto the base branch and resolve them."
+// mergeConflictMessage asks the agent to rebase the PR named ident onto its
+// base branch, named when known: for a PR stacked on another, that is the
+// parent's branch.
+func mergeConflictMessage(ident, base, prURL string) string {
+	onto := "the base branch"
+	if base != "" {
+		onto = "its base branch, " + domain.SanitizeControlChars(base) + ","
+	}
+	msg := "There are merge conflicts on " + ident + ". Rebase onto " + onto + " and resolve them."
 	if prURL != "" {
 		msg += "\nPR: " + domain.SanitizeControlChars(prURL)
 	}
@@ -586,30 +582,6 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 	}
 	delete(m.react.pendingRearm, prURL)
 	return nil
-}
-
-// prBlockedByOpenParent reports whether the PR at prURL is stacked on top of
-// another still-open PR in the same session — i.e. its target branch is the
-// source branch of a sibling open PR. Such a PR is not the bottom of its stack
-// and is exempt from merge-conflict nudges. Branch facts are read from the
-// store, which the observer has already updated for this observation.
-func (m *Manager) prBlockedByOpenParent(ctx context.Context, id domain.SessionID, prURL string) (bool, error) {
-	prs, err := m.store.ListPRsBySession(ctx, id)
-	if err != nil {
-		return false, err
-	}
-	openSources := make(map[string]bool, len(prs))
-	for _, pr := range prs {
-		if !pr.Merged && !pr.Closed && pr.SourceBranch != "" {
-			openSources[pr.SourceBranch] = true
-		}
-	}
-	for _, pr := range prs {
-		if pr.URL == prURL {
-			return pr.TargetBranch != "" && openSources[pr.TargetBranch], nil
-		}
-	}
-	return false, nil
 }
 
 // ApplySCMObservation is the provider-neutral lifecycle entrypoint used by the

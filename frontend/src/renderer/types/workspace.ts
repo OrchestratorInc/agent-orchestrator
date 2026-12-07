@@ -213,6 +213,12 @@ export type WorkspaceSession = {
 	 * {@link status} already produced.
 	 */
 	displayStatus?: string;
+	/**
+	 * What happens next to the session's open PR work while its agent is not
+	 * working, and when ("Follow-up due 11:16", "Waiting on CI since 10:52",
+	 * "Reminded 3 times, needs you"). Daemon-derived and renderable as-is.
+	 */
+	nextStep?: string;
 	statusReadiness?: "checking" | "ready" | "unavailable";
 	/**
 	 * How far this session's start-up got. A Chat spawn answers as soon as the

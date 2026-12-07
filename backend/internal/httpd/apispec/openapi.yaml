@@ -28290,6 +28290,11 @@ components:
           $ref: '#/components/schemas/SessionMove'
         needsResume:
           type: boolean
+        nextStep:
+          description: What happens next to the session's open PR work while its agent
+            is not working, and when; renderable as-is. Absent when the agent is working
+            or there is nothing to say.
+          type: string
         outputType:
           enum:
           - none

@@ -21,9 +21,10 @@ type PRFacts struct {
 	Review         ReviewDecision
 	Mergeability   Mergeability
 	ReviewComments bool // has unresolved review comments (any author) to address
-	// ConflictNudgedAt is when Lifecycle told the agent about the merge
-	// conflict on the PR's current head; zero when it has not.
-	ConflictNudgedAt time.Time
+	// FollowUp is what Lifecycle's follow-up sweep will next do about the PR,
+	// from its last pass; zero when it has nothing scheduled. The session
+	// service fills it in; the store does not keep it.
+	FollowUp FollowUpPlan
 	// FollowUpsExhausted reports work on the PR's current head the agent was
 	// reminded about domain.PRFollowUpLimit times and still left.
 	FollowUpsExhausted bool

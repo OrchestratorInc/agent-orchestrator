@@ -130,39 +130,9 @@ type conflictToRaise struct {
 	prURL, head, key, sig, msg string
 }
 
-// stackParents holds, per repository, the source branches of the open PRs
-// live sessions own: a PR that targets one is stacked on an open parent,
-// whoever owns it, and reports conflicts against it until the parent lands.
-type stackParents map[string]map[string]bool
-
-func repoKey(host, repo string) string {
-	return strings.ToLower(host) + "|" + strings.ToLower(repo)
-}
-
-func newStackParents(prs map[domain.SessionID][]domain.PullRequest) stackParents {
-	parents := stackParents{}
-	for _, list := range prs {
-		for _, pr := range list {
-			if pr.Merged || pr.Closed || pr.SourceBranch == "" || pr.SourceBranch == pr.TargetBranch || pr.HeadFromFork || pr.HeadIsDefaultBranch {
-				continue
-			}
-			key := repoKey(pr.Host, pr.Repo)
-			if parents[key] == nil {
-				parents[key] = map[string]bool{}
-			}
-			parents[key][pr.SourceBranch] = true
-		}
-	}
-	return parents
-}
-
-func (p stackParents) stacked(pr domain.PullRequest) bool {
-	return pr.TargetBranch != "" && p[repoKey(pr.Host, pr.Repo)][pr.TargetBranch]
-}
-
 // SweepPRFollowUps picks up the open work on each live session's open PRs,
-// drafts included: a merge conflict (bottom of a stack, "Automatically fix CI
-// failures" on), failing CI (same switch) and unresolved review threads the
+// drafts and PRs stacked on another included: a merge conflict
+// ("Automatically fix CI failures" on), failing CI (same switch) and unresolved review threads the
 // agent has not replied in ("Automatically address review comments" on). A
 // working agent, and one waiting on its person, is left alone. An idle agent is
 // told about a conflict on a new head at once, and is reminded in one message
@@ -181,37 +151,50 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 		return fmt.Errorf("sweep pr follow-ups: list sessions: %w", err)
 	}
 	var errs []error
-	live := make([]domain.SessionRecord, 0, len(recs))
-	prs := map[domain.SessionID][]domain.PullRequest{}
+	plans := map[string]domain.FollowUpPlan{}
 	for _, rec := range recs {
 		if rec.IsTerminated || rec.IsTaskPreparation {
 			continue
 		}
 		listed, err := m.store.ListPRsBySession(ctx, rec.ID)
+		if err == nil {
+			err = m.followUpSession(ctx, rec, listed, plans, resume)
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
-			continue
-		}
-		live = append(live, rec)
-		prs[rec.ID] = listed
-	}
-	parents := newStackParents(prs)
-	for _, rec := range live {
-		if err := m.followUpSession(ctx, rec, prs[rec.ID], parents, resume); err != nil {
-			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
 		}
 	}
+	m.followUpPlans.Lock()
+	m.followUpPlans.byPR = plans
+	m.followUpPlans.Unlock()
 	return errors.Join(errs...)
 }
 
-func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed []domain.PullRequest, parents stackParents, resume func(context.Context, domain.SessionID) error) error {
+// FollowUpPlan reports what the follow-up sweep will next do about the PR at
+// prURL, as of its last pass; false when it has nothing scheduled for it.
+func (m *Manager) FollowUpPlan(prURL string) (domain.FollowUpPlan, bool) {
+	m.followUpPlans.Lock()
+	defer m.followUpPlans.Unlock()
+	plan, ok := m.followUpPlans.byPR[prURL]
+	return plan, ok
+}
+
+func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed []domain.PullRequest, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
 	switch rec.Activity.State {
 	case domain.ActivityActive, domain.ActivityWaitingInput, domain.ActivityBlocked:
+		return nil
+	}
+	// A move to AO Cloud that is still pending is a person's to finish or
+	// roll back: nothing here acts on the session.
+	if rec.Activity.State == domain.ActivityExited && rec.MoveStarted != "" {
 		return nil
 	}
 	now := m.clock()
 	var conflicts []conflictToRaise
 	var due []followUpItem
+	// later holds, per PR, when its earliest item not due now comes due, so
+	// the plan can move on once this pass sends what is due.
+	later := map[string]time.Time{}
 	for _, row := range listed {
 		// A draft is followed up too: one its agent stopped on is unfinished
 		// work, not a choice to wait.
@@ -226,26 +209,42 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if !found {
 			continue
 		}
-		conflict, open, err := m.prOpenWork(ctx, rec, pr, parents)
+		conflict, open, err := m.prOpenWork(ctx, rec, pr)
 		if err != nil {
 			return err
 		}
+		plan := domain.FollowUpPlan{StartsAgent: rec.Activity.State == domain.ActivityExited}
+		dueNow := conflict != nil
 		if conflict != nil {
 			conflicts = append(conflicts, *conflict)
 		}
 		for _, item := range open {
+			if !item.actionable() {
+				continue
+			}
+			plan.Reminders = max(plan.Reminders, item.count)
 			if item.due(now) {
 				due = append(due, item)
+				dueNow = true
+				continue
 			}
+			if at := item.since.Add(followUpAfter); later[pr.URL].IsZero() || at.Before(later[pr.URL]) {
+				later[pr.URL] = at
+			}
+		}
+		plan.DueAt = later[pr.URL]
+		if dueNow {
+			plan.DueAt = now
+		}
+		if !plan.DueAt.IsZero() {
+			plans[pr.URL] = plan
 		}
 	}
 	if len(conflicts) == 0 && len(due) == 0 {
 		return nil
 	}
 	if rec.Activity.State == domain.ActivityExited {
-		// A move to AO Cloud that is still pending is a person's to finish or
-		// roll back; starting the agent here would end it.
-		if resume == nil || rec.MoveStarted != "" {
+		if resume == nil {
 			return nil
 		}
 		// Only threads the provider still has open are worth starting it for.
@@ -285,20 +284,48 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 	}
 	var errs []error
 	for _, c := range conflicts {
-		if _, err := m.sendOnce(ctx, rec.ID, c.prURL, c.key, c.sig, c.msg, 0, true); err != nil {
+		outcome, err := m.sendOnce(ctx, rec.ID, c.prURL, c.key, c.sig, c.msg, 0, true)
+		if err != nil {
 			errs = append(errs, err)
+		} else if outcome == sendOnceAccounted {
+			movePlanOn(plans, later, c.prURL, now, 0)
 		}
 	}
 	due = m.withoutResolvedThreads(ctx, due)
 	if len(due) > 0 {
-		errs = append(errs, m.sendFollowUps(ctx, rec.ID, due))
+		sent, err := m.sendFollowUps(ctx, rec.ID, due)
+		errs = append(errs, err)
+		if sent {
+			for _, item := range due {
+				reminders := 0
+				if item.raised {
+					reminders = item.count + 1
+				}
+				movePlanOn(plans, later, item.pr.URL, now, reminders)
+			}
+		}
 	}
 	return errors.Join(errs...)
 }
 
+// movePlanOn records that this pass raised a PR's due work: its next follow-up
+// is followUpAfter from now, or sooner for an item not due yet.
+func movePlanOn(plans map[string]domain.FollowUpPlan, later map[string]time.Time, prURL string, now time.Time, reminders int) {
+	plan, ok := plans[prURL]
+	if !ok {
+		return
+	}
+	plan.DueAt = now.Add(followUpAfter)
+	if next := later[prURL]; !next.IsZero() && next.Before(plan.DueAt) {
+		plan.DueAt = next
+	}
+	plan.Reminders = max(plan.Reminders, reminders)
+	plans[prURL] = plan
+}
+
 // prOpenWork lists a PR's open work: a merge conflict never raised on its
 // head, and the items AO may remind the agent about.
-func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest, parents stackParents) (*conflictToRaise, []followUpItem, error) {
+func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr domain.PullRequest) (*conflictToRaise, []followUpItem, error) {
 	if err := m.loadPRNudges(ctx, pr.URL); err != nil {
 		return nil, nil, err
 	}
@@ -320,17 +347,17 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 	if pr.CI != domain.CIPassing {
 		open["ci:"+pr.URL] = true
 	}
-	// Only the bottom of a stack: a PR stacked on an open parent, whichever
-	// session owns that parent, conflicts with it until the parent lands.
-	if pr.AutoInjectCI && pr.Mergeability == domain.MergeConflicting && !parents.stacked(pr) {
+	// A PR stacked on another open PR included: its conflict is with the
+	// parent's branch, and rebasing onto that branch clears it.
+	if pr.AutoInjectCI && pr.Mergeability == domain.MergeConflicting {
 		key, sig := mergeConflictKey(pr.URL), mergeConflictSignature(domain.MergeConflicting, pr.HeadSHA)
 		switch {
 		case m.followUpsRanOut(key, pr.HeadSHA):
 			// Left to a person on this head.
 		case m.seenSig(key) != sig:
-			conflict = &conflictToRaise{prURL: pr.URL, head: pr.HeadSHA, key: key, sig: sig, msg: mergeConflictMessage(ident, pr.URL)}
+			conflict = &conflictToRaise{prURL: pr.URL, head: pr.HeadSHA, key: key, sig: sig, msg: mergeConflictMessage(ident, pr.TargetBranch, pr.URL)}
 		default:
-			item, err := m.followUpItemFor(ctx, pr, key, sig, "Merge conflicts with the base branch: rebase onto it and resolve them.", true, time.Time{}, "")
+			item, err := m.followUpItemFor(ctx, pr, key, sig, conflictFollowUpText(pr.TargetBranch), true, time.Time{}, "")
 			if err != nil {
 				return nil, nil, err
 			}
@@ -425,6 +452,15 @@ func (m *Manager) followUpItemFor(ctx context.Context, pr domain.PullRequest, ke
 		item.count = followUp.Count
 	}
 	return item, nil
+}
+
+// conflictFollowUpText names a merge conflict in the reminder, and the branch
+// to rebase onto when known.
+func conflictFollowUpText(base string) string {
+	if base == "" {
+		return "Merge conflicts with the base branch: rebase onto it and resolve them."
+	}
+	return "Merge conflicts with its base branch, " + domain.SanitizeControlChars(base) + ": rebase onto it and resolve them."
 }
 
 // openThreads returns the last comment of each unresolved review thread whose
@@ -623,13 +659,13 @@ func (m *Manager) deferFollowUps(ctx context.Context, items []followUpItem) {
 // sendFollowUps tells the agent about its due items in one message and
 // records each: a never-raised item as raised, any other as one more
 // follow-up on the PR's head.
-func (m *Manager) sendFollowUps(ctx context.Context, id domain.SessionID, items []followUpItem) error {
+func (m *Manager) sendFollowUps(ctx context.Context, id domain.SessionID, items []followUpItem) (bool, error) {
 	// Checked again at the write: an agent that started a turn since the
 	// sweep looked is not reminded mid-turn.
 	outcome, err := m.guard.NudgeCoordination(ctx, id, followUpMessage(items), nil)
 	if outcome != sessionguard.Sent || err != nil {
 		// Nothing is recorded for a send that failed: the items stay due.
-		return err
+		return false, err
 	}
 	now := m.clock().UTC()
 	m.react.mu.Lock()
@@ -658,13 +694,15 @@ func (m *Manager) sendFollowUps(ctx context.Context, id domain.SessionID, items 
 	for prURL := range prURLs {
 		errs = append(errs, m.persistPRSignaturesLocked(ctx, prURL))
 	}
-	return errors.Join(errs...)
+	return true, errors.Join(errs...)
 }
 
-// followUpMessage lists the outstanding items, PR by PR.
+// followUpMessage lists the outstanding items, PR by PR. An agent busy with
+// other work is told plainly that these come first, and how many reminders
+// each has had, since after domain.PRFollowUpLimit a person takes over.
 func followUpMessage(items []followUpItem) string {
 	var b strings.Builder
-	b.WriteString("Still outstanding on your PRs. Work through these, or reply on a review thread to say why you are leaving it.\n")
+	fmt.Fprintf(&b, "Still outstanding on your PRs. Deal with these before any other work, or reply on a review thread to say why you are leaving it. After %d reminders on the same commit, a person is asked to take over.\n", domain.PRFollowUpLimit)
 	var order []string
 	byPR := map[string][]followUpItem{}
 	for _, item := range items {
@@ -677,7 +715,11 @@ func followUpMessage(items []followUpItem) string {
 		pr := byPR[prURL][0].pr
 		fmt.Fprintf(&b, "\n%s:\n", prIdentity(ports.PRObservation{URL: pr.URL, Number: pr.Number, Title: pr.Title, SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch}))
 		for _, item := range byPR[prURL] {
-			fmt.Fprintf(&b, "- %s\n", item.text)
+			if item.raised {
+				fmt.Fprintf(&b, "- %s (reminder %d of %d)\n", item.text, item.count+1, domain.PRFollowUpLimit)
+			} else {
+				fmt.Fprintf(&b, "- %s\n", item.text)
+			}
 		}
 		if prURL != "" {
 			fmt.Fprintf(&b, "PR: %s\n", domain.SanitizeControlChars(prURL))

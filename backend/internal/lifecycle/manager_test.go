@@ -2614,58 +2614,6 @@ func TestPRObservation_CIFailingAndReviewBothNudge(t *testing.T) {
 	}
 }
 
-// A failed parent-stack lookup (the store read behind the merge-conflict
-// exemption) must not discard the CI/review nudges already queued for the same
-// PR. Only the merge-conflict nudge is skipped this cycle; CI and review still
-// send, the read error still surfaces so the observer logs and re-polls, and the
-// merge-conflict nudge fires once the read recovers.
-func TestPRObservation_MergeConflictReadErrorStillSendsCIAndReview(t *testing.T) {
-	m, st, msg := newManager()
-	st.sessions["mer-1"] = working("mer-1")
-	st.comments["pr1"] = []domain.PullRequestComment{{ID: "1", Author: "alice", Body: "fix this", AutoInjectReview: true}}
-	st.listPRsErr = errors.New("transient store read failure")
-	o := ports.PRObservation{
-		Fetched:      true,
-		URL:          "pr1",
-		CI:           domain.CIFailing,
-		Checks:       []ports.PRCheckObservation{{Name: "build", CommitHash: "c1", Status: domain.PRCheckFailed, LogTail: "boom"}},
-		Review:       domain.ReviewChangesRequest,
-		Mergeability: domain.MergeConflicting,
-	}
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err == nil {
-		t.Fatal("want the deferred parent-stack read error surfaced")
-	}
-	// CI and review still fired despite the merge-conflict lookup failing; the
-	// merge-conflict nudge itself is skipped this cycle.
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want CI and review nudges sent, got %d: %v", len(msg.msgs), msg.msgs)
-	}
-	if !strings.Contains(msg.msgs[0], "boom") {
-		t.Fatalf("first nudge should carry the CI failure, got %q", msg.msgs[0])
-	}
-	if !strings.Contains(msg.msgs[1], "fix this") {
-		t.Fatalf("second nudge should carry the review feedback, got %q", msg.msgs[1])
-	}
-	for _, sent := range msg.msgs {
-		if strings.Contains(sent, "merge conflicts") {
-			t.Fatalf("merge-conflict nudge must be skipped on read error, got %q", sent)
-		}
-	}
-
-	// Next poll, the read recovers: the merge-conflict nudge now fires while
-	// CI/review stay deduped (their signatures persisted before the error).
-	st.listPRsErr = nil
-	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
-		t.Fatal(err)
-	}
-	if len(msg.msgs) != 3 {
-		t.Fatalf("want merge-conflict nudge on recovery with CI/review deduped, got %d: %v", len(msg.msgs), msg.msgs)
-	}
-	if !strings.Contains(msg.msgs[2], "merge conflicts") {
-		t.Fatalf("third nudge should be the merge-conflict nudge, got %q", msg.msgs[2])
-	}
-}
-
 func TestPRObservation_CINudgeSanitizesLogTailControlChars(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
@@ -3696,21 +3644,22 @@ func TestPRObservation_ClosedWithoutMergeDoesNotTerminate(t *testing.T) {
 }
 
 // A PR stacked on an open parent (its target branch is the parent's source
-// branch) is exempt from the merge-conflict nudge: conflicts there are expected
-// until the parent merges.
-func TestPRObservation_StackedChildConflictSuppressed(t *testing.T) {
+// branch) conflicts with the parent's current head, usually after the parent
+// rebased, and the parent landing never clears that: it is nudged to rebase
+// onto the parent's branch, which it can do now (immybot-462's #11873).
+func TestPRObservation_StackedChildConflictNudgesTowardItsBase(t *testing.T) {
 	m, st, msg := newManager()
 	st.sessions["mer-1"] = working("mer-1")
 	st.prs["mer-1"] = []domain.PullRequest{
 		{URL: "parent", SourceBranch: "ao/x", TargetBranch: "main"},
 		{URL: "child", SourceBranch: "ao/x/auth", TargetBranch: "ao/x"},
 	}
-	o := ports.PRObservation{Fetched: true, URL: "child", Mergeability: domain.MergeConflicting}
+	o := ports.PRObservation{Fetched: true, URL: "child", TargetBranch: "ao/x", Mergeability: domain.MergeConflicting}
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 0 {
-		t.Fatalf("stacked child conflict should be suppressed, got %v", msg.msgs)
+	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "Rebase onto its base branch, ao/x, and resolve them.") {
+		t.Fatalf("stacked child conflict should be nudged toward its base, got %v", msg.msgs)
 	}
 }
 

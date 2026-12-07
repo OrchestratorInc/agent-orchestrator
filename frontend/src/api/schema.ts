@@ -9766,6 +9766,8 @@ export interface components {
             moveStarted?: string;
             movedTo?: components["schemas"]["SessionMove"];
             needsResume: boolean;
+            /** @description What happens next to the session's open PR work while its agent is not working, and when; renderable as-is. Absent when the agent is working or there is nothing to say. */
+            nextStep?: string;
             /** @enum {string} */
             outputType: "none" | "pr" | "artifact" | "pr_artifact";
             parentSessionId?: string;

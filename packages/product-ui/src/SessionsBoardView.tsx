@@ -51,6 +51,14 @@ export type BoardSessionPresentation = {
 	 */
 	displayStatus?: string;
 	/**
+	 * Daemon-derived note on what happens next to the session's open PR work
+	 * while its agent is not working, and when ("Follow-up due 11:16",
+	 * "Reminded 3 times, needs you"), so a person can tell work a loop will
+	 * pick up from work that waits on them. Renderable as-is; follows the
+	 * status, muted.
+	 */
+	nextStep?: string;
+	/**
 	 * How a multi-PR session's live PRs stand when they do not all agree with
 	 * the one {@link displayStatus} speaks for: `lead`, when several PRs share
 	 * that state, replaces the phrase with its count ("2 awaiting review"), and
@@ -335,7 +343,7 @@ export function SessionCardView({
 					(session.displayStatus ? getDisplayStatusLabel(session.displayStatus, translate) : badge.label));
 	const statusDetail =
 		session.statusReadiness !== "checking" && session.statusReadiness !== "unavailable" && !statusPresentation
-			? session.prMix?.detail
+			? [session.prMix?.detail, session.nextStep].filter(Boolean).join(" · ") || undefined
 			: undefined;
 	// Additive summary footer, not a replacement for renderedStatusLabel: it
 	// only appears once the daemon confirms the session is actually finished
