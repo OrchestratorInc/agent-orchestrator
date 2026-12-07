@@ -347,7 +347,11 @@ func TestLoginRequestsReachOnlyClientsThatNameThem(t *testing.T) {
 			t.Fatal(err)
 		}
 		lines := bufio.NewScanner(resp.Body)
-		for lines.Scan() && lines.Text() != "event: ready" {
+		// Requests asked before the stream is ready would be missed.
+		for lines.Scan() {
+			if lines.Text() == "event: ready" {
+				break
+			}
 		}
 		pending := len(gate.Pending())
 		pendingLoginRequest(gate, "s3")
