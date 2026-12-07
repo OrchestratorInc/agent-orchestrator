@@ -8021,6 +8021,30 @@ body.is-pane-dragging webview {
 	white-space: nowrap;
 }
 
+/* The dropped ghost glides into the gap its strip opened while it fades. */
+.pane-drag-ghost[data-landing] {
+	transition:
+		opacity var(--duration-fast) var(--ease-out),
+		transform var(--duration-fast) var(--ease-out);
+}
+
+/* A strip parts its tabs for one dragged in from the other side. `translate`
+   leaves the strip's own reorder transforms alone, and only eases while a tab
+   is in the air, so the gap is gone the instant the tab lands in it. */
+[data-tab-dock-items] > [data-dock-shift] {
+	translate: var(--dock-shift, 0) 0;
+}
+
+.is-pane-dragging [data-tab-dock-items],
+.is-pane-drag-settling [data-tab-dock-items] {
+	transition: margin-inline-end var(--duration-moderate) var(--ease-out);
+}
+
+.is-pane-dragging [data-tab-dock-items] > *,
+.is-pane-drag-settling [data-tab-dock-items] > * {
+	transition: translate var(--duration-moderate) var(--ease-out);
+}
+
 /* The title bar of one pane in a split: the pane's handle, name and exits. */
 .pane-split-header {
 	z-index: 5;
@@ -8135,7 +8159,12 @@ body.is-pane-dragging webview {
 
 @media (prefers-reduced-motion: reduce) {
 	.pane-drag-ghost,
+	.pane-drag-ghost[data-landing],
 	.pane-drop-preview,
+	.is-pane-dragging [data-tab-dock-items],
+	.is-pane-dragging [data-tab-dock-items] > *,
+	.is-pane-drag-settling [data-tab-dock-items],
+	.is-pane-drag-settling [data-tab-dock-items] > *,
 	.pane-split-divider::after,
 	.pane-split-junction::after {
 		transition: none;

@@ -54,6 +54,8 @@
 	"sideChat.closeFailedOpen": "Não foi possível excluir esta conversa lateral. Você pode continuar usando-a.",
 	"sideChat.closeCleanupPending": "Esta conversa lateral está fechada, mas seu agente ainda está parando. A limpeza será tentada novamente automaticamente.",
 	"sideChat.closeUnconfirmed": "Não foi possível confirmar o encerramento. Esta conversa lateral está temporariamente em modo somente leitura.",
+	"tabDock.toCenter": "Solte para abrir como aba",
+	"tabDock.toSidebar": "Solte para mover para a barra lateral",
 	"tray.awakeActive": "Manter acordado: este Mac está sendo mantido acordado",
 	"tray.awakeUnknown": "Manter acordado: status indisponível",
 	"report.action": "Relatar um problema",
