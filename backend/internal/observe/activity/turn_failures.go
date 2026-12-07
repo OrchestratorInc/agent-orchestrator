@@ -28,6 +28,12 @@ const TurnFailureEvent = "stop-failure"
 // reports, matching Codex's Interrupt hook.
 const TurnInterruptEvent = "interrupt"
 
+// TurnContinuationStopEvent is the activity event a transcript-proven completed
+// continued-in successor turn reports when no child Stop hook arrived. Keeping
+// it distinct from "stop" avoids crossing into Claude's native checkpoint
+// boundary while still reporting a successful turn end and closing the turn.
+const TurnContinuationStopEvent = "continuation-stop"
+
 // defaultContinuationMissingGrace is the bounded fallback when an original
 // transcript wrote continued-in but no successor transcript ever appeared.
 const defaultContinuationMissingGrace = 2 * time.Minute
@@ -370,10 +376,11 @@ func (o *TurnFailureObserver) reconcileContinuation(ctx context.Context, session
 	cont := watch.continuation
 	now := o.clock()
 	var (
-		guardAt  time.Time
-		signalAt time.Time
-		event    string
-		what     string
+		guardAt               time.Time
+		signalAt              time.Time
+		event                 string
+		what                  string
+		finalAssistantMessage string
 	)
 	switch {
 	case cont.TargetCompleted && !cont.TargetCompletedAt.IsZero():
@@ -381,10 +388,8 @@ func (o *TurnFailureObserver) reconcileContinuation(ctx context.Context, session
 		if cont.TargetInterrupted {
 			event, what = TurnInterruptEvent, "was interrupted after continuation handoff"
 		} else {
-			// Use the existing stop-failure turn boundary so the observer
-			// idles the stuck turn and clears blocked without rewriting
-			// AgentSessionID or poisoning Claude's native checkpoint journal.
-			event, what = TurnFailureEvent, "completed after continuation handoff"
+			event, what = TurnContinuationStopEvent, "completed after continuation handoff"
+			finalAssistantMessage = cont.FinalAssistantMessage
 		}
 	case !cont.TargetExists && !cont.At.IsZero():
 		if now.Sub(cont.At) < o.continuationMissingGrace {
@@ -406,13 +411,14 @@ func (o *TurnFailureObserver) reconcileContinuation(ctx context.Context, session
 	}
 	revision := session.Revision
 	err := o.sink.ApplyActivitySignal(ctx, session.ID, ports.ActivitySignal{
-		Valid:            true,
-		State:            domain.ActivityIdle,
-		Timestamp:        signalAt,
-		ExpectedRevision: &revision,
-		ExpectedHarness:  session.Harness,
-		Event:            event,
-		LaunchID:         session.RuntimeLaunchID,
+		Valid:                 true,
+		State:                 domain.ActivityIdle,
+		Timestamp:             signalAt,
+		ExpectedRevision:      &revision,
+		ExpectedHarness:       session.Harness,
+		Event:                 event,
+		LaunchID:              session.RuntimeLaunchID,
+		FinalAssistantMessage: finalAssistantMessage,
 	})
 	if err != nil {
 		if nowErr := o.clock(); watch.errorKey != key || nowErr.Sub(watch.errorLoggedAt) >= turnFailureErrorLogEvery {

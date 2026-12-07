@@ -87,6 +87,7 @@ func TestDetectTranscriptContinuationTargetStates(t *testing.T) {
 		wantExists      bool
 		wantCompleted   bool
 		wantInterrupted bool
+		wantFinalReply  string
 	}{
 		{
 			name:       "missing target transcript",
@@ -110,19 +111,21 @@ func TestDetectTranscriptContinuationTargetStates(t *testing.T) {
 			wantExists: true,
 		},
 		{
-			name: "stop_hook_summary + turn_duration + bookkeeping completes",
+			name: "stop_hook_summary + turn_duration + bookkeeping completes with reply",
 			childLines: []string{
 				`{"type":"user","timestamp":"2026-12-05T15:22:02.000Z","message":{"content":"run task"}}`,
 				`{"type":"assistant","timestamp":"2026-12-05T15:24:00.000Z","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Done for user@example.com."}]}}`,
+				`{"type":"assistant","timestamp":"2026-12-05T15:24:00.200Z","message":{"content":[{"type":"thinking","thinking":"wrap up"}]}}`,
 				`{"type":"system","subtype":"stop_hook_summary","timestamp":"2026-12-05T15:24:01.000Z","preventedContinuation":false}`,
 				`{"type":"system","subtype":"turn_duration","timestamp":"2026-12-05T15:24:01.500Z","durationMs":119000}`,
 				`{"type":"last-prompt","sessionId":"child","lastPrompt":"run task"}`,
 			},
-			wantExists:    true,
-			wantCompleted: true,
+			wantExists:     true,
+			wantCompleted:  true,
+			wantFinalReply: "Done for user@example.com.",
 		},
 		{
-			name: "Esc interrupt completes as interrupted",
+			name: "Esc interrupt completes as interrupted without reply",
 			childLines: []string{
 				`{"type":"user","timestamp":"2026-12-05T15:22:02.000Z","message":{"content":"run task"}}`,
 				`{"type":"user","timestamp":"2026-12-05T15:24:10.000Z","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}`,
@@ -145,8 +148,8 @@ func TestDetectTranscriptContinuationTargetStates(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("DetectTranscriptContinuation = (%+v, %v, %v)", cont, ok, err)
 			}
-			if cont.TargetExists != tc.wantExists || cont.TargetCompleted != tc.wantCompleted || cont.TargetInterrupted != tc.wantInterrupted {
-				t.Fatalf("got %+v, want exists=%v completed=%v interrupted=%v", cont, tc.wantExists, tc.wantCompleted, tc.wantInterrupted)
+			if cont.TargetExists != tc.wantExists || cont.TargetCompleted != tc.wantCompleted || cont.TargetInterrupted != tc.wantInterrupted || cont.FinalAssistantMessage != tc.wantFinalReply {
+				t.Fatalf("got %+v, want exists=%v completed=%v interrupted=%v reply=%q", cont, tc.wantExists, tc.wantCompleted, tc.wantInterrupted, tc.wantFinalReply)
 			}
 		})
 	}

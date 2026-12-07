@@ -234,6 +234,7 @@ func classifyContinuationTargetTail(records []byte, cont *ports.TranscriptContin
 				}
 				cont.TargetCompleted = true
 				cont.TargetCompletedAt = at
+				cont.FinalAssistantMessage = lastAssistantText(records)
 				return
 			}
 		case "user":
@@ -254,6 +255,13 @@ func classifyContinuationTargetTail(records []byte, cont *ports.TranscriptContin
 			if !turnDurationAt.IsZero() {
 				cont.TargetCompleted = true
 				cont.TargetCompletedAt = turnDurationAt
+				if env.Type == "assistant" {
+					if text := extractAssistantText(env.Message.Content); text != "" {
+						cont.FinalAssistantMessage = text
+						return
+					}
+				}
+				cont.FinalAssistantMessage = lastAssistantText(records)
 			}
 			return
 		}
@@ -262,4 +270,73 @@ func classifyContinuationTargetTail(records []byte, cont *ports.TranscriptContin
 		cont.TargetCompleted = true
 		cont.TargetCompletedAt = turnDurationAt
 	}
+}
+
+// lastAssistantText scans backwards within the completed turn (stopping at any
+// user record or earlier turn-boundary system record) for the newest non-empty
+// main-thread assistant text reply.
+func lastAssistantText(records []byte) string {
+	for len(records) > 0 {
+		records = bytes.TrimRight(records, "\n")
+		start := bytes.LastIndexByte(records, '\n') + 1
+		line := bytes.TrimSpace(records[start:])
+		records = records[:start]
+		if len(line) == 0 {
+			continue
+		}
+		var env struct {
+			Type        string `json:"type"`
+			Subtype     string `json:"subtype"`
+			IsSidechain bool   `json:"isSidechain"`
+			Message     struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &env) != nil || env.IsSidechain {
+			continue
+		}
+		switch env.Type {
+		case "assistant":
+			if text := extractAssistantText(env.Message.Content); text != "" {
+				return text
+			}
+		case "user":
+			return ""
+		case "system":
+			if env.Subtype == "turn_duration" || env.Subtype == "stop_hook_summary" {
+				return ""
+			}
+		}
+	}
+	return ""
+}
+
+func extractAssistantText(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if json.Unmarshal(trimmed, &s) == nil {
+			return strings.TrimSpace(s)
+		}
+		return ""
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(trimmed, &blocks) != nil {
+		return ""
+	}
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == "text" {
+			if t := strings.TrimSpace(b.Text); t != "" {
+				parts = append(parts, t)
+			}
+		}
+	}
+	return strings.Join(parts, "\n")
 }

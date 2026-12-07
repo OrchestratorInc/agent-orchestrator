@@ -15,10 +15,22 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
+type recordingAgentEvents struct {
+	turnEnds []bool
+}
+
+func (r *recordingAgentEvents) TurnEnded(_ domain.SessionRecord, failed bool) {
+	r.turnEnds = append(r.turnEnds, failed)
+}
+
+func (r *recordingAgentEvents) SessionStopped(domain.SessionRecord) {}
+func (r *recordingAgentEvents) SessionDied(domain.SessionRecord)    {}
+
 type claudeContinuationHarness struct {
 	ctx        context.Context
 	store      *sqlite.Store
 	manager    *lifecycle.Manager
+	events     *recordingAgentEvents
 	observer   *TurnFailureObserver
 	session    domain.SessionRecord
 	dir        string
@@ -53,9 +65,10 @@ func newClaudeContinuationHarness(t *testing.T, promptAt time.Time) *claudeConti
 	parentPath := filepath.Join(dir, "parent-1.jsonl")
 	appendLines(t, parentPath, `{"type":"user","timestamp":"`+promptAt.UTC().Format(time.RFC3339Nano)+`","message":{"content":"Check account for user@example.com"}}`)
 
-	manager := lifecycle.New(store, nil)
+	events := &recordingAgentEvents{}
+	manager := lifecycle.New(store, nil, lifecycle.WithAgentEvents(events))
 	h := &claudeContinuationHarness{
-		ctx: ctx, store: store, manager: manager, session: session, dir: dir, parentPath: parentPath, now: promptAt.Add(5 * time.Second),
+		ctx: ctx, store: store, manager: manager, events: events, session: session, dir: dir, parentPath: parentPath, now: promptAt.Add(5 * time.Second),
 	}
 	h.observer = NewTurnFailureObserver(store, manager, fakeAgents{domain.HarnessClaudeCode: claudecode.New()}, TurnFailureConfig{
 		Logger:                   testLogger(),
@@ -64,7 +77,7 @@ func newClaudeContinuationHarness(t *testing.T, promptAt time.Time) *claudeConti
 	})
 	if err := manager.ApplyActivitySignal(ctx, session.ID, ports.ActivitySignal{
 		Valid: true, State: domain.ActivityActive, Timestamp: promptAt, Event: "user-prompt-submit",
-		LaunchID: "launch-1", AgentSessionID: "parent-1", TranscriptPath: parentPath,
+		LaunchID: "launch-1", AgentSessionID: "parent-1", TranscriptPath: parentPath, ProviderTurnID: "turn-1",
 		TurnUserRequest: "Check account for user@example.com", LatestUserPrompt: "Check account for user@example.com",
 		ConversationCheckpointOrigin: domain.ConversationCheckpointOriginHuman,
 	}); err != nil {
@@ -132,6 +145,14 @@ func TestTurnFailureObserverRecoversContinuedInWithoutChildHooks(t *testing.T) {
 		t.Fatalf("preventedContinuation: state=%q, want active", got.Activity.State)
 	}
 
+	// A sticky blocked permission state must be cleared by continuation-stop.
+	if err := h.manager.ApplyActivitySignal(h.ctx, h.session.ID, ports.ActivitySignal{
+		Valid: true, State: domain.ActivityBlocked, Timestamp: handoffAt.Add(12*time.Minute + 30*time.Second),
+		Event: "permission-request", LaunchID: "launch-1", AgentSessionID: "parent-1", ToolUseID: "perm-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Child finishes with stop_hook_summary + turn_duration + bookkeeping.
 	doneAt := handoffAt.Add(13 * time.Minute)
 	appendLines(t, childPath,
@@ -140,12 +161,23 @@ func TestTurnFailureObserverRecoversContinuedInWithoutChildHooks(t *testing.T) {
 		`{"type":"system","subtype":"turn_duration","timestamp":"`+doneAt.Format(time.RFC3339Nano)+`","durationMs":12000}`,
 		`{"type":"last-prompt","sessionId":"child-1","lastPrompt":"Check account for user@example.com"}`,
 	)
+	beforeCompletion, ok, err := h.store.GetSession(h.ctx, h.session.ID)
+	if err != nil || !ok {
+		t.Fatalf("GetSession before completion: ok=%v err=%v", ok, err)
+	}
 	h.now = doneAt.Add(2 * time.Second)
 	got := h.poll(t)
 	if got.Activity.State != domain.ActivityIdle || !got.Activity.LastActivityAt.Equal(doneAt) {
 		t.Fatalf("after child completion: activity=%+v, want idle at %v", got.Activity, doneAt)
 	}
-	// A retry prompt starts a separate terminal turn, proving the prior turn closed.
+	if len(h.events.turnEnds) != 1 || h.events.turnEnds[0] {
+		t.Fatalf("TurnEnded events = %v, want [false] (success, not failure)", h.events.turnEnds)
+	}
+	if got.Metadata.NativeCheckpointEvidence != beforeCompletion.Metadata.NativeCheckpointEvidence {
+		t.Fatalf("NativeCheckpointEvidence changed on continuation-stop: got %q, want %q", got.Metadata.NativeCheckpointEvidence, beforeCompletion.Metadata.NativeCheckpointEvidence)
+	}
+	// Terminal turn closes with the child's final assistant reply, and a retry
+	// prompt opens a separate turn.
 	if err := h.manager.ApplyActivitySignal(h.ctx, h.session.ID, ports.ActivitySignal{
 		Valid: true, State: domain.ActivityActive, Timestamp: doneAt.Add(5 * time.Second), Event: "user-prompt-submit",
 		LaunchID: "launch-1", AgentSessionID: "parent-1", TranscriptPath: h.parentPath,
@@ -154,8 +186,12 @@ func TestTurnFailureObserverRecoversContinuedInWithoutChildHooks(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if turns, err := h.store.ListTerminalTurns(h.ctx, h.session.ID); err != nil || len(turns) != 2 {
+	turns, err := h.store.ListTerminalTurns(h.ctx, h.session.ID)
+	if err != nil || len(turns) != 2 {
 		t.Fatalf("ListTerminalTurns = (%d, %v), want 2", len(turns), err)
+	}
+	if turns[0].AgentResponse != "All clear for user@example.com." {
+		t.Fatalf("turns[0].AgentResponse = %q, want child final reply", turns[0].AgentResponse)
 	}
 }
 
@@ -176,6 +212,9 @@ func TestTurnFailureObserverBoundedFallbackAndNoHandoffUnchanged(t *testing.T) {
 		h.now = handoffAt.Add(2*time.Minute + time.Second)
 		if got := h.poll(t); got.Activity.State != domain.ActivityIdle {
 			t.Fatalf("past missing grace: state=%q, want idle", got.Activity.State)
+		}
+		if len(h.events.turnEnds) != 1 || !h.events.turnEnds[0] {
+			t.Fatalf("missing-transcript TurnEnded events = %v, want [true]", h.events.turnEnds)
 		}
 	})
 

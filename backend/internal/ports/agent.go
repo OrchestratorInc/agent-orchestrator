@@ -706,9 +706,10 @@ type TranscriptContinuation struct {
 	// TargetCompleted reports explicit transcript proof that the successor's
 	// newest turn ended (e.g. stop_hook_summary without preventedContinuation,
 	// turn_duration, or Esc interrupt).
-	TargetCompleted   bool
-	TargetCompletedAt time.Time
-	TargetInterrupted bool
+	TargetCompleted       bool
+	TargetCompletedAt     time.Time
+	TargetInterrupted     bool
+	FinalAssistantMessage string
 }
 
 // TranscriptContinuationDetector is implemented by adapters whose harness can
