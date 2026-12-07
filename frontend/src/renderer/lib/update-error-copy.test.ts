@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { APP_LOCALES } from "../i18n";
 import { createFullAppI18n } from "../i18n/all-messages";

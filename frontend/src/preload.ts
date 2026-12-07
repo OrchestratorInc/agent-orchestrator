@@ -787,6 +787,15 @@ const api = {
 			ipcRenderer.invoke("browser:profile:select", input) as Promise<void>,
 		notifyPanelUsed: (viewId: string) => ipcRenderer.send("browser:panelUsed", viewId),
 		notifyPanelBlur: (viewId: string) => ipcRenderer.send("browser:panelBlur", viewId),
+		// Navigations inside Browser panel tabs, for the usage counts: a closed
+		// kind only, never an address.
+		onUsage: (listener: (kind: "link_navigation" | "agent_navigation" | "devtools_open") => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, kind: "link_navigation" | "agent_navigation" | "devtools_open") => listener(kind);
+			ipcRenderer.on("browser:usage", wrapped);
+			return () => {
+				ipcRenderer.off("browser:usage", wrapped);
+			};
+		},
 		onFocusLocation: (listener: (viewId: string) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, viewId: string) => listener(viewId);
 			ipcRenderer.on("browser:focusLocation", wrapped);
@@ -1148,6 +1157,7 @@ const api = {
 		getSession: () => ipcRenderer.invoke("cloud:getSession") as Promise<CloudAccount | null>,
 		signIn: () => ipcRenderer.invoke("cloud:signIn") as Promise<void>,
 		signOut: () => ipcRenderer.invoke("cloud:signOut") as Promise<void>,
+		providerAuthAvailable: (provider: string) => ipcRenderer.invoke("cloud:providerAuthAvailable", provider) as Promise<boolean>,
 		cancelProviderAuth: () => ipcRenderer.invoke("cloud:cancelProviderAuth") as Promise<void>,
 		connectProviderAuth: (input: { baseUrl: string; provider: string; persistLocalClaudeToken?: boolean; account?: "new" | string }) =>
 			ipcRenderer.invoke("cloud:connectProviderAuth", input) as Promise<

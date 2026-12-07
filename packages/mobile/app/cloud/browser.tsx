@@ -8,6 +8,8 @@ import { useCloud } from "../../lib/cloud/CloudProvider";
 import { CloudSignIn } from "../../lib/cloud/components";
 import { CLOUD_API_BASE_URL } from "../../lib/cloud/config";
 import { useCloudSessionOrg } from "../../lib/cloud/sessionOrg";
+import { browserAddress } from "../../lib/preview/browserAddress";
+import { BrowserHeaderTitle } from "../../lib/preview/BrowserHeaderTitle";
 import { BrowserLivePane } from "../../lib/preview/BrowserLivePane";
 import { Spinner } from "../../lib/Spinner";
 import { useTheme } from "../../lib/ThemeProvider";
@@ -38,10 +40,18 @@ export default function CloudBrowserRoute() {
 	// this person's organizations, or shared from one, isn't in the active one.
 	const orgId = useCloudSessionOrg(sessionId).orgId;
 	const [pageTitle, setPageTitle] = useState<string>();
+	const [pageURL, setPageURL] = useState<string>();
+	const address = browserAddress(pageURL);
 
 	useLayoutEffect(() => {
-		navigation.setOptions({ title: pageTitle ?? "Browser" });
-	}, [navigation, pageTitle]);
+		const title = pageTitle ?? address ?? "Browser";
+		navigation.setOptions({
+			title,
+			// The site under the title, so a person sees where they are before
+			// typing into it. One header action: the browser's menu.
+			headerTitle: address && address !== title ? () => <BrowserHeaderTitle title={title} address={address} actions={1} /> : undefined,
+		});
+	}, [navigation, pageTitle, address]);
 
 	useEffect(() => {
 		if (!orgId || !sessionId || status !== "ready") return;
@@ -57,6 +67,7 @@ export default function CloudBrowserRoute() {
 		? () => new CloudBrowserTransport({ baseUrl: CLOUD_API_BASE_URL, orgId, sessionId, getToken: getAccountAccessToken, subscribeAppState })
 		: undefined, [orgId, sessionId]);
 	const onTitle = useCallback((title: string | undefined) => setPageTitle(title), []);
+	const onAddress = useCallback((url: string | undefined) => setPageURL(url), []);
 
 	if (status === "signed-out") return <View style={{ flex: 1, backgroundColor: t.bgBase }}><CloudSignIn /></View>;
 	if (!transport) {
@@ -77,7 +88,7 @@ export default function CloudBrowserRoute() {
 	}
 	return (
 		<View style={{ flex: 1, paddingTop: glassInset, backgroundColor: t.bgBase }}>
-			<BrowserLivePane sessionID={sessionId} transport={transport} browserName="agent browser" onTitle={onTitle} />
+			<BrowserLivePane sessionID={sessionId} transport={transport} browserName="agent browser" onTitle={onTitle} onAddress={onAddress} />
 		</View>
 	);
 }

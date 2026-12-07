@@ -18,7 +18,18 @@ var artifactContentCategories = func() map[string]string {
 		"video":    "mp4 mov webm mkv avi m4v",
 		"audio":    "mp3 wav m4a ogg flac aac",
 		"pdf":      "pdf",
-		"text":     "txt log rtf csv tsv json jsonl yaml yml xml toml",
+		// Office and OpenDocument files. rtf stays text, as it was first counted.
+		"document":     "doc docx odt",
+		"spreadsheet":  "xls xlsx ods",
+		"presentation": "ppt pptx odp",
+		// Text files, by format. Versions before these count them all as text.
+		"text": "txt rtf",
+		"log":  "log",
+		"csv":  "csv tsv",
+		"json": "json jsonl",
+		"yaml": "yaml yml",
+		"xml":  "xml",
+		"toml": "toml",
 	}
 	out := map[string]string{}
 	for category, extensions := range groups {
@@ -31,7 +42,8 @@ var artifactContentCategories = func() map[string]string {
 
 // ArtifactContentCategory is the content category of the artifact at a
 // slash-separated path, from its extension: markdown, html, image, video,
-// audio, pdf, text or other. A bundle directory is other.
+// audio, pdf, document, spreadsheet, presentation, text, log, csv, json, yaml,
+// xml, toml or other. A bundle directory is other.
 func ArtifactContentCategory(artifactPath string) string {
 	name := path.Base(artifactPath)
 	dot := strings.LastIndex(name, ".")
@@ -47,7 +59,7 @@ func ArtifactContentCategory(artifactPath string) string {
 // ValidArtifactContentCategory reports whether value is one of ArtifactContentCategory's values.
 func ValidArtifactContentCategory(value string) bool {
 	switch value {
-	case "markdown", "html", "image", "video", "audio", "pdf", "text", "other":
+	case "markdown", "html", "image", "video", "audio", "pdf", "document", "spreadsheet", "presentation", "text", "log", "csv", "json", "yaml", "xml", "toml", "other":
 		return true
 	}
 	return false

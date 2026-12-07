@@ -770,9 +770,10 @@ type SpawnSessionRequest struct {
 	AutoCompactWindow string `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
 
 	// RequestedOutput asks for a specific deliverable. artifact tells the worker to
-	// write a file in its artifact directory instead of opening a PR. Omitted is
-	// the ordinary task flow.
-	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	// write a file in its artifact directory instead of opening a PR. onboarding
+	// starts the first-run chat's agent (standalone only). Omitted is the
+	// ordinary task flow.
+	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,onboarding"`
 
 	// DisplayName is the sidebar label for the session, capped at 100 characters.
 	// `ao spawn --name` always sets it; other clients (e.g. the desktop new-task
@@ -2507,6 +2508,30 @@ type UsageLimitWindowsResponse struct {
 	Until          time.Time                `json:"until"`
 	FirstReadingAt *time.Time               `json:"firstReadingAt,omitempty"`
 	Logins         []domain.UsageLimitLogin `json:"logins"`
+}
+
+// UsageCloudReportRequest is Cloud usage read from the control plane, to price and bucket like local usage.
+type UsageCloudReportRequest struct {
+	Days     int              `json:"days" minimum:"1" maximum:"90" description:"Days to read, today included. 1 reads the last 24 hours by hour. Defaults to 7."`
+	Offset   int              `json:"offset,omitempty" minimum:"0" description:"Whole windows to step back. Defaults to 0."`
+	TimeZone string           `json:"timeZone,omitempty" description:"IANA time zone that days and hours are bucketed in. Defaults to UTC."`
+	Hours    []UsageCloudHour `json:"hours" required:"true" description:"The control plane's hourly rows (GET /me/token-usage/hours). Rows outside the window are left out."`
+}
+
+// UsageCloudHour is one hour of one Cloud session's usage of one model, as the control plane counts it.
+type UsageCloudHour struct {
+	Hour                     time.Time `json:"hour" required:"true"`
+	SessionID                string    `json:"sessionId" required:"true"`
+	SessionTitle             string    `json:"sessionTitle,omitempty"`
+	Harness                  string    `json:"harness,omitempty"`
+	ProjectID                string    `json:"projectId,omitempty"`
+	Upstream                 string    `json:"upstream" required:"true" description:"The model API: anthropic, openai, chatgpt, openrouter or opencode."`
+	Model                    string    `json:"model" required:"true"`
+	Requests                 int64     `json:"requests" minimum:"0"`
+	InputTokens              int64     `json:"inputTokens" minimum:"0" description:"Uncached input."`
+	CacheCreationInputTokens int64     `json:"cacheCreationInputTokens" minimum:"0"`
+	CacheReadInputTokens     int64     `json:"cacheReadInputTokens" minimum:"0"`
+	OutputTokens             int64     `json:"outputTokens" minimum:"0"`
 }
 
 // UsageReportResponse is token and estimated-cost usage over a window, by day or by hour in the requested time zone.
@@ -6057,6 +6082,26 @@ type BotEnvelope struct {
 // ListBotsResponse is the body of GET /api/v1/bots.
 type ListBotsResponse struct {
 	Bots []BotResponse `json:"bots"`
+}
+
+// PutWebhookRequest saves the webhook that receives every new notification.
+type PutWebhookRequest struct {
+	URL string `json:"url" description:"https URL, or http to this computer, that receives one POST per new notification." required:"true"`
+	Key string `json:"key,omitempty" description:"Sent as Authorization: Bearer <key>. Never returned."`
+}
+
+// WebhookResponse describes the saved webhook without its path or key.
+type WebhookResponse struct {
+	Set    bool   `json:"set" description:"Whether a webhook is saved." required:"true"`
+	Host   string `json:"host,omitempty" description:"The webhook URL's host."`
+	HasKey bool   `json:"hasKey" description:"Whether a key is saved." required:"true"`
+}
+
+// WebhookTestResponse is the receiver's answer to one test event.
+type WebhookTestResponse struct {
+	OK     bool   `json:"ok" description:"The receiver answered 2xx." required:"true"`
+	Status int    `json:"status" description:"The receiver's HTTP status, or 0 when it could not be reached." required:"true"`
+	Error  string `json:"error,omitempty" description:"Why the request failed, without the URL."`
 }
 
 // AttentionClientIDParam is the {clientId} path parameter for /attention routes.
