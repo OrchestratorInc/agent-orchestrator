@@ -35,6 +35,7 @@ export async function decideApproval(cfg: ServerConfig, id: string, decision: Ap
 export function subscribeApprovals(cfg: ServerConfig, sessionId: string, onChange: (cards: ApprovalCard[]) => void): () => void {
 	let stopped = false;
 	let inFlight = false;
+	let pendingForegroundRead = false;
 	let last: string | undefined;
 	const controller = new AbortController();
 	const read = async () => {
@@ -51,12 +52,18 @@ export function subscribeApprovals(cfg: ServerConfig, sessionId: string, onChang
 			// Keep what is shown; the next read retries.
 		} finally {
 			inFlight = false;
+			if (pendingForegroundRead) {
+				pendingForegroundRead = false;
+				if (!stopped && isAppActive()) void read();
+			}
 		}
 	};
 	void read();
 	const timer = setInterval(() => void read(), APPROVAL_POLL_MS);
 	const stopActive = subscribeAppActive((active) => {
-		if (active) void read();
+		if (!active) return;
+		if (inFlight) pendingForegroundRead = true;
+		else void read();
 	});
 	return () => {
 		stopped = true;
