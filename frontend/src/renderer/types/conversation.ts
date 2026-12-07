@@ -92,6 +92,11 @@ export type PlanStepStatus = "pending" | "in_progress" | "completed";
 export interface PlanStep {
 	text: string;
 	status: PlanStepStatus;
+	/**
+	 * A step of a list that spans turns that this turn saw unfinished: added, carried
+	 * in unfinished, or reopened. Unset on a step it only carried along already done.
+	 */
+	worked?: boolean;
 }
 
 /**
@@ -172,7 +177,9 @@ export interface ConversationTurn {
 	 * Where the turn's group sorts when that is not its first loaded item: a
 	 * turn whose prompt is above the loaded part of a history began before
 	 * every prompt in it, so it sorts ahead of them (between the sequence
-	 * before the loaded events and their first).
+	 * before the loaded events and their first). The daemon sets it for a
+	 * message a provider switch released from a held queue: its prompt was
+	 * recorded before the "Switched" row, but it ran on the new agent after it.
 	 */
 	anchorSequence?: number;
 	/**
@@ -196,6 +203,12 @@ export interface ConversationTurn {
 	 * starts the agent. It reads as the session getting ready, not as thinking.
 	 */
 	agentPending?: boolean;
+	/**
+	 * A Cloud message shown as the request being worked on that no worker has
+	 * taken yet (the control plane still has it queued). It cannot be stopped or
+	 * steered: cancelling a queued turn withdraws the message for good.
+	 */
+	unclaimed?: boolean;
 	usageLimit?: ConversationUsageLimit;
 	requestedAt: string;
 	startedAt?: string;
@@ -226,6 +239,12 @@ export interface DiffFile {
 	status: DiffStatus;
 	/** Set only for a rename. */
 	oldPath?: string;
+	/**
+	 * The daemon placed this path in neither the session worktree nor its
+	 * artifact directory (an agent's own memory file, say), so the Files panel
+	 * cannot open it.
+	 */
+	outsideWorkspace?: boolean;
 }
 
 /** One session artifact a turn changed, by its path in the artifact directory. */
@@ -423,10 +442,22 @@ export interface CommandDetail {
 	processId?: number;
 	/** ACP transcript hierarchy and richer provider terminal metadata. */
 	parentProviderItemId?: string;
+	/**
+	 * A subagent's step recorded on the subagent's own provider turn (Codex), not the
+	 * parent's. That turn is the child's: the subagent row shows how it is going.
+	 */
+	childTurn?: boolean;
 	nestedAgent?: boolean;
 	providerToolName?: string;
 	providerTitle?: string;
 	subagentType?: string;
+	/** A subagent launch that settles as soon as the child starts; its hand-back says when it finished. */
+	background?: boolean;
+	/**
+	 * A row a grandchild filed under its parent child's launch (Grok): a step of that
+	 * child's, never its report or a sign it is working again.
+	 */
+	nestedChild?: boolean;
 	subagentRetry?: unknown;
 	terminalId?: string;
 	signal?: string;
@@ -550,7 +581,7 @@ export interface RenderRef {
 	heights?: Array<[number, number]>;
 }
 
-/** An HTML session artifact the agent reported with `ao report --artifact`, shown inline in its turn. */
+/** An HTML session artifact the agent reported with `ao report --artifact`, named (not framed) in its turn. */
 export interface ArtifactRef {
 	/** Relative to the session's artifact directory, slash-separated. */
 	path: string;
@@ -629,6 +660,8 @@ export interface SystemEventDetail {
 	chatPermissionMode?: ApprovalMode;
 	/** provider_switch: drawn before the daemon has switched, so the line shows it is still in progress. Never stored. */
 	switching?: boolean;
+	/** provider_switch: recorded on an untouched chat so the newest marker tracks the current agent's permission mode; never drawn in the transcript. */
+	silent?: boolean;
 	/** workspace.setup: a failed step's command, the user and groups it ran as, where, and its full log. */
 	setupFailure?: { command?: string; user?: string; groups?: string[]; dir?: string; logPath?: string };
 	/** workspace.setup: why a failed step likely failed (no Docker, no sudo, a refused path). */
@@ -650,6 +683,8 @@ export interface SystemEventDetail {
 	senderSessionId?: string;
 	senderProjectId?: string;
 	senderDisplayName?: string;
+	/** steer: the label an AO Cloud automation steer carries in place of a sender. */
+	senderLabel?: string;
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
@@ -930,21 +965,6 @@ export interface ConversationUsage {
 }
 
 /**
- * The account's quota position, which is why a turn can fail for reasons that
- * have nothing to do with what the user asked.
- */
-export interface ConversationRateLimits {
-	/** Percentages in 0..100. Negative means the provider did not report that
-	 *  window, which is not the same as reporting it empty. */
-	primaryUsedPercent: number;
-	secondaryUsedPercent: number;
-	/** Seconds remaining, not an absolute instant. */
-	primaryResetsInSeconds?: number;
-	secondaryResetsInSeconds?: number;
-	planLabel?: string;
-}
-
-/**
  * The provider answering with a model other than the one that was asked for.
  *
  * Deliberately separate from `settings`: settings say what the user chose, this says
@@ -1037,7 +1057,6 @@ export interface ConversationSnapshot {
 	/** Undefined until the provider reports. Distinct from a conversation using
 	 *  nothing, so the meter is withheld rather than drawn empty. */
 	usage?: ConversationUsage;
-	rateLimits?: ConversationRateLimits;
 	/**
 	 * When history was last summarized to reclaim context, or absent if never.
 	 *

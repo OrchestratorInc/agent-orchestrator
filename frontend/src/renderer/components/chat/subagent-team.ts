@@ -2,8 +2,9 @@
  * Subagents, read back out of the activities their parent recorded.
  *
  * Claude records a subagent launch as one tool call (the `Agent` tool, `Task` before
- * it was renamed) and stamps every step the child takes with that call's id. ACP files
- * the launch as reasoning, which the timeline drops, so the child's commands used to
+ * it was renamed) and stamps every step the child takes with that call's id. Codex
+ * launches with `spawnAgent`, and its driver stamps the child's thread the same way.
+ * ACP files the launch as reasoning, which the timeline drops, so the child's commands used to
  * surface as loose tool calls in the parent's turn: interleaved with everything else
  * the parent did, with nothing saying which agent ran them or whether it finished.
  *
@@ -14,11 +15,31 @@
 
 import { fileChangeFiles, type ConversationActivity, type ConversationItem } from "../../types/conversation";
 
-/** Tool names a provider uses for "start a subagent". `Task` is Claude's older name. */
-const LAUNCH_TOOLS = new Set(["Agent", "Task"]);
+/**
+ * Tool names a provider uses for "start a subagent". `Task` is Claude's older name;
+ * `spawnAgent` is Codex's.
+ */
+const LAUNCH_TOOLS = new Set(["Agent", "Task", "spawnAgent"]);
+
+/** Antigravity's launch, as its ACP driver names it. */
+LAUNCH_TOOLS.add("invoke_subagent");
 
 /** The child's report back to its caller; its payload is the report, not a step. */
 const HANDBACK_TOOL = "SubagentHandback";
+
+/**
+ * One run of a background child, from its start to its end. It is how the child
+ * reads as working with no step running; it is not a step itself.
+ */
+const RUN_TOOL = "SubagentRun";
+
+/**
+ * `subagent` is OpenCode 2's launch (ACP carries no tool name, so its driver names
+ * the call that) and DeepSeek Harness's; `subagent_fork` is DeepSeek's child that
+ * starts from its parent's context.
+ */
+LAUNCH_TOOLS.add("subagent");
+LAUNCH_TOOLS.add("subagent_fork");
 
 /**
  * What Claude returns from a launch when the report is not in the result. Both are
@@ -141,14 +162,30 @@ export function readSubagent(
 ): Subagent {
 	const input = launchInput(launch);
 	// The steps carry the whole chain under this launch, so an inner child's hand-back
-	// is among them. Only the one addressed to this launch is its report; the rest are
-	// steps the reader can open like any other.
-	const handback = allSteps.find(
-		(step) => isHandback(step) && launch.providerItemId !== undefined && step.detail?.parentProviderItemId === launch.providerItemId,
-	);
-	const steps = allSteps.filter((step) => step !== handback);
+	// is among them. Only one addressed to this launch is its report, and a child that
+	// ran again (an OpenCode child a shell woke, a Grok child resumed, a Codex follow-up)
+	// reports once per run, so the latest one stands. The rest are steps the reader can
+	// open like any other. A grandchild that files under this launch marks its rows nested
+	// (Grok): they are this child's steps, never its report or a sign it is working again.
+	const addressed = (step: ConversationActivity) =>
+		launch.providerItemId !== undefined &&
+		step.detail?.parentProviderItemId === launch.providerItemId &&
+		step.detail?.nestedChild !== true;
+	const handback = allSteps.filter((step) => isHandback(step) && addressed(step)).at(-1);
+	const runs = allSteps.filter((step) => isRun(step) && addressed(step));
+	const steps = allSteps.filter((step) => step !== handback && !isRun(step));
+	// A run the child started after its latest report makes that report out of date.
+	const lastRun = runs.at(-1);
+	const runAfterReport = lastRun !== undefined && (handback === undefined || allSteps.indexOf(lastRun) > allSteps.indexOf(handback));
+	// A step the child itself took after its latest report means it is on another
+	// turn, which will end in a report of its own. A nested child's steps say nothing
+	// about this one: it can keep working after its parent reported.
+	const sinceReport = handback === undefined ? [] : allSteps.slice(allSteps.indexOf(handback) + 1).filter(addressed);
+	const resumed = sinceReport.length > 0;
 	const result = launchResultText(launch);
-	const background = ASYNC_RESULT.test(result);
+	// A background launch settles as soon as the child starts. The OpenCode, Codex,
+	// Copilot and Grok drivers say so in the detail; Claude says it in the result note.
+	const background = launch.detail?.background === true || ASYNC_RESULT.test(result);
 	const startedAt = timeOf(launch.createdAt);
 	const lastStepAt = steps.reduce((latest, step) => Math.max(latest, timeOf(step.createdAt)), startedAt);
 	const base = {
@@ -164,6 +201,21 @@ export function readSubagent(
 		return { ...base, state: "failed", error: firstParagraph(result), endedAt: lastStepAt };
 	}
 	if (launch.status === "cancelled") return { ...base, state: "stopped", endedAt: lastStepAt };
+	if (!stopped && runs.some((run) => run.status === "running")) return { ...base, state: "working" };
+	// The latest run ended with no report, such as when its controller went away.
+	if (runAfterReport) return { ...base, state: "unknown", endedAt: Math.max(lastStepAt, timeOf(lastRun?.createdAt ?? "")) };
+	// That turn is working only while it runs. One that ended with no report, such as
+	// when the app-server exited during it, leaves the earlier report out of date.
+	if (resumed) {
+		const running = sinceReport.some((step) => step.status === "running" || step.status === "pending");
+		if (!stopped && (live || running)) return { ...base, state: "working" };
+		return { ...base, state: "unknown", endedAt: lastStepAt };
+	}
+	if (handback?.status === "failed") {
+		const report = stringOf(launchInput(handback).message);
+		return { ...base, state: "failed", error: report && firstParagraph(report), endedAt: timeOf(handback.createdAt) };
+	}
+	if (handback?.status === "cancelled") return { ...base, state: "stopped", endedAt: timeOf(handback.createdAt) };
 	if (handback && handback.status === "completed") {
 		return {
 			...base,
@@ -247,6 +299,10 @@ export function stepSections(steps: readonly ConversationActivity[]): StepSectio
 
 function isHandback(step: ConversationActivity): boolean {
 	return step.detail?.providerToolName === HANDBACK_TOOL;
+}
+
+function isRun(step: ConversationActivity): boolean {
+	return step.detail?.providerToolName === RUN_TOOL;
 }
 
 function launchInput(activity: ConversationActivity): Record<string, unknown> {

@@ -49,6 +49,9 @@ const (
 type Config struct {
 	DataDir string
 	Log     *slog.Logger
+	// AOCommand is the ao executable a lease's command runs to start its
+	// device again after it was shut down for going unused; empty is "ao".
+	AOCommand string
 }
 
 // Provider is the local DeviceProvider.
@@ -80,6 +83,10 @@ type Provider struct {
 	// in the hub, so a restarted hub would stream at full size (~90 Mbit/s for
 	// a simulator) until something asked again; they are put back instead.
 	tuned map[string]tunedStream
+	// streamLocks orders the quality changes of each device (by id): a put
+	// back after a boot or hub restart reads the quality to apply under it,
+	// so it cannot undo a change that landed while it waited.
+	streamLocks map[string]*sync.Mutex
 	// bootIDs holds the boot each leased simulator was on when last seen
 	// running, and ownBoots the simulators this provider is booting, whose
 	// next boot is expected (see NoteBooted). replacingHub guards against a
@@ -109,7 +116,11 @@ type hubProcess struct {
 	ready atomic.Bool
 }
 
-var _ ports.DeviceProvider = (*Provider)(nil)
+var (
+	_ ports.DeviceProvider       = (*Provider)(nil)
+	_ ports.DeviceAgentActivity  = (*Provider)(nil)
+	_ ports.DeviceStreamRestorer = (*Provider)(nil)
+)
 
 // New returns a provider that starts nothing until EnsureReady.
 func New(cfg Config) *Provider {
@@ -276,7 +287,7 @@ func (p *Provider) EnsureReady(ctx context.Context) error {
 func (p *Provider) retune(streams []tunedStream) {
 	for _, t := range streams {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		if err := p.SetStreamQuality(ctx, t.device, t.quality); err != nil {
+		if err := p.putBackStreamQuality(ctx, t.device); err != nil {
 			p.log.Debug("restore device stream quality", "device", t.device.ID, "err", err)
 		}
 		cancel()
@@ -459,6 +470,45 @@ var (
 
 // SetStreamQuality retunes the device's stream through the hub.
 func (p *Provider) SetStreamQuality(ctx context.Context, device ports.DeviceInfo, quality ports.DeviceStreamQuality) error {
+	lock := p.streamLock(device.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	return p.applyStreamQuality(ctx, device, quality)
+}
+
+// putBackStreamQuality applies the device's last set quality again (high
+// when none was set), read under the device's stream lock.
+func (p *Provider) putBackStreamQuality(ctx context.Context, device ports.DeviceInfo) error {
+	lock := p.streamLock(device.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	quality := ports.DeviceQualityHigh
+	p.mu.Lock()
+	if t, ok := p.tuned[device.ID]; ok {
+		quality = t.quality
+	}
+	p.mu.Unlock()
+	return p.applyStreamQuality(ctx, device, quality)
+}
+
+// streamLock returns the lock ordering the device's quality changes.
+func (p *Provider) streamLock(deviceID string) *sync.Mutex {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.streamLocks == nil {
+		p.streamLocks = map[string]*sync.Mutex{}
+	}
+	lock := p.streamLocks[deviceID]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		p.streamLocks[deviceID] = lock
+	}
+	return lock
+}
+
+// applyStreamQuality sends the preset to the hub and keeps it to put back.
+// Callers hold the device's stream lock.
+func (p *Provider) applyStreamQuality(ctx context.Context, device ports.DeviceInfo, quality ports.DeviceStreamQuality) error {
 	var path string
 	var preset map[string]any
 	switch device.Platform {
@@ -681,6 +731,7 @@ func (p *Provider) listReport(ctx context.Context) ([]ports.DeviceInfo, map[port
 		fail(ports.DevicePlatformAndroid, emuErr.Error())
 	}
 	out = append(append(out, sims...), emus...)
+	p.addEmulatorBoots(ctx, out)
 	// Nothing listed and the hub says why (no avdmanager, simctl failing):
 	// that is an error to show, not an empty machine.
 	if len(out) == 0 && len(body.Errors) > 0 {
@@ -799,6 +850,89 @@ func (p *Provider) runningAVDs(ctx context.Context) map[string]string {
 		}
 	}
 	return running
+}
+
+// addEmulatorBoots sets the boot of each running emulator in devices (see
+// emulatorBoots), reading the process table only when one is running.
+func (p *Provider) addEmulatorBoots(ctx context.Context, devices []ports.DeviceInfo) {
+	var boots map[string]string
+	for i := range devices {
+		d := &devices[i]
+		if d.Platform != ports.DevicePlatformAndroid || !d.Booted || d.Name == "" {
+			continue
+		}
+		if boots == nil {
+			if boots = p.emulatorBoots(ctx); boots == nil {
+				return
+			}
+		}
+		d.BootID = boots[d.Name]
+	}
+}
+
+// emulatorBoots reads each running emulator's boot by AVD name: its emulator
+// process id and start time. The kernel's own boot_id does not do: a Quick
+// Boot snapshot restores it, and the hub stops emulators with `adb emu kill`,
+// which saves one, so an emulator someone restarts from Android Studio comes
+// back on the same boot_id. A restart is always a new process. The qemu
+// process is preferred over the `emulator` launcher that starts it; nil when
+// ps cannot say.
+func (p *Provider) emulatorBoots(ctx context.Context) map[string]string {
+	out, err := p.run(ctx, "ps", "-axww", "-o", "pid=,lstart=,args=")
+	if err != nil {
+		return nil
+	}
+	type found struct {
+		boot string
+		qemu bool
+	}
+	seen := map[string]found{}
+	for _, line := range strings.Split(string(out), "\n") {
+		// pid, then lstart's five words ("Wed Dec  2 10:00:00 2026"), then args.
+		fields := strings.Fields(line)
+		if len(fields) < 8 {
+			continue
+		}
+		if _, err := strconv.Atoi(fields[0]); err != nil {
+			continue
+		}
+		// The executable runs up to its first option: its path may hold
+		// spaces ("/Users/me/Android SDK/emulator/emulator").
+		words := fields[6:]
+		first := 1
+		for first < len(words) && !strings.HasPrefix(words[first], "-") && !strings.HasPrefix(words[first], "@") {
+			first++
+		}
+		program := filepath.Base(strings.Join(words[:first], " "))
+		qemu := strings.HasPrefix(program, "qemu-system")
+		if !qemu && program != "emulator" {
+			continue
+		}
+		args := words[first:]
+		name := ""
+		for i, w := range args {
+			if w == "-avd" && i+1 < len(args) {
+				name = args[i+1]
+				break
+			}
+			if strings.HasPrefix(w, "@") && len(w) > 1 {
+				name = w[1:]
+				break
+			}
+		}
+		if name == "" {
+			continue
+		}
+		if prev, ok := seen[name]; ok && (prev.qemu || !qemu) {
+			continue
+		}
+		seen[name] = found{boot: "pid:" + fields[0] + " " + strings.Join(fields[1:6], " "), qemu: qemu}
+	}
+	boots := make(map[string]string, len(seen))
+	for name, f := range seen {
+		boots[name] = f.boot
+	}
+	return boots
 }
 
 // avdVersion reads the Android API level an AVD targets ("target=android-35"
@@ -1014,6 +1148,12 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 	helperBoot := ""
 	if expected {
 		helperBoot = p.currentBoots(ctx)[device.ID]
+		// The device service records it as the boot AO started.
+		device.BootID = helperBoot
+	}
+	if device.Platform == ports.DevicePlatformAndroid && startedHere {
+		// The emulator process the hub just started: the boot AO started.
+		device.BootID = p.emulatorBoots(ctx)[device.Name]
 	}
 	if device.Platform == ports.DevicePlatformIOS {
 		// Booting alone does not attach a stream helper; the grid start does
@@ -1038,7 +1178,6 @@ func (p *Provider) Boot(ctx context.Context, device ports.DeviceInfo) (ports.Dev
 		}
 		p.awaitLiveStream(ctx, device)
 	}
-	p.restoreQuality(ctx, device)
 	// Storing the helper's boot and clearing the expected-boot mark happen
 	// together: a newer boot seen between the two would be recorded while
 	// still excused by the mark, and never acted on.
@@ -1244,17 +1383,12 @@ func (p *Provider) resetSimulatorHelper(ctx context.Context, device ports.Device
 	}
 }
 
-// restoreQuality gives a freshly booted device's stream its quality again: a
-// boot restarts the hub's stream helper, which comes back at full size (~90
-// Mbit/s for a scrolling simulator). Best effort.
-func (p *Provider) restoreQuality(ctx context.Context, device ports.DeviceInfo) {
-	quality := ports.DeviceQualityHigh
-	p.mu.Lock()
-	if t, ok := p.tuned[device.ID]; ok {
-		quality = t.quality
-	}
-	p.mu.Unlock()
-	if err := p.SetStreamQuality(ctx, device, quality); err != nil {
+// RestoreStreamQuality gives a freshly booted device's stream its quality
+// again: a boot restarts the hub's stream helper, which comes back at full
+// size (~90 Mbit/s for a scrolling simulator). Best effort; the device service
+// calls it after Boot (ports.DeviceStreamRestorer).
+func (p *Provider) RestoreStreamQuality(ctx context.Context, device ports.DeviceInfo) {
+	if err := p.putBackStreamQuality(ctx, device); err != nil {
 		p.log.Debug("restore stream quality after boot", "device", device.ID, "err", err)
 	}
 }
@@ -1365,25 +1499,259 @@ func (p *Provider) AgentControl(device ports.DeviceInfo, sessionID string) (port
 	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(device.ID) {
 		return ports.DeviceAgentControl{}, fmt.Errorf("session or device id %q has characters a lease command cannot carry", sessionID)
 	}
-	path := filepath.Join(p.stateRoot(), "leases", sessionID, "agent-device")
-	if err := writeLeaseWrapper(path, p.ShimPath(), []string{"--platform", string(device.Platform), selector, device.ID, "--session", "ao-" + sessionID}); err != nil {
+	path := filepath.Join(p.leaseDir(sessionID, device.Platform), "agent-device")
+	if err := writeLeaseWrapper(path, p.ShimPath(), []string{"--platform", string(device.Platform), selector, device.ID, "--session", driverSession(sessionID, device.Platform)}, p.aoCommand(), sessionID, device.Platform); err != nil {
 		return ports.DeviceAgentControl{}, err
 	}
+	p.adoptSessionUse(sessionID, device.Platform)
 	return ports.DeviceAgentControl{Command: path}, nil
+}
+
+// adoptSessionUse moves the last run a session's command recorded before a
+// session could hold a device per platform (the used file in the session's
+// folder, beside that command) to the platform's own record, so a device the
+// agent drove just before an upgrade does not count as unused after it. A
+// newer platform record is kept. Best effort: losing it costs one idle window.
+func (p *Provider) adoptSessionUse(sessionID string, platform ports.DevicePlatform) {
+	legacy := filepath.Join(p.sessionDir(sessionID), leaseUsedFile)
+	old, err := os.Stat(legacy)
+	if err != nil {
+		return
+	}
+	used := filepath.Join(p.leaseDir(sessionID, platform), leaseUsedFile)
+	if mine, err := os.Stat(used); err != nil || mine.ModTime().Before(old.ModTime()) {
+		if f, err := os.OpenFile(used, os.O_CREATE|os.O_WRONLY, 0o600); err == nil { //nolint:gosec // A path under AO's own lease folder.
+			_ = f.Close()
+			_ = os.Chtimes(used, old.ModTime(), old.ModTime())
+		}
+	}
+	_ = os.Remove(legacy)
+}
+
+// aoCommand is the ao executable lease commands call to wake their device.
+func (p *Provider) aoCommand() string {
+	if p.cfg.AOCommand == "" {
+		return "ao"
+	}
+	return p.cfg.AOCommand
+}
+
+// driverSession names the agent driver's session for one lease: one per
+// session and platform, since a driver session holds one device.
+func driverSession(sessionID string, platform ports.DevicePlatform) string {
+	return "ao-" + sessionID + "-" + string(platform)
+}
+
+// BindSessionCommand writes the session-wide agent-device command: with one
+// device it runs that device's command; with two it refuses and names each
+// platform's; with none it says there is no lease. Agents told this path
+// before a session could hold two devices keep working with one.
+func (p *Provider) BindSessionCommand(sessionID string, commands map[ports.DevicePlatform]string) error {
+	if !safeLeaseToken.MatchString(sessionID) {
+		return fmt.Errorf("session id %q has characters a lease command cannot carry", sessionID)
+	}
+	path := filepath.Join(p.sessionDir(sessionID), "agent-device")
+	if len(commands) == 0 {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return nil
+		}
+		return writeRevokedWrapper(path)
+	}
+	for platform, command := range commands {
+		// A lease whose command could not move to its platform's folder still
+		// runs this path (a daemon from before kept it here): writing the
+		// session-wide command over it would make it run itself. It stays
+		// until every command has moved.
+		if filepath.Clean(command) == path {
+			return fmt.Errorf("the %s device's command is still the session-wide one", platform)
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return fmt.Errorf("create lease dir: %w", err)
+	}
+	return writeSessionWrapper(path, commands)
 }
 
 // RevokeControl replaces the session's bound agent-device command with one
 // that refuses: the lease it was written for has ended, and run again it would
 // open a new driver session on a device another session may now hold.
-func (p *Provider) RevokeControl(sessionID string) error {
-	if !safeLeaseToken.MatchString(sessionID) {
+func (p *Provider) RevokeControl(sessionID string, platform ports.DevicePlatform) error {
+	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(string(platform)) {
 		return fmt.Errorf("session id %q has characters a lease command cannot carry", sessionID)
 	}
-	path := filepath.Join(p.stateRoot(), "leases", sessionID, "agent-device")
+	path := filepath.Join(p.leaseDir(sessionID, platform), "agent-device")
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		return nil
 	}
-	return writeRevokedWrapper(path)
+	// The command is revoked whatever happens to the marker: a released lease's
+	// command must not wake or drive the device again.
+	var markerErr error
+	if err := os.Remove(filepath.Join(p.leaseDir(sessionID, platform), leaseAsleepFile)); err != nil && !os.IsNotExist(err) {
+		markerErr = fmt.Errorf("remove the asleep marker: %w", err)
+	}
+	return errors.Join(writeRevokedWrapper(path), markerErr)
+}
+
+// deviceTools are the programs an agent builds, runs and drives a device with
+// outside AO (step 2 of the device guide): one of them naming the device's id
+// means work is under way on it.
+var deviceTools = map[string]bool{
+	"xcodebuild": true, "xcrun": true, "simctl": true, "adb": true,
+	"node": true, "maestro": true, "idb": true, "fastlane": true,
+}
+
+// DeviceInUse reports whether a build, test, install or log tool outside AO
+// is running against the device now: xcodebuild -destination id=<udid>, simctl
+// or adb naming it, npx expo run:ios --device <udid>, and the like. AO's own
+// processes (the daemon, the device hub, agent-device) do not count, nor do
+// the processes inside a simulator, whose paths hold its UDID too. A process
+// table that cannot be read counts as in use: unknown, so not shut down.
+func (p *Provider) DeviceInUse(ctx context.Context, device ports.DeviceInfo) bool {
+	if device.ID == "" {
+		return false
+	}
+	out, err := p.run(ctx, "ps", "-axww", "-o", "pid=,ppid=,args=")
+	if err != nil {
+		return true
+	}
+	type proc struct {
+		ppid int
+		args string
+	}
+	procs := map[int]proc{}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(fields[0])
+		ppid, err2 := strconv.Atoi(fields[1])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		procs[pid] = proc{ppid: ppid, args: strings.Join(fields[2:], " ")}
+	}
+	// isTool reads the program, or the script an interpreter runs (maestro and
+	// other tools are shell scripts: /bin/sh /usr/local/bin/maestro test ...).
+	isTool := func(args string) bool {
+		words := strings.Fields(args)
+		for i := 0; i < len(words) && i < 2; i++ {
+			if deviceTools[filepath.Base(words[i])] {
+				return true
+			}
+		}
+		return false
+	}
+	// aoHelper reads the program or script the same way: the device hub's
+	// entry point, or agent-device (its pinned entry point, AO's shim, or a
+	// lease's command). An argument that merely mentions them (a project under
+	// /work/agent-device-tests) does not count.
+	aoHelper := func(args string) bool {
+		words := strings.Fields(args)
+		for i := 0; i < len(words) && i < 2; i++ {
+			w := words[i]
+			switch filepath.Base(w) {
+			case "agent-device", "agent-device.mjs":
+				return true
+			case "cli.mjs":
+				if strings.Contains(w, "/expo-device-hub/") {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	// ours reports whether a tool process is AO's own work: under the device
+	// hub or agent-device, or one the daemon itself ran (xcrun simctl ..., and
+	// the simctl that xcrun starts), reached from the daemon through tools
+	// only. An agent's tools descend from the daemon too, through its pty or
+	// chat host and the agent's shell, and are not AO's.
+	self := os.Getpid()
+	ours := func(pid int) bool {
+		toolsOnly := true
+		for range 64 { // a cycle or a deep tree is not AO's
+			pr, ok := procs[pid]
+			if !ok || pid <= 1 {
+				return false
+			}
+			if aoHelper(pr.args) {
+				return true
+			}
+			if !isTool(pr.args) {
+				toolsOnly = false
+			}
+			if pr.ppid == self {
+				return toolsOnly
+			}
+			pid = pr.ppid
+		}
+		return false
+	}
+	names := []string{device.ID}
+	if device.Platform == ports.DevicePlatformIOS && device.Name != "" {
+		names = append(names, "name="+device.Name)
+	}
+	for pid, pr := range procs {
+		if !isTool(pr.args) {
+			continue
+		}
+		named := false
+		for _, n := range names {
+			if strings.Contains(pr.args, n) {
+				named = true
+				break
+			}
+		}
+		if named && !ours(pid) {
+			return true
+		}
+	}
+	return false
+}
+
+// sessionDir holds a session's session-wide agent command and, one folder per
+// platform, each of its leases' command and activity files.
+func (p *Provider) sessionDir(sessionID string) string {
+	return filepath.Join(p.stateRoot(), "leases", sessionID)
+}
+
+// leaseDir holds the agent command and activity files of the session's lease
+// of one platform.
+func (p *Provider) leaseDir(sessionID string, platform ports.DevicePlatform) string {
+	return filepath.Join(p.sessionDir(sessionID), string(platform))
+}
+
+// AgentLastUsed is when the session's agent last ran the command of its
+// device of that platform: the command touches a file each run.
+func (p *Provider) AgentLastUsed(sessionID string, platform ports.DevicePlatform) time.Time {
+	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(string(platform)) {
+		return time.Time{}
+	}
+	info, err := os.Stat(filepath.Join(p.leaseDir(sessionID, platform), leaseUsedFile))
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
+// SetAgentAsleep marks the session's device of that platform asleep, so its
+// command starts it again before running, or awake.
+func (p *Provider) SetAgentAsleep(sessionID string, platform ports.DevicePlatform, asleep bool) error {
+	if !safeLeaseToken.MatchString(sessionID) || !safeLeaseToken.MatchString(string(platform)) {
+		return fmt.Errorf("session id %q has characters a lease command cannot carry", sessionID)
+	}
+	dir := p.leaseDir(sessionID, platform)
+	marker := filepath.Join(dir, leaseAsleepFile)
+	if !asleep {
+		if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	return os.WriteFile(marker, nil, 0o600)
 }
 
 // ReleaseControl closes agent-device sessions AO opened on this device for
@@ -1415,7 +1783,7 @@ func (p *Provider) ReleaseControl(ctx context.Context, device ports.DeviceInfo, 
 	}
 	keep := ""
 	if keepSessionID != "" {
-		keep = "ao-" + keepSessionID
+		keep = driverSession(keepSessionID, device.Platform)
 	}
 	var errs []error
 	for _, session := range listed.Data.Sessions {

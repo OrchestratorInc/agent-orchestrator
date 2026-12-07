@@ -4,20 +4,19 @@ import { useTranslation } from "react-i18next";
 import { Check, CircleAlert, Loader2 } from "@/components/app-icons";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { useAgentReadinessQuery } from "../hooks/useAgentReadinessQuery";
+import { MOVE_STEPS, planRefused, useSessionMove } from "../hooks/useSessionMove";
+
+export { moveNeedsPlan } from "../hooks/useSessionMove";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
-import { useCloudOrg } from "../hooks/useCloudOrg";
-import { useProviderConnections } from "../hooks/useProviderConnections";
-import { cloudProjectsQueryKey, cloudSessionsQueryKey, useCloudProjectsQuery, useCloudSessionsQuery, workspaceQueryKeyForHost, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, useCloudProjectsQuery, workspaceQueryKeyForHost, workspaceQueryOptions } from "../hooks/useWorkspaceQuery";
 import { apiErrorException } from "../lib/api-error-exception";
-import { uploadCloudTranscript, uploadCloudTranscriptSidecar } from "../lib/cloud-attachments";
-import { unsettledMoveHereKey, unsettledMoveKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore, useUnsettledMoveStore } from "../lib/move-finish";
-import { agentLabel } from "../lib/agent-options";
-import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../lib/cloud-agents";
-import { clientForSessionHost, labelForHost } from "../lib/host-clients";
-import { LOCAL_HOST, type HostId } from "../lib/hosts";
+import { unsettledMoveHereKey, useMovedHereStore, useUnfinishedMoveStore, useUnsettledMoveHereStore } from "../lib/move-finish";
+import { MoveWarnings } from "./MoveWarnings";
+import { clientForSessionHost } from "../lib/host-clients";
+import { LOCAL_HOST } from "../lib/hosts";
 import { CloudCpError } from "../lib/cloud-cp";
-import { CLOUD_BRANCH_FEATURE, cloudHarness, localHarness, MoveError, moveLeftSessionAsItWas, moveSession, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveDeps, type MoveHereResult, type MoveResult, type MoveStep, type MoveTarget, type MoveWarning } from "../lib/move-session";
+import { CLOUD_BRANCH_FEATURE, localHarness, MoveError, moveLeftSessionAsItWas, moveSessionHere, TRANSCRIPT_NOT_CAPTURED, type MoveHereResult, type MoveStep } from "../lib/move-session";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { repoKey } from "../lib/repo-key";
 import { moveErrorText, withMoveStateText } from "../lib/cloud-move-state";
@@ -37,6 +36,7 @@ import {
 	settingsDialogHeaderClass,
 } from "./ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { MoveCloudAccess } from "./MoveCloudAccess";
 
 /** The session the Move to AO Cloud dialog is open for, mounted once in the shell. */
 export function MoveSessionDialog() {
@@ -50,231 +50,33 @@ export function MoveSessionDialog() {
 	);
 }
 
-/** The feature AO Cloud advertises once a moved session can resume its conversation. */
-const CLOUD_TRANSCRIPT_FEATURE = "session.transcriptImport";
-
-const STEPS: MoveStep[] = ["stop", "export", "import", "complete"];
+const STEPS = MOVE_STEPS;
 
 /** git status --short letters, so a deleted file does not read as one that moves; ?? is an untracked file. */
 const STATUS_LETTER = { added: "A", modified: "M", deleted: "D" } as const;
 
-// Stand-ins until the move is seeded (MoveSessionDialogBody): no move runs then.
-const NO_CLOUD_REQUEST: NonNullable<MoveDeps["cloudRequest"]> = Object.freeze({});
-const NO_CREATED_PROJECT: { current: string | undefined } = Object.freeze({ current: undefined as string | undefined });
 
 function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession; onClose: () => void }) {
 	const { t } = useTranslation();
-	const queryClient = useQueryClient();
 	const navigateToSession = useNavigateToSession();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const { client: cloudClient, baseUrl: cloudBaseUrl, userId } = useCloudCp();
-	const { org } = useCloudOrg();
+	const move = useSessionMove(session);
+	const { step, steps, result, error, moving, saved, loading, unavailable, access, needsPlan, repoName, project, newProject, branch, target, changes, withheld, transcript, carriesTranscript } = move;
 	const offering = useCloudOffering();
-	const cloudProjects = useCloudProjectsQuery();
-	const cloudSessions = useCloudSessionsQuery();
-	const sourceHost: HostId = session.hostId ?? LOCAL_HOST;
-	const [step, setStep] = useState<MoveStep>();
-	const [result, setResult] = useState<MoveResult>();
-	const [error, setError] = useState<MoveError | Error>();
-	const moving = step !== undefined && !result && !error;
-	// A move whose Cloud create was sent and not settled is kept past this
-	// dialog, and past a quit, so reopening it finishes that move under the same
-	// id instead of starting a second Cloud session. A move for another
-	// organization or account is left alone.
-	const attemptKey = unsettledMoveKey(session.hostId, session.id);
-	const storedAttempt = useRef(useUnsettledMoveStore.getState().moves[attemptKey]).current;
-	// The saved move counts only once the organization and account are known
-	// and both are its own: while they load, they say nothing.
-	const identityKnown = Boolean(org && userId);
-	const saved =
-		storedAttempt && identityKnown && storedAttempt.orgId === org?.id && (!storedAttempt.accountId || storedAttempt.accountId === userId)
-			? storedAttempt
-			: undefined;
-	// One move per dialog: Try again reuses its id and Cloud request, so a
-	// Cloud session whose response was lost is returned instead of duplicated.
-	// A move whose export pushed the session and did not finish keeps its id
-	// on this computer too. Seeded once, when the organization and account are
-	// known, so a saved move of another one is never taken up; nothing moves
-	// before then (target waits for it).
-	const seed = useRef<{
-		moveId: string;
-		cloudRequest: NonNullable<MoveDeps["cloudRequest"]>;
-		// A Cloud project the move created; Try again moves into it instead of
-		// creating another. An earlier move being finished goes to the project
-		// its request names.
-		createdProject: { current: string | undefined };
-	}>(undefined);
-	if (!seed.current && identityKnown) {
-		seed.current = {
-			moveId: saved?.moveId ?? session.moveStarted ?? crypto.randomUUID(),
-			// A move taken up from session.moveStarted alone has no saved create:
-			// any create it sent was refused (an unsettled one is saved before it
-			// is sent). Its Cloud request gets a fresh key, as a refused create's
-			// retry does, since reusing that key with a new body is refused.
-			cloudRequest: saved
-				? { current: saved.request, key: saved.key, pushed: saved.pushed, createUnsettled: true }
-				: session.moveStarted
-					? { key: crypto.randomUUID() }
-					: {},
-			createdProject: { current: saved?.projectId ?? saved?.request.projectId },
-		};
-	}
-	const seeded = seed.current;
-	const moveId = seeded?.moveId ?? "";
-	const cloudRequest = seeded?.cloudRequest ?? NO_CLOUD_REQUEST;
-	const createdProject = seeded?.createdProject ?? NO_CREATED_PROJECT;
-	const [steps, setSteps] = useState<MoveStep[]>(STEPS);
-	// Finishing an earlier move needs neither a new preview nor its checks.
-	const finishing = step !== undefined || Boolean(saved);
-
-	const sourceRepo = useQuery({
-		queryKey: ["move-source-repo", sourceHost, session.workspaceId],
-		queryFn: async () => {
-			const project = (await clientForSessionHost(sourceHost).GET("/api/v1/projects/{id}", { params: { path: { id: session.workspaceId } } })).data?.project;
-			return { key: repoKey(projectRepo(project)), name: projectField(project, "name"), defaultBranch: projectField(project, "defaultBranch") };
-		},
-	});
-	// What the move would push now, or why it cannot move.
-	const preview = useQuery({
-		queryKey: ["move-preview", sourceHost, session.id],
-		queryFn: async () => {
-			const { data, error: failure } = await clientForSessionHost(sourceHost).GET("/api/v1/sessions/{sessionId}/move/preview", {
-				params: { path: { sessionId: session.id } },
-			});
-			if (failure || !data) throw apiErrorException(failure, "Could not read the session's changes");
-			return data;
-		},
-		retry: false,
-		// Reopening the dialog must not show the last preview while it reloads.
-		gcTime: 0,
-	});
-	const signedIn = Boolean(cloudClient && org);
-	const connections = useProviderConnections(signedIn);
-	const loading = signedIn && (sourceRepo.isPending || cloudProjects.isPending || cloudSessions.isPending || preview.isPending || connections.isPending);
-	const repo = sourceRepo.data?.key ?? "";
-	const project = repo ? (cloudProjects.data ?? []).find((candidate) => repoKey(candidate.repositoryUrl) === repo) : undefined;
-	// The repository's default branch: the daemon resolves it from origin when
-	// the project only knows it as "auto", which Cloud would take literally.
-	const localDefault = sourceRepo.data?.defaultBranch === "auto" ? "" : sourceRepo.data?.defaultBranch;
-	const defaultBranch = preview.data?.defaultBranch || localDefault || "";
-	// Cloud has no project for this GitHub repository: the move creates one first.
-	const newProject = !loading && !project && repo.startsWith("github.com/")
-		? { displayName: sourceRepo.data?.name || repo.split("/").at(-1) || repo, repositoryUrl: `https://${repo}`, defaultBranch }
-		: undefined;
-	const harness = cloudHarness(session.provider);
-	const branch = preview.data?.branch ?? "";
-	// Cloud refuses a second live session on a branch, but only after the push.
-	// Checked before the first attempt only: after it, the holder can be this move's own session.
-	const branchHolder =
-		project && !finishing
-			? (cloudSessions.data ?? []).find((s) => s.projectId === project.id && s.branch === branch && !s.isTerminated)
-			: undefined;
-	// Refused here so nothing is pushed: Cloud would start the session on the
-	// project's default branch, and the push would land the work on it.
-	const onCloudDefault = Boolean(project && branch && project.defaultBranch === branch);
-	const unavailable = !signedIn
-		? t("move.signedOut")
-		: loading
-			? undefined
-			: !project && !newProject
-				? // Without an origin there is no repository to look up; the daemon says why.
-					(!repo && preview.error?.message) || t("move.noCloudProject")
-				: !offering.features.includes(CLOUD_BRANCH_FEATURE)
-					? t("move.cloudNeedsUpdate")
-					: finishing
-						? undefined
-						: !(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(harness)
-							? t("move.cloudAgentUnsupported", { agent: harness })
-							: !isCloudHarnessConnected(connections.data, harness)
-								? t("move.cloudAgentNotConnected", { agent: agentLabel(harness) })
-								: preview.error
-									? preview.error.message
-									: onCloudDefault
-										? t("move.onDefaultBranch", { branch })
-										: newProject && !defaultBranch
-											? t("move.noDefaultBranch")
-											: branchHolder
-												? t("move.branchInUse", { branch, session: branchHolder.displayName })
-												: undefined;
-	// An empty projectId has the move create newProject.
-	const target: MoveTarget | undefined =
-		org && seeded && (project || newProject || finishing) && !loading && !unavailable
-			? { orgId: org.id, projectId: createdProject.current ?? project?.id ?? "", harness, chat: offering.chatHarnesses.includes(harness) }
-			: undefined;
-	const changes = preview.data?.changes ?? [];
-	// Secret environment files the move leaves on this computer.
-	const withheld = preview.data?.withheld ?? [];
-	const transcript = preview.data?.transcript;
-	// Cloud resumes the agent's conversation; without it the session starts from the handoff note.
-	const carriesTranscript =
-		offering.features.includes(CLOUD_TRANSCRIPT_FEATURE) && Boolean(transcript && !transcript.unavailable && transcript.bytes > 0);
+	const openSettings = useUiStore((state) => state.openGlobalSettings);
+	const choosePlan = () => {
+		onClose();
+		openSettings("billing");
+	};
 
 	const start = async () => {
-		if (!target || !cloudClient) return;
-		if (!target.projectId && step === undefined) setSteps(["project", ...STEPS]);
-		setError(undefined);
-		setResult(undefined);
-		try {
-			const moved = await moveSession(
-				{
-					sessionId: session.id,
-					moveId,
-					target,
-					...(target.projectId || !newProject ? {} : { createProject: newProject }),
-					...(sourceHost !== LOCAL_HOST ? { sourceLabel: labelForHost(sourceHost) } : {}),
-				},
-				{
-					source: clientForSessionHost(sourceHost),
-					cloud: cloudClient,
-					onStep: setStep,
-					onProjectCreated: (id) => {
-						createdProject.current = id;
-					},
-					cloudRequest,
-					onCreate: ({ request, key, pushed }) => {
-						useUnsettledMoveStore.getState().set(attemptKey, {
-							moveId, orgId: target.orgId, request, key, pushed, projectId: createdProject.current, accountId: userId,
-						});
-					},
-					...(carriesTranscript
-						? {
-							uploadTranscript: (importId: string, harness: string, agentSessionId: string, gzip: Uint8Array) => uploadCloudTranscript(cloudBaseUrl, target.orgId, importId, harness, agentSessionId, gzip),
-							uploadTranscriptSidecar: (importId: string, gzip: Uint8Array) => uploadCloudTranscriptSidecar(cloudBaseUrl, target.orgId, importId, gzip),
-						}
-						: {}),
-				},
-			);
-			useUnsettledMoveStore.getState().set(attemptKey, undefined);
-			if (moved.completeError) {
-				// The session runs in Cloud; recording that here is retried until it lands.
-				useUnfinishedMoveStore.getState().add({
-					kind: "complete", host: session.hostId, sessionId: session.id, moveId, orgId: target.orgId, cloudSessionId: moved.sessionId, accountId: userId,
-				});
-			}
-			// What did not move as the dialog said stays on screen until the user opens the session.
-			if (moved.completeError || (moved.warnings?.length ?? 0) > 0) {
-				setResult(moved);
-				return;
-			}
-			onClose();
-			navigateToSession(moved.projectId, moved.sessionId);
-			// Say so when the conversation was to move but only the note did.
-			showGlobalToast(t("move.done"), carriesTranscript && moved.conversation === "note" ? t("move.doneNote") : undefined, { tone: "success" });
-		} catch (failure) {
-			// Kept only while Cloud may hold a session of this move; otherwise a
-			// later move starts afresh, from the session as it is then.
-			useUnsettledMoveStore.getState().set(
-				attemptKey,
-				cloudRequest.createUnsettled && cloudRequest.current
-					? { moveId, orgId: target.orgId, request: cloudRequest.current, key: cloudRequest.key, pushed: cloudRequest.pushed, projectId: createdProject.current, accountId: userId }
-					: undefined,
-			);
-			setError(failure instanceof Error ? failure : new AoError("SESSION_MOVE_FAILED", String(failure)));
-		} finally {
-			void queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(sourceHost) });
-			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-			void queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
-		}
+		const moved = await move.start();
+		// What did not move as the dialog said stays on screen until the user opens the session.
+		if (!moved || moved.completeError || (moved.warnings?.length ?? 0) > 0) return;
+		onClose();
+		navigateToSession(moved.projectId, moved.sessionId);
+		// Say so when the conversation was to move but only the note did.
+		showGlobalToast(t("move.done"), carriesTranscript && moved.conversation === "note" ? t("move.doneNote") : undefined, { tone: "success" });
 	};
 
 	const openMoved = () => {
@@ -288,7 +90,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 			<DialogContent
 				className={settingsDialogContentClass}
 				data-testid="move-session-dialog"
-				showCloseButton={!moving}
+				showCloseButton={Boolean(result)}
 				onEscapeKeyDown={(event) => moving && event.preventDefault()}
 				onInteractOutside={(event) => moving && event.preventDefault()}
 			>
@@ -302,8 +104,17 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 								{t("move.loading")}
 							</p>
+						) : access ? (
+							<MoveCloudAccess access={access} repos={repoName ? [repoName] : []} />
 						) : unavailable ? (
-							<p className="text-sm text-settings-muted">{unavailable}</p>
+							<div className="space-y-3">
+								<p className="text-sm text-settings-muted">{unavailable}</p>
+								{needsPlan ? (
+									<Button type="button" variant="secondary" size="sm" onClick={choosePlan}>
+										{t("move.choosePlan")}
+									</Button>
+								) : null}
+							</div>
 						) : saved ? (
 							<p className="text-sm text-settings-muted">{t("move.finishEarlier")}</p>
 						) : (
@@ -313,10 +124,13 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 									<dd className="min-w-0 truncate font-mono text-settings-label">{branch}</dd>
 									<dt className="text-settings-muted">{t("move.cloudProject")}</dt>
 									{project ? (
-										<dd className="min-w-0 truncate text-settings-label">{project.displayName}</dd>
+										<dd className="flex min-w-0 gap-2">
+											<span className="truncate text-settings-label">{project.displayName}</span>
+											<span className="truncate text-settings-muted">{t("move.useCloudProject", { repo: repoName })}</span>
+										</dd>
 									) : (
 										<dd className="flex min-w-0 gap-2">
-											<span className="truncate text-settings-label">{newProject?.displayName}</span>
+											<span className="truncate text-settings-label">{newProject?.request.displayName}</span>
 											<span className="truncate text-settings-muted">{t("move.newCloudProject")}</span>
 										</dd>
 									)}
@@ -361,7 +175,7 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 							lastFailed={Boolean(result?.completeError)}
 							label={(candidate) =>
 								candidate === "project"
-									? t("move.step.project", { repo: repo.split("/").slice(1).join("/") })
+									? t("move.step.project", { repo: repoName })
 									: t(`move.step.${candidate as Exclude<MoveStep, "clone" | "project">}`, { branch })}
 						/>
 					)}
@@ -381,6 +195,11 @@ function MoveSessionDialogBody({ session, onClose }: { session: WorkspaceSession
 								resumed: t("move.failedResumed"),
 								rolledBack: t("move.failedRolledBack"),
 							})}
+							{planRefused(error) && offering.selfServeBilling && !moving ? (
+								<Button type="button" variant="secondary" size="sm" onClick={choosePlan}>
+									{t("move.choosePlan")}
+								</Button>
+							) : null}
 						</div>
 					) : null}
 					{result?.completeError ? (
@@ -451,22 +270,6 @@ function UncommittedList({ changes }: { changes: { path: string; status: keyof t
 	);
 }
 
-/** What a move left behind that the dialog had said would move, with Cloud's reason. */
-function MoveWarnings({ warnings }: { warnings?: MoveWarning[] }) {
-	const { t } = useTranslation();
-	if (!warnings?.length) return null;
-	return (
-		<ul role="alert" className="space-y-1 text-sm text-warning">
-			{warnings.map((warning) => (
-				<li key={warning.kind}>
-					{warning.kind === "interface"
-						? t("move.warnInterface", { agent: agentLabel(warning.reason) })
-						: t(warning.kind === "transcript" ? "move.warnTranscript" : "move.warnSidecar", { reason: warning.reason })}
-				</li>
-			))}
-		</ul>
-	);
-}
 
 /** The secret environment files a move leaves on this computer; they are never pushed. */
 function WithheldList({ files }: { files: string[] }) {
@@ -721,7 +524,7 @@ function MoveHereDialogBody({ session, orgId, onClose }: { session: WorkspaceSes
 			<DialogContent
 				className={settingsDialogContentClass}
 				data-testid="move-here-dialog"
-				showCloseButton={!moving}
+				showCloseButton={Boolean(result)}
 				onEscapeKeyDown={(event) => moving && event.preventDefault()}
 				onInteractOutside={(event) => moving && event.preventDefault()}
 			>
@@ -900,14 +703,4 @@ function moveFailureNote(error: Error, notes: { unknown: string; notRolledBack: 
 
 function homePath(path: string): string {
 	return path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
-}
-
-/** A project's origin URL; a project the daemon could not resolve has none. */
-function projectRepo(project: object | undefined): string {
-	return projectField(project, "repo");
-}
-
-function projectField(project: object | undefined, field: "repo" | "name" | "defaultBranch"): string {
-	const value = project && field in project ? (project as Record<string, unknown>)[field] : undefined;
-	return typeof value === "string" ? value : "";
 }

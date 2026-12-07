@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type fakeStore struct {
@@ -163,6 +165,133 @@ func TestHubClearSupersedesQueuedEventsForEverySubscriber(t *testing.T) {
 	}
 }
 
+func TestHubReadOverflowPreservesCreatesAndInvalidation(t *testing.T) {
+	hub := NewHub()
+	ch, unsubscribe := hub.Subscribe("mer")
+	defer unsubscribe()
+	for range subscriberBuffer {
+		if err := hub.Publish(context.Background(), domain.NotificationEvent{
+			Kind: domain.NotificationCreated, Record: domain.NotificationRecord{ProjectID: "mer"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+		t.Fatal(err)
+	}
+	// A second read can coalesce with the first while the queue stays full.
+	if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+		t.Fatal(err)
+	}
+	for range subscriberBuffer {
+		if event, ok := <-ch; !ok || event.Kind != domain.NotificationCreated {
+			t.Fatalf("queued create lost: event=%+v open=%v", event, ok)
+		}
+	}
+	select {
+	case event, ok := <-ch:
+		if !ok || event.Kind != domain.NotificationReadChanged {
+			t.Fatalf("missing read invalidation: event=%+v open=%v", event, ok)
+		}
+	default:
+		t.Fatal("read invalidation was dropped")
+	}
+}
+
+func TestHubReadHintsDoNotConsumeNormalCapacity(t *testing.T) {
+	for _, hints := range []int{1, subscriberBuffer} {
+		hub := NewHub()
+		ch, unsubscribe := hub.Subscribe("mer")
+		for range hints {
+			if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range subscriberBuffer {
+			if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: domain.NotificationCreated, Record: domain.NotificationRecord{ProjectID: "mer"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if event := <-ch; event.Kind != domain.NotificationReadChanged {
+			t.Fatalf("first event = %+v", event)
+		}
+		for range subscriberBuffer {
+			select {
+			case event := <-ch:
+				if event.Kind != domain.NotificationCreated {
+					t.Fatalf("hint count %d: expected create, got %+v", hints, event)
+				}
+			default:
+				t.Fatalf("hint count %d: create dropped", hints)
+			}
+		}
+		if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case event := <-ch:
+			if event.Kind != domain.NotificationReadChanged {
+				t.Fatalf("expected a fresh read hint after consumption, got %+v", event)
+			}
+		default:
+			t.Fatal("consumed read hint incorrectly coalesced a later read")
+		}
+		unsubscribe()
+	}
+}
+
+func TestHubReadHintsPreserveOrderAcrossCreates(t *testing.T) {
+	hub := NewHub()
+	ch, unsubscribe := hub.Subscribe("mer")
+	defer unsubscribe()
+	want := []domain.NotificationEventKind{domain.NotificationReadChanged, domain.NotificationCreated, domain.NotificationReadChanged}
+	for _, kind := range want {
+		if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: kind, Record: domain.NotificationRecord{ProjectID: "mer"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, kind := range want {
+		select {
+		case event := <-ch:
+			if event.Kind != kind {
+				t.Fatalf("event = %s, want %s", event.Kind, kind)
+			}
+		default:
+			t.Fatalf("missing ordered %s event", kind)
+		}
+	}
+}
+
+func TestHubAlternatingReadHintsKeepFullNormalCapacity(t *testing.T) {
+	hub := NewHub()
+	ch, unsubscribe := hub.Subscribe("mer")
+	defer unsubscribe()
+	for range subscriberBuffer {
+		for _, kind := range []domain.NotificationEventKind{domain.NotificationReadChanged, domain.NotificationReadChanged, domain.NotificationCreated} {
+			if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: kind, Record: domain.NotificationRecord{ProjectID: "mer"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := hub.Publish(context.Background(), domain.NotificationEvent{Kind: domain.NotificationReadChanged}); err != nil {
+		t.Fatal(err)
+	}
+	for index := range 2*subscriberBuffer + 1 {
+		want := domain.NotificationReadChanged
+		if index%2 == 1 {
+			want = domain.NotificationCreated
+		}
+		select {
+		case event := <-ch:
+			if event.Kind != want {
+				t.Fatalf("event %d = %s, want %s", index, event.Kind, want)
+			}
+		default:
+			t.Fatalf("event %d dropped", index)
+		}
+	}
+}
+
 // Resolution is how a notification leaves the unresolved list: AO observed the
 // underlying issue going away. There is no user-facing resolve action.
 func TestManagerResolveClosesSessionNotificationsAndPublishes(t *testing.T) {
@@ -247,5 +376,67 @@ func TestManagerReconcilePublishesRecoveredResolutions(t *testing.T) {
 		}
 	default:
 		t.Fatal("expected published resolution")
+	}
+}
+
+func (f *fakeStore) ResolveNotificationBySourceKey(_ context.Context, sourceKey string, at time.Time) ([]domain.NotificationRecord, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.resolveMatching(at, func(rec domain.NotificationRecord) bool { return rec.SourceKey == sourceKey }), nil
+}
+
+// An approval resolves alone: the same session's other approvals stay open.
+func TestManagerResolveBySourceKey(t *testing.T) {
+	now := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	st := &fakeStore{rows: []domain.NotificationRecord{
+		{ID: "ntf_1", SessionID: "mer-1", Type: domain.NotificationBrowserApproval, SourceKey: "browser_approval:apr_1"},
+		{ID: "ntf_2", SessionID: "mer-1", Type: domain.NotificationBrowserApproval, SourceKey: "browser_approval:apr_2"},
+	}}
+	hub := NewHub()
+	ch, unsub := hub.Subscribe("")
+	defer unsub()
+	mgr := New(Deps{Store: st, Publisher: hub, Clock: func() time.Time { return now }})
+
+	res := Resolution{Type: domain.NotificationBrowserApproval, SessionID: "mer-1", SourceKey: "browser_approval:apr_1"}
+	if err := mgr.Resolve(context.Background(), res); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if !st.rows[0].Resolved() || st.rows[1].Resolved() {
+		t.Fatalf("rows = %+v, want only ntf_1 resolved", st.rows)
+	}
+	select {
+	case got := <-ch:
+		if got.Kind != domain.NotificationResolved || got.Record.ID != "ntf_1" {
+			t.Fatalf("published = %+v", got)
+		}
+	default:
+		t.Fatal("expected published resolution")
+	}
+}
+
+type sentSink struct{ events []ports.TelemetryEvent }
+
+func (s *sentSink) Emit(_ context.Context, ev ports.TelemetryEvent) { s.events = append(s.events, ev) }
+func (s *sentSink) Close(context.Context) error                     { return nil }
+
+func TestManagerNotifyEmitsInAppSentOnInsertOnly(t *testing.T) {
+	sink := &sentSink{}
+	st := &fakeStore{}
+	mgr := New(Deps{Store: st, Telemetry: notifytelemetry.New(sink, 3, true), NewID: func() string { return "ntf_1" }})
+	intent := Intent{Type: domain.NotificationNeedsInput, SessionID: "mer-1", ProjectID: "mer"}
+	if err := mgr.Notify(context.Background(), intent); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	st.duplicate = true
+	if err := mgr.Notify(context.Background(), intent); err != nil {
+		t.Fatalf("Notify duplicate: %v", err)
+	}
+	if len(sink.events) != 1 {
+		t.Fatalf("events = %d, want 1 (duplicates are not sent)", len(sink.events))
+	}
+	p := sink.events[0].Payload
+	if sink.events[0].Name != notifytelemetry.Event || p["channel"] != "in_app" || p["held_out"] != false || p["notification_id_hash"] != notifytelemetry.HashID("ntf_1") {
+		t.Fatalf("event = %+v", sink.events[0])
 	}
 }

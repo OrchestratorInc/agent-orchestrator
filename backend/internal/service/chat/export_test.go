@@ -1,6 +1,9 @@
 package chat
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // SetNativeHistoryLoadAttemptLimit shortens the per-attempt provider load bound
 // for tests and returns a restore function.
@@ -37,4 +40,16 @@ func SetForcedHandoffInterruptLimit(limit time.Duration) (restore func()) {
 	previous := forcedHandoffInterruptLimit
 	forcedHandoffInterruptLimit = limit
 	return func() { forcedHandoffInterruptLimit = previous }
+}
+
+// ContinuedRequest and HasAttachments expose what a resumed request is read from.
+var (
+	ContinuedRequest = continuedRequest
+	HasAttachments   = hasAttachments
+)
+
+// HeldQueueMayStay exposes the cold provider switch's read of whether the chat's
+// queued messages wait on a failed turn and so go on with the chat.
+func (s *Service) HeldQueueMayStay(ctx context.Context, conversationID string) (bool, error) {
+	return s.heldQueueMayStay(ctx, conversationID)
 }
