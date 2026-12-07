@@ -235,6 +235,9 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 		launchers = appendNew(launchers, launcher)
 	} else {
 		result.LauncherSkipped = launcher
+		if resolved, err := filepath.EvalSymlinks(launcher); err == nil && within(realRoot, resolved) {
+			launchers = appendNew(launchers, launcher)
+		}
 	}
 	if err := writeRecord(opts.Home, Record{Owner: OwnerHost, AO: ao, Version: version, Launchers: launchers}); err != nil {
 		if written {

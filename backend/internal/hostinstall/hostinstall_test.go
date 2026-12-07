@@ -374,6 +374,23 @@ func TestInstallLeavesForeignLauncherAndReplacesOwnLink(t *testing.T) {
 	if target, _ := os.Readlink(launcher); target != pinned {
 		t.Fatalf("a user's link into the host folder was replaced: %q", target)
 	}
+
+	kept := remaining(t, home)[0]
+	if err := os.Remove(launcher); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(Root(home), "releases", kept, "resources", "daemon", "ao"), launcher); err != nil {
+		t.Fatal(err)
+	}
+	for i := 3; i < 6; i++ {
+		opts.Now = func() time.Time { return installTime.Add(time.Duration(i) * time.Minute) }
+		if _, err := Install(context.Background(), opts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Contains(remaining(t, home), kept) {
+		t.Fatalf("removed the release a user's link runs: %v", remaining(t, home))
+	}
 }
 
 func TestInstallRestoresCurrentWhenLauncherFails(t *testing.T) {
