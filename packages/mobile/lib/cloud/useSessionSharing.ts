@@ -1,0 +1,327 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	actualLinkCap,
+	broadestLink,
+	defaultCap,
+	EXPIRY_HOURS,
+	isTrustedLink,
+	orderEntries,
+	projectLinks as projectLinksOf,
+	remainingHours,
+	scopeLinks,
+	shareCopyMode,
+	shareLinkRequest,
+	urlForBroadest,
+	withCreatedEntries,
+	type ShareCopyMode,
+	type ShareExpiry,
+	type ShareModeCap,
+	type ShareRole,
+} from "../../../shared/share/share-access";
+import type { CloudClient } from "./client";
+import { CloudError } from "./errors";
+import { forgetShareLinkUrls, recallShareLinkUrls, rememberShareLinkUrl } from "./shareLinkUrls";
+import { LINK_EXPIRED, LinkRevokeError, MISSING_URL } from "./shareLinkErrors";
+import { recipientKey, type ShareRecipient } from "./sharePeople";
+import { createdShareLinkUrl } from "./shareLinks";
+import type { CloudShareAccess, CloudShareEntry, CloudShareLink } from "./types";
+
+// Sharing one Cloud session of one's own, as the desktop's Share session
+// dialog drives it (frontend/src/renderer/components/ShareSessionDialog.tsx
+// and share/linkAccess.ts), with the rules both read from
+// packages/shared/share/share-access. People and teams get a grant each;
+// general access is the session's live links, "Anyone with the link" while
+// one works. Phase 1 shares the session itself: a whole project's access shows
+// on its rows, but changes on the desktop.
+
+type SharingClient = Pick<CloudClient,
+	"baseUrl" | "getShareAccess" | "createShareGrants" | "updateShareEntry" | "revokeShareGrant" | "createShareLink" | "listShareLinks" | "revokeShareLink">;
+
+/** A control plane from before teams answers the access routes 404 with no code: only links share. */
+export function teamsUnavailable(error: unknown): boolean {
+	return error instanceof CloudError && error.status === 404 && !error.code;
+}
+
+function alreadyRevoked(error: unknown): boolean {
+	return error instanceof CloudError && error.status === 404;
+}
+
+const PENDING = "pending:";
+
+/** A row shared before the control plane answered, until the grant replaces it. */
+export function isPendingEntry(entry: Pick<CloudShareEntry, "grantId">): boolean {
+	return entry.grantId.startsWith(PENDING);
+}
+
+function pendingEntry(recipient: ShareRecipient, role: ShareRole, modeCap: ShareModeCap, projectId: string, sessionId: string): CloudShareEntry {
+	return {
+		grantId: `${PENDING}${recipientKey(recipient)}`,
+		subject: recipient.kind === "team"
+			? { kind: "team", teamId: recipient.teamId, teamName: recipient.name, memberCount: recipient.memberCount }
+			: { kind: recipient.name ? "user" : "email", email: recipient.email, ...(recipient.name ? { name: recipient.name } : {}) },
+		scope: "session",
+		sessionId,
+		projectId,
+		projectName: "",
+		role,
+		modeCap,
+		deniedCommands: [],
+		source: "direct",
+		createdAt: new Date().toISOString(),
+	};
+}
+
+type Load<T> = { data?: T; error?: unknown; loading: boolean };
+
+export type SessionSharing = ReturnType<typeof useSessionSharing>;
+
+export function useSessionSharing({ client, orgId, projectId, sessionId, userId, active }: {
+	client: SharingClient;
+	orgId: string;
+	projectId: string;
+	sessionId: string;
+	userId: string;
+	/** Whether the page is showing: reads happen only then. */
+	active: boolean;
+}) {
+	const baseUrl = client.baseUrl;
+	// null: the control plane predates teams, so only links share.
+	const [access, setAccess] = useState<Load<CloudShareAccess | null>>({ loading: true });
+	const [allLinks, setAllLinks] = useState<Load<CloudShareLink[]>>({ loading: true });
+	const [urls, setUrls] = useState<Record<string, string>>({});
+	const [linkBusy, setLinkBusy] = useState(false);
+	const [sharing, setSharing] = useState(false);
+	const reads = useRef({ access: 0, links: 0 });
+	const accessRef = useRef(access);
+	accessRef.current = access;
+
+	const readAccess = useCallback(async () => {
+		const read = ++reads.current.access;
+		setAccess((current) => ({ ...current, loading: current.data === undefined }));
+		try {
+			const data = await client.getShareAccess(orgId, projectId, sessionId).catch((error: unknown) => {
+				if (teamsUnavailable(error)) return null;
+				throw error;
+			});
+			if (read === reads.current.access) setAccess({ data, loading: false });
+		} catch (error) {
+			if (read === reads.current.access) setAccess((current) => ({ data: current.data, error, loading: false }));
+		}
+	}, [client, orgId, projectId, sessionId]);
+
+	/** Reads the links again; resolves to the session's live ones, fresh or (when the read fails) as they were. */
+	const readLinks = useCallback(async (): Promise<CloudShareLink[] | undefined> => {
+		const read = ++reads.current.links;
+		setAllLinks((current) => ({ ...current, loading: current.data === undefined }));
+		try {
+			const { links } = await client.listShareLinks(orgId, projectId);
+			if (read === reads.current.links) setAllLinks({ data: links, loading: false });
+			return links;
+		} catch (error) {
+			if (read === reads.current.links) setAllLinks((current) => ({ data: current.data, error, loading: false }));
+			return undefined;
+		}
+	}, [client, orgId, projectId]);
+
+	useEffect(() => {
+		if (!active) return;
+		void readAccess();
+		void readLinks();
+	}, [active, readAccess, readLinks]);
+
+	const now = Date.now();
+	const links = useMemo(() => scopeLinks(allLinks.data ?? [], "session", sessionId, now), [allLinks.data, now, sessionId]);
+	const linkIds = links.map((link) => link.id).sort().join(",");
+	useEffect(() => {
+		if (!linkIds) return;
+		let current = true;
+		void recallShareLinkUrls(baseUrl, userId, linkIds.split(",")).then((found) => {
+			if (current) setUrls((known) => ({ ...known, ...found }));
+		});
+		return () => { current = false; };
+	}, [baseUrl, linkIds, userId]);
+
+	const broadest = broadestLink(links);
+	const url = urlForBroadest(broadest, links, urls);
+	const copyMode: ShareCopyMode = shareCopyMode(broadest, url);
+
+	// ---- People and teams -----------------------------------------------------
+
+	const patchAccess = (change: (data: CloudShareAccess) => CloudShareAccess) =>
+		setAccess((current) => (current.data ? { ...current, data: change(current.data) } : current));
+
+	/** Shares with these people and teams. The rows show at once; each becomes its grant when Cloud answers. */
+	const share = useCallback(async (recipients: readonly ShareRecipient[], role: ShareRole, modeCap: ShareModeCap) => {
+		const pending = recipients.map((recipient) => pendingEntry(recipient, role, modeCap, projectId, sessionId));
+		const pendingIds = new Set(pending.map((entry) => entry.grantId));
+		patchAccess((data) => ({ ...data, entries: [...data.entries, ...pending] }));
+		setSharing(true);
+		try {
+			const { entries: created } = await client.createShareGrants(orgId, projectId, {
+				sessionId,
+				subjects: recipients.map((recipient) => (recipient.kind === "team" ? { teamId: recipient.teamId } : { email: recipient.email })),
+				role,
+				modeCap,
+			});
+			patchAccess((data) => withCreatedEntries(data, created, pendingIds));
+		} catch (error) {
+			patchAccess((data) => ({ ...data, entries: data.entries.filter((entry) => !pendingIds.has(entry.grantId)) }));
+			throw error;
+		} finally {
+			setSharing(false);
+			void readAccess();
+		}
+	}, [client, orgId, projectId, readAccess, sessionId]);
+
+	/** Changes what a person or team can do; put back if Cloud refuses. */
+	const update = useCallback(async (entry: CloudShareEntry, role: ShareRole, modeCap: ShareModeCap) => {
+		const before = accessRef.current.data?.entries.find((other) => other.grantId === entry.grantId);
+		patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === entry.grantId ? { ...other, role, modeCap } : other)) }));
+		try {
+			await client.updateShareEntry(orgId, projectId, entry.grantId, { role, modeCap });
+		} catch (error) {
+			if (before) patchAccess((data) => ({ ...data, entries: data.entries.map((other) => (other.grantId === entry.grantId ? before : other)) }));
+			throw error;
+		}
+	}, [client, orgId, projectId]);
+
+	/** Stops a person's or team's access; the row comes back where it was if Cloud refuses. */
+	const stop = useCallback(async (entry: CloudShareEntry) => {
+		const index = accessRef.current.data?.entries.findIndex((other) => other.grantId === entry.grantId) ?? -1;
+		patchAccess((data) => ({ ...data, entries: data.entries.filter((other) => other.grantId !== entry.grantId) }));
+		try {
+			await client.revokeShareGrant(orgId, projectId, entry.grantId);
+		} catch (error) {
+			if (index >= 0) {
+				patchAccess((data) => {
+					if (data.entries.some((other) => other.grantId === entry.grantId)) return data;
+					const entries = [...data.entries];
+					entries.splice(Math.min(index, entries.length), 0, entry);
+					return { ...data, entries };
+				});
+			}
+			throw error;
+		}
+	}, [client, orgId, projectId]);
+
+	// ---- Links ------------------------------------------------------------------
+
+	const make = async (role: ShareRole, modeCap: ShareModeCap, expiresInHours: number | undefined): Promise<string> => {
+		const { link } = await client.createShareLink(orgId, projectId, shareLinkRequest({ scope: "session", role, modeCap, expiresInHours, sessionId }));
+		const made = createdShareLinkUrl(baseUrl, orgId, link);
+		if (!made) throw new Error(MISSING_URL);
+		await rememberShareLinkUrl(baseUrl, userId, link.id, made);
+		setUrls((known) => ({ ...known, [link.id]: made }));
+		// Listed at once, without its secrets, so a list read that fails afterwards doesn't offer to make it again.
+		const { token: _token, url: _url, code: _code, shortUrl: _shortUrl, ...listed } = link;
+		setAllLinks((current) => (current.data && !current.data.some((other) => other.id === link.id) ? { ...current, data: [...current.data, listed] } : current));
+		return made;
+	};
+
+	/**
+	 * Turns links off, each whatever happens to the others. One already revoked
+	 * counts as off. Resolves to how many grants removing who joined changed, as
+	 * Cloud counted them; undefined when it didn't say.
+	 */
+	const revokeAll = async (targets: readonly CloudShareLink[], removeJoined: boolean): Promise<number | undefined> => {
+		const results = await Promise.allSettled(targets.map((link) => client.revokeShareLink(orgId, projectId, link.id, removeJoined)));
+		const ended = targets.filter((_link, index) => {
+			const result = results[index]!;
+			return result.status === "fulfilled" || alreadyRevoked(result.reason);
+		});
+		const failures = results.flatMap((result) => (result.status === "rejected" && !alreadyRevoked(result.reason) ? [result.reason as unknown] : []));
+		if (ended.length > 0) await forgetShareLinkUrls(ended.map((link) => link.id));
+		if (failures.length > 0) throw new LinkRevokeError(failures.length, failures[0]);
+		const counts = results.flatMap((result) => (result.status === "fulfilled" && typeof result.value.removedGrants === "number" ? [result.value.removedGrants] : []));
+		return counts.length > 0 ? counts.reduce((sum, count) => sum + count, 0) : undefined;
+	};
+
+	const hoursLeft = (link: CloudShareLink): number | undefined => {
+		const hours = remainingHours(link, Date.now());
+		if (hours === null) throw new Error(LINK_EXPIRED);
+		return hours;
+	};
+
+	/** Runs one link change at a time, then reads the links (and, when people may have lost access, the access list) again. */
+	const linkChange = <T,>(change: () => Promise<T>, accessToo: boolean) => async (): Promise<T> => {
+		setLinkBusy(true);
+		try {
+			return await change();
+		} finally {
+			setLinkBusy(false);
+			void readLinks();
+			if (accessToo) void readAccess();
+		}
+	};
+
+	/** Only people with access → Anyone with the link: one new link that can watch. */
+	const turnOn = (expiry: ShareExpiry) => linkChange(() => make("viewer", "read-only", EXPIRY_HOURS[expiry]), false)();
+	/** Anyone with the link → Only people with access: every live link of the session stops working. */
+	const turnOff = (removeJoined: boolean) => linkChange(() => revokeAll(links, removeJoined), true)();
+	/**
+	 * Changes what the link allows. A link keeps the access it was made with, so
+	 * this makes a new one, ending no later than the broadest does, then turns
+	 * the old ones off. If an old one can't be turned off, the error says it
+	 * still works and carries the new URL.
+	 */
+	const replace = (role: ShareRole, modeCap: ShareModeCap, removeJoined: boolean) => linkChange(async () => {
+		const old = links;
+		const made = await make(role, modeCap, broadest ? hoursLeft(broadest) : EXPIRY_HOURS["168"]);
+		try {
+			await revokeAll(old, removeJoined);
+		} catch (error) {
+			throw error instanceof LinkRevokeError ? new LinkRevokeError(error.failed, error.reason, made) : error;
+		}
+		return made;
+	}, true)();
+	/** A new link with the broadest link's access, for a phone that never saw its URL. Never a Trusted one. */
+	const copyNew = () => linkChange(async () => {
+		if (!broadest || isTrustedLink(broadest)) throw new Error(MISSING_URL);
+		return make(broadest.role, actualLinkCap(broadest.role, broadest.modeCap), hoursLeft(broadest));
+	}, false)();
+	const revoke = (link: CloudShareLink, removeJoined: boolean) => linkChange(() => revokeAll([link], removeJoined), true)();
+
+	const entries = useMemo(() => orderEntries(access.data?.entries ?? [], "session"), [access.data]);
+	return {
+		/** null once Cloud says it predates teams: only links share. */
+		access: access.data,
+		accessLoading: access.loading,
+		accessError: access.error,
+		/** The access list, broadest first: the whole project's, then teams, then people, then invited emails. */
+		entries,
+		sharing,
+		share,
+		update,
+		stop,
+		linksLoading: allLinks.loading,
+		linksError: allLinks.error,
+		/** The session's live links. */
+		links,
+		/** The whole project's live links, which open this session too. */
+		projectLinks: projectLinksOf(allLinks.data ?? [], now),
+		/** The link general access describes. */
+		broadest,
+		/** The URL that shares the broadest link's access, when this phone made one. */
+		url,
+		/** Every live link's URL this phone made, by link id. */
+		urls,
+		copyMode,
+		/** People who hold access because they opened one of the session's links. */
+		joined: links.reduce((sum, link) => sum + (link.joinedCount ?? 0), 0),
+		/** Whether this Cloud reports, and so can remove, the people who joined by a link. */
+		canRemoveJoined: (allLinks.data ?? []).some((link) => typeof link.joinedCount === "number"),
+		linkBusy,
+		refreshLinks: readLinks,
+		refresh: () => { void readAccess(); void readLinks(); },
+		turnOn,
+		turnOff,
+		replace,
+		copyNew,
+		revoke,
+	};
+}
+
+/** The cap a row shows for its grant: the one it carries, else its level's default. */
+export function entryCap(entry: Pick<CloudShareEntry, "role" | "modeCap">): ShareModeCap {
+	return entry.modeCap ?? defaultCap(entry.role);
+}

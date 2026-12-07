@@ -1,0 +1,155 @@
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { CloudShareAccess, CloudShareEntry, CloudShareLink } from "./types";
+
+const keychain = vi.hoisted(() => new Map<string, string>());
+vi.mock("expo-secure-store", () => ({
+	getItemAsync: async (key: string) => keychain.get(key) ?? null,
+	setItemAsync: async (key: string, value: string) => { keychain.set(key, value); },
+	deleteItemAsync: async (key: string) => { keychain.delete(key); },
+}));
+const { CloudError } = await import("./errors");
+const { forgetShareLinksMadeHere } = await import("./shareLinkUrls");
+const { useSessionSharing } = await import("./useSessionSharing");
+type Sharing = ReturnType<typeof useSessionSharing>;
+
+const CODE = "AbCdEfGhIjKlMnOpQrStUv";
+const FUTURE = "2099-01-01T00:00:00Z";
+const link = (over: Partial<CloudShareLink> = {}): CloudShareLink => ({
+	id: "l1", orgId: "o", projectId: "p", sessionId: "s", role: "viewer", status: "active", accessScope: "anyone", recipients: [],
+	interaction: "view", modeCap: "read-only", deniedCommands: [], expiresAt: FUTURE, createdAt: "2026-12-07T00:00:00Z", updatedAt: "2026-12-07T00:00:00Z", ...over,
+});
+const entry = (over: Partial<CloudShareEntry> & Pick<CloudShareEntry, "grantId" | "subject">): CloudShareEntry => ({
+	scope: "session", sessionId: "s", projectId: "p", projectName: "Web", role: "viewer", modeCap: "read-only", deniedCommands: [], source: "direct", createdAt: "", ...over,
+});
+
+function sharingClient({ access = { entries: [] } as CloudShareAccess | Error, links = [] as CloudShareLink[] } = {}) {
+	let listed = links;
+	const state = { access };
+	return {
+		state,
+		baseUrl: "https://cp.example",
+		getShareAccess: vi.fn(async () => {
+			if (state.access instanceof Error) throw state.access;
+			return state.access;
+		}),
+		createShareGrants: vi.fn(async (_o: string, _p: string, body: { subjects: Array<{ email?: string; teamId?: string }> }) => ({
+			entries: body.subjects.map((subject, index) => entry({ grantId: `g${index}`, subject: { kind: "user", email: subject.email, name: "Ann" } })),
+		})),
+		updateShareEntry: vi.fn(async () => ({ entry: entry({ grantId: "g", subject: { kind: "team" } }) })),
+		revokeShareGrant: vi.fn(async () => undefined),
+		createShareLink: vi.fn(async (_o: string, _p: string, body: { role?: "viewer" | "editor"; modeCap?: string; expiresInHours?: number }) => {
+			const made = link({ id: `made${listed.length}`, role: body.role ?? "viewer", modeCap: body.modeCap, code: CODE, createdAt: "2026-12-08T00:00:00Z" });
+			listed = [...listed, made];
+			return { link: made };
+		}),
+		listShareLinks: vi.fn(async () => ({ links: listed })),
+		revokeShareLink: vi.fn(async (_o: string, _p: string, linkId: string, removeJoined = false) => {
+			listed = listed.filter((other) => other.id !== linkId);
+			return removeJoined ? { removedGrants: 2 } : {};
+		}),
+	};
+}
+
+let sharing: Sharing;
+let renderer: ReactTestRenderer | undefined;
+function Probe({ client }: { client: ReturnType<typeof sharingClient> }) {
+	sharing = useSessionSharing({ client: client as never, orgId: "o", projectId: "p", sessionId: "s", userId: "me", active: true });
+	return null;
+}
+const flush = () => act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
+async function mount(client: ReturnType<typeof sharingClient>) {
+	act(() => { renderer = create(<Probe client={client} />); });
+	await flush();
+}
+
+beforeEach(() => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	keychain.clear();
+	forgetShareLinksMadeHere();
+});
+afterEach(() => {
+	act(() => renderer?.unmount());
+	renderer = undefined;
+	vi.unstubAllGlobals();
+});
+
+it("shows people at once while sharing, and their grants once Cloud answers", async () => {
+	const client = sharingClient();
+	let resolve!: (value: { entries: CloudShareEntry[] }) => void;
+	client.createShareGrants.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+	await mount(client);
+	let shared!: Promise<void>;
+	act(() => { shared = sharing.share([{ kind: "person", email: "ann@x.io" }], "editor", "standard"); });
+	expect(sharing.entries.map((row) => row.grantId)).toEqual(["pending:email:ann@x.io"]);
+	expect(client.createShareGrants).toHaveBeenCalledWith("o", "p", { sessionId: "s", subjects: [{ email: "ann@x.io" }], role: "editor", modeCap: "standard" });
+	const made = entry({ grantId: "g1", subject: { kind: "user", email: "ann@x.io", name: "Ann" } });
+	client.state.access = { entries: [made] };
+	await act(async () => {
+		resolve({ entries: [made] });
+		await shared;
+	});
+	await flush();
+	expect(sharing.entries.map((row) => row.grantId)).toEqual(["g1"]);
+});
+
+it("takes the rows back when Cloud refuses a share, and puts a removed one back when it refuses that", async () => {
+	const ann = entry({ grantId: "g1", subject: { kind: "user", email: "ann@x.io", name: "Ann" } });
+	const client = sharingClient({ access: { entries: [ann] } });
+	client.createShareGrants.mockRejectedValueOnce(new Error("nope"));
+	client.revokeShareGrant.mockRejectedValueOnce(new Error("nope"));
+	await mount(client);
+	await act(async () => { await expect(sharing.share([{ kind: "team", teamId: "t1", name: "Infra", memberCount: 2 }], "viewer", "read-only")).rejects.toThrow("nope"); });
+	expect(sharing.entries.map((row) => row.grantId)).toEqual(["g1"]);
+	await act(async () => { await expect(sharing.stop(ann)).rejects.toThrow("nope"); });
+	expect(sharing.entries.map((row) => row.grantId)).toEqual(["g1"]);
+});
+
+it("turns link access on with a link that watches, and keeps its URL to share again", async () => {
+	const client = sharingClient();
+	await mount(client);
+	expect(sharing.copyMode).toBe("off");
+	let url = "";
+	await act(async () => { url = await sharing.turnOn("24"); });
+	expect(url).toBe(`https://cp.example/s/${CODE}`);
+	expect(client.createShareLink).toHaveBeenCalledWith("o", "p", { sessionId: "s", role: "viewer", accessScope: "anyone", interaction: "view", modeCap: "read-only", expiresInHours: 24 });
+	await flush();
+	expect(sharing.copyMode).toBe("ready");
+	expect(sharing.url).toBe(url);
+	// Kept in the keychain, so the page shares the same link after it reopens.
+	expect([...keychain.values()].map((value) => JSON.parse(value) as { url: string; userId: string })).toEqual([{ baseUrl: "https://cp.example", userId: "me", url }]);
+});
+
+it("shares a new link with the same access for one made on another device", async () => {
+	const elsewhere = link({ id: "desk", role: "editor", modeCap: "standard", expiresAt: new Date(Date.now() + 5.5 * 3_600_000).toISOString() });
+	const client = sharingClient({ links: [elsewhere] });
+	await mount(client);
+	expect(sharing.copyMode).toBe("new");
+	await act(async () => { await sharing.copyNew(); });
+	// No longer than the link it stands in for.
+	expect(client.createShareLink).toHaveBeenCalledWith("o", "p", expect.objectContaining({ role: "editor", modeCap: "standard", expiresInHours: 5 }));
+	expect(client.revokeShareLink).not.toHaveBeenCalled();
+	await flush();
+	expect(sharing.copyMode).toBe("ready");
+});
+
+it("turns every link off, removing who joined only when asked, and forgets their URLs", async () => {
+	const client = sharingClient({ links: [link({ id: "a", joinedCount: 1 }), link({ id: "b", joinedCount: 1 }), link({ id: "other", sessionId: "s2" })] });
+	await mount(client);
+	expect(sharing.joined).toBe(2);
+	expect(sharing.canRemoveJoined).toBe(true);
+	let removed: number | undefined;
+	await act(async () => { removed = await sharing.turnOff(true); });
+	expect(removed).toBe(4);
+	expect(client.revokeShareLink.mock.calls.map((call) => [call[2], call[3]])).toEqual([["a", true], ["b", true]]);
+	await flush();
+	expect(sharing.links).toEqual([]);
+	expect(sharing.copyMode).toBe("off");
+});
+
+it("offers links only on a Cloud from before teams", async () => {
+	const client = sharingClient({ access: new CloudError("Not found", { status: 404 }) });
+	await mount(client);
+	expect(sharing.access).toBeNull();
+	expect(sharing.accessError).toBeUndefined();
+});

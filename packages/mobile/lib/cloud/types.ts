@@ -39,6 +39,8 @@ export type CloudOrganization = {
 	displayName: string;
 	role: string;
 	offering?: CloudOffering;
+	/** Whose workspace this is: "personal" (one person's own), "team" or "enterprise". Absent on an older control plane. */
+	kind?: string;
 };
 
 export type CloudMe = {
@@ -130,6 +132,8 @@ export type CloudSession = {
 	orgId: string;
 	projectId: string;
 	kind: string;
+	/** The automation run that started it, for an AO Cloud automation's session: it is shared only to watch. */
+	automationRunId?: string;
 	harness: string;
 	displayName: string;
 	branch: string;
@@ -677,4 +681,96 @@ export type CloudMergeRequest = {
 	decidedBy?: CloudPersonRef;
 	decidedAt?: string;
 	createdAt: string;
+};
+
+// ---- Sharing a session (the owner's side) ----------------------------------
+export type CloudShareModeCap = "read-only" | "standard" | "trusted";
+
+/** A share link, as the control plane lists it; its secrets come only in the creation response. */
+export type CloudShareLink = {
+	id: string;
+	orgId: string;
+	projectId: string;
+	sessionId?: string;
+	role: CloudShareRole;
+	status: "active" | "revoked";
+	accessScope: "anyone" | "restricted";
+	recipients: string[];
+	interaction: "view" | "interact";
+	modeCap?: string;
+	deniedCommands: string[];
+	expiresAt?: string;
+	createdAt: string;
+	updatedAt: string;
+	/** Only in the creation response, from a control plane without short codes. */
+	token?: string;
+	url?: string;
+	/** Only in the creation response: the link's 22-character code. */
+	code?: string;
+	/** Only in the creation response, with a code, where the control plane names a public origin: https://<origin>/s/<code>. */
+	shortUrl?: string;
+	/** How many people hold access because they opened this link. Absent on a control plane that can't remove them on revoke. */
+	joinedCount?: number;
+};
+
+export type CloudCreateShareLinkRequest = {
+	sessionId?: string;
+	role?: CloudShareRole;
+	accessScope?: "anyone" | "restricted";
+	interaction?: "view" | "interact";
+	modeCap?: CloudShareModeCap;
+	expiresInHours?: number;
+};
+
+export type CloudShareSubject = {
+	kind: "user" | "email" | "team";
+	userId?: string;
+	email?: string;
+	name?: string;
+	teamId?: string;
+	teamName?: string;
+	memberCount?: number;
+	workspaceMember?: boolean;
+};
+
+/** One grant in a session's or project's access list. */
+export type CloudShareEntry = {
+	grantId: string;
+	subject: CloudShareSubject;
+	scope: "session" | "project";
+	sessionId?: string;
+	sessionName?: string;
+	projectId: string;
+	projectName: string;
+	role: CloudShareRole;
+	modeCap?: CloudShareModeCap;
+	deniedCommands: string[];
+	source: "link" | "direct" | "team";
+	sharedByName?: string;
+	createdAt: string;
+};
+
+export type CloudShareAccess = {
+	/** The session's creator; absent for a whole project. */
+	owner?: CloudShareSubject;
+	entries: CloudShareEntry[];
+};
+
+/** Someone or a team the people field can add. */
+export type CloudShareCandidate = {
+	kind: "team" | "user";
+	teamId?: string;
+	name: string;
+	email?: string;
+	memberCount?: number;
+	memberNames?: string[];
+	/** A person already in the workspace, who has full access without a share. */
+	workspaceMember?: boolean;
+};
+
+export type CloudCreateShareGrantsRequest = {
+	sessionId?: string;
+	subjects: Array<{ teamId: string } | { email: string }>;
+	role: CloudShareRole;
+	modeCap?: CloudShareModeCap;
 };

@@ -1,8 +1,8 @@
 import type { TFunction } from "i18next";
 import type { CloudCpEffectiveAccess, CloudCpShareRole } from "../../lib/cloud-cp";
+import type { ShareModeCap, ShareScope } from "../../../../../packages/shared/share/share-access";
 
-export type ShareScope = "session" | "project";
-export type ShareModeCap = "read-only" | "standard" | "trusted";
+export { defaultCap, type ShareModeCap, type ShareScope } from "../../../../../packages/shared/share/share-access";
 
 /** "Watch", or what writing means at this scope. */
 export function roleLabel(t: TFunction, role: CloudCpShareRole, scope: ShareScope): string {
@@ -14,11 +14,6 @@ export function capLabel(t: TFunction, cap: ShareModeCap | undefined): string {
 	if (cap === "read-only") return t("share.modeReadOnly");
 	if (cap === "trusted") return t("share.modeTrusted");
 	return t("share.modeStandard");
-}
-
-/** The default limit for a level: read only to watch, standard to write. */
-export function defaultCap(role: CloudCpShareRole): ShareModeCap {
-	return role === "viewer" ? "read-only" : "standard";
 }
 
 /**
