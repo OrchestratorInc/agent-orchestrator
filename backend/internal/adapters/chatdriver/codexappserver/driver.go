@@ -17,6 +17,7 @@ import (
 	"time"
 
 	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/processenv"
@@ -701,6 +702,11 @@ func (d *Driver) connectSession(
 			}
 		}
 		conv, err := d.connect(ctx, workdir, env, providerScopeID)
+		if conv != nil {
+			conv.backgroundObserved.SessionID = string(sessionID)
+			conv.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)
+			conv.backgroundObserved.Log = d.log
+		}
 		return conv, false, err
 	}
 	var bin string
@@ -759,6 +765,9 @@ func (d *Driver) connectSession(
 	}
 	conv := newConversation(proc, d.log, providerScopeID)
 	conv.codexHome = env["CODEX_HOME"]
+	conv.backgroundObserved.SessionID = string(sessionID)
+	conv.backgroundObserved.Store = backgroundtasks.NewFileStore(dataDir)
+	conv.backgroundObserved.Log = d.log
 	if transport.Reconnected {
 		// A daemon stopped mid-initialize leaves a host whose app-server never
 		// was, failing every call "Not initialized". An initialized one refuses
