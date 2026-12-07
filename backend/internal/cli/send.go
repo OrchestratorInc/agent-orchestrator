@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -31,6 +32,7 @@ type sendOptions struct {
 // sendResult is what `ao send --json` prints.
 type sendResult struct {
 	SessionID       string                  `json:"sessionId"`
+	URL             string                  `json:"url,omitempty"`
 	ClientMessageID string                  `json:"clientMessageId,omitempty"`
 	Delivery        *steerOrSendAPIResponse `json:"delivery,omitempty"`
 	// DeliveryState is the daemon's delivery state for a plain send:
@@ -41,8 +43,9 @@ type sendResult struct {
 }
 
 // sendAPIResponse mirrors the daemon's SendSessionMessageResponse; only the
-// delivery state is read.
+// session link and the delivery state are read.
 type sendAPIResponse struct {
+	URL      string `json:"url"`
 	Delivery string `json:"delivery"`
 }
 
@@ -115,6 +118,9 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			if opts.result != nil {
+				if opts.result.URL == "" {
+					opts.result.URL = ctx.sessionURL(cmd.Context(), opts.result.SessionID)
+				}
 				return writeJSON(cmd.OutOrStdout(), opts.result)
 			}
 			ctx.printSendDelivery(opts, delivery)
@@ -174,6 +180,9 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 	}
 	if opts.result == nil {
 		return err
+	}
+	if opts.result.URL == "" {
+		opts.result.URL = before.Session.URL
 	}
 	if wait.SessionID != "" {
 		opts.result.Wait = &wait
@@ -297,14 +306,17 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 	// from sanitized issue refs; keep the URL well-formed regardless.
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
-		var response sendAPIResponse
+		// Read the receipt leniently: an older daemon or a 204 may carry less.
+		raw := &rawResponse{}
 		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, &response)
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: sender, SenderName: name, UserAuthored: sender == ""}, raw)
 		})
 		if err != nil {
 			return "", err
 		}
-		delivery := response.Delivery
+		var receipt sendAPIResponse
+		_ = json.Unmarshal(raw.body, &receipt)
+		delivery := receipt.Delivery
 		switch delivery {
 		case "", "seen_active", "dispatched", "queued", "accepted":
 			// Empty is an older daemon that reports no state.
@@ -313,6 +325,7 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) (str
 			delivery = "accepted"
 		}
 		if opts.result != nil {
+			opts.result.URL = receipt.URL
 			opts.result.DeliveryState = delivery
 		}
 		return delivery, nil
@@ -376,6 +389,10 @@ func (c *commandContext) steerMessage(
 	if err != nil {
 		var responseErr apiResponseError
 		hasResponseErr := errors.As(err, &responseErr)
+		if recoverOnly && hasResponseErr && responseErr.ErrorBody.Code == "CHAT_MESSAGE_NOT_RECEIVED" {
+			return fmt.Errorf("%w; nothing was delivered under handle %s, so it is safe to send again with --client-message-id %s",
+				err, clientMessageID, clientMessageID)
+		}
 		if hasResponseErr && responseErr.ErrorBody.Code == "CHAT_STEER_UNCERTAIN" {
 			if recoverOnly {
 				return fmt.Errorf("%w; delivery handle %s remains unresolved and was not resent", err, clientMessageID)

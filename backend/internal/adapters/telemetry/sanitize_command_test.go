@@ -49,6 +49,24 @@ func TestSanitizeRemoteValuePreservesValidCommands(t *testing.T) {
 		{key: "command", value: "resolve-comments"},
 		{key: "command_path", value: "ao pr resolve-comments"},
 		{key: "command_path", value: "ao session get <unknown>"},
+		{key: "command", value: "whoami"},
+		{key: "command_path", value: "ao task start"},
+		{key: "command_path", value: "ao token create"},
+		{key: "command_path", value: "ao actions show"},
+		{key: "command_path", value: "ao call"},
+		{key: "command_path", value: "ao session wait"},
+		{key: "command_path", value: "ao skills install"},
+		{key: "command_path", value: "ao remote off"},
+		{key: "command_path", value: "ao hosts"},
+		{key: "command_path", value: "ao session exit-agent <unknown>"},
+		{key: "command_path", value: "ao session resume-agent"},
+		{key: "command_path", value: "ao browser click"},
+		{key: "command_path", value: "ao pane split"},
+		{key: "command_path", value: "ao browser dblclick <unknown>"},
+		{key: "command_path", value: "ao browser dialog dismiss"},
+		{key: "command_path", value: "ao browser errors"},
+		{key: "command_path", value: "ao connector enable <unknown>"},
+		{key: "command_path", value: "ao browser target"},
 	}
 
 	for _, test := range tests {
@@ -64,5 +82,32 @@ func TestSanitizeRemoteValueDoesNotApplyCommandValidationToOtherKeys(t *testing.
 	got, ok := sanitizeRemoteValue("operation", value)
 	if !ok || got != value {
 		t.Fatalf("operation=%q: got (%v, %v), want unchanged", value, got, ok)
+	}
+}
+
+func TestSanitizeRemoteValueKeepsBrowserCommandPathsPlain(t *testing.T) {
+	for _, value := range []string{
+		"ao browser",
+		"ao browser run",
+		"ao browser eval",
+		"ao browser batch",
+		"ao browser login",
+		"ao browser fill-secret",
+		"ao browser record",
+		"ao browser network start",
+		"ao browser chrome setup",
+		"ao browser dialog dismiss",
+		"ao browser click <unknown>",
+	} {
+		got, ok := sanitizeRemoteValue("command_path", value)
+		if !ok || got != value {
+			t.Errorf("command_path=%q: got (%v, %v), want unchanged", value, got, ok)
+		}
+	}
+
+	got, ok := sanitizeRemoteValue("command_path", "ao browser teleport")
+	token, isString := got.(string)
+	if !ok || !isString || !strings.HasPrefix(token, "sha256:") {
+		t.Fatalf("unknown browser word: got (%v, %v), want a sha256 hash", got, ok)
 	}
 }

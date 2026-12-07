@@ -2,7 +2,6 @@ package project
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -16,6 +15,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -59,6 +60,9 @@ type Manager interface {
 	SetPermissions(ctx context.Context, id domain.ProjectID, in SetPermissionsInput) (Project, error)
 	// ForgetPermissions clears the remembered policy, so new sessions use the agent's own default.
 	ForgetPermissions(ctx context.Context, id domain.ProjectID) (Project, error)
+	// SetInstructions atomically updates standing worker and/or orchestrator
+	// instructions without modifying any other stored project config field.
+	SetInstructions(ctx context.Context, id domain.ProjectID, in SetInstructionsInput) (Project, error)
 
 	// SetConfig replaces a project's per-project config, returning the updated
 	// read-model.
@@ -213,7 +217,7 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 		p.WorkspaceRepos = workspaceReposFromRecords(row.Path, repos)
 	}
 	canonical := m.canonicalGitHubRepo(ctx, p.Repo)
-	p.CanonicalRepo, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.OwnerAvatarURL
+	p.CanonicalRepo, p.CanonicalRepoID, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.ID, canonical.OwnerAvatarURL
 	return GetResult{Status: "ok", Project: &p}, nil
 }
 
@@ -1356,11 +1360,7 @@ func (m *Service) SetPermissions(ctx context.Context, id domain.ProjectID, in Se
 	}
 	// Codex default grants full access; remember its portable equivalent so
 	// another harness does not interpret it as its own manual baseline.
-	permissions := in.Permissions
-	if in.SourceHarness == domain.HarnessCodex && permissions == domain.PermissionModeDefault {
-		permissions = domain.PermissionModeBypassPermissions
-	}
-	return m.storePermissions(ctx, id, permissions)
+	return m.storePermissions(ctx, id, domain.PortablePermissionMode(in.SourceHarness, in.Permissions))
 }
 
 // ForgetPermissions clears the remembered approval policy. Existing sessions keep theirs.
@@ -1375,6 +1375,36 @@ func (m *Service) storePermissions(ctx context.Context, id domain.ProjectID, per
 	row, ok, err := m.store.SetProjectPermissions(ctx, string(id), permissions)
 	if err != nil {
 		return Project{}, apierr.Internal("PROJECT_PERMISSIONS_UPDATE_FAILED", "Failed to update project permissions")
+	}
+	if !ok {
+		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
+	}
+	return m.projectFromRow(ctx, row), nil
+}
+
+// SetInstructions atomically updates a project's standing worker and/or
+// orchestrator instructions inside a single store write transaction.
+func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in SetInstructionsInput) (Project, error) {
+	if err := validateProjectID(id); err != nil {
+		return Project{}, err
+	}
+	if in.AgentRules == nil && in.OrchestratorRules == nil {
+		return Project{}, apierr.Invalid("INVALID_PROJECT_INSTRUCTIONS", "Provide agentRules and/or orchestratorRules", nil)
+	}
+	normalize := func(v *string) *string {
+		if v == nil {
+			return nil
+		}
+		if strings.TrimSpace(*v) == "" {
+			empty := ""
+			return &empty
+		}
+		s := *v
+		return &s
+	}
+	row, ok, err := m.store.SetProjectInstructions(ctx, string(id), normalize(in.AgentRules), normalize(in.OrchestratorRules))
+	if err != nil {
+		return Project{}, apierr.Internal("PROJECT_INSTRUCTIONS_UPDATE_FAILED", "Failed to update project instructions")
 	}
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")

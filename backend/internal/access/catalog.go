@@ -62,16 +62,19 @@ var catalog = []Action{
 	onSession("session.get", LevelRead, http.MethodGet, ""),
 	onSession("session.history", LevelRead, http.MethodGet, "/history"),
 	onSession("session.conversation", LevelRead, http.MethodGet, "/conversation"),
+	onSession("session.artifact-file", LevelRead, http.MethodGet, "/artifact-files/*"),
 	onSession("session.prs", LevelRead, http.MethodGet, "/pr"),
 	onSession("session.reviews", LevelRead, http.MethodGet, "/reviews"),
 	onSession("session.interface-transition", LevelRead, http.MethodGet, "/interface-transition"),
 	everyProject("session.search", LevelRead, http.MethodGet, "/api/v1/search/sessions"),
 	everyProject("orchestrator.list", LevelRead, http.MethodGet, "/api/v1/orchestrators"),
 	everyProject("notification.list", LevelRead, http.MethodGet, "/api/v1/notifications"),
+	everyProject("notification.mark-read", LevelOperate, http.MethodPatch, "/api/v1/notifications/{id}"),
 	{ID: "report.list", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/reports", Project: ProjectQuery, Key: "projectId"},
 
 	{ID: "session.spawn", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/sessions", Project: ProjectBody, Key: "projectId"},
 	{ID: "orchestrator.spawn", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/orchestrators", Project: ProjectBody, Key: "projectId"},
+	{ID: "orchestrator.delegate", Level: LevelOperate, Method: http.MethodPost, Path: "/api/v1/orchestrators/delegate", Project: ProjectBody, Key: "projectId"},
 	onSession("session.send", LevelOperate, http.MethodPost, "/send"),
 	onSession("session.steer", LevelOperate, http.MethodPost, "/conversation/steer-or-send"),
 	onSession("session.interrupt", LevelOperate, http.MethodPost, "/stop-turn"),
@@ -94,6 +97,7 @@ var catalog = []Action{
 
 	onSession("chat.approval.resolve", LevelOperate, http.MethodPost, "/conversation/approvals/{requestId}/resolve"),
 	onSession("chat.input.resolve", LevelOperate, http.MethodPost, "/conversation/inputs/{requestId}/resolve"),
+	onSession("chat.message.send", LevelOperate, http.MethodPost, "/conversation/messages"),
 
 	everyProject("project.list", LevelRead, http.MethodGet, "/api/v1/projects"),
 	onProject("project.get", LevelRead, http.MethodGet, ""),
@@ -101,6 +105,7 @@ var catalog = []Action{
 	everyProject("project.add", LevelOperate, http.MethodPost, "/api/v1/projects"),
 	onProject("project.update", LevelManage, http.MethodPut, ""),
 	onProject("project.configure", LevelManage, http.MethodPut, "/config"),
+	onProject("project.instructions", LevelManage, http.MethodPatch, "/instructions"),
 	onProject("project.remove", LevelManage, http.MethodDelete, ""),
 
 	everyProject("pr.merge", LevelOperate, http.MethodPost, "/api/v1/prs/{id}/merge"),
@@ -113,6 +118,7 @@ var catalog = []Action{
 	everyProject("automation.list", LevelRead, http.MethodGet, "/api/v1/automations"),
 	everyProject("automation.get", LevelRead, http.MethodGet, "/api/v1/automations/{automationId}"),
 	everyProject("automation.runs", LevelRead, http.MethodGet, "/api/v1/automations/{automationId}/runs"),
+	everyProject("automation.run", LevelOperate, http.MethodPost, "/api/v1/automations/{automationId}/run"),
 	everyProject("automation.create", LevelOperate, http.MethodPost, "/api/v1/automations"),
 	everyProject("automation.update", LevelOperate, http.MethodPatch, "/api/v1/automations/{automationId}"),
 	everyProject("automation.delete", LevelManage, http.MethodDelete, "/api/v1/automations/{automationId}"),
@@ -135,6 +141,11 @@ var catalog = []Action{
 	everyProject("settings.session-retention", LevelManage, http.MethodPatch, "/api/v1/settings/session-retention"),
 	everyProject("settings.account-handoff", LevelManage, http.MethodPatch, "/api/v1/settings/account-handoff"),
 	everyProject("settings.version-refresh", LevelManage, http.MethodPatch, "/api/v1/settings/version-refresh"),
+
+	machine("webhook.get", LevelRead, http.MethodGet, "/api/v1/webhook"),
+	machine("webhook.test", LevelOperate, http.MethodPost, "/api/v1/webhook/test"),
+	everyProject("webhook.set", LevelManage, http.MethodPut, "/api/v1/webhook"),
+	everyProject("webhook.delete", LevelManage, http.MethodDelete, "/api/v1/webhook"),
 }
 
 // Catalog returns every action a grant can reach, in catalog order.

@@ -17,6 +17,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
@@ -29,6 +30,7 @@ var grantOpenRoutes = map[string]bool{
 	"GET /readyz":                              true,
 	"POST /internal/telemetry/cli-invoked":     true,
 	"POST /internal/telemetry/cli-usage-error": true,
+	"POST /internal/telemetry/mcp-tool-called": true,
 	"GET /api/v1/access/whoami":                true,
 	"GET /api/v1/access/actions":               true,
 	"GET /api/v1/access/actions/{actionId}":    true,
@@ -218,6 +220,16 @@ func (g *accessGate) resolve(w http.ResponseWriter, r *http.Request) (access.Cal
 	return access.Caller{Kind: access.CallerUser}, true
 }
 
+func telemetryCaller(ctx context.Context, claimedActor string) (kind, actorType string) {
+	switch access.CallerFrom(ctx).Kind {
+	case access.CallerSession:
+		return "session", "agent"
+	case access.CallerToken:
+		return "token", "agent"
+	}
+	return "none", claimedActor
+}
+
 func agentBearer(r *http.Request) string {
 	scheme, value, _ := strings.Cut(strings.TrimSpace(r.Header.Get("Authorization")), " ")
 	if !strings.EqualFold(scheme, "Bearer") {
@@ -279,19 +291,19 @@ func (g *accessGate) target(r *http.Request, rctx *chi.Context, action access.Ac
 func bodyField(r *http.Request, key string) (string, error) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxGatedBodyBytes+1))
 	if err != nil {
-		return "", fmt.Errorf("read the request body: %w", err)
+		return "", errors.Errorf("read the request body: %w", err)
 	}
 	if len(raw) > maxGatedBodyBytes {
-		return "", fmt.Errorf("the request body is over %d MiB, the limit for a caller with a grant", maxGatedBodyBytes>>20)
+		return "", errors.Errorf("the request body is over %d MiB, the limit for a caller with a grant", maxGatedBodyBytes>>20)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	var fields map[string]json.RawMessage
 	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&fields); err != nil {
-		return "", fmt.Errorf("the request body is not a JSON object: %w", err)
+		return "", errors.Errorf("the request body is not a JSON object: %w", err)
 	}
 	for name := range fields {
 		if name != key && strings.EqualFold(name, key) {
-			return "", fmt.Errorf("the request body has %q; write it as %q", name, key)
+			return "", errors.Errorf("the request body has %q; write it as %q", name, key)
 		}
 	}
 	var value string

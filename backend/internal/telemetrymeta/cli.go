@@ -57,7 +57,7 @@ func CLIActorType(actorType, commandPath string) string {
 		return "user"
 	}
 	switch normalized {
-	case "ao hooks", "ao report", "ao artifact", "ao artifact add":
+	case "ao hooks", "ao report", "ao artifact", "ao artifact add", "ao artifact ls", "ao artifact get", "ao cloud advise", "ao cloud suggest":
 		return "agent"
 	}
 	return "system"
@@ -77,6 +77,9 @@ var legacyActorlessSystemCLICommands = map[string]struct{}{
 }
 
 var legacyActorlessUserCLICommands = map[string]struct{}{
+	"ao app":           {},
+	"ao app highlight": {},
+
 	"ao account":                                {},
 	"ao account default":                        {},
 	"ao account ls":                             {},
@@ -89,6 +92,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao automation delete":                      {},
 	"ao automation get":                         {},
 	"ao automation list":                        {},
+	"ao automation run":                         {},
 	"ao automation runs":                        {},
 	"ao automation update":                      {},
 	"ao browser":                                {},
@@ -165,6 +169,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao bot delete":                             {},
 	"ao bot ls":                                 {},
 	"ao bot show":                               {},
+	"ao cloud":                                  {},
 	"ao dev":                                    {},
 	"ao dev import-projects":                    {},
 	"ao doctor":                                 {},
@@ -239,6 +244,8 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao session switch":       {},
 	"ao session wait":         {},
 	"ao setup":                {},
+	"ao skills":               {},
+	"ao skills install":       {},
 	"ao serve":                {},
 	"ao service":              {},
 	"ao service install":      {},

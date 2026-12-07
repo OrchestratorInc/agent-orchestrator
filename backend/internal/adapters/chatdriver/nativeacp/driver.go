@@ -78,6 +78,12 @@ type Config struct {
 	// NativeHistoryReplay: see acpdriver.Config. The native process must have
 	// successfully resumed before this adapter-owned history reader is called.
 	NativeHistoryReplay    func(context.Context, acpdriver.LaunchConfig, string) ([]acpsdk.SessionNotification, bool, error)
+	StoredSubagents        *acpdriver.StoredSubagents      // see acpdriver.Config
+	SubagentJournal        *acpdriver.SubagentJournal      // see acpdriver.Config
+	SubagentRecords        *acpdriver.SubagentRecords      // see acpdriver.Config
+	SpawnedSubagents       *acpdriver.SpawnedSubagents     // see acpdriver.Config
+	AnnouncedSubagents     *acpdriver.AnnouncedSubagents   // see acpdriver.Config
+	RewriteUpdates         func() acpdriver.UpdateRewriter // see acpdriver.Config
 	PermissionPolicy       acpdriver.PermissionPolicy
 	ClientExtension        acpdriver.ClientExtensionHandler
 	ClientExtensionAliases map[string]string
@@ -88,6 +94,11 @@ type Config struct {
 	ValidateTurnSettings         acpdriver.TurnSettingsValidator
 	EncodeProviderConversationID func(string) string
 	DecodeProviderConversationID func(string) (string, error)
+
+	// BackgroundTasks and StopBackgroundTask: see acpdriver.Config.
+	BackgroundTasks    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
+	StopBackgroundTask func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error
+
 	// VersionProbe optionally gates admission on a minimum binary version.
 	VersionProbe VersionProbe
 	// Preflight checks provider prerequisites that do not depend on session environment.
@@ -202,7 +213,15 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		ImplicitWorkspaceDirectories: cfg.ImplicitWorkspaceDirectories,
 		HistoryReconciler:            cfg.HistoryReconciler,
 		NativeHistoryReplay:          cfg.NativeHistoryReplay,
+		SubagentRecords:              cfg.SubagentRecords,
+		SpawnedSubagents:             cfg.SpawnedSubagents,
 		PromptErrorFailure:           cfg.PromptErrorFailure,
+		StoredSubagents:              cfg.StoredSubagents,
+		SubagentJournal:              cfg.SubagentJournal,
+		RewriteUpdates:               cfg.RewriteUpdates,
+		AnnouncedSubagents:           cfg.AnnouncedSubagents,
+		BackgroundTasks:              cfg.BackgroundTasks,
+		StopBackgroundTask:           cfg.StopBackgroundTask,
 		PermissionPolicy:             cfg.PermissionPolicy,
 		ClientExtension:              cfg.ClientExtension,
 		ClientExtensionAliases:       cfg.ClientExtensionAliases,

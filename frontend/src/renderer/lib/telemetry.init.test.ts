@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // initTelemetry memoizes its result in a module-scoped promise, so each test
 // resets the module registry and re-mocks the heavy boundaries (posthog, the
@@ -18,6 +18,10 @@ const posthogStub = {
 	opt_out_capturing: vi.fn(),
 	set_config: vi.fn(),
 	reloadFeatureFlags: vi.fn(),
+	stopSessionRecording: vi.fn(),
+	startSessionRecording: vi.fn(),
+	isFeatureEnabled: vi.fn(),
+	onFeatureFlags: vi.fn(() => () => {}),
 };
 
 function mockPosthog() {
@@ -27,10 +31,23 @@ function mockPosthog() {
 	}));
 }
 
+beforeEach(() => vi.stubEnv("VITE_AO_POSTHOG_KEY", "phc_test"));
+afterEach(() => vi.unstubAllEnvs());
+
 describe("initTelemetry recovery", () => {
 	beforeEach(() => {
 		vi.resetModules();
 		vi.clearAllMocks();
+	});
+
+	it("does not create an SDK client or send when the build has no key", async () => {
+		vi.stubEnv("VITE_AO_POSTHOG_KEY", "");
+		mockPosthog();
+		const { initTelemetry, captureRendererEvent } = await import("./telemetry");
+		expect(await initTelemetry()).toBe(false);
+		expect(await captureRendererEvent("ao.app.loaded")).toBe(false);
+		expect(posthogStub.init).not.toHaveBeenCalled();
+		expect(posthogStub.capture).not.toHaveBeenCalled();
 	});
 
 	async function initializedUpdateCapture() {
@@ -47,6 +64,8 @@ describe("initTelemetry recovery", () => {
 		}));
 		const { captureRendererEvent, initTelemetry } = await import("./telemetry");
 		expect(await initTelemetry()).toBe(true);
+		// Let the launch heartbeat (which reads session counts first) land.
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		posthogStub.capture.mockClear();
 		return captureRendererEvent;
 	}
@@ -61,6 +80,15 @@ describe("initTelemetry recovery", () => {
 		}
 		const legacy = new Set(Object.values(LEGACY_EVENT_NAMES).flat());
 		expect(posthogStub.capture.mock.calls.some(([event]) => legacy.has(String(event)))).toBe(false);
+	});
+
+	it("never drops a notification send to the minute cap, while other names stay capped", async () => {
+		const captureRendererEvent = await initializedUpdateCapture();
+		const sends = await Promise.all(Array.from({ length: 20 }, (_, i) =>
+			captureRendererEvent("ao.notifications.sent", { type: "needs_input", channel: "desktop_os", notification_id: `ntf_${i}`, held_out: false })));
+		expect(sends.every(Boolean)).toBe(true);
+		const reads = await Promise.all(Array.from({ length: 20 }, () => captureRendererEvent("ao.notifications.read", { scope: "single" })));
+		expect(reads.filter(Boolean).length).toBeLessThan(20);
 	});
 
 	it("sends an onboarding event from a closing window at once by sendBeacon, sanitized", async () => {
@@ -477,6 +505,32 @@ describe("PostHog identity and opt-out", () => {
 			expect(withTelemetryContext({})).toHaveProperty("lifetime_sessions", 7);
 			await vi.advanceTimersByTimeAsync(600_000);
 			expect(getLifetimeSessions).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("stamps the connected daemon's version and rereads it when the daemon reconnects", async () => {
+		localStorage.clear();
+		vi.useFakeTimers();
+		try {
+			mockPosthog();
+			let onStatus: ((status: { state: string }) => void) | undefined;
+			const getDaemonVersion = vi.fn().mockResolvedValueOnce("0.11.0").mockResolvedValue("0.12.0-nightly.4");
+			vi.doMock("./bridge", () => ({
+				aoBridge: {
+					telemetry: { getBootstrap: vi.fn(async () => bootstrap), getGithubLogin: vi.fn(async () => null), getLifetimeSessions: vi.fn(async () => 1), getDaemonVersion },
+					daemon: { onStatus: (listener: (status: { state: string }) => void) => { onStatus = listener; return () => undefined; } },
+					updateSettings: { get: vi.fn(async () => ({})) },
+				},
+			}));
+			const { initTelemetry, withTelemetryContext } = await import("./telemetry");
+			await initTelemetry();
+			await vi.advanceTimersByTimeAsync(40_000);
+			expect(withTelemetryContext({})).toHaveProperty("daemon_version", "0.11.0");
+			onStatus?.({ state: "ready" });
+			await vi.advanceTimersByTimeAsync(0);
+			expect(withTelemetryContext({})).toHaveProperty("daemon_version", "0.12.0-nightly.4");
 		} finally {
 			vi.useRealTimers();
 		}

@@ -1,31 +1,45 @@
-import "@testing-library/jest-dom/vitest";
-import * as jestDomMatchers from "@testing-library/jest-dom/matchers";
 import { beforeEach, expect } from "vitest";
-import { appI18n } from "../i18n";
-import { appCatalogs } from "../i18n/all-messages";
-import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
-
-// The app loads non-English catalogs on demand. Component tests read other
-// locales synchronously (getFixedT, t after changeLanguage), so give the shared
-// instance every catalog up front. instance.test.ts covers the lazy path.
-for (const [locale, catalog] of Object.entries(appCatalogs)) {
-	appI18n.addResourceBundle(locale, "translation", catalog, true, true);
-}
-import { appShortcutBus } from "./app-shortcut-bus";
 import { resetAgentLoginLifecycle } from "../lib/agent-login-lifecycle";
+import { resetTileCopyBucketForTest } from "../lib/cloud-tile-bucket";
 
 // Login lifecycle state is module-wide; a retained disposal must not leak into
 // the next test.
 beforeEach(() => resetAgentLoginLifecycle());
 
-// Vitest 4 can load the convenience entry against a different matcher
-// instance. Register the matchers on the active test runtime as well.
-expect.extend(jestDomMatchers);
+// The Add Project Cloud tile's copy is a per-install experiment drawn at random:
+// tests see the control copy unless one pins another bucket.
+beforeEach(() => resetTileCopyBucketForTest(99));
 
-// Guard: src/main/** tests run in the Node.js environment (no DOM). vitest still
-// routes setupFiles here, so only install the DOM stubs when a DOM exists.
-// ponytail: single guard; node env has no DOM to stub.
+// Guard: Node-environment tests have no DOM, so skip loading jest-dom,
+// i18n catalogs, and DOM stubs unless a window exists.
 if (typeof window !== "undefined") {
+	const [
+		,
+		jestDomMatchersModule,
+		{ appI18n },
+		{ appCatalogs },
+		{ coerceUiSettings, DEFAULT_UI_SETTINGS },
+		{ appShortcutBus },
+	] = await Promise.all([
+		import("@testing-library/jest-dom/vitest"),
+		import("@testing-library/jest-dom/matchers"),
+		import("../i18n"),
+		import("../i18n/all-messages"),
+		import("../../shared/ui-locale"),
+		import("./app-shortcut-bus"),
+	]);
+
+	// The app loads non-English catalogs on demand. Component tests read other
+	// locales synchronously (getFixedT, t after changeLanguage), so give the shared
+	// instance every catalog up front. instance.test.ts covers the lazy path.
+	for (const [locale, catalog] of Object.entries(appCatalogs)) {
+		appI18n.addResourceBundle(locale, "translation", catalog, true, true);
+	}
+
+	// Vitest 4 can load the convenience entry against a different matcher
+	// instance. Register the matchers on the active test runtime as well.
+	const { default: defaultMatchers, ...namedMatchers } = jestDomMatchersModule;
+	expect.extend(Object.keys(namedMatchers).length > 0 ? namedMatchers : defaultMatchers);
 	const emptyRect = () => ({
 		bottom: 0,
 		height: 0,
@@ -268,6 +282,7 @@ if (typeof window !== "undefined") {
 		},
 		cloudArtifact: {
 			fetch: async () => new Uint8Array(),
+			fetchShared: async () => ({ bytes: new Uint8Array(), name: "", contentType: "" }),
 			openFolder: async () => undefined,
 			onFrameNavigated: () => () => undefined,
 		},
@@ -321,6 +336,8 @@ if (typeof window !== "undefined") {
 			setPlan: async () => false,
 			getGithubLogin: async () => null,
 			getLifetimeSessions: async () => null,
+			getDaemonVersion: async () => null,
+			getSessionStates: async () => null,
 			takeLaunchStart: async () => null,
 			takeResourceSummary: async () => null,
 			launchSteps: async () => null,
@@ -425,6 +442,7 @@ if (typeof window !== "undefined") {
 			selectProfile: async () => undefined,
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
+			onUsage: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -481,6 +499,10 @@ if (typeof window !== "undefined") {
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
 		},
+		attention: {
+			get: async () => false,
+			onChange: () => () => undefined,
+		},
 		notifications: {
 			show: async () => undefined,
 			setBadge: async () => undefined,
@@ -517,6 +539,9 @@ if (typeof window !== "undefined") {
 			get: async () => ({ enabled: false, channel: "latest", nightlyAck: false, feature: null, macDifferentialUpdates: false }),
 			set: async () => undefined,
 			setMacDifferentialUpdates: async () => undefined,
+		},
+		systemLoad: {
+			read: async () => ({ memory: { usedPct: 40, source: "free" as const }, onBattery: false, readAt: 0 }),
 		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),
@@ -567,6 +592,7 @@ if (typeof window !== "undefined") {
 			getSession: async () => null,
 			signIn: async () => undefined,
 			signOut: async () => undefined,
+			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => undefined,
 			localAuthAvailable: async () => false,
