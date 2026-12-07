@@ -107,13 +107,15 @@ export async function saveArtifactToDevice(backend: ArtifactsBackend, sessionId:
 		// A save cut short (the app closed on the save screen) left its copy here.
 		clear(directory);
 		directory.create({ intermediates: true, idempotent: true });
-		await whenVerified(backend);
-		const source = backend.streamSource(sessionId, artifact.path, artifact.updatedAt);
-		if (!source) throw new Error("Its path isn't one the phone can request.");
 		// The list gives the size; Cloud's may not, so it is asked (undefined when it cannot say).
 		const size = artifact.size > 0 ? artifact.size : await backend.size?.(sessionId, artifact.path).catch(() => undefined);
 		const before = saveSpaceProblem(size, Paths.availableDiskSpace);
 		if (before) throw new ArtifactSaveSpaceError(before);
+		// Built right before the download, once verified: an address and credential taken
+		// before a wait may be the last connection's, at an address now another device's.
+		await whenVerified(backend);
+		const source = backend.streamSource(sessionId, artifact.path, artifact.updatedAt);
+		if (!source) throw new Error("Its path isn't one the phone can request.");
 		const slow = onSlowDownload ? setTimeout(onSlowDownload, SLOW_DOWNLOAD_MS) : undefined;
 		let downloaded: File;
 		try {

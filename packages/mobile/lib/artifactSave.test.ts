@@ -138,6 +138,25 @@ describe("saveArtifactToDevice", () => {
 		await expect(saving).resolves.toBe("saved");
 	});
 
+	it("builds the download's address after asking the size, once the connection is verified again", async () => {
+		let live = true;
+		let reconnect: (() => void) | undefined;
+		const order: string[] = [];
+		const saving = saveArtifactToDevice(backend({
+			verified: () => live,
+			// The connection drops while the size is asked, and the answer is lost with it.
+			size: async () => { order.push("size"); live = false; return undefined; },
+			whenVerified: () => new Promise<void>((resolve) => { reconnect = () => { live = true; order.push("verified"); resolve(); }; }),
+			streamSource: (_sessionId: string, path: string) => { order.push(live ? "source" : "stale source"); return { uri: `http://machine/files/${path}` }; },
+		}), "ao-1", { ...artifact, size: 0 });
+		await vi.waitFor(() => expect(reconnect).toBeDefined());
+		expect(order).toEqual(["size"]);
+		expect(fake.events).not.toContain("download");
+		reconnect!();
+		await expect(saving).resolves.toBe("saved");
+		expect(order).toEqual(["size", "verified", "source"]);
+	});
+
 	it("gives up on a machine that stays away, and frees the next save", async () => {
 		vi.useFakeTimers();
 		try {
