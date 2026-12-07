@@ -23,6 +23,8 @@ import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, typ
 import { FRAME_ZOOM_SNAP, pinchZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
+import { PageKeyboard } from "./PageKeyboard";
+import { PageTyping } from "./pageTyping";
 import { StreamStats } from "./StreamStats";
 
 type BrowserStatus = "connecting" | "open" | "reconnecting" | "error";
@@ -98,6 +100,14 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	const toast = useToast();
 	const showNotice = toast.show;
 	const client = useRef<BrowserStreamSupervisor | null>(null);
+	// Typing goes to whichever stream is open now.
+	const typing = useMemo(() => new PageTyping((command) => {
+		const live = client.current?.current;
+		if (live && commandSupported(live.capabilities, command)) live.send(command);
+	}), []);
+	// Counts streams, so the keyboard starts again from the page on each one.
+	const [connection, setConnection] = useState(0);
+	const [openRequest, setOpenRequest] = useState(0);
 	// Where this session's stream last opened. After the app moves to another
 	// of the host's addresses, that address saying "sharing is off" is not the
 	// host's answer: the stream keeps retrying until the primary is back.
@@ -179,6 +189,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	useEffect(() => {
 		setPage(null);
 		setFrameIsLive(false);
+		typing.disconnect();
 		if (!localConfig && !transport) {
 			if (away === "reconnecting") {
 				setStatus("connecting");
@@ -201,6 +212,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		setSharingOff(false);
 		const endpoint = localConfig ? `${localConfig.host}:${localConfig.httpPort}` : "transport";
 		const resumed = openedOn.current?.sessionID === sessionID;
+		let streamOpen = false;
 		const supervisor = new BrowserStreamSupervisor({
 			create: () => transport ? transport() : new LocalBrowserTransport(localConfig!, sessionID),
 			subscribeAppState,
@@ -212,6 +224,15 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		}, {
 			onStatus: (next, message) => {
 				if (disposed) return;
+				// Keystrokes go nowhere until an open stream reports the page again;
+				// each new stream starts the keyboard again from the page.
+				if (next !== "open") {
+					typing.disconnect();
+					streamOpen = false;
+				} else if (!streamOpen) {
+					streamOpen = true;
+					setConnection((value) => value + 1);
+				}
 				setStatus(next);
 				if (next === "open") {
 					openedOn.current = { sessionID, endpoint };
@@ -285,10 +306,11 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 
 		return () => {
 			disposed = true;
+			typing.disconnect();
 			supervisor.stop();
 			if (client.current === supervisor) client.current = null;
 		};
-	}, [attempt, away, localConfig, onDisabled, rejection, sessionID, showNotice, transport]);
+	}, [attempt, away, localConfig, onDisabled, rejection, sessionID, showNotice, transport, typing]);
 
 	// The bar is titled with the desktop's page while one is showing.
 	const pageTitle = status === "open" && page?.url ? page.title.trim() || undefined : undefined;
@@ -371,7 +393,10 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		if (!point) return;
 		send({ type: "input", payload: { kind: "pointer", phase: "down", ...point, button: "left" } });
 		send({ type: "input", payload: { kind: "pointer", phase: "up", ...point, button: "left" } });
-	}, [send]);
+		// The tap may focus a field: the keyboard opens, from that field's text.
+		typing.tapped();
+		setOpenRequest((value) => value + 1);
+	}, [send, typing]);
 	const scrollBy = useCallback((deltaX: number, deltaY: number, zoom: number) => {
 		// A magnified frame shows fewer desktop pixels per point, so the drag is
 		// scaled by the zoom too and the page keeps pace with the finger.
@@ -525,6 +550,14 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 			<LoadingBar loading={(status === "open" && loading) || holdingFrame} accessibilityLabel={holdingFrame ? "Reconnecting to the browser" : "Loading page"} />
 		</View>
 		{bottomBar}
+		{interactive && page ? <PageKeyboard
+			typing={typing}
+			focused={page.focusedEditable ?? null}
+			control={page.control ?? "none"}
+			connection={connection}
+			openRequest={openRequest}
+			onNotice={showNotice}
+		/> : null}
 		<OpenURLPrompt visible={prompting} onSubmit={openURL} onDismiss={closePrompt} browserName={browserName} />
 		<ToastHost toast={toast} bottomOffset={toolbarShown ? toolbarClearance + space.md : undefined} />
 	</View>;

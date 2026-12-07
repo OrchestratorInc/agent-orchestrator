@@ -151,6 +151,7 @@ export function wireNavEvents(
   };
   contents.on("did-navigate", (_event, url) => {
     resetFind();
+    entry.focusedEditable = null;
     entry.documentGeneration += 1;
     entry.navigationGeneration += 1;
     clearStaleFavicon(entry, url);

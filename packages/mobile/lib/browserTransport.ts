@@ -10,7 +10,8 @@ export const HEARTBEAT_INTERVAL_MS = 2_000;
  * sandbox's browser host. The pane speaks only these types.
  */
 
-export type BrowserControl = "agent" | "human" | "none";
+/** Who may act on the page: the agent, a person at the desktop, the person on this phone, or nobody yet. */
+export type BrowserControl = "agent" | "desktop" | "human" | "none";
 export type FocusedEditable = {
 	kind: "text" | "password" | "email" | "number" | "url" | "search" | "tel" | "textarea" | "contenteditable";
 	value?: string;
@@ -57,7 +58,7 @@ export interface BrowserTransport {
 	close(): void;
 }
 
-const CONTROLS = new Set<BrowserControl>(["agent", "human", "none"]);
+const CONTROLS = new Set<BrowserControl>(["agent", "desktop", "human", "none"]);
 
 /** Hosts that predate control and focus reporting leave them out. */
 export function toViewState(state: BrowserLiveState & { control?: BrowserControl; focusedEditable?: FocusedEditable }): BrowserViewState {

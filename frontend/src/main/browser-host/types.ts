@@ -27,6 +27,7 @@ import type { BrowserDownloadManager } from "../browser-download-manager";
 import type { BrowserSiteBlock } from "../../shared/browser-site-block";
 import type { UserBrowser } from "../user-browser";
 import type {
+  BrowserFocusedEditable,
   BrowserLiveSink,
   BrowserLiveState,
   BrowserRemoteInput,
@@ -517,6 +518,18 @@ export type BrowserEntry = {
   // Compared by identity: an older, aborted load of the same URL must not clear
   // a newer one.
   pendingNavigation?: { url: string };
+  // The isolated world the focus query runs in, for one document (queryFocus).
+  focusWorld?: { contextId: number; document: number };
+  focusQuery?: Promise<void>;
+  // The query whose answer may still be stored; one given up on is not.
+  focusQueryToken?: object;
+  // A query given up on that the page has still not answered; no other starts
+  // until it does, or a hung page collects one per poll.
+  focusQueryLost?: Promise<void>;
+  // The page's focused text field as the focus query last found it.
+  focusedEditable?: BrowserFocusedEditable | null;
+  // Tells a phone watching this tab that its focused field changed.
+  onFocusChange?: () => void;
   /** Who started this tab's navigations, for usage counts (navigation-usage.ts). */
   navigationUsage?: NavigationUsageState;
   findState: BrowserFindState & { requestId?: number };
@@ -593,6 +606,16 @@ export type BrowserSessionEntry = {
   layoutRevision: number;
   networkTabId?: string;
   agentBrowserCommands: number;
+  // Control is on its way back to a person, waiting on a fresh read of the
+  // focused field (handBackControl). Until then, every update says "agent".
+  controlHandoff?: object;
+  // When a person last used this page at the desktop (keys, clicks, wheel):
+  // for DESKTOP_INPUT_HOLD_MS after, the page is theirs and the phone waits.
+  lastDesktopInputAt?: number;
+  desktopHoldTimer?: ReturnType<typeof setTimeout>;
+  // When the phone last sent input here: Electron reports that input as the
+  // page's own, which must not count as the desktop's.
+  remoteInputAt?: number;
   browserOperations: number;
   // Woken when no agent command or renderer operation is in flight.
   idleWaiters: Array<() => void>;

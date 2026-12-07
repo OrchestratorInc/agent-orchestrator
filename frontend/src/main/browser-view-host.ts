@@ -50,6 +50,7 @@ import type {
 import { trustPreviewCertificate } from "./preview-certificate";
 import { REMOTE_TAB_REPORT, parseRemoteTabReport } from "../shared/remote-tab";
 import { BrowserScreencast } from "./browser-screencast";
+import { FOCUS_QUERY_SOURCE, FOCUS_WORLD, parseFocusPayload } from "./browser-focus-probe";
 import { type BrowserSiteBlock, classifySiteResponse } from "../shared/browser-site-block";
 import type {
   BrowserLiveSink,
@@ -109,6 +110,7 @@ import {
 import {
   abortableBrowserResult,
   activeEntry,
+  shownEntry,
   agentTargetId,
   browserError,
   browserShortcutAction,
@@ -445,6 +447,11 @@ export function createBrowserViewHost(
     }
     syncBackgroundThrottling(session);
     if (!active) wakeIfIdle(session);
+    // A phone stops typing the moment the agent starts acting. Control comes
+    // back only once the page has said what its focused field now holds: the
+    // agent may have typed into it, and the phone starts again from that value.
+    if (session.agentBrowserCommands > 0) emitShownLiveState(session);
+    else handBackControl(session);
     shellWebContents.send("browser:agentActivity", {
       viewId: session.viewId,
       active: session.agentBrowserCommands > 0,
@@ -882,6 +889,9 @@ export function createBrowserViewHost(
       }, 0);
     };
     wireAutomationEvents(view.webContents, entry);
+    entry.onFocusChange = () => {
+      if (isCurrentEntry() && session.live && session.activeTabId === entry.tabId) emitLiveState(session);
+    };
     // The preview is a separate WebContentsView, so renderer-window keydown
     // listeners never see keys typed here. Forward application shortcuts to the
     // shell renderer so they still work with the panel focused.
@@ -915,6 +925,11 @@ export function createBrowserViewHost(
       undefined,
       (id) => shellWebContents.send(APP_SHORTCUT_PRESSED_CHANNEL, id),
     );
+    view.webContents.on("input-event", (_event, input: { type?: string }) => {
+      if (!isCurrentEntry() || !DESKTOP_INPUT_TYPES.has(String(input?.type))) return;
+      if (Date.now() - (session.remoteInputAt ?? Number.NEGATIVE_INFINITY) < REMOTE_INPUT_ECHO_MS) return;
+      noteDesktopInput(session);
+    });
     view.webContents.on("focus", () => {
       if (!isCurrentEntry()) return;
       lastFocusedViewId = session.viewId;
@@ -3028,6 +3043,7 @@ export function createBrowserViewHost(
     }
 
     session.profileSwitching = true;
+    emitShownLiveState(session);
     session.profileSwitchTargetId = normalizedRequestedProfileId;
     const previousProfileId = session.profileId;
     const previousPartition = session.profilePartition;
@@ -3155,6 +3171,7 @@ export function createBrowserViewHost(
       throw error;
     } finally {
       session.profileSwitching = false;
+      handBackControl(session);
       session.profileReplacing = false;
       session.profileSwitchTargetId = null;
     }
@@ -3558,7 +3575,43 @@ export function createBrowserViewHost(
 			}),
 			width: bounds.width,
 			height: bounds.height,
+			control: session.agentBrowserCommands > 0 || session.profileSwitching || session.controlHandoff
+				? "agent"
+				: desktopInUse(session) ? "desktop" : "human",
+			focusedEditable: current.focusedEditable ?? null,
 		};
+	}
+
+	// Hands control back to a person only with the focused field as the page
+	// holds it now: the agent may just have typed into it. Every update until
+	// then, a frame's included, still says the agent has control.
+	function handBackControl(session: BrowserSessionEntry): void {
+		const shown = shownEntry(session);
+		if (!session.live || !shown || session.agentBrowserCommands > 0 || session.profileSwitching) {
+			session.controlHandoff = undefined;
+			emitShownLiveState(session);
+			return;
+		}
+		const handoff = {};
+		session.controlHandoff = handoff;
+		const settle = () => {
+			if (session.controlHandoff !== handoff) return;
+			session.controlHandoff = undefined;
+			emitShownLiveState(session);
+		};
+		// A page that never answers must not keep the phone read-only.
+		const timeout = setTimeout(settle, CONTROL_HANDOFF_MAX_MS);
+		timeout.unref?.();
+		void queryFreshFocus(shown).finally(() => {
+			clearTimeout(timeout);
+			settle();
+		});
+	}
+
+	// For updates outside a stream's own lifecycle, which may find every tab
+	// closed: there is then no page to describe until one opens.
+	function emitShownLiveState(session: BrowserSessionEntry): void {
+		if (session.live && shownEntry(session)) emitLiveState(session);
 	}
 
 	function emitLiveState(session: BrowserSessionEntry): BrowserLiveState {
@@ -3631,6 +3684,7 @@ export function createBrowserViewHost(
 		try {
 			emitLiveState(session);
 			await retargetLiveStream(session);
+			watchFocus(session);
 			return emitLiveState(session);
 		} catch (error) {
 			session.live = undefined;
@@ -3638,6 +3692,25 @@ export function createBrowserViewHost(
 			if (!session.visible) applySessionBounds(session, activeEntry(session));
 			throw error;
 		}
+	}
+
+	// Focus can move without the phone: the page autofocuses a field, the agent
+	// or a desktop user clicks one. A phone that is watching asks again shortly.
+	function watchFocus(session: BrowserSessionEntry): void {
+		const live = session.live;
+		if (!live) return;
+		const timer = setInterval(() => {
+			if (session.live !== live) {
+				clearInterval(timer);
+				return;
+			}
+			// No tab is open: ask again once one is.
+			const shown = shownEntry(session);
+			if (shown) void queryFocus(shown);
+		}, FOCUS_POLL_MS);
+		timer.unref?.();
+		const shown = shownEntry(session);
+		if (shown) void queryFocus(shown);
 	}
 
 	function detachLiveStream(session: BrowserSessionEntry): Promise<void> | undefined {
@@ -3678,23 +3751,41 @@ export function createBrowserViewHost(
 			throw browserError("BROWSER_REMOTE_READ_ONLY", "Browser control is temporarily read-only while the agent is active");
 		}
 		// Scrolling has no target to fight over, so a phone can always scroll the
-		// page it is watching. Everything else yields to an active desktop user.
-		if (
-			!scrollOnly &&
-			session.visible &&
-			options.mainWindow.isFocused?.() !== false &&
-			options.mainWindow.isMinimized?.() !== true &&
-			lastFocusedViewId === session.viewId
-		) {
-			throw browserError("BROWSER_REMOTE_READ_ONLY", "Desktop browser control is active");
+		// page it is watching. Everything else yields to a person using the page
+		// at the desktop right now; whoever touched it last has it.
+		if (!scrollOnly && desktopInUse(session)) {
+			throw browserError("BROWSER_REMOTE_READ_ONLY", "The desktop is using this page. Try again in a moment.");
 		}
+	}
+
+	// A person used the page at the desktop: the phone is told, and gets the
+	// page back DESKTOP_INPUT_HOLD_MS after their last input.
+	function noteDesktopInput(session: BrowserSessionEntry): void {
+		const was = desktopInUse(session);
+		session.lastDesktopInputAt = Date.now();
+		if (!was) emitShownLiveState(session);
+		if (session.desktopHoldTimer) clearTimeout(session.desktopHoldTimer);
+		session.desktopHoldTimer = setTimeout(() => {
+			session.desktopHoldTimer = undefined;
+			emitShownLiveState(session);
+		}, DESKTOP_INPUT_HOLD_MS);
+		session.desktopHoldTimer.unref?.();
 	}
 
 	async function handleRemoteInput(sessionId: string, input: BrowserRemoteInput): Promise<void> {
 		const session = await ensureSessionReady(sessionId);
 		const scrollOnly = input.kind === "wheel";
 		assertRemoteWritable(session, scrollOnly);
-		await queueNativeOperation(session, async () => {
+		session.remoteInputAt = Date.now();
+		await queueNativeOperation(session, () => dispatchRemoteInput(session, input, scrollOnly));
+		session.remoteInputAt = Date.now();
+		// A click or key may have moved focus, and typing changed the field.
+		const shown = shownEntry(session);
+		if (!scrollOnly && shown) await queryFocus(shown);
+	}
+
+	async function dispatchRemoteInput(session: BrowserSessionEntry, input: BrowserRemoteInput, scrollOnly: boolean): Promise<void> {
+		{
 			assertRemoteWritable(session, scrollOnly);
 			const entry = activeEntry(session);
 			await entry.ready;
@@ -3739,12 +3830,11 @@ export function createBrowserViewHost(
 			if (modifiers.length !== (input.modifiers ?? []).length || (modifiers.includes("meta") && ["q", "w"].includes(input.key.toLowerCase()))) {
 				throw browserError("INVALID_ARGUMENT", "Key combination is not allowed");
 			}
-			entry.view.webContents.sendInputEvent({
-				type: input.phase === "down" ? "keyDown" : "keyUp",
-				keyCode: input.key,
-				modifiers,
-			} as never);
-		});
+			// Through CDP, like text: native key events need a focused window,
+			// and a page the phone types into is usually parked.
+			await ensureDebugger(entry);
+			await entry.view.webContents.debugger!.sendCommand("Input.dispatchKeyEvent", remoteKeyEvent(input, modifiers));
+		}
 	}
 
 	async function handleRemoteNavigation(sessionId: string, input: BrowserRemoteNavigation): Promise<void> {
@@ -3936,4 +4026,159 @@ export function createBrowserViewHost(
       }, 0);
     },
   };
+}
+
+/** How long a person's input at the desktop keeps the page theirs. */
+export const DESKTOP_INPUT_HOLD_MS = 1_000;
+/** Input the phone sent shows up as the page's own for about this long. */
+const REMOTE_INPUT_ECHO_MS = 250;
+/** A person using the page, not just pointing at it. */
+const DESKTOP_INPUT_TYPES = new Set(["mouseDown", "mouseWheel", "keyDown", "rawKeyDown", "char", "touchStart"]);
+
+function desktopInUse(session: BrowserSessionEntry): boolean {
+  return Date.now() - (session.lastDesktopInputAt ?? Number.NEGATIVE_INFINITY) < DESKTOP_INPUT_HOLD_MS;
+}
+
+/** The longest one focus read may take before it is given up on. */
+const FOCUS_QUERY_MAX_MS = 1_000;
+
+/** The longest a handback waits for the page to say what its field holds. */
+const CONTROL_HANDOFF_MAX_MS = 2_000;
+
+/** How often a watched page is asked which field has focus. */
+const FOCUS_POLL_MS = 500;
+
+const REMOTE_KEYS: Record<string, { keyCode: number; text?: string }> = {
+  Enter: { keyCode: 13, text: "\r" },
+  Tab: { keyCode: 9 },
+  Backspace: { keyCode: 8 },
+  Delete: { keyCode: 46 },
+  Escape: { keyCode: 27 },
+  ArrowLeft: { keyCode: 37 },
+  ArrowUp: { keyCode: 38 },
+  ArrowRight: { keyCode: 39 },
+  ArrowDown: { keyCode: 40 },
+  Home: { keyCode: 36 },
+  End: { keyCode: 35 },
+};
+const CDP_MODIFIERS: Record<string, number> = { alt: 1, control: 2, meta: 4, shift: 8 };
+
+// On a Mac, the browser turns an editing shortcut into a command before the
+// page sees the key; a key sent through CDP skips that, so it names the
+// command itself or does nothing. Keyed by sorted modifiers and the key.
+const MAC_EDITING_COMMANDS: Record<string, string> = {
+  "control+End": "moveToEndOfDocument",
+  "control+Home": "moveToBeginningOfDocument",
+  "meta+ArrowDown": "moveToEndOfDocument",
+  "meta+ArrowUp": "moveToBeginningOfDocument",
+  "meta+ArrowLeft": "moveToLeftEndOfLine",
+  "meta+ArrowRight": "moveToRightEndOfLine",
+  "meta+a": "selectAll",
+  "meta+c": "copy",
+  "meta+x": "cut",
+  "meta+v": "paste",
+  "meta+z": "undo",
+  "meta+shift+z": "redo",
+};
+
+export function remoteKeyEvent(
+  input: Extract<BrowserRemoteInput, { kind: "key" }>,
+  modifiers: string[],
+  platform: NodeJS.Platform = process.platform,
+): Record<string, unknown> {
+  const named = REMOTE_KEYS[input.key];
+  const printable = !named && [...input.key].length === 1 ? input.key : undefined;
+  const keyCode = named?.keyCode ?? (printable && /^[a-z0-9]$/i.test(printable) ? printable.toUpperCase().charCodeAt(0) : 0);
+  // Text makes a key down type its character; a shortcut types nothing.
+  const text = modifiers.some((value) => value !== "shift") ? undefined : named?.text ?? printable;
+  const shortcut = [...modifiers].sort().concat(named ? input.key : input.key.toLowerCase()).join("+");
+  const command = platform === "darwin" && modifiers.length ? MAC_EDITING_COMMANDS[shortcut] : undefined;
+  return {
+    type: input.phase === "down" ? (text ? "keyDown" : "rawKeyDown") : "keyUp",
+    key: input.key,
+    code: input.code,
+    windowsVirtualKeyCode: keyCode,
+    modifiers: modifiers.reduce((mask, value) => mask | (CDP_MODIFIERS[value] ?? 0), 0),
+    ...(input.phase === "down" && text ? { text, unmodifiedText: text } : {}),
+    ...(input.phase === "down" && command ? { commands: [command] } : {}),
+  };
+}
+
+// Asks the page which field has focus, in a world of its own that the page's
+// scripts cannot see. One query at a time per tab.
+function queryFocus(entry: BrowserEntry): Promise<void> {
+  // An agent tab shows AO's viewer page, whose fields are not the agent's page.
+  if (entry.agentTab !== undefined) return Promise.resolve();
+  entry.focusQuery ??= boundedFocusQuery(entry).finally(() => { entry.focusQuery = undefined; });
+  return entry.focusQuery;
+}
+
+// A page that stops answering must hold up neither the phone's next command
+// nor later reads: the query is given up on, and its late answer dropped.
+async function boundedFocusQuery(entry: BrowserEntry): Promise<void> {
+  if (entry.focusQueryLost) return;
+  const token = {};
+  entry.focusQueryToken = token;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const giveUp = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), FOCUS_QUERY_MAX_MS); });
+  const query = runFocusQuery(entry, token).catch(() => undefined);
+  try {
+    const answered = await Promise.race([query.then(() => true), giveUp]);
+    if (!answered) {
+      const lost = query.finally(() => { if (entry.focusQueryLost === lost) entry.focusQueryLost = undefined; });
+      entry.focusQueryLost = lost;
+    }
+  } finally {
+    clearTimeout(timer);
+    if (entry.focusQueryToken === token) entry.focusQueryToken = undefined;
+  }
+}
+
+// A query started from now: one already in flight may have read the page
+// before whatever just happened, such as the agent's last write.
+async function queryFreshFocus(entry: BrowserEntry): Promise<void> {
+  while (entry.focusQuery) await entry.focusQuery;
+  await queryFocus(entry);
+}
+
+async function runFocusQuery(entry: BrowserEntry, token: object): Promise<void> {
+  const debug = entry.view.webContents.debugger;
+  if (!debug?.isAttached()) return;
+  // A second try for a world that went away with its document.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      if (entry.focusWorld?.document !== entry.documentGeneration) {
+        const tree = await debug.sendCommand("Page.getFrameTree") as { frameTree?: { frame?: { id?: string } } } | undefined;
+        const frameId = tree?.frameTree?.frame?.id;
+        if (!frameId) return;
+        const world = await debug.sendCommand("Page.createIsolatedWorld", { frameId, worldName: FOCUS_WORLD }) as { executionContextId?: number } | undefined;
+        if (typeof world?.executionContextId !== "number") return;
+        entry.focusWorld = { contextId: world.executionContextId, document: entry.documentGeneration };
+      }
+      const queried = entry.documentGeneration;
+      const reply = await debug.sendCommand("Runtime.evaluate", {
+        expression: FOCUS_QUERY_SOURCE,
+        contextId: entry.focusWorld!.contextId,
+        returnByValue: true,
+      }) as { result?: { value?: unknown } } | undefined;
+      const value = reply?.result?.value;
+      if (typeof value !== "string") {
+        entry.focusWorld = undefined;
+        continue;
+      }
+      const focused = parseFocusPayload(value);
+      if (focused === undefined) return;
+      // An answer from a document that has since navigated away is stale.
+      if (entry.documentGeneration !== queried) return;
+      // The page numbers fields per document; the tab and document make it unique.
+      if (focused?.field) focused.field = `${entry.tabId}:${entry.documentGeneration}:${focused.field}`;
+      if (JSON.stringify(focused) === JSON.stringify(entry.focusedEditable ?? null)) return;
+      if (entry.focusQueryToken !== token) return;
+      entry.focusedEditable = focused;
+      entry.onFocusChange?.();
+      return;
+    } catch {
+      entry.focusWorld = undefined;
+    }
+  }
 }
