@@ -4333,7 +4333,6 @@ const refreshLentLinks = async (): Promise<void> => {
 		lentLinks.update();
 		return;
 	}
-	if (lendHosts.length === 0) return;
 	const hostId = await remotesLocalIdentity().catch(() => null);
 	const name = await computerName();
 	if (!hostId || generation !== lentRefreshGeneration || lentLinks) return;
