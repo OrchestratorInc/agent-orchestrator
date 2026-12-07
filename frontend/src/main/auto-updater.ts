@@ -7,6 +7,12 @@ import { CancellationToken } from "builder-util-runtime";
 import { app, dialog, powerMonitor, autoUpdater as nativeAutoUpdater } from "electron";
 import { startMacUpdateProgress } from "./mac-update-progress";
 import { markUpdateRelaunch } from "./update-relaunch-flag";
+import {
+  armLinuxRelaunchWatchdog,
+  cancelLinuxRelaunchWatchdog,
+  recordLinuxRelaunchDestination,
+  watchdogImageFilePath,
+} from "./update-relaunch-watchdog";
 import { createUpdateDiagnostics } from "./update-diagnostics";
 import { accessSync, constants as fsConstants, existsSync, lstatSync, readFileSync, readdirSync, statfsSync, writeFileSync } from "node:fs";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
@@ -220,6 +226,9 @@ let stagedReleaseNotes: string | undefined;
 let stagedInCurrentProcess = false;
 let macRestartPreparation: Promise<UpdateInstallResult> | undefined;
 let updateRestartRequested = false;
+// Linux AppImage only: where the armed watchdog will look for the installer's
+// renamed destination. Cleared whenever the watchdog is disarmed.
+let linuxWatchdogImageFilePath: string | undefined;
 let restartFailureHandler: (() => void) | undefined;
 let macRestartProgress: Awaited<ReturnType<typeof startMacUpdateProgress>> | undefined;
 let nativeReadyVersion: string | undefined;
@@ -2092,6 +2101,15 @@ function wireUpdaterEvents(): void {
       }
     });
   }
+  if (process.platform === "linux") {
+    // electron-updater renames the installed AppImage when the running filename
+    // carries a version. Record the real destination so the Linux watchdog
+    // relaunches the file that was actually installed, not the deleted old path.
+    autoUpdater.on("appimage-filename-updated", (destination) => {
+      if (typeof destination !== "string" || linuxWatchdogImageFilePath === undefined) return;
+      recordLinuxRelaunchDestination(linuxWatchdogImageFilePath, destination);
+    });
+  }
   // Registered last so a native update-downloaded reaches the sentinel handler
   // through the test harness's single-handler map lookup.
   installE2EUpdateSentinel();
@@ -3011,6 +3029,64 @@ export function getMacInstallBlocker(): string | undefined {
   return undefined;
 }
 
+// getLinuxInstallBlocker is the AppImage install preflight. electron-updater's
+// AppImage install unlinks the running AppImage and moves the new one into the
+// same directory, so that directory has to be writable or the swap can strand
+// the user with no application. It also needs a real absolute path: a missing
+// or malformed APPIMAGE cannot be installed over safely.
+//
+// Undefined APPIMAGE means this is not the AppImage updater (deb/rpm or a dev
+// run), where electron-updater's own isUpdaterActive() already declines. Fail
+// open there rather than block an environment we do not own.
+export function getLinuxInstallBlocker(
+  appImage: string | undefined = process.env.APPIMAGE,
+): string | undefined {
+  if (process.platform !== "linux") return undefined;
+  if (appImage === undefined) return undefined;
+  if (!appImage) {
+    return (
+      "Orchestrator can't tell where its AppImage is installed, so it can't " +
+      "update itself. Download the latest AppImage from GitHub Releases and " +
+      "run it."
+    );
+  }
+  if (!path.isAbsolute(appImage) || appImage.includes("\0")) {
+    return (
+      "Orchestrator's AppImage location is not a valid path, so it can't " +
+      "update itself. Download the latest AppImage from GitHub Releases and " +
+      "run it."
+    );
+  }
+  try {
+    if (!lstatSync(appImage).isFile()) {
+      return (
+        `Orchestrator's AppImage is not a regular file: ${appImage}. ` +
+        "Download the latest AppImage from GitHub Releases and run it."
+      );
+    }
+  } catch {
+    return (
+      `Orchestrator's AppImage is missing from ${appImage}, so it can't ` +
+      "update itself. Download the latest AppImage from GitHub Releases and " +
+      "run it."
+    );
+  }
+  try {
+    // Replacing the AppImage needs write access to the containing directory,
+    // not to the file itself: electron-updater unlinks it and moves the new
+    // one in.
+    accessSync(path.dirname(appImage), fsConstants.W_OK);
+  } catch {
+    return (
+      "The update can't be installed because Orchestrator's AppImage folder " +
+      `isn't writable: ${path.dirname(appImage)}. Fix that folder's ` +
+      "permissions, or move the AppImage somewhere you can write to, reopen " +
+      "it, and then restart to update."
+    );
+  }
+  return undefined;
+}
+
 // applyInstallOnQuitPolicy keeps autoInstallOnAppQuit honest. Every check path
 // sets it to true, and the "downloaded" status row tells the user the build
 // installs on quit. When the install cannot work from this location that is a
@@ -3018,7 +3094,7 @@ export function getMacInstallBlocker(): string | undefined {
 // did, and #3527's dialog only ever covered the button. Turning it off makes
 // the staged build wait for a location it can actually install from.
 function applyInstallOnQuitPolicy(): void {
-  const blocker = getMacInstallBlocker();
+  const blocker = getMacInstallBlocker() ?? getLinuxInstallBlocker();
   autoUpdater.autoInstallOnAppQuit = blocker === undefined && !awaitingStagedReplacement && !nativePreparationBlocked && !stagingDiskShortfall;
   if (awaitingStagedReplacement) {
     console.info(
@@ -3043,6 +3119,12 @@ export function clearUpdateRestartRequest(): void {
   if (!updateRestartRequested) return;
   updateRestartRequested = false;
   macRestartPreparation = undefined;
+  // A Linux watchdog armed for an install that did not quit would otherwise
+  // wake up later, relaunch the app, and write a failure for a live process.
+  if (linuxWatchdogImageFilePath !== undefined && escalationStateDir !== undefined) {
+    cancelLinuxRelaunchWatchdog(escalationStateDir);
+  }
+  linuxWatchdogImageFilePath = undefined;
 }
 
 export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<UpdateInstallResult> {
@@ -3054,7 +3136,7 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
   if (awaitingStagedReplacement) {
     throw new Error("Check for updates and download an update before restarting to install.");
   }
-  const blocker = getMacInstallBlocker();
+  const blocker = getMacInstallBlocker() ?? getLinuxInstallBlocker();
   if (blocker !== undefined) {
     throw new Error(blocker);
   }
@@ -3092,6 +3174,22 @@ export async function quitAndInstallUpdate(confirmedVersion?: string): Promise<U
     }
     recordUpdateDiagnostic("quit-and-install", { version: stagedVersion });
     updateRestartRequested = true;
+    // Linux AppImage only: the installer deletes the running image before it
+    // spawns the replacement, so a failed spawn leaves nothing running. Arm an
+    // independent watchdog before handing off. It is best effort; the writable
+    // preflight above is the primary guard, and the watchdog only adds recovery.
+    if (process.platform === "linux" && escalationStateDir && stagedVersion && process.env.APPIMAGE) {
+      linuxWatchdogImageFilePath = watchdogImageFilePath(escalationStateDir);
+      const armed = armLinuxRelaunchWatchdog({
+        stateDir: escalationStateDir,
+        version: stagedVersion,
+        appImage: process.env.APPIMAGE,
+      });
+      if (!armed) {
+        linuxWatchdogImageFilePath = undefined;
+        console.warn("failed to arm the Linux update relaunch watchdog; continuing with preflight only");
+      }
+    }
     try {
       autoUpdater.quitAndInstall(false, true);
     } catch (error) {

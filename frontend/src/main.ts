@@ -10,6 +10,11 @@ import { finishUpdateQuit } from "./main/update-quit";
 import { acknowledgeMacUpdateRestart } from "./main/mac-update-progress";
 import { consumeUpdateRelaunchFlag } from "./main/update-relaunch-flag";
 import {
+	acknowledgeUpdateRelaunch,
+	consumeUpdateRelaunchFailure,
+	type UpdateRelaunchFailure,
+} from "./main/update-relaunch-watchdog";
+import {
 	app,
 	BaseWindow,
 	BrowserWindow,
@@ -663,11 +668,31 @@ protocol.registerSchemesAsPrivileged([
 // releases) the ao-app:// deep-link protocol used by WorkOS auth callbacks and
 // billing returns: a second launch that is about to exit must not change it.
 // See registerCloudProtocol. Must run before app.whenReady().
+// A failed Linux AppImage relaunch is surfaced once the app is ready. Kept at
+// module scope because the state is consumed before the window exists.
+let pendingRelaunchFailure: UpdateRelaunchFailure | undefined;
 if (!app.requestSingleInstanceLock()) {
 	app.exit(0);
 } else {
 	registerCloudProtocol();
 	installLifecycleLog();
+	// Reconcile the Linux AppImage relaunch state before any window or updater
+	// read can see it. A watchdog failure must clear the stale relaunch marker
+	// and staged provenance, and a successful relaunch must acknowledge the
+	// watchdog, so neither a failed swap nor a slow start leaves misleading
+	// state behind. Synchronous: this runs before the first IPC handler answers.
+	if (app.isPackaged) {
+		const runFile = runFilePath();
+		if (runFile) {
+			const stateDir = path.dirname(runFile);
+			try {
+				pendingRelaunchFailure = consumeUpdateRelaunchFailure(stateDir);
+				acknowledgeUpdateRelaunch({ stateDir, version: app.getVersion() });
+			} catch (error) {
+				console.warn("failed to reconcile the update relaunch state:", error);
+			}
+		}
+	}
 }
 
 // Persistent record of main-process and daemon lifecycle (start, exit codes,
@@ -4541,6 +4566,28 @@ function initAutoUpdates(): void {
 	// the renderer on its own. Resolved lazily so a recreated window still gets
 	// pushes.
 	setRendererSink(() => getShellWebContents());
+	// A Linux AppImage update whose replacement never started leaves a one-shot
+	// failure. If this launch is not the expected build, tell the user instead
+	// of silently running a stale copy. If it is the expected build, the update
+	// did land (the watchdog was just slow), so clear it without a warning.
+	if (pendingRelaunchFailure !== undefined) {
+		const failure = pendingRelaunchFailure;
+		pendingRelaunchFailure = undefined;
+		if (failure.version !== app.getVersion()) {
+			void dialog.showMessageBox({
+				type: "warning",
+				message: "The last update did not finish restarting",
+				detail:
+					`Orchestrator ${failure.version || "update"} could not reopen after updating. ` +
+					`You are running Orchestrator ${app.getVersion()} now. Quit Orchestrator completely ` +
+					"and open it again. If it still does not update, install the latest version from " +
+					"the GitHub Releases page.",
+				buttons: ["OK"],
+				defaultId: 0,
+				noLink: true,
+			});
+		}
+	}
 	void ensureUpdatePrefs(stateDir).then(() => startAutoUpdates(stateDir));
 }
 

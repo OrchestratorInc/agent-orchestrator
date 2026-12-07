@@ -343,6 +343,18 @@ async function importAutoUpdater(
   };
   const startMacUpdateProgress = vi.fn(async () => ({ assertAlive: vi.fn(), fail: vi.fn(async () => undefined) }));
   vi.doMock("./mac-update-progress", () => ({ startMacUpdateProgress }));
+  const armLinuxRelaunchWatchdog = vi.fn(() => true);
+  const cancelLinuxRelaunchWatchdog = vi.fn();
+  vi.doMock("./update-relaunch-watchdog", async () => {
+    const actual = await vi.importActual<typeof import("./update-relaunch-watchdog")>(
+      "./update-relaunch-watchdog",
+    );
+    return {
+      ...actual,
+      armLinuxRelaunchWatchdog,
+      cancelLinuxRelaunchWatchdog,
+    };
+  });
   autoUpdater.on.mockImplementation(
     (event: string, handler: UpdaterEventHandler) => {
       updaterEvents.set(event, (...args: any[]) => {
@@ -436,6 +448,8 @@ async function importAutoUpdater(
     powerMonitor,
     nativeAutoUpdater,
     startMacUpdateProgress,
+    armLinuxRelaunchWatchdog,
+    cancelLinuxRelaunchWatchdog,
     sent,
     rendererSend,
     statusMessages,
@@ -4470,6 +4484,130 @@ describe("install-on-quit policy", () => {
     } finally {
       restore();
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("Linux AppImage install safety (#5575)", () => {
+  const originalAppImage = process.env.APPIMAGE;
+  afterEach(() => {
+    if (originalAppImage === undefined) delete process.env.APPIMAGE;
+    else process.env.APPIMAGE = originalAppImage;
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  function makeAppImage(dirMode = 0o755): { dir: string; appImage: string } {
+    const dir = mkdtempSync(nodePath.join(os.tmpdir(), "ao-appimage-"));
+    const appImage = nodePath.join(dir, "agent-orchestrator.AppImage");
+    writeFileSync(appImage, "#!/bin/sh\n", { mode: 0o755 });
+    chmodSync(dir, dirMode);
+    return { dir, appImage };
+  }
+
+  it("names the reason each malformed AppImage path cannot be installed", async () => {
+    const restore = stubProcess("linux", "/usr/bin/node");
+    try {
+      const { module } = await importAutoUpdater();
+      process.env.APPIMAGE = "";
+      expect(module.getLinuxInstallBlocker()).toMatch(/tell where/);
+      process.env.APPIMAGE = "Applications/agent-orchestrator.AppImage";
+      expect(module.getLinuxInstallBlocker()).toMatch(/valid path/);
+      process.env.APPIMAGE = nodePath.join(os.tmpdir(), "ao-missing-appimage", "agent-orchestrator.AppImage");
+      expect(module.getLinuxInstallBlocker()).toMatch(/missing/);
+    } finally {
+      restore();
+    }
+  });
+
+  it("rejects an unwritable AppImage folder without quitting", async () => {
+    if (typeof process.getuid === "function" && process.getuid() === 0) return;
+    const { dir, appImage } = makeAppImage(0o555);
+    const restore = stubProcess("linux", "/usr/bin/node");
+    process.env.APPIMAGE = appImage;
+    try {
+      const { module, autoUpdater, updaterEvents, armLinuxRelaunchWatchdog } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      await expect(module.quitAndInstallUpdate()).rejects.toThrow(/AppImage folder/);
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
+      expect(armLinuxRelaunchWatchdog).not.toHaveBeenCalled();
+    } finally {
+      restore();
+      chmodSync(dir, 0o755);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("disables install-on-quit when the AppImage folder is not writable", async () => {
+    if (typeof process.getuid === "function" && process.getuid() === 0) return;
+    const { dir, appImage } = makeAppImage(0o555);
+    process.env.APPIMAGE = appImage;
+    try {
+      const { module, autoUpdater } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
+    } finally {
+      chmodSync(dir, 0o755);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves install-on-quit on for a writable AppImage", async () => {
+    const { dir, appImage } = makeAppImage();
+    process.env.APPIMAGE = appImage;
+    try {
+      const { module, autoUpdater } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      expect(autoUpdater.autoInstallOnAppQuit).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("arms the watchdog before quitAndInstall and records the renamed destination", async () => {
+    const { dir, appImage } = makeAppImage();
+    process.env.APPIMAGE = appImage;
+    try {
+      const { module, autoUpdater, updaterEvents, armLinuxRelaunchWatchdog } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+
+      await module.quitAndInstallUpdate();
+
+      expect(armLinuxRelaunchWatchdog).toHaveBeenCalledWith(
+        expect.objectContaining({ stateDir, version: "2.0.0", appImage }),
+      );
+      expect(autoUpdater.quitAndInstall).toHaveBeenCalledWith(false, true);
+      expect(armLinuxRelaunchWatchdog.mock.invocationCallOrder[0]).toBeLessThan(
+        autoUpdater.quitAndInstall.mock.invocationCallOrder[0],
+      );
+
+      updaterEvents.get("appimage-filename-updated")?.(
+        "/install/Agent Orchestrator-2.0.0.AppImage",
+      );
+      expect(
+        readFileSync(nodePath.join(stateDir, "update-restart", "relaunch-image"), "utf8"),
+      ).toBe("/install/Agent Orchestrator-2.0.0.AppImage");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("cancels the watchdog when quitAndInstall throws synchronously", async () => {
+    const { dir, appImage } = makeAppImage();
+    process.env.APPIMAGE = appImage;
+    try {
+      const { module, autoUpdater, updaterEvents, cancelLinuxRelaunchWatchdog } = await importAutoUpdater();
+      await module.startAutoUpdates(stateDir);
+      updaterEvents.get("update-downloaded")?.({ version: "2.0.0" });
+      autoUpdater.quitAndInstall.mockImplementationOnce(() => {
+        throw new Error("installer failed");
+      });
+      await expect(module.quitAndInstallUpdate()).rejects.toThrow("installer failed");
+      expect(cancelLinuxRelaunchWatchdog).toHaveBeenCalledWith(stateDir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
