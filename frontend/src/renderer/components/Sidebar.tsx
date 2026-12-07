@@ -383,11 +383,35 @@ const SIDEBAR_BRAND_TRAILING_GAP = 12;
  *  (the traffic-light reserve is divided by the zoom factor) and native
  *  fullscreen (no reserve). The label alone fits in less than the footer's
  *  Settings row needs, so never go below SIDEBAR_MIN_WIDTH. */
-function sidebarMinWidth(): number {
+function sidebarMinWidthKey(brand: HTMLElement): string {
+	const root = document.documentElement;
+	const shellFullscreen = document.querySelector(".app-shell-root")?.classList.contains("native-fullscreen") ? "1" : "0";
+	const navClass = brand.closest('[data-slot="titlebar-nav"]')?.className ?? "";
+	const brandHidden = brand.closest('[data-slot="titlebar-brand"]')?.getAttribute("aria-hidden") ?? "";
+	return `${root.style.getPropertyValue("--ao-window-zoom")}|${root.dataset.nativeFullscreen ?? ""}|${shellFullscreen}|${root.dataset.newDesktopUi ?? ""}|${navClass}|${brandHidden}`;
+}
+
+function measureSidebarMinWidth(
+	cacheRef: { current: { key: string; brand: HTMLElement; value: number; viewportWidth: number; viewportHeight: number } | null },
+): number {
+	const viewportWidth = window.innerWidth;
+	const viewportHeight = window.innerHeight;
+	const cached = cacheRef.current;
+	if (
+		cached &&
+		cached.brand.isConnected &&
+		(cached.viewportWidth !== viewportWidth || cached.viewportHeight !== viewportHeight) &&
+		cached.key === sidebarMinWidthKey(cached.brand)
+	) {
+		return cached.value;
+	}
 	const brand = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-brand]")).find(
 		(el) => el.getBoundingClientRect().width > 0,
 	);
-	if (!brand) return SIDEBAR_MIN_WIDTH;
+	if (!brand) {
+		cacheRef.current = null;
+		return SIDEBAR_MIN_WIDTH;
+	}
 	// Measure the label's natural width (its scrollWidth), not its painted width:
 	// the titlebar clips the label to the sidebar, so the painted width would
 	// shrink the floor to whatever the sidebar already is. Without a separate
@@ -398,7 +422,9 @@ function sidebarMinWidth(): number {
 	const fit = label
 		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
 		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP);
-	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit));
+	const value = Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit));
+	cacheRef.current = { key: sidebarMinWidthKey(brand), brand, value, viewportWidth, viewportHeight };
+	return value;
 }
 /** Initial item count shown in expanded sections; Show more/less toggles the remainder.
  *  Collapsed icon rail always shows the full list so projects stay reachable. */
@@ -954,6 +980,8 @@ export const Sidebar = memo(function Sidebar({
 			resizeAuxiliaryTargetRef?.current ?? null,
 		];
 	}, [resizeAuxiliaryTargetRef]);
+	const sidebarMinWidthCacheRef = useRef<{ key: string; brand: HTMLElement; value: number; viewportWidth: number; viewportHeight: number } | null>(null);
+	const getSidebarMinWidth = useCallback(() => measureSidebarMinWidth(sidebarMinWidthCacheRef), []);
 	const {
 		onPointerDown: onResizePointerDown,
 		onCollapsedPointerDown: onCollapsedResizePointerDown,
@@ -963,7 +991,7 @@ export const Sidebar = memo(function Sidebar({
 		getCssTargets: getResizeTargets,
 		storageKey: "ao-sidebar-w",
 		defaultWidth: SIDEBAR_DEFAULT_WIDTH,
-		min: sidebarMinWidth,
+		min: getSidebarMinWidth,
 		max: SIDEBAR_MAX_WIDTH,
 		edge: "right",
 		reclampOnWindowResize: true,
