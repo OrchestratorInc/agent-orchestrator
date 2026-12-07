@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity } from "../types/conversation";
 import { aoToolView, computerUseStep, isShownAORender, mcpResultTexts, mcpToolArguments, mcpToolName, summarizeCanvasRun } from "./mcp-tool";

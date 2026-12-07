@@ -814,7 +814,7 @@ func claudeProjectDirName(path string) string {
 }
 
 func finalizingEvent(event string) bool {
-	return event == "session-end" || event == "process-exited"
+	return event == "session-end" || event == "process-exited" || event == "process-failed"
 }
 
 func (c *Collector) hookSession(
