@@ -60,6 +60,11 @@ func newDirWatchLimiter(watcher *fsnotify.Watcher, limit int) *dirWatchLimiter {
 // was cancelled; every other failure is counted as skipped and does not abort
 // the caller.
 func (l *dirWatchLimiter) add(ctx context.Context, dir string) error {
+	return l.addWithPolicy(ctx, dir, false)
+}
+
+// A root watch is required, unlike best-effort descendant and metadata watches.
+func (l *dirWatchLimiter) addWithPolicy(ctx context.Context, dir string, required bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if _, ok := l.watched[dir]; ok {
@@ -69,6 +74,9 @@ func (l *dirWatchLimiter) add(ctx context.Context, dir string) error {
 	}
 	if l.used >= l.limit {
 		l.skipped++
+		if required {
+			return fmt.Errorf("watch budget exhausted")
+		}
 		return nil
 	}
 	if err := l.watcher.Add(dir); err != nil {
@@ -76,6 +84,9 @@ func (l *dirWatchLimiter) add(ctx context.Context, dir string) error {
 		l.lastError = err
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if required {
+			return err
 		}
 		return nil
 	}
@@ -360,7 +371,12 @@ func discoverGitWorkspace(ctx context.Context, root string) gitWorkspace {
 }
 
 func addInitialDirectories(ctx context.Context, limiter *dirWatchLimiter, root string, git gitWorkspace) error {
-	dirs := map[string]struct{}{root: {}}
+	// Register the root before shallower-looking external Git metadata paths.
+	// A source without its root watch must not report successful attachment.
+	if err := limiter.addWithPolicy(ctx, root, true); err != nil {
+		return fmt.Errorf("watch workspace root: %w", err)
+	}
+	dirs := make(map[string]struct{})
 	if git.available {
 		for _, rel := range git.files {
 			dir := filepath.Dir(filepath.Join(root, rel))
@@ -392,6 +408,7 @@ func addInitialDirectories(ctx context.Context, limiter *dirWatchLimiter, root s
 	}); err != nil {
 		return fmt.Errorf("walk workspace directories: %w", err)
 	}
+	delete(dirs, root) // The root already used the first slot.
 	// A repository can list a skipped directory's files.
 	for dir := range dirs {
 		if git.skips(root, dir) {
@@ -414,8 +431,8 @@ func addInitialDirectories(ctx context.Context, limiter *dirWatchLimiter, root s
 		}
 		return ordered[i] < ordered[j]
 	})
-	if len(ordered) > maxWatchedDirectories {
-		ordered = ordered[:maxWatchedDirectories]
+	if len(ordered) > limiter.limit-1 {
+		ordered = ordered[:limiter.limit-1]
 	}
 
 	for _, dir := range ordered {
@@ -460,6 +477,7 @@ func run(ctx context.Context, watcher *fsnotify.Watcher, root string, original f
 		case <-rootCheck.C:
 			current, err := os.Stat(root)
 			if errors.Is(err, fs.ErrNotExist) || (err == nil && (!current.IsDir() || !os.SameFile(original, current))) {
+				notify()
 				return
 			}
 		case _, ok := <-watcher.Errors:
@@ -476,6 +494,7 @@ func run(ctx context.Context, watcher *fsnotify.Watcher, root string, original f
 			if event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
 				name := filepath.Clean(event.Name)
 				if name == root || (runtime.GOOS == "windows" && strings.EqualFold(name, root)) {
+					notify()
 					return
 				}
 			}

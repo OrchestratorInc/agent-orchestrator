@@ -2,6 +2,7 @@ package workspacewatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -522,6 +523,15 @@ func TestWatchRecoversAReplacedRootWithoutReconnecting(t *testing.T) {
 			if err := os.Rename(root, root+"-old"); err != nil {
 				t.Fatal(err)
 			}
+			// A consumer must refresh while the root is still absent.
+			select {
+			case _, ok := <-changes:
+				if !ok {
+					t.Fatal("subscription closed after losing the root")
+				}
+			case <-time.After(6 * time.Second):
+				t.Fatal("no invalidation while the root was absent")
+			}
 			if multi {
 				if err := os.WriteFile(filepath.Join(roots[1], "control.txt"), []byte("still watched"), 0o644); err != nil {
 					t.Fatal(err)
@@ -547,5 +557,52 @@ func TestWatchRecoversAReplacedRootWithoutReconnecting(t *testing.T) {
 			}
 			waitForChange(t, changes)
 		})
+	}
+}
+
+func TestAddInitialDirectoriesRequiresRootRegistration(t *testing.T) {
+	root := t.TempDir()
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Deterministically refuse the actual fsnotify.Add call without changing
+	// process-wide descriptor or inotify limits.
+	if err := watcher.Close(); err != nil {
+		t.Fatal(err)
+	}
+	limiter := newDirWatchLimiter(watcher, maxWatchedDirectories)
+	if err := addInitialDirectories(context.Background(), limiter, root, gitWorkspace{}); !errors.Is(err, fsnotify.ErrClosed) {
+		t.Fatalf("root watch error = %v, want fsnotify.ErrClosed", err)
+	}
+}
+
+func TestWatchInvalidatesWhenRootAliasDisappears(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("exercise removal of a Unix symlink without touching its watched target")
+	}
+	root := t.TempDir()
+	link := filepath.Join(t.TempDir(), "workspace")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	changes, err := Watch(ctx, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	// The target still exists. The path identity fallback, not a rename of
+	// the watched directory, observes the missing workspace path.
+	select {
+	case _, ok := <-changes:
+		if !ok {
+			t.Fatal("subscription closed after losing the workspace alias")
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("no invalidation while the workspace alias was absent")
 	}
 }
