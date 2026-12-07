@@ -900,6 +900,9 @@ function Timeline({
 	const initialScrollIndex = Math.min(openedAt.current, groups.length - 1);
 	const settle = (event: NativeSyntheticEvent<NativeScrollEvent>, released = false) => {
 		scrollOffset.current = event.nativeEvent.contentOffset.y;
+		// A drag at the very top scrolls nothing on Android, so no scroll event
+		// retries a page that failed; letting go there does.
+		if (released) loadOlderNear(scrollOffset.current);
 		// iOS reports the end of the list's own scrolls (the opening one, each
 		// follow) as momentum ending too. Only a drag decides whether to follow;
 		// one of ours that landed short of an end still moving goes again.

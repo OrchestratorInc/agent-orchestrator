@@ -716,5 +716,7 @@ describe("earlier history", () => {
 	it("waits for the opening and asks once per page until the next drag", () => {
 		expect(source).toContain("if (!opened || !snapshot.hasMoreBefore || loadingOlder || olderAskedAt.current === snapshot.oldestSequence) return;");
 		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined;");
+		// Android sends no scroll events for a drag at the very top.
+		expect(source).toContain("if (released) loadOlderNear(scrollOffset.current);");
 	});
 });
