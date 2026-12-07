@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/nativetransfer"
@@ -62,7 +63,7 @@ type sessionTransferStore interface {
 
 func (m *Manager) transferDir(transferID string) (string, error) {
 	if !transferIDPattern.MatchString(transferID) {
-		return "", fmt.Errorf("%w: invalid transfer id", ErrTransferUnsupported)
+		return "", errors.Errorf("%w: invalid transfer id", ErrTransferUnsupported)
 	}
 	return filepath.Join(m.dataDir, "transfers", transferID), nil
 }
@@ -70,7 +71,7 @@ func (m *Manager) transferDir(transferID string) (string, error) {
 func (m *Manager) transferStore() (sessionTransferStore, error) {
 	store, ok := m.store.(sessionTransferStore)
 	if !ok {
-		return nil, fmt.Errorf("%w: store cannot record transfers", ErrTransferUnsupported)
+		return nil, errors.Errorf("%w: store cannot record transfers", ErrTransferUnsupported)
 	}
 	return store, nil
 }
@@ -113,7 +114,7 @@ func (m *Manager) readTransferPayload(id domain.SessionID, transferID string) (d
 		return domain.SessionTransfer{}, false, err
 	}
 	if t.Source.SessionID != id {
-		return domain.SessionTransfer{}, false, fmt.Errorf("%w: transfer %s belongs to another session", ErrTransferUnsupported, transferID)
+		return domain.SessionTransfer{}, false, errors.Errorf("%w: transfer %s belongs to another session", ErrTransferUnsupported, transferID)
 	}
 	return t, true, nil
 }
@@ -146,7 +147,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		return domain.SessionTransfer{}, err
 	} else if ok && state.Pending() {
 		if state.HostID != dest.HostID || state.ProjectID != dest.ProjectID {
-			return domain.SessionTransfer{}, fmt.Errorf("%w: finish the move to %s first", ErrTransferPending, state.Label)
+			return domain.SessionTransfer{}, errors.Errorf("%w: finish the move to %s first", ErrTransferPending, state.Label)
 		}
 		if t, ok, err := m.readTransferPayload(id, state.TransferID); err != nil || ok {
 			return t, err
@@ -177,10 +178,10 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	}
 	git, ok := m.workspace.(ports.WorkspaceTransfer)
 	if !ok {
-		return domain.SessionTransfer{}, fmt.Errorf("%w: workspace adapter cannot transfer", ErrTransferUnsupported)
+		return domain.SessionTransfer{}, errors.Errorf("%w: workspace adapter cannot transfer", ErrTransferUnsupported)
 	}
 	if err := git.CheckTransfer(ctx, workspaceInfo(rec)); err != nil {
-		return domain.SessionTransfer{}, fmt.Errorf("transfer %s: %w", id, err)
+		return domain.SessionTransfer{}, errors.Errorf("transfer %s: %w", id, err)
 	}
 	if !stopTurn && (rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked) {
 		return domain.SessionTransfer{}, ErrTransferAgentBusy
@@ -200,7 +201,7 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		}
 	}()
 	if _, err := m.ExitAgent(ctx, id); err != nil && !errors.Is(err, ErrAgentExited) {
-		return domain.SessionTransfer{}, fmt.Errorf("transfer %s: stop agent: %w", id, err)
+		return domain.SessionTransfer{}, errors.Errorf("transfer %s: stop agent: %w", id, err)
 	}
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -218,10 +219,10 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 		ws := workspaceInfo(rec)
 		localRef, err := m.workspace.StashUncommitted(ctx, ws)
 		if err != nil {
-			return fmt.Errorf("transfer %s: capture uncommitted work: %w", id, err)
+			return errors.Errorf("transfer %s: capture uncommitted work: %w", id, err)
 		}
 		if head, uncommitted, bundled, err = git.BundleTransfer(ctx, ws, localRef, preservedTransferRef(transferID), filepath.Join(dir, transferBundleName)); err != nil {
-			return fmt.Errorf("transfer %s: bundle: %w", id, err)
+			return errors.Errorf("transfer %s: bundle: %w", id, err)
 		}
 		return nil
 	}()
@@ -230,11 +231,11 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	}
 	native, err := m.exportTransferConversation(ctx, rec, project, filepath.Join(dir, transferConversationName))
 	if err != nil {
-		return domain.SessionTransfer{}, fmt.Errorf("transfer %s: export conversation: %w", id, err)
+		return domain.SessionTransfer{}, errors.Errorf("transfer %s: export conversation: %w", id, err)
 	}
 	archive, withConversation, err := packTransfer(dir)
 	if err != nil {
-		return domain.SessionTransfer{}, fmt.Errorf("transfer %s: %w", id, err)
+		return domain.SessionTransfer{}, errors.Errorf("transfer %s: %w", id, err)
 	}
 	if native != nil && !withConversation {
 		m.logger.Warn("transfer: the conversation does not fit; the destination starts from the handoff note", "sessionID", id)
@@ -330,13 +331,13 @@ func (m *Manager) sweepTransfers() {
 func transferable(rec domain.SessionRecord, project domain.ProjectRecord) error {
 	switch {
 	case rec.IsTerminated:
-		return fmt.Errorf("%w: it has ended", ErrTransferUnsupported)
+		return errors.Errorf("%w: it has ended", ErrTransferUnsupported)
 	case rec.Kind != domain.KindWorker:
-		return fmt.Errorf("%w: only workers can move", ErrTransferUnsupported)
+		return errors.Errorf("%w: only workers can move", ErrTransferUnsupported)
 	case rec.ProjectID == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo:
-		return fmt.Errorf("%w: only single-repository projects can move", ErrTransferUnsupported)
+		return errors.Errorf("%w: only single-repository projects can move", ErrTransferUnsupported)
 	case rec.Metadata.Branch == "" || rec.Metadata.WorkspacePath == "":
-		return fmt.Errorf("%w: the session has no worktree branch", ErrTransferUnsupported)
+		return errors.Errorf("%w: the session has no worktree branch", ErrTransferUnsupported)
 	}
 	return nil
 }
@@ -439,11 +440,11 @@ func (m *Manager) TransferArchivePath(id domain.SessionID, transferID string) (s
 		return "", err
 	}
 	if _, ok, err := m.readTransferPayload(id, transferID); err != nil || !ok {
-		return "", fmt.Errorf("%w: no prepared transfer %s for session %s", ErrTransferArchive, transferID, id)
+		return "", errors.Errorf("%w: no prepared transfer %s for session %s", ErrTransferArchive, transferID, id)
 	}
 	path := filepath.Join(dir, transferArchiveName)
 	if _, err := os.Stat(path); err != nil {
-		return "", fmt.Errorf("%w: %w", ErrTransferArchive, err)
+		return "", errors.Errorf("%w: %w", ErrTransferArchive, err)
 	}
 	return path, nil
 }
@@ -467,7 +468,7 @@ func (m *Manager) StoreTransferArchive(transferID string, r io.Reader) error {
 		err = closeErr
 	}
 	if err == nil && n > MaxTransferArchiveBytes {
-		err = fmt.Errorf("%w: larger than %d bytes", ErrTransferArchive, MaxTransferArchiveBytes)
+		err = errors.Errorf("%w: larger than %d bytes", ErrTransferArchive, MaxTransferArchiveBytes)
 	}
 	if err != nil {
 		_ = os.Remove(tmp.Name())
@@ -486,13 +487,13 @@ func (m *Manager) openTransferArchive(transferID string, archive domain.SessionT
 	path := filepath.Join(dir, transferArchiveName)
 	size, sum, err := fileDigest(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w: the work and conversation were not uploaded", ErrTransferArchive)
+		return errors.Errorf("%w: the work and conversation were not uploaded", ErrTransferArchive)
 	}
 	if err != nil {
 		return err
 	}
 	if size != archive.Size || sum != archive.SHA256 {
-		return fmt.Errorf("%w: size or checksum does not match", ErrTransferArchive)
+		return errors.Errorf("%w: size or checksum does not match", ErrTransferArchive)
 	}
 	return unpackTransfer(path, dir)
 }
@@ -518,10 +519,10 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		}
 	}()
 	if !commitSHAPattern.MatchString(t.HeadSHA) {
-		return domain.SessionRecord{}, fmt.Errorf("%w: invalid head %q", ErrTransferUnsupported, t.HeadSHA)
+		return domain.SessionRecord{}, errors.Errorf("%w: invalid head %q", ErrTransferUnsupported, t.HeadSHA)
 	}
 	if ref, ok := strings.CutPrefix(t.PreservedRef, "refs/ao/preserved/"); t.PreservedRef != "" && (!ok || !transferIDPattern.MatchString(ref)) {
-		return domain.SessionRecord{}, fmt.Errorf("%w: invalid preserved ref %q", ErrTransferUnsupported, t.PreservedRef)
+		return domain.SessionRecord{}, errors.Errorf("%w: invalid preserved ref %q", ErrTransferUnsupported, t.PreservedRef)
 	}
 	existing, clientRequestID, err := m.receivedSession(ctx, t)
 	if err != nil {
@@ -537,16 +538,16 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		return domain.SessionRecord{}, err
 	}
 	if project.ID == "" {
-		return domain.SessionRecord{}, fmt.Errorf("%w: the project no longer exists on that computer", ErrTransferUnsupported)
+		return domain.SessionRecord{}, errors.Errorf("%w: the project no longer exists on that computer", ErrTransferUnsupported)
 	}
 	if project.Kind.WithDefault() != domain.ProjectKindSingleRepo {
-		return domain.SessionRecord{}, fmt.Errorf("%w: only single-repository projects can receive a session", ErrTransferUnsupported)
+		return domain.SessionRecord{}, errors.Errorf("%w: only single-repository projects can receive a session", ErrTransferUnsupported)
 	}
 	if key := domain.TransferRepoKey(project.RepoOriginURL); key == "" || key != t.RepoKey {
 		return domain.SessionRecord{}, ErrTransferRepoMismatch
 	}
 	if t.Archive == nil && (t.Bundle || t.Native != nil) {
-		return domain.SessionRecord{}, fmt.Errorf("%w: the transfer names no file", ErrTransferArchive)
+		return domain.SessionRecord{}, errors.Errorf("%w: the transfer names no file", ErrTransferArchive)
 	}
 	bundle, conversation := "", ""
 	if t.Archive != nil {
@@ -562,7 +563,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 	}
 	git, ok := m.workspace.(ports.WorkspaceTransfer)
 	if !ok {
-		return domain.SessionRecord{}, fmt.Errorf("%w: workspace adapter cannot transfer", ErrTransferUnsupported)
+		return domain.SessionRecord{}, errors.Errorf("%w: workspace adapter cannot transfer", ErrTransferUnsupported)
 	}
 	if err := git.FetchTransfer(ctx, project.Path, t.Branch, t.HeadSHA, bundle, t.PreservedRef); err != nil {
 		return domain.SessionRecord{}, err
@@ -604,7 +605,7 @@ func (m *Manager) ReceiveTransfer(ctx context.Context, projectID domain.ProjectI
 		// Nothing may run here once this fails: the source resumes the session.
 		started, _, lookupErr := m.receivedSession(context.WithoutCancel(ctx), t)
 		if lookupErr != nil {
-			return domain.SessionRecord{}, fmt.Errorf("%w: %w", lookupErr, err)
+			return domain.SessionRecord{}, errors.Errorf("%w: %w", lookupErr, err)
 		}
 		if started.ID == "" {
 			return domain.SessionRecord{}, err
@@ -623,7 +624,7 @@ func (m *Manager) receivedSession(ctx context.Context, t domain.SessionTransfer)
 	for attempt := 2; ; attempt++ {
 		rec, found, err := m.store.GetSessionByClientRequestID(ctx, requestID)
 		if err != nil {
-			return domain.SessionRecord{}, "", fmt.Errorf("%w: %w", ErrTransferUnconfirmed, err)
+			return domain.SessionRecord{}, "", errors.Errorf("%w: %w", ErrTransferUnconfirmed, err)
 		}
 		if !found {
 			return domain.SessionRecord{}, requestID, nil
@@ -634,7 +635,7 @@ func (m *Manager) receivedSession(ctx context.Context, t domain.SessionTransfer)
 		}
 		if !rec.IsTerminated {
 			if _, err := m.Kill(ctx, rec.ID); err != nil && !errors.Is(err, ErrTerminated) {
-				return domain.SessionRecord{}, "", fmt.Errorf("%w: %w", ErrTransferUnconfirmed, err)
+				return domain.SessionRecord{}, "", errors.Errorf("%w: %w", ErrTransferUnconfirmed, err)
 			}
 		}
 		m.releaseTransferBranch(ctx, rec)
@@ -717,7 +718,7 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 		return domain.SessionMovedTo{}, err
 	}
 	if dest.SessionID == "" {
-		return domain.SessionMovedTo{}, fmt.Errorf("%w: the destination session is missing", ErrTransferUnsupported)
+		return domain.SessionMovedTo{}, errors.Errorf("%w: the destination session is missing", ErrTransferUnsupported)
 	}
 	moved := domain.SessionMovedTo{TransferID: transferID, HostID: dest.HostID, Label: dest.Label, ProjectID: dest.ProjectID, SessionID: dest.SessionID}
 	if ok, err := store.FinishPendingTransfer(ctx, id, moved, m.clock()); err != nil {
@@ -731,7 +732,7 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 	}
 	if !rec.IsTerminated {
 		if _, err := m.Kill(ctx, id); err != nil && !errors.Is(err, ErrTerminated) {
-			return moved, fmt.Errorf("commit transfer %s: end session: %w", id, err)
+			return moved, errors.Errorf("commit transfer %s: end session: %w", id, err)
 		}
 		if orchestrator, ok, err := m.activeOrchestratorSessionID(ctx, rec.ProjectID); err == nil && ok && orchestrator != id {
 			note := fmt.Sprintf("Worker %s moved to %s and continues there as session %s. It cannot be messaged from here. Do not respawn its work.", id, moved.Label, moved.SessionID)
@@ -775,9 +776,9 @@ func (m *Manager) refuseMoved(ctx context.Context, id domain.SessionID) error {
 	case err != nil || !ok:
 		return err
 	case state.Pending():
-		return fmt.Errorf("%w: the move to %s is not finished; use Finish move or Keep it here on the session", ErrTransferPending, state.Label)
+		return errors.Errorf("%w: the move to %s is not finished; use Finish move or Keep it here on the session", ErrTransferPending, state.Label)
 	default:
-		return fmt.Errorf("%w: continues on %s as %s", ErrSessionMovedToHost, state.Label, state.SessionID)
+		return errors.Errorf("%w: continues on %s as %s", ErrSessionMovedToHost, state.Label, state.SessionID)
 	}
 }
 

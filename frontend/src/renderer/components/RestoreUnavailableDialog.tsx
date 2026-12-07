@@ -10,7 +10,6 @@ import { useUiStore } from "../stores/ui-store";
 import { hasConfiguredOrchestratorAgent, isOrchestratorSession } from "../types/workspace";
 import type { WorkspaceSession } from "../types/workspace";
 import { Button } from "./ui/button";
-import { CloseButton } from "./ui/close-button";
 import {
 	settingsDialogBodyClass,
 	settingsDialogContentClass,
@@ -76,7 +75,6 @@ export function RestoreUnavailableDialog({ open, session, hostId, onOpenChange, 
 				<Dialog.Content
 					className={`${settingsDialogContentClass} fixed left-1/2 top-1/2 w-dialog-md -translate-x-1/2 -translate-y-1/2 data-[state=open]:animate-modal-in`}
 				>
-					<CloseButton floating aria-label={t("common.close")} disabled={busy} onClick={() => onOpenChange(false)} />
 					<div className={settingsDialogHeaderClass}>
 						<Dialog.Title className="settings-dialog-title">{t("restoreUnavailable.title")}</Dialog.Title>
 						<Dialog.Description className="text-control text-settings-muted">

@@ -16,6 +16,7 @@ import { TooltipProvider } from "./ui/tooltip";
 import { appShortcutBus } from "../test/app-shortcut-bus";
 import { ProjectBoardActions } from "./ProjectBoardActions";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
+import { editorHandoffQueryKey } from "../hooks/useEditorHandoff";
 import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
 import { sessionInterfaceTransitionStatus } from "../test/interface-transition-fixtures";
 import { OrchestratorSpawnError } from "../lib/spawn-orchestrator";
@@ -270,12 +271,12 @@ describe("optimistic orchestrator topbar", () => {
 		expect(screen.getByRole("button", { name: "New task" })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Board" })).toBeDisabled();
 		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
-		// The editor and cue controls hold their place so nothing slides in when the session lands.
-		expect(screen.getByRole("button", { name: "Choose editor", hidden: true })).toBeDisabled();
-		expect(screen.getByRole("button", { name: "Run a cue" })).toBeDisabled();
+		// Open-in-editor lives in session menus and Cues are removed.
+		expect(screen.queryByRole("button", { name: "Choose editor", hidden: true })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
 	});
 
-	it("reserves no editor or cue slot on a remote host, where the session has neither", () => {
+	it("reserves no editor slot on a remote host, where the session has none", () => {
 		useWorkspaceQueryMock.mockReturnValue({ data: [], isError: false, isLoading: false, isSuccess: true });
 		render(
 			<QueryClientProvider client={new QueryClient()}>
@@ -283,7 +284,6 @@ describe("optimistic orchestrator topbar", () => {
 			</QueryClientProvider>,
 		);
 		expect(screen.queryByRole("button", { name: "Choose editor", hidden: true })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
 	});
 });
 
@@ -440,39 +440,6 @@ describe("SessionTopbarActions route", () => {
 });
 
 describe("SessionTopbarActions orchestrator actions", () => {
-	it.each([CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, "unknown"] as const)(
-		"hides the session cue runner for %s projects", (kind) => {
-			renderTopbarSessions([sessionWith()], "sess-1", undefined, kind as WorkspaceSummary["kind"]);
-			expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
-		},
-	);
-
-	it.each(["single_repo", "multi_repo", CLOUD_PROJECT_KIND, STANDALONE_PROJECT_KIND, "unknown"] as const)(
-		"hides the board cue runner for %s projects", (kind) => {
-			renderTopbarSessions([orchestrator], "", undefined, kind as WorkspaceSummary["kind"]);
-			expect(screen.queryByRole("button", { name: "Run a cue" })).not.toBeInTheDocument();
-		},
-	);
-
-	it.each(["worker", "orchestrator"] as const)("shows the play-icon cue runner for a %s session", (kind) => {
-		renderTopbar(sessionWith({ kind }));
-
-		const runner = screen.getByRole("button", { name: "Run a cue" });
-		expect(runner.querySelector(".icon-play")).not.toBeNull();
-		expect(runner).toBeEnabled();
-		expect(screen.getByTestId("workspace-topbar-actions")).toContainElement(runner);
-	});
-
-	it.each(["exited", "blocked"] as const)("disables the cue runner for %s workers", (state) => {
-		renderTopbar(sessionWith({ activity: { state, lastActivityAt: "2026-09-25T00:00:00Z" } }));
-		expect(screen.getByRole("button", { name: "Run a cue" })).toBeDisabled();
-	});
-
-	it("disables the cue runner for terminated workers", () => {
-		renderTopbar(sessionWith({ isTerminated: true }));
-		expect(screen.getByRole("button", { name: "Run a cue" })).toBeDisabled();
-	});
-
 	it.each([
 		["active", "Working"],
 		["waiting_input", "Input Needed"],
@@ -671,25 +638,100 @@ describe("SessionTopbarActions panel controls", () => {
 	});
 });
 
-describe("SessionTopbarActions open-in-editor control", () => {
-	it("shows the open-in-editor control for a local session", async () => {
-		renderTopbarSessions([worker], "sess-1");
+describe("SessionTopbarActions open-in-editor shortcut", () => {
+	async function waitForHandoffReady(queryClient: QueryClient, sessionId = "sess-1") {
+		await waitFor(() =>
+			expect(queryClient.getQueryState(editorHandoffQueryKey(sessionId))?.status).toBe("success"),
+		);
+		await act(async () => {});
+	}
 
-		expect(await screen.findByRole("button", { name: "Open in Cursor" })).toBeInTheDocument();
+	it("omits the open-in-editor button from the topbar while keeping ⌘O working for local sessions", async () => {
+		const openMock = vi.fn().mockResolvedValue({ id: "cursor", name: "Cursor", kind: "editor" });
+		const getStateMock = vi.fn().mockResolvedValue({
+			targets: [
+				{ id: "cursor", name: "Cursor", kind: "editor" },
+				{ id: "file-manager", name: "Finder", kind: "file_manager" },
+			],
+			preferredEditorId: "cursor",
+			workspaceAvailable: true,
+		});
+		window.ao!.editorHandoff.getState = getStateMock;
+		window.ao!.editorHandoff.open = openMock;
+
+		const view = renderTopbarSessions([worker], "sess-1");
+
+		await waitForHandoffReady(view.queryClient);
+		expect(getStateMock).toHaveBeenCalledWith("sess-1");
+		expect(screen.queryByRole("button", { name: "Open in Cursor" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Choose editor" })).not.toBeInTheDocument();
+
+		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
+		await waitFor(() => expect(openMock).toHaveBeenCalledWith({ sessionId: "sess-1" }));
 	});
 
-	it("hides the open-in-editor control for a cloud session instead of asking the local daemon for it", async () => {
-		// Cloud sessions have no local workspace: the local daemon has never
-		// heard of them, so this control's own "workspace" query would 404 with
-		// "Unknown session" and surface that raw local-daemon error in the
-		// topbar (see issue #4570). Hiding the control for kind === CLOUD_PROJECT_KIND
-		// avoids the query entirely.
+	it("falls back to Finder on ⌘O when no editor is installed", async () => {
+		const openMock = vi.fn().mockResolvedValue({ id: "file-manager", name: "Finder", kind: "file_manager" });
+		const getStateMock = vi.fn().mockResolvedValue({
+			targets: [{ id: "file-manager", name: "Finder", kind: "file_manager" }],
+			preferredEditorId: "cursor",
+			workspaceAvailable: true,
+		});
+		window.ao!.editorHandoff.getState = getStateMock;
+		window.ao!.editorHandoff.open = openMock;
+
+		const view = renderTopbarSessions([worker], "sess-1");
+		await waitForHandoffReady(view.queryClient);
+
+		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
+		await waitFor(() => expect(openMock).toHaveBeenCalledWith({ sessionId: "sess-1", targetId: "file-manager" }));
+	});
+
+	it("ignores ⌘O when the workspace is unavailable and surfaces launch errors via toast", async () => {
+		const openMock = vi.fn().mockRejectedValue(new Error("Could not open Cursor."));
+		const getStateMock = vi.fn().mockResolvedValue({
+			targets: [{ id: "cursor", name: "Cursor", kind: "editor" }],
+			preferredEditorId: "cursor",
+			workspaceAvailable: false,
+			unavailableReason: "Workspace removed",
+		});
+		window.ao!.editorHandoff.getState = getStateMock;
+		window.ao!.editorHandoff.open = openMock;
+
+		const view = renderTopbarSessions([worker], "sess-1");
+		await waitForHandoffReady(view.queryClient);
+
+		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
+		expect(openMock).not.toHaveBeenCalled();
+
+		view.unmount();
+		getStateMock.mockResolvedValue({
+			targets: [{ id: "cursor", name: "Cursor", kind: "editor" }],
+			preferredEditorId: "cursor",
+			workspaceAvailable: true,
+		});
+		const nextView = renderTopbarSessions([worker], "sess-1");
+		await waitForHandoffReady(nextView.queryClient);
+
+		act(() => appShortcutBus.emit({ id: "open-in-editor" }));
+		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "Open in Cursor",
+			body: "Could not open Cursor.",
+			tone: "error",
+		}));
+	});
+
+	it("skips local editor handoff lookup for a cloud session", async () => {
+		const getStateMock = vi.fn();
+		window.ao!.editorHandoff.getState = getStateMock;
+
 		renderTopbarSessions([worker], "sess-1", undefined, CLOUD_PROJECT_KIND);
 
 		await waitFor(() => {
 			expect(screen.queryByRole("button", { name: "Open in Cursor" })).not.toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: "Choose editor" })).not.toBeInTheDocument();
 		});
+		expect(getStateMock).not.toHaveBeenCalled();
 	});
 });
 
@@ -701,7 +743,7 @@ describe("SessionArchiveShortcut", () => {
 
 		const dialog = await screen.findByRole("dialog", { name: "Are you sure you want to archive this session?" });
 		expect(postMock).not.toHaveBeenCalled();
-		await userEvent.click(within(dialog).getByRole("button", { name: "No" }));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		expect(postMock).not.toHaveBeenCalled();
 
 		act(() => appShortcutBus.emit({ id: "archive-session" }));
@@ -718,7 +760,7 @@ describe("SessionArchiveShortcut", () => {
 		const confirmation = screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" });
 		expect(confirmation).toHaveClass("left-[50%]", "top-[50%]", "bg-overlay", "p-0");
 		expect(confirmation).toHaveTextContent("You can always restore it from the Archive section later.");
-		expect(within(confirmation).getByRole("button", { name: "No" })).toBeInTheDocument();
+		expect(within(confirmation).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
 		expect(within(confirmation).getByRole("button", { name: "Confirm, archive session" })).toHaveTextContent("Confirm");
 
 		await clickKillDialogConfirm();
@@ -749,9 +791,9 @@ describe("SessionArchiveShortcut", () => {
 			renderKill(withArtifacts(["report.md", "notes.md"]));
 
 			const dialog = await openDialog();
-			const box = within(dialog).getByRole("checkbox", { name: "Delete 2 artifacts" });
+			const box = within(dialog).getByRole("checkbox", { name: "Also delete 2 artifacts" });
 			expect(box).not.toBeChecked();
-			expect(dialog).toHaveTextContent("Delete 2 artifactsThis can't be undone, and a restored session starts without them.");
+			expect(dialog).toHaveTextContent("Also delete 2 artifactsCan't be undone.");
 			expect(dialog).not.toHaveTextContent("report.md");
 
 			await clickKillDialogConfirm();
@@ -764,8 +806,8 @@ describe("SessionArchiveShortcut", () => {
 			renderKill(withArtifacts(["report.md"]));
 
 			const dialog = await openDialog();
-			expect(dialog).toHaveTextContent("This can't be undone, and a restored session starts without it.");
-			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
+			expect(dialog).toHaveTextContent("Can't be undone.");
+			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
 			expect(within(dialog).getByRole("button", { name: "Confirm, archive session" })).toHaveClass("[--button-color:var(--color-danger-strong)]");
 			await clickKillDialogConfirm();
 
@@ -781,11 +823,11 @@ describe("SessionArchiveShortcut", () => {
 			renderKill(withArtifacts(["report.md"]));
 
 			let dialog = await openDialog();
-			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
-			await userEvent.click(within(dialog).getByRole("button", { name: "No" }));
+			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
+			await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
 			dialog = await openDialog();
-			expect(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" })).not.toBeChecked();
+			expect(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" })).not.toBeChecked();
 			expect(postMock).not.toHaveBeenCalled();
 		});
 
@@ -796,7 +838,7 @@ describe("SessionArchiveShortcut", () => {
 			renderKill(withArtifacts(["report.md"]));
 
 			const dialog = await openDialog();
-			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
+			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
 			await clickKillDialogConfirm();
 
 			await waitFor(() =>
@@ -816,7 +858,7 @@ describe("SessionArchiveShortcut", () => {
 			const { queryClient } = renderKill(withArtifacts(["report.md"]));
 
 			const dialog = await openDialog();
-			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
+			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
 			await clickKillDialogConfirm();
 
 			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
@@ -831,7 +873,7 @@ describe("SessionArchiveShortcut", () => {
 		renderKill();
 
 		openArchiveConfirm();
-		await userEvent.click(screen.getByRole("button", { name: "No" }));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(postMock).not.toHaveBeenCalled();
@@ -942,7 +984,7 @@ describe("SessionArchiveShortcut", () => {
 		view.rerenderTopbar();
 		openArchiveConfirm();
 		expect(screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" })).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "No" }));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
 		paramsMock.sessionId = "sess-1";
 		view.rerenderTopbar();

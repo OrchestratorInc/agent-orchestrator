@@ -235,6 +235,9 @@ func TestStartOMPOpensNativeProviderSetupWithoutInjectingInput(t *testing.T) {
 	wantInput := shellterm.OpenCommandTerminalInput{
 		Owner: "agentauth:omp",
 		Argv:  []string{"/test/bin/omp", "setup"},
+		// OMP's provider picker includes Antigravity CLI, whose sign-in would
+		// otherwise write the user's own agy login in the keychain.
+		Env:   map[string]string{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"},
 		Title: "Log in to OMP",
 	}
 	if !reflect.DeepEqual(opener.input, wantInput) {

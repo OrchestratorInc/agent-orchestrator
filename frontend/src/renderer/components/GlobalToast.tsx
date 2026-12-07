@@ -1,3 +1,4 @@
+import { useDocumentVisible } from "../lib/document-visibility";
 import { uiUsage, useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { useEffect, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, LoaderCircle } from "@/components/app-icons";
@@ -84,16 +85,19 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 	const dismissMs = toast.durationMs ?? (isError ? ERROR_TOAST_DISMISS_MS : TOAST_DISMISS_MS);
 	// Hovering or focusing a toast pauses its timer so it can be read and acted on.
 	const [paused, setPaused] = useState(false);
+	// A hidden window (minimized, covered, locked) holds the timer too, so a
+	// toast is still there to read when the app comes back.
+	const visible = useDocumentVisible();
 
 	useEffect(() => {
-		if (paused || dismissMs === 0) return;
+		if (paused || !visible || dismissMs === 0) return;
 		const exitTimer = window.setTimeout(() => setExiting(true), Math.max(0, dismissMs - 180));
 		const dismissTimer = window.setTimeout(() => dismissGlobalToast(toast.nonce), dismissMs);
 		return () => {
 			window.clearTimeout(exitTimer);
 			window.clearTimeout(dismissTimer);
 		};
-	}, [dismissGlobalToast, dismissMs, paused, toast.nonce]);
+	}, [dismissGlobalToast, dismissMs, paused, toast.nonce, visible]);
 
 	const runAction = () => {
 		toast.action?.run();
@@ -117,7 +121,7 @@ function GlobalToastItem({ toast }: { toast: Toast }) {
 				<div className="min-w-0 flex-1 py-0.5">
 					<p className="truncate font-medium text-(--color-text-import-title) group-focus-within:whitespace-normal group-hover:whitespace-normal">{toast.title}</p>
 					{toast.body ? (
-						<div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-150 group-focus-within:grid-rows-[1fr] group-hover:grid-rows-[1fr] motion-reduce:transition-none" data-toast-body="">
+						<div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-normal group-focus-within:grid-rows-[1fr] group-hover:grid-rows-[1fr] motion-reduce:transition-none" data-toast-body="">
 							<div className="min-h-0 overflow-hidden">
 								<p className="mt-1 wrap-break-word text-pretty text-[var(--color-text-import-muted)]">{toast.body}</p>
 							</div>

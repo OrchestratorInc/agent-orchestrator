@@ -28,13 +28,15 @@ import { sessionBranchPresentation } from "../lib/session-branch";
 import { BranchNamingLabel } from "./BranchNamingLabel";
 import { formatTimeCompact } from "../lib/format-time";
 import { prBrowserUrl, sessionPRDisplaySummaries } from "../lib/pr-display";
+import type { PRTabSection } from "../lib/pr-tabs";
 import { sessionPRMix } from "../lib/session-pr-mix";
 import { agentLabel } from "../lib/agent-options";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
-import { canonicalTrackerIssueId, sessionDeliverables } from "../types/workspace";
+import { sessionDeliverables, trackerIssueLink } from "../types/workspace";
 import { formatCPU, formatMemory, type SessionMemoryReading } from "../hooks/useSessionMemory";
 import type { ChipTone } from "@aoagents/product-ui";
 import { useSessionScmSummary } from "../hooks/useSessionScmSummary";
+import { useSessionIssueLink } from "../hooks/useSessionIssueLink";
 import {
 	clearTerminateSessionState,
 	useTerminateSessionState,
@@ -43,6 +45,7 @@ import { cn } from "../lib/utils";
 import { appI18n } from "../i18n";
 import { AgentAvatar } from "./AgentAvatar";
 import { ProductExternalLink } from "./ProductExternalLink";
+import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionContextMenuItems } from "./SessionContextMenuItems";
@@ -62,9 +65,11 @@ import { SessionOwnerTag } from "./SessionOwnerTag";
 import { MovedHereNote } from "./MovedHereNote";
 import { MovedToCloudNote } from "./MovedToCloudNote";
 import { useSessionContentExpired } from "../stores/content-expired-sessions-store";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 export function toBoardSessionPresentation(
 	session: WorkspaceSession,
+	issue = trackerIssueLink(session.issueId),
 ): BoardSessionPresentation {
 	const provisioningStatus =
 		session.provisionState === "provisioning"
@@ -105,7 +110,7 @@ export function toBoardSessionPresentation(
 		statusReadiness: session.statusReadiness,
 		statusPresentation: provisioningStatus ?? failedStartStatus ?? importStatus,
 		title: session.title,
-		trackerIssueId: canonicalTrackerIssueId(session.issueId),
+		trackerIssue: issue,
 		updatedAt: session.updatedAt,
 		lastUserMessageAt: session.lastUserMessageAt,
 	};
@@ -166,9 +171,17 @@ export function BoardSessionCardAdapter({
 }
 
 /** The board card for a session, rendered static for a sidebar hover preview. */
-export function SessionPreviewCardAdapter({ session }: { session: WorkspaceSession }) {
-	return <DesktopSessionCard interactive={false} session={session} still />;
+export function SessionPreviewCardAdapter({
+	onOpenPR,
+	session,
+}: {
+	/** Opens one of the session's PRs in the app's PR view instead of the browser. */
+	onOpenPR?: (url: string, section?: PRTabSection) => void;
+	session: WorkspaceSession;
+}) {
+	return <DesktopSessionCard interactive={false} onOpenPR={onOpenPR} session={session} still />;
 }
+
 
 export function ArchivedSessionCardAdapter({
 	compact = false,
@@ -270,6 +283,7 @@ function DesktopSessionCard({
 	onOpen,
 	onOpenArtifact,
 	onOpenArtifacts,
+	onOpenPR,
 	onShare,
 	onTerminate,
 	selected,
@@ -290,6 +304,8 @@ function DesktopSessionCard({
 	onOpen?: () => void;
 	onOpenArtifact?: (path: string) => void;
 	onOpenArtifacts?: () => void;
+	/** Opens a PR in the app's PR view; without it the card's PR links open in the browser. */
+	onOpenPR?: (url: string, section?: PRTabSection) => void;
 	onShare?: () => void;
 	onTerminate?: (choice: SessionArchiveChoice) => void;
 	selected?: boolean;
@@ -300,6 +316,7 @@ function DesktopSessionCard({
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
+	const issue = useSessionIssueLink(session);
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [renameOpen, setRenameOpen] = useState(false);
 	const menuPrefetchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -309,6 +326,13 @@ function DesktopSessionCard({
 		useSessionScmSummary(session.id, live, session.cloud?.orgId, session.cloud?.orgId ? session.autoInjectCI === true : false, session.hostId).data?.prs,
 	);
 	const termination = useTerminateSessionState(session.id, session.hostId, live);
+	// The card links PRs by their browser URL; the PR view keys them by the session's PR URL.
+	const openPRFor = onOpenPR
+		? (href: string) => {
+			const pr = summaries.find((candidate) => prBrowserUrl(candidate) === href);
+			return pr ? (section?: PRTabSection) => onOpenPR(pr.url, section) : undefined;
+		}
+		: null;
 	// Archiving is the owner workspace's; a guest's archive would always be refused.
 	const showTerminate = interactive && session.isTerminated !== true && !session.cloud?.shared && onTerminate;
 	const keepTerminateVisible = session.status === "merged";
@@ -392,7 +416,7 @@ function DesktopSessionCard({
 	) : null;
 	const people = participants && participants.length > 0 ? participants : undefined;
 
-	const card = (
+	const sessionCard = (
 		<SessionCardView
 			action={action}
 			artifacts={
@@ -405,7 +429,7 @@ function DesktopSessionCard({
 			branchIcon={<GitBranch aria-hidden="true" className="size-icon-2xs shrink-0" />}
 			compact={compact}
 			error={termination.error ?? undefined}
-			externalLink={ProductExternalLink}
+			externalLink={openPRFor ? SessionCardLink : ProductExternalLink}
 			footer={
 				<>
 					{footer}
@@ -415,6 +439,7 @@ function DesktopSessionCard({
 			labels={{
 				formatTime: formatTimeCompact,
 				intakeIssue: (id) => t("shell.intakeIssue", { id }),
+				issue: (id) => t("shell.issueLink", { id }),
 				pr: hidePullRequestProgress ? { ...pullRequestLabels(t), progress: undefined } : pullRequestLabels(t),
 				updatedAt: (timestamp: string) =>
 					t("shell.lastMessageAt", { time: formatTimeCompact(timestamp) }),
@@ -447,14 +472,15 @@ function DesktopSessionCard({
 			tag={session.cloud?.requestedBy ? <SessionOwnerTag session={session} /> : undefined}
 			session={
 				hideTerminatedStatus
-					? hideTerminatedCardStatus(toBoardSessionPresentation(session))
-					: withSharedWorkStatus(toBoardSessionPresentation(session), participants, me, t)
+					? hideTerminatedCardStatus(toBoardSessionPresentation(session, issue))
+					: withSharedWorkStatus(toBoardSessionPresentation(session, issue), participants, me, t)
 			}
 			selected={selected}
 			still={still}
 			translate={translate}
 		/>
 	);
+	const card = openPRFor ? <CardPRLinkContext.Provider value={openPRFor}>{sessionCard}</CardPRLinkContext.Provider> : sessionCard;
 	if (!interactive) return card;
 	return (
 		<>
@@ -550,8 +576,8 @@ function SessionRenameDialog({
 	);
 }
 
-const BOARD_ARTIFACT_LIMIT = 2;
-const BOARD_ARTIFACT_EXPANDED_LIMIT = 10;
+export const BOARD_ARTIFACT_LIMIT = 2;
+export const BOARD_ARTIFACT_EXPANDED_LIMIT = 10;
 const BOARD_ARTIFACT_HOVER_DELAY = 300;
 
 /** The session's most recently updated artifacts, newest first. */
@@ -609,7 +635,7 @@ function BoardArtifactLinks({
 							initial={{ height: 0, opacity: 0 }}
 							animate={{ height: "auto", opacity: 1 }}
 							exit={{ height: 0, opacity: 0 }}
-							transition={{ duration: reduceMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+							transition={{ duration: reduceMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 							className="flex min-w-0 flex-col overflow-hidden"
 						>
 							<HoverCard
@@ -623,6 +649,7 @@ function BoardArtifactLinks({
 								<HoverCardTrigger asChild>
 									<Pressable
 										aria-label={t("shell.openArtifactNamed", { name: artifact.name })}
+										data-telemetry-id="board.artifact_link"
 										className="flex min-w-0 max-w-full items-center gap-1.5 self-start rounded-sm py-0.5 text-foreground hover:underline"
 										onFocus={() => {
 											cancelPendingPreview();
@@ -647,7 +674,7 @@ function BoardArtifactLinks({
 										type="button"
 									>
 										<File aria-hidden="true" className="size-icon-2xs shrink-0 text-muted-foreground" />
-										<span className="truncate leading-none">{artifact.name}</span>
+										<span className="-my-[0.15em] truncate py-[0.15em] leading-none">{artifact.name}</span>
 									</Pressable>
 								</HoverCardTrigger>
 								<ArtifactPreviewCard artifact={artifact} session={session} />
@@ -659,6 +686,7 @@ function BoardArtifactLinks({
 			{artifacts.length > BOARD_ARTIFACT_LIMIT ? (
 				<div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
 					<Pressable
+						data-telemetry-id="board.artifact_list_toggle"
 						aria-controls={listId}
 						aria-expanded={expanded}
 						className="self-start rounded-sm py-0.5 text-muted-foreground hover:text-foreground hover:underline"
@@ -675,6 +703,7 @@ function BoardArtifactLinks({
 					</Pressable>
 					{expanded && artifacts.length > BOARD_ARTIFACT_EXPANDED_LIMIT && onOpenInspector ? (
 						<Pressable
+							data-telemetry-id="board.open_artifacts"
 							className="rounded-sm py-0.5 text-muted-foreground hover:text-foreground hover:underline"
 							onClick={(event) => {
 								event.stopPropagation();

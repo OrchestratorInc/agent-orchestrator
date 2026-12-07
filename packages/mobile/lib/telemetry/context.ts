@@ -5,6 +5,7 @@
 // app version.
 
 export type TelemetryContextInput = {
+	officialBuild?: boolean;
 	// react-native Platform.OS: "ios" | "android" | "web" | others.
 	platformOS: string;
 	// expo-device Device.isDevice: false on a simulator/emulator.
@@ -14,9 +15,12 @@ export type TelemetryContextInput = {
 	appVersion: string;
 	/** expo-updates' running update. Absent where updates are off (dev). */
 	update?: { id: string | null; embedded: boolean; channel: string | null };
+	/** expo-device Device.totalMemory in bytes; null where it is unknown. */
+	totalMemoryBytes?: number | null;
 };
 
 export type TelemetryContext = {
+	official_build?: true;
 	// The bifurcation the ask named: native app vs the mobile-web build.
 	client: "mobile" | "mobile-web";
 	platform: "ios" | "android" | "web" | "other";
@@ -30,8 +34,17 @@ export type TelemetryContext = {
 	 */
 	update_id?: string;
 	update_channel?: "production" | "preview" | "development" | "other";
+	/**
+	 * The phone's RAM as the size it was sold with (see memoryClassOf): a coarse
+	 * device class, so performance can be split by how capable the phone is.
+	 */
+	device_memory_gb?: MemoryClass;
 	telemetry_schema_version: number;
 };
+
+/** Nominal RAM sizes phones ship with, in GB. Anything above the last reports as the last. */
+export const MEMORY_CLASSES = [2, 3, 4, 6, 8, 12, 16, 24] as const;
+export type MemoryClass = (typeof MEMORY_CLASSES)[number];
 
 // Bump when the shape of any event payload changes in a way a query relies on.
 // 3 marks the mobile.app.* names; 2 used ao.v2.mobile_app.*.
@@ -52,10 +65,25 @@ export function updateIdOf(update: TelemetryContextInput["update"]): string | un
 	return UPDATE_ID.test(update.id) ? update.id.toLowerCase() : undefined;
 }
 
+const GIB = 1024 ** 3;
+
+/**
+ * The RAM a phone reports, as the size it was sold with. The OS reports a little
+ * less than that (memory kept for the kernel and devices), so the smallest
+ * nominal size at or above the reported amount is the one it shipped with.
+ * Undefined when nothing usable was reported.
+ */
+export function memoryClassOf(bytes: number | null | undefined): MemoryClass | undefined {
+	if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return undefined;
+	const gib = bytes / GIB;
+	return MEMORY_CLASSES.find((size) => gib <= size) ?? MEMORY_CLASSES[MEMORY_CLASSES.length - 1];
+}
+
 export function buildMobileContext(input: TelemetryContextInput): TelemetryContext {
 	const version = input.appVersion.trim() || "unknown";
 	const updateId = updateIdOf(input.update);
 	const channel = input.update?.channel;
+	const memory = memoryClassOf(input.totalMemoryBytes);
 	return {
 		// The web build target (app.json defines one) reports as mobile-web so it
 		// never inflates native install counts.
@@ -63,8 +91,10 @@ export function buildMobileContext(input: TelemetryContextInput): TelemetryConte
 		platform: platformOf(input.platformOS),
 		build_mode: input.dev ? "dev" : input.isPhysicalDevice ? "device" : "simulator",
 		app_version: version,
+		...(input.officialBuild ? { official_build: true as const } : {}),
 		...(updateId ? { update_id: updateId } : {}),
 		...(input.update ? { update_channel: channel && CHANNELS.has(channel) ? channel as "production" | "preview" | "development" : "other" } : {}),
+		...(memory ? { device_memory_gb: memory } : {}),
 		telemetry_schema_version: MOBILE_TELEMETRY_SCHEMA_VERSION,
 	};
 }

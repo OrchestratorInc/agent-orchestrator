@@ -135,6 +135,12 @@ describe("usageLimitSentence", () => {
 		expect(usageLimitSentence(raw)).toBe("You’ve hit your weekly limit · resets Nov 14, 5am (Asia/Calcutta)");
 	});
 
+	it("reads a quota refusal an agent gave only as the error's details", () => {
+		const raw = 'ACP prompt: {"code":-32603,"message":"Internal error","data":{"details":"You\'ve hit your 5-hour limit · resets 11am (UTC)"}}: stderr';
+		expect(usageLimitSentence(raw)).toBe("You've hit your 5-hour limit · resets 11am (UTC)");
+		expect(usageLimitSentence('ACP prompt: {"code":-32603,"message":"Internal error","data":{"details":"model not found"}}: ')).toBeUndefined();
+	});
+
 	it("matches a refusal that already arrives clean", () => {
 		expect(usageLimitSentence("Usage limit reached for this account")).toBe("Usage limit reached for this account");
 	});

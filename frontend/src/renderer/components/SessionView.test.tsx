@@ -1,8 +1,10 @@
-import { StrictMode, useEffect, type ReactNode } from "react";
+import type { CloudErrorCopy } from "../lib/cloud-error-copy";
+import { StrictMode, useEffect, useState, type ReactNode } from "react";
+import type { ChatFileReference, FileAnnotationResolution } from "../../shared/chat-file-reference";
 import { noPRDetails } from "../lib/pr-display";
 import { queryShown } from "../lib/dom-selectors";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { sessionUiKey } from "../lib/hosts";
+import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { createPortal } from "react-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -30,6 +32,7 @@ import { CloudCpError } from "../lib/cloud-cp/errors";
 import { useFileAttachments, type FileAttachment } from "../hooks/useFileAttachments";
 import { forgetSharedSessions, rememberSharedSessions } from "../lib/shared-session-memory";
 import { useMainViewVisible } from "../lib/main-view-visibility";
+import { unsavedFileQuitGuard } from "../lib/unsaved-file-guard";
 
 const navigateMock = vi.hoisted(() => vi.fn());
 const annotationOpen = vi.hoisted(() => ({ current: undefined as import("../../shared/chat-file-reference").OpenFileAnnotation | undefined }));
@@ -77,6 +80,7 @@ const interfaceTransitionState = vi.hoisted(() => ({
 // exercise the daemon's Chat harness list set it explicitly.
 const settingsState = vi.hoisted(() => ({
 	chatHarnesses: undefined as string[] | undefined,
+	computerUse: undefined as boolean | undefined,
 }));
 const reviewGetMock = vi.hoisted(() => vi.fn());
 const chatViewPostMock = vi.hoisted(() => vi.fn());
@@ -84,6 +88,10 @@ const inspectorVisibilityRenders = vi.hoisted(() => [] as boolean[]);
 const chatSurfaceRenders = vi.hoisted(() => [] as string[]);
 const artifactFeedbackConsumes = vi.hoisted(() => [] as number[]);
 const chatSurfaceTransitionRenders = vi.hoisted(() => [] as boolean[]);
+const cloudChip = vi.hoisted(() => ({
+	reference: undefined as unknown as ChatFileReference,
+	resolution: { state: "unchanged" } as FileAnnotationResolution,
+}));
 const chatSurfaceWorkState = vi.hoisted(() => ({
 	controllerBusy: false,
 	hasRunningTurn: false,
@@ -107,7 +115,9 @@ async function chooseSessionAction(name: string) {
 	const user = userEvent.setup();
 	await user.click(await screen.findByRole("button", { name }));
 }
+type BlockerLocations = { current: { pathname: string }; next: { pathname: string } };
 const routeBlockerState = vi.hoisted(() => ({
+	/** The unsafe chat draft blocker. */
 	options: undefined as
 		| {
 				disabled: boolean;
@@ -115,12 +125,21 @@ const routeBlockerState = vi.hoisted(() => ({
 				shouldBlockFn: () => boolean | Promise<boolean>;
 			}
 		| undefined,
+	/** The edited Cloud files blocker, told apart by its unload check being read late. */
+	files: undefined as
+		| {
+				disabled: boolean;
+				enableBeforeUnload: () => boolean;
+				shouldBlockFn: (locations: BlockerLocations) => boolean | Promise<boolean>;
+			}
+		| undefined,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigateMock,
-	useBlocker: (options: NonNullable<typeof routeBlockerState.options>) => {
-		routeBlockerState.options = options;
+	useBlocker: (options: { disabled: boolean; enableBeforeUnload: boolean | (() => boolean); shouldBlockFn: (locations: BlockerLocations) => boolean | Promise<boolean> }) => {
+		if (typeof options.enableBeforeUnload === "function") routeBlockerState.files = options as NonNullable<typeof routeBlockerState.files>;
+		else routeBlockerState.options = options as NonNullable<typeof routeBlockerState.options>;
 	},
 }));
 
@@ -130,6 +149,34 @@ vi.mock("../lib/platform", () => ({
 	hidesShellTopbar: () => true,
 	isMacPlatform: () => false,
 	isLinuxPlatform: () => false,
+}));
+// Each test sets the session's computer-use steps; undefined is a timeline not yet read.
+const computerUseTimelineState = vi.hoisted(() => ({
+	steps: undefined as { id: string; at: string }[] | undefined,
+	sessionId: undefined as string | undefined,
+	live: undefined as boolean | undefined,
+}));
+// A step made before the test's session came on screen, and one made after.
+const stepBefore = (id: string) => ({ id, at: "2020-01-01T00:00:00Z" });
+const stepNow = (id: string) => ({ id, at: new Date(Date.now() + 1_000).toISOString() });
+const computerUseElsewhereState = vi.hoisted(() => ({ runsElsewhere: false }));
+vi.mock("../hooks/useComputerUseRunsElsewhere", () => ({
+	useComputerUseRunsElsewhere: (enabled: boolean) => enabled && computerUseElsewhereState.runsElsewhere,
+}));
+vi.mock("../hooks/useComputerUseTimeline", async (importOriginal) => ({
+	localComputerUseSessionId: (await importOriginal<typeof import("../hooks/useComputerUseTimeline")>()).localComputerUseSessionId,
+	pollsComputerUseTimeline: (await importOriginal<typeof import("../hooks/useComputerUseTimeline")>()).pollsComputerUseTimeline,
+	useComputerUseTimeline: (sessionId: string | undefined, options: { live: boolean }) => {
+		computerUseTimelineState.sessionId = sessionId;
+		computerUseTimelineState.live = options.live;
+		return {
+		data: computerUseTimelineState.steps,
+		isSuccess: computerUseTimelineState.steps !== undefined,
+		isFetchedAfterMount: computerUseTimelineState.steps !== undefined,
+		isPending: computerUseTimelineState.steps === undefined,
+		};
+	},
+	computerUseScreenshotUrl: (sessionId: string, name: string) => `http://127.0.0.1:3001/${sessionId}/${name}`,
 }));
 vi.mock("../hooks/useWindowFullScreen", () => ({
 	useWindowFullScreen: () => nativeFullScreenMock(),
@@ -317,7 +364,10 @@ vi.mock("./NotificationCenter", () => ({
 }));
 vi.mock("../hooks/useSettings", () => ({
 	useSettings: () => ({
-		settings: settingsState.chatHarnesses ? { chatHarnesses: settingsState.chatHarnesses } : undefined,
+		settings:
+			settingsState.chatHarnesses || settingsState.computerUse !== undefined
+				? { chatHarnesses: settingsState.chatHarnesses, computerUse: settingsState.computerUse }
+				: undefined,
 		isLoading: false,
 		error: undefined,
 	}),
@@ -481,12 +531,13 @@ vi.mock("./chat/SessionChatSurface", async () => {
 
 vi.mock("./chat/CloudSessionChatSurface", async (importOriginal) => ({
 	...await importOriginal<typeof import("./chat/CloudSessionChatSurface")>(),
-	CloudSessionChatSurface: ({ headerActions, sessionTabAction, controllerTransitioning, newWorkDisabled, onConversationWorkChange, reviewerTerminal, reviewerTarget, onOpenReviewerTerminal, onSelectChat, shellTarget }: { sessionTabAction?: ReactNode; controllerTransitioning?: boolean; newWorkDisabled?: boolean; onConversationWorkChange?: (state: typeof chatSurfaceWorkState) => void; reviewerTerminal?: { handleId: string; harness: string }; reviewerTarget?: { handleId: string; harness: string }; onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void; onSelectChat?: () => void; shellTarget?: { handleId: string }; headerActions?: ReactNode }) => (
+	CloudSessionChatSurface: ({ headerActions, sessionTabAction, controllerTransitioning, newWorkDisabled, onConversationWorkChange, onOpenFileAnnotation, reviewerTerminal, reviewerTarget, onOpenReviewerTerminal, onSelectChat, shellTarget }: { onOpenFileAnnotation?: (reference: ChatFileReference, resolution: FileAnnotationResolution) => void; sessionTabAction?: ReactNode; controllerTransitioning?: boolean; newWorkDisabled?: boolean; onConversationWorkChange?: (state: typeof chatSurfaceWorkState) => void; reviewerTerminal?: { handleId: string; harness: string }; reviewerTarget?: { handleId: string; harness: string }; onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void; onSelectChat?: () => void; shellTarget?: { handleId: string }; headerActions?: ReactNode }) => (
 		<div data-testid="cloud-chat-surface" data-transitioning={controllerTransitioning ? "true" : "false"} data-new-work-disabled={newWorkDisabled ? "true" : "false"}>
 			<div data-testid="cloud-chat-header-actions">{headerActions}</div>
 			{sessionTabAction}
 			<button type="button" onClick={() => onConversationWorkChange?.({ ...chatSurfaceWorkState })}>report cloud chat work</button>
 			<button type="button" onClick={() => onSelectChat?.()}>cloud chat tab</button>
+			<button type="button" onClick={() => onOpenFileAnnotation?.(cloudChip.reference, cloudChip.resolution)}>open cloud chip</button>
 			{reviewerTerminal ? <button type="button" onClick={() => onOpenReviewerTerminal?.(reviewerTerminal)}>cloud reviewer tab</button> : null}
 			<span data-testid="cloud-chat-target">{reviewerTarget ? `reviewer:${reviewerTarget.handleId}:${reviewerTarget.harness}` : shellTarget ? `shell:${shellTarget.handleId}` : "chat"}</span>
 		</div>
@@ -674,7 +725,7 @@ vi.mock("./SessionFileExplorer", () => ({
 	},
 }));
 vi.mock("./SessionFileWorkspace", () => ({
-	SessionFileWorkspace: ({ active, annotation, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, split }: {
+	SessionFileWorkspace: ({ active, annotation, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, source, split }: {
 		annotation: {
 			begin: (target: { path: string; scope: string; side: string; surface: string }) => void;
 			draftFor: (target: { path: string }) => string;
@@ -690,10 +741,11 @@ vi.mock("./SessionFileWorkspace", () => ({
 		path: string;
 		previousPath?: string;
 		scope?: string;
+		source?: { kind: string };
 		split: boolean;
 	}) => {
 		return (
-			<div data-active={String(active)} data-main-view-visible={String(useMainViewVisible())} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-split={String(split)} data-testid="session-file-workspace">
+			<div data-active={String(active)} data-main-view-visible={String(useMainViewVisible())} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-source={source?.kind ?? ""} data-split={String(split)} data-testid="session-file-workspace">
 				{path}
 				{initialLine != null ? <button onClick={() => onInitialLineConsumed?.(path, initialRequestKey ?? 0)} type="button">consume initial line</button> : null}
 				<button onClick={() => annotation.begin({ path, scope: scope ?? "combined", side: "file", surface: "focused" })} type="button">header feedback</button>
@@ -702,12 +754,32 @@ vi.mock("./SessionFileWorkspace", () => ({
 		);
 	},
 }));
+const cloudFileSave = vi.hoisted(() => vi.fn(async (_path?: string): Promise<true | CloudErrorCopy> => true));
+const snapshotFileSave = vi.hoisted(() => vi.fn(async (): Promise<true | CloudErrorCopy> => ({ summary: "Read-only snapshot", retryable: false })));
 vi.mock("./CloudWorkspaceDiff", () => ({
-	CloudFileContentPane: ({ path }: { path: string }) => <div data-testid="cloud-file-workspace">{path}</div>,
-	CloudWorkspaceDiff: ({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string) => void; onToggleMaximized?: (next: boolean) => void }) => (
+	CloudFileContentPane: ({ annotationRange, commitSha, fileKey, initialMode, path, scope, source, onDirtyChange, onSaveReady }: { fileKey?: string; annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] }; onDirtyChange?: (path: string, dirty: boolean) => void; onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void }) => {
+		const tabKey = fileKey ?? path;
+		const [dirty, setDirty] = useState(false);
+		const save = source?.kind === "snapshot" ? snapshotFileSave : cloudFileSave;
+		useEffect(() => {
+			// Like the real pane: a successful save leaves the file clean.
+			const saveFile = async () => {
+				const saved = await save(tabKey);
+				if (saved === true) setDirty(false);
+				return saved;
+			};
+			onSaveReady?.(tabKey, saveFile);
+			return () => onSaveReady?.(tabKey, null);
+		}, [onSaveReady, tabKey, save]);
+		useEffect(() => { onDirtyChange?.(tabKey, dirty); }, [onDirtyChange, tabKey, dirty]);
+		useEffect(() => () => onDirtyChange?.(tabKey, false), [onDirtyChange, tabKey]);
+		return <><div data-commit={commitSha ?? ""} data-mode={initialMode} data-range={annotationRange ? `${annotationRange.line}-${annotationRange.endLine}:${annotationRange.lines.map((row) => row.newNo).join(",")}` : ""} data-scope={scope ?? ""} data-source={source ? `${source.kind}:${source.view?.prNumber ?? ""}:${source.commitShas?.join(",") ?? ""}` : ""} data-testid="cloud-file-workspace">{path}</div><button onClick={() => setDirty(true)} type="button">edit cloud file</button></>;
+	},
+	CloudWorkspaceDiff: ({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string, options?: import("./FileContentPane").FileOpenOptions) => void; onToggleMaximized?: (next: boolean) => void }) => (
 		<>
 			<button onClick={() => onOpenFile?.("src/cloud.ts")} type="button">open cloud file</button>
 			<button onClick={() => onOpenFile?.("src/other.ts")} type="button">open other cloud file</button>
+			<button onClick={() => onOpenFile?.("src/cloud.ts", { mode: "file", source: { kind: "snapshot", view: { branch: "feature", expectedTipSha: "a".repeat(40) }, label: "feature" } })} type="button">open cloud snapshot</button>
 			{onToggleMaximized ? <button onClick={() => onToggleMaximized(!isMaximized)} type="button">{isMaximized ? "cloud files center" : "cloud files rail"}</button> : null}
 		</>
 	),
@@ -782,11 +854,15 @@ vi.mock("./DeviceRevealWatcher", () => ({
 		return null;
 	},
 }));
-vi.mock("./SessionInspector", () => ({
+vi.mock("./SessionInspector", async () => {
+	const { createContext, useContext } = await import("react");
+	const InspectorPanelVisibleContext = createContext(true);
+	return {
+	InspectorPanelVisibleContext,
 	SessionInspector: ({
 		artifactRequest,
 		filesView,
-		isInspectorVisible = true,
+		isInspectorVisible: isInspectorVisibleProp,
 		onArtifactRequestConsumed,
 		onOpenArtifact,
 		onOpenFiles,
@@ -810,6 +886,8 @@ vi.mock("./SessionInspector", () => ({
 		onWorkerMessageSent?: () => void;
 		view?: string;
 	}) => {
+		const panelVisible = useContext(InspectorPanelVisibleContext);
+		const isInspectorVisible = isInspectorVisibleProp ?? panelVisible;
 		inspectorVisibilityRenders.push(isInspectorVisible);
 		return (
 			<div>
@@ -856,7 +934,8 @@ vi.mock("./SessionInspector", () => ({
 			</div>
 		);
 	},
-}));
+	};
+});
 vi.mock("../lib/shell-context", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/shell-context")>(),
 	useShell: () => ({ daemonStatus: { state: "ready" } }),
@@ -1051,6 +1130,7 @@ describe("SessionView", () => {
 			setChatDraftBoundary(sessionId, "inline-edit", undefined);
 		}
 		routeBlockerState.options = undefined;
+		routeBlockerState.files = undefined;
 		inspectorVisibilityRenders.length = 0;
 		chatSurfaceRenders.length = 0;
 		artifactFeedbackConsumes.length = 0;
@@ -1080,6 +1160,7 @@ describe("SessionView", () => {
 			activeShellTerminalHandleId: null,
 			developerMode: false,
 			prView: false,
+			modularSidebar: false,
 			workspaceFileOpenRequest: null,
 			// Opening a session leaves the inspector closed (covered by the
 			// "keeps the inspector closed" test); most tests here exercise the
@@ -1090,6 +1171,7 @@ describe("SessionView", () => {
 				"sess-cross-project": { isOpen: true, view: "summary" },
 			},
 			isSidebarOpen: true,
+			isQuickDetailsOpen: true,
 			visibleTerminalKindBySession: {},
 		});
 		useTerminalResetStore.setState({ baselineEpoch: {}, nonces: {}, reconnecting: {} });
@@ -1174,18 +1256,23 @@ describe("SessionView", () => {
 		});
 	});
 
-	it("shows no PR tab while the PR view is off, even one opened before", () => {
+	it("shows a PR tab opened before in the classic layout, and hides it in the modular sidebar's without the PR view", () => {
 		const url = "https://github.com/acme/app/pull/7";
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		worker.prs = [{ number: 7, state: "open", url, title: "Seven" } as unknown as WorkspaceSession["prs"][number]];
 		try {
 			openPRTab("sess-1", url);
 			render(<SessionView sessionId="sess-1" />);
+			// Developer Mode off: the classic layout opens PRs beside the chat.
+			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
+
+			// The modular sidebar keeps PRs in its own tab instead.
+			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true, prView: false }));
 			expect(screen.queryByTestId("pr-tab-pane")).not.toBeInTheDocument();
 			expect(screen.queryByRole("tab", { name: /^#7 Seven/ })).not.toBeInTheDocument();
 
 			// Turning the PR view on brings the tab back where it was.
-			act(() => useUiStore.setState({ developerMode: true, prView: true }));
+			act(() => useUiStore.setState({ prView: true }));
 			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
 		} finally {
 			resetPRTabs();
@@ -1535,6 +1622,38 @@ describe("SessionView", () => {
 		workspaceQueryState.data = workspaces;
 		render(<SessionView projectId="proj-1" sessionId="sess-orch" />);
 		expect(screen.queryByTestId("shared-project-control")).toBeNull();
+	});
+
+	it("opens a sent Cloud chat chip's file at its resolved lines, reading a PR's chip from that PR", () => {
+		const cloudSession: WorkspaceSession = { ...workerSession("sess-1"), workspaceId: "cloud-project", workspaceName: "Cloud project", mode: "chat", cloud: { orgId: "cloud-org" } };
+		workspaceQueryState.data = [...workspaces, { id: "cloud-project", name: "Cloud project", kind: "cloud", path: "", sessions: [cloudSession] }];
+		const sha = "c".repeat(40);
+		const base = { referenceFormat: "numbered-v1" as const, id: "r1", order: 1, sessionId: "sess-1", path: "src/a.ts", side: "new" as const, line: 2, endLine: 3, truncated: false, lines: [{ kind: "add" as const, side: "new" as const, oldNo: null, newNo: 2, text: "a" }, { kind: "add" as const, side: "new" as const, oldNo: null, newNo: 3, text: "b" }] };
+		cloudChip.reference = { ...base, scope: "staged", source: { kind: "workspace" } } as ChatFileReference;
+		cloudChip.resolution = { state: "moved", path: "src/b.ts", line: 4, endLine: 5, newLineOffset: 2 };
+		render(<SessionView cloudOrgId="cloud-org" projectId="cloud-project" sessionId="sess-1" />);
+
+		fireEvent.click(screen.getByRole("button", { name: "open cloud chip" }));
+		const moved = screen.getByTestId("cloud-file-workspace");
+		expect(moved).toHaveTextContent("src/b.ts");
+		expect(moved).toHaveAttribute("data-mode", "diff");
+		expect(moved).toHaveAttribute("data-scope", "staged");
+		expect(moved).toHaveAttribute("data-range", "4-5:4,5");
+		expect(moved).toHaveAttribute("data-source", "");
+
+		cloudChip.reference = { ...base, id: "r2", path: "src/pr.ts", scope: "committed", commitSha: sha, source: { kind: "pull_request", number: 42, url: "https://github.com/acme/app/pull/42", snapshot: "t" } } as ChatFileReference;
+		cloudChip.resolution = { state: "unchanged" };
+		fireEvent.click(screen.getByRole("button", { name: "open cloud chip" }));
+		const pr = screen.getAllByTestId("cloud-file-workspace").find((view) => view.textContent === "src/pr.ts");
+		expect(pr).toHaveAttribute("data-source", `snapshot:42:${sha}`);
+		expect(pr).toHaveAttribute("data-commit", "");
+		expect(pr).toHaveAttribute("data-range", "2-3:2,3");
+
+		// An unavailable reference has nothing to open.
+		cloudChip.reference = { ...base, id: "r3", path: "src/gone.ts", source: { kind: "workspace" } } as ChatFileReference;
+		cloudChip.resolution = { state: "unavailable" };
+		fireEvent.click(screen.getByRole("button", { name: "open cloud chip" }));
+		expect(screen.getAllByTestId("cloud-file-workspace").some((view) => view.textContent === "src/gone.ts")).toBe(false);
 	});
 
 	it("uses the project route to distinguish local and Cloud sessions with the same ID", () => {
@@ -2735,6 +2854,30 @@ describe("SessionView", () => {
 		expect(document.querySelector("[data-cloud-lifecycle-stage=paused]")).not.toBeInTheDocument();
 	});
 
+	it("badges a waking Freestyle Chat session that is waiting on its sandbox provider", () => {
+		const session = workerSession("sess-2");
+		session.mode = "chat";
+		session.runtimeConnected = false;
+		session.cloud = {
+			orgId: "cloud-org",
+			sandboxProvider: "freestyle",
+			desiredState: "running",
+			observedState: "stopped",
+			runtimeState: "stopped",
+			startupError: { code: "provider_unavailable", message: "Waiting on the sandbox provider.", at: "2026-11-28T13:00:00Z" },
+		};
+
+		const view = render(<SessionView sessionId="sess-2" />);
+		expect(screen.queryByTestId("cloud-session-loader-screen")).not.toBeInTheDocument();
+		expect(screen.getByRole("status")).toHaveAttribute("data-cloud-lifecycle-stage", "waiting_on_provider");
+		expect(screen.getByRole("status")).toHaveTextContent("Waiting on the sandbox provider");
+
+		// The provider answers and the session moves on: the badge goes.
+		session.cloud = { ...session.cloud, observedState: "bootstrapping", runtimeState: "bootstrapping", startupError: undefined };
+		view.rerender(<SessionView sessionId="sess-2" />);
+		expect(document.querySelector("[data-cloud-lifecycle-stage=waiting_on_provider]")).not.toBeInTheDocument();
+	});
+
 	it("keeps a restored Coder Chat session's loader while its workspace comes back", () => {
 		const session = workerSession("sess-2");
 		session.mode = "chat";
@@ -2948,6 +3091,30 @@ describe("SessionView", () => {
 				`${startupError.message} Orchestrator is still retrying.`,
 			);
 			expect(screen.queryByTestId("cloud-session-startup-error")).not.toBeInTheDocument();
+		});
+
+		// The control plane says it is waiting on the sandbox provider (an
+		// outage) and still retrying: the session says so in the app's words,
+		// with nothing that looks failed and no Retry to click again.
+		it("shows a provider outage as waiting on the sandbox provider, not as failed", () => {
+			const providerWait = { code: "provider_unavailable", message: "Waiting on the sandbox provider, which isn't responding right now.", at: "2026-11-28T13:00:00Z" };
+			failedCloudSession({ runtimeState: "restoring", observedState: "restoring", startupError: providerWait });
+			render(<SessionView sessionId="sess-2" />);
+			expect(screen.getByTestId("cloud-session-loader-screen")).toBeInTheDocument();
+			expect(screen.getByTestId("cloud-session-startup-note")).toHaveTextContent(
+				"Waiting on the sandbox provider. Orchestrator is still retrying.",
+			);
+			expect(screen.queryByTestId("cloud-session-startup-error")).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+		});
+
+		it("names the provider when AO stopped waiting on it", () => {
+			const parked = { code: "provider_unavailable", message: "The sandbox provider didn't respond for 10 minutes.", at: "2026-11-28T13:10:00Z" };
+			failedCloudSession({ runtimeState: "terminated", startupError: parked });
+			render(<SessionView sessionId="sess-2" />);
+			const errorState = screen.getByTestId("cloud-session-startup-error");
+			expect(within(errorState).getByRole("heading", { name: "The sandbox provider didn't respond" })).toBeInTheDocument();
+			expect(within(errorState).getByRole("button", { name: "Retry" })).toBeInTheDocument();
 		});
 
 		it("never leaves an ended cloud session blank without a startup reason", () => {
@@ -5442,6 +5609,20 @@ describe("SessionView", () => {
 		},
 	);
 
+	it("opens the inspector on the left sidebar's drawer slide under Interface v2", () => {
+		const { developerMode, newDesktopUi } = useUiStore.getState();
+		useUiStore.setState({ developerMode: true, newDesktopUi: true });
+		try {
+			render(<SessionView sessionId="sess-1" />);
+			expect(screen.getByTestId("panel-group")).toHaveStyle({
+				"--session-inspector-motion-duration": "var(--duration-shell)",
+				"--session-inspector-motion-easing": "var(--ease-drawer)",
+			});
+		} finally {
+			useUiStore.setState({ developerMode, newDesktopUi });
+		}
+	});
+
 	it("opens the inspector with the shared sidebar spring tokens", () => {
 		render(<SessionView sessionId="sess-1" />);
 
@@ -5471,6 +5652,48 @@ describe("SessionView", () => {
 		expect(inspectorOpen("sess-1")).toBe(true);
 		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "expanded");
 		expect(inspectorButton()).toHaveAttribute("data-view", "summary");
+	});
+
+	it("hides quick details when the Modular sidebar Developer mode option is off, and hides the trigger while the right sidebar is open when enabled", () => {
+		useUiStore.setState({ developerMode: false, modularSidebar: false, inspectorSessions: {} });
+		render(<SessionView sessionId="sess-1" />);
+
+		expect(screen.queryByTestId("quick-details-trigger")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("panel-quick-details")).not.toBeInTheDocument();
+
+		act(() => useUiStore.setState({ developerMode: true, modularSidebar: true }));
+
+		const quickDetailsButton = screen.getByTestId("quick-details-trigger");
+		expect(quickDetailsButton).toBeInTheDocument();
+		// Global quick details starts open by default for every session whose right sidebar is closed.
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-state", "expanded");
+
+		// Toggling closes and reopens quick details globally with the standalone slide transition.
+		fireEvent.click(quickDetailsButton);
+		expect(useUiStore.getState().isQuickDetailsOpen).toBe(false);
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-state", "collapsed");
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-transition", "slide");
+
+		fireEvent.click(quickDetailsButton);
+		expect(useUiStore.getState().isQuickDetailsOpen).toBe(true);
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-state", "expanded");
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-transition", "slide");
+
+		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
+
+		expect(inspectorOpen("sess-1")).toBe(true);
+		expect(useUiStore.getState().isQuickDetailsOpen).toBe(true);
+		expect(screen.queryByTestId("quick-details-trigger")).not.toBeInTheDocument();
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-state", "collapsed");
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-transition", "handover");
+
+		act(() => appShortcutBus.emit({ id: "toggle-inspector" }));
+
+		expect(inspectorOpen("sess-1")).toBe(false);
+		expect(useUiStore.getState().isQuickDetailsOpen).toBe(true);
+		expect(screen.getByTestId("quick-details-trigger")).toBeInTheDocument();
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-state", "expanded");
+		expect(screen.getByTestId("panel-quick-details")).toHaveAttribute("data-transition", "handover");
 	});
 
 	it("treats a merged terminated session as terminated for Browser preview", () => {
@@ -5536,6 +5759,19 @@ describe("SessionView", () => {
 		const openingRenders = inspectorVisibilityRenders.slice(renderCountBeforeOpening);
 		expect(openingRenders.length).toBeGreaterThan(0);
 		expect(openingRenders).not.toContain(false);
+	});
+
+	it("starts closing the inspector without re-rendering the session view or its content", () => {
+		render(<SessionView sessionId="sess-1" />);
+		const rendersBeforeToggle = inspectorVisibilityRenders.length;
+
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+
+		// The rail's host and the top bar button follow the store; the inspector
+		// (not memoized in this mock) only re-renders once the slide settles.
+		expect(inspectorVisibilityRenders).toHaveLength(rendersBeforeToggle);
+		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-state", "collapsed");
+		expect(screen.getByRole("button", { name: "Open inspector panel" })).toHaveAttribute("aria-pressed", "false");
 	});
 
 	it("does not rerender the memoized chat surface when the inspector toggles", () => {
@@ -5788,6 +6024,7 @@ describe("SessionView", () => {
 	it("keeps session chrome expanded when Browser is active", () => {
 		useUiStore.setState({
 			isSidebarOpen: true,
+			isQuickDetailsOpen: true,
 			inspectorSessions: { "sess-1": { initialized: true, isOpen: true, view: "browser" } },
 		});
 
@@ -6126,7 +6363,21 @@ describe("SessionView", () => {
 		workerSession("sess-orch").mode = "chat";
 		render(<SessionView sessionId="sess-orch" />);
 		fireEvent.click(screen.getByRole("button", { name: "open chat absolute path" }));
-		expect(await screen.findByTestId("session-file-workspace")).toHaveTextContent("/Users/me/worktrees/s/src/App.tsx");
+		// A tab could only say it cannot open the file, so the toast says it instead.
+		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toBe("This file is outside the session's workspace, so it can't be opened here."));
+		expect(useUiStore.getState().globalToast?.body).toBe("/Users/me/worktrees/s/src/App.tsx");
+		expect(screen.queryByTestId("session-file-workspace")).not.toBeInTheDocument();
+	});
+
+	it("opens an absolute chat path to a session memory file in the center file workspace", async () => {
+		mockAbsolutePathLookup({ data: { sessionId: "sess-orch", kind: "memory", path: "no-artifacts-use-repo.md" }, error: undefined });
+		workerSession("sess-orch").mode = "chat";
+		render(<SessionView sessionId="sess-orch" />);
+		fireEvent.click(screen.getByRole("button", { name: "open chat absolute path" }));
+		const workspace = await screen.findByTestId("session-file-workspace");
+		expect(workspace).toHaveTextContent("no-artifacts-use-repo.md");
+		expect(workspace).toHaveAttribute("data-mode", "file");
+		expect(workspace).toHaveAttribute("data-source", "memory");
 	});
 
 	it("does not guess from the file list when the daemon cannot resolve an absolute chat path", async () => {
@@ -6250,6 +6501,170 @@ describe("SessionView", () => {
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
 		} finally {
 			delete worker.artifactFiles;
+		}
+	});
+
+	it("opens Computer use on the session's first computer-use call", () => {
+		computerUseTimelineState.steps = [];
+		try {
+			const view = render(<SessionView sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).not.toBe("computerUse");
+
+			computerUseTimelineState.steps = [stepNow("1")];
+			view.rerender(<SessionView sessionId="sess-1" />);
+
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("computerUse");
+			expect(inspectorOpen("sess-1")).toBe(true);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.computerUseUnseen).toBeFalsy();
+		} finally {
+			computerUseTimelineState.steps = undefined;
+		}
+	});
+
+	it("only badges Computer use for later steps once the user has left it", () => {
+		computerUseTimelineState.steps = [];
+		try {
+			const view = render(<SessionView sessionId="sess-1" />);
+			computerUseTimelineState.steps = [stepNow("1")];
+			view.rerender(<SessionView sessionId="sess-1" />);
+			act(() => useUiStore.getState().setInspectorOpen("sess-1", false));
+
+			computerUseTimelineState.steps = [stepNow("1"), stepNow("2")];
+			view.rerender(<SessionView sessionId="sess-1" />);
+
+			expect(inspectorOpen("sess-1")).toBe(false);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.computerUseUnseen).toBe(true);
+
+			// Opening the inspector back on Computer use clears the badge.
+			act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.computerUseUnseen).toBe(false);
+		} finally {
+			computerUseTimelineState.steps = undefined;
+		}
+	});
+
+	it("opens Computer use when a new run starts after a quiet gap, though the session had steps when entered", () => {
+		computerUseTimelineState.steps = [stepBefore("1")];
+		try {
+			const view = render(<SessionView sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).not.toBe("computerUse");
+			computerUseTimelineState.steps = [stepBefore("1"), stepNow("2")];
+			view.rerender(<SessionView sessionId="sess-1" />);
+
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("computerUse");
+		} finally {
+			computerUseTimelineState.steps = undefined;
+		}
+	});
+
+	it("only badges Computer use for later steps of a run the user moved away from", () => {
+		computerUseTimelineState.steps = undefined;
+		const view = render(<SessionView sessionId="sess-1" />);
+		try {
+			const first = stepNow("1");
+			computerUseTimelineState.steps = [first];
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("computerUse");
+
+			act(() => useUiStore.getState().setInspectorView("sess-1", "summary"));
+			computerUseTimelineState.steps = [first, stepNow("2")];
+			view.rerender(<SessionView sessionId="sess-1" />);
+
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.computerUseUnseen).toBe(true);
+		} finally {
+			computerUseTimelineState.steps = undefined;
+		}
+	});
+
+	it("opens Computer use for a first call made while the session's first read was pending", () => {
+		computerUseTimelineState.steps = undefined;
+		const view = render(<SessionView sessionId="sess-1" />);
+		try {
+			computerUseTimelineState.steps = [stepNow("1")];
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("computerUse");
+		} finally {
+			computerUseTimelineState.steps = undefined;
+		}
+	});
+
+	it("does not take a run's next step for a new run once the window drops the step before it", () => {
+		computerUseTimelineState.steps = undefined;
+		const view = render(<SessionView sessionId="sess-1" />);
+		try {
+			computerUseTimelineState.steps = [stepNow("1")];
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("computerUse");
+
+			act(() => useUiStore.getState().setInspectorView("sess-1", "summary"));
+			// Later calls of the same run push step 1 out of the window.
+			computerUseTimelineState.steps = [stepNow("2")];
+			view.rerender(<SessionView sessionId="sess-1" />);
+
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("summary");
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.computerUseUnseen).toBe(true);
+		} finally {
+			computerUseTimelineState.steps = undefined;
+		}
+	});
+
+	it("opens Computer use for a local session opened under the local host's id", () => {
+		computerUseTimelineState.steps = undefined;
+		const uiKey = sessionUiKey("sess-1", LOCAL_HOST);
+		const view = render(<SessionView hostId={LOCAL_HOST} sessionId="sess-1" />);
+		try {
+			expect(computerUseTimelineState.sessionId).toBe("sess-1");
+			computerUseTimelineState.steps = [stepNow("1")];
+			view.rerender(<SessionView hostId={LOCAL_HOST} sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions[uiKey]?.view).toBe("computerUse");
+		} finally {
+			computerUseTimelineState.steps = undefined;
+		}
+	});
+
+	it("polls the computer-use timeline while computer use runs on another computer, though it is off here", () => {
+		const worker = workerSession("sess-1");
+		settingsState.computerUse = false;
+		computerUseElsewhereState.runsElsewhere = true;
+		try {
+			const view = render(<SessionView sessionId="sess-1" />);
+			expect(computerUseTimelineState.live).toBe(true);
+			worker.isTerminated = true;
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(computerUseTimelineState.live).toBe(false);
+		} finally {
+			settingsState.computerUse = undefined;
+			computerUseElsewhereState.runsElsewhere = false;
+			delete worker.isTerminated;
+		}
+	});
+
+	it("polls the computer-use timeline only while the session runs", () => {
+		const worker = workerSession("sess-1");
+		settingsState.computerUse = true;
+		try {
+			const view = render(<SessionView sessionId="sess-1" />);
+			expect(computerUseTimelineState.live).toBe(true);
+			worker.isTerminated = true;
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(computerUseTimelineState.live).toBe(false);
+		} finally {
+			settingsState.computerUse = undefined;
+			delete worker.isTerminated;
+		}
+	});
+
+	it("treats steps made while the session was off screen as history", () => {
+		computerUseTimelineState.steps = undefined;
+		const view = render(<SessionView sessionId="sess-1" />);
+		try {
+			computerUseTimelineState.steps = [stepBefore("1")];
+			view.rerender(<SessionView sessionId="sess-1" />);
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).not.toBe("computerUse");
+			expect(useUiStore.getState().inspectorSessions["sess-1"]?.computerUseUnseen).toBeFalsy();
+		} finally {
+			computerUseTimelineState.steps = undefined;
 		}
 	});
 
@@ -6530,6 +6945,219 @@ describe("SessionView", () => {
 		expect(screen.getByTestId("cloud-file-workspace")).toHaveTextContent("src/cloud.ts");
 	});
 
+	it.each(["Cancel", "Discard", "Save"])("offers %s before closing a dirty Cloud file", async (action) => {
+		cloudFileSave.mockResolvedValue(true);
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts" }));
+		expect(screen.getByRole("dialog")).toHaveTextContent("src/cloud.ts has unsaved changes.");
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: action }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		if (action === "Cancel") expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		else expect(screen.queryByTestId("cloud-file-workspace")).not.toBeInTheDocument();
+	});
+
+	it.each([false, true])("keeps the live file dirty and saveable beside its same-path snapshot (closeSnapshot=%s)", async (closeSnapshot) => {
+		cloudFileSave.mockResolvedValue(true);
+		cloudFileSave.mockClear();
+		snapshotFileSave.mockClear();
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud snapshot" }));
+		expect(screen.getAllByTestId("cloud-file-workspace")).toHaveLength(2);
+		const snapshotTab = screen.getByRole("tab", { name: /cloud.ts.*feature/ });
+		if (closeSnapshot) fireEvent.click(within(snapshotTab.parentElement!).getByRole("button", { name: /Close/ }));
+		const liveTab = screen.getByRole("tab", { name: "cloud.ts" });
+		fireEvent.click(liveTab);
+		fireEvent.click(within(liveTab.parentElement!).getByRole("button", { name: "Close cloud.ts" }));
+		expect(screen.getByRole("dialog")).toHaveTextContent("src/cloud.ts has unsaved changes.");
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		expect(cloudFileSave).toHaveBeenCalledTimes(1);
+		expect(snapshotFileSave).not.toHaveBeenCalled();
+		expect(screen.queryByRole("tab", { name: "cloud.ts" })).not.toBeInTheDocument();
+	});
+
+	it("ignores a save completion after leaving and returning to the same file", async () => {
+		let resolve!: (saved: true | CloudErrorCopy) => void;
+		cloudFileSave.mockImplementationOnce(() => new Promise<true | CloudErrorCopy>((done) => { resolve = done; }));
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		const view = render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts" }));
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		view.rerender(<SessionView sessionId="sess-2" />);
+		view.rerender(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts" }));
+		await act(async () => resolve(true));
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		expect(screen.getByRole("dialog")).toHaveTextContent("src/cloud.ts has unsaved changes.");
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+	});
+
+	it("does not close a dirty Cloud file when saving fails", async () => {
+		cloudFileSave.mockResolvedValueOnce({ summary: "Could not save. The file changed.", detail: "WORKSPACE_FILE_STALE", retryable: false });
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts" }));
+		fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+	});
+
+	const editCloudFile = () => {
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		const view = render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		return view;
+	};
+	const leaving = { current: { pathname: "/sessions/sess-1" }, next: { pathname: "/sessions/sess-2" } };
+
+	it.each([["Cancel", true], ["Discard", false], ["Save", false]] as const)("asks before leaving a session with an edited Cloud file: %s blocks=%s", async (action, blocks) => {
+		cloudFileSave.mockClear();
+		cloudFileSave.mockResolvedValue(true);
+		editCloudFile();
+		expect(routeBlockerState.files).toMatchObject({ disabled: false });
+		expect(routeBlockerState.files!.enableBeforeUnload()).toBe(true);
+		let blocked!: Promise<boolean>;
+		act(() => { blocked = Promise.resolve(routeBlockerState.files!.shouldBlockFn(leaving)); });
+		expect(await screen.findByRole("dialog", { name: "Save changes before leaving?" })).toHaveTextContent("src/cloud.ts has unsaved changes.");
+		fireEvent.click(screen.getByRole("button", { name: action }));
+		await expect(blocked).resolves.toBe(blocks);
+		expect(cloudFileSave).toHaveBeenCalledTimes(action === "Save" ? 1 : 0);
+		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+	});
+
+	it("keeps the session when saving before leaving fails", async () => {
+		cloudFileSave.mockResolvedValueOnce({ summary: "Could not save. The file changed.", retryable: false });
+		editCloudFile();
+		let blocked!: Promise<boolean>;
+		act(() => { blocked = Promise.resolve(routeBlockerState.files!.shouldBlockFn(leaving)); });
+		fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		await expect(blocked).resolves.toBe(true);
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+	});
+
+	it("retries Save all after a partial failure without saving the already-saved file again", async () => {
+		cloudFileSave.mockReset();
+		cloudFileSave.mockImplementation(async (path?: string) => (path?.includes("other") && cloudFileSave.mock.calls.filter(([called]) => called === path).length === 1
+			? { summary: "Could not save. The file changed.", retryable: false }
+			: true));
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getAllByRole("button", { name: "edit cloud file" })[0]);
+		fireEvent.click(screen.getByRole("button", { name: "open other cloud file" }));
+		fireEvent.click(screen.getAllByRole("button", { name: "edit cloud file" })[1]);
+		let blocked!: Promise<boolean>;
+		act(() => { blocked = Promise.resolve(routeBlockerState.files!.shouldBlockFn(leaving)); });
+		expect(await screen.findByRole("dialog", { name: "Save changes before leaving?" })).toHaveTextContent("2 files have unsaved changes.");
+		fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not save.");
+		const savedPaths = () => cloudFileSave.mock.calls.map(([path]) => path);
+		expect(savedPaths()).toHaveLength(2);
+		const [first, second] = savedPaths();
+		fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+		await expect(blocked).resolves.toBe(false);
+		// The first file saved once; only the one that failed was tried again.
+		expect(savedPaths()).toEqual([first, second, second]);
+		cloudFileSave.mockReset();
+		cloudFileSave.mockResolvedValue(true);
+	});
+
+	it("does not ask for navigation that stays on the session, or with no edits", async () => {
+		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
+		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
+		render(<SessionView sessionId="sess-1" />);
+		expect(routeBlockerState.files).toMatchObject({ disabled: true });
+		expect(routeBlockerState.files!.enableBeforeUnload()).toBe(false);
+		fireEvent.click(screen.getByRole("button", { name: "open files" }));
+		fireEvent.click(screen.getByRole("button", { name: "open cloud file" }));
+		fireEvent.click(screen.getByRole("button", { name: "edit cloud file" }));
+		await expect(Promise.resolve(routeBlockerState.files!.shouldBlockFn({ current: leaving.current, next: leaving.current }))).resolves.toBe(false);
+		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+	});
+
+	it("tells the main process about edited Cloud files, so quitting or closing the window asks", async () => {
+		const publishRisk = vi.spyOn(window.ao!.app, "setChatDraftRisk");
+		editCloudFile();
+		await waitFor(() => expect(publishRisk).toHaveBeenLastCalledWith(["unsaved-files"], expect.objectContaining({
+			title: "Unsaved file changes",
+			detail: expect.stringContaining("Stay to save them first"),
+		})));
+		publishRisk.mockRestore();
+	});
+
+	it.each([["Discard", true], ["Cancel", false]] as const)("offers Save, Discard or Cancel on ⌘Q with an edited Cloud file: %s quits=%s", async (action, quits) => {
+		const publishRisk = vi.spyOn(window.ao!.app, "setChatDraftRisk");
+		editCloudFile();
+		const guard = unsavedFileQuitGuard();
+		expect(guard).not.toBeNull();
+		let quit!: Promise<boolean>;
+		act(() => { quit = guard!(); });
+		expect(await screen.findByRole("dialog", { name: "Save changes before quitting?" })).toBeInTheDocument();
+		publishRisk.mockClear();
+		fireEvent.click(screen.getByRole("button", { name: action }));
+		await expect(quit).resolves.toBe(quits);
+		// A discarded file must not make the main process ask a second time.
+		if (quits) {
+			expect(publishRisk).toHaveBeenCalledWith([], expect.anything());
+			expect(routeBlockerState.files!.enableBeforeUnload()).toBe(false);
+		} else {
+			expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+		}
+		publishRisk.mockRestore();
+	});
+
+	it.each(["quit", "leave"] as const)("keeps the %s question when ⌘W tries to close the edited file under it", async (intent) => {
+		editCloudFile();
+		let answer!: Promise<boolean>;
+		act(() => {
+			answer = intent === "quit" ? unsavedFileQuitGuard()!() : Promise.resolve(routeBlockerState.files!.shouldBlockFn(leaving));
+		});
+		const title = intent === "quit" ? "Save changes before quitting?" : "Save changes before leaving?";
+		expect(await screen.findByRole("dialog", { name: title })).toBeInTheDocument();
+		// ⌘W reaches the active file tab's close even with the dialog open.
+		fireEvent.click(screen.getByRole("button", { name: "Close cloud.ts", hidden: true }));
+		expect(screen.getByRole("dialog", { name: title })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		// The question still answers: quitting is refused, leaving stays blocked.
+		await expect(answer).resolves.toBe(intent === "leave");
+		expect(screen.getByTestId("cloud-file-workspace")).toBeInTheDocument();
+	});
+
+	it("drops the ⌘Q guard once the edits are gone", async () => {
+		const view = editCloudFile();
+		expect(unsavedFileQuitGuard()).not.toBeNull();
+		view.unmount();
+		expect(unsavedFileQuitGuard()).toBeNull();
+	});
+
 	it("keeps each open Cloud file's view mounted behind the others, as local file tabs do", () => {
 		workerSession("sess-1").cloud = { orgId: "cloud-org", sandboxProvider: "docker" };
 		act(() => useUiStore.getState().setInspectorOpen("sess-1", true));
@@ -6686,6 +7314,28 @@ describe("SessionView", () => {
 			expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
 			expect(chatViewPostMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/preview", expect.anything());
 			expect(inspectorOpen("sess-1")).toBe(true);
+			expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
+		} finally {
+			delete worker.artifactFiles;
+		}
+	});
+
+	it("opens a remote host's requested artifact only when the request names that host", () => {
+		// A chat's artifact row on a remote host asks with the host, as the view's key needs.
+		const worker = workerSession("sess-1");
+		const uiKey = sessionUiKey("sess-1", "box-a");
+		worker.artifactFiles = [{ kind: "html", name: "report.html", path: "report.html", size: 10, updatedAt: "2026-06-10T00:00:00Z" }];
+		workspaceQueryState.isStale = false;
+		try {
+			render(<SessionView hostId="box-a" sessionId="sess-1" />);
+			// Without the host, the request names a local session of the same id, not this view.
+			act(() => useUiStore.getState().requestWorkspaceFileOpen("sess-1", "report.html", undefined, "artifact"));
+			expect(useUiStore.getState().inspectorSessions[uiKey]?.view).not.toBe("artifacts");
+			expect(useUiStore.getState().workspaceFileOpenRequest).not.toBeNull();
+
+			act(() => useUiStore.getState().requestWorkspaceFileOpen("sess-1", "report.html", "box-a", "artifact"));
+			expect(screen.getByText("selected report.html")).toBeInTheDocument();
+			expect(useUiStore.getState().inspectorSessions[uiKey]?.view).toBe("artifacts");
 			expect(useUiStore.getState().workspaceFileOpenRequest).toBeNull();
 		} finally {
 			delete worker.artifactFiles;

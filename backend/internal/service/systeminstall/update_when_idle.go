@@ -2,11 +2,12 @@ package systeminstall
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -365,7 +366,7 @@ func (s *Service) holdOtherHarnesses(targets []Target) (release func(), err erro
 		if busy {
 			gate.Unlock()
 			release()
-			return func() {}, fmt.Errorf("%w: %s is being installed or updated; retry once it finishes", ErrInstallActive, target)
+			return func() {}, errors.Errorf("%w: %s is being installed or updated; retry once it finishes", ErrInstallActive, target)
 		}
 		releases = append(releases, func() {
 			s.setHarnessChanging(target, false)

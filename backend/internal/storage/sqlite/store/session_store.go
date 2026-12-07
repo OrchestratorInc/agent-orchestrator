@@ -103,6 +103,19 @@ func (s *Store) createSessionLocked(ctx context.Context, q *gen.Queries, rec dom
 		}
 	}
 
+	if rec.BotRepoID != "" {
+		owner, err := q.GetBotRepoOwner(ctx, rec.BotRepoID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrInvalidBotRepo)
+		}
+		if err != nil {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, err)
+		}
+		if owner != rec.BotID {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrBotRepoNotOwned)
+		}
+	}
+
 	var num int64
 	var err error
 	prefix := string(rec.ProjectID)
@@ -1340,6 +1353,9 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		ClientRequestCommitted:    row.ClientRequestCommitted,
 		ProjectID:                 projectIDValue(row.ProjectID),
 		AutomationRunID:           row.AutomationRunID,
+		BotID:                     idValue(row.BotID),
+		BotRepoID:                 idValue(row.BotRepoID),
+		ParentSessionID:           idValue(row.ParentSessionID),
 		AutomationLaunchCompleted: row.AutomationLaunchCompleted,
 		IssueID:                   row.IssueID,
 		Kind:                      row.Kind,
@@ -1544,6 +1560,9 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		ProvisionError:                   rec.ProvisionError,
 		IsTaskPreparation:                rec.IsTaskPreparation,
 		AutomationRunID:                  rec.AutomationRunID,
+		BotID:                            optionalID(rec.BotID),
+		BotRepoID:                        optionalID(rec.BotRepoID),
+		ParentSessionID:                  optionalID(rec.ParentSessionID),
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 		ClientRequestID:                  rec.ClientRequestID,
 		ClientRequestHash:                rec.ClientRequestHash,

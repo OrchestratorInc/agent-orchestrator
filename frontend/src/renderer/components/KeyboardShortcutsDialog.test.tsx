@@ -18,6 +18,14 @@ vi.mock("../hooks/useCommandPaletteEnabled", () => ({
 	useCommandPaletteEnabled: () => ctx.commandPaletteEnabled,
 }));
 
+function row(label: string): HTMLElement {
+	return screen.getByText(label).closest("[cmdk-item]") as HTMLElement;
+}
+
+function search(value: string) {
+	fireEvent.change(screen.getByRole("combobox"), { target: { value } });
+}
+
 describe("KeyboardShortcutsDialog", () => {
 	beforeEach(() => {
 		ctx.commandPaletteEnabled = true;
@@ -29,14 +37,12 @@ describe("KeyboardShortcutsDialog", () => {
 
 		expect(screen.getByRole("dialog", { name: "Keyboard shortcuts" })).toBeInTheDocument();
 		for (const heading of ["General", "Navigation", "Session", "Panels", "Chat, terminal and browser"]) {
-			expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
+			expect(screen.getByRole("group", { name: heading })).toBeInTheDocument();
 		}
-		// Header carries the dialog's own chord.
-		expect(screen.getByLabelText("Ctrl + /")).toBeInTheDocument();
-		expect(screen.getByLabelText("Ctrl + PageUp")).toBeInTheDocument();
-		expect(screen.getByLabelText("Ctrl + PageDown")).toBeInTheDocument();
-		expect(screen.getByLabelText("Alt + Left")).toBeInTheDocument();
-		expect(screen.getByLabelText("Ctrl + `")).toBeInTheDocument();
+		expect(within(row("Previous session")).getByText("Ctrl+PageUp")).toBeInTheDocument();
+		expect(within(row("Previous session")).getByText("Ctrl + PageUp")).toBeInTheDocument();
+		expect(within(row("Next session")).getByText("Ctrl + PageDown")).toBeInTheDocument();
+		expect(within(row("Go back")).getByText("Alt + Left")).toBeInTheDocument();
 	});
 
 	it("lists every customizable and fixed command exactly once", () => {
@@ -52,33 +58,63 @@ describe("KeyboardShortcutsDialog", () => {
 		expect(screen.queryByText("Dictate")).toBeNull();
 	});
 
-	it("uses macOS symbols in Apple's modifier order and spells them out for screen readers", () => {
+	it("draws keys as Cmd+K does, lists alternatives inline, and spells them out for screen readers", () => {
 		render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac />);
 
-		expect(screen.getByLabelText("Command + /")).toBeInTheDocument();
-		expect(screen.getByLabelText("Shift + Command + B")).toBeInTheDocument();
-		expect(screen.getByLabelText("Option + Shift + Command + Down")).toBeInTheDocument();
-		expect(screen.getByLabelText("Control + `")).toBeInTheDocument();
-		const inspectorRow = screen.getByText("Toggle inspector").closest("li");
-		expect(within(inspectorRow as HTMLElement).getByText("⇧")).toBeInTheDocument();
-		expect(within(inspectorRow as HTMLElement).getAllByText("⌘")).toHaveLength(1);
-		expect(within(inspectorRow as HTMLElement).getByText("+1")).toBeInTheDocument();
-		expect(within(inspectorRow as HTMLElement).getByRole("img", { name: "1 alternative shortcut. Choose Customize to view all bindings." })).toBeInTheDocument();
-		expect(within(inspectorRow as HTMLElement).queryByRole("img", { name: "Option + Command + B" })).not.toBeInTheDocument();
-		const indexedRow = screen.getByText("Jump to session 1–9").closest("li") as HTMLElement;
-		expect(within(indexedRow).getByRole("img", { name: "Command + 1 through 9" })).toBeInTheDocument();
-		expect(within(indexedRow).queryByText(/^\+/)).not.toBeInTheDocument();
+		const inspector = row("Toggle inspector");
+		expect(within(inspector).getByText("⇧⌘B")).toBeInTheDocument();
+		expect(within(inspector).getByText("Shift + Command + B")).toBeInTheDocument();
+		expect(within(inspector).getByText("Option + Command + B")).toBeInTheDocument();
+		expect(within(row("Jump to session 1–9")).getByText("Command + 1 through 9")).toBeInTheDocument();
+		expect(within(row("Jump to session 1–9")).getByText("⌘1–9")).toBeInTheDocument();
 	});
 
 	it("lists the fixed chat, terminal and browser keys for the platform", () => {
 		const { unmount } = render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac />);
-		expect(within(screen.getByText("Send message").closest("li") as HTMLElement).getByText("Enter")).toBeInTheDocument();
-		expect(within(screen.getByText("Stop the agent").closest("li") as HTMLElement).getByText("Esc")).toBeInTheDocument();
-		expect(within(screen.getByText("Steer running agent").closest("li") as HTMLElement).getByText("⌘")).toBeInTheDocument();
+		// The row also spells "Enter" for screen readers; this is the drawn key.
+		expect(within(row("Send message")).getByText("Enter", { selector: '[data-slot="command-shortcut"]' })).toBeInTheDocument();
+		expect(within(row("Stop the agent")).getByText("Esc")).toBeInTheDocument();
+		expect(within(row("Steer running agent")).getByText("⌘Enter")).toBeInTheDocument();
 		unmount();
 
 		render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac={false} />);
-		expect(within(screen.getByText("Steer running agent").closest("li") as HTMLElement).getByText("Ctrl")).toBeInTheDocument();
+		expect(within(row("Steer running agent")).getByText("Ctrl+Enter")).toBeInTheDocument();
+	});
+
+	it("searches by name, group and keys", () => {
+		render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac />);
+
+		search("inspector");
+		expect(screen.getByText("Toggle inspector")).toBeInTheDocument();
+		expect(screen.queryByText("Go back")).toBeNull();
+
+		// "cmd shift b" and "⇧⌘B" spell the same keys.
+		search("cmd shift b");
+		expect(screen.getByText("Toggle inspector")).toBeInTheDocument();
+		// "b" is the key, not the letter inside "tab".
+		expect(screen.queryByText("Previous tab")).toBeNull();
+		expect(screen.queryByText("Reopen closed tab")).toBeNull();
+		search("⇧⌘B");
+		expect(screen.getByText("Toggle inspector")).toBeInTheDocument();
+		expect(screen.queryByText("Go back")).toBeNull();
+
+		search("Cmd+Shift+B");
+		expect(screen.getByText("Toggle inspector")).toBeInTheDocument();
+		expect(screen.queryByText("Go back")).toBeNull();
+
+		// A "+" on its own is the plus key, not a separator to drop.
+		for (const query of ["+", "⌘+", "plus"]) {
+			search(query);
+			expect(screen.getByText("Terminal text size"), query).toBeInTheDocument();
+			expect(screen.queryByText("Go back"), query).toBeNull();
+		}
+
+		search("panels");
+		expect(screen.getByText("Toggle terminal")).toBeInTheDocument();
+		expect(screen.queryByText("Go back")).toBeNull();
+
+		search("nothing matches this");
+		expect(screen.getByText("No matching commands.")).toBeInTheDocument();
 	});
 
 	it("hides the palette shortcuts when the feature is disabled", () => {

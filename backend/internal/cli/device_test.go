@@ -7,12 +7,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 type deviceCapture struct {
 	method, path, body, capability string
+	// requests logs every device call as "METHOD path?query body".
+	requests []string
 }
 
 func deviceServer(t *testing.T, status int, respBody string) (*httptest.Server, *deviceCapture) {
@@ -26,6 +29,7 @@ func deviceServer(t *testing.T, status int, respBody string) (*httptest.Server, 
 		}
 		capture.method, capture.path, capture.body = r.Method, r.URL.Path, string(raw)
 		capture.capability = r.Header.Get(browserCapabilityHeader)
+		capture.requests = append(capture.requests, strings.TrimSpace(r.Method+" "+r.URL.RequestURI()+" "+string(raw)))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, respBody)
@@ -149,6 +153,28 @@ func TestDeviceStatus_ListsPlatformsAndLeases(t *testing.T) {
 	}
 }
 
+// A sleeping device reads as asleep, and a stopped emulator (listed by its AVD
+// name, leased under its old serial) still names its session.
+func TestDeviceStatus_ShowsSleepingAndStoppedLeasedDevices(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv, _ := deviceServer(t, http.StatusOK, `{"available":true,"enabled":true,"state":"ready",
+"platforms":[{"platform":"ios","available":true},{"platform":"android","available":true}],
+"devices":[{"id":"UDID-1","name":"iPhone 17 Pro","platform":"ios","booted":false},{"id":"Pixel_9","name":"Pixel_9","platform":"android","booted":false}],
+"leases":[{"sessionId":"aa-47","provider":"local","reason":"r","suspended":true,"device":{"id":"UDID-1","name":"iPhone 17 Pro","platform":"ios"},"agentDevice":{"command":"","args":[]}},
+{"sessionId":"aa-48","provider":"local","reason":"r","device":{"id":"emulator-5554","name":"Pixel_9","platform":"android"},"agentDevice":{"command":"","args":[]}}]}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"iPhone 17 Pro  [asleep, leased to aa-47]", "Pixel_9  [off, leased to aa-48]"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestDeviceClose_SaysWhenThereIsNothingToRelease(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	cfg := setConfigEnv(t)
@@ -163,6 +189,24 @@ func TestDeviceClose_SaysWhenThereIsNothingToRelease(t *testing.T) {
 		t.Fatalf("request = %s %s, want only the lease read", capture.method, capture.path)
 	}
 	if strings.TrimSpace(out) != "This session has no device." {
+		t.Fatalf("output = %q", out)
+	}
+}
+
+func TestDeviceClose_NamesThePlatformItHasNoDeviceOf(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, `{"lease":null}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "close", "--platform", "android")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(capture.requests, []string{"GET /api/v1/sessions/aa-47/device?platform=android"}) {
+		t.Fatalf("requests = %q, want only the android lease read", capture.requests)
+	}
+	if strings.TrimSpace(out) != "This session has no Android device." {
 		t.Fatalf("output = %q", out)
 	}
 }
@@ -216,5 +260,58 @@ func TestDeviceStatusSaysWhenDeveloperModeIsOff(t *testing.T) {
 		if !strings.Contains(out.String(), tc.want) {
 			t.Errorf("status %+v printed %q, want it to mention %q", tc.status, out.String(), tc.want)
 		}
+	}
+}
+
+// --platform picks which of the session's devices a command means: the read
+// and the release both name it.
+func TestDeviceClose_NamesThePlatform(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, leaseJSON)
+	writeRunFileFor(t, cfg, srv)
+
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "close", "--platform", "android"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"GET /api/v1/sessions/aa-47/device?platform=android",
+		`POST /api/v1/sessions/aa-47/device/close {"platform":"android","shutdown":false}`,
+	}
+	if !slices.Equal(capture.requests, want) {
+		t.Fatalf("requests = %q, want %q", capture.requests, want)
+	}
+}
+
+func TestDeviceInstall_NamesThePlatform(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "aa-47")
+	cfg := setConfigEnv(t)
+	srv, capture := deviceServer(t, http.StatusOK, leaseJSON)
+	writeRunFileFor(t, cfg, srv)
+
+	if _, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "launch", "com.example", "--platform", "ios"); err != nil {
+		t.Fatal(err)
+	}
+	if capture.body != `{"appId":"com.example","platform":"ios"}` {
+		t.Fatalf("launch body = %s", capture.body)
+	}
+	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "device", "install", "App.app", "--platform", "windows")
+	var usage usageError
+	if !errors.As(err, &usage) {
+		t.Fatalf("install with an unknown platform = %v, want a usage error", err)
+	}
+}
+
+// With two devices, status-style reads print both of the session's devices.
+func TestDeviceDTOReadsBothLeases(t *testing.T) {
+	var held sessionDeviceDTO
+	raw := `{"lease":{"sessionId":"aa-47","device":{"id":"emulator-5554","name":"pixel","platform":"android"},"agentDevice":{"command":"/a","args":[]}},
+"leases":[{"sessionId":"aa-47","device":{"id":"UDID-1","name":"iPhone","platform":"ios"},"agentDevice":{"command":"/i","args":[]}},
+{"sessionId":"aa-47","device":{"id":"emulator-5554","name":"pixel","platform":"android"},"agentDevice":{"command":"/a","args":[]}}]}`
+	if err := json.Unmarshal([]byte(raw), &held); err != nil {
+		t.Fatal(err)
+	}
+	if len(held.Leases) != 2 || held.Lease == nil || held.Lease.Device.Platform != "android" {
+		t.Fatalf("decoded %+v", held)
 	}
 }

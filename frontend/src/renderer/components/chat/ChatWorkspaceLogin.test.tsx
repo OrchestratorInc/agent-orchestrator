@@ -64,7 +64,8 @@ describe("ChatWorkspace refused login", () => {
 		const box = screen.getByLabelText("Message the agent");
 		expect(box).toHaveAttribute("aria-readonly", "true");
 		expect(box).not.toHaveAttribute("aria-disabled");
-		expect(box).toHaveAttribute("aria-placeholder", "Message the agent");
+		expect(box).toHaveAccessibleDescription("Ask anything, / for skills, @ for context");
+		expect(box).not.toHaveAttribute("aria-placeholder");
 		expect(box).not.toHaveClass("opacity-50");
 		expect(within(band()).getByRole("button", { name: "Log in" })).toBeInTheDocument();
 		// The status is the message's own: it leads one row under the bubble, with the
@@ -542,7 +543,7 @@ describe("ChatWorkspace refused login", () => {
 		expect(retry).toHaveBeenCalledWith("turn-1");
 	});
 
-	it("keeps a cloud chat open, since nothing here watches its login", () => {
+	it("holds a cloud chat's composer while its agent's Cloud login is refused, and offers the login", async () => {
 		const session = {
 			id: chatFixture.sessionId, workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Cloud chat",
 			provider: "claude-code", kind: "worker", mode: "chat", status: "working", updatedAt: "2026-08-15T00:00:00Z",
@@ -552,7 +553,9 @@ describe("ChatWorkspace refused login", () => {
 		render(<ChatWorkspace snapshot={signedOutSnapshot({ didWork: false })} session={session} retryControl={{ retry: vi.fn() }} />);
 
 		expect(band()).toHaveTextContent("Claude Code is signed out · send your message again once you’re in");
-		expect(screen.getByLabelText("Message the agent")).not.toHaveAttribute("aria-readonly");
+		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("aria-readonly", "true");
+		await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
+		expect(useUiStore.getState().settingsModal).toMatchObject({ harnessView: "cloud", focusAgentId: "claude-code" });
 	});
 
 	it("waits for the login on the session's own host", async () => {

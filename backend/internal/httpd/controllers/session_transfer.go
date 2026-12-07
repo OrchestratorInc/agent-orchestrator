@@ -173,7 +173,7 @@ func (c *SessionsController) receiveTransfer(w http.ResponseWriter, r *http.Requ
 	if warnings == nil {
 		warnings = []string{}
 	}
-	envelope.WriteJSON(w, http.StatusOK, ReceiveTransferResponse{Session: sessionView(r, sess), Warnings: warnings, Resumed: resumed})
+	envelope.WriteJSON(w, http.StatusOK, ReceiveTransferResponse{Session: sessionView(r, c.HostID, sess), Warnings: warnings, Resumed: resumed})
 }
 
 func (c *SessionsController) commitTransfer(w http.ResponseWriter, r *http.Request) {

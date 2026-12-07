@@ -77,6 +77,18 @@ describe("pane tab drag completion", () => {
 		expect(ghost?.firstElementChild?.hasAttribute("data-terminal-tab-frame")).toBe(true);
 	});
 
+	it.each(["tablist", "data-tab-strip"])("uses the %s strip bounds rather than the individual tab", (kind) => {
+		const strip = document.createElement("div");
+		if (kind === "tablist") strip.setAttribute("role", "tablist");
+		else strip.setAttribute("data-tab-strip", "");
+		document.body.appendChild(strip);
+		strip.appendChild(source);
+		const bounds = vi.spyOn(strip, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 40));
+		beginPaneTabDrag({ pointerId: 1, clientX: 20, clientY: 20, button: 0, target: source }, "terminal", source);
+		expect(bounds).toHaveBeenCalledOnce();
+		strip.remove();
+	});
+
 	it("drops at the release coordinates even without another pointer move", () => {
 		holdTab();
 		window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 300, clientY: 200 }));

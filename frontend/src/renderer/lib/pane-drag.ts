@@ -93,7 +93,7 @@ export function beginPaneTabDrag(
 ): void {
 	if (event.button !== 0 || active) return;
 	if (!dropTarget?.canDrag(key)) return;
-	const strip = (source.closest("[role=tablist]") ?? source).getBoundingClientRect();
+	const strip = (source.closest("[role=tablist], [data-tab-strip]") ?? source).getBoundingClientRect();
 	const drag: ActiveDrag = {
 		key,
 		pointerId: event.pointerId,

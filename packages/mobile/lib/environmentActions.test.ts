@@ -3,7 +3,8 @@ import type { EnvironmentMachineDraft } from "./environmentEditor";
 import type { Host } from "./hosts";
 
 // What persistManualHostEdit saves: the typed route, as plain as it was unless a test says otherwise.
-const savedAsTyped = vi.hoisted(() => async (host: Host, config: { host: string; httpPort: string }, _name: string, index: number): Promise<Host> => ({
+type PersistDeps = { saveHost: (edited: Host) => Promise<void> };
+const savedAsTyped = vi.hoisted(() => async (host: Host, config: { host: string; httpPort: string }, _name: string, index: number, _deps?: PersistDeps): Promise<Host> => ({
 	...host,
 	endpoints: host.endpoints.map((endpoint, i) => i === index ? { ...endpoint, host: config.host.trim(), port: Number(config.httpPort) } : endpoint),
 }));
@@ -11,11 +12,14 @@ const savedAsTyped = vi.hoisted(() => async (host: Host, config: { host: string;
 const fixtures = vi.hoisted(() => ({
 	activeHostMetadata: vi.fn<() => Promise<{ id: string } | null>>(async () => null),
 	loadHosts: vi.fn<() => Promise<Host[]>>(async () => []),
+	currentHost: vi.fn(async (host: Host): Promise<Host | null> => host),
+	followHostId: vi.fn((held: { id: string }, _stored: readonly { id: string }[]): string | null => held.id),
 	forgetServer: vi.fn(async () => {}),
 	forgetPairedHost: vi.fn(async () => {}),
 	persist: vi.fn(savedAsTyped),
 
-	updateHostAppearance: vi.fn(async () => {}),
+	updateHostAppearance: vi.fn(async (held: { id: string }, _appearance: unknown): Promise<string | null> => held.id),
+	saveHeldHost: vi.fn(async (held: { id: string }, _edited: Host): Promise<string | null> => held.id),
 }));
 
 vi.mock("./api", () => ({
@@ -29,9 +33,11 @@ vi.mock("./disconnect", () => ({ forgetServer: fixtures.forgetServer, forgetPair
 vi.mock("./hosts", () => ({
 	activeHostMetadata: fixtures.activeHostMetadata,
 	loadHosts: fixtures.loadHosts,
-	renameHost: vi.fn(),
-	saveHost: vi.fn(),
-	updateHostAppearance: fixtures.updateHostAppearance,
+	currentHost: fixtures.currentHost,
+	followHostId: fixtures.followHostId,
+	renameHeldHost: vi.fn(async (held: { id: string }) => held.id),
+	saveHeldHost: fixtures.saveHeldHost,
+	updateHeldHostAppearance: fixtures.updateHostAppearance,
 }));
 vi.mock("./manualConnect", async () => {
 	class AccountManagedHostError extends Error {}
@@ -50,6 +56,10 @@ const b: Host = { ...a, id: "b", name: "B", token: "b-token", lastConnected: 1 }
 beforeEach(() => {
 	for (const mock of Object.values(fixtures)) mock.mockReset();
 	fixtures.persist.mockImplementation(savedAsTyped);
+	fixtures.currentHost.mockImplementation(async (host: Host) => host);
+	fixtures.followHostId.mockImplementation((held: { id: string }) => held.id);
+	fixtures.updateHostAppearance.mockImplementation(async (held: { id: string }) => held.id);
+	fixtures.saveHeldHost.mockImplementation(async (held: { id: string }) => held.id);
 });
 
 describe("forgetting a machine", () => {
@@ -85,6 +95,42 @@ describe("forgetting a machine", () => {
 		expect(result).toMatchObject({ wasDefault: false, notice: "A forgotten." });
 	});
 
+	// A machine with no id adopts one on its first connect, while its page may
+	// still hold the empty id: removing "" would forget nothing.
+	it("forgets the machine under the id it adopted after the page opened", async () => {
+		fixtures.currentHost.mockResolvedValue(a);
+		fixtures.activeHostMetadata.mockResolvedValue({ id: "a" });
+		fixtures.loadHosts.mockResolvedValue([b]);
+		const result = await forgetEnvironmentMachine({ ...a, id: "" }, null);
+		expect(fixtures.forgetServer).toHaveBeenCalledWith(a);
+		expect(result).toMatchObject({ wasDefault: true, notice: "A forgotten. B is now the default." });
+	});
+
+	// It adopted its id after it was looked up and before the removal ran, which
+	// then removed the empty id: it is still saved, under the adopted one.
+	it("says so when the machine adopted an id while it was being forgotten", async () => {
+		fixtures.activeHostMetadata.mockResolvedValue({ id: "b" });
+		fixtures.loadHosts.mockResolvedValue([a, b]);
+		fixtures.followHostId.mockImplementation((held: { id: string }) => held.id === "" ? "a" : held.id);
+		await expect(forgetEnvironmentMachine({ ...a, id: "" }, "b")).rejects.toEqual(new ForgetMachineError("This machine's saved connection couldn't be removed. Try again."));
+	});
+
+	// Read without an id, and since replaced by another machine saved without
+	// one: removing the empty id now would forget that other machine.
+	it("forgets nothing when the machine it read is no longer saved", async () => {
+		fixtures.currentHost.mockResolvedValue(null);
+		await expect(forgetEnvironmentMachine({ ...a, id: "" }, null)).rejects.toEqual(new ForgetMachineError("This machine changed since its page opened. Go back and open it again."));
+		expect(fixtures.forgetServer).not.toHaveBeenCalled();
+		expect(fixtures.forgetPairedHost).not.toHaveBeenCalled();
+	});
+
+	// Nothing threw, but the machine is still saved: never say it was forgotten.
+	it("says so when the machine is still saved although nothing failed", async () => {
+		fixtures.activeHostMetadata.mockResolvedValue({ id: "b" });
+		fixtures.loadHosts.mockResolvedValue([a, b]);
+		await expect(forgetEnvironmentMachine(a, "b")).rejects.toEqual(new ForgetMachineError("This machine's saved connection couldn't be removed. Try again."));
+	});
+
 	it("reports a connection it couldn't remove, or saved machines it couldn't read", async () => {
 		fixtures.activeHostMetadata.mockResolvedValue({ id: "a" });
 		fixtures.forgetServer.mockRejectedValue(new Error("storage failed"));
@@ -103,9 +149,38 @@ describe("saving a machine", () => {
 		config: { host: "10.0.0.2", httpPort: "3011", muxPort: "14801", secure: false, password: "a-token", hostId: "a", ...patch },
 	});
 
+	// The editor opened while the machine had no id; it adopted one since.
+	// Saving under the empty id would rename nothing and save a second machine.
+	it("saves to the machine under the id it adopted after the editor opened", async () => {
+		fixtures.currentHost.mockResolvedValue(a);
+		await saveEnvironmentMachine({ ...a, id: "" }, draft({}, "cloud"), "ios");
+		expect(fixtures.persist).toHaveBeenCalledWith(a, expect.anything(), "A", 0, expect.anything());
+		expect(fixtures.updateHostAppearance).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }), { symbol: "cloud" });
+	});
+
+	it("saves nothing when the machine it read is no longer saved", async () => {
+		fixtures.currentHost.mockResolvedValue(null);
+		await expect(saveEnvironmentMachine({ ...a, id: "" }, draft({}, "cloud"), "ios")).rejects.toEqual(new MachineSaveError("This machine changed since its page opened. Go back and open it again.", "host"));
+		expect(fixtures.persist).not.toHaveBeenCalled();
+		expect(fixtures.updateHostAppearance).not.toHaveBeenCalled();
+	});
+
+	// The checks before the write take a while: the machine can be replaced by
+	// another one saved without an id meanwhile. The write then changes nothing
+	// and says so, rather than reading as a connection failure.
+	it("says the machine changed when it is gone by the time the edit is written", async () => {
+		fixtures.saveHeldHost.mockResolvedValue(null);
+		fixtures.persist.mockImplementation(async (host: Host, _config: unknown, _name: string, _index: number, deps?: PersistDeps) => {
+			await deps!.saveHost(host);
+			return host;
+		});
+		await expect(saveEnvironmentMachine({ ...a, id: "" }, draft({ host: "10.0.0.9" }), "ios")).rejects.toEqual(new MachineSaveError("This machine changed since its page opened. Go back and open it again.", "host"));
+		expect(fixtures.saveHeldHost).toHaveBeenCalledWith({ ...a, id: "" }, { ...a, id: "" });
+	});
+
 	it("stores a new icon and says whether the route changed", async () => {
 		expect(await saveEnvironmentMachine(a, draft({}, "cloud"), "ios")).toEqual({ routeChanged: false });
-		expect(fixtures.updateHostAppearance).toHaveBeenCalledWith("a", { symbol: "cloud" });
+		expect(fixtures.updateHostAppearance).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }), { symbol: "cloud" });
 		expect(await saveEnvironmentMachine(a, draft({ host: "10.0.0.9" }), "ios")).toEqual({ routeChanged: true });
 		expect(fixtures.updateHostAppearance).toHaveBeenCalledOnce();
 	});

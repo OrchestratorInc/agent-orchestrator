@@ -2,7 +2,6 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,6 +13,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/dirseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/forkseed"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
@@ -83,7 +83,7 @@ func (m *Manager) createForkWorkspace(ctx context.Context, fork *ports.SpawnFork
 		_ = m.forkSeeds.Delete(cleanupCtx, ws.Path, fork.SeedRef)
 	}
 	if applyErr != nil {
-		return ws, nil, fmt.Errorf("session fork: copy source files: %w", applyErr)
+		return ws, nil, errors.Errorf("session fork: copy source files: %w", applyErr)
 	}
 	m.markForkWorkspace(ws.Path)
 	// Record what the fork starts with, so archiving an unchanged fork can
@@ -121,7 +121,7 @@ func (m *Manager) createPlainForkWorkspace(ctx context.Context, fork *ports.Spaw
 		// seed that is left behind.
 		clearFolder(ws.Path)
 		_ = dirseed.Delete(fork.SeedDir)
-		return ws, nil, fmt.Errorf("session fork: copy source files: %w", err)
+		return ws, nil, errors.Errorf("session fork: copy source files: %w", err)
 	}
 	m.markForkWorkspace(ws.Path)
 	if err := m.restoreAttachments(ctx, cfg.SessionID, ws); err != nil {
@@ -181,7 +181,7 @@ func (m *Manager) copyForkArtifacts(ctx context.Context, source domain.SessionID
 		return nil
 	}
 	if err := copyTree(ctx, m.artifactDir(source), dst, sessionartifacts.VersionsDir, nil); err != nil {
-		return fmt.Errorf("copy artifacts of %s: %w", source, err)
+		return errors.Errorf("copy artifacts of %s: %w", source, err)
 	}
 	return nil
 }
@@ -236,12 +236,12 @@ func (m *Manager) copyForkArtifactsAsOf(ctx context.Context, source domain.Sessi
 		return nil
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("list artifacts of %s: %w", source, err)
+		return errors.Errorf("list artifacts of %s: %w", source, err)
 	}
 	if lister != nil {
 		latest, err := lister.ListLatestSessionArtifactVersions(ctx, source)
 		if err != nil {
-			return fmt.Errorf("list saved artifact versions of %s: %w", source, err)
+			return errors.Errorf("list saved artifact versions of %s: %w", source, err)
 		}
 		for _, version := range latest {
 			paths[version.Path] = true
@@ -249,7 +249,7 @@ func (m *Manager) copyForkArtifactsAsOf(ctx context.Context, source domain.Sessi
 	}
 	for rel := range paths {
 		if err := m.copyArtifactAsOf(ctx, lister, source, src, dst, rel, asOf); err != nil {
-			return fmt.Errorf("copy artifact %s of %s: %w", rel, source, err)
+			return errors.Errorf("copy artifact %s of %s: %w", rel, source, err)
 		}
 	}
 	return nil
@@ -267,7 +267,7 @@ func copyTurnArtifacts(ctx context.Context, src, dst string, files map[string]st
 			continue
 		}
 		if err := copyRegularFileMkdir(sessionartifacts.KeptBlobPath(src, sum), filepath.Join(dst, local)); err != nil {
-			return fmt.Errorf("copy artifact %s: %w", rel, err)
+			return errors.Errorf("copy artifact %s: %w", rel, err)
 		}
 	}
 	return nil
@@ -337,7 +337,7 @@ func (m *Manager) copyForkAttachments(ctx context.Context, fork *ports.SpawnFork
 	}
 	root := filepath.Join(m.dataDir, "attachments")
 	if err := copyTree(ctx, filepath.Join(root, string(fork.SourceSessionID)), filepath.Join(root, string(id)), "", only); err != nil {
-		return fmt.Errorf("copy attachments of %s: %w", fork.SourceSessionID, err)
+		return errors.Errorf("copy attachments of %s: %w", fork.SourceSessionID, err)
 	}
 	return nil
 }

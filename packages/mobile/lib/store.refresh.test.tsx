@@ -101,7 +101,9 @@ it("cancels the load on backgrounding and ignores its late response", async () =
 	await act(async () => { state.onState!("background"); });
 	expect(signal?.aborted).toBe(true);
 	await act(async () => { slow.resolve(board("Stale")); });
-	expect(current.connection).toBe("closed");
+	// The late answer opened nothing: the route is dropped until it is checked again.
+	expect(current.connection).not.toBe("open");
+	expect(current.config).toBeNull();
 	expect(state.notifications).not.toHaveBeenCalled();
 });
 

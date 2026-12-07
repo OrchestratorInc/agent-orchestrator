@@ -99,20 +99,9 @@ func (p *Provider) FindOpenPullRequest(ctx context.Context, repo ports.SCMRepo, 
 	if p == nil || p.client == nil {
 		return ports.SCMPRRef{}, false, fmt.Errorf("github scm: stack provider is not configured")
 	}
-	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "pulls"), url.Values{
-		"head":     {repo.Owner + ":" + branch},
-		"state":    {"open"},
-		"per_page": {"2"},
-	}, nil)
+	pulls, err := p.openPullsByHead(ctx, repo, branch, 2)
 	if err != nil {
 		return ports.SCMPRRef{}, false, err
-	}
-	var pulls []struct {
-		Number  int    `json:"number"`
-		HTMLURL string `json:"html_url"`
-	}
-	if err := json.Unmarshal(resp.Body, &pulls); err != nil {
-		return ports.SCMPRRef{}, false, fmt.Errorf("github scm: decode pull requests: %w", err)
 	}
 	if len(pulls) != 1 {
 		return ports.SCMPRRef{}, false, nil

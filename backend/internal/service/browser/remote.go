@@ -383,7 +383,7 @@ func (s *Service) remotePreflight(ctx context.Context, sessionID domain.SessionI
 	var approvedIdentified bool
 	var approvedDocument float64
 	if gate.kind == remoteDescribe {
-		target, identified, partial, document := s.remoteTarget(discoverCtx, gate)
+		target, identified, partial, unreadable, document := s.remoteTarget(discoverCtx, gate)
 		// The address is read again after the target: if the page moved on in
 		// between, the prompt would pair one page's address with another's
 		// control. A re-read that fails (discovery ran out of time) proves no
@@ -392,7 +392,7 @@ func (s *Service) remotePreflight(ctx context.Context, sessionID domain.SessionI
 		afterURL, readOK := s.remoteURL(discoverCtx)
 		switch {
 		case !readOK:
-			target, identified, partial, document = approval.Target{Action: gate.action, Key: gate.key}, false, false, 0
+			target, identified, partial, unreadable, document = approval.Target{Action: gate.action, Key: gate.key}, false, false, false, 0
 		case afterURL != pageURL:
 			return remoteTargetChanged()
 		}
@@ -410,12 +410,19 @@ func (s *Service) remotePreflight(ctx context.Context, sessionID domain.SessionI
 				verdict.Summary = onSite(fmt.Sprintf("Drag %s onto %q", remoteSelectorLabel(gate.source), target.Name), pageURL)
 			}
 		}
+		// Only an element the page reports as itself unreadable may be
+		// remembered for the site; a read that failed or timed out, or a name
+		// that matched several controls, stays a script and always asks.
+		category := approval.CategoryScript
+		if unreadable {
+			category = approval.CategoryUnidentified
+		}
 		if identified && partial && !verdict.NeedsApproval {
-			verdict = approval.Verdict{NeedsApproval: true, Category: approval.CategoryScript,
+			verdict = approval.Verdict{NeedsApproval: true, Category: category,
 				Summary: summary,
 				Reason:  "Orchestrator could not read the form this element belongs to, so it asks first."}
 		} else if !identified {
-			verdict = approval.Verdict{NeedsApproval: true, Category: approval.CategoryScript,
+			verdict = approval.Verdict{NeedsApproval: true, Category: category,
 				Summary: summary,
 				Reason:  "Orchestrator could not identify the element this acts on, so it asks first."}
 		}
@@ -455,7 +462,7 @@ func (s *Service) remotePreflight(ctx context.Context, sessionID domain.SessionI
 	// A target the user approved without seeing (it could not be read) has
 	// nothing to compare but the page itself.
 	if gate.kind == remoteDescribe && approvedIdentified {
-		now, identified, _, document := s.remoteTarget(recheckCtx, gate)
+		now, identified, _, _, document := s.remoteTarget(recheckCtx, gate)
 		var readOK bool
 		now.PageURL, readOK = s.remoteURL(recheckCtx)
 		// After approval an unread address is not trusted: refuse.
@@ -590,9 +597,13 @@ func (s *Service) remotePage(ctx context.Context) (string, string) {
 // identified is false when nothing about the element could be read; partial
 // is true when the element was named (by a snapshot ref or a find locator)
 // but the page could not resolve it to one element, so its form is unknown.
+// unreadable is true only when the page was read and the element itself
+// cannot be: its snapshot entry has no role or name, or no element the page's
+// scripts can reach matches it (a closed shadow root). A failed or timed-out
+// read, or a name that matches several controls, is never unreadable.
 // document identifies the page document the facts were read from (its
 // performance.timeOrigin, new on every navigation or reload); 0 when unread.
-func (s *Service) remoteTarget(ctx context.Context, gate remoteGate) (target approval.Target, identified, partial bool, document float64) {
+func (s *Service) remoteTarget(ctx context.Context, gate remoteGate) (target approval.Target, identified, partial, unreadable bool, document float64) {
 	target = approval.Target{Action: gate.action, Key: gate.key, Role: gate.role, Name: gate.name}
 	var request map[string]string
 	switch ref, isRef := snapshotRef(gate.selector); {
@@ -607,14 +618,17 @@ func (s *Service) remoteTarget(ctx context.Context, gate remoteGate) (target app
 		// what form it would submit.
 		data, ok := s.remoteData(ctx, "snapshot", "--interactive", "--json")
 		if !ok {
-			return target, false, false, 0
+			return target, false, false, false, 0
 		}
 		refs, _ := data["refs"].(map[string]interface{})
 		entry, _ := refs[ref].(map[string]interface{})
 		target.Role, _ = entry["role"].(string)
 		target.Name, _ = entry["name"].(string)
 		if target.Role == "" && target.Name == "" {
-			return target, false, false, 0
+			// A ref the snapshot lists with neither role nor name is itself
+			// unreadable; a ref it does not list at all is stale, not unreadable.
+			_, listed := refs[ref]
+			return target, false, false, listed, 0
 		}
 		request = map[string]string{"mode": "named", "role": target.Role, "name": target.Name}
 	default:
@@ -630,13 +644,13 @@ func (s *Service) remoteTarget(ctx context.Context, gate remoteGate) (target app
 	described, ok := s.remoteDescribe(ctx, request)
 	if !ok || described.Partial {
 		// A named element without its form facts may still submit one.
-		return typedEnter(gate, target), named, named, described.DocumentOrigin
+		return typedEnter(gate, target), named, named, ok && described.Unreadable, described.DocumentOrigin
 	}
 	described.Action, described.Key = gate.action, gate.key
 	if named && described.Name == "" {
 		described.Role, described.Name = target.Role, target.Name
 	}
-	return typedEnter(gate, described.Target), described.Role != "" || described.Name != "" || described.IsSubmit, false, described.DocumentOrigin
+	return typedEnter(gate, described.Target), described.Role != "" || described.Name != "" || described.IsSubmit, false, false, described.DocumentOrigin
 }
 
 // typedEnter classifies a typed line break as the Enter press it becomes.
@@ -649,7 +663,10 @@ func typedEnter(gate remoteGate, target approval.Target) approval.Target {
 
 type remoteFacts struct {
 	approval.Target
-	Partial        bool    `json:"partial"`
+	Partial bool `json:"partial"`
+	// Unreadable: no element the page's scripts can reach has this role and
+	// name, as when it sits in a closed shadow root.
+	Unreadable     bool    `json:"unreadable"`
 	DocumentOrigin float64 `json:"documentOrigin"`
 }
 
@@ -736,7 +753,7 @@ const roleOf = (el) => {
 const nameOf = (el) => {
   const tag = el.tagName.toLowerCase(), type = (el.type || "").toLowerCase();
   let name = clean(el.getAttribute("aria-label")) || (tag === "input" && ["submit", "button"].includes(type) ? clean(el.value) : "");
-  if (!name && el.id) { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) name = clean(l.textContent); }
+  if (!name && el.id) { const l = el.getRootNode().querySelector('label[for="' + CSS.escape(el.id) + '"]'); if (l) name = clean(l.textContent); }
   // An editable field's content is what the agent typed: name it only by its
   // label or hint, never by its text, so typed values stay out of the prompt.
   const editable = tag === "textarea" || el.isContentEditable || (tag === "input" && !["submit", "button", "image", "reset", "checkbox", "radio"].includes(type));
@@ -751,13 +768,27 @@ const nameOf = (el) => {
   }
   return name || clean(el.innerText || el.textContent || el.placeholder);
 };
+// Open shadow roots too: web-component dashboards keep their controls there.
+const deepAll = (selector) => {
+  const out = [];
+  const walk = (root, depth) => {
+    out.push(...root.querySelectorAll(selector));
+    if (depth >= 8) return;
+    for (const host of root.querySelectorAll("*")) if (host.shadowRoot) walk(host.shadowRoot, depth + 1);
+  };
+  walk(document, 0);
+  return out;
+};
 let el;
 if (req.mode === "named") {
   // A snapshot ref or find locator names an element by role and label; it
   // counts only when exactly one control on the page matches.
   const want = clean(req.name).toLowerCase();
-  const hits = [...document.querySelectorAll("a,button,input,select,textarea,summary,[role],[onclick],[tabindex]")]
+  const hits = deepAll("a,button,input,select,textarea,summary,[role],[onclick],[tabindex]")
     .filter((c) => (!req.role || roleOf(c) === req.role) && nameOf(c).toLowerCase() === want);
+  // None: the element is out of reach of page scripts (a closed shadow root).
+  // Several: it is ambiguous, which is not the same as unreadable.
+  if (hits.length === 0) return { partial: true, unreadable: true, documentOrigin: performance.timeOrigin };
   if (hits.length !== 1) return { partial: true, documentOrigin: performance.timeOrigin };
   el = hits[0];
 } else {
@@ -776,7 +807,8 @@ if (form) {
   const pay = (f) => /cc-(number|csc|exp)/.test(f.getAttribute("autocomplete") || "") || /card.?num|cc.?num|\bcvc\b|\bcvv\b|security.?code/i.test((f.name || "") + " " + (f.id || "") + " " + (f.placeholder || ""));
   // Controls are collected by their own form owner, so fields outside the
   // form tag that join it with form="id" count, as the panel's describer does.
-  const controls = [...document.querySelectorAll("input,select,textarea,button")].filter((c) => c.form === form);
+  // A form inside a shadow root owns fields only in that root.
+  const controls = [...form.getRootNode().querySelectorAll("input,select,textarea,button")].filter((c) => c.form === form);
   const submit = controls.find((c) => (c.tagName === "BUTTON" && (c.type || "submit") === "submit") || (c.tagName === "INPUT" && ["submit", "image"].includes(c.type)));
   out.formMethod = (form.getAttribute("method") || "get").toLowerCase();
   out.formAction = clean(form.action);

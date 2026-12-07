@@ -286,7 +286,7 @@ export function PeopleField({
 							<span
 								key={recipientKey(recipient)}
 								className={cn(
-									"inline-flex h-6.5 max-w-full items-center gap-1.5 rounded-sm py-0 pr-1 pl-0.75 text-[12.5px] text-foreground",
+									"inline-flex h-6.5 max-w-full items-center gap-1.5 rounded-sm py-0 pr-1 pl-0.75 text-md-sm text-foreground",
 									recipient.kind === "person" && !recipient.name ? "ring-1 ring-foreground/15 ring-inset" : "bg-foreground/10",
 								)}
 								data-people-token={recipient.kind}

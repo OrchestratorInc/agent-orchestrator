@@ -54,6 +54,15 @@ type Provider struct {
 	// means the wall clock and crypto/rand.
 	now          func() time.Time
 	randomSuffix func() string
+	// owners caches each repository's current owner login for head-filtered
+	// branch lookups, keyed by the configured lowercase owner/name.
+	ownersMu sync.Mutex
+	owners   map[string]cachedOwner
+}
+
+type cachedOwner struct {
+	login   string
+	expires time.Time
 }
 
 // NewProvider returns a Provider. If opts.Client is supplied it is used
@@ -405,6 +414,10 @@ func cancellationGateLog(log string) bool {
 // rollup, a later page could contain a superseding run for a workflow-keyed
 // failure or cancellation, so those verdicts remain unknown until all pages
 // are fetched. Failures without matchable workflow metadata stay actionable.
+// A complete set whose current checks were all skipped is passing: GitHub
+// counts skips as success, and nothing is left to wait for. The rollup state
+// is not consulted there, because it still counts superseded runs. A STALE
+// check (never finished) is not a skip, so a stale-only set stays unknown.
 func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
 	roll := statusRollup(pr)
 	if roll == nil {
@@ -418,7 +431,7 @@ func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
 		// rather than returning CIUnknown for an otherwise-decided PR.
 		return mapRollupState(str(roll["state"]))
 	}
-	pending, passing, unknown := false, false, false
+	pending, passing, skipped, unknown := false, false, false, false
 	incomplete := pageInfoHasMore(contexts)
 	for _, n := range rawNodes {
 		st := checkStatusFromGraphQL(n)
@@ -434,6 +447,10 @@ func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
 			pending = true
 		case domain.PRCheckPassed:
 			passing = true
+		case domain.PRCheckSkipped:
+			// STALE shares the skipped status but means the check never
+			// finished (GitHub marks it after 14 days), so it proves nothing.
+			skipped = skipped || strings.EqualFold(strings.TrimSpace(str(n["conclusion"])), "SKIPPED")
 		case domain.PRCheckUnknown:
 			unknown = true
 		}
@@ -446,7 +463,7 @@ func ciSummaryFromGraphQL(pr map[string]any) domain.CIState {
 		return domain.CIPending
 	case unknown:
 		return domain.CIUnknown
-	case passing:
+	case passing, skipped:
 		return domain.CIPassing
 	default:
 		return domain.CIUnknown
