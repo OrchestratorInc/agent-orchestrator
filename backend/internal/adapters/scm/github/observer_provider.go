@@ -1021,10 +1021,12 @@ func reviewBodyNodes(data map[string]any, now time.Time) []map[string]any {
 	}
 	for _, thread := range threadNodes {
 		comments, ok := reviewConnectionNodes(thread["comments"], githubReviewCommentLimitPerThread)
-		if !ok || str(thread["id"]) == "" {
+		latest, latestOK := reviewConnectionNodes(thread["latestComment"], 1)
+		if !ok || !latestOK || str(thread["id"]) == "" {
 			return nil
 		}
 		items = append(items, comments...)
+		items = append(items, latest...)
 	}
 	// GitHub timestamps have second precision. An edit can share the previous version's timestamp.
 	cutoff := now.Add(-time.Minute)
@@ -1169,15 +1171,20 @@ repo: repository(owner:%s,name:%s){ viewerPermission pullRequest(number:%d){ id 
 }`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, reviewThreadFields(includeBodies))
 }
 
-// reviewThreadFields selects what scmThreadFromGraphQL reads from a thread.
-// Without bodies it reads only what readReviewPage checks a cached body against.
+// reviewThreadFields selects what scmThreadFromGraphQL reads from a thread: its
+// first comments, which say what was asked, and its latest one, which says
+// whose turn it is (a reply from the PR author answers the thread) even past
+// the first githubReviewCommentLimitPerThread. Without bodies it reads only
+// what readReviewPage checks a cached body against.
 func reviewThreadFields(includeBodies bool) string {
 	body := ""
 	if includeBodies {
 		body = " body"
 	}
+	comment := "id" + body + " url createdAt pullRequestReview{ databaseId } author{ login __typename } updatedAt lastEditedAt isMinimized"
 	return fmt.Sprintf(`id isResolved path line diffSide
-  comments(first:%d){ nodes{ id%s url createdAt pullRequestReview{ databaseId } author{ login __typename } updatedAt lastEditedAt isMinimized } }`, githubReviewCommentLimitPerThread, body)
+  comments(first:%d){ nodes{ %s } }
+  latestComment: comments(last:1){ nodes{ %s } }`, githubReviewCommentLimitPerThread, comment, comment)
 }
 
 // githubNodesBatch is how many ids one nodes() lookup takes.
@@ -1249,6 +1256,18 @@ func scmThreadFromGraphQL(th map[string]any) ports.SCMReviewThreadObservation {
 	}
 	comments, _ := th["comments"].(map[string]any)
 	commentNodes := nodes(comments["nodes"])
+	// The latest comment follows the first ones when they do not already hold it.
+	latest, _ := th["latestComment"].(map[string]any)
+	for _, cn := range nodes(latest["nodes"]) {
+		id := str(cn["id"])
+		seen := id == ""
+		for _, first := range commentNodes {
+			seen = seen || str(first["id"]) == id
+		}
+		if !seen {
+			commentNodes = append(commentNodes, cn)
+		}
+	}
 	allCommentsBot := len(commentNodes) > 0
 	for _, cn := range commentNodes {
 		author, _ := cn["author"].(map[string]any)
