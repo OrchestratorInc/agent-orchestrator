@@ -253,6 +253,7 @@ export const WorkerListRow = memo(
 				pr,
 				machine: machine?.name,
 				updated,
+				nextStep: session.nextStep,
 				unreachable,
 			})}
 			onPress={openSession}
@@ -429,9 +430,10 @@ function WorkerRowContents({
 				) : null}
 			</View>
 			{/* What happens next to its PR work while the agent is not working,
-			    so a loop that will pick it up reads differently from a stall. */}
+			    so a loop that will pick it up reads differently from a stall. It
+			    wraps rather than cut off what a person has to do. */}
 			{nextStep ? (
-				<Text testID="worker-next-step" style={[styles.meta, styles.shrink]} numberOfLines={1}>
+				<Text testID="worker-next-step" style={[styles.meta, styles.shrink]}>
 					{nextStep}
 				</Text>
 			) : null}
