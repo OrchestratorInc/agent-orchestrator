@@ -5241,6 +5241,12 @@ export function TurnChangedFiles({
 											void openFileDefault(tooltipPath);
 										}
 									} : undefined}
+									onKeyDown={openFileDefault ? (event) => {
+										if ((event.key === "Enter" || event.key === " ") && (event.metaKey || event.ctrlKey) && !event.altKey) {
+											event.preventDefault();
+											void openFileDefault(tooltipPath);
+										}
+									} : undefined}
 								>
 									<span className="sr-only">{status.label}</span>
 									<WorkspaceEntryIcon kind="file" name={fileBasename(openPath)} />

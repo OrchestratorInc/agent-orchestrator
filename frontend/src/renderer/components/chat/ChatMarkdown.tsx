@@ -548,8 +548,9 @@ function MarkdownLink(props: MarkdownLinkProps) {
  */
 function ArtifactFileLink(props: MarkdownLinkProps & { href: string }) {
 	const artifact = artifactLinkForTarget(props.href, useChatLinkWorkspaces());
+	const rawTarget = props.href.split(/[?#]/, 1)[0]!;
 	return artifact
-		? <MarkdownLinkTarget {...props} href={artifact} menuPath={props.menuPath ?? explicitWorkspaceFilePath(props.href)} />
+		? <MarkdownLinkTarget {...props} href={artifact} menuPath={props.menuPath ?? explicitWorkspaceFilePath(rawTarget)} />
 		: <MarkdownLinkTarget {...props} />;
 }
 
