@@ -658,6 +658,7 @@ describe("unwrapShellCommand", () => {
 
 	it("keeps a wrapper it cannot read whole", () => {
 		expect(unwrapShellCommand("bash -lc 'a' && b")).toBe("bash -lc 'a' && b");
+		expect(unwrapShellCommand("bash -lc make arg0")).toBe("bash -lc make arg0");
 		expect(unwrapShellCommand('bash -c -- "printf \\"ok\\"')).toBe('bash -c -- "printf \\"ok\\"');
 		expect(unwrapShellCommand("npm test")).toBe("npm test");
 	});
@@ -672,6 +673,10 @@ describe("ranCommand", () => {
 		expect(ranCommand({ command: "npm test" })).toBe("npm test");
 		expect(ranCommand({ command: "npm test", rawCommand: "npm test" })).toBe("npm test");
 		expect(ranCommand({})).toBeUndefined();
+	});
+
+	it("unwraps a shell-joined invocation with a bare script word", () => {
+		expect(ranCommand({ command: "pwd", rawCommand: "/bin/zsh -lc pwd" })).toBe("pwd");
 	});
 
 	it("unwraps a complete script after the shell option terminator", () => {
