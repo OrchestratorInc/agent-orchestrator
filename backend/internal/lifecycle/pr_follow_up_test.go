@@ -351,7 +351,6 @@ func TestSweepPRFollowUpsHonoursTheSwitchAndBoundsResumes(t *testing.T) {
 	if !domain.ParseNudgeLog(st.signatures["pr1"]).FollowUpsExhausted("pr1", "head-1") {
 		t.Fatalf("record does not say AO stopped: %s", st.signatures["pr1"])
 	}
-	m.followUpResumes = followUpResumes{}
 	m.react = newReactionState()
 	if err := m.SweepPRFollowUps(ctx, resume); err != nil {
 		t.Fatal(err)
@@ -644,7 +643,6 @@ func TestSweepPRFollowUpsKeepsUnraisedWorkGivenUpOnAfterARestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f.m.followUpResumes = followUpResumes{}
 	f.m.react = newReactionState()
 	f.now = f.now.Add(2 * followUpAfter)
 	if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
@@ -890,5 +888,121 @@ func TestSweepPRFollowUpsRecordsItsPlanForTheBoard(t *testing.T) {
 	}
 	if plan, _ := f.m.FollowUpPlan("pr1"); !plan.StartsAgent || !plan.DueAt.Equal(f.now) {
 		t.Fatalf("stopped agent: plan = %+v, want it started now", plan)
+	}
+}
+
+// A PR claimed by another session since the sweep listed it is that session's:
+// the stopped agent that used to own it is not started for it.
+func TestSweepPRFollowUpsLeavesAPRAnotherSessionNowOwns(t *testing.T) {
+	f, resume, resumes := stoppedWithDeliveredThread(t)
+	pr := openPR("head-1")
+	pr.SessionID = "mer-2"
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if *resumes != 0 {
+		t.Fatalf("resumes = %d, want the old owner left stopped", *resumes)
+	}
+	if _, ok := f.m.FollowUpPlan("pr1"); ok {
+		t.Fatal("a plan was published for a PR the session no longer owns")
+	}
+}
+
+// Work that finishes while the agent is working is forgotten then, not on the
+// agent's next idle pass: CI that ran out of follow-ups and passed a rerun,
+// then failed again on the same commit after the agent stopped, is new work.
+func TestSweepPRFollowUpsForgetsFinishedWorkWhileTheAgentWorks(t *testing.T) {
+	f, resume, resumes := stoppedWithDeliveredThread(t)
+	f.st.comments["pr1"] = nil
+	pr := openPR("head-1")
+	pr.CI = domain.CIFailing
+	pr.CIObservedAt = f.now.Add(-time.Hour)
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	f.st.signatures["pr1"] = ""
+	for range followUpResumeAttempts + 1 {
+		if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatalf("setup: CI not given up on: %s", f.st.signatures["pr1"])
+	}
+	f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityActive)
+	pr.CI = domain.CIPassing
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatalf("passing CI still counts as given up on: %s", f.st.signatures["pr1"])
+	}
+	f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityExited)
+	pr.CI = domain.CIFailing
+	pr.CIObservedAt = f.now.Add(-time.Hour)
+	f.st.prs["mer-1"] = []domain.PullRequest{pr}
+	if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if *resumes != followUpResumeAttempts+1 {
+		t.Fatalf("resumes = %d, want the new failure to start the agent", *resumes)
+	}
+}
+
+// The resume budget survives a restart: an agent started its last time just
+// before the daemon restarted is not started again for the same work.
+func TestSweepPRFollowUpsKeepsTheResumeBudgetAcrossARestart(t *testing.T) {
+	f, resume, resumes := stoppedWithDeliveredThread(t)
+	for range followUpResumeAttempts {
+		if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if *resumes != followUpResumeAttempts || f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatalf("setup: resumes = %d, exhausted = %v", *resumes, f.log().FollowUpsExhausted("pr1", "head-1"))
+	}
+	f.m.react = newReactionState()
+	if err := f.m.SweepPRFollowUps(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if *resumes != followUpResumeAttempts {
+		t.Fatalf("resumes = %d, want no start after the restart", *resumes)
+	}
+	if !f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatalf("record does not say AO stopped: %s", f.st.signatures["pr1"])
+	}
+}
+
+// heldChatStore reports a usage-limit hold on every Chat conversation.
+type heldChatStore struct{ *fakeStore }
+
+func (heldChatStore) ConversationForSession(_ context.Context, id domain.SessionID) (domain.ConversationRecord, error) {
+	return domain.ConversationRecord{ID: "conv-" + string(id)}, nil
+}
+
+func (heldChatStore) ConversationQueueHeld(context.Context, string, time.Time) (bool, error) {
+	return true, nil
+}
+
+// A usage limit holds a Chat session's queue: a reminder sent then waits there
+// instead of reaching the agent, so the sweep sends and counts none until the
+// hold lifts.
+func TestSweepPRFollowUpsWaitsOutAChatUsageLimit(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	rec := f.st.sessions["mer-1"]
+	rec.Mode = domain.SessionModeChat
+	f.st.sessions["mer-1"] = rec
+	f.m.store = heldChatStore{f.st}
+	for range domain.PRFollowUpLimit + 1 {
+		f.sweep(t)
+		f.now = f.now.Add(followUpAfter)
+	}
+	if len(f.msg.msgs) != 0 || f.log().FollowUpsExhausted("pr1", "head-1") {
+		t.Fatalf("msgs=%v record=%s, want nothing sent or counted under the hold", f.msg.msgs, f.st.signatures["pr1"])
+	}
+	f.m.store = f.st
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 {
+		t.Fatalf("msgs=%v, want the reminder once the hold lifts", f.msg.msgs)
 	}
 }

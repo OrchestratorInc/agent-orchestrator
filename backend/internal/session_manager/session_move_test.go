@@ -127,6 +127,32 @@ func TestResumeAgentAutomaticallyNeverStartsAFreshConversation(t *testing.T) {
 	}
 }
 
+// A session whose status the daemon could not verify at startup is recovered
+// by its next resume. An automatic resume keeps its rule there too: without
+// the agent's own conversation it starts nothing.
+func TestResumeAgentAutomaticallyNeverStartsAFreshConversationThroughStatusRecovery(t *testing.T) {
+	a := &interactiveTestAgent{preflight: ports.ErrNativeHistoryUnavailable}
+	m, st, rt, _ := interactiveManager(t, false, a)
+	rec := st.sessions["mer-1"]
+	rec.Metadata.AgentSessionID = ""
+	rec.Metadata.AgentSessionIDLaunchID = ""
+	st.sessions[rec.ID] = rec
+	st.listAllErr = errors.New("storage unavailable")
+	if err := m.ReconcileBackground(ctx); err == nil {
+		t.Fatal("expected the startup check to fail")
+	}
+	st.listAllErr = nil
+	if got := m.SessionStatusReadiness(rec); got != "unavailable" {
+		t.Fatalf("readiness = %s, want unavailable", got)
+	}
+	if _, err := m.ResumeAgentAutomatically(ctx, "mer-1"); err == nil {
+		t.Fatal("automatic resume through status recovery succeeded without a conversation")
+	}
+	if rt.created != 0 {
+		t.Fatalf("created = %d, want nothing launched", rt.created)
+	}
+}
+
 // A start that failed is a person's to retry: the retry may begin the task
 // over from its opening brief, so an automatic resume refuses it.
 func TestResumeAgentAutomaticallyLeavesAFailedStart(t *testing.T) {
