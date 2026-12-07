@@ -244,7 +244,7 @@ func tauLoginPlan() Plan {
 // endorsed.
 func zcodeLoginPlan() Plan {
 	p := plan("zcode", ActionLogin, "Log in to ZCode", []string{"zcode", "login", "zai"}, "Native browser flow for the Z.ai account behind the coding plan; the CLI prints the sign-in link as a fallback when the browser or the callback cannot reach this machine. ZCode's own sign-in state is not verifiable by AO, so the harness badge reflects what its documented config exposes; the zcode-app-cli npm package is an unofficial community client and is not endorsed", "https://github.com/zai-org/ZCode")
-	p.loginURLRules = []loginURLRule{{host: "chat.z.ai", pathPrefix: "/oauth/", requiredQuery: []string{"state"}}}
+	p.loginURLRules = []loginURLRule{{host: "chat.z.ai", pathPrefix: "/api/oauth/", requiredQuery: []string{"client_id", "redirect_uri", "state"}}}
 	return p
 }
 
