@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { cachedSplitPatch, filePatch, splitPatchByFile } from "./cloud-diff-patch";
 import { parseUnifiedDiff } from "./diff-parser";
 
 const rows = (raw: string) => parseUnifiedDiff(raw).filter((row) => row.kind !== "hunk").map((row) => [row.kind, row.text]);
@@ -87,5 +88,102 @@ describe("parseUnifiedDiff", () => {
 			["add", "d"],
 		]);
 		expect(parseUnifiedDiff(raw).filter((row) => row.kind === "hunk")).toHaveLength(2);
+	});
+});
+
+// A Cloud review batch's patch, split per file (cloud-diff-patch).
+const modified = [
+	"diff --git a/src/a.ts b/src/a.ts",
+	"index 1111111..2222222 100644",
+	"--- a/src/a.ts",
+	"+++ b/src/a.ts",
+	"@@ -1,2 +1,2 @@",
+	" keep",
+	"-old a",
+	"+new a",
+	"",
+].join("\n");
+// A hunk line that looks like a file header must stay in its file's part.
+const added = [
+	"diff --git a/src/b.ts b/src/b.ts",
+	"new file mode 100644",
+	"index 0000000..3333333",
+	"--- /dev/null",
+	"+++ b/src/b.ts",
+	"@@ -0,0 +1,2 @@",
+	"+diff --git a/fake b/fake",
+	"+--- a/src/a.ts",
+	"",
+].join("\n");
+const renamed = [
+	"diff --git a/old name.ts b/new name.ts",
+	"similarity index 90%",
+	"rename from old name.ts",
+	"rename to new name.ts",
+	"index 4444444..5555555 100644",
+	"--- a/old name.ts",
+	"+++ b/new name.ts",
+	"@@ -1 +1 @@",
+	"-x",
+	"+y",
+	"",
+].join("\n");
+const deleted = [
+	"diff --git a/gone.ts b/gone.ts",
+	"deleted file mode 100644",
+	"index 6666666..0000000",
+	"--- a/gone.ts",
+	"+++ /dev/null",
+	"@@ -1 +0,0 @@",
+	"-bye",
+	"",
+].join("\n");
+const binary = [
+	"diff --git a/logo.png b/logo.png",
+	"index 7777777..8888888 100644",
+	"Binary files a/logo.png and b/logo.png differ",
+	"",
+].join("\n");
+const batch = modified + added + renamed + deleted + binary;
+
+describe("splitPatchByFile", () => {
+	it("gives each file of a batch patch only its own part", () => {
+		const parts = splitPatchByFile(batch);
+		expect(parts.get("src/a.ts")).toBe(modified);
+		expect(parts.get("src/b.ts")).toBe(added);
+		expect(parts.get("new name.ts")).toBe(renamed);
+		expect(parts.get("old name.ts")).toBe(renamed);
+		expect(parts.get("gone.ts")).toBe(deleted);
+		expect(parts.get("logo.png")).toBe(binary);
+		expect(parts.has("fake")).toBe(false);
+		// Together the parts are the batch, each once.
+		expect([...new Set(parts.values())].join("")).toBe(batch);
+	});
+
+	it("parses to that file's rows only", () => {
+		const part = splitPatchByFile(batch).get("src/a.ts") ?? "";
+		const rows = parseUnifiedDiff(part);
+		expect(rows.filter((row) => row.kind !== "hunk").map((row) => row.text)).toEqual(["keep", "old a", "new a"]);
+	});
+
+	it("finds nothing in an empty patch, and leaves a quoted path to the whole patch", () => {
+		expect(splitPatchByFile("").size).toBe(0);
+		const quoted = "diff --git \"a/t\\303\\251.ts\" \"b/t\\303\\251.ts\"\n--- \"a/t\\303\\251.ts\"\n+++ \"b/t\\303\\251.ts\"\n@@ -1 +1 @@\n-a\n+b\n";
+		expect(splitPatchByFile(quoted).size).toBe(0);
+		expect(filePatch(quoted, "té.ts")).toBe(quoted);
+	});
+});
+
+describe("filePatch", () => {
+	it("splits a batch once however many of its files ask", () => {
+		const fresh = `${batch}\n`;
+		const split = cachedSplitPatch(fresh);
+		for (const path of ["src/a.ts", "src/b.ts", "gone.ts"]) filePatch(fresh, path);
+		expect(cachedSplitPatch(fresh)).toBe(split);
+	});
+
+	it("falls back to the previous path, then the whole patch", () => {
+		expect(filePatch(batch, "renamed-again.ts", "old name.ts")).toBe(renamed);
+		expect(filePatch(batch, "unknown.ts")).toBe(batch);
 	});
 });
