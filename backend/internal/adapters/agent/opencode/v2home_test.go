@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,7 +25,14 @@ func TestSyncV2CredentialsImportsAndSelectsActiveAccounts(t *testing.T) {
 	if err := os.MkdirAll(source, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(source, "opencode.db"), nil, 0o600); err != nil {
+	db, err := sql.Open("sqlite", filepath.Join(source, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE credentials (id TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 	isolated := filepath.Join(t.TempDir(), "opencode-v2-home")
@@ -36,6 +44,8 @@ func TestSyncV2CredentialsImportsAndSelectsActiveAccounts(t *testing.T) {
 printf '%s|%s|%s|%s|%s\n' "$XDG_DATA_HOME" "$1" "$2" "$3" "$4" >> "$AUTH_TEST_CALLS"
 case "$2" in
 export)
+  if [ "$XDG_DATA_HOME" = "` + isolated + `" ]; then printf '[]'; exit; fi
+  [ "$XDG_DATA_HOME" != "` + parent + `" ] || exit 91
   printf '%s' '[{"id":"old","integrationID":"openai","active":false,"value":"secret"},{"id":"current","integrationID":"openai","active":true,"value":"secret"},{"id":"other","integrationID":"anthropic","active":true,"value":"secret"}]'
   ;;
 import)
@@ -53,12 +63,179 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := parent + "|auth|export|--standalone|\n" +
+	lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
+	if len(lines) != 7 || !strings.HasPrefix(lines[0], filepath.Join(isolated, ".auth-source-")) {
+		t.Fatalf("auth calls = %q, want export from a temporary source snapshot", calls)
+	}
+	want := isolated + "|auth|export|--standalone|\n" +
+		isolated + "|auth|import|--standalone|\n" +
 		isolated + "|auth|import|--standalone|\n" +
 		isolated + "|auth|switch|openai|current\n" +
+		isolated + "|auth|import|--standalone|\n" +
 		isolated + "|auth|switch|anthropic|other\n"
-	if string(calls) != want {
-		t.Fatalf("auth calls = %q, want %q", calls, want)
+	if got := strings.Join(lines[1:], "\n") + "\n"; got != want {
+		t.Fatalf("auth calls after source export = %q, want %q", got, want)
+	}
+}
+
+func TestSyncV2CredentialsKeepsSourceAndIsolatedSelectionsSafe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	for _, tc := range []struct {
+		name        string
+		destination string
+		failImport  bool
+		wantImport  bool
+		wantSwitch  bool
+	}{
+		{"refreshed token", `[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"old"}}]`, false, true, true},
+		{"failed import", `[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"old"}}]`, true, true, false},
+		{"AO sign-in", `[{"id":"ao-key","integrationID":"openai","label":"AO","active":true,"value":{"type":"key","key":"ao-only"}}]`, false, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := t.TempDir()
+			source := filepath.Join(parent, "opencode")
+			if err := os.MkdirAll(source, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			db, err := sql.Open("sqlite", filepath.Join(source, "opencode.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`CREATE TABLE source_only (id TEXT)`); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			isolated := filepath.Join(t.TempDir(), "opencode-v2-home")
+			t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", parent)
+			t.Setenv("AUTH_TEST_DESTINATION", isolated)
+			t.Setenv("AUTH_TEST_DESTINATION_JSON", tc.destination)
+			logPath := filepath.Join(t.TempDir(), "calls")
+			t.Setenv("AUTH_TEST_CALLS", logPath)
+			t.Setenv("AUTH_TEST_FAIL_IMPORT", fmt.Sprint(tc.failImport))
+			binary := filepath.Join(t.TempDir(), "opencode")
+			script := `#!/bin/sh
+printf '%s|%s|%s|%s\n' "$XDG_DATA_HOME" "$2" "$3" "$4" >> "$AUTH_TEST_CALLS"
+case "$2" in
+export)
+  if [ "$XDG_DATA_HOME" = "$AUTH_TEST_DESTINATION" ]; then
+    printf '%s' "$AUTH_TEST_DESTINATION_JSON"
+  else
+    [ -f "$XDG_DATA_HOME/opencode/opencode.db" ] || exit 92
+    [ "$XDG_DATA_HOME" != "$AO_OPENCODE_V2_AUTH_SOURCE_HOME" ] || exit 93
+    printf '%s' '[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"new"}}]'
+  fi
+  ;;
+import)
+  cat >"$AUTH_TEST_CALLS.payload"
+  [ "$AUTH_TEST_FAIL_IMPORT" != true ] || exit 94
+  ;;
+esac
+`
+			if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			err = SyncV2Credentials(context.Background(), binary, isolated)
+			if tc.failImport != (err != nil) {
+				t.Fatalf("sync error = %v, want import failure %t", err, tc.failImport)
+			}
+			calls, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(string(calls), "|import|"); got != tc.wantImport {
+				t.Fatalf("import called = %t, want %t: %s", got, tc.wantImport, calls)
+			}
+			if got := strings.Contains(string(calls), "|switch|"); got != tc.wantSwitch {
+				t.Fatalf("switch called = %t, want %t: %s", got, tc.wantSwitch, calls)
+			}
+			if tc.wantImport {
+				payload, err := os.ReadFile(logPath + ".payload")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var imported []v2Credential
+				if err := json.Unmarshal(payload, &imported); err != nil {
+					t.Fatal(err)
+				}
+				if len(imported) != 1 || !bytes.Contains(imported[0].Value, []byte(`"new"`)) ||
+					(tc.name != "AO sign-in" && imported[0].ID == "source") {
+					t.Fatalf("did not import refreshed value under a new ID: %s", payload)
+				}
+			}
+			check, err := sql.Open("sqlite", filepath.Join(source, "opencode.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer check.Close()
+			var table string
+			if err := check.QueryRow(`SELECT name FROM sqlite_master WHERE name = 'source_only'`).Scan(&table); err != nil {
+				t.Fatalf("source database changed: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(isolated, "opencode", "opencode.db")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("snapshot wrote into isolated store: %v", err)
+			}
+		})
+	}
+}
+
+func TestSyncV2CredentialsExportFailureLeavesLegacySourceUntouched(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	sourceHome := t.TempDir()
+	sourceStore := filepath.Join(sourceHome, "opencode")
+	if err := os.Mkdir(sourceStore, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sourceDB := filepath.Join(sourceStore, "opencode.db")
+	db, err := sql.Open("sqlite", sourceDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE legacy (id TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	authFile := filepath.Join(sourceStore, "auth.json")
+	if err := os.WriteFile(authFile, []byte(`{"original":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	isolated := filepath.Join(t.TempDir(), "opencode-v2-home")
+	t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", sourceHome)
+	binary := filepath.Join(t.TempDir(), "opencode")
+	script := `#!/bin/sh
+[ "$XDG_DATA_HOME" != "$AO_OPENCODE_V2_AUTH_SOURCE_HOME" ] || exit 91
+printf 'migration' > "$XDG_DATA_HOME/opencode/auth.json"
+exit 92
+`
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncV2Credentials(context.Background(), binary, isolated); err == nil {
+		t.Fatal("expected source export failure")
+	}
+	content, err := os.ReadFile(authFile)
+	if err != nil || string(content) != `{"original":true}` {
+		t.Fatalf("source auth.json changed: %q, %v", content, err)
+	}
+	db, err = sql.Open("sqlite", sourceDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var table string
+	if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = 'legacy'`).Scan(&table); err != nil {
+		t.Fatalf("source database changed: %v", err)
+	}
+	snapshots, err := filepath.Glob(filepath.Join(isolated, ".auth-source-*"))
+	if err != nil || len(snapshots) != 0 {
+		t.Fatalf("source snapshots left behind: %v, %v", snapshots, err)
 	}
 }
 
