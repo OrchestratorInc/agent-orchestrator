@@ -113,13 +113,23 @@ export async function saveArtifactToDevice(backend: ArtifactsBackend, sessionId:
 		// A copy left by an earlier save (cut short, or its delete failed) goes first.
 		clear(directory);
 		directory.create({ intermediates: true, idempotent: true });
-		// The list gives the size; Cloud's may not, so it is asked (undefined when it cannot say).
-		const size = artifact.size > 0 ? artifact.size : await backend.size?.(sessionId, artifact.path).catch(() => undefined);
+		// Asking the size and waiting for the connection share one deadline, so a machine
+		// that is away holds the lock for HELD_WAIT_MS at most, not once per wait.
+		const giveUp = new AbortController();
+		const deadline = setTimeout(() => giveUp.abort(), HELD_WAIT_MS);
+		let size: number | undefined;
+		try {
+			// The list gives the size; Cloud's may not, so it is asked (undefined when it cannot say).
+			size = artifact.size > 0 ? artifact.size : await backend.size?.(sessionId, artifact.path, giveUp.signal).catch(() => undefined);
+			await whenVerified(backend, giveUp.signal);
+		} finally {
+			clearTimeout(deadline);
+		}
+		// From here to the download's start nothing waits: the room checked is the room
+		// it starts with, and the address and credential are the verified connection's
+		// (one taken before a wait may be the last connection's, now another device's).
 		const before = saveSpaceProblem(size, Paths.availableDiskSpace);
 		if (before) throw new ArtifactSaveSpaceError(before);
-		// Built right before the download, once verified: an address and credential taken
-		// before a wait may be the last connection's, at an address now another device's.
-		await whenVerified(backend);
 		const source = backend.streamSource(sessionId, artifact.path, artifact.updatedAt);
 		if (!source) throw new Error("Its path isn't one the phone can request.");
 		const slow = onSlowDownload ? setTimeout(onSlowDownload, SLOW_DOWNLOAD_MS) : undefined;
@@ -157,21 +167,19 @@ export function saveFileName(name: string): string {
 }
 
 /**
- * Waits for the machine's connection to be verified (see heldBackend), for as
- * long as other calls wait for it: a save holds the one-at-a-time lock, so a
- * machine that stays away (or was switched or removed) must end the wait, not
- * keep every later save busy.
+ * Waits for the machine's connection to be verified (see heldBackend) until
+ * `giveUp` aborts: a save holds the one-at-a-time lock, so a machine that stays
+ * away (or was switched or removed) must end the wait, not keep every later
+ * save busy.
  */
-async function whenVerified(backend: ArtifactsBackend): Promise<void> {
+async function whenVerified(backend: ArtifactsBackend, giveUp: AbortSignal): Promise<void> {
 	if (!backend.whenVerified || (backend.verified?.() ?? false)) return;
-	const giveUp = new AbortController();
-	const timer = setTimeout(() => giveUp.abort(), HELD_WAIT_MS);
+	// The deadline may already have passed while the size was asked.
+	if (giveUp.aborted) throw new UnreachableError("offline");
 	try {
-		await backend.whenVerified(giveUp.signal);
+		await backend.whenVerified(giveUp);
 	} catch (cause) {
 		throw new UnreachableError("offline", { cause });
-	} finally {
-		clearTimeout(timer);
 	}
 }
 

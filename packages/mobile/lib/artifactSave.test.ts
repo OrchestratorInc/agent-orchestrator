@@ -173,6 +173,35 @@ describe("saveArtifactToDevice", () => {
 		}
 	});
 
+	it("gives asking the size and waiting for the connection one deadline between them", async () => {
+		vi.useFakeTimers();
+		try {
+			// Both as heldBackend's while the machine is away: they end only when cancelled.
+			const untilCancelled = <T,>(signal?: AbortSignal) => new Promise<T>((_, reject) => signal?.addEventListener("abort", () => reject(new Error("Request cancelled"))));
+			const saving = saveArtifactToDevice(backend({
+				verified: () => false,
+				size: (_sessionId: string, _path: string, signal?: AbortSignal) => untilCancelled<number | undefined>(signal),
+				whenVerified: (signal?: AbortSignal) => untilCancelled<void>(signal),
+			}), "ao-1", { ...artifact, size: 0 });
+			const failed = expect(saving).rejects.toThrow("Couldn't reach your machine.");
+			await vi.advanceTimersByTimeAsync(HELD_WAIT_MS);
+			await failed;
+			expect(fake.events).not.toContain("download");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("checks the room the download starts with, after waiting for the connection", async () => {
+		const saving = saveArtifactToDevice(backend({
+			verified: () => false,
+			// The phone fills up while the connection comes back.
+			whenVerified: async () => { fake.available = 300 * MB; },
+		}), "ao-1", { ...artifact, size: 40 * MB });
+		await expect(saving).rejects.toThrow("The phone needs 36.0 MB more free space to download this file.");
+		expect(fake.events).not.toContain("download");
+	});
+
 	it("saves one file at a time, and frees the next save when the first ends", async () => {
 		let finish!: (saved: boolean) => void;
 		fake.saveResult = new Promise<boolean>((resolve) => { finish = resolve; });
@@ -223,7 +252,7 @@ describe("saveArtifactToDevice size limits", () => {
 	it("asks for a size the list doesn't give, and checks it", async () => {
 		const size = vi.fn(async () => MAX_ARTIFACT_SAVE_BYTES * 2);
 		await expect(saveArtifactToDevice(backend({ size }), "ao-1", { ...artifact, size: 0 })).rejects.toBeInstanceOf(ArtifactSaveSpaceError);
-		expect(size).toHaveBeenCalledWith("ao-1", artifact.path);
+		expect(size).toHaveBeenCalledWith("ao-1", artifact.path, expect.any(AbortSignal));
 		expect(fake.events).not.toContain("download");
 	});
 
