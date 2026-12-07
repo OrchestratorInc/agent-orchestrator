@@ -1002,5 +1002,16 @@ describe("lent raw args", () => {
 		expect([...named.captures]).toEqual([["package.json", `${dir}/package.json`]]);
 		expect(lentRawArgs(["screenshot", "--threshold", "0.1", "body", "out"], dir).argv)
 			.toEqual(["screenshot", "--threshold", "0.1", "body", `${dir}/out`]);
+		expect(lentRawArgs(["screenshot", "--full", "--threshold=0.1", "--json", "out.png"], dir).argv)
+			.toEqual(["screenshot", "--full", "--threshold=0.1", "--json", `${dir}/out.png`]);
+	});
+
+	it("refuses screenshot flags it cannot read, so no value hides the output path", () => {
+		for (const argv of [
+			["screenshot", "--max-output", "100", "--user-agent", "AO", "/tmp/lend-probe.png"],
+			["screenshot", "-d", "1", "/tmp/x.png"],
+		]) {
+			expect(() => lentRawArgs(argv, dir), argv.join(" ")).toThrow(expect.objectContaining({ code: "AGENT_BROWSER_COMMAND_BLOCKED" }));
+		}
 	});
 });

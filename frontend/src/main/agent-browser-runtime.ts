@@ -1011,6 +1011,7 @@ function validContentBoundary(value: unknown): Record<string, string> | undefine
 const LENT_PATH_FLAGS = ["-b", "--baseline", "-o", "--output", "--screenshot-dir"];
 const IMAGE_PATH = /\.(png|jpe?g|webp)$/i;
 const SCREENSHOT_VALUE_FLAGS = new Set(["--threshold", "--screenshot-quality", "--screenshot-format"]);
+const SCREENSHOT_BOOL_FLAGS = new Set(["--full", "-f", "--if-changed", "--annotate", "--json"]);
 
 export function lentRawArgs(argv: string[], dir: string): { argv: string[]; captures: Map<string, string> } {
 	for (const arg of argv) {
@@ -1027,7 +1028,12 @@ export function lentRawArgs(argv: string[], dir: string): { argv: string[]; capt
 			const arg = argv[index];
 			if (typeof arg !== "string") continue;
 			if (arg.startsWith("-")) {
-				if (SCREENSHOT_VALUE_FLAGS.has(arg.toLowerCase())) index++;
+				const [name, value] = arg.toLowerCase().split("=", 2);
+				if (SCREENSHOT_VALUE_FLAGS.has(name)) {
+					if (value === undefined) index++;
+				} else if (!SCREENSHOT_BOOL_FLAGS.has(name) || value !== undefined) {
+					throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", `agent-browser flag cannot run on a lending Mac: ${arg}`);
+				}
 				continue;
 			}
 			positions.push(index);
