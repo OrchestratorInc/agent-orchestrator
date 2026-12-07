@@ -120,17 +120,25 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 		return swept
 	}
 	now := s.cfg.Now()
-	var stale []string
+	// stale and live hold each worktree as written and as resolved, so a
+	// DerivedData folder recorded either way matches it.
+	var stale, live []string
+	var staleTrees []string
 	for _, ws := range workspaces {
-		if ws.Path == "" || ws.Busy || ws.LastActive.IsZero() || now.Sub(ws.LastActive) < staleBuildsAfter || !inside(roots, ws.Path) {
+		if ws.Path == "" || !inside(roots, ws.Path) {
+			continue
+		}
+		if ws.Busy || ws.LastActive.IsZero() || now.Sub(ws.LastActive) < staleBuildsAfter {
+			live = append(live, identities(ws.Path)...)
 			continue
 		}
 		if info, err := os.Stat(ws.Path); err != nil || !info.IsDir() {
 			continue
 		}
-		stale = append(stale, filepath.Clean(ws.Path))
+		staleTrees = append(staleTrees, filepath.Clean(ws.Path))
+		stale = append(stale, identities(ws.Path)...)
 	}
-	for _, worktree := range stale {
+	for _, worktree := range staleTrees {
 		for _, dir := range buildOutputDirs(worktree) {
 			if ctx.Err() != nil {
 				return swept
@@ -155,7 +163,7 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 				return swept
 			}
 			dir := filepath.Join(derived, entry.Name())
-			if !derivedDataGone(ctx, dir, roots, stale) {
+			if !derivedDataGone(ctx, dir, roots, stale, live) {
 				continue
 			}
 			if freed, ok := s.removeDir(dir); ok {
@@ -171,9 +179,10 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 }
 
 // derivedDataGone reports whether a DerivedData folder was built for a
-// workspace in AO's worktrees that no longer exists, or that sits in a stale
-// worktree. A folder for any other workspace is the user's own and stays.
-func derivedDataGone(ctx context.Context, dir string, roots, stale []string) bool {
+// workspace in a stale worktree, or in an AO worktree that no longer exists.
+// One in a session still in use stays even when its workspace file moved, and
+// a folder for any other workspace is the user's own and stays.
+func derivedDataGone(ctx context.Context, dir string, roots, stale, live []string) bool {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
 		return false
@@ -182,11 +191,49 @@ func derivedDataGone(ctx context.Context, dir string, roots, stale []string) boo
 	if err != nil || workspace == "" || !filepath.IsAbs(workspace) || !inside(roots, workspace) {
 		return false
 	}
-	if inside(stale, workspace) {
+	ids := identities(workspace)
+	switch {
+	case insideAny(live, ids):
+		return false
+	case insideAny(stale, ids):
 		return true
 	}
-	_, err = os.Stat(workspace)
-	return errors.Is(err, fs.ErrNotExist)
+	return !worktreeExists(roots, workspace)
+}
+
+// worktreeExists reports whether the git worktree holding path is still
+// there: some folder between the managed root and path holds a .git entry.
+// The workspace file itself may be gone (renamed) while its worktree stays.
+func worktreeExists(roots []string, path string) bool {
+	for dir := filepath.Dir(filepath.Clean(path)); inside(roots, dir); dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return true // cannot tell: keep it
+		}
+	}
+	return false
+}
+
+// identities is a path as written and, when it exists, as resolved.
+func identities(path string) []string {
+	clean := filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != clean {
+		return []string{clean, resolved}
+	}
+	return []string{clean}
+}
+
+// insideAny reports whether any of paths is inside one of roots, or is one.
+func insideAny(roots, paths []string) bool {
+	for _, p := range paths {
+		for _, root := range roots {
+			if p == root || strictlyInside(root, p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // removeDir deletes a folder and returns the bytes it held.
@@ -271,12 +318,18 @@ func isPlatformProject(dir, platform string) bool {
 	return false
 }
 
-// removable reports whether a build folder is a real folder that resolves
-// inside its worktree: a symlinked folder, or one under a symlinked parent,
-// may point anywhere.
+// removable reports whether a build folder is a real folder of the worktree's
+// own repository: no symlink on the way to it (one may point anywhere, even
+// at tracked files elsewhere in the worktree that git would not see through
+// the alias), and no nested repository or submodule above it, whose files the
+// worktree's git does not list.
 func removable(worktree, dir string) bool {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode()&fs.ModeSymlink != 0 {
+		return false
+	}
+	rel, err := filepath.Rel(worktree, dir)
+	if err != nil || !strictlyInside(worktree, dir) {
 		return false
 	}
 	resolved, err := filepath.EvalSymlinks(dir)
@@ -284,10 +337,15 @@ func removable(worktree, dir string) bool {
 		return false
 	}
 	root, err := filepath.EvalSymlinks(worktree)
-	if err != nil {
+	if err != nil || resolved != filepath.Join(root, rel) {
 		return false
 	}
-	return strictlyInside(root, resolved)
+	for d := filepath.Dir(dir); strictlyInside(worktree, d); d = filepath.Dir(d) {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	return true
 }
 
 // managedRoots is the worktree root as written and as resolved, so a path

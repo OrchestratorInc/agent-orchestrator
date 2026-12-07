@@ -320,3 +320,114 @@ func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
 }
+
+// A submodule's (or nested repository's) build folder may hold files that
+// repository tracks, which the worktree's git does not list: kept.
+func TestTheSweepLeavesBuildFoldersInsideASubmodule(t *testing.T) {
+	lab := newStorageLab(t)
+	mkfile(t, lab.app(".git"), "gitdir: ../../.git/modules/mobile\n")
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	lab.service().sweepStorage(context.Background())
+	for _, kept := range []string{lab.app("android", "app", "build"), lab.app("ios", "build")} {
+		if !exists(kept) {
+			t.Errorf("deleted %s inside a submodule", kept)
+		}
+	}
+}
+
+// A symlinked parent that points elsewhere in the same worktree would let git
+// check the alias, not the real folder, whose files it may track: kept.
+func TestTheSweepDoesNotFollowASymlinkedParentInsideTheWorktree(t *testing.T) {
+	lab := newStorageLab(t)
+	native := filepath.Join(lab.worktree, "native-app")
+	mkfile(t, filepath.Join(native, "build", "precious"), "data")
+	app := lab.app("android", "app")
+	if err := os.RemoveAll(app); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(native, app); err != nil {
+		t.Fatal(err)
+	}
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
+	lab.service().sweepStorage(context.Background())
+	if !exists(filepath.Join(native, "build", "precious")) {
+		t.Fatal("deleted a folder through a symlinked parent inside the worktree")
+	}
+	if exists(lab.app("ios", "build")) {
+		t.Fatal("kept a real build folder")
+	}
+}
+
+// A session still in use keeps its DerivedData even when its workspace file
+// is gone (renamed), and so does a worktree that still exists for a session
+// the sweep was not told about.
+func TestTheSweepKeepsDerivedDataWhoseWorktreeStillExists(t *testing.T) {
+	lab := newStorageLab(t)
+	renamed := lab.derivedFor("Renamed-fff", lab.app("ios", "Old.xcworkspace"))
+	other := filepath.Join(lab.dataDir, "worktrees", "proj", "s-2")
+	mkfile(t, filepath.Join(other, ".git"), "gitdir: x\n")
+	unlisted := lab.derivedFor("Unlisted-ggg", filepath.Join(other, "ios", "Gone.xcworkspace"))
+	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-time.Hour)}}
+	lab.service().sweepStorage(context.Background())
+	if !exists(renamed) {
+		t.Error("deleted DerivedData of a session in use whose workspace file moved")
+	}
+	if !exists(unlisted) {
+		t.Error("deleted DerivedData of a worktree that still exists")
+	}
+}
+
+// A data dir reached through a symlink records worktrees one way while Xcode
+// records the resolved path: the stale session still matches its DerivedData.
+func TestTheSweepMatchesStaleWorktreesThroughASymlinkedDataDir(t *testing.T) {
+	lab := newStorageLab(t)
+	link := filepath.Join(filepath.Dir(lab.dataDir), "ao-link")
+	if err := os.Symlink(lab.dataDir, link); err != nil {
+		t.Fatal(err)
+	}
+	resolvedIOS, err := filepath.EvalSymlinks(lab.app("ios"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkdir(t, lab.app("ios", "App.xcworkspace"))
+	// A real worktree: still there, so only matching it as stale deletes.
+	mkfile(t, filepath.Join(lab.worktree, ".git"), "gitdir: x\n")
+	stale := lab.derivedFor("Stale-hhh", filepath.Join(resolvedIOS, "App.xcworkspace"))
+	linked, err := filepath.Rel(lab.dataDir, lab.worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lab.spaces = []WorkspaceInfo{{Path: filepath.Join(link, linked), LastActive: storageNow.Add(-100 * time.Hour)}}
+	svc := lab.service()
+	svc.cfg.DataDir = link
+	svc.sweepStorage(context.Background())
+	if exists(stale) {
+		t.Fatal("kept DerivedData of a stale session recorded through a symlinked data dir")
+	}
+}
+
+// The same for a session in use: recorded through the link, its DerivedData
+// (whose workspace file moved) is still recognised as its own and kept.
+func TestTheSweepMatchesLiveWorktreesThroughASymlinkedDataDir(t *testing.T) {
+	lab := newStorageLab(t)
+	link := filepath.Join(filepath.Dir(lab.dataDir), "ao-link")
+	if err := os.Symlink(lab.dataDir, link); err != nil {
+		t.Fatal(err)
+	}
+	resolvedIOS, err := filepath.EvalSymlinks(lab.app("ios"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := lab.derivedFor("Renamed-iii", filepath.Join(resolvedIOS, "Old.xcworkspace"))
+	linked, err := filepath.Rel(lab.dataDir, lab.worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lab.spaces = []WorkspaceInfo{{Path: filepath.Join(link, linked), LastActive: storageNow.Add(-time.Hour)}}
+	svc := lab.service()
+	svc.cfg.DataDir = link
+	svc.sweepStorage(context.Background())
+	if !exists(renamed) {
+		t.Fatal("deleted DerivedData of a session in use recorded through a symlinked data dir")
+	}
+}
