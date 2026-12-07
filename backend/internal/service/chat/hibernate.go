@@ -726,13 +726,15 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 // history load the agent refused, is returned at once. An attempt ran out of
 // time when its own context expired, or when a shorter deadline inside it did:
 // the history load has its own, shorter limit and the driver reports it as a
-// context deadline. Each attempt resumes the stopped agent: a failed wake has
-// already cleared the hibernation marker.
+// context deadline. A sign-in demand is never retried, even when it arrives as
+// the deadline passes. Each attempt resumes the stopped agent: a failed wake
+// has already cleared the hibernation marker.
 func (s *Service) wakeWithRetry(ctx context.Context, id domain.SessionID) error {
 	for attempt := 1; ; attempt++ {
 		wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatWakeLimit)
 		err := s.wakeChat(wakeCtx, id)
-		timedOut := err != nil && (wakeCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded))
+		timedOut := err != nil && !errors.Is(err, ports.ErrChatAuthRequired) &&
+			(wakeCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded))
 		cancel()
 		if !timedOut {
 			return err

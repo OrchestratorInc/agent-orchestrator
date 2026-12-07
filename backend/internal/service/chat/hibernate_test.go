@@ -1057,6 +1057,41 @@ func TestBackgroundWakeRetriesAWakeWhoseHistoryLoadRanOutOfTime(t *testing.T) {
 	t.Fatalf("queued message was not delivered after the retry; wake attempts=%d", calls.Load())
 }
 
+// A sign-in demand that arrives as the attempt's deadline passes is the
+// provider's answer, so the wake is not tried again.
+func TestBackgroundWakeDoesNotRetryASignInDemandAtTheDeadline(t *testing.T) {
+	defer chatsvc.SetChatWakeLimit(100 * time.Millisecond)()
+	_, svc, resumed, calls := backgroundWakeHarness(t, func(ctx context.Context, _ int32) error {
+		<-ctx.Done()
+		return fmt.Errorf("resume agent: ACP session/load: %w", ports.ErrChatAuthRequired)
+	})
+	ctx := context.Background()
+	turn, err := svc.Send(ctx, testSession, ports.ChatUserMessage{
+		Text: "send while cold", ClientMessageID: "cold-sign-in",
+	})
+	if err != nil || turn.State != domain.TurnStateQueued {
+		t.Fatalf("cold send = %+v, %v", turn, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		snapshot, err := svc.Snapshot(ctx, testSession)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if last := snapshot.Turns[len(snapshot.Turns)-1]; last.State == domain.TurnStateFailed {
+			if calls.Load() != 1 {
+				t.Fatalf("wake attempts = %d, want 1", calls.Load())
+			}
+			if got := resumed.sentTexts(); len(got) != 0 {
+				t.Fatalf("provider received %v after the wake failed", got)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("queued message was not failed; wake attempts=%d", calls.Load())
+}
+
 // When every attempt runs out of time, the queued message fails with an error
 // that says so, rather than blaming the agent's history.
 func TestBackgroundWakeFailsQueuedMessageAfterEveryAttemptRanOutOfTime(t *testing.T) {
