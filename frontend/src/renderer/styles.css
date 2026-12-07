@@ -7836,11 +7836,13 @@ body.is-pane-dragging webview {
 	translate: var(--dock-shift, 0) 0;
 }
 
-.is-pane-dragging [data-tab-dock-items] {
+.is-pane-dragging [data-tab-dock-items],
+.is-pane-drag-settling [data-tab-dock-items] {
 	transition: margin-inline-end var(--duration-moderate) var(--ease-out);
 }
 
-.is-pane-dragging [data-tab-dock-items] > * {
+.is-pane-dragging [data-tab-dock-items] > *,
+.is-pane-drag-settling [data-tab-dock-items] > * {
 	transition: translate var(--duration-moderate) var(--ease-out);
 }
 
@@ -7962,6 +7964,8 @@ body.is-pane-dragging webview {
 	.pane-drop-preview,
 	.is-pane-dragging [data-tab-dock-items],
 	.is-pane-dragging [data-tab-dock-items] > *,
+	.is-pane-drag-settling [data-tab-dock-items],
+	.is-pane-drag-settling [data-tab-dock-items] > *,
 	.pane-split-divider::after,
 	.pane-split-junction::after {
 		transition: none;

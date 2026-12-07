@@ -99,6 +99,26 @@ describe("moving a PR's tab between the center pane and the sidebar", () => {
 		expect(useUiStore.getState().inspectorSessions.s1?.openTabs?.at(-1)).toBe(prSidebarView(url));
 	});
 
+	it("keeps the part of the PR the tab was showing, either way", () => {
+		const tabs = renderHook(() => usePRTabs("s1"));
+		act(() => { openPRTab("s1", url, "comments"); });
+		act(() => { movePRTabToSidebar("s1", url); });
+		expect(tabs.result.current.sidebar).toMatchObject({ url, section: "comments" });
+		act(() => { movePRTabToCenter("s1", url); });
+		expect(tabs.result.current.request).toMatchObject({ url, section: "comments" });
+	});
+
+	it("moves a tab the sidebar already has to the end on a body drop", () => {
+		act(() => {
+			openPR("s1", url);
+			useUiStore.getState().openInspectorTab("s1", "files");
+			openPRTab("s1", url);
+		});
+		expect(useUiStore.getState().inspectorSessions.s1?.openTabs?.at(-1)).toBe("files");
+		act(() => { movePRTabToSidebar("s1", url); });
+		expect(useUiStore.getState().inspectorSessions.s1?.openTabs?.at(-1)).toBe(prSidebarView(url));
+	});
+
 	it("brings a sidebar tab back beside the chat, in front, and closes it in the sidebar", () => {
 		const tabs = renderHook(() => usePRTabs("s1"));
 		act(() => {

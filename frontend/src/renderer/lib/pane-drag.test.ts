@@ -159,6 +159,32 @@ describe("pane tab drag completion", () => {
 		vi.unstubAllGlobals();
 	});
 
+	it("keeps easing while a canceled drag closes the room it opened, and not after a drop", () => {
+		const removeInsert = registerPaneDropTarget({
+			canDrag: () => true,
+			priority: 10,
+			resolve: (_key, x) => (x > 500 ? { rect: { left: 520, top: 4, width: 0, height: 24 }, kind: "insert", id: "a", show: () => () => {}, commit: vi.fn() } : null),
+		});
+		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0));
+		const hover = () => {
+			holdTab();
+			window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 600, clientY: 10 }));
+			vi.advanceTimersByTime(1);
+		};
+		hover();
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+		expect(document.body.classList.contains("is-pane-dragging")).toBe(false);
+		expect(document.body.classList.contains("is-pane-drag-settling")).toBe(true);
+		vi.runAllTimers();
+		expect(document.body.classList.contains("is-pane-drag-settling")).toBe(false);
+		hover();
+		window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, clientX: 600, clientY: 10 }));
+		expect(document.body.classList.contains("is-pane-drag-settling")).toBe(false);
+		vi.runAllTimers();
+		removeInsert();
+		vi.unstubAllGlobals();
+	});
+
 	it("lifts a tab pulled out of the strip's end only when a target takes tabs sideways", () => {
 		const strip = document.createElement("div");
 		strip.setAttribute("role", "tablist");

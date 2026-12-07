@@ -76,7 +76,7 @@ import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
-import { closePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
+import { activatePRTab, closePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
@@ -588,6 +588,12 @@ export const SessionInspector = memo(function SessionInspector({
 	// session the Subagents tab is briefly missing. Show Summary through that gap but
 	// keep the reader's choice, so the tab comes back selected.
 	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || awaitingPR;
+	// A panel docked in the center pane and asked for from outside the sidebar
+	// (a subagent's row, an artifact's link) comes forward where it is, before
+	// the sidebar falls back to another tab below.
+	useEffect(() => {
+		if (uiSessionId && dockedKey.split("\n").includes(requestedView)) activatePRTab(uiSessionId, panelTabId(requestedView));
+	}, [dockedKey, requestedView, uiSessionId]);
 	// Likewise the Canvas tab is missing until its first reading arrives.
 	const awaitingCanvas = requestedView === "canvas" && canvasAvailable && canvasQuery.isPending;
 	// Likewise keep a Computer Use selection while the session's timeline loads.

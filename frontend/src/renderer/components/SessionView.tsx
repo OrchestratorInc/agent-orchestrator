@@ -2298,11 +2298,12 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 				if (to === "sidebar") {
 					const id = prTabUrl(tabId);
 					if (!id) return;
-					// Steps the center pane to the tab's neighbour before it leaves.
-					state.closeCenterPR(id);
 					const panel = panelTabView(id);
+					// A PR's tab is moved first, while the part it shows can still be
+					// read; closing it here then steps the center pane to its neighbour.
+					if (!panel) movePRTabToSidebar(uiSessionId, id, before);
+					state.closeCenterPR(id);
 					if (panel) showPanelInSidebar(uiSessionId, panel as InspectorView, before);
-					else movePRTabToSidebar(uiSessionId, id, before);
 					return;
 				}
 				if (from !== "sidebar") return;

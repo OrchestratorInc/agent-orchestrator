@@ -77,12 +77,17 @@ export function openPR(sessionKey: string, url: string, section: PRTabSection = 
 export function movePRTabToSidebar(sessionKey: string, url: string, before: string | null = null): void {
 	const ui = useUiStore.getState();
 	const view = ui.inspectorSessions[sessionKey]?.openTabs?.find((tab) => samePRUrl(prSidebarUrl(tab), url)) ?? prSidebarView(url);
+	// The tab keeps the part it was showing: read it before the tab closes.
+	const request = bySession.get(sessionKey)?.request;
+	const section = request?.url === url ? request.section : "summary";
 	closePRTab(sessionKey, url);
-	showPRInSidebar(sessionKey, prSidebarUrl(view)!);
+	showPRInSidebar(sessionKey, prSidebarUrl(view)!, section);
 	ui.openInspectorTab(sessionKey, view);
-	if (before !== null && before !== view) {
+	if (before !== view) {
+		// A tab already open in the sidebar moves too: in front of `before`, or
+		// last for a drop on the sidebar's body.
 		const tabs = (useUiStore.getState().inspectorSessions[sessionKey]?.openTabs ?? []).filter((tab) => tab !== view);
-		const at = tabs.indexOf(before as InspectorView);
+		const at = before === null ? tabs.length : tabs.indexOf(before as InspectorView);
 		if (at !== -1) {
 			tabs.splice(at, 0, view);
 			ui.reorderInspectorTabs(sessionKey, tabs);
@@ -95,8 +100,11 @@ export function movePRTabToSidebar(sessionKey: string, url: string, before: stri
 export function movePRTabToCenter(sessionKey: string, url: string): void {
 	const ui = useUiStore.getState();
 	const view = ui.inspectorSessions[sessionKey]?.openTabs?.find((tab) => samePRUrl(prSidebarUrl(tab), url));
+	// The tab keeps the part the sidebar was asked to show.
+	const sidebar = bySession.get(sessionKey)?.sidebar;
+	const section = sidebar && samePRUrl(sidebar.url, url) ? sidebar.section : "summary";
 	if (view) ui.closeInspectorTab(sessionKey, view);
-	openPRTab(sessionKey, url);
+	openPRTab(sessionKey, url, section);
 }
 
 /** The right sidebar's tab id for a PR: each PR opens in a tab of its own. */

@@ -90,6 +90,9 @@ const HOLD_SLOP_PX = 5;
 const LIFT_DISTANCE_PX = 4;
 /** Matches the preview's CSS fade so the nodes leave after it. */
 const FADE_MS = 150;
+/** How long a canceled drag keeps easing while the room it opened closes. */
+const SETTLE_MS = 300;
+let settleTimer: number | null = null;
 
 type ActiveDrag = {
 	key: string;
@@ -265,6 +268,11 @@ function detach(drag: ActiveDrag): void {
 	drag.ghost = ghost;
 	drag.preview = preview;
 	drag.source.setAttribute("data-pane-drag-source", "");
+	if (settleTimer !== null) {
+		window.clearTimeout(settleTimer);
+		settleTimer = null;
+	}
+	document.body.classList.remove("is-pane-drag-settling");
 	document.body.classList.add("is-pane-dragging");
 	// Lift on the next frame so the ghost fades and scales in from the tab.
 	requestAnimationFrame(() => ghost.setAttribute("data-lifted", ""));
@@ -364,9 +372,17 @@ function finish(drag: ActiveDrag, commit: boolean): void {
 	// Resolve against the final pointer position, not the last painted frame.
 	const resolution = commit && !stayedPut ? resolveDrop(drag.key, drag.x, drag.y) : null;
 	drag.source.removeAttribute("data-pane-drag-source");
-	// A canceled drag closes the gap it opened smoothly; a drop takes it away
-	// at once, as the tab itself arrives in it.
-	if (!resolution) showRoom(drag, null);
+	// A canceled drag closes the gap it opened smoothly: the body keeps a
+	// settling mark, which carries the same easing, until the gap has closed. A
+	// drop takes the gap away at once, as the tab itself arrives in it.
+	if (!resolution && drag.hide) {
+		document.body.classList.add("is-pane-drag-settling");
+		if (settleTimer !== null) window.clearTimeout(settleTimer);
+		settleTimer = window.setTimeout(() => {
+			settleTimer = null;
+			document.body.classList.remove("is-pane-drag-settling");
+		}, SETTLE_MS);
+	}
 	document.body.classList.remove("is-pane-dragging");
 	showRoom(drag, null);
 	const { ghost, preview } = drag;
