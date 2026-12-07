@@ -3,7 +3,8 @@ import { Directory, File, Paths } from "expo-file-system";
 import { formatArtifactSize, type SessionArtifact } from "./artifacts";
 import type { ArtifactsBackend } from "./artifactsBackend";
 import { downloadStatus } from "./cloud/attachmentFiles";
-import { userFacingError } from "./connectionError";
+import { UnreachableError, userFacingError } from "./connectionError";
+import { HELD_WAIT_MS } from "./heldBackend";
 
 /**
  * `modules/file-export`: the system's own save screen, as the desktop's Save
@@ -93,8 +94,8 @@ let saving = false;
  * for fresh access, so trying again works. `onSlowDownload` runs once a
  * download is still going after SLOW_DOWNLOAD_MS. A file over the limit, or
  * one the phone has no room for (saveSpaceProblem), rejects with
- * ArtifactSaveSpaceError before it downloads, or right after when its size
- * was not known.
+ * ArtifactSaveSpaceError before it downloads, or right after when it turns
+ * out larger than its listed size said.
  */
 export async function saveArtifactToDevice(backend: ArtifactsBackend, sessionId: string, artifact: Pick<SessionArtifact, "path" | "name" | "size" | "updatedAt">, { onSlowDownload }: { onSlowDownload?: () => void } = {}): Promise<ArtifactSaveResult> {
 	if (!fileExport) throw new Error("This version of the app can't download files. Update it to download them.");
@@ -105,7 +106,7 @@ export async function saveArtifactToDevice(backend: ArtifactsBackend, sessionId:
 		// A save cut short (the app closed on the save screen) left its copy here.
 		clear(directory);
 		directory.create({ intermediates: true, idempotent: true });
-		await backend.whenVerified?.();
+		await whenVerified(backend);
 		const source = backend.streamSource(sessionId, artifact.path, artifact.updatedAt);
 		if (!source) throw new Error("Its path isn't one the phone can request.");
 		// The list gives the size; Cloud's may not, so it is asked (undefined when it cannot say).
@@ -121,7 +122,8 @@ export async function saveArtifactToDevice(backend: ArtifactsBackend, sessionId:
 		} finally {
 			clearTimeout(slow);
 		}
-		if (size === undefined && (downloaded.size ?? 0) > MAX_ARTIFACT_SAVE_BYTES) {
+		// Also when the list gave a size: the file may have been rewritten larger since.
+		if ((downloaded.size ?? 0) > MAX_ARTIFACT_SAVE_BYTES) {
 			throw new ArtifactSaveSpaceError(saveSpaceProblem(downloaded.size ?? 0, Number.POSITIVE_INFINITY) ?? "This file is too large to download to the phone.");
 		}
 		return (await fileExport.saveAsync(downloaded.uri, downloaded.name)) ? "saved" : "cancelled";
@@ -139,6 +141,25 @@ export function saveFileName(name: string): string {
 	// eslint-disable-next-line no-control-regex -- control characters are exactly what is removed.
 	const cleaned = name.replace(/[/\\:\u0000-\u001f]/g, "_").trim();
 	return /^[._\s]*$/.test(cleaned) ? "artifact" : cleaned;
+}
+
+/**
+ * Waits for the machine's connection to be verified (see heldBackend), for as
+ * long as other calls wait for it: a save holds the one-at-a-time lock, so a
+ * machine that stays away (or was switched or removed) must end the wait, not
+ * keep every later save busy.
+ */
+async function whenVerified(backend: ArtifactsBackend): Promise<void> {
+	if (!backend.whenVerified || (backend.verified?.() ?? false)) return;
+	const giveUp = new AbortController();
+	const timer = setTimeout(() => giveUp.abort(), HELD_WAIT_MS);
+	try {
+		await backend.whenVerified(giveUp.signal);
+	} catch (cause) {
+		throw new UnreachableError("offline", { cause });
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 /** Why a download failed, in the person's words. */

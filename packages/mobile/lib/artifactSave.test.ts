@@ -61,6 +61,7 @@ vi.mock("expo-file-system", () => {
 });
 
 import type { ArtifactsBackend } from "./artifactsBackend";
+import { HELD_WAIT_MS } from "./heldBackend";
 import { ArtifactSaveBusyError, ArtifactSaveSpaceError, canSaveArtifacts, MAX_ARTIFACT_SAVE_BYTES, SAVE_SPACE_RESERVE_BYTES, saveArtifactToDevice, saveFileName, saveSpaceProblem, SLOW_DOWNLOAD_MS } from "./artifactSave";
 
 const artifact = { path: "songs/ganesh-stuti-ukulele.html", name: "ganesh-stuti-ukulele.html", size: 534, updatedAt: "2026-12-07T13:05:00Z" };
@@ -137,6 +138,22 @@ describe("saveArtifactToDevice", () => {
 		await expect(saving).resolves.toBe("saved");
 	});
 
+	it("gives up on a machine that stays away, and frees the next save", async () => {
+		vi.useFakeTimers();
+		try {
+			// As heldBackend's: no end of its own, only when cancelled.
+			const whenVerified = (signal?: AbortSignal) => new Promise<void>((_, reject) => signal?.addEventListener("abort", () => reject(new Error("Request cancelled"))));
+			const saving = saveArtifactToDevice(backend({ verified: () => false, whenVerified }), "ao-1", artifact);
+			const failed = expect(saving).rejects.toThrow("Couldn't reach your machine.");
+			await vi.advanceTimersByTimeAsync(HELD_WAIT_MS);
+			await failed;
+			expect(fake.events).not.toContain("download");
+			await expect(saveArtifactToDevice(backend(), "ao-1", artifact)).resolves.toBe("saved");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("saves one file at a time, and frees the next save when the first ends", async () => {
 		let finish!: (saved: boolean) => void;
 		fake.saveResult = new Promise<boolean>((resolve) => { finish = resolve; });
@@ -189,6 +206,13 @@ describe("saveArtifactToDevice size limits", () => {
 		await expect(saveArtifactToDevice(backend({ size }), "ao-1", { ...artifact, size: 0 })).rejects.toBeInstanceOf(ArtifactSaveSpaceError);
 		expect(size).toHaveBeenCalledWith("ao-1", artifact.path);
 		expect(fake.events).not.toContain("download");
+	});
+
+	it("checks a file that grew past the limit after it was listed", async () => {
+		fake.downloadedSize = MAX_ARTIFACT_SAVE_BYTES + MB;
+		await expect(saveArtifactToDevice(backend(), "ao-1", artifact)).rejects.toBeInstanceOf(ArtifactSaveSpaceError);
+		expect(fake.saves).toEqual([]);
+		expect(fake.events.at(-1)).toBe("delete cache/artifact-saves");
 	});
 
 	it("checks a size no one could tell once the file is downloaded, and keeps nothing over the limit", async () => {
