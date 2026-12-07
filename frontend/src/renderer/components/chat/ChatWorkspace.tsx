@@ -220,6 +220,7 @@ import { AutomationMessage, ChatReviewerProvider, pullRequestBursts, pullRequest
 import { samePullRequest } from "../../../../../packages/shared/chat/pull-request-automation";
 import { accountFailure, turnStanding, turnUpdates } from "./background-turns";
 import { HumanMessageEditor } from "./HumanMessageEditor";
+import { markdownFilePreviewSource } from "../../lib/markdown-file-preview";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { admitArrivals, ChatEntrance, createChatEntranceGate } from "./chat-entrance";
 import { notRendered, pageHidden } from "../../lib/page-hidden";
@@ -2466,6 +2467,11 @@ function ChatWorkspaceContent({
 		return () => window.clearTimeout(timer);
 	}, [conversationEmpty]);
 
+	const markdownFileSource = useMemo(
+		() => markdownFilePreviewSource(snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId),
+		[snapshot.sessionId, activeRemoteHostId, session?.cloud?.orgId],
+	);
+
 	return (
  <FileAnnotationContext.Provider value={fileReferenceDelivery === "text" && !fileAnnotationResolver ? undefined : { sessionId: snapshot.sessionId, hostId: activeRemoteHostId, onOpen: onOpenFileAnnotation, generation: fileNavigationGeneration, resolver: fileAnnotationResolver }}>
 		<section
@@ -2635,6 +2641,7 @@ function ChatWorkspaceContent({
 							hostLocalLinks={hostLocalLinks}
 							sessionLinkHostId={activeRemoteHostId}
 							sessionLinkSourceKind={session?.cloud ? "cloud" : undefined}
+							markdownFileSource={markdownFileSource}
 							workspacePaths={filePaths}
 						>
 							<ChatImageSourceProvider sessionId={assetSessionId ?? snapshot.sessionId} assetBaseUrl={assetBaseUrl} remoteHost={Boolean(activeRemoteHostId)} hostId={activeRemoteHostId} artifacts={session?.artifactFiles} artifactsLoaded={Boolean(session)} cloud={session?.cloud}>

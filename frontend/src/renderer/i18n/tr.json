@@ -1297,6 +1297,8 @@
 	"inspector.artifact": "Çıktı",
 	"inspector.artifacts": "Çıktılar ({{count}})",
 	"inspector.branch": "Dal",
+	"inspector.workingTree": "Çalışma ağacı",
+	"inspector.workingTreeBranch": "Çalışma ağacı: {{branch}}",
 	"inspector.ci.autoInject": "CI hatalarını otomatik düzelt",
 	"inspector.ci.autoInjectDescription": "Bu oturumun PR'larındaki CI hatalarını ve birleştirme çakışmalarını çalışana gönderir.",
 	"inspector.ci.autoInjectError": "Otomatik CI ekleme güncellenemedi ({{status}})",
@@ -1420,6 +1422,8 @@
 	"inspector.git.commitAndCreatePR": "Commit oluştur ve PR aç",
 	"inspector.git.commitAndPush": "Commit oluştur ve gönder",
 	"inspector.git.commitAndPushToPR": "Commit oluştur ve #{{number}} PR'ına gönder",
+	"inspector.git.commitAndPushBranchToRemote": "Commit oluştur ve {{branch}} dalını {{remote}} konumuna gönder",
+	"inspector.git.commitAndPushToRemote": "Commit oluştur ve {{remote}} konumuna gönder",
 	"inspector.git.commits_one": "{{count}} commit",
 	"inspector.git.commits_other": "{{count}} commit",
 	"inspector.git.committedFiles_one": "Commit oluşturulan {{count}} dosya",
@@ -1434,6 +1438,8 @@
 	"inspector.git.push": "Gönder",
 	"inspector.git.pushAndCreatePR": "Gönder ve PR oluştur",
 	"inspector.git.pushToPR": "#{{number}} PR'ına gönder",
+	"inspector.git.pushBranchToRemote": "{{branch}} dalını {{remote}} konumuna gönder",
+	"inspector.git.pushToRemote": "{{remote}} konumuna gönder",
 	"inspector.git.pushed": "gönderildi",
 	"inspector.git.pushing": "Gönderiliyor…",
 	"inspector.git.someNotPushed_one": "{{count}} tanesi gönderilmedi",
@@ -6984,5 +6990,7 @@
 	"files.unsavedNativeMessage": "Düzenlenen bazı dosyalarda henüz kaydedilmemiş değişiklikler var.",
 	"files.unsavedNativeDetail": "Şimdi ayrılırsan düzenlediğin Cloud dosyalarındaki kaydedilmemiş değişiklikler silinir. Önce kaydetmek için kal.",
 	"shell.titlebarNavLabel": "Pencere gezinmesi",
-	"titlebar.menuBar": "Menü çubuğu"
+	"titlebar.menuBar": "Menü çubuğu",
+	"markdownPreview.loading": "Dosya önizlemesi yükleniyor",
+	"markdownPreview.frontmatterReadFailed": "Bu dosyanın ön bilgisi okunamadı."
 }

@@ -1321,6 +1321,8 @@
 	"inspector.artifact": "Artefact",
 	"inspector.artifacts": "Artefacts ({{count}})",
 	"inspector.branch": "Branche",
+	"inspector.workingTree": "Copie de travail",
+	"inspector.workingTreeBranch": "Copie de travail : {{branch}}",
 	"inspector.ci.autoInject": "Automatically fix CI failures",
 	"inspector.ci.autoInjectDescription": "Envoie les échecs CI et les conflits de fusion des pull requests de cette session à l’agent worker.",
 	"inspector.ci.autoInjectError": "Impossible de mettre à jour l’injection automatique de la CI ({{status}})",
@@ -1446,6 +1448,8 @@
 	"inspector.git.commitAndCreatePR": "Commiter et créer la PR",
 	"inspector.git.commitAndPush": "Commiter et pousser",
 	"inspector.git.commitAndPushToPR": "Commiter et pousser vers #{{number}}",
+	"inspector.git.commitAndPushBranchToRemote": "Commiter et pousser {{branch}} vers {{remote}}",
+	"inspector.git.commitAndPushToRemote": "Commiter et pousser vers {{remote}}",
 	"inspector.git.commits_one": "{{count}} commit",
 	"inspector.git.commits_many": "{{count}} commits",
 	"inspector.git.commits_other": "{{count}} commits",
@@ -1462,6 +1466,8 @@
 	"inspector.git.push": "Pousser",
 	"inspector.git.pushAndCreatePR": "Pousser et créer la PR",
 	"inspector.git.pushToPR": "Pousser vers #{{number}}",
+	"inspector.git.pushBranchToRemote": "Pousser {{branch}} vers {{remote}}",
+	"inspector.git.pushToRemote": "Pousser vers {{remote}}",
 	"inspector.git.pushed": "poussé",
 	"inspector.git.pushing": "Push en cours…",
 	"inspector.git.someNotPushed_one": "{{count}} non poussé",
@@ -7230,5 +7236,7 @@
 	"files.unsavedNativeMessage": "Certains fichiers modifiés ont des modifications qui ne sont pas encore enregistrées.",
 	"files.unsavedNativeDetail": "Si vous partez maintenant, les modifications non enregistrées de vos fichiers Cloud modifiés seront perdues. Restez pour les enregistrer d'abord.",
 	"shell.titlebarNavLabel": "Navigation de la fenêtre",
-	"titlebar.menuBar": "Barre de menus"
+	"titlebar.menuBar": "Barre de menus",
+	"markdownPreview.loading": "Chargement de l'aperçu du fichier",
+	"markdownPreview.frontmatterReadFailed": "Impossible de lire le frontmatter de ce fichier."
 }
