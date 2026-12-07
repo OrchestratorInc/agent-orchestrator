@@ -16,6 +16,9 @@ var _ ports.TerminalSurfaceInspector = (*Plugin)(nil)
 // agyBottomScan bounds how far up from the bottom dialogs are looked for.
 const agyBottomScan = 14
 
+// agyMaxStackedStatusRows is the number of custom rows we allow below the built-in footer.
+const agyMaxStackedStatusRows = 3
+
 // InspectTerminalSurface reads Antigravity's rendered screen. A terminal
 // resumed by a Chat to Terminal switch has no fresh Stop hook until its next
 // turn, so an interface switch proves idle from the screen. Every frame that is
@@ -42,15 +45,22 @@ func (p *Plugin) InspectTerminalSurface(output string) ports.TerminalSurfaceObse
 			return observation
 		}
 	}
-	if len(lines) < 4 {
+	// Look for the last rule, not just the last idle footer. A newer rule
+	// that does not close a complete composer may be a partial redraw; do
+	// not fall back to an older composer in that case.
+	bottom := len(lines) - 1
+	first := max(2, len(lines)-2-agyMaxStackedStatusRows)
+	for bottom >= first && !agyRule(lines[bottom]) {
+		bottom--
+	}
+	if bottom < first || bottom+1 == len(lines) {
 		return observation
 	}
-	n := len(lines)
-	observation.Composer = agyComposer(lines[n-4], lines[n-3], lines[n-2])
+	observation.Composer = agyComposer(lines[bottom-2], lines[bottom-1], lines[bottom])
 	if observation.Composer == ports.TerminalComposerUnknown {
 		return ports.TerminalSurfaceObservation{}
 	}
-	footer := lines[n-1]
+	footer := lines[bottom+1]
 	switch {
 	case strings.Contains(footer, "esc to cancel"):
 		observation.Work = ports.TerminalSurfaceWorkActive
