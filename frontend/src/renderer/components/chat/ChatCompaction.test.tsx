@@ -262,9 +262,36 @@ describe("a compaction under way", () => {
 			const row = screen.getByTestId("compaction-row");
 			expect(screen.getAllByTestId("compaction-row")).toHaveLength(1);
 			expect(row).toHaveTextContent("−136.0k · 61% full");
-			// Above the step that ran between the two compactions.
-			const stepA = container.querySelector("[data-chat-activity-id='a']")!;
-			expect(row.compareDocumentPosition(stepA) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+			// Above the steps that ran after the first one.
+			const steps = container.querySelector(".activity-run-toggle")!;
+			expect(row.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		});
+
+		// The steps between compactions are one stretch of work, so they read as one run.
+		it("draws the steps around a later compaction as one run", () => {
+			const { container } = render(<ChatWorkspace snapshot={liveTurn([prompt, said, first, step("a", 4), second, step("b", 6)])} />);
+
+			expect(container.querySelectorAll(".activity-run-toggle")).toHaveLength(1);
+		});
+
+		// A steer splits the turn's work in two, but it is still one turn with one row.
+		it("keeps one row with the newest figures across a steer", () => {
+			const steer: ConversationItem = {
+				kind: "activity", id: "steer", turnId, sequence: 5, revision: 0,
+				activityKind: "system", status: "completed", summary: "Check the orders route too",
+				detail: { event: "steer", text: "Check the orders route too", origin: "human" },
+				createdAt: at,
+			};
+			const later = compacted("cc-2", 7, 136_000, 612_000);
+			const answer: ConversationItem = { ...assistantSaid, id: "answer", turnId, sequence: 8, text: "Done." };
+			render(<ChatWorkspace snapshot={liveTurn([prompt, said, first, step("a", 4), steer, step("b", 6), later, answer], "completed")} />);
+
+			const rows = screen.getAllByTestId("compaction-row");
+			expect(rows).toHaveLength(1);
+			expect(rows[0]).toHaveTextContent(/^Compacted conversation−136\.0k · 61% full$/);
+			// Where the first one happened, before the steer.
+			const steerText = screen.getByText("Check the orders route too");
+			expect(rows[0]!.compareDocumentPosition(steerText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		});
 
 		it("keeps the last figures on the row while the next one runs on the live row", () => {

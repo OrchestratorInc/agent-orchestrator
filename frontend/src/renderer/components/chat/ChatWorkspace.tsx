@@ -3206,17 +3206,25 @@ function withoutRepeatedTerminations(groups: TimelineGroup[]): TimelineGroup[] {
 	});
 }
 
+/** A group's own compactions: a subagent child's are its steps, drawn on its subagent. */
+function ownCompactions(group: TimelineGroup): ConversationActivity[] {
+	return group.items.filter(
+		(item): item is ConversationActivity => item.kind === "activity" && isCompaction(item) && !group.subagents?.stepIds.has(item.id),
+	);
+}
+
 /**
- * A turn's runs with only its first compaction. Every compaction in the turn draws
- * as that one row, which shows the newest of them.
+ * An AO turn draws its compactions as one row. A steer splits a turn into several
+ * groups, so each group of the turn is given every compaction the turn made.
  */
-function firstCompactionRunOnly(runs: TimelineRun[]): TimelineRun[] {
-	let seen = false;
-	return runs.filter((run) => {
-		if (run.kind !== "single" || !isCompaction(run.items[0]!)) return true;
-		if (seen) return false;
-		seen = true;
-		return true;
+function withTurnCompactions(groups: TimelineGroup[]): TimelineGroup[] {
+	const turns = new Map<string, ConversationActivity[]>();
+	for (const group of groups) {
+		if (group.turnId) turns.set(group.turnId, [...(turns.get(group.turnId) ?? []), ...ownCompactions(group)]);
+	}
+	return groups.map((group) => {
+		const turnCompactions = group.turnId ? turns.get(group.turnId) : undefined;
+		return turnCompactions?.length ? { ...group, turnCompactions } : group;
 	});
 }
 
@@ -5102,8 +5110,8 @@ export function Timeline({
 		const kept = dropped.size > 0 ? timelineItems.map((item) => outlivingAction(item, dropped)) : timelineItems;
 		const items = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
-			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId)));
+		const visible = withTurnCompactions(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
+			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))));
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
 		const groups = (developerMode ? mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot)) : visible)
 			.map((group, index) => openingPending && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
@@ -7201,19 +7209,22 @@ const TurnGroup = memo(function TurnGroup({
 	const { t } = useTranslation();
 	const reducedMotion = useReducedMotion();
 	const { steps: subagentSteps, live: subagentsLive, stopped: subagentsStopped } = groupSubagents(group);
+	// The turn's own compactions, in every group a steer split it into. Only an AO turn
+	// merges them: a loose group can hold several provider cycles, and each cycle's
+	// compaction keeps its own row.
+	const turnCompactions = group.turnId ? group.turnCompactions ?? ownCompactions(group) : undefined;
+	const firstCompactionId = turnCompactions?.[0]?.id;
 	const runs = useMemo(
 		() => {
-			const flowRuns = runsOf(
-				// A worker the turn spawned draws under the turn as its own row, not as a step,
-				// until it has ended without answering and the row is gone.
-				workerUpdates ? turnFlowItems(group).filter((item) => endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)) : turnFlowItems(group),
-			);
-			// Only an AO turn merges its compactions: a loose group can hold several
-			// provider cycles, and each cycle's compaction keeps its own row.
-			return group.turnId ? firstCompactionRunOnly(flowRuns) : flowRuns;
+			// A worker the turn spawned draws under the turn as its own row, not as a step,
+			// until it has ended without answering and the row is gone.
+			const flowItems = workerUpdates ? turnFlowItems(group).filter((item) => endedSpawns.has(spawnedBy(item) ?? "") || !spawnedBy(item)) : turnFlowItems(group);
+			// A turn's later compactions leave its flow before it is cut into runs, so the
+			// steps between them still read as one run.
+			return runsOf(group.turnId ? flowItems.filter((item) => !(item.kind === "activity" && isCompaction(item)) || item.id === firstCompactionId) : flowItems);
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- turnFlowItems reads only these fields of the group.
-		[group.items, group.subagents, group.liveProviderFailure, group.outcome?.state, group.outcome?.error, group.turnId, workerUpdates, endedSpawns],
+		[group.items, group.subagents, group.liveProviderFailure, group.outcome?.state, group.outcome?.error, group.turnId, firstCompactionId, workerUpdates, endedSpawns],
 	);
 	// A review round arrives as one message per comment; it draws as one event, or in
 	// Developer Mode, a PR's comments and failing CI draw as one line.
@@ -7238,11 +7249,8 @@ const TurnGroup = memo(function TurnGroup({
 	// the answer's row (or the tool-only fallback) like a finished one.
 	// A compaction that could not run says why on its own row ("Couldn't compact
 	// conversation · reason"), so the turn does not tell the same failure again.
-	// The turn's own compactions: a subagent child's are its steps, drawn on its subagent.
-	const isOwnCompaction = (item: ConversationItem): item is ConversationActivity =>
-		item.kind === "activity" && isCompaction(item) && !group.subagents?.stepIds.has(item.id);
 	// The turn's one compaction row shows its newest compaction, so only that one can have told it.
-	const lastCompaction = [...group.items].reverse().find(isOwnCompaction);
+	const lastCompaction = (turnCompactions ?? ownCompactions(group)).at(-1);
 	const compactionToldFailure = group.outcome?.state === "failed" && Boolean(group.outcome.error?.trim()) &&
 		lastCompaction?.status === "failed" &&
 		lastCompaction.detail?.error?.trim() === group.outcome?.error?.trim();
@@ -7340,8 +7348,11 @@ const TurnGroup = memo(function TurnGroup({
 	// An agent can compact many times in one long turn. The turn keeps one row for
 	// them, where the first happened, and its figures follow the newest one the live
 	// row is not already showing, so a new compaction changes the numbers in place.
-	const shownCompaction = group.turnId
-		? [...group.items].reverse().find((item): item is ConversationActivity => isOwnCompaction(item) && item.id !== liveCompaction?.id)
+	// One still running after a steer is the later group's to show on its live row.
+	const shownCompaction = turnCompactions
+		? [...turnCompactions]
+				.reverse()
+				.find((item) => item.id !== liveCompaction?.id && (item.status !== "running" || group.items.includes(item)))
 		: undefined;
 	// The live row names a visible step while it runs; between steps it says Thinking.
 	const liveTask = liveStep ?? currentTask;
@@ -8383,6 +8394,8 @@ type TimelineGroup = {
 	accountSwitched?: boolean;
 	/** Subagents' steps, read from the whole conversation. See `withSubagentSteps`. */
 	subagents?: GroupSubagents;
+	/** Every compaction of this group's AO turn, across its groups. See `withTurnCompactions`. */
+	turnCompactions?: ConversationActivity[];
 	folded?: { kind: "background" | "waiting" | "failed" | "replaced"; members: TimelineGroup[] };
 	leadless?: boolean;
 };
