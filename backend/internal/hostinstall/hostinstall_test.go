@@ -536,6 +536,23 @@ func TestInstallDefersToAnAppFoundWithoutARecord(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(Root(home), "releases")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("installed a second copy next to the app")
 	}
+
+	home = t.TempDir()
+	opts = options(t, home, bundle(t), installTime)
+	if _, err := Install(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	opts.AppAO = appAO(t)
+	opts.Now = func() time.Time { return installTime.Add(time.Minute) }
+	if res, err = Install(context.Background(), opts); err != nil || res.AppAO != opts.AppAO {
+		t.Fatalf("a host record outranked the installed app: result = %+v, err = %v", res, err)
+	}
+	if names := remaining(t, home); len(names) != 1 {
+		t.Fatalf("installed another host release next to the app: %v", names)
+	}
+	if script, _ := os.ReadFile(res.Launcher); string(script) != launcherScript(opts.AppAO) {
+		t.Fatalf("launcher = %q", script)
+	}
 }
 
 func TestAdoptRepointsOwnLaunchersAndRetiresHost(t *testing.T) {

@@ -148,9 +148,9 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 	}
 	releases := filepath.Join(root, "releases")
 	currentLink := filepath.Join(root, "current")
-	if rec.Owner == "" && executable(opts.AppAO) {
+	if !(rec.Owner == OwnerApp && executable(rec.AO)) && executable(opts.AppAO) {
 		if version, err := aoVersion(ctx, opts.Run, opts.AppAO); err == nil {
-			rec = Record{Owner: OwnerApp, AO: opts.AppAO, Version: version}
+			rec = Record{Owner: OwnerApp, AO: opts.AppAO, Version: version, Launchers: rec.Launchers}
 		}
 	}
 	appOwned := rec.Owner == OwnerApp && executable(rec.AO)
