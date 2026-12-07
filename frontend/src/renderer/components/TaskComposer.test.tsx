@@ -162,6 +162,7 @@ import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
 import { providerConnectionsQueryKey } from "../hooks/useProviderConnections";
+import { cloudCustomModelsQueryKey, CUSTOM_MODEL_SESSIONS_FEATURE } from "../hooks/useCloudCustomModels";
 import { cacheAgentModels, clearCachedAgentModels } from "../lib/agent-model-cache";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
@@ -4810,6 +4811,30 @@ it.each([
 		expect(h.cloudCreateSession).not.toHaveBeenCalled();
 		await userEvent.click(screen.getByRole("button", { name: "Connect Codex" }));
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global" });
+	});
+
+it("starts a Cloud task on the agent's saved endpoint without a login of its own", async () => {
+		const queryClient = cloudFixture("claude-code", {}, []);
+		queryClient.setQueryData([...cloudCustomModelsQueryKey, h.cloudBaseUrl, h.cloudOrgId], {
+			connections: [{
+				id: "endpoint-1", name: "claude-code", baseUrl: "https://api.moonshot.ai/anthropic", protocol: "anthropic", authStyle: "auto", hasApiKey: true,
+				listStatus: "unsupported", models: [], manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "ok" }], defaultModelId: "kimi-k3",
+				harnesses: ["opencode", "claude-code"], capabilities: { responses: null },
+				createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z",
+			}],
+		});
+		h.cloudOfferingLoaded = true;
+		h.cloudDefaultProvider = "freestyle";
+		h.cloudFeatures = [CUSTOM_MODEL_SESSIONS_FEATURE];
+		function Notice() {
+			task = useTaskLaunch({ projectId: "cloud-1" });
+			return <>{task.agent.value}{task.modelWarning}</>;
+		}
+		render(<Wrap queryClient={queryClient}><Notice /></Wrap>);
+		await waitFor(() => expect(task.canSubmit).toBe(true));
+		expect(screen.queryByText(/isn't connected to Orchestrator Cloud/)).not.toBeInTheDocument();
+		await act(async () => { await task.launch("Fix the bug", { clientRequestId: "req-endpoint" }); });
+		expect(h.cloudCreateSession.mock.calls[0][1]).toMatchObject({ harness: "claude-code", modelConnectionId: "endpoint-1" });
 	});
 
 it("creates a Coder project's session only on send too, through the same create", async () => {

@@ -1196,9 +1196,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// that works (never connected, or refused since), the task cannot start, so
 	// Create waits for the connection instead of spawning a session that fails
 	// on its first turn. The project's own agent is chosen even when it is not
-	// ready, so this is checked here and not only in the picker.
+	// ready, so this is checked here and not only in the picker. A saved custom
+	// model endpoint for the agent needs no login of its own.
 	const cloudAgentSignedOut = isCloudProject && cloudConnectionsQuery.isSuccess && selectedAgent !== "" &&
-		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(selectedAgent) && !selectedCloudConnection;
+		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(selectedAgent) && !selectedCloudConnection && !endpointConnection;
 	// An omitted agent or failed permission probe must still reach daemon admission
 	// and its default-Chat-to-TUI fallback once initial discovery settles.
 	const canSubmit =
