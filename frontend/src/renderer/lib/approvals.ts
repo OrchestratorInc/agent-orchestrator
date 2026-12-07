@@ -23,6 +23,15 @@ export type ApprovalPolicy = components["schemas"]["ApprovalPolicyResponse"];
 export type ApprovalDecision = "allow-once" | "allow-site" | "deny" | "login-saved" | "signed-in";
 export type ApprovalMode = ApprovalPolicy["mode"];
 
+/**
+ * Request kinds this app answers beyond the ones every client knows. The
+ * daemon lists and streams a login request (credential-request) only to a
+ * client that names it, because an older one would offer an Allow the daemon
+ * refuses for it.
+ */
+export const SHOWN_KINDS = "credential-request";
+const STREAM_QUERY = `?kinds=${SHOWN_KINDS}`;
+
 export const pendingApprovalsQueryKey = ["approvals", "pending"] as const;
 export const approvalAuditQueryKey = (sessionId?: string) => ["approvals", "audit", sessionId ?? ""] as const;
 export const approvalPolicyQueryKey = (sessionId?: string, hostId?: string) =>
@@ -36,7 +45,7 @@ const EVENTSOURCE_CLOSED = 2;
 
 export async function fetchPendingApprovals(): Promise<PendingApproval[]> {
 	if (usesPreviewWorkspaceData) return [];
-	const { data, error } = await apiClient.GET("/api/v1/approvals");
+	const { data, error } = await apiClient.GET("/api/v1/approvals", { params: { query: { kinds: SHOWN_KINDS } } });
 	if (error || !data) throw apiErrorException(error, "Could not load approval requests");
 	return data.pending;
 }
@@ -185,7 +194,7 @@ export function connectApprovalStream(queryClient: QueryClient): () => void {
 		close();
 		sourceBaseUrl = baseUrl;
 		lastSeen = Date.now();
-		const next = new EventSource(`${eventStreamBaseUrl(baseUrl)}/api/v1/approvals/stream`);
+		const next = new EventSource(`${eventStreamBaseUrl(baseUrl)}/api/v1/approvals/stream${STREAM_QUERY}`);
 		source = next;
 		next.addEventListener("ready", () => {
 			alive();
@@ -248,8 +257,8 @@ export function useApprovalPolicy(sessionId?: string, hostId?: string) {
 	});
 }
 
-async function fetchRemotePendingApprovals(hostId: string): Promise<PendingApproval[]> {
-	const { data, error } = await clientForHost(hostId).GET("/api/v1/approvals");
+export async function fetchRemotePendingApprovals(hostId: string): Promise<PendingApproval[]> {
+	const { data, error } = await clientForHost(hostId).GET("/api/v1/approvals", { params: { query: { kinds: SHOWN_KINDS } } });
 	if (error || !data) throw apiErrorException(error, "Could not load approval requests");
 	return data.pending.map((request) => ({ ...request, hostId }));
 }
@@ -291,7 +300,7 @@ export function connectRemoteApprovalStreams(queryClient: QueryClient): () => vo
 			const base = baseUrlForHost(hostId);
 			if (!base || connections.has(hostId)) continue;
 			const close = probeRemoteSse(
-				`${base.replace(/\/+$/, "")}/api/v1/approvals/stream`,
+				`${base.replace(/\/+$/, "")}/api/v1/approvals/stream${STREAM_QUERY}`,
 				["approval_requested", "approval_resolved"],
 				() => refresh(hostId),
 				() => {

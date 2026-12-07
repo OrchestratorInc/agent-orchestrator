@@ -6590,6 +6590,7 @@
 	"artifactComments.markerLabel": "{{label}}: {{n}} 件未解決",
 	"approvals.label": "承認が必要です",
 	"approvals.credentialLabel": "保存済みログイン",
+	"approvals.unknownKind": "このバージョンの Orchestrator ではこのリクエストに応答できません。拒否するか、更新した Orchestrator で応答してください。",
 	"approvals.expiresIn": "{{time}} 後に拒否",
 	"approvals.deny": "拒否",
 	"approvals.allowOnce": "今回だけ許可",

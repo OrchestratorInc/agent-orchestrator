@@ -46,6 +46,13 @@ describe("ApprovalAllowButton", () => {
 		});
 	});
 
+	// The daemon refuses an Allow for a login request or a kind this app does
+	// not know, so neither gets the button or the mode menu behind it.
+	it.each(["credential-request", "future-kind"])("renders nothing for a %s request", (kind) => {
+		const { container } = render(<ApprovalAllowButton request={request({ kind: kind as PendingApproval["kind"] })} onDecide={vi.fn()} busy={false} />);
+		expect(container).toBeEmptyDOMElement();
+	});
+
 	it("lists the site rule, then this session's mode on one row", async () => {
 		render(<ApprovalAllowButton request={request()} onDecide={vi.fn()} busy={false} />);
 		await openMenu();

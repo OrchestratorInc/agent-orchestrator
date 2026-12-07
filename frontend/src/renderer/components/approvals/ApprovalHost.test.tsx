@@ -292,7 +292,48 @@ describe("approval hosts", () => {
 		// Global Settings hid the session the login is answered in.
 		expect(useUiStore.getState().settingsModal).toBeNull();
 	});
+
+	// No card offers Allow, or the mode menu behind it, for a request this app
+	// cannot allow: a login request has its own form, and a kind a newer
+	// daemon added can only be denied (the daemon refuses an Allow for it).
+	it.each([
+		["a login request", loginRequest],
+		["a kind this app does not know", futureRequest],
+	])("never offers Allow once for %s, on any card", (_, make) => {
+		const surfaces: [string, React.ReactNode, string][] = [
+			["session dock", <SessionApprovalDock key="dock" sessionId="ao-1" />, "ao-1"],
+			["chat card", <SessionChatApprovalCard key="chat" sessionId="ao-1" />, "ao-1"],
+			["app-wide card", <GlobalApprovalCard key="global" />, "ao-2"],
+		];
+		for (const [surface, node, sessionId] of surfaces) {
+			state.pending = [make("x", sessionId)];
+			const { unmount } = renderWith(node);
+			expect(screen.queryByRole("button", { name: "Allow once" }), surface).not.toBeInTheDocument();
+			expect(screen.queryByRole("button", { name: /^Allow/ }), surface).not.toBeInTheDocument();
+			expect(screen.queryByTestId("approval-allow-menu"), surface).not.toBeInTheDocument();
+			expect(screen.getByRole("button", { name: /^Deny/ }), surface).toBeInTheDocument();
+			unmount();
+		}
+	});
+
+	it("says a request this app does not know can only be denied here, and opens its session from the app-wide card", async () => {
+		state.pending = [futureRequest("f", "ao-1")];
+		const { unmount } = renderWith(<SessionChatApprovalCard sessionId="ao-1" />);
+		expect(screen.getByTestId("session-approval-card")).toHaveTextContent("can't answer this request");
+		fireEvent.click(screen.getByRole("button", { name: /^Deny/ }));
+		await waitFor(() => expect(state.decide).toHaveBeenCalledWith("f", "deny", expect.anything(), undefined));
+		unmount();
+		state.pending = [futureRequest("f", "ao-2")];
+		renderWith(<GlobalApprovalCard />);
+		expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Open session" }));
+		expect(state.navigate).toHaveBeenCalledWith("proj", "ao-2", undefined);
+	});
 });
+
+function futureRequest(id: string, sessionId: string): PendingApproval {
+	return { ...request(id, sessionId), kind: "future-kind" as PendingApproval["kind"], action: "Do something new on shop.example" };
+}
 
 function loginRequest(id: string, sessionId: string): PendingApproval {
 	return {

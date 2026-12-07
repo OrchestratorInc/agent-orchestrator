@@ -41,6 +41,9 @@ export function BrowserApprovalCard({ card, onDecide }: { card: ApprovalCard; on
 		}
 	};
 	const left = remaining(card.expiresAt, now);
+	// A login request is answered on the computer, and a kind this app does
+	// not know can only be denied: neither gets Allow.
+	const denyOnly = card.loginRequest || card.unknownKind;
 	const meta = [card.site, left].filter(Boolean).join(" · ");
 
 	return <View accessibilityRole="alert" style={s.card}>
@@ -55,7 +58,8 @@ export function BrowserApprovalCard({ card, onDecide }: { card: ApprovalCard; on
 				: <>
 					{phase === "failed" ? <Text style={s.error}>Couldn't send your answer. Try again.</Text> : null}
 					{card.loginRequest ? <Text style={s.status}>Save a login or sign in from Orchestrator on your computer.</Text> : null}
-					{card.loginRequest
+					{card.unknownKind ? <Text style={s.status}>This app can't answer this request. Deny it, or answer it from Orchestrator on your computer.</Text> : null}
+					{denyOnly
 						? <Button title="Deny" variant="danger" disabled={phase === "sending"} onPress={() => void decide("deny")} />
 						: <View style={s.row}>
 							<Button title="Deny" variant="danger" disabled={phase === "sending"} onPress={() => void decide("deny")} style={s.grow} />

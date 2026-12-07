@@ -5510,7 +5510,7 @@ type AccessTokenIDParam struct {
 // ApprovalPendingResponse is an agent action waiting for the user's approval.
 type ApprovalPendingResponse struct {
 	ID        string    `json:"id"`
-	Kind      string    `json:"kind" enum:"browser-action,credential-use,credential-request" description:"What is asking: a browser action, the first use of a saved login, or a login the vault does not have."`
+	Kind      string    `json:"kind" enum:"browser-action,credential-use,credential-request" description:"What is asking: a browser action, the first use of a saved login, or a login the vault does not have (only for a client that names credential-request in kinds)."`
 	SessionID string    `json:"sessionId"`
 	Site      string    `json:"site" description:"Origin (scheme, host, and non-default port) the action happens on; Always allow is remembered for it."`
 	URL       string    `json:"url,omitempty"`
@@ -5524,6 +5524,12 @@ type ApprovalPendingResponse struct {
 	ProjectID string    `json:"projectId,omitempty" description:"For a login request, the project a saved login is scoped to; empty means every project."`
 	CreatedAt time.Time `json:"createdAt"`
 	ExpiresAt time.Time `json:"expiresAt" description:"When the request is denied if nobody answers."`
+}
+
+// ApprovalListQuery names the request kinds a client can show beyond the ones
+// every client knows.
+type ApprovalListQuery struct {
+	Kinds string `query:"kinds,omitempty" description:"Comma-separated request kinds this client can answer beyond browser-action and credential-use. A login request (credential-request) is listed and streamed only to a client that names it here: an older client would offer Allow once, which the daemon refuses for it."`
 }
 
 // ApprovalListResponse lists pending approval requests, oldest first.

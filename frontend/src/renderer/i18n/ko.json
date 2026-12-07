@@ -6590,6 +6590,7 @@
 	"artifactComments.markerLabel": "{{label}}: {{n}}개 열림",
 	"approvals.label": "승인 필요",
 	"approvals.credentialLabel": "저장된 로그인",
+	"approvals.unknownKind": "이 버전의 Orchestrator는 이 요청에 응답할 수 없습니다. 거부하거나 업데이트된 Orchestrator에서 응답하세요.",
 	"approvals.expiresIn": "{{time}} 후 거부",
 	"approvals.deny": "거부",
 	"approvals.allowOnce": "한 번 허용",

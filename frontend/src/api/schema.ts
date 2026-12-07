@@ -7658,7 +7658,7 @@ export interface components {
             /** @description Base64 PNG of the element in its page. */
             image?: string;
             /**
-             * @description What is asking: a browser action, the first use of a saved login, or a login the vault does not have.
+             * @description What is asking: a browser action, the first use of a saved login, or a login the vault does not have (only for a client that names credential-request in kinds).
              * @enum {string}
              */
             kind: "browser-action" | "credential-use" | "credential-request";
@@ -17416,7 +17416,10 @@ export interface operations {
     };
     listApprovals: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Comma-separated request kinds this client can answer beyond browser-action and credential-use. A login request (credential-request) is listed and streamed only to a client that names it here: an older client would offer Allow once, which the daemon refuses for it. */
+                kinds?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -17711,7 +17714,10 @@ export interface operations {
     };
     streamApprovals: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Comma-separated request kinds this client can answer beyond browser-action and credential-use. A login request (credential-request) is listed and streamed only to a client that names it here: an older client would offer Allow once, which the daemon refuses for it. */
+                kinds?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;

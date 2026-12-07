@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApprovalDecision, ApprovalMode, PendingApproval } from "../../lib/approvals";
+import { canAllowApproval } from "../../lib/approval-kinds";
 import { offersSiteRule } from "../../lib/approval-site-rule";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -63,7 +64,10 @@ export function ApprovalAllowButton({
 }) {
 	const { t } = useTranslation();
 	const siteRule = siteRuleInMenu && offersSiteRule(request);
-	const modes = request.kind !== "credential-use";
+	// A kind this app cannot allow (a login request, or one a newer daemon
+	// added) gets no Allow and no mode menu: the daemon refuses an Allow for it.
+	const allowable = canAllowApproval(request);
+	const modes = allowable && request.kind !== "credential-use";
 	const host = request.site ? siteHost(request.site) : "";
 
 	const state = useSessionApprovalMode(request.sessionId, request.hostId, modes);
@@ -82,6 +86,7 @@ export function ApprovalAllowButton({
 		onChosen: (saved) => saved === "off" && onDecide(always ? "allow-site" : "allow-once"),
 	};
 
+	if (!allowable) return null;
 	return (
 		<div className={cn("flex overflow-hidden", pill ? "rounded-full" : "rounded-(--radius-control)")}>
 			<Button

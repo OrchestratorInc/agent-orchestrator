@@ -81,9 +81,12 @@ func (c *ApprovalsController) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pending := c.Svc.Pending()
+	shows := clientShows(r)
 	out := ApprovalListResponse{Pending: make([]ApprovalPendingResponse, 0, len(pending))}
 	for _, p := range pending {
-		out.Pending = append(out.Pending, approvalPendingResponse(p))
+		if shows(p.Kind) {
+			out.Pending = append(out.Pending, approvalPendingResponse(p))
+		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, out)
 }
@@ -254,6 +257,7 @@ func (c *ApprovalsController) stream(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusInternalServerError, "internal", "SSE_UNSUPPORTED", "Streaming is not supported by this server", nil)
 		return
 	}
+	shows := clientShows(r)
 	events, unsubscribe := c.Svc.Subscribe()
 	defer unsubscribe()
 	h := w.Header()
@@ -283,6 +287,9 @@ func (c *ApprovalsController) stream(w http.ResponseWriter, r *http.Request) {
 			}
 			name, payload := "approval_resolved", any(ApprovalDecisionResponse{ID: event.ID, Decision: string(event.Decision)})
 			if event.Type == approval.EventRequested && event.Pending != nil {
+				if !shows(event.Pending.Kind) {
+					continue
+				}
 				name, payload = "approval_requested", approvalPendingResponse(*event.Pending)
 			}
 			data, err := json.Marshal(payload)
@@ -295,6 +302,20 @@ func (c *ApprovalsController) stream(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		}
 	}
+}
+
+// optInKinds are request kinds a client sees only when it names them in
+// ?kinds=. A client that predates one shows it as an ordinary approval, with
+// an Allow the daemon refuses, so it is better not to show it there at all.
+var optInKinds = map[string]bool{approval.KindLoginRequest: true}
+
+// clientShows reports whether the calling client can show a request kind.
+func clientShows(r *http.Request) func(kind string) bool {
+	named := map[string]bool{}
+	for _, kind := range strings.Split(r.URL.Query().Get("kinds"), ",") {
+		named[strings.TrimSpace(kind)] = true
+	}
+	return func(kind string) bool { return !optInKinds[kind] || named[kind] }
 }
 
 func approvalPendingResponse(p approval.Pending) ApprovalPendingResponse {

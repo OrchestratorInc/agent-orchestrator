@@ -6800,6 +6800,7 @@
 	"artifactComments.markerLabel": "{{label}}: {{n}} abertos",
 	"approvals.label": "Aprovação necessária",
 	"approvals.credentialLabel": "Login salvo",
+	"approvals.unknownKind": "Esta versão do Orchestrator não pode responder a esta solicitação. Negue-a ou responda em um Orchestrator atualizado.",
 	"approvals.expiresIn": "Nega em {{time}}",
 	"approvals.deny": "Negar",
 	"approvals.allowOnce": "Permitir uma vez",

@@ -7012,6 +7012,7 @@
 	"artifactComments.markerLabel": "{{label}}: открыто {{n}}",
 	"approvals.label": "Нужно подтверждение",
 	"approvals.credentialLabel": "Сохранённый вход",
+	"approvals.unknownKind": "Эта версия Orchestrator не может ответить на этот запрос. Отклоните его или ответьте в обновлённом Orchestrator.",
 	"approvals.expiresIn": "Отказ через {{time}}",
 	"approvals.deny": "Запретить",
 	"approvals.allowOnce": "Разрешить один раз",

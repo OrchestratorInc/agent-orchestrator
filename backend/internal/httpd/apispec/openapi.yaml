@@ -3243,6 +3243,19 @@ paths:
   /api/v1/approvals:
     get:
       operationId: listApprovals
+      parameters:
+      - description: 'Comma-separated request kinds this client can answer beyond
+          browser-action and credential-use. A login request (credential-request)
+          is listed and streamed only to a client that names it here: an older client
+          would offer Allow once, which the daemon refuses for it.'
+        in: query
+        name: kinds
+        schema:
+          description: 'Comma-separated request kinds this client can answer beyond
+            browser-action and credential-use. A login request (credential-request)
+            is listed and streamed only to a client that names it here: an older client
+            would offer Allow once, which the daemon refuses for it.'
+          type: string
       responses:
         "200":
           content:
@@ -3478,6 +3491,19 @@ paths:
   /api/v1/approvals/stream:
     get:
       operationId: streamApprovals
+      parameters:
+      - description: 'Comma-separated request kinds this client can answer beyond
+          browser-action and credential-use. A login request (credential-request)
+          is listed and streamed only to a client that names it here: an older client
+          would offer Allow once, which the daemon refuses for it.'
+        in: query
+        name: kinds
+        schema:
+          description: 'Comma-separated request kinds this client can answer beyond
+            browser-action and credential-use. A login request (credential-request)
+            is listed and streamed only to a client that names it here: an older client
+            would offer Allow once, which the daemon refuses for it.'
+          type: string
       responses:
         "200":
           content:
@@ -22887,7 +22913,8 @@ components:
           type: string
         kind:
           description: 'What is asking: a browser action, the first use of a saved
-            login, or a login the vault does not have.'
+            login, or a login the vault does not have (only for a client that names
+            credential-request in kinds).'
           enum:
           - browser-action
           - credential-use

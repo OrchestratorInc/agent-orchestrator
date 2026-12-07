@@ -6570,6 +6570,7 @@
 	"artifactComments.markerLabel": "{{label}}: {{n}} open",
 	"approvals.label": "Approval needed",
 	"approvals.credentialLabel": "Saved login",
+	"approvals.unknownKind": "This version of Orchestrator can't answer this request. Deny it, or answer it in an updated Orchestrator.",
 	"approvals.expiresIn": "Denies in {{time}}",
 	"approvals.deny": "Deny",
 	"approvals.allowOnce": "Allow once",

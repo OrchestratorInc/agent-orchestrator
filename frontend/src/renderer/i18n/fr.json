@@ -6800,6 +6800,7 @@
 	"artifactComments.markerLabel": "{{label}} : {{n}} ouverts",
 	"approvals.label": "Approbation requise",
 	"approvals.credentialLabel": "Identifiant enregistré",
+	"approvals.unknownKind": "Cette version d'Orchestrator ne peut pas répondre à cette demande. Refusez-la, ou répondez-y dans un Orchestrator à jour.",
 	"approvals.expiresIn": "Refus dans {{time}}",
 	"approvals.deny": "Refuser",
 	"approvals.allowOnce": "Autoriser une fois",

@@ -6572,6 +6572,7 @@
 	"artifactComments.markerLabel": "{{label}}：{{n}} 条未解决",
 	"approvals.label": "需要批准",
 	"approvals.credentialLabel": "已保存的登录",
+	"approvals.unknownKind": "此版本的 Orchestrator 无法响应此请求。请拒绝它，或在更新后的 Orchestrator 中响应。",
 	"approvals.expiresIn": "{{time}} 后拒绝",
 	"approvals.deny": "拒绝",
 	"approvals.allowOnce": "允许一次",

@@ -6590,6 +6590,7 @@
 	"artifactComments.markerLabel": "{{label}}: {{n}} offen",
 	"approvals.label": "Freigabe nötig",
 	"approvals.credentialLabel": "Gespeicherte Anmeldung",
+	"approvals.unknownKind": "Diese Version von Orchestrator kann diese Anfrage nicht beantworten. Lehne sie ab oder beantworte sie in einem aktualisierten Orchestrator.",
 	"approvals.expiresIn": "Abgelehnt in {{time}}",
 	"approvals.deny": "Ablehnen",
 	"approvals.allowOnce": "Einmal erlauben",

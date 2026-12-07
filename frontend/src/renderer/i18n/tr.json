@@ -6570,6 +6570,7 @@
 	"artifactComments.markerLabel": "{{label}}: {{n}} açık",
 	"approvals.label": "Onay gerekiyor",
 	"approvals.credentialLabel": "Kayıtlı giriş",
+	"approvals.unknownKind": "Orchestrator'ın bu sürümü bu isteği yanıtlayamaz. Reddedin ya da güncellenmiş bir Orchestrator'da yanıtlayın.",
 	"approvals.expiresIn": "{{time}} içinde reddedilecek",
 	"approvals.deny": "Reddet",
 	"approvals.allowOnce": "Bir kez izin ver",

@@ -24,7 +24,8 @@ describe("local approvals", () => {
 	it("lists one session's pending approvals as cards", async () => {
 		vi.mocked(fetch).mockResolvedValue(ok({ pending: [pending("apr_1"), pending("apr_2", "s2")] }));
 		const cards = await listApprovals(host, "s1");
-		expect(vi.mocked(fetch).mock.calls[0][0]).toBe("http://a.test:3011/api/v1/approvals");
+		// Login requests reach only a client that names their kind; this one can show them.
+		expect(vi.mocked(fetch).mock.calls[0][0]).toBe("http://a.test:3011/api/v1/approvals?kinds=credential-request");
 		expect(cards).toEqual([expect.objectContaining({ id: "apr_1", summary: `Click "Place order" on shop.example`, site: "shop.example", canDecide: true, canAllowSite: true })]);
 	});
 
@@ -72,6 +73,14 @@ describe("Always on <site>", () => {
 		const login = localApprovalCard({ ...local, kind: "credential-request", site: "", url: "https://login.example/sign-in", category: "credential" });
 		expect(login).toMatchObject({ loginRequest: true, canAllowSite: false, site: "login.example" });
 		expect(localApprovalCard(local).loginRequest).toBeUndefined();
+	});
+
+	it("a kind this app does not know can only be denied, and a daemon that names no kind sent a browser action", () => {
+		expect(localApprovalCard({ ...local, kind: "future-kind" })).toMatchObject({ unknownKind: true, canAllowSite: false });
+		const { kind: _, ...unnamed } = local;
+		expect(localApprovalCard(unnamed as typeof local)).toMatchObject({ canAllowSite: true });
+		expect(localApprovalCard(unnamed as typeof local).unknownKind).toBeUndefined();
+		expect(localApprovalCard({ ...local, kind: "credential-use" }).unknownKind).toBeUndefined();
 	});
 });
 

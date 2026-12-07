@@ -278,3 +278,93 @@ func TestApprovalRefusesAllowSiteForScript(t *testing.T) {
 	_ = gate.Decide(id, approval.DecisionDeny)
 	<-out
 }
+
+func pendingLoginRequest(gate *approval.Gate, sessionID string) {
+	go func() {
+		_, _ = gate.Request(context.Background(), approval.Request{
+			Kind: approval.KindLoginRequest, SessionID: sessionID, Origin: "https://login.example",
+			URL: "https://login.example/login", Action: "Sign in to https://login.example",
+			Category: approval.CategoryCredential, Timeout: 5 * time.Second,
+		})
+	}()
+}
+
+func pendingKinds(t *testing.T, url string) []string {
+	t.Helper()
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Pending []struct {
+			Kind string `json:"kind"`
+		} `json:"pending"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	kinds := []string{}
+	for _, p := range body.Pending {
+		kinds = append(kinds, p.Kind)
+	}
+	return kinds
+}
+
+// A login request can only be answered by a client that knows it: an older
+// one would offer Allow once, which the daemon refuses for it. Only a client
+// that names the kind in ?kinds= sees it, in the list and in the stream.
+func TestLoginRequestsReachOnlyClientsThatNameThem(t *testing.T) {
+	srv, gate := approvalServer(t)
+	waitPending := func(n int) {
+		for range 200 {
+			if len(gate.Pending()) == n {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("pending = %d, want %d", len(gate.Pending()), n)
+	}
+	// The login request is asked first, so it is also streamed first.
+	pendingLoginRequest(gate, "s1")
+	waitPending(1)
+	pendingRequest(gate, "s2")
+	waitPending(2)
+	for query, want := range map[string]string{
+		"":                                      "browser-action",
+		"?kinds=credential-request":             "credential-request,browser-action",
+		"?kinds=future-kind,credential-request": "credential-request,browser-action",
+		"?kinds=future-kind":                    "browser-action",
+	} {
+		if got := strings.Join(pendingKinds(t, srv.URL+"/api/v1/approvals"+query), ","); got != want {
+			t.Fatalf("list%s = %s, want %s", query, got, want)
+		}
+	}
+
+	for query, want := range map[string]string{"": "browser-action", "?kinds=credential-request": "credential-request"} {
+		resp, err := http.Get(srv.URL + "/api/v1/approvals/stream" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := bufio.NewScanner(resp.Body)
+		for lines.Scan() && lines.Text() != "event: ready" {
+		}
+		pending := len(gate.Pending())
+		pendingLoginRequest(gate, "s3")
+		waitPending(pending + 1)
+		pendingRequest(gate, "s4")
+		var first struct {
+			Kind string `json:"kind"`
+		}
+		for lines.Scan() {
+			if data, ok := strings.CutPrefix(lines.Text(), "data: "); ok && data != "{}" {
+				_ = json.Unmarshal([]byte(data), &first)
+				break
+			}
+		}
+		resp.Body.Close()
+		if first.Kind != want {
+			t.Fatalf("stream%s first request = %q, want %q", query, first.Kind, want)
+		}
+	}
+}
