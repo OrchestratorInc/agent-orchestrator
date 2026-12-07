@@ -104,6 +104,9 @@ linters:
             - "**/internal/review/*.go"
             - "**/internal/reviewgateway/*.go"
             - "**/internal/attachmentstore/*.go"
+            - "**/internal/mobilebridge/*.go"
+            - "**/internal/observe/*.go"
+            - "**/internal/observe/*/*.go"
             - "!$test"
           deny:
             - pkg: errors
@@ -125,7 +128,7 @@ linters:
   exclusions:
     generated: lax # skip sqlc/codegen ("Code generated ... DO NOT EDIT")
     rules:
-      - path-except: internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway|attachmentstore)/[\w.-]+$)
+      - path-except: internal/((service/[\w.-]+|session_manager)/|(httpd(/apierr|/apispec|/controllers|/envelope|/requestscope)?|daemon(/supervisor)?|lifecycle|lifecyclelog|autoreview|review|reviewgateway|attachmentstore|mobilebridge|observe(/[\w.-]+)?)/[\w.-]+$)
         linters: [forbidigo]
         text: "use internal/errors Errorf"
       # Tests: relax the noisiest checks (deliberate error-drops, repeated setup,
