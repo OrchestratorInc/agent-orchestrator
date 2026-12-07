@@ -39,6 +39,7 @@ export type GlobalSettingsSection =
 	| "connectors"
 	| "teams"
 	| "notifications"
+	| "apiKeys"
 	| "billing"
 	| "remoteHosts"
 	| "coder"

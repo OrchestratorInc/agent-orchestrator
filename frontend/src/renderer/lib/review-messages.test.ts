@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ReviewComment } from "../../../../packages/shared/review/review-comments";
 import {

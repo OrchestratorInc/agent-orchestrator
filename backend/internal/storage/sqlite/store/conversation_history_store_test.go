@@ -1852,6 +1852,35 @@ func TestApplyProviderTitleReplacesTheTitleAOAppliedBefore(t *testing.T) {
 	}
 }
 
+func TestApplyProviderTitleNoOpPreservesSessionUpdatedAt(t *testing.T) {
+	s, session, conversation := conversationFixture(t)
+	ctx := context.Background()
+
+	if _, err := s.ApplyProviderTitle(ctx, conversation, session, "Saved Title", histClock); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	before, ok, err := s.GetSession(ctx, session)
+	if err != nil || !ok {
+		t.Fatalf("get session before: ok=%v err=%v", ok, err)
+	}
+
+	applied, err := s.ApplyProviderTitle(ctx, conversation, session, "Saved Title", histClock.Add(10*time.Minute))
+	if err != nil {
+		t.Fatalf("second apply: %v", err)
+	}
+	if !applied {
+		t.Fatal("expected repeated identical title to report applied")
+	}
+
+	after, ok, err := s.GetSession(ctx, session)
+	if err != nil || !ok {
+		t.Fatalf("get session after: ok=%v err=%v", ok, err)
+	}
+	if !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Fatalf("repeating unchanged provider title bumped UpdatedAt from %v to %v", before.UpdatedAt, after.UpdatedAt)
+	}
+}
+
 // A rename landing after AO applied a title still wins, because the witness no longer
 // matches. This is the race the compare-and-set exists for.
 func TestApplyProviderTitleLosesToARenameThatFollowedIt(t *testing.T) {
