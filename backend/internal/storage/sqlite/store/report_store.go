@@ -22,7 +22,7 @@ func (s *Store) CreateReport(ctx context.Context, rec domain.ReportRecord) (doma
 	err := s.inTx(ctx, "create report", func(q *gen.Queries) error {
 		var err error
 		row, err = q.CreateReport(ctx, gen.CreateReportParams{
-			ID: rec.ID, SessionID: string(rec.SessionID), ProjectID: string(rec.ProjectID),
+			ID: rec.ID, SessionID: string(rec.SessionID), Recipient: string(rec.Recipient),
 			State: string(rec.State), Note: rec.Note, Message: rec.Message,
 			CreatedAt: rec.CreatedAt, AvailableAt: rec.AvailableAt,
 			SettlementDeadline: nullTime(rec.SettlementDeadline), RepeatCount: rec.RepeatCount,
@@ -82,12 +82,13 @@ func (s *Store) ListReportedPRURLs(ctx context.Context, id domain.SessionID) ([]
 	return urls, nil
 }
 
-// ListReportsByProject is the read-only persisted report projection. Consumers
-// such as Project Summary do not participate in the delivery claim lifecycle.
-func (s *Store) ListReportsByProject(ctx context.Context, id domain.ProjectID) ([]domain.ReportRecord, error) {
-	rows, err := s.qr.ListReportsByProject(ctx, string(id))
+// ListReportsByRecipient is the read-only persisted report projection.
+// Consumers such as Project Summary do not participate in the delivery claim
+// lifecycle.
+func (s *Store) ListReportsByRecipient(ctx context.Context, recipient domain.ReportRecipient) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListReportsByRecipient(ctx, string(recipient))
 	if err != nil {
-		return nil, errors.Errorf("list project reports: %w", err)
+		return nil, errors.Errorf("list reports for %s: %w", recipient, err)
 	}
 	return s.reportsWithOutputs(ctx, rows)
 }
@@ -102,14 +103,14 @@ func (s *Store) ListPendingReportSchedule(ctx context.Context, limit int64) ([]d
 	return s.reportsWithOutputs(ctx, rows)
 }
 
-// ListPendingReportsOfDoneProjects returns every pending report of each project
-// that has a pending done report, regardless of its settlement deadline, in
-// claim order per project. The coordinator uses it to flush a done batch early
-// once the project's other workers have stopped.
-func (s *Store) ListPendingReportsOfDoneProjects(ctx context.Context) ([]domain.ReportRecord, error) {
-	rows, err := s.qr.ListPendingReportsOfDoneProjects(ctx)
+// ListPendingReportsOfDoneRecipients returns every pending report of each
+// recipient that has a pending done report, regardless of its settlement
+// deadline, in claim order per recipient. The coordinator uses it to flush a
+// done batch early once the recipient's other workers have stopped.
+func (s *Store) ListPendingReportsOfDoneRecipients(ctx context.Context) ([]domain.ReportRecord, error) {
+	rows, err := s.qr.ListPendingReportsOfDoneRecipients(ctx)
 	if err != nil {
-		return nil, errors.Errorf("list pending reports of done projects: %w", err)
+		return nil, errors.Errorf("list pending reports of done recipients: %w", err)
 	}
 	out := make([]domain.ReportRecord, 0, len(rows))
 	for _, row := range rows {
@@ -118,18 +119,18 @@ func (s *Store) ListPendingReportsOfDoneProjects(ctx context.Context) ([]domain.
 	return out, nil
 }
 
-// ClaimPendingReportBatch atomically claims every pending report for a project.
+// ClaimPendingReportBatch atomically claims every pending report for a recipient.
 // A due, attention, or piggyback trigger therefore includes earlier batch work.
-func (s *Store) ClaimPendingReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time) ([]domain.ReportRecord, error) {
-	if projectID == "" || token == "" || at.IsZero() {
+func (s *Store) ClaimPendingReportBatch(ctx context.Context, recipient domain.ReportRecipient, token string, at time.Time) ([]domain.ReportRecord, error) {
+	if !recipient.Valid() || token == "" || at.IsZero() {
 		return nil, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	var rows []gen.Report
-	err := s.inTx(ctx, "claim project report batch", func(q *gen.Queries) error {
-		scheduled, err := q.ListPendingReportsByProjectSchedule(ctx, gen.ListPendingReportsByProjectScheduleParams{
-			ProjectID: string(projectID), Limit: 1,
+	err := s.inTx(ctx, "claim report batch", func(q *gen.Queries) error {
+		scheduled, err := q.ListPendingReportsByRecipientSchedule(ctx, gen.ListPendingReportsByRecipientScheduleParams{
+			Recipient: string(recipient), Limit: 1,
 		})
 		if err != nil || len(scheduled) == 0 {
 			return err
@@ -138,52 +139,52 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, projectID domain.Pr
 		if batchID == "" {
 			batchID = "report-batch:" + scheduled[0].ID
 			if err := q.AssignPendingReportsToBatch(ctx, gen.AssignPendingReportsToBatchParams{
-				DeliveryBatchID: batchID, ProjectID: string(projectID),
+				DeliveryBatchID: batchID, Recipient: string(recipient),
 			}); err != nil {
 				return err
 			}
 		}
 		rows, err = q.ClaimPendingReportsByBatch(ctx, gen.ClaimPendingReportsByBatchParams{
-			ProjectID: string(projectID), DeliveryBatchID: batchID,
+			Recipient: string(recipient), DeliveryBatchID: batchID,
 			ClaimToken: token, ClaimedAt: nullTime(at),
 		})
 		return err
 	})
 	if err != nil {
-		return nil, errors.Errorf("claim project report batch: %w", err)
+		return nil, errors.Errorf("claim report batch: %w", err)
 	}
 	return s.reportsWithOutputs(ctx, orderedReportRows(rows))
 }
 
-// AcknowledgeReportBatch completes only the project batch holding token.
-func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time) (int, error) {
-	if projectID == "" || token == "" || at.IsZero() {
+// AcknowledgeReportBatch completes only the recipient batch holding token.
+func (s *Store) AcknowledgeReportBatch(ctx context.Context, recipient domain.ReportRecipient, token string, at time.Time) (int, error) {
+	if !recipient.Valid() || token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.AcknowledgeReportBatch(ctx, gen.AcknowledgeReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at),
+		Recipient: string(recipient), ClaimToken: token, AcknowledgedAt: nullTime(at),
 	})
 	if err != nil {
-		return 0, errors.Errorf("acknowledge project report batch: %w", err)
+		return 0, errors.Errorf("acknowledge report batch: %w", err)
 	}
 	return len(rows), nil
 }
 
-// ReleaseReportBatch returns the matching project batch to pending without
+// ReleaseReportBatch returns the matching recipient batch to pending without
 // moving any report's original deadline later.
-func (s *Store) ReleaseReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, lastError string) (int, error) {
-	if projectID == "" || token == "" || at.IsZero() {
+func (s *Store) ReleaseReportBatch(ctx context.Context, recipient domain.ReportRecipient, token string, at time.Time, lastError string) (int, error) {
+	if !recipient.Valid() || token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.ReleaseReportBatch(ctx, gen.ReleaseReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, AvailableAt: at, LastError: lastError,
+		Recipient: string(recipient), ClaimToken: token, AvailableAt: at, LastError: lastError,
 	})
 	if err != nil {
-		return 0, errors.Errorf("release project report batch: %w", err)
+		return 0, errors.Errorf("release report batch: %w", err)
 	}
 	return len(rows), nil
 }
@@ -191,33 +192,33 @@ func (s *Store) ReleaseReportBatch(ctx context.Context, projectID domain.Project
 // DeferReportBatch coalesces a throttled urgent retry until it may request the
 // next interruption. Unlike failure release, this intentionally moves its
 // delivery availability later.
-func (s *Store) DeferReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, lastError string) (int, error) {
-	if projectID == "" || token == "" || at.IsZero() {
+func (s *Store) DeferReportBatch(ctx context.Context, recipient domain.ReportRecipient, token string, at time.Time, lastError string) (int, error) {
+	if !recipient.Valid() || token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.DeferReportBatch(ctx, gen.DeferReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, AvailableAt: at, LastError: lastError,
+		Recipient: string(recipient), ClaimToken: token, AvailableAt: at, LastError: lastError,
 	})
 	if err != nil {
-		return 0, errors.Errorf("defer project report batch: %w", err)
+		return 0, errors.Errorf("defer report batch: %w", err)
 	}
 	return len(rows), nil
 }
 
-// FailReportBatch marks the matching project batch permanently failed after reaching the attempt limit.
-func (s *Store) FailReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, lastError string) (int, error) {
-	if projectID == "" || token == "" || at.IsZero() {
+// FailReportBatch marks the matching recipient batch permanently failed after reaching the attempt limit.
+func (s *Store) FailReportBatch(ctx context.Context, recipient domain.ReportRecipient, token string, at time.Time, lastError string) (int, error) {
+	if !recipient.Valid() || token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.FailReportBatch(ctx, gen.FailReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, LastError: lastError,
+		Recipient: string(recipient), ClaimToken: token, LastError: lastError,
 	})
 	if err != nil {
-		return 0, errors.Errorf("fail project report batch: %w", err)
+		return 0, errors.Errorf("fail report batch: %w", err)
 	}
 	return len(rows), nil
 }
@@ -225,8 +226,8 @@ func (s *Store) FailReportBatch(ctx context.Context, projectID domain.ProjectID,
 // RetryUnacknowledgedReportBatch atomically records a submitted-but-unobserved
 // attempt and either defers the batch or fails it at the durable attempt limit.
 // The returned count includes only reports transitioned to failed.
-func (s *Store) RetryUnacknowledgedReportBatch(ctx context.Context, projectID domain.ProjectID, token string, retryAt time.Time, limit int, lastError string) (int, error) {
-	if projectID == "" || token == "" || retryAt.IsZero() || limit <= 0 {
+func (s *Store) RetryUnacknowledgedReportBatch(ctx context.Context, recipient domain.ReportRecipient, token string, retryAt time.Time, limit int, lastError string) (int, error) {
+	if !recipient.Valid() || token == "" || retryAt.IsZero() || limit <= 0 {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
@@ -234,7 +235,7 @@ func (s *Store) RetryUnacknowledgedReportBatch(ctx context.Context, projectID do
 	failed := 0
 	err := s.inTx(ctx, "retry unacknowledged report batch", func(q *gen.Queries) error {
 		attempts, err := q.IncrementUnacknowledgedReportBatch(ctx, gen.IncrementUnacknowledgedReportBatchParams{
-			ProjectID: string(projectID), ClaimToken: token,
+			Recipient: string(recipient), ClaimToken: token,
 		})
 		if err != nil || len(attempts) == 0 {
 			return err
@@ -242,14 +243,14 @@ func (s *Store) RetryUnacknowledgedReportBatch(ctx context.Context, projectID do
 		for _, count := range attempts {
 			if count >= int64(limit) {
 				rows, err := q.FailReportBatch(ctx, gen.FailReportBatchParams{
-					ProjectID: string(projectID), ClaimToken: token, LastError: lastError,
+					Recipient: string(recipient), ClaimToken: token, LastError: lastError,
 				})
 				failed = len(rows)
 				return err
 			}
 		}
 		_, err = q.DeferReportBatch(ctx, gen.DeferReportBatchParams{
-			ProjectID: string(projectID), ClaimToken: token, AvailableAt: retryAt, LastError: lastError,
+			Recipient: string(recipient), ClaimToken: token, AvailableAt: retryAt, LastError: lastError,
 		})
 		return err
 	})
@@ -260,8 +261,8 @@ func (s *Store) RetryUnacknowledgedReportBatch(ctx context.Context, projectID do
 }
 
 // AbandonReportBatch aliases FailReportBatch for callers referencing abandonment.
-func (s *Store) AbandonReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, lastError string) (int, error) {
-	return s.FailReportBatch(ctx, projectID, token, at, lastError)
+func (s *Store) AbandonReportBatch(ctx context.Context, recipient domain.ReportRecipient, token string, at time.Time, lastError string) (int, error) {
+	return s.FailReportBatch(ctx, recipient, token, at, lastError)
 }
 
 // AcquireReportInterrupt durably enforces the per-worker interruption window.
@@ -386,7 +387,7 @@ func orderedReportRows(rows []gen.Report) []gen.Report {
 
 func reportFromGen(r gen.Report) domain.ReportRecord {
 	return domain.ReportRecord{
-		ID: r.ID, SessionID: domain.SessionID(r.SessionID), ProjectID: domain.ProjectID(r.ProjectID),
+		ID: r.ID, SessionID: domain.SessionID(r.SessionID), Recipient: domain.ReportRecipient(r.Recipient),
 		State: domain.ReportState(r.State), Note: r.Note, Message: r.Message, CreatedAt: r.CreatedAt,
 		DeliveryState: domain.ReportDeliveryState(r.DeliveryState), AvailableAt: r.AvailableAt,
 		SettlementDeadline: timeFromNull(r.SettlementDeadline), RepeatCount: r.RepeatCount,

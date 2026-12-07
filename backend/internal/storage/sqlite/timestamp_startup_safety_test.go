@@ -16,7 +16,7 @@ func TestTimestampFailedFenceWithholdsTimeQueries(t *testing.T) {
 			const legacy = "2026-10-21 09:00:00 +0530 IST"
 			if _, err := db.Exec(`INSERT INTO projects(id,path,registered_at) VALUES('p','/tmp/fence-safety',?);
 INSERT INTO sessions(id,project_id,num,harness,activity_state,activity_last_at,is_terminated,created_at,updated_at) VALUES('s','p',1,'aider','idle',?,0,?,?);
-INSERT INTO reports(id,session_id,project_id,created_at,available_at) VALUES('due','s','p',?,?);
+INSERT INTO reports(id,session_id,recipient,created_at,available_at) VALUES('due','s','project:p',?,?);
 INSERT INTO notifications(id,session_id,project_id,type,title,pr_url,created_at) VALUES('n','s','p','needs_input','pending','https://example.test/p',?);`, legacy, legacy, legacy, legacy, legacy, legacy, legacy); err != nil {
 				t.Fatal(err)
 			}

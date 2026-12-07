@@ -27,7 +27,7 @@ func TestReportStorePersistsOutputsAndDeadlinesAcrossRestart(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	want := domain.ReportRecord{
-		ID: "rpt_1", SessionID: sess.ID, ProjectID: sess.ProjectID,
+		ID: "rpt_1", SessionID: sess.ID, Recipient: domain.ProjectReportRecipient(sess.ProjectID),
 		Outputs: []domain.ReportOutput{
 			{Kind: domain.ReportOutputArtifact, Reference: "opaque-ref", Label: "Result"},
 			{Kind: domain.ReportOutputArtifact, Reference: "second"},
@@ -51,7 +51,7 @@ func TestReportStorePersistsOutputsAndDeadlinesAcrossRestart(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	if got.SessionID != sess.ID || got.ProjectID != sess.ProjectID || len(got.Outputs) != 3 || got.Outputs[0].Label != "Result" || got.Outputs[1].Reference != "second" || got.Outputs[2].Kind != domain.ReportOutputPRCreated || !got.AvailableAt.Equal(want.AvailableAt) {
+	if got.SessionID != sess.ID || got.Recipient != domain.ProjectReportRecipient(sess.ProjectID) || len(got.Outputs) != 3 || got.Outputs[0].Label != "Result" || got.Outputs[1].Reference != "second" || got.Outputs[2].Kind != domain.ReportOutputPRCreated || !got.AvailableAt.Equal(want.AvailableAt) {
 		t.Fatalf("got=%+v", got)
 	}
 	if pending, err := s.ListPendingReports(ctx, now, 10); err != nil || len(pending) != 0 {
@@ -97,7 +97,7 @@ func TestReportStoreClaimAcknowledgeAndTokenFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	rec := domain.ReportRecord{ID: "rpt_lease", SessionID: sess.ID, ProjectID: sess.ProjectID, State: domain.ReportDone, Note: "done", CreatedAt: now.Add(-domain.ReportSettlementWindow), DeliveryState: domain.ReportPending, AvailableAt: now, SettlementDeadline: now, RepeatCount: 1}
+	rec := domain.ReportRecord{ID: "rpt_lease", SessionID: sess.ID, Recipient: domain.ProjectReportRecipient(sess.ProjectID), State: domain.ReportDone, Note: "done", CreatedAt: now.Add(-domain.ReportSettlementWindow), DeliveryState: domain.ReportPending, AvailableAt: now, SettlementDeadline: now, RepeatCount: 1}
 	if _, err = s.CreateReport(ctx, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestReportStoreRequeuesInterruptedClaimOnRestartAndFencesOldToken(t *testin
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	rec := domain.ReportRecord{ID: "rpt_restart", SessionID: sess.ID, ProjectID: sess.ProjectID, Message: "information", CreatedAt: now.Add(-time.Hour), DeliveryState: domain.ReportPending, AvailableAt: now, RepeatCount: 1}
+	rec := domain.ReportRecord{ID: "rpt_restart", SessionID: sess.ID, Recipient: domain.ProjectReportRecipient(sess.ProjectID), Message: "information", CreatedAt: now.Add(-time.Hour), DeliveryState: domain.ReportPending, AvailableAt: now, RepeatCount: 1}
 	if _, err = s.CreateReport(ctx, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -179,30 +179,30 @@ func TestReportStoreDurableBatchIdentityExcludesLaterReportsOnRetry(t *testing.T
 	now := time.Now().UTC().Truncate(time.Second)
 	create := func(id string) {
 		t.Helper()
-		_, err := s.CreateReport(ctx, domain.ReportRecord{ID: id, SessionID: sess.ID, ProjectID: "ao", Message: id, CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now, RepeatCount: 1})
+		_, err := s.CreateReport(ctx, domain.ReportRecord{ID: id, SessionID: sess.ID, Recipient: "project:ao", Message: id, CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now, RepeatCount: 1})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	create("first")
 	create("second")
-	claimed, err := s.ClaimPendingReportBatch(ctx, "ao", "token-1", now)
+	claimed, err := s.ClaimPendingReportBatch(ctx, "project:ao", "token-1", now)
 	if err != nil || len(claimed) != 2 || claimed[0].DeliveryBatchID == "" || claimed[0].DeliveryBatchID != claimed[1].DeliveryBatchID {
 		t.Fatalf("claimed = %+v, err = %v", claimed, err)
 	}
 	batchID := claimed[0].DeliveryBatchID
-	if _, err := s.ReleaseReportBatch(ctx, "ao", "token-1", now, "accepted response lost"); err != nil {
+	if _, err := s.ReleaseReportBatch(ctx, "project:ao", "token-1", now, "accepted response lost"); err != nil {
 		t.Fatal(err)
 	}
 	create("later")
-	retried, err := s.ClaimPendingReportBatch(ctx, "ao", "token-2", now)
+	retried, err := s.ClaimPendingReportBatch(ctx, "project:ao", "token-2", now)
 	if err != nil || len(retried) != 2 || retried[0].DeliveryBatchID != batchID {
 		t.Fatalf("retried = %+v, err = %v", retried, err)
 	}
-	if _, err := s.AcknowledgeReportBatch(ctx, "ao", "token-2", now); err != nil {
+	if _, err := s.AcknowledgeReportBatch(ctx, "project:ao", "token-2", now); err != nil {
 		t.Fatal(err)
 	}
-	next, err := s.ClaimPendingReportBatch(ctx, "ao", "token-3", now)
+	next, err := s.ClaimPendingReportBatch(ctx, "project:ao", "token-3", now)
 	if err != nil || len(next) != 1 || next[0].ID != "later" || next[0].DeliveryBatchID == batchID {
 		t.Fatalf("next = %+v, err = %v", next, err)
 	}
@@ -255,17 +255,17 @@ func TestReportStoreDeferredBatchYieldsScheduleToOtherProjects(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, rec := range []domain.ReportRecord{
-		{ID: "rpt_refused", SessionID: refusing.ID, ProjectID: "ao", Message: "stuck", CreatedAt: now.Add(-time.Minute), DeliveryState: domain.ReportPending, AvailableAt: now.Add(-time.Minute), RepeatCount: 1},
-		{ID: "rpt_waiting", SessionID: healthy.ID, ProjectID: "other", Message: "done", CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now, RepeatCount: 1},
+		{ID: "rpt_refused", SessionID: refusing.ID, Recipient: "project:ao", Message: "stuck", CreatedAt: now.Add(-time.Minute), DeliveryState: domain.ReportPending, AvailableAt: now.Add(-time.Minute), RepeatCount: 1},
+		{ID: "rpt_waiting", SessionID: healthy.ID, Recipient: "project:other", Message: "done", CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now, RepeatCount: 1},
 	} {
 		if _, err := s.CreateReport(ctx, rec); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if claimed, err := s.ClaimPendingReportBatch(ctx, "ao", "token-1", now); err != nil || len(claimed) != 1 {
+	if claimed, err := s.ClaimPendingReportBatch(ctx, "project:ao", "token-1", now); err != nil || len(claimed) != 1 {
 		t.Fatalf("claimed = %+v, err = %v", claimed, err)
 	}
-	if _, err := s.DeferReportBatch(ctx, "ao", "token-1", now.Add(5*time.Second), "composer is not empty"); err != nil {
+	if _, err := s.DeferReportBatch(ctx, "project:ao", "token-1", now.Add(5*time.Second), "composer is not empty"); err != nil {
 		t.Fatal(err)
 	}
 	next, err := s.ListPendingReportSchedule(ctx, 1)
@@ -296,7 +296,7 @@ func TestReportStoreListsPendingReportsOfDoneProjects(t *testing.T) {
 		{ID: "rpt_done", State: domain.ReportDone, Note: "finished", AvailableAt: now.Add(domain.ReportSettlementWindow), SettlementDeadline: now.Add(domain.ReportSettlementWindow)},
 	}
 	for _, rec := range reports {
-		rec.SessionID, rec.ProjectID, rec.CreatedAt, rec.DeliveryState, rec.RepeatCount = sess.ID, sess.ProjectID, now, domain.ReportPending, 1
+		rec.SessionID, rec.Recipient, rec.CreatedAt, rec.DeliveryState, rec.RepeatCount = sess.ID, domain.ProjectReportRecipient(sess.ProjectID), now, domain.ReportPending, 1
 		if _, err := s.CreateReport(ctx, rec); err != nil {
 			t.Fatal(err)
 		}
@@ -306,17 +306,17 @@ func TestReportStoreListsPendingReportsOfDoneProjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateReport(ctx, domain.ReportRecord{ID: "rpt_other", SessionID: other.ID, ProjectID: other.ProjectID, State: domain.ReportCheckpoint, Note: "other progress", CreatedAt: now, AvailableAt: now, DeliveryState: domain.ReportPending, RepeatCount: 1}); err != nil {
+	if _, err := s.CreateReport(ctx, domain.ReportRecord{ID: "rpt_other", SessionID: other.ID, Recipient: domain.ProjectReportRecipient(other.ProjectID), State: domain.ReportCheckpoint, Note: "other progress", CreatedAt: now, AvailableAt: now, DeliveryState: domain.ReportPending, RepeatCount: 1}); err != nil {
 		t.Fatal(err)
 	}
-	done, err := s.ListPendingReportsOfDoneProjects(ctx)
+	done, err := s.ListPendingReportsOfDoneRecipients(ctx)
 	if err != nil || len(done) != 2 || done[0].ID != "rpt_done" || done[1].ID != "rpt_checkpoint" || done[0].SessionID != sess.ID {
 		t.Fatalf("pending reports of done projects=%+v err=%v", done, err)
 	}
-	if _, err := s.ClaimPendingReportBatch(ctx, sess.ProjectID, "token", now); err != nil {
+	if _, err := s.ClaimPendingReportBatch(ctx, domain.ProjectReportRecipient(sess.ProjectID), "token", now); err != nil {
 		t.Fatal(err)
 	}
-	if done, err = s.ListPendingReportsOfDoneProjects(ctx); err != nil || len(done) != 0 {
+	if done, err = s.ListPendingReportsOfDoneRecipients(ctx); err != nil || len(done) != 0 {
 		t.Fatalf("claimed done still pending=%+v err=%v", done, err)
 	}
 }
@@ -331,17 +331,17 @@ func TestReportStoreFailBatchTransitionsToTerminalFailed(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	rec := domain.ReportRecord{
-		ID: "rpt_fail", SessionID: sess.ID, ProjectID: "ao", Message: "checkpoint",
+		ID: "rpt_fail", SessionID: sess.ID, Recipient: "project:ao", Message: "checkpoint",
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: now, RepeatCount: 1,
 	}
 	if _, err := s.CreateReport(ctx, rec); err != nil {
 		t.Fatal(err)
 	}
-	claimed, err := s.ClaimPendingReportBatch(ctx, "ao", "token-fail", now)
+	claimed, err := s.ClaimPendingReportBatch(ctx, "project:ao", "token-fail", now)
 	if err != nil || len(claimed) != 1 {
 		t.Fatalf("claim = %+v err = %v", claimed, err)
 	}
-	count, err := s.FailReportBatch(ctx, "ao", "token-fail", now, "attempts exceeded")
+	count, err := s.FailReportBatch(ctx, "project:ao", "token-fail", now, "attempts exceeded")
 	if err != nil {
 		t.Fatalf("FailReportBatch: %v", err)
 	}
@@ -390,7 +390,7 @@ func TestReportRetryBudgetSurvivesCoordinatorAndStoreRestart(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	if _, err := s.CreateReport(ctx, domain.ReportRecord{
-		ID: "restart-budget", SessionID: worker.ID, ProjectID: "ao", Message: "checkpoint",
+		ID: "restart-budget", SessionID: worker.ID, Recipient: "project:ao", Message: "checkpoint",
 		CreatedAt: now, AvailableAt: now, DeliveryState: domain.ReportPending, RepeatCount: 1,
 	}); err != nil {
 		t.Fatal(err)
@@ -398,7 +398,7 @@ func TestReportRetryBudgetSurvivesCoordinatorAndStoreRestart(t *testing.T) {
 	delivery := &retryBudgetDelivery{err: reportsvc.ErrOrchestratorBusy}
 	newCoordinator := func() *reportsvc.Coordinator {
 		return reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
-			Store: s, Delivery: delivery, Now: func() time.Time { return now },
+			Store: s, Inbox: reportsvc.ProjectInbox{Sessions: s}, Delivery: delivery, Now: func() time.Time { return now },
 			MaxDeliveryAttempts: 3, Expiry: -1,
 		})
 	}
@@ -422,7 +422,7 @@ func TestReportRetryBudgetSurvivesCoordinatorAndStoreRestart(t *testing.T) {
 		now = rec.AvailableAt
 	}
 	// A stale token must not increment the durable budget or terminate the batch.
-	if n, err := s.RetryUnacknowledgedReportBatch(ctx, "ao", "stale", now, 3, "stale"); err != nil || n != 0 {
+	if n, err := s.RetryUnacknowledgedReportBatch(ctx, "project:ao", "stale", now, 3, "stale"); err != nil || n != 0 {
 		t.Fatalf("stale retry: failed=%d err=%v", n, err)
 	}
 	if err := s.Close(); err != nil {
@@ -440,7 +440,7 @@ func TestReportRetryBudgetSurvivesCoordinatorAndStoreRestart(t *testing.T) {
 	if err != nil || !ok || rec.DeliveryState != domain.ReportFailed || rec.DeliveryAttempts != 6 {
 		t.Fatalf("after restart: report=%+v, ok=%v, err=%v", rec, ok, err)
 	}
-	if c.UndeliveredCount("ao") != 1 {
+	if c.UndeliveredCount("project:ao") != 1 {
 		t.Fatal("terminal transition did not record failure notice")
 	}
 	submissions := delivery.submissions

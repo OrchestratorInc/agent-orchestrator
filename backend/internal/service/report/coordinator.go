@@ -52,18 +52,18 @@ func isUnacknowledged(err error) bool {
 	return errors.Is(err, ErrUnacknowledgedDelivery) || strings.Contains(err.Error(), "prompt submission was not observed")
 }
 
-// DeliveryStore is the durable report scheduling and routing boundary.
+// DeliveryStore is the durable report scheduling boundary. It knows reports
+// and their recipients, never what a recipient is.
 type DeliveryStore interface {
-	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
 	GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	ListPendingReportSchedule(context.Context, int64) ([]domain.ReportRecord, error)
-	ListPendingReportsOfDoneProjects(context.Context) ([]domain.ReportRecord, error)
-	ClaimPendingReportBatch(context.Context, domain.ProjectID, string, time.Time) ([]domain.ReportRecord, error)
-	AcknowledgeReportBatch(context.Context, domain.ProjectID, string, time.Time) (int, error)
-	ReleaseReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
-	DeferReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
-	FailReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error)
-	RetryUnacknowledgedReportBatch(context.Context, domain.ProjectID, string, time.Time, int, string) (int, error)
+	ListPendingReportsOfDoneRecipients(context.Context) ([]domain.ReportRecord, error)
+	ClaimPendingReportBatch(context.Context, domain.ReportRecipient, string, time.Time) ([]domain.ReportRecord, error)
+	AcknowledgeReportBatch(context.Context, domain.ReportRecipient, string, time.Time) (int, error)
+	ReleaseReportBatch(context.Context, domain.ReportRecipient, string, time.Time, string) (int, error)
+	DeferReportBatch(context.Context, domain.ReportRecipient, string, time.Time, string) (int, error)
+	FailReportBatch(context.Context, domain.ReportRecipient, string, time.Time, string) (int, error)
+	RetryUnacknowledgedReportBatch(context.Context, domain.ReportRecipient, string, time.Time, int, string) (int, error)
 	AcquireReportInterrupt(context.Context, domain.SessionID, time.Time, time.Duration) (bool, time.Time, error)
 }
 
@@ -73,34 +73,39 @@ type Delivery interface {
 	Interrupt(context.Context, domain.SessionID) error
 }
 
-// Coordinator delivers durable report batches to active orchestrators.
+// Coordinator delivers durable report batches to their recipients. It owns
+// scheduling, batching, retries and expiry; its Inbox alone decides which
+// session a recipient's batch goes to.
 type Coordinator struct {
 	store               DeliveryStore
 	delivery            Delivery
+	inbox               Inbox
 	now                 func() time.Time
 	newToken            func() string
 	retryDelay          time.Duration
 	maxDeliveryAttempts int
 	expiry              time.Duration
 	onBatchFailed       func(context.Context, PreparedBatch, error)
-	failureSeq          map[domain.ProjectID]int
-	failureAckedSeq     map[domain.ProjectID]int
+	failureSeq          map[domain.ReportRecipient]int
+	failureAckedSeq     map[domain.ReportRecipient]int
 	wake                chan struct{}
 	mu                  sync.Mutex
-	// earlyHold pauses early flush for a project whose last attempt, early or
-	// due, left its batch pending (busy orchestrator, failed submit, or coalesced
+	// earlyHold pauses early flush for a recipient whose last attempt, early or
+	// due, left its batch pending (busy target, failed submit, or coalesced
 	// stuck deferral). Those deferrals cannot move a done row's later settlement
 	// deadline, and early flush does not wait for a retry time, so without the
 	// hold every wake would retry at once. Guarded by mu.
-	earlyHold map[domain.ProjectID]time.Time
+	earlyHold map[domain.ReportRecipient]time.Time
 	// started prevents immediate retries of batches recovered after restart.
 	started time.Time
 }
 
 // CoordinatorDeps configures durable scheduling and delivery.
 type CoordinatorDeps struct {
-	Store               DeliveryStore
-	Delivery            Delivery
+	Store    DeliveryStore
+	Delivery Delivery
+	// Inbox routes each recipient's batches. Required.
+	Inbox               Inbox
 	Now                 func() time.Time
 	NewToken            func() string
 	RetryDelay          time.Duration
@@ -134,16 +139,17 @@ func NewCoordinator(d CoordinatorDeps) *Coordinator {
 	return &Coordinator{
 		store:               d.Store,
 		delivery:            d.Delivery,
+		inbox:               d.Inbox,
 		now:                 d.Now,
 		newToken:            d.NewToken,
 		retryDelay:          d.RetryDelay,
 		maxDeliveryAttempts: d.MaxDeliveryAttempts,
 		expiry:              d.Expiry,
 		onBatchFailed:       d.OnBatchFailed,
-		failureSeq:          make(map[domain.ProjectID]int),
-		failureAckedSeq:     make(map[domain.ProjectID]int),
+		failureSeq:          make(map[domain.ReportRecipient]int),
+		failureAckedSeq:     make(map[domain.ReportRecipient]int),
 		wake:                make(chan struct{}, 1),
-		earlyHold:           make(map[domain.ProjectID]time.Time),
+		earlyHold:           make(map[domain.ReportRecipient]time.Time),
 		started:             d.Now().UTC(),
 	}
 }
@@ -202,10 +208,10 @@ func (c *Coordinator) run(ctx context.Context) {
 
 // RunDue performs bounded due delivery and returns the delay until the next
 // durable deadline. A pending done batch is flushed before its settlement
-// deadline once no other worker of its project is still working (see
+// deadline once no other worker of its recipient is still working (see
 // nextEarlyFlush). Tests call it directly with fake time.
 func (c *Coordinator) RunDue(ctx context.Context) (time.Duration, error) {
-	if c == nil || c.store == nil || c.delivery == nil {
+	if c == nil || c.store == nil || c.delivery == nil || c.inbox == nil {
 		return -1, errors.New("report coordinator dependencies are required")
 	}
 	c.mu.Lock()
@@ -220,7 +226,7 @@ func (c *Coordinator) RunDue(ctx context.Context) (time.Duration, error) {
 			return -1, nil
 		}
 		now := c.now().UTC()
-		projectID := pending[0].ProjectID
+		recipient := pending[0].Recipient
 		if pending[0].AvailableAt.After(now) {
 			delay := pending[0].AvailableAt.Sub(now)
 			early, wait, err := c.nextEarlyFlush(ctx, now)
@@ -233,54 +239,54 @@ func (c *Coordinator) RunDue(ctx context.Context) (time.Duration, error) {
 				}
 				return delay, nil
 			}
-			projectID = early
+			recipient = early
 		}
-		// Held until a batch of the project is delivered (see deliverProject).
-		c.earlyHold[projectID] = now.Add(OrchestratorBusyRetry)
-		if err := c.deliverProject(ctx, projectID); err != nil {
+		// Held until a batch of the recipient is delivered (see deliver).
+		c.earlyHold[recipient] = now.Add(OrchestratorBusyRetry)
+		if err := c.deliver(ctx, recipient); err != nil {
 			return c.retryDelay, err
 		}
 	}
 }
 
-// nextEarlyFlush returns a project whose pending done batch may be delivered
+// nextEarlyFlush returns a recipient whose pending done batch may be delivered
 // before its settlement deadline, or the shortest remaining debounce or hold
-// among projects that only wait for time. Projects whose other workers are
+// among recipients that only wait for time. Recipients whose other workers are
 // still working wait for an activity wake or the deadline.
-func (c *Coordinator) nextEarlyFlush(ctx context.Context, now time.Time) (domain.ProjectID, time.Duration, error) {
-	pending, err := c.store.ListPendingReportsOfDoneProjects(ctx)
+func (c *Coordinator) nextEarlyFlush(ctx context.Context, now time.Time) (domain.ReportRecipient, time.Duration, error) {
+	pending, err := c.store.ListPendingReportsOfDoneRecipients(ctx)
 	if err != nil {
 		return "", 0, err
 	}
-	var projects []domain.ProjectID
-	byProject := map[domain.ProjectID][]domain.ReportRecord{}
+	var recipients []domain.ReportRecipient
+	byRecipient := map[domain.ReportRecipient][]domain.ReportRecord{}
 	for _, report := range pending {
-		if _, seen := byProject[report.ProjectID]; !seen {
-			projects = append(projects, report.ProjectID)
+		if _, seen := byRecipient[report.Recipient]; !seen {
+			recipients = append(recipients, report.Recipient)
 		}
-		byProject[report.ProjectID] = append(byProject[report.ProjectID], report)
+		byRecipient[report.Recipient] = append(byRecipient[report.Recipient], report)
 	}
-	for projectID := range c.earlyHold {
-		if _, pending := byProject[projectID]; !pending {
-			delete(c.earlyHold, projectID)
+	for recipient := range c.earlyHold {
+		if _, pending := byRecipient[recipient]; !pending {
+			delete(c.earlyHold, recipient)
 		}
 	}
 	var wait time.Duration
-	for _, projectID := range projects {
-		first := byProject[projectID][0]
-		if !claimsDone(byProject[projectID]) {
+	for _, recipient := range recipients {
+		first := byRecipient[recipient][0]
+		if !claimsDone(byRecipient[recipient]) {
 			// The next claim would take another batch first, for example one
 			// deferred until a retry time. It goes out when it is due.
 			continue
 		}
-		flushAt, ok, err := c.earlyFlushAt(ctx, projectID, byProject[projectID])
+		flushAt, ok, err := c.earlyFlushAt(ctx, recipient, byRecipient[recipient])
 		if err != nil {
 			return "", 0, err
 		}
 		if !ok {
 			continue
 		}
-		if hold := c.earlyHold[projectID]; hold.After(flushAt) {
+		if hold := c.earlyHold[recipient]; hold.After(flushAt) {
 			flushAt = hold
 		}
 		// Only the original done settlement deadline may be shortened. An
@@ -294,7 +300,7 @@ func (c *Coordinator) nextEarlyFlush(ctx context.Context, now time.Time) (domain
 			flushAt = retry
 		}
 		if !flushAt.After(now) {
-			return projectID, 0, nil
+			return recipient, 0, nil
 		}
 		if d := flushAt.Sub(now); wait == 0 || d < wait {
 			wait = d
@@ -303,8 +309,8 @@ func (c *Coordinator) nextEarlyFlush(ctx context.Context, now time.Time) (domain
 	return "", wait, nil
 }
 
-// claimsDone reports whether the next claim for a project takes a done report.
-// pending holds the project's pending reports in claim order: the first one
+// claimsDone reports whether the next claim for a recipient takes a done report.
+// pending holds the recipient's pending reports in claim order: the first one
 // names the batch a claim takes, and unbatched reports join a new batch.
 func claimsDone(pending []domain.ReportRecord) bool {
 	for _, report := range pending {
@@ -315,17 +321,14 @@ func claimsDone(pending []domain.ReportRecord) bool {
 	return false
 }
 
-// earlyFlushAt reports when a project's pending done batch may flush early.
+// earlyFlushAt reports when a recipient's pending done batch may flush early.
 // Live workers that are active or provisioning hold the batch unless they have
-// already reported done. Without an active orchestrator the batch keeps its
-// deadline, so no retry loop starts early.
-func (c *Coordinator) earlyFlushAt(ctx context.Context, projectID domain.ProjectID, pending []domain.ReportRecord) (time.Time, bool, error) {
-	recs, err := c.store.ListSessions(ctx, projectID)
-	if err != nil {
+// already reported done. When the inbox cannot take a batch now the batch
+// keeps its deadline, so no retry loop starts early.
+func (c *Coordinator) earlyFlushAt(ctx context.Context, recipient domain.ReportRecipient, pending []domain.ReportRecord) (time.Time, bool, error) {
+	recs, ready, err := c.inbox.Workers(ctx, recipient)
+	if err != nil || !ready {
 		return time.Time{}, false, err
-	}
-	if _, ok := newestOrchestrator(recs); !ok {
-		return time.Time{}, false, nil
 	}
 	reporters := map[domain.SessionID]bool{}
 	var settled time.Time
@@ -355,19 +358,28 @@ func (c *Coordinator) earlyFlushAt(ctx context.Context, projectID domain.Project
 	return settled.Add(domain.ReportEarlyFlushDebounce), true, nil
 }
 
-func (c *Coordinator) deliverProject(ctx context.Context, projectID domain.ProjectID) error {
-	target, ok, err := c.activeOrchestrator(ctx, projectID)
+func (c *Coordinator) deliver(ctx context.Context, recipient domain.ReportRecipient) error {
+	target, ok, err := c.inbox.Target(ctx, recipient)
+	if errors.Is(err, ErrRecipientGone) {
+		// Nobody will ever take these reports. Failing them keeps them from
+		// staying the earliest due work and holding up every other recipient.
+		batch, claimErr := c.claim(ctx, recipient)
+		if claimErr != nil || len(batch.Reports) == 0 {
+			return claimErr
+		}
+		return c.fail(ctx, batch, err)
+	}
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return errors.Errorf("project %s has no active orchestrator", projectID)
+		return errors.Errorf("%s has no session to take reports now", recipient)
 	}
-	batch, err := c.claim(ctx, projectID)
+	batch, err := c.claim(ctx, recipient)
 	if err != nil || len(batch.Reports) == 0 {
 		return err
 	}
-	// Terminal orchestrators queue typed input during a turn, and a Ctrl-C
+	// Terminal targets queue typed input during a turn, and a Ctrl-C
 	// there cancels the running turn or a prompt that was just submitted, so
 	// stuck reports are delivered to them like any other report.
 	if batch.hasState(domain.ReportStuck) && domain.NormalizeSessionMode(target.Mode) == domain.SessionModeChat {
@@ -391,7 +403,7 @@ func (c *Coordinator) deliverProject(ctx context.Context, projectID domain.Proje
 			if c.isExpired(batch) {
 				return c.fail(ctx, batch, errors.New("repeated stuck report expired"))
 			}
-			_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, nextInterrupt, "repeated stuck report coalesced inside interrupt window")
+			_, deferErr := c.store.DeferReportBatch(ctx, batch.Recipient, batch.Token, nextInterrupt, "repeated stuck report coalesced inside interrupt window")
 			return deferErr
 		}
 	}
@@ -401,31 +413,22 @@ func (c *Coordinator) deliverProject(ctx context.Context, projectID domain.Proje
 				return c.fail(ctx, batch, err)
 			}
 			// Released, the batch would stay the earliest due and every retry would
-			// stop RunDue before any other project's reports. Back off instead.
-			_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC().Add(OrchestratorBusyRetry), err.Error())
+			// stop RunDue before any other recipient's reports. Back off instead.
+			_, deferErr := c.store.DeferReportBatch(ctx, batch.Recipient, batch.Token, c.now().UTC().Add(OrchestratorBusyRetry), err.Error())
 			return deferErr
 		}
 		return c.retryLater(ctx, batch, err)
 	}
-	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC())
+	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.Recipient, batch.Token, c.now().UTC())
 	if err != nil {
 		return err
 	}
-	if nAcked > 0 && batch.UndeliveredReports > 0 && batch.FailureCheckpoint > c.failureAckedSeq[batch.ProjectID] {
-		c.failureAckedSeq[batch.ProjectID] = batch.FailureCheckpoint
+	if nAcked > 0 && batch.UndeliveredReports > 0 && batch.FailureCheckpoint > c.failureAckedSeq[batch.Recipient] {
+		c.failureAckedSeq[batch.Recipient] = batch.FailureCheckpoint
 	}
 	// Accepted, so a separate pending batch need not wait out the hold.
-	delete(c.earlyHold, projectID)
+	delete(c.earlyHold, recipient)
 	return nil
-}
-
-func (c *Coordinator) activeOrchestrator(ctx context.Context, projectID domain.ProjectID) (domain.SessionRecord, bool, error) {
-	recs, err := c.store.ListSessions(ctx, projectID)
-	if err != nil {
-		return domain.SessionRecord{}, false, err
-	}
-	selected, ok := newestOrchestrator(recs)
-	return selected, ok, nil
 }
 
 func newestOrchestrator(recs []domain.SessionRecord) (domain.SessionRecord, bool) {
@@ -443,7 +446,7 @@ func newestOrchestrator(recs []domain.SessionRecord) (domain.SessionRecord, bool
 
 // PreparedBatch is a token-fenced durable batch awaiting acceptance.
 type PreparedBatch struct {
-	ProjectID          domain.ProjectID
+	Recipient          domain.ReportRecipient
 	Token              string
 	ID                 string
 	Reports            []domain.ReportRecord
@@ -451,9 +454,9 @@ type PreparedBatch struct {
 	FailureCheckpoint  int
 }
 
-func (c *Coordinator) claim(ctx context.Context, projectID domain.ProjectID) (PreparedBatch, error) {
+func (c *Coordinator) claim(ctx context.Context, recipient domain.ReportRecipient) (PreparedBatch, error) {
 	token := c.newToken()
-	reports, err := c.store.ClaimPendingReportBatch(ctx, projectID, token, c.now().UTC())
+	reports, err := c.store.ClaimPendingReportBatch(ctx, recipient, token, c.now().UTC())
 	for i := range reports {
 		session, found, lookupErr := c.store.GetSession(ctx, reports[i].SessionID)
 		if lookupErr == nil && found {
@@ -464,10 +467,10 @@ func (c *Coordinator) claim(ctx context.Context, projectID domain.ProjectID) (Pr
 	if len(reports) > 0 {
 		batchID = reports[0].DeliveryBatchID
 	}
-	undelivered := c.undeliveredReportsLocked(projectID)
-	checkpoint := c.failureSeq[projectID]
+	undelivered := c.undeliveredReportsLocked(recipient)
+	checkpoint := c.failureSeq[recipient]
 	return PreparedBatch{
-		ProjectID:          projectID,
+		Recipient:          recipient,
 		Token:              token,
 		ID:                 batchID,
 		Reports:            reports,
@@ -476,40 +479,45 @@ func (c *Coordinator) claim(ctx context.Context, projectID domain.ProjectID) (Pr
 	}, err
 }
 
-// UndeliveredCount reports the number of failed reports awaiting notification for a project.
-func (c *Coordinator) UndeliveredCount(projectID domain.ProjectID) int {
+// UndeliveredCount reports the number of failed reports awaiting notification for a recipient.
+func (c *Coordinator) UndeliveredCount(recipient domain.ReportRecipient) int {
 	if c == nil {
 		return 0
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.undeliveredReportsLocked(projectID)
+	return c.undeliveredReportsLocked(recipient)
 }
 
-func (c *Coordinator) undeliveredReportsLocked(projectID domain.ProjectID) int {
-	diff := c.failureSeq[projectID] - c.failureAckedSeq[projectID]
+func (c *Coordinator) undeliveredReportsLocked(recipient domain.ReportRecipient) int {
+	diff := c.failureSeq[recipient] - c.failureAckedSeq[recipient]
 	if diff <= 0 {
 		return 0
 	}
 	return diff
 }
 
-// PreparePiggyback claims pending reports for the active Chat orchestrator.
+// PreparePiggyback claims pending reports for a live Chat session that
+// receives reports, such as a project orchestrator or a bot's home session.
 // The caller must acknowledge only after its user message is durably accepted.
 func (c *Coordinator) PreparePiggyback(ctx context.Context, target domain.SessionID) (PreparedBatch, error) {
-	if c == nil || c.store == nil {
+	if c == nil || c.store == nil || c.inbox == nil {
 		return PreparedBatch{}, nil
 	}
 	rec, ok, err := c.store.GetSession(ctx, target)
 	if err != nil || !ok {
 		return PreparedBatch{}, err
 	}
-	if rec.Kind != domain.KindOrchestrator || rec.IsTerminated || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+	if rec.IsTerminated || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		return PreparedBatch{}, nil
+	}
+	recipient, ok := c.inbox.RecipientFor(rec)
+	if !ok {
 		return PreparedBatch{}, nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.claim(ctx, rec.ProjectID)
+	return c.claim(ctx, recipient)
 }
 
 // AcceptPiggyback acknowledges reports after the combined user turn is accepted.
@@ -517,11 +525,11 @@ func (c *Coordinator) AcceptPiggyback(ctx context.Context, batch PreparedBatch) 
 	if len(batch.Reports) == 0 {
 		return nil
 	}
-	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC())
+	nAcked, err := c.store.AcknowledgeReportBatch(ctx, batch.Recipient, batch.Token, c.now().UTC())
 	if err == nil {
 		c.mu.Lock()
-		if nAcked > 0 && batch.UndeliveredReports > 0 && batch.FailureCheckpoint > c.failureAckedSeq[batch.ProjectID] {
-			c.failureAckedSeq[batch.ProjectID] = batch.FailureCheckpoint
+		if nAcked > 0 && batch.UndeliveredReports > 0 && batch.FailureCheckpoint > c.failureAckedSeq[batch.Recipient] {
+			c.failureAckedSeq[batch.Recipient] = batch.FailureCheckpoint
 		}
 		c.mu.Unlock()
 	}
@@ -542,7 +550,7 @@ func (c *Coordinator) release(ctx context.Context, batch PreparedBatch, cause er
 	if c.isExpired(batch) {
 		return c.fail(ctx, batch, cause)
 	}
-	_, releaseErr := c.store.ReleaseReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), cause.Error())
+	_, releaseErr := c.store.ReleaseReportBatch(ctx, batch.Recipient, batch.Token, c.now().UTC(), cause.Error())
 	if releaseErr != nil {
 		return errors.Join(cause, releaseErr)
 	}
@@ -550,15 +558,15 @@ func (c *Coordinator) release(ctx context.Context, batch PreparedBatch, cause er
 }
 
 // retryLater queues a refused submission behind every report that is already
-// due. Schedule selection takes the earliest pending report across projects,
-// so an orchestrator that keeps refusing must not hold that place.
+// due. Schedule selection takes the earliest pending report across recipients,
+// so a target that keeps refusing must not hold that place.
 func (c *Coordinator) retryLater(ctx context.Context, batch PreparedBatch, cause error) error {
 	if c.isExpired(batch) {
 		return c.fail(ctx, batch, cause)
 	}
 	retryAt := c.now().UTC().Add(c.backoffDelay(batch))
 	if isUnacknowledged(cause) {
-		n, err := c.store.RetryUnacknowledgedReportBatch(ctx, batch.ProjectID, batch.Token, retryAt, c.maxDeliveryAttempts, cause.Error())
+		n, err := c.store.RetryUnacknowledgedReportBatch(ctx, batch.Recipient, batch.Token, retryAt, c.maxDeliveryAttempts, cause.Error())
 		if err != nil {
 			return errors.Join(cause, err)
 		}
@@ -566,11 +574,11 @@ func (c *Coordinator) retryLater(ctx context.Context, batch PreparedBatch, cause
 		if n > 0 {
 			return cause
 		}
-	} else if _, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, retryAt, cause.Error()); deferErr != nil {
+	} else if _, deferErr := c.store.DeferReportBatch(ctx, batch.Recipient, batch.Token, retryAt, cause.Error()); deferErr != nil {
 		return errors.Join(cause, deferErr)
 	}
-	if retryAt.After(c.earlyHold[batch.ProjectID]) && batch.hasState(domain.ReportDone) {
-		c.earlyHold[batch.ProjectID] = retryAt
+	if retryAt.After(c.earlyHold[batch.Recipient]) && batch.hasState(domain.ReportDone) {
+		c.earlyHold[batch.Recipient] = retryAt
 	}
 	return cause
 }
@@ -591,7 +599,7 @@ func (c *Coordinator) backoffDelay(batch PreparedBatch) time.Duration {
 }
 
 func (c *Coordinator) fail(ctx context.Context, batch PreparedBatch, cause error) error {
-	n, failErr := c.store.FailReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), cause.Error())
+	n, failErr := c.store.FailReportBatch(ctx, batch.Recipient, batch.Token, c.now().UTC(), cause.Error())
 	if failErr != nil {
 		return errors.Join(cause, failErr)
 	}
@@ -601,7 +609,7 @@ func (c *Coordinator) fail(ctx context.Context, batch PreparedBatch, cause error
 
 func (c *Coordinator) recordFailedBatch(ctx context.Context, batch PreparedBatch, cause error, n int) {
 	if n > 0 {
-		c.failureSeq[batch.ProjectID] += n
+		c.failureSeq[batch.Recipient] += n
 		if c.onBatchFailed != nil {
 			c.onBatchFailed(ctx, batch, cause)
 		}
@@ -660,7 +668,7 @@ func (b PreparedBatch) IdempotencyKey() string {
 	return "report-batch:" + hex.EncodeToString(sum[:16])
 }
 
-// Render formats compact attributed report context for an orchestrator.
+// Render formats compact attributed report context for the receiving session.
 func (b PreparedBatch) Render() string {
 	var out strings.Builder
 	out.WriteString("Reports since your previous turn:")
@@ -669,7 +677,7 @@ func (b PreparedBatch) Render() string {
 		if state == "" {
 			state = "information"
 		}
-		fmt.Fprintf(&out, "\n\n[%s] %s", state, reportSessionLink(report))
+		fmt.Fprintf(&out, "\n\n[%s] %s", state, reportAttribution(report))
 		if report.RepeatCount > 1 {
 			fmt.Fprintf(&out, " (repeated %d times)", report.RepeatCount)
 		}
@@ -702,11 +710,21 @@ func reportDisplayNameOrID(r domain.ReportRecord) string {
 	return string(r.SessionID)
 }
 
-// reportSessionLink is the markdown attribution a standalone report shows.
-// Piggybacked copies stay inside the hidden user-message envelope.
-func reportSessionLink(r domain.ReportRecord) string {
-	label := strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]", "\n", " ").Replace(reportDisplayNameOrID(r))
-	href := "ao://sessions/" + url.PathEscape(string(r.ProjectID)) + "/" + url.PathEscape(string(r.SessionID))
+// reportAttribution names the worker a report came from. A project worker is
+// a markdown link into its session (piggybacked copies stay inside the hidden
+// user-message envelope). Session links need a project, so a bot's worker is
+// named with its session id, which is how the bot reaches it.
+func reportAttribution(r domain.ReportRecord) string {
+	label := strings.ReplaceAll(reportDisplayNameOrID(r), "\n", " ")
+	project, ok := r.Recipient.Project()
+	if !ok {
+		if label == string(r.SessionID) {
+			return label
+		}
+		return label + " (" + string(r.SessionID) + ")"
+	}
+	label = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]").Replace(label)
+	href := "ao://sessions/" + url.PathEscape(string(project)) + "/" + url.PathEscape(string(r.SessionID))
 	return "[" + label + "](" + href + ")"
 }
 

@@ -174,7 +174,7 @@ func TestProvisioningSendPiggybacksReportsOnlyOnRecordedTurn(t *testing.T) {
 	createReport := func(id string) {
 		t.Helper()
 		if _, err := st.CreateReport(ctx, domain.ReportRecord{
-			ID: id, SessionID: workerID, ProjectID: testProject,
+			ID: id, SessionID: workerID, Recipient: domain.ProjectReportRecipient(testProject),
 			State: domain.ReportCheckpoint, Note: id,
 			CreatedAt: now, AvailableAt: now.Add(time.Hour),
 			DeliveryState: domain.ReportPending, RepeatCount: 1,
@@ -185,7 +185,7 @@ func TestProvisioningSendPiggybacksReportsOnlyOnRecordedTurn(t *testing.T) {
 	createReport("first-report")
 	svc := provisioningService(t, st)
 	svc.SetReportCoordinator(reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
-		Store: st, Now: func() time.Time { return now }, NewToken: func() string { return "report-claim" },
+		Store: st, Inbox: reportsvc.ProjectInbox{Sessions: st}, Now: func() time.Time { return now }, NewToken: func() string { return "report-claim" },
 	}))
 	message := ports.ChatUserMessage{Text: "start", Origin: domain.MessageOriginHuman, ClientMessageID: "client-1"}
 	turn, err := svc.Send(ctx, orchestrator.ID, message)

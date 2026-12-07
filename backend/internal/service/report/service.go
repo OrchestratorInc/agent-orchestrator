@@ -63,23 +63,23 @@ func New(d Deps) *Service {
 	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts}
 }
 
-// ListProject returns persisted report facts ordered by created_at then id,
-// with each report's outputs in persisted position order. It never claims,
-// acknowledges, schedules, or otherwise mutates report delivery state.
-func (s *Service) ListProject(ctx context.Context, projectID domain.ProjectID) ([]domain.ReportRecord, error) {
+// List returns a recipient's persisted report facts ordered by created_at
+// then id, with each report's outputs in persisted position order. It never
+// claims, acknowledges, schedules, or otherwise mutates report delivery state.
+func (s *Service) List(ctx context.Context, recipient domain.ReportRecipient) ([]domain.ReportRecord, error) {
 	if s == nil || s.store == nil {
 		return nil, errors.New("report: store is required")
 	}
-	if projectID == "" {
-		return nil, apierr.Invalid("REPORT_PROJECT_REQUIRED", "Project id is required", nil)
+	if !recipient.Valid() {
+		return nil, apierr.Invalid("REPORT_RECIPIENT_REQUIRED", "A project or bot is required", nil)
 	}
 	reader, ok := s.store.(interface {
-		ListReportsByProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error)
+		ListReportsByRecipient(context.Context, domain.ReportRecipient) ([]domain.ReportRecord, error)
 	})
 	if !ok {
-		return nil, errors.New("report: project reader is required")
+		return nil, errors.New("report: recipient reader is required")
 	}
-	reports, err := reader.ListReportsByProject(ctx, projectID)
+	reports, err := reader.ListReportsByRecipient(ctx, recipient)
 	if err != nil {
 		return nil, err
 	}
@@ -114,11 +114,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if session.Kind != domain.KindWorker {
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_WORKER_REQUIRED", "Reports can only be created by worker sessions", nil)
 	}
-	// A bot's workers have no project orchestrator to report to, and bot
-	// report delivery is not built yet. Refuse rather than store a report no
-	// one would receive.
-	if session.ProjectID == "" && session.BotID != "" {
-		return domain.ReportRecord{}, apierr.Invalid("REPORT_BOT_WORKER_UNSUPPORTED", "Bot workers can't send reports yet", nil)
+	// A bot's worker reports to its bot, any other worker to its project.
+	// Refuse a worker with neither rather than store a report no one would
+	// receive.
+	recipient, ok := domain.ReportRecipientOf(session)
+	if !ok {
+		return domain.ReportRecord{}, apierr.Invalid("REPORT_RECIPIENT_REQUIRED", "This worker has no project or bot to report to", nil)
 	}
 
 	now := s.now().UTC()
@@ -134,7 +135,7 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		availableAt = now.Add(domain.ReportBatchFallback)
 	}
 	rec := domain.ReportRecord{
-		ID: s.newID(), SessionID: session.ID, ProjectID: session.ProjectID,
+		ID: s.newID(), SessionID: session.ID, Recipient: recipient,
 		State: input.State, Note: input.Note, Message: input.Message, Outputs: input.Outputs,
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: availableAt,
 		SettlementDeadline: settlementDeadline, RepeatCount: 1,

@@ -268,6 +268,9 @@ func (d *Deletes) markerPath(id domain.BotID) (string, error) {
 	return filepath.Join(d.dir, name), nil
 }
 
+// IsDeleting reports whether a delete of the bot is running.
+func (d *Deletes) IsDeleting(id domain.BotID) bool { return d.isDeleting(id) }
+
 func (d *Deletes) isDeleting(id domain.BotID) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()

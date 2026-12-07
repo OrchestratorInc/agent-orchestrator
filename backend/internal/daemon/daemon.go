@@ -966,6 +966,7 @@ func Run(buildVersion string) (retErr error) {
 	reportCoordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
 		Store:    store,
 		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
+		Inbox:    reportInboxes(store, botSessions{svc: sessionSvc}, botDeletes.IsDeleting),
 	})
 	chatSvc.SetReportCoordinator(reportCoordinator)
 	// The user's messages to a bot reach it on current repo copies and a

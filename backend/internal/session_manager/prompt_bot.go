@@ -124,13 +124,14 @@ func botOrchestratorRole() string {
 		// session, and a bot's sessions have no project, so a link would not
 		// open. Turn this on once the app resolves links to bot sessions.
 		links:      false,
+		reports:    true,
 		mergeRules: "the repo's own agent rules (AGENTS.md, CLAUDE.md and similar)",
 		tail: "## Your Repos and Workers\n" +
 			botReadOnlyCopiesLine +
 			botNeedsRepoLine +
 			botClaimLine +
 			"- Workers do not see this chat. Give each a self-contained prompt: the goal, constraints, and what done looks like.\n" +
-			"- Workers cannot report to you yet. Check on them with `ao session ls --mine`, and read what one did with `ao session get <session-id> --transcript 20`: its last message says what changed, or what it needs.",
+			"- Workers report to you with `ao report`. Orchestrator brings their reports into this chat, and starts this session again to take them, so after starting workers end your turn instead of checking on them. When a report is not enough, read what a worker did with `ao session get <session-id> --transcript 20`.",
 	})
 }
 
@@ -255,7 +256,7 @@ func botWorkerTemplate(c botPromptContext) string {
 	b.WriteString(".\n\n")
 	if c.Scratch {
 		b.WriteString("This folder is your scratch folder: a plain folder, not a git repo. There are no branches, commits or PRs. Work here, and put deliverables the user will open where Session Artifacts says.\n\n")
-		b.WriteString("- Never run `git init` or create a repository, here or on GitHub. If the task needs code or a repository, stop and end with \"this needs a repository: <why>\" as your last message, then wait for the bot.\n")
+		b.WriteString("- Never run `git init` or create a repository, here or on GitHub. If the task needs code or a repository, stop, run `ao report --needs-input --note \"this needs a repository: <why>\"`, then wait for the bot.\n")
 		b.WriteString("- Do the task in your prompt. Keep the work scoped to it and check what you made.\n")
 		b.WriteString(botWorkerFinishLine("what you made and where"))
 		return strings.TrimRight(b.String(), "\n")
@@ -266,23 +267,27 @@ func botWorkerTemplate(c botPromptContext) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// botWorkerFinishLine is how a bot worker hands back its result. Bot report
-// delivery is not built yet, so the bot reads the worker's last message.
+// botReportAudience is a bot worker's: the bot, in its home session.
+var botReportAudience = reportAudience{recipient: "the bot", reader: "the bot"}
+
+// botWorkerFinishLine is how a bot worker hands back its result: with ao
+// report, which reaches the bot's home session (see Worker Reports).
 func botWorkerFinishLine(result string) string {
-	return "- Do not use `ao report`: it does not reach the bot yet. The bot reads your last message, so end each turn with a few lines: " + result + " when finished, the decision you need, or what blocks you.\n"
+	return "- The bot does not see this chat. Tell it how the task went with `ao report` (see Worker Reports): " + result + " in your done note, the decision you need, or what blocks you.\n"
 }
 
 // botWorkerScope is a repo worker's share of the project worker prompt: the
-// same role, task source, lifecycle, PR/MR, CI and review rules, from the same
-// text. It has no project report or session-link sections (bot reports and
-// app links to bot sessions are not built yet), and it hands its result and
-// any request for help to the bot in its last message.
+// same role, task source, lifecycle, PR/MR, CI, review and report rules, from
+// the same text, with reports going to the bot. It has no session-link
+// section: app links to bot sessions are not built yet.
 func botWorkerScope() workerScope {
 	return workerScope{
 		owner:        "bot",
-		parallelHelp: "- If parallel help is needed for CI or review follow-up, say so in your last message: the bot can start more workers.",
-		finalReport:  "end your turn with the result for the bot, with PR links",
-		stopWhen:     "once you have given the bot your result",
+		reports:      true,
+		reportTo:     botReportAudience,
+		parallelHelp: "- If parallel help is needed for CI or review follow-up, ask the bot for it with `ao report --needs-input`: the bot can start more workers.",
+		finalReport:  "send your final report (`ao report --done`)",
+		stopWhen:     "after your final report, or sooner if the bot asks",
 	}
 }
 
@@ -315,8 +320,9 @@ func buildBotSystemPromptText(kind domain.SessionKind, c botPromptContext, timeZ
 	sections = append(sections, botContextSections(c)...)
 	switch {
 	case c.Scratch:
-		// No git, so no branch, PR or worktree rules.
-		sections = append(sections, workerContainerLabelPrompt())
+		// No git, so no branch, PR or worktree rules; the report rules
+		// otherwise come with the PR rules.
+		sections = append(sections, workerReportsPrompt(botReportAudience, false), workerContainerLabelPrompt())
 	case kind != domain.KindBot:
 		sections = append(sections, botWorkerPRPrompt(c), workerMultiPRPrompt(), workerContainerLabelPrompt(), workerGitIsolationPrompt())
 	}

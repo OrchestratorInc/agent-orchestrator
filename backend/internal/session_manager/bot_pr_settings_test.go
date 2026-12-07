@@ -48,7 +48,8 @@ func TestBotWorkerTakesTheBotsPRSettings(t *testing.T) {
 				"- For implementation work, if CI fails, fix the failures and push again.",
 				"- For implementation work, if review comments arrive, address each one, push fixes, and report progress.",
 				"## Review, CI, and Task Planning", "mark every thread you fixed as resolved",
-				"## Background Work and Monitoring", "always end your turn with the result for the bot",
+				"## Background Work and Monitoring", "always send your final report (`ao report --done`)",
+				"## Worker Reports", "progress for the bot.", "`--pr-created`",
 				"## Git and PR/MR Rules", "configured bot rules require it",
 				"## Native Review", "`ao review trigger`",
 				"`ao session claim-pr \"$AO_SESSION_ID\" <pr-url> --no-takeover`",
@@ -57,8 +58,9 @@ func TestBotWorkerTakesTheBotsPRSettings(t *testing.T) {
 					t.Errorf("worker prompt missing %q", want)
 				}
 			}
-			// No project reports or project session links: neither reaches a bot yet.
-			for _, unwanted := range []string{"## Worker Reports", "ao report --done", "## In-App Session Links", "ao://sessions", "## Local Git Rules", "ask the orchestrator to spawn"} {
+			// Reports go to the bot. No project session links: they do not
+			// open for a bot's sessions yet.
+			for _, unwanted := range []string{"active project orchestrator", "## In-App Session Links", "ao://sessions", "## Local Git Rules", "ask the orchestrator to spawn"} {
 				if strings.Contains(prompt, unwanted) {
 					t.Errorf("worker prompt has %q", unwanted)
 				}

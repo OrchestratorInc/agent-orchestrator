@@ -261,7 +261,7 @@ type orchestratorScope struct {
 	firstStep      string
 	// links: session ids have the project id the in-app link needs.
 	links bool
-	// reports: workers report back with `ao report`. Bot workers cannot yet.
+	// reports: workers report back with `ao report`.
 	reports bool
 	// cloud: its workers can move to Orchestrator Cloud, which the desktop
 	// app may offer (ao cloud advise). A bot's sessions cannot move.
@@ -442,8 +442,9 @@ var (
 type workerScope struct {
 	// owner names what the rules and workflow belong to: "project" or "bot".
 	owner string
-	// reports: the worker reports to an orchestrator with ao report.
-	reports bool
+	// reports: the worker reports with ao report, to reportTo.
+	reports  bool
+	reportTo reportAudience
 	// links: the app's session links resolve for this worker.
 	links bool
 	// localOnly: no remote repository, so no PR/MR, CI or remote review.
@@ -469,6 +470,7 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool) string {
 	return workerPromptText(workerScope{
 		owner:        "project",
 		reports:      true,
+		reportTo:     projectReportAudience,
 		links:        true,
 		localOnly:    strings.TrimSpace(project.Repo) == "",
 		parallelHelp: parallelHelp,
@@ -477,6 +479,39 @@ func workerSystemPrompt(project promptProject, hasOrchestrator bool) string {
 		context:      projectContextSection(project),
 		projectID:    project.ID,
 	})
+}
+
+// reportAudience is who a worker's reports reach, as the report rules name it.
+type reportAudience struct {
+	// recipient is who receives the reports ("the active project orchestrator").
+	recipient string
+	// reader is who sees what a report attaches ("the orchestrator").
+	reader string
+}
+
+// projectReportAudience is a project worker's: its project's orchestrator.
+var projectReportAudience = reportAudience{recipient: "the active project orchestrator", reader: "the orchestrator"}
+
+// workerReportsPrompt is the Worker Reports section: how a worker reports
+// progress, blockers and completion with ao report, to whoever receives them.
+// prs is false for a worker with no git, which has no PRs to attach.
+func workerReportsPrompt(to reportAudience, prs bool) string {
+	attach := "Attach deliverables with `--artifact` and PRs with `--pr-created` or `--pr-reviewed`"
+	if !prs {
+		attach = "Attach deliverables with `--artifact`"
+	}
+	return strings.TrimRight(`## Worker Reports
+
+Use `+"`ao report`"+` to persist meaningful progress for `+to.recipient+`. `+"`AO_SESSION_ID`"+` selects this worker automatically.
+
+- After a meaningful milestone, run `+"`ao report --checkpoint --note <text>`"+`.
+- When a decision or missing input blocks progress, run `+"`ao report --needs-input --note <text>`"+`.
+- When work cannot proceed for another reason, run `+"`ao report --stuck --note <text>`"+`.
+- When the assigned work is complete, run `+"`ao report --done --note <text>`"+`. `+attach+`; summarize validation and mention anything else, such as issues you filed, in the note.
+- Attach each deliverable with `+"`--artifact <absolute-path>`"+` as soon as it exists, on the report for that milestone; do not wait for `+"`--done`"+`. `+"`--artifact`"+` takes only a path to a file in the session artifact directory, one flag per deliverable, not its supporting files. `+"`--artifact`"+` tells `+to.reader+` about a file but does not register it, so run `+"`ao artifact add <path>`"+` first.
+- Do not file a report for routine commands. Report meaningful transitions, decisions, blockers, outputs, and completion. Outputs do not imply completion, and `+"`--done`"+` does not terminate the session. This limit applies to `+"`ao report`"+` only, not to what you tell the user in the conversation.
+
+`, "\n")
 }
 
 // workerPromptText is a worker's role, task source, lifecycle, PR/MR, CI and
@@ -512,18 +547,7 @@ func workerPromptText(s workerScope) string {
 	}
 	reports, links, context := "", "", ""
 	if s.reports {
-		reports = `## Worker Reports
-
-Use ` + "`ao report`" + ` to persist meaningful progress for the active project orchestrator. ` + "`AO_SESSION_ID`" + ` selects this worker automatically.
-
-- After a meaningful milestone, run ` + "`ao report --checkpoint --note <text>`" + `.
-- When a decision or missing input blocks progress, run ` + "`ao report --needs-input --note <text>`" + `.
-- When work cannot proceed for another reason, run ` + "`ao report --stuck --note <text>`" + `.
-- When the assigned work is complete, run ` + "`ao report --done --note <text>`" + `. Attach deliverables with ` + "`--artifact`" + ` and PRs with ` + "`--pr-created`" + ` or ` + "`--pr-reviewed`" + `; summarize validation and mention anything else, such as issues you filed, in the note.
-- Attach each deliverable with ` + "`--artifact <absolute-path>`" + ` as soon as it exists, on the report for that milestone; do not wait for ` + "`--done`" + `. ` + "`--artifact`" + ` takes only a path to a file in the session artifact directory, one flag per deliverable, not its supporting files. ` + "`--artifact`" + ` tells the orchestrator about a file but does not register it, so run ` + "`ao artifact add <path>`" + ` first.
-- Do not file a report for routine commands. Report meaningful transitions, decisions, blockers, outputs, and completion. Outputs do not imply completion, and ` + "`--done`" + ` does not terminate the session. This limit applies to ` + "`ao report`" + ` only, not to what you tell the user in the conversation.
-
-`
+		reports = workerReportsPrompt(s.reportTo, true) + "\n\n"
 	}
 	if s.links {
 		links = `## In-App Session Links

@@ -59,7 +59,7 @@ func TestTimestampFenceFailureDoesNotPublishReaders(t *testing.T) {
 	db := openMigratedTestDBIn(t, dir)
 	if _, err := db.Exec(`INSERT INTO projects(id,path,registered_at) VALUES('fence','/tmp/fence','2026-10-21 03:30:00 +0000 UTC'); INSERT INTO sessions(id,num,harness,activity_state,activity_last_at,is_terminated,created_at,updated_at)
  VALUES('fence',1,'aider','idle','2026-10-21 09:00:00 +0530 IST',0,'2026-10-21 09:00:00 +0530 IST','2026-10-21 09:00:00 +0530 IST');
- INSERT INTO reports(id,session_id,project_id,created_at,available_at) VALUES('blocked','fence','fence','2026-10-21 09:00:00 +0530 IST','2026-10-21 09:00:00 +0530 IST');
+ INSERT INTO reports(id,session_id,recipient,created_at,available_at) VALUES('blocked','fence','project:fence','2026-10-21 09:00:00 +0530 IST','2026-10-21 09:00:00 +0530 IST');
  CREATE TRIGGER block_fence BEFORE UPDATE ON reports BEGIN SELECT RAISE(ABORT,'fence blocked'); END;`); err != nil {
 		t.Fatal(err)
 	}

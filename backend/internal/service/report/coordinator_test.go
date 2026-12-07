@@ -19,7 +19,7 @@ func TestCoordinatorFixedFallbackAndSettlementBatch(t *testing.T) {
 	store.add(reportAt("one", "worker", now, now.Add(time.Hour), "first"))
 	store.add(reportAt("two", "worker", now.Add(20*time.Minute), now.Add(80*time.Minute), "second"))
 	delivery := &coordinatorDelivery{}
-	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }, NewToken: func() string { return "claim" }})
+	c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: ProjectInbox{Sessions: store}, Delivery: delivery, Now: func() time.Time { return now }, NewToken: func() string { return "claim" }})
 
 	if delay, err := c.RunDue(context.Background()); err != nil || delay != time.Hour {
 		t.Fatalf("before fallback delay = %v, err = %v", delay, err)
@@ -51,7 +51,7 @@ func TestCoordinatorRoutesAtAttemptAndLeavesPendingWithoutOrchestrator(t *testin
 	store := newCoordinatorStore(now)
 	store.add(reportAt("need", "worker", now, now, "decision"))
 	delivery := &coordinatorDelivery{}
-	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }, RetryDelay: time.Second})
+	c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: ProjectInbox{Sessions: store}, Delivery: delivery, Now: func() time.Time { return now }, RetryDelay: time.Second})
 	if delay, err := c.RunDue(context.Background()); err == nil || delay != time.Second {
 		t.Fatalf("no orchestrator delay = %v, err = %v", delay, err)
 	}
@@ -80,7 +80,7 @@ func TestCoordinatorStuckInterruptRateLimitAndCoalescing(t *testing.T) {
 	second.State = domain.ReportStuck
 	store.add(first, second)
 	delivery := &coordinatorDelivery{}
-	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+	c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: ProjectInbox{Sessions: store}, Delivery: delivery, Now: func() time.Time { return now }})
 	if _, err := c.RunDue(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -115,12 +115,12 @@ func TestCoordinatorBusyOrchestratorDoesNotHoldUpOtherProjects(t *testing.T) {
 		{ID: "orch-q", ProjectID: "q", Kind: domain.KindOrchestrator, Mode: domain.SessionModeTUI},
 	}
 	other := reportAt("q-1", "worker-q", now.Add(time.Second), now, "q finished")
-	other.ProjectID = "q"
+	other.Recipient = "project:q"
 	store.add(reportAt("p-1", "worker-p", now, now, "p finished"), other)
 	delivery := &coordinatorDelivery{submitErrFor: map[domain.SessionID]error{
 		"orch-p": fmt.Errorf("send orch-p: %w", ErrOrchestratorBusy),
 	}}
-	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }, NewToken: func() string { return "claim" }})
+	c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: ProjectInbox{Sessions: store}, Delivery: delivery, Now: func() time.Time { return now }, NewToken: func() string { return "claim" }})
 
 	delay, err := c.RunDue(context.Background())
 	if err != nil {
@@ -157,7 +157,7 @@ func TestCoordinatorNeverInterruptsTerminalOrchestrator(t *testing.T) {
 		first.State = domain.ReportStuck
 		store.add(first)
 		delivery := &coordinatorDelivery{}
-		c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+		c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: ProjectInbox{Sessions: store}, Delivery: delivery, Now: func() time.Time { return now }})
 		if _, err := c.RunDue(context.Background()); err != nil {
 			t.Fatal(err)
 		}
@@ -184,7 +184,7 @@ func TestCoordinatorRetriesTerminalStuckReportWithoutInterrupt(t *testing.T) {
 	stuck.State = domain.ReportStuck
 	store.add(stuck)
 	delivery := &coordinatorDelivery{submitErr: errors.New("composer is not empty")}
-	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+	c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: ProjectInbox{Sessions: store}, Delivery: delivery, Now: func() time.Time { return now }})
 	for i := 0; i < 3; i++ {
 		_, _ = c.RunDue(context.Background())
 		now = now.Add(time.Minute)
@@ -208,10 +208,10 @@ func TestCoordinatorRefusedSubmitDoesNotBlockOtherProjects(t *testing.T) {
 	stuck := reportAt("stuck-1", "worker", now, now, "cannot continue")
 	stuck.State = domain.ReportStuck
 	done := reportAt("done-1", "other-worker", now.Add(time.Second), now.Add(time.Second), "finished")
-	done.ProjectID = "q"
+	done.Recipient = "project:q"
 	store.add(stuck, done)
 	delivery := &coordinatorDelivery{submitErrFor: map[domain.SessionID]error{"refusing": errors.New("prompt submission was not observed")}}
-	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+	c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: ProjectInbox{Sessions: store}, Delivery: delivery, Now: func() time.Time { return now }})
 	for i := 0; i < 5; i++ {
 		_, _ = c.RunDue(context.Background())
 		now = now.Add(10 * time.Second)
@@ -228,8 +228,8 @@ func TestCoordinatorRefusedSubmitDoesNotBlockOtherProjects(t *testing.T) {
 }
 
 func TestReportSessionLinkUsesDisplayName(t *testing.T) {
-	got := reportSessionLink(domain.ReportRecord{
-		SessionID: "worker/1", ProjectID: "proj 1", SessionDisplayName: "Backend [worker]",
+	got := reportAttribution(domain.ReportRecord{
+		SessionID: "worker/1", Recipient: "project:proj 1", SessionDisplayName: "Backend [worker]",
 	})
 	want := `[Backend \[worker\]](ao://sessions/proj%201/worker%2F1)`
 	if got != want {
@@ -242,7 +242,7 @@ func TestCoordinatorAcceptanceAndPiggybackFencing(t *testing.T) {
 	store := newCoordinatorStore(now)
 	store.sessions = []domain.SessionRecord{{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat}}
 	store.add(reportAt("info", "worker", now, now.Add(time.Hour), "context"))
-	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: &coordinatorDelivery{}, Now: func() time.Time { return now }, NewToken: func() string { return "piggyback-token" }})
+	c := NewCoordinator(CoordinatorDeps{Store: store, Inbox: ProjectInbox{Sessions: store}, Delivery: &coordinatorDelivery{}, Now: func() time.Time { return now }, NewToken: func() string { return "piggyback-token" }})
 	batch, err := c.PreparePiggyback(context.Background(), "orch")
 	if err != nil || len(batch.Reports) != 1 {
 		t.Fatalf("prepare = %#v, err = %v", batch, err)
@@ -277,6 +277,7 @@ func TestCoordinatorRetriesStopAtConfiguredLimit(t *testing.T) {
 	delivery := &coordinatorDelivery{submitErr: ErrUnacknowledgedDelivery}
 	c := NewCoordinator(CoordinatorDeps{
 		Store:               store,
+		Inbox:               ProjectInbox{Sessions: store},
 		Delivery:            delivery,
 		Now:                 func() time.Time { return now },
 		RetryDelay:          5 * time.Second,
@@ -335,6 +336,7 @@ func TestCoordinatorExpiryTerminatesDelivery(t *testing.T) {
 	delivery := &coordinatorDelivery{submitErr: errors.New("service unavailable")}
 	c := NewCoordinator(CoordinatorDeps{
 		Store:               store,
+		Inbox:               ProjectInbox{Sessions: store},
 		Delivery:            delivery,
 		Now:                 func() time.Time { return now },
 		RetryDelay:          time.Minute,
@@ -375,6 +377,7 @@ func TestCoordinatorNormalDeliveryAcknowledgedUnaffected(t *testing.T) {
 	delivery := &coordinatorDelivery{submitErr: errors.New("initial failure")}
 	c := NewCoordinator(CoordinatorDeps{
 		Store:               store,
+		Inbox:               ProjectInbox{Sessions: store},
 		Delivery:            delivery,
 		Now:                 func() time.Time { return now },
 		RetryDelay:          5 * time.Second,
@@ -412,6 +415,7 @@ func TestCoordinatorBusyOrchestratorDoesNotStopAtAttemptLimitUntilExpiry(t *test
 	delivery := &coordinatorDelivery{submitErr: fmt.Errorf("refused: %w", ErrOrchestratorBusy)}
 	c := NewCoordinator(CoordinatorDeps{
 		Store:               store,
+		Inbox:               ProjectInbox{Sessions: store},
 		Delivery:            delivery,
 		Now:                 func() time.Time { return now },
 		MaxDeliveryAttempts: 2,
@@ -463,6 +467,7 @@ func TestCoordinatorUnavailableBacksOffWithoutExhaustingAttempts(t *testing.T) {
 	delivery := &coordinatorDelivery{submitErr: errors.New("no live chat controller for session")}
 	c := NewCoordinator(CoordinatorDeps{
 		Store:               store,
+		Inbox:               ProjectInbox{Sessions: store},
 		Delivery:            delivery,
 		Now:                 func() time.Time { return now },
 		RetryDelay:          5 * time.Second,
@@ -522,6 +527,7 @@ func TestCoordinatorBusyUnavailableToUnacknowledgedTransition(t *testing.T) {
 	delivery := &coordinatorDelivery{submitErr: ErrOrchestratorBusy}
 	c := NewCoordinator(CoordinatorDeps{
 		Store:               store,
+		Inbox:               ProjectInbox{Sessions: store},
 		Delivery:            delivery,
 		Now:                 func() time.Time { return now },
 		RetryDelay:          5 * time.Second,
@@ -609,6 +615,7 @@ func TestCoordinatorSurfacesFailedReportsInNextDelivery(t *testing.T) {
 	delivery := &coordinatorDelivery{submitErr: ErrUnacknowledgedDelivery}
 	c := NewCoordinator(CoordinatorDeps{
 		Store:               store,
+		Inbox:               ProjectInbox{Sessions: store},
 		Delivery:            delivery,
 		Now:                 func() time.Time { return now },
 		RetryDelay:          time.Second,
@@ -665,6 +672,7 @@ func TestCoordinatorClearsOnlyIncludedFailureCountOnAcknowledgment(t *testing.T)
 	store.add(reportAt("rep-1", "worker", now, now, "fails first"))
 	c := NewCoordinator(CoordinatorDeps{
 		Store:               store,
+		Inbox:               ProjectInbox{Sessions: store},
 		Delivery:            &coordinatorDelivery{submitErr: ErrUnacknowledgedDelivery},
 		Now:                 func() time.Time { return now },
 		MaxDeliveryAttempts: 1,
@@ -676,8 +684,8 @@ func TestCoordinatorClearsOnlyIncludedFailureCountOnAcknowledgment(t *testing.T)
 	if store.reports[0].DeliveryState != domain.ReportFailed {
 		t.Fatalf("rep-1 state = %s, want %s", store.reports[0].DeliveryState, domain.ReportFailed)
 	}
-	if c.UndeliveredCount("p") != 1 {
-		t.Fatalf("undeliveredCount = %d, want 1", c.UndeliveredCount("p"))
+	if c.UndeliveredCount("project:p") != 1 {
+		t.Fatalf("undeliveredCount = %d, want 1", c.UndeliveredCount("project:p"))
 	}
 
 	// Prepare batch A for rep-2 (capturing UndeliveredReports = 1)
@@ -692,7 +700,7 @@ func TestCoordinatorClearsOnlyIncludedFailureCountOnAcknowledgment(t *testing.T)
 
 	// Fail another report rep-3 while batch A is in flight
 	batchB := PreparedBatch{
-		ProjectID: "p",
+		Recipient: "project:p",
 		Token:     "token-b",
 		Reports:   []domain.ReportRecord{reportAt("rep-3", "worker", now, now, "fails later")},
 	}
@@ -703,16 +711,16 @@ func TestCoordinatorClearsOnlyIncludedFailureCountOnAcknowledgment(t *testing.T)
 	if err := c.fail(context.Background(), batchB, cause); !errors.Is(err, cause) {
 		t.Fatalf("fail batchB: %v", err)
 	}
-	if c.UndeliveredCount("p") != 2 {
-		t.Fatalf("undeliveredCount after batchB = %d, want 2", c.UndeliveredCount("p"))
+	if c.UndeliveredCount("project:p") != 2 {
+		t.Fatalf("undeliveredCount after batchB = %d, want 2", c.UndeliveredCount("project:p"))
 	}
 
 	// Accept batch A: must clear only batchA's captured count (1), retaining the 1 failure from batchB
 	if err := c.AcceptPiggyback(context.Background(), batchA); err != nil {
 		t.Fatalf("AcceptPiggyback batchA: %v", err)
 	}
-	if c.UndeliveredCount("p") != 1 {
-		t.Fatalf("undeliveredCount after accepting batchA = %d, want 1", c.UndeliveredCount("p"))
+	if c.UndeliveredCount("project:p") != 1 {
+		t.Fatalf("undeliveredCount after accepting batchA = %d, want 1", c.UndeliveredCount("project:p"))
 	}
 }
 
@@ -723,13 +731,14 @@ func TestCoordinatorFailDoesNotRecordNoticeWhenStoreFails(t *testing.T) {
 	onFailedCalled := false
 	c := NewCoordinator(CoordinatorDeps{
 		Store: store,
+		Inbox: ProjectInbox{Sessions: store},
 		Now:   func() time.Time { return now },
 		OnBatchFailed: func(ctx context.Context, batch PreparedBatch, cause error) {
 			onFailedCalled = true
 		},
 	})
 	batch := PreparedBatch{
-		ProjectID: "p",
+		Recipient: "project:p",
 		Token:     "tok",
 		Reports:   []domain.ReportRecord{reportAt("rep-1", "worker", now, now, "fail")},
 	}
@@ -740,8 +749,8 @@ func TestCoordinatorFailDoesNotRecordNoticeWhenStoreFails(t *testing.T) {
 	if onFailedCalled {
 		t.Fatal("onBatchFailed should not be called when FailReportBatch fails")
 	}
-	if c.UndeliveredCount("p") != 0 {
-		t.Fatalf("undeliveredCount = %d, want 0 when store fails", c.UndeliveredCount("p"))
+	if c.UndeliveredCount("project:p") != 0 {
+		t.Fatalf("undeliveredCount = %d, want 0 when store fails", c.UndeliveredCount("project:p"))
 	}
 }
 
@@ -753,6 +762,7 @@ func TestCoordinatorCallsOnBatchFailedWhenBatchFails(t *testing.T) {
 	called := false
 	c := NewCoordinator(CoordinatorDeps{
 		Store: store,
+		Inbox: ProjectInbox{Sessions: store},
 		Now:   func() time.Time { return now },
 		OnBatchFailed: func(ctx context.Context, batch PreparedBatch, cause error) {
 			called = true
@@ -761,7 +771,7 @@ func TestCoordinatorCallsOnBatchFailedWhenBatchFails(t *testing.T) {
 		},
 	})
 	batch := PreparedBatch{
-		ProjectID: "p",
+		Recipient: "project:p",
 		Token:     "tok",
 		Reports:   []domain.ReportRecord{reportAt("rep-1", "worker", now, now, "fail")},
 	}
@@ -788,6 +798,7 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 	store.add(reportAt("rep-1", "worker", now, now, "fails first"))
 	c := NewCoordinator(CoordinatorDeps{
 		Store:               store,
+		Inbox:               ProjectInbox{Sessions: store},
 		Delivery:            &coordinatorDelivery{submitErr: ErrUnacknowledgedDelivery},
 		Now:                 func() time.Time { return now },
 		MaxDeliveryAttempts: 1,
@@ -799,8 +810,8 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 	if store.reports[0].DeliveryState != domain.ReportFailed {
 		t.Fatalf("rep-1 state = %s, want %s", store.reports[0].DeliveryState, domain.ReportFailed)
 	}
-	if c.UndeliveredCount("p") != 1 {
-		t.Fatalf("undeliveredCount = %d, want 1", c.UndeliveredCount("p"))
+	if c.UndeliveredCount("project:p") != 1 {
+		t.Fatalf("undeliveredCount = %d, want 1", c.UndeliveredCount("project:p"))
 	}
 
 	// Prepare batch A for rep-2 (capturing UndeliveredReports = 1, FailureCheckpoint = 1)
@@ -827,13 +838,13 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 	if err := c.AcceptPiggyback(context.Background(), batchB); err != nil {
 		t.Fatalf("AcceptPiggyback batchB: %v", err)
 	}
-	if c.UndeliveredCount("p") != 0 {
-		t.Fatalf("undeliveredCount after batchB = %d, want 0", c.UndeliveredCount("p"))
+	if c.UndeliveredCount("project:p") != 0 {
+		t.Fatalf("undeliveredCount after batchB = %d, want 0", c.UndeliveredCount("project:p"))
 	}
 
 	// Intervening failure: rep-4 fails while batch A is still in flight
 	batchFail := PreparedBatch{
-		ProjectID: "p",
+		Recipient: "project:p",
 		Token:     "tok-fail",
 		Reports:   []domain.ReportRecord{reportAt("rep-4", "worker", now, now, "intervening failure")},
 	}
@@ -844,13 +855,13 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 	if err := c.fail(context.Background(), batchFail, cause); !errors.Is(err, cause) {
 		t.Fatalf("fail batchFail: %v", err)
 	}
-	if c.UndeliveredCount("p") != 1 {
-		t.Fatalf("undeliveredCount after intervening failure = %d, want 1", c.UndeliveredCount("p"))
+	if c.UndeliveredCount("project:p") != 1 {
+		t.Fatalf("undeliveredCount after intervening failure = %d, want 1", c.UndeliveredCount("project:p"))
 	}
 
 	// Zero-row acknowledgment test: accepting a stale batch affecting zero rows must not consume notice
 	staleBatch := PreparedBatch{
-		ProjectID:          "p",
+		Recipient:          "project:p",
 		Token:              "stale-token-not-in-store",
 		Reports:            []domain.ReportRecord{reportAt("rep-stale", "worker", now, now, "stale")},
 		UndeliveredReports: 1,
@@ -859,8 +870,8 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 	if err := c.AcceptPiggyback(context.Background(), staleBatch); err != nil {
 		t.Fatalf("AcceptPiggyback staleBatch: %v", err)
 	}
-	if c.UndeliveredCount("p") != 1 {
-		t.Fatalf("undeliveredCount after zero-row staleBatch = %d, want 1", c.UndeliveredCount("p"))
+	if c.UndeliveredCount("project:p") != 1 {
+		t.Fatalf("undeliveredCount after zero-row staleBatch = %d, want 1", c.UndeliveredCount("project:p"))
 	}
 
 	// Accept batch A: batchA carries FailureCheckpoint = 1, but failureAckedSeq is already 1.
@@ -868,8 +879,8 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 	if err := c.AcceptPiggyback(context.Background(), batchA); err != nil {
 		t.Fatalf("AcceptPiggyback batchA: %v", err)
 	}
-	if c.UndeliveredCount("p") != 1 {
-		t.Fatalf("undeliveredCount after accepting batchA = %d, want 1 (must not erase intervening failure)", c.UndeliveredCount("p"))
+	if c.UndeliveredCount("project:p") != 1 {
+		t.Fatalf("undeliveredCount after accepting batchA = %d, want 1 (must not erase intervening failure)", c.UndeliveredCount("project:p"))
 	}
 
 	// Verify next prepared batch includes the intervening failure notice
@@ -886,8 +897,8 @@ func TestCoordinatorOverlappingBatchesFailureNoticeCheckpoint(t *testing.T) {
 	if err := c.AcceptPiggyback(context.Background(), batchC); err != nil {
 		t.Fatalf("AcceptPiggyback batchC: %v", err)
 	}
-	if c.UndeliveredCount("p") != 0 {
-		t.Fatalf("undeliveredCount after batchC = %d, want 0", c.UndeliveredCount("p"))
+	if c.UndeliveredCount("project:p") != 0 {
+		t.Fatalf("undeliveredCount after batchC = %d, want 0", c.UndeliveredCount("project:p"))
 	}
 }
 
@@ -907,7 +918,7 @@ func newCoordinatorStore(now time.Time) *coordinatorStore {
 }
 
 func reportAt(id string, worker domain.SessionID, created, available time.Time, note string) domain.ReportRecord {
-	return domain.ReportRecord{ID: id, SessionID: worker, ProjectID: "p", State: domain.ReportCheckpoint, Note: note, CreatedAt: created, AvailableAt: available, DeliveryState: domain.ReportPending, RepeatCount: 1}
+	return domain.ReportRecord{ID: id, SessionID: worker, Recipient: "project:p", State: domain.ReportCheckpoint, Note: note, CreatedAt: created, AvailableAt: available, DeliveryState: domain.ReportPending, RepeatCount: 1}
 }
 
 func (s *coordinatorStore) add(records ...domain.ReportRecord) {
@@ -954,32 +965,32 @@ func (s *coordinatorStore) ListPendingReportSchedule(context.Context, int64) ([]
 	}
 	return pending, nil
 }
-func (s *coordinatorStore) ListPendingReportsOfDoneProjects(context.Context) ([]domain.ReportRecord, error) {
+func (s *coordinatorStore) ListPendingReportsOfDoneRecipients(context.Context) ([]domain.ReportRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	done := map[domain.ProjectID]bool{}
+	done := map[domain.ReportRecipient]bool{}
 	for _, rec := range s.reports {
 		if rec.DeliveryState == domain.ReportPending && rec.State == domain.ReportDone {
-			done[rec.ProjectID] = true
+			done[rec.Recipient] = true
 		}
 	}
 	var pending []domain.ReportRecord
 	for _, rec := range s.reports {
-		if rec.DeliveryState == domain.ReportPending && done[rec.ProjectID] {
+		if rec.DeliveryState == domain.ReportPending && done[rec.Recipient] {
 			pending = append(pending, rec)
 		}
 	}
 	sortReports(pending)
 	return pending, nil
 }
-func (s *coordinatorStore) ClaimPendingReportBatch(_ context.Context, project domain.ProjectID, token string, at time.Time) ([]domain.ReportRecord, error) {
+func (s *coordinatorStore) ClaimPendingReportBatch(_ context.Context, project domain.ReportRecipient, token string, at time.Time) ([]domain.ReportRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Like the store: the project's earliest scheduled report names the batch,
 	// and unbatched reports join it only when that report is unbatched too.
 	var scheduled []domain.ReportRecord
 	for _, rec := range s.reports {
-		if rec.ProjectID == project && rec.DeliveryState == domain.ReportPending {
+		if rec.Recipient == project && rec.DeliveryState == domain.ReportPending {
 			scheduled = append(scheduled, rec)
 		}
 	}
@@ -993,7 +1004,7 @@ func (s *coordinatorStore) ClaimPendingReportBatch(_ context.Context, project do
 	}
 	var claimed []domain.ReportRecord
 	for i := range s.reports {
-		if s.reports[i].ProjectID == project && s.reports[i].DeliveryState == domain.ReportPending {
+		if s.reports[i].Recipient == project && s.reports[i].DeliveryState == domain.ReportPending {
 			if s.reports[i].DeliveryBatchID != batchID && (s.reports[i].DeliveryBatchID != "" || scheduled[0].DeliveryBatchID != "") {
 				continue
 			}
@@ -1006,12 +1017,12 @@ func (s *coordinatorStore) ClaimPendingReportBatch(_ context.Context, project do
 	sortReports(claimed)
 	return claimed, nil
 }
-func (s *coordinatorStore) AcknowledgeReportBatch(_ context.Context, project domain.ProjectID, token string, at time.Time) (int, error) {
+func (s *coordinatorStore) AcknowledgeReportBatch(_ context.Context, project domain.ReportRecipient, token string, at time.Time) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	count := 0
 	for i := range s.reports {
-		if s.reports[i].ProjectID == project && s.reports[i].DeliveryState == domain.ReportClaimed && s.reports[i].ClaimToken == token {
+		if s.reports[i].Recipient == project && s.reports[i].DeliveryState == domain.ReportClaimed && s.reports[i].ClaimToken == token {
 			s.reports[i].DeliveryState, s.reports[i].AcknowledgedAt = domain.ReportAcknowledged, at
 			count++
 		}
@@ -1019,12 +1030,12 @@ func (s *coordinatorStore) AcknowledgeReportBatch(_ context.Context, project dom
 	s.acked += count
 	return count, nil
 }
-func (s *coordinatorStore) ReleaseReportBatch(_ context.Context, project domain.ProjectID, token string, _ time.Time, reason string) (int, error) {
+func (s *coordinatorStore) ReleaseReportBatch(_ context.Context, project domain.ReportRecipient, token string, _ time.Time, reason string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	count := 0
 	for i := range s.reports {
-		if s.reports[i].ProjectID == project && s.reports[i].DeliveryState == domain.ReportClaimed && s.reports[i].ClaimToken == token {
+		if s.reports[i].Recipient == project && s.reports[i].DeliveryState == domain.ReportClaimed && s.reports[i].ClaimToken == token {
 			s.reports[i].DeliveryState, s.reports[i].ClaimToken = domain.ReportPending, ""
 			s.reports[i].LastError = reason
 			count++
@@ -1032,7 +1043,7 @@ func (s *coordinatorStore) ReleaseReportBatch(_ context.Context, project domain.
 	}
 	return count, nil
 }
-func (s *coordinatorStore) FailReportBatch(_ context.Context, project domain.ProjectID, token string, _ time.Time, reason string) (int, error) {
+func (s *coordinatorStore) FailReportBatch(_ context.Context, project domain.ReportRecipient, token string, _ time.Time, reason string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failReportErr != nil {
@@ -1040,7 +1051,7 @@ func (s *coordinatorStore) FailReportBatch(_ context.Context, project domain.Pro
 	}
 	count := 0
 	for i := range s.reports {
-		if s.reports[i].ProjectID == project && s.reports[i].DeliveryState == domain.ReportClaimed && s.reports[i].ClaimToken == token {
+		if s.reports[i].Recipient == project && s.reports[i].DeliveryState == domain.ReportClaimed && s.reports[i].ClaimToken == token {
 			s.reports[i].DeliveryState, s.reports[i].ClaimToken = domain.ReportFailed, ""
 			s.reports[i].LastError = reason
 			count++
@@ -1048,11 +1059,11 @@ func (s *coordinatorStore) FailReportBatch(_ context.Context, project domain.Pro
 	}
 	return count, nil
 }
-func (s *coordinatorStore) RetryUnacknowledgedReportBatch(ctx context.Context, project domain.ProjectID, token string, at time.Time, limit int, reason string) (int, error) {
+func (s *coordinatorStore) RetryUnacknowledgedReportBatch(ctx context.Context, project domain.ReportRecipient, token string, at time.Time, limit int, reason string) (int, error) {
 	s.mu.Lock()
 	exceeded := false
 	for _, rec := range s.reports {
-		if rec.ProjectID == project && rec.DeliveryState == domain.ReportClaimed && rec.ClaimToken == token {
+		if rec.Recipient == project && rec.DeliveryState == domain.ReportClaimed && rec.ClaimToken == token {
 			s.unacknowledgedAttempts[rec.ID]++
 			exceeded = exceeded || s.unacknowledgedAttempts[rec.ID] >= limit
 		}
@@ -1065,7 +1076,7 @@ func (s *coordinatorStore) RetryUnacknowledgedReportBatch(ctx context.Context, p
 	return 0, err
 }
 
-func (s *coordinatorStore) DeferReportBatch(ctx context.Context, project domain.ProjectID, token string, at time.Time, reason string) (int, error) {
+func (s *coordinatorStore) DeferReportBatch(ctx context.Context, project domain.ReportRecipient, token string, at time.Time, reason string) (int, error) {
 	count, err := s.ReleaseReportBatch(ctx, project, token, at, reason)
 	if err != nil {
 		return count, err
@@ -1073,7 +1084,7 @@ func (s *coordinatorStore) DeferReportBatch(ctx context.Context, project domain.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range s.reports {
-		if s.reports[i].ProjectID == project && s.reports[i].DeliveryState == domain.ReportPending && s.reports[i].DeliveryBatchID != "" && s.reports[i].AvailableAt.Before(at) {
+		if s.reports[i].Recipient == project && s.reports[i].DeliveryState == domain.ReportPending && s.reports[i].DeliveryBatchID != "" && s.reports[i].AvailableAt.Before(at) {
 			s.reports[i].AvailableAt = at
 		}
 	}

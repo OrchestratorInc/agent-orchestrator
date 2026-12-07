@@ -228,7 +228,7 @@ func TestBotWorkerGetsItsOwnBranchInEveryRepo(t *testing.T) {
 	if start.Env["FROM_REPO"] != "1" || start.Env[sessionenv.EnvBotID] != "bot-1" {
 		t.Fatalf("worker env = %v", start.Env)
 	}
-	for _, want := range []string{"## Bot Worker", "`web`, `api` repos", "Do not use `ao report`", "The bot reads your last message", "## How You Talk"} {
+	for _, want := range []string{"## Bot Worker", "`web`, `api` repos", "## Worker Reports", "progress for the bot.", "send your final report (`ao report --done`)", "## How You Talk"} {
 		if !strings.Contains(start.SystemPrompt, want) {
 			t.Errorf("worker prompt missing %q:\n%s", want, start.SystemPrompt)
 		}
@@ -1207,7 +1207,7 @@ func TestBotRolePromptVariants(t *testing.T) {
 				"`ao session interrupt <session-id>`", "`ao review trigger <worker-session-id>`",
 				"## Coordination Workflow", "1. Inspect current state with `ao session ls --mine`.",
 				"## Review and CI Workflow", "supported by the repo's own agent rules",
-				"read-only copy of each repo in REPOS.md", "self-contained prompt", "Workers cannot report to you yet", "`ao session get <session-id> --transcript 20`",
+				"read-only copy of each repo in REPOS.md", "self-contained prompt", "Workers report to you with `ao report`", "after starting workers end your turn instead of checking on them", "`ao session get <session-id> --transcript 20`",
 				"`ao session claim-pr <worker-session-id> <pr-ref>`", "add `--claim-pr <pr-url>` to `ao spawn`",
 			},
 			unwanted: []string{"ao status", "--project", "--issue", "ao://sessions", "## In-App Session Links", "## How You Work", "Quick tasks", "Reports since your previous turn", "--repo", "your rules"},

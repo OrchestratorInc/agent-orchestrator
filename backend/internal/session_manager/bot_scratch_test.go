@@ -55,7 +55,7 @@ func TestBotScratchWorkerRunsInAPlainFolder(t *testing.T) {
 	if start.Env["FROM_REPO"] != "" {
 		t.Fatalf("scratch worker got a repo's env: %v", start.Env)
 	}
-	for _, want := range []string{"## Bot Worker", "scratch folder", "not a git repo", "this needs a repository: <why>", "The bot reads your last message"} {
+	for _, want := range []string{"## Bot Worker", "scratch folder", "not a git repo", "this needs a repository: <why>", "## Worker Reports", "progress for the bot."} {
 		if !strings.Contains(start.SystemPrompt, want) {
 			t.Errorf("scratch prompt missing %q:\n%s", want, start.SystemPrompt)
 		}
@@ -335,7 +335,7 @@ func TestBotPromptsSendRepositoryNeedsToTheUser(t *testing.T) {
 	s := newScratchBotFixture(t)
 	s.spawnWorker(t, s.spawnHome(t))
 	scratch := s.chat.started[len(s.chat.started)-1].SystemPrompt
-	for _, want := range []string{"Never run `git init` or create a repository, here or on GitHub.", "this needs a repository: <why>\" as your last message"} {
+	for _, want := range []string{"Never run `git init` or create a repository, here or on GitHub.", "`ao report --needs-input --note \"this needs a repository: <why>\"`"} {
 		if !strings.Contains(scratch, want) {
 			t.Errorf("scratch prompt missing %q:\n%s", want, scratch)
 		}
