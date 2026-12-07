@@ -23,6 +23,7 @@ import { bottomToolbarHeight, browserMenu, browserToolbar, hasBottomToolbar, typ
 import { FRAME_ZOOM_SNAP, pinchZoom, unzoomed, unzoomPoint, type FramePoint, type FrameSize, type FrameZoom } from "./frameZoom";
 import { LoadingBar } from "./LoadingBar";
 import { OpenURLPrompt } from "./OpenURLPrompt";
+import { idleWait, openingStep, type OpeningEvent, type OpeningWait } from "./openingWait";
 
 type BrowserStatus = "connecting" | "open" | "reconnecting" | "error";
 type NavigateAction = "back" | "forward" | "reload" | "stop";
@@ -133,39 +134,25 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const blankURL = page !== null && isBlankPageURL(page.url);
 	const blank = blankURL && !page.loading;
 	const firstLoad = blankURL && page.loading;
-	// An Open URL sent from a blank tab: the frame showing when it went. The host
-	// reports nothing for a moment, then the new URL over the blank page's frame,
-	// so the pane waits for both a new URL and a new frame rather than offering
-	// Open URL again or showing that white frame. It belongs to the tab it was
-	// sent from: another tab picked meanwhile shows as it is.
-	const activeTabId = page?.tabs.find((tab) => tab.active)?.id;
-	const pageLoading = Boolean(page?.loading);
-	// A frame counts by its arrival, not its bytes: a new page can draw the same
-	// white as the blank one. Both counts are kept as the stream delivers, so a
-	// frame that lands in the same render as the new URL still counts as new.
-	const [framesSeen, setFramesSeen] = useState(0);
+	// The wait after Open URL on a blank tab (see openingWait.ts). It is
+	// stepped as the stream delivers, in its callbacks, so states and frames
+	// count in the order they came, whatever React batches into one render.
+	const [wait, setWait] = useState<OpeningWait>(idleWait);
+	const waitRef = useRef<OpeningWait>(idleWait);
 	const framesReceived = useRef(0);
-	const framesWhileBlank = useRef(0);
-	const [openingFrom, setOpeningFrom] = useState<{ id: number; frame: string | null; tab: string | undefined }>();
-	const opening = openingFrom !== undefined;
-	const openings = useRef(0);
+	const stepWait = useCallback((event: OpeningEvent) => {
+		const next = openingStep(waitRef.current, event);
+		if (next === waitRef.current) return;
+		waitRef.current = next;
+		setWait(next);
+	}, []);
+	const opening = wait.kind === "opening";
+	// The deadline is checked by the clock from the Open URL itself.
 	useEffect(() => {
-		if (openingFrom === undefined) return;
-		if (activeTabId !== openingFrom.tab) { setOpeningFrom(undefined); return; }
-		if (blankURL) return;
-		// A desktop drops a frame identical to the last one, so a page that draws
-		// the blank page's white sends none: once it has loaded, the frame on
-		// screen is already the page's.
-		if (frameURI !== openingFrom.frame || framesSeen > framesWhileBlank.current || !pageLoading) setOpeningFrom(undefined);
-	}, [activeTabId, blankURL, frameURI, framesSeen, openingFrom, pageLoading]);
-	// A navigation the host never makes ends in the empty state again, timed
-	// from the Open URL itself.
-	const openingId = openingFrom?.id;
-	useEffect(() => {
-		if (openingId === undefined) return;
-		const timer = setTimeout(() => setOpeningFrom(undefined), OPENING_TIMEOUT_MS);
+		if (wait.kind !== "opening") return;
+		const timer = setTimeout(() => stepWait({ kind: "tick", now: Date.now() }), Math.max(0, wait.deadline - Date.now()));
 		return () => clearTimeout(timer);
-	}, [openingId]);
+	}, [stepWait, wait]);
 
 	// The last frame is kept only for the session that drew it.
 	const frameSession = useRef(sessionID);
@@ -173,7 +160,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 		if (frameSession.current === sessionID) return;
 		frameSession.current = sessionID;
 		setFrameURI(undefined);
-		setOpeningFrom(undefined);
+		stepWait({ kind: "session" });
 	}, [sessionID]);
 
 	useEffect(() => {
@@ -239,7 +226,8 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 			onState: (state) => {
 				if (disposed) return;
 				pageWidth.current = state.width;
-				if (isBlankPageURL(state.url)) framesWhileBlank.current = framesReceived.current;
+				// A reconnect's empty page (setPage(null)) is not a state, so it doesn't cancel the wait.
+				stepWait({ kind: "state", blank: isBlankPageURL(state.url), loading: state.loading, tab: state.activeTabId || undefined, frames: framesReceived.current });
 				setPage(state);
 			},
 			onFrame: (frame) => {
@@ -249,7 +237,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					setFrameCrop(frame.crop);
 					setFrameURI(browserJPEGDataURI(frame.jpeg));
 					framesReceived.current += 1;
-					setFramesSeen(framesReceived.current);
+					stepWait({ kind: "frame", frames: framesReceived.current });
 					setFrameIsLive(true);
 				} catch {
 					setStatus("error");
@@ -282,12 +270,9 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 	const navigate = useCallback((action: NavigateAction) => send({ type: "navigate", payload: { action } }), [send]);
 	const [prompting, setPrompting] = useState(false);
 	const openURL = useCallback((url: string) => {
-		if (blankURL) {
-			framesWhileBlank.current = framesReceived.current;
-			setOpeningFrom({ id: ++openings.current, frame: frameURI ?? null, tab: activeTabId });
-		}
+		if (blankURL) stepWait({ kind: "open", tab: page?.activeTabId || undefined, now: Date.now() });
 		send({ type: "navigate", payload: { action: "open", url } });
-	}, [activeTabId, blankURL, frameURI, send]);
+	}, [blankURL, page?.activeTabId, send, stepWait]);
 	const closePrompt = useCallback(() => setPrompting(false), []);
 
 	// Each state message carries a new tab list, so it is compared by content
@@ -467,7 +452,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, headerItem = n
 					<Animated.View pointerEvents="none" style={[styles.touchMark, markStyle]} />
 				</View>
 			</GestureDetector>
-			{status === "open" && blank && !opening ? <View style={styles.overlay}>
+			{status === "open" && blank && !opening && !prompting ? <View style={styles.overlay}>
 				<EmptyState icon="desktop" title={`Nothing is open in the ${browserName} yet`} action={<Button title="Open URL…" icon="globe" onPress={controls.onOpenURL} />} />
 			</View> : null}
 			{status === "open" && (firstLoad || opening || (!blankURL && !frameURI)) ? <View pointerEvents="none" style={styles.overlay}><EmptyState busy title={`Waiting for the ${browserName}…`} /></View> : null}
@@ -542,11 +527,8 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	},
 });
 
-// How long an Open URL from a blank tab waits for the host to navigate.
-const OPENING_TIMEOUT_MS = 15_000;
-
-// The URLs of a page with nothing in it, as the desktop extension counts them
-// (executor.ts): none, about:blank with any query or fragment, and about:srcdoc.
+// The URLs of a page with nothing in it, by the mobile pane's own rule: none,
+// about:blank with any query or fragment, and about:srcdoc.
 export function isBlankPageURL(url: string): boolean {
 	return !url || /^about:blank(?:[?#]|$)/.test(url) || url === "about:srcdoc";
 }

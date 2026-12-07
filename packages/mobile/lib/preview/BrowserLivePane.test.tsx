@@ -421,7 +421,7 @@ describe("an about:blank page", () => {
 		expect(nodes("EmptyState").some((node) => node.props.busy)).toBe(false);
 	});
 
-	it("times the wait from Open URL, not from the URL arriving", async () => {
+	it("times the wait from Open URL, and past it keeps a still-loading new page's blank frame hidden", async () => {
 		vi.useFakeTimers();
 		try {
 			await render();
@@ -430,23 +430,44 @@ describe("an about:blank page", () => {
 			await act(async () => nodes("OpenURLPrompt")[0].props.onSubmit("wikipedia.org"));
 			await act(async () => { vi.advanceTimersByTime(10_000); });
 			await open({ ...page, url: "https://www.wikipedia.org/", title: "Wikipedia", loading: true });
+			await act(async () => { vi.advanceTimersByTime(8_000); });
+			// The host navigated and the page is still loading: the white frame isn't shown as it.
 			expect(nodes("EmptyState").some((node) => node.props.busy)).toBe(true);
-			await act(async () => { vi.advanceTimersByTime(5_000); });
-			expect(nodes("EmptyState").some((node) => node.props.busy)).toBe(false);
+			expect(nodes("Image")).toHaveLength(0);
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("a reconnect during the wait doesn't cancel it", async () => {
+		await render();
+		await open({ ...page, url: "about:blank", title: "" });
+		await showFrame();
+		await act(async () => nodes("OpenURLPrompt")[0].props.onSubmit("wikipedia.org"));
+		await act(async () => { client().handlers.onStatus("reconnecting"); client().handlers.onStatus("open"); });
+		await open({ ...page, url: "https://www.wikipedia.org/", title: "Wikipedia", loading: true });
+		expect(nodes("Image")).toHaveLength(0);
+		expect(nodes("EmptyState").some((node) => node.props.busy)).toBe(true);
+	});
+
+	// iOS calls the prompt's submit only after its dismiss animation.
+	it("shows no empty state behind an open Open URL prompt", async () => {
+		await render();
+		await open({ ...page, url: "about:blank", title: "" });
+		await showFrame();
+		await act(async () => nodes("EmptyState")[0].findByType("Button" as never).props.onPress());
+		expect(nodes("EmptyState").filter((node) => String(node.props.title).startsWith("Nothing is open"))).toHaveLength(0);
 	});
 
 	it("stops waiting when another tab is picked before the page opens", async () => {
 		const tabA = { id: "a", title: "", url: "about:blank", active: true };
 		const tabB = { id: "b", title: "", url: "about:blank", active: false };
 		await render();
-		await open({ ...page, url: "about:blank", title: "", tabs: [tabA, tabB] });
+		await open({ ...page, url: "about:blank", title: "", activeTabId: "a", tabs: [tabA, tabB] });
 		await showFrame();
 		await act(async () => nodes("OpenURLPrompt")[0].props.onSubmit("wikipedia.org"));
 		expect(nodes("EmptyState")[0]?.props.busy).toBe(true);
-		await open({ ...page, url: "about:blank", title: "", tabs: [{ ...tabA, active: false }, { ...tabB, active: true }] });
+		await open({ ...page, url: "about:blank", title: "", activeTabId: "b", tabs: [{ ...tabA, active: false }, { ...tabB, active: true }] });
 		expect(nodes("EmptyState")[0]?.props.title).toBe("Nothing is open in the desktop browser yet");
 	});
 
@@ -465,7 +486,7 @@ describe("an about:blank page", () => {
 		}
 	});
 
-	it("counts the blank URLs the desktop extension does", () => {
+	it("counts as blank: none, about:blank with any query or fragment, and about:srcdoc", () => {
 		for (const url of ["", "about:blank", "about:blank#top", "about:blank?x=1", "about:srcdoc"]) expect(isBlankPageURL(url)).toBe(true);
 		for (const url of ["about:blankx", "about:blank.html", "https://example.com/about:blank", "about:config"]) expect(isBlankPageURL(url)).toBe(false);
 	});
