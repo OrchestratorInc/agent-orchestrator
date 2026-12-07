@@ -93,3 +93,24 @@ func TestBotObjectiveFileFollowsTheBot(t *testing.T) {
 		t.Fatalf("bot folder kept after delete; OBJECTIVE.md counted as the agent's? %v", err)
 	}
 }
+
+// An objective saved while the home is starting, after its folder was placed
+// but before its record names that folder, still reaches OBJECTIVE.md.
+func TestBotObjectiveSavedDuringStartReachesTheHome(t *testing.T) {
+	f := newBotFixture(t)
+	ctx := context.Background()
+	f.chat.beforeStart = func(cfg ChatStart) {
+		bot := f.st.bots["bot-1"]
+		bot.Settings.Objective = "Saved while starting."
+		f.st.bots["bot-1"] = bot
+		// What the bot service does after saving: the home's record has no
+		// folder yet, so this writes nothing.
+		if err := f.m.WriteBotHomeFiles(ctx, cfg.SessionID); err != nil {
+			t.Errorf("write home files during start: %v", err)
+		}
+	}
+	home := f.spawnHome(t)
+	if got := readObjectiveFile(t, f.folder(home.ID)); !strings.Contains(got, "Saved while starting.") {
+		t.Fatalf("OBJECTIVE.md after a change saved during start = %q", got)
+	}
+}

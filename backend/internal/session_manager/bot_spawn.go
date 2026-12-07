@@ -267,10 +267,11 @@ func (m *Manager) spawnBot(ctx context.Context, cfg ports.SpawnConfig) (domain.S
 }
 
 // placeBotFolder makes a new session's folder with a worktree per repo, and a
-// home session's REPOS.md, and returns the source it placed. A home session
-// is placed under the same per-home lock as SyncBotHome, from the bot's repos
-// read under it: a repo change made while the home was starting is never
-// overwritten by the list the start began with.
+// home session's REPOS.md and OBJECTIVE.md, and returns the source it placed.
+// A home session is placed under the same per-home lock as SyncBotHome, from
+// the bot and its repos read under it: a repo or objective change made while
+// the home was starting is never overwritten by what the start began with.
+// The launch prompt keeps the start's snapshot; the files are what is current.
 func (m *Manager) placeBotFolder(ctx context.Context, id domain.SessionID, src SessionSource) (SessionSource, error) {
 	if src.Kind == domain.KindBot {
 		defer m.lockBotHome(id)()
@@ -278,11 +279,18 @@ func (m *Manager) placeBotFolder(ctx context.Context, id domain.SessionID, src S
 		if !ok {
 			return SessionSource{}, ErrBotsUnavailable
 		}
-		repos, err := bots.ListBotRepos(ctx, src.Bot.ID)
+		bot, found, err := bots.GetBot(ctx, src.Bot.ID)
 		if err != nil {
-			return SessionSource{}, errors.Errorf("load repos of bot %s: %w", src.Bot.ID, err)
+			return SessionSource{}, errors.Errorf("load bot %s: %w", src.Bot.ID, err)
 		}
-		if src, err = m.newSessionSource(src.Bot, src.Kind, id, repos, ""); err != nil {
+		if !found {
+			return SessionSource{}, errors.Errorf("%w: %w", ErrBotSessionBotDeleted, domain.ErrBotNotFound)
+		}
+		repos, err := bots.ListBotRepos(ctx, bot.ID)
+		if err != nil {
+			return SessionSource{}, errors.Errorf("load repos of bot %s: %w", bot.ID, err)
+		}
+		if src, err = m.newSessionSource(bot, src.Kind, id, repos, ""); err != nil {
 			return SessionSource{}, err
 		}
 	}
@@ -567,6 +575,16 @@ func (m *Manager) launchBotChat(ctx context.Context, in botChatLaunch) (domain.S
 			return fail(ErrSpawnCommit, completionErr, true)
 		}
 		return fail(ErrChatController, err, controllerCommitted)
+	}
+	// A home's files were written at placement, before its record named its
+	// folder, so WriteBotHomeFiles skipped a change saved since. Now the
+	// commit has recorded the folder, write them again from the stored bot:
+	// a change saved before this is caught here, one saved after it by
+	// WriteBotHomeFiles. Before the first turn, so it reads them current.
+	if in.src.Kind == domain.KindBot {
+		if err := m.WriteBotHomeFiles(ctx, id); err != nil {
+			m.logger.Warn("bot home: rewrite home files after start", "sessionID", id, "error", err)
+		}
 	}
 	if in.prompt != "" {
 		if _, err := m.chat.StartChatTurn(ctx, id, in.prompt); err != nil {
