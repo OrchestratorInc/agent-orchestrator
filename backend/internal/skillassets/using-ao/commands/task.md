@@ -136,17 +136,19 @@ With `--json` the object has three more fields, always present in this mode:
   for example while another task's worker is still active) and while the
   orchestrator is still answering one. It also reads `running` while the
   report list cannot be read (a failed or undecodable read); a read the
-  token or grant refuses fails the wait with exit `5` instead. The daemon
-  records which orchestrator turn each report went into, so once every
-  worker's final report for its latest turn is a `done` report in a turn
-  that has finished, the task is `done` at once. A final `needs_input` or
-  `stuck` report that was answered needs one more poll to agree, since the
-  worker may go on in the same turn and report again. When a worker filed
-  no report for its latest turn, one more poll confirms it, except for a
-  terminal worker: its turns cannot be told apart, so `done` must hold for
-  about 20 seconds; a report the daemon delivered into a turn the conversation
-  does not show yet keeps the wait polling until that turn appears. An
-  older daemon that does not record that turn gets about
+  token or grant refuses fails the wait with exit `5` instead, and an older
+  daemon without the reports route gets the fixed wait of about 20 seconds.
+  The daemon records which orchestrator turn each report went into, so once
+  every worker's final report for its latest turn is a `done` report in a
+  turn that has finished, the task is `done` at once. A final `needs_input`
+  or `stuck` report for the latest turn that was answered needs one more
+  poll to agree, since the worker may go on in the same turn and report
+  again, and so does a worker with no report for its latest turn. A
+  terminal worker is the exception to all of these: its turns cannot be
+  told apart, so its reports are not matched to a turn and `done` must hold
+  for about 20 seconds. A report the daemon delivered into a turn the
+  conversation does not show yet keeps the wait polling until that turn
+  appears. An older daemon that does not record that turn gets about
   20 seconds instead. A timeout or interrupt before that confirmation
   exits `4`, not `0`. A report the daemon could not
   deliver (`failed` or `abandoned`) is not waited for: the task can read
