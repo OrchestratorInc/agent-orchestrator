@@ -3380,22 +3380,28 @@ export const ChatComposer = memo(function ChatComposer({
 											}}
 											data-shortcut-target="dictate"
 											data-telemetry-id="composer.dictation"
-											aria-label={dictating ? "Finish dictation" : "Dictate"}
+											aria-label={dictating ? "Stop dictation" : "Dictate"}
 											aria-pressed={dictating}
 											className={cn(
 												"mr-1 h-7 overflow-hidden p-0 transition-[width,background-color,color] duration-moderate ease-out motion-reduce:transition-none",
-												dictating ? "w-[76px]" : "w-7",
+												dictating ? "w-[96px] justify-between pl-2.5 pr-1" : "w-7",
 											)}
 										>
 											{dictating ? (
-												<DictationMeter listening={dictation.phase === "listening"} />
+												<>
+													<DictationMeter listening={dictation.phase === "listening"} />
+													{/* The whole pill stops dictation; the square shows where. */}
+													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-current/10">
+														<span className="size-2 rounded-[2px] bg-current" />
+													</span>
+												</>
 											) : (
 												<Mic aria-hidden="true" className="size-3.5" />
 											)}
 										</Button>
 									</span>
 								</TooltipTrigger>
-								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Finish dictation" : "Dictate"}</TooltipContent>
+								<TooltipContent side="bottom" shortcut="dictate">{dictating ? "Stop dictation" : "Dictate"}</TooltipContent>
 							</Tooltip>
 						) : null}
 						<Tooltip>
