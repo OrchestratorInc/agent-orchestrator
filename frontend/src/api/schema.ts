@@ -7629,7 +7629,7 @@ export interface components {
              * @enum {string}
              */
             decision: "allow-once" | "allow-site" | "deny" | "login-saved" | "signed-in";
-            /** @description With login-saved, the vault item the user saved. The fill skips the saved-login approval only when the fresh lookup selects this same item on the same origin; a different item or origin gets the usual approval. */
+            /** @description With login-saved, the vault item the user saved. The fill skips the saved-login approval only when the fresh lookup selects this same item on the same origin; a different item or origin, or a site on this computer (localhost), gets the usual approval. */
             itemId?: string;
         };
         ApprovalDecisionResponse: {

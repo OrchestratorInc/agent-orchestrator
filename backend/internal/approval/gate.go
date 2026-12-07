@@ -126,7 +126,8 @@ type Outcome struct {
 	ID       string   `json:"id"`
 	Decision Decision `json:"decision"`
 	// ItemID is the vault item the user saved, for a login-saved answer that
-	// named it; the caller then fills only that item without asking again.
+	// named it; the caller then fills only that item without asking again
+	// (except on a site on this computer, which always asks).
 	ItemID string `json:"itemId,omitempty"`
 }
 
@@ -301,8 +302,9 @@ func (g *Gate) Decide(id string, decision Decision) error {
 }
 
 // DecideLoginSaved answers a login request with the vault item the user just
-// saved for it, so the fill uses that item without a second prompt. A
-// login-saved answer without an item still works; the fill then asks as usual.
+// saved for it, so the fill uses that item without a second prompt (a site on
+// this computer still asks). A login-saved answer without an item still works;
+// the fill then asks as usual.
 func (g *Gate) DecideLoginSaved(id, itemID string) error {
 	return g.decide(id, answer{decision: DecisionLoginSaved, itemID: itemID})
 }

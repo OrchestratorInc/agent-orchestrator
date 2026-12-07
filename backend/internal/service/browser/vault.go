@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
@@ -17,6 +18,14 @@ import (
 // vaultDescribeAction asks the panel which saved credential a fill would use,
 // without any secret. It is internal: agents cannot call it.
 const vaultDescribeAction = "vault-describe"
+
+// A saved-login prompt that follows a login request shares the command's
+// budget with it: loginFillReserve is kept back for the fill itself, and with
+// less than minSecondPrompt left the user is not asked at all.
+const (
+	loginFillReserve = 15 * time.Second
+	minSecondPrompt  = 10 * time.Second
+)
 
 // credentialActions type vault secrets into the page. The browser runtime that
 // shows the page resolves the secret itself; only an item id travels here.
@@ -94,7 +103,8 @@ func (s *Service) credentialPreflight(
 			"filled": []interface{}{}, "origin": description.Origin, "candidates": description.Candidates,
 		}}, nil
 	}
-	if consentedItem != "" && description.Origin == consentedOrigin && description.Item.ID == consentedItem {
+	// A site on this computer always asks (see below), even right after a save.
+	if consentedItem != "" && description.Origin == consentedOrigin && description.Item.ID == consentedItem && !loopbackOrigin(description.Origin) {
 		stamped["approvedOrigin"] = description.Origin
 		stamped["itemId"] = description.Item.ID
 		return stamped, nil, nil
@@ -118,6 +128,23 @@ func (s *Service) credentialPreflight(
 		site = ""
 		reason = "This site is on this computer, where any local program (including one an agent starts) can answer, so Orchestrator asks every time. The agent never sees the password."
 	}
+	timeout := s.approvalTimeout
+	if consentedOrigin != "" {
+		// The login request already spent part of this command's budget
+		// (approval.BrowserCommandBudget). Ask for no longer than what is left,
+		// less time for the fill, so an unanswered card ends as a clean
+		// timeout instead of a cancelled command.
+		if deadline, ok := ctx.Deadline(); ok {
+			left := time.Until(deadline) - loginFillReserve
+			if left < minSecondPrompt {
+				return nil, nil, &ApprovalError{Decision: approval.DecisionTimeout, Summary: summary, api: apierr.Forbidden(
+					"BROWSER_APPROVAL_TIMEOUT",
+					fmt.Sprintf("%s needs the user's approval in Orchestrator, but this command used its time waiting for the login, so it was not performed. Run the login command again; the user will be asked then.", summary),
+				)}
+			}
+			timeout = min(timeout, left)
+		}
+	}
 	outcome, err := s.approvals.Request(ctx, approval.Request{
 		Kind:      approval.KindSavedLogin,
 		SessionID: string(session.ID),
@@ -127,13 +154,13 @@ func (s *Service) credentialPreflight(
 		Action:    summary,
 		Category:  approval.CategoryCredential,
 		Reason:    reason,
-		Timeout:   s.approvalTimeout,
+		Timeout:   timeout,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	if !outcome.Allowed() {
-		return nil, nil, approvalRefusal(outcome.Decision, summary, s.approvalTimeout)
+		return nil, nil, approvalRefusal(outcome.Decision, summary, timeout)
 	}
 	stamped["approvedOrigin"] = description.Origin
 	stamped["itemId"] = description.Item.ID
