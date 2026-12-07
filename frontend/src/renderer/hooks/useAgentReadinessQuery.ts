@@ -219,16 +219,21 @@ export function useProjectAgentDefaults(enabled: boolean, hostId?: string): () =
  * The agents a return to the app re-checks: every agent with sessions, every
  * agent not confirmed installed (the presence check runs no process), and every
  * installed agent whose last sign-in check did not pass, since the user may have
- * just fixed it in a terminal. An installed agent that is unused and signed in,
- * or never checked, waits for a picker or a launch to ask, so focus never sets
- * off a check of every agent on the machine. The daemon's display TTL decides
- * which of these actually run.
+ * just fixed it in a terminal. An installed agent that is unused and signed in
+ * is re-checked once its last sign-in check is an hour old, so a sign-out or an
+ * uninstall outside AO still shows without a picker; until then, and for an
+ * agent never checked, it waits for a picker or a launch to ask, so focus never
+ * sets off a check of every agent on the machine. The daemon's display TTL
+ * decides which of these actually run.
  */
 // A check that did not finish keeps the last known state (authorized, say) but
 // records why, so focus still re-checks it.
 const AUTH_CHECK_FAILURE_CODES = new Set(["auth_check_inconclusive", "auth_check_timeout", "auth_check_failed"]);
 
-export function focusReadinessIds(agents: AgentReadinessSnapshot[]): string[] {
+/** How old an unused, signed-in agent's last sign-in check must be before a focus re-checks it. */
+export const SIGNED_IN_FOCUS_RECHECK_MS = 60 * 60 * 1000;
+
+export function focusReadinessIds(agents: AgentReadinessSnapshot[], now = Date.now()): string[] {
 	return agents
 		.filter((agent) =>
 			agent.usageCount > 0 ||
@@ -236,9 +241,15 @@ export function focusReadinessIds(agents: AgentReadinessSnapshot[]): string[] {
 			((agent.authentication.checkedAt != null || agent.authentication.attemptedAt != null) &&
 				(agent.authentication.state === "unauthorized" ||
 					agent.authentication.state === "unknown" ||
-					AUTH_CHECK_FAILURE_CODES.has(agent.authentication.reasonCode))),
+					AUTH_CHECK_FAILURE_CODES.has(agent.authentication.reasonCode) ||
+					signInCheckOlderThan(agent, now, SIGNED_IN_FOCUS_RECHECK_MS))),
 		)
 		.map((agent) => agent.id);
+}
+
+function signInCheckOlderThan(agent: AgentReadinessSnapshot, now: number, age: number): boolean {
+	const last = Date.parse(agent.authentication.checkedAt ?? agent.authentication.attemptedAt ?? "");
+	return Number.isFinite(last) && now - last >= age;
 }
 
 /**

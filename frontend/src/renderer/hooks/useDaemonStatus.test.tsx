@@ -58,15 +58,18 @@ const focusAgent = (id: string, usageCount: number, installation: string, auth: 
 	installation: { state: installation, freshness: "fresh", checkedAt: checked, reasonCode: "" },
 	authentication: { state: auth, freshness: "fresh", checkedAt: authCheckedAt, reasonCode: authReason },
 });
-// Used; not installed; installed and signed out; installed, unused and signed in; installed, unused, never checked;
-// signed in before but the last check was inconclusive.
+// Used; not installed; installed and signed out; installed, unused and signed in (checked just now, and two
+// hours ago); installed, unused, never checked; signed in before but the last check was inconclusive.
+const recentlyChecked = new Date().toISOString();
+const checkedTwoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
 const focusAgents = [
 	focusAgent("used", 3, "installed", "authorized", checked),
 	focusAgent("missing", 0, "not_installed", "unknown", null),
 	focusAgent("signed-out", 0, "installed", "unauthorized", checked),
-	focusAgent("signed-in", 0, "installed", "authorized", checked),
+	focusAgent("signed-in", 0, "installed", "authorized", recentlyChecked),
 	focusAgent("unchecked", 0, "installed", "unknown", null),
 	focusAgent("inconclusive", 0, "installed", "authorized", checked, "auth_check_inconclusive"),
+	focusAgent("signed-in-long-ago", 0, "installed", "configured", checkedTwoHoursAgo),
 ];
 
 function fakeQueryClient(): QueryClient {
@@ -182,7 +185,7 @@ describe("useDaemonStatus", () => {
 
 		act(() => window.dispatchEvent(new Event("focus")));
 
-		await waitFor(() => expect(ensureAgentReadinessMock).toHaveBeenCalledWith(["used", "missing", "signed-out", "inconclusive"], "display"));
+		await waitFor(() => expect(ensureAgentReadinessMock).toHaveBeenCalledWith(["used", "missing", "signed-out", "inconclusive", "signed-in-long-ago"], "display"));
 		expect(cacheAgentReadinessMock).toHaveBeenCalledWith(queryClient, { agents: [] });
 	});
 
