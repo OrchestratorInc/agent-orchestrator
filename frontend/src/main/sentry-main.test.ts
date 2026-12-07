@@ -28,8 +28,10 @@ const sdk = vi.hoisted(() => ({
 	onUnhandledRejectionIntegration: vi.fn(() => ({ name: "OnUnhandledRejection" })),
 	childProcessIntegration: vi.fn(() => ({ name: "ChildProcess" })),
 }));
-vi.mock("@sentry/electron/main", () => ({
+vi.mock("@sentry/electron/main", async () => ({
 	...sdk,
+	// The real Node stack parser, so captured main errors carry real frames.
+	defaultStackParser: await import("@sentry/core").then((core) => core.createStackParser(core.nodeStackLineParser())),
 	getCurrentScope: () => ({ clear: sdk.clearCurrent }),
 	getIsolationScope: () => ({ clear: sdk.clearIsolation }),
 }));
@@ -162,6 +164,39 @@ describe("Electron main Sentry configuration", () => {
 		const event = beforeSend(sdk.captureEvent.mock.calls[0][0]);
 		expect(event).toMatchObject({ message: "Could not restore <id> from <path> <credential>", tags: { category: "side_chat", reason: "recovery" }, exception: { values: [{ type: "TypeError", value: "Could not restore <id> from <path> <credential> (in electron-main, side_chat/recovery)" }] } });
 		expect(JSON.stringify(event)).not.toMatch(/private|Users|secret/);
+	});
+
+	it("sends a handled main error with scrubbed frames for every exception in its cause chain", async () => {
+		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent | null;
+		const bundle = "/Users/alice/Applications/AO.app/Contents/Resources/app.asar/.vite/build/main.js";
+		const withStack = <T extends Error>(error: T, fn: string, line: number): T => {
+			error.stack = `${error.name}: ${error.message}\n    at ${fn} (${bundle}:${line}:7)\n    at Module._compile (node:internal/modules/cjs/loader:1:1)`;
+			return error;
+		};
+		const root = withStack(new Error("ENOENT open /Users/alice/private-repo/state.json"), "readState", 10);
+		const middle = withStack(new TypeError("could not load state", { cause: root }), "loadState", 20);
+		const top = withStack(new Error("request failed", { cause: middle }), "handleCloudRequest", 30);
+		transport.captureMain?.({ category: "ipc", reason: "handler", detail: "channel:cloudCp:request", error: top });
+		const event = beforeSend(sdk.captureEvent.mock.calls[0]?.[0] as ErrorEvent);
+		const frame = (fn: string, lineno: number) => ({ stacktrace: { frames: [{ function: fn, abs_path: "app:///.vite/build/main.js", lineno, colno: 7, in_app: true }] } });
+		expect(event?.exception?.values).toEqual([
+			{ type: "Error", value: "", ...frame("main_frame", 10) },
+			{ type: "TypeError", value: "", ...frame("main_frame", 20) },
+			{ type: "Error", value: "Electron main ipc failure (handler)", ...frame("main_frame", 30) },
+		]);
+		expect(event).toMatchObject({ platform: "node", message: "Electron main ipc failure (handler)", fingerprint: ["electron", "ipc", createHash("sha256").update("cloudCp:request").digest("hex").slice(0, 10), ...hashParts("request failed")] });
+		expect(JSON.stringify(event)).not.toMatch(/alice|private-repo|node:internal/);
+	});
+
+	it("tags main and renderer events with the OS name and CPU architecture", async () => {
+		const transport = await initMainSentry("1.0.0", dataDir, "/tmp/ao-electron-test");
+		const beforeSend = sdk.init.mock.calls[0]?.[0].beforeSend as (event: ErrorEvent) => ErrorEvent | null;
+		transport.capture({ consentGeneration: "generation-1", kind: "exception", message: "", exception: { type: "TypeError", frames: [] } });
+		const renderer = beforeSend(sdk.captureEvent.mock.calls[0]?.[0] as ErrorEvent);
+		const main = beforeSend({ type: undefined, exception: { values: [{ type: "RangeError" }] } });
+		for (const event of [renderer, main]) expect(event?.tags).toMatchObject({ "os.name": process.platform, arch: process.arch });
+		expect([renderer?.tags?.surface, main?.tags?.surface]).toEqual(["renderer", "electron-main"]);
 	});
 
 	it("matches daemon Sentry environments for stable, nightly, and development versions", async () => {

@@ -7341,6 +7341,7 @@ export interface components {
             default: boolean;
             device: boolean;
             email?: string;
+            harness?: string;
             id: string;
             keyHint?: string;
             /** @enum {string} */

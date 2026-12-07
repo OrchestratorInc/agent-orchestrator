@@ -5193,6 +5193,9 @@ type AgentAccountUsageQuery struct {
 type AgentAccountResponse struct {
 	ID       string                      `json:"id"`
 	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
+	// Harness is the agent that runs on the account, so a client matches a
+	// session's harness to its accounts without its own copy of the providers.
+	Harness domain.AgentHarness `json:"harness,omitempty"`
 	// Device marks the computer's own login, which AO launches with the CLI's
 	// config folder untouched.
 	Device bool `json:"device"`
