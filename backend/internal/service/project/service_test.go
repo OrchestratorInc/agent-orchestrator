@@ -238,6 +238,57 @@ func TestManager_AddDerivesValidIDFromSpecialCharacterFolderName(t *testing.T) {
 	if proj.ID != "cafe-v2-web" {
 		t.Fatalf("derived id = %q, want cafe-v2-web", proj.ID)
 	}
+	if proj.Name != "Café (v2)+web" {
+		t.Fatalf("display name = %q, want the folder name", proj.Name)
+	}
+}
+
+func TestManager_AddNamesTheProjectAfterItsFolder(t *testing.T) {
+	cases := []struct{ folder, id, name string }{
+		{folder: "Q3 plan (v2)", id: "q3-plan-v2", name: "Q3 plan (v2)"},
+		{folder: "notes, ideas", id: "notes-ideas", name: "notes, ideas"},
+		{folder: "日本語", id: "project", name: "日本語"},
+		{folder: "🚀 rocket", id: "rocket", name: "🚀 rocket"},
+		{folder: "test   ", id: "test", name: "test"},
+		{folder: "tab\tname", id: "tab-name", name: "tab name"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.folder, func(t *testing.T) {
+			ctx := context.Background()
+			m := newManager(t)
+			repo := filepath.Join(t.TempDir(), tc.folder)
+			if out, err := exec.Command("git", "init", "-b", "main", repo).CombinedOutput(); err != nil {
+				t.Fatalf("git unavailable: %v (%s)", err, out)
+			}
+			commitEmpty(t, repo)
+
+			proj, err := m.Add(ctx, project.AddInput{Path: repo})
+			if err != nil {
+				t.Fatalf("Add: %v", err)
+			}
+			if string(proj.ID) != tc.id || proj.Name != tc.name {
+				t.Fatalf("project = %q named %q, want %q named %q", proj.ID, proj.Name, tc.id, tc.name)
+			}
+		})
+	}
+}
+
+func TestManager_AddKeepsAnExplicitName(t *testing.T) {
+	ctx := context.Background()
+	m := newManager(t)
+	repo := filepath.Join(t.TempDir(), "Q3 plan (v2)")
+	if out, err := exec.Command("git", "init", "-b", "main", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git unavailable: %v (%s)", err, out)
+	}
+	commitEmpty(t, repo)
+
+	proj, err := m.Add(ctx, project.AddInput{Path: repo, Name: ptr("Planning")})
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	if proj.Name != "Planning" {
+		t.Fatalf("name = %q, want the explicit name", proj.Name)
+	}
 }
 
 func TestManager_CloneRegistersRepositoryAndPreservesOrigin(t *testing.T) {

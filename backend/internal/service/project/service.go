@@ -302,7 +302,13 @@ func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
 	allProjectsBefore, countErr := m.store.CountProjectsIncludingArchived(ctx)
 	prior := priorProjects{none: countErr == nil && allProjectsBefore == 0, known: countErr == nil}
 
-	name := string(id)
+	// Show the folder as the user named it ("Q3 plan (v2)", "日本語"), not the
+	// slug its id is made from; runs of whitespace (a tab, trailing spaces)
+	// become one space. A name with nothing left falls back to the id.
+	name := folderDisplayName(path)
+	if name == "" {
+		name = string(id)
+	}
 	if in.Name != nil {
 		name = strings.TrimSpace(*in.Name)
 		if utf8.RuneCountInString(name) > maxDisplayNameLen {
@@ -1064,6 +1070,22 @@ func projectConfigPtr(projectConfig domain.ProjectConfig) *domain.ProjectConfig 
 	}
 	cfg := projectConfig
 	return &cfg
+}
+
+// folderDisplayName is the last element of path with each run of whitespace
+// (including control characters) made one space, as a project's default name.
+func folderDisplayName(path string) string {
+	base := filepath.Base(path)
+	if base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	base = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, base)
+	return strings.Join(strings.Fields(base), " ")
 }
 
 func projectDisplayName(row domain.ProjectRecord) string {
