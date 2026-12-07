@@ -17,6 +17,14 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// TestMain clears an ambient GEMINI_HOME: launches and resumes pass the
+// daemon's folder as a flag, so the argv these tests expect would depend on
+// the developer's shell. Tests that need one set it with t.Setenv.
+func TestMain(m *testing.M) {
+	_ = os.Unsetenv(GeminiHomeEnv)
+	os.Exit(m.Run())
+}
+
 func TestManifest(t *testing.T) {
 	plugin := New()
 	manifest := plugin.Manifest()
