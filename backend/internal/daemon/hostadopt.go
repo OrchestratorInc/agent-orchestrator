@@ -27,7 +27,7 @@ func adoptHostInstall(ctx context.Context, version, dataDir string) error {
 	if err != nil {
 		return err
 	}
-	if strings.Contains(exe, "/AppTranslocation/") || strings.HasPrefix(exe, "/Volumes/") {
+	if hostinstall.Temporary(exe) {
 		return nil
 	}
 	_, err = hostinstall.Adopt(ctx, home, exe, version, hostinstall.Mapped)

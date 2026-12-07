@@ -216,7 +216,10 @@ func Install(ctx context.Context, opts Options) (Result, error) {
 	}
 	ao := filepath.Join(currentLink, "resources", "daemon", "ao")
 	result := Result{Version: version, Release: release}
-	restoreLauncher := snapshot(filepath.Join(opts.BinDir, "ao"))
+	restoreLauncher := func() error { return nil }
+	if ownedLauncher(filepath.Join(opts.BinDir, "ao"), ao, root) {
+		restoreLauncher = snapshot(filepath.Join(opts.BinDir, "ao"))
+	}
 	launcher, written, err := writeLauncher(opts.BinDir, ao, root)
 	if err != nil {
 		return rollback(fmt.Errorf("write %s: %w", launcher, err))
@@ -339,6 +342,12 @@ func snapshot(file string) func() error {
 	}
 	data, err := os.ReadFile(file)
 	return func() error { return errors.Join(err, os.WriteFile(file, data, info.Mode().Perm())) }
+}
+
+// Temporary reports whether a resolved app path is a disk image mount or a
+// translocated copy, which goes away.
+func Temporary(path string) bool {
+	return strings.Contains(path, "/AppTranslocation/") || strings.HasPrefix(path, "/Volumes/")
 }
 
 func executable(file string) bool {

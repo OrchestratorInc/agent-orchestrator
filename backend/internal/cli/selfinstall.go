@@ -59,7 +59,7 @@ func (c *commandContext) selfInstall(cmd *cobra.Command, bundle, sha string, all
 	}
 	appAO := ""
 	if runtime.GOOS == "darwin" {
-		if bundle := c.resolveApp(); bundle != "" {
+		if bundle, err := filepath.EvalSymlinks(c.resolveApp()); err == nil && bundle != "" && !hostinstall.Temporary(bundle) {
 			appAO = filepath.Join(bundle, "Contents", "Resources", "daemon", "ao")
 		}
 	}
