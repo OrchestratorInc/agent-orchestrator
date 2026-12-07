@@ -292,8 +292,8 @@ function ArtifactShareContent() {
 	return screen(
 		<SettingsForm testID="artifact-share">
 			<SettingsSection title={artifact.name}>
-				<SettingsValueRow icon="status" label="Status" value={statusValue} tone={link && !changed ? "good" : "default"} />
-				<SettingsValueRow icon="waiting" label="Size" value={formatArtifactSize(snapshot?.size ?? artifact.size)} />
+				<SettingsValueRow icon={link && !changed ? "status" : "notPublished"} label="Status" value={statusValue} tone={link && !changed ? "good" : "default"} />
+				<SettingsValueRow icon="fileSize" label="Size" value={formatArtifactSize(snapshot?.size ?? artifact.size)} />
 				{pageFiles ? <SettingsValueRow icon="pageFiles" label="Page files" value={pageFiles} /> : null}
 				{loaded.prepareError ? <SettingsValueRow icon="cancel" label="Can't publish" value={loaded.prepareError} tone="bad" /> : null}
 				{cloud && !backend?.canChange ? <SettingsValueRow icon="cancel" label="Can't publish" value="Only the person who started this session can share its files." tone="bad" /> : null}
