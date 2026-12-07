@@ -9826,6 +9826,8 @@ export interface components {
             secret?: string;
         };
         ControllersUsageCloudHour: {
+            /** @description The agent of the account that made the requests. The hour counts under this agent, while harness, the session's agent now, names the session. Defaults to harness. */
+            agent?: string;
             /** Format: int64 */
             cacheCreationInputTokens: number;
             /** Format: int64 */
