@@ -1597,6 +1597,9 @@ type SendSessionMessageResponse struct {
 	OK        bool             `json:"ok"`
 	SessionID domain.SessionID `json:"sessionId"`
 	Message   string           `json:"message"`
+	// Delivery is what the daemon knew about the message when it answered. It is
+	// omitted by older daemons; a client treats that as accepted.
+	Delivery string `json:"delivery,omitempty" enum:"seen_active,dispatched,queued,accepted" description:"What the daemon knew when it answered: seen_active, a terminal agent was seen taking the message up; dispatched, a Chat turn was started with it and handed to the provider; queued, it is held and delivered after the running turn, a wake, or an interface handoff; accepted, it was written or recorded with no signal that the agent took it up. None of these means the agent acted on it."`
 }
 
 // DelegateTaskRequest is the body of POST /api/v1/orchestrators/delegate.

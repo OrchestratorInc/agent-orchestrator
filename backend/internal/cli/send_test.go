@@ -90,6 +90,51 @@ func TestSend_Success(t *testing.T) {
 	}
 }
 
+func TestSend_ReportsTheDaemonsDeliveryState(t *testing.T) {
+	for _, tc := range []struct {
+		delivery string
+		want     string
+	}{
+		{`"delivery":"seen_active"`, "Orchestrator delivered the message to demo-1, and the agent was seen taking it up.\n"},
+		{`"delivery":"dispatched"`, "Orchestrator started a new turn in demo-1 with the message and handed it to the provider; the agent has not been seen taking it up yet.\n"},
+		{`"delivery":"queued"`, "Orchestrator queued the message for demo-1; it is delivered when the running turn ends, the session wakes, or its interface switch finishes.\n"},
+		{`"delivery":"accepted"`, "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"},
+		// An older daemon reports no state: only acceptance is known.
+		{`"message":"hi"`, "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"},
+		{`"delivery":"something-new"`, "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"},
+	} {
+		t.Run(tc.delivery, func(t *testing.T) {
+			t.Setenv("AO_SESSION_ID", "")
+			clearCallerEnv(t)
+			cfg := setConfigEnv(t)
+			srv, _ := sendServer(t, http.StatusOK, `{"ok":true,"sessionId":"demo-1",`+tc.delivery+`}`)
+			writeRunFileFor(t, cfg, srv)
+
+			out, errOut, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "demo-1", "hi")
+			if err != nil {
+				t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+			}
+			if out != tc.want {
+				t.Errorf("output = %q, want %q", out, tc.want)
+			}
+		})
+	}
+}
+
+func TestSend_JSONCarriesTheDeliveryState(t *testing.T) {
+	t.Setenv("AO_SESSION_ID", "")
+	clearCallerEnv(t)
+	cfg := setConfigEnv(t)
+	srv, _ := sendServer(t, http.StatusOK, `{"ok":true,"sessionId":"demo-1","message":"hi","delivery":"queued"}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "demo-1", "hi", "--json")
+	var got map[string]any
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || got["deliveryState"] != "queued" || got["sessionId"] != "demo-1" {
+		t.Fatalf("send --json = %q (%v), want one object with deliveryState queued", out, err)
+	}
+}
+
 func TestSend_PositionalSessionAndMessage(t *testing.T) {
 	for _, tc := range []struct {
 		name string

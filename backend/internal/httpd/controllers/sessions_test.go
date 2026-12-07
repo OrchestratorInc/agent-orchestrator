@@ -73,6 +73,7 @@ type fakeSessionService struct {
 	sent                       string
 	sentAttachment             *ports.SpawnAttachment
 	sentDeliveryOptions        ports.MessageDeliveryOptions
+	deliveryState              ports.MessageDeliveryState
 	delegationInput            sessionsvc.DelegateTaskInput
 	delegationErr              error
 	sendErr                    error
@@ -519,6 +520,13 @@ func (f *fakeSessionService) SendWithOptions(_ context.Context, _ domain.Session
 	f.sentAttachment = attachment
 	f.sentDeliveryOptions = options
 	return f.sendErr
+}
+
+func (f *fakeSessionService) SendWithDeliveryState(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) (ports.MessageDeliveryState, error) {
+	if err := f.SendWithOptions(ctx, id, message, attachment, options); err != nil {
+		return "", err
+	}
+	return f.deliveryState, nil
 }
 
 func (f *fakeSessionService) DelegateTask(_ context.Context, in sessionsvc.DelegateTaskInput) (sessionsvc.DelegateTaskOutcome, error) {
@@ -5492,6 +5500,26 @@ func TestSessionsAPI_SendCarriesUserAuthorshipSeparatelyFromDelivery(t *testing.
 	}
 	if !svc.sentDeliveryOptions.AuthoredByUser {
 		t.Fatal("send dropped user-authored delivery fact")
+	}
+}
+
+func TestSessionsAPI_SendReportsTheDeliveryState(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.deliveryState = ports.MessageDeliveryQueued
+	srv := newSessionTestServer(t, svc)
+
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"Also update the changelog.","senderSessionId":"ao-2"}`)
+	var got SendSessionMessageResponse
+	if status != http.StatusOK || json.Unmarshal([]byte(body), &got) != nil || got.Delivery != "queued" || !got.OK {
+		t.Fatalf("send = %d %s, want 200 with delivery queued", status, body)
+	}
+
+	// A sender that reports no state (the plain path) leaves the field out, so
+	// older clients and the documented default both read it as accepted.
+	svc.deliveryState = ""
+	body, status, _ = doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"hi","userAuthored":true}`)
+	if status != http.StatusOK || strings.Contains(body, `"delivery"`) {
+		t.Fatalf("send = %d %s, want 200 without a delivery field", status, body)
 	}
 }
 

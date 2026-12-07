@@ -12262,8 +12262,13 @@ func TestSend_SkipsConfirmForHooklessHarness(t *testing.T) {
 	m := newSendTestManager(t, fakeAgent{}, msg, st)
 
 	start := time.Now()
-	if err := m.Send(context.Background(), "s1", "hello", nil); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "hello", nil, ports.MessageDeliveryOptions{})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	// Nothing was observed, so only acceptance can be reported.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted for a harness that cannot confirm", state)
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("Send calls = %d, want 1 (no nudges for a hookless harness)", len(msg.msgs))
@@ -12997,8 +13002,12 @@ func TestSend_ConfirmsAndNudgesUntilActive(t *testing.T) {
 	msg := &flipOnNudgeMessenger{sessionID: "s1", store: st}
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 
-	if err := m.SendWithOptions(context.Background(), "s1", "do the thing", nil, ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "do the thing", nil, ports.MessageDeliveryOptions{AuthoredByUser: true})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	if state != ports.MessageDeliverySeenActive {
+		t.Fatalf("delivery state = %q, want seen_active once the session went active", state)
 	}
 	if len(msg.msgs) != 2 {
 		t.Fatalf("Send calls = %d, want 2 (initial + one nudge)", len(msg.msgs))
@@ -13061,9 +13070,13 @@ func TestSend_ConfirmAcceptsRetainedSubmissionEvidence(t *testing.T) {
 	msg := &advancePromptOnNudgeMessenger{sessionID: "s1", store: st, at: base.Add(time.Hour)}
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 
-	if err := m.SendWithOptions(context.Background(), "s1", "do the thing", nil,
-		ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "do the thing", nil,
+		ports.MessageDeliveryOptions{AuthoredByUser: true})
+	if err != nil {
 		t.Fatalf("Send error = %v, want nil (retained submission evidence recognized)", err)
+	}
+	if state != ports.MessageDeliverySeenActive {
+		t.Fatalf("delivery state = %q, want seen_active from this delivery's own evidence", state)
 	}
 	if got := st.sessions["s1"].Activity.State; got == domain.ActivityActive {
 		t.Fatalf("Activity.State = active, want it to have stayed idle (evidence path, not the active path)")
@@ -13180,8 +13193,14 @@ func TestSend_NoNudgeWhenBlockedAppearsMidWait(t *testing.T) {
 	msg := &blockOnSendMessenger{sessionID: "s1", store: st}
 	m := newSendTestManager(t, signalingAgent{}, msg, st)
 
-	if err := m.Send(context.Background(), "s1", "run the migration", nil); err != nil {
+	state, err := m.SendWithDeliveryState(context.Background(), "s1", "run the migration", nil, ports.MessageDeliveryOptions{})
+	if err != nil {
 		t.Fatalf("Send: %v", err)
+	}
+	// Confirmation stopped at the decision without seeing the agent start, so
+	// it must not be reported as seen active.
+	if state != ports.MessageDeliveryAccepted {
+		t.Fatalf("delivery state = %q, want accepted when confirmation stopped at a decision", state)
 	}
 	if len(msg.msgs) != 1 {
 		t.Fatalf("Send calls = %d, want 1 (blocked observed mid-confirm, no nudge)", len(msg.msgs))
