@@ -97,6 +97,7 @@ type Status struct {
 	ClientVersion string
 	// Target is set by the session router: which browser the session uses.
 	Target string
+	RunsOn string
 }
 
 // Command is one session-scoped operation sent to the Electron browser runtime.
@@ -140,6 +141,7 @@ type wireMessage struct {
 	OK            bool                   `json:"ok,omitempty"`
 	Result        json.RawMessage        `json:"result,omitempty"`
 	Error         *CommandError          `json:"error,omitempty"`
+	Rows          []string               `json:"rows,omitempty"`
 }
 
 type pendingResult struct {
@@ -166,6 +168,7 @@ type Broker struct {
 	verifyPeer        func(net.Conn) error
 	exclusive         bool
 	pongAt            time.Time
+	onRows            func([]string)
 
 	liveness livenessConfig
 }
@@ -211,6 +214,30 @@ func (b *Broker) SetPeerVerifier(verify func(net.Conn) error) {
 	b.mu.Lock()
 	b.verifyPeer = verify
 	b.mu.Unlock()
+}
+
+// OnRows is called with the rows a lending runtime reports in its hello and
+// in every later rows message. Call before ServeConn.
+func (b *Broker) OnRows(fn func(rows []string)) {
+	b.mu.Lock()
+	b.onRows = fn
+	b.mu.Unlock()
+}
+
+func (b *Broker) reportRows(rows []string) {
+	b.mu.Lock()
+	fn := b.onRows
+	b.mu.Unlock()
+	if fn != nil {
+		fn(rows)
+	}
+}
+
+// ServeConn serves one already-accepted runtime connection and returns when it ends.
+func (b *Broker) ServeConn(ctx context.Context, conn net.Conn) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	b.serveConn(ctx, conn)
 }
 
 // NewToken returns a per-daemon-launch secret used to authenticate the desktop
@@ -387,6 +414,7 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 		_ = old.Close()
 	}
 	failPending(pending, ErrUnavailable)
+	b.reportRows(hello.Rows)
 	b.log.Info("browser runtime connected", "transport", b.transport, "client", hello.Client, "clientVersion", hello.ClientVersion)
 
 	if hello.Version >= ProtocolVersion {
@@ -409,6 +437,10 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 				b.pongAt = time.Now()
 			}
 			b.mu.Unlock()
+			continue
+		}
+		if msg.Type == "rows" {
+			b.reportRows(msg.Rows)
 			continue
 		}
 		if msg.Type != "result" || msg.RequestID == "" {
