@@ -140,42 +140,35 @@ describe("CloudEndpointModels", () => {
 		expect(screen.getByLabelText("Add a model ID")).toBeInTheDocument();
 	});
 
-	it("adds a typed model ID as the default when there is none, then checks it", async () => {
+	it("adds a typed model ID as the default when there is none, without checking it", async () => {
 		const added = connection({ defaultModelId: "kimi-k3", manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "unchecked" }] });
 		cloud.updateCustomModelConnection.mockResolvedValue({ connection: added });
-		cloud.verifyCustomModel.mockResolvedValue({
-			connection: { ...added, manualModels: [{ id: "kimi-k3", displayName: "kimi-k3", check: "ok", checkedAt: "2026-12-01T00:01:00Z" }] },
-			result: { check: "ok" },
-		});
 		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
 		const field = await screen.findByLabelText("Add a model ID");
 		// Spaces and commas never reach the field.
 		await userEvent.type(field, " kimi-k3, {Enter}");
 		await waitFor(() => expect(cloud.updateCustomModelConnection).toHaveBeenCalledWith("org-1", "c-1", { manualModels: [{ id: "kimi-k3" }], defaultModelId: "kimi-k3" }));
-		await waitFor(() => expect(cloud.verifyCustomModel).toHaveBeenCalledWith("org-1", "c-1", { modelId: "kimi-k3", probe: "chat" }));
-		await waitFor(() => expect(within(modelRow("kimi-k3")).getByText("Works")).toBeInTheDocument());
-		expect(within(modelRow("kimi-k3")).getByText("Default")).toBeInTheDocument();
+		await waitFor(() => expect(within(modelRow("kimi-k3")).getByText("Default")).toBeInTheDocument());
 		expect(field).toHaveValue("");
+		// The ID is the user's word: nothing is sent to the endpoint, and there is no Check.
+		expect(cloud.verifyCustomModel).not.toHaveBeenCalled();
+		expect(within(modelRow("kimi-k3")).queryByRole("button", { name: "Check" })).not.toBeInTheDocument();
 	});
 
-	it("checks a model added for Codex on the Responses API at once, which Codex needs", async () => {
+	it("adds a model for Codex without asking the endpoint anything", async () => {
 		const codex = connection({
-			id: "c-2", name: "codex", baseUrl: "https://api.minimax.io", protocol: "openai", harnesses: ["opencode"],
+			id: "c-2", name: "codex", baseUrl: "https://api.minimax.io", protocol: "openai", harnesses: ["opencode", "codex"],
 			listStatus: "ok", listError: undefined,
 			models: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "unchecked" }],
 		});
 		const added = { ...codex, defaultModelId: "MiniMax-M3", manualModels: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "unchecked" as const }] };
 		cloud.listCustomModelConnections.mockResolvedValue({ connections: [codex], harnessDefaults: [] });
 		cloud.updateCustomModelConnection.mockResolvedValue({ connection: added });
-		cloud.verifyCustomModel.mockResolvedValue({
-			connection: { ...added, harnesses: ["opencode", "codex"], capabilities: { responses: true }, manualModels: [{ id: "MiniMax-M3", displayName: "MiniMax-M3", check: "ok" }] },
-			result: { check: "ok" },
-		});
 		renderWith(<CloudEndpointModels agentId="codex" orgId="org-1" fallback={null} />);
 		await userEvent.type(await screen.findByLabelText("Add a model ID"), "MiniMax-M3{Enter}");
 		await waitFor(() => expect(cloud.updateCustomModelConnection).toHaveBeenCalledWith("org-1", "c-2", { manualModels: [{ id: "MiniMax-M3" }], defaultModelId: "MiniMax-M3" }));
-		await waitFor(() => expect(cloud.verifyCustomModel).toHaveBeenCalledWith("org-1", "c-2", { modelId: "MiniMax-M3", probe: "responses" }));
-		await waitFor(() => expect(within(modelRow("MiniMax-M3")).getByText("Works")).toBeInTheDocument());
+		await waitFor(() => expect(within(modelRow("MiniMax-M3")).getByText("Default")).toBeInTheDocument());
+		expect(cloud.verifyCustomModel).not.toHaveBeenCalled();
 	});
 
 	it("makes another model the default and removes an added ID, never the default", async () => {
@@ -229,7 +222,6 @@ describe("CloudEndpointModels", () => {
 			};
 			return { connection: current };
 		});
-		cloud.verifyCustomModel.mockImplementation(async () => ({ connection: current, result: { check: "ok" } }));
 		renderWith(<CloudEndpointModels agentId="claude-code" orgId="org-1" fallback={null} />);
 		const field = await screen.findByLabelText("Add a model ID");
 		await userEvent.type(field, "m3-f");
@@ -239,6 +231,7 @@ describe("CloudEndpointModels", () => {
 		// Enter adds what is typed, even while it matches a suggestion.
 		await userEvent.type(field, "MiniMax-M3{Enter}");
 		await waitFor(() => expect(cloud.updateCustomModelConnection).toHaveBeenLastCalledWith("org-1", "c-1", { manualModels: [{ id: "MiniMax-M3-fast" }, { id: "MiniMax-M3" }] }));
+		expect(cloud.verifyCustomModel).not.toHaveBeenCalled();
 	});
 
 	it("replaces Cloud's list and its login prompt once an endpoint is saved", async () => {

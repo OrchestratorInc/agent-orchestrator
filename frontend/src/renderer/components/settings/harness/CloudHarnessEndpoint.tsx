@@ -1,4 +1,4 @@
-import { CircleCheck, CircleX, LoaderCircle, RefreshCw } from "@/components/app-icons";
+import { LoaderCircle, RefreshCw } from "@/components/app-icons";
 import { useId, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cleanCustomModelId, customConnectionModels, customModelSuggestions, useCloudHarnessEndpoint } from "../../../hooks/useCloudCustomModels";
@@ -58,9 +58,9 @@ export function CloudEndpointSavedRow({ agentId, orgId, disabled, onEdit }: { ag
 /** The Models tab's part for a cloud harness with a custom base URL, laid out
  * like the local Models tab with an endpoint saved: the model IDs the user
  * added, which are the ones sessions offer, and their default. The endpoint's
- * own list, when it has one, is suggested as an ID is typed. Each added ID is
- * checked with one short request (for Codex, on the Responses API it needs),
- * so a typo, or an endpoint Codex cannot use, shows at once. */
+ * own list, when it has one, is suggested as an ID is typed. An ID is added as
+ * typed: nothing is sent to the endpoint to check it, so adding one costs the
+ * user no request. */
 export function CloudEndpointModels({ agentId, orgId, fallback }: {
 	agentId: AgentId;
 	orgId: string;
@@ -82,7 +82,7 @@ function EndpointModels({ agentId, connection, custom }: {
 }) {
 	const { t } = useTranslation();
 	const addModelFieldId = useId();
-	// One change at a time: "refresh", "<id>" (default), "remove:<id>", "add:<id>" or "check:<id>".
+	// One change at a time: "refresh", "<id>" (default), "remove:<id>" or "add:<id>".
 	const [pending, setPending] = useState<string | null>(null);
 	const [error, setError] = useState("");
 	const [draft, setDraft] = useState("");
@@ -113,10 +113,6 @@ function EndpointModels({ agentId, connection, custom }: {
 			setPending(null);
 		}
 	};
-	// Codex runs on the Responses API, so its check asks for that: only a check
-	// that found it makes the endpoint usable for a Codex session.
-	const probe = agentId === "codex" ? "responses" : "chat";
-	const check = (id: string) => run(`check:${id}`, () => custom.verify(connection.id, id, probe), t("settings.harness.models.saveModelsFailed"));
 	const makeDefault = (id: string) => run(id, () => custom.update(connection.id, { defaultModelId: id }), t("settings.harness.models.makeDefaultFailed"));
 	const removeModel = (id: string) => run(`remove:${id}`, () => custom.update(connection.id, { manualModels: manualIds.filter((model) => model !== id).map((model) => ({ id: model })) }), t("settings.harness.models.saveModelsFailed"));
 	const typed = cleanCustomModelId(draft);
@@ -137,7 +133,6 @@ function EndpointModels({ agentId, connection, custom }: {
 		}), t("settings.harness.models.saveModelsFailed"));
 		if (!saved) return;
 		setDraft((value) => cleanCustomModelId(value) === typedAtStart ? "" : value);
-		await check(added);
 	};
 
 	return <div className="flex shrink-0 flex-col gap-3" data-cloud-endpoint-models="">
@@ -168,14 +163,7 @@ function EndpointModels({ agentId, connection, custom }: {
 							{label}
 							{isDefault ? <span className="rounded-sm bg-(--color-bg-settings-input) px-1.5 py-0.5 text-caption text-settings-muted">{t("settings.harness.models.default")}</span> : null}
 						</span>
-						{model.check === "ok" ? <span className="mt-1 flex items-center gap-1 text-xs text-success" data-check="ok"><CircleCheck aria-hidden="true" className="size-3" />{t("settings.cloudCustomModels.checkOk")}</span>
-							: model.check === "failed" ? <span className="mt-1 flex items-center gap-1 text-xs text-error" data-check="failed"><CircleX aria-hidden="true" className="size-3" />{model.checkError || t("settings.cloudCustomModels.checkFailed")}</span>
-							: null}
 					</span>
-					{blocked ? null : <Button type="button" size="xs" variant="ghost" className="shrink-0" disabled={Boolean(pending)} onClick={() => void check(model.id)}>
-						{pending === `check:${model.id}` ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : null}
-						{t(pending === `check:${model.id}` ? "settings.cloudCustomModels.checking" : "settings.cloudCustomModels.check")}
-					</Button>}
 					{isDefault ? null : <Button type="button" size="xs" variant="ghost" className="shrink-0"
 						aria-label={t("settings.harness.models.makeDefaultFor", { model: label })}
 						disabled={Boolean(pending)} onClick={() => void makeDefault(model.id)}>
