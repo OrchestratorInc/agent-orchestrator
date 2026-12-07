@@ -9,6 +9,7 @@ import {
 	createBrowserViewHost,
 	isAllowedBrowserURL,
 	normalizeBrowserURL,
+	remoteBrowserSessionId,
 	remoteHostOfBrowserSession,
 	sanitizeBrowserTitle,
 	sanitizeBrowserURL,
@@ -6132,6 +6133,30 @@ describe("agent browser runtime", () => {
 	});
 });
 
+describe("lent raw agent-browser commands", () => {
+	it("runs the argv through the session's native runtime", async () => {
+		const runtime = {
+			runAction: vi.fn(async () => ({})),
+			runRaw: vi.fn(async () => ({ output: "ok", files: { "/tmp/x.png": "cG5n" } })),
+			reconcileTargets: vi.fn(),
+			closeSession: vi.fn(async () => undefined),
+			dispose: vi.fn(async () => undefined),
+		} as unknown as import("./agent-browser-runtime").AgentBrowserRuntime;
+		const { host } = setupHost(runtime);
+
+		const result = await host.execute("remote:h:s", "__raw-args", { argv: ["screenshot", "/tmp/x.png"] });
+
+		expect(runtime.runRaw).toHaveBeenCalledWith(
+			"remote:h:s",
+			["screenshot", "/tmp/x.png"],
+			expect.objectContaining({ listTargets: expect.any(Function) }),
+			undefined,
+		);
+		expect(result).toEqual({ output: "ok", files: { "/tmp/x.png": "cG5n" } });
+		await expect(host.execute("remote:h:s", "__raw-args", { argv: "screenshot" })).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+	});
+});
+
 describe("agent browser screenshot", () => {
 	it("captures through the native runtime", async () => {
 		const runtime = {
@@ -8343,6 +8368,7 @@ describe("remote session partitions", () => {
 		const remote = `remote:${encodeURIComponent("h_box/1")}:${encodeURIComponent("s:1")}`;
 		expect(remoteHostOfBrowserSession(remote)).toBe("h_box/1");
 		expect(remoteHostOfBrowserSession("s-1")).toBeUndefined();
+		expect(remoteHostOfBrowserSession(remoteBrowserSessionId("h:1", "s/2"))).toBe("h:1");
 		expect(remoteHostOfBrowserSession("remote:%E0%A4:s")).toBeUndefined();
 		expect(sessionBrowserPartition(profile, "h_box/1")).toMatch(new RegExp(`^${browserProfilePartition(profile)}-host-[0-9a-f]{32}$`));
 		expect(sessionBrowserPartition(profile, "h_box/1")).not.toBe(sessionBrowserPartition(profile, "h_box_1"));

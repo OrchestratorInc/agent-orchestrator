@@ -315,8 +315,9 @@ import {
 import { buildLinuxAppMenuTemplate, buildMacAppMenuTemplate, buildWindowsAppMenuTemplate, coerceAppMenuAvailability, type AppMenuCommands } from "./main/menu";
 import { ancestorRepositorySetupWarning, resolveCheckedOutBranch, scanImportFolder } from "./main/import-folder-scan";
 import { parseOpenFolderPathArg } from "./main/open-folder-arg";
-import { registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
-import { sealSavedPasswords, setPasswordCipher } from "./main/remotes-store";
+import { computerName, registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
+import { startLentLinks } from "./main/lent-links";
+import { sealSavedPasswords, setPasswordCipher, type RemoteEntry } from "./main/remotes-store";
 import { createLocalHostIdentity } from "./main/remote-request";
 import { RemoteRegistry } from "./main/remote-registry";
 import { startRemoteProxy } from "./main/remote-proxy";
@@ -4265,6 +4266,9 @@ setPasswordCipher(() => protectedStorageAvailable() ? {
 void app.whenReady().then(() => sealSavedPasswords(remotesFilePath())).catch((error: unknown) => {
 	console.warn("[remotes] could not encrypt saved host passwords", error);
 });
+const remotesLocalIdentity = createLocalHostIdentity(() => daemonStatus.state === "ready" && daemonStatus.port
+	? { port: daemonStatus.port, pid: daemonStatus.pid, generation: daemonAttachmentGeneration }
+	: null);
 const remotesIpc = registerRemotesIpc(ipcMain, {
 	file: remotesFilePath(),
 	registry: remoteRegistry,
@@ -4280,14 +4284,56 @@ const remotesIpc = registerRemotesIpc(ipcMain, {
 			...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
 		}, { hostTokens: true, signal });
 	},
-	localIdentity: createLocalHostIdentity(() => daemonStatus.state === "ready" && daemonStatus.port
-		? { port: daemonStatus.port, pid: daemonStatus.pid, generation: daemonAttachmentGeneration }
-		: null),
-	localDaemonBase: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
+	localIdentity: remotesLocalIdentity,
+	onLendChange: () => void refreshLentLinks(),
 });
-// The daemon's copy of the "Run computer use on" credential follows the saved
-// host, including changes made while the daemon was down.
-onDaemonReady = () => void remotesIpc.syncComputerUseTarget();
+const lendStates = new Map<string, "connected" | "unreachable">();
+let lentLinks: ReturnType<typeof startLentLinks> | undefined;
+let lendHosts: RemoteEntry[] = [];
+let lendIdentity = { hostId: "", name: "" };
+const lentComputerUse = async (route: "tools" | "call", hostId: string, body: unknown, signal: AbortSignal): Promise<unknown> => {
+	if (daemonStatus.state !== "ready" || !daemonStatus.port) {
+		throw Object.assign(new Error("Orchestrator is not running on this Mac."), { code: "COMPUTER_USE_UNAVAILABLE" });
+	}
+	const base = `http://127.0.0.1:${daemonStatus.port}/api/v1/computer-use/lent`;
+	const response = route === "tools"
+		? await fetch(`${base}/tools`, { redirect: "error", signal })
+		: await fetch(`${base}/call?hostId=${encodeURIComponent(hostId)}`, {
+			method: "POST", redirect: "error", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+		});
+	const payload = await response.json().catch(() => ({})) as { code?: string; message?: string; tools?: unknown };
+	if (!response.ok) {
+		throw Object.assign(new Error(payload.message || `Computer use failed (${response.status}).`), { code: payload.code || "COMPUTER_USE_FAILED" });
+	}
+	return route === "tools" ? payload.tools : payload;
+};
+const refreshLentLinks = async (): Promise<void> => {
+	const hostId = await remotesLocalIdentity().catch(() => null);
+	if (!hostId) return;
+	lendIdentity = { hostId, name: await computerName() };
+	lendHosts = await remotesIpc.lendHosts();
+	if (lentLinks) {
+		lentLinks.update();
+		return;
+	}
+	lentLinks = startLentLinks({
+		hosts: () => lendHosts,
+		connection: (entry) => ({ url: entry.url, headers: { authorization: `Bearer ${entry.password}`, ...(entry.hostId ? { "x-ao-expected-host-id": entry.hostId } : {}) } }),
+		identity: () => lendIdentity,
+		execute: (sessionId, action, args, signal) => {
+			if (!browserViewHost) {
+				throw Object.assign(new Error("Browser target owner is unavailable"), { code: "BROWSER_TARGET_UNAVAILABLE" });
+			}
+			return browserViewHost.execute(sessionId, action, args, signal);
+		},
+		computerUse: lentComputerUse,
+		moved: (movedHostId, to) => void remotesIpc.lendMoved(movedHostId, to).catch((error: unknown) => {
+			console.warn("[lend] could not save the move", error);
+		}),
+		state: (stateHostId, state) => lendStates.set(stateHostId, state),
+	});
+};
+onDaemonReady = () => void refreshLentLinks();
 if (daemonStatus.state === "ready") onDaemonReady();
 
 ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: string; defaultPath?: string }) => {
@@ -4947,8 +4993,8 @@ function notifyRenderersOfCloudSession(
 	// file names the owner), so one who signed in since the last run never sees them.
 	if (!account || (notifiedCloudUserId !== undefined && account.user.id !== notifiedCloudUserId)) {
 		void sessionShareUrls.clear().catch(() => undefined);
-		// The computer-use target's credential belongs to the account's hosts too.
-		void remotesIpc.reconcileComputerUseTarget();
+		// Lent links use the account's saved hosts too.
+		void refreshLentLinks();
 	}
 	notifiedCloudUserId = account?.user.id;
 	// The Cloud artifact previews on disk belong to one account: another one signing in, or this one

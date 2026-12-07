@@ -1,0 +1,145 @@
+// @vitest-environment node
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { WebSocketServer, type WebSocket } from "ws";
+import { startLentLinks } from "./lent-links";
+import type { RemoteEntry } from "./remotes-store";
+
+type Peer = { ws: WebSocket; query: URLSearchParams; lines: Array<Record<string, unknown>> };
+
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+async function daemon(): Promise<{ url: string; peers: Peer[]; stop: () => Promise<void> }> {
+	const server = createServer();
+	const wss = new WebSocketServer({ server, path: "/api/v1/lend" });
+	const peers: Peer[] = [];
+	wss.on("connection", (ws, request) => {
+		const peer: Peer = { ws, query: new URL(request.url ?? "", "http://x").searchParams, lines: [] };
+		peers.push(peer);
+		let buffer = "";
+		ws.on("message", (data) => {
+			buffer += data.toString();
+			for (let newline = buffer.indexOf("\n"); newline >= 0; newline = buffer.indexOf("\n")) {
+				const line = JSON.parse(buffer.slice(0, newline)) as Record<string, unknown>;
+				buffer = buffer.slice(newline + 1);
+				peer.lines.push(line);
+				if (line.type === "hello") ws.send(`${JSON.stringify({ type: "hello-ok" })}\n`);
+			}
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const stop = () => new Promise<void>((resolve) => {
+		for (const client of wss.clients) client.terminate();
+		wss.close();
+		server.close(() => resolve());
+	});
+	cleanups.push(stop);
+	return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, peers, stop };
+}
+
+function host(url: string, lend: RemoteEntry["lend"]): RemoteEntry {
+	return { label: "box", url, password: "aod_x", hostId: "h1", lend };
+}
+
+function links(hosts: () => RemoteEntry[], overrides: Partial<Parameters<typeof startLentLinks>[0]> = {}) {
+	const deps = {
+		hosts,
+		connection: (entry: RemoteEntry) => ({ url: entry.url, headers: { authorization: `Bearer ${entry.password}` } }),
+		identity: () => ({ hostId: "mac-1", name: "MacBook Pro" }),
+		execute: vi.fn(async () => ({ ok: true })),
+		computerUse: vi.fn(async () => []),
+		moved: vi.fn(),
+		state: vi.fn(),
+		...overrides,
+	};
+	const handle = startLentLinks(deps);
+	cleanups.push(() => handle.stop());
+	return { handle, deps };
+}
+
+function send(peer: Peer, message: unknown) {
+	peer.ws.send(`${JSON.stringify(message)}\n`);
+}
+
+function result(peer: Peer, requestId: string) {
+	return peer.lines.find((line) => line.type === "result" && line.requestId === requestId);
+}
+
+describe("lent links", () => {
+	it("takeover=1 only on first connect after turn-on", async () => {
+		const { url, peers } = await daemon();
+		let hosts: RemoteEntry[] = [host(url, { browser: true })];
+		const { handle } = links(() => hosts);
+		await vi.waitFor(() => expect(peers).toHaveLength(1));
+		expect(peers[0].query.get("takeover")).toBe("0");
+		expect(peers[0].query.get("macHostId")).toBe("mac-1");
+		expect(peers[0].query.get("macName")).toBe("MacBook Pro");
+
+		hosts = [];
+		handle.update();
+		hosts = [host(url, { screen: true })];
+		handle.update();
+		await vi.waitFor(() => expect(peers).toHaveLength(2));
+		expect(peers[1].query.get("takeover")).toBe("1");
+		await vi.waitFor(() => expect(peers[1].lines[0]).toMatchObject({ type: "hello", rows: ["screen"] }));
+
+		peers[1].ws.close(1000);
+		await vi.waitFor(() => expect(peers).toHaveLength(3));
+		expect(peers[2].query.get("takeover")).toBe("0");
+	});
+
+	it("routes browser commands to remote:<host>:<session>", async () => {
+		const { url, peers } = await daemon();
+		const { deps } = links(() => [host(url, { browser: true, screen: true })]);
+		await vi.waitFor(() => expect(peers[0]?.lines[0]).toMatchObject({ type: "hello", rows: ["browser", "screen"] }));
+		send(peers[0], { type: "command", requestId: "r1", sessionId: "s/1", action: "snapshot", args: { i: true } });
+		await vi.waitFor(() => expect(result(peers[0], "r1")).toMatchObject({ ok: true, result: { ok: true } }));
+		expect(deps.execute).toHaveBeenCalledWith("remote:h1:s%2F1", "snapshot", { i: true }, expect.any(AbortSignal));
+
+		send(peers[0], { type: "command", requestId: "r2", sessionId: "s1", action: "__computer-use-call", args: { tool: "click" } });
+		await vi.waitFor(() => expect(result(peers[0], "r2")).toMatchObject({ ok: true }));
+		expect(deps.computerUse).toHaveBeenCalledWith("call", "h1", { tool: "click" }, expect.any(AbortSignal));
+	});
+
+	it("row off fails in-flight steps with LEND_STOPPED", async () => {
+		const { url, peers } = await daemon();
+		let hosts = [host(url, { browser: true, screen: true })];
+		const execute = vi.fn((_session: string, _action: string, _args: Record<string, unknown>, signal: AbortSignal) =>
+			new Promise<unknown>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))));
+		const { handle } = links(() => hosts, { execute });
+		await vi.waitFor(() => expect(peers[0]?.lines[0]).toMatchObject({ type: "hello" }));
+		send(peers[0], { type: "command", requestId: "r1", sessionId: "s1", action: "click", args: {} });
+		await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+
+		hosts = [host(url, { screen: true })];
+		handle.update();
+		const stopped = { code: "LEND_STOPPED", message: "MacBook Pro stopped sharing its browser with this computer." };
+		await vi.waitFor(() => expect(result(peers[0], "r1")).toMatchObject({ ok: false, error: stopped }));
+		await vi.waitFor(() => expect(peers[0].lines).toContainEqual({ type: "rows", rows: ["screen"] }));
+		send(peers[0], { type: "command", requestId: "r2", sessionId: "s1", action: "click", args: {} });
+		await vi.waitFor(() => expect(result(peers[0], "r2")).toMatchObject({ ok: false, error: stopped }));
+	});
+
+	it("moved close turns rows off and stops redialing", async () => {
+		const { url, peers } = await daemon();
+		const { deps } = links(() => [host(url, { browser: true })]);
+		await vi.waitFor(() => expect(peers).toHaveLength(1));
+		peers[0].ws.close(4001, "moved:Studio Mac");
+		await vi.waitFor(() => expect(deps.moved).toHaveBeenCalledWith("h1", { name: "Studio Mac", at: expect.any(String) }));
+		await new Promise((resolve) => setTimeout(resolve, 600));
+		expect(peers).toHaveLength(1);
+	});
+
+	it("state reports connected and unreachable", async () => {
+		const { url, stop } = await daemon();
+		const { deps } = links(() => [host(url, { browser: true })]);
+		await vi.waitFor(() => expect(deps.state).toHaveBeenLastCalledWith("h1", "connected"));
+		await stop();
+		await vi.waitFor(() => expect(deps.state).toHaveBeenLastCalledWith("h1", "unreachable"), { timeout: 5_000 });
+	});
+});

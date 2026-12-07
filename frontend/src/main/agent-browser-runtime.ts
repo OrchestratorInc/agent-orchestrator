@@ -380,6 +380,34 @@ export class AgentBrowserRuntime {
 		}
 	}
 
+	async runRaw(
+		sessionId: string,
+		argv: string[],
+		provider: AgentBrowserTargetProvider,
+		signal?: AbortSignal,
+	): Promise<{ output: string; files?: Record<string, string> }> {
+		const runtime = await this.ensureSession(sessionId, provider);
+		const directory = await mkdtemp(path.join(runtime.runtimeDir, "lend-"));
+		try {
+			const { argv: args, captures } = lentRawArgs(argv, directory);
+			const result = await this.run(sessionId, args, provider, signal);
+			let output = result.stdout;
+			const files: Record<string, string> = {};
+			for (const [original, privatePath] of captures) {
+				output = output.replaceAll(privatePath, original);
+				const data = await readFile(privatePath).catch(() => undefined);
+				if (!data) continue;
+				if (data.length > MAX_SCREENSHOT_BYTES) {
+					throw runtimeError("AGENT_BROWSER_OUTPUT_TOO_LARGE", "Browser screenshot exceeded Orchestrator's size limit");
+				}
+				files[original] = data.toString("base64");
+			}
+			return { output, ...(Object.keys(files).length ? { files } : {}) };
+		} finally {
+			await removePath(directory, this.log, "lent command directory");
+		}
+	}
+
 	async closeSession(sessionId: string): Promise<void> {
 		const existing = this.closing.get(sessionId);
 		if (existing) return existing;
@@ -978,6 +1006,35 @@ function validContentBoundary(value: unknown): Record<string, string> | undefine
 		return undefined;
 	}
 	return { nonce: value.nonce, origin: value.origin };
+}
+
+const LENT_PATH_FLAGS = ["-b", "--baseline", "-o", "--output", "--screenshot-dir"];
+const IMAGE_PATH = /\.(png|jpe?g|webp)$/i;
+
+export function lentRawArgs(argv: string[], dir: string): { argv: string[]; captures: Map<string, string> } {
+	for (const arg of argv) {
+		const lower = typeof arg === "string" ? arg.toLowerCase() : "";
+		if (LENT_PATH_FLAGS.some((flag) => lower === flag || lower.startsWith(`${flag}=`))) {
+			throw runtimeError("AGENT_BROWSER_COMMAND_BLOCKED", `agent-browser flag cannot run on a lending Mac: ${arg}`);
+		}
+	}
+	const captures = new Map<string, string>();
+	let args = argv;
+	if (typeof argv[0] === "string" && argv[0].toLowerCase() === "screenshot") {
+		args = argv.map((arg, index) => {
+			if (index === 0 || arg.startsWith("-") || !(/[/\\]/.test(arg) || arg.startsWith("~") || IMAGE_PATH.test(arg))) return arg;
+			const target = path.join(dir, path.basename(arg.replaceAll("\\", "/")) || "screenshot.png");
+			captures.set(arg, target);
+			return target;
+		});
+		if (captures.size === 0) {
+			const target = path.join(dir, "screenshot.png");
+			captures.set("screenshot.png", target);
+			args = [...argv, target];
+		}
+	}
+	validateAgentBrowserArguments(args);
+	return { argv: args, captures };
 }
 
 export function validateAgentBrowserArguments(args: string[]): void {

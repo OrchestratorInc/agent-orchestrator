@@ -180,6 +180,14 @@ export function createAgentCommandExecutor(ctx: AgentCommandContext) {
       "Browser profile switching is in progress",
     );
   }
+  if (action === "__raw-args") {
+    const argv = args.argv;
+    if (!Array.isArray(argv) || !argv.every((arg) => typeof arg === "string"))
+      throw browserError("INVALID_ARGUMENT", "argv must be a list of strings");
+    if (!options.agentBrowserRuntime)
+      throw browserError("BROWSER_AUTOMATION_UNAVAILABLE", "Browser automation runtime is unavailable");
+    return options.agentBrowserRuntime.runRaw(sessionId, argv, agentBrowserTargets(session), signal);
+  }
   if (!session.tabs.size && action === "tabs") return agentTabsResult(session);
   // While the shown document holds a filled secret, a selector that tests
   // a value would leak it one match at a time; refuse it up front.

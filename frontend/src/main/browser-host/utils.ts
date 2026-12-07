@@ -172,6 +172,10 @@ export function temporaryBrowserPartition(): string {
   return `${TEMPORARY_BROWSER_PARTITION_PREFIX}${randomUUID()}`;
 }
 
+export function remoteBrowserSessionId(hostId: string, sessionId: string): string {
+  return `remote:${encodeURIComponent(hostId)}:${encodeURIComponent(sessionId)}`;
+}
+
 export function remoteHostOfBrowserSession(sessionId: string): string | undefined {
   const ref = sessionId.startsWith("remote:") ? sessionId.slice("remote:".length) : "";
   const separator = ref.indexOf(":");
