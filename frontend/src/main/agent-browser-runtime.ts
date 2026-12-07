@@ -762,13 +762,20 @@ export function nativeArgumentsForAction(action: string, args: Record<string, un
 	switch (action) {
 		case "open":
 			return ["open", httpURL(stringValue(args.url, "url is required"))];
-		case "snapshot":
+		case "snapshot": {
+			if (optionalStringValue(args.selector) || optionalStringValue(args.ref)) {
+				throw runtimeError(
+					"BROWSER_SNAPSHOT_SCOPE_UNSUPPORTED",
+					"Scoped snapshots (selector/ref) require the optional browser automation engine",
+				);
+			}
 			return [
 				"snapshot",
 				...(args.interactive === true ? ["--interactive"] : []),
 				"--compact",
 				...(args.delta === true ? ["--delta", ...(args.full === true ? ["--full"] : [])] : []),
 			];
+		}
 		case "click":
 			return ["click", ref(), ...(args.human === true ? ["--human"] : [])];
 		case "dblclick":
