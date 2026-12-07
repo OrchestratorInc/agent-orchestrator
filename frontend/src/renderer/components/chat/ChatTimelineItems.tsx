@@ -2520,11 +2520,15 @@ function GenericActivityRow({
 	const Icon = activityIcon[activity.activityKind] ?? SquareTerminal;
 	const files = fileChangeFiles(activity);
 	const { label, path, pathTitle, icon: stepIconName, command: commandTitle } = splitSummary(activity);
-	// A command too long for its row, or on several lines, is cut there: the row then
-	// opens onto its `$` line, which shows the whole of it.
-	const commandTitled = Boolean(commandTitle) && !commandIsCut(commandTitle);
+	// A row titled with its command shows it once, there. A command too long for the
+	// row, or on several lines, is cut while closed and wraps whole while open.
+	const commandTitled = Boolean(commandTitle);
+	const commandCut = commandIsCut(commandTitle);
+	// The open row's wrapped command keeps its mark and chevron on the first line.
+	const commandWrapped = open && commandCut && activity.activityKind === "command";
 	// Folded calls can differ: the row opens when any of them has something to show.
-	const hasBody = [activity, ...repeats].some((each) => genericActivityHasBody(each, commandTitled));
+	// A cut command opens too, so its whole line can be read.
+	const hasBody = commandCut || [activity, ...repeats].some((each) => genericActivityHasBody(each, commandTitled));
 	// A command that is not a file step reads as itself, with the terminal mark.
 	const StepMark = stepIcon[commandTitle ? "run" : stepIconName ?? "run"];
 	// Commands and file edits share the explore-style summary line: a small mark for
@@ -2563,7 +2567,7 @@ function GenericActivityRow({
 		>
 			{/* A row titled with its command is its button, then the chevron and the rest
 			    of the line, which toggle it too. */}
-			<div className={commandTitle ? "group/cmdrow flex min-w-0 items-center" : "contents"}>
+			<div className={commandTitle ? cn("group/cmdrow flex min-w-0", commandWrapped ? "items-start" : "items-center") : "contents"}>
 			<Pressable
 				onClick={() => toggle(!open)}
 				disabled={!hasBody}
@@ -2578,12 +2582,13 @@ function GenericActivityRow({
 							: "flex min-h-[35px] w-full min-w-0 select-none items-center gap-[9px] px-[11px] py-2 text-left text-xs",
 					"activity-row-toggle",
 					commandTitle && "w-auto min-w-0 flex-initial",
+					commandWrapped && "items-start pt-1.5",
 					hasBody && !compactSummary && "hover:text-foreground",
 					!hasBody && "cursor-default",
 				)}
 			>
 				{compactSummary ? (
-					<StepMark aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
+					<StepMark aria-hidden="true" className={cn("activity-row-icon size-3.5 shrink-0 text-muted-foreground/70", commandWrapped && "mt-px")} />
 				) : (
 					<Icon
 						aria-hidden="true"
@@ -2617,7 +2622,10 @@ function GenericActivityRow({
 					<span
 						data-command-title=""
 						title={commandTitle}
-						className="activity-row-label min-w-0 truncate font-mono text-xs text-muted-foreground"
+						className={cn(
+							"activity-row-label min-w-0 font-mono text-xs text-muted-foreground",
+							open && commandCut ? "whitespace-pre-wrap break-all" : "truncate",
+						)}
 					>
 						{commandTitle}
 					</span>
@@ -2694,7 +2702,7 @@ function GenericActivityRow({
 						aria-hidden="true"
 						onClick={() => toggle(!open)}
 						disabled={!hasBody}
-						className={cn("flex min-h-7 flex-1 items-center self-stretch pl-2", !hasBody && "cursor-default")}
+						className={cn("flex min-h-7 flex-1 self-stretch pl-2", commandWrapped ? "items-start pt-2" : "items-center", !hasBody && "cursor-default")}
 					>
 						{hasBody ? (
 							<ChevronRight

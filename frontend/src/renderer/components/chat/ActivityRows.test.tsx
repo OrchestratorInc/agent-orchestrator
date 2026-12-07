@@ -136,6 +136,20 @@ describe("step rows and their threads", () => {
 		expect(container.querySelector(".activity-row-toggle")).toHaveAttribute("data-step-open");
 	});
 
+	it("shows a long command once: cut on the closed row, whole on the open one", () => {
+		const command = "cd /tmp/some/very/long/path/to/a/demo-app && git status -sb && ls -a && cat package.json src/cart.js";
+		const { container } = render(
+			<ActivityRow activity={activity({ summary: "cd", detail: { command, output: "## main", exitCode: 0 } })} />,
+		);
+		const title = container.querySelector("[data-command-title]");
+		expect(title).toHaveTextContent(command);
+		expect(title).toHaveClass("truncate");
+		fireEvent.click(container.querySelector(".activity-row-toggle")!);
+		expect(title).not.toHaveClass("truncate");
+		expect(container.querySelector("[data-command-line]")).toBeNull();
+		expect(container.querySelector("[data-command-shell]")).not.toBeNull();
+	});
+
 	it("marks a run with the kind of step it holds most of", () => {
 		const { container, unmount } = render(
 			<ActivityRun
