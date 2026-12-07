@@ -2791,12 +2791,14 @@ export const ChatComposer = memo(function ChatComposer({
 			if (artifactOwnerKey.current !== owner) return;
 			const files = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
 			const failed = results.findIndex((result) => result.status === "rejected");
+			// The composer's current attach, not this render's: its hook may have been replaced meanwhile.
+			// It clears the read error as it starts, so a failure in this batch is set after it.
+			const attached = files.length > 0 ? attachFilesRef.current(files) : undefined;
 			if (failed >= 0) {
 				const reason = (results[failed] as PromiseRejectedResult).reason;
 				setArtifactReadError(t("artifactPicker.readFailed", { name: rows[failed]?.name ?? "", error: reason instanceof Error ? reason.message : String(reason) }));
 			}
-			// The composer's current attach, not this render's: its hook may have been replaced meanwhile.
-			if (files.length > 0) await attachFilesRef.current(files);
+			await attached;
 		});
 		pendingArtifactReads.current.add(landed);
 		void landed.finally(() => pendingArtifactReads.current.delete(landed));

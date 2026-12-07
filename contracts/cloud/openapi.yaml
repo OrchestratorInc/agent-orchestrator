@@ -11308,11 +11308,13 @@ components:
       additionalProperties: false
       description: >-
         Issue intake: while enabled, every open GitHub issue of the project's
-        repository (or repo) that assignee matches gets one worker session,
-        started as the organization owner or admin who last saved the rule.
-        Only issues opened by the repository's owners, members and
-        collaborators are taken; an issue anyone else opens is skipped. The
-        sessions intake starts get none of the project's environment
+        repository (or repo) that assignee matches, and that carries label
+        when one is set, gets one worker session, started as the organization
+        owner or admin who last saved the rule. Issues the repository's
+        owners, members and collaborators open are taken. An issue an AO
+        agent opened is taken only when the rule has a label and the issue
+        carries it. An issue anyone else opens is skipped. The sessions
+        intake starts get none of the project's environment
         variables. An enabled rule needs an assignee. A patch merges into the
         stored rule. Setting it requires an organization owner or admin.
       properties:
@@ -11329,6 +11331,11 @@ components:
           type: string
           maxLength: 200
           description: A GitHub login, "*" for any assigned issue, or "none" for unassigned issues.
+        label:
+          type: string
+          maxLength: 200
+          pattern: '^[^,]*$'
+          description: A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too.
     ProjectEnvironment:
       type: object
       additionalProperties: false
