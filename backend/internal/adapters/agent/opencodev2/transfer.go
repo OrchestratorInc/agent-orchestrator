@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
@@ -177,7 +178,7 @@ func (p *Plugin) run(ctx context.Context, dir string, env map[string]string, arg
 	for key, value := range env {
 		cmd.Env = append(cmd.Env, key+"="+value)
 	}
-	cmd.Env = append(cmd.Env, "XDG_DATA_HOME="+home)
+	cmd.Env = append(cmd.Env, opencode.V2StoreEnv(home)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

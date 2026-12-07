@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -23,14 +24,8 @@ import (
 // transport lifecycle.
 func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	return nativeacp.New(plugin, nativeacp.Config{
-		Harness: domain.HarnessOpenCodeV2,
-		Configure: func(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
-			binary, err := plugin.ResolveBinary(ctx)
-			if err != nil {
-				return nil, nil, fmt.Errorf("opencode-v2 ACP: resolve binary: %w", err)
-			}
-			return configureWithBinary(ctx, cfg, binary)
-		},
+		Harness:              domain.HarnessOpenCodeV2,
+		Configure:            configure,
 		SessionMode:          sessionMode,
 		SessionOptions:       sessionOptions,
 		PermissionPolicy:     permissionPolicy,
@@ -44,17 +39,21 @@ func New(plugin nativeacp.Plugin, log *slog.Logger) ports.ChatDriver {
 	}, log)
 }
 
-func configureWithBinary(ctx context.Context, cfg acpdriver.LaunchConfig, binary string) ([]string, map[string]string, error) {
-	content, err := opencodev2.PrepareACPConfigContent(
-		cfg.Env["OPENCODE_CONFIG_CONTENT"], cfg.SystemPrompt, cfg.Permissions)
+func configure(ctx context.Context, cfg acpdriver.LaunchConfig) ([]string, map[string]string, error) {
+	config, ok := cfg.Env["OPENCODE_CONFIG_CONTENT"]
+	if !ok {
+		config = os.Getenv("OPENCODE_CONFIG_CONTENT")
+	}
+	content, err := opencodev2.PrepareACPConfigContent(config, cfg.SystemPrompt, cfg.Permissions)
 	if err != nil {
 		return nil, nil, err
 	}
-	dataHome, err := opencodev2.LaunchDataHome(ctx, binary)
+	dataHome, err := opencodev2.LaunchDataHome(ctx, cfg.ResolvedBinary, cfg.WorkspacePath, cfg.Env)
 	if err != nil {
 		return nil, nil, fmt.Errorf("opencode-v2 ACP: prepare data home: %w", err)
 	}
-	env := map[string]string{"OPENCODE_CONFIG_CONTENT": content, "XDG_DATA_HOME": dataHome}
+	env := map[string]string{"OPENCODE_CONFIG_CONTENT": content}
+	opencodev2.SetDataHome(env, dataHome)
 	return []string{"acp"}, env, nil
 }
 
@@ -62,7 +61,7 @@ func configureWithBinary(ctx context.Context, cfg acpdriver.LaunchConfig, binary
 // discovery sees the providers the launched ACP session will accept. The probe
 // session is deleted afterwards so it never shows in OpenCode's history.
 func DiscoverConfigOptions(ctx context.Context, request ports.AgentModelDiscoveryRequest, log *slog.Logger) ([]ports.ChatConfigOption, error) {
-	args, overrides, err := configureWithBinary(ctx, acpdriver.LaunchConfig{Env: request.Env}, request.Binary)
+	args, overrides, err := configure(ctx, acpdriver.LaunchConfig{Env: request.Env, WorkspacePath: request.WorkingDir, ResolvedBinary: request.Binary})
 	if err != nil {
 		return nil, err
 	}

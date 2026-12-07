@@ -50,19 +50,20 @@ func TestSyncV2CredentialsImportsAndSelectsActiveAccounts(t *testing.T) {
 printf '%s|%s|%s|%s|%s\n' "$XDG_DATA_HOME" "$1" "$2" "$3" "$4" >> "$AUTH_TEST_CALLS"
 case "$2" in
 export)
-  if [ "$XDG_DATA_HOME" = "` + isolated + `" ]; then printf '[]'; exit; fi
+  if [ "$XDG_DATA_HOME" = "` + isolated + `" ]; then printf '%s' "${AUTH_TEST_DESTINATION_JSON:-[]}"; exit; fi
   [ "$XDG_DATA_HOME" != "` + parent + `" ] || exit 91
   printf '%s' '[{"id":"old","integrationID":"openai","active":false,"value":"secret"},{"id":"current","integrationID":"openai","active":true,"value":"secret"},{"id":"other","integrationID":"anthropic","active":true,"value":"secret"}]'
   ;;
 import)
   cat >/dev/null
   ;;
+switch) [ "$3" != "$AUTH_TEST_FAIL_SWITCH" ] ;;
 esac
 `
 	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+	if err := SyncV2Credentials(context.Background(), binary, isolated, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	calls, err := os.ReadFile(logPath)
@@ -81,6 +82,28 @@ esac
 		isolated + "|auth|switch|anthropic|other\n"
 	if got := strings.Join(lines[1:], "\n") + "\n"; got != want {
 		t.Fatalf("auth calls after source export = %q, want %q", got, want)
+	}
+	// The old source account happens to be named AO. Try the switch, and
+	// exercise a provider-specific failure before the unrelated active account.
+	t.Setenv("AUTH_TEST_DESTINATION_JSON", `[{"id":"old","integrationID":"openai","active":true,"label":"AO","value":"secret"}]`)
+	t.Setenv("AUTH_TEST_FAIL_SWITCH", "openai")
+	if err := os.Truncate(logPath, 0); err != nil {
+		t.Fatal(err)
+	}
+	statePath := filepath.Join(isolated, ".opencode-auth-sync.json")
+	if err := os.WriteFile(statePath, []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncV2Credentials(t.Context(), binary, isolated, "", nil); err == nil {
+		t.Fatal("expected the unavailable account switch to report an error")
+	}
+	calls, err = os.ReadFile(logPath)
+	if err != nil || !strings.Contains(string(calls), "|switch|anthropic|other") {
+		t.Fatalf("one unavailable account blocked the next provider: %v, %s", err, calls)
+	}
+	state, err := readV2SyncState(t.Context(), statePath)
+	if err != nil || state.Accounts["other"].DestinationID != "other" {
+		t.Fatalf("successful provider's baseline not saved: %v", err)
 	}
 }
 
@@ -169,7 +192,7 @@ esac
 			if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			err = SyncV2Credentials(context.Background(), binary, isolated)
+			err = SyncV2Credentials(context.Background(), binary, isolated, "", nil)
 			if tc.failImport != (err != nil) {
 				t.Fatalf("sync error = %v, want import failure %t", err, tc.failImport)
 			}
@@ -204,7 +227,7 @@ esac
 				// The first run keeps the isolated value; a later source change
 				// must still reach it when it has not refreshed independently.
 				t.Setenv("AUTH_TEST_SOURCE_VALUE", "remote")
-				if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+				if err := SyncV2Credentials(context.Background(), binary, isolated, "", nil); err != nil {
 					t.Fatal(err)
 				}
 				calls, err := os.ReadFile(logPath)
@@ -275,7 +298,7 @@ exit 92
 	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := SyncV2Credentials(context.Background(), binary, isolated); err == nil {
+	if err := SyncV2Credentials(context.Background(), binary, isolated, "", nil); err == nil {
 		t.Fatal("expected source export failure")
 	}
 	content, err := os.ReadFile(authFile)
@@ -351,7 +374,7 @@ esac
 		t.Fatal(err)
 	}
 	for range 2 {
-		if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+		if err := SyncV2Credentials(context.Background(), binary, isolated, "", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -428,7 +451,7 @@ esac
 	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+	if err := SyncV2Credentials(context.Background(), binary, isolated, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	calls, err := os.ReadFile(logPath)
@@ -444,7 +467,7 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("AUTH_TEST_SOURCE_VALUE", "r2")
-	if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+	if err := SyncV2Credentials(context.Background(), binary, isolated, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	payload, err := os.ReadFile(logPath + ".payload")
@@ -527,14 +550,14 @@ esac
 	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+	if err := SyncV2Credentials(context.Background(), binary, isolated, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(logPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("refreshed active replacement was changed: %v", err)
 	}
 	t.Setenv("AUTH_TEST_SELECTED", "other")
-	if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+	if err := SyncV2Credentials(context.Background(), binary, isolated, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	calls, err := os.ReadFile(logPath)
@@ -553,7 +576,7 @@ esac
 	if err := os.WriteFile(filepath.Join(isolated, ".opencode-auth-sync.json"), legacyState, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+	if err := SyncV2Credentials(context.Background(), binary, isolated, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	calls, err = os.ReadFile(logPath)
@@ -562,6 +585,95 @@ esac
 	}
 	if got := string(calls); got != "switch|"+replacementID+"\nswitch|"+replacementID+"\n" {
 		t.Fatalf("legacy state selection = %q, want refreshed replacement %s", got, replacementID)
+	}
+}
+
+func TestV2CredentialTargetUsesAssociatedRecord(t *testing.T) {
+	source := v2Credential{ID: "a", IntegrationID: "lab", Value: json.RawMessage(`{"type":"key","key":"remote"}`)}
+	local := source
+	local.ID, local.Value = "replacement", json.RawMessage(`{"type":"key","key":"local"}`)
+	before := v2SyncFingerprint{
+		Source: v2ValueFingerprint(source.Value), Destination: v2ValueFingerprint(source.Value), DestinationID: local.ID,
+	}
+	for _, includeOriginal := range []bool{false, true} {
+		dest := map[string]v2Credential{local.ID: local}
+		if includeOriginal {
+			dest[source.ID] = source
+		}
+		got := v2CredentialTarget(source, before, dest, time.Now())
+		if got.ID != local.ID || !bytes.Equal(got.Value, local.Value) {
+			t.Fatalf("original present=%t: lost the associated local refresh", includeOriginal)
+		}
+	}
+
+	// A source-only rotation back to a previously imported value can find
+	// that the old replacement ID now holds a different local value.
+	old := local
+	old.ID = v2ReplacementID(source.ID, v2ValueFingerprint(source.Value))
+	before.Source, before.Destination = v2ValueFingerprint(local.Value), v2ValueFingerprint(local.Value)
+	dest := map[string]v2Credential{local.ID: local, old.ID: old, source.ID: {ID: source.ID, IntegrationID: "other"}}
+	got := v2CredentialTarget(source, before, dest, time.Now())
+	if _, occupied := dest[got.ID]; occupied || !bytes.Equal(got.Value, source.Value) {
+		t.Fatal("source rotation selected an occupied ID with the wrong provider or value")
+	}
+}
+
+func TestV2CredentialTargetFirstOAuthSync(t *testing.T) {
+	now := time.Unix(2_000_000_000, 0)
+	record := func(expiry int64, account string) v2Credential {
+		return v2Credential{ID: "a", IntegrationID: "openai", Value: json.RawMessage(fmt.Sprintf(
+			`{"type":"oauth","methodID":"chatgpt-browser","access":"dummy","expires":%d,"metadata":{"accountID":%q}}`, expiry, account))}
+	}
+	source := record(now.Add(time.Hour).UnixMilli(), "same")
+	for _, tc := range []struct {
+		local      v2Credential
+		wantSource bool
+	}{
+		{record(now.Add(-time.Hour).UnixMilli(), "same"), true},
+		{record(now.Add(time.Minute).UnixMilli(), "same"), false},
+		{record(0, "same"), false}, // OpenCode uses zero for an unspecified lifetime.
+		{record(now.Add(-time.Hour).UnixMilli(), "another"), false},
+	} {
+		got := v2CredentialTarget(source, v2SyncFingerprint{}, map[string]v2Credential{"a": tc.local}, now)
+		if bytes.Equal(got.Value, source.Value) != tc.wantSource {
+			t.Errorf("wrong first-sync choice for %s", tc.local.Value)
+		}
+	}
+	local := record(now.Add(-time.Minute).UnixMilli(), "same")
+	before := v2SyncFingerprint{Source: v2ValueFingerprint(source.Value), Destination: v2ValueFingerprint(source.Value), DestinationID: local.ID}
+	if got := v2CredentialTarget(source, before, map[string]v2Credential{local.ID: local}, now); !bytes.Equal(got.Value, local.Value) {
+		t.Fatal("expiry heuristic discarded an independently changed refresh credential")
+	}
+}
+
+func TestPrepareV2DataHomeSnapshotsExternalDatabaseWithoutLegacyDirectory(t *testing.T) {
+	parent := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", parent)
+	source := filepath.Join(t.TempDir(), "custom.db")
+	t.Setenv("OPENCODE_DB", source)
+	db, err := sql.Open("sqlite", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL; CREATE TABLE session (id TEXT); INSERT INTO session VALUES ('existing')`); err != nil {
+		t.Fatal(err)
+	}
+	home, err := PrepareV2DataHome(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyDB, err := sql.Open("sqlite", ReadOnlyDSN(filepath.Join(home, "opencode", "opencode.db"), 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copyDB.Close()
+	var id string
+	if err := copyDB.QueryRow(`SELECT id FROM session`).Scan(&id); err != nil || id != "existing" {
+		t.Fatalf("external store's session not migrated: id=%q err=%v", id, err)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "opencode")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("migration created a default source store: %v", err)
 	}
 }
 

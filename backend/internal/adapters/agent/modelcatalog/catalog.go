@@ -411,7 +411,7 @@ func (d Discoverer) discover(ctx context.Context, request ports.AgentModelDiscov
 		for key, value := range request.Env {
 			env[key] = value
 		}
-		env["XDG_DATA_HOME"] = dataHome
+		opencodev2.SetDataHome(env, dataHome)
 	}
 	return discoverCommandCatalog(ctx, request.AgentID, request.Binary, request.WorkingDir, env, request.CredentialType == "")
 }

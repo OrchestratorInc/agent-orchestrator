@@ -20,9 +20,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // TestLiveOpenCodeV2ACPSteering proves AO's Steer against the real `opencode
@@ -58,8 +60,8 @@ func TestLiveOpenCodeV2ACPSteering(t *testing.T) {
 		}
 		binary = resolved
 	}
-	model := newScriptedModel(t)
-	isolateOpenCodeV2(t, binary, model.url)
+	model := newScriptedModel(t, "")
+	isolateOpenCodeV2(t, binary, model.url, "lab")
 
 	conversation, err := New(opencodev2.New(), nil).Start(ctx, ports.ChatStartConfig{
 		SessionID: "live-opencode-v2-steer", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
@@ -148,6 +150,187 @@ func TestLiveOpenCodeV2ACPSteering(t *testing.T) {
 	})
 }
 
+// Exercise the real import, account switch and first ACP prompt, with no
+// configured or environment API key that could mask a stale isolated store.
+func TestLiveOpenCodeV2ACPAuthSync(t *testing.T) {
+	if os.Getenv("AO_LIVE_OPENCODE_V2") != "1" || runtime.GOOS == "windows" {
+		t.Skip("requires the opt-in POSIX OpenCode fixture")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	binary := os.Getenv("AO_LIVE_OPENCODE_V2_BIN")
+	if binary == "" {
+		var err error
+		if binary, err = opencodev2.New().ResolveBinary(ctx); err != nil {
+			t.Skipf("no OpenCode 2 installed: %v", err)
+		}
+	}
+	for _, source := range []string{"legacy file only", "custom database", "refreshed replacement", "source completes legacy migration", "new native sign-in"} {
+		t.Run(source, func(t *testing.T) {
+			const key = "disposable-synced-key"
+			model := newScriptedModel(t, key)
+			isolateOpenCodeV2(t, binary, model.url, "")
+			parent := os.Getenv("XDG_DATA_HOME")
+			home, err := opencodev2.DataHome(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			auth := func(data, database, input string, args ...string) []byte {
+				t.Helper()
+				cmd := aoprocess.CommandContext(ctx, binary, append(append([]string{"auth"}, args...), "--standalone")...)
+				aoprocess.ConfigureTreeCancellation(cmd)
+				cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+data, "OPENCODE_DB="+database)
+				cmd.Stdin = strings.NewReader(input)
+				out, err := cmd.Output()
+				if err != nil {
+					t.Fatalf("fixture auth %s: %v", args[0], err)
+				}
+				return out
+			}
+			seed := func(data, database, id, value string) {
+				auth(data, database, fmt.Sprintf(`[{"id":%q,"label":"Personal","integrationID":"lab","active":true,"value":{"type":"key","key":%q}}]`, id, value), "import")
+			}
+			selected := func() (id, value string) {
+				t.Helper()
+				var records []struct {
+					ID, IntegrationID string
+					Active            bool
+					Value             struct{ Key string }
+				}
+				if err := json.Unmarshal(auth(home, "opencode.db", "", "export"), &records); err != nil {
+					t.Fatal(err)
+				}
+				for _, record := range records {
+					if record.IntegrationID == "lab" && record.Active {
+						return record.ID, record.Value.Key
+					}
+				}
+				return "", ""
+			}
+			seed(home, "opencode.db", "stale", "disposable-stale-key")
+			sourceStore := filepath.Join(parent, "opencode")
+			if err := os.MkdirAll(sourceStore, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			original := filepath.Join(sourceStore, "auth.json")
+			switch source {
+			case "legacy file only":
+				if err := os.WriteFile(original, []byte(`{"lab":{"type":"api","key":"`+key+`"}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "custom database":
+				original = filepath.Join(t.TempDir(), "external.db")
+				seed(parent, original, "source", key)
+				t.Setenv("OPENCODE_DB", original)
+			case "refreshed replacement":
+				// Emulate a token rotating under the same ID through native
+				// commands; the sync itself must never revoke a credential.
+				original = filepath.Join(sourceStore, "opencode.db")
+				seed(parent, original, "stale", "disposable-stale-key")
+				if _, err := opencodev2.LaunchDataHome(ctx, binary, "", nil); err != nil {
+					t.Fatal(err)
+				}
+				auth(parent, original, "", "logout", "lab", "stale")
+				seed(parent, original, "stale", "source-rotation")
+				if _, err := opencodev2.LaunchDataHome(ctx, binary, "", nil); err != nil {
+					t.Fatal(err)
+				}
+				id, value := selected()
+				if id == "" || id == "stale" || value != "source-rotation" {
+					t.Fatal("source rotation did not select a replacement")
+				}
+				auth(home, "opencode.db", "", "logout", "lab", "stale")
+				auth(home, "opencode.db", "", "logout", "lab", id)
+				seed(home, "opencode.db", id, key)
+			case "source completes legacy migration":
+				if err := os.WriteFile(original, []byte(`{"lab":{"type":"api","key":"source-before-migration"}}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := opencodev2.LaunchDataHome(ctx, binary, "", nil); err != nil {
+					t.Fatal(err)
+				}
+				id, value := selected()
+				if value != "source-before-migration" {
+					t.Fatal("legacy account was not selected")
+				}
+				auth(home, "opencode.db", "", "logout", "lab", id)
+				seed(home, "opencode.db", id, key)
+				auth(home, "opencode.db", "", "switch", "lab", id)
+				// A normal user launch now migrates the source to its own
+				// native ID. The local rotation is still the usable value.
+				auth(parent, "opencode.db", "", "export")
+				original = filepath.Join(sourceStore, "opencode.db")
+			case "new native sign-in":
+				original = filepath.Join(sourceStore, "opencode.db")
+				seed(parent, original, "source", "unusable-source-key")
+				if err := opencode.PrepareV2NativeLogin(ctx, binary, home); err != nil {
+					t.Fatal(err)
+				}
+				// A native sign-in creates and selects a new isolated ID; its
+				// label is chosen by OpenCode, not AO's API key form.
+				seed(home, "opencode.db", "native-local", key)
+				auth(home, "opencode.db", "", "switch", "lab", "native-local")
+			}
+			before, err := os.ReadFile(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			workspace := t.TempDir()
+			env := liveEnv()
+			configFile := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "opencode", "opencode.json")
+			switch source {
+			case "custom database":
+				// Only this workspace defines the provider when AO switches.
+				if err := os.Rename(configFile, filepath.Join(workspace, "opencode.json")); err != nil {
+					t.Fatal(err)
+				}
+			case "new native sign-in":
+				// A session overlay need not repeat the daemon's inline provider.
+				config, err := os.ReadFile(configFile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(configFile); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("OPENCODE_CONFIG_CONTENT", string(config))
+				delete(env, "OPENCODE_CONFIG_CONTENT")
+			}
+			conversation, err := New(opencodev2.New(), nil).Start(ctx, ports.ChatStartConfig{
+				SessionID: "live-auth", WorkspacePath: workspace, DataDir: t.TempDir(), Env: env, Model: "lab/m",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conversation.(ports.ChatProviderTerminator).Terminate() }()
+			sendLiveTurn(ctx, t, conversation, "Say hello.")
+			for {
+				event := nextLiveEvent(ctx, t, conversation)
+				if event.Kind == ports.ChatEventTurnCompleted {
+					if event.TurnState != domain.TurnStateCompleted || model.count() == 0 {
+						t.Fatalf("no authorized model turn: %s (%v)", event.TurnState, event.Err)
+					}
+					break
+				}
+			}
+			// A prompt can also succeed by opening the external source database
+			// directly. Verify the selected key in the actual isolated store.
+			if _, value := selected(); value != key {
+				t.Fatal("prompt succeeded without selecting the synced key in the isolated store")
+			}
+			after, err := os.ReadFile(original)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("source changed during isolated chat: %v", err)
+			}
+			if path := filepath.Join(sourceStore, "opencode.db"); path != original {
+				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("unexpected default source database: %v", err)
+				}
+			}
+		})
+	}
+}
+
 type scriptedRequest struct {
 	lastUser           string
 	toolBeforeLastUser bool
@@ -181,10 +364,14 @@ func (m *scriptedModel) request(index int) scriptedRequest {
 // check first." gets one six-second shell command; guidance marked STEER-ME
 // gets a reply that proves the model saw it. Requests without tools are AO's
 // and OpenCode's helper calls (titles) and are not counted.
-func newScriptedModel(t *testing.T) *scriptedModel {
+func newScriptedModel(t *testing.T, requiredKey string) *scriptedModel {
 	t.Helper()
 	model := &scriptedModel{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requiredKey != "" && r.Header.Get("Authorization") != "Bearer "+requiredKey {
+			http.Error(w, "wrong disposable credential", http.StatusUnauthorized)
+			return
+		}
 		var body struct {
 			Tools    []json.RawMessage `json:"tools"`
 			Messages []struct {
@@ -252,7 +439,7 @@ func newScriptedModel(t *testing.T) *scriptedModel {
 
 // isolateOpenCodeV2 gives OpenCode a temporary HOME and XDG directories holding
 // only the scripted provider, and puts the chosen binary first on PATH.
-func isolateOpenCodeV2(t *testing.T, binary, modelURL string) {
+func isolateOpenCodeV2(t *testing.T, binary, modelURL, apiKey string) {
 	t.Helper()
 	root := t.TempDir()
 	bin := filepath.Join(root, "bin")
@@ -265,12 +452,16 @@ func isolateOpenCodeV2(t *testing.T, binary, modelURL string) {
 	if err := os.Symlink(binary, filepath.Join(bin, "opencode")); err != nil {
 		t.Fatal(err)
 	}
+	providerSettings := map[string]string{"baseURL": modelURL + "/v1"}
+	if apiKey != "" {
+		providerSettings["apiKey"] = apiKey
+	}
 	settings, _ := json.Marshal(map[string]any{
 		"update": "disable",
 		"model":  "lab/m",
 		"providers": map[string]any{"lab": map[string]any{
 			"name": "Lab", "package": "aisdk:@ai-sdk/openai-compatible",
-			"settings": map[string]string{"apiKey": "lab", "baseURL": modelURL + "/v1"},
+			"settings": providerSettings,
 			"models": map[string]any{"m": map[string]any{
 				"name": "Lab", "capabilities": map[string]any{"tools": true, "input": []string{"text", "image"}, "output": []string{"text"}},
 				"cost": map[string]int{"input": 0, "output": 0}, "limit": map[string]int{"context": 100000, "output": 10000},
@@ -290,6 +481,12 @@ func isolateOpenCodeV2(t *testing.T, binary, modelURL string) {
 	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
+	t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", "")
+	t.Setenv("OPENCODE_DB", "opencode.db")
+	t.Setenv("OPENCODE_DATA_DIR", "")
+	t.Setenv("OPENCODE_CONFIG", "")
+	t.Setenv("OPENCODE_CONFIG_DIR", "")
+	t.Setenv("OPENCODE_DISABLE_MODELS_FETCH", "1")
 	t.Setenv("OPENCODE_DISABLE_AUTOUPDATE", "true")
 	t.Setenv("OPENCODE_MODELS_PATH", models)
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "")
