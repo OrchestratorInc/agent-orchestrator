@@ -330,7 +330,6 @@ func (r *reading) load(ctx context.Context) error {
 			if byWorker, err = r.svc.store.TaskAssignmentsByWorkers(ctx, r.workerList); err != nil {
 				return err
 			}
-			slices.SortStableFunc(byWorker, func(a, b domain.TaskAssignment) int { return a.AssignedAt.Compare(b.AssignedAt) })
 		}
 		r.windows(byWorker)
 		ownedBy := map[string]bool{}
@@ -355,6 +354,18 @@ func (r *reading) load(ctx context.Context) error {
 }
 
 func (r *reading) windows(assignments []domain.TaskAssignment) {
+	slices.SortStableFunc(assignments, func(a, b domain.TaskAssignment) int {
+		if c := a.AssignedAt.Compare(b.AssignedAt); c != 0 {
+			return c
+		}
+		if r.own[a.ParentTurnID] != r.own[b.ParentTurnID] {
+			if r.own[a.ParentTurnID] {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.ParentTurnID, b.ParentTurnID)
+	})
 	for _, w := range r.workers {
 		w.from, w.lastOwn, w.release, w.spans, w.current = time.Time{}, time.Time{}, time.Time{}, nil, false
 		open := false
@@ -363,7 +374,7 @@ func (r *reading) windows(assignments []domain.TaskAssignment) {
 				continue
 			}
 			if !r.own[a.ParentTurnID] {
-				if open && a.AssignedAt.After(w.spans[len(w.spans)-1].from) {
+				if open && !a.AssignedAt.Before(w.spans[len(w.spans)-1].from) {
 					w.spans[len(w.spans)-1].to, open = a.AssignedAt, false
 				}
 				continue

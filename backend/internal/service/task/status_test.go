@@ -635,3 +635,18 @@ func TestOrchestratorAndWorkerBothAsk(t *testing.T) {
 		t.Fatalf("status = %+v", st)
 	}
 }
+
+func TestForeignAssignmentAtTheSameTimeReleasesTheWorker(t *testing.T) {
+	f := orchestrator()
+	f.turn("orch", "T", domain.TurnStateCompleted, 0, personMessage())
+	f.turn("orch", "U", domain.TurnStateRunning, 0, personMessage())
+	f.assign("U", "w1", 1)
+	f.assign("T", "w1", 1)
+	f.turn("w1", "W1", domain.TurnStateRunning, 1)
+	f.report("r1", "w1", 2, domain.ReportPending, "")
+	st := read(t, f, nil, "orch", "T")
+	want(t, st, StateDone, "1 worker(s) finished")
+	if slices.Contains(st.Watch, "w1") {
+		t.Fatalf("watch = %v", st.Watch)
+	}
+}
