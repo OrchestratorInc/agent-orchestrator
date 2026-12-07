@@ -136,12 +136,13 @@ func TestSend_JSONCarriesTheDeliveryState(t *testing.T) {
 			t.Setenv("AO_SESSION_ID", "")
 			clearCallerEnv(t)
 			cfg := setConfigEnv(t)
-			srv, _ := sendServer(t, http.StatusOK, `{"ok":true,"sessionId":"demo-1","message":"hi"`+tc.response+`}`)
+			srv, _ := sendServer(t, http.StatusOK, `{"ok":true,"sessionId":"demo-1","url":"https://orchestrator.inc/open/session/p/demo-1","message":"hi"`+tc.response+`}`)
 			writeRunFileFor(t, cfg, srv)
 
 			out, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }}, "send", "demo-1", "hi", "--json")
 			var got map[string]any
-			if err != nil || json.Unmarshal([]byte(out), &got) != nil || got["deliveryState"] != tc.want || got["sessionId"] != "demo-1" {
+			if err != nil || json.Unmarshal([]byte(out), &got) != nil || got["deliveryState"] != tc.want || got["sessionId"] != "demo-1" ||
+				got["url"] != "https://orchestrator.inc/open/session/p/demo-1" {
 				t.Fatalf("send --json = %q (%v), want one object with deliveryState %v", out, err, tc.want)
 			}
 		})

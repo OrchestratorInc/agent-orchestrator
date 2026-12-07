@@ -1358,6 +1358,21 @@ func TestSessionsAPI_URLOpensTheSessionOnThisMachine(t *testing.T) {
 	}
 }
 
+func TestSessionsAPI_SendReceiptCarriesTheLinkAndTheDeliveryState(t *testing.T) {
+	svc := newFakeSessionService()
+	svc.deliveryState = ports.MessageDeliveryDispatched
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Sessions: svc, HostID: "h_1"}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+
+	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"go","senderSessionId":"ao-2"}`)
+	var got controllers.SendSessionMessageResponse
+	mustJSON(t, body, &got)
+	if status != http.StatusOK || got.URL != "https://orchestrator.inc/open/session/ao/ao-1?host=h_1" || got.Delivery != "dispatched" {
+		t.Fatalf("send = %d %s, want both the session link and delivery dispatched", status, body)
+	}
+}
+
 func TestSessionsAPI_ListSpawnGetAndActions(t *testing.T) {
 	svc := newFakeSessionService()
 	s := svc.sessions["ao-1"]
