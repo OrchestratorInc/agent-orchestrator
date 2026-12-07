@@ -1667,7 +1667,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	// model the harness cannot honor should not leave a seed row behind.
 	// A model taken from Settings is a default, not one the request named.
 	explicitModel := cfg.AgentConfig.Model != "" && !cfg.ModelFromSettings
-	agentConfig := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config), cfg.AgentConfig)
+	agentConfig := applySpawnAgentConfig(cfg.Harness, effectiveAgentConfig(cfg.Harness, cfg.Kind, project.Config), cfg.AgentConfig)
 	if err := validateSpawnModel(cfg.Harness, agentConfig.Model); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: %w: %s", ErrUnsupportedModel, err.Error())
 	}
@@ -2575,7 +2575,7 @@ func startedByUser(ctx context.Context, cfg ports.SpawnConfig) bool {
 func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	base := effectiveAgentConfig(cfg.Harness, cfg.Kind, project)
 	requested := cfg.AgentConfig
-	resolved := applySpawnAgentConfig(base, requested)
+	resolved := applySpawnAgentConfig(cfg.Harness, base, requested)
 	modelChangedWithoutExplicitEffort := requested.Model != "" && requested.Model != base.Model &&
 		!cfg.EffortOverride && requested.Effort == ""
 	// Role or project settings may carry a stale Pi, Prime Agent, OMP, Open
@@ -3023,27 +3023,28 @@ func (m *Manager) withRepoEnv(ctx context.Context, project domain.ProjectRecord)
 // default worker reviewer, then the worker-harness inheritance. It mirrors the
 // review engine's projectReviewerSelection for the project path, so a saved
 // reviewer override can be validated against the harness that will actually
-// consume it. A bot worker whose bot carries its own reviewer selection is out
-// of scope here; those resolve inside the review engine.
-func (m *Manager) ResolveSessionReviewer(ctx context.Context, id domain.SessionID) (domain.ReviewerHarness, error) {
+// consume it. found is false when the session does not exist. A bot worker
+// whose bot carries its own reviewer selection is out of scope here; those
+// resolve inside the review engine.
+func (m *Manager) ResolveSessionReviewer(ctx context.Context, id domain.SessionID) (domain.ReviewerHarness, bool, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return "", errors.Errorf("resolve session reviewer: %w", err)
+		return "", false, errors.Errorf("resolve session reviewer: %w", err)
 	}
 	if !ok {
-		return "", errors.Errorf("resolve session reviewer: session %q not found", id)
+		return "", false, nil
 	}
 	project, err := m.loadProject(ctx, rec.ProjectID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if len(project.Config.Reviewers) > 0 {
-		return project.Config.Reviewers[0].Harness, nil
+		return project.Config.Reviewers[0].Harness, true, nil
 	}
 	if harness, _ := project.Config.DefaultWorkerReviewer(); harness != "" {
-		return harness, nil
+		return harness, true, nil
 	}
-	return project.Config.ResolveReviewerHarness(rec.Harness), nil
+	return project.Config.ResolveReviewerHarness(rec.Harness), true, nil
 }
 
 type defaultBranchRefreshTarget struct {
@@ -3734,14 +3735,14 @@ func EffectiveSpawnAgentConfig(cfg ports.SpawnConfig, project domain.ProjectConf
 	if cfg.AgentConfigResolved {
 		return cfg.AgentConfig
 	}
-	resolved := applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, project), cfg.AgentConfig)
+	resolved := applySpawnAgentConfig(cfg.Harness, effectiveAgentConfig(cfg.Harness, cfg.Kind, project), cfg.AgentConfig)
 	if cfg.EffortOverride {
 		resolved.Effort = cfg.AgentConfig.Effort
 	}
 	return resolved
 }
 
-func applySpawnAgentConfig(base, override ports.AgentConfig) ports.AgentConfig {
+func applySpawnAgentConfig(harness domain.AgentHarness, base, override ports.AgentConfig) ports.AgentConfig {
 	if override.Model != "" {
 		base.Model = override.Model
 	}
@@ -3758,11 +3759,15 @@ func applySpawnAgentConfig(base, override ports.AgentConfig) ports.AgentConfig {
 		base.TerminateOnPRMerge = override.TerminateOnPRMerge
 	}
 	// The Auto fallback is a defaulted permission, not an explicit choice.
-	// Harnesses that consume Mode (Amp, ZCode) must still see the configured
-	// mode when no permission was set at any level, so the fill only applies
-	// when no mode is configured either; an explicitly set permission (project
-	// or spawn) stays nonempty and keeps precedence over the mode.
-	if base.Permissions == "" && base.Mode == "" {
+	// Harnesses that consume Mode (Amp, ZCode) treat a configured Mode as the
+	// explicit starting-mode choice, so the fill stays off while a Mode is
+	// set. Every other harness ignores Mode — and for those an empty
+	// permission must still fall back to Auto: Codex maps an empty permission
+	// to its no-approvals flag, so losing the fallback would silently widen
+	// what it may run. An explicit permission (project, role, or spawn) stays
+	// nonempty and keeps precedence over the mode.
+	modeConsumed := harness == domain.HarnessAmp || harness == domain.HarnessZCode
+	if base.Permissions == "" && (!modeConsumed || base.Mode == "") {
 		base.Permissions = ports.PermissionModeAuto
 	}
 	return base
@@ -8134,7 +8139,7 @@ func seedRecordWithDefault(cfg ports.SpawnConfig, projectConfig domain.ProjectCo
 		// statement that can change it afterwards.
 		Mode: domain.NormalizeSessionMode(cfg.RequestedMode),
 		Metadata: domain.SessionMetadata{
-			Permissions: applySpawnAgentConfig(effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), cfg.AgentConfig).Permissions,
+			Permissions: applySpawnAgentConfig(cfg.Harness, effectiveAgentConfig(cfg.Harness, cfg.Kind, projectConfig), cfg.AgentConfig).Permissions,
 			RoleAgent:   roleOverride(cfg.Kind, projectConfig).Harness,
 		},
 		RequestedOutput:    cfg.RequestedOutput,
