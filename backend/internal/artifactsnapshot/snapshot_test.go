@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -244,5 +245,112 @@ func TestUploadSendsPartsToPresignedURLsOnly(t *testing.T) {
 	}
 	if received["1"] != content[:8] || received["2"] != content[8:16] || received["3"] != content[16:] {
 		t.Errorf("received = %v", received)
+	}
+}
+
+// Storage that fails a part, leaves out its ETag or redirects it fails that
+// part, without following the redirect or repeating the signed URL; a failed
+// part can be sent again.
+func TestUploadFailsPartsStorageRefuses(t *testing.T) {
+	root := t.TempDir()
+	artifacts := filepath.Join(root, "artifacts", "s1")
+	write(t, filepath.Join(artifacts, "data.txt"), "0123456789abcdefghij")
+
+	var mu sync.Mutex
+	healthy := false
+	redirected := false
+	storage := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path == "/elsewhere" {
+			redirected = true
+			w.Header().Set("ETag", `"elsewhere"`)
+			return
+		}
+		if healthy {
+			w.Header().Set("ETag", `"ok"`)
+			return
+		}
+		switch r.URL.Query().Get("part") {
+		case "1":
+			w.WriteHeader(http.StatusInternalServerError)
+		case "2": // accepted, but with no ETag to finish the upload with
+		case "3":
+			http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+		}
+	}))
+	defer storage.Close()
+
+	store := New(filepath.Join(root, "snapshots"))
+	store.Client = storage.Client()
+	view, err := store.Prepare(context.Background(), "s1", artifacts, "data.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PartHashes(context.Background(), "s1", view.ID, "", 8); err != nil {
+		t.Fatal(err)
+	}
+	part := func(number int, size int64) PresignedPart {
+		return PresignedPart{PartNumber: number, Method: "PUT", URL: storage.URL + "/object?X-Amz-Signature=secret&part=" + string(rune('0'+number)), Size: size}
+	}
+	settle := func(want int) []PartView {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			view, err := store.Get("s1", view.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settled := 0
+			for _, p := range view.Uploads[0].Parts {
+				if p.State == PartDone || p.State == PartFailed {
+					settled++
+				}
+			}
+			if settled == want {
+				return view.Uploads[0].Parts
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("parts not settled: %+v", view.Uploads)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if _, err := store.Upload("s1", view.ID, "", []PresignedPart{part(1, 8), part(2, 8), part(3, 4)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range settle(3) {
+		if p.State != PartFailed {
+			t.Errorf("part %d = %s, want failed", p.PartNumber, p.State)
+		}
+		if strings.Contains(p.Error, "secret") || strings.Contains(p.Error, storage.URL) {
+			t.Errorf("part %d error repeats the signed URL: %q", p.PartNumber, p.Error)
+		}
+	}
+	mu.Lock()
+	if redirected {
+		t.Error("followed storage's redirect")
+	}
+	healthy = true
+	mu.Unlock()
+
+	// The phone presigns a failed part again and sends it once more.
+	if _, err := store.Upload("s1", view.ID, "", []PresignedPart{part(1, 8)}); err != nil {
+		t.Fatalf("resending a failed part: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		view, err := store.Get("s1", view.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := view.Uploads[0].Parts[0]; p.State == PartDone && p.ETag != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("resent part not done: %+v", view.Uploads[0].Parts)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
