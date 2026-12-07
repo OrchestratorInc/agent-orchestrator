@@ -33,6 +33,8 @@ vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
 const deleteGitHubPAT = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
 const listUserAgentModels = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ models: [] })));
 const listCustomModelConnections = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ connections: [], harnessDefaults: [] })));
+// Whether the control-plane client counts as signed in, for hooks that wait for it.
+const cp = vi.hoisted(() => ({ ready: false }));
 // The offering's features, when a test sets them; otherwise the real offering's.
 const offering = vi.hoisted(() => ({ features: undefined as string[] | undefined }));
 vi.mock("../../hooks/useCloudOffering", async (importOriginal) => {
@@ -50,8 +52,8 @@ vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
 	return {
 		...actual,
 		useCloudCp: (...args: Parameters<typeof actual.useCloudCp>) => {
-			const cp = actual.useCloudCp(...args);
-			return { ...cp, client: { ...cp.client, deleteGitHubPAT, listUserAgentModels, listCustomModelConnections } };
+			const real = actual.useCloudCp(...args);
+			return { ...real, ready: real.ready || cp.ready, client: { ...real.client, deleteGitHubPAT, listUserAgentModels, listCustomModelConnections } };
 		},
 	};
 });
@@ -256,12 +258,14 @@ describe("Cloud harness tab", () => {
 		listCustomModelConnections.mockReset();
 		listCustomModelConnections.mockResolvedValue({ connections: [], harnessDefaults: [] });
 		offering.features = undefined;
+		cp.ready = false;
 		layout.wide = false;
 	});
 	afterEach(() => cleanup());
 
 	it("shows a harness with a saved base URL ready on its endpoint, not as not connected", async () => {
 		offering.features = ["custom-model-endpoints", "custom-model-sessions"];
+		cp.ready = true;
 		listCustomModelConnections.mockResolvedValue({ connections: [{
 			id: "c-1", orgId: "org-1", name: "claude-code", baseUrl: "https://api.moonshot.ai/anthropic", apiBase: "", protocol: "anthropic",
 			authStyle: "auto", hasApiKey: true, defaultModelId: "kimi-k3", listStatus: "unsupported", models: [],
