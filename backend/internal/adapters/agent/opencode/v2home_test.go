@@ -439,6 +439,106 @@ esac
 	}
 }
 
+func TestSyncV2CredentialsPreservesRefreshedReplacement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	parent := t.TempDir()
+	store := filepath.Join(parent, "opencode")
+	if err := os.Mkdir(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(store, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE credential (id TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO credential (id) VALUES ('source')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	isolated := filepath.Join(t.TempDir(), "opencode-v2-home")
+	if err := os.Mkdir(isolated, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sourceValue := json.RawMessage(`{"type":"oauth","refresh":"r1"}`)
+	digest := sha256.Sum256(sourceValue)
+	replacementID := uuid.NewSHA1(uuid.NameSpaceOID, append([]byte("ao-opencode-v2\x00source\x00"), digest[:]...)).String()
+	state, err := json.Marshal(map[string]v2SyncFingerprint{"source": {
+		Source: v2ValueFingerprint(sourceValue), Destination: v2ValueFingerprint(sourceValue), DestinationID: replacementID,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(isolated, ".opencode-auth-sync.json"), state, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", parent)
+	t.Setenv("AUTH_TEST_DESTINATION", isolated)
+	t.Setenv("AUTH_TEST_REPLACEMENT", replacementID)
+	t.Setenv("AUTH_TEST_SELECTED", "replacement")
+	logPath := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("AUTH_TEST_CALLS", logPath)
+	binary := filepath.Join(t.TempDir(), "opencode")
+	script := `#!/bin/sh
+case "$2" in
+export)
+  if [ "$XDG_DATA_HOME" = "$AUTH_TEST_DESTINATION" ]; then
+    if [ "$AUTH_TEST_SELECTED" = replacement ]; then a=true; b=false; else a=false; b=true; fi
+    printf '[{"id":"source","integrationID":"openai","label":"Personal","active":false,"value":{"type":"oauth","refresh":"r0"}},{"id":"%s","integrationID":"openai","label":"Personal","active":%s,"value":{"type":"oauth","refresh":"r2"}},{"id":"other","integrationID":"openai","label":"Personal","active":%s,"value":{"type":"key","key":"other"}}]' "$AUTH_TEST_REPLACEMENT" "$a" "$b"
+  else
+    printf '[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"r1"}}]'
+  fi
+  ;;
+import) printf 'import\n' >>"$AUTH_TEST_CALLS" ;;
+switch) printf 'switch|%s\n' "$4" >>"$AUTH_TEST_CALLS" ;;
+esac
+`
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(logPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refreshed active replacement was changed: %v", err)
+	}
+	t.Setenv("AUTH_TEST_SELECTED", "other")
+	if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+		t.Fatal(err)
+	}
+	calls, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(calls); got != "switch|"+replacementID+"\n" {
+		t.Fatalf("selection = %q, want refreshed replacement %s", got, replacementID)
+	}
+	// An earlier sync-state format had no destination ID. It must not
+	// reactivate the stale original after this change is installed.
+	legacyState, err := json.Marshal(map[string]string{"source": v2ValueFingerprint(sourceValue)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(isolated, ".opencode-auth-sync.json"), legacyState, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+		t.Fatal(err)
+	}
+	calls, err = os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(calls); got != "switch|"+replacementID+"\nswitch|"+replacementID+"\n" {
+		t.Fatalf("legacy state selection = %q, want refreshed replacement %s", got, replacementID)
+	}
+}
+
 func TestPrepareV2DataHomeSnapshotsLiveSQLiteDatabase(t *testing.T) {
 	parent := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", parent)

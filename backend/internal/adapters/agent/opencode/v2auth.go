@@ -26,8 +26,9 @@ type v2Credential struct {
 }
 
 type v2SyncFingerprint struct {
-	Source      string `json:"source"`
-	Destination string `json:"destination"`
+	Source        string `json:"source"`
+	Destination   string `json:"destination"`
+	DestinationID string `json:"destinationID,omitempty"`
 }
 
 var v2AuthSyncLock = make(chan struct{}, 1)
@@ -125,26 +126,35 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 		target := credential
 		fingerprint := v2ValueFingerprint(credential.Value)
 		if existing, ok := byID[credential.ID]; ok && !bytes.Equal(existing.Value, credential.Value) {
-			digest := sha256.Sum256(credential.Value)
-			replacementID := uuid.NewSHA1(uuid.NameSpaceOID, append([]byte("ao-opencode-v2\x00"+credential.ID+"\x00"), digest[:]...)).String()
-			if replacement, ok := byID[replacementID]; ok && bytes.Equal(replacement.Value, credential.Value) {
-				// A previous sync already imported this value. It may need
-				// selecting again after a source account switch.
-				target = replacement
+			before := previous[credential.ID]
+			local := existing
+			if associated, ok := byID[before.DestinationID]; ok && associated.IntegrationID == credential.IntegrationID {
+				local = associated
+			}
+			if bytes.Equal(local.Value, credential.Value) {
+				target = local
 			} else {
-				before := previous[credential.ID]
-				selected := active[credential.IntegrationID]
-				unchanged := before.Destination != "" &&
-					(before.Destination == v2ValueFingerprint(existing.Value) ||
-						before.Destination == v2ValueFingerprint(selected.Value))
-				if before.Source != "" && before.Source != fingerprint && unchanged {
+				digest := sha256.Sum256(credential.Value)
+				replacementID := uuid.NewSHA1(uuid.NameSpaceOID, append([]byte("ao-opencode-v2\x00"+credential.ID+"\x00"), digest[:]...)).String()
+				replacement, hasReplacement := byID[replacementID]
+				localChanged := before.DestinationID != "" && before.Destination != "" &&
+					before.Destination != v2ValueFingerprint(local.Value)
+				if !localChanged && hasReplacement && replacement.IntegrationID == credential.IntegrationID &&
+					(bytes.Equal(replacement.Value, credential.Value) ||
+						(before.DestinationID == "" && before.Source == fingerprint)) {
+					// A previous sync already imported this value. It may
+					// have refreshed locally or need selecting again after
+					// a source account switch.
+					target = replacement
+				} else if before.Source != "" && before.Source != fingerprint &&
+					before.Destination != "" && before.Destination == v2ValueFingerprint(local.Value) {
 					// Import skips existing IDs. Import a stable replacement
 					// first; never remove a working credential on failure.
 					target.ID = replacementID
 				} else {
 					// No baseline, unchanged source, or an independent local
 					// refresh: keep the isolated credential.
-					target = existing
+					target = local
 				}
 			}
 		}
@@ -159,25 +169,25 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 			byID[target.ID] = target
 		}
 		if !credential.Active {
-			next[credential.ID] = v2SyncFingerprint{Source: fingerprint, Destination: v2ValueFingerprint(target.Value)}
+			next[credential.ID] = v2SyncFingerprint{Source: fingerprint, Destination: v2ValueFingerprint(target.Value), DestinationID: target.ID}
 			continue
 		}
 		// AO sign-in creates a credential labelled AO in the isolated home.
 		// Keep importing newer source credentials, but never undo that
 		// explicit selection with a stale source selection.
 		if selected, ok := active[credential.IntegrationID]; ok && selected.Label == "AO" {
-			next[credential.ID] = v2SyncFingerprint{Source: fingerprint, Destination: v2ValueFingerprint(target.Value)}
+			next[credential.ID] = v2SyncFingerprint{Source: fingerprint, Destination: v2ValueFingerprint(target.Value), DestinationID: target.ID}
 			continue
 		}
 		if selected, ok := active[credential.IntegrationID]; ok && selected.ID == target.ID {
-			next[credential.ID] = v2SyncFingerprint{Source: fingerprint, Destination: v2ValueFingerprint(target.Value)}
+			next[credential.ID] = v2SyncFingerprint{Source: fingerprint, Destination: v2ValueFingerprint(target.Value), DestinationID: target.ID}
 			continue
 		}
 		if err := runV2Auth(ctx, binary, dataHome, nil, "switch", credential.IntegrationID, target.ID); err != nil {
 			return fmt.Errorf("select OpenCode %s account: %w", credential.IntegrationID, err)
 		}
 		active[credential.IntegrationID] = target
-		next[credential.ID] = v2SyncFingerprint{Source: fingerprint, Destination: v2ValueFingerprint(target.Value)}
+		next[credential.ID] = v2SyncFingerprint{Source: fingerprint, Destination: v2ValueFingerprint(target.Value), DestinationID: target.ID}
 	}
 	return writeV2SyncState(statePath, next)
 }
