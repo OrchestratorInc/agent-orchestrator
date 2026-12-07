@@ -640,6 +640,70 @@ func TestWorkspaceIntegrationDestroyDirtyWorktree(t *testing.T) {
 	}
 }
 
+func TestWorkspaceIntegrationDestroyWorktreeWithCheckedOutSubmodule(t *testing.T) {
+	git := requireGit(t)
+	tmp := t.TempDir()
+	repo := setupOriginClone(t, git, tmp)
+
+	sub := filepath.Join(tmp, "sub")
+	run(t, git, "init", sub)
+	runGit(t, git, sub, "config", "user.email", "ao@example.com")
+	runGit(t, git, sub, "config", "user.name", "Ao Agents")
+	if err := os.WriteFile(filepath.Join(sub, "SUB.md"), []byte("sub seed\n"), 0o644); err != nil {
+		t.Fatalf("write sub seed: %v", err)
+	}
+	runGit(t, git, sub, "add", "SUB.md")
+	runGit(t, git, sub, "commit", "-m", "sub seed")
+	// Commit the submodule on main so the session branch (created from
+	// origin/main) checks it out, then publish it for the worktree to resolve.
+	runGit(t, git, repo, "-c", "protocol.file.allow=always", "submodule", "add", sub, "sm")
+	runGit(t, git, repo, "add", ".")
+	runGit(t, git, repo, "commit", "-m", "add submodule")
+	runGit(t, git, repo, "push", "origin", "main")
+	runGit(t, git, repo, "fetch", "origin")
+
+	ws, err := New(Options{Binary: git, ManagedRoot: filepath.Join(tmp, "managed"), RepoResolver: StaticRepoResolver{"proj": repo}})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	info, err := ws.Create(ctx, ports.WorkspaceConfig{ProjectID: "proj", SessionID: "sess", Branch: "feature/submodule"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	runGit(t, git, info.Path, "-c", "protocol.file.allow=always", "submodule", "update", "--init")
+	if _, err := os.Stat(filepath.Join(info.Path, "sm", "SUB.md")); err != nil {
+		t.Fatalf("submodule not checked out: %v", err)
+	}
+
+	// Uncommitted submodule work must keep blocking teardown. deinit uses -f,
+	// so Destroy has to refuse before it clears the submodule working tree.
+	dirty := filepath.Join(info.Path, "sm", "wip.txt")
+	if err := os.WriteFile(dirty, []byte("uncommitted\n"), 0o600); err != nil {
+		t.Fatalf("write submodule wip: %v", err)
+	}
+	err = ws.Destroy(ctx, info)
+	if !errors.Is(err, ports.ErrWorkspaceDirty) {
+		t.Fatalf("destroy dirty submodule error = %v, want ports.ErrWorkspaceDirty", err)
+	}
+	if _, statErr := os.Stat(dirty); statErr != nil {
+		t.Fatalf("dirty submodule work was not preserved: %v", statErr)
+	}
+
+	// A clean checked-out submodule used to make `git worktree remove` refuse
+	// because the index still carried gitlinks. Destroy must now deinitialize
+	// it and reclaim the worktree without --force.
+	if err := os.Remove(dirty); err != nil {
+		t.Fatalf("remove submodule wip: %v", err)
+	}
+	if err := ws.Destroy(ctx, info); err != nil {
+		t.Fatalf("destroy with checked-out submodule: %v", err)
+	}
+	if _, err := os.Stat(info.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("path after destroy stat err = %v, want not exist", err)
+	}
+}
+
 func TestWorkspaceIntegrationDestroyDeletesOnlyThatSessionsFileSnapshots(t *testing.T) {
 	git := requireGit(t)
 	tmp := t.TempDir()

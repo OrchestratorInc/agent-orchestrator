@@ -843,6 +843,36 @@ func (w *Workspace) DeletePreparedBranch(ctx context.Context, info ports.Workspa
 	return nil
 }
 
+// deinitSubmodules clears checked-out submodule working trees before destroy
+// renames or removes the worktree. A checked-out submodule records core.worktree
+// relative to the gitdir; after the discard rename that path no longer resolves,
+// so `git status` fails and discardWorktree falls back to `git worktree remove`,
+// which refuses a worktree whose index still carries gitlinks. Deinitializing
+// first removes the submodule working trees (leaving the gitlinks in the index),
+// so the clean-status fast path works.
+//
+// A clean status is required first: -f discards submodule-local changes and
+// destroy must keep refusing a dirty worktree rather than deleting agent work.
+func (w *Workspace) deinitSubmodules(ctx context.Context, path string) error {
+	if _, err := os.Stat(filepath.Join(path, ".gitmodules")); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("gitworktree: inspect submodules in %q: %w", path, err)
+	}
+	dirty, err := w.isDirty(ctx, path)
+	if err != nil {
+		return err
+	}
+	if dirty {
+		return fmt.Errorf("gitworktree: refusing to remove %q: %w (worktree has uncommitted changes)", path, ports.ErrWorkspaceDirty)
+	}
+	if _, err := w.run(ctx, w.binary, submoduleDeinitArgs(path)...); err != nil {
+		return fmt.Errorf("gitworktree: deinit submodules in %q: %w", path, err)
+	}
+	return nil
+}
+
 func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (ports.WorkspaceReclaim, error) {
 	if info.Path == "" {
 		return ports.WorkspaceReclaimAlreadyAbsent, fmt.Errorf("%w: empty path", ErrUnsafePath)
@@ -890,6 +920,9 @@ func (w *Workspace) destroy(ctx context.Context, info ports.WorkspaceInfo) (port
 				return reclaim, fmt.Errorf("gitworktree: preserve unregistered partial worktree %q: %w", path, ports.ErrWorkspaceDirty)
 			}
 		}
+	}
+	if err := w.deinitSubmodules(ctx, path); err != nil {
+		return reclaim, err
 	}
 	// Move the directory aside rather than waiting out `git worktree remove`'s
 	// walk of an ignored-file mountain; falls through to the git-driven path
