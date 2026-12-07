@@ -233,7 +233,7 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 		}
 		let disposed = false;
 		// Only frames that reach the screen are encoded; one that arrives while
-		// another decodes replaces the one waiting (Review focus 4).
+		// another decodes replaces the one waiting.
 		const queue = new FrameQueue<BrowserFrame & { arrived: number }>((frame) => {
 			if (disposed) return;
 			try {
