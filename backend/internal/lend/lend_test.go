@@ -1,0 +1,222 @@
+package lend
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
+)
+
+type mac struct {
+	ws   *websocket.Conn
+	conn net.Conn
+	enc  *json.Encoder
+	dec  *json.Decoder
+}
+
+func dialMac(t *testing.T, server *httptest.Server, hostID, name, takeover string) *mac {
+	t.Helper()
+	q := url.Values{"macHostId": {hostID}, "macName": {name}, "takeover": {takeover}}
+	u := "ws" + strings.TrimPrefix(server.URL, "http") + "/?" + q.Encode()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := websocket.NetConn(context.Background(), ws, websocket.MessageBinary)
+	t.Cleanup(func() { _ = conn.Close() })
+	return &mac{ws: ws, conn: conn, enc: json.NewEncoder(conn), dec: json.NewDecoder(conn)}
+}
+
+func (m *mac) hello(t *testing.T, rows ...string) {
+	t.Helper()
+	if err := m.enc.Encode(map[string]any{"type": "hello", "version": browserruntime.ProtocolVersion, "rows": rows}); err != nil {
+		t.Fatal(err)
+	}
+	var reply map[string]any
+	if err := m.dec.Decode(&reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply["type"] != "hello-ok" {
+		t.Fatalf("hello reply = %v", reply)
+	}
+}
+
+func (m *mac) closeStatus(t *testing.T) (websocket.StatusCode, string) {
+	t.Helper()
+	_ = m.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var msg map[string]any
+	for {
+		err := m.dec.Decode(&msg)
+		if err == nil {
+			continue
+		}
+		var ce websocket.CloseError
+		if errors.As(err, &ce) {
+			return ce.Code, ce.Reason
+		}
+		return websocket.CloseStatus(err), ""
+	}
+}
+
+func (m *mac) closeStatusAsync(t *testing.T) func() (websocket.StatusCode, string) {
+	type result struct {
+		code   websocket.StatusCode
+		reason string
+	}
+	ch := make(chan result, 1)
+	go func() {
+		code, reason := m.closeStatus(t)
+		ch <- result{code, reason}
+	}()
+	return func() (websocket.StatusCode, string) {
+		r := <-ch
+		return r.code, r.reason
+	}
+}
+
+func waitServing(t *testing.T, l *Lender, kind, wantMac string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got, on := l.Serving(kind)
+		if on && got == wantMac {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Serving(%q) = %q,%v; want %q,true", kind, got, on, wantMac)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestRecordPersistsAcrossNew(t *testing.T) {
+	dir := t.TempDir()
+	l := New(dir, nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
+	pro.hello(t, KindBrowser)
+	waitServing(t, l, KindBrowser, "MacBook Pro")
+
+	again := New(dir, nil)
+	if mac, on := again.Serving(KindBrowser); !on || mac != "MacBook Pro" {
+		t.Fatalf("Serving(browser) after New = %q,%v", mac, on)
+	}
+	if _, on := again.Serving(KindScreen); on {
+		t.Fatal("Serving(screen) is on")
+	}
+}
+
+func TestStaleMacRefusedWithoutTakeover(t *testing.T) {
+	dir := t.TempDir()
+	l := New(dir, nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
+	pro.hello(t, KindBrowser)
+	waitServing(t, l, KindBrowser, "MacBook Pro")
+	_ = pro.conn.Close()
+
+	air := dialMac(t, server, "h-air", "MacBook Air", "0")
+	code, reason := air.closeStatus(t)
+	if code != CloseMoved || reason != "moved:MacBook Pro" {
+		t.Fatalf("close = %d %q, want 4001 moved:MacBook Pro", code, reason)
+	}
+	if mac, on := l.Serving(KindBrowser); !on || mac != "MacBook Pro" {
+		t.Fatalf("record changed: %q,%v", mac, on)
+	}
+}
+
+func TestTakeoverClosesOldMac(t *testing.T) {
+	l := New(t.TempDir(), nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
+	pro.hello(t, KindBrowser)
+	waitServing(t, l, KindBrowser, "MacBook Pro")
+	proClosed := pro.closeStatusAsync(t)
+
+	air := dialMac(t, server, "h-air", "MacBook Air", "1")
+	air.hello(t, KindScreen)
+	code, reason := proClosed()
+	if code != CloseMoved || reason != "moved:MacBook Air" {
+		t.Fatalf("pro close = %d %q, want 4001 moved:MacBook Air", code, reason)
+	}
+	waitServing(t, l, KindScreen, "MacBook Air")
+	if _, on := l.Serving(KindBrowser); on {
+		t.Fatal("browser row still on after Air took over with screen only")
+	}
+}
+
+func TestSameMacReconnectReplaces(t *testing.T) {
+	l := New(t.TempDir(), nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	first := dialMac(t, server, "h-pro", "MacBook Pro", "0")
+	first.hello(t, KindBrowser)
+	firstClosed := first.closeStatusAsync(t)
+	second := dialMac(t, server, "h-pro", "MacBook Pro", "0")
+	second.hello(t, KindBrowser)
+	waitServing(t, l, KindBrowser, "MacBook Pro")
+	if !l.Status().Connected {
+		t.Fatal("second connection not served")
+	}
+	if code, _ := firstClosed(); code == CloseMoved {
+		t.Fatal("same Mac was told it moved")
+	}
+}
+
+func TestEmptyRowsClearsRecord(t *testing.T) {
+	dir := t.TempDir()
+	l := New(dir, nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
+	pro.hello(t, KindBrowser, KindScreen)
+	waitServing(t, l, KindScreen, "MacBook Pro")
+	if err := pro.enc.Encode(map[string]any{"type": "rows", "rows": []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, browserOn := l.Serving(KindBrowser)
+		_, screenOn := l.Serving(KindScreen)
+		_, statErr := os.Stat(filepath.Join(dir, "lend.json"))
+		if !browserOn && !screenOn && os.IsNotExist(statErr) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("record not cleared: browser=%v screen=%v stat=%v", browserOn, screenOn, statErr)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestExecuteNotConnected(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "lend.json"), []byte(`{"macHostId":"h-pro","macName":"MacBook Pro","browser":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := New(dir, nil)
+	_, err := l.Execute(context.Background(), "s1", "snapshot", nil)
+	var ce browserruntime.CommandError
+	if !errors.As(err, &ce) {
+		t.Fatalf("err = %v, want CommandError", err)
+	}
+	if ce.Code != "LEND_NOT_CONNECTED" || ce.Message != "MacBook Pro is not connected. Open Orchestrator on MacBook Pro, or turn off its row." {
+		t.Fatalf("err = %#v", ce)
+	}
+}

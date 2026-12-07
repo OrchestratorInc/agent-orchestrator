@@ -97,6 +97,7 @@ type Status struct {
 	ClientVersion string
 	// Target is set by the session router: which browser the session uses.
 	Target string
+	// RunsOn names the lending Mac while one serves this runtime.
 	RunsOn string
 }
 

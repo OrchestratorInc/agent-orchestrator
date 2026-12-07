@@ -1,0 +1,177 @@
+// Package lend serves, on an agent's computer, the connection a lending Mac's
+// desktop opens so this computer's browser and computer-use steps run on that Mac.
+package lend
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+
+	"github.com/coder/websocket"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+const (
+	// KindBrowser and KindScreen name the rows a lending Mac turns on.
+	KindBrowser = "browser"
+	KindScreen  = "screen"
+
+	// CloseMoved closes a Mac whose computer another Mac took over.
+	CloseMoved websocket.StatusCode = 4001
+
+	fileName = "lend.json"
+)
+
+// Record is the persisted lending Mac and its rows.
+type Record struct {
+	MacHostID string `json:"macHostId"`
+	MacName   string `json:"macName"`
+	Browser   bool   `json:"browser"`
+	Screen    bool   `json:"screen"`
+}
+
+// Lender serves the lent browser runtime on the agent's computer.
+type Lender struct {
+	log    *slog.Logger
+	path   string
+	broker *browserruntime.Broker
+
+	mu      sync.Mutex
+	record  Record
+	current *websocket.Conn
+	curMac  Record
+}
+
+// New loads the saved record from dataDir.
+func New(dataDir string, log *slog.Logger) *Lender {
+	if log == nil {
+		log = slog.Default()
+	}
+	l := &Lender{log: log, path: filepath.Join(dataDir, fileName), broker: browserruntime.New(log, "")}
+	l.broker.SetTransport("lent")
+	if data, err := os.ReadFile(l.path); err == nil {
+		_ = json.Unmarshal(data, &l.record)
+	}
+	l.broker.OnRows(l.setRows)
+	return l
+}
+
+// ServeHTTP accepts a lending Mac's WebSocket.
+func (l *Lender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	macID, macName := r.URL.Query().Get("macHostId"), r.URL.Query().Get("macName")
+	if macID == "" || macName == "" {
+		http.Error(w, "macHostId and macName are required", http.StatusBadRequest)
+		return
+	}
+	takeover := r.URL.Query().Get("takeover") == "1"
+
+	l.mu.Lock()
+	if l.record.MacHostID != "" && l.record.MacHostID != macID && !takeover {
+		owner := l.record.MacName
+		l.mu.Unlock()
+		ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
+		if err == nil {
+			_ = ws.Close(CloseMoved, "moved:"+owner)
+		}
+		return
+	}
+	old, oldMac := l.current, l.curMac
+	l.mu.Unlock()
+	if old != nil {
+		if oldMac.MacHostID != macID {
+			_ = old.Close(CloseMoved, "moved:"+macName)
+		} else {
+			_ = old.Close(websocket.StatusNormalClosure, "")
+		}
+	}
+
+	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{CompressionMode: websocket.CompressionDisabled})
+	if err != nil {
+		return
+	}
+	l.mu.Lock()
+	l.current, l.curMac = ws, Record{MacHostID: macID, MacName: macName}
+	l.mu.Unlock()
+
+	ctx := context.WithoutCancel(r.Context())
+	l.broker.ServeConn(ctx, websocket.NetConn(ctx, ws, websocket.MessageBinary))
+
+	l.mu.Lock()
+	if l.current == ws {
+		l.current, l.curMac = nil, Record{}
+	}
+	l.mu.Unlock()
+}
+
+func (l *Lender) setRows(rows []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(rows) == 0 {
+		l.record = Record{}
+		if err := os.Remove(l.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			l.log.Warn("lend: remove record", "err", err)
+		}
+		return
+	}
+	l.record = Record{
+		MacHostID: l.curMac.MacHostID,
+		MacName:   l.curMac.MacName,
+		Browser:   slices.Contains(rows, KindBrowser),
+		Screen:    slices.Contains(rows, KindScreen),
+	}
+	data, _ := json.Marshal(l.record)
+	if err := os.WriteFile(l.path, data, 0o600); err != nil {
+		l.log.Warn("lend: save record", "err", err)
+	}
+}
+
+// Serving reports the Mac that serves kind and whether its row is on.
+func (l *Lender) Serving(kind string) (string, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	switch kind {
+	case KindBrowser:
+		return l.record.MacName, l.record.Browser
+	case KindScreen:
+		return l.record.MacName, l.record.Screen
+	}
+	return "", false
+}
+
+// Status is the lent runtime status with RunsOn set to the Mac name.
+func (l *Lender) Status() browserruntime.Status {
+	status := l.broker.Status()
+	l.mu.Lock()
+	status.RunsOn = l.record.MacName
+	l.mu.Unlock()
+	return status
+}
+
+// Execute runs one command on the lending Mac.
+func (l *Lender) Execute(ctx context.Context, sessionID domain.SessionID, action string, args map[string]interface{}) (browserruntime.Result, error) {
+	if !l.broker.Status().Connected {
+		l.mu.Lock()
+		record := l.record
+		l.mu.Unlock()
+		if record.Browser || record.Screen {
+			return browserruntime.Result{}, NotConnected(record.MacName)
+		}
+	}
+	return l.broker.Execute(ctx, sessionID, action, args)
+}
+
+// NotConnected is the error for a lending Mac that is not connected.
+func NotConnected(mac string) browserruntime.CommandError {
+	return browserruntime.CommandError{
+		Code:    "LEND_NOT_CONNECTED",
+		Message: mac + " is not connected. Open Orchestrator on " + mac + ", or turn off its row.",
+	}
+}
