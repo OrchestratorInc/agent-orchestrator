@@ -1387,10 +1387,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	// Resolve inherited effort too, so a harness that cannot use it stores the
 	// provider default instead of advertising a level it never launched with.
-	// OMP already accepts inherited --thinking in its TUI adapter, but does not
-	// yet expose effort in the model catalog. Explicit effort still goes through
-	// validation, as it does for other harnesses.
-	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || strings.TrimSpace(cfg.AgentConfig.Effort) != "" || (cfg.Harness != domain.HarnessOMP && strings.TrimSpace(agentConfig.Effort) != "")) {
+	// Pi, Prime Agent, and OMP also validate against the model catalog so a
+	// stale level is cleared instead of reaching --thinking.
+	// The effort conditions apply to all harnesses: resolveTUIAgentConfig calls
+	// resolveAgentConfig which clears effort for harnesses that do not support it,
+	// so non-effort harnesses with an inherited effort reach this gate, resolve
+	// it to empty, and store the corrected config durably.
+	if mode == domain.SessionModeTUI && (cfg.Harness == domain.HarnessClaudeCode || cfg.Harness == domain.HarnessCodex || strings.TrimSpace(cfg.AgentConfig.Effort) != "" || strings.TrimSpace(agentConfig.Effort) != "") {
 		checked := BeginSpawnStep(ctx, SpawnStepModelCheck)
 		resolved, err := m.resolveTUIAgentConfig(ctx, cfg, project.Config, agentConfig)
 		checked(err)
@@ -2051,11 +2054,11 @@ func (m *Manager) resolveTUIAgentConfig(ctx context.Context, cfg ports.SpawnConf
 // validates the resulting effort against the harness. Harnesses without effort
 // support clear it (or reject a flagged explicit override); command-code and
 // hermes forward the level raw for the CLI to check; the catalog-backed
-// harnesses (codex, claude-code, pi, prime-agent) confirm the selected model
+// harnesses (codex, claude-code, pi, prime-agent, omp) confirm the selected model
 // advertises the level. It returns ErrUnsupportedEffort when a model does not
 // offer an explicitly requested level and ErrModelCapabilitiesUnavailable when
-// the catalog cannot confirm the launch. Unsupported inherited Pi or Prime
-// Agent effort is cleared. Terminals leave unconfirmed inherited levels to the
+// the catalog cannot confirm the launch. Unsupported inherited Pi, Prime
+// Agent, or OMP effort is cleared. Terminals leave unconfirmed inherited levels to the
 // CLI; chat clears them.
 func (m *Manager) resolveAgentConfig(ctx context.Context, cfg ports.SpawnConfig, project domain.ProjectConfig) (ports.AgentConfig, error) {
 	resolved, err := m.resolveAgentConfigOnce(ctx, cfg, project)
@@ -2077,14 +2080,14 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	resolved := applySpawnAgentConfig(base, requested)
 	modelChangedWithoutExplicitEffort := requested.Model != "" && requested.Model != base.Model &&
 		!cfg.EffortOverride && requested.Effort == ""
-	// Role or project settings may carry a stale Pi, Prime Agent, or Open
+	// Role or project settings may carry a stale Pi, Prime Agent, OMP, or Open
 	// Interpreter effort that the selected model does not advertise. Clear it instead of failing
 	// the launch; terminals let the CLI judge levels the catalog cannot confirm.
 	// A level the request carries itself (a flagged override, or a nonempty effort
 	// in the spawn request) is explicit and still validated, so an unsupported
 	// choice is rejected rather than silently dropped.
 	inheritedCatalogEffort := !cfg.EffortOverride && strings.TrimSpace(requested.Effort) == "" &&
-		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOpenInterpreter)
+		(cfg.Harness == domain.HarnessPi || cfg.Harness == domain.HarnessPrimeAgent || cfg.Harness == domain.HarnessOMP || cfg.Harness == domain.HarnessOpenInterpreter)
 	clearUnconfirmedInheritedEffort := inheritedCatalogEffort &&
 		(cfg.RequestedMode != domain.SessionModeTUI || modelChangedWithoutExplicitEffort)
 	if cfg.EffortOverride {
@@ -7513,9 +7516,14 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if err != nil {
 		return "", err
 	}
+	// The first-run chat's agent answers questions and may add a first
+	// project; it gets the onboarding guide instead of the worker role and none
+	// of the artifact or computer-use guidance.
+	onboarding := kind == domain.KindWorker && projectID == "" && requestedOutput == domain.RequestedOutputOnboarding
 	cfg := systemPromptConfig{
 		Role:       promptRoleForKind(kind),
 		Standalone: projectID == "",
+		Onboarding: onboarding,
 		Project:    promptProjectContext(projectID, project),
 	}
 
@@ -7575,7 +7583,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if skills := m.skillIndexPrompt(ctx, sessionID, chat); skills != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, skills)
 	}
-	if chat && m.computerUseEnabled(ctx) {
+	if chat && !onboarding && m.computerUseEnabled(ctx) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, computerUsePrompt(skillassets.Dir(m.dataDir), m.computerUseRemoteLabel(ctx, sessionID)))
 	} else if chat {
 		m.dropComputerUseTarget(sessionID)
@@ -7586,7 +7594,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if projectID != "" && m.sessionPRFooter(ctx, project, sessionID) {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, prAttributionPrompt())
 	}
-	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" {
+	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" && !onboarding {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
