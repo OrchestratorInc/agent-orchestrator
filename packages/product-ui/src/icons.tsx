@@ -188,6 +188,38 @@ export function GitPullRequestDraftIcon(props: IconProps) {
 	);
 }
 
+// Lucide drawings for the board lanes' glyphs (see KanbanColumnGlyph).
+export function HourglassIcon(props: IconProps) {
+	return (
+		<Icon frame="full" name="hourglass" {...props}>
+			<path d="M5 22h14" />
+			<path d="M5 2h14" />
+			<path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22" />
+			<path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2" />
+		</Icon>
+	);
+}
+
+export function CircleAlertIcon(props: IconProps) {
+	return (
+		<Icon frame="full" name="circle-alert" {...props}>
+			<circle cx="12" cy="12" r="10" />
+			<path d="M12 8v4" />
+			<path d="M12 16h.01" />
+		</Icon>
+	);
+}
+
+export function ArchiveIcon(props: IconProps) {
+	return (
+		<Icon frame="full" name="archive" {...props}>
+			<rect height="5" rx="1" width="20" x="2" y="3" />
+			<path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" />
+			<path d="M10 12h4" />
+		</Icon>
+	);
+}
+
 export function LoaderCircleIcon(props: IconProps) {
 	return (
 		<Icon name="loader-circle" {...props}>

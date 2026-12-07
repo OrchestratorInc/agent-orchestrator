@@ -103,9 +103,10 @@ describe("SessionsBoardView", () => {
 		const buildingLane = screen.getByRole("region", { name: "Working sessions" });
 		const buildingHeader = buildingLane.firstElementChild as HTMLElement;
 		expect(buildingHeader).not.toHaveAttribute("style");
-		const swatch = within(buildingLane).getByTestId("board-column-swatch");
-		expect(swatch).toHaveClass("size-[var(--size-swatch)]", "rounded-full");
-		expect(swatch.style.boxShadow).toBe("");
+		// The lane's glyph, beside its visible name, so it carries no label of its own.
+		const glyph = within(buildingLane).getByTestId("board-column-glyph");
+		expect(glyph).toHaveAttribute("data-kanban-glyph", "building");
+		expect(glyph).toHaveAttribute("aria-hidden", "true");
 		const title = within(buildingLane).getByText("Working");
 		expect(title).toHaveClass("text-xs", "font-medium");
 		expect(title).not.toHaveClass("font-mono", "uppercase", "tracking-wide-sm");

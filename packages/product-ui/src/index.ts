@@ -8,6 +8,7 @@ export * from "./drop-line";
 export * from "./external-link";
 export * from "./ExecutionContextView";
 export * from "./formatting";
+export * from "./KanbanColumnGlyph";
 export * from "./NavRowHighlight";
 export * from "./overlay-auto-focus";
 export * from "./PRSummaryDisplay";
