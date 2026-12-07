@@ -573,6 +573,20 @@ describe("live browser typing", () => {
 		expect(typed()).toEqual([{ type: "input", payload: { kind: "text", value: "hi" } }]);
 	});
 
+	// The Cloud host reports only "agent" or "none" (ao-control-plane host
+	// control.owner): a person's input takes the page with no "human" state.
+	// Its idle page must still take typing, Enter and Backspace.
+	it("types into a Cloud page's focused field, which no one holds", async () => {
+		await render();
+		await open({ ...page, control: "none", focusedEditable: { kind: "email", value: "" } } as BrowserLiveState);
+		await showFrame();
+		expect(field()?.props).toMatchObject({ keyboardType: "email-address", autoFocus: true });
+		await act(async () => field()!.props.onChangeText("ada@example.com"));
+		await act(async () => field()!.props.onSubmitEditing());
+		expect(typed()).toEqual([{ type: "input", payload: { kind: "text", value: "ada@example.com" } }]);
+		expect(sent()).toContainEqual({ type: "input", payload: expect.objectContaining({ kind: "key", phase: "down", key: "Enter" }) });
+	});
+
 	it("offers no keyboard to an older desktop or while the agent acts", async () => {
 		await render();
 		await open();

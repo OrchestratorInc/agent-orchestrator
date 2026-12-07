@@ -34,7 +34,8 @@ const FIELD_NAMES: Record<NonNullable<FocusedEditable>["kind"], string> = {
 };
 
 /**
- * The phone's keyboard for the desktop page's focused field: a hidden field
+ * The phone's keyboard for the browser page's focused field (the desktop's or
+ * a Cloud sandbox's): a hidden field
  * whose changes are typed into the page, with a bar above the keyboard to put
  * it away. What is typed is never logged or shown, a password least of all.
  */
@@ -113,7 +114,7 @@ export function PageKeyboard({ typing, focused, control, connection, openRequest
 			{...textSelectionColors(t)}
 			// The keyboard in the app's theme, never a white one on a dark app.
 			keyboardAppearance={scheme}
-			accessibilityLabel={`Desktop page ${field}`}
+			accessibilityLabel={`The page's ${field}`}
 			style={styles.hidden}
 		/>
 		{keyboardShown ? <KeyboardStickyView style={styles.sticky}>

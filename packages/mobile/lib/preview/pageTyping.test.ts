@@ -39,11 +39,13 @@ describe("keyboard traits", () => {
 		expect(keyboardTraits("text").secureTextEntry).toBe(false);
 	});
 
-	it("opens only for a focused field the person controls", () => {
+	it("opens only for a focused field no one else holds", () => {
 		const cases: Array<[FocusedEditable, BrowserControl, boolean]> = [
 			[text(""), "human", true],
+			// The Cloud host never says "human": an idle page is the person's to type into.
+			[text(""), "none", true],
 			[text(""), "agent", false],
-			[text(""), "none", false],
+			[text(""), "desktop", false],
 			[null, "human", false],
 		];
 		for (const [focused, control, expected] of cases) expect(canType(focused, control)).toBe(expected);

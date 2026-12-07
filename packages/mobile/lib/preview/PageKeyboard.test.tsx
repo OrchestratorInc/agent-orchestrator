@@ -75,8 +75,12 @@ describe("PageKeyboard", () => {
 			spellCheck: false,
 			autoComplete: "off",
 			autoCapitalize: "none",
-			textContentType: "none",
+			// A one-time code, so iOS never offers to save the page's password to
+			// the person's Keychain (found live on the sign-in sheet, #8967).
+			textContentType: "oneTimeCode",
 			importantForAutofill: "no",
+			// The page may be the desktop's or a Cloud sandbox's: the label names neither.
+			accessibilityLabel: "The page's password field",
 		});
 
 		act(() => input.props.onChangeText("s3cret-pass"));
