@@ -257,7 +257,7 @@ func (s *server) callHTMLRender(ctx context.Context, req *mcp.CallToolRequest) (
 // description caps (such as Antigravity ACP) do not drop html_render.
 const (
 	mcpPageRules = `Single HTML file with inline CSS and JavaScript. ` +
-		`https:// CDN resources work; relative URLs do not. ` +
+		`https:// CDN resources require network access (inline everything when offline); relative URLs do not resolve. ` +
 		`Absolute local image paths in img src, CSS url(), or JS strings (e.g. /tmp/plot.png) are embedded ` +
 		`(PNG, JPEG, GIF, WebP, AVIF, SVG, BMP, ICO up to 10 MiB each).`
 	mcpLayoutGuide = `Layout: sits in the reply column with no border over the thread background, flush left; fill the width and omit outer padding, ` +
