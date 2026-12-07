@@ -305,17 +305,11 @@ func (s remoteState) view() RemoteSettings {
 	return settings
 }
 
-// updateRemote applies change to the saved state under the lock. With
-// recoverDamaged, a settings file that cannot be parsed is replaced by the
-// change applied to empty settings: turning things off must work even then,
-// while every other read keeps reporting the damage.
-func (s *Service) updateRemote(recoverDamaged bool, change func(*remoteState) error) (RemoteSettings, error) {
+// updateRemote applies change to the saved state under the lock.
+func (s *Service) updateRemote(change func(*remoteState) error) (RemoteSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, err := s.remote.load()
-	if err != nil && recoverDamaged && errors.Is(err, errRemoteSettingsCorrupt) {
-		state, err = remoteState{}, nil
-	}
 	if err != nil {
 		return RemoteSettings{}, err
 	}
@@ -402,7 +396,7 @@ func (s *Service) recentActivityLocked(now time.Time) []RemoteActivity {
 // SetRemoteDevice turns a paired computer's row on or off. Turning it off
 // stops that computer's calls that are running now.
 func (s *Service) SetRemoteDevice(_ context.Context, deviceID string, on bool) (RemoteSettings, error) {
-	settings, err := s.updateRemote(false, func(state *remoteState) error {
+	settings, err := s.updateRemote(func(state *remoteState) error {
 		device, ok := state.Devices[deviceID]
 		if !ok {
 			return errRemoteDeviceNotFound

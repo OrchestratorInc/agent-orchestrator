@@ -111,7 +111,7 @@ func setTarget(t *testing.T, s *Service, url string) {
 
 func setTargetAs(t *testing.T, s *Service, url, label, callerName string) {
 	t.Helper()
-	if _, err := s.updateRemote(false, func(state *remoteState) error {
+	if _, err := s.updateRemote(func(state *remoteState) error {
 		state.Target = &RemoteTarget{HostID: "host-mac", Label: label, URL: url}
 		state.Credential = "aod_secret"
 		state.CallerName = callerName
@@ -126,7 +126,7 @@ func setTargetAs(t *testing.T, s *Service, url, label, callerName string) {
 
 func allowRemote(t *testing.T, s *Service) {
 	t.Helper()
-	if _, err := s.updateRemote(false, func(state *remoteState) error {
+	if _, err := s.updateRemote(func(state *remoteState) error {
 		state.CarryOver = true
 		return nil
 	}); err != nil {

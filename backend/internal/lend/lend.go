@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	// KindBrowser and KindScreen name the rows a lending Mac turns on.
+	// KindBrowser names the browser row a lending Mac turns on.
 	KindBrowser = "browser"
-	KindScreen  = "screen"
+	// KindScreen names the screen row a lending Mac turns on.
+	KindScreen = "screen"
 
 	// CloseMoved closes a Mac whose computer another Mac took over.
 	CloseMoved websocket.StatusCode = 4001

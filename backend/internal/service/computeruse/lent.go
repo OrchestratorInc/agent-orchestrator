@@ -63,7 +63,7 @@ func (s *Service) dropStoredTarget() {
 	if state, err := s.remoteState(); err != nil || state.Target == nil {
 		return
 	}
-	_, _ = s.updateRemote(false, func(state *remoteState) error {
+	_, _ = s.updateRemote(func(state *remoteState) error {
 		state.Target, state.Credential = nil, ""
 		return nil
 	})
