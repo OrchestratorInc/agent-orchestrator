@@ -1389,12 +1389,12 @@ func pointer[T any](value T) *T { return &value }
 // carries that context error, not a provider verdict, so it must not read as a
 // history load failure. An error the agent itself sent back, a sign-in demand
 // included, is its verdict even if the deadline passed as it arrived, so it
-// keeps its own error.
+// keeps its own error and is marked as the agent's answer.
 func resumeLoadError(contextErr, err error) error {
 	if contextErr != nil && !agentAnsweredRequest(err) {
 		return fmt.Errorf("%w: ACP session/load: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
 	}
-	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", err))
+	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, normalizeACPLoadError("ACP session/load", markAgentAnswered(err)))
 }
 
 // resumeSessionError classifies a failed session/resume the same way
@@ -1404,9 +1404,9 @@ func resumeSessionError(contextErr, err error) error {
 		return fmt.Errorf("%w: ACP session/resume: %w: %w", ports.ErrChatResumeFailed, contextErr, err)
 	}
 	if isACPAuthRequired(err) {
-		return normalizeACPError("ACP session/resume", err)
+		return normalizeACPError("ACP session/resume", markAgentAnswered(err))
 	}
-	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, err)
+	return fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, markAgentAnswered(err))
 }
 
 // agentAnsweredRequest reports an error the agent sent back, as opposed to one

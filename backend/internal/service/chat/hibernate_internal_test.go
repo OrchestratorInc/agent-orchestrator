@@ -56,3 +56,19 @@ func TestWakeTimedOutRetriesAHistoryLoadThatHitItsAttemptLimit(t *testing.T) {
 		t.Fatal("a history load attempt timeout was retried while the wake was still live")
 	}
 }
+
+type agentAnswer struct{ error }
+
+func (agentAnswer) FailureCause() string { return "agent_error" }
+
+func TestWakeTimedOutKeepsAnAgentAnswerPastTheDeadline(t *testing.T) {
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	answer := fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, agentAnswer{errors.New("invalid params")})
+	if wakeTimedOut(expired, answer) {
+		t.Fatal("an answer the agent sent back was retried once the wake deadline passed")
+	}
+	if !wakeTimedOut(expired, fmt.Errorf("%w: %w", ports.ErrChatResumeFailed, errors.New("peer disconnected"))) {
+		t.Fatal("a failure the agent did not answer was not retried past the wake deadline")
+	}
+}
