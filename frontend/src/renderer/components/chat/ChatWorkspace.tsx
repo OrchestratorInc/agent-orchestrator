@@ -3213,18 +3213,33 @@ function ownCompactions(group: TimelineGroup): ConversationActivity[] {
 	);
 }
 
+type TurnCompactions = {
+	items: ConversationActivity[];
+	/** The running compaction the turn's live row shows, in whichever group is live. */
+	onLiveRow?: string;
+};
+
 /**
  * An AO turn draws its compactions as one row. A steer splits a turn into several
- * groups, so each group of the turn is given every compaction the turn made.
+ * groups, so each group of the turn is given every compaction the turn made, and
+ * which one, if any, the turn's live row is showing.
  */
 function withTurnCompactions(groups: TimelineGroup[]): TimelineGroup[] {
-	const turns = new Map<string, ConversationActivity[]>();
+	const turns = new Map<string, TurnCompactions>();
 	for (const group of groups) {
-		if (group.turnId) turns.set(group.turnId, [...(turns.get(group.turnId) ?? []), ...ownCompactions(group)]);
+		if (!group.turnId) continue;
+		const own = ownCompactions(group);
+		const turn = turns.get(group.turnId) ?? { items: [] };
+		turn.items.push(...own);
+		// The live row shows a running compaction unless setup or a provider retry holds it.
+		if (group.live && !group.liveStartupLabel && !group.liveProviderFailure) {
+			turn.onLiveRow = own.findLast((item) => item.status === "running")?.id ?? turn.onLiveRow;
+		}
+		turns.set(group.turnId, turn);
 	}
 	return groups.map((group) => {
 		const turnCompactions = group.turnId ? turns.get(group.turnId) : undefined;
-		return turnCompactions?.length ? { ...group, turnCompactions } : group;
+		return turnCompactions?.items.length ? { ...group, turnCompactions } : group;
 	});
 }
 
@@ -5110,16 +5125,17 @@ export function Timeline({
 		const kept = dropped.size > 0 ? timelineItems.map((item) => outlivingAction(item, dropped)) : timelineItems;
 		const items = atCarrier(kept, snapshot.batchedDeliveries ?? [], batchedReports.moved);
 		const pendingTurns = new Set(snapshot.turns.filter((turn) => turn.agentPending).map((turn) => turn.id));
-		const visible = withTurnCompactions(withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
-			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId))));
+		const visible = withoutRepeatedTerminations(groupByTurn({ ...snapshot, items }, { controllerStopped })
+			.filter((group) => !group.turnId || !hiddenTurns.has(group.turnId)));
 		// The user's own queued prompts sit in the dock, so feedback queued around one still merges.
-		const groups = (developerMode ? mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot)) : visible)
+		// After the live labels are set, since a label takes the live row a compaction would show on.
+		const groups = withTurnCompactions((developerMode ? mergeQueuedPullRequestFeedback(visible, queuedTurnIds(snapshot)) : visible)
 			.map((group, index) => openingPending && (firstTurn ? group.turnId === firstTurn.id : index === 0 && group.turnId?.startsWith("local:"))
 				? { ...group, live: true, liveStartedAt: openingStartedAt, liveStartupLabel: openingStartupLabel }
 				: group)
 			.map((group) => group.live && !group.liveStartupLabel && pendingTurnLabel && group.turnId && pendingTurns.has(group.turnId)
 				? { ...group, liveStartupLabel: pendingTurnLabel }
-				: group);
+				: group));
 		if (!workerUpdates) return groups;
 		const placed = batchedReports.moved.size > 0 ? groups.filter((group) => !group.turnId || !batchedReports.moved.has(group.turnId)) : groups;
 		// A worker this chat spawned is drawn by its spawn tree row and then by its reports,
@@ -7212,7 +7228,7 @@ const TurnGroup = memo(function TurnGroup({
 	// The turn's own compactions, in every group a steer split it into. Only an AO turn
 	// merges them: a loose group can hold several provider cycles, and each cycle's
 	// compaction keeps its own row.
-	const turnCompactions = group.turnId ? group.turnCompactions ?? ownCompactions(group) : undefined;
+	const turnCompactions = group.turnId ? group.turnCompactions?.items ?? ownCompactions(group) : undefined;
 	const firstCompactionId = turnCompactions?.[0]?.id;
 	const runs = useMemo(
 		() => {
@@ -7348,11 +7364,9 @@ const TurnGroup = memo(function TurnGroup({
 	// An agent can compact many times in one long turn. The turn keeps one row for
 	// them, where the first happened, and its figures follow the newest one the live
 	// row is not already showing, so a new compaction changes the numbers in place.
-	// One still running after a steer is the later group's to show on its live row.
+	// One running after a steer shows on the later group's live row, unless a retry holds that row.
 	const shownCompaction = turnCompactions
-		? [...turnCompactions]
-				.reverse()
-				.find((item) => item.id !== liveCompaction?.id && (item.status !== "running" || group.items.includes(item)))
+		? [...turnCompactions].reverse().find((item) => item.id !== liveCompaction?.id && item.id !== group.turnCompactions?.onLiveRow)
 		: undefined;
 	// The live row names a visible step while it runs; between steps it says Thinking.
 	const liveTask = liveStep ?? currentTask;
@@ -8048,6 +8062,9 @@ function sameGroup(a: TimelineGroup, b: TimelineGroup): boolean {
 		sameContent(a.diff, b.diff) &&
 		sameContent(a.plan, b.plan) &&
 		sameSubagents(a.subagents, b.subagents) &&
+		a.turnCompactions?.onLiveRow === b.turnCompactions?.onLiveRow &&
+		a.turnCompactions?.items.length === b.turnCompactions?.items.length &&
+		(a.turnCompactions?.items.every((item, index) => item === b.turnCompactions!.items[index]) ?? true) &&
 		a.items.length === b.items.length &&
 		// The items are already identity-stable by the time a group is compared, so a
 		// reference check here is exact and avoids walking their contents twice.
@@ -8395,7 +8412,7 @@ type TimelineGroup = {
 	/** Subagents' steps, read from the whole conversation. See `withSubagentSteps`. */
 	subagents?: GroupSubagents;
 	/** Every compaction of this group's AO turn, across its groups. See `withTurnCompactions`. */
-	turnCompactions?: ConversationActivity[];
+	turnCompactions?: TurnCompactions;
 	folded?: { kind: "background" | "waiting" | "failed" | "replaced"; members: TimelineGroup[] };
 	leadless?: boolean;
 };

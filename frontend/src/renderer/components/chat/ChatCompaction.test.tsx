@@ -243,6 +243,12 @@ describe("a compaction under way", () => {
 				id, turnId, sequence,
 				detail: { event: "compaction", tokensBefore: after + reclaimed, tokensAfter: after, tokensReclaimed: reclaimed, contextWindow: 1_000_000 },
 			});
+		const steer: ConversationItem = {
+			kind: "activity", id: "steer", turnId, sequence: 5, revision: 0,
+			activityKind: "system", status: "completed", summary: "Check the orders route too",
+			detail: { event: "steer", text: "Check the orders route too", origin: "human" },
+			createdAt: at,
+		};
 		const first = compacted("cc-1", 3, 135_200, 610_000);
 		const second = compacted("cc-2", 5, 136_000, 612_000);
 		const third = compacted("cc-3", 7, 136_600, 620_000);
@@ -276,12 +282,6 @@ describe("a compaction under way", () => {
 
 		// A steer splits the turn's work in two, but it is still one turn with one row.
 		it("keeps one row with the newest figures across a steer", () => {
-			const steer: ConversationItem = {
-				kind: "activity", id: "steer", turnId, sequence: 5, revision: 0,
-				activityKind: "system", status: "completed", summary: "Check the orders route too",
-				detail: { event: "steer", text: "Check the orders route too", origin: "human" },
-				createdAt: at,
-			};
 			const later = compacted("cc-2", 7, 136_000, 612_000);
 			const answer: ConversationItem = { ...assistantSaid, id: "answer", turnId, sequence: 8, text: "Done." };
 			render(<ChatWorkspace snapshot={liveTurn([prompt, said, first, step("a", 4), steer, step("b", 6), later, answer], "completed")} />);
@@ -292,6 +292,40 @@ describe("a compaction under way", () => {
 			// Where the first one happened, before the steer.
 			const steerText = screen.getByText("Check the orders route too");
 			expect(rows[0]!.compareDocumentPosition(steerText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		});
+
+		// The row sits in the part before the steer, so a compaction settling after it
+		// still has to reach that row.
+		it("updates the row's figures when a compaction after a steer settles", () => {
+			const running = compaction({
+				id: "cc-2", turnId, sequence: 7, status: "running", summary: "Compacting the conversation history",
+				detail: { event: "compaction", tokensBefore: 748_000, contextWindow: 1_000_000 },
+			});
+			const before = [prompt, said, first, step("a", 4), steer, step("b", 6)];
+			const { rerender } = render(<ChatWorkspace snapshot={liveTurn([...before, running])} />);
+			expect(screen.getByTestId("compaction-row")).toHaveTextContent("−135.2k · 61% full");
+
+			rerender(<TooltipProvider><ChatWorkspace snapshot={liveTurn([...before, compacted("cc-2", 7, 136_000, 612_000)])} /></TooltipProvider>);
+			expect(screen.getAllByTestId("compaction-row")).toHaveLength(1);
+			expect(screen.getByTestId("compaction-row")).toHaveTextContent("−136.0k · 61% full");
+		});
+
+		// A provider retry holds the live row, so the compaction running after the steer
+		// shows on the turn's row instead of nowhere.
+		it("shows a compaction running after a steer on the row while the provider retries", () => {
+			const running = compaction({
+				id: "cc-2", turnId, sequence: 7, status: "running", summary: "Compacting the conversation history",
+				detail: { event: "compaction", tokensBefore: 748_000, contextWindow: 1_000_000 },
+			});
+			const retrying: ConversationItem = {
+				kind: "activity", id: "provider-retry", turnId, sequence: 8, revision: 0,
+				activityKind: "system", status: "running", summary: "Reconnecting to the provider",
+				detail: { event: "provider.failure", text: "stream disconnected" }, createdAt: at,
+			};
+			render(<ChatWorkspace snapshot={liveTurn([prompt, said, first, step("a", 4), steer, step("b", 6), running, retrying])} />);
+
+			expect(screen.getAllByTestId("compaction-row")).toHaveLength(1);
+			expect(screen.getByTestId("compaction-row")).toHaveTextContent(/^Compacting conversation$/);
 		});
 
 		it("keeps the last figures on the row while the next one runs on the live row", () => {
