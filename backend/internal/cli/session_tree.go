@@ -160,7 +160,7 @@ refused is reported and the others still move.`,
 			if err != nil {
 				return err
 			}
-			failed := 0
+			var failed []error
 			for _, raw := range args[1:] {
 				child, err := normalizeSessionID(raw)
 				if err == nil {
@@ -172,7 +172,7 @@ refused is reported and the others still move.`,
 					return err
 				}
 				if err != nil {
-					failed++
+					failed = append(failed, err)
 					if _, werr := fmt.Fprintf(cmd.ErrOrStderr(), "%s: %v\n", raw, err); werr != nil {
 						return werr
 					}
@@ -182,10 +182,21 @@ refused is reported and the others still move.`,
 					return err
 				}
 			}
-			if failed > 0 {
-				return fmt.Errorf("%d of %d sessions were not moved", failed, len(args)-1)
+			if len(failed) > 0 {
+				return setChildrenError{summary: fmt.Sprintf("%d of %d sessions were not moved", len(failed), len(args)-1), errs: failed}
 			}
 			return nil
 		},
 	}
 }
+
+// setChildrenError says how many children were not moved. Each child's own
+// error was printed as it happened, so only the summary is the message; the
+// errors stay reachable, so a usage error still exits 2 and a refused grant 5.
+type setChildrenError struct {
+	summary string
+	errs    []error
+}
+
+func (e setChildrenError) Error() string   { return e.summary }
+func (e setChildrenError) Unwrap() []error { return e.errs }
