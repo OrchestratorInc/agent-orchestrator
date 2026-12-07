@@ -732,8 +732,8 @@ type ShareController = ReturnType<typeof useShareController>;
  * Shares this cloud session, or its whole project, in a dialog drawn like
  * New project: the title and Close on top, a card saying what is shared with
  * the session/project switch, the SharePanel's settings sections (Link
- * settings and Copy link beside General access), then Done. Without a session
- * it shares the whole project only.
+ * settings and Copy link beside General access), then Done. Link settings
+ * has no Done. Without a session it shares the whole project only.
  */
 export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessionId, sessionName, projectName, people: teams = true, standaloneAgent = false, viewOnly = false }: {
 	open: boolean;
@@ -901,9 +901,10 @@ function LinkSettingsButton({ onClick }: { onClick: () => void }) {
  * Sharing's controls, from useShareController, as settings sections in both
  * layouts: the people field, People with access, then General access with
  * Link settings and Copy link beside its heading. The dialog adds its lead
- * (what is shared) on top and Done at the bottom; inline (Project settings ›
- * Sharing) has no Done. The confirm step and Link settings
- * take the panel's place in both, and Esc steps back out of them.
+ * (what is shared) on top and Done at the bottom, except in Link settings,
+ * which saves as it changes and returns by its back arrow; inline (Project
+ * settings › Sharing) has no Done. The confirm step and Link settings take
+ * the panel's place in both, and Esc steps back out of them.
  */
 function SharePanel({ share: controller, layout, lead }: { share: ShareController; layout: "dialog" | "inline"; /** Above the people field in the dialog: what is shared. */ lead?: ReactNode }) {
 	const { t } = useTranslation();
@@ -1184,29 +1185,26 @@ function SharePanel({ share: controller, layout, lead }: { share: ShareControlle
 				)}
 				{notices}
 			</div>
-			<div className="flex items-center justify-between gap-2 px-4 pb-4" data-share-footer="">
-				{staging ? (
-					<>
-						{inAppNotice}
-						{stagingActions}
-					</>
-				) : (
-					<>
-						<span />
-						{view === "settings" ? (
-							<Button type="button" variant="primary" onClick={closeSettings} data-share-done="">
-								{t("share.done")}
-							</Button>
-						) : (
+			{/* Link settings has no Done: its changes save as they are made, and its back arrow returns. */}
+			{view === "settings" ? null : (
+				<div className="flex items-center justify-between gap-2 px-4 pb-4" data-share-footer="">
+					{staging ? (
+						<>
+							{inAppNotice}
+							{stagingActions}
+						</>
+					) : (
+						<>
+							<span />
 							<DialogClose asChild>
 								<Button type="button" variant="primary" data-share-done="">
 									{t("share.done")}
 								</Button>
 							</DialogClose>
-						)}
-					</>
-				)}
-			</div>
+						</>
+					)}
+				</div>
+			)}
 			{dialogs}
 		</ShareViewerOnlyContext.Provider>
 	);

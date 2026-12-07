@@ -288,6 +288,8 @@ describe("general access", () => {
 		renderDialog();
 		await userEvent.click(await screen.findByRole("button", { name: "Link settings" }));
 		expect(await screen.findByRole("heading", { name: "Link settings" })).toBeInTheDocument();
+		// Link settings saves as it changes: no Done, its back arrow returns.
+		expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
 		const rows = within(document.querySelector<HTMLElement>("[data-share-active-links]")!).getAllByRole("listitem");
 		expect(rows).toHaveLength(2);
 		expect(rows[1]).toHaveTextContent("Can write");
