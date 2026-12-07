@@ -330,6 +330,7 @@ export function useSessionPreviewHover(suppressed: boolean) {
 			onPointerDownCapture: (event: PointerEvent) => {
 				if (!isFromRow(event) || event.button !== 0) return;
 				clickSuppressedRef.current = true;
+				hideActiveSessionPreview();
 				hide();
 			},
 			onClick: (event: { currentTarget: EventTarget; target: EventTarget | null }) => {
@@ -341,11 +342,13 @@ export function useSessionPreviewHover(suppressed: boolean) {
 					return;
 				}
 				clickSuppressedRef.current = true;
+				hideActiveSessionPreview();
 				hide();
 			},
-			// Focus moving into the card (a PR link being clicked) must not close it
-			// before the click lands; the card's own pointer handlers take over.
+			// Focus moving within the row or into the card (a PR link being clicked)
+			// must not reset suppression or close the preview before the click lands.
 			onBlur: (event: FocusEvent) => {
+				if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
 				if (event.relatedTarget instanceof Element && event.relatedTarget.closest("[data-session-preview-card]")) return;
 				clickSuppressedRef.current = false;
 				hide();
