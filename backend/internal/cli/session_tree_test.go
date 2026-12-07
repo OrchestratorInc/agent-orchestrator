@@ -172,3 +172,34 @@ func TestSessionSetChildrenDryRunReportsTheVerdict(t *testing.T) {
 		}
 	}
 }
+
+// set-children moves every child it can and still exits as its failures say:
+// 2 for a malformed id, 5 for a refused grant.
+func TestSessionSetChildrenExitsAsItsFailuresSay(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/sessions/c-2/parent":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"session":{"id":"c-2","parentSessionId":"p-1"}}`)
+		case "/api/v1/sessions/c-3/parent":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":"forbidden","code":"GRANT_REFUSED","message":"this grant is limited to: other"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+	deps := Deps{ProcessAlive: func(int) bool { return true }}
+	for _, tc := range []struct {
+		child string
+		exit  int
+	}{{" ", 2}, {"c-3", exitRefused}} {
+		out, _, err := executeCLI(t, deps, "session", "set-children", "p-1", tc.child, "c-2")
+		if ExitCode(err) != tc.exit || !strings.Contains(out, "c-2 parent: p-1") || err.Error() != "1 of 2 sessions were not moved" {
+			t.Fatalf("child %q: exit %d (want %d), err %v, out %q; want the other child moved", tc.child, ExitCode(err), tc.exit, err, out)
+		}
+	}
+}
