@@ -52,11 +52,12 @@ export function saveSpaceProblem(size: number | undefined, available: number): s
 	if (size !== undefined && size > MAX_ARTIFACT_SAVE_BYTES) {
 		return `This file is ${sizeLabel(size)}. The phone downloads files up to 1 GB.`;
 	}
-	const needed = (size ?? 0) * 2 + SAVE_SPACE_RESERVE_BYTES;
-	if (available < needed) {
-		return `The phone needs ${sizeLabel(needed - available)} more free space to download this file.`;
-	}
-	return undefined;
+	return roomProblem((size ?? 0) * 2 + SAVE_SPACE_RESERVE_BYTES, available, "download");
+}
+
+/** Why `needed` bytes don't fit in `available`, or undefined when they do. */
+function roomProblem(needed: number, available: number, verb: "download" | "save"): string | undefined {
+	return available < needed ? `The phone needs ${sizeLabel(needed - available)} more free space to ${verb} this file.` : undefined;
 }
 
 /** A size in GB from 1 GB up, else as the artifact list words it. */
@@ -95,7 +96,7 @@ let saving = false;
  * download is still going after SLOW_DOWNLOAD_MS. A file over the limit, or
  * one the phone has no room for (saveSpaceProblem), rejects with
  * ArtifactSaveSpaceError before it downloads, or right after when it turns
- * out larger than its listed size said.
+ * out over the limit, or the phone has no room left for the saved copy.
  */
 export async function saveArtifactToDevice(backend: ArtifactsBackend, sessionId: string, artifact: Pick<SessionArtifact, "path" | "name" | "size" | "updatedAt">, { onSlowDownload }: { onSlowDownload?: () => void } = {}): Promise<ArtifactSaveResult> {
 	if (!fileExport) throw new Error("This version of the app can't download files. Update it to download them.");
@@ -122,10 +123,14 @@ export async function saveArtifactToDevice(backend: ArtifactsBackend, sessionId:
 		} finally {
 			clearTimeout(slow);
 		}
-		// Also when the list gave a size: the file may have been rewritten larger since.
-		if ((downloaded.size ?? 0) > MAX_ARTIFACT_SAVE_BYTES) {
-			throw new ArtifactSaveSpaceError(saveSpaceProblem(downloaded.size ?? 0, Number.POSITIVE_INFINITY) ?? "This file is too large to download to the phone.");
-		}
+		// Checked again as downloaded, also when the list gave a size: the file may have
+		// been rewritten larger since, and one of unknown size was only checked against
+		// the reserve. The saved copy still needs room beside the downloaded one.
+		const downloadedSize = downloaded.size ?? 0;
+		const after = downloadedSize > MAX_ARTIFACT_SAVE_BYTES
+			? saveSpaceProblem(downloadedSize, Number.POSITIVE_INFINITY)
+			: roomProblem(downloadedSize + SAVE_SPACE_RESERVE_BYTES, Paths.availableDiskSpace, "save");
+		if (after) throw new ArtifactSaveSpaceError(after);
 		return (await fileExport.saveAsync(downloaded.uri, downloaded.name)) ? "saved" : "cancelled";
 	} finally {
 		clear(directory);

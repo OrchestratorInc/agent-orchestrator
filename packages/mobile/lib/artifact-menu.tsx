@@ -145,10 +145,11 @@ export function useArtifactActions(sessionId: string, backend: ArtifactsBackend 
 	/** Opens the menu for `artifact`; Open runs `onOpen`, Publish `onPublish`, Ask the agent `onAsk`, Version history `onHistory`. */
 	const openMenu = useCallback((artifact: SessionArtifact, { inViewer = false, onOpen, onPublish, onAsk, onHistory }: { inViewer?: boolean; onOpen?: () => void; onPublish?: () => void; onAsk?: () => void; onHistory?: () => void } = {}) => {
 		// On Cloud only the session's creator may delete its files or take a copy, as on the desktop.
-		// A build without the save module offers no Download.
+		// A build without the save module offers no Download, nor does a gallery restored
+		// before its machine's connection is back (no backend to download through yet).
 		const actions = artifactMenuActions(artifact, { inViewer, canPublish: Boolean(onPublish) }).filter((action) => {
 			if (action === "delete") return backend?.canChange !== false;
-			if (action === "download") return backend?.canChange !== false && canSaveArtifacts();
+			if (action === "download") return backend != null && backend.canChange !== false && canSaveArtifacts();
 			return true;
 		});
 		if (!actions.length) return;

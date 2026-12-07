@@ -215,6 +215,15 @@ describe("saveArtifactToDevice size limits", () => {
 		expect(fake.events.at(-1)).toBe("delete cache/artifact-saves");
 	});
 
+	it("checks there is room for the saved copy once a file of unknown size is downloaded", async () => {
+		// Enough for the reserve alone, which is all an unknown size is checked against first.
+		fake.available = 300 * MB;
+		fake.downloadedSize = 100 * MB;
+		await expect(saveArtifactToDevice(backend({ size: async () => undefined }), "ao-1", { ...artifact, size: 0 })).rejects.toThrow("The phone needs 56.0 MB more free space to save this file.");
+		expect(fake.saves).toEqual([]);
+		expect(fake.events.at(-1)).toBe("delete cache/artifact-saves");
+	});
+
 	it("checks a size no one could tell once the file is downloaded, and keeps nothing over the limit", async () => {
 		fake.downloadedSize = MAX_ARTIFACT_SAVE_BYTES + MB;
 		await expect(saveArtifactToDevice(backend({ size: async () => undefined }), "ao-1", { ...artifact, size: 0 })).rejects.toThrow("The phone downloads files up to 1 GB.");
