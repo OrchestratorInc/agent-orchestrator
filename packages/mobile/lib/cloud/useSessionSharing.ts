@@ -21,7 +21,7 @@ import {
 import type { CloudClient } from "./client";
 import { CloudError } from "./errors";
 import { forgetShareLinkUrls, recallShareLinkUrls, rememberShareLinkUrl } from "./shareLinkUrls";
-import { LINK_CHANGED, LINK_EXPIRED, LINK_OFF, LinkRevokeError, MISSING_URL } from "./shareLinkErrors";
+import { LINK_CHANGED, LINK_EXPIRED, LINK_OFF, linkError, LinkRevokeError, MISSING_URL } from "./shareLinkErrors";
 import { recipientKey, type ShareRecipient } from "./sharePeople";
 import { createdShareLinkUrl } from "./shareLinks";
 import type { CloudShareAccess, CloudShareEntry, CloudShareLink } from "./types";
@@ -272,7 +272,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	const make = async (role: ShareRole, modeCap: ShareModeCap, expiresInHours: number | undefined): Promise<string> => {
 		const { link } = await client.createShareLink(orgId, projectId, shareLinkRequest({ scope: "session", role, modeCap, expiresInHours, sessionId }));
 		const made = createdShareLinkUrl(baseUrl, orgId, link);
-		if (!made) throw new Error(MISSING_URL);
+		if (!made) throw linkError(MISSING_URL);
 		await rememberShareLinkUrl(baseUrl, userId, link.id, made);
 		setUrls((known) => ({ ...known, [link.id]: made }));
 		// Listed at once, without its secrets, so a list read that fails afterwards doesn't offer to make it again.
@@ -307,7 +307,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 
 	const hoursLeft = (link: CloudShareLink): number | undefined => {
 		const hours = remainingHours(link, Date.now());
-		if (hours === null) throw new Error(LINK_EXPIRED);
+		if (hours === null) throw linkError(LINK_EXPIRED);
 		return hours;
 	};
 
@@ -330,7 +330,7 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 		if (top) return { live, top };
 		// The link the page showed: hoursLeft says LINK_EXPIRED when it ran out.
 		if (broadest) hoursLeft(broadest);
-		throw new Error(LINK_OFF);
+		throw linkError(LINK_OFF);
 	};
 
 	/** Runs one link change at a time, then reads the links (and, when people may have lost access, the access list) again. */
@@ -374,13 +374,13 @@ export function useSessionSharing({ client, orgId, projectId, sessionId, userId,
 	 * never makes a link that can write without asking.
 	 */
 	const copyNew = () => linkChange(async () => {
-		if (!broadest || isTrustedLink(broadest)) throw new Error(MISSING_URL);
+		if (!broadest || isTrustedLink(broadest)) throw linkError(MISSING_URL);
 		const shown = broadest;
 		const { live } = await liveForNewLink();
 		const still = live.find((other) => other.id === shown.id);
 		if (!still) {
 			hoursLeft(shown);
-			throw new Error(LINK_CHANGED);
+			throw linkError(LINK_CHANGED);
 		}
 		return make(shown.role, actualLinkCap(shown.role, shown.modeCap), hoursLeft(still));
 	}, false)();
