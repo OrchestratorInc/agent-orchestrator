@@ -1,8 +1,10 @@
 package modelcatalog
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -93,5 +95,128 @@ func TestOpenCodeDefaultWithoutGitRootIsUnresolved(t *testing.T) {
 		if got := configuredDefaultModel(agentID, workDir, nil); got != "" {
 			t.Errorf("%s without a git root = %q, want unresolved", agentID, got)
 		}
+	}
+}
+
+func providerModelsJSON(models ...string) string {
+	entries := make([]string, 0, len(models))
+	for _, model := range models {
+		entries = append(entries, `"`+model+`": {}`)
+	}
+	return `{"model": "custom/a", "provider": {"custom": {"options": {"apiKey": "sk-secret"}, "models": {` + strings.Join(entries, ", ") + `}}}}`
+}
+
+// Adding or removing a provider's model leaves the default unchanged, but ACP
+// discovery lists it, so the catalog must be rediscovered.
+func TestOpenCodeFingerprintTracksModelDefinitionsWithUnchangedDefault(t *testing.T) {
+	for _, agentID := range []string{"opencode", "opencode-v2"} {
+		t.Run(agentID, func(t *testing.T) {
+			home := isolateHome(t)
+			workDir := t.TempDir()
+			global := filepath.Join(home, ".config", "opencode", "opencode.json")
+			writeConfig(t, global, providerModelsJSON("a"))
+			before := CatalogFingerprint(context.Background(), agentID, "", workDir, nil)
+			if again := CatalogFingerprint(context.Background(), agentID, "", workDir, nil); again != before {
+				t.Fatalf("unchanged config fingerprint = %q, then %q", before, again)
+			}
+			if strings.Contains(before, "sk-secret") || strings.Contains(before, "custom") {
+				t.Fatalf("fingerprint %q exposes config contents", before)
+			}
+
+			writeConfig(t, global, providerModelsJSON("a", "b"))
+			added := CatalogFingerprint(context.Background(), agentID, "", workDir, nil)
+			if added == before {
+				t.Fatal("adding a model under the same default kept the fingerprint")
+			}
+			writeConfig(t, global, providerModelsJSON("a"))
+			if removed := CatalogFingerprint(context.Background(), agentID, "", workDir, nil); removed != before {
+				t.Fatalf("removing the model = %q, want the original %q", removed, before)
+			}
+		})
+	}
+}
+
+// Every override layer the probe reads can define models.
+func TestOpenCodeFingerprintTracksOverrideLayers(t *testing.T) {
+	for _, agentID := range []string{"opencode", "opencode-v2"} {
+		t.Run(agentID, func(t *testing.T) {
+			home := isolateHome(t)
+			workDir := t.TempDir()
+			custom := filepath.Join(t.TempDir(), "custom.json")
+			configDir := t.TempDir()
+			managed := t.TempDir()
+			openCodeManagedConfigDirs = func() []string { return []string{managed} }
+			env := map[string]string{"OPENCODE_CONFIG": custom, "OPENCODE_CONFIG_DIR": configDir}
+			for _, path := range []string{
+				filepath.Join(home, ".config", "opencode", "config.json"),
+				filepath.Join(home, ".opencode", "opencode.jsonc"),
+				custom,
+				filepath.Join(configDir, "opencode.json"),
+				filepath.Join(managed, "opencode.jsonc"),
+			} {
+				before := CatalogFingerprint(context.Background(), agentID, "", workDir, env)
+				writeConfig(t, path, providerModelsJSON("a"))
+				if after := CatalogFingerprint(context.Background(), agentID, "", workDir, env); after == before {
+					t.Errorf("editing %s kept the fingerprint", path)
+				}
+			}
+			before := CatalogFingerprint(context.Background(), agentID, "", workDir, env)
+			env["OPENCODE_CONFIG_CONTENT"] = providerModelsJSON("a", "b")
+			if after := CatalogFingerprint(context.Background(), agentID, "", workDir, env); after == before {
+				t.Error("inline OPENCODE_CONFIG_CONTENT kept the fingerprint")
+			}
+		})
+	}
+}
+
+// Discovery runs in one directory: v1 reads project config up to its git root,
+// v2 continues to the filesystem root. Directories outside that search do not
+// affect the catalog.
+func TestOpenCodeFingerprintStampsProjectLayersForTheDiscoveryDirectory(t *testing.T) {
+	isolateHome(t)
+	repo := newGitRepo(t)
+	workDir := filepath.Join(repo.dir, "pkg")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		path   string
+		v1, v2 bool
+	}{
+		{filepath.Join(workDir, "opencode.json"), true, true},
+		{filepath.Join(workDir, ".opencode", "opencode.jsonc"), true, true},
+		{filepath.Join(repo.dir, "opencode.jsonc"), true, true},
+		{filepath.Join(repo.dir, ".opencode", "opencode.json"), true, true},
+		{filepath.Join(filepath.Dir(repo.dir), "opencode.json"), false, true},
+		{filepath.Join(workDir, "nested", "opencode.json"), false, false},
+		{filepath.Join(t.TempDir(), "opencode.json"), false, false},
+	}
+	for _, tc := range cases {
+		for agentID, want := range map[string]bool{"opencode": tc.v1, "opencode-v2": tc.v2} {
+			before := CatalogFingerprint(context.Background(), agentID, "", workDir, nil)
+			writeConfig(t, tc.path, providerModelsJSON("a"))
+			changed := CatalogFingerprint(context.Background(), agentID, "", workDir, nil) != before
+			if err := os.Remove(tc.path); err != nil {
+				t.Fatal(err)
+			}
+			if changed != want {
+				t.Errorf("%s: editing %s changed fingerprint = %v, want %v", agentID, tc.path, changed, want)
+			}
+		}
+	}
+}
+
+// Outside a repository v1 has no git root to stop at and searches upward too.
+func TestOpenCodeV1FingerprintWithoutGitRootReadsAncestors(t *testing.T) {
+	isolateHome(t)
+	parent := t.TempDir()
+	workDir := filepath.Join(parent, "model-discovery")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := CatalogFingerprint(context.Background(), "opencode", "", workDir, nil)
+	writeConfig(t, filepath.Join(parent, "opencode.json"), providerModelsJSON("a"))
+	if after := CatalogFingerprint(context.Background(), "opencode", "", workDir, nil); after == before {
+		t.Error("v1 ignored an ancestor config outside a repository")
 	}
 }

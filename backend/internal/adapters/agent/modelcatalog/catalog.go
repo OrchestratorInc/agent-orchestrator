@@ -1081,6 +1081,16 @@ func discoveryConfigInputs(ctx context.Context, agentID, workingDir string, env 
 		// no config discovery source to declare.
 		return "config=" + fingerprintConfigPaths(modelConfigPaths(agentID, workingDir, env))
 	}
+	if agentID == "opencode" || agentID == "opencode-v2" {
+		// ACP lists the models every config layer defines, so a model added or
+		// removed under a provider changes the catalog without changing the
+		// default. The layer contents subsume the default they configure.
+		major := 1
+		if agentID == "opencode-v2" {
+			major = 2
+		}
+		return "config=" + openCodeDiscoveryFingerprint(major, workingDir, env)
+	}
 	if agentID == "minimax-code" {
 		// The native command reports the profile's configured models, so the
 		// profile config is a discovery input even though AO does not parse it.
