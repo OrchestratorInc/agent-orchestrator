@@ -5388,7 +5388,7 @@ export interface components {
             [key: string]: unknown;
         };
         /**
-         * @description The session's browser profile. persistent starts with the creator's saved sign-ins and saves new ones; temporary starts signed out and saves nothing. The control plane enforces temporary itself: the worker's browser-profile snapshot, key and save routes answer a temporary session with 404 BROWSER_PROFILE_TEMPORARY, so it can neither load nor write the person's profile. Omitted follows the project's browserTemporary, else persistent. Send only to a control plane whose CurrentAccount reports browserProfiles.
+         * @description The session's browser profile. persistent starts with the creator's saved sign-ins and saves new ones; temporary starts signed out and saves nothing. The control plane enforces temporary itself: the worker's browser-profile snapshot, key and save routes answer a temporary session with 404 BROWSER_PROFILE_TEMPORARY, so it can neither load nor write the person's profile. A project whose agents can use sudo (agentsCanUseSudo, as read when the worker launches) never gets saved sign-ins, persistent or not: the control plane treats every session there as temporary, and the same routes answer it with 404 BROWSER_PROFILE_SUDO. Omitted follows the project's browserTemporary, else persistent. Send only to a control plane whose CurrentAccount reports browserProfiles.
          * @enum {string}
          */
         SessionBrowserProfile: "persistent" | "temporary";
@@ -5632,7 +5632,7 @@ export interface components {
         ProjectCoAuthorCommits: boolean;
         /** @description Docker inside the project's Coder sandboxes. New projects are created with false; absent, as on a project from before the setting, means on. Read when a sandbox is created, so it applies to new sandboxes. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
         ProjectSandboxDocker: boolean;
-        /** @description The project's agents may run commands as root with sudo. Defaults to off. Saved logins are turned off in a sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to sessions started after it; a running session keeps what it started with. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
+        /** @description The project's agents may run commands as root with sudo. Defaults to off. Saved logins, and saved Cloud browser sign-ins (SessionBrowserProfile, persistent or not), are turned off in a sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to sessions started after it; a running session keeps what it started with. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
         ProjectAgentsCanUseSudo: boolean;
         /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches gets one worker session, started as the organization owner or admin who last saved the rule. Only issues opened by the repository's owners, members and collaborators are taken; an issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
         ProjectTrackerIntake: {
@@ -16284,7 +16284,7 @@ export interface operations {
             };
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];
-            /** @description Browser profiles are off on this deployment, the session has no person to own one (BROWSER_PROFILE_NO_OWNER), or the session is temporary (BROWSER_PROFILE_TEMPORARY): the worker then uses a temporary profile. */
+            /** @description Browser profiles are off on this deployment, the session has no person to own one (BROWSER_PROFILE_NO_OWNER), the session is temporary (BROWSER_PROFILE_TEMPORARY), or its project's agents can use sudo (BROWSER_PROFILE_SUDO): the worker then uses a temporary profile. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -16325,7 +16325,7 @@ export interface operations {
             };
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];
-            /** @description Browser profiles are off, the session has no owner (BROWSER_PROFILE_NO_OWNER), or the session is temporary (BROWSER_PROFILE_TEMPORARY): nothing is saved. */
+            /** @description Browser profiles are off, the session has no owner (BROWSER_PROFILE_NO_OWNER), the session is temporary (BROWSER_PROFILE_TEMPORARY), or its project's agents can use sudo (BROWSER_PROFILE_SUDO): nothing is saved. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -16369,7 +16369,7 @@ export interface operations {
             };
             401: components["responses"]["WorkerUnauthorized"];
             403: components["responses"]["WorkerScopeRequired"];
-            /** @description Browser profiles are off, the session has no owner (BROWSER_PROFILE_NO_OWNER), or the session is temporary (BROWSER_PROFILE_TEMPORARY): no key is created or returned. */
+            /** @description Browser profiles are off, the session has no owner (BROWSER_PROFILE_NO_OWNER), the session is temporary (BROWSER_PROFILE_TEMPORARY), or its project's agents can use sudo (BROWSER_PROFILE_SUDO): no key is created or returned. */
             404: {
                 headers: {
                     [name: string]: unknown;
