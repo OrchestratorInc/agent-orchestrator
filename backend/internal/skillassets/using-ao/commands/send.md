@@ -15,7 +15,8 @@ ao send <id> "<text>" [flags]
 ```
 
 The two forms are the same. Give the session and the message either as
-arguments or with their flags, not both. Always quote the message as one
+arguments or with their flags, not both. With `--session`, a single argument is
+the message: `ao send --session <id> "<text>"`. Always quote the message as one
 argument. Unquoted words are refused with exit 2, because a word such as
 `--wait` or `--steer` in an unquoted message would be read as a flag. Flags may
 come before or after the two arguments.
@@ -39,8 +40,8 @@ prints its own receipt instead, and `--json` prints only the JSON result.
 
 | Flag | Meaning | Default / Required |
 |---|---|---|
-| `--message string` | Message body | Required unless `--recover-only` |
-| `--session string` | Session id | Required |
+| `--message string` | Message body | Required unless given as an argument, or with `--recover-only` |
+| `--session string` | Session id | Required unless given as the first argument |
 | `--steer` | Add guidance to the active Chat turn, or start a normal turn when idle | Optional |
 | `--client-message-id string` | Stable delivery handle for steering and safe retries | Generated automatically with `--steer` |
 | `--recover-only` | Recover the outcome for an existing delivery handle without resending | Requires `--steer` and `--client-message-id` |

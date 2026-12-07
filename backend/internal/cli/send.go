@@ -109,8 +109,8 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&opts.session, "session", "", "Session id (required)")
-	cmd.Flags().StringVar(&opts.message, "message", "", "Message body (required unless --recover-only)")
+	cmd.Flags().StringVar(&opts.session, "session", "", "Session id (required unless given as the first argument)")
+	cmd.Flags().StringVar(&opts.message, "message", "", "Message body (required unless given as an argument, or with --recover-only)")
 	cmd.Flags().BoolVar(&opts.steer, "steer", false, "Steer an active Chat turn, or start the next turn when idle")
 	cmd.Flags().StringVar(&opts.clientMessageID, "client-message-id", "", "Stable steering delivery handle")
 	cmd.Flags().BoolVar(&opts.recoverOnly, "recover-only", false, "Recover a steering result without contacting the provider")
@@ -184,8 +184,9 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 // The message must be one argument: flags stay interspersed so a trailing
 // --wait or --steer works, which means an unquoted `--steer` inside the
 // message would be taken as a flag and dropped from the text. More than two
-// arguments is that mistake, so it is refused instead of joined. A positional
-// value and its flag together are refused rather than one silently winning.
+// arguments is that mistake, so it is refused instead of joined. With
+// --session, the one argument is the message. A positional value and its flag
+// together are refused rather than one silently winning.
 func (opts *sendOptions) applyArgs(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return nil
@@ -194,17 +195,22 @@ func (opts *sendOptions) applyArgs(cmd *cobra.Command, args []string) error {
 		return usageError{fmt.Errorf("usage: ao send takes the session and one message, got %d arguments; "+
 			"quote the message: ao send %s \"<message>\"", len(args), args[0])}
 	}
+	message := args[len(args)-1]
 	if cmd.Flags().Changed("session") {
-		return usageError{errors.New("usage: give the session either as an argument or with --session, not both")}
-	}
-	opts.session = args[0]
-	if len(args) == 1 {
-		return nil
+		// `ao send --session <id> "<message>"`: the one argument is the message.
+		if len(args) == 2 {
+			return usageError{errors.New("usage: give the session either as an argument or with --session, not both")}
+		}
+	} else {
+		opts.session = args[0]
+		if len(args) == 1 {
+			return nil
+		}
 	}
 	if cmd.Flags().Changed("message") {
 		return usageError{errors.New("usage: give the message either as an argument or with --message, not both")}
 	}
-	opts.message = args[1]
+	opts.message = message
 	return nil
 }
 

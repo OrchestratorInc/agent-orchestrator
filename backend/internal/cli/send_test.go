@@ -97,7 +97,9 @@ func TestSend_PositionalSessionAndMessage(t *testing.T) {
 		want string
 	}{
 		{"quoted message", []string{"send", "demo-1", "hello  agent"}, "[via ao send] hello  agent"},
-		{"message with flag-like text", []string{"send", "demo-1", "document the --steer flag"}, "[via ao send] document the --steer flag"},		{"session argument with --message", []string{"send", "demo-1", "--message", "hello agent"}, "[via ao send] hello agent"},
+		{"--session with a message argument", []string{"send", "--session", "demo-1", "hello agent"}, "[via ao send] hello agent"},
+		{"message with flag-like text", []string{"send", "demo-1", "document the --steer flag"}, "[via ao send] document the --steer flag"},
+		{"session argument with --message", []string{"send", "demo-1", "--message", "hello agent"}, "[via ao send] hello agent"},
 		{"--timeout without --wait", []string{"send", "demo-1", "hello agent", "--timeout", "1s"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -145,6 +147,7 @@ func TestSend_PositionalUsageErrors(t *testing.T) {
 	}{
 		{"session twice", []string{"send", "demo-1", "hi", "--session", "demo-2"}, "either as an argument or with --session"},
 		{"message twice", []string{"send", "demo-1", "hi", "--message", "other"}, "either as an argument or with --message"},
+		{"--session and --message with a message argument", []string{"send", "--session", "demo-1", "--message", "a", "b"}, "either as an argument or with --message"},
 		{"unquoted words", []string{"send", "demo-1", "hello", "agent"}, `quote the message: ao send demo-1 "<message>"`},
 		// Unquoted flag-like words are parsed as flags; the leftover words must
 		// still be refused, not sent with the flag applied and the word dropped.
