@@ -1,7 +1,7 @@
 import { agentLabel } from "./agent-options";
 import type { AgentInfo } from "./agent-select-options";
 import type { CloudCpProviderConnection } from "./cloud-cp";
-import { CLOUD_AGENTS } from "../../../../packages/shared/cloud/agents";
+import { CLOUD_AGENTS, type CloudAgent } from "../../../../packages/shared/cloud/agents";
 
 /** The agents AO cloud offers: the ones with a cloud login on the Harness
  * settings page. Each must be accepted by the control plane's
@@ -9,7 +9,11 @@ import { CLOUD_AGENTS } from "../../../../packages/shared/cloud/agents";
  * local's full AGENT_OPTIONS list, cloud has no "install" step, so any
  * unlisted agent would just be a dead end. One list with the phone
  * (packages/shared/cloud/agents.ts), so an agent added there is offered by both. */
-export const CLOUD_AGENT_PROVIDERS = CLOUD_AGENTS;
+/** Agents hidden from the desktop's Cloud UI for now. Their sign-in code stays
+ * in place, so offering one again is just removing it from this set. */
+const HIDDEN_CLOUD_AGENTS: ReadonlySet<CloudAgent> = new Set<CloudAgent>(["agy"]);
+
+export const CLOUD_AGENT_PROVIDERS: readonly CloudAgent[] = CLOUD_AGENTS.filter((agent) => !HIDDEN_CLOUD_AGENTS.has(agent));
 
 /** The cloud harnesses the model warmer loads ahead of time: those whose CLI the
  * control plane pins, so it keeps a model list for them. OpenCode has none yet,
