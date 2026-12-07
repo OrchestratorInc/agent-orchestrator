@@ -621,7 +621,11 @@ describe("Sessions view menu (group by, density, folders)", () => {
 
 		await user.click(screen.getByRole("button", { name: "New session" }));
 		const menu = document.querySelector<HTMLElement>("[data-new-session-menu]")!;
-		expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Projectless", "Project One"]);
+		// A project's row also holds its icon, whose fallback is the name's initial.
+		const items = within(menu).getAllByRole("menuitem");
+		expect(items).toHaveLength(2);
+		expect(items[0]).toHaveTextContent("Projectless");
+		expect(items[1]).toHaveTextContent("Project One");
 		await user.click(within(menu).getByRole("menuitem", { name: /Project One/ }));
 		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "proj-1" });
 	});
