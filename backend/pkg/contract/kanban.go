@@ -1,6 +1,9 @@
 package contract
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // KanbanColumn is the derived delivery-lifecycle placement of a session. It
 // answers where the session sits between first commit and merge, and which
@@ -143,9 +146,14 @@ type KanbanPRFacts struct {
 	// rollup is empty, which is how a repository with no checks reads; a
 	// cancelled run still lists its checks.
 	HasChecks bool
-	// ConflictNudgedAt is when AO told the agent about the merge conflict on
-	// the PR's current head; zero when it has not.
-	ConflictNudgedAt time.Time
+	// FollowUpDueAt is when AO's follow-up sweep next acts on the PR's open
+	// work: a reminder, or first starting a stopped agent. Zero when nothing is
+	// scheduled.
+	FollowUpDueAt time.Time
+	// FollowUpReminders is how often the agent was reminded on the PR's head.
+	FollowUpReminders int
+	// FollowUpStartsAgent reports that the sweep starts the stopped agent.
+	FollowUpStartsAgent bool
 	// FollowUpsExhausted reports work on the PR's current head (a conflict,
 	// failing CI, a review thread) that AO reminded the agent about as often as
 	// it will and the agent still left.
@@ -180,7 +188,7 @@ func derivePRKanbanColumn(session KanbanSessionFacts, pr KanbanPRFacts, now time
 	// AO reminded the agent as often as it will and the work is still there.
 	case followUpsRanOut(pr):
 		return KanbanNeedsAttention
-	case aoOwnsNextStep(session, pr, now):
+	case aoOwnsNextStep(session, pr):
 		return KanbanValidating
 	// Failing CI or conflicts that no AO loop is fixing: a person's turn.
 	case mergeBlockedByPR(pr):
@@ -265,16 +273,13 @@ func mergeBlockedByPR(pr KanbanPRFacts) bool {
 // aoOwnsNextStep reports whether an AO loop is turning the PR: its review pass
 // on the current head is still running, it is addressing its own review's
 // feedback, or it is fixing failing CI or merge conflicts. The lifecycle's
-// "Automatically fix CI failures" switch drives both of those last nudges; it
-// holds a conflicting PR stacked on an open parent until that parent lands. A
-// conflict the agent was told about and left stops being AO's to fix, failing
-// CI or not, and a person's approval overrides AO's settled feedback.
-func aoOwnsNextStep(session KanbanSessionFacts, pr KanbanPRFacts, now time.Time) bool {
+// "Automatically fix CI failures" switch drives both of those last nudges, and
+// its follow-up sweep reminds an agent that leaves them until
+// FollowUpLimit runs out (followUpsRanOut). A person's approval overrides AO's
+// settled feedback.
+func aoOwnsNextStep(session KanbanSessionFacts, pr KanbanPRFacts) bool {
 	if pr.ReviewRun.Running {
 		return true
-	}
-	if session.AutoInjectCI && pr.Mergeability == MergeConflicting && conflictLeftByAgent(pr, now) {
-		return false
 	}
 	if session.AutoInjectReview && pr.ReviewRun.ChangesRequested && !externallyApproved(pr) {
 		return true
@@ -283,18 +288,6 @@ func aoOwnsNextStep(session KanbanSessionFacts, pr KanbanPRFacts, now time.Time)
 		return false
 	}
 	return pr.CI == CIFailing || pr.Mergeability == MergeConflicting
-}
-
-// conflictLeftAfter is how long after AO told the agent about a conflict the
-// PR may still conflict before a person is asked to look. It is only checked
-// while the agent is not working (a working agent is in the working lane), and
-// it leaves time for the observer to see a rebase the agent pushed.
-const conflictLeftAfter = 15 * time.Minute
-
-// conflictLeftByAgent reports a conflict on the PR's current head that AO
-// told the agent about at least conflictLeftAfter ago and that is still there.
-func conflictLeftByAgent(pr KanbanPRFacts, now time.Time) bool {
-	return !pr.ConflictNudgedAt.IsZero() && now.Sub(pr.ConflictNudgedAt) >= conflictLeftAfter
 }
 
 func liveKanbanPRs(prs []KanbanPRFacts) []KanbanPRFacts {
@@ -423,7 +416,16 @@ const (
 type KanbanPresentation struct {
 	Column        KanbanColumn
 	DisplayStatus DisplayStatus
+	// NextStep says, for a session with open PR work whose agent is not
+	// working, what happens next and when: AO's next follow-up, CI or a review
+	// it waits on, a parent PR, or that a person has to act. Empty when the
+	// agent is working or there is nothing to say. Renderable as-is.
+	NextStep string
 }
+
+// FollowUpLimit is how many times AO's follow-up sweep reminds an agent of an
+// item it left on one PR head before a person is asked to look.
+const FollowUpLimit = 3
 
 // DeriveKanbanPresentation derives a session's board placement and the phrase
 // shown on its card, in that order. A session whose agent is working right
@@ -494,10 +496,87 @@ func DeriveKanbanPresentation(
 			column, chosen = candidate, pr
 		}
 	}
-	return KanbanPresentation{
+	presentation := KanbanPresentation{
 		Column:        column,
 		DisplayStatus: displayStatusInColumn(column, session, chosen, now, noSignalGrace),
 	}
+	if !chosen.Merged && !chosen.Closed {
+		presentation.NextStep = nextStep(column, session, chosen, now)
+	}
+	return presentation
+}
+
+// nextStep says what happens next to a live PR whose agent is not working,
+// and when, so a person can tell work a loop will pick up from work that waits
+// on them. The follow-up sweep's plan speaks first: while it will act, the
+// card says when.
+func nextStep(column KanbanColumn, session KanbanSessionFacts, pr KanbanPRFacts, now time.Time) string {
+	switch {
+	case session.Activity == ActivityWaitingInput || session.Activity == ActivityBlocked:
+		return "Waiting on your answer to the agent"
+	case pr.ReviewRun.Running:
+		return "Orchestrator is reviewing it"
+	case followUpsRanOut(pr):
+		return fmt.Sprintf("Reminded %d times, needs you", FollowUpLimit)
+	case !pr.FollowUpDueAt.IsZero():
+		return followUpStep(pr, now)
+	case !ciFinishedGreen(pr, now) && pr.CI != CIFailing:
+		if pr.CIChangedAt.IsZero() {
+			return "Waiting on CI"
+		}
+		return "Waiting on CI since " + clockTime(pr.CIChangedAt, now)
+	case mergeBlockedByPR(pr) && !session.AutoInjectCI:
+		return "Auto-fix is off, needs you"
+	case mergeBlockedByPR(pr):
+		return "Needs you"
+	case session.AutoReview && !pr.Draft && !approvedByAO(pr) && !externallyApproved(pr):
+		return "Orchestrator review scheduled"
+	case pr.ThreadsAnswered:
+		return "Agent replied, waiting on the reviewer"
+	case pr.UnresolvedThreads && !session.AutoInjectReview:
+		return "Auto-address comments is off, needs you"
+	case changesRequestedOn(pr) && !externallyApproved(pr):
+		return "Changes requested, needs you"
+	case pr.Draft && column == KanbanNeedsAttention:
+		return "Draft, mark it ready when it is done"
+	case column == KanbanReady && waitsOnStackParent(pr):
+		return fmt.Sprintf("Waiting on #%d to land", pr.StackParent)
+	case column == KanbanReady && (externallyApproved(pr) || pr.Mergeability == MergeMergeable):
+		return "Ready to merge"
+	case column == KanbanReady:
+		return "Waiting on a human approval"
+	default:
+		return ""
+	}
+}
+
+// followUpStep reads the sweep's plan: when it next reminds the agent, or
+// starts it first, and how often it has reminded it on this head.
+func followUpStep(pr KanbanPRFacts, now time.Time) string {
+	if pr.FollowUpStartsAgent {
+		if !pr.FollowUpDueAt.After(now) {
+			return "Agent restarts within a minute"
+		}
+		return "Agent restarts " + clockTime(pr.FollowUpDueAt, now)
+	}
+	step := "Follow-up due now"
+	if pr.FollowUpDueAt.After(now) {
+		step = "Follow-up due " + clockTime(pr.FollowUpDueAt, now)
+	}
+	if pr.FollowUpReminders > 0 {
+		step += fmt.Sprintf(" (reminded %d of %d)", pr.FollowUpReminders, FollowUpLimit)
+	}
+	return step
+}
+
+// clockTime renders t in the daemon's local time: the time of day on now's
+// day, with the date otherwise.
+func clockTime(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	if t.YearDay() == now.YearDay() && t.Year() == now.Year() {
+		return t.Format("15:04")
+	}
+	return t.Format("Jan 2 15:04")
 }
 
 // resumedAfterPRsSettled reports a session whose PRs are all merged or closed

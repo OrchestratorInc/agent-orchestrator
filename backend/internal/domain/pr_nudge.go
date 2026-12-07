@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
 // NudgeLog is the per-PR record of the nudges Lifecycle sent an agent about the
@@ -27,10 +29,23 @@ type FollowUp struct {
 	At    time.Time `json:"at"`
 }
 
+// FollowUpPlan is what the PR follow-up sweep will next do about a PR's open
+// work, as of its last pass. The board reads it to say what happens next.
+type FollowUpPlan struct {
+	// DueAt is when the sweep next acts: a reminder, or, for a stopped agent,
+	// starting it first.
+	DueAt time.Time
+	// Reminders is how often the agent was reminded on the PR's current head,
+	// for the item reminded most.
+	Reminders int
+	// StartsAgent reports that the agent is stopped, so the sweep starts it.
+	StartsAgent bool
+}
+
 // PRFollowUpLimit is how many times an item an agent left is raised again on
 // the same PR head before AO stops and a person is asked to look. A new head
 // starts the count again.
-const PRFollowUpLimit = 3
+const PRFollowUpLimit = contract.FollowUpLimit
 
 // NudgeKeyTargetsPR matches the "<type>:<url>[:<extra>]" nudge keys of prURL.
 func NudgeKeyTargetsPR(key, prURL string) bool {

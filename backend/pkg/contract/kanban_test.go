@@ -921,21 +921,21 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			want:       contract.DisplayMergeConflicts,
 		},
 		{
-			name:    "a conflict the agent was told about moments ago stays validating",
+			name:    "a conflict the sweep is still following up stays validating",
 			session: contract.KanbanSessionFacts{AutoInjectCI: true},
 			pr: contract.KanbanPRFacts{
 				URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeConflicting,
-				ConflictNudgedAt: time.Unix(3600-5*60, 0),
+				FollowUpDueAt: time.Unix(3600+15*60, 0), FollowUpReminders: 2,
 			},
 			wantColumn: contract.KanbanValidating,
 			want:       contract.DisplayMergeConflicts,
 		},
 		{
-			name:    "a conflict the agent was told about a while ago and left needs attention",
+			name:    "a conflict the agent left after every follow-up needs attention",
 			session: contract.KanbanSessionFacts{AutoInjectCI: true},
 			pr: contract.KanbanPRFacts{
 				URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeConflicting,
-				ConflictNudgedAt: time.Unix(3600-20*60, 0),
+				FollowUpsExhausted: true,
 			},
 			wantColumn: contract.KanbanNeedsAttention,
 			want:       contract.DisplayMergeConflicts,
@@ -945,8 +945,8 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			session: contract.KanbanSessionFacts{AutoInjectCI: true, AutoInjectReview: true},
 			pr: contract.KanbanPRFacts{
 				URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeConflicting,
-				ReviewRun:        contract.KanbanReviewRunFacts{Present: true, Outcome: true, ChangesRequested: true},
-				ConflictNudgedAt: time.Unix(3600-20*60, 0),
+				ReviewRun:          contract.KanbanReviewRunFacts{Present: true, Outcome: true, ChangesRequested: true},
+				FollowUpsExhausted: true,
 			},
 			wantColumn: contract.KanbanNeedsAttention,
 			want:       contract.DisplayMergeConflicts,
@@ -967,7 +967,7 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			session: contract.KanbanSessionFacts{AutoInjectCI: true},
 			pr: contract.KanbanPRFacts{
 				URL: "pr/1", CI: contract.CIFailing, Mergeability: contract.MergeConflicting,
-				ConflictNudgedAt: time.Unix(3600-20*60, 0),
+				FollowUpsExhausted: true,
 			},
 			wantColumn: contract.KanbanNeedsAttention,
 			want:       contract.DisplayCIFailing,
@@ -991,7 +991,7 @@ func TestDeriveKanbanPresentationSinglePR(t *testing.T) {
 			},
 			pr: contract.KanbanPRFacts{
 				URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeConflicting,
-				ConflictNudgedAt: time.Unix(3600-60*60, 0),
+				FollowUpReminders: 2,
 			},
 			wantColumn: contract.KanbanBuilding,
 			want:       contract.DisplayWorking,
@@ -1617,7 +1617,9 @@ func TestDeriveKanbanPresentationLeastReadyPRSpeaks(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := present(tt.prs...); got != tt.want {
+			// The lane and its phrase; TestDeriveKanbanPresentationNextStep
+			// covers the next step.
+			if got := present(tt.prs...); got.Column != tt.want.Column || got.DisplayStatus != tt.want.DisplayStatus {
 				t.Fatalf("presentation = %+v, want %+v", got, tt.want)
 			}
 		})
@@ -1728,8 +1730,62 @@ func TestDeriveKanbanPresentationResumedAfterPRsSettled(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := contract.DeriveKanbanPresentation(tc.session, tc.prs, time.Unix(3600, 0), testGrace)
-			if got != tc.want {
+			if got.Column != tc.want.Column || got.DisplayStatus != tc.want.DisplayStatus {
 				t.Fatalf("presentation = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Every idle card with open PR work says what happens next and when, so a
+// person can tell work the follow-up sweep will pick up from work that waits
+// on them.
+func TestDeriveKanbanPresentationNextStep(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 7, 17, 0, 0, 0, time.Local)
+	idle := func(mut func(*contract.KanbanSessionFacts)) contract.KanbanSessionFacts {
+		s := sessionAt(contract.ActivityIdle)
+		s.AutoInjectCI, s.AutoInjectReview = true, true
+		if mut != nil {
+			mut(&s)
+		}
+		return s
+	}
+	conflicting := contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeConflicting}
+	withPR := func(mut func(*contract.KanbanPRFacts)) contract.KanbanPRFacts {
+		pr := conflicting
+		mut(&pr)
+		return pr
+	}
+	tests := []struct {
+		name    string
+		session contract.KanbanSessionFacts
+		pr      contract.KanbanPRFacts
+		want    string
+	}{
+		{"a follow-up the sweep has scheduled", idle(nil), withPR(func(p *contract.KanbanPRFacts) {
+			p.FollowUpDueAt, p.FollowUpReminders = now.Add(16*time.Minute), 2
+		}), "Follow-up due 17:16 (reminded 2 of 3)"},
+		{"a follow-up that is due", idle(nil), withPR(func(p *contract.KanbanPRFacts) { p.FollowUpDueAt = now }), "Follow-up due now"},
+		{"a stopped agent the sweep starts", idle(func(s *contract.KanbanSessionFacts) { s.Activity = contract.ActivityExited }), withPR(func(p *contract.KanbanPRFacts) {
+			p.FollowUpDueAt, p.FollowUpStartsAgent = now, true
+		}), "Agent restarts within a minute"},
+		{"follow-ups that ran out", idle(nil), withPR(func(p *contract.KanbanPRFacts) { p.FollowUpsExhausted = true }), "Reminded 3 times, needs you"},
+		{"a conflict with auto-fix off", idle(func(s *contract.KanbanSessionFacts) { s.AutoInjectCI = false }), conflicting, "Auto-fix is off, needs you"},
+		{"ci still running", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPending, CIChangedAt: now.Add(-8 * time.Minute)}, "Waiting on CI since 16:52"},
+		{"threads the agent answered", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, UnresolvedThreads: true, ThreadsAnswered: true}, "Agent replied, waiting on the reviewer"},
+		{"a clean draft", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, Draft: true}, "Draft, mark it ready when it is done"},
+		{"only a person's approval left", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, Mergeability: contract.MergeBlocked}, "Waiting on a human approval"},
+		{"a clean pr stacked on an open one", idle(nil), contract.KanbanPRFacts{URL: "pr/1", CI: contract.CIPassing, StackParent: 11484}, "Waiting on #11484 to land"},
+		{"an agent waiting on its person", idle(func(s *contract.KanbanSessionFacts) { s.Activity = contract.ActivityWaitingInput }), conflicting, "Waiting on your answer to the agent"},
+		{"a working agent says nothing more", idle(func(s *contract.KanbanSessionFacts) { s.Activity = contract.ActivityActive }), conflicting, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := contract.DeriveKanbanPresentation(tc.session, []contract.KanbanPRFacts{tc.pr}, now, testGrace)
+			if got.NextStep != tc.want {
+				t.Fatalf("next step = %q, want %q (column %s)", got.NextStep, tc.want, got.Column)
 			}
 		})
 	}

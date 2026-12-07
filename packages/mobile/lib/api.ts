@@ -84,6 +84,12 @@ export type DashboardSession = {
 	 * wire so clients print it without a mapping table.
 	 */
 	displayStatus?: string | null;
+	/**
+	 * What happens next to the session's open PR work while its agent is not
+	 * working, and when ("Follow-up due 11:16", "Reminded 3 times, needs you").
+	 * Daemon-derived and renderable as-is.
+	 */
+	nextStep?: string | null;
 	attentionLevel?: AttentionLevel | string | null;
 	activity?: string | null;
 	// Which agent CLI drives this session (claude-code, codex, …). Parsed off the
@@ -303,6 +309,7 @@ type WireSession = {
 	status?: string | null;
 	kanbanColumn?: string | null;
 	displayStatus?: string | null;
+	nextStep?: string | null;
 	branch?: string;
 	createdAt?: string;
 	updatedAt?: string;
@@ -385,6 +392,7 @@ function mapSession(s: WireSession): DashboardSession {
 		status: s.status ?? null,
 		kanbanColumn: isKanbanColumn(s.kanbanColumn) ? s.kanbanColumn : null,
 		displayStatus: s.displayStatus?.trim() || null,
+		nextStep: s.nextStep?.trim() || null,
 		activity: activityString(s.activity),
 		harness: s.harness ?? null,
 		reviewerHarness: s.reviewerHarness ?? null,

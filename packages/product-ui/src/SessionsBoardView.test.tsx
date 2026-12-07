@@ -819,6 +819,18 @@ describe("SessionsBoardView", () => {
 		expect(screen.getByTestId("session-status")).toHaveTextContent("2 awaiting review · 1 waiting on #8277");
 		expect(screen.queryByText("Needs approval")).not.toBeInTheDocument();
 
+		// What happens next follows the status, muted, so a loop that will
+		// pick the work up reads differently from a stall.
+		rerender(
+			<SessionCardView
+				externalLink={ExternalLink}
+				labels={labels}
+				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
+				session={{ ...baseSession, displayStatus: "Merge conflicts", kanbanColumn: "validating", nextStep: "Follow-up due 11:16 (reminded 1 of 3)", status: "idle" }}
+			/>,
+		);
+		expect(screen.getByTestId("session-status")).toHaveTextContent("Merge conflicts · Follow-up due 11:16 (reminded 1 of 3)");
+
 		// The daemon's phrase decides the tone even where the older derived status still reads mergeable.
 		rerender(
 			<SessionCardView
