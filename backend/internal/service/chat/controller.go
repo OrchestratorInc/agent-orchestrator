@@ -254,6 +254,7 @@ type Controller struct {
 	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
+	onInterrupt            func(domain.SessionID)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 
 	// sendMu serializes command dispatch so only one operation mutates the
@@ -454,6 +455,7 @@ func newController(
 	onAccountChanged func(domain.SessionID, string, domain.AgentHarness),
 	recheckAccount func(domain.SessionID, domain.AgentHarness),
 	prChanged func(domain.SessionID),
+	onInterrupt func(domain.SessionID),
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation),
 	reader SnapshotReader,
 ) *Controller {
@@ -474,6 +476,7 @@ func newController(
 		onAccountChanged:       onAccountChanged,
 		recheckAccount:         recheckAccount,
 		prChanged:              prChanged,
+		onInterrupt:            onInterrupt,
 		onCodexCapacityChanged: onCodexCapacityChanged,
 		state:                  ports.ChatControllerReady,
 		settings:               conversation.Settings,
@@ -3154,6 +3157,7 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 			}
 			providerTurnID = target.ProviderTurnID
 		}
+		c.notifyInterrupt()
 		if err := c.conv.Interrupt(ctx, providerTurnID); err != nil &&
 			!errors.Is(err, ports.ErrChatNoActiveTurn) {
 			c.log.Warn("provider interrupt during reconciliation failed",
@@ -3172,6 +3176,7 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 		return nil
 	}
 
+	c.notifyInterrupt()
 	if err := c.conv.Interrupt(ctx, turn); err != nil {
 		if errors.Is(err, ports.ErrChatNoActiveTurn) {
 			// Serialize durable settlement, memory cleanup, and queue promotion so
@@ -3203,6 +3208,13 @@ func (c *Controller) InterruptTurn(ctx context.Context, expectedTurnID string) e
 		return errors.Errorf("interrupt turn %s: %w", turn, err)
 	}
 	return nil
+}
+
+func (c *Controller) notifyInterrupt() {
+	if c.onInterrupt == nil || c.reviewID != "" {
+		return
+	}
+	c.onInterrupt(c.sessionID)
 }
 
 // stopTarget reads the turn a Stop was aimed at. stopped reports a turn that
