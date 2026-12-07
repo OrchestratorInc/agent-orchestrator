@@ -254,6 +254,20 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, hea
 	// to keep the toolbars from rebuilding while nothing in them changed.
 	const tabsJSON = JSON.stringify(page?.tabs ?? []);
 	const tabs = useMemo(() => JSON.parse(tabsJSON) as BrowserTab[], [tabsJSON]);
+	// The phone only ever moves the tab it shows, so a page loading in another
+	// tab is the agent's (or the desktop's) doing. Without a word the person is
+	// left on a tab where nothing happens; the tab menu switches to it.
+	const otherTabURLs = useRef<{ activeTabId?: string; urls: Map<string, string> }>({ urls: new Map() });
+	const activeTabId = status === "open" ? page?.activeTabId : undefined;
+	useEffect(() => {
+		const urls = new Map(tabs.map((tab) => [tab.id, tab.url]));
+		const last = otherTabURLs.current;
+		otherTabURLs.current = { activeTabId, urls };
+		if (!activeTabId || last.activeTabId !== activeTabId) return;
+		// A known tab moving, or a new one opening straight onto a page.
+		const moved = tabs.some((tab) => tab.id !== activeTabId && tab.url && !tab.url.startsWith("about:") && last.urls.get(tab.id) !== tab.url);
+		if (moved) showNotice("A page is loading in another tab. Switch to it from the tab menu.", { duration: "long" });
+	}, [activeTabId, showNotice, tabs]);
 	const canGoBack = Boolean(page?.canGoBack);
 	const canGoForward = Boolean(page?.canGoForward);
 	const loading = Boolean(page?.loading);

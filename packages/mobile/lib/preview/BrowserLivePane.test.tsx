@@ -235,6 +235,33 @@ describe("live browser controls", () => {
 		expect(nodes("LoadingBar")[0].props.loading).toBe(false);
 	});
 
+	it("says when a page loads in a tab the phone isn't showing", async () => {
+		await render();
+		await open();
+		const toast = () => nodes("ToastHost")[0].props.toast.current;
+		const tab2 = (url: string) => [page.tabs[0]!, { ...page.tabs[1]!, url }];
+		// The phone's own tab moving, or the phone switching tabs, says nothing.
+		await open({ ...page, url: "http://localhost:3000/next", tabs: [{ ...page.tabs[0]!, url: "http://localhost:3000/next" }, page.tabs[1]!] });
+		await open({ ...page, activeTabId: "t2", tabs: [{ ...page.tabs[0]!, active: false }, { ...page.tabs[1]!, active: true }] });
+		await open();
+		expect(toast()).toBeFalsy();
+		// Another tab's page changing does, once each time it moves.
+		await open({ ...page, tabs: tab2("https://example.com/") });
+		expect(toast()).toMatchObject({ text: "A page is loading in another tab. Switch to it from the tab menu.", duration: "long" });
+		const first = toast();
+		await open({ ...page, title: "Still here", tabs: tab2("https://example.com/") });
+		expect(toast()).toBe(first);
+		// A new blank tab is not a page loading.
+		await open({ ...page, tabs: [...tab2("https://example.com/"), { id: "t3", title: "", url: "about:blank", active: false }] });
+		expect(toast()).toBe(first);
+		// A new tab opening straight onto a page is.
+		await open({ ...page, tabs: [...tab2("https://example.com/"), { id: "t3", title: "", url: "about:blank", active: false }, { id: "t4", title: "", url: "https://wikipedia.org/", active: false }] });
+		expect(toast()).not.toBe(first);
+		const second = toast();
+		await open({ ...page, tabs: [...tab2("https://example.com/"), { id: "t3", title: "", url: "about:blank", active: false }, { id: "t4", title: "", url: "https://wikipedia.org/", active: false }] });
+		expect(toast()).toBe(second);
+	});
+
 	it("lists the tabs with the showing one checked, and opens, switches and closes them", async () => {
 		await render();
 		await open();
