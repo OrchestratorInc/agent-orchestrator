@@ -4234,9 +4234,11 @@ const FULL_PANE_STYLE: CSSProperties = { position: "absolute", left: 0, top: 0, 
 function showPanelInSidebar(sessionKey: string, view: InspectorView, before: string | null): void {
 	const ui = useUiStore.getState();
 	ui.openInspectorTab(sessionKey, view);
-	if (before !== null && before !== view) {
+	if (before !== view) {
+		// An entry the sidebar still holds for the panel moves too: in front of
+		// `before`, or last for a drop on the sidebar's body.
 		const tabs = (useUiStore.getState().inspectorSessions[sessionKey]?.openTabs ?? []).filter((tab) => tab !== view);
-		const at = tabs.indexOf(before as InspectorView);
+		const at = before === null ? tabs.length : tabs.indexOf(before as InspectorView);
 		if (at !== -1) {
 			tabs.splice(at, 0, view);
 			ui.reorderInspectorTabs(sessionKey, tabs);
