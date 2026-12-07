@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ConversationActivity, ConversationMessage } from "../types/conversation";
 import { isBotChatItemVisible } from "./bot-chat";

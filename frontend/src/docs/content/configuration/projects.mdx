@@ -127,7 +127,7 @@ The same command list runs on every platform. Use `sh` syntax on macOS/Linux and
 
 Cleanup steps use `preRemove`. They run in order after processes stop and before permanent worktree removal. They have no execution time limit unless you set one for a step (1 to 120 minutes); a step that runs out of time fails like any other. Daemon shutdown cancels them. A failed step preserves the worktree. Save a fix, then use **Retry cleanup** for terminated sessions. Dirty worktrees remain intact. Replacing an orchestrator is the exception: its cleanup gets 90 seconds, and Orchestrator removes the old worktree even if a step fails or runs out of time. Cleanup does not run on ordinary agent exit or app quit, and it excludes scratch workspaces.
 
-Use `agentRules` or `agentRulesFile` for worker instructions and `orchestratorRules` or `orchestratorRulesFile` for supervision instructions. If both fields for a role are set, Orchestrator combines the inline rules and file contents. Rules files are read when a session starts, so an edit applies to sessions started after it.
+For local projects, turn on **Developer mode → Project instructions** in Settings to open **Project Settings → Instructions** for editing inline worker and orchestrator rules, or configure `agentRules`, `agentRulesFile`, `orchestratorRules`, and `orchestratorRulesFile` in project config. If both inline text and a file are set for a role, Orchestrator combines them. Rules files are read when a session starts, so an edit applies to sessions started after it.
 
 For example, these fields link local setup files, install dependencies, and load worker rules. This is a configuration fragment; keep any other existing fields when applying it:
 
