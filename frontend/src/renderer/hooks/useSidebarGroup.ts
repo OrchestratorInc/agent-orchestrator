@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { EMPTY_GROUP_ORDER, type GroupOrder, isPinnedWorker, orderGroupSessions, pruneGroupOrder } from "../lib/sidebar-order";
+import { EMPTY_GROUP_ORDER, type GroupOrder, isPinnedWorker, orderGroupSessions, pruneGroupOrder, readyFirst } from "../lib/sidebar-order";
 import { getSessionRowIndicator, type SessionRowIndicator } from "../lib/session-presentation";
 import { isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 
@@ -26,7 +26,8 @@ export function useSidebarGroup(visible: readonly WorkspaceSession[], limit: num
 		const hasCloud = visible.some((session) => session.cloud);
 		const arrivals = new Set<string>();
 		const urgent = new Set<string>();
-		const floatAttention = group === "project" && !order.pinned.length && !order.rest.length;
+		const manualOrder = order.pinned.length + order.rest.length > 0;
+		const floatAttention = group === "project" && !manualOrder;
 		const sessions = orderGroupSessions(visible, order, (rest) => {
 			if (floatAttention) {
 				for (const session of rest) {
@@ -52,7 +53,10 @@ export function useSidebarGroup(visible: readonly WorkspaceSession[], limit: num
 					else other.push(session);
 				}
 			}
-			return [...newest, ...flagged, ...other];
+			// Without the user's own order, a session ready to merge leads the
+			// rest, below any that just arrived.
+			const settled = [...flagged, ...other];
+			return [...newest, ...(manualOrder ? settled : readyFirst(settled))];
 		});
 		const pinnedCount = sessions.findIndex((session) => !isPinnedWorker(session));
 		const sessionLimit = Math.max(limit, pinnedCount < 0 ? sessions.length : pinnedCount + Number(arrivals.size > 0));
