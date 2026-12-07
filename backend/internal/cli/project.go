@@ -125,6 +125,7 @@ type projectConfig struct {
 	DefaultBranch         string               `json:"defaultBranch,omitempty"`
 	SessionPrefix         string               `json:"sessionPrefix,omitempty"`
 	Env                   map[string]string    `json:"env,omitempty"`
+	EnvRemove             []string             `json:"envRemove,omitempty"`
 	Symlinks              []string             `json:"symlinks,omitempty"`
 	PostCreate            []string             `json:"postCreate,omitempty"`
 	PreRemove             []string             `json:"preRemove,omitempty"`
