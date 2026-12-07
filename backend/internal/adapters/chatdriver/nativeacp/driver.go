@@ -94,6 +94,11 @@ type Config struct {
 	ValidateTurnSettings         acpdriver.TurnSettingsValidator
 	EncodeProviderConversationID func(string) string
 	DecodeProviderConversationID func(string) (string, error)
+
+	// BackgroundTasks and StopBackgroundTask: see acpdriver.Config.
+	BackgroundTasks    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId) ([]ports.ChatBackgroundTask, error)
+	StopBackgroundTask func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error
+
 	// VersionProbe optionally gates admission on a minimum binary version.
 	VersionProbe VersionProbe
 	// Preflight checks provider prerequisites that do not depend on session environment.
@@ -215,6 +220,8 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 		SubagentJournal:              cfg.SubagentJournal,
 		RewriteUpdates:               cfg.RewriteUpdates,
 		AnnouncedSubagents:           cfg.AnnouncedSubagents,
+		BackgroundTasks:              cfg.BackgroundTasks,
+		StopBackgroundTask:           cfg.StopBackgroundTask,
 		PermissionPolicy:             cfg.PermissionPolicy,
 		ClientExtension:              cfg.ClientExtension,
 		ClientExtensionAliases:       cfg.ClientExtensionAliases,

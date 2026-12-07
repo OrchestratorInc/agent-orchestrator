@@ -87,6 +87,9 @@ import type { CloudCpCreditLedger,
 	CloudCpAutomationRunList,
 	CloudCpCreateAutomationRequest,
 	CloudCpUpdateAutomationRequest,
+	CloudCpServiceKeyList,
+	CloudCpCreateServiceKeyRequest,
+	CloudCpCreatedServiceKey,
 	CloudCpProviderConnectionResponse,
 	CloudCpProviderConnectionsResponse,
 	CloudCpGitHubReposResponse,
@@ -302,6 +305,11 @@ export interface CloudCpClient {
 	/** Runs an automation now, as the caller. */
 	runAutomationNow(orgId: string, automationId: string, options?: CloudCpMutationOptions): Promise<{ run: CloudCpAutomationRun }>;
 	setAutomationSubscription(orgId: string, automationId: string, subscribed: boolean, options?: CloudCpRequestOptions): Promise<{ subscribed: boolean }>;
+	/** The organization's keys for scripts, CI jobs and bots; owners and admins only. */
+	listServiceKeys(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpServiceKeyList>;
+	/** Makes a key; its secret is in this answer only. */
+	createServiceKey(orgId: string, body: CloudCpCreateServiceKeyRequest, options?: CloudCpRequestOptions): Promise<CloudCpCreatedServiceKey>;
+	revokeServiceKey(orgId: string, keyId: string, options?: CloudCpRequestOptions): Promise<void>;
 	updateProject(
 		orgId: string,
 		projectId: string,
@@ -1261,6 +1269,10 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 		setAutomationSubscription: (orgId, automationId, subscribed, o) =>
 			requestJson(subscribed ? "PUT" : "DELETE", `/orgs/${seg(orgId)}/automations/${seg(automationId)}/subscription`, { signal: o?.signal }),
+		listServiceKeys: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/service-keys`, { signal: o?.signal }),
+		createServiceKey: (orgId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/service-keys`, { body, signal: o?.signal }),
+		revokeServiceKey: (orgId, keyId, o) =>
+			requestVoid("DELETE", `/orgs/${seg(orgId)}/service-keys/${seg(keyId)}`, { signal: o?.signal }),
 		deleteProject: (orgId, projectId, o) =>
 			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, {
 				signal: o?.signal,

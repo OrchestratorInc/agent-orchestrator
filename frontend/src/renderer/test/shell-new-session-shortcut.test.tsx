@@ -291,6 +291,9 @@ vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => ({ client: shellMocks.state.cloudClient, ready: shellMocks.state.cloudReady, baseUrl: "" }),
 }));
 
+// Holds Cloud model lists through react-query, which this provider-free harness stubs out.
+vi.mock("../components/CloudModelCatalogWarmer", () => ({ CloudModelCatalogWarmer: () => null }));
+
 vi.mock("../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => ({ ...shellMocks.state.cloudOrg, error: undefined, ready: false }),
 }));

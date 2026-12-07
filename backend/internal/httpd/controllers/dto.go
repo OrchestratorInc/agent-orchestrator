@@ -770,9 +770,10 @@ type SpawnSessionRequest struct {
 	AutoCompactWindow string `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
 
 	// RequestedOutput asks for a specific deliverable. artifact tells the worker to
-	// write a file in its artifact directory instead of opening a PR. Omitted is
-	// the ordinary task flow.
-	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact"`
+	// write a file in its artifact directory instead of opening a PR. onboarding
+	// starts the first-run chat's agent (standalone only). Omitted is the
+	// ordinary task flow.
+	RequestedOutput domain.RequestedOutput `json:"requestedOutput,omitempty" enum:"artifact,onboarding"`
 
 	// DisplayName is the sidebar label for the session, capped at 100 characters.
 	// `ao spawn --name` always sets it; other clients (e.g. the desktop new-task
@@ -5192,6 +5193,9 @@ type AgentAccountUsageQuery struct {
 type AgentAccountResponse struct {
 	ID       string                      `json:"id"`
 	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
+	// Harness is the agent that runs on the account, so a client matches a
+	// session's harness to its accounts without its own copy of the providers.
+	Harness domain.AgentHarness `json:"harness,omitempty"`
 	// Device marks the computer's own login, which AO launches with the CLI's
 	// config folder untouched.
 	Device bool `json:"device"`
