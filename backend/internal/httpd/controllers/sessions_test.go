@@ -5579,7 +5579,7 @@ func TestSessionsAPI_SendReportsTheDeliveryState(t *testing.T) {
 
 	body, status, _ := doRequest(t, srv, "POST", "/api/v1/sessions/ao-1/send", `{"message":"Also update the changelog.","senderSessionId":"ao-2"}`)
 	var got controllers.SendSessionMessageResponse
-	if status != http.StatusOK || json.Unmarshal([]byte(body), &got) != nil || got.Delivery != "queued" || !got.OK {
+	if status != http.StatusOK || json.Unmarshal(body, &got) != nil || got.Delivery != "queued" || !got.OK {
 		t.Fatalf("send = %d %s, want 200 with delivery queued", status, body)
 	}
 

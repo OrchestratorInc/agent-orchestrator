@@ -3480,11 +3480,12 @@ func (s *Service) RelaySessionChatTurnState(ctx context.Context, id domain.Sessi
 	if err != nil || turn.ID == "" || turn.State != domain.TurnStateQueued {
 		return turn.ID, turn.State, err
 	}
-	current, readErr := s.store.TurnByID(ctx, turn.ID)
-	if readErr != nil {
-		return turn.ID, "", nil
+	// The message is already accepted, so a failed read only loses the state.
+	var state domain.TurnState
+	if current, readErr := s.store.TurnByID(ctx, turn.ID); readErr == nil {
+		state = current.State
 	}
-	return turn.ID, current.State, nil
+	return turn.ID, state, nil
 }
 
 func relayedTurnID(turn domain.ConversationTurn, err error) (string, error) {

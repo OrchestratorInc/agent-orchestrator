@@ -2623,11 +2623,12 @@ func (c *SessionsController) send(w http.ResponseWriter, r *http.Request) {
 	var delivery ports.MessageDeliveryState
 	if in.UserAuthored || in.SenderSessionID != "" || name != "" {
 		options := ports.MessageDeliveryOptions{AuthoredByUser: in.UserAuthored, SenderSessionID: in.SenderSessionID, SenderName: name}
-		if stateSender, ok := c.Svc.(sessionMessageDeliveryStateSender); ok {
-			delivery, err = stateSender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
-		} else if sender, ok := c.Svc.(sessionMessageOptionsSender); ok {
+		switch sender := c.Svc.(type) {
+		case sessionMessageDeliveryStateSender:
+			delivery, err = sender.SendWithDeliveryState(r.Context(), sessionID(r), message, attachment, options)
+		case sessionMessageOptionsSender:
 			err = sender.SendWithOptions(r.Context(), sessionID(r), message, attachment, options)
-		} else {
+		default:
 			apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/send")
 			return
 		}
