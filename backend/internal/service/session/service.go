@@ -2226,6 +2226,7 @@ func toAPIError(err error) error {
 	return ownership.Preserve(original, mapSessionError(original))
 }
 
+// SCMUnavailableMessage says why a pull request could not be fetched from the code host.
 func SCMUnavailableMessage(err error) string {
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
