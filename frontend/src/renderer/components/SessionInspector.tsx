@@ -948,13 +948,13 @@ export const SessionInspector = memo(function SessionInspector({
 						<div
 							className={cn(
 								"min-h-0 flex-1",
-								docked === "summary" || docked === "reviews"
+								docked === "reviews"
 									? "board-scrollbar overflow-x-hidden overflow-y-auto select-text"
 									: "overflow-hidden",
 							)}
 							data-testid={`docked-panel-${docked}`}
 						>
-							{docked === "summary" || docked === "reviews"
+							{docked === "reviews"
 								? <div className="mx-auto w-full max-w-[720px] pt-2 pb-6">{panelNodes[docked]}</div>
 								: panelNodes[docked]}
 						</div>

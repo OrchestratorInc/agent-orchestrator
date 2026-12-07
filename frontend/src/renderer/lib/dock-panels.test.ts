@@ -27,3 +27,11 @@ describe("docked panels", () => {
 		expect(closeSidebarTab("s1", "summary")).toBe(false);
 	});
 });
+
+describe("which panels dock", () => {
+	it("keeps Summary in the sidebar", async () => {
+		const { DOCKABLE_PANELS } = await import("./dock-panels");
+		expect(DOCKABLE_PANELS.has("summary")).toBe(false);
+		expect(DOCKABLE_PANELS.has("reviews")).toBe(true);
+	});
+});

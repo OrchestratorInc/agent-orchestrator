@@ -10,8 +10,12 @@ import { useCallback, useSyncExternalStore } from "react";
  * here. So a panel is written once and shows on either side.
  */
 
-/** Panels that can be docked in the center pane. The rest hold on to the sidebar's own toolbar or a native view. */
-export const DOCKABLE_PANELS: ReadonlySet<string> = new Set(["summary", "reviews", "artifacts", "canvas", "sideChat", "subagents", "computerUse"]);
+/**
+ * Panels that can be docked in the center pane. Summary stays in the sidebar:
+ * it is the session's overview, beside the chat. The rest hold on to the
+ * sidebar's own toolbar or a native view.
+ */
+export const DOCKABLE_PANELS: ReadonlySet<string> = new Set(["reviews", "artifacts", "canvas", "sideChat", "subagents", "computerUse"]);
 
 const PANEL_TAB_PREFIX = "panel:";
 
