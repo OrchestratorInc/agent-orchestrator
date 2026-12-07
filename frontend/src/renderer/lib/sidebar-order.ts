@@ -116,6 +116,12 @@ export type SidebarOrderInput = {
 	pinnedProjectIds?: readonly string[];
 	/** Drag order of each project's sessions, keyed by `sessionUiKey(projectId, hostId)`. */
 	sessionOrders?: Readonly<Record<string, readonly string[]>>;
+	/**
+	 * Also return the sessions a flat or folder view lists but does not show
+	 * (inside a collapsed folder), after the shown ones. The attention jumps
+	 * use this: a session that needs the person is a target wherever it is.
+	 */
+	includeHidden?: boolean;
 };
 
 /**
@@ -145,6 +151,7 @@ export function buildSidebarSessionOrder({
 	projectOrder = [],
 	pinnedProjectIds = [],
 	sessionOrders,
+	includeHidden = false,
 }: SidebarOrderInput): SidebarNavSession[] {
 	const entries: SidebarNavSession[] = [];
 	const seen = new Set<string>();
@@ -184,10 +191,13 @@ export function buildSidebarSessionOrder({
 	// Flat or folder view: walk the rows in the order shown. Sessions that view
 	// does not list (inside a collapsed folder) are skipped.
 	const byKey = new Map(entries.map((entry) => [sessionUiKey(entry.sessionId, entry.hostId), entry]));
-	return flatOrder.flatMap((key) => {
+	const shown = flatOrder.flatMap((key) => {
 		const entry = byKey.get(key);
 		return entry ? [entry] : [];
 	});
+	if (!includeHidden) return shown;
+	const shownKeys = new Set(flatOrder);
+	return [...shown, ...entries.filter((entry) => !shownKeys.has(sessionUiKey(entry.sessionId, entry.hostId)))];
 }
 
 function pinnedTime(session: WorkspaceSession): number {

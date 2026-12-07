@@ -74,6 +74,17 @@ describe("buildSidebarSessionOrder with pins", () => {
 		});
 		expect(order.map((entry) => [entry.sessionId, entry.projectId])).toEqual([["bravo-1", "bravo"], ["alpha-1", "alpha"]]);
 	});
+
+	it("adds the rows a flat or folder view hides after the shown ones when asked, for the attention jumps", () => {
+		const project = (id: string, sessions: WorkspaceSession[]): WorkspaceSummary => ({ id, name: id, path: `/${id}`, sessions });
+		const order = buildSidebarSessionOrder({
+			workspaces: [project("alpha", [row("alpha-1"), row("alpha-2")]), project("bravo", [row("bravo-1")])],
+			projectOrder: ["alpha", "bravo"],
+			sessionOrders: { [FLAT_SESSION_ORDER_KEY]: ["bravo-1", "alpha-1"] },
+			includeHidden: true,
+		});
+		expect(order.map((entry) => entry.sessionId)).toEqual(["bravo-1", "alpha-1", "alpha-2"]);
+	});
 });
 
 describe("pinnedFirst", () => {

@@ -1089,7 +1089,8 @@ export const SidebarV2 = memo(function SidebarV2({
 		const seen = new Set<string>();
 		const add = (workspace: WorkspaceSummary, routeOf: (session: WorkspaceSession) => string) => {
 			for (const session of workerSessions(workspace.sessions)) {
-				if (session.isTerminated === true) continue;
+				// The Bots section lists a bot's home, as in the grouped view and the keyboard order.
+				if (session.isTerminated === true || isBotSession(session)) continue;
 				const hostId = session.hostId ?? workspace.hostId;
 				const key = sessionUiKey(session.id, hostId);
 				if (seen.has(key)) continue;
@@ -1425,7 +1426,7 @@ export const SidebarV2 = memo(function SidebarV2({
 								projects={projectWorkspaces}
 							/>
 						) : null}
-						{!isIconRail ? <SessionsSectionHeader avatars={projectAvatars} onMarkAllRead={markAllRead} onOpenArchive={selection.goStandaloneBoard} projects={projectWorkspaces} /> : null}
+						{!isIconRail ? <SessionsSectionHeader avatars={projectAvatars} onMarkAllRead={markAllRead} projects={projectWorkspaces} remoteProjects={remoteProjects} /> : null}
 						{workspaceError ? (
 							<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
 								<p className="text-sm text-foreground">{t("shell.couldNotLoadProjects")}</p>
@@ -1568,6 +1569,8 @@ export const SidebarV2 = memo(function SidebarV2({
 				)}
 				<div
 					aria-hidden={isCollapsed || undefined}
+					// Faded out while collapsed, so keyboard focus must not land in it either.
+					inert={isCollapsed}
 					// `hidden` (display: none) is for the real icon rail only. Hiding the footer
 					// this way while an offcanvas sidebar slides away drops its content at once,
 					// before the slide finishes. aria-hidden and tabIndex -1 already keep it
@@ -2889,17 +2892,21 @@ function SidebarSectionHeader({ label, children, ...props }: { label: string; ch
 /** The Sessions header: a new session, and the ⋯ menu of folders, grouping, density and the archive. */
 function SessionsSectionHeader({
 	projects,
+	remoteProjects,
 	avatars,
 	onMarkAllRead,
-	onOpenArchive,
 }: {
 	projects: readonly WorkspaceSummary[];
+	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
 	avatars: ReadonlyMap<string, string>;
 	onMarkAllRead: () => void;
-	onOpenArchive: () => void;
 }) {
 	const { t } = useTranslation();
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	// The list holds every project's sessions, so its archive is the shell's
+	// archive modal with no project chosen: every project and the projectless ones.
+	const onOpenArchive = () => useUiStore.getState().openArchive({ returnFocus: menuFocusReturnTarget() });
+	const takesNewSession = (project: WorkspaceSummary) => !project.shared && !project.standaloneAgent;
 	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
 	const createFolder = useSidebarViewStore((state) => state.createFolder);
 	return (
@@ -2932,7 +2939,7 @@ function SessionsSectionHeader({
 					</DropdownMenuItem>
 					{/* A project shared with this person belongs to its organization, and
 					    a Cloud standalone agent is one session, so neither takes a new one. */}
-					{projects.filter((project) => !project.shared && !project.standaloneAgent).map((project) => (
+					{projects.filter(takesNewSession).map((project) => (
 						<DropdownMenuItem key={project.id} onSelect={() => requestNewTask(project.id, project.hostId)}>
 							<ProjectIcon
 								avatarUrl={avatars.get(projectAvatarKey(project))}
@@ -2942,6 +2949,14 @@ function SessionsSectionHeader({
 								seed={project.path || project.id}
 							/>
 							<span className="min-w-0 flex-1 truncate">{project.name}</span>
+						</DropdownMenuItem>
+					))}
+					{/* A connected computer's projects, named with the computer they are on. */}
+					{remoteProjects.filter(({ workspace }) => takesNewSession(workspace)).map(({ workspace, hostLabel }) => (
+						<DropdownMenuItem key={sessionUiKey(workspace.id, workspace.hostId)} onSelect={() => requestNewTask(workspace.id, workspace.hostId)}>
+							<ProjectIcon className="size-4" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
+							<span className="min-w-0 flex-1 truncate">{workspace.name}</span>
+							<DropdownMenuShortcut className="max-w-1/3 truncate tracking-normal">{hostLabel}</DropdownMenuShortcut>
 						</DropdownMenuItem>
 					))}
 				</DropdownMenuContent>
@@ -3906,7 +3921,9 @@ function SessionRowDetail({ session, project, cloud, hostLabel }: { session: Wor
 				</span>
 			) : null}
 			<span className="min-w-1 flex-1" />
-			<AgentAvatar className="size-3.5! shrink-0 opacity-70" decorative provider={session.provider} />
+			<span className="inline-flex shrink-0" data-session-agent={session.provider}>
+				<AgentAvatar className="size-3.5! shrink-0 opacity-70" decorative provider={session.provider} />
+			</span>
 		</span>
 	);
 }
@@ -3966,13 +3983,14 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session }: { s
 	return (
 		<span
 			className={cn(
-				"absolute inset-y-0 right-1 z-[1] flex items-center whitespace-nowrap text-micro font-medium opacity-100 focus-visible-in-session-row:opacity-0",
+				// Bounded by the space the title leaves for it, so a long translation truncates instead of covering the title.
+				"absolute inset-y-0 right-1 z-[1] flex max-w-[calc(var(--size-sidebar-session-activity)-var(--space-2))] items-center whitespace-nowrap text-micro font-medium opacity-100 focus-visible-in-session-row:opacity-0",
 				ACTIVITY_LABEL_TONE[indicator],
 			)}
 			data-session-activity={indicator}
 		>
 			<SessionStatusDot indicator={indicator} session={session} />
-			{t(key)}
+			<span className="min-w-0 truncate">{t(key)}</span>
 		</span>
 	);
 });

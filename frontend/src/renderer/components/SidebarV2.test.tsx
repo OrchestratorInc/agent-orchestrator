@@ -118,7 +118,9 @@ vi.mock("@dnd-kit/core", async (importOriginal) => {
 
 vi.mock("../lib/rename-session", () => ({ renameSession: renameSessionMock }));
 
-vi.mock("../lib/spawn-orchestrator", () => ({
+vi.mock("../lib/spawn-orchestrator", async (importOriginal) => ({
+	// The orchestrator rows read this module's error helpers while rendering.
+	...(await importOriginal<typeof import("../lib/spawn-orchestrator")>()),
 	spawnOrchestrator: spawnMock,
 	resumeOrchestrator: resumeOrchestratorMock,
 }));
@@ -491,7 +493,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 		kind: STANDALONE_PROJECT_KIND,
 		path: "",
 		sessions: [
-			{ ...session, id: "adhoc-1", title: "baby", workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Sessions", lastInteractionAt: "2026-06-02T00:00:00Z" },
+			{ ...session, id: "adhoc-1", title: "baby", branch: undefined, workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Sessions", lastInteractionAt: "2026-06-02T00:00:00Z" },
 		],
 	};
 	const project: WorkspaceSummary = { ...workspace, sessions: [{ ...session, lastInteractionAt: "2026-06-01T00:00:00Z" }] };
@@ -599,7 +601,7 @@ describe("Sessions view menu (group by, density, folders)", () => {
 
 		const row = screen.getByRole("button", { name: "Open fix login" });
 		expect(row.querySelector("[data-session-detail]")).toHaveTextContent("Project One");
-		expect(row.closest("[data-session-row]")?.querySelector("[data-session-agent-logo]")).toBeInTheDocument();
+		expect(row.querySelector("[data-session-detail] [data-session-agent]")).toHaveAttribute("data-session-agent", "claude-code");
 	});
 
 	it("marks a projectless session's second line with the dashed tile and its label", () => {
