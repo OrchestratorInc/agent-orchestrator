@@ -29,7 +29,10 @@ func TestSyncV2CredentialsImportsAndSelectsActiveAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`CREATE TABLE credentials (id TEXT)`); err != nil {
+	if _, err := db.Exec(`CREATE TABLE credential (id TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO credential (id) VALUES ('old'), ('current'), ('other')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -85,13 +88,18 @@ func TestSyncV2CredentialsKeepsSourceAndIsolatedSelectionsSafe(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		destination string
+		sourceValue string
+		previous    string
 		failImport  bool
 		wantImport  bool
 		wantSwitch  bool
 	}{
-		{"refreshed token", `[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"old"}}]`, false, true, true},
-		{"failed import", `[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"old"}}]`, true, true, false},
-		{"AO sign-in", `[{"id":"ao-key","integrationID":"openai","label":"AO","active":true,"value":{"type":"key","key":"ao-only"}}]`, false, true, false},
+		{"source refreshed", `[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"old"}}]`, "new", "old", false, true, true},
+		{"failed import", `[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"old"}}]`, "new", "old", true, true, false},
+		{"isolated refreshed", `[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"new"}}]`, "old", "old", false, false, false},
+		{"no baseline preserves isolated", `[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"new"}}]`, "old", "", false, false, false},
+		{"both refreshed preserves isolated", `[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"local"}}]`, "remote", "old", false, false, false},
+		{"AO sign-in", `[{"id":"ao-key","integrationID":"openai","label":"AO","active":true,"value":{"type":"key","key":"ao-only"}}]`, "new", "", false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parent := t.TempDir()
@@ -106,13 +114,33 @@ func TestSyncV2CredentialsKeepsSourceAndIsolatedSelectionsSafe(t *testing.T) {
 			if _, err := db.Exec(`CREATE TABLE source_only (id TEXT)`); err != nil {
 				t.Fatal(err)
 			}
+			if _, err := db.Exec(`CREATE TABLE credential (id TEXT)`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO credential (id) VALUES ('source')`); err != nil {
+				t.Fatal(err)
+			}
 			if err := db.Close(); err != nil {
 				t.Fatal(err)
 			}
 			isolated := filepath.Join(t.TempDir(), "opencode-v2-home")
+			if tc.previous != "" {
+				if err := os.MkdirAll(isolated, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				before := v2ValueFingerprint(json.RawMessage(`{"type":"oauth","refresh":"` + tc.previous + `"}`))
+				state, err := json.Marshal(map[string]string{"source": before})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(isolated, ".opencode-auth-sync.json"), state, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", parent)
 			t.Setenv("AUTH_TEST_DESTINATION", isolated)
 			t.Setenv("AUTH_TEST_DESTINATION_JSON", tc.destination)
+			t.Setenv("AUTH_TEST_SOURCE_VALUE", tc.sourceValue)
 			logPath := filepath.Join(t.TempDir(), "calls")
 			t.Setenv("AUTH_TEST_CALLS", logPath)
 			t.Setenv("AUTH_TEST_FAIL_IMPORT", fmt.Sprint(tc.failImport))
@@ -126,7 +154,7 @@ export)
   else
     [ -f "$XDG_DATA_HOME/opencode/opencode.db" ] || exit 92
     [ "$XDG_DATA_HOME" != "$AO_OPENCODE_V2_AUTH_SOURCE_HOME" ] || exit 93
-    printf '%s' '[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"new"}}]'
+    printf '[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"%s"}}]' "$AUTH_TEST_SOURCE_VALUE"
   fi
   ;;
 import)
@@ -161,9 +189,12 @@ esac
 				if err := json.Unmarshal(payload, &imported); err != nil {
 					t.Fatal(err)
 				}
-				if len(imported) != 1 || !bytes.Contains(imported[0].Value, []byte(`"new"`)) ||
+				if len(imported) != 1 || !bytes.Contains(imported[0].Value, []byte(`"`+tc.sourceValue+`"`)) ||
 					(tc.name != "AO sign-in" && imported[0].ID == "source") {
 					t.Fatalf("did not import refreshed value under a new ID: %s", payload)
+				}
+				if tc.wantSwitch && !strings.Contains(string(calls), "|switch|openai|"+imported[0].ID+"\n") {
+					t.Fatalf("switch did not target imported credential %q: %s", imported[0].ID, calls)
 				}
 			}
 			check, err := sql.Open("sqlite", filepath.Join(source, "opencode.db"))
@@ -236,6 +267,77 @@ exit 92
 	snapshots, err := filepath.Glob(filepath.Join(isolated, ".auth-source-*"))
 	if err != nil || len(snapshots) != 0 {
 		t.Fatalf("source snapshots left behind: %v, %v", snapshots, err)
+	}
+}
+
+func TestSyncV2CredentialsLegacyMigrationUsesStableID(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	sourceHome := t.TempDir()
+	store := filepath.Join(sourceHome, "opencode")
+	if err := os.Mkdir(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(store, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE session (id TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	authFile := filepath.Join(store, "auth.json")
+	if err := os.WriteFile(authFile, []byte(`{"openai":{"type":"api","key":"legacy"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	isolated := filepath.Join(t.TempDir(), "opencode-v2-home")
+	t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", sourceHome)
+	t.Setenv("AUTH_TEST_DESTINATION", isolated)
+	logPath := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("AUTH_TEST_CALLS", logPath)
+	binary := filepath.Join(t.TempDir(), "opencode")
+	script := `#!/bin/sh
+case "$2" in
+export)
+  if [ "$XDG_DATA_HOME" = "$AUTH_TEST_DESTINATION" ]; then
+    if [ -f "$AUTH_TEST_CALLS.imported" ]; then cat "$AUTH_TEST_CALLS.imported"; else printf '[]'; fi
+  else
+    [ -f "$XDG_DATA_HOME/opencode/auth.json" ] || exit 91
+    printf 'x' >>"$AUTH_TEST_CALLS.exports"
+    count=$(wc -c <"$AUTH_TEST_CALLS.exports")
+    printf '[{"id":"generated-%s","integrationID":"openai","label":"API key","active":true,"value":{"type":"key","key":"legacy"}}]' "$count"
+  fi
+  ;;
+import)
+  printf 'import\n' >>"$AUTH_TEST_CALLS"
+  cat >"$AUTH_TEST_CALLS.imported"
+  ;;
+switch)
+  printf 'switch\n' >>"$AUTH_TEST_CALLS"
+  ;;
+esac
+`
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(calls) != "import\nswitch\n" {
+		t.Fatalf("auth calls = %q, want one import and switch across two migrations", calls)
+	}
+	content, err := os.ReadFile(authFile)
+	if err != nil || string(content) != `{"openai":{"type":"api","key":"legacy"}}` {
+		t.Fatalf("legacy auth source changed: %q, %v", content, err)
 	}
 }
 

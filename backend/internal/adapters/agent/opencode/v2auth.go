@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,10 +25,18 @@ type v2Credential struct {
 	Value         json.RawMessage `json:"value"`
 }
 
+var v2AuthSyncLock = make(chan struct{}, 1)
+
 // SyncV2Credentials copies source credentials and selections into OpenCode 2's
 // isolated home. OpenCode's auth commands must never open the live source
 // database: starting their standalone server can migrate it.
 func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
+	select {
+	case v2AuthSyncLock <- struct{}{}:
+		defer func() { <-v2AuthSyncLock }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	sourceHome := filepath.Dir(dataHome)
 	if override := os.Getenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME"); override != "" {
 		if !filepath.IsAbs(override) {
@@ -54,8 +63,13 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 	if err := os.Mkdir(snapshotStore, 0o700); err != nil {
 		return fmt.Errorf("prepare OpenCode credential snapshot: %w", err)
 	}
-	if err := snapshotSQLiteDatabase(ctx, sourceDB, filepath.Join(snapshotStore, "opencode.db")); err != nil {
+	snapshotDB := filepath.Join(snapshotStore, "opencode.db")
+	if err := snapshotSQLiteDatabase(ctx, sourceDB, snapshotDB); err != nil {
 		return fmt.Errorf("snapshot OpenCode credential source: %w", err)
+	}
+	sourceIDs, err := v2SnapshotCredentialIDs(ctx, snapshotDB)
+	if err != nil {
+		return fmt.Errorf("inspect OpenCode credential snapshot: %w", err)
 	}
 	// Older stores may still hold credentials in auth.json. A migration on the
 	// private snapshot can import those without changing the original file.
@@ -69,6 +83,23 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 	}
 	if len(source) == 0 {
 		return nil
+	}
+	// A pending auth.json migration invents a new ID on every snapshot.
+	// Credentials absent before the snapshot's migrations ran get an identity
+	// based on their legacy integration, which has only one credential.
+	for index := range source {
+		if _, exists := sourceIDs[source[index].ID]; !exists {
+			source[index].ID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("ao-opencode-v2-legacy\x00"+source[index].IntegrationID)).String()
+		}
+	}
+	statePath := filepath.Join(dataHome, ".opencode-auth-sync.json")
+	previous, err := readV2SyncState(statePath)
+	if err != nil {
+		return fmt.Errorf("read OpenCode credential sync state: %w", err)
+	}
+	next := make(map[string]string, len(previous)+len(source))
+	for id, fingerprint := range previous {
+		next[id] = fingerprint
 	}
 	destination, err := exportV2Credentials(ctx, binary, dataHome)
 	if err != nil {
@@ -87,7 +118,18 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 			continue
 		}
 		target := credential
+		fingerprint := v2ValueFingerprint(credential.Value)
 		if existing, ok := byID[credential.ID]; ok && !bytes.Equal(existing.Value, credential.Value) {
+			// The destination may have refreshed its own OAuth token. Only
+			// replace it when the source changed since our last successful sync
+			// and the destination still holds the old source value.
+			before, known := previous[credential.ID]
+			selected := active[credential.IntegrationID]
+			if !known || before == fingerprint ||
+				(before != v2ValueFingerprint(existing.Value) && before != v2ValueFingerprint(selected.Value)) {
+				next[credential.ID] = fingerprint
+				continue
+			}
 			// Import skips existing IDs. Use a stable ID for the new value
 			// instead of logging out the old credential: a failed import must
 			// leave the currently selected account usable.
@@ -105,23 +147,103 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 			byID[target.ID] = target
 		}
 		if !credential.Active {
+			next[credential.ID] = fingerprint
 			continue
 		}
 		// AO sign-in creates a credential labelled AO in the isolated home.
 		// Keep importing newer source credentials, but never undo that
 		// explicit selection with a stale source selection.
 		if selected, ok := active[credential.IntegrationID]; ok && selected.Label == "AO" {
+			next[credential.ID] = fingerprint
 			continue
 		}
 		if selected, ok := active[credential.IntegrationID]; ok && selected.ID == target.ID {
+			next[credential.ID] = fingerprint
 			continue
 		}
 		if err := runV2Auth(ctx, binary, dataHome, nil, "switch", credential.IntegrationID, target.ID); err != nil {
 			return fmt.Errorf("select OpenCode %s account: %w", credential.IntegrationID, err)
 		}
 		active[credential.IntegrationID] = target
+		next[credential.ID] = fingerprint
 	}
-	return nil
+	return writeV2SyncState(statePath, next)
+}
+
+func v2ValueFingerprint(value json.RawMessage) string {
+	sum := sha256.Sum256(value)
+	return fmt.Sprintf("%x", sum)
+}
+
+func v2SnapshotCredentialIDs(ctx context.Context, path string) (map[string]bool, error) {
+	db, err := sql.Open("sqlite", ReadOnlyDSN(path, 0))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	var exists int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='credential'`).Scan(&exists); err != nil {
+		return nil, err
+	}
+	ids := make(map[string]bool)
+	if exists == 0 {
+		return ids, nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT id FROM credential`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
+}
+
+func readV2SyncState(path string) (map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return make(map[string]string), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var state map[string]string
+	if err := json.Unmarshal(data, &state); err != nil {
+		return nil, err
+	}
+	if state == nil {
+		return make(map[string]string), nil
+	}
+	return state, nil
+}
+
+func writeV2SyncState(path string, state map[string]string) error {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".auth-sync-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(file.Name()) }()
+	if err := file.Chmod(0o600); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 func exportV2Credentials(ctx context.Context, binary, home string) ([]v2Credential, error) {
