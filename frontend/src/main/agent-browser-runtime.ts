@@ -1010,6 +1010,7 @@ function validContentBoundary(value: unknown): Record<string, string> | undefine
 
 const LENT_PATH_FLAGS = ["-b", "--baseline", "-o", "--output", "--screenshot-dir"];
 const IMAGE_PATH = /\.(png|jpe?g|webp)$/i;
+const SCREENSHOT_VALUE_FLAGS = new Set(["--threshold", "--screenshot-quality", "--screenshot-format"]);
 
 export function lentRawArgs(argv: string[], dir: string): { argv: string[]; captures: Map<string, string> } {
 	for (const arg of argv) {
@@ -1021,16 +1022,27 @@ export function lentRawArgs(argv: string[], dir: string): { argv: string[]; capt
 	const captures = new Map<string, string>();
 	let args = argv;
 	if (typeof argv[0] === "string" && argv[0].toLowerCase() === "screenshot") {
-		args = argv.map((arg, index) => {
-			if (index === 0 || arg.startsWith("-") || !(/[/\\]/.test(arg) || arg.startsWith("~") || IMAGE_PATH.test(arg))) return arg;
-			const target = path.join(dir, path.basename(arg.replaceAll("\\", "/")) || "screenshot.png");
-			captures.set(arg, target);
-			return target;
-		});
-		if (captures.size === 0) {
+		const positions: number[] = [];
+		for (let index = 1; index < argv.length; index++) {
+			const arg = argv[index];
+			if (typeof arg !== "string") continue;
+			if (arg.startsWith("-")) {
+				if (SCREENSHOT_VALUE_FLAGS.has(arg.toLowerCase())) index++;
+				continue;
+			}
+			positions.push(index);
+		}
+		const pathLike = (arg: string) => /[/\\]/.test(arg) || arg.startsWith("~") || IMAGE_PATH.test(arg);
+		const output = positions.length >= 2 ? positions[1] : positions.length === 1 && pathLike(argv[positions[0]]) ? positions[0] : -1;
+		args = [...argv];
+		if (output >= 0) {
+			const target = path.join(dir, path.basename(argv[output].replaceAll("\\", "/")) || "screenshot.png");
+			captures.set(argv[output], target);
+			args[output] = target;
+		} else {
 			const target = path.join(dir, "screenshot.png");
 			captures.set("screenshot.png", target);
-			args = [...argv, target];
+			args.push(target);
 		}
 	}
 	validateAgentBrowserArguments(args);

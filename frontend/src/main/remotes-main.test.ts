@@ -887,6 +887,15 @@ describe("registerRemotesIpc", () => {
 			await expect(ipc.invoke("remotes:setLend", "h_workbox", "disk", true)).rejects.toThrow();
 		});
 
+		it("tells the lent links when a host with a row on is removed", async () => {
+			const { ipc, remotes, onLendChange } = await registered();
+			await remotes.setLend("h_workbox", "browser", true);
+			const [{ url }] = await remotes.lendHosts();
+			await ipc.invoke("remotes:remove", url);
+			expect(await remotes.lendHosts()).toEqual([]);
+			expect(onLendChange).toHaveBeenCalledTimes(2);
+		});
+
 		it("records a move to another Mac with both rows off, and clears it when a row is turned on again", async () => {
 			const { file, remotes } = await registered();
 			await remotes.setLend("h_workbox", "browser", true);

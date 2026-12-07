@@ -1285,11 +1285,12 @@ async function createWindowInternal(): Promise<void> {
 			path.join(app.getPath("userData"), "Partitions", browserProfilePartition(profileId).replace(/^persist:/, ""), "Cookies"),
 		log: (message) => console.info(message),
 	});
+	if (browserLiveCopy) browserLiveCopy.stop();
+	else app.on("session-created", () => void browserLiveCopy?.setHosts(lentBrowserHostIds));
 	browserLiveCopy = startLiveCopy({
 		profileIds: () => browserProfileStore.profiles.map((profile) => profile.id),
 		session: (partition) => session.fromPartition(partition),
 	});
-	app.on("session-created", () => void browserLiveCopy?.setHosts(lentBrowserHostIds));
 	void browserLiveCopy.setHosts(lentBrowserHostIds);
 	const browserHistoryStore = new BrowserHistoryStore({ stateDir: browserProfileStateDir() });
 	const profileImporter = new BrowserProfileImportService({
@@ -4302,6 +4303,7 @@ const notifyLendChanged = () => getShellWebContents()?.send("remotes:lendChanged
 const lendStates = new Map<string, "connected" | "unreachable">();
 let lentLinks: ReturnType<typeof startLentLinks> | undefined;
 let lendHosts: RemoteEntry[] = [];
+let lentRefreshGeneration = 0;
 let lendIdentity = { hostId: "", name: "" };
 const lentComputerUse = async (route: "tools" | "call", hostId: string, body: unknown, signal: AbortSignal): Promise<unknown> => {
 	if (daemonStatus.state !== "ready" || !daemonStatus.port) {
@@ -4320,10 +4322,10 @@ const lentComputerUse = async (route: "tools" | "call", hostId: string, body: un
 	return route === "tools" ? payload.tools : payload;
 };
 const refreshLentLinks = async (): Promise<void> => {
-	const hostId = await remotesLocalIdentity().catch(() => null);
-	if (!hostId) return;
-	lendIdentity = { hostId, name: await computerName() };
-	lendHosts = await remotesIpc.lendHosts();
+	const generation = ++lentRefreshGeneration;
+	const hosts = await remotesIpc.lendHosts();
+	if (generation !== lentRefreshGeneration) return;
+	lendHosts = hosts;
 	notifyLendChanged();
 	lentBrowserHostIds = lendHosts.flatMap((entry) => (entry.lend?.browser && entry.hostId ? [entry.hostId] : []));
 	void browserLiveCopy?.setHosts(lentBrowserHostIds);
@@ -4331,6 +4333,11 @@ const refreshLentLinks = async (): Promise<void> => {
 		lentLinks.update();
 		return;
 	}
+	if (lendHosts.length === 0) return;
+	const hostId = await remotesLocalIdentity().catch(() => null);
+	const name = await computerName();
+	if (!hostId || generation !== lentRefreshGeneration || lentLinks) return;
+	lendIdentity = { hostId, name };
 	lentLinks = startLentLinks({
 		hosts: () => lendHosts,
 		connection: (entry) => ({ url: entry.url, headers: { authorization: `Bearer ${entry.password}`, ...(entry.hostId ? { "x-ao-expected-host-id": entry.hostId } : {}) } }),

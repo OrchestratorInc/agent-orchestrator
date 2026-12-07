@@ -83,4 +83,28 @@ describe("OtherComputersSection", () => {
 			body: { on: false },
 		});
 	});
+
+	it("covers every device a re-paired computer left, and turns each one off", async () => {
+		bridgeMocks.hosts = [{ hostId: "h1", label: "MacBook Air", url: "https://air.example" }];
+		devices = [{ deviceId: "dev-1", name: "Air", hostId: "h1", on: false }, { deviceId: "dev-2", name: "Air", hostId: "h1", on: true }];
+		renderSection("screen");
+		const merged = await screen.findByRole("switch", { name: "MacBook Air" });
+		expect(merged).toBeChecked();
+		expect(screen.queryByRole("switch", { name: "Air" })).toBeNull();
+		await userEvent.click(merged);
+		await waitFor(() => expect(apiMocks.put).toHaveBeenCalledWith("/api/v1/computer-use/remote/devices/{deviceId}", {
+			params: { path: { deviceId: "dev-2" } },
+			body: { on: false },
+		}));
+		expect(apiMocks.put).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not offer screen rows until the device list loads, and retries it", async () => {
+		apiMocks.get.mockImplementationOnce(async () => ({ data: undefined, error: { code: "X", message: "Daemon unavailable" } }));
+		renderSection("screen");
+		expect(await screen.findByText("Daemon unavailable")).toBeInTheDocument();
+		expect(screen.getByRole("switch", { name: "MacBook Air" })).toBeDisabled();
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(screen.getByRole("switch", { name: "MacBook Air" })).toBeEnabled());
+	});
 });

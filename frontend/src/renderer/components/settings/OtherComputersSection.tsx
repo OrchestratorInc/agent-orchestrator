@@ -7,6 +7,7 @@ import { useLendHosts } from "../../hooks/useLendHosts";
 import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { aoBridge } from "../../lib/bridge";
+import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -14,7 +15,7 @@ import { SettingsSection } from "./SettingsSection";
 type Kind = "browser" | "screen";
 type Device = components["schemas"]["ComputerUseRemoteDevice"];
 type RemoteSettings = components["schemas"]["ComputerUseRemoteSettings"];
-type Row = { key: string; label: string; on: boolean; host?: RemoteHostView; device?: Device };
+type Row = { key: string; label: string; on: boolean; host?: RemoteHostView; devices: Device[] };
 
 const remoteQueryKey = ["computer-use", "remote"] as const;
 
@@ -34,15 +35,16 @@ export function OtherComputersSection({ kind, titleHidden }: { kind: Kind; title
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
+	const devicesReady = kind !== "screen" || remote.isSuccess;
 	const devices = kind === "screen" ? remote.data?.devices ?? [] : [];
 	const rows: Row[] = [
 		...hosts.map((host) => {
-			const device = devices.find((candidate) => candidate.hostId === host.hostId);
-			return { key: host.hostId, label: host.label, on: Boolean(host.lend?.[kind] || device?.on), host, device };
+			const matched = devices.filter((candidate) => candidate.hostId === host.hostId);
+			return { key: host.hostId, label: host.label, on: Boolean(host.lend?.[kind] || matched.some((device) => device.on)), host, devices: matched };
 		}),
 		...devices
 			.filter((device) => !hosts.some((host) => host.hostId === device.hostId))
-			.map((device) => ({ key: device.deviceId, label: device.name, on: device.on, device })),
+			.map((device) => ({ key: device.deviceId, label: device.name, on: device.on, devices: [device] })),
 	];
 
 	const toggle = async (row: Row, on: boolean) => {
@@ -50,9 +52,9 @@ export function OtherComputersSection({ kind, titleHidden }: { kind: Kind; title
 		setError(null);
 		try {
 			if (row.host) await aoBridge.remotes.setLend(row.host.hostId, kind, on);
-			if (row.device && (!row.host || !on)) {
+			for (const device of row.host && on ? [] : row.devices.filter((candidate) => candidate.on !== on)) {
 				const { data, error: apiError } = await apiClient.PUT("/api/v1/computer-use/remote/devices/{deviceId}", {
-					params: { path: { deviceId: row.device.deviceId } },
+					params: { path: { deviceId: device.deviceId } },
 					body: { on },
 				});
 				if (apiError || !data) throw apiErrorException(apiError);
@@ -85,13 +87,18 @@ export function OtherComputersSection({ kind, titleHidden }: { kind: Kind; title
 		>
 			{rows.map((row) => (
 				<SettingsRow key={row.key} label={row.label} description={describe(row)}>
-					<Switch aria-label={row.label} checked={row.on} disabled={busy !== null} onCheckedChange={(on) => void toggle(row, on)} />
+					<Switch aria-label={row.label} checked={row.on} disabled={busy !== null || !devicesReady} onCheckedChange={(on) => void toggle(row, on)} />
 				</SettingsRow>
 			))}
 			{rows.length === 0 ? (
 				<div className="settings-content-row">
 					<p className="text-xs text-settings-muted">{t("settings.otherComputers.empty")}</p>
 				</div>
+			) : null}
+			{remote.isError ? (
+				<SettingsRow label={t("settings.otherComputers.title")} description={<span className="text-error" role="alert">{remote.error.message}</span>}>
+					<Button type="button" variant="quiet" size="sm" onClick={() => void remote.refetch()}>{t("settings.compute.retry")}</Button>
+				</SettingsRow>
 			) : null}
 			{error ? <p role="alert" className="px-3 pb-2 text-caption leading-4 text-error">{error}</p> : null}
 		</SettingsSection>

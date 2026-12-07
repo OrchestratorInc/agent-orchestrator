@@ -290,6 +290,7 @@ export function registerRemotesIpc(
 		const removed = (await owned()).find((entry) => entry.url === url);
 		if (!removed) throw new ExpectedIpcError("Host does not belong to this account.");
 		await removeSavedRemote(file, url, disconnect);
+		if (removed.lend) onLendChange();
 	}));
 	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => ordered(async () => {
 		const account = await accountID();
@@ -385,6 +386,7 @@ export function registerRemotesIpc(
 				// paired here with its original password remains a local pairing.
 				if (entry.hostId && !current.has(entry.hostId) && holdsAccountToken(entry)) {
 					await removeSavedRemote(file, entry.url, disconnect);
+					if (entry.lend) onLendChange();
 				}
 			}
 		});

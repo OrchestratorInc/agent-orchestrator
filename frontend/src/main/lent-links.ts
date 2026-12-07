@@ -28,6 +28,7 @@ type Link = {
 };
 
 const KINDS: Kind[] = ["browser", "screen"];
+const CREDENTIAL_ACTIONS = new Set(["fill-secret", "login", "vault-describe"]);
 const MOVED = 4001;
 
 const rowsOf = (host: RemoteEntry): Kind[] => KINDS.filter((kind) => host.lend?.[kind]);
@@ -65,6 +66,9 @@ export function startLentLinks(deps: LentLinkDeps): { update(): void; stop(): vo
 	const execute = async (link: Link, command: BrowserRuntimeCommand, signal: AbortSignal) => {
 		const kind = kindOf(command.action);
 		if (!link.rows.includes(kind)) throw stopped(kind);
+		if (CREDENTIAL_ACTIONS.has(command.action)) {
+			throw new AoError("LEND_ACTION_REFUSED", `${command.action} can't run while ${deps.identity().name} lends its browser.`);
+		}
 		const local = new AbortController();
 		const forward = () => local.abort(signal.reason);
 		signal.addEventListener("abort", forward, { once: true });

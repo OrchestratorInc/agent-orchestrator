@@ -995,4 +995,12 @@ describe("lent raw args", () => {
 		expect([...selector.captures]).toEqual([["screenshot.png", `${dir}/screenshot.png`]]);
 		expect(lentRawArgs(["click", "@e2"], dir)).toEqual({ argv: ["click", "@e2"], captures: new Map() });
 	});
+
+	it("moves the output path after a selector, even with no extension", () => {
+		const named = lentRawArgs(["screenshot", "body", "package.json"], dir);
+		expect(named.argv).toEqual(["screenshot", "body", `${dir}/package.json`]);
+		expect([...named.captures]).toEqual([["package.json", `${dir}/package.json`]]);
+		expect(lentRawArgs(["screenshot", "--threshold", "0.1", "body", "out"], dir).argv)
+			.toEqual(["screenshot", "--threshold", "0.1", "body", `${dir}/out`]);
+	});
 });

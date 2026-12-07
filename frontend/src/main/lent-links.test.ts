@@ -106,6 +106,17 @@ describe("lent links", () => {
 		expect(deps.computerUse).toHaveBeenCalledWith("call", "h1", { tool: "click" }, expect.any(AbortSignal));
 	});
 
+	it("refuses saved-password actions from the other computer", async () => {
+		const { url, peers } = await daemon();
+		const { deps } = links(() => [host(url, { browser: true })]);
+		await vi.waitFor(() => expect(peers[0]?.lines[0]).toMatchObject({ type: "hello" }));
+		for (const [requestId, action] of [["r1", "fill-secret"], ["r2", "login"], ["r3", "vault-describe"]]) {
+			send(peers[0], { type: "command", requestId, sessionId: "s1", action, args: { itemId: "i1" } });
+			await vi.waitFor(() => expect(result(peers[0], requestId)).toMatchObject({ ok: false, error: { code: "LEND_ACTION_REFUSED" } }));
+		}
+		expect(deps.execute).not.toHaveBeenCalled();
+	});
+
 	it("row off fails in-flight steps with LEND_STOPPED", async () => {
 		const { url, peers } = await daemon();
 		let hosts = [host(url, { browser: true, screen: true })];
