@@ -64,7 +64,7 @@ surface (`npm run sqlc`, `npm run api`).
   archive/projection, controller-generation fencing, turns, messages,
   activities, approvals, structured input, usage, compaction, and rollback.
 - Chat drivers for the user's installed Codex (native app-server), Claude Code
-  (claude-agent-acp), Cursor, OpenCode 1 and 2, Droid, Kimchi, Kimi, Pi, OMP, Qwen, DeepSeek Harness, GitHub Copilot, and
+  (claude-agent-acp), Cursor, OpenCode 1 and 2, Droid, Grok, Kimchi, Kimi, Pi, OMP, Qwen, DeepSeek Harness, GitHub Copilot, and
   the built-in Unreal Agent library. Unreal Agent Chat runs on macOS and Linux
   behind AO's detached provider host, persists its native session plus an
   acknowledged AO event journal, and currently requires an explicit
@@ -149,8 +149,6 @@ surface (`npm run sqlc`, `npm run api`).
 
 - Recurring automation CRUD/run history and daemon scheduler, with IANA
   timezone validation, restricted cron or RRULE input, and bounded catch-up.
-- Project Cues store reusable prompts or direct shell commands. The CLI exposes
-  create/list; desktop handles edit/delete/invoke. Direct commands require loopback.
 - Projectless standalone workers; controller exit/resume separate from session
   kill/restore; worker reports with attention state and artifact/PR outputs.
 - Project `autoReview` defaults copied into sessions, with per-session controls
@@ -283,7 +281,8 @@ surface (`npm run sqlc`, `npm run api`).
   tool call or detached background process for adoption by another controller.
 
 - **Tracker mirroring**: GitHub/GitLab intake is wired and can spawn workers
-  when both `AO_TRACKER_INTAKE=on` and a project assignee rule enable it.
+  when both `AO_TRACKER_INTAKE=on` and a project assignee rule enable it;
+  an optional label rule narrows it further.
   It remains read-only toward issues: lifecycle-to-issue comments/transitions
   are not implemented.
 - **Full raw PR/tracker fact surfacing**: the SCM observer writes facts and the

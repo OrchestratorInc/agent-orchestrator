@@ -18,7 +18,8 @@ describe("project row", () => {
 	// and the orchestrator's mark to open a running one: a chevron there read as
 	// "open this row", and the row itself opens the project.
 	it("ends in the orchestrator's round button, with no bar under it", () => {
-		expect(card).toContain("trailing={<OrchestratorPill row={row} busy={busy} onPress={onOrchestrator} />}");
+		// A shared project offers only a running orchestrator: a guest can't start one.
+		expect(card).toContain("trailing={shared && row.action !== \"open\" ? undefined : <OrchestratorPill row={row} busy={busy} onPress={onOrchestrator} />}");
 		expect(card).not.toContain("ProjectCardActions");
 		expect(card).not.toContain(">Expand</Text>");
 		expect(card).toContain("if (live) return <OrchestratorIcon size={GLYPH_SIZE} color={color} />;");
@@ -71,11 +72,22 @@ describe("project page", () => {
 	// toolbar's trailing item; on Android Material's FAB, clear of the gesture
 	// bar with the list scrolling out from under it.
 	it("starts a task in this project from a bottom-right compose button on iOS and a FAB on Android", () => {
-		expect(page).toContain('const bottomCompose = Platform.OS === "ios" && canStartTask ? (');
+		expect(page).toContain('const bottomCompose = Platform.OS === "ios" && offerNewTask ? (');
 		expect(page).toMatch(/<Stack\.Toolbar placement="bottom">\s*<Stack\.Toolbar\.Spacer \/>/);
 		expect(page).toContain('<Stack.Toolbar.Button icon="square.and.pencil" accessibilityLabel="New task" onPress={startTask}>New task</Stack.Toolbar.Button>');
 		expect(page).not.toContain('toolbarIcon("add")');
 		expect(page).toContain('<AddFab expanded={fab.expanded} label="New task" onPress={startTask} bottomInset={insets.bottom} testID="project-spawn-worker" />');
 		expect(page).toContain('params: { projectId: id, hostId: routeHostId }');
+	});
+
+	// One way to start a task at a time: "No workers yet" has its own Start
+	// task, so the compose button and the FAB wait for a worker to show.
+	it("leaves the compose button and the FAB out while No workers yet offers Start task", () => {
+		// Unknown until the list reports, so an empty project never flashes the compose button.
+		expect(page).toContain("const [noWorkersShown, setNoWorkersShown] = useState<boolean | null>(null);");
+		expect(page).toContain("const offerNewTask = canStartTask && noWorkersShown === false;");
+		expect(page).toContain("onEmptyChange={setNoWorkersShown}");
+		expect(page).toContain('{offerNewTask ? <AddFab expanded={fab.expanded} label="New task"');
+		expect(page).toContain('action={<Button title="Start task" icon="plus" onPress={startTask} />}');
 	});
 });

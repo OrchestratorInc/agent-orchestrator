@@ -51,6 +51,54 @@ export const AO_PIERRE_SURFACE_CSS = `
 }
 `;
 
+/** A folded-lines row; the virtualized review is told the same height. */
+export const CALM_SEPARATOR_HEIGHT_PX = 26;
+
+// The PR view's calmer diff: a light tint and a coloured edge in place of solid
+// green and red blocks with +/− marks, so the changed words and the code's own
+// colours stand out. Pierre draws a deletion's edge dashed, so the two sides
+// don't rest on colour alone.
+export const AO_PIERRE_CALM_CSS = `
+:host {
+	--diffs-dark-addition-color: #46c374;
+	--diffs-dark-deletion-color: #dc4633;
+	--diffs-bg-addition-override: light-dark(
+		color-mix(in lab, var(--diffs-bg) 93%, var(--diffs-addition-base)),
+		color-mix(in srgb, var(--diffs-bg) 88%, var(--diffs-addition-base)));
+	--diffs-bg-deletion-override: light-dark(
+		color-mix(in lab, var(--diffs-bg) 93%, var(--diffs-deletion-base)),
+		color-mix(in srgb, var(--diffs-bg) 88%, var(--diffs-deletion-base)));
+	--diffs-bg-addition-number-override: var(--diffs-bg-addition-override);
+	--diffs-bg-deletion-number-override: var(--diffs-bg-deletion-override);
+	--diffs-bg-addition-emphasis-override: rgb(from var(--diffs-addition-base) r g b / 0.26);
+	--diffs-bg-deletion-emphasis-override: rgb(from var(--diffs-deletion-base) r g b / 0.26);
+	--diffs-fg-number-addition-override: var(--diffs-fg-number);
+	--diffs-fg-number-deletion-override: var(--diffs-fg-number);
+	--diffs-bg-separator-override: color-mix(in lab, var(--diffs-bg) 97%, var(--diffs-fg));
+}
+
+/* Lines and gutter take the tint as given rather than mixing it in again. */
+[data-line-type="change-addition"][data-line-type],
+[data-line-type="change-deletion"][data-line-type] {
+	--mix-light: 0%;
+	--mix-dark: 0%;
+}
+[data-indicators="bars"] [data-line-type][data-column-number]::before {
+	width: 3px;
+}
+[data-separator][data-separator] {
+	height: ${CALM_SEPARATOR_HEIGHT_PX}px;
+	font-size: 11px;
+}
+[data-indicators="bars"] [data-gutter-utility-slot][data-gutter-utility-slot] {
+	left: 6px;
+}
+/* No scrollbar under the code, hovered or not; a trackpad still scrolls it. */
+[data-code]::-webkit-scrollbar-thumb {
+	background-color: transparent;
+}
+`;
+
 // Local Files diffs (the review list, the Files preview and centre file tabs):
 // an inset line-number column, and the empty side of a split hunk keeps its
 // line-number gutter on the canvas instead of painting a grey block. Cloud diffs

@@ -96,6 +96,15 @@ export function CheckIcon(props: IconProps) {
 	);
 }
 
+export function CircleDotIcon(props: IconProps) {
+	return (
+		<Icon name="circle-dot" {...props}>
+			<circle cx="12" cy="12" r="10" />
+			<circle cx="12" cy="12" r="1" />
+		</Icon>
+	);
+}
+
 export function FileCodeIcon(props: IconProps) {
 	return (
 		<Icon frame="full" name="file-code-2" {...props}>
@@ -103,6 +112,14 @@ export function FileCodeIcon(props: IconProps) {
 			<polyline points="14 2 14 8 20 8" />
 			<path d="m10 13-2 2 2 2" />
 			<path d="m14 17 2-2-2-2" />
+		</Icon>
+	);
+}
+
+export function LayoutGridIcon(props: IconProps) {
+	return (
+		<Icon name="layout-grid" {...props}>
+			<path d="M3 6.75c0-1.768 0-2.652.55-3.2C4.097 3 4.981 3 6.75 3s2.652 0 3.2.55c.55.548.55 1.432.55 3.2s0 2.652-.55 3.2c-.548.55-1.432.55-3.2.55s-2.652 0-3.2-.55C3 9.403 3 8.519 3 6.75m0 10.507c0-1.768 0-2.652.55-3.2.548-.55 1.432-.55 3.2-.55s2.652 0 3.2.55c.55.548.55 1.432.55 3.2s0 2.652-.55 3.2c-.548.55-1.432.55-3.2.55s-2.652 0-3.2-.55C3 19.91 3 19.026 3 17.258M13.5 6.75c0-1.768 0-2.652.55-3.2.548-.55 1.432-.55 3.2-.55s2.652 0 3.2.55c.55.548.55 1.432.55 3.2s0 2.652-.55 3.2c-.548.55-1.432.55-3.2.55s-2.652 0-3.2-.55c-.55-.548-.55-1.432-.55-3.2m0 10.507c0-1.768 0-2.652.55-3.2.548-.55 1.432-.55 3.2-.55s2.652 0 3.2.55c.55.548.55 1.432.55 3.2s0 2.652-.55 3.2c-.548.55-1.432.55-3.2.55s-2.652 0-3.2-.55c-.55-.548-.55-1.432-.55-3.2" />
 		</Icon>
 	);
 }
@@ -187,6 +204,17 @@ export function MessageSquareIcon(props: IconProps) {
 	);
 }
 
+// lucide's user-check, at Myna's stroke like the other lucide fallbacks.
+export function UserCheckIcon(props: IconProps) {
+	return (
+		<Icon frame="full" name="user-check" {...props}>
+			<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+			<circle cx="9" cy="7" r="4" />
+			<path d="m16 11 2 2 4-4" />
+		</Icon>
+	);
+}
+
 export function MoreHorizontalIcon(props: IconProps) {
 	return (
 		<Icon frame="full" name="more-horizontal" {...props}>
@@ -209,6 +237,31 @@ export function XIcon(props: IconProps) {
 	return (
 		<Icon frame="full" name="x" {...props}>
 			<path d="M18 6 6 18M6 6l12 12" />
+		</Icon>
+	);
+}
+
+/** A check's state as a shape, so colour never carries it alone (lucide drawings). */
+export function CheckStateIcon({
+	state,
+	...props
+}: IconProps & {
+	state: "failed" | "running" | "pending" | "passed" | "skipped";
+}) {
+	return (
+		<Icon frame="full" name={`check-${state}`} strokeWidth="2" {...props}>
+			{state === "running" ? (
+				<>
+					<circle cx="12" cy="12" opacity="0.3" r="10" />
+					<path d="M22 12A10 10 0 0 0 12 2" />
+				</>
+			) : (
+				<circle cx="12" cy="12" r="10" />
+			)}
+			{state === "passed" ? <path d="m8.5 12.5 2.5 2.5 4.5-5" /> : null}
+			{state === "failed" ? <path d="m15 9-6 6m0-6 6 6" /> : null}
+			{state === "pending" ? <path d="M12 7v5l3 2" /> : null}
+			{state === "skipped" ? <path d="m8.5 15.5 7-7" /> : null}
 		</Icon>
 	);
 }

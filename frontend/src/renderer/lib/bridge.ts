@@ -1,13 +1,27 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { AoBridge } from "../../preload";
 import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
+import { createWebSideCloseBridge } from "./web-side-close";
+import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
 export type { FeatureBuild } from "../../main/feature-builds";
 
+
+async function desktopIssueArtifactRequired(): Promise<never> {
+	throw new Error("Open the desktop app to add an issue artifact.");
+}
 
 export const aoBridge: AoBridge =
 	window.ao ??
 	({
+		triage: {
+			launch: async () => ({ ok: false, error: "report.desktopRequired" as const }),
+		},
+		awake: {
+			pushes: false,
+			onState: () => () => undefined,
+		},
 		dictation: {
-			start: async () => undefined,
+			start: async () => false,
 			stop: async () => undefined,
 			cancel: async () => undefined,
 			onEvent: () => () => undefined,
@@ -22,21 +36,29 @@ export const aoBridge: AoBridge =
 			showPrivacyGuide: async () => undefined,
 			updatePrivacyGuide: async () => false,
 			closePrivacyGuide: async () => undefined,
+			getAppPrivacy: async () => undefined,
+			requestAppPrivacy: async () => undefined,
 			openChromeExtensions: async () => undefined,
 			scanImportFolder: async ({ path }) => ({ path, repos: [] }),
 			checkAncestorRepo: async () => undefined,
 		getRepositoryBranch: async () => undefined,
 		getGitHubLogin: async (_repoPath?: string) => "",
+		findArtifactIssues: desktopIssueArtifactRequired,
+		publishIssueArtifact: desktopIssueArtifactRequired,
 		listGitHubRepos: async () => [],
 		getCachedGitHubOwners: async () => [],
 		refreshGitHubOwners: async () => [],
 		checkGitHubRepositoryAvailability: async () => ({ available: true }),
 			getPathForFile: () => "",
 			onOpenFolderPath: () => () => undefined,
+			onOpenSessionDeepLink: () => () => undefined,
 			onNewSessionShortcut: () => () => undefined,
 			onKeyboardShortcutsHelp: () => () => undefined,
 			onQuitConfirmRequest: () => () => undefined,
 			resolveQuitConfirm: () => undefined,
+			onExitFeedbackRequest: () => () => undefined,
+			onExitFeedbackSecondClose: () => () => undefined,
+			reportExitFeedback: () => undefined,
 			onNewShellTerminalShortcut: () => () => undefined,
 			onCloseShellTerminalShortcut: () => () => undefined,
 			setCloseShellTerminalShortcutEnabled: () => undefined,
@@ -47,6 +69,8 @@ export const aoBridge: AoBridge =
 			onPreviousTabShortcut: () => () => undefined,
 			onNextTabShortcut: () => () => undefined,
 			onShortcut: () => () => undefined,
+			onShortcutPressed: () => () => undefined,
+			reportSessionsShown: () => undefined,
 			setMenuAvailability: () => undefined,
 			onMenuAction: () => () => undefined,
 			onScrollPhase: () => () => undefined,
@@ -60,6 +84,10 @@ export const aoBridge: AoBridge =
 			setEngaged: () => undefined,
 			onShortcut: () => () => undefined,
 		},
+		artifactEscape: {
+			setArmed: () => undefined,
+			onEscape: () => () => undefined,
+		},
 		window: {
 			getZoomFactor: async () => 1,
 			onZoomFactor: () => () => undefined,
@@ -70,9 +98,11 @@ export const aoBridge: AoBridge =
 		},
 		theme: {
 			set: async () => undefined,
+			systemAppearance: async (): Promise<"light" | "dark"> => (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"),
 			persistTerminal: async () => undefined,
 			setWindowBackground: async () => undefined,
 			setWindowTranslucent: async () => undefined,
+			setInterfaceV2: async () => undefined,
 		},
 		menu: {
 			action: async () => undefined,
@@ -132,10 +162,23 @@ export const aoBridge: AoBridge =
 			list: async () => {
 				throw new Error("Sharing needs the Orchestrator desktop app.");
 			},
+			hostLinks: async () => [],
 			publish: async () => {
 				throw new Error("Sharing needs the Orchestrator desktop app.");
 			},
 			cancel: async () => undefined,
+			setAccess: async () => {
+				throw new Error("Sharing needs the Orchestrator desktop app.");
+			},
+			grants: async () => {
+				throw new Error("Sharing needs the Orchestrator desktop app.");
+			},
+			invite: async () => {
+				throw new Error("Sharing needs the Orchestrator desktop app.");
+			},
+			removeGrant: async () => {
+				throw new Error("Sharing needs the Orchestrator desktop app.");
+			},
 			unpublish: async () => {
 				throw new Error("Sharing needs the Orchestrator desktop app.");
 			},
@@ -147,10 +190,16 @@ export const aoBridge: AoBridge =
 				if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
 				return new Uint8Array(await response.arrayBuffer());
 			},
+			fetchShared: async () => {
+				throw new AoError("SHARED_ARTIFACT_NEEDS_DESKTOP", "Reading a shared artifact needs the desktop app");
+			},
 			openFolder: async () => {
 				throw new Error("Opening a folder needs the desktop app");
 			},
 			onFrameNavigated: () => () => undefined,
+		},
+		artifactSnapshot: {
+			request: async () => false,
 		},
 		daemon: {
 			getStatus: async () => ({
@@ -163,7 +212,14 @@ export const aoBridge: AoBridge =
 			onStatus: () => () => undefined,
 		},
 		agentLogin: { request: async () => null },
-		sideChats: { capture: async () => undefined, confirmClose: async () => undefined, getPendingCloses: async () => [], onPendingClosesChanged: () => () => {} },
+		sideChats: import.meta.env.VITE_NO_ELECTRON === "1" ? createWebSideCloseBridge() : {
+			protocolVersion: SIDE_CLOSE_PROTOCOL_VERSION,
+			mode: "desktop",
+			capture: async () => { throw new Error("Desktop side chat bridge is unavailable. Reload the desktop app."); },
+			requestClose: async () => { throw new Error("Desktop side chat bridge is unavailable. Reload the desktop app."); },
+			getCloseState: async () => { throw new Error("Desktop side chat bridge is unavailable. Reload the desktop app."); },
+			onCloseStateChanged: () => () => {},
+		},
 		editorHandoff: {
 			pathAction: async () => { throw new Error("Desktop app is required to open local paths."); },
 			getState: async () => ({
@@ -195,9 +251,16 @@ export const aoBridge: AoBridge =
 			setAnalyticsOptOut: async (optedOut: boolean) => optedOut,
 			onAnalyticsOptOut: () => () => undefined,
 			setCloudUser: async () => false,
+			setPlan: async () => false,
 			getGithubLogin: async () => null,
 			getLifetimeSessions: async () => null,
+			getDaemonVersion: async () => null,
+			getSessionStates: async () => null,
+			takeLaunchStart: async () => null,
+			takeResourceSummary: async () => null,
+			launchSteps: async () => null,
 			claimFirstOpen: async () => "ineligible" as const,
+			sendExitFeedbackEvent: () => undefined,
 			getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "preview", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 			setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "preview", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 			onPolicy: () => () => false,
@@ -229,6 +292,8 @@ export const aoBridge: AoBridge =
 			}),
 			historySuggestions: async () => [],
 			historyFavicon: async () => undefined,
+			userBrowser: async () => null,
+			openInUserBrowser: async () => ({ name: "", chrome: false }),
 			clear: async (viewId: string) => ({
 				viewId,
 				url: "",
@@ -305,12 +370,14 @@ export const aoBridge: AoBridge =
 			getTabs: async (viewId: string) => ({ viewId, activeTabId: "t1", tabs: [] }),
 			selectTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			closeTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
+			muteTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			openTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
 			getProfile: async (viewId) => ({ viewId, profileId: null, temporary: true }),
 			showProfileMenu: async () => undefined,
 			selectProfile: async () => undefined,
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
+			onUsage: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -334,9 +401,20 @@ export const aoBridge: AoBridge =
 			onDevToolsState: () => () => undefined,
 			onProfileState: () => () => undefined,
 			onProfileManage: () => () => undefined,
+			onProfileSwitchConfirm: () => () => undefined,
+			onProfileSwitchFailed: () => () => undefined,
 			onAnnotationSubmit: () => () => undefined,
 			onAnnotationCancel: () => () => undefined,
 			onAnnotationState: () => () => undefined,
+		},
+		vault: {
+			list: async () => ({ available: false, items: [] }),
+			save: async () => {
+				throw new AoError("VAULT_DESKTOP_REQUIRED", "Saved passwords need the desktop app");
+			},
+			delete: async () => undefined,
+			audit: async () => [],
+			reset: async () => undefined,
 		},
 		browserProfiles: {
 			list: async () => ({ profiles: [], defaultProfileId: null }),
@@ -356,9 +434,14 @@ export const aoBridge: AoBridge =
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
 		},
+		attention: {
+			get: async () => false,
+			onChange: () => () => undefined,
+		},
 		notifications: {
 			show: async () => undefined,
 			setBadge: async () => undefined,
+			keepAlertingInBackground: async () => undefined,
 			devBounce: async () => undefined,
 			onClick: () => () => undefined,
 			onPlaySound: () => () => undefined,
@@ -377,10 +460,10 @@ export const aoBridge: AoBridge =
 			markFirstRunProjectPromptSeen: async () => undefined,
 		},
 		cliLink: {
-			setEnabled: async () => undefined,
-			inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to link the global ao command." }),
-			link: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to link the global ao command." }),
-			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to link the global ao command." }),
+			inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
+			link: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
+			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
+			addToPath: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
 		},
 		cliShadow: {
 			inspect: async () => ({ kind: "unknown" as const }),
@@ -391,6 +474,12 @@ export const aoBridge: AoBridge =
 			get: async () => ({ enabled: false, channel: "latest", nightlyAck: false, feature: null, macDifferentialUpdates: false }),
 			set: async () => undefined,
 			setMacDifferentialUpdates: async () => undefined,
+		},
+		systemLoad: {
+			// The browser preview has no main process; cloud suggestions then read no load.
+			read: async () => {
+				throw new AoError("SYSTEM_LOAD_UNAVAILABLE", "System load requires the desktop app.");
+			},
 		},
 		uiSettings: {
 			get: async () => ({ ...DEFAULT_UI_SETTINGS }),
@@ -409,6 +498,7 @@ export const aoBridge: AoBridge =
 			install: async () => undefined,
 			isPostUpdateRelaunch: async () => false,
 			relaunch: async () => undefined,
+			shellShown: () => undefined,
 			onStatus: () => () => undefined,
 			onTelemetry: () => () => undefined,
 		},
@@ -421,24 +511,29 @@ export const aoBridge: AoBridge =
 		// which is the truth there.
 		remotes: {
 			list: async () => [],
-			importAccountHost: async () => undefined,
-			pruneAccountHosts: async () => undefined,
-			issueAccountToken: async () => { throw new Error("remote hosts need the desktop app"); },
+			syncAccountHosts: async () => undefined,
+			linkAccountHost: async () => { throw new Error("remote hosts need the desktop app"); },
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
 			remove: async () => undefined,
 			connect: async () => { throw new Error("remote hosts need the desktop app"); },
 			disconnect: async () => undefined,
+			hostUpdate: async () => null,
+			checkHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
+			startHostUpdate: async () => { throw new AoError("REMOTE_HOSTS_NEED_DESKTOP", "remote hosts need the desktop app"); },
 			computerName: async () => { throw new Error("remote hosts need the desktop app"); },
+			setComputerUseTarget: async () => { throw new Error("remote hosts need the desktop app"); },
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 			agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,
+			loopbackReach: async () => false,
 		},
 		cloud: {
 			getSession: async () => null,
 			signIn: async () => undefined,
 			signOut: async () => undefined,
+			providerAuthAvailable: async () => false,
 			cancelProviderAuth: async () => undefined,
 			connectProviderAuth: async () => {
 				throw new Error("Cloud provider sign-in requires the desktop app.");
@@ -453,6 +548,11 @@ export const aoBridge: AoBridge =
 			onSessionChanged: () => () => undefined,
 			onOpenShareLink: () => () => undefined,
 			takePendingShareLink: async () => null,
+			onOpenSharedArtifact: () => () => undefined,
+			takePendingSharedArtifact: async () => null,
+			openSharedArtifactWindow: async () => undefined,
+			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),
+			previewFolderUpload: async () => ({ status: "error", code: "invalid_request", message: "Uploading folders requires the desktop app." }),
 			takePendingSignIn: async () => null,
 		},
 		cloudCp: {

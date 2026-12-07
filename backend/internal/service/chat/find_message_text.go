@@ -15,7 +15,7 @@ var findInlineImage = regexp.MustCompile(`\.ao/attachments/(?:attachment|image)-
 
 const maxFindBlockCacheBytes = 16 << 20
 
-// findBlockCache keeps parsed settled replies, so a re-search of a long
+// findBlockCache keeps parsed settled messages, so a re-search of a long
 // transcript does not run Markdown over all of it again. Blocks depend only on
 // the text, so its hash is the key. Cached slices are shared and read-only.
 var findBlockCache = struct {
@@ -26,18 +26,27 @@ var findBlockCache = struct {
 
 func findMessageBlocks(message domain.ConversationMessage) []string {
 	source := findMessageText(message)
-	markdown := message.Role == domain.MessageRoleAssistant
-	if !markdown || message.Streaming {
-		return FindBlocks(source, markdown)
+	var parse func(string) []string
+	switch message.Role {
+	case domain.MessageRoleAssistant:
+		parse = func(source string) []string { return FindBlocks(source, true) }
+	case domain.MessageRoleUser:
+		parse = FindUserBlocks
+	default:
+		return FindBlocks(source, false)
 	}
-	key := sha256.Sum256([]byte(source))
+	if message.Streaming {
+		return parse(source)
+	}
+	// The same text splits differently as a reply and as a person's message.
+	key := sha256.Sum256([]byte(string(message.Role) + "\x00" + source))
 	findBlockCache.Lock()
 	blocks, ok := findBlockCache.blocks[key]
 	findBlockCache.Unlock()
 	if ok {
 		return blocks
 	}
-	blocks = FindBlocks(source, true)
+	blocks = parse(source)
 	size := 0
 	for _, block := range blocks {
 		size += len(block)
@@ -56,11 +65,33 @@ func findMessageBlocks(message domain.ConversationMessage) []string {
 	return blocks
 }
 
+// The bot-settings envelope an earlier build appended to a user's message to a
+// bot. Nothing writes it any more; messages stored by that build (the
+// 2026-12-04 nightly) still end with it, so readers keep dropping it.
+const (
+	turnContextOpen  = "<ao-bot-context>"
+	turnContextClose = "</ao-bot-context>"
+)
+
+// withoutTurnContext drops that legacy envelope from the end of a user's
+// message, like the desktop humanVisibleText rule. Read-only: remove it once
+// no supported build can have stored one.
+func withoutTurnContext(text string) string {
+	if !strings.HasSuffix(text, turnContextClose) {
+		return text
+	}
+	if index := strings.LastIndex(text, "\n\n"+turnContextOpen+"\n"); index >= 0 {
+		return text[:index]
+	}
+	return text
+}
+
 func findMessageText(message domain.ConversationMessage) string {
 	source := message.Text
 	if message.Role != domain.MessageRoleUser {
 		return source
 	}
+	source = withoutTurnContext(source)
 	if strings.HasSuffix(source, "</ao-worker-reports>") {
 		if index := strings.LastIndex(source, "\n\n<ao-worker-reports>\n"); index >= 0 {
 			source = source[:index]
@@ -78,6 +109,15 @@ func findMessageText(message domain.ConversationMessage) string {
 			source = source[:match[0]]
 		}
 	}
+	// Inline image paths are removed per block by FindUserBlocks, which knows
+	// which ones the bubble draws as image chips and which it shows as code.
+	return source
+}
+
+// stripInlineImages removes staged image paths the bubble draws as image chips.
+// A path that overlaps a [start, end) range in literal is shown as written (in
+// a code span or a link label), so it stays.
+func stripInlineImages(source string, literal [][2]int) string {
 	var visible strings.Builder
 	from := 0
 	for _, match := range findInlineImage.FindAllStringIndex(source, -1) {
@@ -90,8 +130,21 @@ func findMessageText(message domain.ConversationMessage) string {
 				continue
 			}
 		}
+		shown := false
+		for _, span := range literal {
+			if match[0] < span[1] && span[0] < match[1] {
+				shown = true
+				break
+			}
+		}
+		if shown {
+			continue
+		}
 		visible.WriteString(source[from:match[0]])
 		from = match[1]
+	}
+	if from == 0 {
+		return source
 	}
 	visible.WriteString(source[from:])
 	return visible.String()

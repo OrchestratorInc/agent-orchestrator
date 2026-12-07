@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +41,8 @@ func conversationTestServer(t *testing.T, service *fakeConversationService) *htt
 type fakeConversationService struct {
 	switchRequest     domain.ProviderSwitchRequest
 	switchErr         error
+	switchResult      domain.ProviderSwitchResult
+	switchState       *domain.ProviderSwitchState
 	history           []domain.HandoffTurn
 	historyTotal      int
 	historyOffset     int
@@ -61,6 +64,9 @@ type fakeConversationService struct {
 	setConfigValue    ports.ChatConfigOptionValue
 	mcpServers        []domain.ConversationMCPServer
 	reloadErr         error
+	signIn            chatsvc.MCPSignIn
+	signInErr         error
+	signInCalls       []string
 	sent              ports.ChatUserMessage
 	approvalRequestID string
 	approvalDecision  ports.ChatDecision
@@ -235,8 +241,12 @@ func (f *fakeConversationService) Compact(context.Context, domain.SessionID) (po
 
 // History operations belong to a sibling slice; stubbed so this fake satisfies the
 // controller's interface without pretending to implement them.
-func (f *fakeConversationService) Rollback(context.Context, domain.SessionID, string) (int, error) {
+func (f *fakeConversationService) Rollback(context.Context, domain.SessionID, string, string) (int, error) {
 	return 0, nil
+}
+
+func (f *fakeConversationService) RollbackPreview(context.Context, domain.SessionID, string) (chatsvc.RollbackPreview, error) {
+	return chatsvc.RollbackPreview{}, nil
 }
 
 func (f *fakeConversationService) RetryTurn(context.Context, domain.SessionID, string) (domain.ConversationTurn, error) {
@@ -254,19 +264,34 @@ func (f *fakeConversationService) ReloadMCPServers(
 	return f.mcpServers, f.reloadErr
 }
 
-func (f *fakeConversationService) SwitchProvider(ctx context.Context, _ domain.SessionID, request domain.ProviderSwitchRequest) error {
+func (f *fakeConversationService) SignInMCPServer(_ context.Context, _ domain.SessionID, name string) (chatsvc.MCPSignIn, error) {
+	f.signInCalls = append(f.signInCalls, "start "+name)
+	return f.signIn, f.signInErr
+}
+
+func (f *fakeConversationService) SetMCPServerEnabled(_ context.Context, _ domain.SessionID, name string, enabled bool) error {
+	f.signInCalls = append(f.signInCalls, "enabled "+name+" "+strconv.FormatBool(enabled))
+	return f.signInErr
+}
+
+func (f *fakeConversationService) FinishMCPSignIn(_ context.Context, _ domain.SessionID, name, address string) error {
+	f.signInCalls = append(f.signInCalls, "finish "+name+" "+address)
+	return f.signInErr
+}
+
+func (f *fakeConversationService) SwitchProviderReport(ctx context.Context, _ domain.SessionID, request domain.ProviderSwitchRequest) (domain.ProviderSwitchResult, error) {
 	f.switchRequest = request
 	f.switchCtxErr = ctx.Err()
-	return f.switchErr
+	return f.switchResult, f.switchErr
 }
 
 // SwitchProviderAndSend is the service's: a retry after the switch went through finds the target active.
-func (f *fakeConversationService) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, message ports.ChatUserMessage) (domain.ConversationTurn, bool, error) {
-	if err := f.SwitchProvider(ctx, id, request); err != nil && !errors.Is(err, domain.ErrProviderAlreadyActive) {
-		return domain.ConversationTurn{}, false, err
+func (f *fakeConversationService) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, message ports.ChatUserMessage) (chatsvc.ProviderSwitchSendResult, error) {
+	if _, err := f.SwitchProviderReport(ctx, id, request); err != nil && !errors.Is(err, domain.ErrProviderAlreadyActive) {
+		return chatsvc.ProviderSwitchSendResult{}, err
 	}
 	turn, err := f.Send(ctx, id, message)
-	return turn, true, err
+	return chatsvc.ProviderSwitchSendResult{Turn: turn, Switched: true, State: f.switchState}, err
 }
 
 func (f *fakeConversationService) SessionHistory(_ context.Context, _ domain.SessionID, offset, limit int) ([]domain.HandoffTurn, int, error) {
@@ -338,10 +363,16 @@ func TestConversationSnapshotCarriesHumanPromptFactWithoutPagedMessage(t *testin
 		SessionID:    domain.SessionID("p1-1"),
 		Turns: []domain.ConversationTurn{
 			{ID: "human", State: domain.TurnStateFailed, HasHumanPrompt: true, RequestedAt: now},
-			{ID: "automation", State: domain.TurnStateFailed, RequestedAt: now},
+			{ID: "automation", State: domain.TurnStateFailed, HasEventPrompt: true, RequestedAt: now},
 		},
 	})
 	turns := body["turns"].([]any)
+	if got := turns[1].(map[string]any)["hasEventPrompt"]; got != true {
+		t.Errorf("event prompt fact = %#v, want true despite absent paged messages", got)
+	}
+	if got := turns[0].(map[string]any)["hasEventPrompt"]; got != nil && got != false {
+		t.Errorf("human turn's event prompt fact = %#v, want absent or false", got)
+	}
 	if got := turns[0].(map[string]any)["hasHumanPrompt"]; got != true {
 		t.Errorf("human prompt fact = %#v, want true despite absent paged messages", got)
 	}

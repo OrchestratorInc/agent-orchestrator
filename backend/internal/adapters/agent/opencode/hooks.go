@@ -75,7 +75,7 @@ var opencodePluginSource string
 // opencodeManagedEvents are the normalized activity events the embedded plugin
 // reports. They are defined here (not parsed from the file) so tests can
 // assert the plugin wires every one via the `ao hooks opencode <event>` command.
-var opencodeManagedEvents = []string{"session-start", "user-prompt-submit", "active", "stop", "permission-blocked", "permission-resolved"}
+var opencodeManagedEvents = []string{"session-start", "user-prompt-submit", "active", "pre-tool-use", "post-tool-use", "post-tool-use-failure", "stop", "permission-blocked", "permission-resolved"}
 
 // GetAgentHooks installs AO's opencode activity plugin into the worktree-local
 // .opencode/plugins/ directory, and materializes the using-ao skill into
@@ -125,6 +125,9 @@ func (p *Plugin) GetAgentHooks(ctx context.Context, cfg ports.WorkspaceHookConfi
 		return fmt.Errorf("opencode.GetAgentHooks: gitignore: %w", err)
 	}
 	if err := InstallUsingAOSkill(cfg.WorkspacePath); err != nil {
+		return fmt.Errorf("opencode.GetAgentHooks: %w", err)
+	}
+	if err := hookutil.InstallBugTriageSkill(SkillsDir(cfg.WorkspacePath)); err != nil {
 		return fmt.Errorf("opencode.GetAgentHooks: %w", err)
 	}
 	if err := seedPluginDependencyStub(cfg.WorkspacePath); err != nil {
@@ -232,6 +235,9 @@ func (p *Plugin) UninstallHooks(ctx context.Context, workspacePath string) error
 	if err := UninstallUsingAOSkill(workspacePath); err != nil {
 		return fmt.Errorf("opencode.UninstallHooks: %w", err)
 	}
+	if err := hookutil.UninstallBugTriageSkill(SkillsDir(workspacePath)); err != nil {
+		return fmt.Errorf("opencode.UninstallHooks: %w", err)
+	}
 	return nil
 }
 
@@ -260,12 +266,13 @@ func opencodeSkillDir(workspacePath string) string {
 	return filepath.Join(workspacePath, opencodePluginDirName, opencodeSkillSubDir, skillassets.SkillName)
 }
 
-func opencodeSkillsDir(workspacePath string) string {
+// SkillsDir returns the workspace folder opencode discovers skills in.
+func SkillsDir(workspacePath string) string {
 	return filepath.Join(workspacePath, opencodePluginDirName, opencodeSkillSubDir)
 }
 
 func opencodeSkillMarkerPath(workspacePath string) string {
-	return filepath.Join(opencodeSkillsDir(workspacePath), opencodeSkillMarkerFile)
+	return filepath.Join(SkillsDir(workspacePath), opencodeSkillMarkerFile)
 }
 
 // InstallUsingAOSkill materializes the embedded shared using-ao skill into
@@ -288,7 +295,7 @@ func InstallUsingAOSkill(workspacePath string) error {
 		return fmt.Errorf("stat skill dir: %w", err)
 	}
 
-	skillsParent := opencodeSkillsDir(workspacePath)
+	skillsParent := SkillsDir(workspacePath)
 	if err := os.MkdirAll(skillsParent, 0o750); err != nil {
 		return fmt.Errorf("create skills dir: %w", err)
 	}

@@ -1,10 +1,13 @@
+import { CloudSuggestionLidRow } from "../cloud-suggestions/CloudSuggestionLidRow";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Coffee, Copy, Globe, Info, Loader2, MonitorSmartphone, QrCode, RotateCcw, Smartphone, TriangleAlert } from "@/components/app-icons";
+import { Check, Coffee, Copy, Eye, EyeOff, Globe, Info, Loader2, MonitorSmartphone, Network, QrCode, RotateCcw, Smartphone, TriangleAlert } from "@/components/app-icons";
 import { apiClient } from "../../lib/api-client";
+import { fetchPairingCode, mobilePairingCodeQueryKey, PAIRING_CODE_REFRESH_MS } from "../../lib/mobile-pairing-code";
 import { mobileStatusQueryKey } from "../../lib/mobile-status-key";
+import { fetchDevices, mobileDevicesQueryKey } from "./MobileDevicesSection";
 import { useSettings } from "../../hooks/useSettings";
 import { useStayAwake } from "../../hooks/useStayAwake";
 import { useUiStore } from "../../stores/ui-store";
@@ -12,9 +15,10 @@ import { aoBridge } from "../../lib/bridge";
 import { useCloudSession } from "../../lib/cloud-session";
 import { AccountHostSyncError, deleteAccountRemoteHost } from "../../lib/account-remote-hosts";
 import { linkThisComputer } from "../../lib/link-this-computer";
+import { isDevelopmentBuild } from "../../lib/build-channel";
 import { captureRendererEvent } from "../../lib/telemetry";
 import { ANDROID_PLAY_STORE_URL, IOS_APP_STORE_URL } from "./ConnectMobileGetApp";
-import { reasonMessage, type SetupMode } from "./ConnectMobileSetup";
+import { type SetupMode } from "./ConnectMobileSetup";
 import { PAIRING_QR_VERSION, QrCanvas } from "./QrCanvas";
 import { PairingQr } from "./PairingQr";
 import { scramblePairingCodes } from "./qrScramble";
@@ -227,6 +231,7 @@ interface MobileStatus {
 	accountLinked?: boolean;
 	/** User intent, independent of whether cloudflared is installed or running. */
 	noPublicTunnel?: boolean;
+	useTailscale?: boolean;
 	browserRemoteAccess?: boolean;
 	/** This machine's stable identity, echoed into the pairing code so the phone
 	 * can verify the endpoints it races. Optional: a daemon predating the
@@ -255,6 +260,7 @@ interface MobileStatus {
 	tailscaleHost: string;
 	port: number;
 	password: string;
+	requireDeviceCredentials?: boolean;
 	warning: string;
 	securePairing: {
 		enabled: boolean;
@@ -352,7 +358,8 @@ function rememberKeepAwake(keepAwake: KeepAwakeStatus | undefined) {
 export function ConnectMobileContent({ active }: { active: boolean }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const [copied, setCopied] = useState(false);
+	const [copied, setCopied] = useState<"code" | "password" | "address" | null>(null);
+	const [passwordShown, setPasswordShown] = useState(false);
 	const [optimisticEnabled, setOptimisticEnabled] = useState<boolean | null>(null);
 	// The code crossfades only after the user has generated or regenerated one
 	// on this visit; opening the page shows whatever exists without a transition.
@@ -390,10 +397,14 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	const linkIfSignedIn = async (
 		password: string,
 		hostId: string,
-		options?: { ifListed?: boolean },
+		options?: { ifListed?: boolean; url?: string },
 	): Promise<{ linked: string; added: string; failed: boolean }> => {
 		setLinkError("");
-		if (!signedIn || !password) return { linked: "", added: "", failed: false };
+		// A development build must not publish its temporary ~/.ao/dev identity
+		// beside the installed app's. Allow access remains available when a
+		// developer explicitly wants an account listing, and regenerating
+		// credentials refreshes that existing listing with { ifListed: true }.
+		if (!signedIn || !password || (isDevelopmentBuild() && !options?.ifListed)) return { linked: "", added: "", failed: false };
 		// Not fatal: an unlinked computer still gets a quick tunnel, whose
 		// address changes on restart. Said, though: after a new password the
 		// account's devices hold the old one until a link lands. An AO Cloud
@@ -411,7 +422,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	};
 	/** Links this computer when signed in, then starts remote access, which moves a running connector to the fixed address the link gave it, so the code stays valid after restarts. */
 	const linkAndStartRemoteAccess = async (password: string, hostId: string) => {
-		const { added } = await linkIfSignedIn(password, hostId);
+		const { added } = await linkIfSignedIn(password, hostId, isDevelopmentBuild() ? { ifListed: true } : undefined);
 		const started = await apiClient.POST("/api/v1/mobile/remote-access");
 		if (started.error) {
 			// Not left listed at an address nothing serves.
@@ -420,6 +431,10 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		}
 		return started.data;
 	};
+	const relinkAtTailnet = (data: { useTailscale?: boolean; securePairing?: { host: string }; password?: string; hostId?: string }) =>
+		data.useTailscale && data.securePairing?.host
+			? linkIfSignedIn(data.password ?? "", data.hostId ?? "", { ifListed: true, url: `https://${data.securePairing.host}` })
+			: undefined;
 
 	// Opened from the sidebar's Connect mobile, the user asked to pair a phone.
 	const settingsModal = useUiStore((state) => state.settingsModal);
@@ -475,7 +490,10 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 			// link usually lands before the quick tunnel's address is advertised.
 			const { data, error } = await apiClient.POST("/api/v1/mobile/enable");
 			if (error) throw apiErrorException(error);
-			if (!signedIn) return data;
+			if (!signedIn || data?.useTailscale) {
+				if (data) await relinkAtTailnet(data);
+				return data;
+			}
 			invalidate(); // the code shows while the computer is linked
 			return linkAndStartRemoteAccess(data?.password ?? "", data?.hostId ?? "");
 		},
@@ -519,6 +537,8 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 						.then((ready) => ready && linkThisComputer(cloudBaseUrl, accountId, data.hostId ?? "", data.password ?? "", { ifListed: true, url: ready.url }))
 						.catch(reportLinkError);
 				}
+			} else if (data) {
+				await relinkAtTailnet(data);
 			}
 			return data;
 		},
@@ -597,6 +617,42 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 
 	const status = query.data;
 	const enabled = optimisticEnabled ?? status?.enabled ?? false;
+	const devices = useQuery({ queryKey: mobileDevicesQueryKey, queryFn: fetchDevices, enabled: active && status?.enabled === true });
+	// The QR carries this one-time code, not the password. Settings prefetches it for the first paint.
+	const pairing = useQuery({
+		queryKey: mobilePairingCodeQueryKey,
+		queryFn: fetchPairingCode,
+		enabled: active && status?.enabled === true,
+		refetchInterval: PAIRING_CODE_REFRESH_MS,
+		refetchIntervalInBackground: true,
+		staleTime: PAIRING_CODE_REFRESH_MS,
+	});
+	// A hidden window or a sleeping Mac can outlive a code, so its expiry is checked every 30 seconds.
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (!active) return;
+		const timer = setInterval(() => setNow(Date.now()), 30_000);
+		return () => clearInterval(timer);
+	}, [active]);
+	const codeExpired = pairing.data !== undefined && now >= pairing.data.expiresAt;
+	useEffect(() => {
+		if (codeExpired) void queryClient.invalidateQueries({ queryKey: mobilePairingCodeQueryKey });
+	}, [codeExpired, queryClient]);
+	const pairingCode = pairing.data && !codeExpired ? pairing.data.code : "";
+	// Offered only once the QR could be drawn: before that, the address is what is missing.
+	const pairingCodeFailed = pairing.isError && pairingCode === "" && qrIsReady({ enabled, endpoints: status?.endpoints, tunnel: status?.tunnel });
+	// A code is spent when a device pairs, and a new password drops unused
+	// codes: either change fetches the next one.
+	const codeSpentBy = devices.data === undefined || !status ? null : `${status.password}|${devices.data.map((device) => device.id).join(",")}`;
+	const lastCodeSpentBy = useRef<string | null>(null);
+	useEffect(() => {
+		if (codeSpentBy === null) return;
+		if (lastCodeSpentBy.current !== null && lastCodeSpentBy.current !== codeSpentBy) {
+			// Reset, not invalidated: the spent code must not stay on screen while, or if, its replacement fails.
+			void queryClient.resetQueries({ queryKey: mobilePairingCodeQueryKey });
+		}
+		lastCodeSpentBy.current = codeSpentBy;
+	}, [codeSpentBy, queryClient]);
 	const secureActive = mode === "tailscale" && (status?.securePairing?.active ?? false);
 	// Tunnel-only hosts deliberately have no LAN address. Use the same daemon
 	// endpoint list for both the offer and the address shown beside it.
@@ -609,7 +665,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	// No connector on this machine at all: cloudflared is absent and nothing
 	// installs it. Pairing still works on the local network, so this is a
 	// caveat to state rather than a failure to block on.
-	const remoteAccessUnavailable = status?.tunnel ? status.tunnel.supported === false : false;
+	const remoteAccessUnavailable = !status?.useTailscale && status?.tunnel?.supported === false;
 	const localOnly = status ? localOnlyReason({ ...status, enabled }) : null;
 	const viaTailscale = status?.endpoints?.some((e) => e.kind === "tailscale") ?? false;
 	const secureBlocked = mode === "tailscale" && (status?.securePairing?.enabled ?? false) && !secureActive;
@@ -633,13 +689,15 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		setLinkError("");
 	};
 
-	const copyPassword = async () => {
-		if (!status?.password) return;
+	const tailscaleLink = status?.useTailscale && status.securePairing?.active ? `https://${status.securePairing.host}` : "";
+	const copy = async (what: "code" | "password" | "address") => {
+		const text = what === "code" ? pairingCode : what === "address" ? tailscaleLink : status?.password;
+		if (!text) return;
 		try {
-			await navigator.clipboard.writeText(status.password);
-			setCopied(true);
+			await navigator.clipboard.writeText(text);
+			setCopied(what);
 			if (copiedTimeoutRef.current) clearTimeout(copiedTimeoutRef.current);
-			copiedTimeoutRef.current = setTimeout(() => setCopied(false), 1500);
+			copiedTimeoutRef.current = setTimeout(() => setCopied(null), 1500);
 		} catch {
 			// Clipboard can reject (permissions / non-secure context).
 		}
@@ -682,6 +740,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		(disable.error instanceof Error && disable.error.message) ||
 		(setSecure.error instanceof Error && setSecure.error.message) ||
 		(setBrowserRemoteAccess.error instanceof Error && setBrowserRemoteAccess.error.message) ||
+		(pairingCodeFailed && pairing.error instanceof Error && pairing.error.message) ||
 		stayAwake.error ||
 		linkError ||
 		null;
@@ -726,6 +785,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 	const showRealQR =
 		enabled &&
 		!secureBlocked &&
+		pairingCode !== "" &&
 		qrIsReady({ enabled, endpoints: status?.endpoints, tunnel: status?.tunnel });
 	// Computed once so the rendered v2 QR and its data attribute cannot drift.
 	const qrValue = showRealQR
@@ -733,11 +793,10 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 				hostId: status?.hostId ?? "",
 				host: activeHost,
 				platform: "",
-				password: status?.password ?? "",
+				password: pairingCode,
 				endpoints: status?.endpoints ?? [],
 			})
 		: null;
-	const secureReasonText = reasonMessage(status.securePairing?.reason ?? "", t);
 	const unreachable = enabled && !qrValue && noEndpointAvailable;
 	const remoteAccessOn = qrValue !== null && (status.endpoints?.some((e) => e.kind === "tunnel") ?? false);
 
@@ -755,6 +814,12 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 						onClick={startBridge}
 						disabled={busy || enabled}
 					>
+						{t("mobile.generate")}
+					</Button>
+				</div>
+			) : pairingCodeFailed ? (
+				<div className="absolute inset-0 flex items-center justify-center">
+					<Button type="button" variant="primary" data-testid="mobile-pairing-code-retry" onClick={() => void pairing.refetch()}>
 						{t("mobile.generate")}
 					</Button>
 				</div>
@@ -780,7 +845,16 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 		<PairingPanel
 			code={code}
 			note={
-				remoteAccessOn ? (
+				qrValue && tailscaleLink ? (
+					<p
+						className="flex items-center justify-center gap-1.5 text-xs leading-5 text-settings-muted"
+						data-testid="mobile-through-tailscale"
+						role="status"
+					>
+						<Network className="size-3.5 shrink-0" aria-hidden="true" />
+						{t("mobile.throughTailscale", "Through Tailscale")}
+					</p>
+				) : remoteAccessOn ? (
 					<div
 						className="flex flex-col items-center text-center text-xs leading-5 text-settings-muted"
 						data-testid="mobile-remote-access-on"
@@ -808,21 +882,35 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 				{qrValue && (
 					<dl className="mt-5 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-6 gap-y-1 text-control leading-6">
 						<dt className="text-settings-muted">{t("mobile.address")}</dt>
-						<dd className="min-w-0 truncate font-mono text-settings-label" data-testid="mobile-pairing-address">
-							{`${activeHost}:${activePort}`}
-						</dd>
-						<dt className="text-settings-muted">{t("mobile.password")}</dt>
 						<dd className="flex min-w-0 items-center">
-							<span className="min-w-0 truncate font-mono text-settings-label">{status.password}</span>
+							<span className="min-w-0 truncate font-mono text-settings-label" data-testid="mobile-pairing-address">
+								{tailscaleLink || `${activeHost}:${activePort}`}
+							</span>
+							{tailscaleLink && (
+								<Button
+									type="button"
+									variant="quiet"
+									size="icon-xs"
+									className="ml-2 shrink-0"
+									aria-label={copied === "address" ? t("mobile.addressCopied", "Address copied") : t("mobile.copyAddress", "Copy address")}
+									onClick={() => void copy("address")}
+								>
+									{copied === "address" ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+								</Button>
+							)}
+						</dd>
+						<dt className="text-settings-muted">{t("mobile.pairingCode")}</dt>
+						<dd className="flex min-w-0 items-center">
+							<span className="min-w-0 truncate font-mono text-settings-label" data-testid="mobile-pairing-code">{pairingCode}</span>
 							<span className="ml-2 flex shrink-0 items-center">
 								<Button
 									type="button"
 									variant="quiet"
 									size="icon-xs"
-									aria-label={copied ? t("mobile.passwordCopied") : t("mobile.copyPassword")}
-									onClick={() => void copyPassword()}
+									aria-label={copied === "code" ? t("mobile.pairingCodeCopied") : t("mobile.copyPairingCode")}
+									onClick={() => void copy("code")}
 								>
-									{copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+									{copied === "code" ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
 								</Button>
 								<Tooltip>
 									<TooltipTrigger asChild>
@@ -852,20 +940,46 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 								</Tooltip>
 							</span>
 						</dd>
+						{/* The password works until it is rotated, so it stays hidden until
+						    asked for. It is for an app from before pairing codes. */}
+						{!status.requireDeviceCredentials && (
+							<>
+								<dt className="text-settings-muted">{t("mobile.password")}</dt>
+								<dd className="flex min-w-0 items-center">
+									<span className="min-w-0 truncate font-mono text-settings-label" data-testid="mobile-pairing-password">
+										{passwordShown ? status.password : "•".repeat(status.password.length)}
+									</span>
+									<span className="ml-2 flex shrink-0 items-center">
+										<Button
+											type="button"
+											variant="quiet"
+											size="icon-xs"
+											aria-label={passwordShown ? t("mobile.hidePassword") : t("mobile.showPassword")}
+											aria-pressed={passwordShown}
+											onClick={() => setPasswordShown((shown) => !shown)}
+										>
+											{passwordShown ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
+										</Button>
+										<Button
+											type="button"
+											variant="quiet"
+											size="icon-xs"
+											aria-label={copied === "password" ? t("mobile.passwordCopied") : t("mobile.copyPassword")}
+											onClick={() => void copy("password")}
+										>
+											{copied === "password" ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+										</Button>
+									</span>
+								</dd>
+							</>
+						)}
 					</dl>
 				)}
 
 				{unreachable && (
 					<p className="mt-5 flex items-start gap-1.5 text-control leading-5 text-warning">
-						<TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+						<TriangleAlert className="mt-0.75 size-3.5 shrink-0" aria-hidden="true" />
 						{mode === "tailscale" ? t("mobile.noTailscaleHost") : t("mobile.noPairingHost")}
-					</p>
-				)}
-
-				{/* TLS on the tailnet: shown only when it failed. */}
-				{status.tailscaleHost && secureReasonText && (
-					<p data-testid="secure-pairing-reason" className="mt-4 text-control leading-5 text-warning">
-						{secureReasonText}
 					</p>
 				)}
 
@@ -891,7 +1005,7 @@ export function ConnectMobileContent({ active }: { active: boolean }) {
 					</p>
 				)}
 
-				{qrValue && signInConfigured && !signedIn && !status?.tunnel?.fixed && (
+				{qrValue && signInConfigured && !signedIn && !status.useTailscale && !status?.tunnel?.fixed && (
 					<p className="mt-4 text-xs leading-5 text-settings-muted" data-testid="mobile-sign-in-hint" role="status">
 						{t("mobile.signInForFixedAddress", "Sign in to Orchestrator to give this computer an address that stays the same after restarts.")}
 					</p>
@@ -997,7 +1111,7 @@ function KeepAwakeRow({
 		: keepAwake.lidReason || lidUnavailable
 			? t(`mobile.keepAwake.lidReason.${keepAwake.lidReason || "unsupported"}`, "Closed-lid keep awake is unavailable. Update or restart the Orchestrator desktop app to retry.")
 			: t("mobile.keepAwake.lidIdle", "Closed-lid wake is starting.");
-	return (
+	const row = (
 		<SettingsRow
 			data-testid="mobile-keep-awake"
 			icon={Coffee}
@@ -1009,7 +1123,7 @@ function KeepAwakeRow({
 						<TooltipTrigger asChild>
 							<Pressable
 								aria-label={t("mobile.keepAwake.details")}
-								className="ml-1 inline-flex align-[-0.125em] text-settings-muted hover:text-foreground"
+								className="ml-1 inline-flex align-[calc(0.35em-7px)] text-settings-muted hover:text-foreground"
 							>
 								<Info className="size-3.5" aria-hidden="true" />
 							</Pressable>
@@ -1032,6 +1146,15 @@ function KeepAwakeRow({
 				onCheckedChange={onCheckedChange}
 			/>
 		</SettingsRow>
+	);
+	// The alternative to keeping this Mac awake: run the agents in Orchestrator Cloud.
+	return keepAwake.enabled && keepAwake.lidClosed === true ? (
+		<>
+			{row}
+			<CloudSuggestionLidRow />
+		</>
+	) : (
+		row
 	);
 }
 

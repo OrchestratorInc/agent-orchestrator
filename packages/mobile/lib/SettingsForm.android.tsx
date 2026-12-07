@@ -7,6 +7,7 @@ import {
 	Host,
 	Icon,
 	LazyColumn,
+	LinearProgressIndicator,
 	ListItem,
 	OutlinedButton,
 	RadioButton,
@@ -38,6 +39,7 @@ import { StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
 	settingsIcons,
+	settingsMeterColor,
 	settingsStatusDotColor,
 	settingsToneColor,
 	type SettingsButtonRowProps,
@@ -45,6 +47,7 @@ import {
 	type SettingsFormProps,
 	type SettingsIconName,
 	type SettingsLinkRowProps,
+	type SettingsMeterRowProps,
 	type SettingsPickerRowProps,
 	type SettingsSectionProps,
 	type SettingsStatusRowProps,
@@ -53,6 +56,7 @@ import {
 	type SettingsAccountRowProps,
 } from "./SettingsForm.types";
 import { useTheme, useThemeState } from "./ThemeProvider";
+import { useGlassBarInset } from "./useHeaderOverlap";
 import { materialDrawable } from "./toolbarIcon.android";
 import { font as typeface, gutter, iconSize, radius, space, stateOpacity } from "./tokens";
 
@@ -111,11 +115,13 @@ export function SettingsForm({ children, testID }: SettingsFormProps) {
 	const t = useTheme();
 	const { scheme } = useThemeState();
 	const insets = useSafeAreaInsets();
+	// Under a clear pill bar the list starts below it, and scrolls up under it.
+	const barInset = useGlassBarInset();
 	return (
 		<Host style={[styles.fill, { backgroundColor: t.bgBase }]} colorScheme={scheme}>
 			<LazyColumn
 				verticalArrangement={{ spacedBy: space.xxl }}
-				contentPadding={{ start: gutter, end: gutter, top: gutter, bottom: gutter + insets.bottom }}
+				contentPadding={{ start: gutter, end: gutter, top: gutter + barInset, bottom: gutter + insets.bottom }}
 				modifiers={[fillMaxSize(), background(t.bgBase), ...(testID ? [testIDModifier(testID)] : [])]}
 			>
 				{children}
@@ -239,14 +245,20 @@ function Row({
 }
 
 /** The signed-in account: photo or initials, the name, and the email under it. */
-export function SettingsAccountRow({ name, email, avatar, loading = false, testID }: SettingsAccountRowProps) {
+export function SettingsAccountRow({ name, email, avatar, status, action, onPress, loading = false, testID }: SettingsAccountRowProps) {
 	const t = useTheme();
+	// A session that needs attention says so in place of the email; with an
+	// action the whole row is the button, its action named at the end.
+	const supporting = status
+		? <Supporting color={settingsToneColor(t, status.tone)}>{status.label}</Supporting>
+		: email ? <Supporting color={t.textSecondary}>{email}</Supporting> : undefined;
 	return (
 		<Row
 			leading={<RNHostView matchContents>{avatar}</RNHostView>}
 			label={name}
-			supporting={email ? <Supporting color={t.textSecondary}>{email}</Supporting> : undefined}
-			trailing={loading ? <RowSpinner /> : undefined}
+			supporting={supporting}
+			trailing={loading ? <RowSpinner /> : action ? <Text color={t.accent} style={{ typography: "labelLarge", fontFamily: typeface.semibold }}>{action}</Text> : undefined}
+			press={onPress && !loading ? clickable(onPress) : undefined}
 			testID={testID}
 		/>
 	);
@@ -296,12 +308,43 @@ export function SettingsButtonRow({ icon, label, value, tone, destructive = fals
 	);
 }
 
-/** A link row with its live status under the name, behind a dot in its tone. */
-export function SettingsStatusRow({ icon, label, status, tone, onPress, testID }: SettingsStatusRowProps) {
+/**
+ * A measured amount. Material lists put a value under its name, so the amount
+ * comes first under the label, then Material's linear progress indicator and
+ * the detail.
+ */
+export function SettingsMeterRow({ icon, label, value, fraction, severity, tone, detail, testID }: SettingsMeterRowProps) {
 	const t = useTheme();
 	return (
 		<Row
 			icon={icon}
+			label={label}
+			supporting={
+				<Column verticalArrangement={{ spacedBy: space.sm }} modifiers={[fillMaxWidth()]}>
+					<Supporting color={settingsToneColor(t, tone)}>{value}</Supporting>
+					{fraction !== undefined ? (
+						<LinearProgressIndicator
+							progress={Math.min(1, Math.max(0, fraction))}
+							color={settingsMeterColor(t, severity)}
+							trackColor={t.bgSubtle}
+							modifiers={[fillMaxWidth(), padding(0, space.xxs, 0, space.xxs)]}
+						/>
+					) : null}
+					{detail ? <Supporting color={t.textSecondary}>{detail}</Supporting> : null}
+				</Column>
+			}
+			testID={testID}
+		/>
+	);
+}
+
+/** A link row with its live status under the name, behind a dot in its tone. */
+export function SettingsStatusRow({ icon, label, status, tone, leading, onPress, testID }: SettingsStatusRowProps) {
+	const t = useTheme();
+	return (
+		<Row
+			icon={icon}
+			leading={leading ? <RNHostView matchContents>{leading}</RNHostView> : undefined}
 			label={label}
 			supporting={
 				<ComposeRow horizontalArrangement={{ spacedBy: space.sm }} verticalAlignment="center">

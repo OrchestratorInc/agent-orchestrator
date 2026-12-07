@@ -1,0 +1,453 @@
+package mcpserver
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionenv"
+)
+
+const (
+	maxWaitSessions    = 20
+	maxWaitSeconds     = 110
+	defaultWaitSeconds = 50
+	sessionReadBudget  = 20_000
+)
+
+var (
+	waitPollInterval   = 2 * time.Second
+	waitStreamFallback = 10 * time.Second
+	quietAfterWork     = 2 * time.Second
+	quietNeverWorked   = 8 * time.Second
+)
+
+func sessionPath(id, rest string) string { return "sessions/" + url.PathEscape(id) + rest }
+
+func stringArg(args map[string]any, name string) string {
+	value, _ := args[name].(string)
+	return value
+}
+
+func intArg(args map[string]any, name string, fallback int) int {
+	if value, ok := args[name].(float64); ok {
+		return int(value)
+	}
+	return fallback
+}
+
+func newRequestID() string {
+	buffer := make([]byte, 16)
+	_, _ = rand.Read(buffer)
+	return "mcp-" + hex.EncodeToString(buffer)
+}
+
+func callCapabilities(ctx context.Context, s *server, _ map[string]any) (any, error) {
+	var agents, accounts map[string]any
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, "agents", nil, &agents); err != nil {
+		return nil, err
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, "agents/accounts", nil, &accounts); err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"agents": each(agents["installed"], func(agent map[string]any) map[string]any {
+			return keep(agent, "id", "label", "authStatus")
+		}),
+		"accounts": each(accounts["accounts"], func(account map[string]any) map[string]any {
+			return keep(account, "id", "provider", "plan", "default", "signedIn")
+		}),
+	}, nil
+}
+
+func callSessionRead(ctx context.Context, s *server, args map[string]any) (any, error) {
+	query := url.Values{"limit": {fmt.Sprint(intArg(args, "limit", 5))}, "offset": {fmt.Sprint(intArg(args, "offset", 0))}}
+	var history struct {
+		Offset int              `json:"offset"`
+		Total  int              `json:"total"`
+		Turns  []map[string]any `json:"turns"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(stringArg(args, "sessionId"), "/history?"+query.Encode()), nil, &history); err != nil {
+		return nil, err
+	}
+	full := make([]map[string]string, len(history.Turns))
+	for i, turn := range history.Turns {
+		full[i] = map[string]string{}
+		for _, key := range []string{"userRequest", "agentResponse"} {
+			if text, ok := turn[key].(string); ok {
+				full[i][key] = text
+			}
+		}
+	}
+	for perText := min(maxTurnTextChars, sessionReadBudget/(2*max(len(history.Turns), 1))); ; perText /= 2 {
+		for i, turn := range history.Turns {
+			for key, text := range full[i] {
+				turn[key] = clip(text, perText)
+			}
+		}
+		encoded, err := encodeResult(history)
+		if err != nil {
+			return nil, err
+		}
+		if len(encoded) <= maxToolResultChars || perText < 64 {
+			return history, nil
+		}
+	}
+}
+
+func sessionSettled(session map[string]any) bool {
+	if terminated, _ := session["isTerminated"].(bool); terminated {
+		return true
+	}
+	switch session["provisionState"] {
+	case "failed":
+		return true
+	case "provisioning":
+		return false
+	}
+	return session["activity"] != "active" && session["statusReadiness"] != "checking"
+}
+
+func (s *server) chatTurnInFlight(ctx context.Context, id string) (bool, error) {
+	var conversation struct {
+		Turns []struct {
+			State string `json:"state"`
+		} `json:"turns"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, "/conversation?limit=1"), nil, &conversation); err != nil {
+		return false, err
+	}
+	for _, turn := range conversation.Turns {
+		if turn.State == "queued" || turn.State == "running" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func notFound(err error) bool {
+	var status daemonStatusError
+	return errors.As(err, &status) && status.status == http.StatusNotFound
+}
+
+func waitSessionIDs(args map[string]any) ([]string, error) {
+	raw, _ := args["sessionIds"].([]any)
+	ids := make([]string, 0, len(raw))
+	for _, value := range raw {
+		id, ok := value.(string)
+		if id = strings.TrimSpace(id); !ok || id == "" {
+			return nil, errors.New("sessionIds must contain only non-empty session ids")
+		}
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 || len(ids) > maxWaitSessions {
+		return nil, fmt.Errorf("sessionIds must list 1 to %d sessions", maxWaitSessions)
+	}
+	if caller := callerSession(); slices.Contains(ids, caller) {
+		return nil, fmt.Errorf("sessionIds lists this session (%s), which works for as long as this call runs; list only other sessions", caller)
+	}
+	return ids, nil
+}
+
+func callSessionWait(ctx context.Context, s *server, args map[string]any) (any, error) {
+	ids, err := waitSessionIDs(args)
+	if err != nil {
+		return nil, err
+	}
+	timeout := min(max(intArg(args, "timeoutSec", defaultWaitSeconds), 1), maxWaitSeconds)
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+	defer cancel()
+
+	recheck := waitPollInterval
+	wake := cdc.OpenSessionWakes(ctx, ids, func(ctx context.Context) (io.ReadCloser, error) {
+		return s.daemon.Stream(ctx, "events?after=latest")
+	})
+	if wake != nil {
+		recheck = waitStreamFallback
+	}
+	quietSince, worked := map[string]time.Time{}, map[string]bool{}
+	var lastRound []map[string]any
+	for {
+		round := make([]map[string]any, 0, len(ids))
+		done, next := true, recheck
+		for _, id := range ids {
+			var response struct {
+				Session map[string]any `json:"session"`
+			}
+			if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &response); err != nil {
+				if ctx.Err() != nil {
+					break
+				}
+				round = append(round, map[string]any{"id": id, "error": err.Error()})
+				if !notFound(err) {
+					delete(quietSince, id)
+					done, next = false, min(next, waitPollInterval)
+				}
+				continue
+			}
+			summary := sessionSummary(response.Session)
+			round = append(round, summary)
+			busy, exact := !sessionSettled(summary), false
+			activity := summary["activity"]
+			if activity == "active" {
+				worked[id] = true
+			}
+			switch {
+			case busy:
+			case activity == "waiting_input" || activity == "blocked" || activity == "exited" || summary["provisionState"] == "failed":
+				exact = true
+			case summary["mode"] == "chat" && summary["isTerminated"] != true:
+				inFlight, err := s.chatTurnInFlight(ctx, id)
+				switch {
+				case err == nil:
+					busy, exact = inFlight, true
+				case !notFound(err):
+					busy = true
+				}
+				if inFlight {
+					worked[id] = true
+				}
+			}
+			if busy {
+				if activity != "active" && summary["provisionState"] != "provisioning" {
+					next = min(next, waitPollInterval)
+				}
+				delete(quietSince, id)
+				done = false
+				continue
+			}
+			now := time.Now()
+			if quietSince[id].IsZero() {
+				quietSince[id] = now
+			}
+			needed := quietNeverWorked
+			if exact || worked[id] || summary["isTerminated"] == true || summary["provisionState"] == "failed" {
+				needed = quietAfterWork
+			}
+			if left := quietSince[id].Add(needed).Sub(now); left > 0 {
+				done, next = false, min(next, left)
+			}
+		}
+		if len(round) == len(ids) {
+			lastRound = round
+		}
+		if ctx.Err() != nil {
+			if lastRound == nil {
+				lastRound = round
+			}
+			return map[string]any{"timedOut": true, "sessions": lastRound}, nil
+		}
+		if done {
+			return map[string]any{"timedOut": false, "sessions": lastRound}, nil
+		}
+		select {
+		case <-ctx.Done():
+			return map[string]any{"timedOut": true, "sessions": lastRound}, nil
+		case _, open := <-wake:
+			if !open {
+				wake, recheck = nil, waitPollInterval
+			}
+		case <-time.After(next):
+		}
+	}
+}
+
+func callPendingList(ctx context.Context, s *server, args map[string]any) (any, error) {
+	var conversation struct {
+		Activities []map[string]any `json:"activities"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(stringArg(args, "sessionId"), "/conversation"), nil, &conversation); err != nil {
+		return nil, err
+	}
+	pending := []any{}
+	for _, activity := range conversation.Activities {
+		kind := activity["activityKind"]
+		if activity["status"] == "pending" && (kind == "approval" || kind == "user_input") {
+			pending = append(pending, keep(activity, "requestId", "activityKind", "summary", "detail", "createdAt"))
+		}
+	}
+	return map[string]any{"pending": pending}, nil
+}
+
+func callPendingRespond(ctx context.Context, s *server, args map[string]any) (any, error) {
+	base := sessionPath(stringArg(args, "sessionId"), "/conversation/")
+	request := url.PathEscape(stringArg(args, "requestId"))
+	var out json.RawMessage
+	if decision := stringArg(args, "decisionId"); decision != "" {
+		err := s.daemon.DoJSON(ctx, http.MethodPost, base+"approvals/"+request+"/resolve", map[string]any{"decisionId": decision}, &out)
+		return map[string]any{"ok": err == nil}, err
+	}
+	action := stringArg(args, "action")
+	if action == "" {
+		return nil, errors.New("give decisionId for an approval, or action for a question")
+	}
+	body := map[string]any{"action": action}
+	if content, ok := args["content"]; ok && content != nil {
+		body["content"] = content
+	}
+	err := s.daemon.DoJSON(ctx, http.MethodPost, base+"inputs/"+request+"/resolve", body, &out)
+	return map[string]any{"ok": err == nil}, err
+}
+
+func resolveProjectID(ctx context.Context, s *server, args map[string]any) (string, error) {
+	if id := strings.TrimSpace(stringArg(args, "projectId")); id != "" {
+		return id, nil
+	}
+	caller := callerSession()
+	if caller == "" {
+		return "", errors.New("projectId is required outside an Orchestrator session")
+	}
+	var own struct {
+		Session struct {
+			ProjectID string `json:"projectId"`
+		} `json:"session"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(caller, ""), nil, &own); err != nil {
+		return "", fmt.Errorf("could not resolve this session's project; pass projectId: %w", err)
+	}
+	if own.Session.ProjectID == "" {
+		return "", errors.New("this session has no project; pass projectId")
+	}
+	return own.Session.ProjectID, nil
+}
+
+func projectInstructionsPayload(projectID string, cfg map[string]any) map[string]any {
+	worker, _ := cfg["agentRules"].(string)
+	orchestrator, _ := cfg["orchestratorRules"].(string)
+	return map[string]any{
+		"projectId":                projectID,
+		"workerInstructions":       worker,
+		"orchestratorInstructions": orchestrator,
+	}
+}
+
+func fetchProjectConfig(ctx context.Context, s *server, projectID string) (map[string]any, error) {
+	var resp struct {
+		Status  string `json:"status"`
+		Project struct {
+			Config       map[string]any `json:"config"`
+			ResolveError string         `json:"resolveError"`
+		} `json:"project"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, "projects/"+url.PathEscape(projectID), nil, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Status != "ok" {
+		if msg := strings.TrimSpace(resp.Project.ResolveError); msg != "" {
+			return nil, fmt.Errorf("project %q is %s: %s", projectID, resp.Status, msg)
+		}
+		return nil, fmt.Errorf("project %q is %s; cannot read its instructions", projectID, resp.Status)
+	}
+	return resp.Project.Config, nil
+}
+
+func callProjectInstructionsGet(ctx context.Context, s *server, args map[string]any) (any, error) {
+	projectID, err := resolveProjectID(ctx, s, args)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := fetchProjectConfig(ctx, s, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return projectInstructionsPayload(projectID, cfg), nil
+}
+
+func callProjectInstructionsUpdate(ctx context.Context, s *server, args map[string]any) (any, error) {
+	workerText, hasWorker := args["workerInstructions"].(string)
+	orchText, hasOrch := args["orchestratorInstructions"].(string)
+	if !hasWorker && !hasOrch {
+		return nil, errors.New("provide workerInstructions and/or orchestratorInstructions")
+	}
+	projectID, err := resolveProjectID(ctx, s, args)
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{}
+	if hasWorker {
+		body["agentRules"] = workerText
+	}
+	if hasOrch {
+		body["orchestratorRules"] = orchText
+	}
+	var updated struct {
+		Project struct {
+			Config map[string]any `json:"config"`
+		} `json:"project"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodPatch, "projects/"+url.PathEscape(projectID)+"/instructions", body, &updated); err != nil {
+		return nil, err
+	}
+	return projectInstructionsPayload(projectID, updated.Project.Config), nil
+}
+
+func callSessionSpawn(ctx context.Context, s *server, args map[string]any) (any, error) {
+	caller := callerSession()
+	body := map[string]any{"parentSessionId": caller, "async": true}
+	for _, name := range []string{"prompt", "projectId", "kind", "harness", "model", "effort", "mode", "branch", "baseBranch"} {
+		if value := stringArg(args, name); value != "" {
+			body[name] = value
+		}
+	}
+	if name := stringArg(args, "displayName"); name != "" {
+		body["displayName"], body["displayNameExplicit"] = name, true
+	}
+	if id := stringArg(args, "requestId"); id != "" {
+		body["clientRequestId"] = id
+	}
+	// A bot's session has no project: like `ao spawn` there, the daemon starts
+	// the bot's worker from the calling session.
+	if body["projectId"] == nil && os.Getenv(sessionenv.EnvBotID) == "" {
+		projectID, err := resolveProjectID(ctx, s, args)
+		if err != nil {
+			return nil, err
+		}
+		body["projectId"] = projectID
+	}
+	var response struct {
+		Session map[string]any `json:"session"`
+	}
+	if err := s.daemon.DoJSON(ctx, http.MethodPost, "sessions", body, &response); err != nil {
+		return nil, err
+	}
+	return sessionSummary(response.Session), nil
+}
+
+func callSessionFork(ctx context.Context, s *server, args map[string]any) (any, error) {
+	id := stringArg(args, "requestId")
+	if id == "" {
+		id = newRequestID()
+	}
+	var out json.RawMessage
+	err := s.daemon.DoJSON(ctx, http.MethodPost, sessionPath(stringArg(args, "sessionId"), "/fork"), map[string]any{"clientRequestId": id}, &out)
+	return out, err
+}
+
+func callReport(ctx context.Context, s *server, args map[string]any) (any, error) {
+	caller := callerSession()
+	if caller == "" {
+		return nil, errors.New("report must run inside an Orchestrator session (AO_SESSION_ID is not set)")
+	}
+	body := map[string]any{"sessionId": caller, "state": stringArg(args, "state")}
+	for _, name := range []string{"note", "message"} {
+		if value := stringArg(args, name); value != "" {
+			body[name] = value
+		}
+	}
+	var out json.RawMessage
+	err := s.daemon.DoJSON(ctx, http.MethodPost, "reports", body, &out)
+	return out, err
+}

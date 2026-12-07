@@ -2,6 +2,7 @@ package claudeacp
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -71,6 +72,10 @@ func (d *checkpointDriver) VerifyNativeCheckpoint(ctx context.Context, request p
 	return verifyCheckpointTranscript(ctx, file, request)
 }
 
+// The checkpoint holds at most checkpointRetainedBytes of records after the
+// latest compaction, and reads at most checkpointTranscriptBytes in all.
+var checkpointRetainedBytes, checkpointTranscriptBytes int64 = 64 << 20, 1 << 30
+
 func checkpointUnsettled(reason string) error {
 	return fmt.Errorf("claude native checkpoint: %s: %w", reason,
 		&ports.ChatHistoryUnsettledError{Dimensions: []ports.ChatHistoryMismatchDimension{ports.ChatHistoryMismatchUnsettledBoundary}})
@@ -98,15 +103,105 @@ type checkpointRecord struct {
 		StopReason string          `json:"stop_reason"`
 		Model      string          `json:"model"`
 	} `json:"message"`
+	CompactMetadata struct {
+		PreservedMessages *struct {
+			AnchorUUID string   `json:"anchorUuid"`
+			UUIDs      []string `json:"uuids"`
+		} `json:"preservedMessages"`
+		PreservedSegment *struct {
+			HeadUUID   string `json:"headUuid"`
+			AnchorUUID string `json:"anchorUuid"`
+			TailUUID   string `json:"tailUuid"`
+		} `json:"preservedSegment"`
+	} `json:"compactMetadata"`
+}
+
+func (r checkpointRecord) compactBoundary() bool {
+	return r.Type == "system" && r.Subtype == "compact_boundary"
+}
+
+// followsCompaction reports a record whose parent is a compact_boundary, or
+// reaches one only through attachments. Compacting between turns puts the
+// summary right under the boundary. Compacting mid-turn first writes the
+// instructions, session_context and date attachments (Claude Code 2.1.306 to
+// 2.1.318), and the summary hangs under the last of them.
+func followsCompaction(records map[string]checkpointRecord, parent string) bool {
+	for steps := 0; parent != "" && steps <= len(records); steps++ {
+		record, found := records[parent]
+		switch {
+		case !found:
+			return false
+		case record.compactBoundary():
+			return true
+		case record.Type != "attachment":
+			return false
+		}
+		parent = record.ParentUUID
+	}
+	return false
+}
+
+// relinkCompactedTranscript re-parents the messages a compaction kept, the
+// way the Agent SDK's getSessionMessages does before Chat replays the session.
+// A compact_boundary has no parent, and the summary after it (the anchor)
+// starts the visible history. Claude Code keeps the newest messages before the
+// boundary and hangs them after the summary at load time. They are never
+// rewritten in the append-only log. The walk from the leaf then crosses the
+// summary, those messages and the boundary, and ends there, as replay does.
+// Boundaries apply in file order, as in the SDK. It returns the last kept
+// message for each summary, which ends the chain while nothing follows it.
+func relinkCompactedTranscript(records map[string]checkpointRecord, boundaries []string) map[string]string {
+	ends := make(map[string]string)
+	reparent := func(id, parent string) {
+		record := records[id]
+		record.ParentUUID = parent
+		records[id] = record
+	}
+	for _, id := range boundaries {
+		metadata := records[id].CompactMetadata
+		if kept := metadata.PreservedMessages; kept != nil {
+			if len(kept.UUIDs) == 0 || slices.ContainsFunc(kept.UUIDs, func(id string) bool { _, found := records[id]; return !found }) {
+				continue
+			}
+			parent := kept.AnchorUUID
+			for _, keptID := range kept.UUIDs {
+				reparent(keptID, parent)
+				parent = keptID
+			}
+			first, last := kept.UUIDs[0], kept.UUIDs[len(kept.UUIDs)-1]
+			ends[kept.AnchorUUID] = last
+			for recordID, record := range records {
+				if record.ParentUUID == kept.AnchorUUID && recordID != first {
+					reparent(recordID, last)
+				}
+			}
+		} else if segment := metadata.PreservedSegment; segment != nil {
+			if _, found := records[segment.HeadUUID]; found {
+				reparent(segment.HeadUUID, segment.AnchorUUID)
+				ends[segment.AnchorUUID] = segment.TailUUID
+			}
+			for recordID, record := range records {
+				if record.ParentUUID == segment.AnchorUUID && recordID != segment.HeadUUID {
+					reparent(recordID, segment.TailUUID)
+				}
+			}
+		}
+	}
+	return ends
 }
 
 type checkpointTurn struct {
 	promptID, userID, user, assistant string
 	complete, notice                  bool
-	// interrupted is a turn Esc ended: Claude records the interrupt marker in
-	// the prompt's own cycle and fires no Stop, so the turn never gets an
-	// end_turn reply. The marker is its settled boundary.
-	interrupted bool
+	// interrupted is a turn that ended without an end_turn reply: Esc, whose
+	// marker Claude records in the prompt's own cycle, or no reply at all
+	// (replied is false) once the source stopped. Neither fires a Stop.
+	interrupted, replied bool
+	// carried is the turn a compaction summary starts. The summary keeps the
+	// prompt ID of the turn that was running or had just ended. resumed means
+	// Claude answered in it after the boundary, so that turn ran on through the
+	// compaction. Otherwise it ended before it, and replay cannot show it.
+	carried, resumed bool
 }
 
 // claudeSyntheticModel names the assistant records Claude Code writes itself
@@ -144,26 +239,43 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 	}
 	records := make(map[string]checkpointRecord)
 	wantedSubmissions := make(map[string]bool)
+	stopped := make(map[string]bool)
 	for _, observation := range evidence.Events {
 		if observation.Submission && observation.SubmissionID != "" {
 			wantedSubmissions[domain.NativeSubmissionContext(observation.SubmissionID)] = true
 		}
+		if !observation.Submission {
+			stopped[observation.PromptID] = true
+		}
 	}
 	leaf := ""
-	const maxTranscriptBytes = 64 << 20
-	limited := &io.LimitedReader{R: input, N: maxTranscriptBytes + 1}
+	// position orders main-chain records in the file. Records before the
+	// latest compaction boundary are flushed but hidden from replay, so at each
+	// boundary they are folded into compacted and dropped, except the messages
+	// the compaction kept. Long sessions are the ones that compact, so only the
+	// records still held count toward the size bound.
+	position := make(map[string]int)
+	recordBytes := make(map[string]int64)
+	uuids := make(map[string]bool)
+	var retainedBytes int64
+	var boundaries []string
+	compacted := compactedWitnesses{prompts: make(map[string]bool), submissions: make(map[string]bool), boundary: -1}
+	limited := &io.LimitedReader{R: input, N: checkpointTranscriptBytes + 1}
 	scanner := bufio.NewScanner(limited)
 	scanner.Buffer(make([]byte, 4096), 4<<20)
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
 			return ports.NativeCheckpointBoundary{}, err
 		}
+		if len(bytes.TrimSpace(scanner.Bytes())) == 0 {
+			continue
+		}
 		var record checkpointRecord
 		if json.Unmarshal(scanner.Bytes(), &record) != nil {
+			if limited.N == 0 {
+				break // Cut by the read bound, reported below.
+			}
 			return ports.NativeCheckpointBoundary{}, checkpointUnsettled("incomplete native record")
-		}
-		if record.Type == "system" && record.Subtype == "compact_boundary" {
-			return ports.NativeCheckpointBoundary{}, checkpointUnsettled("compacted native ancestry requires reconciliation")
 		}
 		if record.UUID == "" || record.Sidechain {
 			continue
@@ -171,19 +283,37 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 		if record.SessionID != request.ProviderConversationID {
 			return ports.NativeCheckpointBoundary{}, checkpointUnsettled("native record identity mismatch")
 		}
-		if _, exists := records[record.UUID]; exists {
+		if uuids[record.UUID] {
 			return ports.NativeCheckpointBoundary{}, checkpointUnsettled("ambiguous native UUID")
 		}
+		uuids[record.UUID] = true
+		if record.compactBoundary() {
+			retainedBytes = compactNativeRecords(records, recordBytes, wantedSubmissions, &compacted, record)
+			compacted.boundary = len(uuids)
+			boundaries = append(boundaries, record.UUID)
+		}
 		records[record.UUID] = record
+		position[record.UUID] = len(uuids)
+		recordBytes[record.UUID] = int64(len(scanner.Bytes()))
+		retainedBytes += int64(len(scanner.Bytes()))
+		if retainedBytes > checkpointRetainedBytes {
+			return ports.NativeCheckpointBoundary{}, checkpointUnsettled("native transcript exceeds readable bounds")
+		}
 		leaf = record.UUID
 	}
 	if scanner.Err() != nil || limited.N == 0 {
 		return ports.NativeCheckpointBoundary{}, checkpointUnsettled("native transcript exceeds readable bounds")
 	}
+	if end, found := relinkCompactedTranscript(records, boundaries)[leaf]; found {
+		leaf = end
+	}
 	var chain []checkpointRecord
 	seen := make(map[string]bool)
 	for leaf != "" {
 		record, found := records[leaf]
+		if !found && len(chain) > 0 && !uuids[leaf] {
+			break
+		}
 		if !found || seen[leaf] {
 			return ports.NativeCheckpointBoundary{}, checkpointUnsettled("incomplete native ancestry")
 		}
@@ -224,7 +354,7 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 			// record, which getSessionMessages drops. A note inside its prompt's
 			// cycle, such as an interrupt marker, adds no turn. One that starts a
 			// cycle keeps its prompt for Stop evidence; the boundary skips it.
-			notice := record.Meta || claudeTranscriptNotice(text)
+			notice := record.Meta || claudeTranscriptNotice(text) || claudecode.IsLocalCommandMetadata(text)
 			if notice && len(turns) > 0 && turns[len(turns)-1].promptID == record.PromptID {
 				// Esc settles the turn it interrupts, whether Claude was replying
 				// or running a tool (its tool_use may have no result). Only the
@@ -236,7 +366,13 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 				}
 				continue
 			}
-			turns = append(turns, checkpointTurn{promptID: record.PromptID, userID: record.UUID, user: text, notice: notice})
+			turn := checkpointTurn{promptID: record.PromptID, userID: record.UUID, user: text, notice: notice,
+				carried: notice && followsCompaction(records, record.ParentUUID)}
+			if !notice && len(turns) > 0 && turns[len(turns)-1].notice && turns[len(turns)-1].promptID == record.PromptID {
+				turns[len(turns)-1] = turn
+				continue
+			}
+			turns = append(turns, turn)
 			continue
 		}
 		if len(turns) == 0 {
@@ -272,8 +408,10 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 				}
 			}
 		case "assistant":
-			if turn.interrupted && record.Message.Model == claudeSyntheticModel {
-				// Claude's own filler after the marker does not reopen the turn.
+			if turn.carried && position[record.UUID] > compacted.boundary {
+				turn.resumed = true
+			}
+			if record.Message.Model == claudeSyntheticModel {
 				break
 			}
 			text, err := checkpointContent(record.Message.Content)
@@ -282,6 +420,7 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 			}
 			// A real reply after the marker means the turn is running again.
 			turn.interrupted = false
+			turn.replied = true
 			turn.assistant = text
 			turn.complete = record.Message.StopReason == "end_turn"
 		case "system":
@@ -293,6 +432,19 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 	}
 	if len(turns) == 0 {
 		return ports.NativeCheckpointBoundary{}, checkpointUnsettled("no native user boundary")
+	}
+	newest := position[turns[len(turns)-1].userID]
+	for id, record := range records {
+		if !seen[id] && position[id] < newest {
+			compacted.fold(record, wantedSubmissions)
+		}
+	}
+	unansweredTail := false
+	for i := range turns {
+		if !turns[i].replied && !turns[i].complete && !stopped[turns[i].promptID] {
+			turns[i].interrupted, turns[i].complete = true, true
+			unansweredTail = i == len(turns)-1
+		}
 	}
 	byPrompt := make(map[string]int)
 	for i, turn := range turns {
@@ -309,9 +461,14 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 		if observation.Submission {
 			submission := domain.NativeSubmissionContext(observation.SubmissionID)
 			index, found = submissions[submission]
+			if !found && observation.SubmissionID != "" && compacted.submissions[submission] {
+				// Claude flushed this prompt before it compacted, so replay can
+				// no longer show it. Nothing about it is still pending.
+				continue
+			}
 			submitted := ""
 			if found {
-				submitted = turns[index].user
+				submitted, _ = claudecode.TypedPrompt(turns[index].user)
 				if text, ok := queuedTexts[submission]; ok {
 					submitted = text
 				}
@@ -320,6 +477,11 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 				(!observation.Coordination && !domain.NativeCheckpointTextMatches(observation.Text, submitted)) {
 				return ports.NativeCheckpointBoundary{}, checkpointUnsettled("native submission attachment not flushed")
 			}
+		} else if compacted.prompts[observation.PromptID] && (!found || turns[index].carried && !turns[index].resumed) {
+			// Claude flushed this turn before it compacted, and replay cannot show
+			// it. A turn that ran on through the compaction is resumed: it is
+			// checked below like any other and must still complete.
+			continue
 		} else if !found {
 			return ports.NativeCheckpointBoundary{}, checkpointUnsettled("observed native prompt not flushed")
 		} else if observation.Text != "" && !domain.NativeCheckpointTextMatches(observation.Text, turns[index].assistant) {
@@ -339,12 +501,85 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 		owner--
 	}
 	if owner < 0 {
+		if len(boundaries) > 0 {
+			// Replay starts at the compaction summary, which Chat skips, so it
+			// has no user turn to match until the next prompt.
+			return ports.NativeCheckpointBoundary{}, checkpointUnsettled("no native user prompt since compaction")
+		}
 		return ports.NativeCheckpointBoundary{}, checkpointUnsettled("no native user boundary")
 	}
-	return ports.NativeCheckpointBoundary{
+	boundary := ports.NativeCheckpointBoundary{
 		UserMessageID: turns[owner].userID, UserText: turns[owner].user,
 		AssistantText: latest.assistant, Interrupted: latest.interrupted,
-	}, nil
+	}
+	if unansweredTail {
+		return ports.NativeCheckpointBoundary{}, &ports.UnansweredNativeTailError{Boundary: boundary}
+	}
+	return boundary, nil
+}
+
+// compactedWitnesses names the prompts and AO submissions Claude flushed
+// before its latest compaction or on a branch it left. Replay cannot show
+// them, so an observation of one is settled by the boundary that follows it
+// rather than by a turn.
+type compactedWitnesses struct {
+	prompts, submissions map[string]bool
+	// boundary is the latest compaction's file position, or -1.
+	boundary int
+}
+
+func (c *compactedWitnesses) fold(record checkpointRecord, wanted map[string]bool) {
+	switch {
+	case record.Type == "user" && record.PromptID != "":
+		c.prompts[record.PromptID] = true
+	case record.Type == "attachment" && record.Attachment.Type == "hook_additional_context" &&
+		record.Attachment.HookEvent == "UserPromptSubmit":
+		var contents []string
+		if json.Unmarshal(record.Attachment.Content, &contents) != nil {
+			return // Unreadable: an observation of it stays unproven.
+		}
+		for _, content := range contents {
+			if wanted[content] {
+				c.submissions[content] = true
+			}
+		}
+	}
+}
+
+// compactNativeRecords folds every record before boundary into compacted and
+// drops it, keeping only the messages the compaction preserved, which replay
+// still shows after the summary. It returns the bytes still held.
+func compactNativeRecords(records map[string]checkpointRecord, recordBytes map[string]int64, wanted map[string]bool, compacted *compactedWitnesses, boundary checkpointRecord) int64 {
+	for _, record := range records {
+		compacted.fold(record, wanted)
+	}
+	keep := make(map[string]bool)
+	if kept := boundary.CompactMetadata.PreservedMessages; kept != nil {
+		for _, id := range kept.UUIDs {
+			keep[id] = true
+		}
+	} else if segment := boundary.CompactMetadata.PreservedSegment; segment != nil {
+		// The segment is the original chain from its head to its tail.
+		for id := segment.TailUUID; id != "" && !keep[id]; id = records[id].ParentUUID {
+			if _, found := records[id]; !found {
+				break
+			}
+			keep[id] = true
+			if id == segment.HeadUUID {
+				break
+			}
+		}
+	}
+	var retained int64
+	for id := range records {
+		if keep[id] {
+			retained += recordBytes[id]
+			continue
+		}
+		delete(records, id)
+		delete(recordBytes, id)
+	}
+	return retained
 }
 
 func checkpointToolResults(raw json.RawMessage) bool {

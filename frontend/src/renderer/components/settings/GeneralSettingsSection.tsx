@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { previewDocumentThemeStyle, type ThemePreference, type ThemeStyle } from "../../lib/theme";
@@ -6,7 +7,6 @@ import type { AppLocale } from "../../i18n";
 import { useLocaleStore } from "../../stores/locale-store";
 import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
 import { useUiStore, type ChatSendKeyMode } from "../../stores/ui-store";
-import { isNewSidebarDesign } from "../../lib/new-sidebar-design";
 import { useTelemetryPolicyStore } from "../../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../../stores/analytics-opt-out-store";
 import { CliLinkSettings } from "./CliLinkSettingsRow";
@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { ArrowRight } from "@/components/app-icons";
 import { useTerminalShellStore } from "../../stores/terminal-shell-store";
 import { checkTerminalShellPath, useTerminalShells } from "../../hooks/useTerminalShells";
+import { DataRetentionSection } from "./DataRetentionSection";
 import { DefaultCloudSandboxSection } from "./DefaultCloudSandboxRow";
 import { SettingsOptionMenu, type SettingsOption } from "./SettingsOptionMenu";
 import { SettingsInlineInput, SettingsRow } from "./SettingsRow";
@@ -23,13 +24,19 @@ import { SettingsSection } from "./SettingsSection";
 import { ThemePaletteSwatch } from "./ThemePaletteSwatch";
 import { Switch } from "../ui/switch";
 import { cn } from "../../lib/utils";
-import { useSettings, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { IS_DEV } from "../../lib/is-dev";
+import { freshMachineSimActive, setFreshMachineSim } from "../../lib/fresh-machine-sim";
+import { agentReadinessQueryKey } from "../../hooks/useAgentReadinessQuery";
+import { githubAuthRequirementQueryOptions, systemRequirementsQueryKey } from "../../hooks/useSystemRequirementsGate";
+import { BotsExperienceRow } from "./BotsExperienceRow";
+import { useSettings, useUpdateCommitAttribution, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateCanvas, useUpdateSkillSharing, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
-import { TargetIcon } from "../TopbarOpenEditorButton";
+import { OpenTargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
 import type { SessionMode } from "../../types/workspace";
 import type { TerminalShellKind } from "../../../shared/ui-locale";
 import { isMacPlatform, isWindowsPlatform } from "../../lib/platform";
+import type { TerminalClickMode } from "../../lib/terminal-mouse";
 
 /**
  * Default interface for new sessions. Daemon-owned so `ao spawn` and mobile
@@ -69,9 +76,8 @@ function SessionInterfaceRow() {
 }
 
 /**
- * The editor that "Open in editor" uses from the session top bar and session
- * menus. Electron main stores it; opening a session in another editor from the
- * top bar changes it too.
+ * The editor that "Open in editor" uses from session menus and ⌘O. Electron
+ * main stores it; opening a session in another editor updates it too.
  */
 function DefaultEditorRow() {
 	const { t } = useTranslation();
@@ -82,7 +88,7 @@ function DefaultEditorRow() {
 	const options: SettingsOption<string>[] = editors.map((editor) => ({
 		value: editor.id,
 		label: editor.name,
-		icon: <TargetIcon target={editor} className="size-icon-sm shrink-0" />,
+		icon: <OpenTargetIcon target={editor} className="size-icon-sm shrink-0" />,
 	}));
 	const failed = setPreferredEditor.isError || preference.isError;
 	const note = setPreferredEditor.isError
@@ -137,6 +143,36 @@ function VersionRefreshRow() {
 				</p>
 			) : null}
 		</div>
+	);
+}
+
+/**
+ * Every agent can use the user's skills, whichever agent they were written for.
+ * Daemon-owned, because the daemon prepares them at launch. Hidden on a daemon
+ * that predates the setting, where the switch would do nothing.
+ */
+function SkillSharingRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateSkillSharing();
+	if (settings?.skillSharing === undefined) return null;
+	return (
+		<SettingsRow
+			className="rounded-none"
+			label={t("settings.skillSharing.label")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.skillSharing.saveFailed") : t("settings.skillSharing.description")}
+				</span>
+			}
+		>
+			<Switch
+				aria-label={t("settings.skillSharing.label")}
+				checked={settings.skillSharing}
+				disabled={saving}
+				onCheckedChange={update}
+			/>
+		</SettingsRow>
 	);
 }
 
@@ -343,13 +379,20 @@ export function GeneralSettingsSection({
 	const setDeveloperMode = useUiStore((state) => state.setDeveloperMode);
 	const navigationGestures = useUiStore((state) => state.navigationGestures);
 	const setNavigationGestures = useUiStore((state) => state.setNavigationGestures);
+	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
+	const setOpenOrchestratorOnProjectClick = useUiStore((state) => state.setOpenOrchestratorOnProjectClick);
 	const renderMath = useUiStore((state) => state.renderMath);
 	const setRenderMath = useUiStore((state) => state.setRenderMath);
 	const terminalCopyOnSelect = useUiStore((state) => state.terminalCopyOnSelect);
 	const setTerminalCopyOnSelect = useUiStore((state) => state.setTerminalCopyOnSelect);
+	const terminalClickMode = useUiStore((state) => state.terminalClickMode);
+	const setTerminalClickMode = useUiStore((state) => state.setTerminalClickMode);
+	const terminalClickOptions = [
+		{ value: "app", label: t("settings.terminalClicks.app") },
+		{ value: "select", label: t("settings.terminalClicks.select") },
+	] satisfies SettingsOption<TerminalClickMode>[];
 	const projectAvatars = useUiStore((state) => state.projectAvatars);
 	const setProjectAvatars = useUiStore((state) => state.setProjectAvatars);
-	const newSidebarDesign = useUiStore(isNewSidebarDesign);
 	const chatSendKeyMode = useUiStore((state) => state.chatSendKeyMode);
 	const setChatSendKeyMode = useUiStore((state) => state.setChatSendKeyMode);
 	const chatSendKeyOptions = [
@@ -382,6 +425,7 @@ export function GeneralSettingsSection({
 		{ value: "de", label: t("settings.language.de") },
 		{ value: "pt-BR", label: t("settings.language.ptBR") },
 		{ value: "ru", label: t("settings.language.ru") },
+		{ value: "tr", label: t("settings.language.tr") },
 	] satisfies SettingsOption<AppLocale>[];
 
 	return (
@@ -409,11 +453,10 @@ export function GeneralSettingsSection({
 					</div>
 				</SettingsRow>
 				{isMacPlatform() && <WindowTranslucencyRow />}
-				{newSidebarDesign && (
-					<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
-						<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
-					</SettingsRow>
-				)}
+				<NewDesktopUiRow />
+				<SettingsRow label={t("settings.projectAvatars")} description={t("settings.projectAvatars.description")}>
+					<Switch aria-label={t("settings.projectAvatars")} checked={projectAvatars} onCheckedChange={setProjectAvatars} />
+				</SettingsRow>
 				<SettingsRow
 					label={t("settings.language")}
 					description={localeSaveError ? <span role="alert" className="text-error">{t("settings.language.saveFailed")}</span> : undefined}
@@ -434,6 +477,13 @@ export function GeneralSettingsSection({
 			</SettingsSection>
 
 			<SettingsSection title={t("settings.navigation")} grouped>
+				<SettingsRow label={t("settings.openOrchestratorOnProjectClick")} description={t("settings.openOrchestratorOnProjectClickHint")}>
+					<Switch
+						aria-label={t("settings.openOrchestratorOnProjectClick")}
+						checked={openOrchestratorOnProjectClick}
+						onCheckedChange={setOpenOrchestratorOnProjectClick}
+					/>
+				</SettingsRow>
 				<SettingsRow label={t("settings.navigationGestures")} description={t("settings.navigationGesturesHint")}>
 					<Switch
 						aria-label={t("settings.navigationGestures")}
@@ -456,6 +506,7 @@ export function GeneralSettingsSection({
 					/>
 				</SettingsRow>
 				<VersionRefreshRow />
+				<SkillSharingRow />
 				<SessionRetentionRow />
 				<TerminalShellRows />
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>
@@ -463,6 +514,17 @@ export function GeneralSettingsSection({
 						aria-label={t("settings.terminalCopyOnSelect")}
 						checked={terminalCopyOnSelect}
 						onCheckedChange={setTerminalCopyOnSelect}
+					/>
+				</SettingsRow>
+				<SettingsRow
+					label={t("settings.terminalClicks")}
+					description={isMacPlatform() ? t("settings.terminalClicks.description.mac") : t("settings.terminalClicks.description.other")}
+				>
+					<SettingsOptionMenu
+						aria-label={t("settings.terminalClicks")}
+						value={terminalClickMode}
+						options={terminalClickOptions}
+						onChange={setTerminalClickMode}
 					/>
 				</SettingsRow>
 				<SettingsRow
@@ -482,6 +544,8 @@ export function GeneralSettingsSection({
 
 			<DefaultCloudSandboxSection />
 
+			<DataRetentionSection />
+
 			<SettingsSection title={t("settings.privacy")} grouped>
 				<TelemetryEventsRow />
 				<AnalyticsRow />
@@ -497,13 +561,19 @@ export function GeneralSettingsSection({
 					/>
 				</SettingsRow>
 				{developerMode && <DiagnosticsRow />}
-				<CliLinkSettings enabled={developerMode} />
+				<CliLinkSettings />
 				<CliShadowSettingsRow />
-				{developerMode && <SideChatsRow />}
 				{developerMode && <SplitPanesRow />}
-				{developerMode && <NewSidebarDesignRow />}
-				{developerMode && <SimplifiedTopbarRow />}
+				{developerMode && <CanvasRow />}
+				{developerMode && <PRViewRow />}
+				{developerMode && <ModularSidebarRow />}
+				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
+				{developerMode && <CommitAttributionRow />}
+				{developerMode && <BotsExperienceRow />}
+				{/* Dev builds only: IS_DEV folds to false in production, stripping the row. */}
+				{IS_DEV && developerMode && <SimulateNewMachineRow />}
+				{IS_DEV && developerMode && <ReplayOnboardingRow />}
 			</SettingsSection>
 		</>
 	);
@@ -593,16 +663,63 @@ function DiagnosticsRow() {
 }
 
 /**
- * Developer Mode-only toggle for side chats. Renderer state like Diagnostics:
- * off hides the inspector tab, /btw, and "Add to side chat".
+ * Developer Mode-only beta: credit Orchestrator on new sessions' commits and
+ * PRs. Daemon-owned, because the daemon installs the commit hook at spawn.
  */
-function SideChatsRow() {
+function CommitAttributionRow() {
 	const { t } = useTranslation();
-	const sideChats = useUiStore((state) => state.sideChats);
-	const setSideChats = useUiStore((state) => state.setSideChats);
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateCommitAttribution();
 	return (
-		<SettingsRow label={t("settings.sideChats")} description={t("settings.sideChatsHint")}>
-			<Switch aria-label={t("settings.sideChats")} checked={sideChats} onCheckedChange={setSideChats} />
+		<SettingsRow
+			label={t("settings.commitAttribution")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.commitAttributionSaveFailed") : t("settings.commitAttributionHint")}
+				</span>
+			}
+		>
+			<Switch
+				aria-label={t("settings.commitAttribution")}
+				checked={settings?.commitAttribution ?? false}
+				disabled={saving || !settings}
+				onCheckedChange={update}
+			/>
+		</SettingsRow>
+	);
+}
+
+/** Appearance toggle, on by default: Interface v2. Off is the classic UI. */
+function NewDesktopUiRow() {
+	const { t } = useTranslation();
+	const newDesktopUi = useUiStore((state) => state.newDesktopUi);
+	const setNewDesktopUi = useUiStore((state) => state.setNewDesktopUi);
+	return (
+		<SettingsRow label={t("settings.newDesktopUi")} description={t("settings.newDesktopUiHint")}>
+			<Switch aria-label={t("settings.newDesktopUi")} checked={newDesktopUi} onCheckedChange={setNewDesktopUi} />
+		</SettingsRow>
+	);
+}
+
+/**
+ * Developer Mode-only: the design canvas. Daemon-owned, because the daemon
+ * gives new chat sessions the canvas tools. Hidden on a daemon that predates it.
+ */
+function CanvasRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateCanvas();
+	if (settings?.canvas === undefined) return null;
+	return (
+		<SettingsRow
+			label={t("settings.canvas")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.canvasSaveFailed") : t("settings.canvasHint")}
+				</span>
+			}
+		>
+			<Switch aria-label={t("settings.canvas")} checked={settings.canvas} disabled={saving} onCheckedChange={update} />
 		</SettingsRow>
 	);
 }
@@ -619,26 +736,38 @@ function SplitPanesRow() {
 	);
 }
 
-/** Developer Mode-only switch for the new left sidebar design. On by default. */
-function NewSidebarDesignRow() {
+/** Developer Mode-only switch for the PR view: a PR's own tab, comments, stacks and actions. Off by default. */
+function PRViewRow() {
 	const { t } = useTranslation();
-	const newSidebarDesign = useUiStore((state) => state.newSidebarDesign);
-	const setNewSidebarDesign = useUiStore((state) => state.setNewSidebarDesign);
+	const prView = useUiStore((state) => state.prView);
+	const setPRView = useUiStore((state) => state.setPRView);
 	return (
-		<SettingsRow label={t("settings.newSidebarDesign")} description={t("settings.newSidebarDesignHint")}>
-			<Switch aria-label={t("settings.newSidebarDesign")} checked={newSidebarDesign} onCheckedChange={setNewSidebarDesign} />
+		<SettingsRow label={t("settings.prView")} description={t("settings.prViewHint")}>
+			<Switch aria-label={t("settings.prView")} checked={prView} onCheckedChange={setPRView} />
 		</SettingsRow>
 	);
 }
 
-/** Developer Mode-only switch for the simplified, floating top bar. On by default. */
-function SimplifiedTopbarRow() {
+/** Developer Mode-only switch for the modular sidebar: Quick Details panel and modular inspector tabs. Off by default. */
+function ModularSidebarRow() {
 	const { t } = useTranslation();
-	const simplifiedTopbar = useUiStore((state) => state.simplifiedTopbar);
-	const setSimplifiedTopbar = useUiStore((state) => state.setSimplifiedTopbar);
+	const modularSidebar = useUiStore((state) => state.modularSidebar);
+	const setModularSidebar = useUiStore((state) => state.setModularSidebar);
 	return (
-		<SettingsRow label={t("settings.simplifiedTopbar")} description={t("settings.simplifiedTopbarHint")}>
-			<Switch aria-label={t("settings.simplifiedTopbar")} checked={simplifiedTopbar} onCheckedChange={setSimplifiedTopbar} />
+		<SettingsRow label={t("settings.modularSidebar")} description={t("settings.modularSidebarHint")}>
+			<Switch aria-label={t("settings.modularSidebar")} checked={modularSidebar} onCheckedChange={setModularSidebar} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the local Project Settings → Instructions page (worker and orchestrator rules). Off by default. */
+function ProjectInstructionsRow() {
+	const { t } = useTranslation();
+	const projectInstructions = useUiStore((state) => state.projectInstructions);
+	const setProjectInstructions = useUiStore((state) => state.setProjectInstructions);
+	return (
+		<SettingsRow label={t("settings.projectInstructions")} description={t("settings.projectInstructionsHint")}>
+			<Switch aria-label={t("settings.projectInstructions")} checked={projectInstructions} onCheckedChange={setProjectInstructions} />
 		</SettingsRow>
 	);
 }
@@ -654,6 +783,49 @@ function ChromeAgentsRow() {
 		<SettingsRow label={t("settings.chromeAgents.label")} description={t("settings.chromeAgents.hint")}>
 			<Button onClick={() => openChromeAgentsSettings(openGlobalSettings)} size="sm" type="button" variant="ghost">
 				{t("settings.chromeAgents.goTo")}
+				<ArrowRight aria-hidden="true" className="size-icon-sm" />
+			</Button>
+		</SettingsRow>
+	);
+}
+
+/** Dev builds with Developer Mode only: answer as a newly installed machine
+ * (fresh-machine-sim), to walk first-run onboarding on a set-up machine. */
+function SimulateNewMachineRow() {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const [on, setOn] = useState(freshMachineSimActive);
+	const change = (next: boolean) => {
+		setFreshMachineSim(next);
+		setOn(next);
+		// Drop what was read before, so every check is asked again under the new answers.
+		for (const queryKey of [systemRequirementsQueryKey, agentReadinessQueryKey, githubAuthRequirementQueryOptions.queryKey]) {
+			void queryClient.resetQueries({ queryKey });
+		}
+	};
+	return (
+		<SettingsRow label={t("settings.simulateNewMachine.label")} description={t("settings.simulateNewMachine.hint")}>
+			<Switch aria-label={t("settings.simulateNewMachine.label")} checked={on} onCheckedChange={change} />
+		</SettingsRow>
+	);
+}
+
+function ReplayOnboardingRow() {
+	const { t } = useTranslation();
+	const closeSettings = useUiStore((state) => state.closeSettings);
+	const requestOnboardingReplay = useUiStore((state) => state.requestOnboardingReplay);
+	return (
+		<SettingsRow label={t("settings.replayOnboarding.label")} description={t("settings.replayOnboarding.hint")}>
+			<Button
+				onClick={() => {
+					closeSettings();
+					requestOnboardingReplay();
+				}}
+				size="sm"
+				type="button"
+				variant="ghost"
+			>
+				{t("settings.replayOnboarding.open")}
 				<ArrowRight aria-hidden="true" className="size-icon-sm" />
 			</Button>
 		</SettingsRow>

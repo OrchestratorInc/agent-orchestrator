@@ -15,6 +15,8 @@
 import { ipcMain } from "electron";
 import { randomUUID } from "node:crypto";
 import { getCloudAccessToken } from "./cloud-auth";
+import { ExpectedIpcError } from "./main-error-capture";
+import { isUnreachableFetchError } from "./network-unreachable";
 import { sameControlPlaneUrl, type ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import {
 	CLOUD_CP_BINARY_TIMEOUT,
@@ -37,6 +39,13 @@ export function cloudCpStreamChannel(streamId: string): string {
 
 /** Only CP API paths may be proxied; anything else is rejected before fetch. */
 const API_PREFIX = "/api/cloud/v1";
+
+/**
+ * Routes the control plane serves to anyone (security: [] in the contract):
+ * read without a token, so they work signed out and a token is never sent
+ * where none is needed. GET only.
+ */
+const PUBLIC_READ_ROUTES = [`${API_PREFIX}/public/free-cloud`];
 
 /** The share link routes, read-only through this proxy. */
 const SHARE_LINKS_ROUTE = "/me/artifact-shares";
@@ -109,7 +118,8 @@ export interface CloudCpStreamSender {
 }
 
 export interface CloudCpProxy {
-	request(init: unknown): Promise<CloudCpProxyResponse>;
+	/** internal is for the main process only: renderer requests never carry it. */
+	request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }): Promise<CloudCpProxyResponse>;
 	/** sender is the WebContents that asked: its requests end when it goes away. */
 	requestBinary(init: unknown, sender?: CloudCpBinarySender): Promise<CloudCpProxyBinaryResponse>;
 	/** Abort one of a WebContents' binary requests; another's is never touched. */
@@ -261,7 +271,40 @@ function resolveTargetUrl(init: Pick<CloudCpProxyRequestInit, "baseUrl" | "path"
 	return target.toString();
 }
 
-function buildHeaders(requested: Record<string, string> | undefined, token: string): Headers {
+const ACCOUNT_HOSTS_PATH = /\/api\/cloud\/v1\/me\/hosts(?:\/|$)/;
+
+/** The account's machine directory, whose host tokens stay in the main process. */
+function isAccountHostsUrl(url: string): boolean {
+	const { pathname } = new URL(url);
+	try {
+		return ACCOUNT_HOSTS_PATH.test(decodeURIComponent(pathname));
+	} catch {
+		return ACCOUNT_HOSTS_PATH.test(pathname);
+	}
+}
+
+function withoutHostTokens(body: string): string {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(body);
+	} catch {
+		return body;
+	}
+	if (typeof parsed !== "object" || parsed === null) return body;
+	const record = parsed as { token?: unknown; hosts?: unknown };
+	delete record.token;
+	if (Array.isArray(record.hosts)) for (const host of record.hosts) if (typeof host === "object" && host !== null) delete (host as { token?: unknown }).token;
+	return JSON.stringify(record);
+}
+
+/** A GET of a public route: no token is read or sent for it. */
+function isPublicRead(url: string, method: string): boolean {
+	if (method.toUpperCase() !== "GET") return false;
+	const { pathname } = new URL(url);
+	return PUBLIC_READ_ROUTES.some((route) => pathname.endsWith(route));
+}
+
+function buildHeaders(requested: Record<string, string> | undefined, token: string | undefined): Headers {
 	const headers = new Headers();
 	for (const [name, value] of Object.entries(requested ?? {})) {
 		const lower = name.toLowerCase();
@@ -270,7 +313,7 @@ function buildHeaders(requested: Record<string, string> | undefined, token: stri
 		if (lower === "authorization" || lower === "cookie" || lower === "host") continue;
 		headers.set(name, value);
 	}
-	headers.set("Authorization", `Bearer ${token}`);
+	if (token !== undefined) headers.set("Authorization", `Bearer ${token}`);
 	return headers;
 }
 
@@ -325,7 +368,18 @@ export async function pinnedTargetUrl(
 export function createCloudCpProxy(getDataDir: () => string, options: CloudCpProxyOptions): CloudCpProxy {
 	// Wrap the default so the global fetch is never invoked detached from its
 	// realm (Chromium/Node throw "Illegal invocation" for a bare reference).
-	const doFetch: typeof fetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
+	const fetchImpl: typeof fetch = options.fetchImpl ?? ((input, init) => fetch(input, init));
+	// Offline, or Cloud unreachable: still a rejection with fetch's own text
+	// (the renderer reads "fetch failed" as a network failure), but not an app
+	// fault for the IPC capture to report.
+	const doFetch: typeof fetch = async (input, init) => {
+		try {
+			return await fetchImpl(input, init);
+		} catch (error) {
+			if (isUnreachableFetchError(error)) throw new ExpectedIpcError((error as Error).message, { cause: error });
+			throw error;
+		}
+	};
 
 	const streams = new Map<string, ActiveStream>();
 	const streamIdsBySender = new Map<number, Set<string>>();
@@ -385,23 +439,28 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 		}
 	}
 
-	async function request(init: unknown): Promise<CloudCpProxyResponse> {
+	async function request(init: unknown, internal?: { hostTokens: true; signal?: AbortSignal }): Promise<CloudCpProxyResponse> {
 		const valid = validateInit(init);
 		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
-		const token = await getCloudAccessToken(getDataDir());
+		const redact = internal?.hostTokens !== true && isAccountHostsUrl(url);
+		// A public route is read signed out too, and never carries the token.
+		const publicRead = isPublicRead(url, valid.method);
+		const token = publicRead ? undefined : await getCloudAccessToken(getDataDir());
 		// 401-shaped without touching the network, so the renderer client's
 		// standard auth-error path handles signed-out exactly like a server 401.
-		if (token === null || token === "") return unauthorizedResponse();
+		if (!publicRead && (token === null || token === undefined || token === "")) return unauthorizedResponse();
 		const response = await doFetch(url, {
 			method: valid.method.toUpperCase(),
-			headers: buildHeaders(valid.headers, token),
+			headers: buildHeaders(valid.headers, token ?? undefined),
 			body: valid.body,
+			signal: internal?.signal,
 		});
 		const headers: Record<string, string> = {};
 		response.headers.forEach((value, key) => {
 			headers[key] = value;
 		});
-		return { status: response.status, headers, body: await response.text() };
+		const body = await response.text();
+		return { status: response.status, headers, body: redact ? withoutHostTokens(body) : body };
 	}
 
 	// In-flight binary requests by WebContents and request id, so a cancel
@@ -435,6 +494,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	async function requestBinary(init: unknown, sender?: CloudCpBinarySender): Promise<CloudCpProxyBinaryResponse> {
 		const valid = validateBinaryInit(init);
 		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
+		if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
 		// Over the channel's limit is a refusal with a message the person can
 		// read, not a request.
 		if (valid.body !== undefined && valid.body.byteLength > MAX_CLOUD_CP_BINARY_BYTES) {
@@ -487,6 +547,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	async function openStream(sender: CloudCpStreamSender, init: unknown): Promise<{ streamId: string }> {
 		const valid = validateInit(init);
 		const url = await pinnedTargetUrl(valid, options.controlPlaneUrl);
+		if (isAccountHostsUrl(url)) throw invalid("the account's machines are read through cloudCp:request.");
 		const ids = trackSender(sender);
 		if (ids.size >= MAX_STREAMS_PER_WEBCONTENTS) {
 			throw streamError(429, `This window already has ${MAX_STREAMS_PER_WEBCONTENTS} open cloud streams.`);
@@ -540,7 +601,7 @@ export function createCloudCpProxy(getDataDir: () => string, options: CloudCpPro
 	return { request, requestBinary, cancelBinary, openStream, closeStream };
 }
 
-export function installCloudCpProxy(getDataDir: () => string, controlPlaneUrl: ControlPlaneUrlResolver): void {
+export function installCloudCpProxy(getDataDir: () => string, controlPlaneUrl: ControlPlaneUrlResolver): CloudCpProxy {
 	const proxy = createCloudCpProxy(getDataDir, { controlPlaneUrl });
 	ipcMain.handle(CLOUD_CP_REQUEST_CHANNEL, (_event, init: unknown) => proxy.request(init));
 	ipcMain.handle(CLOUD_CP_REQUEST_BINARY_CHANNEL, (event, init: unknown) => proxy.requestBinary(init, event.sender));
@@ -551,4 +612,5 @@ export function installCloudCpProxy(getDataDir: () => string, controlPlaneUrl: C
 	ipcMain.on(CLOUD_CP_CLOSE_STREAM_CHANNEL, (event, streamId: unknown) => {
 		proxy.closeStream(event.sender, streamId);
 	});
+	return proxy;
 }

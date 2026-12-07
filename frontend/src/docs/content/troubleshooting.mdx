@@ -17,7 +17,7 @@ ao doctor
 ao doctor --json
 ```
 
-`ao doctor` checks daemon/config state, the data directory and database, Git, and tmux on macOS/Linux. It is not required for a normal desktop-only install.
+`ao doctor` checks the config, the data directory and database, and the daemon; Git, tmux on macOS/Linux, and which `ao` is on your `PATH`; each installed agent harness; and your GitHub and GitLab tokens. It exits non-zero when a check fails. It is not required for a normal desktop-only install. The `ao` command ships inside the app; see [where the `ao` command is](/installation#where-ao-is).
 
 ## Desktop and daemon
 
@@ -43,10 +43,10 @@ ao doctor --json
 
 <Accordions>
 	<Accordion title="No agent harness is offered">
-		Install the harness, run it once to authenticate, and restart Orchestrator. The desktop daemon inherits a login-shell environment and reuses each provider's installed binary and authentication.
+		Open **Settings → Agents**, select the agent, and use **Install** or **Login**. From a terminal, sign in with the agent's own login command, then run `ao agent ls --refresh` to check again. The desktop daemon inherits a login-shell environment and reuses each provider's installed binary and authentication, so if a newly installed agent still isn't offered, quit and reopen Orchestrator.
 	</Accordion>
 	<Accordion title="Chat preflight fails">
-		Confirm the selected harness supports native Chat and its binary is authenticated. Chat support depends on the harness and installed version; see the [agent capability catalog](/plugins/agents#chat-versus-terminal-ui). Check **Settings → Harness** and provider version/permission requirements. Choose Terminal UI when the harness lacks Chat support or preflight cannot connect.
+		Confirm the selected harness supports native Chat and its binary is authenticated. Chat support depends on the harness and installed version; see the [agent capability catalog](/plugins/agents#chat-versus-terminal-ui). Check **Settings → Agents** and provider version/permission requirements. Choose Terminal UI when the harness lacks Chat support or preflight cannot connect.
 	</Accordion>
 	<Accordion title="A TUI session will not start on macOS or Linux">
 		New macOS/Linux sessions use detached native PTY hosts. Packaged builds bundle tmux for old sessions/fallback; macOS still validates it. For source runs check configured/system tmux and the native-host launch error. Windows uses ConPTY. See [Runtime](/plugins/runtimes).
@@ -125,3 +125,6 @@ A failed external link preview shows the plain link. Orchestrator waits briefly 
 | macOS Gatekeeper says the developer cannot be verified | Follow the Gatekeeper steps in [Common Installation Problems](/installation#common-installation-problems). |
 
 Open an issue in the [Orchestrator repository](https://github.com/Untrivial-ai/agent-orchestrator/issues). Include the desktop version, operating system, agent harness and interface mode, reproduction steps, and sanitized `ao doctor --json` output when the CLI is available. Never attach credentials, provider transcripts, or the entire `~/.ao` directory.
+
+Unreleased: **Settings → Report a problem** opens an agent to gather diagnostics and draft a report for your approval.
+If the daemon is down, the same action opens a terminal; you can also run `ao triage` directly.

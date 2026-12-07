@@ -2,7 +2,7 @@ import type { FirstRunPromptAction } from "../lib/experiments";
 import { apiErrorException } from "../lib/api-error-exception";
 import { AppLink } from "./AppLink";
 import * as Dialog from "@radix-ui/react-dialog";
-import { useQueryClient, useQuery } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useTranslation } from "react-i18next";
 import {
@@ -22,41 +22,48 @@ import {
 	MessageSquarePlus,
 	XCircle,
 } from "@/components/app-icons";
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { components } from "../../api/schema";
 import type { ImportFolderScan } from "../../preload";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOffering } from "../hooks/useCloudOffering";
-import { CoderTemplatePicker } from "./CoderTemplatePicker";
-import { CoderTemplateOptions } from "./CoderTemplateOptions";
-import { useCoderTemplates } from "../hooks/useCoderTemplates";
 import { SearchablePicker } from "./SearchablePicker";
 import { CloudAdditionalReposEditor } from "./CloudAdditionalReposEditor";
-import { useCloudGitHubAppRepositories } from "../hooks/useCloudGitHubAppRepositories";
+import {
+	CloudAgentSetupStep,
+	CloudCoderSetupFields,
+	CloudCreateKindTabs,
+	CloudGitHubConnectCard,
+	CloudGitHubConnectionStatus,
+	type CloudCreateKind,
+	useCloudCoderSetup,
+	useCloudGitHubAppConnection,
+	useFinishCloudProjectCreate,
+	useReportBusy,
+} from "./CloudProjectSetup";
+import { CloudWorkspaceCard } from "./CloudWorkspaceCard";
 import { additionalReposProblem, canonicalGitHubUrl, sameRepository } from "../lib/cloud-project-repos";
-import { buildCoderRequestOptions, useCoderSessionOptionsStore } from "../stores/coder-session-options-store";
 import { useCloudGate } from "../hooks/useCloudGate";
 import { useCloudOrg } from "../hooks/useCloudOrg";
-import { useSidebarOrderStore } from "../stores/sidebar-order-store";
+import { useProjectAgentDefaults } from "../hooks/useAgentReadinessQuery";
+import { useSettings } from "../hooks/useSettings";
+import type { ProjectAgentDefaults } from "../lib/agent-select-options";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { type CloneProgress, usePreparedClone } from "../hooks/usePreparedClone";
 import { clientForSessionHost } from "../lib/host-clients";
-import { useProviderConnections } from "../hooks/useProviderConnections";
 import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
 import { apiClient, apiErrorCode, apiErrorMessage } from "../lib/api-client";
-import { cloudAgentInfos } from "../lib/cloud-agents";
 import { aoBridge } from "../lib/bridge";
 import { CloudCpError } from "../lib/cloud-cp";
-import { CODER_PROVIDER, FREESTYLE_PROVIDER, projectSandboxProvider } from "../lib/cloud-offering";
-import { coderWorkspaceNamePrefixFor, isValidCoderWorkspaceNamePrefix } from "../lib/coder-workspace-name";
-import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
+import { CODER_PROVIDER } from "../lib/cloud-offering";
 import { useCloudSession } from "../lib/cloud-session";
+import { cloudOfferBadgeLabel, useCloudOffer } from "../lib/cloud-free";
+import { reportProjectPlacementBackedOut, reportProjectPlacementChosen, reportProjectPlacementShown } from "../lib/cloud-telemetry";
+import { placementCloudCopy, useCloudTileCopyVariant } from "../lib/cloud-tile-experiment";
 import { useUiStore } from "../stores/ui-store";
 import { useShellMaybe } from "../lib/shell-context";
 import {
-	onboardingAlertErrorClass,
-	onboardingFieldErrorClass,
 	onboardingFieldHintClass,
 	onboardingFooterActionsClass,
 	onboardingFormLabelClass,
@@ -67,13 +74,13 @@ import {
 } from "../lib/onboarding-ui";
 import { cn } from "../lib/utils";
 import type { ProjectKind } from "../types/workspace";
-import { CreateProjectAgentSheet, RequiredAgentField, type CreateProjectAgentSelection } from "./CreateProjectAgentSheet";
+import { CreateProjectAgentSheet, type CreateProjectSetup } from "./CreateProjectAgentSheet";
 import { RemoteDirectoryPicker } from "./RemoteDirectoryPicker";
 import { GitHubSetupPanel, WithGitHubState } from "./FirstRunSteps";
 import { GitHubIcon } from "./GitHubIcon";
 import CloneRepositoryDialog, { type CloneRepositoryDetails, type CloneRepositorySelection } from "./CloneRepositoryDialog";
-// GitHubTokenField is used via inline Input components in CloudProjectCard
 import { PathRow } from "./PathRow";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { CloseButton } from "./ui/close-button";
 import { Checkbox } from "./ui/checkbox";
@@ -82,15 +89,16 @@ import { Label } from "./ui/label";
 import { Pressable } from "./ui/pressable";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Switch } from "./ui/switch";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
 export type CreateProjectInput = {
 	path: string;
 	asWorkspace?: boolean;
 	defaultBranch?: string;
 	clonePreparationId?: string;
-} & CreateProjectAgentSelection;
+} & ProjectAgentDefaults & CreateProjectSetup;
 export type CloneProjectInput = Pick<CloneRepositorySelection, "remoteUrl" | "destinationParent"> &
-	CreateProjectAgentSelection;
+	ProjectAgentDefaults & CreateProjectSetup;
 
 const LAST_CLONE_DESTINATION_KEY = "ao.clone.lastDestinationParent";
 const LAST_IMPORT_REMOTE_URL_KEY = "ao.import.lastRemoteUrl";
@@ -226,6 +234,9 @@ export function CreateProjectFlow({
 	const [projectImportShake, setProjectImportShake] = useState(false);
 	const [isChoosingPath, setIsChoosingPath] = useState(false);
 	const [isCreating, setIsCreating] = useState(false);
+	// A cloud card is creating (a workspace may be uploading folders for
+	// minutes); its dialog stays open until it ends.
+	const [cloudCreating, setCloudCreating] = useState(false);
 	const [isInitializing, setIsInitializing] = useState(false);
 	const [isPreparingGit, setIsPreparingGit] = useState(false);
 	const [repositorySetup, setRepositorySetup] = useState<"NOT_A_GIT_REPO" | "PROJECT_UNBORN" | null>(null);
@@ -248,6 +259,21 @@ export function CreateProjectFlow({
 	const projectImportOpen = projectImportStep !== null && projectValidation !== null;
 	const folderDialogOpen = folderPickerOpen && validationScan !== null;
 	const isBusy = isChoosingPath || isCreating || isInitializing || isPreparingGit || preparedClone.isCleaning;
+	// Refresh agent checks while the flow is open so the project starts on the
+	// best agent this machine (or host) has right now, not a stale snapshot.
+	const loadAgentDefaults = useProjectAgentDefaults(
+		(embedded || activeView !== null || selectedPath !== null) && connected,
+		hostId,
+	);
+	const { settings: flowSettings, isLoading: settingsLoading } = useSettings(hostId);
+	const intakeVisible = !!flowSettings?.trackerIntakeEnabled;
+	// The sheet only asks for tracker intake, shows a repository setup notice, or
+	// reports a failed create. With none of those there is nothing to decide, so
+	// the project is created as soon as its folder is chosen. While settings
+	// still load the sheet stays up, so the wait is visible and can be cancelled.
+	const sheetNeeded = intakeVisible || repositorySetup !== null || error !== null;
+	const sheetOpen = selectedPath !== null && (sheetNeeded || settingsLoading);
+	const autoCreatedPath = useRef<string | null>(null);
 	const setModePickerOpen = (open: boolean) => dispatchView(open ? { type: "open", view: "source" } : { type: "close", view: "source" });
 	const setCloneDialogOpen = (open: boolean) => dispatchView(open ? { type: "open", view: "clone" } : { type: "close", view: "clone" });
 	const setFolderPickerOpen = (open: boolean) => dispatchView(open ? { type: "open", view: "folder" } : { type: "close", view: "folder" });
@@ -506,12 +532,13 @@ export function CreateProjectFlow({
 		void selectSource(sourceSignal.source);
 	}, [sourceSignal]);
 
-	const createProject = async (selection: CreateProjectAgentSelection) => {
+	const createProject = async (setup: CreateProjectSetup) => {
 		if (!selectedPath || isCreating || isInitializing) return;
 		setError(null);
 		setIsCreating(true);
 		useUiStore.getState().setProjectCreationPending(true);
 		try {
+			const selection = { ...(await loadAgentDefaults()), ...setup };
 			if (cloneSelection) {
 				const prepared = preparedClone.current();
 				if (!prepared) throw new Error(t("createProject.couldNotAdd"));
@@ -598,6 +625,17 @@ export function CreateProjectFlow({
 			setIsInitializing(false);
 		}
 	};
+
+	useEffect(() => {
+		if (selectedPath === null) {
+			autoCreatedPath.current = null;
+			return;
+		}
+		if (sheetNeeded || settingsLoading || isCreating || isInitializing) return;
+		if (autoCreatedPath.current === selectedPath) return;
+		autoCreatedPath.current = selectedPath;
+		void createProject({});
+	}, [selectedPath, sheetNeeded, settingsLoading, isCreating, isInitializing]);
 
 	const prepareClone = async (next: CloneRepositorySelection) => {
 		if (hostId && !connected) {
@@ -801,7 +839,7 @@ export function CreateProjectFlow({
 				<div className="flex w-full flex-col items-center gap-3">
 					{!hostId && cloudEnabled && offering === "cloud" ? (
 						cloudAvailable ? (
-							<CloudProjectCard onAuthRequired={cloudSignIn} onBack={() => setOffering("local")} onCreated={onCloudProjectCreated} />
+							<CloudCreateCard onAuthRequired={cloudSignIn} onBack={() => setOffering("local")} onCreated={onCloudProjectCreated} />
 						) : (
 							<CloudSignInPanel disabled={isBusy} onBack={() => setOffering("local")} onSignIn={cloudSignIn} />
 						)
@@ -831,13 +869,16 @@ export function CreateProjectFlow({
 						localChosen={localChosen}
 						onLocalChosenChange={setLocalChosen}
 						onCloudCreated={onCloudProjectCreated}
+						onCloudBusyChange={setCloudCreating}
 						onCloudSelect={() => setOffering("cloud")}
 						onCloudBack={() => setOffering("local")}
 						onSignIn={cloudSignIn}
 						onCreateStandaloneAgent={onCreateStandaloneAgent}
 						open={modePickerOpen && !settingsOpen}
 						onOpenChange={(open) => {
-							if (isBusy) return;
+							// Escape or an outside click while a cloud create runs: the
+							// upload cannot be cancelled, so the dialog stays.
+							if (isBusy || cloudCreating) return;
 							setModePickerOpen(open);
 							// Dismissed without picking a kind — don't let a stale dropped
 							// path hijack the next manual "New Project" click, and reopen
@@ -865,6 +906,10 @@ export function CreateProjectFlow({
 								setCloneDialogOpen(false);
 								onCreateStandaloneAgent?.();
 							}}
+							onChatsImported={firstRunClone ? () => {
+								onFirstRunDismiss?.("import");
+								setCloneDialogOpen(false);
+							} : undefined}
 							remote={Boolean(hostId)}
 							onChooseRemoteDestination={() => setRemoteBrowse({ kind: "clone_destination" })}
 							disabled={isBusy}
@@ -995,7 +1040,8 @@ export function CreateProjectFlow({
 				} : undefined}
 				connected={connected}
 				error={error}
-				hostId={hostId}
+				intakeVisible={intakeVisible}
+				settingsLoading={settingsLoading}
 				isCreating={isCreating}
 				isInitializing={isInitializing}
 				kind={selectedKind}
@@ -1026,7 +1072,7 @@ export function CreateProjectFlow({
 						: undefined
 				}
 				onSubmit={createProject}
-				open={selectedPath !== null}
+				open={sheetOpen}
 				path={selectedPath}
 				repositorySetupNeeded={repositorySetup !== null}
 				repositorySetupWarning={repositorySetupWarning}
@@ -1206,8 +1252,8 @@ function CreateProjectFlowBackdrop({ open }: { open: boolean }) {
 					// Arriving from another modal (lib/modal-handoff.ts), it shows at
 					// full strength so the dim never dips.
 					initial={document.documentElement.dataset.modalHandoff ? false : { opacity: 0 }}
-					animate={{ opacity: 1, transition: { duration: 0.08 } }}
-					exit={{ opacity: 0, transition: { duration: 0.06 } }}
+					animate={{ opacity: 1, transition: { duration: MOTION_S.quick } }}
+					exit={{ opacity: 0, transition: { duration: MOTION_S.quick } }}
 				/>
 			)}
 		</AnimatePresence>,
@@ -1229,6 +1275,7 @@ function CreateProjectSourceDialog({
 	localChosen,
 	onLocalChosenChange,
 	onCloudCreated,
+	onCloudBusyChange,
 	onCloudSelect,
 	onCloudBack,
 	onSignIn,
@@ -1251,6 +1298,8 @@ function CreateProjectSourceDialog({
 	localChosen: boolean;
 	onLocalChosenChange: (chosen: boolean) => void;
 	onCloudCreated: (projectId: string) => void;
+	/** Whether the cloud card is creating; the dialog ignores close requests meanwhile. */
+	onCloudBusyChange?: (busy: boolean) => void;
 	onSignIn: () => void;
 	onCloudSelect: () => void;
 	onCloudBack: () => void;
@@ -1278,7 +1327,7 @@ function CreateProjectSourceDialog({
 					<div className="flex w-full flex-col items-center gap-3">
 						{!hostId && cloudEnabled && offering === "cloud" ? (
 							cloudAvailable ? (
-								<CloudProjectCard dialog onAuthRequired={onSignIn} onBack={onCloudBack} onClose={() => onOpenChange(false)} onCreated={onCloudCreated} />
+								<CloudCreateCard dialog onAuthRequired={onSignIn} onBack={onCloudBack} onClose={() => onOpenChange(false)} onCreated={onCloudCreated} onBusyChange={onCloudBusyChange} />
 							) : (
 								<CloudSignInPanel dialog disabled={disabled} onBack={onCloudBack} onSignIn={onSignIn} />
 							)
@@ -1314,7 +1363,7 @@ function CloudSignInPanel({
 				<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
 			</Button>
 			<Cloud className="size-6 text-foreground" aria-hidden="true" />
-			<p className="text-[13px] leading-5 text-muted-foreground">{t("createProject.cloudSignInPrompt")}</p>
+			<p className="text-control leading-5 text-muted-foreground">{t("createProject.cloudSignInPrompt")}</p>
 			<Button disabled={disabled} onClick={onSignIn} type="button" variant="primary">
 				{t("shell.signInToAOCloud")}
 			</Button>
@@ -1322,140 +1371,27 @@ function CloudSignInPanel({
 	);
 }
 
-// sleepWithAbort resolves after `ms`, or rejects with an AbortError the moment
-// the signal aborts, so a polling loop can stop immediately on unmount/cancel.
-function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
-	return new Promise<void>((resolve, reject) => {
-		if (signal.aborted) {
-			reject(new DOMException("Aborted", "AbortError"));
-			return;
-		}
-		const id = setTimeout(() => {
-			signal.removeEventListener("abort", onAbort);
-			resolve();
-		}, ms);
-		const onAbort = () => {
-			clearTimeout(id);
-			reject(new DOMException("Aborted", "AbortError"));
-		};
-		signal.addEventListener("abort", onAbort, { once: true });
-	});
-}
-
 // Cloud project creation goes straight to the control plane
 // (client.createGitHubProject) instead of the daemon POST the local flow uses;
 // the repository is cloned in a cloud sandbox, so no folder picker.
 
-/** Second half of cloud project creation: which agent runs the worker and
- * which plans as orchestrator. Reuses the exact field local's own agent
- * sheet uses (RequiredAgentField) against cloud provider-connection state
- * instead of daemon agent readiness — same component, different source of
- * truth, per the onboarding design. */
-function CloudAgentSetupStep({
-	onBack,
-	onCreate,
-	isCreating,
-	createError,
-	templateMissing,
-	createBlocked = false,
-}: {
+/**
+ * The cloud side of project creation: a project (one main repository, more
+ * beside it, or none) or a workspace (repositories and local folders side by
+ * side, like a local workspace).
+ */
+function CloudCreateCard(props: {
+	dialog?: boolean;
+	onAuthRequired: () => void;
 	onBack: () => void;
-	onCreate: (selection: { workerAgent: string; orchestratorAgent: string }) => void;
-	isCreating: boolean;
-	createError: string | null;
-	templateMissing: boolean;
-	/** Another field (e.g. an invalid Coder workspace prefix) blocks create; it shows its own error. */
-	createBlocked?: boolean;
+	onClose?: () => void;
+	onCreated: (projectId: string) => void;
+	onBusyChange?: (busy: boolean) => void;
 }) {
-	const { t } = useTranslation();
-	const connections = useProviderConnections();
-	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const cloudAgents = useMemo(() => cloudAgentInfos(connections.data), [connections.data]);
-	const readyAgentId = cloudAgents.find((agent) => agent.authentication.state === "authorized")?.id ?? "";
-	const [workerAgent, setWorkerAgent] = useState(readyAgentId);
-	const [orchestratorAgent, setOrchestratorAgent] = useState(readyAgentId);
-
-	// A login made from Harness settings (opened by the nudge below) lands here
-	// once the connections list refetches — fill the still-empty selects with it
-	// rather than forcing the user to reopen this step.
-	useEffect(() => {
-		if (readyAgentId === "") return;
-		setWorkerAgent((current) => (current === "" ? readyAgentId : current));
-		setOrchestratorAgent((current) => (current === "" ? readyAgentId : current));
-	}, [readyAgentId]);
-
-	const anyAgentReady = cloudAgents.some((agent) => agent.authentication.state === "authorized");
-	const canCreate = !isCreating && workerAgent !== "" && orchestratorAgent !== "" && !templateMissing && !createBlocked;
-
-	return (
-		<div className="flex flex-col gap-5">
-			{createError ? (
-				<div className={onboardingAlertErrorClass} role="alert">
-					{createError}
-				</div>
-			) : null}
-			{/* Only harnesses connected for cloud are offered; the menu links to
-			    Harness settings' Cloud view to connect more. */}
-			<div className="grid grid-cols-2 gap-3">
-				<RequiredAgentField
-					id="cloudWorkerAgent"
-					manageView="cloud"
-					label={t("createProject.workerAgent", { defaultValue: "Worker" })}
-					placeholder={t("createProject.chooseAgent", { defaultValue: "Choose an agent" })}
-					agents={cloudAgents}
-					value={workerAgent}
-					onChange={setWorkerAgent}
-				/>
-				<RequiredAgentField
-					id="cloudOrchestratorAgent"
-					manageView="cloud"
-					label={t("createProject.orchestratorAgent", { defaultValue: "Orchestrator" })}
-					placeholder={t("createProject.chooseAgent", { defaultValue: "Choose an agent" })}
-					agents={cloudAgents}
-					value={orchestratorAgent}
-					onChange={setOrchestratorAgent}
-				/>
-			</div>
-			{/* Harness login lives only in Harness settings; project creation just
-			    points there when no cloud harness is logged in yet. */}
-			{connections.isSuccess && !anyAgentReady ? (
-				<div className="flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-[var(--color-bg-import-card)] px-4 py-3">
-					<p className={onboardingFieldHintClass}>
-						{t("createProject.cloudHarnessLoginNeeded", {
-							defaultValue: "No harness is logged in for cloud yet. Log in to Claude Code, Codex, Cursor, or OpenCode to run this project's sessions.",
-						})}
-					</p>
-					<Button
-						type="button"
-						variant="secondary"
-						size="sm"
-						className="shrink-0"
-						onClick={() => openGlobalSettings("harness", { harnessView: "cloud", preserveProject: true })}
-					>
-						{t("createProject.openHarnessSettings", { defaultValue: "Go to Harness settings" })}
-					</Button>
-				</div>
-			) : null}
-			{templateMissing ? (
-				<p className="text-[12px] leading-5 text-muted-foreground" role="alert">
-					{t("createProject.coderTemplateRequiredHint", { defaultValue: "Select a Coder template above before creating this project." })}
-				</p>
-			) : null}
-			<div className={onboardingFooterActionsClass}>
-				<Button type="button" variant="secondary" onClick={onBack} disabled={isCreating}>
-					{t("createProject.back", { defaultValue: "Back" })}
-				</Button>
-				<Button
-					type="button"
-					variant="primary"
-					disabled={!canCreate}
-					onClick={() => onCreate({ workerAgent, orchestratorAgent })}
-				>
-					{isCreating ? t("createProject.creating") : t("createProject.create")}
-				</Button>
-			</div>
-		</div>
-	);
+	const [kind, setKind] = useState<CloudCreateKind>("project");
+	return kind === "workspace"
+		? <CloudWorkspaceCard {...props} onKindChange={setKind} />
+		: <CloudProjectCard {...props} onKindChange={setKind} />;
 }
 
 function CloudProjectCard({
@@ -1464,15 +1400,20 @@ function CloudProjectCard({
 	onBack,
 	onClose,
 	onCreated,
+	onKindChange,
+	onBusyChange,
 }: {
 	dialog?: boolean;
 	onAuthRequired: () => void;
 	onBack: () => void;
 	onClose?: () => void;
 	onCreated: (projectId: string) => void;
+	/** Switches the card to a cloud workspace. */
+	onKindChange?: (kind: CloudCreateKind) => void;
+	onBusyChange?: (busy: boolean) => void;
 }) {
 	const { t } = useTranslation();
-	const { client, baseUrl } = useCloudCp();
+	const { client } = useCloudCp();
 	const { org } = useCloudOrg();
 	const queryClient = useQueryClient();
 	// The org's offering decides where the project's sessions run: the org's
@@ -1498,88 +1439,23 @@ function CloudProjectCard({
 	const standaloneNameTrimmed = standaloneName.trim();
 	const standaloneNameInvalid = standalone && (standaloneNameTrimmed === "" || [...standaloneNameTrimmed].length > 120);
 	const [extraRepoUrls, setExtraRepoUrls] = useState<string[]>([]);
-	// A coder project must pick a concrete template before it is created. With no
-	// template, session start fails later with a 422 (coder_template_required) —
-	// there is no implicit org-default for a bring-your-own-Coder deployment. So
-	// require a selection whenever coder is active and the org has selectable
-	// templates, and block create until one is chosen.
-	const coderTemplates = useCoderTemplates(org?.id, usesCoder);
-	const coderTemplateId = useCoderSessionOptionsStore((s) => s.templateId);
-	const coderTemplateMissing =
-		usesCoder &&
-		coderTemplates.templates.length > 0 &&
-		coderTemplateId.trim() === "";
-	const coderParameters = useCoderSessionOptionsStore((s) => s.parameters);
-	const setCoderParameters = useCoderSessionOptionsStore((s) => s.setParameters);
-	const coderWorkspaceNamePrefix = useCoderSessionOptionsStore((s) => s.workspaceNamePrefix);
-	const setCoderWorkspaceNamePrefix = useCoderSessionOptionsStore((s) => s.setWorkspaceNamePrefix);
-	// Workspace naming is a bring-your-own-Coder control: only an org that
-	// connected its own Coder deployment sees and sends the prefix.
-	const orgOwnsCoder = useOrgCoderConfig(offering.hasCoder).data != null;
-	const showCoderWorkspaceNamePrefix = usesCoder && orgOwnsCoder;
-	const coderWorkspaceNamePrefixInvalid =
-		showCoderWorkspaceNamePrefix && !isValidCoderWorkspaceNamePrefix(coderWorkspaceNamePrefix.trim());
-	const resetCoderOptions = useCoderSessionOptionsStore((s) => s.reset);
-	useEffect(() => {
-		resetCoderOptions();
-		return () => resetCoderOptions();
-	}, [resetCoderOptions]);
+	const coderSetup = useCloudCoderSetup(org?.id, usesCoder, offering.hasCoder);
+	const coderTemplateMissing = coderSetup.templateMissing;
+	const coderWorkspaceNamePrefixInvalid = coderSetup.workspaceNamePrefixInvalid;
 
-	const [githubOAuthBusy, setGithubOAuthBusy] = useState(false);
-	const [githubOAuthError, setGithubOAuthError] = useState<string | null>(null);
 	const [submitError, setSubmitError] = useState<string | null>(null);
+	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const [isCreating, setIsCreating] = useState(false);
+	useReportBusy(isCreating, onBusyChange);
+	const finishCreate = useFinishCloudProjectCreate();
 	// Repositories come from the GitHub App installation and are selected by
 	// their numeric id (create goes through POST /github/projects). The project
 	// takes the repository's name; there is no separate name to configure.
 	const [selectedRepoId, setSelectedRepoId] = useState("");
-	const connectAbortRef = useRef<AbortController | null>(null);
-	useEffect(() => () => connectAbortRef.current?.abort(), []);
-
-	// GitHub App connection: the control plane owns the
-	// installation, so connection and repository access are read from it, never
-	// from a desktop-held secret.
-	const githubInstallations = useQuery({
-		queryKey: ["cloud-github-installations", baseUrl, org?.id],
-		enabled: org !== undefined,
-		staleTime: 0,
-		refetchOnMount: "always",
-		refetchInterval: (query) => {
-			const installations = query.state.data ?? [];
-			const syncing = installations.some(
-				(installation) => installation.status === "active" && installation.syncStatus !== "ready",
-			);
-			if (syncing) return 2500;
-			// GitHub may have removed an installation while this step stays open.
-			return installations.some((installation) => installation.status === "active") ? 15_000 : false;
-		},
-		queryFn: async () => {
-			if (!org) return [];
-			const { installations } = await client.listGitHubInstallations(org.id);
-			return installations;
-		},
-	});
-	const activeInstallations = githubInstallations.data?.filter((installation) => installation.status === "active") ?? [];
-	const installationNeedingSync =
-		activeInstallations.find((installation) => installation.syncStatus === "retry" || installation.syncStatus === "failed") ??
-		activeInstallations.find((installation) => installation.syncStatus !== "ready");
-	const appConnected = activeInstallations.length > 0;
-	const appRepositoriesReady = activeInstallations.some((installation) => installation.syncStatus === "ready");
-	const allActiveInstallationsReady = appConnected && installationNeedingSync === undefined;
-	const appRepositorySyncFailed = activeInstallations.some(
-		(installation) => installation.syncStatus === "retry" || installation.syncStatus === "failed",
-	);
-	const readyInstallationKey = activeInstallations
-		.filter((installation) => installation.syncStatus === "ready")
-		.map((installation) => installation.id)
-		.sort()
-		.join(":");
-
-	const githubAppRepos = useCloudGitHubAppRepositories(org?.id, appRepositoriesReady);
-	useEffect(() => {
-		if (readyInstallationKey === "") return;
-		void queryClient.invalidateQueries({ queryKey: ["cloud-github-app-repos", baseUrl, org?.id] });
-	}, [baseUrl, org?.id, queryClient, readyInstallationKey]);
+	const github = useCloudGitHubAppConnection(onAuthRequired);
+	const { appConnected, appRepositoriesReady, noRepositoriesShared, busy: githubOAuthBusy } = github;
+	const githubAppRepos = github.repositories;
+	const connectGitHub = github.connect;
 	const selectedRepo = githubAppRepos.data?.find((repo) => repo.githubRepositoryId === selectedRepoId);
 	const mainRepoUrl = selectedRepo ? canonicalGitHubUrl(selectedRepo.fullName) : undefined;
 	const extraReposInvalid = !standalone && additionalReposProblem(mainRepoUrl, extraRepoUrls) !== undefined;
@@ -1598,9 +1474,6 @@ function CloudProjectCard({
 		setSelectedRepoId(next.githubRepositoryId);
 		setSubmitError(null);
 	};
-	// GitHub is connected but grants no repositories yet: same next step as a
-	// fresh start, so show the same "Connect repository" card.
-	const noRepositoriesShared = appConnected && allActiveInstallationsReady && githubAppRepos.isSuccess && githubAppRepos.data.length === 0;
 
 	// If the selected repository disappears from the installation (access revoked,
 	// archived, or removed from the App's repo list), drop the stale selection so
@@ -1610,119 +1483,12 @@ function CloudProjectCard({
 		if (!githubAppRepos.data.some((repo) => repo.githubRepositoryId === selectedRepoId)) setSelectedRepoId("");
 	}, [appConnected, selectedRepoId, githubAppRepos.data]);
 
-	// connectGitHub runs the secure GitHub App flow: the control plane builds the
-	// install/authorize URL (it holds the client id and secret), the browser
-	// completes it against the CP's own callback, and we poll the CP until the
-	// installation is recorded, then ask it to enumerate the granted
-	// repositories before we read them. No GitHub credential ever touches the
-	// desktop.
-	const connectGitHub = async () => {
-		if (githubOAuthBusy) return;
-		if (!org) {
-			onAuthRequired();
-			return;
-		}
-		const abort = new AbortController();
-		connectAbortRef.current?.abort();
-		connectAbortRef.current = abort;
-		setGithubOAuthBusy(true);
-		setGithubOAuthError(null);
-		try {
-			const { installations: installationsBeforeConnect } = await client.listGitHubInstallations(org.id, { signal: abort.signal });
-			const previousUpdatedAtByID = new Map(
-				installationsBeforeConnect.map((installation) => [installation.id, installation.updatedAt]),
-			);
-			const { installationUrl } = await client.startGitHubInstallation(org.id, { signal: abort.signal });
-			await aoBridge.app.openExternal(installationUrl);
-			// Poll for the installation the CP records once the user finishes in the
-			// browser. Bounded so a browser left open does not spin forever.
-			const deadline = Date.now() + 5 * 60_000;
-			let connectedInstallation;
-			for (;;) {
-				await sleepWithAbort(2500, abort.signal);
-				const { installations } = await client.listGitHubInstallations(org.id, { signal: abort.signal });
-				connectedInstallation = installations.find(
-					(installation) =>
-						installation.status === "active" &&
-						previousUpdatedAtByID.get(installation.id) !== installation.updatedAt,
-				);
-				if (connectedInstallation !== undefined) break;
-				if (Date.now() > deadline) {
-					setGithubOAuthError(
-						t("createProject.githubConnectTimeout", {
-							defaultValue: "GitHub did not finish connecting. Try again.",
-						}),
-					);
-					return;
-				}
-			}
-			// Always sync before reading repositories. A new installation's grants
-			// may still be syncing, and an existing installation that just gained
-			// repositories ("Connect more repositories") is already marked ready
-			// while GitHub's webhook for the new grant can land seconds later. The
-			// sync endpoint enumerates the grants from GitHub before it returns, so
-			// the repository query below sees exactly what was just granted.
-			await client.syncGitHubInstallation(org.id, connectedInstallation.id, { signal: abort.signal });
-		} catch (err) {
-			if (abort.signal.aborted) return;
-			// If the AO Cloud session lapsed mid-connect, the control plane returns
-			// a 401 from its auth middleware. Re-authenticate rather than reporting
-			// it as a GitHub failure.
-			if (err instanceof CloudCpError && err.status === 401) {
-				setGithubOAuthError(
-					t("createProject.cloudSessionExpiredForConnect", {
-						defaultValue: "Your Cloud session expired. Sign in again, then connect GitHub.",
-					}),
-				);
-				onAuthRequired();
-			} else {
-				setGithubOAuthError(err instanceof Error ? err.message : t("createProject.githubAuthFailed", { defaultValue: "GitHub authentication failed" }));
-			}
-		} finally {
-			if (!abort.signal.aborted) {
-				await Promise.allSettled([
-					queryClient.invalidateQueries({ queryKey: ["cloud-github-installations"] }),
-					queryClient.invalidateQueries({ queryKey: ["cloud-github-app-repos"] }),
-				]);
-			}
-			if (connectAbortRef.current === abort) connectAbortRef.current = null;
-			setGithubOAuthBusy(false);
-		}
-	};
-
-	const retryGitHubRepositorySync = async () => {
-		if (!org || !installationNeedingSync || githubOAuthBusy) return;
-		setGithubOAuthBusy(true);
-		setGithubOAuthError(null);
-		try {
-			await client.syncGitHubInstallation(org.id, installationNeedingSync.id);
-		} catch (err) {
-			if (err instanceof CloudCpError && err.status === 401) onAuthRequired();
-			setGithubOAuthError(err instanceof Error ? err.message : t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." }));
-		} finally {
-			await Promise.allSettled([
-				queryClient.invalidateQueries({ queryKey: ["cloud-github-installations"] }),
-				queryClient.invalidateQueries({ queryKey: ["cloud-github-app-repos"] }),
-			]);
-			setGithubOAuthBusy(false);
-		}
-	};
-
-	const cancelConnectGitHub = () => {
-		connectAbortRef.current?.abort();
-		connectAbortRef.current = null;
-		setGithubOAuthBusy(false);
-	};
-
 	const createProject = async (selection: { workerAgent: string; orchestratorAgent: string }) => {
 		if (isCreating || org === undefined || (!standalone && selectedRepo === undefined)) return;
 		setSubmitError(null);
 		setIsCreating(true);
 		try {
-			const coderOptions = useCoderSessionOptionsStore.getState();
-			const coder = usesCoder
-				? buildCoderRequestOptions({ ...coderOptions, workspaceNamePrefix: showCoderWorkspaceNamePrefix ? coderOptions.workspaceNamePrefix : "" })
-				: undefined;
+			const coder = coderSetup.coderConfig();
 			if (coderTemplateMissing) {
 				setSubmitError(t("createProject.coderTemplateRequired", { defaultValue: "Select a Coder template before creating this project." }));
 				setIsCreating(false);
@@ -1753,21 +1519,14 @@ function CloudProjectCard({
 					displayName: selectedRepo.name,
 					config,
 				});
-			useSidebarOrderStore.getState().moveProjectToTop(project.id);
-			await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
-			// A Freestyle project opens on its orchestrator, already starting; a
-			// Coder one opens on its board as before.
-			if (projectSandboxProvider(project.config, offering) === FREESTYLE_PROVIDER) {
-				useUiStore.getState().setAutoStartOrchestrator(project.id, true);
-			}
+			await finishCreate(project, offering);
 			onCreated(project.id);
 		} catch (err) {
 			// A repository backs at most one active project per workspace; the
 			// control plane rejects a duplicate with `project_repository_exists`.
-			// That is not a failure the user needs to act on (the project they
-			// asked for already exists), so open that project instead of showing
-			// a conflict error. If it cannot be located, close quietly rather
-			// than surface a message the user cannot act on.
+			// The project they asked for already exists, so open it and say so:
+			// opening it silently reads as if a new project was created. If it
+			// cannot be located, say where to find it instead.
 			if (
 				err instanceof CloudCpError &&
 				err.code === "project_repository_exists" &&
@@ -1796,14 +1555,15 @@ function CloudProjectCard({
 					}
 					await queryClient.invalidateQueries({ queryKey: cloudProjectsQueryKey });
 					if (existingId !== undefined) {
+						showGlobalToast(t("createProject.cloudProjectExistsTitle"), t("createProject.cloudProjectExistsBody"));
 						onCreated(existingId);
 						return;
 					}
 				} catch {
-					// Lookup failed: fall through to the quiet close below.
+					// Lookup failed: fall through to the message below.
 				}
+				setSubmitError(t("createProject.cloudProjectExistsNotFound"));
 				setIsCreating(false);
-				(onClose ?? onBack)();
 				return;
 			}
 			setSubmitError(err instanceof Error ? err.message : t("createProject.couldNotAdd"));
@@ -1831,6 +1591,7 @@ function CloudProjectCard({
 			) : null}
 
 			<div className={cn(onboardingPanelBodyClass, "pt-4")}>
+				{onKindChange ? <CloudCreateKindTabs value="project" onChange={onKindChange} disabled={isCreating} /> : null}
 				{standalone ? (
 					<div className="flex flex-col gap-2 text-sm">
 						<Label htmlFor="cloudStandaloneName" className={onboardingFormLabelClass}>
@@ -1856,7 +1617,7 @@ function CloudProjectCard({
 						<Button
 							type="button"
 							variant="link"
-							className="self-start text-[12px] font-medium text-muted-foreground decoration-dotted decoration-muted-foreground/60 underline-offset-4 hover:decoration-foreground"
+							className="self-start text-label font-medium text-muted-foreground decoration-dotted decoration-muted-foreground/60 underline-offset-4 hover:decoration-foreground"
 							disabled={isCreating}
 							onClick={() => chooseProjectSource("repositories")}
 						>
@@ -1870,30 +1631,7 @@ function CloudProjectCard({
 					</Label>
 
 					{!appConnected || noRepositoriesShared ? (
-						<Pressable
-							className="flex w-full items-center gap-3 rounded-lg border border-border/50 bg-[var(--color-bg-import-card)] px-4 py-3 transition-colors hover:bg-accent/50 disabled:opacity-60"
-							disabled={isCreating || githubOAuthBusy}
-							onClick={() => void connectGitHub()}
-						>
-							<span className="grid size-9 shrink-0 place-items-center text-muted-foreground">
-								<GitHubIcon className="size-5" />
-							</span>
-							<span className="min-w-0">
-								<span className="block text-[14px] font-medium text-foreground">
-									{githubOAuthBusy
-										? t("createProject.githubWaiting", { defaultValue: "Waiting for GitHub..." })
-										: t("createProject.connectRepository", { defaultValue: "Connect repository" })}
-								</span>
-								<span className="mt-0.5 block text-[12px] leading-5 text-muted-foreground">
-									{githubOAuthBusy
-										? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
-										: t("createProject.connectRepositoryHint", { defaultValue: "Choose the GitHub repositories Orchestrator can work on" })}
-								</span>
-							</span>
-							{githubOAuthBusy && (
-								<span className="ml-auto size-4 animate-spin rounded-full border-2 border-muted-foreground border-t-transparent" />
-							)}
-						</Pressable>
+						<CloudGitHubConnectCard connection={github} disabled={isCreating} />
 					) : (
 						<SearchablePicker
 							ariaLabel={t("createProject.selectRepository", { defaultValue: "Select a repository" })}
@@ -1917,7 +1655,7 @@ function CloudProjectCard({
 						<Button
 							type="button"
 							variant="link"
-							className="text-[12px] font-medium text-muted-foreground decoration-dotted decoration-muted-foreground/60 underline-offset-4 hover:decoration-foreground"
+							className="text-label font-medium text-muted-foreground decoration-dotted decoration-muted-foreground/60 underline-offset-4 hover:decoration-foreground"
 							disabled={isCreating}
 							onClick={() => chooseProjectSource("standalone")}
 						>
@@ -1927,7 +1665,7 @@ function CloudProjectCard({
 							<Button
 								type="button"
 								variant="link"
-								className="text-[12px] font-medium text-muted-foreground decoration-dotted decoration-muted-foreground/60 underline-offset-4 hover:decoration-foreground"
+								className="text-label font-medium text-muted-foreground decoration-dotted decoration-muted-foreground/60 underline-offset-4 hover:decoration-foreground"
 								disabled={isCreating || githubOAuthBusy}
 								onClick={() => void connectGitHub()}
 							>
@@ -1936,59 +1674,7 @@ function CloudProjectCard({
 						) : null}
 					</div>
 
-					{/* While GitHub is open in the browser: what to do there, and a way out. */}
-					{githubOAuthBusy ? (
-						<div className="flex items-center justify-between gap-3 text-[12px] leading-5 text-muted-foreground">
-							<span>
-								{appConnected
-									? t("createProject.githubCompleteInBrowser", { defaultValue: "Install the app on your repositories in the browser, then return here." })
-									: null}
-							</span>
-							<Button
-								type="button"
-								variant="quiet"
-								size="xs"
-								className="-mr-2 font-medium"
-								onClick={cancelConnectGitHub}
-							>
-								{t("createProject.cancel", { defaultValue: "Cancel" })}
-							</Button>
-						</div>
-					) : null}
-
-					{appConnected ? (
-						githubAppRepos.isError ? (
-							<div className="flex items-center gap-2 text-[12px] leading-5 text-destructive" role="alert">
-								<span>{t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })}</span>
-								<Button type="button" variant="link" disabled={githubAppRepos.isFetching} onClick={() => void githubAppRepos.refetch()}>
-									{t("createProject.retry")}
-								</Button>
-							</div>
-						) : !appRepositoriesReady || (!allActiveInstallationsReady && !githubAppRepos.isLoading && (githubAppRepos.data?.length ?? 0) === 0) ? (
-							<div className="flex items-center gap-2 text-[12px] leading-5 text-muted-foreground">
-								<span>
-									{appRepositorySyncFailed
-										? t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })
-										: t("createProject.githubReposLoading", { defaultValue: "Loading repositories..." })}
-								</span>
-								{githubOAuthError || appRepositorySyncFailed ? (
-									<Button type="button" variant="link" disabled={githubOAuthBusy} onClick={() => void retryGitHubRepositorySync()}>
-										{t("createProject.retry")}
-									</Button>
-								) : null}
-							</div>
-						) : noRepositoriesShared ? null : appRepositorySyncFailed ? (
-							<div className="flex items-center gap-2 text-[12px] leading-5 text-destructive">
-								<span>{t("createProject.githubReposFailed", { defaultValue: "Failed to load repositories." })}</span>
-								<Button type="button" variant="link" disabled={githubOAuthBusy} onClick={() => void retryGitHubRepositorySync()}>
-									{t("createProject.retry")}
-								</Button>
-							</div>
-						) : null
-					) : null}
-					{githubOAuthError ? (
-						<p className="text-[12px] leading-5 text-destructive" role="alert">{githubOAuthError}</p>
-					) : null}
+					<CloudGitHubConnectionStatus connection={github} />
 
 					{/* More repositories every session clones beside the main one. */}
 					{selectedRepo !== undefined ? (
@@ -2020,44 +1706,12 @@ function CloudProjectCard({
 
 				{/* Coder template and size are inherited by every session. */}
 				{usesCoder && (standalone || selectedRepo !== undefined) ? (
-					<div className="space-y-4">
-						<CoderTemplatePicker orgId={org?.id} />
-						{coderTemplateId.trim() !== "" ? (
-							<CoderTemplateOptions
-								orgId={org?.id}
-								templateId={coderTemplateId}
-								overrides={coderParameters}
-								onChange={setCoderParameters}
-								disabled={isCreating}
-								repositoryUrls={standalone || !mainRepoUrl ? [] : [mainRepoUrl, ...extraRepoUrls]}
-							/>
-						) : null}
-						{showCoderWorkspaceNamePrefix ? <div className="flex flex-col gap-2 text-sm">
-							<Label htmlFor="coderWorkspaceNamePrefix" className="font-medium text-foreground">
-								{t("coder.workspacePrefix.label")}
-							</Label>
-							<Input
-								id="coderWorkspaceNamePrefix"
-								value={coderWorkspaceNamePrefix}
-								onChange={(event) => setCoderWorkspaceNamePrefix(event.target.value)}
-								placeholder={coderWorkspaceNamePrefixFor(standalone ? standaloneNameTrimmed : selectedRepo?.name ?? "")}
-								maxLength={20}
-								spellCheck={false}
-								autoCapitalize="off"
-								autoComplete="off"
-								className="font-mono"
-								aria-invalid={coderWorkspaceNamePrefixInvalid || undefined}
-								aria-describedby="coderWorkspaceNamePrefixHint"
-							/>
-							<p
-								id="coderWorkspaceNamePrefixHint"
-								className={coderWorkspaceNamePrefixInvalid ? onboardingFieldErrorClass : onboardingFieldHintClass}
-								role={coderWorkspaceNamePrefixInvalid ? "alert" : undefined}
-							>
-								{coderWorkspaceNamePrefixInvalid ? t("coder.workspacePrefix.invalid") : t("coder.workspacePrefix.hint")}
-							</p>
-						</div> : null}
-					</div>
+					<CloudCoderSetupFields
+						setup={coderSetup}
+						disabled={isCreating}
+						projectName={standalone ? standaloneNameTrimmed : selectedRepo?.name ?? ""}
+						repositoryUrls={standalone || !mainRepoUrl ? [] : [mainRepoUrl, ...extraRepoUrls]}
+					/>
 				) : null}
 
 				{/* Agents, once a repository is chosen (a standalone project needs none). */}
@@ -2082,6 +1736,61 @@ function CloudProjectCard({
 				) : null}
 			</div>
 		</div>
+	);
+}
+
+type PlacementTile = (key: string, icon: ReactNode, label: string, hint: string, onClick?: () => void, badge?: string, data?: Record<`data-${string}`, string>) => ReactNode;
+
+/**
+ * The placement step's two tiles: On this computer, and the cloud tile, whose
+ * copy is an experiment (cloud-tile-experiment.ts). Mounted for one showing of
+ * the step: it reports the step shown once its price badge is known, the
+ * choice, or backing out when the flow closes on it without one. Each event
+ * carries the copy variant and the badge it showed.
+ */
+function PlacementTiles({ tile, hasRemoteHosts, onLocal, onCloud }: { tile: PlacementTile; hasRemoteHosts: boolean; onLocal: () => void; onCloud?: () => void }) {
+	const { t } = useTranslation();
+	const variant = useCloudTileCopyVariant();
+	const offer = useCloudOffer();
+	const copy = placementCloudCopy(variant, offer.badge);
+	const context = { variant, badge: copy.badge?.kind ?? "none", signedIn: offer.signedIn } as const;
+	const contextRef = useRef(context);
+	contextRef.current = context;
+	const showing = useRef<"pending" | "shown" | "chosen">("pending");
+	useEffect(() => {
+		if (showing.current !== "pending" || !offer.ready) return;
+		showing.current = "shown";
+		reportProjectPlacementShown(contextRef.current);
+	}, [offer.ready]);
+	useEffect(() => () => {
+		if (showing.current === "shown") reportProjectPlacementBackedOut(contextRef.current);
+	}, []);
+	const choose = (placement: "local" | "cloud") => {
+		if (showing.current === "shown") reportProjectPlacementChosen(contextRef.current, placement);
+		showing.current = "chosen";
+		if (placement === "local") onLocal();
+		else onCloud?.();
+	};
+	return (
+		<>
+			{tile(
+				"local",
+				<Laptop className="size-6" aria-hidden="true" />,
+				// With remote machines connected, the machine picker lives behind this tile.
+				hasRemoteHosts ? t("createProject.placementMachines") : t("createProject.placementLocal"),
+				hasRemoteHosts ? t("createProject.placementMachinesDesc") : t("createProject.placementLocalDesc"),
+				() => choose("local"),
+			)}
+			{tile(
+				"cloud",
+				<Cloud className="size-6" aria-hidden="true" />,
+				t(copy.title),
+				t(copy.hint),
+				() => choose("cloud"),
+				copy.badge ? cloudOfferBadgeLabel(copy.badge, t) : undefined,
+				{ "data-cloud-tile-variant": variant, "data-testid": "placement-cloud" },
+			)}
+		</>
 	);
 }
 
@@ -2153,7 +1862,7 @@ function ImportSourcePicker({
 		initial: { opacity: 0 },
 		animate: { opacity: 1 },
 		exit: { opacity: 0, pointerEvents: "none" as const },
-		transition: { duration: reduceMotion ? 0 : 0.12, ease: "easeOut" as const },
+		transition: { duration: reduceMotion ? 0 : MOTION_S.fast, ease: EASE_OUT },
 	};
 	// The focused tile unmounts when the step changes; hand focus to the new
 	// step's first control so keyboard users are not dropped to the top.
@@ -2167,6 +1876,12 @@ function ImportSourcePicker({
 	}, [step]);
 	const showBack = cloudOffered && !askPlacement;
 	const hasRemoteHosts = remoteHosts.length > 0 && Boolean(onSelectHost);
+	// Each return to the placement step is a new showing for its events, even
+	// when the step's fading-out tiles are brought back instead of remounted.
+	const placementShowing = useRef({ step, count: 0 });
+	if (placementShowing.current.step !== step) {
+		placementShowing.current = { step, count: placementShowing.current.count + (step === "placement" ? 1 : 0) };
+	}
 	const backToPlacement = () => {
 		if (hostId) onSelectHost?.(undefined);
 		onLocalChosenChange(false);
@@ -2175,19 +1890,24 @@ function ImportSourcePicker({
 		onClose?.();
 		onCreateStandaloneAgent?.();
 	};
-	// Both steps use the same tile so they read as one family.
-	const tile = (key: string, icon: ReactNode, label: string, hint: string, onClick?: () => void) => (
+	// Both steps use the same tile so they read as one family. A badge (the
+	// Cloud tile's price) sits after the label and is read with it.
+	const tile = (key: string, icon: ReactNode, label: string, hint: string, onClick?: () => void, badge?: string, data?: Record<`data-${string}`, string>) => (
 		<Pressable
 			key={key}
 			className="group flex flex-col items-start gap-5 rounded-lg bg-interactive-hover p-4 hover:bg-interactive-active disabled:pointer-events-none disabled:opacity-50"
-			aria-label={label}
+			aria-label={badge ? `${label}, ${badge}` : label}
 			disabled={disabled}
 			onClick={onClick}
+			{...data}
 		>
 			<span className="flex shrink-0 text-muted-foreground group-hover:text-foreground">{icon}</span>
 			<span className="min-w-0">
-				<span className="block text-[14px] font-medium text-foreground">{label}</span>
-				<span className="mt-1 block text-pretty text-[12px] leading-5 text-muted-foreground">{hint}</span>
+				<span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-body font-medium text-foreground">
+					{label}
+					{badge ? <Badge variant="outline" className="h-4 px-1.5 text-2xs font-medium" data-testid="cloud-offer-badge">{badge}</Badge> : null}
+				</span>
+				<span className="mt-1 block text-pretty text-label leading-5 text-muted-foreground">{hint}</span>
 			</span>
 		</Pressable>
 	);
@@ -2241,21 +1961,19 @@ function ImportSourcePicker({
 				className="relative overflow-hidden"
 				initial={false}
 				animate={{ height: bodyHeight }}
-				transition={reduceMotion ? { duration: 0 } : { type: "spring", duration: 0.25, bounce: 0 }}
+				transition={reduceMotion ? { duration: 0 } : { type: "spring", duration: MOTION_S.slow, bounce: 0 }}
 			>
 			<div ref={bodyRef} className="flow-root">
 			<AnimatePresence mode="popLayout" initial={false}>
 			{!gateKnown ? null : askPlacement ? (
 				<motion.div key="placement" data-step="placement" {...fade} className="grid grid-cols-2 gap-3 px-4 pb-4">
-					{tile(
-						"local",
-						<Laptop className="size-6" aria-hidden="true" />,
-						// With remote machines connected, the machine picker lives behind this tile.
-						hasRemoteHosts ? t("createProject.placementMachines") : t("createProject.placementLocal"),
-						hasRemoteHosts ? t("createProject.placementMachinesDesc") : t("createProject.placementLocalDesc"),
-						() => onLocalChosenChange(true),
-					)}
-					{tile("cloud", <Cloud className="size-6" aria-hidden="true" />, t("createProject.placementCloud"), t("createProject.placementCloudDesc"), onCloudSelect)}
+					<PlacementTiles
+						key={placementShowing.current.count}
+						tile={tile}
+						hasRemoteHosts={hasRemoteHosts}
+						onLocal={() => onLocalChosenChange(true)}
+						onCloud={onCloudSelect}
+					/>
 				</motion.div>
 			) : (
 				<motion.div key="sources" data-step="sources" {...fade}>
@@ -2427,7 +2145,7 @@ function ProjectImportDialog({
 							<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
-							<Dialog.Title className="text-[18px] font-semibold text-[var(--color-text-import-title)]">
+							<Dialog.Title className="text-dialog-title font-semibold text-[var(--color-text-import-title)]">
 								{step === "prepare_git"
 									? t("createProject.prepareProjectTitle")
 									: t("createProject.importProject")}
@@ -2444,7 +2162,7 @@ function ProjectImportDialog({
 					</div>
 					<div className="min-h-0 space-y-4 overflow-y-auto px-4 pb-1 pt-4">
 						<div className="space-y-2">
-							<Label htmlFor="projectImportFolder" className="text-[13px] font-semibold text-[var(--color-text-import-title)]">
+							<Label htmlFor="projectImportFolder" className="text-control font-semibold text-[var(--color-text-import-title)]">
 								{t("createProject.projectFolder")}
 							</Label>
 							<PathRow
@@ -2459,25 +2177,25 @@ function ProjectImportDialog({
 							</PathRow>
 						</div>
 						{mustImportAsWorkspace ? (
-							<p className="text-[14px] leading-6 text-[var(--color-text-import-muted)]">
+							<p className="text-body leading-6 text-[var(--color-text-import-muted)]">
 								{t("createProject.projectMustBeWorkspace", { defaultValue: "This folder contains child Git repositories. Import it as a workspace instead." })}
 							</p>
 						) : null}
 						{validation.warning ? (
-							<div className="border-l-2 border-amber-500/60 pl-3 text-[12px] leading-5 text-muted-foreground">
+							<div className="border-l-2 border-amber-500/60 pl-3 text-label leading-5 text-muted-foreground">
 								{validation.warning}
 							</div>
 						) : null}
 						{step === "prepare_git" ? (
 							<section className="space-y-2">
 								{needsRemote ? (
-									<p className="text-[14px] leading-5 text-[var(--color-text-import-muted)]">
+									<p className="text-body leading-5 text-[var(--color-text-import-muted)]">
 										<code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.9em] text-foreground">{projectNameFromPath(validation.root.repoPath)}</code>{" "}
 										{t("createProject.noGitHubRemote")}
 									</p>
 								) : null}
 								{isPreparingGit ? (
-									<span className="text-[11px] text-muted-foreground" role="status">
+									<span className="text-caption text-muted-foreground" role="status">
 										{t("createProject.projectSetupRunning")}
 									</span>
 								) : null}
@@ -2486,7 +2204,7 @@ function ProjectImportDialog({
 									{(gh) => (remote || !gh.needsSetup) ? (
 									<div className="space-y-3 pt-1">
 											<div className="space-y-1.5">
-												<Label htmlFor="githubRepoOwner" className="text-[12px] font-medium text-[var(--color-text-import-title)]">{t("createProject.githubOwner")}</Label>
+												<Label htmlFor="githubRepoOwner" className="text-label font-medium text-[var(--color-text-import-title)]">{t("createProject.githubOwner")}</Label>
 												<Select
 													value={customGitHubOwner ? "__custom__" : githubRepository?.owner ?? ""}
 													disabled={disabled}
@@ -2501,7 +2219,7 @@ function ProjectImportDialog({
 														onChangeRemote(githubRepositoryRemoteUrl(next));
 													}}
 												>
-													<SelectTrigger id="githubRepoOwner" size="sm" className="h-8 w-full font-mono text-[12px]" aria-label={t("createProject.githubOwner")}>
+													<SelectTrigger id="githubRepoOwner" size="sm" className="h-8 w-full font-mono text-label" aria-label={t("createProject.githubOwner")}>
 														<SelectValue placeholder={t("createProject.githubOwner")}>
 															{customGitHubOwner ? (
 																<span className="flex items-center gap-2">
@@ -2537,7 +2255,7 @@ function ProjectImportDialog({
 													<Input
 														id="githubRepoCustomOwner"
 														aria-label={t("createProject.githubOwner")}
-														className="h-8 bg-[var(--color-bg-import-card)] font-mono text-[12px]"
+														className="h-8 bg-[var(--color-bg-import-card)] font-mono text-label"
 														disabled={disabled}
 														placeholder={t("createProject.githubOwner")}
 														value={githubRepository?.owner ?? ""}
@@ -2550,31 +2268,14 @@ function ProjectImportDialog({
 												) : null}
 											</div>
 											<div className="space-y-1.5">
-												<div className="relative">
-													<Label htmlFor="githubRepoName" className="text-[12px] font-medium text-[var(--color-text-import-title)]">{t("createProject.githubRepositoryName")}</Label>
-													<AnimatePresence initial={false}>
-														{availability.state === "unavailable" ? (
-															<motion.p
-																id="githubRepoNameError"
-																initial={{ opacity: 0, filter: "blur(2px)" }}
-																animate={{ opacity: 1, filter: "blur(0px)" }}
-																exit={{ opacity: 0, filter: "blur(2px)" }}
-																transition={{ duration: 0.15, ease: "easeOut" }}
-																className="absolute right-0 top-0 max-w-[65%] truncate overflow-hidden whitespace-nowrap text-right text-[12px] leading-5 text-destructive"
-																role="alert"
-															>
-																{availability.message ?? t("createProject.githubRepoUnavailable")}
-															</motion.p>
-														) : null}
-													</AnimatePresence>
-												</div>
+												<Label htmlFor="githubRepoName" className="text-label font-medium text-[var(--color-text-import-title)]">{t("createProject.githubRepositoryName")}</Label>
 												<div className="relative">
 													<Input
 														id="githubRepoName"
 														aria-label={t("createProject.githubRepositoryName")}
 														aria-describedby={githubNameDescription}
 														aria-invalid={availability.state === "unavailable" ? true : undefined}
-														className="h-8 bg-[var(--color-bg-import-card)] pr-8 font-mono text-[12px]"
+														className="h-8 bg-[var(--color-bg-import-card)] pr-8 font-mono text-label"
 														disabled={disabled}
 														value={githubRepository?.name ?? ""}
 														onChange={(event) => {
@@ -2589,7 +2290,7 @@ function ProjectImportDialog({
 																initial={{ opacity: 0, filter: "blur(2px)" }}
 																animate={{ opacity: 1, filter: "blur(0px)" }}
 																exit={{ opacity: 0, filter: "blur(2px)" }}
-																transition={{ duration: 0.15, ease: "easeOut" }}
+																transition={{ duration: MOTION_S.normal, ease: EASE_OUT }}
 																className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2"
 																aria-label={t("createProject.githubRepoChecking")}
 																role="status"
@@ -2599,8 +2300,24 @@ function ProjectImportDialog({
 														) : null}
 													</AnimatePresence>
 												</div>
+												{/* Below the field and free to wrap, so a two-clause message is never clipped. */}
+												<AnimatePresence initial={false}>
+													{availability.state === "unavailable" ? (
+														<motion.p
+															id="githubRepoNameError"
+															initial={{ opacity: 0, filter: "blur(2px)" }}
+															animate={{ opacity: 1, filter: "blur(0px)" }}
+															exit={{ opacity: 0, filter: "blur(2px)" }}
+															transition={{ duration: MOTION_S.normal, ease: EASE_OUT }}
+															className="text-label leading-5 text-destructive"
+															role="alert"
+														>
+															{availability.message ?? t("createProject.githubRepoUnavailable")}
+														</motion.p>
+													) : null}
+												</AnimatePresence>
 												{githubNameWasNormalized ? (
-													<p id="githubRepoNameNormalization" className="text-[11px] leading-4 text-muted-foreground">
+													<p id="githubRepoNameNormalization" className="text-caption leading-4 text-muted-foreground">
 														{t("createProject.githubRepoWillCreate", { repo: githubName })}
 													</p>
 												) : null}
@@ -2613,10 +2330,10 @@ function ProjectImportDialog({
 														<Globe className="size-4 shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
 													)}
 													<div className="min-w-0 space-y-0.5">
-														<span className="block text-[12px] font-medium leading-4 text-[var(--color-text-import-title)]">
+														<span className="block text-label font-medium leading-4 text-[var(--color-text-import-title)]">
 															{visibilityLabel}
 														</span>
-														<span id="githubRepoVisibilityHelp" className="block text-[11px] leading-4 text-[var(--color-text-import-muted)]">
+														<span id="githubRepoVisibilityHelp" className="block text-caption leading-4 text-[var(--color-text-import-muted)]">
 															{visibilityHelper}
 														</span>
 													</div>
@@ -2655,7 +2372,7 @@ function ProjectImportDialog({
 									{latestEvents.length > 0 ? (
 										<div className="space-y-1.5 rounded-md border border-border/70 bg-background/30 p-3" aria-live="polite">
 											{latestEvents.map((event) => (
-												<div key={`${event.repoPath}:${event.action}`} className="flex items-center gap-2 text-[12px]">
+												<div key={`${event.repoPath}:${event.action}`} className="flex items-center gap-2 text-label">
 													{event.state === "success" ? <CheckCircle2 className="size-3.5 text-emerald-500" aria-hidden="true" /> : event.state === "error" ? <XCircle className="size-3.5 text-destructive" aria-hidden="true" /> : <CircleDashed className={cn("size-3.5", event.state === "running" ? "animate-spin text-primary" : "text-muted-foreground")} aria-hidden="true" />}
 													<span className="min-w-0 flex-1 truncate">{displayImportPath(event.repoPath)} · {gitActionLabel(event.action)}</span>
 													<span className="text-muted-foreground">{event.state === "success" ? t("createProject.projectSetupComplete", { defaultValue: "Done" }) : event.state === "error" ? t("createProject.projectSetupError", { defaultValue: "Needs attention" }) : event.state === "running" ? t("createProject.projectSetupInProgress", { defaultValue: "In progress" }) : t("createProject.projectSetupQueued", { defaultValue: "Queued" })}</span>
@@ -2664,7 +2381,7 @@ function ProjectImportDialog({
 										</div>
 									) : null}
 									{missingApprovals.length > 0 ? (
-										<p className="text-[11px] leading-4 text-muted-foreground">
+										<p className="text-caption leading-4 text-muted-foreground">
 											{t("createProject.projectSetupContinue")}
 										</p>
 									) : null}
@@ -2770,7 +2487,7 @@ function CreateProjectFolderDialog({
 							<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
-							<Dialog.Title className="text-[18px] font-semibold text-[var(--color-text-import-title)]">
+							<Dialog.Title className="text-dialog-title font-semibold text-[var(--color-text-import-title)]">
 								{isWorkspace ? t("createProject.importWorkspace") : t("createProject.importProject")}
 							</Dialog.Title>
 							<Dialog.Description className="sr-only">
@@ -2798,12 +2515,12 @@ function CreateProjectFolderDialog({
 
 								{error && !isWorkspace && (
 									<div className="rounded-lg border border-destructive/40 bg-destructive/10">
-										<div className="border-b border-destructive/30 px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-destructive">
+										<div className="border-b border-destructive/30 px-3 py-2 font-mono text-caption font-semibold uppercase tracking-[0.12em] text-destructive">
 											<span className="mr-2 inline-block size-2 rounded-full bg-destructive" aria-hidden="true" />
 											{isWorkspace ? t("createProject.importFailedWorkspace") : t("createProject.importFailedProject")}
 										</div>
-						<div className="px-3 py-2 text-[12px] leading-5 text-destructive">{error}</div>
-						<div className="border-t border-destructive/30 px-3 py-2 text-[12px] text-[var(--color-text-import-muted)]">
+						<div className="px-3 py-2 text-label leading-5 text-destructive">{error}</div>
+						<div className="border-t border-destructive/30 px-3 py-2 text-label text-[var(--color-text-import-muted)]">
 							{t("createProject.footerReview")}
 						</div>
 										{failedRepos.length > 0 && (
@@ -2811,24 +2528,24 @@ function CreateProjectFolderDialog({
 									{failedRepos.map((repo) => (
 										<ImportRepoRow key={repo.path} repo={repo} failed />
 									))}
-									<div className="border-t border-destructive/30 px-3 py-2 text-[12px] text-[var(--color-text-import-muted)]">
+									<div className="border-t border-destructive/30 px-3 py-2 text-label text-[var(--color-text-import-muted)]">
 										{t("createProject.footerResolve", { count: failedRepos.length })}
 									</div>
 								</div>
 										)}
 									</div>
 								)}
-								{workspaceHasNoChildGitRepos && !error ? <p className="text-[14px] leading-6 text-[var(--color-text-import-muted)]">{t("createProject.workspaceRequiresInitializedChildRepo")}</p> : null}
-								{workspaceRootIsProject && !error ? <p className="text-[14px] leading-6 text-[var(--color-text-import-muted)]">{t("createProject.workspaceRootIsProject")}</p> : null}
-								{workspaceReposNeedSetup && !error ? <p className="text-[13px] leading-5 text-destructive">{t("createProject.workspaceRemoteSetupRequired")}</p> : null}
-								{workspaceReposExcluded && !error ? <p className="text-[13px] leading-5 text-[var(--color-text-import-muted)]">{t("createProject.workspaceReposExcluded", { count: workspaceExcludedRepos.length })}</p> : null}
+								{workspaceHasNoChildGitRepos && !error ? <p className="text-body leading-6 text-[var(--color-text-import-muted)]">{t("createProject.workspaceRequiresInitializedChildRepo")}</p> : null}
+								{workspaceRootIsProject && !error ? <p className="text-body leading-6 text-[var(--color-text-import-muted)]">{t("createProject.workspaceRootIsProject")}</p> : null}
+								{workspaceReposNeedSetup && !error ? <p className="text-control leading-5 text-destructive">{t("createProject.workspaceRemoteSetupRequired")}</p> : null}
+								{workspaceReposExcluded && !error ? <p className="text-control leading-5 text-[var(--color-text-import-muted)]">{t("createProject.workspaceReposExcluded", { count: workspaceExcludedRepos.length })}</p> : null}
 
 							{workspaceRootIsProject || workspaceHasNoChildGitRepos ? null : isWorkspace ? <WorkspaceImportRepoList excludeUnready={workspaceReposExcluded} repos={displayRepos} /> : displayRepos.length > 0 ? <div className="divide-y divide-border/50 overflow-hidden rounded-sm bg-[var(--color-bg-import-card)]">
 								{displayRepos.map((repo) => <ImportRepoRow key={repo.path} repo={repo} />)}
 							</div> : null}
 
 								{displayRepos.length === 0 && !workspaceHasNoChildGitRepos && !workspaceRootIsProject && (
-									<div className="rounded-md border border-[var(--color-border-import-modal)] bg-[var(--color-bg-import-card)] p-3 text-[12px] text-[var(--color-text-import-muted)]">
+									<div className="rounded-md border border-[var(--color-border-import-modal)] bg-[var(--color-bg-import-card)] p-3 text-label text-[var(--color-text-import-muted)]">
 										{t("createProject.noRepos")}
 									</div>
 								)}
@@ -2872,8 +2589,8 @@ function ImportRepoRow({ excluded = false, failed = false, onSetup, repo, setupE
 			<div className="flex size-4 shrink-0 items-center justify-center">
 				{failed ? <XCircle className="size-4 text-destructive" aria-hidden="true" /> : isPlainFolder ? <Folder className="size-4 text-[var(--color-text-import-muted)]" aria-hidden="true" /> : repositoryAvatar ? <ImportRepositoryAvatar owner={repositoryAvatar.owner} url={repositoryAvatar.url} /> : <Folder className="size-4 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
 			</div>
-			<div className="min-w-0 flex-1 truncate text-[13px] font-semibold text-[var(--color-text-import-title)]">{repo.name}</div>
-			<div className="flex max-w-[220px] shrink-0 items-center gap-1 truncate text-right text-[11px] text-[var(--color-text-import-muted)]">
+			<div className="min-w-0 flex-1 truncate text-control font-semibold text-[var(--color-text-import-title)]">{repo.name}</div>
+			<div className="flex max-w-[220px] shrink-0 items-center gap-1 truncate text-right text-caption text-[var(--color-text-import-muted)]">
 				{needsSetup ? onSetup ? <Pressable aria-expanded={setupExpanded} className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300 hover:bg-orange-500/25" onClick={onSetup}>{setupExpanded ? "Hide setup" : `${workspaceSetupLabel(repo)} · Set up`}</Pressable> : <span className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300">{excluded ? t("createProject.repoNotIncluded", { reason: workspaceSetupLabel(repo) }) : t("createProject.setupRequired")}</span> : repositoryUrl ? <><GitBranch className="size-3.5 shrink-0" aria-hidden="true" /><AppLink className="truncate underline decoration-border underline-offset-2 hover:text-foreground" href={repositoryUrl} rel="noreferrer" target="_blank">{repo.branch}</AppLink></> : <><span className={cn("truncate", isPlainFolder && "rounded-sm bg-orange-500/15 px-2 py-0.5 text-orange-300")}>{isPlainFolder ? "Needs git init" : failed ? (repo.reason ?? t("createProject.repoCannotImport")) : repo.branch}</span></>}
 			</div>
 		</div>
@@ -2912,11 +2629,11 @@ function GitSetupFields({ actions, approved, disabled, onApprovalChange, onRemot
 }) {
 	const { t } = useTranslation();
 	return <div className="space-y-2">
-		<label className="flex items-start gap-2 text-[12px] text-[var(--color-text-import-title)]">
+		<label className="flex items-start gap-2 text-label text-[var(--color-text-import-title)]">
 			<Checkbox checked={approved} className="mt-0.5" disabled={disabled} onCheckedChange={(checked) => onApprovalChange(checked === true)} />
-			<span className="min-w-0 flex-1"><span className="block font-medium">{t("createProject.setupGitProject")}</span>{showActionSummary ? <span className="block text-[11px] leading-4 text-[var(--color-text-import-muted)]">{actions.map(gitActionLabel).join(", ")}</span> : null}</span>
+			<span className="min-w-0 flex-1"><span className="block font-medium">{t("createProject.setupGitProject")}</span>{showActionSummary ? <span className="block text-caption leading-4 text-[var(--color-text-import-muted)]">{actions.map(gitActionLabel).join(", ")}</span> : null}</span>
 		</label>
-		{actions.includes("set_remote") ? <Input aria-label={remoteAriaLabel} className="h-8 bg-[var(--color-bg-import-card)] font-mono text-[12px]" disabled={disabled} placeholder={remotePlaceholder} value={remoteUrl} onChange={(event) => onRemoteChange(event.target.value)} /> : null}
+		{actions.includes("set_remote") ? <Input aria-label={remoteAriaLabel} className="h-8 bg-[var(--color-bg-import-card)] font-mono text-label" disabled={disabled} placeholder={remotePlaceholder} value={remoteUrl} onChange={(event) => onRemoteChange(event.target.value)} /> : null}
 	</div>;
 }
 
@@ -2982,7 +2699,7 @@ function repositoryWebUrl(remote: string): string | null {
 
 function ImportRepositoryAvatar({ owner, url }: { owner: string; url: string }) {
 	const [state, setState] = useState<"loading" | "loaded" | "failed">("loading");
-	return <span className="relative block size-4" aria-hidden="true"><img alt="" className={cn("absolute inset-0 size-4 rounded-full object-cover", state === "loaded" ? "opacity-100" : "opacity-0")} onError={() => setState("failed")} onLoad={() => setState("loaded")} referrerPolicy="no-referrer" src={url} />{state === "loading" ? <span className="absolute inset-0 size-4 animate-pulse rounded-full bg-muted-foreground/40" /> : null}{state === "failed" ? <span className="absolute inset-0 size-4 rounded-full bg-muted text-center text-[7px] font-semibold leading-4 text-muted-foreground">{owner.slice(0, 2).toUpperCase()}</span> : null}</span>;
+	return <span className="relative block size-4" aria-hidden="true"><img alt="" className={cn("absolute inset-0 size-4 rounded-full object-cover", state === "loaded" ? "opacity-100" : "opacity-0")} onError={() => setState("failed")} onLoad={() => setState("loaded")} referrerPolicy="no-referrer" src={url} />{state === "loading" ? <span className="absolute inset-0 size-4 animate-pulse rounded-full bg-muted-foreground/40" /> : null}{state === "failed" ? <span className="absolute inset-0 size-4 rounded-full bg-muted text-center text-glyph-xs font-semibold leading-4 text-muted-foreground">{owner.slice(0, 2).toUpperCase()}</span> : null}</span>;
 }
 
 function displayImportPath(value: string) {

@@ -13,7 +13,8 @@
 // Every action takes the command's AbortSignal ("Stop all agents" or a
 // cancelled command). Cancellation is checked after waiting for the tab's
 // queue, before attaching, and before every event; a gesture cancelled
-// midway releases whatever it still holds (mouse button, keys).
+// midway releases whatever it still holds (mouse button, keys). An approved
+// gesture stops the same way once its approved target may have changed.
 
 import type { ChromeApi, DebuggeeTarget } from "./chrome-api";
 import { humanPath, type Point } from "./human-path";
@@ -22,6 +23,8 @@ import { mouseCapture } from "./pointer-capture";
 import { BridgeError } from "./protocol";
 
 const PROTOCOL_VERSION = "1.3";
+/** How long a debugger screenshot may wait for Chrome to produce a frame. */
+export const SCREENSHOT_TIMEOUT_MS = 4_000;
 
 type Send = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 type InputEvent = [string, Record<string, unknown>];
@@ -29,6 +32,19 @@ type InputEvent = [string, Record<string, unknown>];
 export type ConsoleMessage = { level: string; message: string; timestamp?: number; source?: string };
 export type DialogInfo = { type: string; message: string; defaultPrompt?: string };
 export type InputResult = { dialogOpened?: boolean; dialog?: DialogInfo };
+/**
+ * Keeps an approved gesture on the document the user approved. The caller's
+ * first check runs before policy, geometry, and the wait for the tab's
+ * debugger, any of which a navigation can outlast.
+ */
+export type InputBinding = {
+	/** Runs once the tab's debugger is this gesture's, before any event; throws to refuse it. */
+	verify: () => Promise<void>;
+	/** False once the approved target may have changed; checked before every event. */
+	intact: () => boolean;
+	/** Runs once a verified gesture's events are sent or stopped, still holding the tab's debugger. */
+	settle?: () => Promise<void>;
+};
 
 const DIALOG_OPENED = Symbol("dialog-opened");
 
@@ -107,11 +123,15 @@ export class TrustedInput {
 				);
 			}
 			await send("Page.enable").catch(() => undefined);
+			// Input and screenshots reach a covered window or background tab, but
+			// pages that check focus or visibility would ignore the agent there.
+			await send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => undefined);
 		}
 		try {
 			return await fn(send);
 		} finally {
 			if (!this.pendingDialogs.has(tabId)) {
+				await send("Emulation.setFocusEmulationEnabled", { enabled: false }).catch(() => undefined);
 				await send("Page.disable").catch(() => undefined);
 				await this.chrome.debugger.detach(target).catch(() => undefined);
 			}
@@ -121,10 +141,11 @@ export class TrustedInput {
 	/**
 	 * Send input events in order, but stop at the moment one of them opens a
 	 * JavaScript dialog: Chrome does not finish dispatching that event until
-	 * the dialog is answered. Stop too when the command is cancelled, after
-	 * releasing any mouse button or key this gesture still holds.
+	 * the dialog is answered. Stop too when the command is cancelled, or the
+	 * approved target may have changed (intact), after releasing any mouse
+	 * button or key this gesture still holds.
 	 */
-	private async dispatch(tabId: number, send: Send, events: InputEvent[], paceMs = 0, signal?: AbortSignal): Promise<InputResult> {
+	private async dispatch(tabId: number, send: Send, events: InputEvent[], paceMs = 0, signal?: AbortSignal, intact?: () => boolean): Promise<InputResult> {
 		const waiters = this.dialogWaiters.get(tabId) ?? new Set();
 		this.dialogWaiters.set(tabId, waiters);
 		let opened: (dialog: DialogInfo) => void = () => undefined;
@@ -144,7 +165,8 @@ export class TrustedInput {
 			for (const [method, params] of events) {
 				// Human-paced pointer movement: a short, jittered gap between moves.
 				if (paceMs > 0 && params.type === "mouseMoved") await abortableSleep(paceMs + Math.random() * paceMs, signal).catch(() => undefined);
-				if (signal?.aborted) {
+				const stop = signal?.aborted ? canceled() : intact && !intact() ? documentReplaced() : undefined;
+				if (stop) {
 					await held.release(send, async () => {
 						const observed = await captures("observed");
 						const ids = observed.flatMap(({ result }) => typeof result === "number" && Number.isInteger(result) ? [result] : []);
@@ -156,7 +178,7 @@ export class TrustedInput {
 							throw new Error("Cannot verify mouse capture cleanup");
 						}
 					}).catch(() => undefined);
-					throw canceled();
+					throw stop;
 				}
 				const outcome = await Promise.race([send(method, params), dialogOpened]);
 				if (outcome === DIALOG_OPENED) return { dialogOpened: true, dialog: this.pendingDialogs.get(tabId) };
@@ -177,18 +199,23 @@ export class TrustedInput {
 		}
 	}
 
-	async click(tabId: number, point: Point, options: { clicks?: number; human?: boolean; signal?: AbortSignal } = {}): Promise<InputResult> {
+	async click(tabId: number, point: Point, options: { clicks?: number; human?: boolean; signal?: AbortSignal; binding?: InputBinding } = {}): Promise<InputResult> {
 		this.assertNoDialog(tabId);
 		const clicks = options.clicks ?? 1;
 		return this.withDebugger(
 			tabId,
 			async (send) => {
-				const events: InputEvent[] = this.moveEvents(tabId, point, options.human === true);
-				for (let i = 1; i <= clicks; i++) {
-					events.push(["Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", buttons: 1, clickCount: i }]);
-					events.push(["Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", buttons: 0, clickCount: i }]);
+				await options.binding?.verify();
+				try {
+					const events: InputEvent[] = this.moveEvents(tabId, point, options.human === true);
+					for (let i = 1; i <= clicks; i++) {
+						events.push(["Input.dispatchMouseEvent", { type: "mousePressed", x: point.x, y: point.y, button: "left", buttons: 1, clickCount: i }]);
+						events.push(["Input.dispatchMouseEvent", { type: "mouseReleased", x: point.x, y: point.y, button: "left", buttons: 0, clickCount: i }]);
+					}
+					return await this.dispatch(tabId, send, events, options.human === true ? 8 : 0, options.signal, options.binding?.intact);
+				} finally {
+					await options.binding?.settle?.();
 				}
-				return this.dispatch(tabId, send, events, options.human === true ? 8 : 0, options.signal);
 			},
 			options.signal,
 		);
@@ -199,17 +226,22 @@ export class TrustedInput {
 		return this.withDebugger(tabId, (send) => this.dispatch(tabId, send, this.moveEvents(tabId, point, human), human ? 8 : 0, signal), signal);
 	}
 
-	async drag(tabId: number, from: Point, to: Point, human = false, signal?: AbortSignal): Promise<InputResult> {
+	async drag(tabId: number, from: Point, to: Point, human = false, signal?: AbortSignal, binding?: InputBinding): Promise<InputResult> {
 		this.assertNoDialog(tabId);
 		return this.withDebugger(tabId, async (send) => {
-			const events = this.moveEvents(tabId, from, human);
-			events.push(["Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 }]);
-			for (const point of human ? humanPath(from, to) : linearPath(from, to, 12)) {
-				events.push(["Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y, button: "left", buttons: 1 }]);
+			await binding?.verify();
+			try {
+				const events = this.moveEvents(tabId, from, human);
+				events.push(["Input.dispatchMouseEvent", { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 }]);
+				for (const point of human ? humanPath(from, to) : linearPath(from, to, 12)) {
+					events.push(["Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y, button: "left", buttons: 1 }]);
+				}
+				events.push(["Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 }]);
+				this.lastPointer.set(tabId, to);
+				return await this.dispatch(tabId, send, events, human ? 8 : 0, signal, binding?.intact);
+			} finally {
+				await binding?.settle?.();
 			}
-			events.push(["Input.dispatchMouseEvent", { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 }]);
-			this.lastPointer.set(tabId, to);
-			return this.dispatch(tabId, send, events, human ? 8 : 0, signal);
 		}, signal);
 	}
 
@@ -222,6 +254,32 @@ export class TrustedInput {
 		this.assertNoDialog(tabId);
 		const events = keyEvents(chord).map((event): InputEvent => ["Input.dispatchKeyEvent", event]);
 		return this.withDebugger(tabId, (send) => this.dispatch(tabId, send, events, 0, signal), signal);
+	}
+
+	/**
+	 * A PNG of this tab's viewport, base64. Unlike captureVisibleTab it needs
+	 * neither the tab in front nor its window on screen, and it can never
+	 * contain another tab.
+	 */
+	async screenshot(tabId: number, signal?: AbortSignal, timeoutMs = SCREENSHOT_TIMEOUT_MS): Promise<string> {
+		this.assertNoDialog(tabId);
+		return this.withDebugger(tabId, async (send) => {
+			throwIfAborted(signal);
+			// A page that loaded inside a minimized window has never painted, and
+			// Chrome waits for a frame that never comes. Detaching (on the way
+			// out) cancels the request.
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			const timedOut = new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new BridgeError("SCREENSHOT_TIMEOUT", "Chrome produced no frame for the session's tab")), timeoutMs);
+			});
+			const result = (await Promise.race([send("Page.captureScreenshot", { format: "png" }), timedOut]).finally(() => clearTimeout(timer))) as
+				| { data?: unknown }
+				| undefined;
+			if (typeof result?.data !== "string" || result.data === "") {
+				throw new BridgeError("SCREENSHOT_UNAVAILABLE", "Chrome returned no screenshot for the session's tab");
+			}
+			return result.data;
+		}, signal);
 	}
 
 	/** Console messages and exceptions Chrome kept for the page. */
@@ -288,7 +346,7 @@ export class TrustedInput {
  * Mouse buttons and keys a gesture has pressed but not yet released, so a
  * cancelled gesture never leaves the page with a stuck button or modifier.
  */
-class HeldInput {
+export class HeldInput {
 	private mouse?: { x: number; y: number; button: string };
 	private readonly keys = new Map<string, Record<string, unknown>>();
 
@@ -305,32 +363,45 @@ class HeldInput {
 	}
 
 	async release(send: Send, releaseCapture: () => Promise<void>): Promise<void> {
-		if (this.mouse) {
-			await releaseCapture();
-			// Releasing on the pressed target completes a click (and can submit a
-			// form). Move outside the viewport first, then release there. If the
-			// move fails, the release still uses the outside coordinates. Capture
-			// has already been cleared; buttons:0 prevents re-capture on movement.
-			const outside = { x: -1, y: -1, button: this.mouse.button };
-			await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...outside, buttons: 0 }).catch(() => undefined);
-			await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...outside, buttons: 0, clickCount: 1 }).catch(() => undefined);
-			this.mouse = undefined;
-		}
-		for (const [code, params] of [...this.keys].reverse()) {
-			await send("Input.dispatchKeyEvent", {
-				type: "keyUp",
-				key: params.key,
-				code: params.code,
-				windowsVirtualKeyCode: params.windowsVirtualKeyCode,
-				modifiers: 0,
-			}).catch(() => undefined);
-			this.keys.delete(code);
+		try {
+			if (this.mouse) {
+				// If capture cleanup fails (throws), the button stays pressed: an up
+				// would go to whatever holds capture and could activate it.
+				await releaseCapture();
+				// Releasing on the pressed target completes a click (and can submit a
+				// form). Move outside the viewport first, then release there. If the
+				// move fails, the release still uses the outside coordinates. Capture
+				// has already been cleared; buttons:0 prevents re-capture on movement.
+				const outside = { x: -1, y: -1, button: this.mouse.button };
+				await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...outside, buttons: 0 }).catch(() => undefined);
+				await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...outside, buttons: 0, clickCount: 1 }).catch(() => undefined);
+				this.mouse = undefined;
+			}
+		} finally {
+			// Keys have no capture to clear: let go of them whatever the mouse did.
+			for (const [code, params] of [...this.keys].reverse()) {
+				await send("Input.dispatchKeyEvent", {
+					type: "keyUp",
+					key: params.key,
+					code: params.code,
+					windowsVirtualKeyCode: params.windowsVirtualKeyCode,
+					modifiers: 0,
+				}).catch(() => undefined);
+				this.keys.delete(code);
+			}
 		}
 	}
 }
 
 function canceled(): BridgeError {
 	return new BridgeError("BROWSER_COMMAND_CANCELED", "Browser command was canceled");
+}
+
+function documentReplaced(): BridgeError {
+	return new BridgeError(
+		"BROWSER_TARGET_CHANGED",
+		"The page changed while the approved action was being sent, so the rest of it was held back. Take a new snapshot and try again.",
+	);
 }
 
 function throwIfAborted(signal?: AbortSignal): void {

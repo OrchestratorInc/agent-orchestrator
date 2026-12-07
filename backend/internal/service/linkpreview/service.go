@@ -6,8 +6,6 @@ package linkpreview
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"html"
 	"io"
 	"log"
@@ -18,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"golang.org/x/sync/singleflight"
 
@@ -66,6 +66,9 @@ type Preview struct {
 	ImageURL    string
 	SiteName    string
 	FaviconURL  string
+	// FaviconDarkURL is the icon the page declares for a dark color scheme
+	// (media="(prefers-color-scheme: dark)"), when it declares one.
+	FaviconDarkURL string
 }
 
 // failureKind records which class of failure a cache entry carries so a cached
@@ -114,7 +117,7 @@ func New(client *http.Client) *Service {
 			Timeout: fetchTimeout,
 			CheckRedirect: func(_ *http.Request, via []*http.Request) error {
 				if len(via) >= maxRedirects {
-					return fmt.Errorf("linkpreview: stopped after %d redirects", maxRedirects)
+					return errors.Errorf("linkpreview: stopped after %d redirects", maxRedirects)
 				}
 				return nil
 			},
@@ -211,7 +214,7 @@ func (s *Service) fetchRecovered(ctx context.Context, pageURL *url.URL) (p Previ
 			"operation":  "fetch_panic",
 			"panic_kind": kind,
 		}, telemetrymeta.Fingerprint("linkpreview", "fetch_panic", kind), telemetrymeta.SafeRoute{}, telemetrymeta.CurrentFailureSite())
-		p, failure, err = Preview{}, failureFetch, fmt.Errorf("%w: fetch panicked", ErrFetchFailed)
+		p, failure, err = Preview{}, failureFetch, errors.Errorf("%w: fetch panicked", ErrFetchFailed)
 	}()
 	return s.fetch(ctx, pageURL)
 }
@@ -221,17 +224,17 @@ func (s *Service) fetchRecovered(ctx context.Context, pageURL *url.URL) (p Previ
 func (s *Service) fetch(ctx context.Context, pageURL *url.URL) (Preview, failureKind, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL.String(), http.NoBody)
 	if err != nil {
-		return Preview{}, failureFetch, fmt.Errorf("%w: %w", ErrFetchFailed, err)
+		return Preview{}, failureFetch, errors.Errorf("%w: %w", ErrFetchFailed, err)
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return Preview{}, failureFetch, fmt.Errorf("%w: %w", ErrFetchFailed, err)
+		return Preview{}, failureFetch, errors.Errorf("%w: %w", ErrFetchFailed, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return Preview{}, failureFetch, fmt.Errorf("%w: upstream status %d", ErrFetchFailed, resp.StatusCode)
+		return Preview{}, failureFetch, errors.Errorf("%w: upstream status %d", ErrFetchFailed, resp.StatusCode)
 	}
 	ct := resp.Header.Get("Content-Type")
 	if ct == "" {
@@ -245,7 +248,7 @@ func (s *Service) fetch(ctx context.Context, pageURL *url.URL) (Preview, failure
 	}
 	body, err := readHead(resp.Body)
 	if err != nil {
-		return Preview{}, failureFetch, fmt.Errorf("%w: %w", ErrFetchFailed, err)
+		return Preview{}, failureFetch, errors.Errorf("%w: %w", ErrFetchFailed, err)
 	}
 
 	// Resolve relative references — and the preview's own URL — against the
@@ -262,10 +265,15 @@ func (s *Service) fetch(ctx context.Context, pageURL *url.URL) (Preview, failure
 	if meta.ogImage != "" {
 		p.ImageURL = resolveReference(base, meta.ogImage)
 	}
-	if meta.favicon != "" {
-		p.FaviconURL = resolveReference(base, meta.favicon)
+	// An icon scoped to one color scheme is the default only when the page
+	// names no unscoped one; light first, as browsers draw tabs light by default.
+	if favicon := firstNonEmpty(meta.favicon, meta.faviconLight, meta.faviconDark); favicon != "" {
+		p.FaviconURL = resolveReference(base, favicon)
 	} else {
 		p.FaviconURL = base.Scheme + "://" + base.Host + "/favicon.ico"
+	}
+	if meta.faviconDark != "" {
+		p.FaviconDarkURL = resolveReference(base, meta.faviconDark)
 	}
 	return p, failureNone, nil
 }
@@ -386,6 +394,8 @@ type headMeta struct {
 	title         string
 	description   string
 	favicon       string
+	faviconLight  string
+	faviconDark   string
 }
 
 func parseHead(doc []byte) headMeta {
@@ -596,17 +606,32 @@ func applyMeta(m *headMeta, attrs map[string]string) {
 }
 
 // applyLink folds one <link> tag into the candidate set, keeping only icon
-// references.
+// references. An icon whose media names a color scheme fills that scheme's
+// slot, so a dark-only icon never becomes the icon for every theme.
 func applyLink(m *headMeta, attrs map[string]string) {
-	if m.favicon != "" || attrs["href"] == "" {
+	if attrs["href"] == "" || !isIconRel(attrs["rel"]) {
 		return
 	}
-	for _, token := range strings.Fields(strings.ToLower(attrs["rel"])) {
+	slot := &m.favicon
+	media := strings.ToLower(strings.Join(strings.Fields(attrs["media"]), ""))
+	switch {
+	case strings.Contains(media, "prefers-color-scheme:dark"):
+		slot = &m.faviconDark
+	case strings.Contains(media, "prefers-color-scheme:light"):
+		slot = &m.faviconLight
+	}
+	if *slot == "" {
+		*slot = attrs["href"]
+	}
+}
+
+func isIconRel(rel string) bool {
+	for _, token := range strings.Fields(strings.ToLower(rel)) {
 		if token == "icon" || token == "shortcut" {
-			m.favicon = attrs["href"]
-			return
+			return true
 		}
 	}
+	return false
 }
 
 // cleanText unescapes entities and trims surrounding whitespace from text

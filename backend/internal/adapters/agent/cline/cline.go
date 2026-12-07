@@ -139,6 +139,9 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 // GetRestoreCommandWithSessionID returns the native identity selected by the
 // command so the manager validates recovered history rather than stale metadata.
 func (p *Plugin) GetRestoreCommandWithSessionID(ctx context.Context, cfg ports.RestoreConfig) (cmd []string, agentSessionID string, ok bool, err error) {
+	if cfg.Session.Metadata[ports.MetadataKeyImportSourceNativeID] != "" {
+		return p.importedRestoreCommand(ctx, cfg)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, "", false, err
 	}
@@ -287,8 +290,11 @@ func appendApprovalFlags(cmd *[]string, permissions ports.PermissionMode) {
 		// Auto-approve every tool for unattended runs.
 		*cmd = append(*cmd, "--auto-approve", "true")
 	case ports.PermissionModeBypassPermissions:
-		// yolo mode: auto-approve tools with the restricted (safer) toolset.
-		*cmd = append(*cmd, "--yolo")
+		// Bypass maps onto --auto-approve, not --yolo: Cline's --yolo forces
+		// headless plain-text output (exit-when-complete), which contradicts
+		// this adapter's TUI assumptions (readiness hints, terminal activity
+		// detection, and after-start prompt injection). See #4944.
+		*cmd = append(*cmd, "--auto-approve", "true")
 	}
 }
 

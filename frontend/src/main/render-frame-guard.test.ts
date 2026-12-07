@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { blocksRenderFrameNavigation } from "./render-frame-guard";
 
@@ -27,6 +28,17 @@ describe("blocksRenderFrameNavigation", () => {
 		expect(blocksRenderFrameNavigation(inline, `${inline}#totals`)).toBe(false);
 		expect(blocksRenderFrameNavigation(inline, "http://ao-inline-artifact.x.localhost:3001/q3/other.html")).toBe(true);
 		expect(blocksRenderFrameNavigation(inline, "https://phish.example/login")).toBe(true);
+	});
+
+	it("holds a remote host's render on its page", () => {
+		const remote = "http://ao-preview-0123.localhost:4000/r1";
+		const isRemoteRender = (url: string) => new URL(url).host === "ao-preview-0123.localhost:4000";
+		expect(blocksRenderFrameNavigation(remote, `${remote}#ao-theme=y`, isRemoteRender)).toBe(false);
+		expect(blocksRenderFrameNavigation(remote, "https://phish.example/login", isRemoteRender)).toBe(true);
+		expect(blocksRenderFrameNavigation(remote, "http://ao-preview-0123.localhost:4000/r2", isRemoteRender)).toBe(true);
+		expect(blocksRenderFrameNavigation(remote, "http://127.0.0.1:3001/api/v1/sessions", isRemoteRender)).toBe(true);
+		// Unrecognized, the same URL is not held: the guard depends on the predicate.
+		expect(blocksRenderFrameNavigation(remote, "https://phish.example/login")).toBe(false);
 	});
 
 	it("keeps a cloud artifact frame under its access prefix", () => {

@@ -30,9 +30,20 @@ type AppSettings struct {
 	// ComputerUse gives new chat sessions tools to drive desktop apps through
 	// Cua Driver.
 	ComputerUse bool
+	// CommitAttribution is the Orchestrator attribution beta: new sessions
+	// credit Orchestrator on their commits and PRs.
+	CommitAttribution bool
+	// SkillSharing gives every agent the user's skills it does not load itself.
+	SkillSharing bool
+	// Canvas is the design canvas (Developer mode): new chat sessions get the
+	// canvas tools.
+	Canvas bool
+	// BotsExperience shows the bot UI in the app. Off by default.
+	BotsExperience bool
 	// SessionRetentionDays is how long an archived session is kept before the
 	// daemon deletes it; 0 keeps it.
 	SessionRetentionDays int
+	AccountHandoff       bool
 	UpdatedAt            time.Time
 }
 
@@ -53,7 +64,12 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		DefaultSessionMode:   domain.NormalizeSessionMode(row.DefaultSessionMode),
 		VersionRefresh:       row.VersionRefresh,
 		ComputerUse:          row.ComputerUse,
+		CommitAttribution:    row.CommitAttribution,
+		SkillSharing:         row.SkillSharing,
+		Canvas:               row.Canvas,
+		BotsExperience:       row.BotsExperience,
 		SessionRetentionDays: int(row.SessionRetentionDays),
+		AccountHandoff:       row.AccountHandoff,
 		UpdatedAt:            row.UpdatedAt,
 	}, nil
 }
@@ -100,6 +116,55 @@ func (s *Store) SetComputerUse(ctx context.Context, enabled bool, now time.Time)
 	return nil
 }
 
+// SetCommitAttribution persists the Orchestrator attribution beta switch.
+func (s *Store) SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetCommitAttribution(ctx, gen.SetCommitAttributionParams{
+		CommitAttribution: enabled,
+		UpdatedAt:         now,
+	}); err != nil {
+		return fmt.Errorf("set commit attribution: %w", err)
+	}
+	return nil
+}
+
+// SetSkillSharing persists whether agents get the user's skills they miss.
+func (s *Store) SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetSkillSharing(ctx, gen.SetSkillSharingParams{
+		SkillSharing: enabled,
+		UpdatedAt:    now,
+	}); err != nil {
+		return fmt.Errorf("set skill sharing: %w", err)
+	}
+	return nil
+}
+
+// SetCanvas persists whether new chat sessions get the design canvas.
+func (s *Store) SetCanvas(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetCanvas(ctx, gen.SetCanvasParams{Canvas: enabled, UpdatedAt: now}); err != nil {
+		return fmt.Errorf("set canvas: %w", err)
+	}
+	return nil
+}
+
+// SetBotsExperience persists whether the app shows the bot UI.
+func (s *Store) SetBotsExperience(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetBotsExperience(ctx, gen.SetBotsExperienceParams{
+		BotsExperience: enabled,
+		UpdatedAt:      now,
+	}); err != nil {
+		return fmt.Errorf("set bots experience: %w", err)
+	}
+	return nil
+}
+
 // SetSessionRetentionDays persists how long archived sessions are kept.
 func (s *Store) SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error {
 	s.writeMu.Lock()
@@ -109,6 +174,19 @@ func (s *Store) SetSessionRetentionDays(ctx context.Context, days int, now time.
 		UpdatedAt:            now,
 	}); err != nil {
 		return fmt.Errorf("set session retention: %w", err)
+	}
+	return nil
+}
+
+// SetAccountHandoff stores the usage-limit account handoff setting.
+func (s *Store) SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetAccountHandoff(ctx, gen.SetAccountHandoffParams{
+		AccountHandoff: enabled,
+		UpdatedAt:      now,
+	}); err != nil {
+		return fmt.Errorf("set account handoff: %w", err)
 	}
 	return nil
 }

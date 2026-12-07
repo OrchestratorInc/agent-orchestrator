@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -38,6 +38,9 @@ const (
 	artifactFilesPath = "/api/v1/sessions/{sessionId}/artifact-files"
 	// Not under artifact-files/, where it would shadow a file named "events".
 	artifactEventsPath = "/api/v1/sessions/{sessionId}/artifact-events"
+	// artifactRegistrationsPath is the only way a path gets registered as a
+	// deliverable: it is what ao artifact add calls.
+	artifactRegistrationsPath = "/api/v1/sessions/{sessionId}/artifact-registrations"
 )
 
 // artifactFile serves a file from the session's artifact directory in the
@@ -52,7 +55,7 @@ func (c *SessionsController) artifactFile(w http.ResponseWriter, r *http.Request
 	}
 	// The session read fills in the default artifact directory for a row
 	// stored without one.
-	sess, err := c.Svc.Get(r.Context(), sessionID(r))
+	sess, _, err := c.artifactSession(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -112,7 +115,7 @@ func serveArtifactFile(w http.ResponseWriter, r *http.Request, csp, root, asset 
 	data, err := io.ReadAll(io.LimitReader(file, attachmentstore.MaxFileBytes+1))
 	_ = file.Close()
 	if err != nil {
-		envelope.WriteError(w, r, fmt.Errorf("read artifact file: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("read artifact file: %w", err))
 		return
 	}
 	if len(data) > attachmentstore.MaxFileBytes {
@@ -156,7 +159,7 @@ func (c *SessionsController) streamArtifactChanges(w http.ResponseWriter, r *htt
 	}
 	changes, err := workspacewatch.WatchSkipping(r.Context(), dir, sessionartifacts.Skips)
 	if err != nil {
-		envelope.WriteError(w, r, fmt.Errorf("watch artifact directory: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("watch artifact directory: %w", err))
 		return
 	}
 
@@ -207,7 +210,7 @@ func (c *SessionsController) deleteArtifactFile(w http.ResponseWriter, r *http.R
 		apispec.NotImplemented(w, r, http.MethodDelete, artifactFilesPath)
 		return
 	}
-	sess, err := c.Svc.Get(r.Context(), sessionID(r))
+	sess, kept, err := c.artifactSession(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -222,21 +225,57 @@ func (c *SessionsController) deleteArtifactFile(w http.ResponseWriter, r *http.R
 			writeArtifactFileNotFound(w, r)
 			return
 		}
-		envelope.WriteError(w, r, fmt.Errorf("delete artifact file: %w", err))
+		envelope.WriteError(w, r, errors.Errorf("delete artifact file: %w", err))
+		return
+	}
+	if kept {
+		c.forgetKeptArtifact(w, r, sess, clean)
 		return
 	}
 	if c.ArtifactVersions != nil {
 		if err := c.ArtifactVersions.DeleteVersions(r.Context(), sess.SessionRecord, clean); err != nil {
-			envelope.WriteError(w, r, fmt.Errorf("delete artifact versions: %w", err))
+			envelope.WriteError(w, r, errors.Errorf("delete artifact versions: %w", err))
 			return
 		}
+	}
+	if err := c.Svc.UnregisterArtifact(r.Context(), sess.ID, clean); err != nil {
+		envelope.WriteError(w, r, errors.Errorf("unregister artifact: %w", err))
+		return
 	}
 	updated, err := c.Svc.Get(r.Context(), sessionID(r))
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, updated)})
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, updated)})
+}
+
+// registerArtifacts registers files in the session's artifact directory as its
+// deliverables.
+func (c *SessionsController) registerArtifacts(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, http.MethodPost, artifactRegistrationsPath)
+		return
+	}
+	var in RegisterArtifactsRequest
+	if err := decodeJSON(r, &in); err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return
+	}
+	if len(in.Paths) == 0 || len(in.Paths) > domain.MaxArtifactRegistrationPaths {
+		envelope.WriteError(w, r, apierr.Invalid("INVALID_ARTIFACT_PATHS", fmt.Sprintf("paths must list 1 to %d paths", domain.MaxArtifactRegistrationPaths), nil))
+		return
+	}
+	result, err := c.Svc.RegisterArtifacts(r.Context(), sessionID(r), in.WorkingDir, in.Paths)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, RegisterArtifactsResponse{
+		Registered:     result.Registered,
+		OtherFiles:     result.OtherFiles,
+		OtherRootFiles: result.OtherRootFiles,
+	})
 }
 
 func listsArtifactFile(files []domain.SessionArtifactFile, relPath string) bool {
@@ -355,7 +394,7 @@ func writeArtifactFile(dir, relPath, expected string, content []byte) error {
 	}
 	current, err := readArtifactFile(root, name)
 	if err != nil {
-		return fmt.Errorf("read artifact file: %w", err)
+		return errors.Errorf("read artifact file: %w", err)
 	}
 	if artifactFingerprint(current) != expected {
 		return apierr.Conflict("ARTIFACT_FILE_STALE", "File changed while it was being edited", map[string]any{"fileFingerprint": artifactFingerprint(current)})
@@ -365,11 +404,11 @@ func writeArtifactFile(dir, relPath, expected string, content []byte) error {
 	}
 	temp, err := writeArtifactTemp(root, name, info.Mode().Perm(), content)
 	if err != nil {
-		return fmt.Errorf("write artifact file: %w", err)
+		return errors.Errorf("write artifact file: %w", err)
 	}
 	if err := root.Rename(temp, name); err != nil {
 		_ = root.Remove(temp)
-		return fmt.Errorf("write artifact file: %w", err)
+		return errors.Errorf("write artifact file: %w", err)
 	}
 	return nil
 }
@@ -408,4 +447,22 @@ func writeArtifactTemp(root *os.Root, name string, perm fs.FileMode, content []b
 		return "", err
 	}
 	return temp, nil
+}
+
+// forgetKeptArtifact finishes deleting a file kept with a deleted session and
+// answers with what is left of it: no files once the last one is gone.
+func (c *SessionsController) forgetKeptArtifact(w http.ResponseWriter, r *http.Request, sess domain.Session, clean string) {
+	svc, ok := c.Svc.(keptArtifactsService)
+	if ok {
+		if err := svc.ForgetKeptArtifact(r.Context(), sess.ID, clean); err != nil {
+			envelope.WriteError(w, r, errors.Errorf("forget kept artifact: %w", err))
+			return
+		}
+	}
+	updated, _, err := c.artifactSession(r.Context(), sess.ID)
+	if err != nil {
+		updated = sess
+		updated.ArtifactFiles = nil
+	}
+	envelope.WriteJSON(w, http.StatusOK, SessionResponse{Session: sessionView(r, c.HostID, updated)})
 }

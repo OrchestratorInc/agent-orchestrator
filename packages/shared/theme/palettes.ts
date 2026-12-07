@@ -46,14 +46,14 @@ export const THEMES = [
 		id: "orchestrate",
 		label: "Orchestrate",
 		dark: {
-			bg: "#181819", sidebar: "#111212", panel: "#212223", element: "#2c2d2d",
-			text: "#f4f5f6", muted: "#a4a5a6", accent: "#79b0dc", primary: "#dddedf",
+			bg: "#1c1b1a", sidebar: "#151413", panel: "#252423", element: "#2f2e2d",
+			text: "#f6f5f4", muted: "#a9a7a6", accent: "#338ad3", primary: "#e0dfde",
 			red: "#ff6467", orange: "#f06445", yellow: "#facc15", green: "#4ade80",
 			blue: "#60a5fa", purple: "#c084fc", cyan: "#56b6c2",
 		},
 		light: {
-			bg: "#f5f5f5", sidebar: "#eeeeee", panel: "#ffffff", element: "#e9e9e9",
-			text: "#121212", muted: "#636363", accent: "#304c83", primary: "#1f1f1f",
+			bg: "#fbfaf9", sidebar: "#f5f4f3", panel: "#ffffff", element: "#f1f0ef",
+			text: "#121111", muted: "#5f5d5c", accent: "#338ad3", primary: "#201f1e",
 			red: "#e7000b", orange: "#c2412d", yellow: "#ca8a04", green: "#16a34a",
 			blue: "#2563eb", purple: "#9333ea", cyan: "#3d7a7a",
 		},
