@@ -359,6 +359,45 @@ describe("DevicePanel", () => {
 		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/close", { params: { path: { sessionId: "ao-1" } }, body: { platform: "ios", shutdown: true } });
 	});
 
+	it("lists connected phones apart from the emulators and says what a phone not ready needs", async () => {
+		mockApi({
+			deviceStatus: status({
+				platforms: [{ platform: "ios", available: true }, { platform: "android", available: true }],
+				devices: [
+					{ id: "emulator-5554", name: "Pixel 9", platform: "android", version: "Android 16", booted: false },
+					{ id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", version: "Android 17.0", booted: true, physical: true },
+					{ id: "R5CT1234ABC", name: "Android phone", platform: "android", booted: false, physical: true, problem: "unauthorized" },
+				],
+				leases: [],
+			}),
+		});
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		await userEvent.click(await screen.findByRole("button", { name: "Android, Ready" }));
+		const connected = screen.getByRole("region", { name: "Connected" });
+		const emulators = screen.getByRole("region", { name: "Emulators" });
+		expect(within(connected).getByText("Google Pixel 10a")).toBeInTheDocument();
+		expect(within(connected).getByText("Allow USB debugging on the phone")).toBeInTheDocument();
+		expect(within(emulators).getByText("Pixel 9")).toBeInTheDocument();
+		const [ready, unauthorized] = within(connected).getAllByRole("button", { name: "Open" });
+		expect(unauthorized).toBeDisabled();
+		await userEvent.click(ready!);
+		expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", {
+			params: { path: { sessionId: "ao-1" } },
+			body: { deviceId: "69101XEA33V537", platform: "android" },
+		});
+	});
+
+	it("says to plug a held phone back in, offers no Start, and never shuts a phone down", async () => {
+		mockApi({ lease: { ...androidLease, device: { id: "69101XEA33V537", name: "Google Pixel 10a", platform: "android", booted: false, physical: true, problem: "disconnected" } } });
+		renderPanel(<DevicePanel isActive sessionId="ao-1" />);
+		expect(await screen.findByRole("status", { name: "Not connected. Plug it in to continue." })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Device options" }));
+		expect(await screen.findByRole("menuitem", { name: "Release device" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitem", { name: "Shut down device" })).not.toBeInTheDocument();
+		expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/device/open", expect.anything());
+	});
+
 	it("says a leased device shut down outside AO is off and starts it again", async () => {
 		mockApi({ lease: { ...iosLease, device: { ...iosLease.device, booted: false } } });
 		renderPanel(<DevicePanel isActive sessionId="ao-1" />);

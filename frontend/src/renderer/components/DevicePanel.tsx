@@ -565,7 +565,41 @@ function DevicePicker({
 	const devices = status.devices
 		.filter((device) => device.platform === platform)
 		.sort((a, b) => Number(b.booted) - Number(a.booted) || a.name.localeCompare(b.name));
+	// Phones plugged into this machine are a group of their own above the
+	// emulators: a phone and an AVD can share a name.
+	const phones = devices.filter((device) => device.physical);
+	const virtual = devices.filter((device) => !device.physical);
 	const { name } = platformMeta[platform];
+	const rows = (list: DeviceSummary[]) => (
+		<ul className="shrink-0 divide-y divide-border overflow-hidden rounded-md bg-settings-row">
+			{list.map((device) => {
+				const owner = heldBy.get(device.id);
+				const takenByOther = owner !== undefined && owner !== sessionId;
+				const problem = phoneProblemKey(device.problem);
+				return (
+					<li className="flex min-h-9 items-center gap-2 px-3 py-1.5" key={device.id}>
+						<div className="min-w-0 flex-1">
+							<p className="truncate text-sm text-foreground">{device.name}</p>
+							<p className="truncate text-xs text-muted-foreground" title={problem ? t(problem) : undefined}>
+								{[device.version, takenByOther ? <SessionTitle key="owner" sessionId={owner} /> : problem ? t(problem) : device.booted && !device.physical ? t("device.running") : undefined]
+									.filter(Boolean)
+									.flatMap((part, index) => (index === 0 ? [part] : [" · ", part]))}
+							</p>
+						</div>
+						<Button
+							disabled={takenByOther || problem !== undefined || opening !== undefined}
+							onClick={() => onOpen(device)}
+							size="sm"
+							type="button"
+							variant="secondary"
+						>
+							{opening === device.id ? t("device.opening") : t("device.open")}
+						</Button>
+					</li>
+				);
+			})}
+		</ul>
+	);
 	// The same page header as the guide one step away: Back, the platform, a hint.
 	return (
 		<DevicePage back={{ label: t("device.back"), onClick: onBack }} description={t("device.pickHint")} fill title={t(name)}>
@@ -575,38 +609,44 @@ function DevicePicker({
 				{status.error ? <p className="text-xs text-destructive [overflow-wrap:anywhere]">{shortHomePaths(status.error)}</p> : null}
 				{devices.length === 0 ? (
 					status.error ? null : <PanelMessage compact>{t(platform === "ios" ? "device.noIosDevices" : "device.noAndroidDevices")}</PanelMessage>
+				) : phones.length === 0 ? (
+					rows(devices)
 				) : (
-					<ul className="shrink-0 divide-y divide-border overflow-hidden rounded-md bg-settings-row">
-						{devices.map((device) => {
-							const owner = heldBy.get(device.id);
-							const takenByOther = owner !== undefined && owner !== sessionId;
-							return (
-								<li className="flex min-h-9 items-center gap-2 px-3 py-1.5" key={device.id}>
-									<div className="min-w-0 flex-1">
-										<p className="truncate text-sm text-foreground">{device.name}</p>
-										<p className="truncate text-xs text-muted-foreground">
-											{[device.version, takenByOther ? <SessionTitle key="owner" sessionId={owner} /> : device.booted ? t("device.running") : undefined]
-												.filter(Boolean)
-												.flatMap((part, index) => (index === 0 ? [part] : [" · ", part]))}
-										</p>
-									</div>
-									<Button
-										disabled={takenByOther || opening !== undefined}
-										onClick={() => onOpen(device)}
-										size="sm"
-										type="button"
-										variant="secondary"
-									>
-										{opening === device.id ? t("device.opening") : t("device.open")}
-									</Button>
-								</li>
-							);
-						})}
-					</ul>
+					<>
+						<DeviceGroup label={t("device.connectedPhones")}>{rows(phones)}</DeviceGroup>
+						{virtual.length > 0 ? <DeviceGroup label={t("device.emulators")}>{rows(virtual)}</DeviceGroup> : null}
+					</>
 				)}
 			</div>
 		</DevicePage>
 	);
+}
+
+/** A labelled group of the picker's devices. */
+function DeviceGroup({ children, label }: { children: ReactNode; label: string }) {
+	const id = useId();
+	return (
+		<section aria-labelledby={id} className="flex flex-col gap-1.5">
+			<h3 className="px-1 text-caption text-muted-foreground" id={id}>
+				{label}
+			</h3>
+			{children}
+		</section>
+	);
+}
+
+/** What to do so a connected phone can be used, when it cannot be yet. */
+export function phoneProblemKey(problem: DeviceSummary["problem"]) {
+	switch (problem) {
+		case "unauthorized":
+			return "device.phoneUnauthorized" as const;
+		case "offline":
+			return "device.phoneOffline" as const;
+		case "disconnected":
+			return "device.phoneDisconnected" as const;
+		default:
+			return undefined;
+	}
 }
 
 /** "In use by <session title>", falling back to the id while the title loads. */
@@ -716,7 +756,8 @@ function DeviceLive({
 								</>
 							) : null}
 							<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(false)}>{t("device.release")}</DropdownMenuItem>
-							<DropdownMenuItem disabled={releasing} onSelect={() => onRelease(true)} variant="destructive">{t("device.shutdown")}</DropdownMenuItem>
+							{/* A connected phone is its owner's to turn off. */}
+							{device.physical ? null : <DropdownMenuItem disabled={releasing} onSelect={() => onRelease(true)} variant="destructive">{t("device.shutdown")}</DropdownMenuItem>}
 						</DropdownMenuContent>
 					</DropdownMenu>
 				</div>
@@ -788,6 +829,10 @@ function DeviceScreen({
 	const loading = lease.starting === true || (device.booted && (!hasFrame || state !== "live"));
 	const waiting = !device.booted && !loading && (starting || waitingForRoom);
 	const resting = !device.booted && !loading && !waiting;
+	// A connected phone that cannot be used (unplugged, debugging not allowed)
+	// is never started from here: it says what to do on it, and streams again by
+	// itself once it can.
+	const phoneProblem = device.physical ? (phoneProblemKey(device.problem) ?? (device.booted ? undefined : "device.phoneDisconnected")) : undefined;
 	const startRef = useRef(onStart);
 	startRef.current = onStart;
 	useEffect(() => {
@@ -955,12 +1000,14 @@ function DeviceScreen({
 					/>
 					{loading || waiting || resting ? (
 						<div
-							aria-label={loading && device.booted ? t(state === "reconnecting" ? "device.reconnecting" : "device.connecting") : t(waiting && waitingForRoom ? "device.waitingForRoom" : loading || waiting ? "device.waking" : asleep ? "device.asleepLive" : "device.offLive", { name: device.name })}
+							aria-label={loading && device.booted ? t(state === "reconnecting" ? "device.reconnecting" : "device.connecting") : phoneProblem && resting ? t(phoneProblem) : t(waiting && waitingForRoom ? "device.waitingForRoom" : loading || waiting ? "device.waking" : asleep ? "device.asleepLive" : "device.offLive", { name: device.name })}
 							className={cn("absolute inset-0 flex flex-col items-center justify-center gap-4", loading && hasFrame && device.booted ? "bg-black/60" : "bg-black")}
 							role="status"
 						>
 							<AOMascot className={cn("h-auto w-1/3 max-w-24", loading && "ao-startup-logo")} />
-							{waiting || resting ? (
+							{phoneProblem && resting ? (
+								<p className="max-w-56 px-4 text-center text-sm text-muted-foreground">{t(phoneProblem)}</p>
+							) : waiting || resting ? (
 								<div className="flex min-h-8 items-center gap-1">
 									{resting ? <Button onClick={onStart} size="sm" type="button" variant="secondary">{t("device.start")}</Button> : null}
 									{startError ? (
