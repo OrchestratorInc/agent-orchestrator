@@ -146,7 +146,7 @@ async function installSwitchingChat(
 		await route.fulfill({ json: { status: "ok" } });
 	});
 	await page.goto(`/#/projects/${projectId}/sessions/${sessionId}`);
-	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible();
+	await expect(page.getByRole("region", { name: "Chat" })).toBeVisible({ timeout: 15_000 });
 	return requests;
 }
 

@@ -124,10 +124,10 @@ vi.mock("../lib/bridge", () => ({
 		daemon: { getStatus: getDaemonStatus },
 		remotes: { list: vi.fn(async () => []) },
 		cliLink: {
-			setEnabled: vi.fn(async () => undefined),
 			inspect: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			link: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 			unlink: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
+			addToPath: vi.fn(async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" })),
 		},
 		updateSettings: {
 			get: getUpdate,
@@ -257,13 +257,27 @@ beforeEach(async () => {
 		saving: false,
 		saveError: false,
 	});
-	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, windowTranslucency: false, chatSendKeyMode: "enter", navigationGestures: false });
+	useUiStore.setState({ developerMode: false, remoteHosts: false, diagnostics: false, windowTranslucency: false, chatSendKeyMode: "enter", navigationGestures: false, openOrchestratorOnProjectClick: true });
 	useTelemetryPolicyStore.setState({ view: { eventsEnabled: false, consentGeneration: "generation-off", updatedAt: "2026-08-28T10:15:30.000Z", acknowledged: true, state: "applied", environmentVeto: false, durabilitySupported: true }, loaded: true, saving: false, saveError: false });
 	useAnalyticsOptOutStore.setState({ optedOut: false, loaded: false, saving: false, loadError: false, saveError: false });
 	document.documentElement.lang = "en";
 });
 
 describe("GlobalSettingsForm", () => {
+	it("offers open orchestrator on project click on by default and saves the switch", async () => {
+		const user = userEvent.setup();
+		renderForm("general");
+		const toggle = screen.getByRole("switch", { name: "Open orchestrator on project click" });
+		expect(toggle).toHaveAttribute("aria-checked", "true");
+		await user.click(toggle);
+		expect(toggle).toHaveAttribute("aria-checked", "false");
+		expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(false);
+		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("false");
+		await user.click(toggle);
+		expect(toggle).toHaveAttribute("aria-checked", "true");
+		expect(window.localStorage.getItem("ao.openOrchestratorOnProjectClick")).toBe("true");
+	});
+
 	it("offers navigation gestures off by default and saves the switch", async () => {
 		const user = userEvent.setup();
 		renderForm("general");
@@ -296,6 +310,23 @@ describe("GlobalSettingsForm", () => {
 		renderForm("general");
 		await screen.findByRole("switch", { name: "Developer mode" });
 		expect(screen.queryByRole("switch", { name: "Window transparency" })).not.toBeInTheDocument();
+	});
+
+	it("keeps Interface v2 in Appearance when Developer Mode changes", async () => {
+		useUiStore.setState({ newDesktopUi: true });
+		const user = userEvent.setup();
+		renderForm("general");
+		const appearance = screen.getByRole("heading", { name: "Appearance" }).closest("section")!;
+		const interfaceV2 = within(appearance).getByRole("switch", { name: "Interface v2" });
+		expect(interfaceV2).toHaveAttribute("aria-checked", "true");
+		await user.click(interfaceV2);
+		expect(window.localStorage.getItem("ao.newDesktopUi")).toBe("false");
+		expect(useUiStore.getState().newDesktopUi).toBe(false);
+		const developerMode = screen.getByRole("switch", { name: "Developer mode" });
+		await user.click(developerMode);
+		await user.click(developerMode);
+		expect(within(appearance).getByRole("switch", { name: "Interface v2" })).toHaveAttribute("aria-checked", "false");
+		expect(useUiStore.getState().newDesktopUi).toBe(false);
 	});
 
 	it("propagates a Harness focus target through the settings catalog", async () => {

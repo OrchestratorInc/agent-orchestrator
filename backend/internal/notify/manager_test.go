@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/notifytelemetry"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
 type fakeStore struct {
@@ -410,5 +412,31 @@ func TestManagerResolveBySourceKey(t *testing.T) {
 		}
 	default:
 		t.Fatal("expected published resolution")
+	}
+}
+
+type sentSink struct{ events []ports.TelemetryEvent }
+
+func (s *sentSink) Emit(_ context.Context, ev ports.TelemetryEvent) { s.events = append(s.events, ev) }
+func (s *sentSink) Close(context.Context) error                     { return nil }
+
+func TestManagerNotifyEmitsInAppSentOnInsertOnly(t *testing.T) {
+	sink := &sentSink{}
+	st := &fakeStore{}
+	mgr := New(Deps{Store: st, Telemetry: notifytelemetry.New(sink, 3, true), NewID: func() string { return "ntf_1" }})
+	intent := Intent{Type: domain.NotificationNeedsInput, SessionID: "mer-1", ProjectID: "mer"}
+	if err := mgr.Notify(context.Background(), intent); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	st.duplicate = true
+	if err := mgr.Notify(context.Background(), intent); err != nil {
+		t.Fatalf("Notify duplicate: %v", err)
+	}
+	if len(sink.events) != 1 {
+		t.Fatalf("events = %d, want 1 (duplicates are not sent)", len(sink.events))
+	}
+	p := sink.events[0].Payload
+	if sink.events[0].Name != notifytelemetry.Event || p["channel"] != "in_app" || p["held_out"] != false || p["notification_id_hash"] != notifytelemetry.HashID("ntf_1") {
+		t.Fatalf("event = %+v", sink.events[0])
 	}
 }

@@ -100,9 +100,36 @@ export function toSessionArtifact(artifact: components["schemas"]["SessionArtifa
 	};
 }
 
+/**
+ * A session's bot link, for both session mappers: `botHome` on a bot's own
+ * home session (kind `bot`), `botId` on a session a bot started, and
+ * `botWorker` on a session whose parent is a bot's home (in `botHomeIds`, the
+ * kind-`bot` sessions of the same list). Deleting a bot clears its sessions'
+ * `botId`, but a worker keeps its parent, so `botWorker` still marks it.
+ * Sessions without a bot get none of these keys.
+ */
+export function botSessionFields(
+	session: Pick<components["schemas"]["ControllersSessionView"], "botId" | "kind" | "parentSessionId">,
+	botHomeIds?: ReadonlySet<string>,
+): Pick<WorkspaceSession, "botId" | "botHome" | "botWorker" | "parentSessionId"> {
+	const parent = session.parentSessionId ? { parentSessionId: session.parentSessionId } : {};
+	if (session.kind === "bot") return { ...parent, botHome: true };
+	return {
+		...parent,
+		...(session.botId ? { botId: session.botId } : {}),
+		...(session.parentSessionId && botHomeIds?.has(session.parentSessionId) ? { botWorker: true } : {}),
+	};
+}
+
+/** The ids of the bots' home sessions in a session list. */
+export function botHomeSessionIds(sessions: readonly Pick<components["schemas"]["ControllersSessionView"], "id" | "kind">[]): Set<string> {
+	return new Set(sessions.filter((session) => session.kind === "bot").map((session) => session.id));
+}
+
 export function toWorkspaceSession(
 	session: components["schemas"]["ControllersSessionView"],
 	project: Pick<WorkspaceSummary, "id" | "name">,
+	botHomeIds?: ReadonlySet<string>,
 ): WorkspaceSession {
 	const statusReadiness = session.statusReadiness ?? "ready";
 	const status = statusReadiness === "ready" ? toSessionStatus(session.status, session.isTerminated) : "unknown";
@@ -134,6 +161,7 @@ export function toWorkspaceSession(
 			: undefined,
 		autoReviewEnabled: session.autoReviewEnabled ?? false,
 		kind: session.kind === "orchestrator" ? "orchestrator" : session.kind === "worker" ? "worker" : undefined,
+		...botSessionFields(session, botHomeIds),
 		mode: session.mode === "chat" ? "chat" : "tui",
 		branch: session.branch || undefined,
 		status,
@@ -144,7 +172,6 @@ export function toWorkspaceSession(
 		provisionState: session.provisionState,
 		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),
 		provisionError: session.provisionError || undefined,
-		provisionErrorId: session.provisionErrorId || undefined,
 		provisionSteps: session.provisionSteps?.map((step) => ({
 			id: step.id,
 			status: step.status,
@@ -219,6 +246,7 @@ function toLocalWorkspaceSession(
 	session: components["schemas"]["ControllersSessionView"],
 	workspaceId: string,
 	workspaceName: string,
+	botHomeIds?: ReadonlySet<string>,
 ): WorkspaceSession {
 	const status = toSessionStatus(session.status, session.isTerminated);
 	const scmStatus = session.scmStatus ? toSessionStatus(session.scmStatus) : undefined;
@@ -247,6 +275,7 @@ function toLocalWorkspaceSession(
 			: undefined,
 		autoReviewEnabled: session.autoReviewEnabled ?? false,
 		kind: session.kind === "orchestrator" ? "orchestrator" : session.kind === "worker" ? "worker" : undefined,
+		...botSessionFields(session, botHomeIds),
 		// Carried through verbatim: the session surface must render from
 		// the mode this session was created with, not from the current default.
 		mode: session.mode === "chat" ? "chat" : "tui",
@@ -258,7 +287,6 @@ function toLocalWorkspaceSession(
 		provisionState: session.provisionState,
 		...(typeof session.workspacePublished === "boolean" ? { workspacePublished: session.workspacePublished } : {}),
 		provisionError: session.provisionError || undefined,
-		provisionErrorId: session.provisionErrorId || undefined,
 		provisionSteps: session.provisionSteps?.map((step) => ({
 			id: step.id,
 			status: step.status,
@@ -333,6 +361,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 	}
 
 	const sessions = sessionsData?.sessions ?? [];
+	const botHomes = botHomeSessionIds(sessions);
 	const standaloneName = standaloneWorkspaceName();
 	const projects = (projectsData?.projects ?? []).map((project) => {
 		const kind = toProjectKind(project.kind);
@@ -346,7 +375,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 			orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,
 			sessions: sessions
 				.filter((session) => session.projectId === project.id)
-				.map((session) => toWorkspaceSession(session, project)),
+				.map((session) => toWorkspaceSession(session, project, botHomes)),
 		};
 	});
 	const standalone: WorkspaceSummary = {
@@ -356,7 +385,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 		path: "Not attached to a project",
 		sessions: sessions
 			.filter((session) => !session.projectId)
-			.map((session) => toLocalWorkspaceSession(session, STANDALONE_WORKSPACE_ID, standaloneName)),
+			.map((session) => toLocalWorkspaceSession(session, STANDALONE_WORKSPACE_ID, standaloneName, botHomes)),
 	};
 	// A project the user just removed stays gone while the daemon tears it down.
 	const workspaces = applyOptimisticProjectRemovals(
@@ -406,6 +435,7 @@ function toRemoteWorkspaces(
 	remoteProjects: Awaited<ReturnType<typeof fetchRemoteProjects>>,
 	sessions: Awaited<ReturnType<typeof fetchRemoteSessions>>,
 ): WorkspaceSummary[] {
+	const botHomes = botHomeSessionIds(sessions);
 	const projects: WorkspaceSummary[] = remoteProjects.map((project) => ({
 		hostId,
 		id: project.id,
@@ -416,12 +446,12 @@ function toRemoteWorkspaces(
 		autoSpawnPauses: project.autoSpawnPauses,
 		orchestratorAgent: project.orchestratorAgent ? toAgentProvider(project.orchestratorAgent) : undefined,
 		sessions: sessions.filter((session) => session.projectId === project.id).map((session) => ({
-			...toWorkspaceSession(session, project),
+			...toWorkspaceSession(session, project, botHomes),
 			hostId,
 		})),
 	}));
 	const standalone = sessions.filter((session) => !session.projectId).map((session) => ({
-		...toWorkspaceSession(session, { id: STANDALONE_WORKSPACE_ID, name: standaloneWorkspaceName() }),
+		...toWorkspaceSession(session, { id: STANDALONE_WORKSPACE_ID, name: standaloneWorkspaceName() }, botHomes),
 		hostId,
 	}));
 	if (standalone.length > 0) projects.push({
@@ -589,8 +619,10 @@ export function toCloudWorkspaceSession(
 			observedState: session.observedState,
 			runtimeState: session.runtimeState,
 			runtimeError: session.runtimeError,
+			...(session.pausedReason ? { pausedReason: session.pausedReason } : {}),
 			startupError: session.startupError,
 			coderWorkspaceUrl: session.coderWorkspaceUrl,
+			...(session.compute ? { compute: session.compute } : {}),
 			...(session.movedAway ? { movedAway: true as const } : {}),
 			...(session.workerEpoch ? { workerEpoch: session.workerEpoch } : {}),
 			...(session.requestedBy ? { requestedBy: session.requestedBy } : {}),
@@ -942,7 +974,10 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 					sessions: workspace.sessions.map((session) => {
 						if (!session.cloud) return session;
 						const via = sharedSessionVia(share, session.id);
-						return { ...session, cloud: { ...session.cloud, shared: true, ...(via ? { sharedVia: via } : {}) } };
+						// Leave session is for a session shared on its own; one the whole
+						// project's share reaches is left with the project.
+						const onItsOwn = !share.wholeProject && share.sessions?.[session.id] !== undefined;
+						return { ...session, cloud: { ...session.cloud, shared: true, ...(via ? { sharedVia: via } : {}), ...(onItsOwn ? { sharedOnItsOwn: true } : {}) } };
 					}),
 					shared: share,
 				};

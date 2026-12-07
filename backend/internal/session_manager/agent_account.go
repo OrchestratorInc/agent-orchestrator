@@ -2,13 +2,12 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/agy"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -33,7 +32,7 @@ func (m *Manager) StartAccountTransition(
 	policy domain.SessionInterfaceTransitionPolicy,
 ) (domain.SessionInterfaceTransition, error) {
 	if !policy.Valid() {
-		return domain.SessionInterfaceTransition{}, fmt.Errorf("transition policy %q is invalid", policy)
+		return domain.SessionInterfaceTransition{}, errors.Errorf("transition policy %q is invalid", policy)
 	}
 	if m.agentAccounts == nil {
 		return domain.SessionInterfaceTransition{}, ports.ErrAgentAccountUnknown
@@ -49,11 +48,14 @@ func (m *Manager) StartAccountTransition(
 	if !found {
 		return domain.SessionInterfaceTransition{}, ErrNotFound
 	}
+	if m.isBotSession(rec) {
+		return domain.SessionInterfaceTransition{}, errBotSession("switch account", id)
+	}
 	if rec.IsTerminated {
 		return domain.SessionInterfaceTransition{}, ErrTerminated
 	}
 	if interfaceWorkspaceUnavailable(rec) {
-		return domain.SessionInterfaceTransition{}, fmt.Errorf("%w: session %s", ErrInterfaceWorkspaceUnavailable, id)
+		return domain.SessionInterfaceTransition{}, errors.Errorf("%w: session %s", ErrInterfaceWorkspaceUnavailable, id)
 	}
 	current, err := m.agentAccounts.SessionAccountID(ctx, id, rec.Harness)
 	if err != nil {
@@ -137,10 +139,10 @@ func (m *Manager) preflightAccountTarget(
 				Metadata: map[string]string{ports.MetadataKeyAgentSessionID: transition.NativeConversationID},
 			}, transition.NativeConversationID, env)
 			if probeErr != nil {
-				return fmt.Errorf("%w: %w", ErrNativeConversationUnverified, probeErr)
+				return errors.Errorf("%w: %w", ErrNativeConversationUnverified, probeErr)
 			}
 			if !exists {
-				return fmt.Errorf("%w: the account's folder cannot see this conversation", ErrNativeConversationMissing)
+				return errors.Errorf("%w: the account's folder cannot see this conversation", ErrNativeConversationMissing)
 			}
 		}
 	}
@@ -323,7 +325,7 @@ func (m *Manager) ExitAgentsOnAccount(ctx context.Context, accountID string) err
 		// exited until its agent reports. Refuse rather than delete the folder
 		// under it: a retry after it settles stops it like any running agent.
 		if m.launchInFlight(rec.ID) {
-			fail(fmt.Errorf("session %s is starting its agent on the account", rec.ID))
+			fail(errors.Errorf("session %s is starting its agent on the account", rec.ID))
 			continue
 		}
 		if rec.Activity.State == domain.ActivityExited {

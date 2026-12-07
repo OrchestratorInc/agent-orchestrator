@@ -19,6 +19,9 @@ UPDATE app_settings SET commit_attribution = ?, updated_at = ? WHERE id = 1;
 -- name: SetSkillSharing :exec
 UPDATE app_settings SET skill_sharing = ?, updated_at = ? WHERE id = 1;
 
+-- name: SetCanvas :exec
+UPDATE app_settings SET canvas = ?, updated_at = ? WHERE id = 1;
+
 -- name: SetLimitHistory :exec
 UPDATE app_settings SET limit_history = ?, updated_at = ? WHERE id = 1;
 
@@ -42,3 +45,6 @@ WHERE id = 1;
 
 -- name: SetAccountHandoff :exec
 UPDATE app_settings SET account_handoff = ?, updated_at = ? WHERE id = 1;
+
+-- name: SetBotsExperience :exec
+UPDATE app_settings SET bots_experience = ?, updated_at = ? WHERE id = 1;

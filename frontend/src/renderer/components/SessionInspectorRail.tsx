@@ -3,10 +3,11 @@ import { useReducedMotion } from "motion/react";
 import { useAncestorFlag } from "../hooks/useElementFlag";
 import { useResizable } from "../hooks/useResizable";
 import { INSPECTOR_SEPARATOR_RESERVE_PX, INSPECTOR_SWEEP_END, INSPECTOR_SWEEP_START, inspectorMaxWidthPx } from "../lib/inspector-width";
-import { stepSpring, type SpringState } from "../lib/motion";
+import { CLASSIC_INSPECTOR_SPRING, SHELL_SPRING, stepSpring, type SpringState } from "../lib/motion";
+import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
 import { isMacPlatform } from "../lib/platform";
 import { cn } from "../lib/utils";
-import type { InspectorView } from "../stores/ui-store";
+import { useUiStore, type InspectorView } from "../stores/ui-store";
 import { RESIZE_LINE_WIDTH_PX, ResizeHandle } from "./ResizeHandle";
 
 const inspectorWidthVar = "--ao-inspector-w";
@@ -186,6 +187,15 @@ export function SessionInspectorRail({
 	// the rail slows, turns and lands, where a CSS transition would replay its
 	// reversal in a fraction of its duration and snap.
 	const springRef = useRef<{ gap: SpringState; reveal: SpringState } | null>(null);
+	// Interface v2's sidebars sweep on the quicker shell spring; the classic
+	// layout keeps its own. Read per frame, so a flip mid-sweep doesn't restart it.
+	// Written on commit, not during render, so a discarded render can't leave the
+	// ref on a mode the layout never showed.
+	const sweepSpring = useUiStore(newDesktopUiEnabled) ? SHELL_SPRING : CLASSIC_INSPECTOR_SPRING;
+	const springConfigRef = useRef<typeof SHELL_SPRING | typeof CLASSIC_INSPECTOR_SPRING>(sweepSpring);
+	useLayoutEffect(() => {
+		springConfigRef.current = sweepSpring;
+	}, [sweepSpring]);
 	const restOpenRef = useRef(isOpen);
 	useLayoutEffect(() => {
 		const gap = gapRef.current;
@@ -259,8 +269,9 @@ export function SessionInspectorRail({
 		const tick = (now: number) => {
 			const dt = last === null ? 1 / 60 : (now - last) / 1000;
 			last = now;
-			const gapLanded = stepSpring(springs.gap, target, dt);
-			const revealLanded = stepSpring(springs.reveal, target, dt);
+			const spring = springConfigRef.current;
+			const gapLanded = stepSpring(springs.gap, target, dt, spring);
+			const revealLanded = stepSpring(springs.reveal, target, dt, spring);
 			paint();
 			if (gapLanded && revealLanded) {
 				endMotion(motionState);

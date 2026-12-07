@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Root } from "hast";
 import { composeLineRuns, languageForPath, splitHastByLine } from "./diff-highlight";

@@ -19,7 +19,7 @@ import { mergeReadiness, type MergeTone } from "../../lib/prMerge";
 import { prMergeKey, trackPRMerge, usePRMerge } from "../../lib/prMergeTracker";
 import { usePressFeedback } from "../../lib/pressFeedback";
 import { refreshControlColors } from "../../lib/refreshControlColors";
-import { useReviewBackend } from "../../lib/reviewBackend";
+import { useReviewBackend, type ReviewBackend } from "../../lib/reviewBackend";
 import { ReviewActionButton } from "../../lib/review-action-button";
 import { ReviewCommentsSection, type ReviewReplyTarget } from "../../lib/ReviewCommentsSection";
 import { reviewerStatusLine, reviewNowAction, reviewNowLabels } from "../../lib/reviewCommentView";
@@ -59,6 +59,8 @@ function ReviewDetailContent() {
 	const { sessions, currentHostId, restore, refresh: refreshBoard } = useApp();
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud worker.
 	const { backend, signedOut } = useReviewBackend();
+	// A guest in a shared Cloud session reads the review and asks the owner to merge; the rest is the owner's.
+	const guest = Boolean(backend?.guest);
 	const hostMatches = hostRouteMatches(routeHostId, currentHostId);
 	const listedWorker = sessions.find((session) => session.id === sessionId);
 	// The board poll holds live workers only on a daemon that pages its archive,
@@ -103,6 +105,8 @@ function ReviewDetailContent() {
 	const [reviewNotice, setReviewNotice] = useState("");
 	const [dismissedAutoFailureId, setDismissedAutoFailureId] = useState<string>();
 	const [refreshing, setRefreshing] = useState(false);
+	// Bumped by a pull to refresh, so what the page reads beside the review is read again too.
+	const [refreshCount, setRefreshCount] = useState(0);
 	const [pageMutation, setMutation] = useState<"review" | "restore" | string>();
 	// The reviewer row keeps clear of the button and menu laid over its end,
 	// whose width follows the label and the text size.
@@ -174,9 +178,9 @@ function ReviewDetailContent() {
 	const headerItems = useMemo(() => reviewPRUrl ? (
 		<Stack.Toolbar placement="right">
 			<Stack.Toolbar.Button icon={toolbarIcon("openExternal")} accessibilityLabel={`Open pull request ${reviewPRNumber} in GitHub`} onPress={() => void openGitHub(reviewPRUrl)} />
-			<Stack.Toolbar.Button icon={toolbarIcon("more")} accessibilityLabel="More review actions" onPress={() => router.push({ pathname: "/sheets/review-actions", params: { sessionId, prUrl: reviewPRUrl, reviewer: harness ?? "", hostId: routeHostId } })} />
+			{guest ? null : <Stack.Toolbar.Button icon={toolbarIcon("more")} accessibilityLabel="More review actions" onPress={() => router.push({ pathname: "/sheets/review-actions", params: { sessionId, prUrl: reviewPRUrl, reviewer: harness ?? "", hostId: routeHostId } })} />}
 		</Stack.Toolbar>
-	) : null, [harness, reviewPRNumber, reviewPRUrl, routeHostId, router, sessionId]);
+	) : null, [guest, harness, reviewPRNumber, reviewPRUrl, routeHostId, router, sessionId]);
 	const observedPR = review ? pullRequestSummaryForURL(prs, review.prUrl) : undefined;
 	// The PR's comments, the Orchestrator's and the provider's in one list, as the desktop's Reviews tab builds them.
 	const reviewTitle = review?.title;
@@ -216,6 +220,7 @@ function ReviewDetailContent() {
 
 	const refresh = async () => {
 		if (!connection()) return;
+		setRefreshCount((count) => count + 1);
 		setRefreshing(true);
 		await load();
 		setRefreshing(false);
@@ -380,7 +385,7 @@ function ReviewDetailContent() {
 
 			{worker ? <>
 				<ListSectionHeader label="Worker" />
-				<WorkerRow worker={worker} restoring={mutation === "restoreWorker"} disabled={Boolean(mutation)} onOpen={openWorker} onRestore={() => void restoreWorker()} />
+				<WorkerRow worker={worker} restorable={!guest} restoring={mutation === "restoreWorker"} disabled={Boolean(mutation)} onOpen={openWorker} onRestore={() => void restoreWorker()} />
 				{workerError ? <Text accessibilityRole="alert" style={[styles.note, styles.noteError]}>{workerError}</Text> : null}
 			</> : null}
 
@@ -409,7 +414,7 @@ function ReviewDetailContent() {
 			</Pressable>
 				<View style={styles.overlaySlot} pointerEvents="box-none">
 				<View style={styles.trailing} onLayout={(event) => setTrailingWidth(event.nativeEvent.layout.width)}>
-					{primaryAction !== "none" && !closedPR
+					{primaryAction !== "none" && !closedPR && !guest
 						? <ReviewActionButton label={reviewNowLabels[primaryAction]} icon={primaryAction === "stop" ? symbols.close : PLAY} tone={primaryAction === "stop" ? "destructive" : "filled"} busy={mutation === "review"} disabled={Boolean(mutation)} onPress={() => void runPrimaryAction()} />
 						: null}
 					<ItemActionsMenu accessibilityLabel="Reviewer session actions" actions={reviewerActions} loading={mutation === "kill" || mutation === "restore"} disabled={Boolean(mutation)} />
@@ -438,12 +443,16 @@ function ReviewDetailContent() {
 				onChanged={reload}
 				onReply={setReplyTarget}
 				onViewInFile={cloudHost ? undefined : viewInFile}
+				readOnly={guest}
 			/> : null}
 		</ScrollView>
 		{/* The reply dock takes the bottom while it is open; otherwise the merge bar,
 		    docked within thumb reach like a checkout's slide-to-pay. It stays after
 		    the merge as a purple "Merged" bar rather than vanishing. */}
 		{replyTarget ? <ReviewReplyDock key={replyTarget.comment.key} target={replyTarget} bottomInset={insets.bottom} connected={Boolean(backend)} onSend={(body) => reply(replyTarget, body)} onClose={() => setReplyTarget(undefined)} />
+		: guest && pr && pr.state !== "merged" ? merge?.canMerge && backend?.requestMerge ? <View style={[styles.mergeFooter, styles.requestFooter, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
+			<RequestMerge backend={backend} sessionId={sessionId} pr={pr} refreshKey={refreshCount} />
+		</View> : null
 		: pr && (merge?.canMerge || merging || pr.state === "merged") ? <View style={[styles.mergeFooter, { paddingBottom: Math.max(insets.bottom, space.md) }]}>
 			<SwipeToMerge label={`Swipe to merge PR #${pr.number}`} busyLabel="Merging…" merged={pr.state === "merged"} mergedLabel={`Merged PR #${pr.number}`} busy={merging} disabled={Boolean(pageMutation)} onMerge={runMerge} onAccessibilityActivate={confirmMerge} />
 		</View> : null}
@@ -455,7 +464,7 @@ function ReviewDetailContent() {
  * The worker that owns this pull request, so the PR page leads back to its chat
  * the way the chat leads to the PR page. Built like the reviewer row below it.
  */
-function WorkerRow({ worker, restoring, disabled, onOpen, onRestore }: { worker: DashboardSession; restoring: boolean; disabled: boolean; onOpen: () => void; onRestore: () => void }) {
+function WorkerRow({ worker, restorable, restoring, disabled, onOpen, onRestore }: { worker: DashboardSession; restorable: boolean; restoring: boolean; disabled: boolean; onOpen: () => void; onRestore: () => void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const rowFeedback = usePressFeedback("row");
@@ -463,7 +472,7 @@ function WorkerRow({ worker, restoring, disabled, onOpen, onRestore }: { worker:
 	const [trailingWidth, setTrailingWidth] = useState<number>();
 	const title = sessionTitle(worker);
 	// A worker whose spawn failed before it had a workspace cannot be restored: it only opens.
-	const terminated = canRestore(worker);
+	const terminated = restorable && canRestore(worker);
 	const visual = statusVisual(t, worker.status);
 	// The daemon's phrase ("Fixing CI failures") when it says more than the status.
 	const phrase = worker.displayStatus?.trim();
@@ -492,6 +501,46 @@ function WorkerRow({ worker, restoring, disabled, onOpen, onRestore }: { worker:
 			</View>
 		</View>
 	</View>;
+}
+
+/** How often a guest's "Merge requested" is read again while the page is open, as the desktop does. */
+const MERGE_REQUESTS_REFRESH_MS = 60_000;
+
+/**
+ * A guest's merge button: the owner merges, so the guest asks them to, as the
+ * desktop's Request merge. It reads "Merge requested" while the owner hasn't
+ * decided, from the project's requests.
+ */
+function RequestMerge({ backend, sessionId, pr, refreshKey }: { backend: ReviewBackend; sessionId: string; pr: { number: number; url: string }; refreshKey: number }) {
+	const styles = useThemedStyles(makeStyles);
+	const [requested, setRequested] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const [failure, setFailure] = useState("");
+	useEffect(() => {
+		let current = true;
+		const read = () => void backend.mergeRequested?.(sessionId, pr.url).then((pending) => { if (current) setRequested(pending); }, () => undefined);
+		read();
+		const timer = setInterval(read, MERGE_REQUESTS_REFRESH_MS);
+		return () => { current = false; clearInterval(timer); };
+	}, [backend, pr.url, refreshKey, sessionId]);
+	const ask = async () => {
+		if (!backend.requestMerge || busy || requested) return;
+		setBusy(true);
+		setFailure("");
+		try {
+			await backend.requestMerge(sessionId, pr);
+			haptics.success();
+			setRequested(true);
+		} catch (cause) {
+			setFailure(userFacingError(cause, `Could not ask to merge PR #${pr.number}.`));
+		} finally {
+			setBusy(false);
+		}
+	};
+	return <>
+		<ReviewActionButton label={requested ? "Merge requested" : "Request merge"} accessibilityLabel={`Ask the owner to merge #${pr.number}`} icon={symbols.send} tone="filled" busy={busy} disabled={requested} onPress={() => void ask()} />
+		{failure ? <Text accessibilityRole="alert" style={[styles.note, styles.noteError]}>{failure}</Text> : null}
+	</>;
 }
 
 // The review row's run glyph, in each platform's set.
@@ -533,6 +582,7 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	center: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: t.bgBase },
 	// A worker row's metrics: eyebrow, title, status line, divider underneath.
 	row: { minHeight: 76, flexDirection: "row", alignItems: "center", gap: space.md, paddingHorizontal: space.lg, paddingVertical: space.sm, borderBottomWidth: rowDividerWidth, borderBottomColor: t.borderSubtle, backgroundColor: t.bgBase },
+	requestFooter: { alignItems: "center", gap: space.sm },
 	mergeFooter: { paddingHorizontal: space.lg, paddingTop: space.md, backgroundColor: t.bgBase, borderTopWidth: rowDividerWidth, borderTopColor: t.borderDefault },
 	overlaySlot: { position: "absolute", right: OVERLAY_INSET, top: 0, bottom: 0, justifyContent: "center" },
 	main: { flex: 1, minWidth: 0, gap: space.hair },

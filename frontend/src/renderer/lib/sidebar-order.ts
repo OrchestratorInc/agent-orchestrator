@@ -1,3 +1,4 @@
+import { isBotSession } from "./bots";
 import {
 	attentionZone,
 	isOrchestratorSession,
@@ -110,12 +111,15 @@ export type SidebarOrderInput = {
 	sessionOrders?: Readonly<Record<string, readonly string[]>>;
 };
 
-/** Sessions the sidebar lists for one project: workers only, terminated ones dropped. */
+/**
+ * Sessions the sidebar lists for one project: workers only, terminated ones
+ * and bot sessions dropped (the Bots section lists those).
+ */
 function listedSessions(
 	workspace: WorkspaceSummary,
 	sessionOrders: SidebarOrderInput["sessionOrders"],
 ): WorkspaceSession[] {
-	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true);
+	const visible = sortedWorkerSessions(workspace.sessions).filter((session) => session.isTerminated !== true && !isBotSession(session));
 	// The published order is what the group shows now, so splitting it by each
 	// session's current pin reproduces that list exactly.
 	return orderGroupSessions(visible, splitGroupOrder(sessionOrders?.[sessionUiKey(workspace.id, workspace.hostId)] ?? [], visible));

@@ -33,6 +33,7 @@ vi.mock("./files/reviewPersistence", () => ({ flushReviewPersistence: () => revi
 
 import { boardKey } from "./boardSnapshot";
 import { addReviewComment, reviewComments, reviewKey } from "./files/reviewStore";
+import { cloudBoardKey } from "./cloud/cloudBoard";
 import { forgetAccountState, forgetMachineState } from "./forgetLocalState";
 import { LAST_ROUTE_KEY } from "./lastRoute";
 import { SPAWN_DRAFT_KEY } from "./spawnDraft";
@@ -60,9 +61,12 @@ describe("forgetting what the app kept across being closed", () => {
 	it("leaves nothing of a signed-out account's for the next one", async () => {
 		store.items.set(SPAWN_DRAFT_KEY, draft({ hostId: "orchestrator-cloud", accountId: "user-1" }));
 		store.items.set(LAST_ROUTE_KEY, JSON.stringify({ href: "/session/c1?hostId=orchestrator-cloud", leftAt: 1 }));
+		store.items.set(cloudBoardKey("user-1"), "{}");
+		store.items.set(cloudBoardKey("user-2"), "{}");
 		addReviewComment(reviewKey("orchestrator-cloud", "c1"), { label: "x", feedback: "cloud", target });
 		await forgetAccountState("user-1");
-		expect(store.items.size).toBe(0);
+		expect([...store.items.keys()]).toEqual([cloudBoardKey("user-2")]);
+		store.items.clear();
 		expect(reviewComments(reviewKey("orchestrator-cloud", "c1"))).toEqual([]);
 	});
 

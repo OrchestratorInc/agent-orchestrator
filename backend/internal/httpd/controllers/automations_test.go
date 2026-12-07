@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	automationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
 )
 
@@ -22,6 +23,9 @@ type fakeAutomationService struct {
 	deleted domain.AutomationID
 	called  automationsvc.CallInput
 	result  automationsvc.CallResult
+	ranNow  domain.AutomationID
+	run     domain.AutomationRun
+	runErr  error
 }
 
 func (f *fakeAutomationService) Create(_ context.Context, input automationsvc.CreateInput) (domain.Automation, error) {
@@ -44,6 +48,11 @@ func (f *fakeAutomationService) Delete(_ context.Context, id domain.AutomationID
 }
 func (f *fakeAutomationService) Runs(_ context.Context, filter domain.AutomationRunFilter) (domain.AutomationRunPage, error) {
 	return domain.AutomationRunPage{}, nil
+}
+
+func (f *fakeAutomationService) RunNow(_ context.Context, id domain.AutomationID) (domain.AutomationRun, error) {
+	f.ranNow = id
+	return f.run, f.runErr
 }
 
 func (f *fakeAutomationService) Call(_ context.Context, key string, in automationsvc.CallInput) (automationsvc.CallResult, error) {
@@ -169,5 +178,44 @@ func TestAutomationUpdatePurposeAndRejectOriginChange(t *testing.T) {
 	}
 	if service.updated.UseCase == nil || *service.updated.UseCase != "other" {
 		t.Fatalf("update input=%+v", service.updated)
+	}
+}
+
+func TestRunNowRoute(t *testing.T) {
+	at := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	service := &fakeAutomationService{run: domain.AutomationRun{ID: "automation-run-1", AutomationID: "automation-1", ScheduledFor: at, Status: domain.AutomationRunPending, Manual: true, CreatedAt: at, UpdatedAt: at}}
+	router := automationTestRouter(service)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/automations/automation-1/run", nil))
+	if rec.Code != http.StatusAccepted || service.ranNow != "automation-1" {
+		t.Fatalf("status=%d ran=%q body=%s", rec.Code, service.ranNow, rec.Body.String())
+	}
+	var body AutomationRunEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Run.ID != "automation-run-1" || body.Run.AutomationID != "automation-1" || body.Run.Status != "pending" || !body.Run.Manual {
+		t.Fatalf("run = %+v", body.Run)
+	}
+
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{apierr.Conflict("AUTOMATION_RUN_IN_PROGRESS", "This automation already has a run in progress (automation-run-0)", map[string]any{"runId": "automation-run-0"}), http.StatusConflict, "AUTOMATION_RUN_IN_PROGRESS"},
+		{apierr.Invalid("AUTOMATION_RUN_NOW_UNSUPPORTED", "called", nil), http.StatusBadRequest, "AUTOMATION_RUN_NOW_UNSUPPORTED"},
+		{apierr.NotFound("AUTOMATION_NOT_FOUND", "Unknown automation"), http.StatusNotFound, "AUTOMATION_NOT_FOUND"},
+		{apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project"), http.StatusNotFound, "PROJECT_NOT_FOUND"},
+	} {
+		service.runErr = tc.err
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/automations/automation-1/run", nil))
+		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.code) {
+			t.Fatalf("status=%d body=%s, want %d %s", rec.Code, rec.Body.String(), tc.status, tc.code)
+		}
+		if tc.code == "AUTOMATION_RUN_IN_PROGRESS" && !strings.Contains(rec.Body.String(), "automation-run-0") {
+			t.Fatalf("conflict body %s does not name the active run", rec.Body.String())
+		}
 	}
 }

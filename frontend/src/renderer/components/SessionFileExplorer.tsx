@@ -295,7 +295,7 @@ function SessionFileExplorerContent({
 	const allFilesTabLabel = !showChanges && splitView ? (treeOpen ? t("files.hideFileTree") : t("files.showFileTree")) : t("files.allFiles");
 
 	const filterField = (
-		<label className={cn("relative min-w-0", filesTopbarHost ? "block w-full" : "w-64 shrink")}>
+		<label className={cn("relative min-w-0", filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
 			<Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" />
 			<Input
 				aria-label={t("files.explorer.filter")}

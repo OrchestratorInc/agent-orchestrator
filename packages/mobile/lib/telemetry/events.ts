@@ -11,6 +11,7 @@
 // place.
 
 import { LAUNCH_EVENT } from "./launchTiming";
+import { NOTIFICATION_TYPES } from "./notificationOpened";
 import { SURFACES } from "./surfaces";
 import { ERROR_KINDS, ERROR_PRESENTATIONS, SESSION_OPEN_SOURCES, UI_EVENTS } from "./uiUsage";
 import { perfPropertyNames } from "./uiPerformance";
@@ -68,14 +69,18 @@ export type MobileEventName = (typeof MOBILE_EVENTS)[keyof typeof MOBILE_EVENTS]
  *
  * A key absent here is dropped. A key present with a `oneOf` is dropped unless
  * the value is in that set. A key present with `kind: "count"` keeps a finite
- * non-negative integer; `kind: "flag"` keeps a boolean. No `kind: "string"`
+ * non-negative integer; `kind: "flag"` keeps a boolean; `hash` keeps only a
+ * 64-character lowercase hex digest. No `kind: "string"`
  * exists on purpose: there is no free-text field in the mobile vocabulary, so a
  * title or path can never ride along.
  */
 export type PropRule =
 	| { readonly oneOf: readonly string[] }
 	| { readonly kind: "count" }
-	| { readonly flag: true };
+	| { readonly flag: true }
+	// A lowercase hex SHA-256 (64 characters): an ID that has already been
+	// hashed on the device, never free text.
+	| { readonly hash: true };
 
 const COUNT = { kind: "count" } as const;
 
@@ -122,6 +127,11 @@ export const MOBILE_ALLOWLIST: Record<string, Readonly<Record<string, PropRule>>
 		// an Orchestrator Cloud notification, opened on its Cloud page.
 		target: { oneOf: ["session", "review", "prs", "preview", "cloud"] },
 		cold_start: { flag: true },
+		// Join ao.notifications.sent (channel mobile_push) on the hashed ID.
+		type: { oneOf: NOTIFICATION_TYPES },
+		channel: { oneOf: ["mobile_push"] },
+		notification_id_hash: { hash: true },
+		ms_since_sent: COUNT,
 	},
 	[MOBILE_EVENTS.featureUsed]: {
 		feature: {

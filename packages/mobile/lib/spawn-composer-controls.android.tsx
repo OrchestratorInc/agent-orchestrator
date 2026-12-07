@@ -66,6 +66,7 @@ export function SpawnComposerControls({
 	onChoosePhoto,
 	onChooseFile,
 	onPasteImages,
+	attachDisabled,
 	voice,
 	prompt,
 	onChangePrompt,
@@ -149,6 +150,7 @@ export function SpawnComposerControls({
 					onChoosePhoto={onChoosePhoto}
 					onChooseFile={onChooseFile}
 					onPasteImages={onPasteImages}
+					attachDisabled={attachDisabled}
 					voice={voice}
 					onSpawn={onSpawn}
 					busy={busy}

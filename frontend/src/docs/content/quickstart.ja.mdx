@@ -1,10 +1,14 @@
 ---
 title: クイックスタート
 description: プロジェクトを追加し、ワーカーを 1 つ起動して、タスクからプルリクエストまでを追いかけます。
-translatedFrom: d26c004e3c54
+translatedFrom: 3c3d3a6282e6
 ---
 
 このガイドでは、デスクトップアプリで最初のタスクを進める流れを説明します。リポジトリを追加し、ワーカーを起動し、その作業を追いかけ、結果をレビューします。
+
+<Callout type="info" title="ターミナルやコーディングエージェントから">
+	リポジトリで `ao setup --json` を実行すると、デーモンの起動、エージェントと GitHub の確認、プロジェクトの登録を 1 つのコマンドで行えます。続けて `ao task start "<brief>" --wait` でタスクを渡して開始を確認し、`ao task status <task-id>` で進み具合を追います。[コーディングエージェントから Orchestrator を使う](/agent-setup)を参照してください。
+</Callout>
 
 <Callout type="info" title="始める前に">
 	Orchestrator をインストールし、GitHub のプロジェクトを使う場合は `gh` でサインインしておきます。外部のコーディングエージェントを選ぶ場合は、それをインストールし、**Settings → Agents**（**Install** と **Login**）またはエージェント自身のログインコマンドでサインインしてください。Orchestrator では、これらのツールをハーネスと呼びます。Unreal Agent は、macOS と Linux の Chat 用に組み込まれています。[インストール](/installation)を参照してください。

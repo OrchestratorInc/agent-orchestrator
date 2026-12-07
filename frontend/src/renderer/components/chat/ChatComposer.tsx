@@ -1,4 +1,5 @@
 import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
+import { CloudErrorDetails } from "../CloudErrorDetails";
 import type { SendInput } from "../../lib/ui-usage-registry";
 import { surfaceOf } from "../../lib/ui-surfaces";
 import { excerptSizeError, fitExcerptContext, LOCAL_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
@@ -48,7 +49,9 @@ import {
 	useState,
 	useSyncExternalStore,
 	isValidElement,
+	lazy,
 	memo,
+	Suspense,
 	type ClipboardEvent,
 	type DragEvent,
 	type FormEvent,
@@ -64,6 +67,8 @@ import { useDictation } from "./useDictation";
 import { DictationMeter } from "./DictationMeter";
 import { OptionMenu, OptionMenuContent, OptionMenuLabel, OptionMenuTrigger } from "../ui/option-menu";
 import { ComposerMenuRow } from "./TurnSettingsBar";
+import { ArtifactMenuEntry, type ArtifactFileReader } from "./ComposerArtifactEntry";
+import type { ArtifactRow } from "../../lib/artifacts";
 import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { formatCapturedFileReferences, type ChatFileReference } from "../../../shared/chat-file-reference";
@@ -73,8 +78,6 @@ import { UnsentMessageStrip } from "./UnsentMessageStrip";
 import { cn } from "../../lib/utils";
 import { useUiStore } from "../../stores/ui-store";
 import { apiErrorCode, apiErrorMessage, getApiBaseUrl } from "../../lib/api-client";
-import { errorIdOf } from "../../../../../packages/shared/telemetry/error-id";
-import { ErrorIdNote } from "../ErrorIdNote";
 import { AGENT_SWITCH_FAILED, SEND_REJECTION_CODES, sendRejectionCode, type ComposerErrorCode } from "../../lib/composer-send-failure";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import {
@@ -124,6 +127,7 @@ import {
 	parkChatComposerDelivery,
 	prepareChatComposerDelivery,
 	readChatSessionDraft,
+	chatDraftCanvasCommentIds,
 	restoreUnsentChatComposerDelivery,
 	reviveUnsentChatComposerDelivery,
 	subscribeChatDraftRuntime,
@@ -139,7 +143,9 @@ import {
 	type DraftClearResult,
 } from "../../lib/chat-drafts";
 import { attachmentPreviewKind, attachmentURL, IMAGE_ATTACHMENT_PATH, isInlineImagePath, proseBesideImages, removeInlineImagePath, withAttachmentReferences } from "./messageAttachments";
-import { ComposerAttachmentTile, ComposerPendingTile } from "./ComposerAttachmentTile";
+import { CanvasCommentTile, ComposerAttachmentTile, ComposerPendingTile } from "./ComposerAttachmentTile";
+import { canvasCommentTile, formatCanvasCommentsWithMessage } from "../../lib/canvas-comments";
+import { confirmCanvasCommentsSent, holdCanvasComments as holdComments, resolveCanvasComments, sessionCanvasQueryKey, storeCanvas, useComposerCanvas, useHeldCanvasComments, type SessionCanvas } from "../../hooks/useSessionCanvas";
 import { AttachmentStrip } from "./StagedAttachmentItems";
 import { rememberAttachmentName } from "../../lib/chat-attachment-names";
 import { noteComposerDropTargetFocus, registerComposerDropTarget, type ComposerDropTarget } from "../../lib/composer-drop-targets";
@@ -165,6 +171,12 @@ const SEND_CONCEAL_MS = 3000;
 const MAX_NATIVE_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_NATIVE_IMAGES_BYTES = 25 * 1024 * 1024;
 const PASTED_TEXT_ATTACHMENT_CHARS = 5000;
+
+// The artifact list and Browse all load on demand (the + menu starts loading
+// them as it opens), so a chat that never picks an artifact never loads them.
+const loadArtifactPicker = () => import("./ComposerArtifactPicker");
+const ArtifactMenuPanel = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ArtifactMenuPanel })));
+const ArtifactBrowseDialog = lazy(() => loadArtifactPicker().then((module) => ({ default: module.ArtifactBrowseDialog })));
 
 function isPlainPasteShortcut(event: KeyboardEvent<HTMLDivElement>): boolean {
 	const key = event.key.toLowerCase();
@@ -198,9 +210,9 @@ function ComposerBand({ band }: { band?: ReactNode }) {
 	return (
 		<AnimatePresence initial={false}>
 			{band ? (
-				<div key="band" className="overflow-hidden">
+				<div key="band" className="pointer-events-none overflow-hidden">
 					<motion.div
-						className="chat-composer-band-tray"
+						className="chat-composer-band-tray pointer-events-auto"
 						initial={{ y: "100%" }}
 						// --duration-normal (150ms), DESIGN.md's small panel movement.
 						animate={{ y: 0, transition: { duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT } }}
@@ -232,6 +244,9 @@ type HeldSubmit = {
  * message it just queued.
  */
 const STEER_NEXT_AFTER_SEND_MS = 1000;
+
+/** The idle composer teaches its two shortcuts: `/` opens skills, `@` adds context. */
+const DEFAULT_CHAT_PLACEHOLDER = "Ask anything, / for skills, @ for context";
 
 /** How long a discarded unsent message can be brought back. */
 const UNSENT_UNDO_MS = 5000;
@@ -322,6 +337,8 @@ export const ChatComposer = memo(function ChatComposer({
 	attachmentsRefusal,
 	settings,
 	addMenuItems,
+	artifactPicker,
+	artifactProjectId,
 	approval,
 	elicitation,
 	skills = [],
@@ -355,6 +372,7 @@ export const ChatComposer = memo(function ChatComposer({
 	savingQueuedEditPending,
 	queuedEditRecovery,
 	commandError,
+	commandErrorDetail,
 	notice,
 	trayBand,
 	contextChip,
@@ -410,6 +428,14 @@ export const ChatComposer = memo(function ChatComposer({
 	settings?: ReactNode;
 	/** Mode rows for the add menu. With them the plus button opens a menu instead of the file picker. */
 	addMenuItems?: ReactNode;
+	/**
+	 * Offers the person's artifacts in the add menu (an Artifacts submenu and
+	 * Browse all), so the plus button opens a menu even without mode rows. A
+	 * picked artifact is read and attached like a file from disk.
+	 */
+	artifactPicker?: boolean;
+	/** The project the artifact picker ranks first and offers as This project; undefined for a Scratchpad session. */
+	artifactProjectId?: string;
 	/** A provider decision that temporarily replaces ordinary message entry. */
 	approval?: ReactNode;
 	/** A provider question, docked above the composer until it is answered. */
@@ -539,6 +565,8 @@ export const ChatComposer = memo(function ChatComposer({
 	queuedEditRecovery?: boolean;
 	/** A failed send, approval, interrupt, or settings mutation. */
 	commandError?: string;
+	/** The raw failure behind commandError, shown folded under it. */
+	commandErrorDetail?: string;
 	/** A notice attached to the form, below queued messages and input requests. */
 	notice?: ReactNode;
 	/** A band hung on top of the chat box (a refused login's); the box itself is not moved or recolored. */
@@ -596,6 +624,32 @@ export const ChatComposer = memo(function ChatComposer({
 		[draftSessionId, draftSessionIncarnation],
 	);
 	const draftScopeKey = draftScope ? chatDraftScopeKey(draftScope) : undefined;
+	// Comments pinned on the design canvas wait here as tiles until a message
+	// takes them to the agent. Only a local session's own composer offers them.
+	const canvasSessionId = assetSessionId ?? draftSessionId;
+	const { query: canvasQuery, client: queryClient } = useComposerCanvas(canvasSessionId, !remoteHost && !queuedDraftScope && !editingQueuedTurnId);
+	const heldCanvasIds = useHeldCanvasComments(canvasSessionId);
+	const pendingCanvasComments = useMemo(() => {
+		const unsent = (canvasQuery.data?.comments ?? []).filter((comment) => !comment.sent && !heldCanvasIds.has(comment.id));
+		if (unsent.length === 0 || !draftScope) return unsent;
+		// A saved message (in the composer or parked unsent) still carries these.
+		const saved = new Set(chatDraftCanvasCommentIds(draftScope));
+		return saved.size > 0 ? unsent.filter((comment) => !saved.has(comment.id)) : unsent;
+	}, [canvasQuery.data, draftScope, heldCanvasIds]);
+	const canvasFrames = canvasQuery.data?.frames ?? [];
+	const setCanvas = useCallback((update: (canvas: SessionCanvas) => SessionCanvas) => {
+		if (!canvasSessionId) return;
+		queryClient.setQueryData<SessionCanvas>(sessionCanvasQueryKey(canvasSessionId), (current) => (current ? update(current) : current));
+	}, [canvasSessionId, queryClient]);
+	// Canvas comments a message carries are held (useHeldCanvasComments) until
+	// the daemon accepts it: their tiles are hidden meanwhile, recorded as sent
+	// only on acceptance, and shown again when the message is refused or never goes.
+	const holdCanvasComments = useCallback((ids: readonly string[], held: boolean) => {
+		if (canvasSessionId) holdComments(canvasSessionId, ids, held);
+	}, [canvasSessionId]);
+	const confirmCanvasComments = useCallback((ids: readonly string[]) => {
+		if (canvasSessionId) confirmCanvasCommentsSent(queryClient, canvasSessionId, ids);
+	}, [canvasSessionId, queryClient]);
 	const attachmentScopeKey = queuedDraftScope
 		? chatQueuedAttachmentScopeKey(queuedDraftScope, draftSeed?.id ?? "undefined")
 		: draftScopeKey;
@@ -621,8 +675,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const enterSends = chatSendKeyMode === "enter";
 	const [dragging, setDragging] = useState(false);
 	// The code says why, for telemetry; the message is what the composer shows.
-	// errorId is the daemon's error ID for a refused start, shown under the message.
-	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode; errorId?: string } | null>(null);
+	const [sendError, setSendError] = useState<{ message: string; code: ComposerErrorCode } | null>(null);
 	const [steerOutcomeNotice, setSteerOutcomeNotice] = useState<string | null>(null);
 	const [deliveryRecoveryNotice, setDeliveryRecoveryNotice] = useState<string | null>(null);
 	const [deliveryUncertain, setDeliveryUncertain] = useState(
@@ -683,6 +736,28 @@ export const ChatComposer = memo(function ChatComposer({
 	const filePicker = useRef<HTMLInputElement>(null);
 	const addMenuTrigger = useRef<HTMLButtonElement>(null);
 	const [addMenuBox, setAddMenuBox] = useState<{ lift: number; shift: number; width: number }>();
+	const [addMenuOpen, setAddMenuOpen] = useState(false);
+	// The + menu shows its own rows, or the artifact list in their place.
+	const [addMenuView, setAddMenuView] = useState<"root" | "artifacts">("root");
+	const [artifactBrowseOpen, setArtifactBrowseOpen] = useState(false);
+	// Artifacts being read before they attach, and why the last one could not be.
+	const [artifactReads, setArtifactReads] = useState(0);
+	const [artifactReadError, setArtifactReadError] = useState<string | null>(null);
+	const artifactSessionId = assetSessionId ?? draftSessionId;
+	// Reads of picked artifacts a send waits for, and the draft they were picked for.
+	const pendingArtifactReads = useRef(new Set<Promise<void>>());
+	const artifactOwnerKey = useRef("");
+	artifactOwnerKey.current = `${artifactSessionId ?? ""}\n${editingQueuedTurnId ?? ""}`;
+	// The composer's current attachFiles (a hoisted declaration below), so a read that lands later uses it.
+	const attachFilesRef = useRef(attachFiles);
+	attachFilesRef.current = attachFiles;
+	const composerMounted = useRef(true);
+	useEffect(() => {
+		composerMounted.current = true;
+		return () => {
+			composerMounted.current = false;
+		};
+	}, []);
 	const submitInFlight = useRef<Promise<void> | null>(null);
 	/**
 	 * Messages sent in quick succession go out one after another, in order.
@@ -1081,7 +1156,7 @@ export const ChatComposer = memo(function ChatComposer({
 	const composerImages: ComposerImage[] = stripAttachments.flatMap(({ file, path, preview }) =>
 		path && IMAGE_ATTACHMENT_PATH.test(path) ? [{ path, name: file.name, src: preview }] : []);
 	const controlsDisabled = Boolean(disabled || submitting);
-	const hasDraft = hasText || staged || contextReferences.length > 0;
+	const hasDraft = hasText || staged || contextReferences.length > 0 || pendingCanvasComments.length > 0;
 	useEffect(() => {
 		onDraftEmptyChange?.(!hasDraft);
 	}, [hasDraft, onDraftEmptyChange]);
@@ -1263,6 +1338,8 @@ export const ChatComposer = memo(function ChatComposer({
 			// address bar, a terminal) before this fires; taking focus would send the
 			// user's typing into the composer instead.
 			if (isTextEntryFocused()) return;
+			// A keyboard user returning to an open error disclosure keeps their place in it.
+			if (document.activeElement?.closest("details")) return;
 			autoFocusEditor();
 		};
 		const onVisibilityChange = () => {
@@ -2036,6 +2113,7 @@ export const ChatComposer = memo(function ChatComposer({
 		const sendMentions = recoveringDelivery ? recoveringDelivery.mentions : draftMentions.length > 0 ? draftMentions : undefined;
 		setSendError(null);
 		setSteerOutcomeNotice(null);
+		setArtifactReadError(null);
 
 		if (!recoveringDelivery && !savingQueuedEdit && body === "/compact" && onCompact) {
 			if (fileReferences.length) { setSendError({ message: "chat.draft.fileReferencesCompactUnsupported", code: "FILE_REFERENCES_UNSUPPORTED" }); return; }
@@ -2073,6 +2151,8 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 
 		const textPastes = [...pendingTextPastes.current];
+		// Artifacts still being read attach first, then settle with the other files.
+		await Promise.all([...pendingArtifactReads.current]);
 		await fileAttachments.toSettledPayload();
 		// A replacement hook can still have staging work owned by the old surface.
 		if (fileAttachments.hasPendingReads()) return;
@@ -2097,6 +2177,17 @@ export const ChatComposer = memo(function ChatComposer({
 			const tokens = editor.current?.getTokens() ?? [];
 			if (tokens.length > 0) {
 				recordSentComposerTokens(boundarySessionId ? sessionTokenScope(boundarySessionId) : messageTokenScope(body), tokens);
+			}
+		}
+		// Canvas comments waiting as tiles go as an artifact comment batch with
+		// what was typed after it, as many as fit; the rest wait for the next
+		// message. A retry already carries the ones it was first sent with.
+		let sentCanvasIds: string[] = [];
+		if (!recoveringDelivery && !savingQueuedEdit && pendingCanvasComments.length > 0) {
+			const carried = formatCanvasCommentsWithMessage(pendingCanvasComments, canvasFrames, body, LOCAL_CHAT_MESSAGE_BYTES);
+			if (carried) {
+				body = carried.message;
+				sentCanvasIds = carried.ids;
 			}
 		}
 		const hasAttachments = settledAttachments.length > 0 || visibleRetainedAttachments.length > 0;
@@ -2217,6 +2308,7 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 		if (!draftScope || savingQueuedEdit) {
 			setSubmitting(true);
+			holdCanvasComments(sentCanvasIds, true);
 			// A plain-text send has a local timeline echo — clear the editor immediately
 			// so the user sees one acknowledgement rather than their draft stranded until
 			// the daemon round-trip completes. Attachments retain the retry path.
@@ -2230,6 +2322,7 @@ export const ChatComposer = memo(function ChatComposer({
 						? await onSteer(message, nativePayloads)
 						: await onSteer(message);
 					if (outcome?.status === "not-accepted") {
+						holdCanvasComments(sentCanvasIds, false);
 						setSteerOutcomeNotice(outcome.reason);
 						return;
 					}
@@ -2249,9 +2342,11 @@ export const ChatComposer = memo(function ChatComposer({
 					await onSend(message);
 				}
 				submitAccepted.current = true;
+				confirmCanvasComments(sentCanvasIds);
 				if (!clearForLocalEcho) clearEditorView();
 				fileAttachments.clear();
 			} catch (error) {
+				holdCanvasComments(sentCanvasIds, false);
 				if (clearForLocalEcho && !textRef.current) {
 					textRef.current = currentText;
 					hasTextRef.current = currentText.trim().length > 0;
@@ -2320,6 +2415,7 @@ export const ChatComposer = memo(function ChatComposer({
 			excerpts: capturedReferences,
 			fileReferences: capturedFiles,
 			mentions: sendMentions,
+			canvasCommentIds: sentCanvasIds,
 			requestText,
 			clientMessageId: recoveringDelivery?.clientMessageId ?? crypto.randomUUID(),
 		});
@@ -2330,6 +2426,14 @@ export const ChatComposer = memo(function ChatComposer({
 			return;
 		}
 		const delivery = prepared.mutation;
+		// The saved delivery carries its comments' text and ids: a retry, even
+		// from a remounted composer, sends them with it and marks them sent.
+		const carriedCanvasIds = delivery.canvasCommentIds ?? [];
+		holdCanvasComments(carriedCanvasIds, true);
+		const settleCanvasComments = (accepted: boolean) => {
+			if (accepted) confirmCanvasComments(carriedCanvasIds);
+			else holdCanvasComments(carriedCanvasIds, false);
+		};
 		if (!prepared.recovered && delivery.draft) clearEditorView();
 		synchronouslyClearedDeliveryRevision.current = undefined;
 		setDeliveryUncertain(false);
@@ -2345,6 +2449,7 @@ export const ChatComposer = memo(function ChatComposer({
 				: null,
 		);
 		if (delivery.state === "accepted") {
+			settleCanvasComments(true);
 			acceptAndClearDurableDelivery(delivery);
 			submitAccepted.current = true;
 			return;
@@ -2365,6 +2470,7 @@ export const ChatComposer = memo(function ChatComposer({
 					? await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered, sentMentions)
 					: await onSteer(delivery.requestText, steerAttachments, delivery.clientMessageId, prepared.recovered);
 				if (outcome?.status === "not-accepted") {
+					settleCanvasComments(false);
 					const cleared = clearRejectedChatComposerDelivery(
 						draftScope,
 						delivery.clientMessageId,
@@ -2403,6 +2509,7 @@ export const ChatComposer = memo(function ChatComposer({
     }
 			}
 			acceptAndClearDurableDelivery(delivery, mutationToken);
+			settleCanvasComments(true);
 			mutationFinished = true;
 			submitAccepted.current = true;
 		} catch (error) {
@@ -2424,6 +2531,7 @@ export const ChatComposer = memo(function ChatComposer({
 				if (draftScopeKey) writeDraftMentions(draftScopeKey, delivery.mentions ?? []);
 			}
 			if (refused) {
+				settleCanvasComments(false);
 				const cleared = unsavedText.current
 					? { ok: false, draft: readChatSessionDraft(draftScope) }
 					: clearRejectedChatComposerDelivery(draftScope, delivery.clientMessageId, delivery.revision);
@@ -2444,8 +2552,6 @@ export const ChatComposer = memo(function ChatComposer({
 				setSendError(code === AGENT_SWITCH_FAILED ? null : {
 					message: code === "CHAT_OPEN_ELSEWHERE" ? "chat.draft.openElsewhere" : apiErrorMessage(error),
 					code: sendRejectionCode(code),
-					// A refused start from the new chat page carries the daemon's error ID.
-					errorId: code === "TASK_CREATE_FAILED" ? errorIdOf(error) : undefined,
 				});
 				return;
 			}
@@ -2553,6 +2659,7 @@ export const ChatComposer = memo(function ChatComposer({
 		// gone; typing on moves past it. A paste (Cmd/Ctrl+V) is not typing, so the
 		// notice a paste raises stays.
 		if (typing && fileAttachments.error) fileAttachments.dismissError();
+		if (typing) setArtifactReadError(null);
 		// Enter is handled in Lexical before a newline is inserted; this handler is
 		// only for menu navigation and escape while a completion menu is open.
 		const liveSnapshot = editor.current?.getSnapshot();
@@ -2645,6 +2752,7 @@ export const ChatComposer = memo(function ChatComposer({
 	// Images get an inline chip only beside prose that can refer to them.
 	// Image-only drafts already show every image in the attachment strip.
 	function attachFiles(files: File[], ids?: ReadonlyMap<File, string>) {
+		setArtifactReadError(null);
 		// Reserve the spot now: staging can take a while, and the user keeps typing.
 		const reservation = proseBesideImages(textRef.current.trim(), composerImages.map((image) => image.path)) &&
 			files.some((file) => file.type.startsWith("image/"))
@@ -2661,6 +2769,39 @@ export const ChatComposer = memo(function ChatComposer({
 
 	function acceptsFiles(): boolean {
 		return canAttach && !attachBlocked && (takesNextFiles || !submitInFlight.current);
+	}
+
+	/** Reads picked artifacts and attaches them as files; one that can't be read says why and the rest still attach. */
+	/**
+	 * Reads picked artifacts and attaches them as files; one that can't be read
+	 * says why and the rest still attach. A send waits for the reads
+	 * (pendingArtifactReads). A read that finishes after its draft changed (the
+	 * composer moved to another session, or a queued edit opened or closed) is
+	 * dropped, so it never lands in, or overwrites, another draft's files.
+	 */
+	function attachArtifacts(rows: ArtifactRow[], read: ArtifactFileReader) {
+		if (rows.length === 0 || disabled || !acceptsFiles()) return;
+		uiUsage.attachmentAdded("picker");
+		setArtifactReadError(null);
+		setArtifactReads((count) => count + rows.length);
+		const owner = artifactOwnerKey.current;
+		const landed = Promise.allSettled(rows.map((row) => read(row))).then(async (results) => {
+			if (!composerMounted.current) return;
+			setArtifactReads((count) => Math.max(0, count - rows.length));
+			if (artifactOwnerKey.current !== owner) return;
+			const files = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+			const failed = results.findIndex((result) => result.status === "rejected");
+			// The composer's current attach, not this render's: its hook may have been replaced meanwhile.
+			// It clears the read error as it starts, so a failure in this batch is set after it.
+			const attached = files.length > 0 ? attachFilesRef.current(files) : undefined;
+			if (failed >= 0) {
+				const reason = (results[failed] as PromiseRejectedResult).reason;
+				setArtifactReadError(t("artifactPicker.readFailed", { name: rows[failed]?.name ?? "", error: reason instanceof Error ? reason.message : String(reason) }));
+			}
+			await attached;
+		});
+		pendingArtifactReads.current.add(landed);
+		void landed.finally(() => pendingArtifactReads.current.delete(landed));
 	}
 
 	function onPaste(event: ClipboardEvent<HTMLDivElement>) {
@@ -2746,6 +2887,7 @@ export const ChatComposer = memo(function ChatComposer({
 
 	const attachmentError =
 		(sendError?.code === "SESSION_RESTORE_FAILED" ? null : fileAttachments.error) ??
+		artifactReadError ??
 		draftPersistenceError ??
 		(optimisticSend ? null : deliveryRecoveryNotice) ??
 		(attachmentsRefusal && fileAttachments.attachments.length > 0 && !durableDelivery ? attachmentsRefusal : null) ??
@@ -2770,34 +2912,58 @@ export const ChatComposer = memo(function ChatComposer({
 	) : null;
 	const elicitationEnters = useDockEntrance(elicitation ? String((isValidElement(elicitation) && elicitation.key) || "elicitation") : null);
 	const unsentEnters = useDockEntrance(unsentStrip ? (stripDelivery?.draft ? "unsent" : "discarded") : null);
+	const floatingStackRef = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const stack = floatingStackRef.current;
+		if (!stack) return;
+		const placement = stack.closest<HTMLElement>("[data-composer-placement]");
+		if (!placement) return;
+		const sync = () => {
+			const h = Math.ceil(stack.getBoundingClientRect().height);
+			if (h > 0) placement.style.setProperty("--composer-float-height", `${h}px`);
+			else placement.style.removeProperty("--composer-float-height");
+		};
+		sync();
+		if (typeof ResizeObserver === "undefined") {
+			return () => { placement.style.removeProperty("--composer-float-height"); };
+		}
+		const observer = new ResizeObserver(sync);
+		observer.observe(stack);
+		return () => {
+			observer.disconnect();
+			placement.style.removeProperty("--composer-float-height");
+		};
+	}, []);
 	const withQueueStack = (form: ReactElement) =>
 		(
-			<div className="relative mx-auto flex w-full max-w-3xl flex-col">
-				{queuedDock ? (
-				<div
-					// The queue appears at once, like its rows: no entrance fade.
-					className="cursor-chat-composer-queue relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]"
-					data-testid="queued-composer-dock"
-				>
-					{queuedDockWithSteer}
+			<div className="relative mx-auto flex w-full max-w-3xl flex-col" data-chat-composer-stack="">
+				<div ref={floatingStackRef} className="chat-composer-floating-stack">
+					{queuedDock ? (
+						<div
+							// The queue appears at once, like its rows: no entrance fade.
+							className="cursor-chat-composer-queue relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]"
+							data-testid="queued-composer-dock"
+						>
+							{queuedDockWithSteer}
+						</div>
+					) : null}
+					{elicitation ? (
+						<div
+							className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
+							data-testid="elicitation-composer-dock"
+							data-dock-quiet={elicitationEnters ? undefined : ""}
+						>
+							{elicitation}
+						</div>
+					) : null}
+					{unsentStrip ? (
+						<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")}>
+							{unsentStrip}
+						</div>
+					) : null}
+					<ComposerBand band={trayBand} />
+					{notice}
 				</div>
-				) : null}
-				{elicitation ? (
-					<div
-						className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", elicitationEnters && "queue-dock-enter")}
-						data-testid="elicitation-composer-dock"
-						data-dock-quiet={elicitationEnters ? undefined : ""}
-					>
-						{elicitation}
-					</div>
-				) : null}
-				{unsentStrip ? (
-					<div className={cn("relative z-10 mx-auto mb-2 w-[calc(100%-2rem)]", unsentEnters && "queue-dock-enter")}>
-						{unsentStrip}
-					</div>
-				) : null}
-				<ComposerBand band={trayBand} />
-				{notice}
 				{form}
 			</div>
 		);
@@ -2814,6 +2980,7 @@ export const ChatComposer = memo(function ChatComposer({
 						{commandError}
 					</p>
 				) : null}
+				{commandError ? <CloudErrorDetails className="px-1.5" detail={commandErrorDetail} /> : null}
 			</form>,
 		);
 	}
@@ -2846,7 +3013,7 @@ export const ChatComposer = memo(function ChatComposer({
 					// The focusable context tooltip must keep its focus on click.
 					if (
 						e.target === e.currentTarget ||
-						!(e.target as HTMLElement).closest("button, a, [role='option'], [data-context-meter], ul")
+						!(e.target as HTMLElement).closest("button, a, details, [role='option'], [data-context-meter], ul")
 					) {
 						// Preserve the live caret before the browser selects the padding.
 						e.preventDefault();
@@ -2882,12 +3049,12 @@ export const ChatComposer = memo(function ChatComposer({
 						</Button>
 					</div>
 				) : null}
-				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 ? (
+				{contextChip || (staged && !stripConcealed) || pendingAttachments.length > 0 || contextReferences.length > 0 || pendingCanvasComments.length > 0 ? (
 					<AttachmentStrip
 						// The top and right padding leave room for each tile's corner remove control and its focus ring.
 						// The top is pulled back by as much, so the tiles keep the composer's own padding above them.
 						className="-mr-1 -mt-2.5 max-w-none pr-2.5 pt-2.5"
-						itemCount={stripAttachments.length + pendingAttachments.length}
+						itemCount={stripAttachments.length + pendingAttachments.length + pendingCanvasComments.length}
 						data-testid="composer-attachments-and-annotations"
 					>
 						{contextChip}
@@ -2939,6 +3106,33 @@ export const ChatComposer = memo(function ChatComposer({
 								))}
 							</ul>
 						) : null}
+						{pendingCanvasComments.length > 0 ? (
+							<ul className="contents" aria-label="Canvas comments">
+								{pendingCanvasComments.map((comment) => {
+									const tile = canvasCommentTile(comment, canvasFrames);
+									return (
+										<CanvasCommentTile
+											key={comment.id}
+											text={tile.text}
+											frame={tile.frame}
+											target={tile.target}
+											removeLabel={`Remove comment “${tile.text}”`}
+											onRemove={() => {
+												// A send in progress has already taken this comment's text with it.
+												if (!canvasSessionId || submitInFlight.current) return;
+												// Removing it here deletes the comment from the canvas too.
+												setCanvas((canvas) => ({ ...canvas, comments: canvas.comments.filter((item) => item.id !== comment.id) }));
+												void resolveCanvasComments(canvasSessionId, [comment.id]).then(
+													(canvas) => storeCanvas(queryClient, canvasSessionId, canvas),
+													() => void queryClient.invalidateQueries({ queryKey: sessionCanvasQueryKey(canvasSessionId) }),
+												);
+												editor.current?.focus();
+											}}
+										/>
+									);
+								})}
+							</ul>
+						) : null}
 						{contextReferences.length > 0 ? (
 							<ChatAnnotationSummary
 								appearance="card"
@@ -2988,7 +3182,7 @@ export const ChatComposer = memo(function ChatComposer({
 							? "The controller is not connected"
 							: nextMessageQueues
 								? (queuePlaceholder ?? "Next message you send will be queued")
-								: emptyPlaceholder ?? "Message the agent")
+								: emptyPlaceholder ?? DEFAULT_CHAT_PLACEHOLDER)
 					}
 					menuOpen={menuOpen}
 					menuId={menuId}
@@ -3006,8 +3200,14 @@ export const ChatComposer = memo(function ChatComposer({
 						{translateDraft(attachmentError)}
 					</p>
 				) : null}
-				{/* Only under the refusal it belongs to, not under another notice shown in its place. */}
-				{sendError && attachmentError === sendError.message ? <ErrorIdNote errorId={sendError.errorId} className="px-1.5" /> : null}
+				{/* One alert at a time: commandError is the last fallback of attachmentError,
+				    and its raw details fold under it only while it is the one shown. */}
+				{commandError && attachmentError === commandError ? <CloudErrorDetails className="px-1.5" detail={commandErrorDetail} /> : null}
+				{artifactReads > 0 ? (
+					<p role="status" className="px-1.5 text-xs leading-snug text-muted-foreground">
+						{t("artifactPicker.reading", { count: artifactReads })}
+					</p>
+				) : null}
 				{canAbandonUncertainSteer ? (
 					<div className="px-1.5">
 						<Button
@@ -3054,9 +3254,25 @@ export const ChatComposer = memo(function ChatComposer({
 										event.target.value = "";
 									}}
 								/>
-								{addMenuItems ? (
+								{artifactPicker && artifactBrowseOpen ? (
+									<Suspense fallback={null}>
+									<ArtifactBrowseDialog
+										open={artifactBrowseOpen}
+										onOpenChange={setArtifactBrowseOpen}
+										sessionId={artifactSessionId}
+										projectId={artifactProjectId}
+										room={Math.max(0, MAX_ATTACHMENTS - visibleRetainedAttachments.length - fileAttachments.attachments.length - pendingAttachments.length - artifactReads)}
+										onAdd={attachArtifacts}
+									/>
+									</Suspense>
+								) : null}
+								{addMenuItems || artifactPicker ? (
 									<OptionMenu
+										open={addMenuOpen}
 										onOpenChange={(open) => {
+											setAddMenuOpen(open);
+											if (open && artifactPicker) void loadArtifactPicker();
+											if (!open) setAddMenuView("root");
 											// Measured on open: the panel sits on the chat box, as wide as it.
 											const button = addMenuTrigger.current;
 											const box = button?.closest("form")?.getBoundingClientRect();
@@ -3083,15 +3299,39 @@ export const ChatComposer = memo(function ChatComposer({
 											style={addMenuBox ? { width: addMenuBox.width } : undefined}
 											className="chat-settings-menu max-w-none text-label!"
 										>
-											<OptionMenuLabel>Add</OptionMenuLabel>
-											<ComposerMenuRow
-												icon={Paperclip}
-												title="Files"
-												description="Attach files to this message"
-												disabled={queuedEditRecovery || attachBlocked}
-												onSelect={() => filePicker.current?.click()}
-											/>
-											{addMenuItems}
+											{artifactPicker && addMenuView === "artifacts" ? (
+												<Suspense fallback={null}>
+												<ArtifactMenuPanel
+													sessionId={artifactSessionId}
+													projectId={artifactProjectId}
+													onAdd={attachArtifacts}
+													onBrowse={() => setArtifactBrowseOpen(true)}
+													onClose={() => {
+														setAddMenuOpen(false);
+														setAddMenuView("root");
+													}}
+													onBack={() => setAddMenuView("root")}
+												/>
+												</Suspense>
+											) : (
+												<>
+													<OptionMenuLabel>Add</OptionMenuLabel>
+													<ComposerMenuRow
+														icon={Paperclip}
+														title="Files"
+														description="Attach files to this message"
+														disabled={queuedEditRecovery || attachBlocked}
+														onSelect={() => filePicker.current?.click()}
+													/>
+													{artifactPicker ? (
+														<ArtifactMenuEntry
+															disabled={queuedEditRecovery || attachBlocked}
+															onOpen={() => setAddMenuView("artifacts")}
+														/>
+													) : null}
+													{addMenuItems}
+												</>
+											)}
 										</OptionMenuContent>
 									</OptionMenu>
 								) : (

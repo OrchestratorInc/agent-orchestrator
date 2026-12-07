@@ -1,18 +1,19 @@
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Archive, Cloud, Code2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
+import { Archive, Cloud, Code2, Copy, ExternalLink, GitBranch, GitFork, Laptop, Link, LogOut, Pencil, Pin, PinOff, Play } from "@/components/app-icons";
 import type { OpenTarget } from "../../shared/editor-handoff";
 import { resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
-import { useIsCloudSessionCreator } from "../hooks/useCloudAgentSwitch";
+import { useCanMoveSessionHere } from "../hooks/useCanMoveSessionHere";
 import { useCloudGate } from "../hooks/useCloudGate";
-import { useCloudOffering } from "../hooks/useCloudOffering";
 import { conversationQueryKey } from "../hooks/useConversation";
 import { editorHandoffErrorMessage, useEditorHandoffState, useOpenSessionTarget } from "../hooks/useEditorHandoff";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
-import { CLOUD_BRANCH_FEATURE } from "../lib/move-session";
+import { isBotSession } from "../lib/bots";
+import { useLeaveShareSupported } from "../lib/leave-share";
+import { sessionLink } from "../lib/session-links";
 import { sessionBranchPresentation } from "../lib/session-branch";
 import { useUiStore } from "../stores/ui-store";
 import { isOrchestratorSession, primaryPR, sessionIsActive, type WorkspaceSession } from "../types/workspace";
@@ -69,13 +70,12 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const forkable = Boolean(session && !session.cloud);
 	const forkOptions = useSessionForkOptions(session, forkable);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
-	// Sessions move between this computer and AO Cloud, so only they read this daemon's settings.
+	// Sessions move between this computer and Orchestrator Cloud, so only they read this daemon's settings.
 	const { cloudEnabled } = useCloudGate(Boolean(session && !session.hostId));
 	// Only the person who started a Cloud session may move it, and only once
 	// its organization's Cloud can push a session's branch.
-	const cloudOrgId = session?.cloud?.orgId;
-	const cloudOffering = useCloudOffering(Boolean(cloudOrgId), cloudOrgId);
-	const cloudCreator = useIsCloudSessionCreator(session?.cloud ? session : undefined);
+	const canMoveHere = useCanMoveSessionHere(session);
+	const leaveSupported = useLeaveShareSupported();
 	if (!session) return [];
 
 	const branch = sessionBranchPresentation(session).branch;
@@ -85,16 +85,9 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// plane for a Cloud session. A session shared from another organization is
 	// the sharer's to name and lists outside this sidebar's pins.
 	const canRenameAndPin = !session.cloud?.shared;
-	// A live worker on this computer can move to AO Cloud when Cloud is on.
-	const canMove = cloudEnabled && !session.cloud && !isOrchestratorSession(session) && sessionIsActive(session);
-	// A live worker this person started in AO Cloud can move to this computer.
-	const canMoveHere =
-		cloudEnabled &&
-		Boolean(session.cloud && !session.cloud.shared) &&
-		cloudCreator &&
-		cloudOffering.features.includes(CLOUD_BRANCH_FEATURE) &&
-		!isOrchestratorSession(session) &&
-		sessionIsActive(session);
+	// A live worker on this computer can move to Orchestrator Cloud when Cloud is on.
+	// A bot's sessions run in the bot's folders on this computer and cannot move to Orchestrator Cloud.
+	const canMove = cloudEnabled && !session.cloud && !isOrchestratorSession(session) && !isBotSession(session) && sessionIsActive(session);
 	const resume = () => {
 		void resumeAgentOnOpen(session.id)
 			.catch((error: unknown) => {
@@ -184,10 +177,36 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	if (showBranch && branch) {
 		entries.push({ kind: "item", id: "session-copy-branch", icon: <GitBranch aria-hidden="true" />, label: t("command.copyBranch"), onSelect: () => copyToClipboard(branch), accelerator: "b" });
 	}
+	if (session && hasLocalWorkspace) {
+		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t("command.copySessionLink"), onSelect: () => copyToClipboard(sessionLink(session.workspaceId, session.id)) });
+	}
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },
 			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t("shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
+		);
+	}
+	// A session another organization shared with this person on its own can be
+	// left; one reached through its whole project's share is left with the
+	// project. Like removing a project, leaving takes no menu letter.
+	const leaveOrg = session.cloud?.shared && session.cloud.sharedOnItsOwn ? session.cloud.orgId : undefined;
+	if (leaveOrg && leaveSupported) {
+		entries.push(
+			{ kind: "separator", id: "session-leave-sep" },
+			{
+				kind: "item",
+				id: "session-leave",
+				icon: <LogOut aria-hidden="true" />,
+				label: t("share.leaveSession"),
+				destructive: true,
+				onSelect: () => useUiStore.getState().openLeaveShare({
+					kind: "session",
+					orgId: leaveOrg,
+					projectId: session.workspaceId,
+					sessionId: session.id,
+					name: session.title,
+				}),
+			},
 		);
 	}
 	return entries;
@@ -199,9 +218,9 @@ export function SessionContextMenuItems({ session, ...options }: SessionMenuOpti
 }
 
 /** Open in the default editor, or any other detected target from its submenu,
- *  and copy the worktree path: the same Electron handoff as the session topbar's
- *  editor button. The editor row holds its place while the lookup runs so the
- *  menu does not jump when it resolves. No session, no lookup and no entries. */
+ *  and copy the worktree path via Electron's editor handoff. The editor row
+ *  holds its place while the lookup runs so the menu does not jump when it
+ *  resolves. No session, no lookup and no entries. */
 function useSessionWorkspaceEntries(session: WorkspaceSession | undefined): MenuEntry[] {
 	const { t } = useTranslation();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);

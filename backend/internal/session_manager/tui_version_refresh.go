@@ -2,12 +2,11 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -40,7 +39,7 @@ func (m *Manager) RefreshStaleTerminals(ctx context.Context, minIdle time.Durati
 	}
 	return m.forEachVersionMove(ctx, ids, func(ctx context.Context, id domain.SessionID) error {
 		if err := m.refreshStaleTerminal(ctx, store, id, minIdle); err != nil {
-			return fmt.Errorf("restart terminal %s on the installed release: %w", id, err)
+			return errors.Errorf("restart terminal %s on the installed release: %w", id, err)
 		}
 		return nil
 	})

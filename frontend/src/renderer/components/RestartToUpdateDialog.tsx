@@ -176,7 +176,7 @@ function RestartToUpdateDialogBody() {
 					if (installing.current) event.preventDefault();
 				}}
 			>
-				<div data-slot="dialog-header" className={cn(settingsDialogHeaderClass, "border-b-0")}>
+				<div data-slot="dialog-header" data-dialog-header="" className={cn(settingsDialogHeaderClass, "border-b-0")}>
 					<DialogTitle>{t("update.restart.title")}</DialogTitle>
 					{/* On failure the main process turns off install-on-quit, so the
 					    line names the build alone rather than contradict the error. */}
@@ -193,7 +193,7 @@ function RestartToUpdateDialogBody() {
 					{atRisk.length > 0 && (
 						<div className="rounded-(--radius-control) bg-warning/8 px-3 py-2.5" data-testid="restart-sessions-warning">
 							<p className="flex items-start gap-2 text-control font-medium leading-5 text-warning">
-								<AlertTriangle className="mt-0.5 size-icon-sm shrink-0" aria-hidden="true" />
+								<AlertTriangle className="mt-[3.5px] size-icon-sm shrink-0" aria-hidden="true" />
 								<span className="min-w-0">{t("update.restart.sessionsTitle", { count: atRisk.length })}</span>
 							</p>
 							<ul className="mt-1 space-y-0.5 pl-6">
@@ -212,7 +212,7 @@ function RestartToUpdateDialogBody() {
 					{releaseNotes ? (
 						<DesktopReleaseNotes
 							notes={releaseNotes}
-							textClassName="settings-thin-scrollbar min-h-0 max-h-[min(26rem,50svh)] overflow-y-auto text-pretty text-control leading-5 text-settings-label"
+							textClassName="harness-list-scrollbar min-h-0 max-h-[min(26rem,55svh)] overflow-y-auto overscroll-contain pr-2 pb-1 [--edge-fade-size:32px] text-pretty text-control leading-5 text-settings-label"
 						/>
 					) : null}
 

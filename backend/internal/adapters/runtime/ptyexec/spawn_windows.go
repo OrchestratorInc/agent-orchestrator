@@ -11,7 +11,6 @@ import (
 	winpty "github.com/aymanbagabas/go-pty"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
-	"github.com/aoagents/agent-orchestrator/backend/pkg/errid"
 )
 
 // detachGrace mirrors the Unix value: how long Close waits for the attach
@@ -26,8 +25,7 @@ const detachGrace = 250 * time.Millisecond
 // non-nil, replaces the inherited environment via Win32's native CreateProcess
 // env block (mirrors exec.Cmd.Env semantics); this is how a per-session env var
 // reaches the spawned attach client.
-func Spawn(ctx context.Context, argv, env []string, rows, cols uint16) (_ ports.Stream, err error) {
-	defer func() { err = atPlace(errid.RuntimePtyexecSpawnCauses, err) }()
+func Spawn(ctx context.Context, argv, env []string, rows, cols uint16) (ports.Stream, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("ptyexec: empty attach command")
 	}

@@ -16,6 +16,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { BUNDLED_TMUX_VERSION } from "./scripts/tmux-version.mjs";
 import { checkMacDmgLayout } from "./scripts/build-mac-dmg.mjs";
+import { assertPackagingNode } from "./scripts/packaging-node-guard.mjs";
+
+// Before anything else: a Node newer than 24 makes `electron-forge package`
+// stop silently with no app and exit 0. See scripts/packaging-node-guard.mjs.
+assertPackagingNode();
 
 // Default GitHub release target (production). Releases land on Untrivial-ai
 // (the org the repo was transferred to in July 2026; AgentWrapper and aoagents
@@ -44,6 +49,12 @@ const AUTH_PROTOCOL_MIME_TYPE = "x-scheme-handler/ao-app";
 // category; deb/rpm take a list.
 const LINUX_DESKTOP_MAIN_CATEGORY = "Development";
 const LINUX_DESKTOP_CATEGORIES = [LINUX_DESKTOP_MAIN_CATEGORY];
+// ao://sessions/{project}/{session} opens a session from outside the app.
+const SESSION_PROTOCOL = {
+	name: "Orchestrator session link",
+	schemes: ["ao"],
+};
+const SESSION_PROTOCOL_MIME_TYPE = "x-scheme-handler/ao";
 const PACKAGED_EXTERNAL_DEPENDENCIES = [
 	"/node_modules/better-sqlite3",
 	"/node_modules/bindings",
@@ -210,7 +221,7 @@ const config: ForgeConfig = {
 			NSSpeechRecognitionUsageDescription: "Orchestrator turns your speech into message text.",
 			NSMicrophoneUsageDescription: "Orchestrator uses the microphone for dictation and for tools you run in it.",
 		},
-		protocols: [AUTH_PROTOCOL],
+		protocols: [AUTH_PROTOCOL, SESSION_PROTOCOL],
 		appCategoryType: "public.app-category.developer-tools",
 		// App icon. electron-packager appends the per-platform extension
 		// (.icns on macOS, .ico on Windows); Linux menu icons come from the
@@ -437,7 +448,7 @@ const config: ForgeConfig = {
 				appImage: { artifactName: "Agent Orchestrator-${version}.${ext}" },
 				icon: "assets/icon.png",
 				category: LINUX_DESKTOP_MAIN_CATEGORY,
-				protocols: [AUTH_PROTOCOL],
+				protocols: [AUTH_PROTOCOL, SESSION_PROTOCOL],
 			},
 			["linux"],
 		),
@@ -453,7 +464,7 @@ const config: ForgeConfig = {
 					categories: LINUX_DESKTOP_CATEGORIES,
 					maintainer: appPackage.author,
 					homepage: "https://github.com/aoagents/agent-orchestrator",
-					mimeType: [AUTH_PROTOCOL_MIME_TYPE],
+					mimeType: [AUTH_PROTOCOL_MIME_TYPE, SESSION_PROTOCOL_MIME_TYPE],
 				},
 			},
 		},
@@ -466,7 +477,7 @@ const config: ForgeConfig = {
 					// rpmbuild rejects a spec with an empty License field.
 					license: "MIT",
 					homepage: "https://github.com/aoagents/agent-orchestrator",
-					mimeType: [AUTH_PROTOCOL_MIME_TYPE],
+					mimeType: [AUTH_PROTOCOL_MIME_TYPE, SESSION_PROTOCOL_MIME_TYPE],
 				},
 			},
 		},

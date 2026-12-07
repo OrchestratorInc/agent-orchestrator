@@ -340,7 +340,7 @@ export function AgentAccountsPanel({ provider, cliLogin: cliLoginControls, hostI
 		>
 			{/* A setting the user can change is a warning, like an account problem that needs them. */}
 			{error ? <p role="alert" className={cn("flex items-start gap-1.5 px-3 py-2.5 text-xs", needsDeveloperMode ? "text-warning" : "text-error")}>
-				{needsDeveloperMode ? <TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0" /> : null}
+				{needsDeveloperMode ? <TriangleAlert aria-hidden="true" className="mt-[1.5px] size-icon-sm shrink-0" /> : null}
 				<span className="min-w-0">
 					{error}
 					{needsDeveloperMode ? <Tooltip>
@@ -530,7 +530,7 @@ export function AccountProblemNote({ account }: { account: AgentAccount }) {
 	const fetchedAt = account.limits?.windows.length ? account.limits.fetchedAt : undefined;
 	const age = !problem.actionable && fetchedAt ? t("settings.agentAccounts.updatedAt", { value: formatRelativeTime(fetchedAt, new Date(), i18n.language) }) : null;
 	return <p className={cn("mt-2 flex items-start gap-1.5 text-xs", problem.actionable ? "text-warning" : "text-muted-foreground")} data-account-problem={account.problemKind ?? "unavailable"}>
-		{problem.actionable ? <TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0" /> : null}
+		{problem.actionable ? <TriangleAlert aria-hidden="true" className="mt-[1.5px] size-icon-sm shrink-0" /> : null}
 		<span className="min-w-0">
 			{age ? `${age} · ${problem.text}` : problem.text}
 			{problem.detail ? <> <Tooltip><TooltipTrigger asChild><button type="button" className="text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</button></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip></> : null}
