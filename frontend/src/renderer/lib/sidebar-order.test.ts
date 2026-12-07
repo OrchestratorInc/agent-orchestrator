@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { WorkspaceSession, WorkspaceSummary } from "../types/workspace";
-import { buildSidebarSessionOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "./sidebar-order";
+import { buildSidebarSessionOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder, stepSessionNav } from "./sidebar-order";
 import { sessionUiKey } from "./hosts";
 
 function row(id: string, pinnedAt?: string, kind: WorkspaceSession["kind"] = "worker"): WorkspaceSession {
@@ -97,6 +97,20 @@ describe("buildSidebarSessionOrder with pins", () => {
 		expect(buildSidebarSessionOrder(input).map((entry) => entry.sessionId)).toEqual(["child-pin", "parent"]);
 		// Before the group has published its rows, pins lead.
 		expect(buildSidebarSessionOrder({ ...input, sessionOrders: {}, tree: true }).map((entry) => entry.sessionId)).toEqual(["child-pin", "parent"]);
+	});
+});
+
+describe("stepSessionNav from a row the list leaves out", () => {
+	// The tree shows archived parent "p" between "a" and "c"; navigation lists live sessions only.
+	const list = ["a", "c", "x"].map((sessionId) => ({ sessionId }));
+	const shown = ["a", "p", "c"];
+	it("steps to the nearest live row below or above it", () => {
+		expect(stepSessionNav(list, { sessionId: "p" }, 1, undefined, shown)?.sessionId).toBe("c");
+		expect(stepSessionNav(list, { sessionId: "p" }, -1, undefined, shown)?.sessionId).toBe("a");
+	});
+	it("goes past its group when nothing is listed on that side", () => {
+		expect(stepSessionNav(list, { sessionId: "p" }, 1, undefined, ["a", "p"])?.sessionId).toBe("c");
+		expect(stepSessionNav(list, { sessionId: "p" }, -1, undefined, ["p", "x"])?.sessionId).toBe("c");
 	});
 });
 

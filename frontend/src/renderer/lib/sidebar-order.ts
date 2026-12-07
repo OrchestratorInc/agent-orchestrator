@@ -228,15 +228,29 @@ function indexOfCurrent<T extends { sessionId: string; hostId?: string }>(list: 
  * optionally skipping entries that fail `accept`. With no current session
  * (home, a project board) forward starts at the first entry and backward at
  * the last. The current session itself is never returned.
+ *
+ * `shown` is the order the current session's group shows its rows. A row the
+ * list leaves out, such as an archived parent the tree shows for context,
+ * steps from its place there: to the nearest listed row in that direction,
+ * else past the group's last (or first) listed row.
  */
 export function stepSessionNav<T extends { sessionId: string; hostId?: string }>(
 	list: readonly T[],
 	current: NavCursor,
 	direction: -1 | 1,
 	accept: (entry: T) => boolean = () => true,
+	shown: readonly string[] = [],
 ): T | undefined {
 	const currentIndex = indexOfCurrent(list, current);
-	const start = currentIndex === -1 ? (direction === 1 ? -1 : list.length) : currentIndex;
+	let start = currentIndex === -1 ? (direction === 1 ? -1 : list.length) : currentIndex;
+	const at = currentIndex === -1 && current.sessionId ? shown.indexOf(current.sessionId) : -1;
+	if (at !== -1) {
+		const listed = (ids: readonly string[]) => ids.map((id) => indexOfCurrent(list, { sessionId: id, hostId: current.hostId })).filter((index) => index !== -1);
+		const before = listed(shown.slice(0, at)).at(-1);
+		const after = listed(shown.slice(at + 1))[0];
+		if (direction === 1) start = after !== undefined ? after - 1 : before ?? start;
+		else start = before !== undefined ? before + 1 : after ?? start;
+	}
 	for (let step = 1; step <= list.length; step += 1) {
 		const index = (((start + direction * step) % list.length) + list.length) % list.length;
 		if (index === currentIndex) return undefined;
