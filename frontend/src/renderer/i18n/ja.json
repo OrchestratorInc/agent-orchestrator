@@ -3630,6 +3630,8 @@
 	"settings.prViewHint": "プルリクエストを専用のタブで開き、説明、コメント、チェック、スタックを表示します。",
 	"settings.modularSidebar": "モジュラーサイドバー",
 	"settings.modularSidebarHint": "右サイドバーでコンパクトなクイック詳細パネル、左端のチャットスクラバー、閉じられるモジュラータブを使用します。",
+	"settings.leftSidebarV2": "左サイドバー v2",
+	"settings.leftSidebarV2Hint": "新しい左サイドバーを試す：オーケストレーターのセクション、プロジェクトやフォルダーでまとめられるセッション一覧、2 行のセッション行。",
 	"settings.projectInstructions": "プロジェクトの指示",
 	"settings.projectInstructionsHint": "ローカルのプロジェクト設定に「指示」ページを表示し、ワーカーとオーケストレーターのルールを編集できるようにします。",
 	"settings.chromeAgents.label": "自分の Chrome でエージェントを使う",

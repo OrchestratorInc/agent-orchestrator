@@ -2458,6 +2458,8 @@
 	"settings.prViewHint": "Bir çekme isteğini açıklaması, yorumları, denetimleri ve PR zinciriyle kendi sekmesinde açar.",
 	"settings.modularSidebar": "Modüler kenar çubuğu",
 	"settings.modularSidebarHint": "Sağ kenar çubuğunda kompakt Hızlı ayrıntılar panelini, sol kenar sohbet kaydırıcısını ve kapatılabilir modüler sekmeleri kullanır.",
+	"settings.leftSidebarV2": "Sol kenar çubuğu v2",
+	"settings.leftSidebarV2Hint": "Yeniden tasarlanan sol kenar çubuğunu deneyin: bir Orkestratörler bölümü, projeye veya klasöre göre gruplanabilen tek bir oturum listesi ve iki satırlı oturum satırları.",
 	"settings.projectInstructions": "Proje talimatları",
 	"settings.projectInstructionsHint": "Çalışan ve orchestrator kurallarını düzenlemek için yerel Proje Ayarlarında Talimatlar sayfasını göster.",
 	"settings.chromeAgents.label": "Chrome tarayıcımda aracıları kullan",

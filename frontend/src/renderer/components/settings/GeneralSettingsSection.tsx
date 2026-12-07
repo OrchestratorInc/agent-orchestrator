@@ -567,6 +567,7 @@ export function GeneralSettingsSection({
 				{developerMode && <CanvasRow />}
 				{developerMode && <PRViewRow />}
 				{developerMode && <ModularSidebarRow />}
+				{developerMode && <LeftSidebarV2Row />}
 				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
@@ -756,6 +757,18 @@ function ModularSidebarRow() {
 	return (
 		<SettingsRow label={t("settings.modularSidebar")} description={t("settings.modularSidebarHint")}>
 			<Switch aria-label={t("settings.modularSidebar")} checked={modularSidebar} onCheckedChange={setModularSidebar} />
+		</SettingsRow>
+	);
+}
+
+/** Developer Mode-only switch for the redesigned left sidebar (components/SidebarV2). Off by default. */
+function LeftSidebarV2Row() {
+	const { t } = useTranslation();
+	const leftSidebarV2 = useUiStore((state) => state.leftSidebarV2);
+	const setLeftSidebarV2 = useUiStore((state) => state.setLeftSidebarV2);
+	return (
+		<SettingsRow label={t("settings.leftSidebarV2")} description={t("settings.leftSidebarV2Hint")}>
+			<Switch aria-label={t("settings.leftSidebarV2")} checked={leftSidebarV2} onCheckedChange={setLeftSidebarV2} />
 		</SettingsRow>
 	);
 }

@@ -31,35 +31,48 @@ vi.mock("../lib/platform", () => ({
 
 describe("TitlebarNav", () => {
 	beforeEach(() => {
-		useUiStore.setState({ isSidebarOpen: true });
+		useUiStore.setState({ isSidebarOpen: true, developerMode: false, leftSidebarV2: false });
 	});
 
-	it("keeps the toggle and the history arrows beside the traffic lights while the sidebar is shut", () => {
-		useUiStore.setState({ isSidebarOpen: false });
+	it.each([false, true])("keeps the same header row with sidebar open=%s", (open) => {
+		useUiStore.setState({ isSidebarOpen: open });
 		const { container, rerender } = render(<TitlebarNav />);
 		const nav = screen.getByRole("navigation", { name: "Window navigation" });
 		expect(nav).toHaveAttribute("data-slot", "titlebar-nav");
+		if (open) expect(nav).toContainElement(container.querySelector("[data-brand-label]"));
 		expect(nav).toHaveClass("top-0", "h-traffic-light-clearance", "left-titlebar-cluster-left");
 		rerender(<TooltipProvider><TitlebarNav isFullScreen /></TooltipProvider>);
 		expect(nav).toHaveClass("top-0", "h-toolbar", "left-titlebar-cluster-left-fullscreen");
-		expect(container.querySelector('[data-slot="titlebar-history"]')?.hasAttribute("aria-hidden")).toBe(false);
-		expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
+		// The brand and the history arrows trade places; the hidden one is inert and
+		// aria-hidden (it collapses to width 0 rather than unmounting).
+		const brand = container.querySelector('[data-slot="titlebar-brand"]');
+		const history = container.querySelector('[data-slot="titlebar-history"]');
+		expect(brand?.hasAttribute("aria-hidden")).toBe(!open);
+		expect(history?.hasAttribute("aria-hidden")).toBe(open);
+		if (!open) expect(screen.getByRole("button", { name: "Go back" })).toBeDisabled();
 	});
 
-	it("leaves only the toggle, at the sidebar's right end, while the sidebar is open", () => {
+	it("leaves only the toggle, at the sidebar's right end, while Left sidebar v2 is on and the sidebar is open", () => {
+		useUiStore.setState({ developerMode: true, leftSidebarV2: true });
 		const { container, rerender } = render(<TitlebarNav />);
 		const nav = screen.getByRole("navigation", { name: "Window navigation" });
-		expect(nav).toHaveAttribute("data-slot", "titlebar-nav");
 		// The brand is the sidebar's own top row, and the arrows wait for the sidebar to shut.
 		expect(container.querySelector("[data-brand-label]")).toBeNull();
 		expect(container.querySelector('[data-slot="titlebar-history"]')).toBeNull();
 		expect(screen.getByRole("button", { name: "Collapse sidebar" })).toBeInTheDocument();
-		expect(nav).toHaveClass("top-0", "h-traffic-light-clearance");
 		expect(nav).not.toHaveClass("left-titlebar-cluster-left");
 		expect(nav.style.left).toBe("calc(var(--sidebar-width) - 40px)");
-		rerender(<TooltipProvider><TitlebarNav isFullScreen /></TooltipProvider>);
-		expect(nav).toHaveClass("top-0", "h-toolbar");
+		// Shut, it is the usual cluster beside the traffic lights.
+		useUiStore.setState({ isSidebarOpen: false });
+		rerender(<TooltipProvider><TitlebarNav /></TooltipProvider>);
+		expect(screen.getByRole("navigation", { name: "Window navigation" })).toHaveClass("left-titlebar-cluster-left");
+		expect(screen.getByRole("button", { name: "Go back" })).toBeInTheDocument();
+	});
+
+	it("keeps the brand in the titlebar when Left sidebar v2 is switched on without Developer mode", () => {
+		useUiStore.setState({ developerMode: false, leftSidebarV2: true });
+		const { container } = render(<TitlebarNav />);
+		expect(container.querySelector("[data-brand-label]")).not.toBeNull();
 	});
 
 	it("nudges the sidebar re-clamp when fullscreen or zoom moves the brand", () => {

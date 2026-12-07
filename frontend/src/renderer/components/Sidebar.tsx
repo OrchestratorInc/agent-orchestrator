@@ -21,7 +21,6 @@ import { CSS } from "@dnd-kit/utilities";
 import {
 	Archive,
 	CalendarClock,
-	ChevronDown,
 	ChevronRight,
 	Copy,
 	LayoutGrid,
@@ -33,8 +32,6 @@ import {
 	PanelLeft,
 	Pin,
 	PinOff,
-	LoaderCircle,
-	Monitor,
 	Plus,
 	Search,
 	Settings,
@@ -44,11 +41,6 @@ import {
 	User,
 	ArrowLeft,
 	MessagesSquare,
-	Folder,
-	FolderOpen,
-	FolderPlus,
-	MoreHorizontal,
-	Pencil,
 } from "@/components/app-icons";
 import {
 	createContext,
@@ -64,6 +56,7 @@ import {
 	type CSSProperties,
 	type DragEvent as ReactDragEvent,
 	type KeyboardEvent as ReactKeyboardEvent,
+	type MouseEvent,
 	type ReactNode,
 	type RefObject,
 } from "react";
@@ -114,10 +107,11 @@ import { useShellMaybe } from "../lib/shell-context";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { MAX_SESSION_DISPLAY_NAME_LEN, useSessionRename } from "../hooks/useSessionRename";
 import { useSessionPreviewHover } from "../hooks/useSessionPreviewHover";
-import { type AppShortcutId, effectiveShortcutBindings, shortcutBindingKeys } from "../../shared/shortcuts";
+import { effectiveShortcutBindings, shortcutBindingKeys } from "../../shared/shortcuts";
 import {
 	ContextMenu,
 	ContextMenuContent,
+	ContextMenuItem,
 	ContextMenuTrigger,
 } from "./ui/context-menu";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "./ui/hover-card";
@@ -126,11 +120,7 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuRadioGroup,
-	DropdownMenuRadioItem,
 	DropdownMenuSeparator,
-	DropdownMenuShortcut,
 	DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
 import {
@@ -149,16 +139,13 @@ import {
 	useSidebar,
 } from "./ui/sidebar";
 import { BuildInfoTooltip } from "./BuildInfoTooltip";
-import { AOMascot } from "./AOMascot";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
 import { menuFocusReturnTarget } from "./ui/menu-focus";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { SharedProjectMark } from "./teams/SharedProjectMark";
 import { CloudMark } from "./CloudMark";
-import { AgentAvatar } from "./AgentAvatar";
 import { ProjectIcon } from "./ProjectIcon";
-import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
 import { OrchestratorIcon } from "./icons";
 import { OrchestratorReplyIcon, orchestratorReplyLabel, ReplyBadge } from "./OrchestratorReplyIcon";
 import { Badge } from "./ui/badge";
@@ -176,8 +163,7 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
-import { useSidebarViewStore, type SidebarDensity, type SidebarFolder, type SidebarGroupBy, type SidebarOrchestratorSort } from "../stores/sidebar-view-store";
-import { applyOrder, EMPTY_GROUP_ORDER, FLAT_SESSION_ORDER_KEY, type GroupOrder, isPinnedWorker, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "../lib/sidebar-order";
+import { applyOrder, EMPTY_GROUP_ORDER, type GroupOrder, isPinnedWorker, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -188,7 +174,7 @@ import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { BotMascot } from "./bots/BotMascot";
 import { BotsSidebarRail, BotsSidebarSection } from "./bots/BotsSidebarSection";
 import { isBotSession } from "../lib/bots";
-import { isMacPlatform } from "../lib/platform";
+import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
@@ -200,6 +186,7 @@ import { RemoteHostsSection } from "./RemoteHostsSection";
 // sidebar toggle + history arrows above this surface. Windows hangs the sidebar
 // under its custom titlebar.
 const isMac = isMacPlatform();
+const brandInTitlebar = isMac || isLinuxPlatform();
 const noDragStyle = isMac ? ({ WebkitAppRegion: "no-drag" } as React.CSSProperties) : undefined;
 
 // One row-action layout shared by project rows, session rows, and the section
@@ -215,8 +202,6 @@ const CHAT_PREFETCH_REST_MS = 100;
 const ROW_ACTION_BUTTON_CLASS = "sidebar-icon-action [&_svg]:size-icon-md";
 const HOVER_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
 const SESSION_ACTION_CLASS = ROW_ACTION_BUTTON_CLASS;
-// Menu section labels the sidebar menus use: the shared micro label read as barely there.
-const LEGIBLE_MENU_LABEL_CLASS = "text-caption font-medium tracking-normal text-muted-foreground";
 
 // Shared nav-row chrome (Codex-style): inset pill, 14px type, no accent bar.
 // Plain fill stays for non-interactive status rows; interactive rows use
@@ -237,10 +222,14 @@ const FOOTER_UPDATES_CLASS = "flex flex-col gap-0.5 pt-2 empty:hidden";
 /** The footer's bottom row, under any update rows. */
 const FOOTER_BOTTOM_ROW_CLASS = "flex w-full items-center gap-0.5 pt-2";
 
-// Top-of-sidebar rows (Search, Automations) and project rows: one 32px row with
-// a 10px inset, 8px icon gap, and 14px icons so edges match the section headers
-// and session rows.
-const SIDEBAR_ROW_CLASS = "h-8 gap-2 [&_svg]:size-icon-md";
+// The footer's icon buttons (account, Usage, Mobile, Settings): the quiet
+// Button at 30px, a step larger than the topbar's 28px icon-sm so the bottom
+// bar reads. Paired with size="none", since the size scale has no 30px step.
+const FOOTER_ICON_BUTTON_SIZE = "size-7.5 text-sidebar-foreground/85";
+
+// Top-of-sidebar rows (Search, Automations, Artifacts) and project rows:
+// 34px row with 10px inset, 10px icon gap, and 16px icons for crisp legibility.
+const SIDEBAR_ROW_CLASS = "h-8.5 gap-2.5 [&_svg]:size-icon-base";
 
 /** A project tree row's pill starts after the rail's arm; this keeps the
  *  indent left of the pill pressable, so the row's hit target never shrinks. */
@@ -508,6 +497,30 @@ function readExpandedProjectIds(): ReadonlySet<string> {
 	} catch {
 		return new Set();
 	}
+}
+
+const sectionsStorageKey = "ao.sidebar.sections";
+type SidebarSection = "projects" | "scratchpad";
+
+/** Saved open state per section. A missing entry means open. */
+function readSectionsOpen(): Record<SidebarSection, boolean> {
+	const open = { projects: true, scratchpad: true };
+	if (typeof window === "undefined" || !window.localStorage) return open;
+	try {
+		const saved: unknown = JSON.parse(window.localStorage.getItem(sectionsStorageKey) ?? "null");
+		if (saved && typeof saved === "object") {
+			for (const key of Object.keys(open) as SidebarSection[]) {
+				if ((saved as Record<string, unknown>)[key] === false) open[key] = false;
+			}
+		}
+	} catch {}
+	return open;
+}
+
+function saveSectionOpen(section: SidebarSection, open: boolean) {
+	try {
+		window.localStorage?.setItem(sectionsStorageKey, JSON.stringify({ ...readSectionsOpen(), [section]: open }));
+	} catch {}
 }
 
 type SidebarProps = {
@@ -809,8 +822,14 @@ export const Sidebar = memo(function Sidebar({
 			return next;
 		});
 	}, [importedProjects]);
-	const groupBy = useSidebarViewStore((state) => state.groupBy);
-	const density = useSidebarViewStore((state) => state.density);
+	// Section disclosure: every section header collapses its own body.
+	// Header clicks are saved. Opening a section to reveal the active session is not.
+	const [projectsOpen, setProjectsOpen] = useState(() => readSectionsOpen().projects);
+	const [scratchpadOpen, setScratchpadOpen] = useState(() => readSectionsOpen().scratchpad);
+	const toggleSection = (section: SidebarSection, open: boolean, setOpen: (open: boolean) => void) => {
+		setOpen(!open);
+		saveSectionOpen(section, !open);
+	};
 
 	// Keyboard navigation (⌘⇧[ / ⌘⇧], ⌘1-9, attention jumps) can land on a row
 	// that is scrolled out, in a collapsed project or inside a closed section.
@@ -867,18 +886,14 @@ export const Sidebar = memo(function Sidebar({
 				row.scrollIntoView?.({ block: "nearest" });
 				return;
 			}
-			// Not rendered yet: its folder may be collapsed. Open what
-			// holds it, once, then retry. An orchestrator has no row (its button
-			// sits on the project row), so it opens nothing here.
+			// Not rendered yet: its section may be closed. Open only the sections
+			// that hold it, once, then retry. An orchestrator has no row (its
+			// button sits on the project row), so it must not open Scratchpad.
 			if (attempts === 0) {
-				const activeSession = [...workspaces, ...remoteWorkspaces]
-					.flatMap((workspace) => workspace.sessions)
-					.find((session) => session.id === activeSessionKey);
-				if (activeSession && !isOrchestratorSession(activeSession)) {
-					const view = useSidebarViewStore.getState();
-					const key = sessionUiKey(activeSession.id, activeSession.hostId);
-					const folder = view.folders.find((candidate) => candidate.sessionKeys.includes(key));
-					if (view.groupBy === "folders" && folder) view.setFolderCollapsed(folder.id, false);
+				if (standaloneWorkspace.sessions.some((session) => session.id === activeSessionKey)) {
+					setScratchpadOpen(true);
+				} else {
+					setProjectsOpen(true);
 				}
 			}
 			if (attempts++ < 3) frame = requestAnimationFrame(reveal);
@@ -966,7 +981,7 @@ export const Sidebar = memo(function Sidebar({
 		showAll: showAllProjects,
 		toggleShowAll: toggleShowAllProjects,
 	} = useShowMoreCap(projectWorkspaces, projectLimit, selection.activeProjectId, isIconRail);
-	const projectContentOpen = (projectWorkspaces.length > 0 || remoteHosts.length > 0);
+	const projectContentOpen = (projectWorkspaces.length > 0 || remoteHosts.length > 0) && (projectsOpen || isIconRail);
 	const projectIds = useMemo(
 		() => projectWorkspaces.map((workspace) => workspace.id),
 		[projectWorkspaces],
@@ -1076,121 +1091,9 @@ export const Sidebar = memo(function Sidebar({
 		[killingSessionId, pinSessionMutate, terminateSessionMutate, unpinSessionMutate],
 	);
 
-	// Group by None and Folders list every listed worker in one recency-ordered
-	// list: projectless agents, each project's, and remote hosts'. Pins lead.
-	const listEntries = useMemo((): SidebarListEntry[] => {
-		if (groupBy === "projects") return [];
-		const hostLabels = new Map(remoteHosts.map((host) => [host.hostId, host.label]));
-		const scratchpads = new Set(ownScratchpadWorkspaces(workspaces));
-		const entries: SidebarListEntry[] = [];
-		const seen = new Set<string>();
-		const add = (workspace: WorkspaceSummary, routeOf: (session: WorkspaceSession) => string) => {
-			for (const session of workerSessions(workspace.sessions)) {
-				if (session.isTerminated === true) continue;
-				const hostId = session.hostId ?? workspace.hostId;
-				const key = sessionUiKey(session.id, hostId);
-				if (seen.has(key)) continue;
-				seen.add(key);
-				entries.push({
-					key,
-					session,
-					routeProjectId: routeOf(session),
-					hostId,
-					hostLabel: hostId ? (hostLabels.get(hostId) ?? hostId) : undefined,
-					cloud: Boolean(session.cloud),
-				});
-			}
-		};
-		for (const workspace of workspaces) {
-			// A Cloud standalone agent opens on its own project's route, a local one on the scratchpad's.
-			add(workspace, scratchpads.has(workspace)
-				? (session) => (session.cloud ? session.workspaceId : STANDALONE_WORKSPACE_ID)
-				: () => workspace.id);
-		}
-		for (const workspace of remoteWorkspaces) add(workspace, () => workspace.id);
-		return entries.sort(compareListEntries);
-	}, [groupBy, remoteHosts, remoteWorkspaces, workspaces]);
-	const folders = useSidebarViewStore((state) => state.folders);
-	const collapsedFolderIds = useSidebarViewStore((state) => state.collapsedFolderIds);
-	const folderView = useMemo((): { unfiled: SidebarListEntry[]; groups: { folder: SidebarFolder; entries: SidebarListEntry[] }[] } => {
-		if (groupBy !== "folders") return { unfiled: listEntries, groups: [] };
-		const folderOf = new Map<string, string>();
-		for (const folder of folders) for (const key of folder.sessionKeys) folderOf.set(key, folder.id);
-		const byFolder = new Map(folders.map((folder) => [folder.id, [] as SidebarListEntry[]]));
-		const unfiled: SidebarListEntry[] = [];
-		for (const entry of listEntries) {
-			const folderId = folderOf.get(entry.key);
-			const bucket = folderId ? byFolder.get(folderId) : undefined;
-			if (bucket) bucket.push(entry);
-			else unfiled.push(entry);
-		}
-		return { unfiled, groups: folders.map((folder) => ({ folder, entries: byFolder.get(folder.id) ?? [] })) };
-	}, [folders, groupBy, listEntries]);
-	// Publish the order shown so keyboard navigation walks the rows on screen.
-	useEffect(() => {
-		if (groupBy === "projects") return;
-		const collapsed = new Set(collapsedFolderIds);
-		const keys = [
-			...folderView.unfiled,
-			...folderView.groups.flatMap(({ folder, entries }) => (collapsed.has(folder.id) ? [] : entries)),
-		].map((entry) => entry.key);
-		useSidebarOrderStore.getState().setSessionOrder(FLAT_SESSION_ORDER_KEY, keys);
-		return () => useSidebarOrderStore.getState().clearSessionOrder(FLAT_SESSION_ORDER_KEY);
-	}, [collapsedFolderIds, folderView, groupBy]);
-	const activeListKey = selection.activeRemoteHostId && selection.activeRemoteSessionId
-		? sessionUiKey(selection.activeRemoteSessionId, selection.activeRemoteHostId)
-		: selection.activeSessionId;
-	const openListEntry = useLatestCallback((entry: SidebarListEntry) => {
-		recordManualWorkerOpen(entry.key);
-		if (entry.hostId) void remoteNavigate(sessionNavigateTarget(entry.routeProjectId, entry.session.id, entry.hostId));
-		else selection.goSession(entry.routeProjectId, entry.session.id);
-	});
-	const handleListEntryKilled = useLatestCallback((killed: WorkspaceSession) => {
-		const index = listEntries.findIndex((entry) => entry.session.id === killed.id && entry.session.hostId === killed.hostId);
-		if (index === -1 || listEntries[index]!.key !== activeListKey) return;
-		const next = listEntries[index + 1] ?? listEntries[index - 1];
-		if (next) openListEntry(next);
-		else selection.goHome();
-	});
-	const markAllRead = useLatestCallback(() => {
-		const { markRead } = useSessionReadStore.getState();
-		for (const workspace of [...workspaces, ...remoteWorkspaces]) {
-			for (const session of workerSessions(workspace.sessions)) {
-				const at = Date.parse(session.updatedAt);
-				if (Number.isFinite(at)) markRead(sessionReadKey(session), at);
-			}
-		}
-	});
-	// Detailed rows name their project where the list does not group by it.
-	const projectByKey = useMemo(() => {
-		const map = new Map<string, SessionRowProject>();
-		for (const workspace of projectWorkspaces) {
-			map.set(workspace.id, { name: workspace.name, seed: workspace.path || workspace.id, avatarUrl: projectAvatars.get(projectAvatarKey(workspace)) });
-		}
-		for (const workspace of remoteWorkspaces) {
-			map.set(sessionUiKey(workspace.id, workspace.hostId), { name: workspace.name, seed: workspace.path || workspace.id });
-		}
-		return map;
-	}, [projectAvatars, projectWorkspaces, remoteWorkspaces]);
-	// Grouped by project the rows never look their project up, so the map stays
-	// out of the value there: a new map must not re-render every row on a switch.
-	const projectLookup = groupBy === "projects" ? null : projectByKey;
-	const rowDisplay = useMemo((): SessionRowDisplay => ({
-		detailed: density === "detailed",
-		folderDrag: groupBy === "folders",
-		projectOf: projectLookup
-			? (session) => projectLookup.get(sessionUiKey(session.workspaceId, session.hostId))
-			: undefined,
-	}), [density, groupBy, projectLookup]);
-	const remoteProjects = useMemo(() => {
-		const hostLabels = new Map(remoteHosts.map((host) => [host.hostId, host.label]));
-		return remoteWorkspaces.map((workspace) => ({ workspace, hostLabel: (workspace.hostId && hostLabels.get(workspace.hostId)) || workspace.hostId || "" }));
-	}, [remoteHosts, remoteWorkspaces]);
-
 	return (
 		// Pinned sidebars start below shell chrome.
 		<SessionRowMutationsContext.Provider value={sessionRowMutations}>
-		<SessionRowDisplayContext.Provider value={rowDisplay}>
 		<SidebarRoot
 			role="complementary"
 			aria-label={t("common.sidebar")}
@@ -1220,54 +1123,26 @@ export const Sidebar = memo(function Sidebar({
 				 *   never `focus-visible:outline-none` (global kill would leave it blind).
 				 * - No separate "home" affordance on the mark — the whole brand is the control.
 				 */}
-				{/* The brand row: the mark and name on the left, Search on the right.
-				    On macOS/Linux the titlebar above it holds only the sidebar toggle,
-				    right-aligned over Search. */}
-				<div className="flex w-full shrink-0 items-center gap-1 pb-2 pl-1.25 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:pl-0">
-					<Pressable
-						data-telemetry-id="sidebar.home"
-						aria-label={t("shell.goHome")}
-						className={cn(
-							"group/brand flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left",
-							"group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:pb-2",
-							isIconRail && "hidden",
-						)}
-						data-sidebar-brand=""
-						onClick={() => selection.goHome()}
-						type="button"
+				<Pressable
+					data-telemetry-id="sidebar.home"
+					aria-label={t("shell.goHome")}
+					className={cn(
+						"group/brand flex w-full shrink-0 items-center gap-1.5 rounded-md px-0.5 text-left",
+						// macOS/Linux show the brand in TitlebarNav instead.
+						brandInTitlebar && "hidden",
+						"group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:pb-2",
+						commandPaletteEnabled ? "pb-2" : "pb-3",
+					)}
+					data-sidebar-brand=""
+					onClick={() => selection.goHome()}
+					type="button"
+				>
+					<span
+						className="sidebar-expanded-chrome min-w-0 flex-1 truncate text-base font-semibold leading-tight tracking-tight-lg text-foreground group-data-[collapsible=icon]:hidden"
 					>
-						<span className="sidebar-expanded-chrome inline-flex min-w-0 items-center gap-1.5 text-base font-semibold leading-tight tracking-tight-lg text-foreground">
-							<BuildInfoTooltip>
-								<span className="inline-flex min-w-0 items-center gap-1.5">
-									{/* Optical alignment: the baton pushes the body below the SVG box centre,
-									    and "Orchestrator" has no descenders so its line box sits slightly low. */}
-									<AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
-									<span className="min-w-0 truncate -translate-y-px" data-brand-label="">Orchestrator</span>
-								</span>
-							</BuildInfoTooltip>
-						</span>
-					</Pressable>
-					{commandPaletteEnabled && !isIconRail ? (
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Button
-									aria-label={t("shell.search")}
-									className="[&_svg]:size-icon-base"
-									data-telemetry-id="sidebar.search"
-									// Open after this click, not inside it: mounting the palette while the
-									// tooltip layer tears down from the same pointer sequence dismissed it.
-									onClick={() => queueMicrotask(() => setCommandPaletteOpen(true))}
-									size="icon-sm"
-									type="button"
-									variant="quiet"
-								>
-									<Search aria-hidden="true" />
-								</Button>
-							</TooltipTrigger>
-							<TooltipContent shortcut="command-palette" side="bottom">{t("shell.search")}</TooltipContent>
-						</Tooltip>
-					) : null}
-				</div>
+						<BuildInfoTooltip>Orchestrator</BuildInfoTooltip>
+					</span>
+				</Pressable>
 				<Tooltip>
 					<TooltipTrigger asChild>
 						<Button
@@ -1294,8 +1169,6 @@ export const Sidebar = memo(function Sidebar({
 			<>
 			{/* Keep Search + section chrome fixed above the scrollable sidebar content. */}
 			<div data-sidebar-topnav="" className="flex shrink-0 flex-col gap-0 px-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
-				{isIconRail ? (
-				<>
 				{commandPaletteEnabled ? (
 					<SidebarGroup className="p-0 pb-1 group-data-[collapsible=icon]:pb-1">
 						<SidebarGroupContent>
@@ -1340,18 +1213,6 @@ export const Sidebar = memo(function Sidebar({
 							/>
 						</SidebarMenuItem>
 					) : null}
-					{!workspaceError ? (
-						<SidebarMenuItem>
-							<ProjectsNavMenu
-								active={Boolean(selection.activeProjectId && !selection.activeSessionId)}
-								avatars={projectAvatars}
-								onOpenProject={selection.goProject}
-								onOpenRemoteProject={onOpenRemoteProject}
-								projects={projectWorkspaces}
-								remoteProjects={remoteProjects}
-							/>
-						</SidebarMenuItem>
-					) : null}
 				</SidebarMenu>
 				{/* At the collapsed rail the bots list fades out with the sections, so
 				    each bot stays reachable here as its face. */}
@@ -1368,8 +1229,6 @@ export const Sidebar = memo(function Sidebar({
 						/>
 					</SidebarMenu>
 				) : null}
-				</>
-				) : null}
 			</div>
 
 			<SidebarContent
@@ -1383,78 +1242,46 @@ export const Sidebar = memo(function Sidebar({
 					<SidebarGroupContent
 						className="sidebar-sections-container grid min-h-0 flex-1 auto-rows-[minmax(0,auto)] content-start group-data-[collapsible=icon]:flex group-data-[collapsible=icon]:flex-col"
 					>
-						{/* The create-project flow stays mounted out of sight so it keeps
-						    owning ⌘N on every route; the strip's ⋯ menu opens it on request. */}
-						<span className="hidden">
-							<CreateProjectButton
-								existingProjectPaths={existingProjectPaths}
-								remoteHosts={remoteHosts}
-								onCreateRemoteProject={onCreateRemoteProject}
-								onInitializeRemoteProject={onInitializeRemoteProject}
-								onCloneProject={onCloneProject}
-								onCreateProject={onCreateProject}
-								onInitializeProject={onInitializeProject}
-								onOpenExistingProject={openExistingProject}
-							/>
-						</span>
-						{/* Bots take the same small section label as Orchestrators and Sessions;
-						    the label itself opens and shuts the list. */}
-						<BotsSidebarSection
-							renderHeader={({ label, open, onToggle, trailing }) => (
-								<div className="flex h-8 shrink-0 items-center gap-0.5 pl-1.5 pr-1 text-caption font-medium text-passive" data-bots-header="">
-									<Pressable
-										aria-expanded={open}
-										aria-label={label}
-										className="min-w-0 flex-1 truncate rounded-sm text-left outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-										onClick={onToggle}
-										type="button"
-									>
-										{label}
-									</Pressable>
-									{trailing}
-								</div>
-							)}
-						/>
-						{!workspaceError && !isIconRail ? (
-							<OrchestratorsSection
-								activeSessionId={selection.activeSessionId}
-								avatars={projectAvatars}
-								projects={projectWorkspaces}
+						<BotsSidebarSection renderHeader={(header) => <SectionDisclosure {...header} />} />
+						{/* Sessions (projectless agents) sit above Projects so standalone
+						    agents are easy to find and start. */}
+						{!workspaceError ? (
+							<ScratchpadSection
+								workspace={standaloneWorkspace}
+								selection={selection}
+								isCollapsed={isIconRail}
+								open={scratchpadOpen}
+								onToggle={() => toggleSection("scratchpad", scratchpadOpen, setScratchpadOpen)}
 							/>
 						) : null}
-						{!isIconRail ? <SessionsSectionHeader avatars={projectAvatars} onMarkAllRead={markAllRead} onOpenArchive={selection.goStandaloneBoard} projects={projectWorkspaces} /> : null}
+						{/* Projects — collapsible; the "+" stays mounted through the empty
+						    state so it keeps owning the ⌘N create flow. */}
+						<div className="sidebar-expanded-chrome flex shrink-0 pb-0.5 group-data-[collapsible=icon]:hidden">
+							<SectionDisclosure
+								label={t("shell.projects")}
+								open={projectsOpen}
+								onToggle={() => toggleSection("projects", projectsOpen, setProjectsOpen)}
+								trailing={
+									<CreateProjectButton
+										existingProjectPaths={existingProjectPaths}
+										remoteHosts={remoteHosts}
+										onCreateRemoteProject={onCreateRemoteProject}
+										onInitializeRemoteProject={onInitializeRemoteProject}
+										onCloneProject={onCloneProject}
+										onCreateProject={onCreateProject}
+										onInitializeProject={onInitializeProject}
+										onOpenExistingProject={openExistingProject}
+									/>
+								}
+							/>
+						</div>
 						{workspaceError ? (
 							<div className="sidebar-expanded-chrome px-2.5 py-3 group-data-[collapsible=icon]:hidden">
 								<p className="text-sm text-foreground">{t("shell.couldNotLoadProjects")}</p>
 								<p className="mt-1 text-caption text-passive">{workspaceError}</p>
 							</div>
 						) : null}
-						{groupBy !== "projects" && !workspaceError ? (
-							<SectionBody open className="min-h-0 flex-initial">
-								<SidebarSectionScroller
-									className={`${SECTION_SCROLLER_CLASS} min-h-0 flex-1`}
-									testId="sidebar-sessions-scroller"
-									wrapperClassName="flex flex-col flex-1"
-								>
-									<SessionListView
-										activeKey={activeListKey}
-										groups={folderView.groups}
-										onKilled={handleListEntryKilled}
-										onOpenEntry={openListEntry}
-										showFolders={groupBy === "folders"}
-										unfiled={folderView.unfiled}
-									/>
-								</SidebarSectionScroller>
-							</SectionBody>
-						) : null}
-						{groupBy === "projects" && !workspaceError ? (
-							<ScratchpadSection
-								workspace={standaloneWorkspace}
-								selection={selection}
-								isCollapsed={isIconRail}
-							/>
-						) : null}
-						{groupBy === "projects" && (projectWorkspaces.length > 0 || remoteHosts.length > 0) ? (
+						{projectWorkspaces.length > 0 || remoteHosts.length > 0 ? (
 							<SectionBody open={projectContentOpen} className="min-h-0 flex-initial group-data-[collapsible=icon]:flex-none">
 								<SidebarSectionScroller
 									className={`${SECTION_SCROLLER_CLASS} min-h-0 flex-1`}
@@ -1548,11 +1375,10 @@ export const Sidebar = memo(function Sidebar({
 			</>
 			)}
 
-			{/* Footer: update rows on top, then the sidebar's one row of buttons:
-			    Search, Automations, Artifacts, Threads, Projects, the Sessions ⋯
-			    menu, and the app menu (account, Settings, Usage, Mobile). No
-			    divider. Bottom spacing stays inside the footer so there is no
-			    empty strip beneath it. */}
+			{/* Footer: update rows on top, then one row with the account on the
+			    left and the Mobile menu (Connect mobile, Stay Awake) and Settings
+			    as icons. No divider. Bottom spacing stays inside the footer so
+			    there is no empty strip beneath it. */}
 			<SidebarFooter
 				className="relative mt-auto gap-0 overflow-hidden px-2 !pb-2 !pt-0 transition-[padding] duration-moderate ease-linear group-data-[collapsible=icon]:min-h-20 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:overflow-visible group-data-[collapsible=icon]:px-1.5 group-data-[collapsible=icon]:!pb-2 group-data-[collapsible=icon]:!pt-1.5"
 			>
@@ -1597,34 +1423,12 @@ export const Sidebar = memo(function Sidebar({
 							</Pressable>
 						</div>
 					) : (
-						<SidebarNavStrip
-							artifactsActive={selection.isArtifacts}
-							automationsActive={selection.isAutomations}
-							onOpenArtifacts={selection.goArtifacts}
-							onOpenAutomations={selection.goAutomations}
-							onOpenThreads={threads.supported ? selection.goThreads : undefined}
-projects={workspaceError ? null : (
-								<ProjectsNavMenu
-									active={Boolean(selection.activeProjectId && !selection.activeSessionId)}
-									avatars={projectAvatars}
-									compact
-									onOpenProject={selection.goProject}
-									onOpenRemoteProject={onOpenRemoteProject}
-									projects={projectWorkspaces}
-									remoteProjects={remoteProjects}
-								/>
-							)}
-							threadsActive={selection.isThreads}
-							threadsUnread={threads.count}
-							leading={
-								<FooterAppMenu
-									onConnectMobile={() => selection.goConnectMobile()}
-									onOpenSettings={() => selection.goGlobalSettings()}
-									onOpenUsage={selection.goUsage}
-									tabIndex={isCollapsed ? -1 : 0}
-									usageActive={selection.isUsage}
-								/>
-							}
+						<FooterAccountRow
+							onConnectMobile={() => selection.goConnectMobile()}
+							onOpenSettings={() => selection.goGlobalSettings()}
+							onOpenUsage={selection.goUsage}
+							usageActive={selection.isUsage}
+							tabIndex={isCollapsed ? -1 : 0}
 						/>
 					)}
 				</div>
@@ -1748,7 +1552,6 @@ projects={workspaceError ? null : (
 				onPointerDown={onCollapsedResizePointerDown}
 			/>
 		</SidebarRoot>
-		</SessionRowDisplayContext.Provider>
 		</SessionRowMutationsContext.Provider>
 	);
 });
@@ -1846,9 +1649,8 @@ const ProjectItem = memo(function ProjectItem({
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
 	const projectActive = dashboardActive || orchestratorActive || (activeProjectMatches && isProjectProvisioning);
 	const isProjectRestarting = useUiStore((state) => state.restartingProjectIds.has(projectKey));
-	// Grouped sessions sit flush under their project's label, drawn exactly like
-	// the ungrouped list: no tree rail and no indent.
-	const tree = false;
+	// The session tree rail is part of Interface v2; off, the list keeps its indent.
+	const tree = useUiStore(newDesktopUiEnabled);
 	const openOrchestratorOnProjectClick = useUiStore((state) => state.openOrchestratorOnProjectClick);
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
@@ -2109,6 +1911,16 @@ const ProjectItem = memo(function ProjectItem({
 		}
 	};
 
+	// Folder icon always toggles disclosure, even when another project is
+	// selected — without this, collapsing a non-active project required a
+	// select click then a second click (felt like a double-click).
+	const onFolderClick = (event: MouseEvent) => {
+		event.stopPropagation();
+		if (consumeDragClick(workspace.id)) return;
+		toggleDisclosure();
+	};
+
+
 	const removeProject = () => setConfirmOpen(true);
 	const isCloudProject = !workspace.hostId && workspace.kind === CLOUD_PROJECT_KIND;
 	// A project another organization shared as a whole can be left; sessions
@@ -2261,7 +2073,19 @@ const ProjectItem = memo(function ProjectItem({
 	// A shared project shows its ⋯ menu (the same rows as its right-click
 	// menu) only when it can be left.
 	const showMenuAction = (!workspace.shared || Boolean(leaveOrgId)) && !isStandalone;
-
+	const actionCount =
+		Number(showPinAction) +
+		Number(showNewAgentAction) +
+		Number(showOrchestratorAction) +
+		Number(showMenuAction);
+	const projectActionsPaddingClass =
+		actionCount >= 3
+			? "pr-sidebar-project-actions-pinned"
+			: actionCount === 2
+				? "pr-sidebar-project-actions"
+				: actionCount === 1
+					? "pr-sidebar-project-actions-single"
+					: undefined;
 
 	return (
 		<ContextMenu>
@@ -2284,7 +2108,7 @@ const ProjectItem = memo(function ProjectItem({
 					<div
 						ref={projectHeaderRef}
 						className={cn(
-							"group/project-row relative",
+							"relative",
 							activeProjectMatches && "sticky top-0 z-20 bg-sidebar group-data-[collapsible=icon]:static",
 						)}
 						data-project-drag-row=""
@@ -2294,6 +2118,8 @@ const ProjectItem = memo(function ProjectItem({
 						onDragEnd={onProjectDragEnd}
 					>
 						<div className={cn("relative", projectIsDragging && "cursor-grabbing")}>
+							<div>
+								{/* project-sidebar__proj-row */}
 								<SidebarMenuButton
 									data-telemetry-id="sidebar.project_row"
 									aria-label={isStandalone
@@ -2312,33 +2138,27 @@ const ProjectItem = memo(function ProjectItem({
 									isActive={projectActive}
 									tooltip={nameWithHost}
 									onClick={onProjectClick}
-									data-project-rail-button=""
 									className={cn(
+										NAV_ROW_CLASS,
 										NAV_ROW_HIGHLIGHT_HOST_CLASS,
-										// A small group label over its sessions, not a row of its own: no
-										// hover fill, just the text brightening. (! because the menu
-										// button's own text-sm and hover colour outrank these.)
-										// Sized to its name, so the count and chevron follow the name.
-										// The collapsed icon rail's project button; expanded, the
-										// shared group header below is the row.
-										"hidden! group-data-[collapsible=icon]:flex!",
+										// Same 32px row, gap, and icon size as Search/Automations and the
+										// Projects header so icons and labels share one left edge.
+										SIDEBAR_ROW_CLASS,
 										!workspace.hostId && "cursor-grab active:cursor-grabbing",
+										projectActionsPaddingClass,
 										"transition-none",
 										projectIsDragging && "!cursor-grabbing",
 										projectDragInProgress && "hover:text-sidebar-foreground/85 active:text-sidebar-foreground/85",
 										"group-data-[collapsible=icon]:size-control-board! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-lg group-data-[collapsible=icon]:p-0! group-data-[collapsible=icon]:font-semibold",
 									)}
 								>
-									{/* The pill only in the icon rail; expanded, the label has no fill. */}
-									<span className="hidden group-data-[collapsible=icon]:contents">
-										<NavRowHighlight active={projectActive} disabled={projectIsDragging} />
-									</span>
+									<NavRowHighlight active={projectActive} disabled={projectIsDragging} />
 									{/* Expanded sidebar: visual folder/chevron icon (decorative — toggle button is a sibling).
 		    size-icon-md matches the Projects section row; an 18px centered box was
 		    optically indenting these icons relative to the header. */}
 									<span
 										aria-hidden="true"
-										className="relative z-[1] hidden size-icon-md shrink-0 translate-y-px items-center justify-center"
+										className="relative z-[1] inline-flex size-icon-md shrink-0 translate-y-px items-center justify-center group-data-[collapsible=icon]:hidden"
 										data-expanded={expanded ? "" : undefined}
 										data-project-folder-visual=""
 									>
@@ -2389,7 +2209,7 @@ const ProjectItem = memo(function ProjectItem({
 										) : null}
 									</span>
 									<span
-										className="sidebar-expanded-chrome relative z-[1] min-w-0 truncate group-data-[collapsible=icon]:hidden"
+										className="sidebar-expanded-chrome relative z-[1] min-w-0 flex-1 translate-y-px truncate group-data-[collapsible=icon]:hidden"
 										data-project-label=""
 									>
 										{workspace.name}
@@ -2409,151 +2229,176 @@ const ProjectItem = memo(function ProjectItem({
 										<CloudMark className="sidebar-expanded-chrome relative z-[1] translate-y-px group-data-[collapsible=icon]:hidden" />
 									)}
 								</SidebarMenuButton>
-								<SidebarGroupHeader
-									actionsReserveClassName={isPinned ? "pr-sidebar-project-header-actions-pinned" : "pr-sidebar-project-header-actions"}
-									active={projectActive}
-									actionsDisabled={projectDragInProgress}
-									buttonClassName={cn(!workspace.hostId && "cursor-grab active:cursor-grabbing", projectIsDragging && "!cursor-grabbing")}
-									className="sidebar-expanded-chrome group-data-[collapsible=icon]:hidden"
-									count={sessions.length}
-									data-project-label-row=""
-									expanded={expanded}
-									label={workspace.name}
-									marks={
-										<>
-											{workspace.shared ? <SharedProjectMark share={workspace.shared} /> : null}
-											{/* The host badge shrinks and truncates in narrow sidebars. */}
-											{hostLabel && (
-												<Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-2xs">
-													<span className="truncate">{hostLabel}</span>
-												</Badge>
-											)}
-											{workspace.kind === "cloud" && <CloudMark className="translate-y-px" />}
-										</>
-									}
-									onToggle={workspace.standaloneAgent ? onProjectClick : () => {
-										if (consumeDragClick(workspace.id)) return;
-										toggleDisclosure();
-									}}
-									telemetryId="sidebar.project_row"
-									toggleLabel={t("shell.toggleProject", { name: nameWithHost })}
-								>
+								{/* Folder disclosure toggle: sibling of the nav button, absolutely positioned over
+	    the icon area so it intercepts clicks there without nesting buttons. */}
+								<Pressable
+									data-telemetry-id="sidebar.project_toggle"
+									aria-label={t("shell.toggleProject", {
+										name: nameWithHost,
+									})}
+									aria-expanded={expanded}
+									className="absolute inset-y-0 left-0 z-10 w-9 cursor-pointer bg-transparent group-data-[collapsible=icon]:hidden"
+									data-project-folder=""
+									tabIndex={-1}
+									onClick={onFolderClick}
+									type="button"
+								/>
+							</div>
 							{/* Per-project actions: orchestrator and kebab menu. Outside the row's
 		navigation surface so their own presses stay independent. */}
-{showPinAction ? (
-									<Tooltip>
-										<TooltipTrigger asChild>
-											<Button
-												size="icon-xs"
-												variant="quiet"
-												data-telemetry-id="sidebar.project_unpin"
-												aria-label={t("shell.unpinProject")}
-												className={HOVER_ACTION_CLASS}
-												data-project-pinned=""
-												onClick={() => setProjectPinned(workspace.id, false)}
-												type="button"
-											>
-												<Pin aria-hidden="true" />
-											</Button>
-										</TooltipTrigger>
-										<TooltipContent>{t("shell.unpinProject")}</TooltipContent>
-									</Tooltip>
-								) : null}
-								{showNewAgentAction ? (
-									<Tooltip>
-										<TooltipTrigger asChild>
-											<span className="inline-flex">
+							{actionCount > 0 ? (
+								<div
+									className={cn(
+										"sidebar-expanded-chrome z-chrome",
+										ROW_ACTIONS_CLASS,
+										"group-data-[collapsible=icon]:hidden",
+										projectDragInProgress && "pointer-events-none",
+									)}
+									data-project-actions=""
+									draggable={false}
+									onClick={(event) => event.stopPropagation()}
+									onPointerDown={(event) => event.stopPropagation()}
+								>
+									{showPinAction ? (
+										<Tooltip>
+											<TooltipTrigger asChild>
 												<Button
 													size="icon-xs"
 													variant="quiet"
-													data-telemetry-id="sidebar.project_new_session"
-													aria-label={t("shell.openNewAgent")}
-													className={ROW_ACTION_BUTTON_CLASS}
-													disabled={isProjectRestarting}
-													onClick={() => requestNewTask(workspace.id, workspace.hostId)}
+													data-telemetry-id="sidebar.project_unpin"
+													aria-label={t("shell.unpinProject")}
+													className={HOVER_ACTION_CLASS}
+													data-project-pinned=""
+													onClick={() => setProjectPinned(workspace.id, false)}
 													type="button"
 												>
-													<Plus aria-hidden="true" />
+													<Pin aria-hidden="true" />
 												</Button>
-											</span>
-										</TooltipTrigger>
-										<TooltipContent>{t("shell.openNewAgent")}</TooltipContent>
-									</Tooltip>
-								) : null}
-								{/* A guest may open a shared orchestrator but never start one, and the
-								    project's own actions belong to its organization. */}
-								{showOrchestratorAction ? (
-									<>
+											</TooltipTrigger>
+											<TooltipContent>{t("shell.unpinProject")}</TooltipContent>
+										</Tooltip>
+									) : null}
+									{showNewAgentAction ? (
 										<Tooltip>
 											<TooltipTrigger asChild>
 												<span className="inline-flex">
 													<Button
 														size="icon-xs"
 														variant="quiet"
-														data-telemetry-id="sidebar.project_orchestrator"
-														aria-current={orchestratorActive ? "page" : undefined}
-														aria-label={orchestratorReplyLabel(
-															orchestrator
-																? t("shell.openProjectOrchestrator", {
-																name: nameWithHost,
-																	})
-																: t("shell.spawnProjectOrchestrator", {
-																name: nameWithHost,
-																	}),
-															orchestratorReply,
-															t,
-														)}
-															className={cn(HOVER_ACTION_CLASS, orchestratorActive && "text-foreground")}
-															disabled={isSpawning || isProjectProvisioning || isProjectRestarting}
-														onClick={() => void openOrchestrator()}
+														data-telemetry-id="sidebar.project_new_session"
+														aria-label={t("shell.openNewAgent")}
+														className={ROW_ACTION_BUTTON_CLASS}
+														disabled={isProjectRestarting}
+														onClick={() => requestNewTask(workspace.id, workspace.hostId)}
 														type="button"
 													>
-														<OrchestratorReplyIcon
-															reply={orchestratorReply}
-															strokeWidth={orchestratorActive ? 2.5 : 2}
-															surface="sidebar"
+														<Plus aria-hidden="true" />
+													</Button>
+												</span>
+											</TooltipTrigger>
+											<TooltipContent>{t("shell.openNewAgent")}</TooltipContent>
+										</Tooltip>
+									) : null}
+									{/* When clicking the project row opens the orchestrator, the inline
+									    action button swaps to the Kanban board so both stay one click away.
+									    Otherwise it stays the Orchestrator button (for guests, only when an
+									    orchestrator already exists). */}
+									{clickOpensOrchestrator ? (
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<span className="inline-flex">
+													<Button
+														size="icon-xs"
+														variant="quiet"
+														data-telemetry-id="sidebar.project_board"
+														aria-current={dashboardActive ? "page" : undefined}
+														aria-label={t("shell.openProjectDashboard", { name: nameWithHost })}
+														className={cn(HOVER_ACTION_CLASS, dashboardActive && "text-foreground")}
+														onClick={() => selection.goProject(workspace.id)}
+														type="button"
+													>
+														<LayoutGrid
+															aria-hidden="true"
+															strokeWidth={dashboardActive ? 2.5 : 2}
 														/>
 													</Button>
 												</span>
 											</TooltipTrigger>
-												<TooltipContent>
-													{isProjectProvisioning || isProjectRestarting
-														? t("shell.restarting")
-														: isSpawning
-														? t("shell.spawning")
-														: orchestrator
-															? orchestratorReplyLabel(t("shell.orchestrator"), orchestratorReply, t)
-															: t("shell.spawnOrchestratorLower")}
-											</TooltipContent>
+											<TooltipContent>{t("shell.board")}</TooltipContent>
 										</Tooltip>
-									</>
-								) : null}
-								{showMenuAction ? (
-									<>
-										<DropdownMenu>
-											<DropdownMenuTrigger asChild>
-												<Button
-													size="icon-xs"
-													variant="quiet"
-													data-telemetry-id="sidebar.project_menu"
-													aria-label={t("shell.projectActions", {
-																name: nameWithHost,
-													})}
-													className={HOVER_ACTION_CLASS}
-													type="button"
-												>
-													<MoreVertical aria-hidden="true" />
-												</Button>
-											</DropdownMenuTrigger>
-											<DropdownMenuContent side="right" align="start" className="min-w-44">
-												<MenuKitContext.Provider value={dropdownMenuKit}>
-													<LazyMenuEntries build={buildMenuEntries} />
-												</MenuKitContext.Provider>
-											</DropdownMenuContent>
-										</DropdownMenu>
-									</>
-								) : null}
-								</SidebarGroupHeader>
+									) : showOrchestratorAction ? (
+										<>
+											<Tooltip>
+												<TooltipTrigger asChild>
+													<span className="inline-flex">
+														<Button
+															size="icon-xs"
+															variant="quiet"
+															data-telemetry-id="sidebar.project_orchestrator"
+															aria-current={orchestratorActive ? "page" : undefined}
+															aria-label={orchestratorReplyLabel(
+																orchestrator
+																	? t("shell.openProjectOrchestrator", {
+																	name: nameWithHost,
+																		})
+																	: t("shell.spawnProjectOrchestrator", {
+																	name: nameWithHost,
+																		}),
+																orchestratorReply,
+																t,
+															)}
+																className={cn(HOVER_ACTION_CLASS, orchestratorActive && "text-foreground")}
+																disabled={isSpawning || isProjectProvisioning || isProjectRestarting}
+															onClick={() => void openOrchestrator()}
+															type="button"
+														>
+															<OrchestratorReplyIcon
+																reply={orchestratorReply}
+																strokeWidth={orchestratorActive ? 2.5 : 2}
+																surface="sidebar"
+															/>
+														</Button>
+													</span>
+												</TooltipTrigger>
+													<TooltipContent>
+														{isProjectProvisioning || isProjectRestarting
+															? t("shell.restarting")
+															: isSpawning
+															? t("shell.spawning")
+															: orchestrator
+																? orchestratorReplyLabel(t("shell.orchestrator"), orchestratorReply, t)
+																: t("shell.spawnOrchestratorLower")}
+												</TooltipContent>
+											</Tooltip>
+										</>
+									) : null}
+									{showMenuAction ? (
+										<>
+											<DropdownMenu>
+												<DropdownMenuTrigger asChild>
+													<Button
+														size="icon-xs"
+														variant="quiet"
+														data-telemetry-id="sidebar.project_menu"
+														aria-label={t("shell.projectActions", {
+																	name: nameWithHost,
+														})}
+														className={HOVER_ACTION_CLASS}
+														type="button"
+													>
+														<MoreVertical aria-hidden="true" />
+													</Button>
+												</DropdownMenuTrigger>
+												<DropdownMenuContent side="right" align="start" className="min-w-44">
+													<MenuKitContext.Provider value={dropdownMenuKit}>
+														<LazyMenuEntries build={buildMenuEntries} />
+													</MenuKitContext.Provider>
+												</DropdownMenuContent>
+											</DropdownMenu>
+										</>
+									) : null}
+								</div>
+							) : null}
 						</div>
 						{/* end outer relative */}
 					</div>
@@ -2573,13 +2418,12 @@ const ProjectItem = memo(function ProjectItem({
 								testId={`session-list-${projectKey}`}
 								className={cn(
 									"mx-0 translate-x-0 gap-px border-l-0 px-0 pt-1",
-									"ml-0",
+									tree ? "ml-0" : "ml-3.5",
 									hiddenSessionCount > 0 ? "pb-px" : "pb-1",
 								)}
 								sessions={listedSessions}
 								sessionIds={listedSessionIds}
 								activeSessionId={selection.activeSessionId}
-								indented={false}
 								plain={projectDragInProgress}
 								tree={tree}
 								onReorder={commitSessionOrder}
@@ -2589,9 +2433,9 @@ const ProjectItem = memo(function ProjectItem({
 							{hiddenSessionCount > 0 ? (
 								// Its label starts on the status-dot column; in the tree it is the
 								// last leaf, so the rail's elbow ends on it.
-								<div className={tree ? "sidebar-tree-item" : undefined} data-tree-more={tree ? "" : undefined}>
+								<div className={tree ? "sidebar-tree-item" : "pl-4"} data-tree-more={tree ? "" : undefined}>
 									<ShowMoreRow
-										className={tree ? cn("px-2", TREE_ROW_HIT_CLASS) : undefined}
+										className={tree ? cn("px-2", TREE_ROW_HIT_CLASS) : "px-3"}
 										expanded={showAllSessions}
 										label={
 											showAllSessions
@@ -2652,458 +2496,24 @@ function scratchpadSummary(name: string): Pick<WorkspaceSummary, "id" | "name" |
 	return { id: STANDALONE_WORKSPACE_ID, name, kind: STANDALONE_PROJECT_KIND, path: "" };
 }
 
-/**
- * The Orchestrators list at the top of the sidebar: the project orchestrators
- * the person is working with, so a few of many projects stay one click away.
- * It starts empty; "+" picks a project, which opens its orchestrator (starting
- * one when it has none) and adds it here. Removing a row only takes it off the
- * list. The list is kept in this app only.
- */
-function OrchestratorsSection({
-	projects,
-	avatars,
-	activeSessionId,
-}: {
-	projects: readonly WorkspaceSummary[];
-	avatars: ReadonlyMap<string, string>;
-	activeSessionId?: string;
-}) {
-	const { t } = useTranslation();
-	const projectIds = useSidebarViewStore((state) => state.orchestratorProjectIds);
-	const addOrchestrator = useSidebarViewStore((state) => state.addOrchestrator);
-	const density = useSidebarViewStore((state) => state.orchestratorDensity);
-	const sort = useSidebarViewStore((state) => state.orchestratorSort);
-	const setDensity = useSidebarViewStore((state) => state.setOrchestratorDensity);
-	const setSort = useSidebarViewStore((state) => state.setOrchestratorSort);
-	const [openOnMount, setOpenOnMount] = useState<string | null>(null);
-	const byId = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
-	const listed = useMemo(() => {
-		const added = projectIds.flatMap((id) => {
-			const project = byId.get(id);
-			return project ? [project] : [];
-		});
-		if (sort === "name") return [...added].sort((a, b) => a.name.localeCompare(b.name));
-		// Newest message first; one that was never started keeps its place at the end.
-		const lastMessage = (project: WorkspaceSummary) => {
-			const orchestrator = newestActiveOrchestrator(project.sessions);
-			return parsedTime(orchestrator?.lastInteractionAt ?? orchestrator?.lastUserMessageAt);
-		};
-		return [...added].sort((a, b) => lastMessage(b) - lastMessage(a));
-	}, [byId, projectIds, sort]);
-	const densityLabel: Record<SidebarDensity, string> = {
-		compact: t("shell.densityCompact"),
-		detailed: t("shell.densityDetailed"),
-	};
-	const sortLabel: Record<SidebarOrchestratorSort, string> = {
-		recent: t("shell.sortRecent"),
-		name: t("shell.sortName"),
-	};
-	// A shared project's orchestrator belongs to someone else.
-	const addable = projects.filter((project) => !projectIds.includes(project.id) && !project.shared);
-
-	return (
-		<div className="mb-2 flex shrink-0 flex-col" data-orchestrators-section="">
-			<SidebarSectionHeader label={t("shell.orchestrators")}>
-				{addable.length > 0 ? (
-					<DropdownMenu>
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<DropdownMenuTrigger asChild>
-									<Button aria-label={t("shell.addOrchestrator")} className={SECTION_HEADER_BUTTON_CLASS} size="none" type="button" variant="quiet">
-										<Plus aria-hidden="true" />
-									</Button>
-								</DropdownMenuTrigger>
-							</TooltipTrigger>
-							<TooltipContent>{t("shell.addOrchestrator")}</TooltipContent>
-						</Tooltip>
-						<DropdownMenuContent align="end" className="max-h-96 min-w-56 overflow-y-auto" data-add-orchestrator-menu="">
-							{addable.map((project) => (
-								<DropdownMenuItem
-									key={project.id}
-									onSelect={() => {
-										addOrchestrator(project.id);
-										setOpenOnMount(project.id);
-									}}
-								>
-									<ProjectIcon
-										avatarUrl={avatars.get(projectAvatarKey(project))}
-										className="size-4"
-										expanded={false}
-										name={project.name}
-										seed={project.path || project.id}
-									/>
-									<span className="min-w-0 flex-1 truncate">{project.name}</span>
-								</DropdownMenuItem>
-							))}
-						</DropdownMenuContent>
-					</DropdownMenu>
-				) : null}
-				{/* How the orchestrator rows look and the order they sit in. */}
-				<DropdownMenu>
-					<Tooltip>
-						<TooltipTrigger asChild>
-							<DropdownMenuTrigger asChild>
-								<Button aria-label={t("shell.orchestratorsOptions")} className={SECTION_HEADER_BUTTON_CLASS} size="none" type="button" variant="quiet">
-									<MoreHorizontal aria-hidden="true" />
-								</Button>
-							</DropdownMenuTrigger>
-						</TooltipTrigger>
-						<TooltipContent>{t("shell.orchestratorsOptions")}</TooltipContent>
-					</Tooltip>
-					<DropdownMenuContent align="end" className="min-w-44" data-orchestrators-menu="">
-						<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.density")}</DropdownMenuLabel>
-						<DropdownMenuRadioGroup value={density} onValueChange={(value) => setDensity(value as SidebarDensity)}>
-							{(["compact", "detailed"] as const).map((value) => (
-								<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
-									{densityLabel[value]}
-								</DropdownMenuRadioItem>
-							))}
-						</DropdownMenuRadioGroup>
-						<DropdownMenuSeparator />
-						<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.sortBy")}</DropdownMenuLabel>
-						<DropdownMenuRadioGroup value={sort} onValueChange={(value) => setSort(value as SidebarOrchestratorSort)}>
-							{(["recent", "name"] as const).map((value) => (
-								<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
-									{sortLabel[value]}
-								</DropdownMenuRadioItem>
-							))}
-						</DropdownMenuRadioGroup>
-					</DropdownMenuContent>
-				</DropdownMenu>
-			</SidebarSectionHeader>
-			{listed.map((project) => (
-				<OrchestratorListRow
-					activeSessionId={activeSessionId}
-					avatarUrl={avatars.get(projectAvatarKey(project))}
-					detailed={density === "detailed"}
-					key={project.id}
-					onOpened={() => setOpenOnMount((current) => (current === project.id ? null : current))}
-					openOnMount={openOnMount === project.id}
-					project={project}
-				/>
-			))}
-		</div>
-	);
-}
-
-/**
- * A group's label row in the Sessions list (a project, or Projectless): the
- * whole row is one button that opens or shuts the group, the name in muted
- * type with its session count and a chevron after it on hover, and the
- * group's own actions at the right end, also on hover.
- */
-function SidebarGroupHeader({
-	label,
-	count,
-	expanded,
-	onToggle,
-	toggleLabel,
-	telemetryId,
-	active = false,
-	marks,
-	children,
-	actionsReserveClassName = "pr-1",
-	actionsDisabled = false,
-	buttonClassName,
-	className,
-	...rest
-}: {
-	label: string;
-	count: number;
-	expanded: boolean;
-	onToggle: () => void;
-	toggleLabel?: string;
-	telemetryId: string;
-	active?: boolean;
-	/** Small marks after the name (shared, host, cloud). */
-	marks?: ReactNode;
-	/** The group's actions, at the row's right end. */
-	children?: ReactNode;
-	/** Room the name stops short of, for the actions. */
-	actionsReserveClassName?: string;
-	actionsDisabled?: boolean;
-	buttonClassName?: string;
-	className?: string;
-} & Omit<React.HTMLAttributes<HTMLDivElement>, "children">) {
-	return (
-		<div className={cn("group/group-header relative flex w-full min-w-0 items-center", className)} {...rest}>
-			<button
-				aria-expanded={expanded}
-				aria-label={toggleLabel}
-				className={cn(
-					"flex h-7 w-full min-w-0 items-center gap-2 rounded-lg pl-1.5 text-left text-control outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-					active ? "text-foreground" : "text-muted-foreground group-hover/group-header:text-foreground",
-					children ? actionsReserveClassName : "pr-1",
-					buttonClassName,
-				)}
-				data-group-header=""
-				data-telemetry-id={telemetryId}
-				onClick={onToggle}
-				type="button"
-			>
-				<span className="min-w-0 truncate" data-group-label="">{label}</span>
-				{marks}
-				<span className="flex shrink-0 items-center gap-0.5 text-passive opacity-0 group-hover/group-header:opacity-100 group-focus-visible/group-header:opacity-100" data-group-count="">
-					{count > 0 ? <span className="tabular-nums">{count}</span> : null}
-					<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-[rotate] duration-normal ease-out motion-reduce:transition-none", !expanded && "-rotate-90")} />
-				</span>
-			</button>
-			{children ? (
-				<div
-					className={cn(
-						"z-chrome",
-						ROW_ACTIONS_CLASS,
-						// Label-sized buttons: 20px, 14px icons.
-						"[&_button]:size-5! [&_svg]:size-3.5!",
-						// Shown only while the row is hovered, focused or has its menu open.
-						"*:opacity-0 group-hover/group-header:*:opacity-100 focus-within:*:opacity-100 has-[[data-state=open]]:*:opacity-100",
-						actionsDisabled && "pointer-events-none",
-					)}
-					data-project-actions=""
-					draggable={false}
-					onClick={(event) => event.stopPropagation()}
-					onPointerDown={(event) => event.stopPropagation()}
-				>
-					{children}
-				</div>
-			) : null}
-		</div>
-	);
-}
-
-/** A section's header: its name at the rows' text inset, with its buttons at the row's right end. */
-const SECTION_HEADER_BUTTON_CLASS = "size-6! text-muted-foreground hover:text-foreground [&_svg]:size-4!";
-
-function SidebarSectionHeader({ label, children, ...props }: { label: string; children?: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
-	return (
-		<div className="flex h-8 shrink-0 items-center gap-0.5 pl-1.5 pr-1 text-caption font-medium text-passive" {...props}>
-			<span className="min-w-0 flex-1 truncate">{label}</span>
-			{children}
-		</div>
-	);
-}
-
-/** The Sessions header: a new session, and the ⋯ menu of folders, grouping, density and the archive. */
-function SessionsSectionHeader({
-	projects,
-	avatars,
-	onMarkAllRead,
-	onOpenArchive,
-}: {
-	projects: readonly WorkspaceSummary[];
-	avatars: ReadonlyMap<string, string>;
-	onMarkAllRead: () => void;
-	onOpenArchive: () => void;
-}) {
-	const { t } = useTranslation();
-	const requestNewTask = useUiStore((state) => state.requestNewTask);
-	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
-	const createFolder = useSidebarViewStore((state) => state.createFolder);
-	return (
-		<SidebarSectionHeader data-sessions-header="" label={t("shell.sessions")}>
-			{/* Where the new session goes: no project, or one of the projects. */}
-			<DropdownMenu>
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<DropdownMenuTrigger asChild>
-							<Button
-								aria-label={t("shell.newSession")}
-								className={SECTION_HEADER_BUTTON_CLASS}
-								data-ao-target="new-session"
-								data-telemetry-id="sidebar.new_session"
-								size="none"
-								type="button"
-								variant="quiet"
-							>
-								<Plus aria-hidden="true" />
-							</Button>
-						</DropdownMenuTrigger>
-					</TooltipTrigger>
-					<TooltipContent>{t("shell.newSession")}</TooltipContent>
-				</Tooltip>
-				<DropdownMenuContent align="end" className="max-h-96 min-w-56 overflow-y-auto" data-new-session-menu="">
-					<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.newSessionIn")}</DropdownMenuLabel>
-					<DropdownMenuItem onSelect={() => requestNewTask(STANDALONE_WORKSPACE_ID)}>
-						<ProjectlessMark className="size-4" />
-						<span className="min-w-0 flex-1 truncate">{t("shell.noProject")}</span>
-					</DropdownMenuItem>
-					{/* A project shared with this person belongs to its organization, and
-					    a Cloud standalone agent is one session, so neither takes a new one. */}
-					{projects.filter((project) => !project.shared && !project.standaloneAgent).map((project) => (
-						<DropdownMenuItem key={project.id} onSelect={() => requestNewTask(project.id, project.hostId)}>
-							<ProjectIcon
-								avatarUrl={avatars.get(projectAvatarKey(project))}
-								className="size-4"
-								expanded={false}
-								name={project.name}
-								seed={project.path || project.id}
-							/>
-							<span className="min-w-0 flex-1 truncate">{project.name}</span>
-						</DropdownMenuItem>
-					))}
-				</DropdownMenuContent>
-			</DropdownMenu>
-			<SessionsViewMenu
-				onMarkAllRead={onMarkAllRead}
-				onNewFolder={() => createFolder(t("shell.untitledFolder"))}
-				onNewProject={requestCreateProject}
-				onOpenArchive={onOpenArchive}
-			/>
-		</SidebarSectionHeader>
-	);
-}
-
-/** The blue dot after a row's time while the session has a reply that hasn't been opened. */
-function UnreadDot({ session }: { session: WorkspaceSession }) {
-	return useSessionUnread(session) ? <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-status-working" data-unread-dot="" /> : null;
-}
-
-/** One Orchestrators row: the project's icon and name, opening its orchestrator. */
-function OrchestratorListRow({
-	project,
-	avatarUrl,
-	detailed,
-	activeSessionId,
-	openOnMount,
-	onOpened,
-}: {
-	project: WorkspaceSummary;
-	avatarUrl?: string;
-	/** Two lines: what the orchestrator is doing under the project's name. */
-	detailed: boolean;
-	activeSessionId?: string;
-	openOnMount: boolean;
-	onOpened: () => void;
-}) {
-	const { t } = useTranslation();
-	const removeOrchestrator = useSidebarViewStore((state) => state.removeOrchestrator);
-	const orchestrator = newestActiveOrchestrator(project.sessions);
-	const action = useProjectOrchestratorAction({
-		projectId: project.id,
-		project,
-		orchestrator,
-		source: "sidebar",
-		hostId: project.hostId,
-	});
-	const active = Boolean(orchestrator && orchestrator.id === activeSessionId);
-	const indicator = orchestrator ? getSessionRowIndicator(orchestrator) : null;
-	const busy = action.isSpawning || action.isProvisioning || action.isProjectRestarting;
-	// Added from "+": open (or start) it once, right away.
-	const openRef = useRef(action.openOrchestrator);
-	openRef.current = action.openOrchestrator;
-	useEffect(() => {
-		if (!openOnMount) return;
-		onOpened();
-		openRef.current();
-	}, [openOnMount, onOpened]);
-
-	return (
-		<div
-			className={cn("group/orch-row relative flex items-center", detailed ? "h-12" : "h-8")}
-			data-orchestrator-density={detailed ? "detailed" : "compact"}
-			data-orchestrator-row={project.id}
-		>
-			<Pressable
-				aria-current={active ? "page" : undefined}
-				aria-label={`${orchestrator ? t("shell.openOrchestrator") : t("shell.spawnOrchestratorLower")} · ${project.name}`}
-				className={cn(
-					NAV_ROW_HIGHLIGHT_HOST_CLASS,
-					"flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-lg pl-1.5 pr-10 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-					active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-				)}
-				data-telemetry-id="sidebar.orchestrator_row"
-				onClick={() => action.openOrchestrator()}
-				type="button"
-			>
-				<NavRowHighlight active={active} />
-				<ProjectIcon
-					avatarUrl={avatarUrl}
-					className={cn("relative z-[1] shrink-0", detailed ? "size-7" : "size-5.5")}
-					expanded={false}
-					name={project.name}
-					seed={project.path || project.id}
-				/>
-				<span className="relative z-[1] flex min-w-0 flex-1 flex-col">
-					<span className="truncate">{project.name}</span>
-					{detailed ? (
-						<span className="truncate text-caption text-passive" data-orchestrator-detail="">
-							{busy
-								? t("shell.activityWorking")
-								: !orchestrator
-									? t("shell.orchestratorNotStarted")
-									: indicator
-										? t(indicator === "attention" ? attentionLabelKey(orchestrator.displayStatus) : ACTIVITY_LABEL_KEYS[indicator])
-										: t("activity.idle")}
-						</span>
-					) : null}
-				</span>
-			</Pressable>
-			{/* The right end: a spinner while it works, its mark when it needs
-			    something, otherwise the time of its last message. Hovered, the
-			    row menu takes this place. */}
-			<span
-				className="pointer-events-none absolute right-2 z-[1] flex items-center gap-1 group-hover/orch-row:opacity-0 group-focus-within/orch-row:opacity-0 group-has-[[data-state=open]]/orch-row:opacity-0"
-				data-orchestrator-meta=""
-			>
-				{busy ? (
-					<LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-status-working" />
-				) : orchestrator && indicator ? (
-					<SessionStatusDot indicator={indicator} session={orchestrator} />
-				) : orchestrator ? (
-					<>
-						<SessionMessageAge inline session={orchestrator} />
-						<UnreadDot session={orchestrator} />
-					</>
-				) : null}
-			</span>
-			<DropdownMenu>
-				<DropdownMenuTrigger asChild>
-					<Button
-						aria-label={t("shell.projectActions", { name: project.name })}
-						className="absolute right-1 size-6 opacity-0 group-hover/orch-row:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [&_svg]:size-3.5"
-						size="none"
-						type="button"
-						variant="quiet"
-					>
-						<MoreHorizontal aria-hidden="true" />
-					</Button>
-				</DropdownMenuTrigger>
-				<DropdownMenuContent align="end" className="min-w-40">
-					<DropdownMenuItem onSelect={() => removeOrchestrator(project.id)}>{t("shell.removeFromList")}</DropdownMenuItem>
-				</DropdownMenuContent>
-			</DropdownMenu>
-		</div>
-	);
-}
-
-/** Projectless ("ad hoc") agents, listed loose above the projects when the
- *  Sessions list groups by project: own capped scroller, own Show more. The
- *  Sessions header above both holds New session and the view menu. */
-const NO_PROJECT_COLLAPSED_KEY = "ao.sidebar.noProjectCollapsed";
-
+/** Projectless ("ad hoc") agents, shown as "Sessions". Their own section above
+ *  Projects — same header chrome, own capped scroller, own Show more — instead
+ *  of a project row appended to the project list. */
 function ScratchpadSection({
 	workspace,
 	selection,
 	isCollapsed,
+	open,
+	onToggle,
 }: {
 	workspace: WorkspaceSummary;
 	selection: Selection;
 	isCollapsed: boolean;
+	open: boolean;
+	onToggle: () => void;
 }) {
 	const { t } = useTranslation();
-	// Shut, like a project's group; remembered across launches.
-	const [collapsed, setCollapsed] = useState(() => localStorage.getItem(NO_PROJECT_COLLAPSED_KEY) === "1");
-	const toggleCollapsed = () => {
-		setCollapsed((current) => {
-			const next = !current;
-			try {
-				localStorage.setItem(NO_PROJECT_COLLAPSED_KEY, next ? "1" : "0");
-			} catch {
-				// Storage full or blocked: the choice lasts this launch only.
-			}
-			return next;
-		});
-	};
+	const requestNewTask = useUiStore((state) => state.requestNewTask);
 	const visibleSessions = useMemo(
 		() => sortedWorkerSessions(workspace.sessions).filter(scratchpadListsSession),
 		[workspace.sessions],
@@ -3165,21 +2575,84 @@ function ScratchpadSection({
 
 	return (
 		<div
-			className="sidebar-expanded-chrome mb-1 flex min-h-0 flex-col overflow-hidden group-data-[collapsible=icon]:hidden"
+			className="sidebar-expanded-chrome mb-2 flex min-h-0 flex-col overflow-hidden group-data-[collapsible=icon]:hidden"
 			data-scratchpad-section=""
 		>
-			<SectionBody open={listedSessions.length > 0 || showArchivedRow} className="min-h-0 flex-1">
-				{/* Labelled like the project groups below, so these rows read as one group too. */}
-				{/* Its group label is a project's: the same header, opening and shutting the list. */}
-				<SidebarGroupHeader
-					count={sessions.length}
-					data-scratchpad-label=""
-					expanded={!collapsed}
-					label={t("shell.noProject")}
-					onToggle={toggleCollapsed}
-					telemetryId="sidebar.no_project"
-				/>
-				{collapsed ? null : (<>
+			<ContextMenu>
+				<ContextMenuTrigger asChild>
+					<div className="shrink-0">
+						<SectionDisclosure
+							label={workspace.name}
+							open={open}
+							onToggle={onToggle}
+							className="group/scratchpad"
+							trailing={
+								<div className="relative inline-flex items-center">
+									<span
+										className={cn(
+											"pointer-events-none absolute right-full top-0 flex h-full origin-center pr-1.5 scale-[0.8] items-center opacity-0",
+											"focus-visible-in-scratchpad:pointer-events-auto focus-visible-in-scratchpad:scale-100 focus-visible-in-scratchpad:opacity-100",
+										)}
+										data-scratchpad-archive-action=""
+									>
+										<Tooltip>
+											<TooltipTrigger asChild>
+												<span className="inline-flex">
+													<Button
+														size="icon-xs"
+														variant="quiet"
+														data-telemetry-id="sidebar.archived_sessions"
+														aria-label={t("shell.archivedSessions")}
+														className={ROW_ACTION_BUTTON_CLASS}
+														onClick={(event) => {
+															event.stopPropagation();
+															selection.goStandaloneBoard();
+														}}
+														type="button"
+													>
+														<Archive aria-hidden="true" />
+													</Button>
+												</span>
+											</TooltipTrigger>
+											<TooltipContent>{t("shell.archivedSessions")}</TooltipContent>
+										</Tooltip>
+									</span>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											<span className="inline-flex">
+												<Button
+													size="icon-xs"
+													variant="quiet"
+													data-telemetry-id="sidebar.project_new_session"
+													data-ao-target="new-session"
+													aria-label={t("shell.openNewAgent")}
+													className={ROW_ACTION_BUTTON_CLASS}
+													onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+													type="button"
+												>
+													<Plus aria-hidden="true" />
+												</Button>
+											</span>
+										</TooltipTrigger>
+										<TooltipContent>{t("shell.openNewAgent")}</TooltipContent>
+									</Tooltip>
+								</div>
+							}
+						/>
+					</div>
+				</ContextMenuTrigger>
+				<ContextMenuContent className="min-w-44">
+					<ContextMenuItem onSelect={() => requestNewTask(STANDALONE_WORKSPACE_ID)}>
+						<Plus aria-hidden="true" />
+						{t("shell.openNewAgent")}
+					</ContextMenuItem>
+					<ContextMenuItem onSelect={selection.goStandaloneBoard}>
+						<Archive aria-hidden="true" />
+						{t("shell.archivedSessions")}
+					</ContextMenuItem>
+				</ContextMenuContent>
+			</ContextMenu>
+			<SectionBody open={open && (listedSessions.length > 0 || showArchivedRow)} className="min-h-0 flex-1">
 				<SidebarSectionScroller
 					className={`${SECTION_SCROLLER_CLASS} min-h-0 flex-1`}
 					testId="sidebar-scratchpad-scroller"
@@ -3211,7 +2684,7 @@ function ScratchpadSection({
 						type="button"
 						data-telemetry-id="sidebar.archived_sessions"
 						aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
-						className={cn(SECTION_ROW_CLASS, NAV_ROW_HIGHLIGHT_HOST_CLASS, "mb-1 shrink-0 rounded-lg pl-1.5 text-left text-muted-foreground")}
+						className={cn(SECTION_ROW_CLASS, NAV_ROW_HIGHLIGHT_HOST_CLASS, "mb-1 shrink-0 rounded-lg text-left text-muted-foreground")}
 						data-scratchpad-archived-row=""
 						onClick={selection.goStandaloneBoard}
 					>
@@ -3220,759 +2693,10 @@ function ScratchpadSection({
 						<span className="tabular-nums">{archivedCount}</span>
 					</button>
 				) : null}
-				</>)}
 			</SectionBody>
 		</div>
 	);
 }
-
-/** One row of the flat and folder views: a listed worker and where opening it goes. */
-type SidebarListEntry = {
-	/** The session's `sessionUiKey`: folder membership and keyboard order use it. */
-	key: string;
-	session: WorkspaceSession;
-	/** The project route that opens it; a Cloud standalone agent opens on its own project's. */
-	routeProjectId: string;
-	hostId?: string;
-	hostLabel?: string;
-	cloud: boolean;
-};
-
-function parsedTime(at: string | undefined): number {
-	const time = at ? Date.parse(at) : Number.NaN;
-	return Number.isFinite(time) ? time : 0;
-}
-
-/** Pins lead, newest pin first; then the most recently active session first. */
-function compareListEntries(a: SidebarListEntry, b: SidebarListEntry): number {
-	const pinnedA = isPinnedWorker(a.session);
-	const pinnedB = isPinnedWorker(b.session);
-	if (pinnedA !== pinnedB) return pinnedA ? -1 : 1;
-	if (pinnedA) return parsedTime(b.session.pinnedAt) - parsedTime(a.session.pinnedAt);
-	const activity = (session: WorkspaceSession) =>
-		parsedTime(session.lastInteractionAt ?? session.lastUserMessageAt ?? session.updatedAt ?? session.createdAt);
-	return activity(b.session) - activity(a.session);
-}
-
-/** The project a Detailed row names on its second line. */
-type SessionRowProject = { name: string; seed: string; avatarUrl?: string };
-
-/** How the Sessions list draws its rows, set from the ⋯ menu. */
-type SessionRowDisplay = {
-	detailed: boolean;
-	/** Rows can be dragged onto a folder (the folder view). */
-	folderDrag: boolean;
-	/** The row's project, where the list does not already group by it. */
-	projectOf?: (session: WorkspaceSession) => SessionRowProject | undefined;
-};
-const SessionRowDisplayContext = createContext<SessionRowDisplay>({ detailed: false, folderDrag: false });
-
-/** A menu that just made a folder leaves focus alone as it closes: returning
- *  it to the trigger would blur the new folder's name field and end the edit. */
-function keepFocusWhileNamingFolder(event: Event) {
-	if (useSidebarViewStore.getState().editingFolderId) event.preventDefault();
-}
-
-/** Drag payload type: a session's `sessionUiKey`, dropped onto a folder. */
-const SESSION_DRAG_TYPE = "application/x-ao-sidebar-session";
-
-/** A folder (or the unfiled list, `folderId` null) that takes a dragged session. */
-function useSessionDropTarget(folderId: string | null, enabled: boolean) {
-	const moveSessionToFolder = useSidebarViewStore((state) => state.moveSessionToFolder);
-	const [over, setOver] = useState(false);
-	// dragenter/dragleave fire for every child crossed, so count the depth.
-	const depth = useRef(0);
-	const carriesSession = (event: ReactDragEvent<HTMLElement>) => event.dataTransfer.types.includes(SESSION_DRAG_TYPE);
-	if (!enabled) return { over: false, dropProps: {} };
-	return {
-		over,
-		dropProps: {
-			onDragEnter: (event: ReactDragEvent<HTMLElement>) => {
-				if (!carriesSession(event)) return;
-				depth.current += 1;
-				setOver(true);
-			},
-			onDragOver: (event: ReactDragEvent<HTMLElement>) => {
-				if (!carriesSession(event)) return;
-				event.preventDefault();
-				event.dataTransfer.dropEffect = "move";
-			},
-			onDragLeave: (event: ReactDragEvent<HTMLElement>) => {
-				if (!carriesSession(event)) return;
-				depth.current = Math.max(0, depth.current - 1);
-				if (depth.current === 0) setOver(false);
-			},
-			onDrop: (event: ReactDragEvent<HTMLElement>) => {
-				depth.current = 0;
-				setOver(false);
-				const key = event.dataTransfer.getData(SESSION_DRAG_TYPE);
-				if (!key) return;
-				event.preventDefault();
-				moveSessionToFolder(key, folderId);
-			},
-		},
-	};
-}
-
-/** One strip of icons for the sidebar's destinations, ending in the Sessions ⋯ menu. */
-function SidebarStripButton({
-	label,
-	active = false,
-	shortcut,
-	badge = false,
-	children,
-	...props
-}: Omit<React.ComponentProps<typeof Button>, "children"> & {
-	label: string;
-	active?: boolean;
-	shortcut?: AppShortcutId;
-	/** A small dot for unread things behind the button. */
-	badge?: boolean;
-	children: ReactNode;
-}) {
-	return (
-		<Tooltip>
-			<TooltipTrigger asChild>
-				<Button
-					{...props}
-					aria-current={active ? "page" : undefined}
-					aria-label={label}
-					className="relative [&_svg]:size-icon-base"
-					data-active={active ? "true" : undefined}
-					size="icon-sm"
-					type="button"
-					variant="quiet"
-				>
-					{children}
-					{badge ? <span aria-hidden="true" className="absolute right-1 top-1 size-1.5 rounded-full bg-status-working" /> : null}
-				</Button>
-			</TooltipTrigger>
-			<TooltipContent shortcut={shortcut} side="top">{label}</TooltipContent>
-		</Tooltip>
-	);
-}
-
-function SidebarNavStrip({
-	onSearch,
-	automationsActive,
-	onOpenAutomations,
-	artifactsActive,
-	onOpenArtifacts,
-	threadsActive,
-	threadsUnread,
-	onOpenThreads,
-	projects,
-	leading,
-}: {
-	/** Absent while the command palette is off. */
-	onSearch?: () => void;
-	automationsActive: boolean;
-	onOpenAutomations: () => void;
-	artifactsActive: boolean;
-	onOpenArtifacts: () => void;
-	threadsActive: boolean;
-	threadsUnread: number;
-	/** Absent until the control plane has the threads view. */
-	onOpenThreads?: () => void;
-	/** The Projects menu, absent while the projects failed to load. */
-	projects: ReactNode;
-	/** The app menu (account, Settings, Usage, Mobile) at the row's start. */
-	leading?: ReactNode;
-}) {
-	const { t } = useTranslation();
-	return (
-		<div className={FOOTER_BOTTOM_ROW_CLASS} data-sidebar-nav-strip="">
-			{leading}
-			<span className="flex-1" />
-			{onSearch ? (
-				<SidebarStripButton
-					data-telemetry-id="sidebar.search"
-					label={t("shell.search")}
-					// Open after this click, not inside it: mounting the palette while the
-					// tooltip layer tears down from the same pointer sequence dismissed it.
-					onClick={() => queueMicrotask(onSearch)}
-					shortcut="command-palette"
-				>
-					<Search aria-hidden="true" />
-				</SidebarStripButton>
-			) : null}
-			<SidebarStripButton active={automationsActive} label={t("automations.title")} onClick={onOpenAutomations}>
-				<CalendarClock aria-hidden="true" />
-			</SidebarStripButton>
-			<SidebarStripButton active={artifactsActive} label={t("artifacts.title")} onClick={onOpenArtifacts}>
-				<Package aria-hidden="true" />
-			</SidebarStripButton>
-			{onOpenThreads ? (
-				<SidebarStripButton
-					active={threadsActive}
-					badge={threadsUnread > 0}
-					label={threadsUnread > 0 ? `${t("threads.title")}, ${t("threads.unreadCount", { count: threadsUnread })}` : t("threads.title")}
-					onClick={onOpenThreads}
-				>
-					<MessagesSquare aria-hidden="true" />
-				</SidebarStripButton>
-			) : null}
-			{projects}
-		</div>
-	);
-}
-
-/** The Sessions ⋯ menu: folders, Group by and Density, search, and the archive. */
-/** Radix closes a menu on select; view choices keep it open. */
-function keepMenuOpen(event: Event) {
-	event.preventDefault();
-}
-
-function SessionsViewMenu({
-	onNewFolder,
-	onNewProject,
-	onMarkAllRead,
-	onOpenArchive,
-}: {
-	onNewFolder: () => void;
-	onNewProject: () => void;
-	onMarkAllRead: () => void;
-	onOpenArchive: () => void;
-}) {
-	const { t } = useTranslation();
-	const groupBy = useSidebarViewStore((state) => state.groupBy);
-	const density = useSidebarViewStore((state) => state.density);
-	const setGroupBy = useSidebarViewStore((state) => state.setGroupBy);
-	const setDensity = useSidebarViewStore((state) => state.setDensity);
-	const groupByLabel: Record<SidebarGroupBy, string> = {
-		none: t("shell.groupByNone"),
-		projects: t("shell.groupByProjects"),
-		folders: t("shell.groupByFolders"),
-	};
-	const densityLabel: Record<SidebarDensity, string> = {
-		compact: t("shell.densityCompact"),
-		detailed: t("shell.densityDetailed"),
-	};
-	return (
-		<DropdownMenu>
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<DropdownMenuTrigger asChild>
-						<Button
-							size="none"
-							variant="quiet"
-							data-telemetry-id="sidebar.sessions_menu"
-							aria-label={t("shell.sessionsOptions")}
-							className={SECTION_HEADER_BUTTON_CLASS}
-							type="button"
-						>
-							<MoreHorizontal aria-hidden="true" />
-						</Button>
-					</DropdownMenuTrigger>
-				</TooltipTrigger>
-				<TooltipContent>{t("shell.sessionsOptions")}</TooltipContent>
-			</Tooltip>
-			<DropdownMenuContent align="end" className="min-w-44" data-sessions-view-menu="" onCloseAutoFocus={keepFocusWhileNamingFolder}>
-				<DropdownMenuItem onSelect={onNewFolder}>{t("shell.newFolder")}</DropdownMenuItem>
-				<DropdownMenuItem onSelect={onNewProject}>{t("shell.newProject")}</DropdownMenuItem>
-				<DropdownMenuSeparator />
-				{/* View choices sit inline and keep the menu open, so the list can be
-				    tried both ways without reopening it. */}
-				<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.density")}</DropdownMenuLabel>
-				<DropdownMenuRadioGroup value={density} onValueChange={(value) => setDensity(value as SidebarDensity)}>
-					{(["compact", "detailed"] as const).map((value) => (
-						<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
-							{densityLabel[value]}
-						</DropdownMenuRadioItem>
-					))}
-				</DropdownMenuRadioGroup>
-				<DropdownMenuSeparator />
-				<DropdownMenuLabel className={LEGIBLE_MENU_LABEL_CLASS}>{t("shell.groupBy")}</DropdownMenuLabel>
-				<DropdownMenuRadioGroup value={groupBy} onValueChange={(value) => setGroupBy(value as SidebarGroupBy)}>
-					{(["none", "projects", "folders"] as const).map((value) => (
-						<DropdownMenuRadioItem key={value} onSelect={keepMenuOpen} value={value}>
-							{groupByLabel[value]}
-						</DropdownMenuRadioItem>
-					))}
-				</DropdownMenuRadioGroup>
-				<DropdownMenuSeparator />
-				<DropdownMenuItem onSelect={onMarkAllRead}>{t("shell.markAllRead")}</DropdownMenuItem>
-				<DropdownMenuItem onSelect={onOpenArchive}>{t("shell.archivedSessions")}</DropdownMenuItem>
-			</DropdownMenuContent>
-		</DropdownMenu>
-	);
-}
-
-/** Projects, reachable from the top nav while the list is not grouped by them. */
-function ProjectsNavMenu({
-	projects,
-	remoteProjects,
-	avatars,
-	active,
-	onOpenProject,
-	onOpenRemoteProject,
-	compact = false,
-}: {
-	/** An icon in the nav strip rather than a full row (the icon rail). */
-	compact?: boolean;
-	projects: readonly WorkspaceSummary[];
-	remoteProjects: readonly { workspace: WorkspaceSummary; hostLabel: string }[];
-	avatars: ReadonlyMap<string, string>;
-	active: boolean;
-	onOpenProject: (projectId: string) => void;
-	onOpenRemoteProject: (hostId: string, projectId: string) => void;
-}) {
-	const { t } = useTranslation();
-	const requestCreateProject = useUiStore((state) => state.requestCreateProject);
-	const count = projects.length + remoteProjects.length;
-	return (
-		<DropdownMenu>
-			{compact ? (
-				// Tooltip outside the menu trigger, as on the strip's ⋯ button, so the
-				// trigger's own handlers reach the button.
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<DropdownMenuTrigger asChild>
-							<Button
-								aria-current={active ? "page" : undefined}
-								aria-label={t("shell.projects")}
-								className="[&_svg]:size-icon-base"
-								data-active={active ? "true" : undefined}
-								data-ao-target="add-project"
-								size="icon-sm"
-								type="button"
-								variant="quiet"
-							>
-								<LayoutGrid aria-hidden="true" />
-							</Button>
-						</DropdownMenuTrigger>
-					</TooltipTrigger>
-					<TooltipContent side="top">{t("shell.projects")}</TooltipContent>
-				</Tooltip>
-			) : (
-				<DropdownMenuTrigger asChild>
-					<SidebarTopNavRow
-						active={active}
-						icon={<LayoutGrid aria-hidden="true" />}
-						label={t("shell.projects")}
-						trailing={count > 0 ? String(count) : undefined}
-					/>
-				</DropdownMenuTrigger>
-			)}
-			<DropdownMenuContent align="start" side={compact ? "top" : "right"} className="max-h-96 min-w-56 overflow-y-auto" data-projects-nav-menu="">
-				{projects.map((workspace) => (
-					<DropdownMenuItem key={workspace.id} onSelect={() => onOpenProject(workspace.id)}>
-						<ProjectIcon
-							avatarUrl={avatars.get(projectAvatarKey(workspace))}
-							className="size-4"
-							expanded={false}
-							name={workspace.name}
-							seed={workspace.path || workspace.id}
-						/>
-						<span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-					</DropdownMenuItem>
-				))}
-				{remoteProjects.map(({ workspace, hostLabel }) => (
-					<DropdownMenuItem
-						key={sessionUiKey(workspace.id, workspace.hostId)}
-						onSelect={() => workspace.hostId && onOpenRemoteProject(workspace.hostId, workspace.id)}
-					>
-						<ProjectIcon className="size-4" expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
-						<span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-						<DropdownMenuShortcut className="max-w-1/3 truncate tracking-normal">{hostLabel}</DropdownMenuShortcut>
-					</DropdownMenuItem>
-				))}
-				{count > 0 ? <DropdownMenuSeparator /> : null}
-				<DropdownMenuItem onSelect={requestCreateProject}>
-					<Plus aria-hidden="true" />
-					{t("shell.newProject")}
-				</DropdownMenuItem>
-			</DropdownMenuContent>
-		</DropdownMenu>
-	);
-}
-
-const FLAT_LIST_CLASS = "mx-0 ml-0 translate-x-0 gap-0.5 border-l-0 px-0 py-0.5";
-
-/** Group by None and Folders: every listed worker by recency, unfiled first, then folders. */
-function SessionListView({
-	unfiled,
-	groups,
-	showFolders,
-	activeKey,
-	onOpenEntry,
-	onKilled,
-}: {
-	unfiled: readonly SidebarListEntry[];
-	groups: readonly { folder: SidebarFolder; entries: readonly SidebarListEntry[] }[];
-	showFolders: boolean;
-	activeKey?: string;
-	onOpenEntry: (entry: SidebarListEntry) => void;
-	onKilled: (session: WorkspaceSession) => void;
-}) {
-	const { t } = useTranslation();
-	const collapsedFolderIds = useSidebarViewStore((state) => state.collapsedFolderIds);
-	const unfiledDrop = useSessionDropTarget(null, showFolders);
-	const hasFolders = showFolders && groups.length > 0;
-	return (
-		<div className="flex flex-col pb-1" data-sidebar-session-list="">
-			{unfiled.length === 0 && !hasFolders ? (
-				<p className="px-2.5 py-1.5 text-sm text-passive" data-sidebar-sessions-empty="">{t("shell.noSessions")}</p>
-			) : null}
-			<div
-				className={cn("rounded-lg", hasFolders && "min-h-2", unfiledDrop.over && "bg-interactive-hover")}
-				data-sidebar-unfiled=""
-				{...unfiledDrop.dropProps}
-			>
-				{unfiled.length > 0 ? (
-					<SidebarMenuSub className={FLAT_LIST_CLASS} data-testid="session-list-flat">
-						{unfiled.map((entry) => (
-							<ListSessionRow active={entry.key === activeKey} entry={entry} key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} />
-						))}
-					</SidebarMenuSub>
-				) : null}
-			</div>
-			{showFolders
-				? groups.map(({ folder, entries }) => (
-					<FolderGroup
-						activeKey={activeKey}
-						collapsed={collapsedFolderIds.includes(folder.id)}
-						entries={entries}
-						folder={folder}
-						key={folder.id}
-						onKilled={onKilled}
-						onOpenEntry={onOpenEntry}
-					/>
-				))
-				: null}
-		</div>
-	);
-}
-
-const ListSessionRow = memo(function ListSessionRow({
-	entry,
-	active,
-	indented = false,
-	onOpenEntry,
-	onKilled,
-}: {
-	entry: SidebarListEntry;
-	active: boolean;
-	indented?: boolean;
-	onOpenEntry: (entry: SidebarListEntry) => void;
-	onKilled: (session: WorkspaceSession) => void;
-}) {
-	const open = useCallback(() => onOpenEntry(entry), [entry, onOpenEntry]);
-	return (
-		<SessionRow
-			active={active}
-			cloud={entry.cloud}
-			hostLabel={entry.hostLabel}
-			indented={indented}
-			onKilled={onKilled}
-			onOpen={open}
-			session={entry.session}
-		/>
-	);
-});
-
-function FolderGroup({
-	folder,
-	entries,
-	collapsed,
-	activeKey,
-	onOpenEntry,
-	onKilled,
-}: {
-	folder: SidebarFolder;
-	entries: readonly SidebarListEntry[];
-	collapsed: boolean;
-	activeKey?: string;
-	onOpenEntry: (entry: SidebarListEntry) => void;
-	onKilled: (session: WorkspaceSession) => void;
-}) {
-	const drop = useSessionDropTarget(folder.id, true);
-	return (
-		<div
-			className={cn("flex flex-col rounded-lg", drop.over && "bg-interactive-hover")}
-			data-drop-over={drop.over ? "" : undefined}
-			data-sidebar-folder={folder.id}
-			{...drop.dropProps}
-		>
-			<FolderHeader collapsed={collapsed} count={entries.length} folder={folder} />
-			{!collapsed && entries.length > 0 ? (
-				<SidebarMenuSub className="mx-0 ml-3.5 translate-x-0 gap-px border-l-0 px-0 pb-1 pt-px" data-testid={`session-list-folder-${folder.id}`}>
-					{entries.map((entry) => (
-						<ListSessionRow active={entry.key === activeKey} entry={entry} indented key={entry.key} onKilled={onKilled} onOpenEntry={onOpenEntry} />
-					))}
-				</SidebarMenuSub>
-			) : null}
-		</div>
-	);
-}
-
-/** A folder's row: click to open or close it, double-click or Rename to edit its name. */
-function FolderHeader({ folder, collapsed, count }: { folder: SidebarFolder; collapsed: boolean; count: number }) {
-	const { t } = useTranslation();
-	const editing = useSidebarViewStore((state) => state.editingFolderId === folder.id);
-	const setEditingFolderId = useSidebarViewStore((state) => state.setEditingFolderId);
-	const renameFolder = useSidebarViewStore((state) => state.renameFolder);
-	const deleteFolder = useSidebarViewStore((state) => state.deleteFolder);
-	const setFolderCollapsed = useSidebarViewStore((state) => state.setFolderCollapsed);
-	const [draft, setDraft] = useState(folder.name);
-	useEffect(() => {
-		if (editing) setDraft(folder.name);
-	}, [editing, folder.name]);
-	const entries: MenuEntry[] = [
-		{ kind: "item", id: "folder-rename", icon: <Pencil aria-hidden="true" />, label: t("shell.renameFolder"), onSelect: () => setEditingFolderId(folder.id) },
-		{ kind: "separator", id: "folder-delete-sep" },
-		{ kind: "item", id: "folder-delete", icon: <Trash2 aria-hidden="true" />, label: t("shell.deleteFolder"), destructive: true, onSelect: () => deleteFolder(folder.id) },
-	];
-
-	if (editing) {
-		return (
-			<div className={cn(SECTION_ROW_CLASS, "rounded-lg text-foreground")} data-folder-header="">
-				<FolderOpen aria-hidden="true" />
-				<input
-					aria-label={t("shell.folderName")}
-					autoFocus
-					className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent! p-0 text-sm font-medium text-foreground outline-none ring-0 focus:outline-none focus:ring-0"
-					data-folder-name-input=""
-					maxLength={64}
-					onBlur={() => {
-						renameFolder(folder.id, draft);
-						setEditingFolderId(null);
-					}}
-					onChange={(event) => setDraft(event.target.value)}
-					onFocus={(event) => event.currentTarget.select()}
-					onKeyDown={(event) => {
-						if (event.key === "Enter") {
-							event.preventDefault();
-							event.currentTarget.blur();
-						} else if (event.key === "Escape") {
-							event.preventDefault();
-							setDraft(folder.name);
-							setEditingFolderId(null);
-						}
-					}}
-					value={draft}
-				/>
-			</div>
-		);
-	}
-
-	const Icon = collapsed ? Folder : FolderOpen;
-	return (
-		<ContextMenu>
-			<ContextMenuTrigger asChild>
-				<div
-					className={cn(SECTION_ROW_CLASS, NAV_ROW_HIGHLIGHT_HOST_CLASS, "group/folder relative gap-0 rounded-lg pl-0 pr-1")}
-					data-folder-header=""
-				>
-					<NavRowHighlight />
-					<Pressable
-						aria-expanded={!collapsed}
-						aria-label={folder.name}
-						className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 self-stretch pl-2.5 pr-2 text-left"
-						data-telemetry-id="sidebar.folder_toggle"
-						onClick={(event) => {
-							if (event.detail > 1) return;
-							setFolderCollapsed(folder.id, !collapsed);
-						}}
-						onDoubleClick={(event) => {
-							event.preventDefault();
-							setEditingFolderId(folder.id);
-						}}
-						onKeyDown={(event) => {
-							if (event.key !== "F2") return;
-							event.preventDefault();
-							setEditingFolderId(folder.id);
-						}}
-						type="button"
-					>
-						<Icon aria-hidden="true" />
-						<span className="min-w-0 flex-1 truncate">{folder.name}</span>
-						{collapsed && count > 0 ? <span className="shrink-0 text-caption tabular-nums text-passive group-hover/folder:hidden">{count}</span> : null}
-					</Pressable>
-					<span className="relative z-[1] inline-flex shrink-0 opacity-0 group-hover/folder:opacity-100 has-[:focus-visible]:opacity-100 has-[[data-state=open]]:opacity-100">
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button
-									size="icon-xs"
-									variant="quiet"
-									data-telemetry-id="sidebar.folder_menu"
-									aria-label={t("shell.folderActions", { name: folder.name })}
-									className={HOVER_ACTION_CLASS}
-									type="button"
-								>
-									<MoreHorizontal aria-hidden="true" />
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent align="start" side="right" className="min-w-40">
-								<MenuKitContext.Provider value={dropdownMenuKit}>
-									<MenuEntries entries={entries} />
-								</MenuKitContext.Provider>
-							</DropdownMenuContent>
-						</DropdownMenu>
-					</span>
-				</div>
-			</ContextMenuTrigger>
-			<ContextMenuContent className="min-w-40">
-				<MenuEntries entries={entries} />
-			</ContextMenuContent>
-		</ContextMenu>
-	);
-}
-
-/** A session row's folder entries: Move to folder (with New folder) and Remove from folder. */
-function useSessionFolderEntries(session: WorkspaceSession): MenuEntry[] {
-	const { t } = useTranslation();
-	const folders = useSidebarViewStore((state) => state.folders);
-	const createFolder = useSidebarViewStore((state) => state.createFolder);
-	const moveSessionToFolder = useSidebarViewStore((state) => state.moveSessionToFolder);
-	const key = sessionUiKey(session.id, session.hostId);
-	const current = folders.find((folder) => folder.sessionKeys.includes(key));
-	const entries: MenuEntry[] = [
-		{ kind: "separator", id: "session-folder-sep" },
-		{
-			kind: "submenu",
-			id: "session-move-to-folder",
-			icon: <Folder aria-hidden="true" />,
-			label: t("shell.moveToFolder"),
-			items: [
-				...folders.map((folder): MenuEntry => ({
-					kind: "item",
-					id: `session-folder-${folder.id}`,
-					icon: <Folder aria-hidden="true" />,
-					label: folder.name,
-					disabled: folder.id === current?.id,
-					onSelect: () => moveSessionToFolder(key, folder.id),
-				})),
-				...(folders.length > 0 ? [{ kind: "separator", id: "session-folder-new-sep" } as const] : []),
-				{
-					kind: "item",
-					id: "session-folder-new",
-					icon: <FolderPlus aria-hidden="true" />,
-					label: t("shell.newFolder"),
-					onSelect: () => createFolder(t("shell.untitledFolder"), [key]),
-				},
-			],
-		},
-	];
-	if (current) {
-		entries.push({
-			kind: "item",
-			id: "session-remove-from-folder",
-			icon: <FolderOpen aria-hidden="true" />,
-			label: t("shell.removeFromFolder"),
-			onSelect: () => moveSessionToFolder(key, null),
-		});
-	}
-	return entries;
-}
-
-/** The sidebar row's menu: the session's own entries, with its folder rows above Archive. */
-function SessionRowMenuItems({ session, onArchive, onRename }: { session: WorkspaceSession; onArchive?: () => void; onRename: () => void }) {
-	return <SessionContextMenuItems beforeArchive={useSessionFolderEntries(session)} onArchive={onArchive} onRename={onRename} session={session} />;
-}
-
-/** The dashed tile that stands in for a project's icon on a session without one. */
-function ProjectlessMark({ className }: { className?: string }) {
-	return <span aria-hidden="true" className={cn("inline-flex shrink-0 rounded-[4px] border border-dashed border-passive/70", className)} data-projectless-mark="" />;
-}
-
-/**
- * A Detailed row's second line: the project (or the branch), then where the
- * session runs when that is not this computer (the cloud, or a remote machine
- * by name), and the agent's logo at the right end.
- */
-function SessionRowDetail({ session, project, cloud, hostLabel }: { session: WorkspaceSession; project?: SessionRowProject; cloud: boolean; hostLabel?: string }) {
-	const { t } = useTranslation();
-	const label = project?.name ?? session.branch ?? t("shell.noProject");
-	return (
-		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
-			{project ? (
-				<ProjectIcon avatarUrl={project.avatarUrl} className="size-3.5 shrink-0" expanded={false} name={project.name} seed={project.seed} />
-			) : session.branch ? null : (
-				<ProjectlessMark className="size-3.5" />
-			)}
-			<span className="min-w-0 shrink truncate">{label}</span>
-			{cloud ? (
-				<span className="inline-flex shrink-0" data-session-where="cloud" title={t("shell.runsInCloud")}>
-					<CloudMark className="opacity-70" />
-				</span>
-			) : hostLabel ? (
-				<span className="inline-flex min-w-0 max-w-1/2 shrink-0 items-center gap-1 text-passive" data-session-where="host" title={t("shell.runsOnHost", { host: hostLabel })}>
-					<Monitor aria-hidden="true" className="size-3 shrink-0" />
-					<span className="truncate">{hostLabel}</span>
-				</span>
-			) : null}
-			<span className="min-w-1 flex-1" />
-			<AgentAvatar className="size-3.5! shrink-0 opacity-70" decorative provider={session.provider} />
-		</span>
-	);
-}
-
-/** A detailed row's activity, in words, where the time otherwise sits. */
-const ACTIVITY_LABEL_KEYS = {
-	working: "shell.activityWorking",
-	input: "shell.activityInput",
-	review: "shell.activityReview",
-	ready: "shell.activityReady",
-	merged: "shell.activityMerged",
-} as const;
-
-// The words take their mark's colour, so a glance down the right edge sorts
-// the list: blue is working, amber is a question, red is something to fix,
-// green is ready. A review is yours to do but nothing is wrong, so it stays quiet.
-const ACTIVITY_LABEL_TONE = {
-	working: "text-status-working",
-	input: "text-status-in-review",
-	attention: "text-destructive",
-	ready: "text-status-ready",
-	review: "text-muted-foreground",
-	merged: "text-passive",
-} as const;
-
-function attentionLabelKey(displayStatus: string | undefined) {
-	switch (displayStatus) {
-		case "CI failing":
-			return "shell.activityCiFailing" as const;
-		case "Merge conflicts":
-			return "shell.activityConflicts" as const;
-		case "Changes requested":
-			return "shell.activityChangesRequested" as const;
-		default:
-			return "shell.activityAttention" as const;
-	}
-}
-
-/**
- * The right end of a detailed row's top line: what the session is doing or
- * needs, in words beside its mark, while there is something; otherwise the
- * time of the last message, with the unread dot after it.
- */
-const SessionActivityLabel = memo(function SessionActivityLabel({ session }: { session: WorkspaceSession }) {
-	const { t } = useTranslation();
-	const indicator = getSessionRowIndicator(session);
-	const unread = useSessionUnread(session);
-	if (!indicator) {
-		return (
-			<span className="absolute inset-y-0 right-2 z-[1] flex items-center gap-1 opacity-100 focus-visible-in-session-row:opacity-0" data-session-activity="">
-				<SessionMessageAge inline session={session} />
-				{unread ? <SessionStatusDot indicator={null} session={session} /> : null}
-			</span>
-		);
-	}
-	const key = indicator === "attention" ? attentionLabelKey(session.displayStatus) : ACTIVITY_LABEL_KEYS[indicator];
-	return (
-		<span
-			className={cn(
-				"absolute inset-y-0 right-1 z-[1] flex items-center whitespace-nowrap text-micro font-medium opacity-100 focus-visible-in-session-row:opacity-0",
-				ACTIVITY_LABEL_TONE[indicator],
-			)}
-			data-session-activity={indicator}
-		>
-			<SessionStatusDot indicator={indicator} session={session} />
-			{t(key)}
-		</span>
-	);
-});
 
 // A session row inside its group's drag context.
 const SortableSessionRow = memo(function SortableSessionRow({
@@ -4188,9 +2912,6 @@ const SessionRow = memo(function SessionRow({
 }) {
 	const { t } = useTranslation();
 	useGrabbingCursor(Boolean(reorder?.isDragging));
-	const display = useContext(SessionRowDisplayContext);
-	const detailed = display.detailed;
-	const project = display.projectOf?.(session);
 	// The open row keeps a full-contrast title, so it gets the spinner without
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
@@ -4285,48 +3006,14 @@ const SessionRow = memo(function SessionRow({
 	}, [rename.begin, renamable]);
 	// Owned here so both the hover Archive button and the context menu open the same confirm.
 	const [archiveOpen, setArchiveOpen] = useState(false);
-	const titleLine = (
-		<>
-			<span
-				className={cn(
-					// One line that fades at its cut edge instead of an ellipsis and
-					// scrolls to its end while the row is hovered (see .session-title).
-					"session-title min-w-0 flex-1",
-					// Only a session that needs you reads at full brightness; the
-					// rest sit back, so the list has a clear lead.
-					active || isUrgentMarker(marker)
-						? "text-foreground"
-						: "text-muted-foreground group-hover/session-row:text-foreground",
-					shimmer && "relative",
-				)}
-				data-session-name=""
-				ref={titleRef}
-				onPointerUp={(event) => {
-					if (event.pointerType !== "touch") return;
-					const now = Date.now();
-					if (now - lastTouchAtRef.current <= 500) {
-						suppressTouchOpenRef.current = true;
-					beginRename();
-					}
-					lastTouchAtRef.current = now;
-				}}
-			>
-				<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
-				{shimmer ? <span aria-hidden="true" className="sidebar-working-shimmer"><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
-			</span>
-			{hostLabel && !detailed ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-2xs"><span className="truncate">{hostLabel}</span></Badge> : null}
-			{cloud && !detailed ? <CloudMark /> : null}
-			</>
-	);
 
 	if (rename.isEditing) {
 		return (
-			<SidebarMenuSubItem className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", detailed && "my-0.5")}>
+			<SidebarMenuSubItem className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5")}>
 				<div
 					className={cn(
-						"group/nav-row relative flex w-full items-center gap-1.5 rounded-lg py-0 pr-1",
-						detailed ? "h-12" : "h-8",
-						tree ? "pl-0.5" : detailed ? "pl-1.5" : "pl-0",
+						"group/nav-row relative flex h-8 w-full items-center gap-1.5 rounded-lg py-0 pr-1",
+						tree ? "pl-0.5" : "pl-1.5",
 						active && "text-foreground",
 					)}
 					data-session-row=""
@@ -4370,25 +3057,17 @@ const SessionRow = memo(function SessionRow({
 			<ContextMenuTrigger asChild>
 				<HoverCardTrigger asChild>
 				<SidebarMenuSubItem
-					className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", detailed && "my-0.5", reorder?.isDragging && "z-chrome cursor-grabbing opacity-60")}
+					className={cn(tree ? "sidebar-tree-item" : indented && "pl-0.5", reorder?.isDragging && "z-chrome cursor-grabbing opacity-60")}
 					data-dragging={reorder?.isDragging ? "true" : undefined}
 					ref={rowNodeRef}
 					style={reorder ? sortableRowStyle(reorder) : undefined}
-					// The folder view files a session by dragging its row onto a folder.
-					draggable={display.folderDrag || undefined}
-					onDragStart={display.folderDrag ? (event) => {
-						event.dataTransfer.setData(SESSION_DRAG_TYPE, sessionUiKey(session.id, session.hostId));
-						event.dataTransfer.effectAllowed = "move";
-						preview.hide();
-					} : undefined}
 					{...preview.triggerProps}
 				>
 				{/* No layout animation: a new or resorted session takes its final slot in
 				    the same frame. Only an active drag displaces rows (dnd-kit). */}
 				<div
 					className={cn(
-						"group/session-row group/nav-row relative flex w-full items-center rounded-lg",
-						detailed ? "h-12" : "h-8",
+						"group/session-row group/nav-row relative flex h-8 w-full items-center rounded-lg",
 						"hover:text-foreground",
 						active && "text-foreground",
 					)}
@@ -4421,21 +3100,15 @@ const SessionRow = memo(function SessionRow({
 							data-telemetry-id="sidebar.session_row"
 							aria-label={t("shell.openSession", { title: [session.title, hostLabel, cloud ? t("shell.cloudProjectBadge") : undefined].filter(Boolean).join(" · ") })}
 							className={cn(
-								"flex min-w-0 flex-1 gap-1.5 rounded-lg text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-								// Detailed rows stack the title over a second line, centred: the
-								// second line's box fits its smaller type, so both lines get even room.
-								detailed ? "h-12 items-center py-0" : "h-8 items-center py-0",
+								"flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg py-0 text-left text-sm outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 								// In the tree the pill starts after the arm, so the dot keeps the
 								// reference's 8px inset from the pill's edge.
-								// The compact dot's own box pads it 6px, so the dot itself lands on
-								// the sidebar's text edge, under the section labels.
-								tree ? cn("pl-0.5", TREE_ROW_HIT_CLASS) : detailed ? "pl-1.5" : "pl-0",
-								detailed ? "pr-2" : (session.isPinned || (session.lastInteractionAt ?? session.lastUserMessageAt)) ? "pr-[36px]" : "pr-2.5",
+								tree ? cn("pl-0.5", TREE_ROW_HIT_CLASS) : "pl-1.5",
+								(session.isPinned || (session.lastInteractionAt ?? session.lastUserMessageAt)) ? "pr-[36px]" : "pr-2.5",
 								// Hovered, the title box narrows to end before the archive and
 								// pin/unpin buttons, so they never sit on the text. A shared row
 								// shows neither and keeps its padding.
-								!detailed &&
-									!reorder?.isDragging &&
+								!reorder?.isDragging &&
 									!session.cloud?.shared &&
 									"group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 								reorder && "cursor-grab active:cursor-grabbing",
@@ -4475,47 +3148,52 @@ const SessionRow = memo(function SessionRow({
 							ref={reorder?.setActivatorNodeRef}
 							type="button"
 						>
-							{detailed ? (
-								// Detailed is a card: the title, whose right end has the time
-								// (or the activity in words), over the project with the agent's
-								// logo at its right end. Hovered, archive and the menu take the
-								// time's place, so the title ends before them.
-								<span className="flex min-w-0 flex-1 flex-col gap-0.5">
-									<span
-										className={cn(
-											"flex h-5 min-w-0 items-center gap-1.5",
-											session.isPinned ? "pr-6" : indicator ? "pr-sidebar-session-activity" : "pr-10",
-											!reorder?.isDragging && "group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
-										)}
-									>
-										{titleLine}
-									</span>
-									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
+							<SessionStatusDot indicator={indicator} session={session} />
+							<span className="flex min-w-0 flex-1 items-center gap-1.5">
+								<span
+									className={cn(
+										// One line that fades at its cut edge instead of an ellipsis and
+										// scrolls to its end while the row is hovered (see .session-title).
+										"session-title min-w-0 flex-1",
+										// Only a session that needs you reads at full brightness; the
+										// rest sit back, so the list has a clear lead.
+										active || isUrgentMarker(marker)
+											? "text-foreground"
+											: "text-muted-foreground group-hover/session-row:text-foreground",
+										shimmer && "relative",
+									)}
+									data-session-name=""
+									ref={titleRef}
+									onPointerUp={(event) => {
+										if (event.pointerType !== "touch") return;
+										const now = Date.now();
+										if (now - lastTouchAtRef.current <= 500) {
+											suppressTouchOpenRef.current = true;
+										beginRename();
+										}
+										lastTouchAtRef.current = now;
+									}}
+								>
+									<span className="session-title-track" ref={titleTrackRef}>{session.title}</span>
+									{shimmer ? <span aria-hidden="true" className="sidebar-working-shimmer"><span><span><span className="session-title-track">{session.title}</span></span></span></span> : null}
 								</span>
-							) : (
-								<>
-									<SessionStatusDot indicator={indicator} session={session} />
-									<span className="flex min-w-0 flex-1 items-center gap-1.5">
-										{titleLine}
-									</span>
-								</>
-							)}
+								{hostLabel ? <Badge variant="outline" className="h-4 min-w-0 max-w-1/2 shrink justify-start px-1.5 text-2xs"><span className="truncate">{hostLabel}</span></Badge> : null}
+								{cloud ? <CloudMark /> : null}
+							</span>
 						</Pressable>
 					</div>
 					{/* The timestamp is stable at the right edge. Pin and kill use label
 					    space while idle, then reveal without changing the row footprint. */}
-
 					<SessionActions
 						active={active}
 						archiveOpen={archiveOpen}
 						isDragging={Boolean(reorder?.isDragging)}
 						onArchiveOpenChange={setArchiveOpen}
 						onKilled={onKilled}
-							onRename={beginRename}
-							session={session}
-						/>
-						</div>
-						</SidebarMenuSubItem>
+						session={session}
+					/>
+				</div>
+				</SidebarMenuSubItem>
 				</HoverCardTrigger>
 			</ContextMenuTrigger>
 			{/* The board card, still: hovering a row previews the session without opening
@@ -4544,26 +3222,23 @@ const SessionRow = memo(function SessionRow({
 			) : null}
 			</HoverCard>
 			{contextMenuOpen ? (
-				<ContextMenuContent className="w-48" onCloseAutoFocus={keepFocusWhileNamingFolder}>
+				<ContextMenuContent className="w-48">
 					{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
-					<SessionRowMenuItems onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
+					<SessionContextMenuItems onArchive={session.cloud?.shared ? undefined : () => setArchiveOpen(true)} onRename={beginRename} session={session} />
 				</ContextMenuContent>
 			) : null}
 		</ContextMenu>
 	);
 });
 
-const SessionMessageAge = memo(function SessionMessageAge({ session, inline = false }: { session: WorkspaceSession; inline?: boolean }) {
+const SessionMessageAge = memo(function SessionMessageAge({ session }: { session: WorkspaceSession }) {
 	const { t } = useTranslation();
 	const at = session.lastInteractionAt ?? session.lastUserMessageAt;
 	if (!at) return null;
 
 	return (
 		<time
-			className={cn(
-				"flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-micro tabular-nums text-muted-foreground",
-				!inline && "absolute inset-y-0 right-2 z-[1] opacity-100 focus-visible-in-session-row:opacity-0",
-			)}
+			className="absolute inset-y-0 right-2 z-[1] flex min-w-0 shrink-0 items-center whitespace-nowrap font-sans text-micro tabular-nums text-passive opacity-100 focus-visible-in-session-row:opacity-0"
 			data-session-message-age=""
 			dateTime={at}
 			title={t("shell.lastMessageAt", { time: formatTimeCompact(at) })}
@@ -4580,10 +3255,8 @@ const SessionActions = memo(function SessionActions({
 	archiveOpen,
 	onArchiveOpenChange,
 	onKilled,
-	onRename,
 }: {
 	session: WorkspaceSession;
-	onRename?: () => void;
 	/** The row's session is the one on screen, which the archive shortcut acts on. */
 	active?: boolean;
 	isDragging: boolean;
@@ -4593,9 +3266,7 @@ const SessionActions = memo(function SessionActions({
 }) {
 	const { t } = useTranslation();
 	const mutations = useContext(SessionRowMutationsContext);
-	const { detailed } = useContext(SessionRowDisplayContext);
 	const isKilling = mutations?.killingSessionId === session.id;
-	const [menuOpen, setMenuOpen] = useState(false);
 
 	// The row used to archive on the bare click while the session page asked
 	// first; both surfaces now open the same confirm before anything moves.
@@ -4630,8 +3301,7 @@ const SessionActions = memo(function SessionActions({
 
 	return (
 		<div
-			// Detailed rows keep the time and the hover buttons on the title line.
-			className={cn("pointer-events-none absolute right-0 top-0 z-chrome", detailed ? "top-1.25 h-5" : "bottom-0")}
+			className="pointer-events-none absolute inset-y-0 right-0 z-chrome"
 			data-session-actions=""
 			onPointerDown={(event) => event.stopPropagation()}
 		>
@@ -4639,13 +3309,13 @@ const SessionActions = memo(function SessionActions({
 				className={cn(
 					/* 1.3 — pin/kill appear on hover at once: opacity snaps without allocating a transform layer */
 					ROW_ACTIONS_CLASS,
-					menuOpen ? "pointer-events-auto opacity-100" : "opacity-0",
+					"opacity-0",
 					!isDragging &&
 						"focus-visible-in-session-row:pointer-events-auto focus-visible-in-session-row:opacity-100",
 				)}
 				data-session-action-buttons=""
 			>
-				{pinned || detailed ? null : pinButton}
+				{pinned ? null : pinButton}
 				{/* Archiving is the owner workspace's; a guest's archive would always be refused. */}
 				{session.cloud?.shared ? null : (
 					<SessionArchiveDialog
@@ -4676,37 +3346,11 @@ const SessionActions = memo(function SessionActions({
 						}
 					/>
 				)}
-				{/* A detailed row's last slot is the row menu (pin, rename, folders
-				    and the rest), the same entries as right-clicking it. */}
-				{detailed && onRename ? (
-					<DropdownMenu modal={false} onOpenChange={setMenuOpen} open={menuOpen}>
-						<DropdownMenuTrigger asChild>
-							<Button
-								size="icon-xs"
-								variant="quiet"
-								data-telemetry-id="sidebar.session_more"
-								aria-label={t("shell.sessionActions")}
-								className={SESSION_ACTION_CLASS}
-								onClick={(event) => event.stopPropagation()}
-								type="button"
-							>
-								<MoreHorizontal aria-hidden="true" />
-							</Button>
-						</DropdownMenuTrigger>
-						{menuOpen ? (
-							<DropdownMenuContent align="end" className="w-48" onClick={(event) => event.stopPropagation()}>
-								<MenuKitContext.Provider value={dropdownMenuKit}>
-									<SessionRowMenuItems onArchive={session.cloud?.shared ? undefined : () => onArchiveOpenChange(true)} onRename={onRename} session={session} />
-								</MenuKitContext.Provider>
-							</DropdownMenuContent>
-						) : null}
-					</DropdownMenu>
-				) : null}
 				{/* A pinned row keeps its pin in the last slot, where its resting
 				    mark sits, so hovering adds archive beside it without moving it. */}
-				{pinned && !detailed ? pinButton : null}
+				{pinned ? pinButton : null}
 			</div>
-			{pinned ? <SessionPinMark /> : detailed ? <SessionActivityLabel session={session} /> : <SessionMessageAge session={session} />}
+			{pinned ? <SessionPinMark /> : <SessionMessageAge session={session} />}
 		</div>
 	);
 });
@@ -4724,6 +3368,34 @@ function SessionPinMark() {
 				<Pin />
 			</span>
 		</span>
+	);
+}
+
+// AO account sign-in is shared by Cloud execution and remote hosts.
+function CloudSignInRow({ tabIndex }: { tabIndex: number }) {
+	const { t } = useTranslation();
+	const { configured, status, signIn } = useCloudSession();
+	// Dev + loopback CP: open the local email/password dialog instead of WorkOS.
+	const { available: localAuthAvailable } = useCloudLocalAuth();
+	const openLocalSignIn = useLocalSignInDialogStore((s) => s.openDialog);
+	const onSignIn = () => (localAuthAvailable ? openLocalSignIn() : signIn());
+	if (!configured || status !== "unauthenticated") return null;
+
+	return (
+		<Pressable
+			aria-label={t("shell.signIn")}
+			data-ao-target="cloud-sign-in"
+			className={FOOTER_NAV_BUTTON_CLASS}
+			onClick={onSignIn}
+			tabIndex={tabIndex}
+			type="button"
+		>
+			<NavRowHighlight />
+			<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-icon-md [&_svg]:shrink-0">
+				<LogIn aria-hidden="true" />
+				<span className="truncate tracking-tight">{t("shell.signIn")}</span>
+			</span>
+		</Pressable>
 	);
 }
 
@@ -4760,14 +3432,12 @@ function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
 }
 
 /**
- * The bottom row's last button, holding everything about the app rather than
- * the sessions: the account, Settings, Usage, and the Mobile items (Connect
- * mobile, plus Stay Awake on macOS, since keeping the Mac awake is what lets the
- * phone reach it). Signed in to Orchestrator Cloud, the button is the avatar;
- * otherwise a person icon. A paused or failed Stay Awake badges the button so
- * the warning is not hidden inside the menu.
+ * The footer's bottom row: the account on the left, then Usage, the Mobile
+ * menu and Settings as icons. Without AO Cloud the left side is the labelled
+ * Settings row instead, so Settings never shows twice. While the cloud session
+ * is still loading the left side stays empty at full height, so nothing moves.
  */
-function FooterAppMenu({
+function FooterAccountRow({
 	onConnectMobile,
 	onOpenSettings,
 	onOpenUsage,
@@ -4781,92 +3451,166 @@ function FooterAppMenu({
 	usageActive: boolean;
 }) {
 	const { t } = useTranslation();
-	const { configured, session, status, signIn } = useCloudSession();
-	// Dev + loopback CP: open the local email/password dialog instead of WorkOS.
-	const { available: localAuthAvailable } = useCloudLocalAuth();
-	const openLocalSignIn = useLocalSignInDialogStore((s) => s.openDialog);
-	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
+	const { configured } = useCloudSession();
+
+	return (
+		<div className={FOOTER_BOTTOM_ROW_CLASS}>
+			{/* Held at the Sign in row's 36px, so signing in, loading and the 30px
+			    avatar all keep the row (and the sidebar above it) still. */}
+			<div className="flex h-9 min-w-0 flex-1 items-center">
+				{configured ? (
+					<>
+						<CloudSignInRow tabIndex={tabIndex} />
+						<CloudAccountRow tabIndex={tabIndex} />
+					</>
+				) : (
+					<Pressable
+						data-telemetry-id="sidebar.settings"
+						aria-label={t("shell.settings")}
+						className={FOOTER_NAV_BUTTON_CLASS}
+						onClick={onOpenSettings}
+						tabIndex={tabIndex}
+						type="button"
+					>
+						<NavRowHighlight />
+						<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-icon-md [&_svg]:shrink-0">
+							<Settings aria-hidden="true" />
+							<span className="truncate tracking-tight">{t("shell.settings")}</span>
+						</span>
+					</Pressable>
+				)}
+			</div>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						data-telemetry-id="sidebar.usage"
+						aria-current={usageActive ? "page" : undefined}
+						aria-label={t("usage.title")}
+						onClick={onOpenUsage}
+						tabIndex={tabIndex}
+						data-active={usageActive || undefined}
+						className={FOOTER_ICON_BUTTON_SIZE}
+						size="none"
+						variant="quiet"
+					>
+						<span className="relative z-[1] grid place-items-center">
+							<Gauge aria-hidden="true" />
+						</span>
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent>{t("usage.title")}</TooltipContent>
+			</Tooltip>
+			<FooterMobileMenu onConnectMobile={onConnectMobile} tabIndex={tabIndex} />
+			{configured ? (
+				<Tooltip>
+					<TooltipTrigger asChild>
+						<Button
+							data-telemetry-id="sidebar.settings"
+							aria-label={t("shell.settings")}
+							onClick={onOpenSettings}
+							tabIndex={tabIndex}
+							className={FOOTER_ICON_BUTTON_SIZE}
+							size="none"
+							variant="quiet"
+						>
+							<span className="relative z-[1] grid place-items-center">
+								<Settings aria-hidden="true" />
+							</span>
+						</Button>
+					</TooltipTrigger>
+					<TooltipContent shortcut="open-settings">{t("shell.settings")}</TooltipContent>
+				</Tooltip>
+			) : null}
+		</div>
+	);
+}
+
+/**
+ * The footer's Mobile menu: Connect mobile, plus the Stay Awake toggle on macOS
+ * (keeping the Mac awake is what lets the phone reach it). Off macOS there is
+ * nothing to group, so the icon opens Connect mobile directly. A paused or
+ * failed Stay Awake badges the icon so the warning is not hidden inside the menu.
+ */
+function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () => void; tabIndex: number }) {
+	const { t } = useTranslation();
 	// Held here, not in the menu row, so a failed toggle outlives the menu.
 	const stay = useFooterStayAwake();
 	const attention = awakeNeedsAttention(stay);
-	const signedIn = configured && status === "authenticated";
-	const canSignIn = configured && status === "unauthenticated";
-	const label = signedIn ? t("shell.signedInAs", { email: session?.user.email ?? "Orchestrator Cloud" }) : t("shell.settings");
+	const label = isMac ? t("settings.mobile") : t("settings.connectMobile");
+	const icon = (
+		<span className="relative z-[1] grid place-items-center">
+			<Smartphone aria-hidden="true" />
+			{attention ? (
+				<TriangleAlert
+					aria-hidden="true"
+					className="absolute -right-1 -top-1 size-2.5! fill-background text-error"
+					data-testid="awake-inactive-indicator"
+					strokeWidth={2.5}
+				/>
+			) : null}
+		</span>
+	);
+
+	if (!isMac) {
+		return (
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<Button
+						aria-label={label}
+						data-ao-target="mobile-pair"
+						onClick={onConnectMobile}
+						tabIndex={tabIndex}
+						className={FOOTER_ICON_BUTTON_SIZE}
+						size="none"
+						variant="quiet"
+					>
+						{icon}
+					</Button>
+				</TooltipTrigger>
+				<TooltipContent>{label}</TooltipContent>
+			</Tooltip>
+		);
+	}
 
 	return (
-		// Sign in and Connect mobile both live in this menu, so `ao app highlight`
-		// outlines the button for either: the wrapper answers to cloud-sign-in.
-		<span className="inline-flex" data-ao-target="cloud-sign-in">
 		<DropdownMenu>
 			<Tooltip>
 				<TooltipTrigger asChild>
 					<DropdownMenuTrigger asChild>
 						<Button
 							aria-label={label}
-							className="relative [&_svg]:size-icon-base"
-							data-active={usageActive ? "true" : undefined}
+							data-testid="footer-mobile-menu"
 							data-ao-target="mobile-pair"
-							data-testid="footer-app-menu"
-							size="icon-sm"
 							tabIndex={tabIndex}
-							type="button"
+							className={FOOTER_ICON_BUTTON_SIZE}
+							size="none"
 							variant="quiet"
 						>
-							{signedIn ? <AccountAvatar size="sm" user={session?.user} /> : <User aria-hidden="true" />}
-							{attention ? (
-								<TriangleAlert
-									aria-hidden="true"
-									className="absolute -right-0.5 -top-0.5 size-2.5! fill-background text-error"
-									data-testid="awake-inactive-indicator"
-									strokeWidth={2.5}
-								/>
-							) : null}
+							{icon}
 						</Button>
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
-				<TooltipContent side="top">{signedIn ? accountName(session?.user) : t("shell.settings")}</TooltipContent>
+				<TooltipContent>{label}</TooltipContent>
 			</Tooltip>
-			<DropdownMenuContent side="top" align="end" sideOffset={8} collisionPadding={8} className="w-56" data-footer-app-menu="">
-				{signedIn ? (
-					<>
-						<CloudAccountMenuHeader />
-						<DropdownMenuSeparator />
-					</>
-				) : null}
-				<DropdownMenuItem data-telemetry-id="sidebar.settings" onSelect={onOpenSettings}>
-					<Settings aria-hidden="true" />
-					{t("shell.settings")}
-				</DropdownMenuItem>
-				<DropdownMenuItem data-telemetry-id="sidebar.usage" onSelect={onOpenUsage}>
-					<Gauge aria-hidden="true" />
-					{t("usage.title")}
-				</DropdownMenuItem>
-				<DropdownMenuItem data-telemetry-id="sidebar.connect_mobile" onSelect={onConnectMobile}>
+			<DropdownMenuContent side="top" align="end" sideOffset={8} collisionPadding={8} className="w-56">
+				<DropdownMenuItem onSelect={onConnectMobile}>
 					<Smartphone aria-hidden="true" />
 					{t("settings.connectMobile")}
 				</DropdownMenuItem>
-				{isMac ? <AwakeMenuItem stay={stay} /> : null}
-				{signedIn || canSignIn ? <DropdownMenuSeparator /> : null}
-				{signedIn ? (
-					<DropdownMenuItem onSelect={requestSignOut} variant="destructive">
-						<LogOut aria-hidden="true" />
-						{t("shell.signOut")}
-					</DropdownMenuItem>
-				) : canSignIn ? (
-					<DropdownMenuItem onSelect={() => (localAuthAvailable ? openLocalSignIn() : signIn())}>
-						<LogIn aria-hidden="true" />
-						{t("shell.signIn")}
-					</DropdownMenuItem>
-				) : null}
+				<DropdownMenuSeparator />
+				<AwakeMenuItem stay={stay} />
 			</DropdownMenuContent>
-			{signOutDialog}
 		</DropdownMenu>
-		</span>
 	);
 }
 
-/** The account menu's header: avatar, name, plan and email. */
-function CloudAccountMenuHeader() {
+/**
+ * The signed-in account's menu; shared by the footer row and the icon rail.
+ * The header carries the full name, email and plan, which the one-line footer
+ * row leaves out so nothing there has to truncate.
+ */
+function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; onSignOut: () => void }) {
+	const { t } = useTranslation();
 	const { session } = useCloudSession();
 	// The plan badge is self-serve billing only; a contract org has no plan to show.
 	const billing = useCloudBilling();
@@ -4874,34 +3618,23 @@ function CloudAccountMenuHeader() {
 	const name = accountName(session?.user);
 	const email = session?.user.email;
 	return (
-		<div className="flex items-center gap-2.5 px-2 py-1.5">
-			<AccountAvatar size="lg" user={session?.user} />
-			<div className="flex min-w-0 flex-1 flex-col leading-tight">
-				<span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
-					<span className="break-words">{name}</span>
-					{plan ? (
-						<span className="shrink-0 rounded-full bg-[var(--color-status-working)] px-1.5 text-[length:var(--font-size-xs)] font-medium leading-4 text-white">
-							{plan}
-						</span>
-					) : null}
-				</span>
-				{email && email !== name ? (
-					<span className="break-all text-[length:var(--font-size-xs)] text-muted-foreground">{email}</span>
-				) : null}
-			</div>
-		</div>
-	);
-}
-
-/**
- * The signed-in account's menu in the collapsed icon rail. The expanded
- * sidebar shows the same header in its bottom row's app menu.
- */
-function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; onSignOut: () => void }) {
-	const { t } = useTranslation();
-	return (
 		<DropdownMenuContent side={side} align={side === "top" ? "start" : "end"} sideOffset={8} collisionPadding={8} className="w-56">
-			<CloudAccountMenuHeader />
+			<div className="flex items-center gap-2.5 px-2 py-1.5">
+				<AccountAvatar size="lg" user={session?.user} />
+				<div className="flex min-w-0 flex-1 flex-col leading-tight">
+					<span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+						<span className="break-words">{name}</span>
+						{plan ? (
+							<span className="shrink-0 rounded-full bg-[var(--color-status-working)] px-1.5 text-[length:var(--font-size-xs)] font-medium leading-4 text-white">
+								{plan}
+							</span>
+						) : null}
+					</span>
+					{email && email !== name ? (
+						<span className="break-all text-[length:var(--font-size-xs)] text-muted-foreground">{email}</span>
+					) : null}
+				</div>
+			</div>
 			<DropdownMenuSeparator />
 			<DropdownMenuItem onSelect={onSignOut} variant="destructive">
 				<LogOut aria-hidden="true" />
@@ -4946,6 +3679,39 @@ function useConfirmedCloudSignOut() {
 		/>
 	);
 	return { requestSignOut: () => setOpen(true), signOutDialog: dialog };
+}
+
+// CloudAccountRow: the avatar alone for an existing cloud session (the
+// signed-in state), opening the account menu. The name, email and plan live in
+// the menu header, so the footer row never truncates a name.
+// The sign-in entry point is CloudSignInRow.
+function CloudAccountRow({ tabIndex }: { tabIndex: number }) {
+	const { t } = useTranslation();
+	const { configured, session, status } = useCloudSession();
+	const { requestSignOut, signOutDialog } = useConfirmedCloudSignOut();
+	if (!configured || status !== "authenticated") return null;
+	const email = session?.user.email;
+
+	return (
+		<DropdownMenu>
+			<DropdownMenuTrigger asChild>
+				<Button
+					aria-label={t("shell.signedInAs", {
+						email: email ?? "Orchestrator Cloud",
+					})}
+					// Centres the avatar under the nav and project row icons.
+					className={cn(FOOTER_ICON_BUTTON_SIZE, "ml-[3px]")}
+					size="none"
+					tabIndex={tabIndex}
+					variant="quiet"
+				>
+					<AccountAvatar size="sm" user={session?.user} />
+				</Button>
+			</DropdownMenuTrigger>
+			<CloudAccountMenuContent side="top" onSignOut={requestSignOut} />
+			{signOutDialog}
+		</DropdownMenu>
+	);
 }
 
 /** The signed-in person's name, falling back to their email. */
@@ -5096,7 +3862,7 @@ function ShowMoreRow({
 			className={cn(
 				SECTION_ROW_CLASS,
 				NAV_ROW_HIGHLIGHT_HOST_CLASS,
-				"mb-1 shrink-0 rounded-lg pl-1.5 text-left text-muted-foreground",
+				"mb-1 shrink-0 rounded-lg text-left text-muted-foreground",
 				className,
 			)}
 			onClick={onClick}
@@ -5105,6 +3871,103 @@ function ShowMoreRow({
 			<NavRowHighlight />
 			<span className="relative z-[1] truncate">{t(expanded ? "shell.showLess" : "shell.showMore")}</span>
 		</button>
+	);
+}
+
+function SectionDisclosure({
+	icon,
+	label,
+	open = true,
+	onToggle,
+	className,
+	trailing,
+	collapsible = true,
+}: {
+	icon?: ReactNode;
+	label: string;
+	open?: boolean;
+	onToggle?: () => void;
+	className?: string;
+	/** Optional trailing control (e.g. Projects "+") — its own button, not the row. */
+	trailing?: ReactNode;
+	/** When false, render a static label row with no chevron, toggle, or hover fill. */
+	collapsible?: boolean;
+}) {
+	const labelRow = (
+		<>
+			{icon}
+			<span className="truncate">{label}</span>
+			{collapsible ? (
+				<ChevronRight
+					aria-hidden="true"
+					className={cn("size-3.5! shrink-0 transition-transform duration-normal", open && "rotate-90")}
+				/>
+			) : null}
+		</>
+	);
+
+	if (!collapsible) {
+		return (
+			<div className={cn(SECTION_ROW_CLASS, trailing && "pr-1", className)}>
+				<div className="flex min-w-0 flex-1 items-center gap-2">
+					{labelRow}
+				</div>
+				{trailing}
+			</div>
+		);
+	}
+
+	if (trailing) {
+		return (
+			<div
+				className={cn(
+					SECTION_ROW_CLASS,
+					NAV_ROW_HIGHLIGHT_HOST_CLASS,
+					// The toggle takes the row's left padding and the gap before the
+					// trailing control, so the whole row toggles except that control.
+					"gap-0 rounded-lg pl-0 pr-1",
+					className,
+				)}
+				// Pointer clicks on row area that isn't a control (the right padding,
+				// trailing wrappers' padding) toggle too; the toggle and trailing
+				// buttons handle their own clicks. Keyboard users have the button.
+				onClick={(event) => {
+					if (!(event.target as Element).closest("button, a, input, [role='button']")) onToggle?.();
+				}}
+			>
+				<NavRowHighlight />
+				<Pressable
+					aria-expanded={open}
+					aria-label={label}
+					className="relative z-[1] flex min-w-0 flex-1 self-stretch items-center gap-2 pl-2.5 pr-2 text-left"
+					onClick={onToggle}
+					type="button"
+				>
+					{labelRow}
+				</Pressable>
+				<span className="relative z-[1] shrink-0">{trailing}</span>
+			</div>
+		);
+	}
+
+	return (
+		<Pressable
+			aria-expanded={open}
+			aria-label={label}
+			className={cn(
+				SECTION_ROW_CLASS,
+				NAV_ROW_HIGHLIGHT_HOST_CLASS,
+				"rounded-lg text-left",
+				className,
+			)}
+			onClick={onToggle}
+			type="button"
+		>
+			<NavRowHighlight />
+			<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2">
+				{labelRow}
+			</span>
+		</Pressable>
 	);
 }
 
@@ -5120,14 +3983,12 @@ function SidebarTopNavRow({
 	trailing,
 	trailingLabel,
 	trailingTone,
-	...triggerProps
-}: Omit<React.ComponentProps<"button">, "children" | "onClick"> & {
+}: {
 	active?: boolean;
 	disabled?: boolean;
 	icon: ReactNode;
 	label: string;
-	/** Absent when the row is a menu trigger, which opens on its own. */
-	onClick?: () => void;
+	onClick: () => void;
 	tooltip?: string;
 	trailing?: string;
 	/** Says what the trailing number counts, for assistive tech. */
@@ -5137,7 +3998,6 @@ function SidebarTopNavRow({
 }) {
 	return (
 		<SidebarMenuButton
-			{...triggerProps}
 			aria-label={trailingLabel ? `${label}, ${trailingLabel}` : label}
 			className={cn(
 				NAV_ROW_CLASS,

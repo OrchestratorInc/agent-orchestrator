@@ -36,7 +36,6 @@ import { sessionReadKey, useSessionReadStore } from "../stores/session-read-stor
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
-import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterfaceTransition";
 import { resetSessionPreviewWarmth } from "../hooks/useSessionPreviewHover";
@@ -559,7 +558,6 @@ beforeEach(() => {
 	useUiStore.setState({ openOrchestratorOnProjectClick: true });
 	useSessionReadStore.setState({ baseline: Date.now(), readAt: {} });
 	useSidebarOrderStore.setState({ projectOrder: [], pendingCreatedProjectIds: [], pinnedProjectIds: [], sessionOrders: {} });
-	useSidebarViewStore.setState({ groupBy: "projects", density: "compact", folders: [], collapsedFolderIds: [], editingFolderId: null, orchestratorProjectIds: [], orchestratorDensity: "compact", orchestratorSort: "recent" });
 	useSessionImportStore.setState({ importedCounts: {} });
 	dragEnds.clear();
 	dragOvers.clear();
@@ -751,15 +749,15 @@ describe("Sidebar", () => {
 		});
 	});
 
-	it("signs in from the app menu while signed out", async () => {
-		const user = userEvent.setup();
+	it("shows the cloud sign-in entry point while signed out", () => {
 		cloudSessionState.configured = true;
 		renderSidebar();
 
-		// The collapsed rail keeps its own Sign in button; the expanded row has the menu.
-		expect(screen.getAllByLabelText("Sign in")).toHaveLength(1);
-		await user.click(screen.getByTestId("footer-app-menu"));
-		await user.click(await screen.findByRole("menuitem", { name: "Sign in" }));
+		const signInControls = screen.getAllByLabelText("Sign in");
+		expect(signInControls).toHaveLength(2);
+		const activeControl = signInControls.find((control) => control.tabIndex === 0);
+		expect(activeControl).toBeDefined();
+		fireEvent.click(activeControl!);
 		expect(cloudSessionState.signIn).toHaveBeenCalledOnce();
 	});
 
@@ -899,15 +897,12 @@ describe("Sidebar", () => {
 		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
 	});
 
-	it("shows AO sign-in for remote hosts when Cloud execution is off", async () => {
-		const user = userEvent.setup();
+	it("shows AO sign-in for remote hosts when Cloud execution is off", () => {
 		cloudGateState.cloudEnabled = false;
 		cloudSessionState.configured = true;
 		renderSidebar();
 
-		expect(screen.getAllByLabelText("Sign in")).toHaveLength(1);
-		await user.click(screen.getByTestId("footer-app-menu"));
-		expect(await screen.findByRole("menuitem", { name: "Sign in" })).toBeInTheDocument();
+		expect(screen.getAllByLabelText("Sign in")).toHaveLength(2);
 	});
 
 	it("shows the Artifacts row under Automations with a count of every listed artifact, archived sessions' included", async () => {
@@ -937,43 +932,43 @@ describe("Sidebar", () => {
 		const automations = screen.getByRole("button", { name: "Automations" });
 		const artifacts = screen.getByRole("button", { name: "Artifacts" });
 		expect(automations.compareDocumentPosition(artifacts) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		// The nav strip is icons only; the Artifacts page carries the count.
-		expect(artifacts.closest("[data-sidebar-nav-strip]")).not.toBeNull();
+		expect(artifacts).toHaveTextContent("3");
 		expect(artifacts).not.toHaveAttribute("aria-current");
 
 		await user.click(artifacts);
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/artifacts" });
 	});
 
-	it("marks the Artifacts icon active on its route", () => {
+	it("omits the Artifacts count when there are none and marks the row active on its route", () => {
 		mockLocation.pathname = "/artifacts";
 		renderSidebar();
 
 		const artifacts = screen.getByRole("button", { name: "Artifacts" });
 		expect(artifacts).toHaveAttribute("aria-current", "page");
-		expect(artifacts).toHaveAttribute("data-active", "true");
+		expect(artifacts.textContent).toBe("Artifacts");
 	});
 
-	it("opens Usage from the app menu at the end of the bottom row", async () => {
+	it("opens Usage from the footer, not the top nav, and marks it active on its route", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
 
-		// Only the collapsed rail keeps a Usage button of its own.
-		expect(screen.getAllByRole("button", { name: "Usage", hidden: true }).every((el) => el.closest("[data-sidebar-rail-footer]"))).toBe(true);
-		const menu = screen.getByTestId("footer-app-menu");
-		expect(menu.closest("[data-sidebar-nav-strip]")).not.toBeNull();
-		expect(menu).not.toHaveAttribute("data-active");
+		const footer = document.querySelector('[data-sidebar="footer"]')!;
+		const usage = within(footer as HTMLElement).getAllByRole("button", { name: "Usage" }).find((el) => el.tabIndex === 0)!;
+		expect(usage).toHaveClass("size-7.5");
+		expect(usage).not.toHaveAttribute("aria-current");
+		expect(screen.getAllByRole("button", { name: "Usage" }).every((el) => footer.contains(el))).toBe(true);
 
-		await user.click(menu);
-		await user.click(await screen.findByRole("menuitem", { name: "Usage" }));
+		await user.click(usage);
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/usage" });
 	});
 
-	it("marks the app menu active on /usage", () => {
+	it("marks the footer Usage button as the current page on /usage", () => {
 		mockLocation.pathname = "/usage";
 		renderSidebar();
 
-		expect(screen.getByTestId("footer-app-menu")).toHaveAttribute("data-active", "true");
+		const usage = screen.getAllByRole("button", { name: "Usage" }).find((el) => el.tabIndex === 0)!;
+		expect(usage).toHaveAttribute("aria-current", "page");
+		expect(usage).toHaveAttribute("data-active", "true");
 	});
 
 	it("navigates home from the brand row", async () => {
@@ -993,27 +988,29 @@ describe("Sidebar", () => {
 		expect(screen.getAllByRole("button", { name: "Settings" })[0]).toHaveAttribute("tabindex", "0");
 	});
 
-	it("keeps the footer's one button row flush with the bottom edge", () => {
+	it("keeps the Settings footer flush with the bottom edge", () => {
 		renderSidebar();
 
 		const footer = document.querySelector('[data-sidebar="footer"]');
 		expect(footer).toHaveClass("!pt-0", "!pb-2");
 		expect(footer).not.toHaveClass("border-t");
 		expect(footer?.querySelector(".border-t")).toBeNull();
-		// The nav strip is the footer's row; nothing is left at the top of the sidebar.
-		expect(footer?.querySelector("[data-sidebar-nav-strip]")).toContainElement(screen.getByTestId("footer-app-menu"));
-		expect(document.querySelector("[data-sidebar-topnav] [data-sidebar-nav-strip]")).toBeNull();
+		expect(screen.getAllByRole("button", { name: "Settings" })[0]).toHaveClass("h-9");
+		expect(screen.getAllByRole("button", { name: "Mobile" })[0]).toHaveClass("size-7.5");
 		expect(footer?.className).not.toContain("--size-center-panel-bottom-inset");
 		expect(footer?.className).not.toContain("--size-center-panel-inset-mac");
 	});
 
-	it("keeps only the expanded app menu keyboard-accessible while expanded", () => {
+	it("keeps only the expanded Settings control keyboard-accessible while expanded", () => {
 		renderSidebar();
 
-		const expandedButton = screen.getByTestId("footer-app-menu");
-		const collapsedButton = document.querySelector<HTMLButtonElement>('[data-sidebar-rail-footer] button[aria-label="Settings"]');
+		const settingsButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Settings"]'));
+		const expandedButton = settingsButtons.find((button) => button.textContent?.includes("Settings"));
+		const collapsedButton = settingsButtons.find((button) => !button.textContent?.includes("Settings"));
 
 		expect(screen.queryByTestId("awake-button")).not.toBeInTheDocument();
+		expect(screen.getByTestId("footer-mobile-menu")).toHaveAttribute("tabindex", "0");
+		expect(settingsButtons).toHaveLength(2);
 		expect(expandedButton).toHaveAttribute("tabindex", "0");
 		expect(expandedButton?.parentElement).not.toHaveAttribute("aria-hidden");
 		expect(collapsedButton).toHaveAttribute("tabindex", "-1");
@@ -1023,9 +1020,12 @@ describe("Sidebar", () => {
 	it("keeps only the collapsed Settings control keyboard-accessible while collapsed", () => {
 		renderSidebar({ initialOpen: false });
 
-		const expandedButton = screen.getByTestId("footer-app-menu");
-		const collapsedButton = document.querySelector<HTMLButtonElement>('[data-sidebar-rail-footer] button[aria-label="Settings"]');
+		const settingsButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Settings"]'));
+		const expandedButton = settingsButtons.find((button) => button.textContent?.includes("Settings"));
+		const collapsedButton = settingsButtons.find((button) => !button.textContent?.includes("Settings"));
 
+		expect(screen.getByTestId("footer-mobile-menu")).toHaveAttribute("tabindex", "-1");
+		expect(settingsButtons).toHaveLength(2);
 		expect(expandedButton).toHaveAttribute("tabindex", "-1");
 		expect(expandedButton?.closest('[aria-hidden="true"]')).toBeInTheDocument();
 		// Hidden from assistive tech, not removed from layout: display: none would drop
@@ -1046,8 +1046,8 @@ describe("Sidebar", () => {
 		const content = document.querySelector('[data-sidebar="content"]');
 		expect(content).toHaveClass("overflow-y-auto", "scrollbar-none");
 		expect(content).not.toHaveClass("project-sidebar-scrollbar");
-		// The nav strip stays put: only the lists under it scroll.
-		expect(screen.getByTestId("sidebar-projects-scroller")).not.toContainElement(screen.getByRole("button", { name: "Sessions options" }));
+		// Section headers stay put: only each section's own list scrolls.
+		expect(screen.getByTestId("sidebar-projects-scroller")).not.toContainElement(screen.getByText("Projects"));
 	});
 
 	it("starts the orchestrator of a project with no orchestrator agent instead of opening settings", async () => {
@@ -1220,8 +1220,7 @@ describe("Sidebar", () => {
 		expect(request?.nonce ?? 0).toBeGreaterThan(before);
 	});
 
-	it("opens the standalone board from the Sessions menu's Archived sessions item", async () => {
-		const user = userEvent.setup();
+	it("opens the standalone board from the Scratchpad archived sessions action", () => {
 		renderSidebar({
 			workspaces: [
 				{
@@ -1244,10 +1243,38 @@ describe("Sidebar", () => {
 			],
 		});
 
-		await user.click(screen.getByRole("button", { name: "Sessions options" }));
-		await user.click(await screen.findByRole("menuitem", { name: "Archived sessions" }));
+		const archiveAction = screen.getByRole("button", { name: "Archived sessions" }).closest("[data-scratchpad-archive-action]");
+		expect(archiveAction).toHaveClass("opacity-0", "scale-[0.8]");
+		fireEvent.click(screen.getByRole("button", { name: "Archived sessions" }));
 
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/sessions" });
+		// The archive button doesn't toggle the section; its wrapper's padding does.
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "true");
+		fireEvent.click(archiveAction as HTMLElement);
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "false");
+	});
+
+	it("opens a new ad hoc agent directly from the ad hoc row action", async () => {
+		const user = userEvent.setup();
+		renderSidebar({
+			workspaces: [
+				{
+					id: STANDALONE_WORKSPACE_ID,
+					name: "Scratchpad",
+					kind: STANDALONE_PROJECT_KIND,
+					path: "",
+					sessions: [],
+				},
+			],
+		});
+		const before = useUiStore.getState().newTaskRequest?.nonce ?? 0;
+
+		expect(screen.queryByLabelText("Project actions for Scratchpad")).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Open a new agent" }));
+
+		const request = useUiStore.getState().newTaskRequest;
+		expect(request?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		expect(request?.nonce ?? 0).toBeGreaterThan(before);
 	});
 
 	it("opens a new ad hoc agent on a remote host from its Scratchpad row", async () => {
@@ -1282,15 +1309,16 @@ describe("Sidebar", () => {
 			],
 		});
 
-		// Listed above the projects, not as a project row.
+		// Section header, not a project row.
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toBeInTheDocument();
 		expect(document.querySelector(`li[data-project-id="${STANDALONE_WORKSPACE_ID}"]`)).toBeNull();
 		const section = document.querySelector("[data-scratchpad-section]")!;
 		expect(section).toContainElement(screen.getByText("baby"));
-		expect(section).toHaveClass("mb-1", "min-h-0");
+		expect(section).toHaveClass("mb-2", "min-h-0");
 		expect(screen.queryByRole("button", { name: /show (more|fewer) agents/i })).not.toBeInTheDocument();
 		expect(screen.getByTestId("sidebar-projects-scroller")).not.toContainElement(screen.getByText("baby"));
-		// Projectless agents sit above the projects, so they are found first.
-		expect(section.compareDocumentPosition(screen.getByTestId("sidebar-projects-scroller")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		// Sessions sits above Projects, so standalone agents are found first.
+		expect(section.compareDocumentPosition(screen.getByRole("button", { name: "Projects" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	it("optically centers the Project and Scratchpad header add icons", () => {
@@ -1307,7 +1335,7 @@ describe("Sidebar", () => {
 			],
 		});
 
-		for (const label of ["New project"]) {
+		for (const label of ["New project", "Open a new agent"]) {
 			// Shared 24px row-action button (Button icon-xs); the icon is centered, no optical nudge.
 			expect(screen.getByRole("button", { name: label })).toHaveClass("size-control-sm", "justify-center");
 		}
@@ -1506,7 +1534,8 @@ describe("Sidebar", () => {
 		expect(within(local).queryByRole("button", { name: /^Archived sessions, / })).toBeNull();
 	});
 
-	it("shows the nav strip and no projectless rows before any standalone session exists", () => {
+	it("shows the Sessions section with its + before any standalone session exists", async () => {
+		const user = userEvent.setup();
 		renderSidebar({
 			workspaces: [
 				workspace,
@@ -1514,16 +1543,16 @@ describe("Sidebar", () => {
 			],
 		});
 
-		const strip = document.querySelector("[data-sidebar-nav-strip]") as HTMLElement;
-		expect(within(strip).getByRole("button", { name: "Sessions options" })).toBeInTheDocument();
-		expect(within(document.querySelector("[data-scratchpad-section]") as HTMLElement).queryByText("Refused start")).toBeNull();
+		const section = document.querySelector("[data-scratchpad-section]") as HTMLElement;
+		expect(within(section).getByRole("button", { name: "Sessions" })).toBeInTheDocument();
+		expect(within(section).queryByText("Refused start")).toBeNull();
 		expect(document.querySelector('li[data-project-id="agent-refused"]')).toBeNull();
-		// New session lives on the new-chat page and ⌘N, not in the sidebar.
-		expect(within(strip).queryByRole("button", { name: "Open a new agent" })).toBeNull();
+		await user.click(within(section).getByRole("button", { name: "Open a new agent" }));
+		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
 	});
 
-	it("always shows the Sessions list, even when an older build saved it closed", () => {
-		window.localStorage.setItem("ao.sidebar.sections", JSON.stringify({ scratchpad: false }));
+	it("collapses the Scratchpad section from its header", async () => {
+		const user = userEvent.setup();
 		renderSidebar({
 			workspaces: [
 				{
@@ -1538,8 +1567,35 @@ describe("Sidebar", () => {
 			],
 		});
 
+		await user.click(screen.getByRole("button", { name: "Scratchpad" }));
+		expect(screen.queryByText("baby")).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Scratchpad" }));
 		expect(screen.getByText("baby")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Sessions", expanded: false })).toBeNull();
+	});
+
+	it("saves the Scratchpad section state and starts closed when it was left closed", async () => {
+		const user = userEvent.setup();
+		const workspaces = [
+			{
+				id: STANDALONE_WORKSPACE_ID,
+				name: "Scratchpad",
+				kind: STANDALONE_PROJECT_KIND,
+				path: "",
+				sessions: [
+					{ ...session, id: "adhoc-1", title: "baby", workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Scratchpad" },
+				],
+			},
+		];
+		renderSidebar({ workspaces });
+		await user.click(screen.getByRole("button", { name: "Scratchpad" }));
+		const saved = window.localStorage.getItem("ao.sidebar.sections");
+		expect(JSON.parse(saved ?? "null")).toMatchObject({ scratchpad: false });
+		cleanup();
+
+		window.localStorage.setItem("ao.sidebar.sections", saved ?? "");
+		renderSidebar({ workspaces });
+		expect(screen.queryByText("baby")).not.toBeInTheDocument();
 	});
 
 	it("caps the ad hoc agent list at 5 and lets the section grow to half the available height", async () => {
@@ -1719,15 +1775,14 @@ describe("Sidebar", () => {
 		expect(screen.getByLabelText("Project actions for Project One")).toBeInTheDocument();
 	});
 
-	it("keeps project row actions, the collapse chevron included, in the keyboard tab order", () => {
+	it("keeps project row actions in the keyboard tab order without a duplicate disclosure stop", () => {
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
 
 		const disclosure = screen.getByLabelText("Toggle Project One sessions");
 		expect(disclosure.tagName).toBe("BUTTON");
-		// The chevron is the label's own collapse button, beside its other actions.
-		expect(disclosure.closest("[data-project-actions]")).not.toBeNull();
-		expect(disclosure).toHaveProperty("tabIndex", 0);
-		expect(screen.getByLabelText("Spawn Project One orchestrator")).toHaveProperty("tabIndex", 0);
+		// The overlay folder button duplicates the project row's tab stop.
+		expect(disclosure).toHaveProperty("tabIndex", -1);
+		expect(screen.getByLabelText("Open Project One dashboard")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Project actions for Project One")).toHaveProperty("tabIndex", 0);
 		expect(screen.getByLabelText("Pin session")).toHaveProperty("tabIndex", 0);
 		expect(screen.queryByRole("button", { name: "Rename fix login" })).not.toBeInTheDocument();
@@ -1775,16 +1830,17 @@ describe("Sidebar", () => {
 			"opacity-100",
 			"focus-visible-in-session-row:opacity-0",
 		);
-		// A project's rows sit flush under its label, drawn like the ungrouped
-		// list: no indent and no tree rail, with or without Interface v2.
-		for (const newDesktopUi of [false, true]) {
-			act(() => useUiStore.setState({ developerMode: newDesktopUi, newDesktopUi }));
-			const row = screen.getByLabelText("Open fix login");
-			expect(row).toHaveClass("pl-1.5");
-			expect(row.closest("li")).not.toHaveClass("pl-0.5");
-			expect(row.closest("li")).not.toHaveClass("sidebar-tree-item");
-			expect(row.closest(".sidebar-tree")).toBeNull();
-		}
+		// Without Interface v2 a project's rows keep their plain indent.
+		expect(openSession).toHaveClass("pl-1.5");
+		expect(openSession.closest("li")).toHaveClass("pl-0.5");
+		expect(openSession.closest(".sidebar-tree")).toBeNull();
+		// Under Interface v2 they sit in its tree: the rail fills the indent and the
+		// pill starts after the arm, with the indent still pressable.
+		act(() => useUiStore.setState({ developerMode: true, newDesktopUi: true }));
+		const treeSession = screen.getByLabelText("Open fix login");
+		expect(treeSession).toHaveClass("pl-0.5", "before:w-(--tree-indent)");
+		expect(treeSession.closest("li")).toHaveClass("sidebar-tree-item");
+		expect(treeSession.closest(".sidebar-tree")).not.toHaveAttribute("data-tree-more");
 		act(() => useUiStore.setState({ newDesktopUi: false }));
 	});
 
@@ -2888,11 +2944,10 @@ describe("Sidebar", () => {
 		);
 	});
 
-	it("opens settings from the app menu", async () => {
+	it("opens settings when the footer Settings button is clicked", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
-		await user.click(screen.getByTestId("footer-app-menu"));
-		await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
+		await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
 		expect(useUiStore.getState().settingsModal).toEqual({ scope: "global" });
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
@@ -2905,8 +2960,7 @@ describe("Sidebar", () => {
 		const user = userEvent.setup();
 		renderSidebar({ withSettingsProvider: true });
 
-		await user.click(screen.getByTestId("footer-app-menu"));
-		await user.click(await screen.findByRole("menuitem", { name: "Settings" }));
+		await user.click(screen.getAllByRole("button", { name: "Settings" })[0]);
 		const backButton = await screen.findByRole("button", { name: "Back" });
 		const settingsBackRow = backButton.parentElement;
 		expect(settingsBackRow).not.toBeNull();
@@ -2914,27 +2968,34 @@ describe("Sidebar", () => {
 		await user.click(backButton);
 		await waitFor(() => expect(useUiStore.getState().settingsModal).toBeNull());
 
-		const collapsedRailSettings = document.querySelector('[data-sidebar-rail-footer] button[aria-label="Settings"]');
+		const settingsButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Settings"]'));
+		const collapsedRailSettings = settingsButtons.find((button) => !button.textContent?.includes("Settings"));
 		const collapsedRailContainer = collapsedRailSettings?.closest('[aria-hidden="true"]');
 		expect(collapsedRailContainer).toBeInTheDocument();
 		expect(collapsedRailContainer).not.toBe(settingsBackRow);
 	});
 
-	it("opens the Mobile settings page from the app menu and starts pairing", async () => {
+	it("opens the Mobile settings page from the footer and starts pairing", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
-		await user.click(screen.getByTestId("footer-app-menu"));
+		await user.click((await screen.findAllByRole("button", { name: "Mobile" }))[0]);
 		await user.click(await screen.findByRole("menuitem", { name: "Connect mobile" }));
 		expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "mobile", startPairing: true });
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
-	it("keeps Stay Awake inside the app menu", async () => {
+	it("always shows the Mobile menu", () => {
+		renderSidebar();
+
+		expect(screen.getByRole("button", { name: "Mobile" })).toBeVisible();
+	});
+
+	it("keeps Stay Awake inside the Mobile menu", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
 
 		expect(screen.queryByRole("button", { name: "Stay Awake" })).not.toBeInTheDocument();
-		await user.click(screen.getByTestId("footer-app-menu"));
+		await user.click(screen.getByRole("button", { name: "Mobile" }));
 		const awake = await screen.findByTestId("awake-menu-item");
 		expect(awake).toHaveTextContent("Stay Awake");
 		// A switch row, not a nested control: the row itself carries the checked state.
@@ -2949,6 +3010,8 @@ describe("Sidebar", () => {
 		expect(useUiStore.getState().isCommandPaletteOpen).toBe(false);
 		await user.click(screen.getByRole("button", { name: /Search/ }));
 		expect(useUiStore.getState().isCommandPaletteOpen).toBe(true);
+		expect(screen.getByRole("button", { name: /Search/ })).toHaveTextContent(/(?:⌘ |Ctrl\+)K/);
+		expect(screen.getByRole("button", { name: /Search/ }).querySelector('[data-trailing-tone="shortcut"]')).toHaveClass("text-muted-foreground");
 	});
 
 	it("defers opening the palette until the Search click has been dispatched", async () => {
@@ -3086,7 +3149,6 @@ describe("Sidebar", () => {
 			["Fork session", "F"],
 			["Move to cloud…", null],
 			["Copy session link", null],
-			["Move to folder", null],
 			["Archive session", "A"],
 		]);
 		expect(label(renameItem)).toBe("Rename");
@@ -3247,11 +3309,10 @@ describe("Sidebar", () => {
 		const actionCluster = screen.getByLabelText("Project actions for Project One").parentElement;
 
 		if (!projectRow) throw new Error("Project row button not found");
-		expect(projectRow).toHaveClass("pr-sidebar-project-header-actions");
+		expect(projectRow).toHaveClass("pr-sidebar-project-actions");
 		expect(actionCluster).toHaveAttribute("data-project-actions");
 		expect(actionCluster).toHaveClass("right-1", "gap-0.5");
-		// Collapse, orchestrator and the project menu.
-		expect(within(actionCluster as HTMLElement).getAllByRole("button")).toHaveLength(3);
+		expect(within(actionCluster as HTMLElement).getAllByRole("button")).toHaveLength(2);
 		expect(screen.getByLabelText("Project actions for Project One")).not.toHaveClass("opacity-0");
 	});
 
@@ -3364,10 +3425,10 @@ describe("Sidebar", () => {
 		expect(screen.queryByText("Agent 7")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Show 3 more agents" })).toBeInTheDocument();
 		expect(list.closest(".sidebar-tree")).toBeNull();
-		// No tree under Interface v2 either: Show more is a plain row under the list.
+		// Under Interface v2, Show more is the tree's last leaf, so the rail's elbow ends on it.
 		act(() => useUiStore.setState({ developerMode: true, newDesktopUi: true }));
-		expect(list.closest(".sidebar-tree")).toBeNull();
-		expect(screen.getByRole("button", { name: "Show 3 more agents" }).closest(".sidebar-tree-item")).toBeNull();
+		expect(list.closest(".sidebar-tree")).toHaveAttribute("data-tree-more", "");
+		expect(screen.getByRole("button", { name: "Show 3 more agents" }).closest(".sidebar-tree-item")).toHaveAttribute("data-tree-more", "");
 		act(() => useUiStore.setState({ newDesktopUi: false }));
 
 		await user.click(screen.getByRole("button", { name: "Show 3 more agents" }));
@@ -3437,7 +3498,7 @@ describe("Sidebar", () => {
 
 		const section = document.querySelector<HTMLElement>("[data-scratchpad-section]")!;
 		expect(section).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Sessions options" })).toBeVisible();
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toBeVisible();
 		expect(section).toContainElement(screen.getByText("adhoc one"));
 		// Both sections sit in auto-sized grid rows: each takes its content height,
 		// spare space goes to whichever needs it, and a tie splits the column evenly.
@@ -3476,6 +3537,26 @@ describe("Sidebar", () => {
 		expect(scroller).toHaveClass("overflow-y-auto");
 	});
 
+	it("collapses the project list from the Projects header", async () => {
+		const user = userEvent.setup();
+		renderSidebar();
+
+		await user.click(screen.getByRole("button", { name: "Projects" }));
+		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByTestId("sidebar-projects-scroller")).not.toBeInTheDocument();
+		expect(screen.queryByText("Project One")).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Projects" }));
+		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "true");
+		expect(screen.getByText("Project One")).toBeInTheDocument();
+		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /Show (more|fewer) projects/ })).not.toBeInTheDocument();
+
+		// The row's own padding beside the trailing + toggles it as well.
+		await user.click(screen.getByRole("button", { name: "Projects" }).parentElement as HTMLElement);
+		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+	});
+
 	it("keeps the project list capped behind Show more while the sidebar is toggled off", () => {
 		const manyProjects = Array.from({ length: 14 }, (_, index) => ({
 			...workspace,
@@ -3489,6 +3570,23 @@ describe("Sidebar", () => {
 		// must not lift their caps just because it is collapsed.
 		expect(screen.queryByText("Project 11")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { hidden: true, name: /more projects/ })).toBeInTheDocument();
+	});
+
+	it("does not reopen a closed Projects section when the sidebar is toggled off and on", async () => {
+		const user = userEvent.setup();
+		renderSidebar();
+
+		await user.click(screen.getByRole("button", { name: "Projects" }));
+		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+		await waitFor(() => expect(screen.queryByText(workspace.name)).not.toBeInTheDocument());
+
+		await user.click(screen.getByRole("button", { name: "Collapse sidebar" }));
+		// While the sidebar is off, the closed section must not be forced open.
+		expect(screen.queryByText(workspace.name)).not.toBeInTheDocument();
+		await user.click(screen.getAllByRole("button", { hidden: true, name: "Expand sidebar" })[0]);
+
+		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByText(workspace.name)).not.toBeInTheDocument();
 	});
 
 	it("clamps width at minimum when dragged past the resize floor (no auto-collapse)", async () => {
@@ -4916,6 +5014,7 @@ describe("Sidebar", () => {
 		// The ad hoc group is its own section, never a row in the project list.
 		expect(labels()).toEqual(["Alpha", "Bravo"]);
 		expect(document.querySelector(`li[data-project-id="${STANDALONE_WORKSPACE_ID}"]`)).toBeNull();
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toBeInTheDocument();
 
 		const bravoRow = document.querySelector('[data-project-drag-row][data-project-id="bravo"]')!;
 		const alphaTarget = document.querySelector('li[data-project-drop-target][data-project-id="alpha"]')!;
@@ -5242,6 +5341,31 @@ describe("Sidebar active-session reveal", () => {
 		expect(screen.getByLabelText("Toggle Project One sessions")).toHaveAttribute("aria-expanded", "true");
 	});
 
+	it("keeps a closed Scratchpad closed when a project's orchestrator opens", async () => {
+		window.localStorage.setItem("ao.sidebar.sections", JSON.stringify({ scratchpad: false }));
+		const { go } = mount([workspace.id]);
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "false");
+
+		go(orchestrator.id);
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		});
+
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "false");
+		expect(screen.queryByText("scratch note")).not.toBeInTheDocument();
+		expect(JSON.parse(window.localStorage.getItem("ao.sidebar.sections") ?? "null")).toMatchObject({ scratchpad: false });
+	});
+
+	it("reopens a closed Scratchpad, not Projects, to reveal an active Scratchpad session", async () => {
+		window.localStorage.setItem("ao.sidebar.sections", JSON.stringify({ projects: false, scratchpad: false }));
+		const { go } = mount([workspace.id]);
+
+		go(scratch.id, null);
+
+		expect(await screen.findByLabelText("Open scratch note")).toHaveAttribute("aria-current", "page");
+		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+	});
+
 	it("expands the collapsed project and scrolls the active row into view when the session changes", async () => {
 		const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
 		const { go } = mount([]);
@@ -5254,6 +5378,18 @@ describe("Sidebar active-session reveal", () => {
 		expect(JSON.parse(window.localStorage.getItem("ao.sidebar.expanded-projects") ?? "null")).toEqual([workspace.id]);
 		await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: "nearest" }));
 		expect(scroll.mock.contexts.at(-1)).toBe(row);
+	});
+
+	it("reopens a closed Projects section to reveal the active session", async () => {
+		const user = userEvent.setup();
+		const { go } = mount([workspace.id]);
+		await user.click(screen.getByRole("button", { name: "Projects" }));
+		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
+
+		go(session.id);
+
+		await waitFor(() => expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "true"));
+		expect(await screen.findByLabelText("Open fix login")).toHaveAttribute("aria-current", "page");
 	});
 
 	it("does not re-expand a project the user collapses while staying on the same session", async () => {
@@ -5676,166 +5812,11 @@ describe("Sidebar pins in their home group", () => {
 		expect(actionLabels(pinnedRow)).toEqual(["Archive session", "Unpin session"]);
 		expect(actionLabels(plainRow)).toEqual(["Pin session", "Archive session"]);
 	});
-});
 
-describe("Sessions view menu (group by, density, folders)", () => {
-	const adhoc: WorkspaceSummary = {
-		id: STANDALONE_WORKSPACE_ID,
-		name: "Sessions",
-		kind: STANDALONE_PROJECT_KIND,
-		path: "",
-		sessions: [
-			{ ...session, id: "adhoc-1", title: "baby", workspaceId: STANDALONE_WORKSPACE_ID, workspaceName: "Sessions", lastInteractionAt: "2026-06-02T00:00:00Z" },
-		],
-	};
-	const project: WorkspaceSummary = { ...workspace, sessions: [{ ...session, lastInteractionAt: "2026-06-01T00:00:00Z" }] };
-	const flatTitles = () =>
-		Array.from(
-			screen.getByTestId("session-list-flat").querySelectorAll("[data-session-row] button[aria-label^='Open ']"),
-			(node) => node.getAttribute("aria-label"),
-		);
-
-	it("lists every session in one recency list with Group by None, and keeps projects in the top nav", async () => {
-		const user = userEvent.setup();
-		useSidebarViewStore.setState({ groupBy: "none" });
-		renderSidebar({ workspaces: [project, adhoc] });
-
-		expect(flatTitles()).toEqual(["Open baby", "Open fix login"]);
-		expect(document.querySelector("[data-project-label]")).toBeNull();
-
-		await user.click(screen.getByRole("button", { name: "Open fix login" }));
-		expect(navigateMock).toHaveBeenCalledWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-1", sessionId: "proj-1-1" },
-		});
-
-		await user.click(screen.getByRole("button", { name: "Projects" }));
-		// The project's icon is part of the row, so match the name by its text.
-		await user.click(await screen.findByRole("menuitem", { name: /Project One/ }));
-		expect(navigateMock).toHaveBeenCalledWith({ to: "/projects/$projectId", params: { projectId: "proj-1" } });
-	});
-
-	it("switches the grouping and density from the ⋯ menu without closing it, and saves them", async () => {
-		const user = userEvent.setup();
-		renderSidebar({ workspaces: [project, adhoc] });
-		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
-
-		await user.click(screen.getByRole("button", { name: "Sessions options" }));
-		await user.click(await screen.findByRole("menuitemradio", { name: "None" }));
-
-		// The menu stays open, so the next choice needs no reopening.
-		expect(screen.getByRole("menuitemradio", { name: "None" })).toHaveAttribute("aria-checked", "true");
-		await user.click(screen.getByRole("menuitemradio", { name: "Detailed" }));
-		expect(useSidebarViewStore.getState().density).toBe("detailed");
-		expect(screen.getByRole("menu")).toBeInTheDocument();
-
-		expect(useSidebarViewStore.getState().groupBy).toBe("none");
-		expect(window.localStorage.getItem("ao.sidebar.group-by")).toBe(JSON.stringify("none"));
-		expect(await screen.findByTestId("session-list-flat")).toBeInTheDocument();
-		expect(screen.queryByTestId("sidebar-projects-scroller")).not.toBeInTheDocument();
-	});
-
-	it("files a session into a new folder from its menu, names it, and collapses it", async () => {
-		const user = userEvent.setup();
-		useSidebarViewStore.setState({ groupBy: "none" });
-		renderSidebar({ workspaces: [project, adhoc] });
-
-		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
-		await user.click(await screen.findByRole("menuitem", { name: "Move to folder" }));
-		fireEvent.click(await screen.findByRole("menuitem", { name: "New folder" }));
-
-		const view = useSidebarViewStore.getState();
-		expect(view.groupBy).toBe("folders");
-		const folder = view.folders[0]!;
-		expect(folder.sessionKeys).toEqual(["proj-1-1"]);
-
-		const input = await screen.findByRole("textbox", { name: "Folder name" });
-		await user.clear(input);
-		await user.type(input, "Launch{Enter}");
-		expect(useSidebarViewStore.getState().folders[0]?.name).toBe("Launch");
-
-		const group = document.querySelector<HTMLElement>(`[data-sidebar-folder="${folder.id}"]`)!;
-		expect(within(group).getByRole("button", { name: "Open fix login" })).toBeInTheDocument();
-		// Unfiled sessions stay above the folders.
-		expect(flatTitles()).toEqual(["Open baby"]);
-
-		await user.click(within(group).getByRole("button", { name: "Launch" }));
-		expect(within(group).queryByRole("button", { name: "Open fix login" })).not.toBeInTheDocument();
-		expect(useSidebarViewStore.getState().collapsedFolderIds).toEqual([folder.id]);
-	});
-
-	it("files a dragged session into the folder it is dropped on", () => {
-		useSidebarViewStore.setState({ groupBy: "folders", folders: [{ id: "f-1", name: "Launch", sessionKeys: [] }] });
-		renderSidebar({ workspaces: [project, adhoc] });
-
-		const row = screen.getByRole("button", { name: "Open baby" }).closest("li")!;
-		expect(row).toHaveAttribute("draggable", "true");
-		const data = new Map<string, string>();
-		const dataTransfer = {
-			types: ["application/x-ao-sidebar-session"],
-			setData: (type: string, value: string) => data.set(type, value),
-			getData: (type: string) => data.get(type) ?? "",
-			effectAllowed: "",
-			dropEffect: "",
-		};
-		fireEvent.dragStart(row, { dataTransfer });
-		const folder = document.querySelector<HTMLElement>('[data-sidebar-folder="f-1"]')!;
-		fireEvent.dragEnter(folder, { dataTransfer });
-		fireEvent.drop(folder, { dataTransfer });
-
-		expect(useSidebarViewStore.getState().folders[0]?.sessionKeys).toEqual(["adhoc-1"]);
-		expect(within(folder).getByRole("button", { name: "Open baby" })).toBeInTheDocument();
-	});
-
-	it("adds the project and agent on a second line in the Detailed density", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
-		renderSidebar({ workspaces: [project, adhoc] });
-
-		const row = screen.getByRole("button", { name: "Open fix login" });
-		expect(row.querySelector("[data-session-detail]")).toHaveTextContent("Project One");
-		expect(row.closest("[data-session-row]")?.querySelector("[data-session-agent-logo]")).toBeInTheDocument();
-	});
-
-	it("marks a projectless session's second line with the dashed tile and its label", () => {
-		useSidebarViewStore.setState({ groupBy: "none", density: "detailed" });
-		renderSidebar({ workspaces: [project, adhoc] });
-
-		const detail = screen.getByRole("button", { name: "Open baby" }).querySelector("[data-session-detail]");
-		expect(detail).toHaveTextContent("Projectless");
-		expect(detail?.querySelector("[data-projectless-mark]")).toBeInTheDocument();
-		// A session on this computer says nothing about where it runs.
-		expect(detail?.querySelector("[data-session-where]")).toBeNull();
-	});
-
-	it("asks where a new session goes from the Sessions +", async () => {
-		const user = userEvent.setup();
-		renderSidebar({ workspaces: [project, adhoc] });
-
-		await user.click(screen.getByRole("button", { name: "New session" }));
-		const menu = document.querySelector<HTMLElement>("[data-new-session-menu]")!;
-		expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Projectless", "Project One"]);
-		await user.click(within(menu).getByRole("menuitem", { name: /Project One/ }));
-		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "proj-1" });
-	});
-
-	it("switches the orchestrator rows' density and order from the Orchestrators ⋯ menu, and saves them", async () => {
-		const user = userEvent.setup();
-		const other: WorkspaceSummary = { ...workspace, id: "proj-0", name: "Alpha", path: "/tmp/alpha", sessions: [] };
-		useSidebarViewStore.setState({ orchestratorProjectIds: ["proj-1", "proj-0"] });
-		renderSidebar({ workspaces: [project, other, adhoc] });
-		const rows = () => Array.from(document.querySelectorAll("[data-orchestrator-row]"), (row) => row.getAttribute("data-orchestrator-row"));
-		// Neither has an orchestrator yet, so Recent keeps the order they were added in.
-		expect(rows()).toEqual(["proj-1", "proj-0"]);
-		expect(document.querySelector("[data-orchestrator-detail]")).toBeNull();
-
-		await user.click(screen.getByRole("button", { name: "Orchestrator options" }));
-		await user.click(await screen.findByRole("menuitemradio", { name: "Detailed" }));
-		// The menu stays open for the next choice.
-		await user.click(screen.getByRole("menuitemradio", { name: "Name" }));
-
-		expect(rows()).toEqual(["proj-0", "proj-1"]);
-		expect(document.querySelector('[data-orchestrator-row="proj-1"]')).toHaveAttribute("data-orchestrator-density", "detailed");
-		expect(document.querySelector('[data-orchestrator-row="proj-1"] [data-orchestrator-detail]')).toHaveTextContent("Not started");
-		expect(useSidebarViewStore.getState()).toMatchObject({ orchestratorDensity: "detailed", orchestratorSort: "name" });
+	it("shows nothing in a closed Sessions section, pins included", () => {
+		window.localStorage.setItem("ao.sidebar.sections", JSON.stringify({ scratchpad: false }));
+		mount([scratchpad([worker("adhoc-1", "loose note", 9), worker("adhoc-2", "pinned note", 1, 1)])], []);
+		expect(screen.queryByTestId(`session-list-${STANDALONE_WORKSPACE_ID}`)).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Open pinned note" })).not.toBeInTheDocument();
 	});
 });

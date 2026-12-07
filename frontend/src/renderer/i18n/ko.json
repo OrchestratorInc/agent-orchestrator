@@ -3630,6 +3630,8 @@
 	"settings.prViewHint": "풀 리퀘스트를 전용 탭에서 열어 설명, 댓글, 검사, 스택을 확인합니다.",
 	"settings.modularSidebar": "모듈형 사이드바",
 	"settings.modularSidebarHint": "오른쪽 사이드바에서 컴팩트한 빠른 세부 정보 패널, 왼쪽 채팅 스크러버, 닫을 수 있는 모듈형 탭을 사용합니다.",
+	"settings.leftSidebarV2": "왼쪽 사이드바 v2",
+	"settings.leftSidebarV2Hint": "새로 디자인한 왼쪽 사이드바를 사용해 보세요. 오케스트레이터 섹션, 프로젝트나 폴더로 묶을 수 있는 세션 목록, 두 줄 세션 행이 있습니다.",
 	"settings.projectInstructions": "프로젝트 지침",
 	"settings.projectInstructionsHint": "로컬 프로젝트 설정에 지침 페이지를 표시하여 워커 및 오케스트레이터 규칙을 편집할 수 있게 합니다.",
 	"settings.chromeAgents.label": "내 Chrome에서 에이전트 사용",

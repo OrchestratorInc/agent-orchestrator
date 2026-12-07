@@ -3709,6 +3709,8 @@
 	"settings.prViewHint": "Abre un pull request en su propia pestaña, con su descripción, comentarios, comprobaciones y pila.",
 	"settings.modularSidebar": "Barra lateral modular",
 	"settings.modularSidebarHint": "Usa el panel compacto de Detalles rápidos, el deslizador de chat a la izquierda y pestañas modulares cerrables en la barra lateral derecha.",
+	"settings.leftSidebarV2": "Barra lateral izquierda v2",
+	"settings.leftSidebarV2Hint": "Prueba la barra lateral izquierda rediseñada: una sección de orquestadores, una lista de sesiones que puedes agrupar por proyecto o carpeta y filas de sesión de dos líneas.",
 	"settings.projectInstructions": "Instrucciones del proyecto",
 	"settings.projectInstructionsHint": "Muestra la página Instrucciones en la configuración local del proyecto para editar reglas de workers y del orquestador.",
 	"settings.chromeAgents.label": "Usar agentes en mi Chrome",

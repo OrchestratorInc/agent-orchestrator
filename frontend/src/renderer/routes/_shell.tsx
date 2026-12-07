@@ -50,6 +50,8 @@ import { CloudSuggestionsHost } from "../components/cloud-suggestions/CloudSugge
 import { LeaveShareDialog } from "../components/LeaveShareDialog";
 import { useFinishUnfinishedMoves } from "../lib/move-finish";
 import { Sidebar } from "../components/Sidebar";
+import { SidebarV2 } from "../components/SidebarV2";
+import { useLeftSidebarV2Enabled } from "../lib/left-sidebar-v2";
 import type { CreateProjectInput } from "../components/CreateProjectFlow";
 import { useRemoteHosts } from "../hooks/useRemoteHosts";
 import { useHostUpdatePolling } from "../hooks/useHostUpdates";
@@ -416,6 +418,8 @@ function ShellLayout() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const router = useRouter();
+	// Developer Mode's "Left sidebar v2" swaps the whole left sidebar; both take the same props.
+	const LeftSidebar = useLeftSidebarV2Enabled() ? SidebarV2 : Sidebar;
 	const canGoForward = useCanGoForward();
 	const settingsPage = useSettingsPage();
 	// One string, so a session switch (same kind of route) does not re-render the shell
@@ -1849,7 +1853,7 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 						{/* macOS + Linux reserve a titlebar band for the fixed TitlebarNav
 			      cluster above a full-height sidebar; Windows hangs the sidebar
 			      below its custom titlebar. */}
-					<Sidebar
+					<LeftSidebar
 						underTopbar={isMac || isWindows || isLinux}
 						topbarOffset={isWindows ? "titlebar" : trafficLightBand ? "trafficLights" : "toolbar"}
 						onCloneProject={cloneProject}
