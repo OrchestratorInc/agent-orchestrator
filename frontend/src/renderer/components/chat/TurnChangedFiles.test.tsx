@@ -708,7 +708,7 @@ describe("ActivityRow command labels", () => {
 			/>,
 		);
 
-		expect(screen.getByText("failed")).toHaveClass("text-muted-foreground/70");
+		expect(screen.getByText("failed")).toHaveClass("text-muted-foreground");
 		expect(screen.getByText("failed")).not.toHaveClass("text-destructive");
 	});
 

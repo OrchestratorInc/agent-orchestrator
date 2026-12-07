@@ -2370,7 +2370,7 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 					<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 					<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
 					{descriptor?.state === "failed" ? (
-						<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">{t("chat.action.status.failed")}</span>
+						<span className="activity-row-target shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
 					) : null}
 					{descriptor?.state === "cancelled" ? (
 						<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">{t("chat.action.status.cancelled")}</span>
@@ -3270,14 +3270,15 @@ function ActivityState({
 	// A spawn that failed reads in words, as its run line counts it, not as a process exit.
 	if (isSpawnFailure(activity)) return <span className="activity-row-target shrink-0 text-xs text-muted-foreground">failed</span>;
 	if (status === "failed") {
+		const hasExitCode = detail?.exitCode !== undefined;
 		return (
 			<span
 				className={cn(
-					"activity-row-target shrink-0 text-xs text-muted-foreground/70",
-					detail?.exitCode !== undefined && "font-mono tabular-nums",
+					"activity-row-target shrink-0 text-xs",
+					hasExitCode ? "font-mono tabular-nums text-muted-foreground/70" : "text-muted-foreground",
 				)}
 			>
-				{detail?.exitCode !== undefined ? `exit ${detail.exitCode}` : "failed"}
+				{hasExitCode ? `exit ${detail.exitCode}` : "failed"}
 			</span>
 		);
 	}
@@ -3633,7 +3634,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 						className="size-3 shrink-0 animate-spin self-center text-muted-foreground/60"
 					/>
 				) : failed ? (
-					<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">failed</span>
+					<span className="activity-row-target shrink-0 text-xs text-muted-foreground">failed</span>
 				) : activity.status === "recovered" ? (
 					<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">outcome unknown</span>
 				) : activity.status === "cancelled" ? (
@@ -3730,6 +3731,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	const reducedMotion = useReducedMotion();
 	const failed = view.state === "failed";
 	const hasBody = Boolean((failed && view.error) || view.lines?.length || view.text);
+	const hasMutedLines = Boolean(view.lines?.some((entry) => entry.tone !== "error"));
 	const stepLine = useStepLine();
 
 	return (
@@ -3780,9 +3782,15 @@ function AOToolRow({ view }: { view: AOToolView }) {
 							{view.lines?.map((line, index) => (
 								<p
 									key={`${index}:${line.text}`}
-									className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground"
+									className={cn(
+										"whitespace-pre-wrap break-words text-xs leading-relaxed",
+										line.tone === "error" ? "font-medium text-foreground" : "text-muted-foreground",
+									)}
 								>
 									{line.text}
+									{line.tone === "error" && hasMutedLines ? (
+										<span className="font-normal text-muted-foreground"> · failed</span>
+									) : null}
 								</p>
 							))}
 							{view.text ? (
