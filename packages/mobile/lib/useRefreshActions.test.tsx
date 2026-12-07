@@ -84,6 +84,16 @@ it("clears the spinner when a pull fails inside its hold", async () => {
 	expect(actions.retrying).toBe(false);
 });
 
+it("clears the spinner when a pull's refresh throws before returning a promise", async () => {
+	const refresh = vi.fn((): Promise<void> => { throw new Error("unreachable"); });
+	act(() => { renderer = create(<Probe refresh={refresh} />); });
+	let failure: unknown;
+	await act(async () => { await actions.onRefresh().catch((error: unknown) => { failure = error; }); });
+	expect(failure).toBeInstanceOf(Error);
+	expect(actions.refreshing).toBe(false);
+	expect(actions.retrying).toBe(false);
+});
+
 it("clears the retry a pull became when that refresh fails", async () => {
 	vi.useFakeTimers();
 	let fail!: (error: Error) => void;

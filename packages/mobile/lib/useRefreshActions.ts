@@ -87,7 +87,15 @@ export function useRefreshActions(refresh: () => Promise<unknown>, options: Refr
 		const hold = latestHold.current;
 		const id = ++pulls.current;
 		setPulling({ id, scope: key });
-		const run = latest.current();
+		// The spinner is up now, so the refresh must not throw past the finally
+		// that takes it down: one that throws before returning a promise fails
+		// the pull the same way as one that rejects.
+		let run: Promise<unknown>;
+		try {
+			run = latest.current();
+		} catch (error) {
+			run = Promise.reject(error);
+		}
 		let settled = false;
 		const finished = run.then(() => { settled = true; }, () => { settled = true; });
 		let timer: ReturnType<typeof setTimeout> | undefined;
