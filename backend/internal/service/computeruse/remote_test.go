@@ -177,8 +177,7 @@ func TestAgentToolsComeFromTheChosenComputer(t *testing.T) {
 	local := newTestService(t, &fakeDriver{missing: true}, "linux")
 	setTarget(t, local, server.URL)
 
-	// Not offered yet: the other computer refuses, and the agent reads why.
-	if _, err := local.AgentTools(context.Background()); err == nil || !strings.Contains(err.Error(), "On Studio Mac:") {
+	if _, err := local.AgentTools(context.Background()); err == nil || err.Error() != "Studio Mac stopped sharing its screen with this computer." {
 		t.Fatalf("AgentTools() error = %v, want the other computer's refusal", err)
 	} else {
 		wantCode(t, err, "COMPUTER_USE_REMOTE_OFF")
@@ -187,6 +186,7 @@ func TestAgentToolsComeFromTheChosenComputer(t *testing.T) {
 	if _, err := remote.SetAllowRemote(context.Background(), true); err != nil {
 		t.Fatalf("SetAllowRemote() error = %v", err)
 	}
+	setTarget(t, local, server.URL)
 	tools, err := local.AgentTools(context.Background())
 	if err != nil {
 		t.Fatalf("AgentTools() error = %v", err)
@@ -383,6 +383,7 @@ func TestRemoteCallsShowInTheLocalTimeline(t *testing.T) {
 	if _, err := remote.SetAllowRemote(ctx, true); err != nil {
 		t.Fatalf("SetAllowRemote() error = %v", err)
 	}
+	setTarget(t, local, server.URL)
 	result, err := local.Call(ctx, CallRequest{Tool: "get_window_state", Arguments: map[string]any{"pid": 7, "window_id": 9}, SessionID: "ao-12"})
 	if err != nil {
 		t.Fatalf("Call() error = %v", err)
@@ -393,7 +394,7 @@ func TestRemoteCallsShowInTheLocalTimeline(t *testing.T) {
 		t.Fatalf("Timeline() = %+v, %v", entries, err)
 	}
 	refused, read := entries[0], entries[1]
-	if refused.OK || refused.RanOn != "Studio Mac" || !strings.Contains(refused.Error, "On Studio Mac:") {
+	if refused.OK || refused.RanOn != "Studio Mac" || refused.Error != "Studio Mac stopped sharing its screen with this computer." {
 		t.Fatalf("refused step = %+v", refused)
 	}
 	if !read.OK || read.RanOn != "Studio Mac" || read.Tool != "get_window_state" || len(read.Screenshots) != 1 ||

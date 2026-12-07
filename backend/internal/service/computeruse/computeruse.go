@@ -70,6 +70,7 @@ type Status struct {
 	Daemon          DaemonState  `json:"daemon" enum:"running,stopped,unknown" description:"Whether Cua Driver's background service answers."`
 	Permissions     *Permissions `json:"permissions,omitempty" description:"macOS only."`
 	ImageDirectory  string       `json:"imageDirectory" description:"Where screenshots from computer-use calls are saved."`
+	RunsOn          string       `json:"runsOn,omitempty" description:"The other computer this computer's computer-use steps run on, when one serves it."`
 }
 
 // CallRequest runs one driver tool.
@@ -185,6 +186,7 @@ type Service struct {
 	// remoteClients holds the client for the current target (remote.go),
 	// guarded by mu; remoteTLS overrides its TLS settings in tests.
 	remoteClients map[string]*http.Client
+	lender        Lender
 	remoteTLS     *tls.Config
 	// activity is which other computers' agents used this one recently, by
 	// caller ID; guarded by mu.
@@ -263,7 +265,7 @@ func (s *Service) Close(ctx context.Context) error {
 // Status reports install, service, update, and permission state. A driver
 // that is missing is a normal answer, not an error.
 func (s *Service) Status(ctx context.Context) (Status, error) {
-	status := Status{Platform: s.goos, Daemon: DaemonUnknown, ImageDirectory: s.images.root}
+	status := Status{Platform: s.goos, Daemon: DaemonUnknown, ImageDirectory: s.images.root, RunsOn: s.runsOn()}
 	binary, err := s.driver.Locate(ctx)
 	if errors.Is(err, ports.ErrComputerUseDriverNotFound) {
 		return status, nil
@@ -372,6 +374,9 @@ func (s *Service) Call(ctx context.Context, request CallRequest) (CallResult, er
 	tool := strings.TrimSpace(request.Tool)
 	if !toolNamePattern.MatchString(tool) {
 		return CallResult{}, invalidTool(tool)
+	}
+	if mac, on := s.lentScreen(); on {
+		return s.callLent(ctx, mac, request)
 	}
 	to, err := s.forwarding(request.SessionID)
 	if err != nil {

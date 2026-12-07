@@ -26404,6 +26404,10 @@ components:
           type: string
         releaseNotesUrl:
           type: string
+        runsOn:
+          description: The other computer this computer's computer-use steps run on,
+            when one serves it.
+          type: string
         updateAvailable:
           type: boolean
         version:

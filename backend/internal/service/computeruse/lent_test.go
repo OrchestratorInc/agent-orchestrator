@@ -1,0 +1,175 @@
+package computeruse
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"sync/atomic"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+)
+
+type fakeScreenLender struct {
+	mac     string
+	on      bool
+	actions []string
+	args    map[string]interface{}
+	value   interface{}
+}
+
+func (f *fakeScreenLender) Serving(kind string) (string, bool) {
+	if kind != "screen" {
+		return f.mac, false
+	}
+	return f.mac, f.on
+}
+
+func (f *fakeScreenLender) Execute(_ context.Context, _ domain.SessionID, action string, args map[string]interface{}) (browserruntime.Result, error) {
+	f.actions = append(f.actions, action)
+	f.args = args
+	return browserruntime.Result{Value: f.value}, nil
+}
+
+func asJSONValue(t *testing.T, v any) any {
+	t.Helper()
+	data, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out any
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestLentScreenRoutesCall(t *testing.T) {
+	local := newTestService(t, &fakeDriver{missing: true}, "linux")
+	lender := &fakeScreenLender{mac: "MacBook Pro", on: true}
+	lender.value = asJSONValue(t, RemoteCallResult{
+		Tool:   "get_window_state",
+		Result: map[string]any{"screenshot_file_path": "shot.png"},
+		Images: []RemoteImage{{Path: "shot.png", MimeType: "image/png", Data: base64.StdEncoding.EncodeToString(pngHeader)}},
+	})
+	local.UseLender(lender)
+
+	result, err := local.Call(context.Background(), CallRequest{Tool: "get_window_state", Arguments: map[string]any{"pid": 7}, SessionID: "ao-12"})
+	if err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	if !reflect.DeepEqual(lender.actions, []string{"__computer-use-call"}) {
+		t.Fatalf("lender actions = %v", lender.actions)
+	}
+	if lender.args["tool"] != "get_window_state" || lender.args["sessionId"] != "ao-12" || !reflect.DeepEqual(lender.args["arguments"], map[string]any{"pid": 7}) {
+		t.Fatalf("lender args = %#v", lender.args)
+	}
+	if len(result.Images) != 1 {
+		t.Fatalf("Images = %+v", result.Images)
+	}
+	wantDir, _ := filepath.EvalSymlinks(filepath.Join(local.images.root, "ao-12"))
+	if filepath.Dir(result.Images[0].Path) != wantDir {
+		t.Fatalf("image at %q, want under %q", result.Images[0].Path, wantDir)
+	}
+	if got := result.Result.(map[string]any)["screenshot_file_path"]; got != result.Images[0].Path {
+		t.Fatalf("screenshot_file_path = %v", got)
+	}
+}
+
+func TestLentScreenClearsStoredTarget(t *testing.T) {
+	local := newTestService(t, &fakeDriver{missing: true}, "linux")
+	setTarget(t, local, "https://studio.example")
+	before, _ := local.remoteState()
+	lender := &fakeScreenLender{mac: "MacBook Pro", on: true, value: map[string]any{"tool": "list_windows", "result": map[string]any{}}}
+	local.UseLender(lender)
+
+	if _, err := local.Call(context.Background(), CallRequest{Tool: "list_windows", SessionID: "ao-1"}); err != nil {
+		t.Fatalf("Call() error = %v", err)
+	}
+	after, _ := local.remoteState()
+	if after.Target != nil || after.Credential != "" || after.CallerID != before.CallerID {
+		t.Fatalf("state after lent call = %+v (before caller %q)", after, before.CallerID)
+	}
+}
+
+func TestLentAgentTools(t *testing.T) {
+	local := newTestService(t, &fakeDriver{missing: true}, "linux")
+	lender := &fakeScreenLender{mac: "MacBook Pro", on: true, value: []any{map[string]any{"name": "click", "description": "Click", "inputSchema": map[string]any{}}}}
+	local.UseLender(lender)
+	tools, err := local.AgentTools(context.Background())
+	if err != nil {
+		t.Fatalf("AgentTools() error = %v", err)
+	}
+	if len(tools) != 1 || tools[0].Name != "click" || !reflect.DeepEqual(lender.actions, []string{"__computer-use-tools"}) {
+		t.Fatalf("tools = %+v actions = %v", tools, lender.actions)
+	}
+}
+
+func remoteOffServer(t *testing.T, toolReads *atomic.Int32) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(asHost("host-mac", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/remote-computer-use/agent-tools" && toolReads != nil {
+			toolReads.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":"forbidden","code":"COMPUTER_USE_REMOTE_OFF","message":"off"}`))
+	})))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func setNamedTarget(t *testing.T, s *Service, url, label string) {
+	t.Helper()
+	if _, err := s.SetRemoteTarget(context.Background(), SetRemoteTargetRequest{HostID: "host-mac", Label: label, URL: url, Credential: "aod_secret"}); err != nil {
+		t.Fatalf("SetRemoteTarget() error = %v", err)
+	}
+}
+
+func TestRemoteOffClearsTarget(t *testing.T) {
+	local := newTestService(t, &fakeDriver{missing: true}, "linux")
+	setNamedTarget(t, local, remoteOffServer(t, nil).URL, "MacBook Pro")
+	before, _ := local.remoteState()
+
+	_, err := local.Call(context.Background(), CallRequest{Tool: "list_windows", SessionID: "ao-1"})
+	if err == nil || err.Error() != "MacBook Pro stopped sharing its screen with this computer." {
+		t.Fatalf("Call() error = %v", err)
+	}
+	wantCode(t, err, "COMPUTER_USE_REMOTE_OFF")
+	after, _ := local.remoteState()
+	if after.Target != nil || after.Credential != "" || after.CallerID != before.CallerID {
+		t.Fatalf("state = %+v", after)
+	}
+}
+
+func TestRefreshRemoteTargetFetchesToolsOnce(t *testing.T) {
+	local := newTestService(t, &fakeDriver{missing: true}, "linux")
+	local.RefreshRemoteTarget(context.Background())
+
+	var reads atomic.Int32
+	setNamedTarget(t, local, remoteOffServer(t, &reads).URL, "MacBook Pro")
+	local.RefreshRemoteTarget(context.Background())
+	if reads.Load() != 1 {
+		t.Fatalf("tool reads = %d, want 1", reads.Load())
+	}
+	if state, _ := local.remoteState(); state.Target != nil {
+		t.Fatalf("target kept after the Mac refused: %+v", state.Target)
+	}
+}
+
+func TestStatusRunsOn(t *testing.T) {
+	local := newTestService(t, &fakeDriver{missing: true}, "linux")
+	setTarget(t, local, "https://studio.example")
+	if status, _ := local.Status(context.Background()); status.RunsOn != "Studio Mac" {
+		t.Fatalf("RunsOn = %q, want the stored target", status.RunsOn)
+	}
+	local.UseLender(&fakeScreenLender{mac: "MacBook Pro", on: true})
+	if status, _ := local.Status(context.Background()); status.RunsOn != "MacBook Pro" {
+		t.Fatalf("RunsOn = %q, want the lending Mac", status.RunsOn)
+	}
+}

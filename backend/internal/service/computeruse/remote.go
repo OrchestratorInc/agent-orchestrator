@@ -862,7 +862,7 @@ func (s *Service) remoteAgentTools(ctx context.Context, target RemoteTarget, cre
 		Tools []AgentTool `json:"tools"`
 	}
 	if err := s.remoteRequest(ctx, target, credential, http.MethodGet, "agent-tools", nil, remoteReadTimeout, &response); err != nil {
-		return nil, err
+		return nil, s.screenStopped(target, err)
 	}
 	if response.Tools == nil {
 		response.Tools = []AgentTool{}
@@ -880,12 +880,17 @@ func (s *Service) callRemote(ctx context.Context, target RemoteTarget, credentia
 	body := RemoteCallRequest{Tool: strings.TrimSpace(request.Tool), Arguments: request.Arguments, SessionID: request.SessionID, Caller: caller, CallerName: callerName}
 	var response RemoteCallResult
 	if err := s.remoteRequest(ctx, target, credential, http.MethodPost, "call", body, remoteCallTimeout, &response); err != nil {
+		err = s.screenStopped(target, err)
 		// The step shows in this session's timeline, with why the other
 		// computer refused it or could not be reached.
 		s.recordCallOn(scope, target.Label, body.Tool, request.Arguments, nil, err)
 		return CallResult{}, err
 	}
-	saved := &savedImages{store: s.images, scope: scope, tool: body.Tool, images: []Image{}}
+	return s.saveRemoteResult(scope, target.Label, body.Tool, request.Arguments, response), nil
+}
+
+func (s *Service) saveRemoteResult(scope, label, tool string, arguments map[string]any, response RemoteCallResult) CallResult {
+	saved := &savedImages{store: s.images, scope: scope, tool: tool, images: []Image{}}
 	local := make(map[string]string, len(response.Images))
 	for _, image := range response.Images {
 		path, err := saved.write(image.Data)
@@ -903,8 +908,8 @@ func (s *Service) callRemote(ctx context.Context, target RemoteTarget, credentia
 	if response.StepError != "" {
 		stepErr = errors.New(response.StepError)
 	}
-	s.recordCallOn(scope, target.Label, body.Tool, request.Arguments, saved.images, stepErr)
-	return CallResult{Tool: body.Tool, Result: replacePaths(response.Result, local), Images: saved.images}, nil
+	s.recordCallOn(scope, label, tool, arguments, saved.images, stepErr)
+	return CallResult{Tool: tool, Result: replacePaths(response.Result, local), Images: saved.images}
 }
 
 // replacePaths points every string in a result that names one of the other
