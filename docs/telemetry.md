@@ -1027,7 +1027,9 @@ sign-in. Together these events give the sign-in drop-off funnel:
 The `ao.artifacts.registered` and `ao.artifacts.register_failed` events are
 sent by the daemon that registered the file, so they follow that daemon's
 telemetry setting; cloud sessions register artifacts in AO Cloud and do not
-send them. The other events are sent by the desktop app at most once per
+send them. One registration sends `ao.artifacts.registered` once per content
+category and size band, so it has no per-minute cap; the daily cap of 200
+still applies. The other events are sent by the desktop app at most once per
 action or per open, never on re-renders, and stop when Share usage analytics
 is off. A kill-switch entry written against an old event name still silences
 the renamed event.
