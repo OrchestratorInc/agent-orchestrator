@@ -7,6 +7,7 @@
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type {
 	CloudCpCreateCustomModelConnectionRequest,
 	CloudCpCustomModelCheckResult,
@@ -123,7 +124,7 @@ export function useCloudHarnessEndpoint(orgId: string | undefined, agentId: stri
 		save: async (body: SetAgentEndpointRequest) => {
 			const apiKey = body.apiKey?.trim();
 			if (connection) return custom.update(connection.id, { baseUrl: body.baseUrl, ...(apiKey ? { apiKey } : {}) });
-			if (!protocol) throw new Error("This harness takes no custom base URL in AO Cloud.");
+			if (!protocol) throw new AoError("CLOUD_ENDPOINT_HARNESS_UNSUPPORTED", "This harness takes no custom base URL in AO Cloud.");
 			return custom.create({ name: agentId, baseUrl: body.baseUrl, protocol, authStyle: "auto", ...(apiKey ? { apiKey } : {}) });
 		},
 		remove: async () => {
