@@ -1693,7 +1693,7 @@ export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent
 	};
 }
 
-// Where a Freestyle (and Docker) sandbox checks the repository out.
+// Where a boat, Freestyle (and Docker) sandbox checks the repository out.
 const SANDBOX_CHECKOUT_ROOT = "/workspace/repository/";
 
 /**

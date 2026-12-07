@@ -127,7 +127,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		hostId,
 	});
 	const { isProjectRestarting, isProvisioning } = projectActions;
-	// A Freestyle cloud project just created starts its orchestrator on its own
+	// A boat or Freestyle cloud project just created starts its orchestrator on its own
 	// (only those are flagged, see CreateProjectFlow), so it opens on the
 	// orchestrator starting in place rather than on an empty board.
 	const autoStartFlagged = useUiStore((state) => !hostId && projectId !== undefined && state.autoStartOrchestratorProjectIds.has(projectId));

@@ -20,7 +20,11 @@ import type {
 
 export const CODER_PROVIDER = "coder";
 export const FREESTYLE_PROVIDER = "freestyle";
-/** boat VMs, a hosted provider the control plane may offer like Freestyle. */
+/**
+ * boat VMs: the Cloud VM every new Cloud session runs on. The control plane
+ * offers boat in Freestyle's place; Freestyle stays only for the sessions
+ * already on it, so a session or project may still name either.
+ */
 export const BOAT_PROVIDER = "boat";
 
 /**
@@ -61,7 +65,7 @@ export const NAME_FROM_PROMPT_FEATURE = "session.nameFromPrompt";
  * Offering feature the control plane sends when a project whose sessions run on
  * Coder may run its orchestrator on Coder too (config.orchestratorSandboxProvider
  * "coder") instead of the instant VM it gets by default: the deployment offers
- * Coder and Freestyle, and the org may run Coder as its own.
+ * Coder and the Cloud VM (boat), and the org may run Coder as its own.
  */
 export const ORCHESTRATOR_ON_CODER_FEATURE = "orchestrator-on-coder";
 /**

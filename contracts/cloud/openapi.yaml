@@ -9753,9 +9753,12 @@ components:
         providers:
           type: array
           description: >-
-            Sandbox providers the organization may use: coder and freestyle
-            when the deployment offers them, and any other offered provider
-            the capability gate allows. Freestyle sessions are billed; Coder
+            Sandbox providers the organization may use: coder and the Cloud
+            VM when the deployment offers them, and any other offered
+            provider the capability gate allows. The Cloud VM is listed once,
+            as the provider new sessions run on: boat, or freestyle on a
+            deployment that has not moved to boat; sessions created earlier
+            may still report freestyle. Cloud VM sessions are billed; Coder
             sessions are billed unless the organization holds the coder
             capability.
           items:
@@ -9766,9 +9769,9 @@ components:
             Provider a session gets when none is chosen. With more than one
             provider, the organization's own choice (PUT
             /orgs/{orgId}/sandbox-provider) comes first. Then coder for an
-            organization with the coder capability, freestyle for everyone
-            else, then the deployment default when offered, then the first
-            provider, then empty (no cloud sessions). A new project records
+            organization with the coder capability, the Cloud VM (boat, or
+            freestyle) for everyone else, then the deployment default when
+            offered, then the first provider, then empty (no cloud sessions). A new project records
             this provider, so changing it later moves no existing project.
         defaultComputeConnectionId:
           type: [string, "null"]
@@ -9809,7 +9812,7 @@ components:
             API keys (createServiceKey), orchestrator-on-coder when a project
             whose sessions run on Coder may run its orchestrator on Coder too
             (ProjectOrchestratorSandboxProvider): the deployment offers coder
-            and freestyle, and the organization may run Coder as its own
+            and the Cloud VM, and the organization may run Coder as its own
             (customCoder), session.branch and session.transcriptImport for
             sessions moving here from another machine, session.nameFromPrompt
             when createSession takes nameFromPrompt and titles such a session
@@ -10903,7 +10906,7 @@ components:
         time limit (30 minutes unless the step sets timeoutMinutes, 1 to
         120); a failing step keeps the agent from starting until the session
         is reopened. Cleanup commands run in order before the session's
-        workspace is deleted (Coder, Freestyle and Docker), best effort, each
+        workspace is deleted (Coder, boat, Freestyle and Docker), best effort, each
         within its time limit (10 minutes unless the step sets
         timeoutMinutes) and the whole run within the sum of them (at least 10
         minutes, at most 2 hours). Both see AO_SESSION_ID, AO_SESSION_KIND,
@@ -11260,8 +11263,8 @@ components:
       enum: [freestyle, coder]
       description: >-
         Where the orchestrator of a project whose sessions run on Coder runs.
-        freestyle, the default and the same as absent, runs it on an instant
-        VM; coder runs it on the organization's Coder exactly as the project's
+        freestyle, the default and the same as absent, runs it on the Cloud
+        VM (an instant VM on boat); coder runs it on the organization's Coder exactly as the project's
         workers run (the project's template and the organization's own Coder
         deployment and workspace rules). The project's workers run on Coder
         either way. Setting coder needs a project whose sessions run on Coder
