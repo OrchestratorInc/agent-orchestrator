@@ -161,12 +161,10 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	if !conclusive || locked {
 		return false, nil
 	}
-	// Capture checked-out submodules only after the registration probe ruled out
-	// an operator lock: a locked worktree must stay exactly as it was when
-	// Destroy refuses it. This also makes the clean-status requirement above the
-	// same typed refusal before anything is renamed.
-	submodules, err := w.captureSubmodules(ctx, path)
-	if err != nil {
+	// Require a clean worktree only after the registration probe ruled out an
+	// operator lock: a locked worktree must stay exactly as it was when Destroy
+	// refuses it.
+	if err := w.preflightSubmodules(ctx, path); err != nil {
 		return true, err
 	}
 	discarded, moved := w.discard(path)
@@ -183,6 +181,11 @@ func (w *Workspace) discardWorktree(ctx context.Context, repo, path string) (boo
 	// worktree stays registered until the prune below, which is what keeps
 	// `git status` answerable at the new location.
 	if registered {
+		submodules, err := w.populatedSubmodules(ctx, discarded)
+		if err != nil {
+			w.undiscard(discarded, path)
+			return true, err
+		}
 		dirty, conclusive := w.worktreeDirty(ctx, discarded, submodules)
 		if !conclusive {
 			w.undiscard(discarded, path)

@@ -706,19 +706,21 @@ func TestWorkspaceIntegrationWorktreeDirtyDetectsNestedWriteAfterRename(t *testi
 	}
 	runGit(t, git, info.Path, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive")
 
-	submodules, err := ws.captureSubmodules(ctx, info.Path)
-	if err != nil {
-		t.Fatalf("captureSubmodules: %v", err)
+	if err := ws.preflightSubmodules(ctx, info.Path); err != nil {
+		t.Fatalf("preflightSubmodules: %v", err)
 	}
-	if len(submodules) != 2 {
-		t.Fatalf("captured %d submodules, want 2 (sm and sm/nested)", len(submodules))
-	}
-
 	discarded, moved := ws.discard(info.Path)
 	if !moved {
 		t.Fatal("discard did not move the worktree")
 	}
 	defer ws.undiscard(discarded, info.Path)
+	submodules, err := ws.populatedSubmodules(ctx, discarded)
+	if err != nil {
+		t.Fatalf("populatedSubmodules: %v", err)
+	}
+	if len(submodules) != 2 {
+		t.Fatalf("discovered %d submodules, want 2 (sm and sm/nested)", len(submodules))
+	}
 	if dirty, conclusive := ws.worktreeDirty(ctx, discarded, submodules); dirty || !conclusive {
 		t.Fatalf("clean moved worktree = dirty %v, conclusive %v; want clean, conclusive", dirty, conclusive)
 	}

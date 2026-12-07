@@ -1244,25 +1244,68 @@ func TestGitWorktreeExitStatusOneHelper(t *testing.T) {
 	os.Exit(1)
 }
 
-func TestInitializedSubmodulesListsNestedAndPreservesPathBytes(t *testing.T) {
+func TestPopulatedSubmodulesDiscoversNestedAndNewCheckouts(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(root, ".gitmodules"), "[submodule \"sm\"]\n\tpath = sm\n[submodule \"unpopulated\"]\n\tpath = unpopulated\n")
+	write(filepath.Join(root, "sm", ".gitmodules"), "[submodule \"nested\"]\n\tpath = nested\n")
+	if err := os.MkdirAll(filepath.Join(root, "sm", ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(root, "sm", "nested", ".git"), "gitdir: /git/sm/modules/nested\n")
+
 	ws := &Workspace{
 		binary: "git",
-		run: func(context.Context, string, ...string) ([]byte, error) {
-			return []byte("sm\x00sm\x00/git/sm\x00sm/nested\x00nested\x00/git/sm/modules/nested\x00 sp \x00 sp \x00/git/sp\x00"), nil
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "config --file") && strings.Contains(joined, filepath.Join(root, ".gitmodules")):
+				return []byte("submodule.sm.path\nsm\x00submodule.unpopulated.path\nunpopulated\x00"), nil
+			case strings.Contains(joined, "config --file") && strings.Contains(joined, filepath.Join(root, "sm", ".gitmodules")):
+				return []byte("submodule.nested.path\nnested\x00"), nil
+			default:
+				return nil, nil
+			}
 		},
 	}
 
-	got, err := ws.initializedSubmodules(context.Background(), "/wt")
+	got, err := ws.populatedSubmodules(context.Background(), root)
 	if err != nil {
-		t.Fatalf("initializedSubmodules: %v", err)
+		t.Fatalf("populatedSubmodules: %v", err)
 	}
 	want := []submoduleCheckout{
-		{displayPath: "sm", parent: "", path: "sm", gitdir: "/git/sm"},
+		{displayPath: "sm", parent: "", path: "sm", gitdir: filepath.Join(root, "sm", ".git")},
 		{displayPath: "sm/nested", parent: "sm", path: "nested", gitdir: "/git/sm/modules/nested"},
-		{displayPath: " sp ", parent: "", path: " sp ", gitdir: "/git/sp"},
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("initializedSubmodules = %#v, want %#v", got, want)
+		t.Fatalf("populatedSubmodules = %#v, want %#v", got, want)
+	}
+}
+
+func TestIsDirtyIgnoringSubmodulesDetectsStagedPointerChange(t *testing.T) {
+	ws := &Workspace{
+		binary: "git",
+		run: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if strings.Contains(strings.Join(args, " "), "diff-index") {
+				return []byte("sm\n"), nil
+			}
+			return nil, nil
+		},
+	}
+	dirty, err := ws.isDirtyIgnoringSubmodules(context.Background(), "/wt")
+	if err != nil {
+		t.Fatalf("isDirtyIgnoringSubmodules: %v", err)
+	}
+	if !dirty {
+		t.Fatal("staged submodule pointer change was not reported dirty")
 	}
 }
 
