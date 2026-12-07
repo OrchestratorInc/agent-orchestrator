@@ -352,6 +352,25 @@ describe("live browser states", () => {
 		expect(screen.root.findAll((node) => node.props.accessibilityRole === "alert")).toHaveLength(0);
 	});
 
+	it("says when the agent takes the browser, once each time", async () => {
+		await render();
+		await open();
+		const toast = () => nodes("ToastHost")[0].props.toast.current;
+		const said = "The agent is using the desktop browser. Touch the page to take over.";
+		expect(toast()).toBeFalsy();
+		await open({ ...page, control: "agent" } as BrowserLiveState);
+		const first = toast();
+		expect(first.text).toBe(said);
+		// The agent keeping it says nothing new; the person taking it back and
+		// the agent taking it again does.
+		await open({ ...page, title: "Next", control: "agent" } as BrowserLiveState);
+		expect(toast()).toBe(first);
+		await open({ ...page, control: "human" } as BrowserLiveState);
+		await open({ ...page, control: "agent" } as BrowserLiveState);
+		expect(toast()).not.toBe(first);
+		expect(toast().text).toBe(said);
+	});
+
 	it("announces a failed connection with a retry that reconnects", async () => {
 		await render();
 		await act(async () => client().handlers.onStatus("error", "Another phone is controlling this browser."));

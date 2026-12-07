@@ -301,6 +301,16 @@ export function BrowserLivePane({ sessionID, onDisabled, onTitle, onAddress, ope
 	}, [attempt, away, localConfig, onDisabled, rejection, sessionID, showNotice, transport]);
 
 	// The bar is titled with the desktop's page while one is showing.
+	// Said once each time the agent takes the browser, so a person watching the
+	// page knows the moves are not theirs, and how to take it back: the host
+	// hands control to whoever touches the page.
+	const noticeControl = status === "open" ? page?.control ?? "none" : "none";
+	const lastNoticeControl = useRef(noticeControl);
+	useEffect(() => {
+		const was = lastNoticeControl.current;
+		lastNoticeControl.current = noticeControl;
+		if (noticeControl === "agent" && was !== "agent") showNotice(`The agent is using the ${browserName}. Touch the page to take over.`);
+	}, [browserName, noticeControl, showNotice]);
 	const pageTitle = status === "open" && page?.url ? page.title.trim() || undefined : undefined;
 	useEffect(() => {
 		onTitle?.(pageTitle);
