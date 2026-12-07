@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { browserAddress, isBlankPageURL } from "./browserAddress";
+import { browserAddress, isBlankAddress } from "./browserAddress";
 
 describe("browserAddress", () => {
 	it("shows a web page's host without www", () => {
@@ -17,9 +17,9 @@ describe("browserAddress", () => {
 	});
 });
 
-describe("isBlankPageURL", () => {
+describe("isBlankAddress", () => {
 	it("is a page with nothing to edit: none, about: pages and a browser's new tab", () => {
-		for (const url of [undefined, "", "about:blank", "about:srcdoc", "chrome://newtab/", "chrome://new-tab-page/"]) expect(isBlankPageURL(url)).toBe(true);
-		for (const url of ["https://example.com/", "http://localhost:8000/", "data:text/html,hi"]) expect(isBlankPageURL(url)).toBe(false);
+		for (const url of [undefined, "", "about:blank", "about:srcdoc", "chrome://newtab/", "chrome://new-tab-page/"]) expect(isBlankAddress(url)).toBe(true);
+		for (const url of ["https://example.com/", "http://localhost:8000/", "data:text/html,hi"]) expect(isBlankAddress(url)).toBe(false);
 	});
 });
