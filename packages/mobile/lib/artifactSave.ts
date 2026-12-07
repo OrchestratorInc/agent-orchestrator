@@ -9,14 +9,20 @@ import { HELD_WAIT_MS } from "./heldBackend";
 /**
  * `modules/file-export`: the system's own save screen, as the desktop's Save
  * dialog. iOS shows Save to Files; Android shows Save as (ACTION_CREATE_DOCUMENT),
- * which opens on Downloads. Resolves true once saved, false when cancelled.
+ * which starts where the system picks (Downloads, in testing). Resolves true once
+ * saved, false when cancelled.
  */
 type FileExportModule = { saveAsync(fileUri: string, name: string): Promise<boolean> };
 
 // Optional: a binary built before the module existed has none, and offers no Download.
 const fileExport = requireOptionalNativeModule<FileExportModule>("AOFileExport");
 
-/** Where a file waits between its download and the save screen; emptied after every save. */
+/**
+ * Where a file waits between its download and the save screen, in the app's
+ * own cache. Emptied after every save, and again before the next one starts: a
+ * copy left behind (the app closed on the save screen, or a delete that failed)
+ * is removed then, if the system has not purged the cache first.
+ */
 const SAVES_DIRECTORY = "artifact-saves";
 
 /**
@@ -104,7 +110,7 @@ export async function saveArtifactToDevice(backend: ArtifactsBackend, sessionId:
 	saving = true;
 	const directory = new Directory(Paths.cache, SAVES_DIRECTORY);
 	try {
-		// A save cut short (the app closed on the save screen) left its copy here.
+		// A copy left by an earlier save (cut short, or its delete failed) goes first.
 		clear(directory);
 		directory.create({ intermediates: true, idempotent: true });
 		// The list gives the size; Cloud's may not, so it is asked (undefined when it cannot say).
@@ -186,6 +192,6 @@ function clear(directory: Directory): void {
 	try {
 		if (directory.exists) directory.delete();
 	} catch {
-		// Left for the next save to clear.
+		// Not lost: the next save empties this directory before it starts (see SAVES_DIRECTORY).
 	}
 }

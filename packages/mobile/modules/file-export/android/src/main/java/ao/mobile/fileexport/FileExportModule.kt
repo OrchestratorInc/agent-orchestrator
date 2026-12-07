@@ -12,8 +12,9 @@ import java.io.File
 
 /**
  * Saves a file the app holds to a place the user picks, as the desktop's Save
- * dialog does: the system's "Save as" screen (ACTION_CREATE_DOCUMENT), which
- * opens on Downloads with the name filled in and needs no storage permission.
+ * dialog does: the system's "Save as" screen (ACTION_CREATE_DOCUMENT), with
+ * the name filled in and no storage permission needed. The system picks where it
+ * starts (Downloads, in testing): no public URI names Downloads as a document.
  * The file is then copied into the document the user created.
  */
 class FileExportModule : Module() {
