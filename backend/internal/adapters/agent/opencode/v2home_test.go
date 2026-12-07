@@ -3,6 +3,7 @@ package opencode
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 func TestSyncV2CredentialsImportsAndSelectsActiveAccounts(t *testing.T) {
@@ -129,7 +132,7 @@ func TestSyncV2CredentialsKeepsSourceAndIsolatedSelectionsSafe(t *testing.T) {
 					t.Fatal(err)
 				}
 				before := v2ValueFingerprint(json.RawMessage(`{"type":"oauth","refresh":"` + tc.previous + `"}`))
-				state, err := json.Marshal(map[string]string{"source": before})
+				state, err := json.Marshal(map[string]v2SyncFingerprint{"source": {Source: before, Destination: before}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -195,6 +198,30 @@ esac
 				}
 				if tc.wantSwitch && !strings.Contains(string(calls), "|switch|openai|"+imported[0].ID+"\n") {
 					t.Fatalf("switch did not target imported credential %q: %s", imported[0].ID, calls)
+				}
+			}
+			if tc.name == "no baseline preserves isolated" {
+				// The first run keeps the isolated value; a later source change
+				// must still reach it when it has not refreshed independently.
+				t.Setenv("AUTH_TEST_SOURCE_VALUE", "remote")
+				if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+					t.Fatal(err)
+				}
+				calls, err := os.ReadFile(logPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				payload, err := os.ReadFile(logPath + ".payload")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var imported []v2Credential
+				if err := json.Unmarshal(payload, &imported); err != nil {
+					t.Fatal(err)
+				}
+				if len(imported) != 1 || !bytes.Contains(imported[0].Value, []byte(`"remote"`)) ||
+					!strings.Contains(string(calls), "|switch|openai|"+imported[0].ID+"\n") {
+					t.Fatalf("later source refresh not selected: calls %s, import %s", calls, payload)
 				}
 			}
 			check, err := sql.Open("sqlite", filepath.Join(source, "opencode.db"))
@@ -338,6 +365,77 @@ esac
 	content, err := os.ReadFile(authFile)
 	if err != nil || string(content) != `{"openai":{"type":"api","key":"legacy"}}` {
 		t.Fatalf("legacy auth source changed: %q, %v", content, err)
+	}
+}
+
+func TestSyncV2CredentialsSelectsExistingReplacementAfterAccountChange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	parent := t.TempDir()
+	store := filepath.Join(parent, "opencode")
+	if err := os.Mkdir(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(store, "opencode.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE credential (id TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO credential (id) VALUES ('source'), ('other')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	isolated := filepath.Join(t.TempDir(), "opencode-v2-home")
+	if err := os.Mkdir(isolated, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	value := json.RawMessage(`{"type":"oauth","refresh":"new"}`)
+	digest := sha256.Sum256(value)
+	replacementID := uuid.NewSHA1(uuid.NameSpaceOID, append([]byte("ao-opencode-v2\x00source\x00"), digest[:]...)).String()
+	previous := v2ValueFingerprint(value)
+	state, err := json.Marshal(map[string]v2SyncFingerprint{"source": {Source: previous, Destination: previous}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(isolated, ".opencode-auth-sync.json"), state, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", parent)
+	t.Setenv("AUTH_TEST_DESTINATION", isolated)
+	t.Setenv("AUTH_TEST_REPLACEMENT", replacementID)
+	logPath := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("AUTH_TEST_CALLS", logPath)
+	binary := filepath.Join(t.TempDir(), "opencode")
+	script := `#!/bin/sh
+case "$2" in
+export)
+  if [ "$XDG_DATA_HOME" = "$AUTH_TEST_DESTINATION" ]; then
+    printf '[{"id":"source","integrationID":"openai","label":"Personal","active":false,"value":{"type":"oauth","refresh":"old"}},{"id":"%s","integrationID":"openai","label":"Personal","active":false,"value":{"type":"oauth","refresh":"new"}},{"id":"other","integrationID":"openai","label":"Personal","active":true,"value":{"type":"key","key":"other"}}]' "$AUTH_TEST_REPLACEMENT"
+  else
+    printf '[{"id":"source","integrationID":"openai","label":"Personal","active":true,"value":{"type":"oauth","refresh":"new"}},{"id":"other","integrationID":"openai","label":"Personal","active":false,"value":{"type":"key","key":"other"}}]'
+  fi
+  ;;
+import) printf 'import\n' >>"$AUTH_TEST_CALLS" ;;
+switch) printf 'switch|%s\n' "$4" >>"$AUTH_TEST_CALLS" ;;
+esac
+`
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SyncV2Credentials(context.Background(), binary, isolated); err != nil {
+		t.Fatal(err)
+	}
+	calls, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(calls); got != "switch|"+replacementID+"\n" {
+		t.Fatalf("account selection = %q, want existing replacement %s without an import", got, replacementID)
 	}
 }
 

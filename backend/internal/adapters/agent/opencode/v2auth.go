@@ -25,6 +25,11 @@ type v2Credential struct {
 	Value         json.RawMessage `json:"value"`
 }
 
+type v2SyncFingerprint struct {
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
+}
+
 var v2AuthSyncLock = make(chan struct{}, 1)
 
 // SyncV2Credentials copies source credentials and selections into OpenCode 2's
@@ -97,7 +102,7 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 	if err != nil {
 		return fmt.Errorf("read OpenCode credential sync state: %w", err)
 	}
-	next := make(map[string]string, len(previous)+len(source))
+	next := make(map[string]v2SyncFingerprint, len(previous)+len(source))
 	for id, fingerprint := range previous {
 		next[id] = fingerprint
 	}
@@ -120,21 +125,28 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 		target := credential
 		fingerprint := v2ValueFingerprint(credential.Value)
 		if existing, ok := byID[credential.ID]; ok && !bytes.Equal(existing.Value, credential.Value) {
-			// The destination may have refreshed its own OAuth token. Only
-			// replace it when the source changed since our last successful sync
-			// and the destination still holds the old source value.
-			before, known := previous[credential.ID]
-			selected := active[credential.IntegrationID]
-			if !known || before == fingerprint ||
-				(before != v2ValueFingerprint(existing.Value) && before != v2ValueFingerprint(selected.Value)) {
-				next[credential.ID] = fingerprint
-				continue
-			}
-			// Import skips existing IDs. Use a stable ID for the new value
-			// instead of logging out the old credential: a failed import must
-			// leave the currently selected account usable.
 			digest := sha256.Sum256(credential.Value)
-			target.ID = uuid.NewSHA1(uuid.NameSpaceOID, append([]byte("ao-opencode-v2\x00"+credential.ID+"\x00"), digest[:]...)).String()
+			replacementID := uuid.NewSHA1(uuid.NameSpaceOID, append([]byte("ao-opencode-v2\x00"+credential.ID+"\x00"), digest[:]...)).String()
+			if replacement, ok := byID[replacementID]; ok && bytes.Equal(replacement.Value, credential.Value) {
+				// A previous sync already imported this value. It may need
+				// selecting again after a source account switch.
+				target = replacement
+			} else {
+				before := previous[credential.ID]
+				selected := active[credential.IntegrationID]
+				unchanged := before.Destination != "" &&
+					(before.Destination == v2ValueFingerprint(existing.Value) ||
+						before.Destination == v2ValueFingerprint(selected.Value))
+				if before.Source != "" && before.Source != fingerprint && unchanged {
+					// Import skips existing IDs. Import a stable replacement
+					// first; never remove a working credential on failure.
+					target.ID = replacementID
+				} else {
+					// No baseline, unchanged source, or an independent local
+					// refresh: keep the isolated credential.
+					target = existing
+				}
+			}
 		}
 		if _, ok := byID[target.ID]; !ok {
 			payload, err := json.Marshal([]v2Credential{target})
@@ -147,25 +159,25 @@ func SyncV2Credentials(ctx context.Context, binary, dataHome string) error {
 			byID[target.ID] = target
 		}
 		if !credential.Active {
-			next[credential.ID] = fingerprint
+			next[credential.ID] = v2SyncFingerprint{Source: fingerprint, Destination: v2ValueFingerprint(target.Value)}
 			continue
 		}
 		// AO sign-in creates a credential labelled AO in the isolated home.
 		// Keep importing newer source credentials, but never undo that
 		// explicit selection with a stale source selection.
 		if selected, ok := active[credential.IntegrationID]; ok && selected.Label == "AO" {
-			next[credential.ID] = fingerprint
+			next[credential.ID] = v2SyncFingerprint{Source: fingerprint, Destination: v2ValueFingerprint(target.Value)}
 			continue
 		}
 		if selected, ok := active[credential.IntegrationID]; ok && selected.ID == target.ID {
-			next[credential.ID] = fingerprint
+			next[credential.ID] = v2SyncFingerprint{Source: fingerprint, Destination: v2ValueFingerprint(target.Value)}
 			continue
 		}
 		if err := runV2Auth(ctx, binary, dataHome, nil, "switch", credential.IntegrationID, target.ID); err != nil {
 			return fmt.Errorf("select OpenCode %s account: %w", credential.IntegrationID, err)
 		}
 		active[credential.IntegrationID] = target
-		next[credential.ID] = fingerprint
+		next[credential.ID] = v2SyncFingerprint{Source: fingerprint, Destination: v2ValueFingerprint(target.Value)}
 	}
 	return writeV2SyncState(statePath, next)
 }
@@ -204,25 +216,36 @@ func v2SnapshotCredentialIDs(ctx context.Context, path string) (map[string]bool,
 	return ids, rows.Err()
 }
 
-func readV2SyncState(path string) (map[string]string, error) {
+func readV2SyncState(path string) (map[string]v2SyncFingerprint, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return make(map[string]string), nil
+		return make(map[string]v2SyncFingerprint), nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var state map[string]string
-	if err := json.Unmarshal(data, &state); err != nil {
+	var entries map[string]json.RawMessage
+	if err := json.Unmarshal(data, &entries); err != nil {
 		return nil, err
 	}
-	if state == nil {
-		return make(map[string]string), nil
+	state := make(map[string]v2SyncFingerprint, len(entries))
+	for id, entry := range entries {
+		var fingerprint v2SyncFingerprint
+		if len(entry) > 0 && entry[0] == '"' {
+			// Earlier versions recorded only the source value. With no local
+			// baseline, preserve the isolated credential on the next sync.
+			if err := json.Unmarshal(entry, &fingerprint.Source); err != nil {
+				return nil, err
+			}
+		} else if err := json.Unmarshal(entry, &fingerprint); err != nil {
+			return nil, err
+		}
+		state[id] = fingerprint
 	}
 	return state, nil
 }
 
-func writeV2SyncState(path string, state map[string]string) error {
+func writeV2SyncState(path string, state map[string]v2SyncFingerprint) error {
 	data, err := json.Marshal(state)
 	if err != nil {
 		return err
