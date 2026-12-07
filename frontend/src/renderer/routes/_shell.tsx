@@ -831,12 +831,16 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		(direction: -1 | 1, onlyNeedingAttention = false) => {
 			// The settings page owns these chords while it is open (they step its sections).
 			if (useUiStore.getState().settingsModal?.scope === "global") return;
+			// The rows the open session's group shows, so an archived parent row the
+			// tree shows for context still steps to the session below or above it.
+			const shown = Object.values(useSidebarOrderStore.getState().sessionOrders).find((order) => routeParams.sessionId !== undefined && order.includes(routeParams.sessionId));
 			const target = stepSessionNav(
 				// An attention jump also reaches sessions inside a collapsed folder.
 				sidebarSessionOrder(onlyNeedingAttention),
 				{ sessionId: routeParams.sessionId, hostId: routeParams.hostId },
 				direction,
 				onlyNeedingAttention ? (entry) => sessionWantsAttention(entry.session) : undefined,
+				shown,
 			);
 			if (target) {
 				openNavSession(target);
