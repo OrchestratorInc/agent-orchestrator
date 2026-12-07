@@ -7260,7 +7260,8 @@ const TurnGroup = memo(function TurnGroup({
 		run.kind === "subagents" &&
 		run.items.some((launch) => readSubagent(launch, subagentSteps.get(launch.id) ?? [], subagentsLive.has(launch.id), subagentsStopped).state === "working");
 	const noticeRuns = group.outcome
-		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run))
+		// A bubbles chat has no "Worked for" to unfold, so what the agent said mid-turn stays out of the fold too.
+		? workedRuns.filter((run) => isHumanRun(run.items[0]) || isNoticeRun(run) || teamWorking(run) || (bubbleReplies && isReplyRun(run) && !rendersNothing(run)))
 		: [];
 	const foldedRuns = workedRuns.filter((run) => !noticeRuns.includes(run) && !rendersNothing(run));
 	// A worker turn the orchestrator only read has nothing to unfold; its duration alone is noise.
@@ -7495,11 +7496,13 @@ const TurnGroup = memo(function TurnGroup({
 	// The tree goes with its last waiting worker, so the reply keeps no empty space for it.
 	const waitingWorkers = waitingSpawns(recordedSpawns, commandSpawns, updateIndex, endedSpawns);
 	const spawnTree = waitingWorkers.length > 0 ? <SpawnedAgents key="spawned" spawns={waitingWorkers} /> : null;
+	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
 	const hasFoldedWork = foldedRuns.length > 0;
 	const foldedWork = (): ReactNode[] => renderWorkerRuns(foldedRuns);
 	const showsWorked = Boolean(
 		// A message refused for its login did no work, so it gets no "Worked for".
-		outcome && !onlyRead && !loginNoteMessageId && !bubbleReplies && (hasFoldedWork || workedDurationMs !== undefined),
+		// A bubbles chat leaves it out, unless the turn closed with no reply: its work would have nowhere to show.
+		outcome && !onlyRead && !loginNoteMessageId && (!bubbleReplies || !finalReply) && (hasFoldedWork || workedDurationMs !== undefined),
 	);
 	body.push(
 		<AnimatePresence key="turn-worked" initial={false}>
@@ -7535,16 +7538,15 @@ const TurnGroup = memo(function TurnGroup({
 	if (outcome) body.push(...renderWorkerRuns(noticeRuns));
 	// Under the reply, so the reply streams in above the tree, and above the reply's
 	// copy and undo row, which belongs to the whole turn.
-	const finalReply = finalRun?.kind === "single" && finalRun.items[0]?.kind === "message" && finalRun.items[0].role === "assistant";
 	if (finalRun) body.push(finalReply && spawnTree ? renderSingleRun(finalRun, spawnTree) : renderRun(finalRun));
 	if (spawnTree && !finalReply) body.push(spawnTree);
-	// A bubbles chat shows one face per response, beside its first bubble: the reply
-	// once the turn settles (the rest folded away), the first one written while it runs.
+	// A bubbles chat shows one face per response, beside its first bubble. It is picked
+	// from the replies drawn above, so the face always has a bubble to sit beside.
 	const leadReplyId = !bubbleReplies
 		? undefined
-		: outcome
-			? finalReply ? finalRun?.items[0]?.id : undefined
-			: group.items.find((item) => item.kind === "message" && item.role === "assistant" && item.text.trim() !== "")?.id;
+		: [...workedRuns.filter(isReplyRun), ...(finalReply && finalRun ? [finalRun] : [])]
+			.map((run) => run.items[0])
+			.find((item) => item?.kind === "message" && item.text.trim() !== "")?.id;
 	return (
 		<BubbleLeadReply.Provider value={leadReplyId}>
 		{/* Positioned, so the live row that popLayout lifts out of the flow as the turn

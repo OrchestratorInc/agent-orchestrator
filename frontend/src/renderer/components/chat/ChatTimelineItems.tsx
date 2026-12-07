@@ -1909,7 +1909,9 @@ export const AssistantMessage = memo(function AssistantMessage({
 	const copyReady = showCopy && !message.streaming && !live;
 	const rollbackReady = Boolean(onRollback) && !live && !renderingStreaming;
 	const retryReady = Boolean(retry) && !live && !renderingStreaming;
-	const showActions = copyReady || rollbackReady || retryReady;
+	// A bubble carries its Copy beside it, shown on hover, so the row below is for the rest.
+	const rowCopy = copyReady && !bubble;
+	const showActions = rowCopy || rollbackReady || retryReady;
 	return (
 		<div
 			className="group/message relative"
@@ -1928,11 +1930,18 @@ export const AssistantMessage = memo(function AssistantMessage({
 				</span>
 			) : null}
 			<div className={faceSlot ? "min-w-0 flex-1" : "contents"}>
+			<div className={bubble ? "flex items-center gap-1" : "contents"}>
 			<div
 				data-chat-message-body=""
 				className={bubble ? REPLY_BUBBLE_CLASS : undefined}
 			>
 				<ChatMarkdown text={visibleText} streaming={renderingStreaming} />
+			</div>
+			{bubble && copyReady ? (
+				<div className="size-7 shrink-0 opacity-0 transition-opacity duration-normal ease-out focus-within:opacity-100 group-hover/message:opacity-100 motion-reduce:transition-none" data-bubble-copy="">
+					<CopyButton text={message.text} label="Copy message as markdown" compact />
+				</div>
+			) : null}
 			</div>
 			{beforeActions ? <div className="mt-2.5">{beforeActions}</div> : null}
 			{showActions ? (
@@ -1940,9 +1949,10 @@ export const AssistantMessage = memo(function AssistantMessage({
 				// fragment the provider emitted while working. Copy and rollback stay
 				// visible; only the wall-clock time reveals on hover.
 				<TurnActions
-					className="mt-1"
+					// Under a bubble the row keeps the gap the user's own row has under theirs.
+					className={bubble ? "mt-2" : "mt-1"}
 					retry={retryReady ? retry : undefined}
-					copyText={copyReady ? message.text : undefined}
+					copyText={rowCopy ? message.text : undefined}
 					onRollback={rollbackReady ? onRollback : undefined}
 					rollbackDisabled={rollbackDisabled}
 					timestamp={message.createdAt}
