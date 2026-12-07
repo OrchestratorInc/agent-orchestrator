@@ -12,6 +12,7 @@ import { Loader2, PanelRight, Plus, SquareTerminal } from "@/components/app-icon
 import { useBlocker } from "@tanstack/react-router";
 import { motion } from "motion/react";
 import {
+	Activity,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -3897,7 +3898,9 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									key={`reviewer-chat:${retainedReviewerChatId}`}
 									style={{ ...(reviewerInPane ? paneStyle(reviewerPaneKey) : FULL_PANE_STYLE), visibility: reviewerVisible ? undefined : "hidden" }}
 								>
-									{renderReviewerChat(retainedReviewerChatId)}
+									<Activity mode={reviewerVisible ? "visible" : "hidden"}>
+										{renderReviewerChat(retainedReviewerChatId)}
+									</Activity>
 								</div>
 							) : null}
 							{fileTabs.openPaths.length > 0 ? (
@@ -4013,15 +4016,17 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 								</div>
 							) : session && !session.cloud ? (
 								<div className={cn("absolute inset-0 z-10", url !== activePRUrl && "invisible pointer-events-none [content-visibility:hidden]")} key={url}>
-									<PRTabPane
-										// Not on screen while a maximized Browser or Files covers the workspace.
-										active={url === activePRUrl && !browserPoppedOut && !filesPoppedOut}
-										hostId={hostId}
-										onViewInDiff={handleViewThreadInDiff}
-										request={prTabs.request?.url === url ? prTabs.request : undefined}
-										session={session}
-										url={url}
-									/>
+									<Activity mode={url === activePRUrl ? "visible" : "hidden"}>
+										<PRTabPane
+											// Not on screen while a maximized Browser or Files covers the workspace.
+											active={url === activePRUrl && !browserPoppedOut && !filesPoppedOut}
+											hostId={hostId}
+											onViewInDiff={handleViewThreadInDiff}
+											request={prTabs.request?.url === url ? prTabs.request : undefined}
+											session={session}
+											url={url}
+										/>
+									</Activity>
 								</div>
 							) : null)}
 							{shownGroup && shownLayout

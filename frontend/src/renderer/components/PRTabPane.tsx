@@ -300,8 +300,11 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const requestKey = request?.key;
 	const requestSection = request?.section;
+	const lastHandledRequestKeyRef = useRef<typeof requestKey>(undefined);
 	useEffect(() => {
 		if (requestKey === undefined || !requestSection) return;
+		if (lastHandledRequestKeyRef.current === requestKey) return;
+		lastHandledRequestKeyRef.current = requestKey;
 		setSection(requestSection);
 		if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
 	}, [requestKey, requestSection]);
