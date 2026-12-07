@@ -284,8 +284,13 @@ type Manager struct {
 	react  reactionState
 	// followUpResumes bounds SweepPRFollowUps' restarts of stopped agents.
 	followUpResumes followUpResumes
-	telemetry       ports.EventSink
-	delivery        *deliverytelemetry.Recorder
+	// followUpPlans is SweepPRFollowUps' plan per PR URL from its last pass.
+	followUpPlans struct {
+		sync.Mutex
+		byPR map[string]domain.FollowUpPlan
+	}
+	telemetry ports.EventSink
+	delivery  *deliverytelemetry.Recorder
 	// fb holds the SCM feedback latency facts (see feedback_telemetry.go).
 	fb feedbackTelemetry
 	// flights tracks, per session, the in-flight tool executions and the

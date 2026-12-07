@@ -776,6 +776,7 @@ func Run(buildVersion string) (retErr error) {
 		sessionSvc.SetUsageArchiveFlush(func(context.Context) { usage.requestArchiveFlush() })
 	}
 	sessionSvc.SetChatProviderPreserver(chatSvc.PreservesProviderOnRestart)
+	sessionSvc.SetFollowUpPlanner(lcStack.LCM)
 	// Deferred after the sink's Close was registered, so the shutdown rollup is
 	// queued before the exporter drains.
 	sessionStates := startSessionStateTelemetry(ctx, store, telemetrySink, telemetryIdentity, sessionSvc, remoteTelemetryActive, log)

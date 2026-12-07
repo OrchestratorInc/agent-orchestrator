@@ -236,6 +236,7 @@ type Service struct {
 	prMoved             PRMovedNotifier
 	usageLimits         UsageLimitAdvisor
 	manager             commander
+	followUps           followUpPlanner
 	terminalTitles      terminalTitleSource
 	store               Store
 	prClaimer           ports.PRClaimer
@@ -494,6 +495,15 @@ func (s *Service) SetComputerLoginCheck(check func(ctx context.Context, harness 
 
 // PRMovedNotifier is told when session to takes PR pr from live session from.
 type PRMovedNotifier func(ctx context.Context, from, to domain.SessionID, pr domain.PullRequest)
+
+// followUpPlanner reports what the PR follow-up sweep will next do about a PR.
+type followUpPlanner interface {
+	FollowUpPlan(prURL string) (domain.FollowUpPlan, bool)
+}
+
+// SetFollowUpPlanner wires the follow-up sweep's plans into the board's next
+// step.
+func (s *Service) SetFollowUpPlanner(p followUpPlanner) { s.followUps = p }
 
 // SetPRMovedNotifier wires the notice sent to a session whose PR was claimed
 // by another session.
@@ -2207,6 +2217,13 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 	// ReconcileSessionOutputType is the sole writer); it is deliberately not
 	// recomputed here so the API and Kanban see the same durable
 	// classification rather than a value that can differ read to read.
+	if s.followUps != nil {
+		for i := range prs {
+			if plan, ok := s.followUps.FollowUpPlan(prs[i].URL); ok {
+				prs[i].FollowUp = plan
+			}
+		}
+	}
 	presentation := deriveKanbanPresentation(rec, prs, runs, interrupted, now, s.harnessSignals(rec.Harness))
 	readiness := "ready"
 	if recovery, ok := s.manager.(interface {
@@ -2231,6 +2248,7 @@ func (s *Service) toSessionWithFacts(ctx context.Context, rec domain.SessionReco
 		SCMStatus:        deriveSCMStatus(prs),
 		KanbanColumn:     presentation.Column,
 		DisplayStatus:    presentation.DisplayStatus,
+		NextStep:         presentation.NextStep,
 		TerminalHandleID: rec.Metadata.RuntimeHandleID,
 		ArtifactFiles:    artifactFiles,
 		PRs:              prs,

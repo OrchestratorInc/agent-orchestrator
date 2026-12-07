@@ -800,8 +800,13 @@ type Session struct {
 	// important current fact about the session at the stage it sits in. It is
 	// derived after the column, from the facts that column reads, and ships in
 	// renderable form so clients print it without a mapping table of their own.
-	DisplayStatus    DisplayStatus `json:"displayStatus" enum:"Working,Blocked,Needs input,Exited,No signal,Interrupted,Idle,Fixing CI failures,Addressing comments,Review scheduled,Reviewing,Retrying review,Draft,Waiting on CI,Awaiting review,Review failed,Review cancelled,CI failing,Merge conflicts,Commented,Changes requested,Waiting on base PR,Needs approval,Mergeable,Approved,Merged,Closed without merge,Terminated"`
-	TerminalHandleID string        `json:"terminalHandleId,omitempty"`
+	DisplayStatus DisplayStatus `json:"displayStatus" enum:"Working,Blocked,Needs input,Exited,No signal,Interrupted,Idle,Fixing CI failures,Addressing comments,Review scheduled,Reviewing,Retrying review,Draft,Waiting on CI,Awaiting review,Review failed,Review cancelled,CI failing,Merge conflicts,Commented,Changes requested,Waiting on base PR,Needs approval,Mergeable,Approved,Merged,Closed without merge,Terminated"`
+	// NextStep says, for a session with open PR work whose agent is not
+	// working, what happens next and when ("Follow-up due 11:16", "Waiting on
+	// CI since 10:52", "Reminded 3 times, needs you"), so a person can tell work
+	// a loop will pick up from work that waits on them. Renderable as-is.
+	NextStep         string `json:"nextStep,omitempty" description:"What happens next to the session's open PR work while its agent is not working, and when; renderable as-is. Absent when the agent is working or there is nothing to say."`
+	TerminalHandleID string `json:"terminalHandleId,omitempty"`
 	// TerminalTitle is the title the session's terminal program set, present
 	// only when it should label the session: it is meaningful and no explicit
 	// name outranks it. It never replaces the session's id or stored name.

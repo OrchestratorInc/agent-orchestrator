@@ -423,6 +423,13 @@ function WorkerRowContents({
 					</View>
 				) : null}
 			</View>
+			{/* What happens next to its PR work while the agent is not working,
+			    so a loop that will pick it up reads differently from a stall. */}
+			{session.nextStep ? (
+				<Text testID="worker-next-step" style={[styles.meta, styles.shrink]} numberOfLines={1}>
+					{session.nextStep}
+				</Text>
+			) : null}
 		</View>
 	);
 }

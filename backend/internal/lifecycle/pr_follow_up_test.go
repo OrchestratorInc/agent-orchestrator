@@ -378,9 +378,10 @@ func TestSweepPRFollowUpsLeavesASessionWithAPendingMove(t *testing.T) {
 	}
 }
 
-// A PR stacked on an open PR conflicts with it until the parent lands, also
-// when another session owns the parent: its agent is not started for it.
-func TestSweepPRFollowUpsLeavesAPRStackedOnAnotherSessionsOpenPR(t *testing.T) {
+// A PR stacked on an open PR another session owns is followed up too: its
+// conflict is with the parent's branch, and the parent landing never clears
+// it, so its agent is started to rebase onto that branch.
+func TestSweepPRFollowUpsFollowsUpAPRStackedOnAnotherSessionsOpenPR(t *testing.T) {
 	m, st, msg := newManager()
 	child := conflictingPR("head-1")
 	child.Host, child.Repo, child.SourceBranch, child.TargetBranch = "github.com", "o/r", "feat-child", "feat-parent"
@@ -394,17 +395,16 @@ func TestSweepPRFollowUpsLeavesAPRStackedOnAnotherSessionsOpenPR(t *testing.T) {
 	if err := m.SweepPRFollowUps(ctx, resume); err != nil {
 		t.Fatal(err)
 	}
-	if resumes != 0 || len(msg.msgs) != 0 {
-		t.Fatalf("resumes=%d msgs=%v, want the stacked child left alone", resumes, msg.msgs)
+	if resumes != 1 || len(msg.msgs) != 0 {
+		t.Fatalf("resumes=%d msgs=%v, want the stacked child's agent started", resumes, msg.msgs)
 	}
-	// Once the parent lands, the child is the bottom of the stack.
-	parent.Merged = true
-	st.prs["mer-2"] = []domain.PullRequest{parent}
+	// Back up, it is told to rebase onto the parent's branch.
+	st.sessions["mer-1"] = withActivity(st.sessions["mer-1"], domain.ActivityIdle)
 	if err := m.SweepPRFollowUps(ctx, resume); err != nil {
 		t.Fatal(err)
 	}
-	if resumes != 1 {
-		t.Fatalf("resumes = %d, want the child's agent started once its parent merged", resumes)
+	if len(msg.msgs) != 1 || !strings.Contains(msg.msgs[0], "Rebase onto its base branch, feat-parent, and resolve them.") {
+		t.Fatalf("msgs = %v, want the conflict raised toward the parent's branch", msg.msgs)
 	}
 }
 
@@ -858,5 +858,37 @@ func TestSweepPRFollowUpsFollowsUpDrafts(t *testing.T) {
 	f.sweep(t)
 	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "Review thread from @wopr-review") {
 		t.Fatalf("want the draft's thread reminded, got %v", f.msg.msgs)
+	}
+}
+
+// The sweep records, for the board, what it will next do about each PR and
+// when: the next reminder after the one it just sent, nothing for a working
+// agent, and starting a stopped one. The reminder says it comes first and
+// which reminder it is.
+func TestSweepPRFollowUpsRecordsItsPlanForTheBoard(t *testing.T) {
+	f := idleWithDeliveredThread(t)
+	f.sweep(t)
+	if plan, ok := f.m.FollowUpPlan("pr1"); !ok || !plan.DueAt.Equal(f.now.Add(followUpAfter)) || plan.Reminders != 1 || plan.StartsAgent {
+		t.Fatalf("after a reminder: plan = %+v (%v), want the next one in %v after one reminder", plan, ok, followUpAfter)
+	}
+	for _, want := range []string{"Deal with these before any other work", "(reminder 1 of 3)"} {
+		if !strings.Contains(f.msg.msgs[0], want) {
+			t.Fatalf("reminder lacks %q:\n%s", want, f.msg.msgs[0])
+		}
+	}
+
+	f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityActive)
+	f.sweep(t)
+	if plan, ok := f.m.FollowUpPlan("pr1"); ok {
+		t.Fatalf("a working agent's PR has a plan: %+v", plan)
+	}
+
+	f.st.sessions["mer-1"] = withActivity(f.st.sessions["mer-1"], domain.ActivityExited)
+	f.now = f.now.Add(followUpAfter)
+	if err := f.m.SweepPRFollowUps(ctx, func(context.Context, domain.SessionID) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if plan, _ := f.m.FollowUpPlan("pr1"); !plan.StartsAgent || !plan.DueAt.Equal(f.now) {
+		t.Fatalf("stopped agent: plan = %+v, want it started now", plan)
 	}
 }

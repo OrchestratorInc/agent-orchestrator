@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -264,6 +265,30 @@ func TestSessionKanbanBotOnlyUnresolvedThreadHoldsPROutOfReady(t *testing.T) {
 	}
 	if got.KanbanColumn != domain.KanbanValidating || got.DisplayStatus != contract.DisplayCommented {
 		t.Fatalf("presentation = %q/%q, want %q/%q", got.KanbanColumn, got.DisplayStatus, domain.KanbanValidating, contract.DisplayCommented)
+	}
+}
+
+type fakeFollowUpPlanner map[string]domain.FollowUpPlan
+
+func (f fakeFollowUpPlanner) FollowUpPlan(prURL string) (domain.FollowUpPlan, bool) {
+	plan, ok := f[prURL]
+	return plan, ok
+}
+
+// The card of an idle agent with open PR work says when AO's follow-up sweep
+// next acts, read from the sweep's plan.
+func TestSessionKanbanNextStepReadsTheFollowUpPlan(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", AutoInjectCI: true, Activity: domain.Activity{State: domain.ActivityIdle}}
+	st.pr["mer-1"] = domain.PRFacts{URL: "pr1", HeadSHA: "head1", CI: domain.CIPassing, Mergeability: domain.MergeConflicting}
+	svc := &Service{store: st}
+	svc.SetFollowUpPlanner(fakeFollowUpPlanner{"pr1": {DueAt: time.Now().Add(16 * time.Minute), Reminders: 2}})
+	got, err := svc.Get(context.Background(), "mer-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(got.NextStep, "Follow-up due ") || !strings.HasSuffix(got.NextStep, "(reminded 2 of 3)") {
+		t.Fatalf("next step = %q, want the sweep's next follow-up", got.NextStep)
 	}
 }
 
