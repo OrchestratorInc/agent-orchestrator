@@ -114,7 +114,9 @@ fetch(\`data/static.csv\`); fetch(\`data/\${name}.csv\`);`;
 		const urls = (js: string) => scriptReferences(js).map((reference) => reference.url);
 		expect(urls(`const example = 'fetch("private.json")'; fetch("public.json");`)).toEqual(["public.json"]);
 		expect(urls("const doc = `import x from \"./secret.js\"`; const r = /fetch\(\"a.json\"\)/;")).toEqual([]);
-		expect(urls("const t = `${fetch(\"inner.json\")}`;")).toEqual([]);
+		// A template's ${} is code: what it calls is found, though the template's text is not.
+		expect(urls("const t = `${fetch(\"inner.json\")} import x from \"./no.js\"`;")).toEqual(["inner.json"]);
+		expect(urls("const t = `a${`b${fetch(\"deep.json\")}`}`;")).toEqual(["deep.json"]);
 	});
 });
 
@@ -128,6 +130,8 @@ describe("maskedSource", () => {
 		]);
 		// Same length, so a match's place is its place in the source.
 		expect(maskedSource(`a /* x */ b`, "css")).toBe(`a ${" ".repeat(7)} b`);
+		// A string loads a file only as url("x")'s or @import "x"'s argument.
+		expect(stylesheetReferences(`.a::before { content: "url(secret.png)" } .b { background: url( "b.png" ) } @import 'c.css';`).map((reference) => reference.url)).toEqual(["b.png", "c.css"]);
 		expect(maskedSource(`a /* x
  y */ b`, "css")).toBe(`a ${" ".repeat(4)}
 ${" ".repeat(5)} b`);
@@ -352,30 +356,94 @@ describe("findPageFiles following what the page's files use", () => {
 		expect(read.mock.calls.filter(([file]) => file.relativePath === "site/js/app.js")).toHaveLength(1);
 	});
 
+	it("follows a shared script's imports from every page that loads it, so what they fetch is found for each", async () => {
+		const pages: Record<string, string> = {
+			"site/js/app.js": `import "./util.js";`,
+			"site/js/util.js": `fetch("data.json")`,
+			"site/sub/page.html": `<script type="module" src="../js/app.js"></script>`,
+			"site/data.json": "{}",
+			"site/sub/data.json": "{}",
+		};
+		const read = vi.fn(async (file: { relativePath: string }) => ({ text: pages[file.relativePath] ?? "" }));
+		const { files } = await findPageFiles(
+			"site/index.html",
+			`<script type="module" src="js/app.js"></script><a href="sub/page.html">Sub</a>`,
+			async (relative) => {
+				if (!(relative in pages)) throw new CloudShareError("file_missing", "gone");
+				return { relativePath: relative, size: pages[relative].length };
+			},
+			read,
+		);
+		expect(files.map((file) => file.path)).toEqual(expect.arrayContaining(["data.json", "sub/data.json"]));
+		expect(read.mock.calls.filter(([file]) => file.relativePath === "site/js/util.js")).toHaveLength(1);
+	});
+
+	it("finds what one file served at two paths uses from each, reading it once", async () => {
+		const pages: Record<string, string> = {
+			"site/shared/theme.css": `.a { background: url(logo.png) }`,
+			"site/desktop/logo.png": "png",
+			"site/print/logo.png": "png",
+		};
+		const read = vi.fn(async (file: { relativePath: string }) => ({ text: pages[file.relativePath] ?? "", fingerprint: "v1" }));
+		const { files } = await findPageFiles(
+			"site/index.html",
+			`<link rel="stylesheet" href="desktop/theme.css"><link rel="stylesheet" href="print/theme.css">`,
+			async (relative) => {
+				// Two symlinks to one stylesheet.
+				if (relative.endsWith("/theme.css")) return { relativePath: "site/shared/theme.css", size: pages["site/shared/theme.css"].length };
+				if (!(relative in pages)) throw new CloudShareError("file_missing", "gone");
+				return { relativePath: relative, size: pages[relative].length };
+			},
+			read,
+		);
+		expect(files.map((file) => [file.path, file.scannedFingerprint])).toEqual([
+			["desktop/theme.css", "v1"], ["print/theme.css", "v1"], ["desktop/logo.png", undefined], ["print/logo.png", undefined],
+		]);
+		expect(read).toHaveBeenCalledTimes(1);
+	});
+
 	it("still includes a file too large to read, without what it uses", async () => {
 		const { files } = await findPageFiles("site/index.html", `<link rel="stylesheet" href="css/site.css">`, resolve, async () => null);
 		expect(files[0].scannedFingerprint).toBeUndefined();
 		expect(files.map((file) => file.path)).toEqual(["css/site.css"]);
 	});
 
-	it("sets room aside before reading, so reads at once stay within the budget", async () => {
+	it("sets room aside before reading, so reads at once stay within the budget, and reads the rest as room comes back", async () => {
 		const count = Math.ceil(MAX_SCANNED_PAGE_FILES_BYTES / MAX_SCANNED_PAGE) + 4;
 		const names = Array.from({ length: count }, (_, index) => `css/${index}.css`);
-		const limits: number[] = [];
+		let held = 0;
+		let peak = 0;
+		const read = vi.fn(async (_file: unknown, limit: number) => {
+			held += limit;
+			peak = Math.max(peak, held);
+			await new Promise((resolve) => setTimeout(resolve, 1));
+			held -= limit;
+			// Empty: all the room it held comes back.
+			return { text: "" };
+		});
 		const { files } = await findPageFiles(
 			"site/index.html",
 			names.map((name) => `<link rel="stylesheet" href="${name}">`).join(""),
 			async (relative) => ({ relativePath: relative, size: MAX_SCANNED_PAGE }),
-			async (_file, limit) => {
-				limits.push(limit);
-				await new Promise((resolve) => setTimeout(resolve, 1));
-				return { text: "" };
-			},
+			read,
 		);
 		expect(files).toHaveLength(count);
-		expect(limits.every((limit) => limit === MAX_SCANNED_PAGE)).toBe(true);
-		expect(limits.length * MAX_SCANNED_PAGE).toBeLessThanOrEqual(MAX_SCANNED_PAGE_FILES_BYTES);
-		expect(limits.length).toBe(Math.floor(MAX_SCANNED_PAGE_FILES_BYTES / MAX_SCANNED_PAGE));
+		expect(peak).toBeLessThanOrEqual(MAX_SCANNED_PAGE_FILES_BYTES);
+		expect(read).toHaveBeenCalledTimes(count);
+	});
+
+	it("reads a small stylesheet queued behind ones too large to read", async () => {
+		const read = vi.fn(async (file: { relativePath: string }) => (file.relativePath.endsWith("small.css") ? { text: "a { background: url(a.png) }" } : null));
+		const sizes: Record<string, number> = { "site/css/big1.css": MAX_SCANNED_PAGE + 1, "site/css/big2.css": MAX_SCANNED_PAGE + 1, "site/css/small.css": 30, "site/css/a.png": 3 };
+		const { files } = await findPageFiles(
+			"site/index.html",
+			["big1", "big2", "small"].map((name) => `<link rel="stylesheet" href="css/${name}.css">`).join(""),
+			async (relative) => ({ relativePath: relative, size: sizes[relative] ?? 1 }),
+			read,
+		);
+		expect(files.map((file) => file.path)).toContain("css/a.png");
+		// Too large to read: never asked for.
+		expect(read.mock.calls.map(([file]) => file.relativePath)).toEqual(["site/css/small.css"]);
 	});
 
 	it("sets aside a file's own size, not the most one may be", async () => {
@@ -495,6 +563,31 @@ describe("findPageFiles beside the page's folder", () => {
 			{ reference: "../_ao/x.png", reason: "unservable" },
 			{ reference: "../raw", reason: "unservable" },
 		]);
+	});
+
+	it("serves the page from a wider root when it writes a file's path by climbing above its folder", async () => {
+		const found = await findPageFiles("site/index.html", `<img src="../site/img/a.png">`, resolve, read, { outside: true });
+		// The browser asks for /site/img/a.png from the page at /site/index.html.
+		expect(found.entryPath).toBe("site/index.html");
+		expect(found.files.map((file) => file.path)).toEqual(["site/img/a.png"]);
+		// The same file written plainly needs no wider root.
+		expect((await findPageFiles("site/index.html", `<img src="img/a.png">`, resolve, read, { outside: true })).entryPath).toBeUndefined();
+	});
+
+	it("leaves out a file written by climbing above the folder for a control plane that serves pages only at the root", async () => {
+		const outside = vi.fn(async () => false);
+		const found = await findPageFiles("site/index.html", `<img src="../site/img/a.png">`, resolve, read, { outside });
+		expect(found.entryPath).toBeUndefined();
+		expect(found.files).toEqual([]);
+		expect(found.skipped).toEqual([{ reference: "../site/img/a.png", reason: "cloud_outdated" }]);
+		expect(outside).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not count a path the link cannot serve against the most files it takes", async () => {
+		const reserved = Array.from({ length: MAX_PAGE_FILES + 8 }, (_, index) => `_ao/${index}.png`);
+		const found = await findPageFiles("index.html", [...reserved, "photo.png"].map((name) => `<img src="${name}">`).join(""), async (relative) => ({ relativePath: relative }));
+		expect(found.files.map((file) => file.path)).toEqual(["photo.png"]);
+		expect(found.skipped.filter((skip) => skip.reason === "unservable")).toHaveLength(reserved.length);
 	});
 
 	it("keeps a page the link cannot serve at its own path at the root, with its folder's files", async () => {

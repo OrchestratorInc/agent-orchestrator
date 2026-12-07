@@ -544,6 +544,7 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 			// Finding a page's files reads only the session's list and the page.
 			const pageFiles = isSharePage(file.path) ? await findCloudPageFiles({ ...file, fingerprint: sha256 }, features) : undefined;
 			if (pageFiles === null) return { status: "changed", inspection: await inspectCloudFile(file, true) };
+			const unscanned = pageFiles === undefined && isSharePage(file.path);
 			// The control plane copies the files inside its bucket, so there is
 			// nothing to cancel: stopping the wait could leave a public link the
 			// person was told was cancelled.
@@ -557,12 +558,13 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 					const staged = await stageCloudPageFiles(file, sha256, pageFiles.files);
 					result = { ...await shareCloudSessionArtifact(deps, file.baseUrl, { ...file, sha256, stageToken: staged.stageToken, ...entry }), pageFiles: staged.pageFiles };
 				} else {
-					result = await shareCloudSessionArtifact(deps, file.baseUrl, { ...file, sha256, ...(pageFiles ? { files: pageFiles.files, ...entry } : {}) });
+					// A page too large to look in is published alone: an empty list leaves the link no files.
+					result = await shareCloudSessionArtifact(deps, file.baseUrl, { ...file, sha256, ...(pageFiles ? { files: pageFiles.files, ...entry } : unscanned ? { files: [] } : {}) });
 				}
 			} catch (error) {
 				// A control plane that predates a page's files refuses the request
 				// before it does anything: the page is published alone.
-				if (!(pageFiles && error instanceof CloudShareError && error.status === 400 && error.code === "invalid_request")) throw error;
+				if (!((pageFiles || unscanned) && error instanceof CloudShareError && error.status === 400 && error.code === "invalid_request")) throw error;
 				unsupported = true;
 				result = await shareCloudSessionArtifact(deps, file.baseUrl, { ...file, sha256 });
 			}
@@ -744,7 +746,12 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 					async (used, limit) => {
 						if (used.size > limit) return null;
 						try {
-							return await readHostShareFileText(deps.fetchHost, used, limit, controller.signal);
+							const got = await readHostShareFileText(deps.fetchHost, used, limit, controller.signal);
+							// Read from another file than it resolved to when looked up (a symlink pointed
+							// elsewhere meanwhile): no version, so the copy published never matches it and
+							// the publish is offered again.
+							if (got?.resolvedPath !== undefined && got.resolvedPath !== used.relativePath) return { text: got.text, fingerprint: "" };
+							return got;
 						} catch (error) {
 							// One the host refuses now is left out of the scan, as a lookup leaves it out; a host that stopped answering fails the publish.
 							if (hostRefusedFile(error)) throw new CloudShareError("invalid_file", (error as CloudShareError).message, (error as CloudShareError).status);
@@ -836,7 +843,9 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				shareId: file.shareId,
 				access: file.access,
 				emails: file.emails,
-				...(pageFiles ? { page: { files: pageFiles.files, batches: await pageFilesInBatches(features, pageFiles.files.length, Boolean(file.shareId)), ...(pageFiles.entryPath ? { entryPath: pageFiles.entryPath } : {}) } } : {}),
+				...(pageFiles ? { page: { files: pageFiles.files, batches: await pageFilesInBatches(features, pageFiles.files.length, Boolean(file.shareId)), ...(pageFiles.entryPath ? { entryPath: pageFiles.entryPath } : {}) } }
+					// A page too large to look in is published alone: a link that served its files serves none now.
+					: isSharePage(located.name) && file.shareId ? { page: { files: [] } } : {}),
 			}, (sentBytes) => progress(copied + sentBytes, total), controller.signal);
 			// A video refused now is offered again once the control plane takes it.
 			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : isSharePage(located.name) ? UNSCANNED_PAGE_FILES : undefined;
@@ -1102,7 +1111,9 @@ export function registerCloudShareIpc(deps: CloudShareIpcDeps): void {
 				shareId: file.shareId,
 				access: file.access,
 				emails: file.emails,
-				...(pageFiles ? { page: { files: pageFiles.files, batches: await pageFilesInBatches(features, pageFiles.files.length, Boolean(file.shareId)), ...(pageFiles.entryPath ? { entryPath: pageFiles.entryPath } : {}) } } : {}),
+				...(pageFiles ? { page: { files: pageFiles.files, batches: await pageFilesInBatches(features, pageFiles.files.length, Boolean(file.shareId)), ...(pageFiles.entryPath ? { entryPath: pageFiles.entryPath } : {}) } }
+					// A page too large to look in is published alone: a link that served its files serves none now.
+					: isSharePage(resolved.name) && file.shareId ? { page: { files: [] } } : {}),
 			}, (sentBytes) => progress(copied + sentBytes, total), controller.signal);
 			// A video refused now is offered again once the control plane takes it.
 			const outcome = pageFiles ? pageFilesOutcome(pageFiles, result.pageFiles, (relativePath) => { pageFiles.fingerprints[relativePath] = ""; }) : isSharePage(resolved.name) ? UNSCANNED_PAGE_FILES : undefined;

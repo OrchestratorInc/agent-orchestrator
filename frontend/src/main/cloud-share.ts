@@ -474,7 +474,7 @@ export async function readHostShareFileText(
 	file: { url: string },
 	limit: number,
 	signal?: AbortSignal,
-): Promise<{ text: string; fingerprint?: string } | null> {
+): Promise<{ text: string; fingerprint?: string; resolvedPath?: string } | null> {
 	const response = await fetchHostWithin(fetchHost, file.url, { method: "GET" }, HOST_SHARE_TIMEOUTS.download, signal);
 	if (!response.ok) {
 		await response.body?.cancel().catch(() => undefined);
@@ -482,7 +482,9 @@ export async function readHostShareFileText(
 	}
 	// The version the host names for these bytes, compared with the copy published.
 	const fingerprint = hostShareFingerprint(response.headers)?.fingerprint;
-	const read = (text: string) => ({ text, ...(fingerprint === undefined ? {} : { fingerprint }) });
+	// And the file the host read them from, once its symlinks were followed.
+	const resolvedPath = hostResolvedPath(response.headers);
+	const read = (text: string) => ({ text, ...(fingerprint === undefined ? {} : { fingerprint }), ...(resolvedPath === undefined ? {} : { resolvedPath }) });
 	if (!response.body) return read("");
 	const reader = response.body.getReader();
 	const chunks: Uint8Array[] = [];
@@ -508,6 +510,25 @@ export async function readHostShareFileText(
 }
 
 /**
+ * At most limit bytes of an open file, read a chunk at a time, or null once
+ * it holds more: a file that grew since its size was read is still read no
+ * further than the limit.
+ */
+async function readWithin(handle: fs.FileHandle, limit: number): Promise<Buffer | null> {
+	const chunks: Buffer[] = [];
+	let total = 0;
+	for (;;) {
+		const chunk = Buffer.alloc(Math.min(READ_CHUNK, limit + 1 - total));
+		const { bytesRead } = await handle.read(chunk, 0, chunk.length, total);
+		if (bytesRead === 0) break;
+		total += bytesRead;
+		if (total > limit) return null;
+		chunks.push(chunk.subarray(0, bytesRead));
+	}
+	return Buffer.concat(chunks, total);
+}
+
+/**
  * A resolved file's text, read the way a snapshot reads it (see
  * openResolved), or null when it is larger than limit bytes.
  */
@@ -515,7 +536,7 @@ export async function readShareFileText(file: ResolvedShareFile, limit: number):
 	const handle = await openResolved(file);
 	try {
 		if ((await handle.stat()).size > limit) return null;
-		return await handle.readFile("utf8");
+		return (await readWithin(handle, limit))?.toString("utf8") ?? null;
 	} finally {
 		await handle.close();
 	}
@@ -523,14 +544,20 @@ export async function readShareFileText(file: ResolvedShareFile, limit: number):
 
 /**
  * readShareFileText with the version read: a page file's text, read to find
- * what it uses, and its fingerprint then (see shareFileFingerprint).
+ * what it uses, and its fingerprint then (see shareFileFingerprint). One
+ * written to while it was read has no version (""): the copy published
+ * never matches it, so the publish is offered again.
  */
 export async function readShareFileScan(file: ResolvedShareFile, limit: number): Promise<{ text: string; fingerprint: string } | null> {
 	const handle = await openResolved(file);
 	try {
 		const stat = await handle.stat();
 		if (stat.size > limit) return null;
-		return { text: await handle.readFile("utf8"), fingerprint: shareFileFingerprint(stat) };
+		const bytes = await readWithin(handle, limit);
+		if (bytes === null) return null;
+		const before = shareFileFingerprint(stat);
+		const after = shareFileFingerprint(await handle.stat());
+		return { text: bytes.toString("utf8"), fingerprint: before === after && bytes.length === stat.size ? before : "" };
 	} finally {
 		await handle.close();
 	}

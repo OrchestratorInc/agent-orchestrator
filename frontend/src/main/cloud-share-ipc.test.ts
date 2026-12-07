@@ -36,6 +36,8 @@ afterEach(async () => {
 });
 
 const HOST_ID = "https://h-vm.useao.dev";
+/** The part size the fake control plane hands out, as a real one sizes a page's parts. */
+const PART_SIZE = 8 << 20;
 const HOST_PROXY = "http://127.0.0.1:9/proxy-token";
 
 /** A remote host's artifact as its daemon serves it: bytes, and the modification time its tag names. */
@@ -49,6 +51,8 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 	const posted = new Map<string, unknown[]>();
 	const records = new ShareLinkRecords(path.join(dataDir, "share-links.json"));
 	const sent: unknown[] = [];
+	// The bytes storage received, every part of every upload.
+	const stored = { bytes: 0 };
 	const authorizations: Array<string | null> = [];
 	const sender = { id: 7, isDestroyed: () => false, send: vi.fn((channel: string, value: unknown) => channel === CLOUD_SHARE_PROGRESS_CHANNEL && sent.push(value)) };
 	const hostFiles = options.hostFiles ?? new Map<string, HostArtifact>();
@@ -122,10 +126,18 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 			if (pathname.endsWith("/uploads")) {
 				const { name } = JSON.parse(String(init.body)) as { name: string };
 				if (video(name)) return json({ code: "artifact_share_type_unsupported", message: "Sharing videos is coming soon." }, 415);
-				return json({ uploadToken: "tok", partSize: 1024, partCount: 1 }, 201);
+				// Parts as a real control plane sizes them, so a large page is sent whole.
+				const { size } = JSON.parse(String(init.body)) as { size: number };
+				return json({ uploadToken: "tok", partSize: PART_SIZE, partCount: Math.max(1, Math.ceil(size / PART_SIZE)) }, 201);
 			}
-			if (pathname.endsWith("/uploads/parts")) return json({ parts: [{ partNumber: 1, method: "PUT", url: "https://s3.test/p", headers: {}, size: 20 }] });
-			if (pathname === "/p") return new Response("", { headers: { etag: '"e1"' } });
+			if (pathname.endsWith("/uploads/parts")) {
+				const { parts } = JSON.parse(String(init.body)) as { parts: Array<{ partNumber: number }> };
+				return json({ parts: parts.map(({ partNumber }) => ({ partNumber, method: "PUT", url: `https://s3.test/p?n=${partNumber}`, headers: {}, size: 0 })) });
+			}
+			if (pathname === "/p") {
+				stored.bytes += (init.body as Uint8Array | undefined)?.byteLength ?? 0;
+				return new Response("", { headers: { etag: '"e1"' } });
+			}
 			if (pathname.endsWith("/finalize")) {
 				if (options.finalizeStatus) return json({ code: options.finalizeCode, message: "Free plan: up to 3 active links. Upgrade to share more." }, options.finalizeStatus);
 				return json({ share: { id: SHARE_ID, slug: "abc", contentUrl: "https://abc.share.test/" }, replaced: false }, 201);
@@ -179,7 +191,7 @@ function setup(options: { token?: string | null; finalizeStatus?: number; finali
 		return invoke("cloudShare:publish", { ...target, fingerprint });
 	};
 	const hostFile = { source: "host", hostId: HOST_ID, baseUrl: "https://cp.test", sessionId: "sess-1", path: "docs/deck.html", projectId: "proj-9", artifactId: "art-7" };
-	return { invoke, publish, file, cloudFile, hostFile, hostFiles, hostRequests, requests, bodies, posted, records, sent, handlers, sender, authorizations };
+	return { invoke, publish, file, cloudFile, hostFile, hostFiles, hostRequests, requests, bodies, posted, records, sent, stored, handlers, sender, authorizations };
 }
 
 async function snapshots(): Promise<string[]> {
@@ -731,10 +743,21 @@ describe("cloudShare IPC", () => {
 		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
 		await fs.writeFile(path.join(docs, "photo.jpg"), "jpeg");
 		await fs.writeFile(path.join(docs, "report.html"), `<img src="photo.jpg">`.padEnd(MAX_SCANNED_PAGE + 1, " "));
-		const { publish, requests, bodies } = setup({ files: true });
+		const { publish, requests, bodies, stored } = setup({ files: true });
 		await expect(publish()).resolves.toMatchObject({ status: "published", pageFiles: { included: 0, skipped: 0, left: [], unscanned: true } });
 		expect(requests.filter((request) => request.endsWith("/uploads/files"))).toHaveLength(0);
+		// The whole page went to storage, in parts.
+		expect(stored.bytes).toBe(MAX_SCANNED_PAGE + 1);
 		expect(bodies.get("/api/cloud/v1/me/artifact-shares/finalize")).not.toHaveProperty("files");
+	});
+
+	it("leaves a republished page too large to look in no files, as the popover says", async () => {
+		const docs = path.join(dataDir, "artifacts", "sess-1", "docs");
+		await fs.writeFile(path.join(docs, "report.html"), `<img src="photo.jpg">`.padEnd(MAX_SCANNED_PAGE + 1, " "));
+		const { invoke, file, bodies } = setup({ files: true });
+		const { fingerprint } = (await invoke("cloudShare:inspect", file)) as { fingerprint: string };
+		await expect(invoke("cloudShare:publish", { ...file, fingerprint, shareId: SHARE_ID })).resolves.toMatchObject({ status: "published", pageFiles: { unscanned: true } });
+		expect(bodies.get("/api/cloud/v1/me/artifact-shares/finalize")).toMatchObject({ files: [] });
 	});
 
 	it("uploads a page's video with it once the control plane serves videos", async () => {
@@ -1143,6 +1166,22 @@ describe("cloudShare IPC for a remote host's file", () => {
 		// Progress ends at the page's and its files' bytes, downloaded and sent.
 		const total = (html.length + 5 + 6 + 5) * 2;
 		expect(sent.at(-1)).toEqual({ sessionId: "sess-1", path: "docs/deck.html", sentBytes: total, totalBytes: total });
+		expect(await snapshots()).toEqual([]);
+	});
+
+	it("publishes nothing when a host's stylesheet was read through a symlink pointed elsewhere meanwhile", async () => {
+		// Each download of css/site.css: looked up, scanned, then copied. Only the scan reads another file.
+		let serves = 0;
+		const css: HostArtifact = { body: ".a { color: red }", mtimeNs: MTIME_NS, served: () => {
+			serves += 1;
+			// The header is set before this runs, so this picks the next download's path: the scan's.
+			css.resolvesTo = serves === 1 ? "docs/css/other.css" : undefined;
+		} };
+		const hostFiles = hostPage(`<link rel="stylesheet" href="css/site.css">`, {});
+		hostFiles.set("sess-1/docs/css/site.css", css);
+		const { publish, hostFile, requests } = setup({ files: true, hostFiles });
+		await expect(publish(hostFile)).resolves.toMatchObject({ status: "changed" });
+		expect(requests.some((request) => request.endsWith("/finalize"))).toBe(false);
 		expect(await snapshots()).toEqual([]);
 	});
 

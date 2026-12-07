@@ -191,6 +191,8 @@ interface FakeOptions {
 	rateLimited?: string;
 	/** How long each file's part PUT waits, so uploads overlap. */
 	fileDelayMs?: number;
+	/** Every file's part PUT but failFile's waits until its request is aborted. */
+	holdFiles?: boolean;
 }
 
 function fakeControlPlane(partSize: number, options: FakeOptions = {}) {
@@ -201,6 +203,11 @@ function fakeControlPlane(partSize: number, options: FakeOptions = {}) {
 	const attached: string[] = [];
 	const kept: string[] = [];
 	let gone = options.goneOnce === true;
+	// The page uploads started, each with its own token, and those still valid: a 409 ends one.
+	let pageStarts = 0;
+	const live = new Set<string>();
+	// The page upload each attach was for.
+	const attachedTo: string[] = [];
 	const stored = new Map<number, Uint8Array>();
 	// An included file's bytes, by the path it is served at.
 	const files = new Map<string, string>();
@@ -214,7 +221,10 @@ function fakeControlPlane(partSize: number, options: FakeOptions = {}) {
 			const { pathname } = new URL(url);
 			if (pathname.endsWith("/me/artifact-shares/uploads")) {
 				const { size } = JSON.parse(body as string) as { size: number };
-				return json({ uploadToken: "tok", partSize, partCount: Math.max(1, Math.ceil(size / partSize)) }, 201);
+				pageStarts += 1;
+				const uploadToken = pageStarts === 1 ? "tok" : `tok-${pageStarts}`;
+				live.add(uploadToken);
+				return json({ uploadToken, partSize, partCount: Math.max(1, Math.ceil(size / partSize)) }, 201);
 			}
 			// A control plane that predates included files has no such routes.
 			if (pathname.endsWith("/uploads/files/keep") && options.files) {
@@ -224,8 +234,10 @@ function fakeControlPlane(partSize: number, options: FakeOptions = {}) {
 				return json({ kept: paths });
 			}
 			if (pathname.endsWith("/uploads/files/attach") && options.files) {
-				const request = JSON.parse(body as string) as { files: Array<{ fileToken: string }> };
+				const request = JSON.parse(body as string) as { uploadToken: string; files: Array<{ fileToken: string }> };
+				if (!live.has(request.uploadToken)) return json({ code: "artifact_share_upload_invalid", message: "bad" }, 400);
 				attached.push(...request.files.map((file) => file.fileToken));
+				attachedTo.push(request.uploadToken);
 				return json({ attached: request.files.length });
 			}
 			if (pathname.endsWith("/uploads/files") && options.files) {
@@ -233,7 +245,7 @@ function fakeControlPlane(partSize: number, options: FakeOptions = {}) {
 				if (options.rateLimited !== undefined && request.path !== "") {
 					return new Response(JSON.stringify({ code: "artifact_share_rate_limited", message: "Too many files shared in the last hour. Try again later." }), { status: 429, headers: { "Retry-After": options.rateLimited } });
 				}
-				if (request.uploadToken !== "tok") return json({ code: "artifact_share_upload_invalid", message: "bad" }, 400);
+				if (!live.has(request.uploadToken)) return json({ code: "artifact_share_upload_invalid", message: "bad" }, 400);
 				if (request.path === "") return json({ code: "invalid_request", message: "path" }, 400);
 				if (options.refuseVideos && request.path.endsWith(".mp4")) return json({ code: "artifact_share_type_unsupported", message: "Videos can't be included in a shared page yet." }, 415);
 				if (options.maxVideoBytes !== undefined && request.path.endsWith(".mp4") && request.size > options.maxVideoBytes) {
@@ -250,13 +262,21 @@ function fakeControlPlane(partSize: number, options: FakeOptions = {}) {
 			}
 			if (pathname.endsWith("/uploads/parts")) {
 				const { uploadToken, parts } = JSON.parse(body as string) as { uploadToken: string; parts: Array<{ partNumber: number }> };
-				const prefix = uploadToken === "tok" ? "" : `/file/${encodeURIComponent(uploadToken.slice("file:".length))}`;
+				const prefix = !uploadToken.startsWith("file:") ? "" : `/file/${encodeURIComponent(uploadToken.slice("file:".length))}`;
 				return json({ parts: parts.map(({ partNumber }) => ({ partNumber, method: "PUT", url: `https://s3.test${prefix}/part/${partNumber}`, headers: { "Content-Length": "4", Host: "s3.test", "X-Amz-Checksum-Sha256": "sig" }, size: 0 })) });
 			}
 			if (pathname.startsWith("/file/")) {
 				const filePath = decodeURIComponent(pathname.split("/")[2]);
 				// The failing file fails at once; the others take their time.
 				if (options.fileDelayMs && filePath !== options.failFile) await new Promise((resolve) => setTimeout(resolve, options.fileDelayMs));
+				// Held until the client gives up on it, as a slow upload is when another fails.
+				if (options.holdFiles && filePath !== options.failFile) {
+					await new Promise((_resolve, reject) => {
+						const stop = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+						if (init.signal?.aborted) stop();
+						init.signal?.addEventListener("abort", stop, { once: true });
+					});
+				}
 				if (filePath === options.failFile) {
 					uploading.now -= 1;
 					return new Response("", { status: 400 });
@@ -272,8 +292,12 @@ function fakeControlPlane(partSize: number, options: FakeOptions = {}) {
 			}
 			if (pathname.endsWith("/finalize")) {
 				if (options.finalizeError) return json({ code: options.finalizeError.code, message: "refused" }, options.finalizeError.status);
-				if (gone && (JSON.parse(body as string) as { stagedFiles?: boolean }).stagedFiles) {
+				const request = JSON.parse(body as string) as { uploadToken: string; stagedFiles?: boolean };
+				if (!live.has(request.uploadToken)) return json({ code: "artifact_share_upload_invalid", message: "bad" }, 400);
+				if (gone && request.stagedFiles) {
 					gone = false;
+					// That upload is over: nothing more is attached to or finalized with it.
+					live.delete(request.uploadToken);
 					return json({ code: "artifact_share_upload_gone", message: "An included file's upload expired." }, 409);
 				}
 				return json({ share: { id: "s-1", slug: "abc" }, replaced: false }, 201);
@@ -283,7 +307,7 @@ function fakeControlPlane(partSize: number, options: FakeOptions = {}) {
 			return new Response("", { status: 404 });
 		}),
 	};
-	return { api, calls, stored, files, uploading, attached, kept };
+	return { api, calls, stored, files, uploading, attached, attachedTo, kept };
 }
 
 async function snapshotOf(content: string, name = "upload.txt") {
@@ -608,6 +632,11 @@ describe("uploadShare in batches", () => {
 		// Kept the first time, uploaded the second.
 		expect(control.calls.filter((call) => call.url.endsWith("/files/keep"))).toHaveLength(1);
 		expect(control.files.get("a.png")).toBe("aaaa");
+		// The second publish is a new upload: its file starts, is attached and is finalized under its own token.
+		const tokens = (ending: string) => control.calls.filter((call) => call.url.endsWith(ending)).map((call) => (JSON.parse(call.body as string) as { uploadToken: string }).uploadToken);
+		expect(tokens("/finalize")).toEqual(["tok", "tok-2"]);
+		expect(tokens("/uploads/files")).toEqual(["tok-2"]);
+		expect(control.attachedTo).toEqual(["tok-2"]);
 		expect(progress).toEqual([...progress].sort((a, b) => a - b));
 	});
 
@@ -615,15 +644,15 @@ describe("uploadShare in batches", () => {
 		const page = await snapshotOf("<p>many</p>", "page.html");
 		const files = [];
 		for (let index = 0; index < 20; index++) files.push({ path: `${index}.png`, snapshot: await snapshotOf(`file-${index}`, `${index}.png`) });
-		const control = fakeControlPlane(64, { files: true, failFile: "1.png", fileDelayMs: 20 });
+		// The other files' uploads hang until they are stopped, so none finishes and starts another first.
+		const control = fakeControlPlane(64, { files: true, failFile: "1.png", holdFiles: true });
 		await expect(uploadShare(control.api, input(page, files), () => undefined)).rejects.toThrow("part 1");
 		const aborted = control.calls.filter((call) => call.url.endsWith("/uploads/abort")).map((call) => JSON.parse(call.body as string).uploadToken);
-		expect(aborted).toContain("file:1.png");
-		expect(aborted).toContain("tok");
-		// No file is started once one failed: only those already under way were.
-		const started = control.calls.filter((call) => call.url.endsWith("/uploads/files")).length;
-		expect(started).toBe(PAGE_FILE_UPLOADS);
-		expect(control.calls.some((call) => call.url.endsWith("/finalize") || call.url.endsWith("/files/attach"))).toBe(false);
+		// No file is started once one failed: only those already under way were, and each of those is stopped and discarded.
+		const started = control.calls.filter((call) => call.url.endsWith("/uploads/files")).map((call) => `file:${(JSON.parse(call.body as string) as { path: string }).path}`);
+		expect(started).toHaveLength(PAGE_FILE_UPLOADS);
+		expect(aborted.sort()).toEqual([...started, "tok"].sort());
+		expect(control.calls.some((call) => call.url.endsWith("/files/complete") || call.url.endsWith("/finalize") || call.url.endsWith("/files/attach"))).toBe(false);
 	});
 
 	it("says when to try again over the hourly allowance of files", async () => {

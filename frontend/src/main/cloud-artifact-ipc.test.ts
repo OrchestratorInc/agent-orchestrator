@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchCloudArtifact, fetchSharedArtifact, MAX_CLOUD_ARTIFACT_FETCH_BYTES, readLimitedBody, registerCloudArtifactIpc, sharedArtifactRawUrl } from "./cloud-artifact-ipc";
 
 const FILE_URL = "https://cp.test/api/cloud/v1/artifact-files/token/report.pdf?v=1";
@@ -102,12 +102,21 @@ describe("fetchSharedArtifact", () => {
 
 describe("copyCloudArtifactsToFolder", () => {
 	const SESSION = "11111111-2222-3333-4444-555555555555";
+	// Every data directory a test made, removed after it: one holds a file over 100 MiB.
+	const made: string[] = [];
+
+	afterEach(async () => {
+		const { rm } = await import("node:fs/promises");
+		await Promise.all(made.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+	});
 
 	async function dataDir() {
 		const { mkdtemp } = await import("node:fs/promises");
 		const { tmpdir } = await import("node:os");
 		const { join } = await import("node:path");
-		return mkdtemp(join(tmpdir(), "ao-cloud-artifacts-"));
+		const root = await mkdtemp(join(tmpdir(), "ao-cloud-artifacts-"));
+		made.push(root);
+		return root;
 	}
 
 	/** A response whose body can only be streamed, never buffered whole. */
