@@ -339,58 +339,117 @@ func TestHandleRuntimeApprovalCheckDOMFlows(t *testing.T) {
 		t.Fatalf("site-allowed repeat = %+v err=%v, want immediate approval without NeedImage", reply, err)
 	}
 
-	// Unidentified / canvas / partial clicks do NOT auto-prompt under CategoryScript.
-	for _, tc := range []struct {
-		name string
-		req  browserruntime.ApprovalCheckRequest
-	}{
-		{
-			name: "unidentified mouse.click",
-			req: browserruntime.ApprovalCheckRequest{
-				SessionID:  "s1",
-				Category:   "dom",
-				Action:     "mouse.click",
-				Detail:     "(120, 48)",
-				URL:        "https://app.example/dashboard",
-				Identified: false,
-			},
+	// Unidentified / failed-inspection clicks prompt under CategoryScript (never site-remembered).
+	askedUnidentified := answer(t, gate, approval.DecisionDeny)
+	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
+		SessionID:  "s1",
+		Category:   "dom",
+		Action:     "mouse.click",
+		Detail:     "(120, 48)",
+		URL:        "https://app.example/dashboard",
+		Identified: false,
+	})
+	if err != nil || reply.Approved || reply.NeedImage || reply.Code != "BROWSER_ACTION_DENIED" {
+		t.Fatalf("unidentified mouse.click reply = %+v err=%v, want denied", reply, err)
+	}
+	if p := <-askedUnidentified; p.Category != approval.CategoryScript || !strings.Contains(p.Action, "(120, 48)") || p.Reason == "" {
+		t.Fatalf("unidentified mouse.click prompt = %+v", p)
+	}
+
+	// Inspected unreadable elements (e.g. <canvas>) request a crop first, prompt under
+	// CategoryUnidentified, and may be remembered per site without covering failed/partial reads.
+	canvasReq := browserruntime.ApprovalCheckRequest{
+		SessionID:  "s1",
+		Category:   "dom",
+		Action:     "mouse.click",
+		Detail:     "(300, 200)",
+		URL:        "https://tickets.example/seats",
+		Identified: false,
+		HasRect:    true,
+		Target: &browserruntime.ApprovalCheckTarget{
+			Tag:     "canvas",
+			PageURL: "https://tickets.example/seats",
 		},
-		{
-			name: "canvas click",
-			req: browserruntime.ApprovalCheckRequest{
-				SessionID:  "s1",
-				Category:   "dom",
-				Action:     "mouse.click",
-				Detail:     "(300, 200)",
-				URL:        "https://tickets.example/seats",
-				Identified: false,
-				Target: &browserruntime.ApprovalCheckTarget{
-					Tag:     "canvas",
-					PageURL: "https://tickets.example/seats",
-				},
-			},
+	}
+	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), canvasReq)
+	if err != nil || reply.Approved || !reply.NeedImage {
+		t.Fatalf("first pass canvas click = %+v err=%v, want NeedImage=true", reply, err)
+	}
+	askedCanvas := answer(t, gate, approval.DecisionAllowSite)
+	canvasReq.Image = "iVBORw0KGgo="
+	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), canvasReq)
+	if err != nil || !reply.Approved {
+		t.Fatalf("second pass canvas click = %+v err=%v, want approved", reply, err)
+	}
+	if p := <-askedCanvas; p.Category != approval.CategoryUnidentified || p.Site != "https://tickets.example" || !strings.Contains(p.Action, "(300, 200)") {
+		t.Fatalf("canvas click prompt = %+v", p)
+	}
+	// Repeat canvas click on the same site runs under the CategoryUnidentified rule without NeedImage.
+	canvasReq.Image = ""
+	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), canvasReq)
+	if err != nil || !reply.Approved || reply.NeedImage {
+		t.Fatalf("site-allowed canvas repeat = %+v err=%v, want immediate approval without NeedImage", reply, err)
+	}
+	// A failed read on the same site is NOT covered by the CategoryUnidentified rule: it still prompts as CategoryScript.
+	askedFailedSameSite := answer(t, gate, approval.DecisionDeny)
+	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
+		SessionID:  "s1",
+		Category:   "dom",
+		Action:     "mouse.click",
+		Detail:     "(300, 200)",
+		URL:        "https://tickets.example/seats",
+		Identified: false,
+	})
+	if err != nil || reply.Approved || reply.Code != "BROWSER_ACTION_DENIED" {
+		t.Fatalf("failed read on canvas-allowed site = %+v err=%v, want denied", reply, err)
+	}
+	if p := <-askedFailedSameSite; p.Category != approval.CategoryScript {
+		t.Fatalf("failed read on canvas-allowed site prompt = %+v, want CategoryScript", p)
+	}
+
+	// Partial reads prompt under CategoryScript even when the visible button looks benign.
+	askedPartial := answer(t, gate, approval.DecisionDeny)
+	reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
+		SessionID:  "s1",
+		Category:   "dom",
+		Action:     "locator.click",
+		URL:        "https://app.example/dashboard",
+		Identified: true,
+		Partial:    true,
+		Target: &browserruntime.ApprovalCheckTarget{
+			Role:    "button",
+			Name:    "Show details",
+			Tag:     "button",
+			PageURL: "https://app.example/dashboard",
 		},
-		{
-			name: "partial neutral click",
-			req: browserruntime.ApprovalCheckRequest{
-				SessionID:  "s1",
-				Category:   "dom",
-				Action:     "locator.click",
-				URL:        "https://app.example/dashboard",
-				Identified: true,
-				Partial:    true,
-				Target: &browserruntime.ApprovalCheckTarget{
-					Role:    "button",
-					Name:    "Show details",
-					Tag:     "button",
-					PageURL: "https://app.example/dashboard",
-				},
+	})
+	if err != nil || reply.Approved || reply.Code != "BROWSER_ACTION_DENIED" {
+		t.Fatalf("partial neutral click reply = %+v err=%v, want denied", reply, err)
+	}
+	if p := <-askedPartial; p.Category != approval.CategoryScript || p.Reason == "" {
+		t.Fatalf("partial neutral click prompt = %+v", p)
+	}
+
+	// Unknown DOM actions fail closed (denied without prompting) instead of falling through to Classify.
+	for _, unknownAction := range []string{"mouse.down", "dispatchEvent", ""} {
+		reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), browserruntime.ApprovalCheckRequest{
+			SessionID:  "s1",
+			Category:   "dom",
+			Action:     unknownAction,
+			URL:        "https://app.example/dashboard",
+			Identified: true,
+			Target: &browserruntime.ApprovalCheckTarget{
+				Role:    "button",
+				Name:    "Next page",
+				Tag:     "button",
+				PageURL: "https://app.example/dashboard",
 			},
-		},
-	} {
-		reply, err = svc.HandleRuntimeApprovalCheck(context.Background(), tc.req)
-		if err != nil || !reply.Approved || reply.NeedImage {
-			t.Fatalf("%s reply = %+v err=%v, want immediate approval", tc.name, reply, err)
+		})
+		if err != nil || reply.Approved || reply.NeedImage || reply.Code != "BROWSER_ACTION_DENIED" {
+			t.Fatalf("unknown DOM action %q reply = %+v err=%v, want BROWSER_ACTION_DENIED", unknownAction, reply, err)
+		}
+		if len(gate.Pending()) != 0 {
+			t.Fatalf("unknown DOM action %q unexpectedly opened approval prompt", unknownAction)
 		}
 	}
 
