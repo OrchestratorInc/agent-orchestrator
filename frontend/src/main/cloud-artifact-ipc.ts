@@ -56,7 +56,7 @@ async function requestCloudArtifact(session: Pick<Session, "fetch">, url: string
 	const declared = Number(response.headers.get("content-length"));
 	if (Number.isFinite(declared) && declared > limit) {
 		await response.body?.cancel().catch(() => undefined);
-		throw new Error("Artifact is too large");
+		throw new AoError("CLOUD_ARTIFACT_TOO_LARGE", "Artifact is too large");
 	}
 	return response;
 }
@@ -65,7 +65,7 @@ async function requestCloudArtifact(session: Pick<Session, "fetch">, url: string
 export async function fetchCloudArtifact(session: Pick<Session, "fetch">, url: string): Promise<Uint8Array> {
 	const response = await requestCloudArtifact(session, url, MAX_CLOUD_ARTIFACT_FETCH_BYTES);
 	const bytes = new Uint8Array(await response.arrayBuffer());
-	if (bytes.byteLength > MAX_CLOUD_ARTIFACT_FETCH_BYTES) throw new Error("Artifact is too large");
+	if (bytes.byteLength > MAX_CLOUD_ARTIFACT_FETCH_BYTES) throw new AoError("CLOUD_ARTIFACT_TOO_LARGE", "Artifact is too large");
 	return bytes;
 }
 
@@ -164,7 +164,7 @@ export async function downloadCloudArtifact(session: Pick<Session, "fetch">, url
 		const free = await fs.statfs(path.dirname(target)).then((stats) => stats.bavail * stats.bsize, () => Number.POSITIVE_INFINITY);
 		if (free < declared) {
 			await response.body?.cancel().catch(() => undefined);
-			throw new Error("Not enough free disk space to copy the artifact");
+			throw new AoError("CLOUD_ARTIFACT_NO_SPACE", "Not enough free disk space to copy the artifact");
 		}
 	}
 	const body = response.body ? Readable.fromWeb(response.body as unknown as NodeReadableStream<Uint8Array>) : Readable.from([]);

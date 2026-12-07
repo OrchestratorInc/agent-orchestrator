@@ -14129,7 +14129,6 @@ components:
         fileCount:
           type: integer
           minimum: 0
-          maximum: 200
           description: >-
             How many files the link serves beside its own, at their paths
             under contentUrl (see createArtifactShareFileUpload). Absent from
@@ -14607,9 +14606,9 @@ components:
             is served at its path under the folder they share, so its
             relative references resolve to them; contentUrl stays the root,
             which redirects there (under /~vt/<token>/ for a private link).
-            It is replaced with files: files without it serve the page at the
-            root again. Refused with 400 artifact_share_entry_invalid
-            otherwise.
+            It is replaced with the link's files: files or stagedFiles without
+            it serve the page at the root again. Refused with 400
+            artifact_share_entry_invalid otherwise.
     ArtifactShareFileUploadInput:
       type: object
       additionalProperties: false
@@ -14624,11 +14623,16 @@ components:
           maxLength: 1024
           description: >-
             Where the link serves the file: slash-separated, relative to the
-            page, as a browser asks for it once it resolves the page's
-            relative URL (images/a.png, not ./images/a.png). A copy of a
-            library the page loads from a CDN is served at
-            ~lib/<host>/<the URL's path> and names sourceUrl; no other file
-            may be under ~lib/.
+            link's root, as a browser asks for it once it resolves the page's
+            relative URL (images/a.png, not ./images/a.png). The root is the
+            page's own folder unless the page is served at entryPath: a page
+            at entryPath site/index.html that loads img/a.png has it at
+            site/img/a.png. A copy of a library the page loads from a CDN
+            names sourceUrl and is served under ~lib/<host>/: at the URL's
+            path, with ~<hash><extension> added to the file name when the URL
+            has a query or its path lacks a fitting extension, or at
+            ~lib/<host>/~<hash><extension> when the path cannot be served as
+            it is. No other file may be under ~lib/.
         size:
           type: integer
           format: int64
@@ -14710,8 +14714,8 @@ components:
             In place of files: the link serves exactly the files staged under
             this token (stageSessionArtifactShareFiles), any number of them,
             and is the link the token was staged for. Sent with files, 400
-            invalid_request; a token not this caller's, page's or unexpired,
-            400 artifact_share_upload_invalid.
+            invalid_request; a token that is another caller's or page's, or
+            has expired, 400 artifact_share_upload_invalid.
         entryPath:
           type: string
           minLength: 1
@@ -14719,7 +14723,8 @@ components:
           description: >-
             With files or stageToken, where the link serves its HTML page under its root,
             as ArtifactShareFinalizeInput.entryPath is, at most 1,024 bytes
-            of UTF-8. Refused with 400 artifact_share_entry_invalid otherwise.
+            of UTF-8; files or stageToken without it serve the page at the
+            root again. Refused with 400 artifact_share_entry_invalid otherwise.
     SessionArtifactShareFilesInput:
       type: object
       additionalProperties: false
@@ -14759,7 +14764,38 @@ components:
           format: date-time
           description: When the staged files can no longer be shared.
         pageFiles:
-          $ref: "#/components/schemas/SessionArtifactSharePageFiles"
+          $ref: "#/components/schemas/SessionArtifactShareStagedPageFiles"
+    SessionArtifactShareStagedPageFiles:
+      type: object
+      additionalProperties: false
+      required: [included, refusedVideos, tooLargeVideos, missing]
+      description: >-
+        What staging this batch did with the files it listed. It covers this
+        batch only, not the files staged by earlier batches under the same
+        token, and publishes nothing: the link's files change only when
+        shareSessionArtifact sends the token. A caller adds the batches up.
+      properties:
+        included:
+          type: integer
+          minimum: 0
+          description: How many of this batch's files were staged.
+        refusedVideos:
+          type: array
+          items:
+            type: string
+          description: The paths of this batch's videos left out because the control plane does not serve them.
+        tooLargeVideos:
+          type: array
+          items:
+            type: string
+          description: The paths of this batch's videos left out for being over the control plane's size limit.
+        missing:
+          type: array
+          items:
+            type: string
+          description: >-
+            The paths of this batch's files left out because the session no
+            longer holds them, or holds another version than the sha256 listed.
     SessionArtifactShareFile:
       type: object
       additionalProperties: false

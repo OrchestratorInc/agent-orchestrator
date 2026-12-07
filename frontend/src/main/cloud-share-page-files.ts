@@ -163,7 +163,9 @@ const REGEX_AFTER_WORD = /(?:^|[^\w$.])(?:return|typeof|instanceof|in|of|new|del
  * comment opener inside one (an Accept header of "*\/*", a pattern such as
  * /\/*$/, a URL built as `${base}//x`) is not taken for a comment. A template
  * literal that holds a ${} is filled with "$" instead, so it never reads as a
- * fixed path. In a stylesheet, strings and an unquoted url() are kept whole.
+ * fixed path, and the code in each ${} is masked as code, so what it calls is
+ * found. In a stylesheet, an unquoted url() is kept whole, and a string only
+ * as url("x")'s or @import "x"'s argument: any other (content: "url(x)") is text.
  */
 export function maskedSource(text: string, kind: "js" | "css"): string {
 	const out: string[] = [];
@@ -219,8 +221,35 @@ export function maskedSource(text: string, kind: "js" | "css"): string {
 	// A literal from start to end: its delimiters kept, what it holds blanked.
 	const maskLiteral = (start: number, end: number, closing: boolean) => {
 		const inner = end - (closing ? 1 : 0);
-		const fill = text[start] === "`" && text.slice(start, end).includes("${") ? "$" : " ";
-		replace(start, end, text[start] + blank(start + 1, inner, fill) + text.slice(inner, end));
+		if (text[start] === "`" && text.slice(start, end).includes("${")) {
+			replace(start, end, maskedTemplate(start + 1, inner) + text.slice(inner, end));
+			return;
+		}
+		replace(start, end, text[start] + blank(start + 1, inner) + text.slice(inner, end));
+	};
+	// A template literal that holds a ${}: its text filled with "$", so it never
+	// reads as a fixed path, and each ${}'s code masked as code is, so a call in
+	// one (`${fetch("x")}`) is found.
+	const maskedTemplate = (from: number, to: number): string => {
+		let result = "`";
+		let j = from;
+		while (j < to) {
+			if (text[j] === "\\") {
+				result += blank(j, Math.min(j + 2, to), "$");
+				j += 2;
+				continue;
+			}
+			if (text[j] === "$" && text[j + 1] === "{") {
+				const end = Math.min(endOfCode(j + 2), to);
+				const closed = text[end - 1] === "}";
+				result += "${" + maskedSource(text.slice(j + 2, closed ? end - 1 : end), "js") + (closed ? "}" : "");
+				j = end;
+				continue;
+			}
+			result += text[j] === "\n" ? "\n" : "$";
+			j += 1;
+		}
+		return result;
 	};
 	while (i < n) {
 		const char = text[i];
@@ -237,7 +266,9 @@ export function maskedSource(text: string, kind: "js" | "css"): string {
 		}
 		if (char === '"' || char === "'" || (kind === "js" && char === "`")) {
 			const end = endOfQuoted(i);
-			if (kind === "js") maskLiteral(i, end, end > i + 1 && text[end - 1] === char);
+			const closing = end > i + 1 && text[end - 1] === char;
+			// A stylesheet's string loads a file only as url("x")'s or @import "x"'s; any other (content: "url(x)") is text.
+			if (kind === "js" || !/(?:url\(\s*|@import\s*)$/i.test(text.slice(Math.max(0, i - 40), i))) maskLiteral(i, end, closing);
 			else i = end;
 			last = char;
 			continue;
@@ -553,6 +584,25 @@ function underRoot(root: string, target: string): string {
 	return root === "." ? target : target.slice(root.length + 1);
 }
 
+/**
+ * The highest folder a relative reference's path passes through, resolved
+ * from the file at from: "../site/a.png" from site/index.html climbs to the
+ * artifacts' root (".") before coming back down to site/a.png. The link's
+ * root must hold it, or the browser stops climbing at the root and asks for
+ * another path than the one the file is served at.
+ */
+function climbedFolder(reference: string, from: string): string {
+	const folders = path.posix.dirname(from) === "." ? [] : path.posix.dirname(from).split("/");
+	let depth = folders.length;
+	let lowest = depth;
+	const segments = reference.trim().split(/[?#]/)[0].split("/");
+	for (const segment of segments.slice(0, -1)) {
+		if (segment === "..") lowest = Math.min(lowest, (depth = Math.max(0, depth - 1)));
+		else if (segment !== "." && segment !== "") depth += 1;
+	}
+	return lowest === 0 ? "." : folders.slice(0, lowest).join("/");
+}
+
 /** The control plane's rule for an included file's path (ValidArtifactShareFilePath). */
 function validServedPath(served: string): boolean {
 	if (served === "" || served === "raw" || Buffer.byteLength(served) > 1024) return false;
@@ -774,6 +824,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	const external: PageExternalReference[] = [];
 	const externalSeen = new Set<string>();
 	const importMap = pageImportMap(html);
+	// The highest folder each served path is reached through (climbedFolder).
+	const climbs = new Map<string, string>();
 
 	// What the files scanned name, each lookup in order; those it adds to found.
 	const take = (scanned: ScannedFile): Lookup[] => {
@@ -807,6 +859,12 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			// A file the page names by another file's path says which file, so the person can find it.
 			const reference = named;
 			const key = "path" in result ? `${svgUse ? "use" : "path"}:${result.path}` : `ref:${reference}`;
+			// Every way a file is written counts: the link's root must hold the highest folder any climbs to.
+			if ("path" in result) {
+				const climbed = climbedFolder(url, from);
+				const before = climbs.get(result.path);
+				climbs.set(result.path, before === undefined ? climbed : sharedFolder(before, climbed));
+			}
 			if (seen.has(key)) continue;
 			seen.add(key);
 			if ("skip" in result) {
@@ -851,7 +909,21 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	};
 
 	let scanning: ScannedFile[] = [{ served: pageRelativePath, documentServed: pageRelativePath, kind: "html", references: pageFileReferences(html) }];
-	const scannedPaths = new Set<string>([pageRelativePath]);
+	// Each served path is scanned once: one file served at two paths (two
+	// symlinks to it) names files from each, as the browser resolves them.
+	const scannedServed = new Set<string>([pageRelativePath]);
+	// What each file names, by its path in the session's artifacts and how it
+	// is read, so it is read once however many paths serve it.
+	const readFiles = new Map<string, { references: PageReference[]; fingerprint?: string } | null>();
+	// Reads running, and a wake-up for those waiting on the room they hold.
+	let reading = 0;
+	let wake: () => void = () => undefined;
+	let released = new Promise<void>((resolve) => { wake = resolve; });
+	const release = () => {
+		const waiting = wake;
+		released = new Promise<void>((resolve) => { wake = resolve; });
+		waiting();
+	};
 	while (scanning.length > 0) {
 		const lookups = scanning.flatMap(take);
 		// Past what a page has without asking: whether it may have more is asked once.
@@ -871,7 +943,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 						outsideAllowed = await asking;
 					}
 					resolved.set(relative, file);
-					if (allowed(relative, file)) includable += 1;
+					// A path the link cannot serve from the page's folder (_ao/, ~) is dropped later: it takes no place.
+					if (allowed(relative, file) && (!inFolder(relative) || validServedPath(underRoot(folder, relative)))) includable += 1;
 				} catch (error) {
 					const reason = error instanceof CloudShareError ? FILE_ERRORS[error.code] : undefined;
 					if (!reason) throw error;
@@ -881,49 +954,61 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 			() => includable < limits.files && lookedUp < limits.lookups,
 		);
 		if (!read) break;
-		// What the stylesheets, scripts and pages just found use is looked for next, each read once.
-		const toRead: Array<{ lookup: Lookup; file: T; kind: "html" | "css" | "js" }> = [];
+		// What the stylesheets, scripts and pages just found use is looked for next.
+		const toRead: Array<{ lookup: Lookup; file: T; kind: "html" | "css" | "js"; key: string }> = [];
 		for (const lookup of lookups) {
 			const kind = scannedKind(lookup.served);
 			const file = resolved.get(lookup.relative);
-			if (!kind || file === undefined || typeof file === "string" || !allowed(lookup.relative, file) || scannedPaths.has(file.relativePath)) continue;
-			scannedPaths.add(file.relativePath);
-			toRead.push({ lookup, file, kind });
+			if (!kind || file === undefined || typeof file === "string" || !allowed(lookup.relative, file) || scannedServed.has(lookup.served)) continue;
+			scannedServed.add(lookup.served);
+			toRead.push({ lookup, file, kind, key: `${kind}:${file.relativePath}` });
 		}
-		const texts = new Array<string | null>(toRead.length).fill(null);
-		await eachAtOnce(toRead.map((entry, index) => ({ entry, index })), async ({ entry, index }) => {
-			// Room is set aside before reading, so reads at once never pass the budget together.
+		// Each file read once, for every path that serves it.
+		const reads = [...new Map(toRead.filter((entry) => !readFiles.has(entry.key)).map((entry) => [entry.key, entry])).values()];
+		await eachAtOnce(reads, async (entry) => {
+			readFiles.set(entry.key, null);
+			// Too large to read: read would refuse it, so it holds no room meanwhile.
+			if ((entry.file.size ?? 0) > MAX_SCANNED_PAGE) return;
+			// Room is set aside before reading, so reads at once never pass the budget
+			// together; room held by reads still running may come back, so they are waited for.
 			const want = Math.min(entry.file.size ?? MAX_SCANNED_PAGE, MAX_SCANNED_PAGE);
+			while (scannedBytes + want > MAX_SCANNED_PAGE_FILES_BYTES && reading > 0) await released;
 			if (scannedBytes + want > MAX_SCANNED_PAGE_FILES_BYTES) return;
 			scannedBytes += want;
+			reading += 1;
 			let used = 0;
 			try {
 				const got = await read(entry.file, want);
 				if (got === null) return;
 				used = Math.min(Buffer.byteLength(got.text), want);
-				texts[index] = got.text;
-				if (got.fingerprint !== undefined) scannedFingerprints.set(entry.lookup.relative, got.fingerprint);
+				readFiles.set(entry.key, { references: referencesOf(entry.kind, got.text), ...(got.fingerprint === undefined ? {} : { fingerprint: got.fingerprint }) });
 			} catch (error) {
 				// One gone or refused since it was looked up is still listed as it resolved; only what it uses is not found.
 				if (!(error instanceof CloudShareError && error.code in FILE_ERRORS)) throw error;
 			} finally {
 				scannedBytes -= want - used;
+				reading -= 1;
+				release();
 			}
 		});
-		scanning = toRead.flatMap((entry, index) => {
-			const text = texts[index];
-			if (text === null) return [];
+		scanning = toRead.flatMap((entry) => {
+			const got = readFiles.get(entry.key);
+			if (!got) return [];
+			if (got.fingerprint !== undefined) scannedFingerprints.set(entry.lookup.relative, got.fingerprint);
 			const served = entry.lookup.served;
-			const references = referencesOf(entry.kind, text);
+			const references = got.references;
 			// A script's fetch() paths resolve from the page that loads it; a page's from itself.
 			const documentServed = entry.kind === "html" ? served : entry.lookup.documentServed;
 			if (entry.kind === "js") scripts.set(served, { references, documents: new Set([documentServed]) });
 			return [{ served, documentServed, kind: entry.kind, references }];
 		});
-		// A script read for one page runs in every page that loads it, so its fetch() paths are taken again from each.
+		// A script read for one page runs in every page that loads it, so its
+		// fetch() paths are taken again from each, and its imports, whose own
+		// fetch() paths resolve from that page too. Each script is taken once
+		// per page, so an import cycle ends.
 		for (const use of scriptUses) {
 			const script = scripts.get(use.served);
-			if (!script || script.documents.has(use.documentServed) || !script.references.some((reference) => reference.fromDocument)) continue;
+			if (!script || script.documents.has(use.documentServed)) continue;
 			script.documents.add(use.documentServed);
 			scanning.push({ served: use.served, documentServed: use.documentServed, kind: "js", references: script.references });
 		}
@@ -933,10 +1018,20 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 	// The link's root: the deepest folder holding the page and every file it
 	// includes, so as few folder names as can be show in its URLs.
 	let root = folder;
+	const climbsAbove = (served: string) => {
+		const climbed = climbs.get(served);
+		return climbed !== undefined && sharedFolder(folder, climbed) !== folder;
+	};
+	// A file written by a path that climbs above the page's folder needs the page served at its own path too.
+	if (outsideAllowed === undefined && typeof options.outside === "function" && found.some((entry) => !("skip" in entry) && climbsAbove(entry.served))) {
+		outsideAllowed = await (asking ??= options.outside());
+	}
 	for (const entry of found) {
 		if ("skip" in entry) continue;
 		const file = resolved.get(entry.relative);
-		if (file !== undefined && typeof file !== "string" && allowed(entry.relative, file)) root = sharedFolder(root, path.posix.dirname(entry.relative));
+		if (file === undefined || typeof file === "string" || !allowed(entry.relative, file)) continue;
+		root = sharedFolder(root, path.posix.dirname(entry.relative));
+		if (outsideAllowed === true) root = sharedFolder(root, climbs.get(entry.served) ?? root);
 	}
 	let entryPath = root === folder ? undefined : underRoot(root, pageRelativePath);
 	// A page the link could not serve at its own path stays at the root, with its own folder's files.
@@ -967,7 +1062,8 @@ export async function findPageFiles<T extends { relativePath: string; size?: num
 		}
 		// Beside the page's folder, or a symlink in it that leads out: only a
 		// control plane that serves the page at its own path takes it.
-		if (!allowed(relative, file)) {
+		// Or written by a path that climbs above the page's folder, which the link serves only from a wider root.
+		if (!allowed(relative, file) || (outsideAllowed !== true && climbsAbove(served))) {
 			skipped.push({ reference, reason: "cloud_outdated" });
 			continue;
 		}

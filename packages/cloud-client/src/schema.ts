@@ -7150,13 +7150,13 @@ export interface components {
             }[];
             /** @description In place of files: the link serves exactly the files attached to this upload (attachArtifactShareFiles, keepArtifactShareFiles), any number of them, none when none were. Sent with files, 400 invalid_request. */
             stagedFiles?: boolean;
-            /** @description With files or stagedFiles, where the link serves its HTML page under its root, when not at the root: a path as an included file's is, at most 1,024 bytes of UTF-8, naming an HTML page, at which no included file is served. A page that uses files from beside its own folder is served at its path under the folder they share, so its relative references resolve to them; contentUrl stays the root, which redirects there (under /~vt/<token>/ for a private link). It is replaced with files: files without it serve the page at the root again. Refused with 400 artifact_share_entry_invalid otherwise. */
+            /** @description With files or stagedFiles, where the link serves its HTML page under its root, when not at the root: a path as an included file's is, at most 1,024 bytes of UTF-8, naming an HTML page, at which no included file is served. A page that uses files from beside its own folder is served at its path under the folder they share, so its relative references resolve to them; contentUrl stays the root, which redirects there (under /~vt/<token>/ for a private link). It is replaced with the link's files: files or stagedFiles without it serve the page at the root again. Refused with 400 artifact_share_entry_invalid otherwise. */
             entryPath?: string;
         };
         ArtifactShareFileUploadInput: {
             /** @description The page's upload, from createArtifactShareUpload. */
             uploadToken: string;
-            /** @description Where the link serves the file: slash-separated, relative to the page, as a browser asks for it once it resolves the page's relative URL (images/a.png, not ./images/a.png). A copy of a library the page loads from a CDN is served at ~lib/<host>/<the URL's path> and names sourceUrl; no other file may be under ~lib/. */
+            /** @description Where the link serves the file: slash-separated, relative to the link's root, as a browser asks for it once it resolves the page's relative URL (images/a.png, not ./images/a.png). The root is the page's own folder unless the page is served at entryPath: a page at entryPath site/index.html that loads img/a.png has it at site/img/a.png. A copy of a library the page loads from a CDN names sourceUrl and is served under ~lib/<host>/: at the URL's path, with ~<hash><extension> added to the file name when the URL has a query or its path lacks a fitting extension, or at ~lib/<host>/~<hash><extension> when the path cannot be served as it is. No other file may be under ~lib/. */
             path: string;
             /** Format: int64 */
             size: number;
@@ -7194,9 +7194,9 @@ export interface components {
             emails?: string[];
             /** @description The files the HTML page at path uses, to serve beside it. An empty list leaves the link no files; absent, an active link keeps the files it has. A page with more files stages them with stageSessionArtifactShareFiles and sends stageToken instead. */
             files?: components["schemas"]["SessionArtifactShareFile"][];
-            /** @description In place of files: the link serves exactly the files staged under this token (stageSessionArtifactShareFiles), any number of them, and is the link the token was staged for. Sent with files, 400 invalid_request; a token not this caller's, page's or unexpired, 400 artifact_share_upload_invalid. */
+            /** @description In place of files: the link serves exactly the files staged under this token (stageSessionArtifactShareFiles), any number of them, and is the link the token was staged for. Sent with files, 400 invalid_request; a token that is another caller's or page's, or has expired, 400 artifact_share_upload_invalid. */
             stageToken?: string;
-            /** @description With files or stageToken, where the link serves its HTML page under its root, as ArtifactShareFinalizeInput.entryPath is, at most 1,024 bytes of UTF-8. Refused with 400 artifact_share_entry_invalid otherwise. */
+            /** @description With files or stageToken, where the link serves its HTML page under its root, as ArtifactShareFinalizeInput.entryPath is, at most 1,024 bytes of UTF-8; files or stageToken without it serve the page at the root again. Refused with 400 artifact_share_entry_invalid otherwise. */
             entryPath?: string;
         };
         SessionArtifactShareFilesInput: {
@@ -7221,7 +7221,18 @@ export interface components {
              * @description When the staged files can no longer be shared.
              */
             expiresAt: string;
-            pageFiles: components["schemas"]["SessionArtifactSharePageFiles"];
+            pageFiles: components["schemas"]["SessionArtifactShareStagedPageFiles"];
+        };
+        /** @description What staging this batch did with the files it listed. It covers this batch only, not the files staged by earlier batches under the same token, and publishes nothing: the link's files change only when shareSessionArtifact sends the token. A caller adds the batches up. */
+        SessionArtifactShareStagedPageFiles: {
+            /** @description How many of this batch's files were staged. */
+            included: number;
+            /** @description The paths of this batch's videos left out because the control plane does not serve them. */
+            refusedVideos: string[];
+            /** @description The paths of this batch's videos left out for being over the control plane's size limit. */
+            tooLargeVideos: string[];
+            /** @description The paths of this batch's files left out because the session no longer holds them, or holds another version than the sha256 listed. */
+            missing: string[];
         };
         SessionArtifactShareFile: {
             /** @description Where the link serves the file, relative to its root, as the page's relative reference resolves: no empty, "." or ".." segment, and not raw, _ao/ or a first segment starting with ~. */
