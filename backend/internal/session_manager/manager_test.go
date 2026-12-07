@@ -13083,6 +13083,50 @@ func TestSend_ConfirmAcceptsRetainedSubmissionEvidence(t *testing.T) {
 	}
 }
 
+func TestSend_ActiveBeforeTheWriteIsNotSeenActive(t *testing.T) {
+	// A session already in a turn reads active as soon as the message is
+	// written. That is the earlier turn, not this message being taken up, so
+	// only this delivery's own prompt marker may report it as seen active.
+	for _, tc := range []struct {
+		name       string
+		recordsHit bool
+		want       ports.MessageDeliveryState
+	}{
+		{"no delivery evidence", false, ports.MessageDeliveryAccepted},
+		{"this prompt was recorded", true, ports.MessageDeliverySeenActive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newFakeStore()
+			base := time.Now().Add(-time.Hour)
+			st.sessions["s1"] = pastStartupGate(domain.SessionRecord{ID: "s1", Harness: "claude-code",
+				Activity: domain.Activity{State: domain.ActivityActive},
+				Metadata: domain.SessionMetadata{LatestUserPromptAt: base}})
+			msg := &fakeMessenger{onSend: func(id domain.SessionID, message string) {
+				if message == "" || !tc.recordsHit {
+					return
+				}
+				// The prompt-submit hook records this prompt after the delivery
+				// instant; the record's newer UpdatedAt keeps it from being
+				// overwritten by the delivery's own earlier fact.
+				rec := st.sessions[id]
+				rec.Metadata.LatestUserPromptAt = time.Now().Add(time.Hour)
+				rec.UpdatedAt = rec.Metadata.LatestUserPromptAt
+				st.sessions[id] = rec
+			}}
+			m := newSendTestManager(t, signalingAgent{}, msg, st)
+
+			state, err := m.SendWithDeliveryState(context.Background(), "s1", "also update the changelog", nil,
+				ports.MessageDeliveryOptions{AuthoredByUser: true})
+			if err != nil {
+				t.Fatalf("Send: %v", err)
+			}
+			if state != tc.want {
+				t.Fatalf("delivery state = %q, want %q", state, tc.want)
+			}
+		})
+	}
+}
+
 func TestSend_CoordinationDeliveryIgnoresPromptEvidence(t *testing.T) {
 	// A coordination (ao send) delivery deliberately leaves LatestUserPromptAt
 	// unchanged, so that marker is the wrong evidence for it: an advance during

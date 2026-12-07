@@ -6510,7 +6510,10 @@ func (m *Manager) sendWithConfirmationStop(
 		}
 		message = domain.WrapSessionDelivery(deliveryID, message)
 	}
-	message, err := m.prepareOutboundMessage(ctx, id, message)
+	// A session already in a turn reads active at once after the write, which
+	// says nothing about this message. Only this delivery's own evidence can
+	// then show that it was taken up.
+	message, activeBeforeWrite, err := m.prepareOutboundMessage(ctx, id, message)
 	if err != nil {
 		return "", err
 	}
@@ -6623,25 +6626,35 @@ func (m *Manager) sendWithConfirmationStop(
 		if err != nil {
 			return "", errors.Errorf("send %s: %w", id, err)
 		}
-		if confirmed {
+		if confirmed && (!activeBeforeWrite || m.deliveryEvidenceRecorded(ctx, id, evidence)) {
 			return ports.MessageDeliverySeenActive, nil
 		}
 	}
 	return ports.MessageDeliveryAccepted, nil
 }
 
-func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionID, message string) (string, error) {
+// deliveryEvidenceRecorded reports whether the session now carries this
+// delivery's own durable acceptance marker. A failed read proves nothing.
+func (m *Manager) deliveryEvidenceRecorded(ctx context.Context, id domain.SessionID, evidence deliveryEvidence) bool {
+	rec, ok, err := m.store.GetSession(ctx, id)
+	return err == nil && ok && evidence.accepted(rec)
+}
+
+// prepareOutboundMessage also reports whether the session was already in a
+// turn before the write; an unknown session counts as active.
+func (m *Manager) prepareOutboundMessage(ctx context.Context, id domain.SessionID, message string) (string, bool, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return "", errors.Errorf("send %s: session: %w", id, err)
+		return "", true, errors.Errorf("send %s: session: %w", id, err)
 	}
 	if !ok {
-		return message, nil
+		return message, true, nil
 	}
+	active := rec.Activity.State == domain.ActivityActive
 	if rec.Harness != domain.HarnessCopilot || rec.Kind != domain.KindOrchestrator {
-		return message, nil
+		return message, active, nil
 	}
-	return copilotOrchestratorMessage(rec.ProjectID, message), nil
+	return copilotOrchestratorMessage(rec.ProjectID, message), active, nil
 }
 
 func copilotOrchestratorMessage(projectID domain.ProjectID, message string) string {
