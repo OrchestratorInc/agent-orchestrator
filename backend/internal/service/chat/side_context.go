@@ -113,7 +113,12 @@ const sideBrowserNote = "`ao browser` and `ao preview` are not available in this
 
 func sideIdentityPrompt(inherited string) string {
 	if strings.Contains(inherited, sideConversationBoundary) {
-		// Sides saved before the note existed gain it once, never twice.
+		// Sides saved before the note existed gain it once, never twice, when
+		// their provider thread is resumed with these instructions. A Codex side
+		// whose app-server survived a daemon restart is rejoined without them
+		// and keeps its earlier instructions, as before the note, until its next
+		// full resume; its ao browser calls still fail, since the capability is
+		// stripped.
 		if strings.Contains(inherited, sideBrowserNote) {
 			return inherited
 		}
