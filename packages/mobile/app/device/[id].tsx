@@ -8,7 +8,7 @@ import { ActivityIndicator, Alert, Image, Platform, Pressable, StatusBar, StyleS
 import { ApiError, closeSessionDevice, getDeviceStatus, getSessionDevices, openSessionDevice, pressSessionDeviceButton, withOpenedLease, type DeviceStatus, type DeviceSummary, type SessionDeviceLease, type SessionDevices } from "../../lib/api";
 import { authHeaders } from "../../lib/config";
 import { userFacingError } from "../../lib/connectionError";
-import { clampPoint, missingPlatforms, phoneProblem, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
+import { clampPoint, missingPlatforms, phoneConnecting, phoneProblem, deviceAvccURL, deviceInputURL, deviceMjpegURL, deviceSocketHeaders, deviceVideoURL, emptyFrameLayers, fetchDeviceFrame, frameLoaded, withFrame, encodeButton, encodeTouch, openDeviceInput, type DeviceButton, type TouchPhase } from "../../lib/deviceInput";
 import { DeviceTouchRipple, type RipplePoint } from "../../lib/DeviceTouchRipple";
 import { DeviceStreamView } from "../../modules/device-stream";
 import { useDeviceQuality } from "../../lib/deviceQuality";
@@ -415,7 +415,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	// Put to sleep for going unused: started again as soon as it is on screen,
 	// but not while it is being given back (a start then would lease it again).
 	useWakeOnShow(asleep, shown, starting || releasing, start);
-	const subtitle = [device.version, off ? (phoneProblem(device)?.short ?? (asleep ? "Asleep" : "Off")) : null].filter(Boolean).join(" · ");
+	const subtitle = [device.version, off ? (phoneProblem(device)?.short ?? (phoneConnecting(device) ? "Connecting" : asleep ? "Asleep" : "Off")) : null].filter(Boolean).join(" · ");
 	// A failed release or button press, or a lease that does not load, is said
 	// below the device. Starting, connecting and retrying show inside the frame,
 	// and a start that failed sits behind an info mark: no line of text.
@@ -426,7 +426,7 @@ function DeviceLive({ config, foreground, lease, leaseError, leases, onOpened, o
 	// (it starts on its own once there is). Start appears only for a failure that
 	// will not clear by itself.
 	const waitingForRoom = startProblem?.waitForRoom === true;
-	const loading = lease.starting === true || (!off && screenEmpty);
+	const loading = lease.starting === true || phoneConnecting(device) || (!off && screenEmpty);
 	const waiting = off && !loading && (starting || waitingForRoom);
 	const resting = off && !loading && !waiting;
 	// A connected phone that cannot be used is never started from here: it says

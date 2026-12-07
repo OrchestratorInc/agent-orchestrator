@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "./config";
-import { clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameLoaded, withFrame, phoneProblem } from "./deviceInput";
+import { clampPoint, deviceAvccURL, deviceInputURL, deviceScreenshotRequest, missingPlatforms, deviceMjpegURL, deviceVideoURL, emptyFrameLayers, encodeButton, encodeTouch, frameLoaded, withFrame, phoneConnecting, phoneProblem } from "./deviceInput";
 
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() },
@@ -117,7 +117,11 @@ describe("phoneProblem", () => {
 		expect(phoneProblem({ booted: false, physical: true, problem: "disconnected" })?.short).toBe("Not connected");
 	});
 
-	it("takes a held phone that is off without a reason as unplugged", () => {
-		expect(phoneProblem({ booted: false, physical: true })?.short).toBe("Not connected");
+	it("takes a held phone the daemon has no word on yet as connecting, not unplugged", () => {
+		expect(phoneProblem({ booted: false, physical: true })).toBeUndefined();
+		expect(phoneConnecting({ booted: false, physical: true })).toBe(true);
+		expect(phoneConnecting({ booted: false, physical: true, problem: "disconnected" })).toBe(false);
+		expect(phoneConnecting({ booted: true, physical: true })).toBe(false);
+		expect(phoneConnecting({ booted: false })).toBe(false);
 	});
 });

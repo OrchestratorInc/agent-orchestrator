@@ -148,9 +148,18 @@ export function frameLoaded(layers: FrameLayers, layer: 0 | 1): FrameLayers {
  * short form for a list row and the full one for its screen. A held phone that
  * is off without a reason is no longer connected.
  */
+/**
+ * A held phone the daemon has no word on yet (it just started and has not
+ * listed devices): it is being connected to. The daemon says a phone is
+ * unplugged once it knows.
+ */
+export function phoneConnecting(device: { physical?: boolean; booted: boolean; problem?: string }): boolean {
+	return device.physical === true && !device.booted && !device.problem;
+}
+
 export function phoneProblem(device: { physical?: boolean; booted: boolean; problem?: "unauthorized" | "offline" | "disconnected" }): { short: string; full: string } | undefined {
 	if (!device.physical) return undefined;
-	switch (device.problem ?? (device.booted ? undefined : "disconnected")) {
+	switch (device.problem) {
 		case "unauthorized":
 			return { short: "Allow USB debugging", full: "Allow USB debugging on the phone" };
 		case "offline":
