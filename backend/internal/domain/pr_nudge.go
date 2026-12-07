@@ -12,14 +12,16 @@ import (
 // PR, persisted as JSON in the PR row's last_nudge_signature. Seen holds the
 // signature each nudge key was last sent for, Attempts how often, SentAt when
 // it last was and SentHead the PR head it was sent on. FollowUps counts the
-// "still outstanding" reminders about an item the agent left. Lifecycle writes
-// it; the board reads when a conflict was raised and whether follow-ups ran out.
+// "still outstanding" reminders about an item the agent left, and Resumes the
+// times AO started the stopped agent for it. Lifecycle writes it; the board
+// reads when a conflict was raised and whether follow-ups ran out.
 type NudgeLog struct {
 	Seen      map[string]string    `json:"seen,omitempty"`
 	Attempts  map[string]int       `json:"attempts,omitempty"`
 	SentAt    map[string]time.Time `json:"sentAt,omitempty"`
 	SentHead  map[string]string    `json:"sentHead,omitempty"`
 	FollowUps map[string]FollowUp  `json:"followUps,omitempty"`
+	Resumes   map[string]FollowUp  `json:"resumes,omitempty"`
 }
 
 // FollowUp is how often an item was raised again on Head, and when last.

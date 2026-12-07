@@ -37,6 +37,9 @@ type reactionState struct {
 	// followUps counts the "still outstanding" reminders per key and head
 	// (see SweepPRFollowUps).
 	followUps map[string]domain.FollowUp
+	// resumes counts the sweep's starts of a stopped agent per key and head,
+	// persisted so a restart does not hand the work a fresh budget.
+	resumes map[string]domain.FollowUp
 	// unpersisted marks PR URLs whose last nudge-record write failed; the PR
 	// follow-up sweep writes them again (see retryUnpersistedNudges).
 	unpersisted map[string]bool
@@ -63,7 +66,7 @@ type reactionState struct {
 }
 
 func newReactionState() reactionState {
-	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, sentAt: map[string]time.Time{}, sentHead: map[string]string{}, followUps: map[string]domain.FollowUp{}, unpersisted: map[string]bool{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
+	return reactionState{seen: map[string]string{}, attempts: map[string]int{}, sentAt: map[string]time.Time{}, sentHead: map[string]string{}, followUps: map[string]domain.FollowUp{}, resumes: map[string]domain.FollowUp{}, unpersisted: map[string]bool{}, loaded: map[string]bool{}, pendingRearm: map[string]bool{}, sending: map[string]*sync.Mutex{}, resolvedThreads: map[string]map[string]bool{}}
 }
 
 // lockKey takes key's send lock and returns its unlock.
@@ -540,10 +543,6 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 		return nil
 	}
 	key := mergeConflictKey(prURL)
-	// The PR follow-up sweep's resume budget for the conflict goes with it:
-	// one that comes back gets a fresh one. Other work on the PR, failing CI
-	// included, keeps its budget.
-	m.followUpResumes.forget(func(k string) bool { return k == key })
 	defer m.react.lockKey(key)()
 	m.react.mu.Lock()
 	defer m.react.mu.Unlock()
@@ -557,9 +556,12 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 	_, seen := m.react.seen[key]
 	_, attempted := m.react.attempts[key]
 	// The follow-up sweep may have given up on a conflict it never got to
-	// raise (the agent would not stay up); that record goes with it too.
+	// raise (the agent would not stay up); that record goes with it too, and
+	// so does its resume budget: a conflict that comes back gets a fresh one.
+	// Other work on the PR, failing CI included, keeps its budget.
 	_, followedUp := m.react.followUps[key]
-	if !seen && !attempted && !followedUp && !m.react.pendingRearm[prURL] {
+	_, resumed := m.react.resumes[key]
+	if !seen && !attempted && !followedUp && !resumed && !m.react.pendingRearm[prURL] {
 		// Nothing is armed and no earlier re-arm is still owed a durable write,
 		// so skip the store write: a steadily mergeable PR must not re-persist
 		// an unchanged payload on every poll.
@@ -570,6 +572,7 @@ func (m *Manager) rearmMergeConflict(ctx context.Context, prURL string) error {
 	delete(m.react.sentAt, key)
 	delete(m.react.sentHead, key)
 	delete(m.react.followUps, key)
+	delete(m.react.resumes, key)
 	if err := m.persistPRSignaturesLocked(ctx, prURL); err != nil {
 		// The in-memory delete deliberately stands: a conflict returning later
 		// in this process must still nudge. But disk still holds the stale
@@ -1294,6 +1297,11 @@ func (m *Manager) loadPRSignaturesLocked(ctx context.Context, prURL string) erro
 			m.react.followUps[k] = v
 		}
 	}
+	for k, v := range p.Resumes {
+		if _, ok := m.react.resumes[k]; !ok {
+			m.react.resumes[k] = v
+		}
+	}
 	return nil
 }
 
@@ -1323,7 +1331,7 @@ func (m *Manager) prHead(ctx context.Context, prURL string) string {
 // hold m.react.mu. A failed persist surfaces upward so the in-memory mutation
 // (which the messenger already acted on) is not silently divergent from disk.
 func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) error {
-	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, SentAt: map[string]time.Time{}, SentHead: map[string]string{}, FollowUps: map[string]domain.FollowUp{}}
+	payload := reactionPayload{Seen: map[string]string{}, Attempts: map[string]int{}, SentAt: map[string]time.Time{}, SentHead: map[string]string{}, FollowUps: map[string]domain.FollowUp{}, Resumes: map[string]domain.FollowUp{}}
 	for k, v := range m.react.seen {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.Seen[k] = v
@@ -1347,6 +1355,11 @@ func (m *Manager) persistPRSignaturesLocked(ctx context.Context, prURL string) e
 	for k, v := range m.react.followUps {
 		if reactionKeyTargetsPR(k, prURL) {
 			payload.FollowUps[k] = v
+		}
+	}
+	for k, v := range m.react.resumes {
+		if reactionKeyTargetsPR(k, prURL) {
+			payload.Resumes[k] = v
 		}
 	}
 	raw, err := json.Marshal(payload)

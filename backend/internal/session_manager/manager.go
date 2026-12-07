@@ -4630,6 +4630,9 @@ func (m *Manager) resumeAgentRecordWithReservedGeneration(
 	return m.relaunchSessionWithPolicyAndGeneration(ctx, operation, rec, project, ws, &handle, forceFresh, requireNativeHistory, reservedGeneration, domain.SessionInterfaceTransitionHistoryStrict, nil)
 }
 
+// relaunchSession relaunches with the default policy. An automatic resume that
+// recovers the session's status ends up here, and keeps its rule: only from
+// the agent's own conversation.
 func (m *Manager) relaunchSession(ctx context.Context, operation string, rec domain.SessionRecord, project domain.ProjectRecord, ws ports.WorkspaceInfo, restartHandle *ports.RuntimeHandle) (RestoreResult, error) {
 	return m.relaunchSessionWithPolicy(
 		ctx,
@@ -4639,7 +4642,7 @@ func (m *Manager) relaunchSession(ctx context.Context, operation string, rec dom
 		ws,
 		restartHandle,
 		false,
-		false,
+		ctx.Value(automaticResumeKey{}) != nil,
 		domain.SessionInterfaceTransitionHistoryStrict,
 	)
 }

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -36,68 +35,64 @@ type allSessionsLister interface {
 	ListAllSessions(ctx context.Context) ([]domain.SessionRecord, error)
 }
 
-// followUpResumes counts the sweep's resumes per session, item and head.
-type followUpResumes struct {
-	mu    sync.Mutex
-	tries map[resumeTry]int
-}
-
-type resumeTry struct {
-	id        domain.SessionID
-	key, head string
-}
-
 // followUpWork is one item of open work on a PR's head.
 type followUpWork struct{ prURL, key, head string }
 
-// take counts a resume against the budget of each item, and returns the items
-// it counted and those whose budget had already run out.
-func (c *followUpResumes) take(id domain.SessionID, work []followUpWork) (charged, spent []followUpWork) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.tries == nil {
-		c.tries = map[resumeTry]int{}
-	}
+// takeResumes counts a start of the stopped agent against the budget of each
+// item on its head, and returns the items it counted and those whose budget
+// had already run out. The count is written before the start, so a restart
+// while the agent starts does not hand the work a fresh budget.
+func (m *Manager) takeResumes(ctx context.Context, work []followUpWork) (charged, spent []followUpWork, err error) {
+	now := m.clock().UTC()
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	prURLs := map[string]bool{}
 	for _, w := range work {
-		try := resumeTry{id: id, key: w.key, head: w.head}
-		if c.tries[try] >= followUpResumeAttempts {
+		resumes := m.react.resumes[w.key]
+		if resumes.Head != w.head {
+			resumes = domain.FollowUp{Head: w.head}
+		}
+		if resumes.Count >= followUpResumeAttempts {
 			spent = append(spent, w)
 			continue
 		}
-		c.tries[try]++
+		resumes.Count++
+		resumes.At = now
+		m.react.resumes[w.key] = resumes
 		charged = append(charged, w)
+		prURLs[w.prURL] = true
 	}
-	return charged, spent
+	var errs []error
+	for prURL := range prURLs {
+		errs = append(errs, m.persistPRSignaturesLocked(ctx, prURL))
+	}
+	return charged, spent, errors.Join(errs...)
 }
 
-// refund gives back a resume take counted for work that was not started.
-func (c *followUpResumes) refund(id domain.SessionID, charged []followUpWork) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// refundResumes gives back what takeResumes counted for a start that did not
+// happen.
+func (m *Manager) refundResumes(ctx context.Context, charged []followUpWork) error {
+	m.react.mu.Lock()
+	defer m.react.mu.Unlock()
+	prURLs := map[string]bool{}
 	for _, w := range charged {
-		try := resumeTry{id: id, key: w.key, head: w.head}
-		if c.tries[try] > 0 {
-			c.tries[try]--
+		if resumes := m.react.resumes[w.key]; resumes.Head == w.head && resumes.Count > 0 {
+			resumes.Count--
+			m.react.resumes[w.key] = resumes
+			prURLs[w.prURL] = true
 		}
 	}
+	var errs []error
+	for prURL := range prURLs {
+		errs = append(errs, m.persistPRSignaturesLocked(ctx, prURL))
+	}
+	return errors.Join(errs...)
 }
 
 // ErrResumeRefused marks a resume the session refused without starting
 // anything (another operation holds the session, a move is pending): the
 // sweep does not count it against the work's budget, and tries again later.
 var ErrResumeRefused = errors.New("lifecycle: resume refused, nothing started")
-
-// forget drops the resume counts of the items drop matches: their work
-// cleared, so work that comes back gets a fresh budget.
-func (c *followUpResumes) forget(drop func(key string) bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for try := range c.tries {
-		if drop(try.key) {
-			delete(c.tries, try)
-		}
-	}
-}
 
 // followUpItem is one piece of open work on a PR.
 type followUpItem struct {
@@ -180,14 +175,16 @@ func (m *Manager) FollowUpPlan(prURL string) (domain.FollowUpPlan, bool) {
 }
 
 func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed []domain.PullRequest, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
+	// A working agent, and one waiting on its person, is left alone, and so is
+	// a session whose move to AO Cloud is still pending (a person's to finish
+	// or roll back). Its PRs' finished work is still forgotten now, so a count
+	// that ran out does not outlive the work it was for.
+	leftAlone := false
 	switch rec.Activity.State {
 	case domain.ActivityActive, domain.ActivityWaitingInput, domain.ActivityBlocked:
-		return nil
-	}
-	// A move to AO Cloud that is still pending is a person's to finish or
-	// roll back: nothing here acts on the session.
-	if rec.Activity.State == domain.ActivityExited && rec.MoveStarted != "" {
-		return nil
+		leftAlone = true
+	case domain.ActivityExited:
+		leftAlone = rec.MoveStarted != ""
 	}
 	now := m.clock()
 	var conflicts []conflictToRaise
@@ -206,12 +203,17 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		if err != nil {
 			return err
 		}
-		if !found {
+		// The fresh row decides: a PR merged, closed or claimed by another
+		// session since the list was read is not this session's work.
+		if !found || pr.Merged || pr.Closed || pr.SessionID != "" && pr.SessionID != rec.ID {
 			continue
 		}
 		conflict, open, err := m.prOpenWork(ctx, rec, pr)
 		if err != nil {
 			return err
+		}
+		if leftAlone {
+			continue
 		}
 		plan := domain.FollowUpPlan{StartsAgent: rec.Activity.State == domain.ActivityExited}
 		dueNow := conflict != nil
@@ -240,7 +242,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 			plans[pr.URL] = plan
 		}
 	}
-	if len(conflicts) == 0 && len(due) == 0 {
+	if leftAlone || len(conflicts) == 0 && len(due) == 0 {
 		return nil
 	}
 	if rec.Activity.State == domain.ActivityExited {
@@ -263,16 +265,15 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		// any has one left; an item whose budget ran out means the agent does
 		// not stay up for it, so a person has to look: recorded as follow-ups
 		// that ran out, which puts the card in Needs attention.
-		charged, spent := m.followUpResumes.take(rec.ID, work)
-		var errs []error
+		charged, spent, err := m.takeResumes(ctx, work)
+		errs := []error{err}
 		if len(spent) > 0 {
 			errs = append(errs, m.exhaustFollowUps(ctx, spent))
 		}
 		if len(charged) > 0 {
 			err := resume(ctx, rec.ID)
 			if errors.Is(err, ErrResumeRefused) {
-				m.followUpResumes.refund(rec.ID, charged)
-				err = nil
+				err = m.refundResumes(ctx, charged)
 			}
 			errs = append(errs, err)
 		}
@@ -281,6 +282,9 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 	if rec.Activity.State != domain.ActivityIdle {
 		// Not reported since the agent started: look again next pass.
 		return nil
+	}
+	if held, err := m.chatQueueHeld(ctx, rec); err != nil || held {
+		return err
 	}
 	var errs []error
 	for _, c := range conflicts {
@@ -306,6 +310,31 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// chatQueueHolds is the store capability that reads a Chat conversation's
+// queue hold.
+type chatQueueHolds interface {
+	ConversationForSession(ctx context.Context, id domain.SessionID) (domain.ConversationRecord, error)
+	ConversationQueueHeld(ctx context.Context, conversationID string, now time.Time) (bool, error)
+}
+
+// chatQueueHeld reports a Chat session whose queue a usage limit holds. A
+// message sent then waits in the queue instead of reaching the agent, so the
+// sweep sends nothing, and counts nothing, until the hold lifts.
+func (m *Manager) chatQueueHeld(ctx context.Context, rec domain.SessionRecord) (bool, error) {
+	holds, ok := m.store.(chatQueueHolds)
+	if !ok || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeChat {
+		return false, nil
+	}
+	conversation, err := holds.ConversationForSession(ctx, rec.ID)
+	if errors.Is(err, domain.ErrNoConversation) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return holds.ConversationQueueHeld(ctx, conversation.ID, m.clock())
 }
 
 // movePlanOn records that this pass raised a PR's due work: its next follow-up
@@ -398,18 +427,20 @@ func (m *Manager) prOpenWork(ctx context.Context, rec domain.SessionRecord, pr d
 	return conflict, items, nil
 }
 
-// forgetFinishedFollowUps drops the follow-up counts of the PR's work that is
-// no longer open (a thread resolved or answered, CI passing, a conflict gone),
-// so the board's "AO stopped following this up" reads only work still left.
+// forgetFinishedFollowUps drops the follow-up and resume counts of the PR's
+// work that is no longer open (a thread resolved or answered, CI passing, a
+// conflict gone), so the board's "AO stopped following this up" reads only
+// work still left, and work that comes back gets a fresh budget.
 func (m *Manager) forgetFinishedFollowUps(ctx context.Context, prURL string, open map[string]bool) error {
-	m.followUpResumes.forget(func(key string) bool { return !open[key] && reactionKeyTargetsPR(key, prURL) })
 	m.react.mu.Lock()
 	defer m.react.mu.Unlock()
 	dropped := false
-	for key := range m.react.followUps {
-		if !open[key] && reactionKeyTargetsPR(key, prURL) {
-			delete(m.react.followUps, key)
-			dropped = true
+	for _, counts := range []map[string]domain.FollowUp{m.react.followUps, m.react.resumes} {
+		for key := range counts {
+			if !open[key] && reactionKeyTargetsPR(key, prURL) {
+				delete(counts, key)
+				dropped = true
+			}
 		}
 	}
 	if !dropped {
