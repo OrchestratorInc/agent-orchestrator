@@ -7010,5 +7010,7 @@
 	"files.unsavedNativeMessage": "Einige bearbeitete Dateien haben noch nicht gespeicherte Änderungen.",
 	"files.unsavedNativeDetail": "Wenn du jetzt gehst, werden die ungespeicherten Änderungen in deinen bearbeiteten Cloud-Dateien verworfen. Bleib, um sie zuerst zu speichern.",
 	"shell.titlebarNavLabel": "Fensternavigation",
-	"titlebar.menuBar": "Menüleiste"
+	"titlebar.menuBar": "Menüleiste",
+	"markdownPreview.loading": "Dateivorschau wird geladen",
+	"markdownPreview.frontmatterReadFailed": "Das Frontmatter dieser Datei konnte nicht gelesen werden."
 }

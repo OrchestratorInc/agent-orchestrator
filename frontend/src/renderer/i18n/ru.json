@@ -7454,5 +7454,7 @@
 	"files.unsavedNativeMessage": "В некоторых отредактированных файлах есть ещё не сохранённые изменения.",
 	"files.unsavedNativeDetail": "Если уйти сейчас, несохранённые изменения в отредактированных файлах Cloud будут потеряны. Останьтесь, чтобы сначала их сохранить.",
 	"shell.titlebarNavLabel": "Навигация окна",
-	"titlebar.menuBar": "Строка меню"
+	"titlebar.menuBar": "Строка меню",
+	"markdownPreview.loading": "Загрузка предпросмотра файла",
+	"markdownPreview.frontmatterReadFailed": "Не удалось прочитать метаданные (frontmatter) этого файла."
 }

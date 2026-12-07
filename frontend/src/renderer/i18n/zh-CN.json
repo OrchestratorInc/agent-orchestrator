@@ -6992,5 +6992,7 @@
 	"files.unsavedNativeMessage": "部分已编辑的文件有尚未保存的更改。",
 	"files.unsavedNativeDetail": "现在离开会丢弃已编辑 Cloud 文件中未保存的更改。请留下先保存。",
 	"shell.titlebarNavLabel": "窗口导航",
-	"titlebar.menuBar": "菜单栏"
+	"titlebar.menuBar": "菜单栏",
+	"markdownPreview.loading": "正在加载文件预览",
+	"markdownPreview.frontmatterReadFailed": "无法读取此文件的 frontmatter。"
 }

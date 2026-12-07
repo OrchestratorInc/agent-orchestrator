@@ -7236,5 +7236,7 @@
 	"files.unsavedNativeMessage": "Certains fichiers modifiés ont des modifications qui ne sont pas encore enregistrées.",
 	"files.unsavedNativeDetail": "Si vous partez maintenant, les modifications non enregistrées de vos fichiers Cloud modifiés seront perdues. Restez pour les enregistrer d'abord.",
 	"shell.titlebarNavLabel": "Navigation de la fenêtre",
-	"titlebar.menuBar": "Barre de menus"
+	"titlebar.menuBar": "Barre de menus",
+	"markdownPreview.loading": "Chargement de l'aperçu du fichier",
+	"markdownPreview.frontmatterReadFailed": "Impossible de lire le frontmatter de ce fichier."
 }

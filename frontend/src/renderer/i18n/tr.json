@@ -6990,5 +6990,7 @@
 	"files.unsavedNativeMessage": "Düzenlenen bazı dosyalarda henüz kaydedilmemiş değişiklikler var.",
 	"files.unsavedNativeDetail": "Şimdi ayrılırsan düzenlediğin Cloud dosyalarındaki kaydedilmemiş değişiklikler silinir. Önce kaydetmek için kal.",
 	"shell.titlebarNavLabel": "Pencere gezinmesi",
-	"titlebar.menuBar": "Menü çubuğu"
+	"titlebar.menuBar": "Menü çubuğu",
+	"markdownPreview.loading": "Dosya önizlemesi yükleniyor",
+	"markdownPreview.frontmatterReadFailed": "Bu dosyanın ön bilgisi okunamadı."
 }
