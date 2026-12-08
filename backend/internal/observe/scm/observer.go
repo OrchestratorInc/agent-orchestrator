@@ -501,6 +501,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	if err != nil {
 		return err
 	}
+	sessionRepos = o.skipRenamedRepos(sessionRepos)
 	if len(sessionRepos) == 0 {
 		return nil
 	}
@@ -2470,6 +2471,24 @@ func (o *Observer) recordRename(ctx context.Context, repo ports.SCMRepo, pulls [
 		o.renames = map[string]string{}
 	}
 	o.renames[key] = r.Name
+}
+
+// skipRenamedRepos drops a session's scan repository whose recorded current
+// name is another scan repository of the same session, so a checkout with
+// remotes under both a repository's old and new names lists it once.
+func (o *Observer) skipRenamedRepos(repos []sessionRepo) []sessionRepo {
+	if len(o.renames) == 0 {
+		return repos
+	}
+	scanned := map[string]bool{}
+	for _, sr := range repos {
+		scanned[string(sr.session.ID)+"\x00"+strings.ToLower(sr.repo.Host+"/"+repoFullName(sr.repo))] = true
+	}
+	return slices.DeleteFunc(repos, func(sr sessionRepo) bool {
+		host := strings.ToLower(sr.repo.Host)
+		name, ok := o.renames[host+"/"+strings.ToLower(repoFullName(sr.repo))]
+		return ok && scanned[string(sr.session.ID)+"\x00"+host+"/"+name]
+	})
 }
 
 func ownerOf(full string) string {

@@ -161,6 +161,7 @@ type fakeProvider struct {
 	credentialChecks int
 	repoGuardCalls   int
 	listCalls        int
+	listedRepos      []string
 	fetchBatches     [][]ports.SCMPRRef
 	logCalls         int
 	reviewCalls      int
@@ -222,6 +223,7 @@ func (p *fakeProvider) ListPRsByRepo(_ context.Context, repo ports.SCMRepo, _ ti
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.listCalls++
+	p.listedRepos = append(p.listedRepos, repoFullName(repo))
 	if p.listErr != nil {
 		return nil, p.listErr
 	}
@@ -1230,6 +1232,34 @@ func TestPoll_DiscoversSameRepoPRAfterRename(t *testing.T) {
 	want := []domain.RepositoryRename{{Host: "github.com", OldName: "o/r", Name: "neworg/r"}}
 	if !reflect.DeepEqual(store.renames, want) {
 		t.Fatalf("renames after two polls = %#v, want the old name recorded once: %#v", store.renames, want)
+	}
+}
+
+func TestPoll_ListsARenamedRepositoryOnceWhenBothNamesAreRemotes(t *testing.T) {
+	restoreRemotes := gitRemoteURLsFunc
+	gitRemoteURLsFunc = func(context.Context, string) []string {
+		return []string{"https://github.com/o/r.git", "https://github.com/NewOrg/r.git"}
+	}
+	defer func() { gitRemoteURLsFunc = restoreRemotes }()
+
+	newRepo := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "NewOrg", Name: "r", Repo: "NewOrg/r"}
+	listing := []ports.SCMPRObservation{{URL: "https://github.com/NewOrg/r/pull/1", Number: 1, SourceBranch: "other", HeadRepo: "NewOrg/r", BaseRepo: "NewOrg/r", TargetBranch: "main", HeadSHA: "sha1"}}
+	store := testStoreWithSession()
+	store.projects["p"] = domain.ProjectRecord{ID: "p", Path: "/proj", RepoOriginURL: "https://github.com/o/r.git"}
+	provider := &fakeProvider{
+		repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "v1"}, prKey(newRepo, 0): {ETag: "v1"}},
+		openPRs:    map[string][]ports.SCMPRObservation{prKey(testRepo, 0): listing, prKey(newRepo, 0): listing},
+	}
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, time.Unix(1, 0).UTC())
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	provider.listedRepos = nil
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"NewOrg/r"}; !reflect.DeepEqual(provider.listedRepos, want) {
+		t.Fatalf("second poll listed %v, want only the current name %v", provider.listedRepos, want)
 	}
 }
 
