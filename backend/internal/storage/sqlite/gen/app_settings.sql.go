@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, bots_experience, canvas, orchestrator_mode FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -37,6 +37,7 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.SkillSharing,
 		&i.BotsExperience,
 		&i.Canvas,
+		&i.OrchestratorMode,
 	)
 	return i, err
 }

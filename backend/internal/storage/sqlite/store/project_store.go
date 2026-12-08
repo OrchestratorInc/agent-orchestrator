@@ -23,7 +23,8 @@ func (s *Store) UpsertProject(ctx context.Context, r domain.ProjectRecord) error
 }
 
 // UpsertWorkspaceProject inserts or replaces a workspace project and its child
-// repository registry in one transaction. The child set is authoritative.
+// repository registry in one transaction. The child set replaces every scanned
+// row; rows added through the repo API are kept.
 func (s *Store) UpsertWorkspaceProject(ctx context.Context, r domain.ProjectRecord, repos []domain.WorkspaceRepoRecord) error {
 	config, err := marshalProjectConfig(r.Config)
 	if err != nil {
@@ -53,19 +54,11 @@ func (s *Store) writeWorkspaceProject(ctx context.Context, label string, r domai
 		if err := writeProject(q); err != nil {
 			return err
 		}
-		if err := q.DeleteWorkspaceReposByProject(ctx, domain.ProjectID(r.ID)); err != nil {
+		if err := q.DeleteScannedWorkspaceReposByProject(ctx, domain.ProjectID(r.ID)); err != nil {
 			return err
 		}
 		for _, repo := range repos {
-			if err := q.UpsertWorkspaceRepo(ctx, gen.UpsertWorkspaceRepoParams{
-				ProjectID:     domain.ProjectID(r.ID),
-				Name:          repo.Name,
-				RelativePath:  repo.RelativePath,
-				RepoOriginURL: repo.RepoOriginURL,
-				DefaultBranch: repo.DefaultBranch,
-				RegisteredAt:  repo.RegisteredAt,
-				GitStatus:     string(repo.GitStatus.WithDefault()),
-			}); err != nil {
+			if err := upsertWorkspaceRepo(ctx, q, domain.ProjectID(r.ID), repo); err != nil {
 				return err
 			}
 		}
@@ -89,9 +82,37 @@ func (s *Store) ListWorkspaceRepos(ctx context.Context, projectID string) ([]dom
 			DefaultBranch: row.DefaultBranch,
 			RegisteredAt:  row.RegisteredAt,
 			GitStatus:     domain.GitStatus(row.GitStatus),
+			SourcePath:    row.SourcePath,
+			Setup:         unmarshalWorkspaceRepoSetup(row.Setup),
+			Origin:        domain.WorkspaceRepoOrigin(row.Origin),
 		})
 	}
 	return out, nil
+}
+
+func upsertWorkspaceRepo(ctx context.Context, q *gen.Queries, projectID domain.ProjectID, repo domain.WorkspaceRepoRecord) error {
+	setup, err := json.Marshal(repo.Setup)
+	if err != nil {
+		return errors.Errorf("encode setup for workspace repo %s: %w", repo.Name, err)
+	}
+	return q.UpsertWorkspaceRepo(ctx, gen.UpsertWorkspaceRepoParams{
+		ProjectID:     projectID,
+		Name:          repo.Name,
+		RelativePath:  repo.RelativePath,
+		RepoOriginURL: repo.RepoOriginURL,
+		DefaultBranch: repo.DefaultBranch,
+		RegisteredAt:  repo.RegisteredAt,
+		GitStatus:     string(repo.GitStatus.WithDefault()),
+		SourcePath:    repo.SourcePath,
+		Setup:         string(setup),
+		Origin:        string(repo.Origin.WithDefault()),
+	})
+}
+
+func unmarshalWorkspaceRepoSetup(raw string) domain.WorkspaceRepoSetup {
+	var setup domain.WorkspaceRepoSetup
+	_ = json.Unmarshal([]byte(raw), &setup)
+	return setup
 }
 
 func upsertProject(ctx context.Context, q *gen.Queries, r domain.ProjectRecord, config sql.NullString) error {
@@ -105,6 +126,7 @@ func upsertProject(ctx context.Context, q *gen.Queries, r domain.ProjectRecord, 
 		ArchivedAt:    nullTime(r.ArchivedAt),
 		Config:        config,
 		Kind:          string(kind),
+		RootManaged:   boolInt(r.RootManaged),
 	})
 }
 
@@ -158,6 +180,7 @@ func importProject(ctx context.Context, q *gen.Queries, r domain.ProjectRecord, 
 		ArchivedAt:    nullTime(r.ArchivedAt),
 		Config:        config,
 		Kind:          string(kind),
+		RootManaged:   boolInt(r.RootManaged),
 	})
 }
 
@@ -302,6 +325,7 @@ func projectRowFromGen(p gen.Project) domain.ProjectRecord {
 		DisplayName:   p.DisplayName,
 		RegisteredAt:  p.RegisteredAt,
 		Kind:          domain.ProjectKind(p.Kind).WithDefault(),
+		RootManaged:   p.RootManaged != 0,
 		Config:        unmarshalProjectConfig(p.Config),
 	}
 	if p.ArchivedAt.Valid {

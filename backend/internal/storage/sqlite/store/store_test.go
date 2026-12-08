@@ -2926,3 +2926,87 @@ func TestAppSettingsErrorsCarryOriginStack(t *testing.T) {
 	err := s.SetDefaultSessionMode(context.Background(), "bogus", time.Now())
 	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
 }
+
+func TestWorkspaceReimportKeepsAddedRepos(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	project := domain.ProjectRecord{ID: "web", Path: "/tmp/web", Kind: domain.ProjectKindWorkspace, RegisteredAt: now}
+	scanned := []domain.WorkspaceRepoRecord{
+		{Name: "api", RelativePath: "api", RegisteredAt: now},
+		{Name: "ui", RelativePath: "ui", RegisteredAt: now},
+	}
+	if err := s.UpsertWorkspaceProject(ctx, project, scanned); err != nil {
+		t.Fatalf("seed workspace: %v", err)
+	}
+	added := domain.WorkspaceRepoRecord{
+		Name: "landing", RelativePath: "landing", SourcePath: "/src/landing", RegisteredAt: now,
+		Origin: domain.WorkspaceRepoOriginAdded,
+		Setup:  domain.WorkspaceRepoSetup{Env: map[string]string{"PORT": "3000"}, PostCreate: []string{"npm ci"}},
+	}
+	project.RootManaged = true
+	if err := s.UpsertWorkspaceProject(ctx, project, append(scanned, added)); err != nil {
+		t.Fatalf("add repo: %v", err)
+	}
+
+	project.RootManaged = false
+	rescan := []domain.WorkspaceRepoRecord{
+		{Name: "api", RelativePath: "api", RegisteredAt: now},
+		{Name: "landing", RelativePath: "landing", RegisteredAt: now},
+	}
+	if err := s.ImportWorkspaceProject(ctx, project, rescan); err != nil {
+		t.Fatalf("re-import: %v", err)
+	}
+
+	repos, err := s.ListWorkspaceRepos(ctx, "web")
+	if err != nil {
+		t.Fatalf("list repos: %v", err)
+	}
+	if len(repos) != 2 || repos[0].Name != "api" || repos[1].Name != "landing" {
+		t.Fatalf("repos = %+v, want api (scan) and landing (added)", repos)
+	}
+	if repos[0].Origin != domain.WorkspaceRepoOriginScan || repos[0].SourcePath != "" {
+		t.Fatalf("api = %+v, want an unchanged scanned row", repos[0])
+	}
+	got := repos[1]
+	if got.Origin != domain.WorkspaceRepoOriginAdded || got.SourcePath != "/src/landing" ||
+		got.Setup.Env["PORT"] != "3000" || len(got.Setup.PostCreate) != 1 {
+		t.Fatalf("landing = %+v, want the added row untouched by the rescan", got)
+	}
+	stored, ok, err := s.GetProject(ctx, "web")
+	if err != nil || !ok {
+		t.Fatalf("get project: ok=%v err=%v", ok, err)
+	}
+	if !stored.RootManaged {
+		t.Fatal("re-import at the same path cleared root_managed")
+	}
+}
+
+func TestNewSessionsRecordWorkspaceLayout(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	seedProject(t, s, "single")
+	if err := s.UpsertWorkspaceProject(ctx, domain.ProjectRecord{
+		ID: "multi", Path: "/tmp/multi", Kind: domain.ProjectKindWorkspace, RegisteredAt: now,
+	}, nil); err != nil {
+		t.Fatalf("seed workspace: %v", err)
+	}
+	for project, want := range map[string]domain.SessionWorkspaceLayout{
+		"single": domain.SessionWorkspaceLayoutSingle,
+		"multi":  domain.SessionWorkspaceLayoutNested,
+		"":       domain.SessionWorkspaceLayoutScratch,
+	} {
+		rec, err := s.CreateSession(ctx, sampleRecord(project))
+		if err != nil {
+			t.Fatalf("create session in %q: %v", project, err)
+		}
+		got, ok, err := s.GetSession(ctx, rec.ID)
+		if err != nil || !ok {
+			t.Fatalf("get session %s: ok=%v err=%v", rec.ID, ok, err)
+		}
+		if got.WorkspaceLayout != want {
+			t.Fatalf("session in %q layout = %q, want %q", project, got.WorkspaceLayout, want)
+		}
+	}
+}

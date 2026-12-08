@@ -197,6 +197,7 @@ type AppSetting struct {
 	SkillSharing         bool
 	BotsExperience       bool
 	Canvas               bool
+	OrchestratorMode     string
 }
 
 type Automation struct {
@@ -710,6 +711,7 @@ type Project struct {
 	ArchivedAt    sql.NullTime
 	Config        sql.NullString
 	Kind          string
+	RootManaged   int64
 }
 
 type Report struct {
@@ -895,6 +897,7 @@ type Session struct {
 	BotID                            *domain.BotID
 	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	WorkspaceLayout                  string
 }
 
 type SessionAgentAccount struct {
@@ -1235,4 +1238,7 @@ type WorkspaceRepo struct {
 	RegisteredAt  time.Time
 	DefaultBranch string
 	GitStatus     string
+	SourcePath    string
+	Setup         string
+	Origin        string
 }
