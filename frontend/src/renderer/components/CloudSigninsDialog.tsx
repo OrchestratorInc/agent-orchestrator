@@ -1,5 +1,5 @@
 import { LoaderCircle } from "@/components/app-icons";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AoBridge } from "../../preload";
 import type { BrowserImportSource } from "../../shared/browser-profile-import";
@@ -66,6 +66,8 @@ export function CloudSigninsDialog({
 	const [read, setRead] = useState<Prepared | null>(null);
 	const [unticked, setUnticked] = useState<Set<string>>(new Set());
 	const [query, setQuery] = useState("");
+	const target = useRef("");
+	target.current = `${orgId}/${projectId}`;
 
 	useEffect(() => {
 		if (!open) return;
@@ -135,11 +137,12 @@ export function CloudSigninsDialog({
 
 	async function send(): Promise<void> {
 		if (!read || !bridge.cloud) return;
+		const sentTo = target.current;
 		setBusy("send");
 		setError("");
 		try {
 			const saved = await bridge.cloud.sendBrowserSignins({ token: read.token, sites: ticked.map((site) => site.site), orgId, projectId });
-			onOpenChange(false);
+			if (target.current === sentTo) onOpenChange(false);
 			onSent(saved.sites, saved.failed);
 		} catch (reason) {
 			setError(bridgeErrorMessage(reason));
