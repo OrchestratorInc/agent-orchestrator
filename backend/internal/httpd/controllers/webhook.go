@@ -156,7 +156,7 @@ func (c *WebhookController) putOwner(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := c.Owners.SetOwner(r.Context(), sid, id, ownerName); err != nil {
+	if err := c.Owners.SetOwner(context.WithoutCancel(r.Context()), sid, id, ownerName); err != nil {
 		if undoErr := undo(); undoErr != nil {
 			err = errors.Join(err, undoErr)
 		}
