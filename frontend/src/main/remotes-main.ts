@@ -58,6 +58,9 @@ export type RemotesIpcDeps = {
 	onLendChange?: () => void;
 	/** Whether the link for a host with a lend row on is up. */
 	lendState?: (hostId: string) => LendState | undefined;
+	/** The local daemon's loopback address, or null while it is not ready. */
+	localDaemonBase?: () => string | null;
+	daemonFetch?: typeof fetch;
 	probe?: (entry: RemoteEntry) => Promise<RemoteHealth>;
 	identity?: (entry: Pick<RemoteEntry, "url">) => Promise<string>;
 	pair?: (entry: Pick<RemoteEntry, "url" | "hostId">, secret: string, device: { name: string; platform: string }) => Promise<PairDeviceResult>;
@@ -73,6 +76,10 @@ export type RemotesIpc = {
 	lendMoved: (hostId: string, to: { name: string; at: string }) => Promise<void>;
 	/** The signed-in account's hosts with a lend row on; none while signed out. */
 	lendHosts: () => Promise<RemoteEntry[]>;
+	/** Clears the daemon's carried-over computer-use target when no one signed in has its host; call when the account changes. */
+	reconcileComputerUseTarget: () => Promise<void>;
+	/** Applies a clear missed while the daemon was down; call when it becomes ready. */
+	syncComputerUseTarget: () => Promise<void>;
 };
 
 export class LocalIdentityUnavailableError extends ExpectedIpcError {
@@ -92,7 +99,7 @@ export function registerRemotesIpc(
 	{
 		file, registry, requireAccount, getAccountId, localIdentity, cloudRequest, accountDirectoryTimeoutMs = 10_000,
 		probe = probeRemote, identity = readRemoteIdentity, pair = pairDevice, authErrorCode = readAuthErrorCode, deviceName = computerName,
-		onLendChange = () => undefined, lendState,
+		onLendChange = () => undefined, lendState, localDaemonBase = () => null, daemonFetch = fetch,
 		hostUpdate = { read: readHostUpdate, start: startHostUpdate, check: checkHostUpdate },
 	}: RemotesIpcDeps,
 ): RemotesIpc {
@@ -180,6 +187,37 @@ export function registerRemotesIpc(
 		// Legacy rows stay local-only: show them without attributing them to the
 		// signed-in account, while keeping other accounts isolated.
 		return entries.filter((item) => !item.accountUserId || item.accountUserId === account);
+	};
+
+	let missedWhileDown = false;
+	const clearComputerUseTarget = async (when: (hostId: string) => boolean | Promise<boolean>) => {
+		const base = localDaemonBase();
+		if (!base) {
+			missedWhileDown = true;
+			return;
+		}
+		try {
+			const response = await daemonFetch(`${base}/api/v1/computer-use/remote`, { redirect: "error", signal: AbortSignal.timeout(8_000) });
+			const body = response.ok ? await response.json().catch(() => ({})) as { target?: { hostId?: string } } : {};
+			const hostId = body.target?.hostId;
+			if (!hostId || !(await when(hostId))) return;
+			const cleared = await daemonFetch(`${base}/api/v1/computer-use/remote/target`, { method: "DELETE", redirect: "error", signal: AbortSignal.timeout(8_000) });
+			if (!cleared.ok) throw new Error(`clearing the computer-use target failed (${cleared.status})`);
+		} catch (error) {
+			console.warn("[remotes] could not clear the computer-use target", error);
+		}
+	};
+	const unowned = async (hostId: string) => !(await owned().catch(() => [] as RemoteEntry[])).some((entry) => entry.hostId === hostId);
+	const syncComputerUseTarget = async () => {
+		const missed = missedWhileDown;
+		missedWhileDown = false;
+		await clearComputerUseTarget(async (hostId) => {
+			try {
+				return !(await owned()).some((entry) => entry.hostId === hostId);
+			} catch {
+				return missed;
+			}
+		});
 	};
 
 	const ownedHost = async (hostId: string) => {
@@ -291,6 +329,7 @@ export function registerRemotesIpc(
 		if (!removed) throw new ExpectedIpcError("Host does not belong to this account.");
 		await removeSavedRemote(file, url, disconnect);
 		if (removed.lend) onLendChange();
+		await clearComputerUseTarget((hostId) => hostId === removed.hostId);
 	}));
 	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => ordered(async () => {
 		const account = await accountID();
@@ -387,6 +426,7 @@ export function registerRemotesIpc(
 				if (entry.hostId && !current.has(entry.hostId) && holdsAccountToken(entry)) {
 					await removeSavedRemote(file, entry.url, disconnect);
 					if (entry.lend) onLendChange();
+					await clearComputerUseTarget((hostId) => hostId === entry.hostId);
 				}
 			}
 		});
@@ -490,5 +530,7 @@ export function registerRemotesIpc(
 		setLend: (hostId, kind, on) => ordered(() => setLend(hostId, kind, on)),
 		lendMoved: (hostId, to) => ordered(() => lendMoved(hostId, to)),
 		lendHosts,
+		reconcileComputerUseTarget: () => ordered(() => clearComputerUseTarget(unowned)),
+		syncComputerUseTarget: () => ordered(syncComputerUseTarget),
 	};
 }

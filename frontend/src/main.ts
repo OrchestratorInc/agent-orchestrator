@@ -4297,6 +4297,7 @@ const remotesIpc = registerRemotesIpc(ipcMain, {
 	},
 	localIdentity: remotesLocalIdentity,
 	onLendChange: () => void refreshLentLinks(),
+	localDaemonBase: () => daemonStatus.state === "ready" && daemonStatus.port ? `http://127.0.0.1:${daemonStatus.port}` : null,
 	lendState: (hostId) => lendStates.get(hostId),
 });
 const notifyLendChanged = () => getShellWebContents()?.send("remotes:lendChanged");
@@ -4357,7 +4358,10 @@ const refreshLentLinks = async (): Promise<void> => {
 		},
 	});
 };
-onDaemonReady = () => void refreshLentLinks();
+onDaemonReady = () => {
+	void refreshLentLinks();
+	void remotesIpc.syncComputerUseTarget();
+};
 if (daemonStatus.state === "ready") onDaemonReady();
 
 ipcMain.handle("app:chooseDirectory", async (_event, input?: string | { title?: string; defaultPath?: string }) => {
@@ -5019,6 +5023,7 @@ function notifyRenderersOfCloudSession(
 		void sessionShareUrls.clear().catch(() => undefined);
 		// Lent links use the account's saved hosts too.
 		void refreshLentLinks();
+		void remotesIpc.reconcileComputerUseTarget();
 	}
 	notifiedCloudUserId = account?.user.id;
 	// The Cloud artifact previews on disk belong to one account: another one signing in, or this one

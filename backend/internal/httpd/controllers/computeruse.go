@@ -25,6 +25,7 @@ type ComputerUse interface {
 
 	RemoteSettings(ctx context.Context) (computeruse.RemoteSettings, error)
 	SetRemoteDevice(ctx context.Context, deviceID string, on bool) (computeruse.RemoteSettings, error)
+	ClearRemoteTarget(ctx context.Context) (computeruse.RemoteSettings, error)
 	RemoteOffer(ctx context.Context) (computeruse.RemoteOffer, error)
 	RemoteAgentTools(ctx context.Context, deviceID, name, hostID string) ([]computeruse.AgentTool, error)
 	ServeRemoteCall(ctx context.Context, request computeruse.RemoteCallRequest) (computeruse.RemoteCallResult, error)
@@ -58,6 +59,7 @@ func (c *ComputerUseController) Register(r chi.Router) {
 	r.Post("/computer-use/call", c.call)
 	r.Get("/computer-use/remote", c.remoteSettings)
 	r.Put("/computer-use/remote/devices/{deviceId}", c.setRemoteDevice)
+	r.Delete("/computer-use/remote/target", c.clearRemoteTarget)
 	r.Get("/computer-use/lent/tools", c.lentAgentTools)
 	r.Post("/computer-use/lent/call", c.lentCall)
 	r.Get("/computer-use/sessions/{sessionId}/timeline", c.timeline)
@@ -156,6 +158,14 @@ func (c *ComputerUseController) setRemoteDevice(w http.ResponseWriter, r *http.R
 		return
 	}
 	writeRemoteSettings(w, r)(c.Svc.SetRemoteDevice(r.Context(), chi.URLParam(r, "deviceId"), *request.On))
+}
+
+func (c *ComputerUseController) clearRemoteTarget(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "DELETE", "/api/v1/computer-use/remote/target")
+		return
+	}
+	writeRemoteSettings(w, r)(c.Svc.ClearRemoteTarget(r.Context()))
 }
 
 func (c *ComputerUseController) remoteOffer(w http.ResponseWriter, r *http.Request) {

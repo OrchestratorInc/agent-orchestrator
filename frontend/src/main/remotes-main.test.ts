@@ -906,6 +906,75 @@ describe("registerRemotesIpc", () => {
 			expect((await saved(file))[0].lend).toEqual({ screen: true });
 		});
 	});
+
+	describe("a carried-over computer-use target", () => {
+		const daemonWithTarget = (calls: Array<{ url: string; init: RequestInit }>, hostId: string) =>
+			(async (url: string | URL | Request, init?: RequestInit) => {
+				calls.push({ url: String(url), init: init ?? {} });
+				return new Response(JSON.stringify({ target: { hostId, label: "workbox", url: "http://192.0.2.1:1" }, activity: [] }), { status: 200, headers: { "content-type": "application/json" } });
+			}) as typeof fetch;
+		const deletes = (calls: Array<{ url: string; init: RequestInit }>) => calls.filter((call) => call.init.method === "DELETE").map((call) => call.url);
+		const TARGET = "http://127.0.0.1:3001/api/v1/computer-use/remote/target";
+
+		it("is cleared when its host is removed, and another host's is left", async () => {
+			for (const [target, cleared] of [["h_workbox", true], ["h_other", false]] as const) {
+				const calls: Array<{ url: string; init: RequestInit }> = [];
+				const ipc = fakeIpc();
+				registerRemotes(ipc.ipcMain, {
+					file: await tempFile(),
+					requireAccount: signedIn,
+					registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+					localDaemonBase: () => "http://127.0.0.1:3001",
+					daemonFetch: daemonWithTarget(calls, target),
+				});
+				await ipc.invoke("remotes:remove", "http://192.0.2.1:1");
+				expect(deletes(calls)).toEqual(cleared ? [TARGET] : []);
+			}
+		});
+
+		it("is cleared once no one signed in has its host", async () => {
+			const calls: Array<{ url: string; init: RequestInit }> = [];
+			let account = TEST_ACCOUNT;
+			const remotes = registerRemotes(fakeIpc().ipcMain, {
+				file: await tempFile(),
+				requireAccount: signedIn,
+				getAccountId: async () => account,
+				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+				localDaemonBase: () => "http://127.0.0.1:3001",
+				daemonFetch: daemonWithTarget(calls, "h_workbox"),
+			});
+			await remotes.reconcileComputerUseTarget();
+			expect(deletes(calls)).toEqual([]);
+			account = "someone-else";
+			await remotes.reconcileComputerUseTarget();
+			expect(deletes(calls)).toEqual([TARGET]);
+		});
+
+		it("is cleared when the daemon comes back after its host was removed or the account signed out", async () => {
+			for (const change of ["removed", "signed out"] as const) {
+				const calls: Array<{ url: string; init: RequestInit }> = [];
+				let daemonUp = false;
+				let signedInNow = true;
+				const ipc = fakeIpc();
+				const remotes = registerRemotes(ipc.ipcMain, {
+					file: await tempFile(),
+					requireAccount: async () => { if (!signedInNow) throw new ExpectedIpcError("Sign in to Orchestrator Cloud to use remote hosts."); },
+					registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+					localDaemonBase: () => (daemonUp ? "http://127.0.0.1:3001" : null),
+					daemonFetch: daemonWithTarget(calls, "h_workbox"),
+				});
+				if (change === "removed") await ipc.invoke("remotes:remove", "http://192.0.2.1:1");
+				else {
+					signedInNow = false;
+					await remotes.reconcileComputerUseTarget();
+				}
+				expect(calls).toEqual([]);
+				daemonUp = true;
+				await remotes.syncComputerUseTarget();
+				expect(deletes(calls)).toEqual([TARGET]);
+			}
+		});
+	});
 });
 
 it.each([

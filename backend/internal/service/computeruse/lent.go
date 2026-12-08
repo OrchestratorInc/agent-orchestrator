@@ -63,7 +63,13 @@ func (s *Service) dropStoredTarget() {
 	if state, err := s.remoteState(); err != nil || state.Target == nil {
 		return
 	}
-	_, _ = s.updateRemote(func(state *remoteState) error {
+	_, _ = s.ClearRemoteTarget(context.Background())
+}
+
+// ClearRemoteTarget forgets the other computer this one's agents ran
+// computer use on, and its credential, so they run it here again.
+func (s *Service) ClearRemoteTarget(context.Context) (RemoteSettings, error) {
+	return s.updateRemote(func(state *remoteState) error {
 		state.Target, state.Credential = nil, ""
 		return nil
 	})

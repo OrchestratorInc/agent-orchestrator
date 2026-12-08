@@ -24,6 +24,12 @@ type remoteComputerUseService struct {
 	call        *computeruse.RemoteCallRequest
 	callErr     error
 	lentHost    string
+	cleared     bool
+}
+
+func (s *remoteComputerUseService) ClearRemoteTarget(context.Context) (computeruse.RemoteSettings, error) {
+	s.cleared = true
+	return computeruse.RemoteSettings{}, nil
 }
 
 func (s *remoteComputerUseService) RemoteSettings(context.Context) (computeruse.RemoteSettings, error) {
@@ -102,6 +108,17 @@ func TestComputerUseRemoteDeviceRequiresBoolean(t *testing.T) {
 	var got computeruse.RemoteSettings
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK || len(got.Devices) != 1 || !reflect.DeepEqual(svc.deviceCalls, []string{"dev-1=false"}) {
 		t.Fatalf("status=%d response=%s calls=%v err=%v", w.Code, w.Body, svc.deviceCalls, err)
+	}
+}
+
+func TestComputerUseRemoteTargetClears(t *testing.T) {
+	svc := &remoteComputerUseService{}
+	router := chi.NewRouter()
+	(&ComputerUseController{Svc: svc}).Register(router)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/computer-use/remote/target", nil))
+	if w.Code != http.StatusOK || !svc.cleared {
+		t.Fatalf("status=%d cleared=%v body=%s", w.Code, svc.cleared, w.Body)
 	}
 }
 

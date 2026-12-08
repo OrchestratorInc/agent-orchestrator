@@ -1505,6 +1505,11 @@ func computerUseOperations() []operation {
 			reqBody:    controllers.UpdateComputerUseRemoteDeviceRequest{},
 			resps:      remoteResps(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict),
 		},
+		{
+			method: http.MethodDelete, path: "/api/v1/computer-use/remote/target", id: "clearComputerUseRemoteTarget", tag: "computer-use",
+			summary: "Run this computer's agents' computer use on this computer again",
+			resps:   remoteResps(),
+		},
 	}
 }
 
