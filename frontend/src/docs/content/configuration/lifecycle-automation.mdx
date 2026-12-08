@@ -100,6 +100,8 @@ printf %s "$SECRET" | ao automation create --project my-app --name "Issue triage
 
 Called runs launch one at a time, but each starts as soon as the previous one has launched, so several sessions can work at once. Pausing the automation drops calls that have not started yet. The computer must be awake with Orchestrator running; a call sent while it sleeps is lost unless the sending service retries.
 
+In an Orchestrator Cloud project, **When called** gives the automation an Orchestrator Cloud address, so it needs neither Remote access nor an awake computer. Each call runs in its own cloud session on its own branch, side by side with other calls, and the session stays after the run. A call that finds your plan's sessions full waits until one frees up. Only people who can edit the automation see its address. The fields and responses are the same as above.
+
 ## Mode-aware delivery
 
 Lifecycle messages go through the same session manager as user messages:

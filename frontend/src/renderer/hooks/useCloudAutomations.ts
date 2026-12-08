@@ -10,7 +10,7 @@ import type { TFunction } from "i18next";
 import { CloudCpError, type CloudCpAutomation, type CloudCpAutomationRun, type CloudCpClient, type CloudCpCreateAutomationRequest, type CloudCpUpdateAutomationRequest } from "../lib/cloud-cp";
 import { agentLabel } from "../lib/agent-options";
 import { withQueryFields } from "../lib/query-result";
-import { AUTOMATIONS_FEATURE } from "../lib/cloud-offering";
+import { AUTOMATION_CALLS_FEATURE, AUTOMATIONS_FEATURE } from "../lib/cloud-offering";
 import { useCloudCp } from "./useCloudCp";
 import { useCloudMeUserId } from "./useCloudMeUserId";
 import { useCloudOffering } from "./useCloudOffering";
@@ -97,11 +97,12 @@ export function useCloudAutomationsScope() {
 	const offering = useCloudOffering();
 	const orgId = offering.org?.id ?? "";
 	const available = offering.ready && orgId !== "" && offering.features.includes(AUTOMATIONS_FEATURE);
-	return { client, orgId, available, queryKey: [...cloudAutomationsQueryKey, baseUrl, orgId] as const };
+	const calls = available && offering.features.includes(AUTOMATION_CALLS_FEATURE);
+	return { client, orgId, available, calls, queryKey: [...cloudAutomationsQueryKey, baseUrl, orgId] as const };
 }
 
 export function useCloudAutomations() {
-	const { client, orgId, available, queryKey } = useCloudAutomationsScope();
+	const { client, orgId, available, calls, queryKey } = useCloudAutomationsScope();
 	// runAs and createdByUserId are control-plane user ids (GET /me user.id),
 	// not the desktop's sign-in account id, which is the identity provider's.
 	const userId = useCloudMeUserId();
@@ -132,7 +133,7 @@ export function useCloudAutomations() {
 		refetchInterval: (current) => cloudAutomationPollInterval(current.state.data),
 	});
 	/** The signed-in Cloud user's control-plane id, undefined until known: an edit by anyone else makes the automation run as the editor. */
-	return withQueryFields(query, { available, orgId, userId });
+	return withQueryFields(query, { available, calls, orgId, userId });
 }
 
 /**
