@@ -84,7 +84,7 @@ func TailOutput(raw string, dropped bool) ports.ChatBackgroundTaskOutput {
 	if len(lines[last]) > MaxOutputBytes {
 		// A newest line over the budget keeps its end rather than emptying the read.
 		cut := len(lines[last]) - MaxOutputBytes
-		lines, dropped = []string{trimPartialRune(lines[last][cut:])}, true
+		lines, dropped = []string{clippedTail(lines[last], cut)}, true
 	}
 	size := 0
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -101,13 +101,19 @@ func TailOutput(raw string, dropped bool) ports.ChatBackgroundTaskOutput {
 	return ports.ChatBackgroundTaskOutput{Text: strings.Join(lines, "\n"), Truncated: dropped}
 }
 
-// trimPartialRune skips continuation bytes at a known byte cutoff so a split
-// rune does not become a replacement character in the formatted output.
-func trimPartialRune(tail string) string {
-	for tail != "" && !utf8.RuneStart(tail[0]) {
-		tail = tail[1:]
+// clippedTail advances the cutoff only past a valid rune that straddles it.
+// Malformed bytes after the cutoff are left for the formatter to sanitize.
+func clippedTail[T ~string | ~[]byte](raw T, cut int) T {
+	if cut > 0 && cut < len(raw) && !utf8.RuneStart(raw[cut]) {
+		for start := cut - 1; start >= 0 && cut-start < utf8.UTFMax; start-- {
+			if utf8.RuneStart(raw[start]) {
+				_, size := utf8.DecodeRuneInString(string(raw[start:min(start+utf8.UTFMax, len(raw))]))
+				cut = max(cut, start+size)
+				break
+			}
+		}
 	}
-	return tail
+	return raw[cut:]
 }
 
 // redraw reduces a line rewritten with \r to what the terminal finally showed.
@@ -195,7 +201,7 @@ func (b *OutputBuffer) Append(key, delta string) {
 	if len(delta) > MaxOutputBytes {
 		// Copy only the delta's tail into a bounded array, so neither the
 		// delta nor a grown buffer stays alive.
-		entry.data = append(make([]byte, 0, 2*MaxOutputBytes), delta[len(delta)-MaxOutputBytes:]...)
+		entry.data = append(make([]byte, 0, 2*MaxOutputBytes), clippedTail(delta, len(delta)-MaxOutputBytes)...)
 		entry.dropped, entry.midLine = true, true
 		return
 	}
@@ -203,7 +209,7 @@ func (b *OutputBuffer) Append(key, delta string) {
 	// Trim in batches so a chatty process does not copy on every line. The
 	// tail moves to the front of the same array, so later appends do not regrow.
 	if len(entry.data) > 2*MaxOutputBytes {
-		entry.data = entry.data[:copy(entry.data, entry.data[len(entry.data)-MaxOutputBytes:])]
+		entry.data = entry.data[:copy(entry.data, clippedTail(entry.data, len(entry.data)-MaxOutputBytes))]
 		entry.dropped, entry.midLine = true, true
 	}
 }
@@ -231,7 +237,7 @@ func (b *OutputBuffer) Replace(key, output string) {
 	entry.dropped, entry.midLine, entry.deltas = false, false, 0
 	if len(output) > MaxOutputBytes {
 		// Copy only the tail, so the whole aggregated output is not kept alive.
-		output, entry.dropped, entry.midLine = output[len(output)-MaxOutputBytes:], true, true
+		output, entry.dropped, entry.midLine = clippedTail(output, len(output)-MaxOutputBytes), true, true
 	}
 	entry.data = []byte(output)
 }
@@ -264,10 +270,9 @@ func (b *OutputBuffer) Read(key string) (ports.ChatBackgroundTaskOutput, bool) {
 	stale := b.MaxDeltas > 0 && entry.deltas >= b.MaxDeltas
 	b.mu.Unlock()
 	if len(raw) > MaxOutputBytes {
-		raw, dropped, midLine = raw[len(raw)-MaxOutputBytes:], true, true
+		raw, dropped, midLine = clippedTail(raw, len(raw)-MaxOutputBytes), true, true
 	}
 	if midLine {
-		raw = trimPartialRune(raw)
 		// The cut can land mid-line; that partial first line is not output,
 		// unless no complete line follows it.
 		if at := strings.IndexByte(strings.TrimRight(raw, "\r\n"), '\n'); at >= 0 {
