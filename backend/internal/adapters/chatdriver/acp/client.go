@@ -805,13 +805,15 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 			Subtype    string             `json:"subtype"`
 			State      string             `json:"state"`
 			MCPServers []claudeToolServer `json:"mcp_servers"`
+			Suggestion string             `json:"suggestion"`
 		} `json:"message"`
 		Meta map[string]any `json:"_meta"`
 	}
 	if err := json.Unmarshal(params, &payload); err != nil {
 		return err
 	}
-	if payload.Message.Type != "system" || (payload.Message.Subtype != "session_state_changed" && payload.Message.Subtype != "init") {
+	suggestion := payload.Message.Type == "prompt_suggestion"
+	if !suggestion && (payload.Message.Type != "system" || (payload.Message.Subtype != "session_state_changed" && payload.Message.Subtype != "init")) {
 		return nil
 	}
 	c.mu.Lock()
@@ -825,6 +827,12 @@ func (c *conversation) handleClaudeSDKMessage(params json.RawMessage) error {
 	loadingHistory := c.history != nil
 	c.historyMu.Unlock()
 	if loadingHistory {
+		return nil
+	}
+	if suggestion {
+		if text := strings.TrimSpace(payload.Message.Suggestion); text != "" {
+			c.emit(ports.ChatEvent{Kind: ports.ChatEventPromptSuggestion, Text: text})
+		}
 		return nil
 	}
 	if payload.Message.Subtype == "init" {

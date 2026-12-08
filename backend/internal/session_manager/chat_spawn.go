@@ -286,6 +286,7 @@ func (m *Manager) launchChatController(ctx context.Context, in chatSpawn) (domai
 		ProjectID:               in.cfg.ProjectID,
 		Kind:                    in.cfg.Kind,
 		Harness:                 in.cfg.Harness,
+		CreatedBy:               in.cfg.CreatedBy,
 		DataDir:                 m.dataDir,
 		WorkspacePath:           in.workspace.Path,
 		Env:                     env,

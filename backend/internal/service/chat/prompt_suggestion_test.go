@@ -445,3 +445,46 @@ func TestPromptSuggestionReturnsStoredAnswerForSameTurn(t *testing.T) {
 		t.Fatalf("next turn reused the old suggestion: %q, %v, calls = %d", prompt, err, calls)
 	}
 }
+
+type samplingConversation struct {
+	*fakeConversation
+	sample func(providerTurnID, prompt string) (string, error)
+}
+
+func (c *samplingConversation) SamplePrompt(_ context.Context, providerTurnID, prompt string) (string, error) {
+	return c.sample(providerTurnID, prompt)
+}
+
+func TestPromptSuggestionAsksAProviderThatSamplesItsThread(t *testing.T) {
+	var sampledTurn string
+	conv := &samplingConversation{fakeConversation: newFakeConversation(), sample: func(turn, prompt string) (string, error) {
+		sampledTurn = turn
+		if !strings.Contains(prompt, "Suggest the single most useful next message") {
+			t.Fatalf("sample prompt = %q", prompt)
+		}
+		return `{"prompt":"From the whole thread"}`, nil
+	}}
+	h := newHarnessWithConversation(t, conv)
+	turnID := settledSuggestionTurn(t, h)
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		t.Fatal("the transcript path ran although the provider can sample its thread")
+		return "", nil
+	})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "From the whole thread" || sampledTurn != "provider-turn-1" {
+		t.Fatalf("suggestion = %q, %v, sampled turn %q", prompt, err, sampledTurn)
+	}
+}
+
+func TestPromptSuggestionFallsBackWhenSamplingFails(t *testing.T) {
+	conv := &samplingConversation{fakeConversation: newFakeConversation(), sample: func(string, string) (string, error) {
+		return "", errors.New("sample source must be a persistent root thread")
+	}}
+	h := newHarnessWithConversation(t, conv)
+	turnID := settledSuggestionTurn(t, h)
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		return `{"prompt":"From the transcript"}`, nil
+	})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "From the transcript" {
+		t.Fatalf("suggestion = %q, %v", prompt, err)
+	}
+}

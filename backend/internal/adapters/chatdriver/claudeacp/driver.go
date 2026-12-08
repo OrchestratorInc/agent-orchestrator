@@ -529,12 +529,17 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 	// Claude Code starts cycles on its own after an AO turn, for example to answer
 	// a finished background task. AO has no turn for those, so the SDK's own
 	// running/idle report is the only sign that the agent is working.
-	claudeCode := map[string]any{
-		"emitRawSDKMessages": []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}},
-	}
-	meta["claudeCode"] = claudeCode
+	rawMessages := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "system", "subtype": "init"}}
 	// Also per session, so a choice made after the adapter started still applies.
 	options := map[string]any{}
+	if cfg.PromptSuggestions && !cfg.DisableTools {
+		// Claude Code writes the suggestion after each turn but the first, on the turn's prompt cache;
+		// the adapter drops it unless it is forwarded raw.
+		options["promptSuggestions"] = true
+		rawMessages = append(rawMessages, map[string]string{"type": "prompt_suggestion"})
+	}
+	claudeCode := map[string]any{"emitRawSDKMessages": rawMessages}
+	meta["claudeCode"] = claudeCode
 	if window := cfg.Env[claudeAutoCompactWindowEnv]; window != "" {
 		options["env"] = map[string]string{claudeAutoCompactWindowEnv: window}
 	}

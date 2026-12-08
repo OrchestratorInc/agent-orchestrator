@@ -385,6 +385,22 @@ func TestClaudeSessionMetaAsksForSDKSessionState(t *testing.T) {
 	}
 }
 
+func TestClaudeSessionMetaForwardsClaudeCodePromptSuggestions(t *testing.T) {
+	meta := claudeSessionMeta(acpdriver.LaunchConfig{PromptSuggestions: true})
+	claudeCode := claudeNestedMap(meta, "claudeCode")
+	raw, _ := claudeCode["emitRawSDKMessages"].([]map[string]string)
+	if options := claudeNestedMap(claudeCode, "options"); options["promptSuggestions"] != true ||
+		len(raw) == 0 || raw[len(raw)-1]["type"] != "prompt_suggestion" {
+		t.Fatalf("claudeCode = %#v", claudeCode)
+	}
+	for _, cfg := range []acpdriver.LaunchConfig{{}, {PromptSuggestions: true, DisableTools: true}} {
+		claudeCode := claudeNestedMap(claudeSessionMeta(cfg), "claudeCode")
+		if options := claudeNestedMap(claudeCode, "options"); options["promptSuggestions"] != nil {
+			t.Fatalf("%+v asked for suggestions: %#v", cfg, claudeCode)
+		}
+	}
+}
+
 func TestClaudeSessionMetaSendsReviewerToolListsWhenReadOnly(t *testing.T) {
 	meta := claudeSessionMeta(acpdriver.LaunchConfig{SystemPrompt: "Review the PR.", ReadOnly: true})
 	options := claudeNestedMap(claudeNestedMap(meta, "claudeCode"), "options")

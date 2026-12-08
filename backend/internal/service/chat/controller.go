@@ -274,6 +274,10 @@ type Controller struct {
 	configMu sync.Mutex
 
 	mu sync.Mutex
+	// nativeSuggestions: the provider writes its own next-message suggestion
+	// after each turn. nativeSuggestion is the one for the latest settled turn.
+	nativeSuggestions bool
+	nativeSuggestion  string
 	// suppressStoppedActivity marks a deliberate branch-controller retirement.
 	// The replacement generation owns lifecycle state; publishing an exited fact
 	// from the source would make that replacement unable to report active work.
@@ -1699,6 +1703,20 @@ func (c *Controller) ConversationID() string { return c.conversation.ID }
 func (c *Controller) Generation() string { return c.generation }
 
 // State reports controller health.
+// writesSuggestions reports whether the provider writes its own next-message suggestion.
+func (c *Controller) writesSuggestions() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nativeSuggestions
+}
+
+// promptSuggestion is the provider's suggestion for the latest settled turn.
+func (c *Controller) promptSuggestion() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.nativeSuggestion
+}
+
 func (c *Controller) State() ports.ChatControllerState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -3923,6 +3941,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 	case ports.ChatEventTurnStarted:
 		c.mu.Lock()
 		dispatchingTurnID := c.dispatchingTurnID
+		c.nativeSuggestion = ""
 		c.mu.Unlock()
 		if event.ProviderTurnID != "" {
 			rootConversation := event.ProviderConversationID == "" || event.ProviderConversationID == c.conv.ProviderConversationID()
@@ -4293,6 +4312,12 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 
 	case ports.ChatEventThreadRenamed:
 		return c.applyThreadTitle(ctx, event.Title, now)
+
+	case ports.ChatEventPromptSuggestion:
+		c.mu.Lock()
+		c.nativeSuggestion = event.Text
+		c.mu.Unlock()
+		return nil
 
 	case ports.ChatEventApprovalResolved:
 		// The provider resolved it, possibly through another client. Mark it so a
