@@ -345,3 +345,26 @@ func TestConvertingAReservedFolderNameGivesTheRepoAValidName(t *testing.T) {
 		}
 	}
 }
+
+// Converting a workspace whose root folder's name matches one of its scanned
+// repos keeps both: the root's repo takes a suffix.
+func TestConvertedRootNameDoesNotTakeAScannedRepoName(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	parent := gitRepoWithCommit(t, filepath.Join(f.src, "web app"))
+	gitRepoWithCommit(t, filepath.Join(parent, "web-app"))
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: parent, ProjectID: ptr("web"), AsWorkspace: true}); err != nil {
+		t.Fatalf("add workspace: %v", err)
+	}
+	p, err := f.mgr.AddRepo(ctx, "web", project.AddRepoInput{Path: f.repo(t, "landing")})
+	if err != nil {
+		t.Fatalf("add repo: %v", err)
+	}
+	names := map[string]bool{}
+	for _, repo := range p.WorkspaceRepos {
+		names[repo.Name] = true
+	}
+	if len(p.WorkspaceRepos) != 3 || !names["web-app"] || !names["web-app-2"] || !names["landing"] {
+		t.Fatalf("repos = %+v, want web-app (scanned), web-app-2 (the old root) and landing", p.WorkspaceRepos)
+	}
+}

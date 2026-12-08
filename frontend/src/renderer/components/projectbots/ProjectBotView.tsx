@@ -160,6 +160,7 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 		<SessionChatSurface
 			key={home.id}
 			session={home}
+			hostId={hostId}
 			welcomeHeading={bot.objective ? bot.objective : t("projectBots.welcome")}
 			welcomeLead={<BotLookPopover name={bot.name} look={bot.color} disabled={setBot.isPending} onChange={(color) => setBot.mutate({ color })} />}
 			welcomePrompts={false}

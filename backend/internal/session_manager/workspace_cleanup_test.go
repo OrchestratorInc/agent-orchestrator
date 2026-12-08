@@ -482,3 +482,17 @@ func TestRepoCleanupRefusesAFolderLinkingOutOfTheWorkspace(t *testing.T) {
 		t.Fatalf("the repo's cleanup did not run in its checkout: %v", err)
 	}
 }
+
+// Cleanup stops, keeping the workspace, when the repos' own steps cannot be
+// read: it must not report success without running them.
+func TestRepoCleanupFailsWhenItsStepsCannotBeRead(t *testing.T) {
+	m, st, _, rec := newCleanupFixture(t, "")
+	project := st.projects["mer"]
+	project.Kind = domain.ProjectKindWorkspace
+	project.Config.PreRemove = nil
+	st.projects["mer"] = project
+	st.workspaceRepoErr = errors.New("database is locked")
+	if err := m.runPreRemove(rec.ProjectID, rec.Metadata.WorkspacePath); err == nil {
+		t.Fatal("cleanup succeeded without reading the repos' steps")
+	}
+}

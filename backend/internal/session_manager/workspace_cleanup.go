@@ -102,7 +102,10 @@ func (m *Manager) runPreRemoveContext(ctx context.Context, projectID domain.Proj
 	if project.Kind.WithDefault() == domain.ProjectKindScratch {
 		return nil
 	}
-	repos := m.reposWithCleanup(ctx, project)
+	repos, err := m.reposWithCleanup(ctx, project)
+	if err != nil {
+		return err
+	}
 	if len(project.Config.PreRemove) == 0 && len(repos) == 0 {
 		return nil
 	}
@@ -129,8 +132,10 @@ func (m *Manager) runPreRemoveContext(ctx context.Context, projectID domain.Proj
 	}
 	for _, repo := range repos {
 		dir := filepath.Join(workspacePath, filepath.FromSlash(repo.RelativePath))
-		if _, err := os.Stat(dir); err != nil {
+		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 			continue
+		} else if err != nil {
+			return errors.Errorf("inspect repo %s for cleanup: %w", repo.Name, err)
 		}
 		// A repo folder replaced by a link out of the workspace (to its source
 		// checkout, say) must never be where cleanup commands run.
@@ -152,14 +157,15 @@ func (m *Manager) runPreRemoveContext(ctx context.Context, projectID domain.Proj
 
 // reposWithCleanup lists a workspace project's repos that carry their own
 // cleanup steps.
-func (m *Manager) reposWithCleanup(ctx context.Context, project domain.ProjectRecord) []domain.WorkspaceRepoRecord {
+// A failed lookup is returned: cleanup must not remove a workspace whose
+// repo steps it could not read.
+func (m *Manager) reposWithCleanup(ctx context.Context, project domain.ProjectRecord) ([]domain.WorkspaceRepoRecord, error) {
 	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
-		return nil
+		return nil, nil
 	}
 	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
-		m.logger.Warn("workspace cleanup: list repos", "projectID", project.ID, "error", err)
-		return nil
+		return nil, errors.Errorf("list repos for cleanup: %w", err)
 	}
 	var out []domain.WorkspaceRepoRecord
 	for _, repo := range repos {
@@ -167,7 +173,7 @@ func (m *Manager) reposWithCleanup(ctx context.Context, project domain.ProjectRe
 			out = append(out, repo)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // runCleanupSteps runs steps in dir and returns the number of the last step
