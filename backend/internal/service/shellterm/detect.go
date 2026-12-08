@@ -54,7 +54,10 @@ func DetectShells() ShellCatalog {
 // CheckShellPath resolves a custom shell to an executable path. It accepts an
 // absolute path, a ~/ path, or a bare command name found on PATH.
 func CheckShellPath(candidate string) (string, error) {
-	candidate = strings.TrimSpace(candidate)
+	return checkShellPath(strings.TrimSpace(candidate))
+}
+
+func checkShellPath(candidate string) (string, error) {
 	if candidate == "" {
 		return "", errors.New("enter a shell path")
 	}
@@ -68,17 +71,17 @@ func CheckShellPath(candidate string) (string, error) {
 	if strings.ContainsAny(candidate, `/\`) && !filepath.IsAbs(candidate) {
 		return "", errors.New("use an absolute path")
 	}
-	if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+	path, err := exec.LookPath(candidate)
+	if err == nil {
+		return path, nil
+	}
+	if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
 		return "", errors.New("this is a folder, not an executable")
 	}
-	path, err := exec.LookPath(candidate)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
-			return "", errors.New("no executable found at this path")
-		}
-		return "", errors.New("this file is not executable")
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
+		return "", errors.New("no executable found at this path")
 	}
-	return path, nil
+	return "", errors.New("this file is not executable")
 }
 
 func readEtcShells(file string) []string {
@@ -132,9 +135,9 @@ func detectUnixShells(listed, dirs, names []string) ShellCatalog {
 		return shells[i].Path < shells[j].Path
 	})
 	catalog := ShellCatalog{Shells: shells, Default: AvailableShell{ID: "auto"}}
-	if argv := defaultUnixShell(); len(argv) > 0 {
-		catalog.Default.Path = argv[0]
-		catalog.Default.Name = shellDisplayName(argv[0])
+	if path, _ := defaultUnixShell(); path != "" {
+		catalog.Default.Path = path
+		catalog.Default.Name = shellDisplayName(path)
 	}
 	return catalog
 }

@@ -461,8 +461,8 @@ type userShellLaunch struct {
 }
 
 func (s *Service) prepareUserShell(sessionID domain.SessionID, shell string, projectEnv map[string]string) (userShellLaunch, error) {
-	argv, usedFallback := resolveUserLoginShell(shell)
-	if usedFallback {
+	argv, unavailable, shellOverride := resolveUserLoginShell(shell)
+	if unavailable {
 		return userShellLaunch{}, apierr.Invalid("SHELL_TERMINAL_SHELL_UNAVAILABLE",
 			fmt.Sprintf("The selected shell is unavailable: %s. Choose another shell in Settings.", shell), nil)
 	}
@@ -473,6 +473,10 @@ func (s *Service) prepareUserShell(sessionID domain.SessionID, shell string, pro
 	env := s.pinnedEnv(projectEnv)
 	if env == nil {
 		env = make(map[string]string, 3)
+	}
+	// Replace a stale daemon SHELL, not a deliberate project override.
+	if _, configured := env["SHELL"]; !configured && shellOverride != "" {
+		env["SHELL"] = shellOverride
 	}
 	// A user shell must never inherit the worker-only browser automation bearer
 	// from an unusual daemon launch environment.
