@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isLastTeamOwner, teamImpactSentence, teamLeave, teamMemberActions, teamRenameValue, teamRoleChoices, teamsMissingFromCloud, TEAM_NAME_MAX, withTeamRole } from "../../../shared/teams/team-rules";
 import { CloudError } from "./errors";
-import { confirmBody, confirmHead, elsewhereSubtitle, workspaceOf, listNames, lostText, memberName, memberSubtitle, roleBlockText, shareRowText, stoppedSharing, teamErrorText, teamSubtitle } from "./teamsModel";
+import { confirmBody, confirmHead, elsewhereSubtitle, workspaceOf, listNames, lostText, memberName, memberSubtitle, roleBlockText, shareRowText, shortName, stoppedSharing, teamErrorText, teamSubtitle } from "./teamsModel";
 import type { CloudTeamDetail, CloudTeamMember } from "./types";
 import { teamsElsewhere, teamsReadFailure, withoutMember, withTeamAnswer } from "./useTeams";
 
@@ -163,9 +163,26 @@ describe("teams elsewhere and shares", () => {
 
 	it("names a share the way the desktop's rows do", () => {
 		expect(shareRowText({ scope: "session", sessionName: "Fix login", projectName: "web", sharedByName: "Asha" })).toEqual({ title: "Fix login", subtitle: "web · shared by Asha" });
-		expect(shareRowText({ scope: "session", projectName: "web" })).toEqual({ title: "web", subtitle: "web · shared by Someone" });
+		expect(shareRowText({ scope: "session", projectName: "web" })).toEqual({ title: "web", subtitle: "Shared by Someone" });
 		expect(shareRowText({ scope: "project", projectName: "web", sharedByName: "Ben" })).toEqual({ title: "web", subtitle: "Whole project · shared by Ben" });
 		expect(stoppedSharing({ projectName: "web" }, "Core")).toBe("Stopped sharing web with Core");
+	});
+
+	it("says Standalone for a standalone agent's session, and drops a project name that only repeats its title", () => {
+		const fifa = { scope: "session" as const, sessionName: "Plan the FIFA night with two evenly matched teams", projectName: "Plan the FIFA night with tw…", sharedByName: "Asha" };
+		expect(shareRowText(fifa, true)).toEqual({ title: fifa.sessionName, subtitle: "Standalone · shared by Asha" });
+		expect(shareRowText(fifa)).toEqual({ title: fifa.sessionName, subtitle: "Shared by Asha" });
+		expect(shareRowText({ ...fifa, projectName: "Plan the FIFA night..." }).subtitle).toBe("Shared by Asha");
+		// A real project whose name merely starts differently keeps it.
+		expect(shareRowText({ ...fifa, projectName: "party-planner" }).subtitle).toBe("party-planner · shared by Asha");
+	});
+
+	it("keeps the stopped message short by cutting a long name at a word", () => {
+		expect(shortName("Fix login")).toBe("Fix login");
+		expect(shortName("we are trying to play FIFA 1 so just some good we are trying to play FIFA 1 so j")).toBe("we are trying to play FIFA 1 so just\u2026");
+		expect(shortName("averyveryveryverylongsinglewordwithoutanyspacesatall1234")).toBe("averyveryveryverylongsinglewordwithoutan\u2026");
+		expect(stoppedSharing({ sessionName: "we are trying to play FIFA 1 so just some good we are trying to play FIFA 1 so j", projectName: "x" }, "AO Teams Test - Delete me"))
+			.toBe("Stopped sharing we are trying to play FIFA 1 so just\u2026 with AO Teams Test - Delete me");
 	});
 });
 

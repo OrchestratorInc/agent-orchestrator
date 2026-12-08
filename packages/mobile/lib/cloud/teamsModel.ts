@@ -77,11 +77,36 @@ export function sharedWithTitle(team: string): string {
 	return `Shared with ${team}`;
 }
 
-/** A share's row: the session (or project) and who shared it. */
-export function shareRowText(entry: Pick<CloudShareEntry, "scope" | "sessionName" | "projectName" | "sharedByName">): { title: string; subtitle: string } {
+/**
+ * True when a project's name only repeats the session's title: a standalone
+ * agent's hidden project is named after the opening prompt, often cut short.
+ */
+function repeatsTitle(project: string, title: string): boolean {
+	const head = project.replace(/(\u2026|\.\.\.)$/, "").trim().toLowerCase();
+	return head.length > 0 && title.trim().toLowerCase().startsWith(head);
+}
+
+/**
+ * A share's row: the session (or project) and who shared it. A standalone
+ * agent's session reads "Standalone", as it does in Workers; a project name
+ * that only repeats the title is left out.
+ */
+export function shareRowText(entry: Pick<CloudShareEntry, "scope" | "sessionName" | "projectName" | "sharedByName">, standalone = false): { title: string; subtitle: string } {
 	const by = entry.sharedByName || TEAMS_COPY.someone;
-	if (entry.scope === "session") return { title: entry.sessionName || entry.projectName, subtitle: `${entry.projectName} · shared by ${by}` };
-	return { title: entry.projectName, subtitle: `Whole project · shared by ${by}` };
+	if (entry.scope !== "session") return { title: entry.projectName, subtitle: `Whole project · shared by ${by}` };
+	const title = entry.sessionName || entry.projectName;
+	if (standalone) return { title, subtitle: `Standalone · shared by ${by}` };
+	if (repeatsTitle(entry.projectName, title)) return { title, subtitle: `Shared by ${by}` };
+	return { title, subtitle: `${entry.projectName} · shared by ${by}` };
+}
+
+/** A name short enough for a one-line message: cut at a word near `max` characters. */
+export function shortName(name: string, max = 40): string {
+	const text = name.trim().replace(/\s+/g, " ");
+	if (text.length <= max) return text;
+	const cut = text.slice(0, max);
+	const space = cut.lastIndexOf(" ");
+	return `${(space >= max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s.,;:·-]+$/, "")}\u2026`;
 }
 
 /** The same session (or whole project) shared, whichever grant carries it. */
@@ -93,8 +118,9 @@ export function stopSharingWith(team: string): string {
 	return `Stop sharing with ${team}`;
 }
 
+/** The message after stopping a share; long names are cut so it stays short. */
 export function stoppedSharing(entry: Pick<CloudShareEntry, "sessionName" | "projectName">, team: string): string {
-	return `Stopped sharing ${entry.sessionName || entry.projectName} with ${team}`;
+	return `Stopped sharing ${shortName(entry.sessionName || entry.projectName)} with ${shortName(team, 30)}`;
 }
 
 export function memberActionsLabel(name: string): string {

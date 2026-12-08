@@ -64,6 +64,8 @@ export function TeamScreen({ teamId, externalOrgId }: { teamId: string; external
 	const external = Boolean(externalOrgId);
 	const orgId = externalOrgId ?? (cloud.status === "ready" ? cloud.org?.id : undefined);
 	const { state, reload, retry, apply } = useTeam(cloud.client, orgId, teamId, external);
+	// Your standalone agents' hidden projects, so their shares read "Standalone".
+	const standaloneProjects = useMemo(() => new Set((cloud.projects ?? []).filter((project) => project.standaloneAgent).map((project) => project.id)), [cloud.projects]);
 	const toast = useToast();
 	const detail = state.kind === "ready" ? state.detail : undefined;
 
@@ -369,6 +371,7 @@ export function TeamScreen({ teamId, externalOrgId }: { teamId: string; external
 								first={index === 0}
 								manage={manage}
 								team={team.name}
+								standalone={standaloneProjects.has(entry.projectId)}
 								onChange={(role, modeCap) => changeShare(entry, role, modeCap)}
 								onStop={() => stopShare(entry)}
 							/>
@@ -414,17 +417,18 @@ export function TeamScreen({ teamId, externalOrgId }: { teamId: string; external
 	);
 }
 
-function ShareRow({ entry, first, manage, team, onChange, onStop }: {
+function ShareRow({ entry, first, manage, team, standalone, onChange, onStop }: {
 	entry: CloudShareEntry;
 	first: boolean;
 	manage: boolean;
 	team: string;
+	standalone: boolean;
 	onChange: (role: CloudShareRole, modeCap: CloudShareModeCap) => void;
 	onStop: () => void;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeShareStyles);
-	const text = shareRowText(entry);
+	const text = shareRowText(entry, standalone);
 	const modeCap = entry.modeCap ?? defaultCap(entry.role);
 	return (
 		<Row

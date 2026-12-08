@@ -236,6 +236,13 @@ describe("TeamScreen: what's shared with the team", () => {
 		expect(byTestId("team-share-g1").props.groups.at(-1).items).toEqual([{ id: "stop", title: "Stop sharing with Core", destructive: true }]);
 	});
 
+	it("reads a share of your standalone agent as Standalone", async () => {
+		fixtures.cloud = { ...fixtures.cloud, projects: [{ id: "p9", name: "Plan the FIFA ni…", standaloneAgent: true }] };
+		client.getTeam.mockResolvedValue(detail({ shares: [share("g5", { projectId: "p9", projectName: "Plan the FIFA ni…", sessionName: "Plan the FIFA night" })] }));
+		await render(<TeamScreen teamId="t1" />);
+		expect(byTestId("team-share-row-g5").props.subtitle).toBe("Standalone · shared by Asha");
+	});
+
 	it("changes a share's access at once, and puts it back if Cloud refuses", async () => {
 		client.getTeam.mockResolvedValue(withShares());
 		await render(<TeamScreen teamId="t1" />);
