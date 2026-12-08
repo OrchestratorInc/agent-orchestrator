@@ -48,7 +48,7 @@ var toolOutputs = map[string]map[string]any{
 	"session_search": object(map[string]any{
 		"total": intOut, "coverage": anyOut,
 		"results": listOf(object(map[string]any{
-			"sessionId": textOut, "sessionName": textOut, "projectId": textOut, "harness": textOut, "sessionState": textOut, "snippet": textOut, "createdAt": textOut,
+			"sessionId": textOut, "sessionName": textOut, "projectId": textOut, "harness": textOut, "sessionState": textOut, "snippet": textOut, "createdAt": textOut, "reviewId": textOut, "messageId": textOut,
 		})),
 	}),
 	"session_wait": object(map[string]any{

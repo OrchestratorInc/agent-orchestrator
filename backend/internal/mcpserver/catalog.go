@@ -533,7 +533,11 @@ var catalog = []catalogTool{
 			pick: func(m map[string]any) any {
 				out := keep(m, "total")
 				out["results"] = each(m["results"], func(hit map[string]any) map[string]any {
-					return keep(hit, "sessionId", "sessionName", "projectId", "harness", "sessionState", "snippet", "createdAt")
+					row := keep(hit, "sessionId", "sessionName", "projectId", "harness", "sessionState", "snippet", "createdAt", "reviewId")
+					if row["reviewId"] != nil {
+						row["messageId"] = hit["messageId"]
+					}
+					return row
 				})
 				if coverage, ok := m["coverage"].(map[string]any); ok && (coverage["state"] != "ready" || coverage["unsupportedSources"] != 0.0 || coverage["unavailableSources"] != 0.0) {
 					out["coverage"] = coverage

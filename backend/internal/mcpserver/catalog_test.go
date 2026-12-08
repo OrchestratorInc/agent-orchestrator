@@ -1264,12 +1264,15 @@ func TestSessionSearchKeepsWhatAnAgentNeeds(t *testing.T) {
 		"GET /api/v1/search/sessions": func() (int, string) {
 			return 200, `{"query":"calc","total":1,"limit":20,"sort":"relevance","group":"session","coverage":` + coverage + `,"results":[{"sessionId":"ao-7","sessionName":"Add divide","projectId":"proj",` +
 				`"harness":"codex","sessionState":"terminated","snippet":"…divide…","createdAt":"2026-12-05T23:11:51Z","messageId":"m1","seq":13,` +
-				`"rank":-1.1,"highlights":[{"start":1,"end":7}],"resumeCommand":"ao session restore ao-7","namedForQuery":true}]}`
+				`"rank":-1.1,"highlights":[{"start":1,"end":7}],"resumeCommand":"ao session restore ao-7","namedForQuery":true},` +
+				`{"sessionId":"ao-8","sessionName":"Fix calc","projectId":"proj","harness":"claude-code","sessionState":"idle","snippet":"…calc…",` +
+				`"createdAt":"2026-12-06T08:00:00Z","messageId":"r5","reviewId":"rv-1","seq":2}]}`
 		},
 	})
 	text, isError := callTool(t, "session_search", map[string]any{"query": "calc"})
 	want := `{"results":[{"createdAt":"2026-12-05T23:11:51Z","harness":"codex","projectId":"proj","sessionId":"ao-7","sessionName":"Add divide",` +
-		`"sessionState":"terminated","snippet":"…divide…"}],"total":1}`
+		`"sessionState":"terminated","snippet":"…divide…"},{"createdAt":"2026-12-06T08:00:00Z","harness":"claude-code","messageId":"r5","projectId":"proj",` +
+		`"reviewId":"rv-1","sessionId":"ao-8","sessionName":"Fix calc","sessionState":"idle","snippet":"…calc…"}],"total":1}`
 	if isError || text != want {
 		t.Fatalf("answer = %s, want %s", text, want)
 	}

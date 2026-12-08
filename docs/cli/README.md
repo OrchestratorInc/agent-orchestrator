@@ -383,11 +383,11 @@ this machine, which must be running. They include `session_spawn`,
 `session_send`, `session_wait`, `session_read`, `pending_respond`, and `actions`
 and `call` for the catalog actions that have no tool of their own. Tools that
 act on the calling session, such as `html_render`, `report` and
-`connector_list`, are listed only inside a session. Every tool goes through the same catalog and grant check as
+`connector_propose`, are listed only inside a session. Every tool goes through the same catalog and grant check as
 `ao call`; a refusal comes back as a tool error:
 
 ```text
-project.list reaches every project, and this grant is limited to: notes-app (GRANT_REFUSED) [request ...]
+project.list reaches every project, and this grant is limited to: notes-app (GRANT_REFUSED)
 ```
 
 `ao skills install` gives the same agent the `using-ao` skill, the guide to the
