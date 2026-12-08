@@ -818,7 +818,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		// Nothing was sent if the switch fails, so the draft stays editable. A refused
 		// switch drops the pick; with no clear answer it stays until the chat shows its agent.
 		const switchFailed = (error: unknown) => {
-			if (error instanceof ProviderSwitchFailed) setChosenSwitch(undefined);
+			if (error instanceof ProviderSwitchFailed) dropSentPick();
 			void queryClient.invalidateQueries({ queryKey: conversationQueryKey(session.id, hostId) });
 			return Object.assign(apiErrorException(error), { code: AGENT_SWITCH_FAILED });
 		};
@@ -830,10 +830,12 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 			// The agent was still working, so the message queued and the chat has not moved yet.
 			// The pick stands for the messages sent after it, until the chat runs the picked agent.
 			if (sent?.providerSwitchPending) return sent;
-			setChosenSwitch(undefined);
+			dropSentPick();
 			const readback = sent?.providerSwitchReadback;
 			// A duplicate confirms delivery of an earlier message. The agent may have changed since then.
 			const duplicate = Boolean(sent?.duplicate);
+		// Another agent can be picked while this request is on the way; its answer leaves that pick alone.
+		const dropSentPick = () => setChosenSwitch((current) => (current === pendingSwitch ? undefined : current));
 			if (duplicate) {
 				if (state) restoreDuplicateUltracode(uiSessionId, pendingSwitch, state);
 				else void readback?.then((fresh) => restoreDuplicateUltracode(uiSessionId, pendingSwitch, fresh));
