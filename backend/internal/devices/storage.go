@@ -65,16 +65,18 @@ var readWorkspacePath = func(ctx context.Context, plist string) (string, error) 
 	return strings.TrimSpace(string(out)), nil
 }
 
-// tracksFiles reports whether git tracks anything under dir in the worktree.
-// A worktree git cannot read counts as tracking, so nothing in it is deleted.
-var tracksFiles = func(ctx context.Context, worktree, dir string) bool {
+// holdsWork reports whether dir in the worktree holds anything git does not
+// ignore: tracked files, or untracked ones nobody ignored (work not committed
+// yet). Only a folder of ignored files is build output to delete. A worktree
+// git cannot read counts as holding work, so nothing in it is deleted.
+var holdsWork = func(ctx context.Context, worktree, dir string) bool {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	rel, err := filepath.Rel(worktree, dir)
 	if err != nil {
 		return true
 	}
-	out, err := process.CommandContext(ctx, "git", "-C", worktree, "ls-files", "--", rel).Output()
+	out, err := process.CommandContext(ctx, "git", "-C", worktree, "ls-files", "--cached", "--others", "--exclude-standard", "--", rel).Output()
 	return err != nil || strings.TrimSpace(string(out)) != ""
 }
 
@@ -126,7 +128,7 @@ func (s *Service) sweepStorage(ctx context.Context) StorageSweep {
 			if ctx.Err() != nil {
 				return swept
 			}
-			if !removable(worktree, dir) || tracksFiles(ctx, worktree, dir) {
+			if !removable(worktree, dir) || holdsWork(ctx, worktree, dir) {
 				continue
 			}
 			if !s.stillSweepable(ctx, roots, func(t sweepTargets) bool { return slices.Contains(t.trees, worktree) }) {

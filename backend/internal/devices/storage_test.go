@@ -16,8 +16,8 @@ import (
 
 var storageNow = time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 
-// realTracksFiles is the git check itself, before a lab replaces it.
-var realTracksFiles = tracksFiles
+// realHoldsWork is the git check itself, before a lab replaces it.
+var realHoldsWork = holdsWork
 
 type storageLab struct {
 	t        *testing.T
@@ -30,7 +30,7 @@ type storageLab struct {
 
 // newStorageLab lays out a data dir with device support on, one session
 // worktree holding an Expo app's android and ios projects, and a DerivedData
-// folder. git is faked to track nothing; plist reads come from lab.plists.
+// folder. git is faked to ignore every build output; plist reads come from lab.plists.
 func newStorageLab(t *testing.T) *storageLab {
 	t.Helper()
 	root := t.TempDir()
@@ -57,15 +57,15 @@ func newStorageLab(t *testing.T) *storageLab {
 	mkfile(t, filepath.Join(lab.worktree, "node_modules", "lib", "android", "settings.gradle"), "")
 	mkfile(t, filepath.Join(lab.worktree, "node_modules", "lib", "android", "build", "x"), "x")
 
-	prevTracks, prevRead := tracksFiles, readWorkspacePath
-	tracksFiles = func(context.Context, string, string) bool { return false }
+	prevHolds, prevRead := holdsWork, readWorkspacePath
+	holdsWork = func(context.Context, string, string) bool { return false }
 	readWorkspacePath = func(_ context.Context, plist string) (string, error) {
 		if path, ok := lab.plists[filepath.Base(filepath.Dir(plist))]; ok {
 			return path, nil
 		}
 		return "", os.ErrNotExist
 	}
-	t.Cleanup(func() { tracksFiles, readWorkspacePath = prevTracks, prevRead })
+	t.Cleanup(func() { holdsWork, readWorkspacePath = prevHolds, prevRead })
 	return lab
 }
 
@@ -199,22 +199,32 @@ func TestTheSweepDoesNotFollowASymlinkedParentOutOfTheWorktree(t *testing.T) {
 	}
 }
 
-func TestTheSweepKeepsABuildFolderGitTracks(t *testing.T) {
+func TestTheSweepDeletesOnlyBuildFoldersGitIgnores(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
 	lab := newStorageLab(t)
-	tracksFiles = realTracksFiles
+	holdsWork = realHoldsWork
+	// Ignored: the .cxx folders and android/app/build's outputs. A note written
+	// there by hand is not, and neither is android/build.
+	mkfile(t, filepath.Join(lab.worktree, ".gitignore"), ".cxx/\npackages/mobile/android/app/build/outputs/\n")
+	mkfile(t, lab.app("android", "app", "build", "NOTES.md"), "not committed yet")
 	runGit(t, lab.worktree, "init", "-q")
 	runGit(t, lab.worktree, "add", "-f", filepath.Join("packages", "mobile", "ios", "build"))
 	runGit(t, lab.worktree, "-c", "user.email=lab@example.com", "-c", "user.name=lab", "commit", "-q", "-m", "build")
 	lab.spaces = []WorkspaceInfo{{Path: lab.worktree, LastActive: storageNow.Add(-100 * time.Hour)}}
 	lab.service().sweepStorage(context.Background())
 	if !exists(lab.app("ios", "build", "App.app", "App")) {
-		t.Fatal("deleted a build folder git tracks")
+		t.Error("deleted a build folder git tracks")
 	}
-	if exists(lab.app("android", "app", "build")) {
-		t.Fatal("kept an untracked build folder")
+	if !exists(lab.app("android", "app", "build", "NOTES.md")) || !exists(lab.app("android", "app", "build", "outputs", "app.apk")) {
+		t.Error("deleted a build folder holding a file nobody committed or ignored")
+	}
+	if !exists(lab.app("android", "build", "tmp.bin")) {
+		t.Error("deleted a build folder git does not ignore")
+	}
+	if exists(lab.app("android", "app", ".cxx")) {
+		t.Error("kept an ignored build folder")
 	}
 }
 
