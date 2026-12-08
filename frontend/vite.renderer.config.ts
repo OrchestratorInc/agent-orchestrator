@@ -114,6 +114,9 @@ const CLOUD_CP_ORIGINS = (() => {
 // framed by the Artifacts page's preview of a link shared with this person.
 const SHARE_CONTENT_ORIGINS = ["https://*.orchestratorusercontent-staging.com", "https://*.orchestratorusercontent.com"];
 
+// A video attached to a GitHub PR body redirects from github.com to this S3 host.
+const GITHUB_VIDEO_ORIGINS = ["https://github.com", "https://github-production-user-asset-6210df.s3.amazonaws.com"];
+
 const CLOUD_CP_WS_ORIGINS = CLOUD_CP_ORIGINS.map((origin) => origin.replace(/^http/, "ws"));
 
 // CSP for the renderer. The daemon is loopback-only, so network access is
@@ -169,7 +172,7 @@ export function contentSecurityPolicy(mode: "build" | "serve", scriptHashes: rea
 		// a shared video plays from its link's file host, which redirects to the
 		// video host (both under the share content origins).
 		// Local outside-workspace media streams from the token-gated ao-local-file: protocol.
-		[`media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* ${LOCAL_FILE_SCHEME}:`, ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS].join(" "),
+		[`media-src 'self' blob: http://127.0.0.1:* http://*.localhost:* ${LOCAL_FILE_SCHEME}:`, ...CLOUD_CP_ORIGINS, ...SHARE_CONTENT_ORIGINS, ...GITHUB_VIDEO_ORIGINS].join(" "),
 		"font-src 'self' data:",
 		[
 			"connect-src",
