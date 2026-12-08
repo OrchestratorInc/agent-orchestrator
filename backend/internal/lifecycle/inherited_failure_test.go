@@ -223,3 +223,38 @@ func TestSweepPRFollowUpsTellsAHeldAgentItsBaseIsFixed(t *testing.T) {
 		t.Fatalf("msgs = %v, want nothing more while it is held", f.msg.msgs)
 	}
 }
+
+// #11962 merged and master is running the check on its merge commit. The PR
+// failed the same test on the master it was pushed against, so nothing is
+// asked of anyone until that run finishes: no reminders, no CI nudge, and the
+// plan says the base's CI is running with #11962 merged. When it passes, the
+// agent is told once to rebase.
+func TestSweepPRFollowUpsWaitsOnTheBasesCIAfterAFixMerges(t *testing.T) {
+	f, reader, _ := inheritedFixture(t)
+	fix := f.st.prs["mer-2"][0]
+	fix.Merged, fix.MergeCommitSHA = true, "base-2"
+	f.st.prs["mer-2"] = []domain.PullRequest{fix}
+	reader.commits["base-1"] = reader.set
+	reader.set = ports.SCMBranchCheckSet{HeadSHA: "base-2", Checks: []ports.SCMBranchCheck{{Name: "Backend Tests (others)", RunID: "run-base-2"}}}
+	for range domain.PRFollowUpLimit + 1 {
+		f.sweep(t)
+		f.now = f.now.Add(followUpAfter)
+	}
+	if err := f.m.ApplyPRObservation(ctx, "mer-1", ports.PRObservation{Fetched: true, URL: "pr1", CI: domain.CIFailing, Checks: []ports.PRCheckObservation{
+		{Name: "Backend Tests (others)", CommitHash: "head-1", Status: domain.PRCheckFailed, URL: "https://ci/run/9"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.msg.msgs) != 0 {
+		t.Fatalf("msgs = %v, want nothing while master's CI runs", f.msg.msgs)
+	}
+	plan, ok := f.m.FollowUpPlan("pr1")
+	if !ok || !plan.BaseFailure.Pending || plan.BaseFailure.FixPR != 11962 {
+		t.Fatalf("plan = %+v, want master's CI pending with #11962 merged", plan)
+	}
+	reader.set.Checks[0].Passed = true
+	f.sweep(t)
+	if len(f.msg.msgs) != 1 || !strings.Contains(f.msg.msgs[0], "Rebase onto master to pick up the fix") {
+		t.Fatalf("msgs = %v, want one rebase notice once master passes", f.msg.msgs)
+	}
+}

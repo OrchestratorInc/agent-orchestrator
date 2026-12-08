@@ -242,6 +242,11 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 				if err := m.recordInherited(ctx, pr.URL, failure.Check); err != nil {
 					return err
 				}
+			} else if pending, waiting := m.pendingOnBase(ctx, pr, base); waiting {
+				// The base it was pushed against failed it too and the base's
+				// head is still running it: nothing to do until that finishes.
+				inherited = pending
+				inherited.FixPR = mergedFixPR(all, pr, base.HeadSHA)
 			} else if pr.AutoInjectCI {
 				// A failure recorded as the base's, or one the base commit it
 				// was pushed against had too (so a fix that landed while AO was
@@ -272,7 +277,7 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 			continue
 		}
 		plan := domain.FollowUpPlan{StartsAgent: rec.Activity.State == domain.ActivityExited, BaseFailure: inherited}
-		if inherited.Check != "" {
+		if inherited.Check != "" && !inherited.Pending {
 			plan.BaseFailure.FixPR = m.fixingPR(ctx, all, pr, inherited)
 		}
 		dueNow := conflict != nil || baseFixed != nil
