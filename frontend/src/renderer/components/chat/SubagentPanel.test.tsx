@@ -295,13 +295,21 @@ describe("SubagentPanel", () => {
 		expect(loadOlder).toHaveBeenCalledOnce();
 
 		Object.assign(child, {
-			items: [said("first", "Add the two numbers", 1), said("late", "A later note", 90), said("withdrawn", "Never mind, stop", 95, "user", "t-withdrawn")],
-			turns: [{ id: "t-withdrawn", state: "cancelled" }],
+			items: [
+				said("first", "Add the two numbers", 1),
+				said("late", "A later note", 90),
+				said("withdrawn", "Never mind, stop", 95, "user", "t-withdrawn"),
+				said("undone", "Rolled back ask", 96, "user", "t-undone"),
+				{ ...spawn, id: "grandchild", turnId: "t-undone", detail: { action: "session.spawned", targetSessionId: "gk", displayName: "gk-helper" } },
+			],
+			turns: [{ id: "t-withdrawn", state: "cancelled" }, { id: "t-undone", state: "completed", rolledBack: true }],
 			hasOlder: false,
 		});
 		rerender(view());
 		expect(screen.getByTestId("subagent-prompt")).toHaveTextContent("Add the two numbers");
 		expect(screen.getAllByTestId("subagent-follow-up").map((bubble) => bubble.textContent)).toEqual(["A later note"]);
+		expect(screen.getByText("Spawned an agent")).toBeInTheDocument();
+		expect(screen.queryByText("Rolled back ask")).not.toBeInTheDocument();
 
 		Object.assign(child, { items: undefined, unavailable: { code: "SESSION_MODE_MISMATCH", message: "This session runs in a terminal." } });
 		rerender(view());
