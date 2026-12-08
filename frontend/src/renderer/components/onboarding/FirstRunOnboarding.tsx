@@ -125,19 +125,10 @@ const FADE = { duration: MOTION_S.normal, ease: EASE_OUT } as const;
 /** The copy column's width beside the stage. */
 const COPY_WIDTH = 520;
 
-/** "How Orchestrator works": the two steps the welcome preview plays, in
- * order, both on the orchestrator chat: the request, then the workers at it. */
-const ORCH_POINTS = [
-	{ title: "firstRun.orchPoint1Title", body: "firstRun.orchPoint1Body" },
-	{ title: "firstRun.orchPoint2Title", body: "firstRun.orchPoint2Body" },
-] as const;
-const STORY_POINTS = ORCH_POINTS.length;
-/** How far the welcome's other steps recede while one plays. */
-const INACTIVE_POINT_OPACITY = 0.35;
-/** The welcome's steps come up and recede on this curve. */
-const CAPTION_EASE = EASE_OUT;
-/** How long each part of the story holds before the next plays. */
+/** How long each part of the welcome preview holds before the next plays:
+ * the request on the orchestrator chat, then the workers it starts. */
 const POINT_HOLD_MS = [2400, 3600] as const;
+const STORY_POINTS = POINT_HOLD_MS.length;
 /** The order the example work settles (task indexes), a beat apart, on the
  * last page: first the three with pull requests, each beat long enough for its
  * round trip to GitHub (OnboardingSchematic), then the one waiting on you, the
@@ -513,7 +504,7 @@ function OnboardingFlow({ runKind, onFinish, onStepChange }: { runKind: Onboardi
 							exit={{ opacity: 0, transition: { duration: 0 } }}
 							transition={FADE}
 						>
-							{step === "welcome" ? <WelcomeStep point={point} onNext={() => goNext()} /> : null}
+							{step === "welcome" ? <WelcomeStep onNext={() => goNext()} /> : null}
 							{step === "signin" ? <SignInStep onNext={() => goNext()} onSkip={() => goNext({ skipped: true })} /> : null}
 							{step === "tools" ? (
 								<ToolsStep
@@ -945,46 +936,10 @@ function ExamplePhone() {
 
 // ── 0. Welcome ──────────────────────────────────────────────────────────────
 
-function WelcomeStep({ point, onNext }: { point: number; onNext: () => void }) {
+function WelcomeStep({ onNext }: { onNext: () => void }) {
 	const { t } = useTranslation();
-	const reduceMotion = useReducedMotion();
 	return (
 		<StepSplit title={t("firstRun.welcomeTitle")} body={t("firstRun.welcomeIntro")}>
-			{/* Narrates the preview as numbered steps on a thin rail: the whole
-			    story at once, the step playing brought up with its number filled
-			    and the rest dimmed. */}
-			<ol className="flex flex-col pt-6 pb-8">
-				{ORCH_POINTS.map(({ title, body }, i) => {
-					const active = i === point;
-					const last = i === ORCH_POINTS.length - 1;
-					return (
-						<motion.li
-							key={title}
-							className={cn("relative grid grid-cols-[1.5rem_1fr] gap-x-3.5", !last && "pb-5")}
-							aria-current={active ? "step" : undefined}
-							initial={false}
-							animate={{ opacity: active ? 1 : INACTIVE_POINT_OPACITY }}
-							transition={reduceMotion ? { duration: 0 } : { duration: 0.4, ease: CAPTION_EASE }}
-						>
-							{/* The rail from this step's number down to the next one's. */}
-							{!last ? <span aria-hidden="true" className="absolute bottom-1 left-3 top-8 w-px -translate-x-1/2 bg-border" /> : null}
-							<span
-								aria-hidden="true"
-								className={cn(
-									"grid size-6 place-items-center rounded-full border text-caption font-medium tabular-nums transition-colors duration-normal motion-reduce:transition-none",
-									active ? "border-transparent bg-foreground text-background" : "border-border text-muted-foreground",
-								)}
-							>
-								{i + 1}
-							</span>
-							<span className="flex flex-col gap-1 pt-0.5">
-								<span className="text-sm font-medium text-foreground">{t(title)}</span>
-								<span className="max-w-sm text-pretty text-sm leading-relaxed text-muted-foreground">{t(body)}</span>
-							</span>
-						</motion.li>
-					);
-				})}
-			</ol>
 			<StepAction>
 				<NextButton onClick={onNext} autoFocus>{t("firstRun.getStarted")}</NextButton>
 			</StepAction>
