@@ -969,7 +969,7 @@ describe("registerRemotesIpc", () => {
 			const { file, remotes } = await registered();
 			await remotes.setLend("h_workbox", "browser", true);
 			await remotes.lendMoved("h_workbox", { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" });
-			expect((await saved(file))[0].lend).toEqual({ movedTo: { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" } });
+			expect((await saved(file))[0].lend).toEqual({ movedTo: { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" }, devicesOff: true });
 			expect(await remotes.lendHosts()).toEqual([]);
 			await remotes.setLend("h_workbox", "screen", true);
 			expect((await saved(file))[0].lend).toEqual({ screen: true });
@@ -996,6 +996,34 @@ describe("registerRemotesIpc", () => {
 			const puts = calls.filter((call) => call.init.method === "PUT");
 			expect(puts.map((call) => call.url)).toEqual(["http://127.0.0.1:3001/api/v1/computer-use/remote/devices/d_on"]);
 			expect(JSON.parse(String(puts[0]?.init.body))).toEqual({ on: false });
+		});
+
+		it("keeps a moved host's paired-device turn-off until the daemon confirms it", async () => {
+			const calls: Array<{ url: string; init: RequestInit }> = [];
+			const file = await tempFile();
+			let base: string | null = null;
+			let putStatus = 500;
+			const remotes = registerRemotes(fakeIpc().ipcMain, {
+				file, requireAccount: signedIn,
+				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+				localDaemonBase: () => base,
+				daemonFetch: (async (url: string | URL | Request, init?: RequestInit) => {
+					calls.push({ url: String(url), init: init ?? {} });
+					if (init?.method === "PUT") return new Response("{}", { status: putStatus });
+					return new Response(JSON.stringify({ devices: [{ deviceId: "d_on", name: "workbox", hostId: "h_workbox", on: true }] }), { status: 200, headers: { "content-type": "application/json" } });
+				}) as typeof fetch,
+			});
+			await remotes.setLend("h_workbox", "screen", true);
+			const to = { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" };
+			await remotes.lendMoved("h_workbox", to);
+			expect((await saved(file))[0].lend).toEqual({ movedTo: to, devicesOff: true });
+			base = "http://127.0.0.1:3001";
+			await remotes.syncComputerUseTarget();
+			expect((await saved(file))[0].lend).toEqual({ movedTo: to, devicesOff: true });
+			putStatus = 200;
+			await remotes.syncComputerUseTarget();
+			expect((await saved(file))[0].lend).toEqual({ movedTo: to });
+			expect(calls.filter((call) => call.init.method === "PUT")).toHaveLength(2);
 		});
 
 		it("keeps a removed host's turn-off across a restart until the host acknowledges it", async () => {

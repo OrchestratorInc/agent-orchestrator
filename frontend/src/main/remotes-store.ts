@@ -20,7 +20,7 @@ export type RemoteEntry = {
 	/** An encrypted fallbackPassword this launch could not decrypt. */
 	sealedFallbackPassword?: string;
 	/** What this Mac lends the host: its browser, its screen, or where another Mac took it over. */
-	lend?: { browser?: true; screen?: true; movedTo?: { name: string; at: string }; pendingOff?: true };
+	lend?: { browser?: true; screen?: true; movedTo?: { name: string; at: string }; pendingOff?: true; devicesOff?: true };
 };
 
 export const DEVICE_TOKEN_PREFIX = "aod_";

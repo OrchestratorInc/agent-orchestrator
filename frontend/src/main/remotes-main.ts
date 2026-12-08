@@ -228,6 +228,13 @@ export function registerRemotesIpc(
 		const missed = missedWhileDown;
 		missedWhileDown = false;
 		await reconcileComputerUseTarget(missed);
+		const moved = await owned().catch(() => [] as RemoteEntry[]);
+		for (const entry of moved) {
+			if (entry.hostId && entry.lend?.devicesOff && await turnOffDevices(entry.hostId)) {
+				const { devicesOff: _devicesOff, ...lend } = entry.lend;
+				await updateRemote(file, entry.url, { lend });
+			}
+		}
 	};
 	const hostsChanged = async () => {
 		onLendChange();
@@ -248,7 +255,7 @@ export function registerRemotesIpc(
 	const setLend = async (hostId: string, kind: LendKind, on: boolean) => {
 		if (kind !== "browser" && kind !== "screen") throw new ExpectedIpcError("Unknown row.");
 		const entry = await ownedHost(hostId);
-		const { movedTo: _movedTo, pendingOff: _pendingOff, ...rows } = entry.lend ?? {};
+		const { movedTo: _movedTo, pendingOff: _pendingOff, devicesOff: _devicesOff, ...rows } = entry.lend ?? {};
 		if (on) {
 			rows[kind] = true;
 			turnedOn.add(hostId);
@@ -260,12 +267,13 @@ export function registerRemotesIpc(
 		if (entry?.lend?.pendingOff) await updateRemote(file, entry.url, { lend: {} });
 		else if (!entry) await forgetRevoking(file, hostId);
 	};
-	const turnOffDevices = async (hostId: string) => {
+	const turnOffDevices = async (hostId: string): Promise<boolean> => {
 		const base = localDaemonBase();
-		if (!base) return;
+		if (!base) return false;
 		try {
 			const response = await daemonFetch(`${base}/api/v1/computer-use/remote`, { redirect: "error", signal: AbortSignal.timeout(8_000) });
-			const body = response.ok ? await response.json().catch(() => ({})) as { devices?: Array<{ deviceId: string; hostId?: string; on: boolean }> } : {};
+			if (!response.ok) throw new AoError("COMPUTER_USE_DEVICES_UNREADABLE", `reading the paired computers failed (${response.status})`);
+			const body = await response.json() as { devices?: Array<{ deviceId: string; hostId?: string; on: boolean }> };
 			for (const device of body.devices ?? []) {
 				if (device.hostId !== hostId || !device.on) continue;
 				const off = await daemonFetch(`${base}/api/v1/computer-use/remote/devices/${encodeURIComponent(device.deviceId)}`, {
@@ -273,14 +281,15 @@ export function registerRemotesIpc(
 				});
 				if (!off.ok) throw new AoError("COMPUTER_USE_DEVICE_OFF_FAILED", `turning off a paired computer's screen row failed (${off.status})`);
 			}
+			return true;
 		} catch (error) {
 			console.warn("[remotes] could not turn off a moved host's paired-computer rows", error);
+			return false;
 		}
 	};
 	const lendMoved = async (hostId: string, to: { name: string; at: string }) => {
 		const entry = await ownedHost(hostId);
-		await turnOffDevices(hostId);
-		await saveLend(entry, { movedTo: to });
+		await saveLend(entry, await turnOffDevices(hostId) ? { movedTo: to } : { movedTo: to, devicesOff: true });
 	};
 	const lendHosts = async () => {
 		try {
