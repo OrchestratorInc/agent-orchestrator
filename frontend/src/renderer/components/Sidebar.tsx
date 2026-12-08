@@ -738,7 +738,7 @@ export function SessionStatusDot({ session }: { session: WorkspaceSession }) {
 					</span>
 				) : (
 					<KanbanColumnGlyph
-						className="-mx-0.5 size-3"
+						className="-mx-0.5 size-icon-xs"
 						column={column}
 						data-session-status={session.status}
 						data-session-unread={unread ? "" : undefined}
