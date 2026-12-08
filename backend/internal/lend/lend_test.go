@@ -435,3 +435,31 @@ func TestScreenRowTurningOnIsAnnounced(t *testing.T) {
 		t.Fatal("adding the screen row was not announced")
 	}
 }
+
+func TestDestroySessionReachesTheLendingMac(t *testing.T) {
+	l := New(t.TempDir(), nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	if err := l.DestroySession(context.Background(), "s1"); err != nil {
+		t.Fatalf("DestroySession with no lending Mac = %v", err)
+	}
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
+	pro.hello(t, KindBrowser)
+	waitServing(t, l, KindBrowser, "MacBook Pro")
+	done := make(chan error, 1)
+	go func() { done <- l.DestroySession(context.Background(), "s1") }()
+	_ = pro.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var cmd map[string]any
+	if err := pro.dec.Decode(&cmd); err != nil {
+		t.Fatal(err)
+	}
+	if cmd["action"] != "__destroy-session" || cmd["sessionId"] != "s1" {
+		t.Fatalf("command = %v", cmd)
+	}
+	if err := pro.enc.Encode(map[string]any{"type": "result", "requestId": cmd["requestId"], "ok": true, "result": map[string]any{"destroyed": true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("DestroySession = %v", err)
+	}
+}

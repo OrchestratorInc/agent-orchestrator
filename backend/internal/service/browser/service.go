@@ -262,10 +262,11 @@ type sessionDestroyer interface {
 type Lifecycle struct {
 	Panel   sessionDestroyer
 	Chrome  sessionDestroyer
+	Lender  sessionDestroyer
 	Targets *TargetStore
 }
 
-// DestroySession releases the session in both runtimes.
+// DestroySession releases the session in every runtime that may hold it.
 func (l Lifecycle) DestroySession(ctx context.Context, sessionID domain.SessionID) error {
 	var errs []error
 	if l.Panel != nil {
@@ -273,6 +274,9 @@ func (l Lifecycle) DestroySession(ctx context.Context, sessionID domain.SessionI
 	}
 	if l.Chrome != nil {
 		errs = append(errs, l.Chrome.DestroySession(ctx, sessionID))
+	}
+	if l.Lender != nil {
+		errs = append(errs, l.Lender.DestroySession(ctx, sessionID))
 	}
 	errs = append(errs, l.Targets.Delete(sessionID))
 	return errors.Join(errs...)

@@ -219,6 +219,15 @@ func (l *Lender) commit(record Record) error {
 	return nil
 }
 
+// DestroySession closes sessionID's tabs on the lending Mac while its
+// browser row is on.
+func (l *Lender) DestroySession(ctx context.Context, sessionID domain.SessionID) error {
+	if _, on := l.Serving(KindBrowser); !on {
+		return nil
+	}
+	return l.broker.DestroySession(ctx, sessionID)
+}
+
 // OnScreen is called each time a saved row change leaves the screen row on.
 func (l *Lender) OnScreen(fn func()) {
 	l.mu.Lock()
