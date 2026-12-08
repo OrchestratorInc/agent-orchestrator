@@ -104,12 +104,17 @@ func TestClaudeACPLaunchEnvEnablesTodoToolsByDefault(t *testing.T) {
 }
 
 func TestClaudeACPLaunchEnvSetsSpaceEfficientMalloc(t *testing.T) {
+	t.Setenv("AO_CLAUDE_ACP_COMMAND", "")
 	if got := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)["MallocSpaceEfficient"]; got != "1" {
 		t.Fatalf("MallocSpaceEfficient = %q, want 1", got)
 	}
 	env := claudeACPLaunchEnv(map[string]string{"MallocSpaceEfficient": "0"}, "/opt/claude", "", nil)
 	if got := env["MallocSpaceEfficient"]; got != "0" {
 		t.Fatalf("MallocSpaceEfficient = %q, want the project's 0 kept", got)
+	}
+	t.Setenv("AO_CLAUDE_ACP_COMMAND", "claude-agent-acp")
+	if got, set := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)["MallocSpaceEfficient"]; set {
+		t.Fatalf("MallocSpaceEfficient = %q with an adapter override, want unset", got)
 	}
 }
 

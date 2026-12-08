@@ -404,8 +404,8 @@ func claudeACPLaunchEnv(
 	if strings.TrimSpace(input[claudeEntrypointEnv]) == "" {
 		env[claudeEntrypointEnv] = claudeEntrypoint
 	}
-	// Without it macOS malloc keeps the adapter's freed buffers as dirty memory.
-	if _, set := input[mallocSpaceEfficientEnv]; !set {
+	// Frees the adapter's dirty malloc memory; only the packaged adapter hides it from Claude Code.
+	if _, set := input[mallocSpaceEfficientEnv]; !set && strings.TrimSpace(os.Getenv("AO_CLAUDE_ACP_COMMAND")) == "" {
 		env[mallocSpaceEfficientEnv] = "1"
 	}
 	if strings.TrimSpace(input[claudeArtifactEnv]) == "" {
