@@ -1176,7 +1176,7 @@ function ghStep(args: string[]): CommandStep {
 			case "comment":
 				return { done: "Commented on PR", live: "Commenting on PR", target: ref, icon: "pr" };
 			case "merge":
-				if (args.includes("--disable-auto")) return { done: "Turned off auto-merge for PR", live: "Turning off auto-merge for PR", target: ref, icon: "pr" };
+				if (setsFlag(args, "--disable-auto", GH_VALUE_FLAGS)) return { done: "Turned off auto-merge for PR", live: "Turning off auto-merge for PR", target: ref, icon: "pr" };
 				// Success may only queue the PR or turn on auto-merge, so the label never claims it merged.
 				return { done: "Requested merge of PR", live: "Merging PR", target: ref, icon: "pr" };
 			case "checkout":
@@ -2181,6 +2181,19 @@ function positionals(args: string[], valueFlags: ReadonlySet<string> = EMPTY): s
 	return values;
 }
 
+/** Whether boolean `flag` is on, as `--flag` or `--flag=true`, skipping the values of flags known to take one. */
+function setsFlag(args: string[], flag: string, valueFlags: ReadonlySet<string>): boolean {
+	let isValue = false;
+	for (const arg of args) {
+		if (arg === "--") return false;
+		if (!isValue && (arg === flag || (arg.startsWith(`${flag}=`) && TRUE_VALUES.has(arg.slice(flag.length + 1))))) return true;
+		isValue = !isValue && !arg.includes("=") && valueFlags.has(arg);
+	}
+	return false;
+}
+
+const TRUE_VALUES: ReadonlySet<string> = new Set(["1", "t", "T", "true", "TRUE", "True"]);
+
 /** The value of the first of `flags` present, as `-f value` or `--flag=value`. */
 function flagValue(args: string[], flags: string[]): string | undefined {
 	for (let i = 0; i < args.length; i += 1) {
@@ -2357,6 +2370,6 @@ const DATABASE_CLIS = new Set(["psql", "sqlite3", "mysql", "mariadb", "redis-cli
 const GIT_WORKTREE_VALUE_FLAGS = new Set(["-b", "-B", "--reason"]);
 const KUBECTL_VALUE_FLAGS = new Set(["-n", "--namespace", "-c", "--container", "-f", "--filename", "-l", "--selector", "-o", "--output", "--context", "--kubeconfig"]);
 const UV_RUN_VALUE_FLAGS = new Set(["--with", "-w", "--python", "-p", "--directory", "-C", "--project", "--group", "--extra", "--env-file", "-r", "--requirement"]);
-const GH_VALUE_FLAGS = new Set(["-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-L", "--limit", "-s", "--state", "-A", "--author", "-B", "--base", "-H", "--head", "-b", "--body", "--title", "-l", "--label", "-X", "--method", "-f", "--raw-field", "-F", "--field", "--input"]);
+const GH_VALUE_FLAGS = new Set(["-R", "--repo", "--json", "-q", "--jq", "-t", "--template", "-L", "--limit", "-s", "--state", "-A", "--author", "-B", "--base", "-H", "--head", "-b", "--body", "--title", "-l", "--label", "-X", "--method", "-f", "--raw-field", "-F", "--field", "--input", "--subject", "--body-file", "--author-email", "--match-head-commit"]);
 const PACKAGE_MANAGER_VALUE_FLAGS = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "--cwd"]);
 const INTERPRETER_VALUE_FLAGS = new Set(["-r", "--require", "--import", "--loader", "-W", "-X"]);
