@@ -121,6 +121,7 @@ export function CloudSigninsDialog({
 		if (!picked?.profileId || !bridge.cloud) return;
 		setBusy("read");
 		setError("");
+		setRead(null);
 		try {
 			setRead(await bridge.cloud.prepareBrowserSignins({ sourceId: picked.sourceId, profileIds: [picked.profileId] }));
 			setUnticked(new Set());

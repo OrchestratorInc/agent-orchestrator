@@ -833,7 +833,7 @@
 	"browser.signins.menuSend": "Oturum açma bilgilerimi gönder…",
 	"browser.signins.menuClear": "Oturum açma bilgilerini temizle",
 	"browser.signins.title": "Oturum açma bilgilerini Orchestrator Cloud'a gönder",
-	"browser.signins.description": "İşaretlediğin siteler bu Cloud projesine kaydedilir. Temizleyene kadar bu projede başlattığın her Cloud oturumu onları oturum açılmış olarak açar.",
+	"browser.signins.description": "İşaretlediğin siteler bu Cloud projesine kaydedilenlerin yerini alır. Temizleyene kadar bu projede başlattığın her Cloud oturumu onları oturum açılmış olarak açar.",
 	"browser.signins.from": "Kaynak",
 	"browser.signins.read": "Oturum açma bilgilerini oku",
 	"browser.signins.noSource": "Bu bilgisayarda oturum açma bilgisi olan bir tarayıcı bulunamadı.",

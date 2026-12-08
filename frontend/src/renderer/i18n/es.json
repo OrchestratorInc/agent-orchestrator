@@ -882,7 +882,7 @@
 	"browser.signins.menuSend": "Enviar mis inicios de sesión…",
 	"browser.signins.menuClear": "Borrar inicios de sesión",
 	"browser.signins.title": "Enviar inicios de sesión a Orchestrator Cloud",
-	"browser.signins.description": "Los sitios que marques se guardan en este proyecto de Cloud. Cada sesión de Cloud que inicies en él los abre con la sesión iniciada, hasta que los borres.",
+	"browser.signins.description": "Los sitios que marques reemplazan a los guardados en este proyecto de Cloud. Cada sesión de Cloud que inicies en él los abre con la sesión iniciada, hasta que los borres.",
 	"browser.signins.from": "Desde",
 	"browser.signins.read": "Leer inicios de sesión",
 	"browser.signins.noSource": "No se encontró ningún navegador con inicios de sesión en este equipo.",

@@ -866,7 +866,7 @@
 	"browser.signins.menuSend": "发送我的登录信息…",
 	"browser.signins.menuClear": "清除登录信息",
 	"browser.signins.title": "将登录信息发送到 Orchestrator Cloud",
-	"browser.signins.description": "勾选的网站会保存到此 Cloud 项目。在清除之前，你在其中启动的每个 Cloud 会话都会以已登录状态打开它们。",
+	"browser.signins.description": "勾选的网站会替换此 Cloud 项目中已保存的网站。在清除之前，你在其中启动的每个 Cloud 会话都会以已登录状态打开它们。",
 	"browser.signins.from": "来源",
 	"browser.signins.read": "读取登录信息",
 	"browser.signins.noSource": "在这台电脑上未找到有登录信息的浏览器。",

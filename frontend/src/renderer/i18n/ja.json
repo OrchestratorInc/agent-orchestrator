@@ -866,7 +866,7 @@
 	"browser.signins.menuSend": "サインイン情報を送信…",
 	"browser.signins.menuClear": "サインイン情報を消去",
 	"browser.signins.title": "サインイン情報を Orchestrator Cloud に送信",
-	"browser.signins.description": "チェックしたサイトはこの Cloud プロジェクトに保存されます。消去するまで、このプロジェクトで開始する Cloud セッションはサインイン済みの状態で開きます。",
+	"browser.signins.description": "チェックしたサイトで、この Cloud プロジェクトに保存済みのサイトを置き換えます。消去するまで、このプロジェクトで開始する Cloud セッションはサインイン済みの状態で開きます。",
 	"browser.signins.from": "送信元",
 	"browser.signins.read": "サインイン情報を読み込む",
 	"browser.signins.noSource": "このコンピューターにサインイン情報のあるブラウザが見つかりませんでした。",

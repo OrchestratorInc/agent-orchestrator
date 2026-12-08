@@ -866,7 +866,7 @@
 	"browser.signins.menuSend": "내 로그인 정보 보내기…",
 	"browser.signins.menuClear": "로그인 정보 지우기",
 	"browser.signins.title": "Orchestrator Cloud로 로그인 정보 보내기",
-	"browser.signins.description": "선택한 사이트는 이 Cloud 프로젝트에 저장됩니다. 지우기 전까지 이 프로젝트에서 시작하는 모든 Cloud 세션은 로그인된 상태로 열립니다.",
+	"browser.signins.description": "선택한 사이트가 이 Cloud 프로젝트에 저장된 사이트를 대체합니다. 지우기 전까지 이 프로젝트에서 시작하는 모든 Cloud 세션은 로그인된 상태로 열립니다.",
 	"browser.signins.from": "가져올 곳",
 	"browser.signins.read": "로그인 정보 읽기",
 	"browser.signins.noSource": "이 컴퓨터에서 로그인 정보가 있는 브라우저를 찾지 못했습니다.",

@@ -724,6 +724,7 @@ export const BrowserPanelView = memo(function BrowserPanelView({
 		? { orgId: session.cloud.orgId, projectId: session.workspaceId }
 		: null;
 	const [signinsOpen, setSigninsOpen] = useState(false);
+	useEffect(() => setSigninsOpen(false), [signinsTarget?.orgId, signinsTarget?.projectId]);
 	const clearSignins = useCallback(async () => {
 		if (!signinsTarget) return;
 		try {

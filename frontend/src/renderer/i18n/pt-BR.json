@@ -882,7 +882,7 @@
 	"browser.signins.menuSend": "Enviar meus logins…",
 	"browser.signins.menuClear": "Limpar logins",
 	"browser.signins.title": "Enviar logins para o Orchestrator Cloud",
-	"browser.signins.description": "Os sites marcados são salvos neste projeto do Cloud. Cada sessão do Cloud que você iniciar nele os abre conectados, até você limpá-los.",
+	"browser.signins.description": "Os sites marcados substituem os salvos neste projeto do Cloud. Cada sessão do Cloud que você iniciar nele os abre conectados, até você limpá-los.",
 	"browser.signins.from": "De",
 	"browser.signins.read": "Ler logins",
 	"browser.signins.noSource": "Nenhum navegador com logins foi encontrado neste computador.",

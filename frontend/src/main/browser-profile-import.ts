@@ -570,6 +570,7 @@ export class BrowserProfileImportService {
 	private activeController: AbortController | null = null;
 	private disposePromise: Promise<void> | null = null;
 	private disposed = false;
+	private readonly lifetime = new AbortController();
 
 	constructor(private readonly options: BrowserProfileImportOptions) {
 		this.context = {
@@ -590,6 +591,7 @@ export class BrowserProfileImportService {
 	dispose(): Promise<void> {
 		if (this.disposePromise) return this.disposePromise;
 		this.disposed = true;
+		this.lifetime.abort();
 		this.activeController?.abort();
 		const activeImport = this.activeImport;
 		this.disposePromise = (async () => {
@@ -682,8 +684,9 @@ export class BrowserProfileImportService {
 		return sources;
 	}
 
-	async readCookies(sourceId: unknown, profileIds: unknown, signal: AbortSignal): Promise<CookiesSetDetails[]> {
+	async readCookies(sourceId: unknown, profileIds: unknown, callerSignal: AbortSignal): Promise<CookiesSetDetails[]> {
 		if (this.disposed) throw new Error("Browser profile import is unavailable.");
+		const signal = AbortSignal.any([callerSignal, this.lifetime.signal]);
 		if (typeof sourceId !== "string" || !SOURCE_ID_PATTERN.test(sourceId)) throw new Error("Browser import source is invalid.");
 		const staging = path.join(this.stagingRoot(), randomUUID());
 		let sourceRoots: string[] = [];

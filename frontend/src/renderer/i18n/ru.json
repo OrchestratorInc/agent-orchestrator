@@ -857,7 +857,7 @@
 	"browser.signins.menuSend": "Отправить мои входы…",
 	"browser.signins.menuClear": "Удалить входы",
 	"browser.signins.title": "Отправить входы в Orchestrator Cloud",
-	"browser.signins.description": "Отмеченные сайты сохраняются в этом проекте Cloud. Каждая сессия Cloud, запущенная в нём, открывает их с выполненным входом, пока вы их не удалите.",
+	"browser.signins.description": "Отмеченные сайты заменяют сохранённые в этом проекте Cloud. Каждая сессия Cloud, запущенная в нём, открывает их с выполненным входом, пока вы их не удалите.",
 	"browser.signins.from": "Откуда",
 	"browser.signins.read": "Прочитать входы",
 	"browser.signins.noSource": "На этом компьютере не найден браузер с выполненными входами.",

@@ -833,7 +833,7 @@
 	"browser.signins.menuSend": "Send my sign-ins…",
 	"browser.signins.menuClear": "Clear sign-ins",
 	"browser.signins.title": "Send sign-ins to Orchestrator Cloud",
-	"browser.signins.description": "The sites you tick are saved to this Cloud project. Every Cloud session you start in it opens them signed in, until you clear them.",
+	"browser.signins.description": "The sites you tick replace the ones saved to this Cloud project. Every Cloud session you start in it opens them signed in, until you clear them.",
 	"browser.signins.from": "From",
 	"browser.signins.read": "Read sign-ins",
 	"browser.signins.noSource": "No browser with sign-ins was found on this computer.",

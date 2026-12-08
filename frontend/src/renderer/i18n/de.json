@@ -866,7 +866,7 @@
 	"browser.signins.menuSend": "Meine Anmeldungen senden…",
 	"browser.signins.menuClear": "Anmeldungen löschen",
 	"browser.signins.title": "Anmeldungen an Orchestrator Cloud senden",
-	"browser.signins.description": "Die ausgewählten Websites werden in diesem Cloud-Projekt gespeichert. Jede Cloud-Sitzung, die du darin startest, öffnet sie angemeldet, bis du sie löschst.",
+	"browser.signins.description": "Die ausgewählten Websites ersetzen die in diesem Cloud-Projekt gespeicherten. Jede Cloud-Sitzung, die du darin startest, öffnet sie angemeldet, bis du sie löschst.",
 	"browser.signins.from": "Von",
 	"browser.signins.read": "Anmeldungen lesen",
 	"browser.signins.noSource": "Auf diesem Computer wurde kein Browser mit Anmeldungen gefunden.",

@@ -882,7 +882,7 @@
 	"browser.signins.menuSend": "Envoyer mes connexions…",
 	"browser.signins.menuClear": "Effacer les connexions",
 	"browser.signins.title": "Envoyer les connexions à Orchestrator Cloud",
-	"browser.signins.description": "Les sites cochés sont enregistrés dans ce projet Cloud. Chaque session Cloud que vous y démarrez les ouvre connectés, jusqu’à ce que vous les effaciez.",
+	"browser.signins.description": "Les sites cochés remplacent ceux enregistrés dans ce projet Cloud. Chaque session Cloud que vous y démarrez les ouvre connectés, jusqu’à ce que vous les effaciez.",
 	"browser.signins.from": "Depuis",
 	"browser.signins.read": "Lire les connexions",
 	"browser.signins.noSource": "Aucun navigateur avec des connexions n’a été trouvé sur cet ordinateur.",
