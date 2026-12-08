@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -980,6 +981,20 @@ func TestContinuationUnavailableIsAConflict(t *testing.T) {
 	mustJSON(t, body, &response)
 	if status != http.StatusConflict || response.Code != "CHAT_CONTINUATION_UNAVAILABLE" {
 		t.Fatalf("stale Continue response: %d %s", status, body)
+	}
+}
+
+func TestImportedWakeAuthRejectionIsAuthRequired(t *testing.T) {
+	service := &fakeConversationService{sendErr: fmt.Errorf("%w: reload imported conversation: %w", ports.ErrChatResumeFailed, ports.ErrAgentAuthRequired)}
+	server := conversationTestServer(t, service)
+	body, status, _ := doRequest(t, server, http.MethodPost,
+		"/api/v1/sessions/p1-1/conversation/messages", `{"text":"hi"}`)
+	var response struct {
+		Code string `json:"code"`
+	}
+	mustJSON(t, body, &response)
+	if status != http.StatusConflict || response.Code != "CHAT_AUTH_REQUIRED" {
+		t.Fatalf("imported wake auth rejection: %d %s", status, body)
 	}
 }
 
