@@ -41,6 +41,12 @@ var ErrReportDeliveryModeUnsupported = errors.New("report delivery requires a se
 // and should be retried later rather than immediately.
 var ErrOrchestratorBusy = errors.New("orchestrator cannot take reports right now")
 
+// ErrOrchestratorAsleep marks a Submit refused because the orchestrator's
+// chat has no running agent; the delivery has started waking it. Its reports
+// stay pending, however old: a sleeping orchestrator once lost every report it
+// was sent (ai-stack-3, 65 of them).
+var ErrOrchestratorAsleep = errors.New("orchestrator's chat is not running; waking it")
+
 // ErrUnacknowledgedDelivery reports a delivery where the prompt was submitted to
 // the agent runtime, but acceptance confirmation was not observed.
 var ErrUnacknowledgedDelivery = errors.New("prompt submission was not observed")
@@ -417,6 +423,12 @@ func (c *Coordinator) deliverTo(ctx context.Context, lane domain.ReportLane, bat
 		}
 	}
 	if err != nil {
+		if errors.Is(err, ErrOrchestratorAsleep) {
+			// The recipient's chat is starting (see the delivery's wake); its
+			// reports stay pending however old.
+			_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC().Add(OrchestratorBusyRetry), err.Error())
+			return deferErr
+		}
 		if errors.Is(err, ErrOrchestratorBusy) {
 			if c.isExpired(batch) {
 				return c.fail(ctx, batch, err)
