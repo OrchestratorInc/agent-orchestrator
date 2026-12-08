@@ -1,4 +1,5 @@
 import type { ArtifactSnapshot } from "./api";
+import { AoError } from "../../shared/telemetry/ao-error";
 import { CloudError } from "./cloud/errors";
 import type {
 	CloudArtifactShare,
@@ -66,7 +67,7 @@ export function shareDocument(projectId: string, sessionId: string, path: string
 }
 
 function abortError(): Error {
-	return Object.assign(new Error("Sharing was cancelled."), { name: "AbortError" });
+	return Object.assign(new AoError("SHARE_CANCELLED", "Sharing was cancelled."), { name: "AbortError" });
 }
 
 function wait(ms: number, signal?: AbortSignal): Promise<void> {
@@ -98,7 +99,7 @@ async function sendFile(
 	signal: AbortSignal | undefined,
 ): Promise<CloudArtifactShareCompletedPart[]> {
 	const hashes = await machine.partHashes(file, upload.partSize, signal);
-	if (hashes.length !== upload.partCount) throw new Error("The machine split this file differently from the upload. Try again.");
+	if (hashes.length !== upload.partCount) throw new AoError("SHARE_PART_COUNT_MISMATCH", "The machine split this file differently from the upload. Try again.");
 	const completed: CloudArtifactShareCompletedPart[] = [];
 	for (let first = 0; first < hashes.length; first += PRESIGN_BATCH) {
 		const batch = hashes.slice(first, first + PRESIGN_BATCH);
@@ -122,7 +123,7 @@ async function sendFile(
 				completed.push({ partNumber: part.partNumber, sha256: signed.sha256, etag: part.etag });
 			}
 			if (!failed.length) break;
-			if (attempt >= 1) throw new Error(`Uploading this file failed: ${failed[0]?.error ?? "storage refused a part"}.`);
+			if (attempt >= 1) throw new AoError("SHARE_PART_UPLOAD_FAILED", `Uploading this file failed: ${failed[0]?.error ?? "storage refused a part"}.`);
 			pending = batch.filter((hash) => failed.some((part) => part.partNumber === hash.partNumber));
 		}
 	}

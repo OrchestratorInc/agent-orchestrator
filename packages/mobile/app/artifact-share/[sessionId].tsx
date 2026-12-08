@@ -27,6 +27,7 @@ import { HostScope, useApp } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
 import { Button, EmptyState } from "../../lib/ui";
 import { useArtifactsBackend } from "../../lib/useArtifactsBackend";
+import { AoError } from "../../../shared/telemetry/ao-error";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
 
@@ -112,8 +113,8 @@ function ArtifactShareContent() {
 			try {
 				const [files, shares, records, pageFiles] = await Promise.all([backend.list(sessionId, signal), readShareList(client, { fresh: true }), loadShareRecords(), loadSharePageFiles()]);
 				const artifact = files.find((file) => file.path === path);
-				if (!artifact) throw new Error("This file is no longer in the session's artifacts.");
-				if (!shares) throw new Error("Sharing isn't available on Orchestrator Cloud right now.");
+				if (!artifact) throw new AoError("SHARE_ARTIFACT_GONE", "This file is no longer in the session's artifacts.");
+				if (!shares) throw new AoError("SHARE_LIST_UNAVAILABLE", "Sharing isn't available on Orchestrator Cloud right now.");
 				const next: Loaded = { artifact, shares, pageFiles, recordedShareId: recordedShareId(records, backend.key, sessionId, artifact) };
 				if (cloud) {
 					if (orgId) next.cloudSha = (await client.listSessionArtifacts(orgId, sessionId, signal)).artifacts.find((file) => file.path === path)?.sha256;
