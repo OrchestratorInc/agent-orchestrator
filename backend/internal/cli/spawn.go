@@ -288,7 +288,11 @@ func newSpawnCommand(ctx *commandContext) *cobra.Command {
 			placement.release()
 			var full apiResponseError
 			if errors.As(err, &full) && full.ErrorBody.Code == "WORKER_HOST_FULL" {
-				return fmt.Errorf("%s took its last worker slot while this spawn was placed (%s); run ao spawn again to place it elsewhere", cmp.Or(placement.host, "this machine"), full.ErrorBody.Message)
+				next := "run ao spawn again to place it elsewhere"
+				if h := strings.TrimSpace(opts.host); h != "" && !strings.EqualFold(h, workerHostAuto) {
+					next = "pick another machine with --host, or wait for a worker there to finish"
+				}
+				return fmt.Errorf("%s has no free worker slot (%s); %s", cmp.Or(placement.host, "this machine"), full.ErrorBody.Message, next)
 			}
 			if err != nil {
 				return err

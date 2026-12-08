@@ -221,7 +221,10 @@ func (c *commandContext) placeWorker(ctx context.Context, warn io.Writer, reques
 	requested = strings.TrimSpace(requested)
 	switch {
 	case isLocalWorkerHost(requested):
+		// No probe, but the pool's cap for this machine still goes to its
+		// daemon, which enforces it.
 		here.host = workerHostLocal
+		here.maxWorkers = poolEntry(pool, workerHostLocal).MaxWorkers
 		return here, nil
 	case requested == "" && len(pool) == 0:
 		return here, nil

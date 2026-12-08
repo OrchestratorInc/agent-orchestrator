@@ -1532,7 +1532,8 @@ func (d *poolDaemon) serve(t *testing.T) *httptest.Server {
 		case "POST /api/v1/sessions":
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if d.full {
+			// Like a daemon, refuse at the cap the spawn sends.
+			if limit, _ := body["maxLiveWorkers"].(float64); d.full || (limit > 0 && d.liveWorkers >= int(limit)) {
 				w.WriteHeader(http.StatusConflict)
 				_, _ = io.WriteString(w, `{"code":"WORKER_HOST_FULL","message":"this machine already runs 2 of its 2 workers"}`)
 				return
@@ -1769,7 +1770,35 @@ func TestSpawnSaysWhenTheMachineFilledUpMeanwhile(t *testing.T) {
 
 	_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
 		"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check")
-	if err == nil || !strings.Contains(err.Error(), "box took its last worker slot") || !strings.Contains(err.Error(), "run ao spawn again") {
+	if err == nil || !strings.Contains(err.Error(), "box has no free worker slot") || !strings.Contains(err.Error(), "run ao spawn again") {
 		t.Fatalf("err = %v, want the full machine named and what to do", err)
+	}
+}
+
+func TestSpawnOnThisMachineByNameKeepsItsPoolCap(t *testing.T) {
+	for name, tc := range map[string]struct {
+		live    int
+		started bool
+	}{
+		"under the cap": {live: 0, started: true},
+		"at the cap":    {live: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			local := &poolDaemon{hostID: "h_a", config: `{"workerHosts":[{"host":"local","maxWorkers":1},{"host":"box"}]}`, liveWorkers: tc.live}
+			box := &poolDaemon{hostID: "h_b"}
+			startPool(t, local, box)
+
+			_, _, err := executeCLI(t, Deps{ProcessAlive: func(int) bool { return true }},
+				"spawn", "--project", "demo", "--name", "fix it", "--prompt", "Fix.", "--skip-agent-check", "--host", "local")
+			if tc.started {
+				if err != nil || len(local.spawned) != 1 || local.spawned[0]["maxLiveWorkers"] != float64(1) {
+					t.Fatalf("err = %v, spawns = %v; want one carrying local's cap of 1", err, local.spawned)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "local has no free worker slot") || !strings.Contains(err.Error(), "--host") || len(local.spawned)+len(box.spawned) != 0 {
+				t.Fatalf("err = %v, spawns local %d box %d; want local refused at its cap and nothing started", err, len(local.spawned), len(box.spawned))
+			}
+		})
 	}
 }
