@@ -1096,10 +1096,28 @@ describe("SessionChatSurface usage-limited chat", () => {
 	it.each([
 		["a turn is running", [{ id: "turn-running", state: "running", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
 		["the queue follows a completed turn", [{ id: "turn-done", state: "completed", requestedAt: "2026-08-25T09:00:00Z" }, queued]],
-	])("still blocks the picker when %s", (_name, turns) => {
+	])("queues a message for another agent picked while %s", async (_name, turns) => {
 		withTurns(turns);
+		conversationCommandState.send.mockResolvedValueOnce({
+			turnId: "turn-for-codex", state: "queued",
+			providerSwitchState: { harness: "claude-code", conversationId: conversationState.snapshot!.conversationId, latestSequence: 0 },
+		});
 		render(<Wrapper client={new QueryClient()}><SessionChatSurface session={session} /></Wrapper>);
-		expect(sideMocks.agentSwitch?.disabled).toBe(true);
+		expect(sideMocks.agentSwitch?.disabled).toBe(false);
+		await act(async () => {
+			sideMocks.agentSwitch?.onPendingChange({ harness: "codex", model: "chosen-model" });
+		});
+		await act(async () => {
+			await sideMocks.workspaceSend?.("Over to Codex", undefined, "for-codex");
+		});
+		// The switch comes later, so no "Switched" line is drawn with the message.
+		expect(conversationCommandState.send).toHaveBeenCalledWith(expect.objectContaining({
+			clientMessageId: "for-codex",
+			providerSwitch: expect.objectContaining({ targetHarness: "codex", queueWhenBusy: true }),
+			switchDisplay: undefined,
+		}));
+		// The chat has not moved yet, so the pick stands for the next message.
+		expect(sideMocks.agentSwitch?.pending).toEqual(expect.objectContaining({ harness: "codex" }));
 	});
 
 	it("resumes on the picked agent, switching in the same request", async () => {

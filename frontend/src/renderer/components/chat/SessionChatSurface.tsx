@@ -478,11 +478,13 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	);
 	const connectorDock = connectorsOn ? <ConnectorProposalDock sessionId={session.id} hostId={hostId} asked={connectorAsk.asked} waiting={connectorAsk.waiting} restart={connectorRestart} /> : null;
 	// A failed turn (a usage limit, an outage) holds the queue: messages wait with nothing running.
-	// That is not the agent working, and the user needs to move off the agent that failed, so
-	// only running or unsettled work blocks the picker. The daemon keeps the queued messages.
+	// That is not the agent working, so a switch then runs at once and the daemon keeps the queue.
 	const queueHeldByFailure = queuedTurnCount > 0 && !hasRunningTurn && !controllerBusy &&
 		snapshot?.turns.findLast((turn) => !turn.rolledBack && turn.state !== "queued" && turn.state !== "cancelled")?.state === "failed";
-	const switchBlocked = (agentBusy && !queueHeldByFailure) || providerSwitch.isPending || Boolean(switchAwaitingSnapshot);
+	// While the agent works, another one can still be picked: the message sent to it queues,
+	// and the daemon switches when that message's turn comes.
+	const switchWaitsForAgent = agentBusy && !queueHeldByFailure;
+	const switchBlocked = providerSwitch.isPending || Boolean(switchAwaitingSnapshot);
 	// A new pick for the same agent keeps the permission mode picked for it.
 	const choosePendingSwitch = useCallback((next: PendingAgentSwitch | undefined) => {
 		if (switchAwaitingSnapshot) return;
@@ -797,13 +799,14 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		}
 		const { harness: targetHarness, model, fastMode, autoCompactWindow } = pendingSwitch;
 		const effort = switchEffort(pendingSwitch);
-		const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode, resumeTurnId };
+		const switchRequest = { targetHarness, model, effort, fastMode, autoCompactWindow, permissionMode: pendingSwitch.approvalMode, resumeTurnId, queueWhenBusy: !resumeTurnId };
 		// The transcript draws the "Switched" line from this while the daemon works,
-		// except on an untouched chat where no prior conversation is being handed over.
+		// except on an untouched chat where no prior conversation is being handed over,
+		// and while the agent works, where the switch comes later.
 		const hasPriorConversation = Boolean(
 			snapshot && (snapshot.hasMoreBefore || snapshot.turns.length > 0 || snapshot.items.some((item) => item.kind === "message")),
 		);
-		const switchDisplay = currentHarness && hasPriorConversation
+		const switchDisplay = currentHarness && hasPriorConversation && !switchWaitsForAgent
 			? { sourceHarness: currentHarness, sourceModel: snapshot?.settings?.model, targetModel: model, targetEffort: effort }
 			: undefined;
 		// Nothing was sent if the switch fails, so the draft stays editable. A refused
@@ -817,8 +820,11 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 		// switch can take the message; it shows at once.
 		try {
 			const sent = await sendWhenReady({ ...message, providerSwitch: switchRequest, switchDisplay });
-			setChosenSwitch(undefined);
 			const state = sent?.providerSwitchState;
+			// The agent was still working, so the message queued and the chat has not moved yet.
+			// The pick stands for the messages sent after it, until the chat runs the picked agent.
+			if (!sent?.duplicate && state && state.harness !== targetHarness) return sent;
+			setChosenSwitch(undefined);
 			const readback = sent?.providerSwitchReadback;
 			// A duplicate confirms delivery of an earlier message. The agent may have changed since then.
 			const duplicate = Boolean(sent?.duplicate);
@@ -1238,7 +1244,8 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 				// harness that cannot steer. The refusal check stays as a backstop: it
 				// covers the window before the controller reports, and it is the last word
 				// afterwards, since the capability is a property of the driver.
-				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold ? commands.steer : undefined}
+				// A message for another agent is not guidance for the running turn, so it queues.
+				onSteer={can(renderSnapshot, "steer") && !commands.steerUnsupported && !startupHold && !pendingSwitch ? commands.steer : undefined}
 				sendPending={commands.sendPending}
 				steerPending={commands.steerPending}
 				steerRefusal={commands.steerRefusal}
