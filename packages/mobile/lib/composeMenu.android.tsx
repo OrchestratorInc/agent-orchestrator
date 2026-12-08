@@ -27,9 +27,19 @@ export const SUBMENU = { ...KEEP_KEYBOARD, dismissOnClickOutside: false } as con
 
 /**
  * The longest a tap lasts, in ms: from the finger landing, when a menu's popup
- * hears it, to the trigger's click as it lifts.
+ * hears it, to the trigger's click as it lifts (about 160 ms measured). A
+ * trigger that only hears the click takes a menu that closed this recently for
+ * closed by its own tap, so a tap elsewhere that closes the menu and a quick
+ * tap on the trigger after it lose that second tap: the window stays short.
  */
-export const TAP_MS = 500;
+export const TAP_MS = 300;
+
+/**
+ * How far apart, in ms, the popup closing and the trigger's touch landing are
+ * when one finger did both (about 10 ms measured). A trigger that hears its
+ * touch land compares the two, however long the finger stays down.
+ */
+export const SAME_TOUCH_MS = 100;
 
 /**
  * The menu an outside tap closed last, and when: one for the whole screen, as
@@ -60,8 +70,12 @@ export function useMenuTriggers() {
 			closedMenu = { owner, menu, at: Date.now() };
 			close();
 		},
-		/** The trigger's click: opens `menu`, or closes it while `open`. */
-		onTrigger: (menu: string, open: boolean, show: () => void, close: () => void) => () => {
+		/**
+		 * The trigger's click: opens `menu`, or closes it while `open`. A trigger
+		 * that hears its touch land passes when, as `touchedAt`; a click with no
+		 * touch, from TalkBack or a keyboard, passes nothing.
+		 */
+		onTrigger: (menu: string, open: boolean, show: () => void, close: () => void, touchedAt?: number) => () => {
 			// Only the click that follows the closing tap is that tap: the next
 			// click on any trigger, this one or another's, opens.
 			const last = closedMenu;
@@ -70,11 +84,17 @@ export function useMenuTriggers() {
 				close();
 				return;
 			}
-			if (last?.owner === owner && last.menu === menu && Date.now() - last.at < TAP_MS) return;
+			if (last?.owner === owner && last.menu === menu && closedByThisTap(last.at, touchedAt)) return;
 			haptics.tap();
 			show();
 		},
 	}), []);
+}
+
+/** Whether the menu that closed at `closedAt` closed under the tap whose click this is. */
+function closedByThisTap(closedAt: number, touchedAt: number | undefined): boolean {
+	if (touchedAt === undefined) return Date.now() - closedAt < TAP_MS;
+	return Math.abs(touchedAt - closedAt) < SAME_TOUCH_MS;
 }
 
 /** A menu that does not take focus never hears back, so the screen closes it. */

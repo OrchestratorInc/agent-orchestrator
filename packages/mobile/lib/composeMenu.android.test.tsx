@@ -72,6 +72,22 @@ describe("useMenuTriggers", () => {
 		expect(menus.attach.open).toBe(true);
 	});
 
+	// A trigger that hears only its click: a tap elsewhere closed the menu,
+	// and a quick tap on the trigger just past a tap's length opens it again.
+	it("keeps a click-only trigger's window to a tap's length", () => {
+		act(() => menus.attach.trigger());
+		now += 1_000;
+		act(() => menus.attach.dismiss());
+		now += TAP_MS - 1;
+		act(() => menus.attach.trigger());
+		expect(menus.attach.open).toBe(false);
+		act(() => menus.attach.dismiss());
+		now += TAP_MS;
+		act(() => menus.attach.trigger());
+		expect(menus.attach.open).toBe(true);
+		expect(TAP_MS).toBeLessThanOrEqual(300);
+	});
+
 	// Open the plus's menu, switch to the capsule's, then tap the plus at once:
 	// the plus's own record of its menu closing must not swallow that tap.
 	it("opens a menu at once after another trigger's tap closed it", () => {

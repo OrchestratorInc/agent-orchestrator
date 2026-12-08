@@ -188,12 +188,22 @@ describe("ChatAttachmentMenu on Android", () => {
 
 	describe("as a toggle", () => {
 		const now = (ms: number) => vi.spyOn(Date, "now").mockReturnValue(ms);
+		const plus = () => renderer!.root.findByProps({ accessibilityLabel: "Attach" });
+		// A finger on the plus: it lands at `landAt` and lifts at `liftAt`.
+		const tapPlus = (landAt: number, liftAt: number) => {
+			now(landAt);
+			act(() => plus().props.onPressIn());
+			now(liftAt);
+			act(() => plus().props.onPress());
+		};
 		// The popup does not take focus, so it hears a tap on the plus too: it
-		// asks to close as the finger lands, before the plus's press as it lifts.
-		const tapPlusWhileOpen = () => act(() => {
-			dropdown().props.onDismissRequest();
-			renderer!.root.findByProps({ accessibilityLabel: "Attach" }).props.onPress();
-		});
+		// asks to close as the finger lands, before the plus's press as it lifts
+		// (10 ms and 160 ms later on the emulator).
+		const tapPlusWhileOpen = (at: number, liftAfter = 160) => {
+			now(at);
+			act(() => dropdown().props.onDismissRequest());
+			tapPlus(at + 10, at + liftAfter);
+		};
 		beforeEach(() => fixtures.tap.mockClear());
 
 		// The plus tapped again flickered the menu, closed then opened at once,
@@ -202,12 +212,32 @@ describe("ChatAttachmentMenu on Android", () => {
 			render(ChatAttachmentMenu);
 			now(1_000);
 			open();
-			now(2_000);
-			tapPlusWhileOpen();
+			tapPlusWhileOpen(2_000);
 			expect(dropdown().props.expanded).toBe(false);
 			// The next tap opens it again, however soon it comes.
-			now(2_100);
+			tapPlus(2_250, 2_350);
+			expect(dropdown().props.expanded).toBe(true);
+		});
+
+		// The press is matched to the popup closing by where its touch began,
+		// however long the finger stays on the plus.
+		it("stays closed on a second tap held long on the plus", () => {
+			render(ChatAttachmentMenu);
+			now(1_000);
 			open();
+			tapPlusWhileOpen(2_000, 900);
+			expect(dropdown().props.expanded).toBe(false);
+		});
+
+		// A tap on the keyboard or the transcript closes the menu; a quick tap on
+		// the plus right after is a new tap and opens it again.
+		it("opens on a tap of the plus just after a tap elsewhere closed the menu", () => {
+			render(ChatAttachmentMenu);
+			now(1_000);
+			open();
+			now(2_000);
+			act(() => dropdown().props.onDismissRequest());
+			tapPlus(2_150, 2_250);
 			expect(dropdown().props.expanded).toBe(true);
 		});
 
@@ -236,10 +266,9 @@ describe("ChatAttachmentMenu on Android", () => {
 			now(1_000);
 			open();
 			expect(fixtures.tap).toHaveBeenCalledOnce();
-			now(2_000);
-			tapPlusWhileOpen();
-			open();
-			open();
+			tapPlusWhileOpen(2_000);
+			tapPlus(3_000, 3_100);
+			tapPlus(4_000, 4_100);
 			expect(fixtures.tap).toHaveBeenCalledTimes(2);
 		});
 	});

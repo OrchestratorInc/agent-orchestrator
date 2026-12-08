@@ -19,8 +19,11 @@ export const COMPOSER_MENU_GAP = space.sm;
 const ANCHOR_MENU = "attach";
 
 type MenuAnchor = {
-	/** Opens the menu with these rows, or closes it while it is open (see useMenuTriggers). */
-	toggle(items: ReactNode): void;
+	/**
+	 * Opens the menu with these rows, or closes it while it is open (see
+	 * useMenuTriggers). `touchedAt` is when the press's touch landed, if it had one.
+	 */
+	toggle(items: ReactNode, touchedAt?: number): void;
 	close(): void;
 	choose(pick: () => void): void;
 };
@@ -56,10 +59,10 @@ export function ComposerMenuAnchor({ children }: { children: ReactNode }) {
 	const triggers = useMenuTriggers();
 	const dismiss = useMemo(() => triggers.onDismiss(ANCHOR_MENU, close), [triggers, close]);
 	const anchor = useMemo<MenuAnchor>(() => ({
-		toggle: (next) => triggers.onTrigger(ANCHOR_MENU, isOpen.current, () => {
+		toggle: (next, touchedAt) => triggers.onTrigger(ANCHOR_MENU, isOpen.current, () => {
 			isOpen.current = true;
 			setItems(next);
-		}, close)(),
+		}, close, touchedAt)(),
 		close,
 		// A row picked once the menu has closed, while it fades out, opens nothing.
 		choose: (pick) => {
@@ -113,6 +116,9 @@ function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: 
 		if (disabled || !anchor) return undefined;
 		return () => anchor.close();
 	}, [disabled, canAttachFile, anchor]);
+	// When this press's touch landed: a tap elsewhere that closed the menu just
+	// before is not this one (see useMenuTriggers). TalkBack presses with none.
+	const touchedAt = useRef<number | undefined>(undefined);
 	const button = { accessibilityRole: "button", accessibilityLabel: "Attach", accessibilityState: { disabled } } as const;
 	// A plus, not a paperclip: the composer is one row of three controls, and the
 	// clip read as an attachment badge on the field rather than a way in.
@@ -135,7 +141,17 @@ function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: 
 	// spreading out of the disc under it read as a stray click effect. A second
 	// tap closes the menu again.
 	return (
-		<Pressable {...button} onPress={() => anchor.toggle(rows)} style={styles.trigger} testID="chat-attachment-menu">
+		<Pressable
+			{...button}
+			onPressIn={() => { touchedAt.current = Date.now(); }}
+			onPress={() => {
+				const at = touchedAt.current;
+				touchedAt.current = undefined;
+				anchor.toggle(rows, at);
+			}}
+			style={styles.trigger}
+			testID="chat-attachment-menu"
+		>
 			{glyph}
 		</Pressable>
 	);
