@@ -1,4 +1,4 @@
-import { useTelemetrySurface } from "../../lib/ui-usage-telemetry";
+import { uiUsage, useTelemetrySurface } from "../../lib/ui-usage-telemetry";
 import { useModularSidebarEnabled } from "../../lib/modular-sidebar";
 import { bottomAnchorOffset, bottomAnchorProbe, scrollTopForBottomAnchor } from "../../lib/chat-resize-anchor";
 import type { ChatExcerptSnapshot } from "../../../shared/chat-excerpt";
@@ -1759,6 +1759,7 @@ function ChatWorkspaceContent({
 			setSteerStartedAt((current) => new Map(current).set(turnId, new Date().toISOString()));
 			try {
 				await stablePromoteQueuedTurn(turnId);
+				uiUsage.queuedMessageSteered();
 			} catch (error) {
 				setSteerStartedAt((current) => {
 					const next = new Map(current);
