@@ -47,6 +47,9 @@ const (
 	IdleTTL = time.Hour
 	// maxParts is the most parts a file is split into (storage's limit).
 	maxParts = 10000
+	// sweepEvery is how often idle snapshots are looked for while any are kept,
+	// so one whose id never reached the phone is still removed.
+	sweepEvery = IdleTTL / 4
 	// uploadConcurrency is how many parts of one snapshot go at once.
 	uploadConcurrency = 2
 	// partTimeout bounds one part's PUT.
@@ -187,6 +190,9 @@ type Store struct {
 
 	mu    sync.Mutex
 	snaps map[string]*snapshot
+	// sweep runs expiry while snapshots are kept; nil when none are.
+	sweep      *time.Timer
+	sweepEvery time.Duration
 }
 
 // New returns a store under dir. Snapshots left by an earlier run are removed.
@@ -198,8 +204,9 @@ func New(dir string) *Store {
 			Timeout:       partTimeout,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		now:   time.Now,
-		snaps: map[string]*snapshot{},
+		now:        time.Now,
+		snaps:      map[string]*snapshot{},
+		sweepEvery: sweepEvery,
 	}
 }
 
@@ -238,6 +245,9 @@ func (s *Store) Prepare(ctx context.Context, sessionID, artifactDir, relPath str
 		return View{}, ErrBusy
 	}
 	s.snaps[id] = snap
+	if s.sweep == nil {
+		s.sweep = time.AfterFunc(s.sweepEvery, s.sweepIdle)
+	}
 	return snap.viewLocked(), nil
 }
 
@@ -366,7 +376,8 @@ func resolve(realRoot, relPath string) (string, *os.File, fs.FileInfo, error) {
 
 // copyInto copies source to target while hashing it, and closes source. A
 // write during the copy is refused as ErrChanged: the snapshot would not be
-// the version info names.
+// the version info names. A file that grows is refused as soon as it passes
+// info's size, so it can't spend more of the snapshot budget than was checked.
 func copyInto(ctx context.Context, source *os.File, info fs.FileInfo, target string) (*file, error) {
 	defer func() { _ = source.Close() }()
 	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -374,7 +385,7 @@ func copyInto(ctx context.Context, source *os.File, info fs.FileInfo, target str
 		return nil, errors.Errorf("create snapshot file: %w", err)
 	}
 	hash := sha256.New()
-	size, err := io.Copy(io.MultiWriter(out, hash), contextReader{ctx: ctx, r: source})
+	size, err := io.Copy(io.MultiWriter(out, hash), contextReader{ctx: ctx, r: io.LimitReader(source, info.Size()+1)})
 	if closeErr := out.Close(); err == nil {
 		err = closeErr
 	}
@@ -459,6 +470,17 @@ func (s *Store) PartHashes(ctx context.Context, sessionID, id, fileKey string, p
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Another request may have split the file meanwhile, and uploads begun on
+	// its parts: keep those parts rather than replace them under the uploads.
+	if s.snaps[id] != snap {
+		return nil, ErrNotFound
+	}
+	if f.partSize == partSize && f.hashes != nil {
+		return hashesOf(f.hashes), nil
+	}
+	if snap.sending > 0 {
+		return nil, ErrBusy
+	}
 	f.partSize, f.hashes = partSize, hashes
 	f.parts = make([]*part, len(hashes))
 	for i := range f.parts {
@@ -526,10 +548,12 @@ func (s *Store) Upload(sessionID, id, fileKey string, parts []PresignedPart) (Vi
 		return View{}, ErrBadRequest
 	}
 	requests := make([]*http.Request, len(parts))
+	seen := make(map[int]bool, len(parts))
 	for i, presigned := range parts {
-		if presigned.PartNumber < 1 || presigned.PartNumber > len(f.parts) || presigned.Size != partLength(f.size, f.partSize, presigned.PartNumber) {
+		if presigned.PartNumber < 1 || presigned.PartNumber > len(f.parts) || presigned.Size != partLength(f.size, f.partSize, presigned.PartNumber) || seen[presigned.PartNumber] {
 			return View{}, ErrBadRequest
 		}
+		seen[presigned.PartNumber] = true
 		if f.parts[presigned.PartNumber-1].state == PartSending {
 			return View{}, ErrBusy
 		}
@@ -651,6 +675,19 @@ func (s *Store) expireLocked() {
 			s.dropLocked(snap)
 		}
 	}
+}
+
+// sweepIdle drops idle snapshots without waiting for a request, and runs
+// again while any are kept.
+func (s *Store) sweepIdle() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireLocked()
+	if len(s.snaps) == 0 {
+		s.sweep = nil
+		return
+	}
+	s.sweep.Reset(s.sweepEvery)
 }
 
 func (s *Store) dropLocked(snap *snapshot) {

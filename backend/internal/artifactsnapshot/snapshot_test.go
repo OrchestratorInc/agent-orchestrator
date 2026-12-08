@@ -205,6 +205,9 @@ func TestUploadSendsPartsToPresignedURLsOnly(t *testing.T) {
 	if _, err := store.Upload("s1", view.ID, "", []PresignedPart{wrongSize}); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("wrong size = %v, want ErrBadRequest", err)
 	}
+	if _, err := store.Upload("s1", view.ID, "", []PresignedPart{presigned(1, 8), presigned(1, 8)}); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("part 1 twice = %v, want ErrBadRequest", err)
+	}
 	if _, err := store.Upload("s1", view.ID, "", []PresignedPart{presigned(1, 8), presigned(2, 8), presigned(3, 4)}); err != nil {
 		t.Fatal(err)
 	}
@@ -427,4 +430,75 @@ func TestSentBytesCountPartsInFlight(t *testing.T) {
 		}
 		return v.SentBytes == 20
 	})
+}
+
+// A file that grows while it is copied is refused once it passes the size
+// that was checked, without copying the rest of it.
+func TestCopyRefusesAFileThatGrows(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "grows.log")
+	write(t, source, "0123456789")
+	in, err := os.Open(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := in.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, source, "0123456789"+strings.Repeat("x", 1<<20))
+	target := filepath.Join(dir, "copy")
+	if _, err := copyInto(context.Background(), in, info, target); !errors.Is(err, ErrChanged) {
+		t.Fatalf("copyInto = %v, want ErrChanged", err)
+	}
+	if copied, err := os.Stat(target); err != nil || copied.Size() > info.Size()+1 {
+		t.Fatalf("copied %v bytes (%v), want at most %d", copied, err, info.Size()+1)
+	}
+}
+
+// An idle snapshot is removed without another request: the phone may never
+// have received its id to discard it.
+func TestIdleSnapshotsAreSweptWithoutARequest(t *testing.T) {
+	root := t.TempDir()
+	artifacts := filepath.Join(root, "artifacts", "s1")
+	write(t, filepath.Join(artifacts, "notes.md"), "# notes")
+	var clock struct {
+		sync.Mutex
+		at time.Time
+	}
+	clock.at = time.Now()
+	store := New(filepath.Join(root, "snapshots"))
+	store.sweepEvery = 5 * time.Millisecond
+	store.now = func() time.Time {
+		clock.Lock()
+		defer clock.Unlock()
+		return clock.at
+	}
+	view, err := store.Prepare(context.Background(), "s1", artifacts, "notes.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(root, "snapshots", view.ID)); err != nil {
+		t.Fatalf("snapshot swept before it was idle: %v", err)
+	}
+	clock.Lock()
+	clock.at = clock.at.Add(IdleTTL + time.Minute)
+	clock.Unlock()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		store.mu.Lock()
+		left, sweeping := len(store.snaps), store.sweep != nil
+		store.mu.Unlock()
+		if left == 0 && !sweeping {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d snapshots left, sweeping %v", left, sweeping)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := os.Stat(filepath.Join(root, "snapshots", view.ID)); !os.IsNotExist(err) {
+		t.Fatalf("snapshot dir still there: %v", err)
+	}
 }
