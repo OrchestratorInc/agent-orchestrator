@@ -1277,6 +1277,10 @@ func TestSwitchAndSendWhileTheAgentWorksSwitchesWhenTheMessagesTurnComes(t *test
 	if err != nil || switched || turn.State != domain.TurnStateQueued {
 		t.Fatalf("switch and send while working = turn %+v, switched %v, err %v, want the message queued and no switch yet", turn, switched, err)
 	}
+	// Its retry, as after a lost answer, finds the switch not made either.
+	if _, switched, err := switchAndSend(ctx, h, testSession, request, message); err != nil || switched {
+		t.Fatalf("retry while queued = switched %v, err %v, want the message still queued and no switch yet", switched, err)
+	}
 	driver.mu.Lock()
 	claude := driver.fresh
 	driver.mu.Unlock()

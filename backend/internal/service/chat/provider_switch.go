@@ -124,7 +124,8 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 			return ProviderSwitchSendResult{}, err
 		}
 	}
-	switched := true
+	// A retry of a message still queued behind its switch finds the old agent running.
+	switched := !delivered || !s.waitsForQueuedSwitch(ctx, id, msg.ClientMessageID)
 	if !delivered {
 		// A retry after the switch went through finds the target already active,
 		// and so does a window that picked the agent another one already brought
@@ -187,6 +188,22 @@ func encodeQueuedProviderSwitch(request domain.ProviderSwitchRequest) (string, e
 		return "", errors.Errorf("encode queued provider switch: %w", err)
 	}
 	return string(encoded), nil
+}
+
+// waitsForQueuedSwitch reports whether the message is queued with a switch that
+// has not run yet.
+func (s *Service) waitsForQueuedSwitch(ctx context.Context, id domain.SessionID, clientMessageID string) bool {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return false
+	}
+	queued, err := s.store.ListQueuedBatch(ctx, conversation.ID, 0)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(queued, func(turn domain.QueuedTurn) bool {
+		return turn.ClientMessageID == clientMessageID && turn.ProviderSwitchJSON != ""
+	})
 }
 
 // switchWaitsForAgent reports whether err refused a switch only because the
