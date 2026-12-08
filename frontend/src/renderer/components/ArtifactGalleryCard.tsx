@@ -53,7 +53,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, previewL
 					? <SharedArtifactThumbnail previewLive={previewLive} row={row} />
 					: row.shared
 					// Someone else's link has no copy here to draw a preview from.
-					? <span className="flex size-full items-center justify-center bg-[var(--solid-muted,var(--muted))] text-muted-foreground"><File aria-hidden="true" className="size-6" /></span>
+					? <span className="flex size-full items-center justify-center bg-[var(--solid-muted,var(--muted))] text-muted-foreground"><File aria-hidden="true" className="size-icon-display" /></span>
 					: <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} panelVisible={panelVisible} row={row} previewLive={previewLive} />}
 			</span>
 			<Pressable

@@ -3455,7 +3455,7 @@ export const ChatComposer = memo(function ChatComposer({
 													<DictationMeter listening={dictation.phase === "listening"} />
 													{/* The whole pill stops dictation; the square shows where. */}
 													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
-														<span className="size-2 rounded-[2px] bg-current" />
+														<span className="size-2 rounded-(--radius-swatch) bg-current" />
 													</span>
 												</>
 											) : (
@@ -3483,7 +3483,7 @@ export const ChatComposer = memo(function ChatComposer({
 										{canStopTurn && stopping ? (
 											<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 										) : canStopTurn ? (
-											<Square aria-hidden="true" className="size-2.5 fill-current" />
+											<Square aria-hidden="true" className="size-icon-glyph fill-current" />
 										) : canContinueTurn && !continuing ? (
 											<Play aria-hidden="true" className="size-icon-xs translate-x-px fill-current" />
 										) : continuing || (!starting && (submitting || steerPending || savingQueuedEditPending || sendPending)) ? (

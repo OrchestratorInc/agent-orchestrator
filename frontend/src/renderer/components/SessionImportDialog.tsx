@@ -436,7 +436,7 @@ function FolderRow({
 			<span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
 				<span className="flex items-center gap-0.5" role="img" aria-label={folder.agents.map(agentLabel).join(", ")}>
 					{folder.agents.slice(0, MAX_FOLDER_LOGOS).map((agent) => (
-						<AgentAvatar key={agent} className="size-3.5" decorative provider={agent} />
+						<AgentAvatar key={agent} className="size-icon-sm" decorative provider={agent} />
 					))}
 					{folder.agents.length > MAX_FOLDER_LOGOS ? (
 						<span className="pl-0.5 tabular-nums">{t("sessionImport.offerMore", { count: folder.agents.length - MAX_FOLDER_LOGOS })}</span>
