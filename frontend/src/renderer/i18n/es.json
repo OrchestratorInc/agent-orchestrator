@@ -4902,6 +4902,7 @@
 	"remote.editHost": "Editar {{label}}",
 	"remote.removeHost": "Eliminar {{label}}",
 	"remote.setupHint": "Ejecuta ao remote pair en el otro equipo para obtener su dirección y un código de emparejamiento de un solo uso. Si el acceso remoto está desactivado, ejecuta antes ao remote on en ese equipo.",
+	"remote.filledFromLink": "Rellenado desde un enlace que abrió otra app. Revisa el nombre y la dirección antes de añadir el host.",
 	"remote.keepPassword": "Déjalo en blanco para conservar la contraseña actual",
 	"remote.saving": "Guardando…",
 	"remote.saveHost": "Guardar host",

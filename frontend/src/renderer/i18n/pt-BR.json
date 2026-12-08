@@ -4902,6 +4902,7 @@
 	"remote.editHost": "Editar {{label}}",
 	"remote.removeHost": "Remover {{label}}",
 	"remote.setupHint": "Execute ao remote pair na outra máquina para obter o endereço e um código de pareamento de uso único. Se o acesso remoto estiver desativado, execute antes ao remote on nela.",
+	"remote.filledFromLink": "Preenchido a partir de um link aberto por outro app. Confira o nome e o endereço antes de adicionar o host.",
 	"remote.keepPassword": "Deixe em branco para manter a senha atual",
 	"remote.saving": "Salvando…",
 	"remote.saveHost": "Salvar host",

@@ -528,6 +528,8 @@ export const aoBridge: AoBridge =
 			add: async () => "offline" as const,
 			update: async () => "offline" as const,
 			remove: async () => undefined,
+			takePendingAddLink: async () => null,
+			onAddLink: () => () => undefined,
 			connect: async () => { throw new Error("remote hosts need the desktop app"); },
 			disconnect: async () => undefined,
 			hostUpdate: async () => null,

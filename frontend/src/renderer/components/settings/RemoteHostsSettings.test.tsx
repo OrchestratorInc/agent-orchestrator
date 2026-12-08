@@ -17,6 +17,12 @@ const remotes = vi.hoisted(() => ({
 	remove: vi.fn(async () => undefined),
 	checkHostUpdate: vi.fn(async (_url: string) => "0.15.3"),
 	startHostUpdate: vi.fn(async (_url: string, _version?: string) => ({ version: "0.14.10", supported: true, method: "app" as const, state: "updating" as const })),
+	takePendingAddLink: vi.fn(async () => null as { label: string; url: string; code: string } | null),
+	addLinkListener: null as (() => void) | null,
+	onAddLink: vi.fn((listener: () => void) => {
+		remotes.addLinkListener = listener;
+		return () => { remotes.addLinkListener = null; };
+	}),
 	update: vi.fn(async (_oldUrl: string, changes: { label?: string; url?: string }) => {
 		saved.entries = saved.entries.map((host) => ({ ...host, label: changes.label ?? host.label, url: changes.url ?? host.url }));
 		return "online" as const;
@@ -44,6 +50,38 @@ afterEach(() => {
 	remotes.remove.mockClear();
 	remotes.checkHostUpdate.mockClear();
 	remotes.startHostUpdate.mockClear();
+	remotes.takePendingAddLink.mockReset();
+	remotes.takePendingAddLink.mockResolvedValue(null);
+	remotes.onAddLink.mockClear();
+});
+
+it("fills in Add host from a link another app opened, and adds nothing until the user does", async () => {
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "dev-box", url: "https://3011-m1.example.dev", code: "ABCD-1234" });
+	renderSettings();
+	await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("dev-box"));
+	expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("https://3011-m1.example.dev");
+	expect(screen.getByLabelText("Pairing code or password")).toHaveValue("ABCD-1234");
+	expect(screen.getByText(/Filled in from a link another app opened/)).toBeVisible();
+	expect(remotes.add).not.toHaveBeenCalled();
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	await waitFor(() => expect(remotes.add).toHaveBeenCalledWith({ label: "dev-box", url: "https://3011-m1.example.dev", password: "ABCD-1234" }));
+	await waitFor(() => expect(screen.queryByText(/Filled in from a link another app opened/)).toBeNull());
+});
+
+it("takes a link that arrives while Remote hosts is open", async () => {
+	renderSettings();
+	await waitFor(() => expect(remotes.addLinkListener).not.toBeNull());
+	remotes.takePendingAddLink.mockResolvedValueOnce({ label: "box-2", url: "http://10.0.0.5:3011", code: "" });
+	act(() => remotes.addLinkListener?.());
+	await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("box-2"));
+	expect(screen.getByRole("textbox", { name: "Address" })).toHaveValue("http://10.0.0.5:3011");
+});
+
+it("leaves a link waiting while the user is signed out", () => {
+	account.status = "unauthenticated";
+	renderSettings();
+	expect(remotes.takePendingAddLink).not.toHaveBeenCalled();
+	expect(remotes.onAddLink).not.toHaveBeenCalled();
 });
 
 it("does not expose saved hosts or pairing controls before account sign-in", () => {

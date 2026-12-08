@@ -43,6 +43,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const [editing, setEditing] = useState<SavedHost | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [formError, setFormError] = useState("");
+	const [fromLink, setFromLink] = useState(false);
 	const [confirmingRemoval, setConfirmingRemoval] = useState<SavedHost | null>(null);
 	const [confirmingUpdate, setConfirmingUpdate] = useState<(SavedHost & { version: string }) | null>(null);
 	const [askingUpdate, setAskingUpdate] = useState("");
@@ -73,6 +74,31 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [status]);
 
+	// A host another app handed over (ao-app://remote-hosts/add) fills in the
+	// Add host form. It waits in main until the user is signed in and this form
+	// shows; the user still checks it and clicks Add host.
+	useEffect(() => {
+		if (status !== "authenticated") return;
+		let live = true;
+		const take = async () => {
+			const link = await aoBridge.remotes.takePendingAddLink();
+			if (!live || !link) return;
+			setEditing(null);
+			setLabel(link.label);
+			setUrl(link.url);
+			setPassword(link.code);
+			setFormError("");
+			setFromLink(true);
+			formRef.current?.scrollIntoView?.({ block: "nearest" });
+		};
+		void take();
+		const off = aoBridge.remotes.onAddLink(() => void take());
+		return () => {
+			live = false;
+			off();
+		};
+	}, [status]);
+
 	const askAppHost = async (host: SavedHost) => {
 		if (askingUpdate) return;
 		setAskingUpdate(host.url);
@@ -93,6 +119,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setUrl("");
 		setPassword("");
 		setFormError("");
+		setFromLink(false);
 	};
 
 	const save = async (event: FormEvent<HTMLFormElement>) => {
@@ -213,6 +240,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 							setUrl(host.url);
 							setPassword("");
 							setFormError("");
+							setFromLink(false);
 							formRef.current?.scrollIntoView?.({ block: "nearest" });
 						}} size="icon-sm" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-base" /></Button>
 						<Button aria-label={t("remote.removeHost", { label: host.label })} disabled={busy || removeBusy} onClick={() => {
@@ -235,6 +263,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		<form className="flex w-full flex-col" onSubmit={(event) => void save(event)} ref={formRef}>
 			<SettingsSection title={editing ? t("remote.editHost", { label: editing.label }) : t("remote.addHost")} grouped>
 				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t("remote.setupHint")}</p>
+				{fromLink && !editing ? <p className="settings-content-row text-pretty text-control leading-4 text-warning" role="status">{t("remote.filledFromLink")}</p> : null}
 				<SettingsRow label={t("remote.name")}><Input aria-label={t("remote.name")} className="w-80 max-w-full" disabled={busy} maxLength={64} onChange={(event) => setLabel(event.target.value)} required value={label} /></SettingsRow>
 				<SettingsRow label={t("mobile.address")}><Input aria-label={t("mobile.address")} className="w-80 max-w-full" disabled={busy} inputMode="url" onChange={(event) => setUrl(event.target.value)} placeholder={t("remote.addressPlaceholder")} required value={url} /></SettingsRow>
 				<SettingsRow label={t("remote.connectionPassword")}><Input aria-label={t("remote.connectionPassword")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setPassword(event.target.value)} placeholder={editing?.hostId ? t("remote.keepPassword") : undefined} required={!editing?.hostId} type="password" value={password} /></SettingsRow>

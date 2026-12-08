@@ -1,5 +1,6 @@
 import { desktopPostHogEnabled } from "./main/posthog-policy";
 import { parseSharedArtifactLink } from "../../packages/shared/artifacts/shared-artifact-link";
+import { classifyRemoteHostLink, type RemoteHostAddLink } from "./main/remote-host-link";
 import { openSharedArtifact, SHARED_ARTIFACT_VIEWER_ORIGINS } from "./main/shared-artifact-window";
 import { installDevRendererFraming } from "./main/dev-frame-ancestors";
 import type { SideCloseRequest, SideCloseState } from "./shared/side-close";
@@ -515,9 +516,13 @@ let pendingFolderPath: string | null = null;
 // mounted (cold-start argv or early open-url). Flushed on the same
 // TRAY_RENDERER_READY_CHANNEL handshake as pendingFolderPath.
 let pendingSessionDeepLink: string | null = null;
-// Billing return (ao-app://billing) that arrived with no shell to take it —
-// flushed on the TRAY_RENDERER_READY handshake like pendingSessionDeepLink.
-let pendingBillingSection: string | null = null;
+// Settings section a link opens (ao-app://billing, ao-app://remote-hosts) that
+// arrived with no shell to take it — flushed on the TRAY_RENDERER_READY
+// handshake like pendingSessionDeepLink.
+let pendingSettingsSection: string | null = null;
+// The newest ao-app://remote-hosts/add link, held until Settings → Remote hosts
+// takes it to fill in its Add host form (remotes:takePendingAddLink).
+let pendingRemoteHostAddLink: RemoteHostAddLink | null = null;
 let daemonProcess: ChildProcess | null = null;
 // Set once this instance owns the single-instance lock; a no-op before that.
 let lifecycleLog: LifecycleRecord = () => undefined;
@@ -4951,9 +4956,9 @@ ipcMain.on(TRAY_RENDERER_READY_CHANNEL, (event) => {
 		pendingSessionDeepLink = null;
 	}
 
-	if (pendingBillingSection && event.sender === getShellWebContents()) {
-		event.sender.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, pendingBillingSection);
-		pendingBillingSection = null;
+	if (pendingSettingsSection && event.sender === getShellWebContents()) {
+		event.sender.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, pendingSettingsSection);
+		pendingSettingsSection = null;
 	}
 });
 
@@ -5081,6 +5086,12 @@ function focusCloudWindow(): void {
 // the window was ready waits here. The renderer parses and checks it.
 let pendingShareLink: string | undefined;
 
+ipcMain.handle("remotes:takePendingAddLink", () => {
+	const link = pendingRemoteHostAddLink;
+	pendingRemoteHostAddLink = null;
+	return link;
+});
+
 ipcMain.handle("cloud:takePendingShareLink", () => {
 	const link = pendingShareLink;
 	pendingShareLink = undefined;
@@ -5198,7 +5209,26 @@ async function handleCloudDeepLinkAndFocus(url: string): Promise<void> {
 		if (contents && !contents.isDestroyed() && !contents.isLoading()) {
 			contents.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, "billing");
 		} else {
-			pendingBillingSection = "billing";
+			pendingSettingsSection = "billing";
+		}
+		return;
+	}
+	// Another app hands over a host to add: open Settings on Remote hosts with
+	// its Add host form filled in. The user checks it and clicks Add host, so
+	// nothing is added from the link alone. A malformed link opens nothing.
+	const remoteHost = classifyRemoteHostLink(url);
+	if (remoteHost) {
+		if (!remoteHost.ok) {
+			console.warn("AO: ignored a malformed remote-hosts link");
+			return;
+		}
+		pendingRemoteHostAddLink = remoteHost.link;
+		const contents = getShellWebContents();
+		if (contents && !contents.isDestroyed() && !contents.isLoading()) {
+			contents.send(OPEN_SETTINGS_SHORTCUT_CHANNEL, "remoteHosts");
+			contents.send("remotes:addLink");
+		} else {
+			pendingSettingsSection = "remoteHosts";
 		}
 		return;
 	}
