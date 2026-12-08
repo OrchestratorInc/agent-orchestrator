@@ -2,9 +2,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Cloud } from "@/components/app-icons";
 import { useCloudGate } from "../../hooks/useCloudGate";
-import { apiClient } from "../../lib/api-client";
 import { apiErrorException } from "../../lib/api-error-exception";
 import { useCloudSession } from "../../lib/cloud-session";
+import { clientForSessionHost } from "../../lib/host-clients";
 import { noteSignInSource } from "../../lib/cloud-telemetry";
 import { canMoveToCloud, openMoveFlow, startSignIn, useCloudSuggestion } from "../../lib/cloud-suggestions/hooks";
 import { isGitHubRemote } from "../../lib/cloud-suggestions/signals/projects";
@@ -18,24 +18,28 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 /**
  * Whether a session can continue in Orchestrator Cloud from a one-click
  * control, and the click itself: the same move as the session menu's Move to
- * Orchestrator Cloud. Offered for a running local worker whose project has a
- * GitHub remote, while Cloud is on and the session's own banner is not
- * already offering it. Signed out, the click signs in first and then opens
- * the move.
+ * Orchestrator Cloud. Offered for a running worker, on this computer or a
+ * remote host, whose project has a GitHub remote, while Cloud is on and the
+ * session's own banner is not already offering it. Signed out, a local
+ * session's click signs in first and then opens the move; a remote host's
+ * session opens the move, which offers the sign-in itself (suggestions only
+ * track this computer's sessions).
  */
 export function useContinueInCloud(session: WorkspaceSession): { available: boolean; signingIn: boolean; busy: boolean; start: () => void } {
 	const queryClient = useQueryClient();
-	const { cloudEnabled } = useCloudGate(!session.hostId);
+	// Cloud is this computer's setting, whichever host runs the session.
+	const { cloudEnabled } = useCloudGate();
 	const { status } = useCloudSession();
 	const movable = cloudEnabled && canMoveToCloud(session);
 	const project = useQuery({
-		// Shares the project details cache the rest of the app reads.
-		queryKey: ["project", session.workspaceId],
+		// Shares the project details cache the rest of the app reads; a remote
+		// host's project is keyed by its host, since ids repeat across daemons.
+		queryKey: session.hostId ? ["project", session.hostId, session.workspaceId] : ["project", session.workspaceId],
 		// Standalone chats have no daemon project row to read.
 		enabled: movable && session.workspaceId !== STANDALONE_WORKSPACE_ID,
 		staleTime: 30_000,
 		queryFn: async () => {
-			const { data, error } = await apiClient.GET("/api/v1/projects/{id}", { params: { path: { id: session.workspaceId } } });
+			const { data, error } = await clientForSessionHost(session.hostId).GET("/api/v1/projects/{id}", { params: { path: { id: session.workspaceId } } });
 			if (error) throw apiErrorException(error);
 			if (data?.status !== "ok") return undefined;
 			return data.project;
@@ -43,12 +47,17 @@ export function useContinueInCloud(session: WorkspaceSession): { available: bool
 	});
 	const signingIn = useCloudSuggestionsStore((state) => state.signingIn?.key === `header:${session.id}`);
 	// The session's own banner already offers the same move; one offer at a time.
-	const bannerShown = useCloudSuggestion("session_banner", session.id) !== null;
-	const moving = useUiStore((state) => state.moveSessionTarget?.id === session.id);
+	// Banners only offer this computer's sessions.
+	const bannerShown = useCloudSuggestion("session_banner", session.id) !== null && !session.hostId;
+	const moving = useUiStore((state) => state.moveSessionTarget?.id === session.id && state.moveSessionTarget.hostId === session.hostId);
 	const repo = (project.data as { repo?: unknown } | undefined)?.repo;
 	const available = movable && !bannerShown && typeof repo === "string" && isGitHubRemote(repo);
 
 	const start = () => {
+		if (session.hostId) {
+			useUiStore.getState().openMoveSession(session);
+			return;
+		}
 		if (status !== "authenticated") {
 			const startedAt = Date.now();
 			useCloudSuggestionsStore.getState().setSigningIn({ key: `header:${session.id}`, surface: "session_header", startedAt, sessionIds: [session.id] });
@@ -63,7 +72,7 @@ export function useContinueInCloud(session: WorkspaceSession): { available: bool
 }
 
 /**
- * "Continue in cloud" in a local session's top bar: the move offered by
+ * "Continue in cloud" in a session's top bar: the move offered by
  * {@link useContinueInCloud}, one click away.
  */
 export function ContinueInCloudButton({ session }: { session: WorkspaceSession }) {
