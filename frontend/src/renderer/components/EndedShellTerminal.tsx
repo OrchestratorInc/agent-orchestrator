@@ -49,7 +49,7 @@ export function EndedShellTerminal({ shell, hostId }: { shell: ShellTerminal; ho
 						mutateAsync({ handleId, ...(resumeAgent ? { resumeAgent: true } : {}) }).catch(setError);
 					}}
 				>
-					<RotateCcw className="size-icon-base" aria-hidden="true" />
+					<RotateCcw className="size-icon-md" aria-hidden="true" />
 					{t("terminal.reopenShell")}
 				</Button>
 			</div>

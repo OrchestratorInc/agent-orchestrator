@@ -83,7 +83,7 @@ describe("compaction in the timeline", () => {
 
 		const row = screen.getByTestId("compaction-row");
 		expect(within(row).getByText("Compacted conversation")).toBeInTheDocument();
-		expect(within(row).getByText("−11.0k · 2% full")).toHaveClass("text-muted-foreground/70");
+		expect(within(row).getByText("−11.0k · 2% full")).toHaveClass("text-passive");
 		expect(row.querySelector(".icon-scroll-text")).not.toBeNull();
 		expect(screen.queryByText("The conversation history was compacted")).not.toBeInTheDocument();
 		expect(container.querySelector(".h-px.w-full.bg-border")).toBeNull();

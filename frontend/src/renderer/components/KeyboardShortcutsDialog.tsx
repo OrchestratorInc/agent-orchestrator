@@ -128,7 +128,7 @@ function ShortcutItem({ row, isMac }: { row: ShortcutRow; isMac: boolean }) {
 				<span className="inline-flex shrink-0 items-center gap-1.5" data-slot="shortcut-bindings">
 					{row.bindings.map((keys, index) => (
 						<span key={`${keys.join("+")}-${index}`} className="inline-flex items-center gap-1.5">
-							{index > 0 ? <span className="text-muted-foreground/60" aria-hidden="true">/</span> : null}
+							{index > 0 ? <span className="text-passive" aria-hidden="true">/</span> : null}
 							<CommandShortcut keys={[chordText(keys, isMac)]} />
 							<span className="sr-only">{shortcutKeysDescription(keys)}</span>
 						</span>

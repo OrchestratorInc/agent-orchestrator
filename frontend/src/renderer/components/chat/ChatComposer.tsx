@@ -3295,7 +3295,7 @@ export const ChatComposer = memo(function ChatComposer({
 											title="Add files or change mode"
 											className={cn("size-7 shrink-0 justify-center rounded-full bg-transparent p-0 text-muted-foreground hover:text-foreground data-[state=open]:text-foreground", GHOST_PILL_CLASS)}
 										>
-											<Plus aria-hidden="true" className="size-3.5" />
+											<Plus aria-hidden="true" className="size-icon-sm" />
 										</OptionMenuTrigger>
 										<OptionMenuContent
 											align="start"
@@ -3354,7 +3354,7 @@ export const ChatComposer = memo(function ChatComposer({
 										aria-label="Attach a file"
 										className="shrink-0"
 									>
-										<Plus aria-hidden="true" className="size-3.5" />
+										<Plus aria-hidden="true" className="size-icon-sm" />
 									</Button>
 								</span>
 								)}
@@ -3398,12 +3398,12 @@ export const ChatComposer = memo(function ChatComposer({
 												<>
 													<DictationMeter listening={dictation.phase === "listening"} />
 													{/* The whole pill stops dictation; the square shows where. */}
-													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-current/10">
+													<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-sm bg-current/10">
 														<span className="size-2 rounded-[2px] bg-current" />
 													</span>
 												</>
 											) : (
-												<Mic aria-hidden="true" className="size-3.5" />
+												<Mic aria-hidden="true" className="size-icon-sm" />
 											)}
 										</Button>
 									</span>
@@ -3425,17 +3425,17 @@ export const ChatComposer = memo(function ChatComposer({
 										data-telemetry-id={canStopTurn ? "composer.stop" : "composer.send"}
 									>
 										{canStopTurn && stopping ? (
-											<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+											<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 										) : canStopTurn ? (
 											<Square aria-hidden="true" className="size-2.5 fill-current" />
 										) : canContinueTurn && !continuing ? (
-											<Play aria-hidden="true" className="size-3 translate-x-px fill-current" />
+											<Play aria-hidden="true" className="size-icon-xs translate-x-px fill-current" />
 										) : continuing || (!starting && (submitting || steerPending || savingQueuedEditPending || sendPending)) ? (
-											<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+											<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 										) : showsSteer ? (
-											<CornerUpRight aria-hidden="true" className="size-3.5" />
+											<CornerUpRight aria-hidden="true" className="size-icon-sm" />
 										) : (
-											<ArrowUp aria-hidden="true" className="size-3.5" />
+											<ArrowUp aria-hidden="true" className="size-icon-sm" />
 										)}
 									</Button>
 								</span>

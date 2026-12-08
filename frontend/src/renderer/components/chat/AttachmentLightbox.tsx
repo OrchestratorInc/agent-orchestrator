@@ -70,14 +70,14 @@ export function AttachmentLightbox({
 					{/* Stops short of the close button, so a long name truncates before reaching it. */}
 					<div className="pointer-events-none fixed left-5 right-20 top-4 flex flex-col gap-0.5 leading-tight">
 						<DialogPrimitive.Title className="truncate text-control font-normal text-white/90">{name}</DialogPrimitive.Title>
-						{details ? <span className="truncate text-sm-md text-white/55 tabular-nums">{details}</span> : null}
+						{details ? <span className="truncate text-label text-white/75 tabular-nums">{details}</span> : null}
 					</div>
 					{wrapMedia ? wrapMedia(bare) : bare}
 					<DialogPrimitive.Close
 						aria-label={t("common.close")}
 						className="fixed right-4 top-4 flex size-9 items-center justify-center rounded-full bg-white/12 text-white outline-none transition-colors hover:bg-white/22 focus-visible:ring-2 focus-visible:ring-white/70"
 					>
-						<X aria-hidden="true" className="size-4" strokeWidth={2.25} />
+						<X aria-hidden="true" className="size-icon-md" strokeWidth={2.25} />
 					</DialogPrimitive.Close>
 				</DialogPrimitive.Content>
 			</DialogPrimitive.Portal>

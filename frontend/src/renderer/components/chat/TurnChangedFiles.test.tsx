@@ -595,7 +595,7 @@ describe("ActivityRun with a streaming command", () => {
 			/>,
 		);
 
-		expect(screen.getByText("2 exited")).toHaveClass("text-muted-foreground/70");
+		expect(screen.getByText("2 exited")).toHaveClass("text-passive");
 		expect(screen.getByText("2 exited")).not.toHaveClass("text-destructive");
 		expect(screen.queryByText("2 failed")).not.toBeInTheDocument();
 	});
@@ -613,7 +613,7 @@ describe("ActivityRun with a streaming command", () => {
 			/>,
 		);
 
-		expect(screen.getByText("1 exited")).toHaveClass("text-muted-foreground/70");
+		expect(screen.getByText("1 exited")).toHaveClass("text-passive");
 		expect(screen.getByText("1 failed")).toHaveClass("text-muted-foreground");
 		expect(screen.getByText("1 failed")).not.toHaveClass("text-destructive");
 	});
@@ -681,10 +681,10 @@ describe("ActivityRow command labels", () => {
 		const row = screen.getByRole("button", { expanded: false });
 		expect(row).toHaveClass("py-0.5", "gap-2", "select-none");
 		expect(screen.getByText("Checked git status")).toHaveClass("text-control", "truncate", "text-muted-foreground");
-		expect(screen.getByText("exit 1")).toHaveClass("text-muted-foreground/70");
+		expect(screen.getByText("exit 1")).toHaveClass("text-passive");
 		expect(screen.getByText("exit 1")).not.toHaveClass("text-destructive");
 		// Semantic git icon rather than a generic terminal mark.
-		expect(container.querySelector(".icon-git-branch")).toHaveClass("size-3.5", "text-muted-foreground/70");
+		expect(container.querySelector(".icon-git-branch")).toHaveClass("size-icon-sm", "text-passive");
 		expect(row.querySelector(".flex-1")).toBeNull();
 		expect(row.textContent).toMatch(/^Checked git statusexit 1/);
 		// A command row has no copy button of its own.

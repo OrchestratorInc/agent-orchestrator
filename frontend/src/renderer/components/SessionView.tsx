@@ -446,7 +446,7 @@ function InspectorToggleButton({ uiSessionId, showBrowserUnseen, onToggle }: { u
 					variant="quiet"
 				>
 					<span className="relative inline-flex">
-						<PanelRight className="size-icon-md" aria-hidden="true" />
+						<PanelRight className="size-icon-sm" aria-hidden="true" />
 						{showBrowserUnseen && !isOpen ? (
 							<span
 								aria-hidden="true"
@@ -2014,7 +2014,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 						type="button"
 						variant="quiet"
 					>
-						<Plus aria-hidden="true" className="size-icon-md" />
+						<Plus aria-hidden="true" className="size-icon-sm" />
 					</Button>
 				</TooltipTrigger>
 				<TooltipContent shortcut={newTerminalError ? undefined : "new-shell-terminal"} side="bottom">

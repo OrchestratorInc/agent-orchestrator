@@ -8257,7 +8257,7 @@ describe("SessionInspector branch summary", () => {
     expect(label("Conflicts")).toHaveClass("text-muted-foreground");
     const tally = screen.getByTestId("pr-checks-tally");
     expect(tally.querySelector("[data-state='failed']")).toHaveClass("text-error");
-    expect(tally.querySelector("[data-state='failed']")).not.toHaveClass("text-micro");
+    expect(tally.querySelector("[data-state='failed']")).not.toHaveClass("text-caption");
   });
 
   it("opens the PR's tab from the PR row's title", async () => {

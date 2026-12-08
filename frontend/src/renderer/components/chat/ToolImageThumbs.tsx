@@ -143,7 +143,7 @@ function ToolImageThumb({ path }: { path: string }) {
 				onClick={() => setOpen(true)}
 				aria-label={t("chat.image.open", { name })}
 				title={name}
-				className="block shrink-0 cursor-zoom-in rounded-[3px] outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+				className="block shrink-0 cursor-zoom-in rounded-xs outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
 			>
 				<img
 					// The daemon serves workspace files only to the app's own requests, so ask as the
@@ -155,7 +155,7 @@ function ToolImageThumb({ path }: { path: string }) {
 					decoding="async"
 					draggable={false}
 					onError={() => setFailed(true)}
-					className="block h-5 w-8 rounded-[3px] bg-surface object-cover object-top ring-1 ring-border"
+					className="block h-5 w-8 rounded-xs bg-surface object-cover object-top ring-1 ring-border"
 				/>
 			</button>
 			<AttachmentLightbox open={open} onOpenChange={setOpen} kind="image" src={src} name={name} />

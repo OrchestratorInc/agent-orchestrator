@@ -220,7 +220,7 @@ function CopyVariableButton({ text, label }: { text: string; label: string }) {
 		return () => clearTimeout(timer);
 	}, [copied]);
 	return <Button aria-label={label} onClick={() => { void aoBridge.clipboard.writeText(text).then(() => setCopied(true), () => {}); }} title={label} type="button" size="icon-xs" variant="quiet">
-		{copied ? <Check aria-hidden="true" className="size-3 text-success" /> : <Copy aria-hidden="true" className="size-3" />}
+		{copied ? <Check aria-hidden="true" className="size-icon-xs text-success" /> : <Copy aria-hidden="true" className="size-icon-xs" />}
 	</Button>;
 }
 

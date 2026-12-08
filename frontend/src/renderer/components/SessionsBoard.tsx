@@ -180,7 +180,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 				kind: "project", orgId: leaveOrgId, projectId: workspace.id, name: workspace.name,
 			})}
 		>
-			<LogOut className="size-icon-md" aria-hidden="true" />
+			<LogOut className="size-icon-sm" aria-hidden="true" />
 			<span data-compact-label="">{t("share.leaveProject")}</span>
 		</Button>
 	) : null;
@@ -383,13 +383,13 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 			<div className={cn("min-h-0 flex-1 overflow-hidden", hostOffline && workspace && "opacity-75")} data-host-offline={hostOffline && workspace ? "" : undefined}>
 				{projectId && !guest && health.state !== "ok" && (!hostId || connected) ? (
 					<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground" data-telemetry-zone="board.notice">
-						<AlertTriangle className="size-icon-base shrink-0 text-warning" aria-hidden="true" />
+						<AlertTriangle className="size-icon-md shrink-0 text-warning" aria-hidden="true" />
 						<span className="min-w-0 flex-1">{health.message}</span>
 						{health.state === "agent_setting_changed" || health.state === "duplicates" ? (
 							// A changed agent setting leaves the running orchestrator working,
 							// so restarting it is offered, not pressed for.
 							<Button type="button" size="sm" disabled={isProjectRestarting} onClick={() => void restartOrchestrator()} variant={health.state === "duplicates" ? "primary" : "secondary"}>
-								<RotateCw className="size-3.5" aria-hidden="true" />
+								<RotateCw className="size-icon-sm" aria-hidden="true" />
 								{t("shell.restart")}
 							</Button>
 						) : null}
@@ -397,7 +397,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 				) : null}
 			{workspace?.folderMissing ? (
 				<div className="mx-3 my-3 flex items-center gap-3 rounded-md border border-border bg-surface px-3 py-2 text-xs text-muted-foreground" data-telemetry-zone="board.notice">
-					<AlertTriangle className="size-icon-base shrink-0 text-warning" aria-hidden="true" />
+					<AlertTriangle className="size-icon-md shrink-0 text-warning" aria-hidden="true" />
 					<span className="min-w-0 flex-1">{t("home.folderMissing")}</span>
 				</div>
 			) : null}
@@ -408,7 +408,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					role="status"
 				>
 					<span
-						className="size-icon-base shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent"
+						className="size-icon-md shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent"
 						aria-hidden="true"
 					/>
 					<span className="min-w-0 flex-1">
@@ -422,7 +422,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 					<div className="flex h-full min-h-0 items-center justify-center overflow-y-auto" data-testid="board-host-offline-empty" data-telemetry-zone="board.empty">
 						<div className="flex w-full max-w-xl flex-col items-center px-4 pb-empty-offset-y text-center">
 							<h2 className="text-subtitle font-semibold tracking-tight text-foreground">{hostLabel}</h2>
-							<p className="mt-2 text-md-sm leading-relaxed text-muted-foreground">{t(hostOfflineReasonKey(savedHost))}</p>
+							<p className="mt-2 text-control leading-relaxed text-muted-foreground">{t(hostOfflineReasonKey(savedHost))}</p>
 						</div>
 					</div>
 				) : hostId && !workspace ? null : showWelcome ? (

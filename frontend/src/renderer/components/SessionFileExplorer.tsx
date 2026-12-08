@@ -319,7 +319,7 @@ function SessionFileExplorerContent({
 				<TooltipTrigger asChild onFocus={(event) => event.preventDefault()}>
 					<DropdownMenuTrigger asChild>
 						<Button aria-label={t("files.viewOptions")} size="icon-sm" type="button" variant="ghost">
-							<SlidersHorizontal aria-hidden="true" className="size-icon-base" />
+							<SlidersHorizontal aria-hidden="true" className="size-icon-md" />
 						</Button>
 					</DropdownMenuTrigger>
 				</TooltipTrigger>
@@ -359,7 +359,7 @@ function SessionFileExplorerContent({
 							type="button"
 							variant="ghost"
 						>
-							{split ? <Columns2 aria-hidden="true" className="size-icon-base" /> : <Rows3 aria-hidden="true" className="size-icon-base" />}
+							{split ? <Columns2 aria-hidden="true" className="size-icon-md" /> : <Rows3 aria-hidden="true" className="size-icon-md" />}
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent side="bottom">{split ? t("files.unifiedDiff") : t("files.splitDiff")}</TooltipContent>
@@ -375,7 +375,7 @@ function SessionFileExplorerContent({
 							type="button"
 							variant="ghost"
 						>
-							{reviewAllCollapsed ? <ListChevronsUpDown aria-hidden="true" className="size-icon-base" /> : <ListChevronsDownUp aria-hidden="true" className="size-icon-base" />}
+							{reviewAllCollapsed ? <ListChevronsUpDown aria-hidden="true" className="size-icon-md" /> : <ListChevronsDownUp aria-hidden="true" className="size-icon-md" />}
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent side="bottom">{t(reviewAllCollapsed ? "files.expandAll" : "files.collapseAll")}</TooltipContent>
@@ -400,9 +400,9 @@ function SessionFileExplorerContent({
 					variant="quiet"
 				>
 					{isMaximized ? (
-						<Minimize2 className="size-icon-md" aria-hidden="true" />
+						<Minimize2 className="size-icon-sm" aria-hidden="true" />
 					) : (
-						<Maximize2 className="size-icon-md" aria-hidden="true" />
+						<Maximize2 className="size-icon-sm" aria-hidden="true" />
 					)}
 				</Button>
 			</TooltipTrigger>
@@ -474,7 +474,7 @@ function SessionFileExplorerContent({
 								type="button"
 								variant="quiet"
 							>
-								<GitCompareArrows aria-hidden="true" className="size-icon-base" />
+								<GitCompareArrows aria-hidden="true" className="size-icon-md" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="bottom">{t("files.reviewChanges")}</TooltipContent>
@@ -489,7 +489,7 @@ function SessionFileExplorerContent({
 								type="button"
 								variant="quiet"
 							>
-								<Folders aria-hidden="true" className="size-icon-base" />
+								<Folders aria-hidden="true" className="size-icon-md" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="bottom">{allFilesTabLabel}</TooltipContent>
@@ -508,7 +508,7 @@ function SessionFileExplorerContent({
 							type="button"
 							variant="ghost"
 						>
-							<FolderTree className="size-icon-base" aria-hidden="true" />
+							<FolderTree className="size-icon-md" aria-hidden="true" />
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent side="bottom">{treeOpen ? t("files.hideFileTree") : t("files.showFileTree")}</TooltipContent>
@@ -548,7 +548,7 @@ function SessionFileExplorerContent({
 			{/* The branch already shows in its picker; this row only appears to
 			    explain an automatic fall back to the checked-out branch. */}
 			{review.notice ? (
-				<p className="shrink-0 border-b border-border px-3 py-1 text-2xs text-muted-foreground" role="status">
+				<p className="shrink-0 border-b border-border px-3 py-1 text-caption text-muted-foreground" role="status">
 					{review.notice}
 				</p>
 			) : null}
