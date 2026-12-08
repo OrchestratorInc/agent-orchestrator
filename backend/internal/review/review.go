@@ -107,6 +107,11 @@ type botGetter interface {
 	GetBot(ctx stdctx.Context, id domain.BotID) (domain.Bot, bool, error)
 }
 
+// ProjectRuleFiles reads a file from a registered project's trusted default branch.
+type ProjectRuleFiles interface {
+	ReadDefaultBranchFile(ctx stdctx.Context, repo, branch, path string) (string, error)
+}
+
 // Deps wires the engine.
 type Deps struct {
 	// HarnessUse, when set, is held across each reviewer launch.
@@ -115,6 +120,7 @@ type Deps struct {
 	Sessions   Sessions
 	PRs        PRs
 	Projects   Projects
+	RuleFiles  ProjectRuleFiles
 	Launcher   Launcher
 	// ChatRecoveryDone gates operations that could mistake a recovering reviewer for an exited one.
 	ChatRecoveryDone <-chan struct{}
@@ -139,6 +145,7 @@ type Engine struct {
 	sessions   Sessions
 	prs        PRs
 	projects   Projects
+	ruleFiles  ProjectRuleFiles
 	launcher   Launcher
 	clock      func() time.Time
 	newID      func() string
@@ -172,6 +179,7 @@ func New(d Deps) *Engine {
 		sessions:     d.Sessions,
 		prs:          d.PRs,
 		projects:     d.Projects,
+		ruleFiles:    d.RuleFiles,
 		launcher:     d.Launcher,
 		clock:        clock,
 		newID:        newID,
@@ -695,6 +703,10 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return failRunsWithContext(ctx, reason, err)
 	}
 
+	reviewerRules, err := e.reviewerRules(ctx, worker.ProjectID)
+	if err != nil {
+		return TriggerResult{}, failRuns(domain.ReviewFailurePreflightFailed, err)
+	}
 	previousHandleID := reviewRow.ReviewerHandleID
 	previousAgentSessionID := reviewRow.AgentSessionID
 	previousLaunchID := reviewRow.ReviewerLaunchID
@@ -801,7 +813,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if err != nil {
 			return TriggerResult{}, rollbackReplacement(err)
 		}
-		launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, launchAgentSessionID, launchID)
+		launchSpec := reviewLaunchSpec(worker, harness, config, reviewerRules, launchRun, queue, 0, launchAgentSessionID, launchID)
 		launchSpec.ProjectEnv = projectEnv
 		launchSpec.InterfaceMode = selectedMode
 		launchSpec.DeferInitialMessage = deferInitialMessage
@@ -824,7 +836,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if err := e.markRunsLaunching(ctx, created, reviewRow.ReviewerLaunchID); err != nil {
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
 		}
-		launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID)
+		launchSpec := reviewLaunchSpec(worker, harness, config, reviewerRules, launchRun, queue, 0, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID)
 		launchSpec.InterfaceMode = selectedMode
 		if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, errors.Errorf("notify reviewer: %w", err))
@@ -879,7 +891,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		previousStopped = true
 		if deferInitialMessage {
-			launchSpec := reviewLaunchSpec(worker, harness, config, launchRun, queue, 0, persistedAgentSessionID, reviewRow.ReviewerLaunchID)
+			launchSpec := reviewLaunchSpec(worker, harness, config, reviewerRules, launchRun, queue, 0, persistedAgentSessionID, reviewRow.ReviewerLaunchID)
 			launchSpec.InterfaceMode = selectedMode
 			if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
 				return TriggerResult{}, rollbackReplacement(errors.Errorf("notify replacement reviewer: %w", err))
@@ -1566,6 +1578,7 @@ func reviewLaunchSpec(
 	worker domain.SessionRecord,
 	harness domain.ReviewerHarness,
 	config domain.AgentConfig,
+	reviewerRules string,
 	run domain.ReviewRun,
 	queue []ports.ReviewTask,
 	index int,
@@ -1579,6 +1592,7 @@ func reviewLaunchSpec(
 		LaunchID:        launchID,
 		WorkerID:        worker.ID,
 		ProjectID:       worker.ProjectID,
+		ReviewerRules:   reviewerRules,
 		Harness:         harness,
 		AgentConfig:     config,
 		WorkspacePath:   worker.Metadata.WorkspacePath,
@@ -2178,6 +2192,31 @@ func (e *Engine) projectEnv(ctx stdctx.Context, id domain.ProjectID) (map[string
 		return nil, err
 	}
 	return project.Config.Env, nil
+}
+
+// reviewerRules reads the file from the default branch so a pull request cannot change the rules it is reviewed against.
+func (e *Engine) reviewerRules(ctx stdctx.Context, id domain.ProjectID) (string, error) {
+	if e.projects == nil {
+		return "", nil
+	}
+	project, ok, err := e.projects.GetProject(ctx, string(id))
+	if err != nil || !ok {
+		return "", err
+	}
+
+	rules := strings.TrimSpace(project.Config.ReviewerRules)
+	path := strings.TrimSpace(project.Config.ReviewerRulesFile)
+	if path == "" {
+		return rules, nil
+	}
+	if e.ruleFiles == nil {
+		return "", errors.Errorf("reviewerRulesFile %q: no rules file reader is configured", path)
+	}
+	body, err := e.ruleFiles.ReadDefaultBranchFile(ctx, project.Path, project.Config.WorktreeBaseBranch(), path)
+	if err != nil {
+		return "", errors.Errorf("reviewerRulesFile %q: read from the project default branch: %w", path, err)
+	}
+	return strings.TrimSpace(rules + "\n\n" + strings.TrimSpace(body)), nil
 }
 
 func (e *Engine) upsertReview(ctx stdctx.Context, worker domain.SessionRecord, harness domain.ReviewerHarness, handleID, agentSessionID, reviewerLaunchID string, activityState domain.ActivityState, now time.Time) (domain.Review, error) {
