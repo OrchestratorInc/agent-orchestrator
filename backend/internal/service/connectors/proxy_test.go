@@ -451,3 +451,24 @@ func TestAConnectorThatWasRemovedIsNotInAChatsList(t *testing.T) {
 		t.Fatalf("session connectors = %+v, %v", got, err)
 	}
 }
+
+// A reload compares the connectors a launch would get with the ones the agent
+// has. That look must not record them as the session's before it restarts.
+func TestPeekingAtASessionsConnectorsRecordsNothing(t *testing.T) {
+	svc, _ := newProxiedService(t)
+	ctx := context.Background()
+	if _, err := svc.Create(ctx, Input{Name: "first", Transport: TransportHTTP, URL: "https://first.example/mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	svc.ForSession(ctx, SessionInput{SessionID: "ao-12", ProjectID: "demo"})
+	if _, err := svc.Create(ctx, Input{Name: "second", Transport: TransportHTTP, URL: "https://second.example/mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	if peeked := svc.ForSession(ctx, SessionInput{SessionID: "ao-12", ProjectID: "demo", Peek: true}); len(peeked) != 2 {
+		t.Fatalf("peeked = %+v, want both connectors", peeked)
+	}
+	recorded, err := svc.SessionConnectors(ctx, "ao-12")
+	if err != nil || len(recorded) != 1 || recorded[0].Key != "first" {
+		t.Fatalf("recorded = %+v, %v; want only the connector the session was given", recorded, err)
+	}
+}

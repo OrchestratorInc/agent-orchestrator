@@ -14,21 +14,19 @@ import (
 
 type reloadingLauncher struct {
 	*recordingLauncher
-	mu         sync.Mutex
-	reloads    int
-	busyFor    int
-	cannot     bool
-	connectors []string
-	notes      chan string
+	mu      sync.Mutex
+	reloads int
+	busyFor int
+	cannot  bool
+	notes   chan string
 }
 
 func (l *reloadingLauncher) CanReloadChat(domain.SessionID) bool { return !l.cannot }
 
-func (l *reloadingLauncher) ReloadChat(_ context.Context, _ domain.SessionID, connectors []string) (ports.ChatReloadResult, error) {
+func (l *reloadingLauncher) ReloadChat(context.Context, domain.SessionID, func(map[string]string, string) []ports.ChatMCPServerConfig) (ports.ChatReloadResult, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.reloads++
-	l.connectors = connectors
 	if l.reloads <= l.busyFor {
 		return ports.ChatReloadResult{}, nil
 	}
@@ -74,12 +72,12 @@ func TestAgentReloadWaitsForTheTurnToEnd(t *testing.T) {
 	mgr, rec := newReloadManager(t, launcher)
 	ctx := context.Background()
 
-	if _, done, err := mgr.tryAgentReload(ctx, rec.ID, nil); err != nil || done || launcher.reloads != 0 {
+	if _, done, err := mgr.tryAgentReload(ctx, rec.ID, &reloadCatalog{}); err != nil || done || launcher.reloads != 0 {
 		t.Fatalf("reload during a turn: done=%v err=%v reloads=%d; want no attempt", done, err, launcher.reloads)
 	}
 	rec.Activity.State = domain.ActivityIdle
 	mgr.store.(*fakeStore).sessions[rec.ID] = rec
-	note, done, err := mgr.tryAgentReload(ctx, rec.ID, nil)
+	note, done, err := mgr.tryAgentReload(ctx, rec.ID, &reloadCatalog{})
 	if err != nil || !done || launcher.reloads != 1 {
 		t.Fatalf("reload after the turn: done=%v err=%v reloads=%d", done, err, launcher.reloads)
 	}
@@ -101,17 +99,30 @@ func TestReloadAgentRefreshesTheCatalogAndDeliversOneNote(t *testing.T) {
 	catalog := &refreshingCatalog{refreshed: make(chan bool, 1), release: make(chan struct{})}
 	mgr.modelCatalog = catalog
 	ctx := context.Background()
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(catalog.release) }) }
+	t.Cleanup(func() {
+		release()
+		joinCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = mgr.WaitAgentSwitchWorkers(joinCtx)
+	})
 
 	if pending, err := mgr.ReloadAgent(ctx, rec.ID); err != nil || pending {
 		t.Fatalf("ReloadAgent = %v, %v", pending, err)
 	}
-	if refresh := <-catalog.refreshed; !refresh {
-		t.Fatal("the model catalog was read from cache, want a refresh")
+	select {
+	case refresh := <-catalog.refreshed:
+		if !refresh {
+			t.Fatal("the model catalog was read from cache, want a refresh")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the model catalog was not rediscovered")
 	}
 	if pending, err := mgr.ReloadAgent(ctx, rec.ID); err != nil || !pending {
 		t.Fatalf("second ReloadAgent = %v, %v; want already pending", pending, err)
 	}
-	close(catalog.release)
+	release()
 	select {
 	case note := <-launcher.notes:
 		if !strings.Contains(note, "Orchestrator reloaded this agent") {

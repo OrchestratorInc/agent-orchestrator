@@ -975,7 +975,7 @@ func (d *Driver) resumeSession(
 		// which it offers, and leave the saved one out of later turns too.
 		d.log.Warn("acp resume: saved effort rejected; resuming without it", "sessionID", cfg.SessionID, "effort", settings.Effort, "error", err)
 		conv.mu.Lock()
-		conv.rejectedEffort = settings.Effort
+		conv.rejectedEffort, conv.rejectedModel = settings.Effort, settings.Model
 		conv.mu.Unlock()
 		err = conv.applyTurnSettings(ctx, settings)
 	}

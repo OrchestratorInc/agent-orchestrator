@@ -980,7 +980,7 @@ func (c chatLauncher) WaitForWake(ctx context.Context, id domain.SessionID) erro
 
 func (c chatLauncher) CanReloadChat(id domain.SessionID) bool { return c.svc.CanReloadChat(id) }
 
-func (c chatLauncher) ReloadChat(ctx context.Context, id domain.SessionID, connectors []string) (ports.ChatReloadResult, error) {
+func (c chatLauncher) ReloadChat(ctx context.Context, id domain.SessionID, connectors func(env map[string]string, workspace string) []ports.ChatMCPServerConfig) (ports.ChatReloadResult, error) {
 	return c.svc.ReloadChat(ctx, id, connectors)
 }
 

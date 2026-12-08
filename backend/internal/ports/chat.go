@@ -901,10 +901,15 @@ type (
 	ChatMCPReloader interface {
 		ReloadMCPServers(ctx context.Context) (ChatMCPReloadResult, error)
 	}
-	// ChatRejectedEffortReporter names a saved effort the provider refused when
-	// the conversation resumed.
+	// ChatRejectedEffortReporter names a saved effort the provider refused, and
+	// the model it refused it for, when the conversation resumed.
 	ChatRejectedEffortReporter interface {
-		RejectedEffort() string
+		RejectedEffort() (model, effort string)
+	}
+	// ChatEffortForgetter drops an effort the provider kept from its start as a
+	// fallback, once Orchestrator clears it because the model no longer offers it.
+	ChatEffortForgetter interface {
+		ForgetEffort(effort string)
 	}
 	// ChatMCPSigner starts the provider's own sign-in for one of its tool servers
 	// and returns the page the user opens.

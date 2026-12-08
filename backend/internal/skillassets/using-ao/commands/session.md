@@ -367,9 +367,12 @@ It waits for the agent's current turn to end, so it never stops you inside the t
 call that asked. On yourself: run `ao session reload` (or the `session_reload` tool),
 then end your turn. When the turn ends:
 
-- Codex reloads its MCP servers in place when Orchestrator's connectors are unchanged.
-  Every other agent, and Codex after a connector change, restarts on its own
-  conversation.
+- A Codex Chat session reloads its MCP servers in place when Orchestrator's
+  connectors are exactly the ones it started with. Every other session restarts on
+  its own conversation: Codex in Terminal UI, Codex Chat after a connector change,
+  and every other agent.
+- A Terminal UI session also waits for commands the agent left running in its
+  terminal (tests, a dev server), since a restart would stop them.
 - Orchestrator refreshes its saved model list for the agent, so pickers, `ao spawn`
   and `ao session switch` accept models and effort levels the agent offers now.
 - A saved effort the model no longer offers is cleared, so the agent runs on the

@@ -19,6 +19,8 @@ type SessionConnectorsInput struct {
 	Harness   domain.AgentHarness
 	Workspace string
 	Env       map[string]string
+	// Peek reads them without recording them as the session's.
+	Peek bool
 }
 
 // SetSessionConnectors supplies the connectors a new session gets after the ao tool server.
@@ -42,12 +44,12 @@ func (m *Manager) sessionMCPServers(ctx context.Context, harness domain.AgentHar
 	if harness == domain.HarnessUnreal {
 		return nil
 	}
-	return append(m.aoMCPServers(ctx, harness, env), m.connectorServers(ctx, harness, projectID, workspace, env)...)
+	return append(m.aoMCPServers(ctx, harness, env), m.connectorServers(ctx, harness, projectID, workspace, env, false)...)
 }
 
-func (m *Manager) connectorServers(ctx context.Context, harness domain.AgentHarness, projectID domain.ProjectID, workspace string, env map[string]string) []ports.ChatMCPServerConfig {
+func (m *Manager) connectorServers(ctx context.Context, harness domain.AgentHarness, projectID domain.ProjectID, workspace string, env map[string]string, peek bool) []ports.ChatMCPServerConfig {
 	connectors := m.sessionConnectors(ctx, SessionConnectorsInput{
-		SessionID: env[EnvSessionID], ProjectID: projectID, Harness: harness, Workspace: workspace, Env: env,
+		SessionID: env[EnvSessionID], ProjectID: projectID, Harness: harness, Workspace: workspace, Env: env, Peek: peek,
 	})
 	if len(connectors) == 0 {
 		return nil
@@ -80,7 +82,7 @@ func (m *Manager) terminalConnectors(ctx context.Context, agent ports.Agent, har
 	if !ok || len(argv) == 0 || dir == "" {
 		return argv
 	}
-	servers := m.connectorServers(ctx, harness, projectID, workspace, env)
+	servers := m.connectorServers(ctx, harness, projectID, workspace, env, false)
 	if len(servers) == 0 {
 		return argv
 	}

@@ -493,18 +493,19 @@ func newSessionReloadCommand(ctx *commandContext) *cobra.Command {
 since it started, keeping its conversation.
 
 The reload waits for the agent's current turn to end, so an agent can run it on
-itself: run it, then end your turn. Codex reloads its tool servers in place
-when Orchestrator's connectors are unchanged; any other agent restarts on its
-own conversation. Orchestrator also refreshes its saved model list, clears a
-saved effort the model no longer offers, and sends the agent a note when it is
-back.
+itself: run it, then end your turn. A Codex Chat session reloads its tool
+servers in place when Orchestrator's connectors are the ones it started with;
+every other session restarts on its own conversation, a Terminal UI one once
+commands left running in its terminal finish. Orchestrator also refreshes its
+saved model list, clears a saved effort the model no longer offers, and sends
+the agent a note when it is back.
 
 An agent may reload itself. Reloading another session needs operate access to it.`,
 		Example: `  ao session reload
   ao session reload mer-3`,
 		Args: atMostOneArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id := callerSession()
+			id := os.Getenv("AO_SESSION_ID")
 			if len(args) == 1 {
 				id = args[0]
 			}

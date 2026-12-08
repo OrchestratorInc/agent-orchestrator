@@ -16,7 +16,7 @@ import (
 // servers, skills and models.
 type ChatReloader interface {
 	CanReloadChat(id domain.SessionID) bool
-	ReloadChat(ctx context.Context, id domain.SessionID, connectors []string) (ports.ChatReloadResult, error)
+	ReloadChat(ctx context.Context, id domain.SessionID, connectors func(env map[string]string, workspace string) []ports.ChatMCPServerConfig) (ports.ChatReloadResult, error)
 }
 
 // ErrReloadUnsupported reports an agent that cannot restart on its own conversation.
@@ -86,19 +86,17 @@ func (m *Manager) runAgentReload(id domain.SessionID) {
 	}()
 	ctx, cancel := context.WithTimeout(m.backgroundContext, agentReloadWait)
 	defer cancel()
-	catalog := m.refreshCatalogForReload(ctx, id)
 	ticker := time.NewTicker(agentReloadPoll)
 	defer ticker.Stop()
+	var catalog reloadCatalog
 	for {
-		note, done, err := m.tryAgentReload(ctx, id, catalog)
+		note, done, err := m.tryAgentReload(ctx, id, &catalog)
 		if err != nil {
 			m.logger.Warn("agent reload failed", "sessionID", id, "error", err)
-			note, done = fmt.Sprintf("Orchestrator could not reload this agent: %v. Its tools and models are unchanged.", err), true
+			note, done = fmt.Sprintf("Orchestrator could not finish reloading this agent: %v.", err), true
 		}
 		if done {
-			if err := m.Send(ctx, id, note, nil); err != nil {
-				m.logger.Warn("agent reload: could not deliver the note", "sessionID", id, "error", err)
-			}
+			m.deliverReloadNote(ctx, id, note)
 			return
 		}
 		select {
@@ -110,25 +108,52 @@ func (m *Manager) runAgentReload(id domain.SessionID) {
 	}
 }
 
+// deliverReloadNote waits out a draft in the terminal's composer, which Send
+// refuses to type over, rather than dropping the note.
+func (m *Manager) deliverReloadNote(ctx context.Context, id domain.SessionID, note string) {
+	for {
+		err := m.Send(ctx, id, note, nil)
+		if !errors.Is(err, ErrComposerBusy) {
+			if err != nil {
+				m.logger.Warn("agent reload: could not deliver the note", "sessionID", id, "error", err)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			m.logger.Warn("agent reload: a draft kept the note from being delivered", "sessionID", id, "error", ctx.Err())
+			return
+		case <-time.After(agentReloadPoll):
+		}
+	}
+}
+
+// reloadCatalog is the agent's catalog, rediscovered once the reload can run.
+type reloadCatalog struct {
+	fetched bool
+	models  *ports.AgentModelCatalog
+}
+
 // refreshCatalogForReload rediscovers the agent's models and efforts, so
 // pickers, spawns and switches stop validating against a cached list that
-// predates the agent's new configuration.
-func (m *Manager) refreshCatalogForReload(ctx context.Context, id domain.SessionID) *ports.AgentModelCatalog {
-	rec, err := m.getRecord(ctx, id)
-	if err != nil || m.modelCatalog == nil {
+// predates the agent's new configuration. A stale catalog, the cached one a
+// failed discovery falls back to, is not returned: it cannot prove an effort
+// is gone.
+func (m *Manager) refreshCatalogForReload(ctx context.Context, rec domain.SessionRecord) *ports.AgentModelCatalog {
+	if m.modelCatalog == nil {
 		return nil
 	}
 	catalogCtx, cancel := context.WithTimeout(ctx, agentReloadCatalogWait)
 	defer cancel()
 	catalog, err := m.modelCatalog.Models(catalogCtx, string(rec.Harness), string(rec.ProjectID), true)
-	if err != nil {
-		m.logger.Warn("agent reload: model catalog refresh failed", "sessionID", id, "harness", rec.Harness, "error", err)
+	if err != nil || catalog.Stale {
+		m.logger.Warn("agent reload: model catalog refresh failed", "sessionID", rec.ID, "harness", rec.Harness, "error", err, "warning", catalog.Warning)
 		return nil
 	}
 	return &catalog
 }
 
-func (m *Manager) tryAgentReload(ctx context.Context, id domain.SessionID, catalog *ports.AgentModelCatalog) (note string, done bool, err error) {
+func (m *Manager) tryAgentReload(ctx context.Context, id domain.SessionID, catalog *reloadCatalog) (note string, done bool, err error) {
 	rec, err := m.getRecord(ctx, id)
 	if err != nil {
 		return "", false, err
@@ -139,18 +164,23 @@ func (m *Manager) tryAgentReload(ctx context.Context, id domain.SessionID, catal
 	if rec.Activity.State != domain.ActivityIdle {
 		return "", false, nil
 	}
+	if !catalog.fetched {
+		catalog.models, catalog.fetched = m.refreshCatalogForReload(ctx, rec), true
+	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
 		reloader, ok := m.chat.(ChatReloader)
 		if !ok {
 			return "", false, ErrReloadUnsupported
 		}
-		result, err := reloader.ReloadChat(ctx, id, m.connectorNames(ctx, rec))
+		result, err := reloader.ReloadChat(ctx, id, func(env map[string]string, workspace string) []ports.ChatMCPServerConfig {
+			return m.connectorServers(ctx, rec.Harness, rec.ProjectID, workspace, env, true)
+		})
 		if err != nil || !result.Done {
 			return "", false, err
 		}
 		return reloadNote(result.InPlace, result.DroppedEffort), true, nil
 	}
-	dropped, done, err := m.reloadTerminal(ctx, rec, catalog)
+	dropped, done, err := m.reloadTerminal(ctx, rec, catalog.models)
 	if err != nil || !done {
 		return "", false, err
 	}
@@ -160,18 +190,6 @@ func (m *Manager) tryAgentReload(ctx context.Context, id domain.SessionID, catal
 		m.logger.Warn("agent reload: the restarted terminal did not report ready; sending the note anyway", "sessionID", id, "error", err)
 	}
 	return reloadNote(false, dropped), true, nil
-}
-
-func (m *Manager) connectorNames(ctx context.Context, rec domain.SessionRecord) []string {
-	servers := m.sessionConnectors(ctx, SessionConnectorsInput{
-		SessionID: string(rec.ID), ProjectID: rec.ProjectID, Harness: rec.Harness,
-		Workspace: rec.Metadata.WorkspacePath, Env: map[string]string{EnvSessionID: string(rec.ID)},
-	})
-	names := make([]string, 0, len(servers))
-	for _, server := range servers {
-		names = append(names, server.Name)
-	}
-	return names
 }
 
 // dropUncataloguedEffort clears a terminal session's saved effort when the
@@ -197,7 +215,8 @@ func (m *Manager) dropUncataloguedEffort(ctx context.Context, rec domain.Session
 
 // reloadTerminal restarts an idle terminal agent on its native conversation:
 // the version-refresh restart, without its stale-release and viewer checks,
-// because the agent asked for it. Text typed into the terminal is never lost.
+// because the agent asked for it. Text typed into the terminal is never lost,
+// and a command the agent left running keeps the reload waiting.
 func (m *Manager) reloadTerminal(ctx context.Context, rec domain.SessionRecord, catalog *ports.AgentModelCatalog) (dropped string, done bool, err error) {
 	if err := m.beginAgentOperation(ctx, rec.ID, agentOperationResume); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
@@ -223,6 +242,15 @@ func (m *Manager) reloadTerminal(ctx context.Context, rec domain.SessionRecord, 
 	}
 	if !terminalRefreshIdentityVerified(current) {
 		return "", false, ErrReloadUnsupported
+	}
+	if inspector, ok := m.runtime.(ports.WorkloadCommandInspector); ok {
+		commands, err := inspector.RunningWorkloadCommands(ctx, runtimeHandle(current.Metadata), ports.SupervisedProcessRef{
+			SessionID: current.ID, LaunchID: current.Metadata.RuntimeLaunchID,
+		})
+		if err != nil || commands > 0 {
+			// A command the agent started (tests, a dev server) would die with it.
+			return "", false, nil
+		}
 	}
 	releaseHarness, err := m.beginHarnessUse(current.Harness)
 	if err != nil {

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -25,13 +26,17 @@ func (s *Service) CanReloadChat(id domain.SessionID) bool {
 	return ok && controller.Capabilities().Has(ports.ChatCapabilityResume)
 }
 
+// ConnectorServers builds the connectors, the servers Orchestrator adds besides
+// its own, that a launch with this environment and workspace would get.
+type ConnectorServers func(env map[string]string, workspace string) []ports.ChatMCPServerConfig
+
 // ReloadChat makes a session's provider pick up new MCP servers, skills and
 // models. A provider that reloads its own tool servers does so in place when
-// connectors, the servers Orchestrator adds besides its own, are the ones it
-// started with. Any other is stopped once idle and resumed on its native
+// connectors, built from its launch environment, match the ones it started
+// with exactly. Any other is stopped once idle and resumed on its native
 // conversation, which starts it on fresh configuration. Neither runs while the
 // agent is busy.
-func (s *Service) ReloadChat(ctx context.Context, id domain.SessionID, connectors []string) (ports.ChatReloadResult, error) {
+func (s *Service) ReloadChat(ctx context.Context, id domain.SessionID, connectors ConnectorServers) (ports.ChatReloadResult, error) {
 	rec, err := s.requireChatSession(ctx, id)
 	if err != nil {
 		return ports.ChatReloadResult{}, err
@@ -68,22 +73,29 @@ func (s *Service) ReloadChat(ctx context.Context, id domain.SessionID, connector
 	return ports.ChatReloadResult{Done: true, DroppedEffort: s.dropUnofferedEffort(ctx, id)}, nil
 }
 
-func (s *Service) startedWithConnectors(id domain.SessionID, connectors []string) bool {
+func (s *Service) startedWithConnectors(id domain.SessionID, connectors ConnectorServers) bool {
 	s.mu.RLock()
 	cfg, ok := s.startConfigs[domain.SessionConversationOwner(id)]
 	s.mu.RUnlock()
 	if !ok {
 		return false
 	}
-	var started []string
+	var started, current []ports.ChatMCPServerConfig
 	for _, server := range cfg.MCPServers {
 		if server.Name != "ao" {
-			started = append(started, server.Name)
+			started = append(started, server)
 		}
 	}
-	slices.Sort(started)
-	wanted := slices.Sorted(slices.Values(connectors))
-	return slices.Equal(started, wanted)
+	if connectors != nil {
+		current = connectors(cfg.Env, cfg.WorkspacePath)
+	}
+	if len(started) == 0 && len(current) == 0 {
+		return true
+	}
+	byName := func(a, b ports.ChatMCPServerConfig) int { return strings.Compare(a.Name, b.Name) }
+	slices.SortFunc(started, byName)
+	slices.SortFunc(current, byName)
+	return reflect.DeepEqual(started, current)
 }
 
 // dropUnofferedEffort clears a saved effort the provider refused on resume or
@@ -102,8 +114,12 @@ func (s *Service) dropUnofferedEffort(ctx context.Context, id domain.SessionID) 
 	if saved == "" {
 		return ""
 	}
-	reporter, reports := controller.conv.(ports.ChatRejectedEffortReporter)
-	if !reports || reporter.RejectedEffort() != saved {
+	refused := false
+	if reporter, ok := controller.conv.(ports.ChatRejectedEffortReporter); ok {
+		model, effort := reporter.RejectedEffort()
+		refused = effort == saved && model == previous.Model
+	}
+	if !refused {
 		offered, known := offeredEfforts(ctx, controller.conv, previous.Model)
 		if !known || slices.Contains(offered, saved) {
 			return ""
@@ -114,6 +130,9 @@ func (s *Service) dropUnofferedEffort(ctx context.Context, id domain.SessionID) 
 	if err := controller.SetSettings(ctx, next); err != nil {
 		s.log.Warn("could not clear an effort the agent no longer offers", "session", id, "effort", saved, "err", err)
 		return ""
+	}
+	if forgetter, ok := controller.conv.(ports.ChatEffortForgetter); ok {
+		forgetter.ForgetEffort(saved)
 	}
 	s.persistPickedSelection(id, previous, next)
 	return saved

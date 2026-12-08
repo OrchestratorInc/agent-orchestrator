@@ -16,12 +16,15 @@ import (
 // Codex does, and reports an effort control, as ACP agents do.
 type reloadingConversation struct {
 	*hibernationConversation
-	reloads  atomic.Int32
-	efforts  []string
-	rejected string
+	reloads   atomic.Int32
+	efforts   []string
+	rejected  string
+	forgotten string
 }
 
-func (c *reloadingConversation) RejectedEffort() string { return c.rejected }
+func (c *reloadingConversation) RejectedEffort() (model, effort string) { return "", c.rejected }
+
+func (c *reloadingConversation) ForgetEffort(effort string) { c.forgotten = effort }
 
 func (c *reloadingConversation) ReloadMCPServers(context.Context) (ports.ChatMCPReloadResult, error) {
 	c.reloads.Add(1)
@@ -130,7 +133,10 @@ func TestReloadChatReloadsInPlaceUnlessConnectorsChanged(t *testing.T) {
 	wakeOnNewRelease(t, h, conv.hibernationConversation, nil)
 	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	result, err = h.svc.ReloadChat(waitCtx, testSession, []string{"linear"})
+	linear := func(map[string]string, string) []ports.ChatMCPServerConfig {
+		return []ports.ChatMCPServerConfig{{Name: "linear", Type: "http", URL: "http://127.0.0.1/connectors/linear"}}
+	}
+	result, err = h.svc.ReloadChat(waitCtx, testSession, linear)
 	if err != nil || !result.Done || result.InPlace {
 		t.Fatalf("reload with a new connector = %+v, %v; want a restart", result, err)
 	}
@@ -186,5 +192,8 @@ func TestReloadChatClearsAnEffortTheProviderRefusedOnResume(t *testing.T) {
 	conv.rejected = "medium"
 	if result, err := h.svc.ReloadChat(ctx, testSession, nil); err != nil || result.DroppedEffort != "medium" {
 		t.Fatalf("reload after a refused effort = %+v, %v; want medium dropped", result, err)
+	}
+	if conv.forgotten != "medium" {
+		t.Fatalf("provider fallback effort forgotten = %q, want medium", conv.forgotten)
 	}
 }
