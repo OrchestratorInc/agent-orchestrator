@@ -2830,4 +2830,10 @@ func TestExecRunnerSkipsTmuxOnlyForDeadServer(t *testing.T) {
 	if alive || !errors.Is(err, ports.ErrRuntimeUnavailable) {
 		t.Fatalf("IsAlive = %v, %v; want false, ErrRuntimeUnavailable", alive, err)
 	}
+
+	// tmux skips a missing $TMUX_TMPDIR and uses /tmp.
+	t.Setenv("TMUX_TMPDIR", filepath.Join(dir, "missing"))
+	if path, ok := tmuxSocketPath("x"); !ok || path != "/tmp/tmux-"+strconv.Itoa(os.Getuid())+"/x" {
+		t.Fatalf("tmuxSocketPath with a missing TMUX_TMPDIR = %q, %v; want the /tmp socket", path, ok)
+	}
 }

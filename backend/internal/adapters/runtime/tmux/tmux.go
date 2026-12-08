@@ -257,15 +257,17 @@ func (execRunner) Run(ctx context.Context, env []string, name string, args ...st
 	return cmd.CombinedOutput()
 }
 
-// tmuxSocketPath resolves -L label the way tmux does: $TMUX_TMPDIR, else /tmp,
-// then tmux-<uid>/label. A relative or empty $TMUX_TMPDIR is left to tmux.
+// tmuxSocketPath resolves -L label the way tmux does: $TMUX_TMPDIR if it
+// exists, else /tmp, then tmux-<uid>/label. A relative $TMUX_TMPDIR is left to tmux.
 func tmuxSocketPath(label string) (string, bool) {
 	dir := "/tmp"
-	if v, ok := os.LookupEnv("TMUX_TMPDIR"); ok {
+	if v := os.Getenv("TMUX_TMPDIR"); v != "" {
 		if !filepath.IsAbs(v) {
 			return "", false
 		}
-		dir = v
+		if _, err := os.Stat(v); err == nil {
+			dir = v
+		}
 	}
 	return dir + "/tmux-" + strconv.Itoa(os.Getuid()) + "/" + label, true
 }

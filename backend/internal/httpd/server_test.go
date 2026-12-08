@@ -484,7 +484,7 @@ func TestLoopbackKeepAliveHint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	t.Cleanup(func() { _ = srv.listen.Close() })
+	t.Cleanup(func() { closeListeners(srv) })
 
 	idle := srv.http.IdleTimeout
 	if idle == 0 {
