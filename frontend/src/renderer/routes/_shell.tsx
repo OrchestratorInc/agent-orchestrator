@@ -1409,7 +1409,10 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 		if (activeWindowTranslucent) return;
 		const frame = requestAnimationFrame(() => {
 			const color = resolveCssColorToHex("--sidebar");
-			if (color) void aoBridge.theme?.setWindowBackground(color);
+			if (color) {
+				const symbolColor = isWindows ? resolveCssColorToHex("--fg-muted") : null;
+				void aoBridge.theme?.setWindowBackground(color, symbolColor ?? undefined);
+			}
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi]);
