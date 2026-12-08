@@ -70,7 +70,8 @@ export function CloudSigninsDialog({
 
 	useEffect(() => {
 		if (!open) return;
-		generation.current += 1;
+		const opened = ++generation.current;
+		const live = () => generation.current === opened;
 		setRead(null);
 		setUnticked(new Set());
 		setQuery("");
@@ -78,13 +79,14 @@ export function CloudSigninsDialog({
 		setBusy("discover");
 		void (bridge.browserProfiles?.discoverImportSources() ?? Promise.resolve({ sources: [] })).then(
 			(discovery) => {
+				if (!live()) return;
 				const found = profileChoices(discovery.sources);
 				setChoices(found);
 				setChoice(found.find((candidate) => candidate.profileId)?.key ?? "");
 				if (found.length === 0) setError(t("browser.signins.noSource"));
 			},
-			(reason) => setError(bridgeErrorMessage(reason)),
-		).finally(() => setBusy(""));
+			(reason) => live() && setError(bridgeErrorMessage(reason)),
+		).finally(() => live() && setBusy(""));
 		return () => void bridge.cloud?.discardBrowserSignins();
 	}, [bridge, open, t]);
 
@@ -100,9 +102,11 @@ export function CloudSigninsDialog({
 		setError("");
 		const picked = choices.find((candidate) => candidate.key === key);
 		if (!picked || picked.profileId || !bridge.browserProfiles) return;
+		const mine = generation.current;
 		setBusy("discover");
 		try {
 			const discovery = await bridge.browserProfiles.discoverImportSources({ sourceId: picked.sourceId });
+			if (generation.current !== mine) return;
 			if (discovery.warnings?.includes("safari-access-denied")) {
 				setChoice("");
 				setError(t("settings.browserImport.safariAccessUnavailable"));
@@ -112,26 +116,30 @@ export function CloudSigninsDialog({
 			setChoices((current) => current.flatMap((candidate) => candidate.key === key ? hydrated : [candidate]));
 			setChoice(hydrated[0]?.key ?? "");
 		} catch (reason) {
+			if (generation.current !== mine) return;
 			setChoice("");
 			setError(bridgeErrorMessage(reason));
 		} finally {
-			setBusy("");
+			if (generation.current === mine) setBusy("");
 		}
 	}
 
 	async function readSignins(): Promise<void> {
 		const picked = choices.find((candidate) => candidate.key === choice);
 		if (!picked?.profileId || !bridge.cloud) return;
+		const mine = generation.current;
 		setBusy("read");
 		setError("");
 		setRead(null);
 		try {
-			setRead(await bridge.cloud.prepareBrowserSignins({ sourceId: picked.sourceId, profileIds: [picked.profileId] }));
+			const prepared = await bridge.cloud.prepareBrowserSignins({ sourceId: picked.sourceId, profileIds: [picked.profileId] });
+			if (generation.current !== mine) return;
+			setRead(prepared);
 			setUnticked(new Set());
 		} catch (reason) {
-			setError(bridgeErrorMessage(reason));
+			if (generation.current === mine) setError(bridgeErrorMessage(reason));
 		} finally {
-			setBusy("");
+			if (generation.current === mine) setBusy("");
 		}
 	}
 
