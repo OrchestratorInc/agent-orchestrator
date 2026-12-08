@@ -8352,115 +8352,88 @@ describe("remote session partitions", () => {
 });
 
 describe("browser REPL host core safety and lifecycle", () => {
-	it("confines writeReplOutputFile inside artifactDir, redirects /tmp with a warning, and blocks symlink escapes", async () => {
-		const { mkdtemp, readFile, realpath, rm, symlink } = await import("node:fs/promises");
-		const os = await import("node:os");
-		const path = await import("node:path");
-		const { writeReplOutputFile } = await import("./browser-host/repl-sessions");
-
-		const sandbox = await mkdtemp(path.join(os.tmpdir(), "ao-repl-out-"));
-		const artifactDir = path.join(sandbox, "artifacts");
-		const outsideDir = path.join(sandbox, "outside");
-		try {
-			const rel = await writeReplOutputFile(artifactDir, "shot.png", new Uint8Array([1, 2, 3]), "page.screenshot");
-			expect(rel.warning).toBeUndefined();
-			expect(await readFile(rel.path)).toEqual(Buffer.from([1, 2, 3]));
-			const realArtifactDir = await realpath(artifactDir);
-
-			const redirected = await writeReplOutputFile(artifactDir, "/tmp/demo.png", new Uint8Array([4, 5]), "page.screenshot");
-			expect(redirected.warning).toContain("Use");
-			expect(redirected.path.startsWith(path.join(realArtifactDir, "tmp"))).toBe(true);
-			expect(await readFile(redirected.path)).toEqual(Buffer.from([4, 5]));
-
-			await expect(
-				writeReplOutputFile(artifactDir, "../escape.png", new Uint8Array([1]), "page.screenshot"),
-			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-			await expect(
-				writeReplOutputFile(artifactDir, "/etc/passwd", new Uint8Array([1]), "page.screenshot"),
-			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-
-			await symlink(outsideDir, path.join(artifactDir, "link-dir"));
-			await expect(
-				writeReplOutputFile(artifactDir, "link-dir/leak.png", new Uint8Array([1]), "page.screenshot"),
-			).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-		} finally {
-			await rm(sandbox, { recursive: true, force: true });
-		}
-	});
-
-	it("serializes overlapping runs per session in FIFO order while allowing distinct sessions in parallel", async () => {
-		const { createSessionRunSerializer } = await import("./browser-host/repl-sessions");
-		const withLock = createSessionRunSerializer();
-
-		const events: string[] = [];
-		let releaseFirst!: () => void;
-		const firstGate = new Promise<void>((resolve) => {
-			releaseFirst = resolve;
-		});
-
-		const run1 = withLock("sess-a", undefined, async () => {
-			events.push("a1-start");
-			await firstGate;
-			events.push("a1-end");
-			return 1;
-		});
-		const run2 = withLock("sess-a", undefined, async () => {
-			events.push("a2-start");
-			return 2;
-		});
-		const other = withLock("sess-b", undefined, async () => {
-			events.push("b1");
-			return 3;
-		});
-
-		const canceled = new AbortController();
-		const queuedCanceled = withLock("sess-a", canceled.signal, async () => {
-			events.push("a3-should-not-run");
-			return 4;
-		});
-
-		expect(await other).toBe(3);
-		expect(events).toEqual(["a1-start", "b1"]);
-		canceled.abort();
-		await expect(queuedCanceled).rejects.toMatchObject({ code: "BROWSER_COMMAND_CANCELED" });
-
-		releaseFirst();
-		expect(await Promise.all([run1, run2])).toEqual([1, 2]);
-		expect(events).toEqual(["a1-start", "b1", "a1-end", "a2-start"]);
-	});
-
-	it("downscales oversized REPL display() images and emits viewport coordinate notes", async () => {
-		const { processReplOutputImages } = await import("./browser-host/repl-sessions");
-		const resized = {
+	it("adapts Electron nativeImage into the engine's display() image resizer", async () => {
+		const { createNativeImageResizer } = await import("./browser-host/repl-sessions");
+		const resizeCalls: unknown[] = [];
+		const image = (width: number, height: number, label: string) => ({
 			isEmpty: () => false,
-			getSize: () => ({ width: 1280, height: 720 }),
-			resize: () => resized,
-			toPNG: () => Buffer.from("small-png"),
-			toJPEG: () => Buffer.from("small-jpg"),
+			getSize: () => ({ width, height }),
+			resize: (options: { width?: number; height?: number }) => {
+				resizeCalls.push(options);
+				return image(options.width ?? 0, options.height ?? 0, "small");
+			},
+			toPNG: () => Buffer.from(`${label}-png`),
+			toJPEG: (quality: number) => Buffer.from(`${label}-jpg-${quality}`),
+		});
+		const resizer = createNativeImageResizer({
+			createFromBuffer: (buffer) =>
+				buffer.toString() === "bad"
+					? { ...image(0, 0, "empty"), isEmpty: () => true }
+					: image(2560, 1440, "orig"),
+		});
+		expect(resizer).toBeDefined();
+		expect(await resizer!.decode(Buffer.from("bad"), "image/png")).toBeNull();
+
+		const decoded = await resizer!.decode(Buffer.from("raw"), "image/png");
+		expect(decoded).toMatchObject({ width: 2560, height: 1440 });
+		const small = await decoded!.resize(1280, 720);
+		expect(resizeCalls).toEqual([{ width: 1280, height: 720, quality: "good" }]);
+		expect(small).toMatchObject({ width: 1280, height: 720 });
+		expect(Buffer.from(await small.toPng()).toString()).toBe("small-png");
+		expect(Buffer.from(await small.toJpeg(85)).toString()).toBe("small-jpg-85");
+		expect(createNativeImageResizer(undefined)).toBeUndefined();
+	});
+
+	it("answers the engine's secret-guard questions from the credential filler for the right tab", async () => {
+		const { createCredentialSecretGuard } = await import("./browser-host/repl-sessions");
+		const tabId = "tab-secret";
+		const session = {
+			sessionId: "sess-secret",
+			agentTargetTabId: tabId,
+			tabs: new Map([[tabId, { tabId, documentGeneration: 3 }]]),
+		} as unknown as ReturnType<Parameters<typeof createCredentialSecretGuard>[1]>;
+		const calls: string[] = [];
+		const filler = {
+			selectorProbeBlocked: (sessionId: string, key: string, args: Record<string, unknown>) => {
+				calls.push(`probe:${sessionId}:${key}:${String(args.selector)}`);
+				return /value/.test(String(args.selector)) ? "value probe refused" : undefined;
+			},
+			screenshotBlocked: async (sessionId: string) => {
+				calls.push(`shot:${sessionId}`);
+				return "secret on screen";
+			},
+			keyPressBlocked: async (sessionId: string) => {
+				calls.push(`key:${sessionId}`);
+				return undefined;
+			},
+			scrubLive: async <T,>(_sessionId: string, _key: string, _cdp: unknown, value: T) => ({ ...value, scrubbed: "live" }) as T,
+			scrub: <T,>(_sessionId: string, value: T) => ({ ...value, scrubbed: "plain" }) as T,
 		};
-		const fakeImageApi = {
-			createFromBuffer: () => ({
-				isEmpty: () => false,
-				getSize: () => ({ width: 2560, height: 1440 }),
-				resize: () => resized,
-				toPNG: () => Buffer.from("orig-png"),
-				toJPEG: () => Buffer.from("orig-jpg"),
-			}),
-		};
-		const result = processReplOutputImages(
-			[
-				{
-					mimeType: "image/png",
-					data: Buffer.from("raw").toString("base64"),
-					viewportWidth: 1280,
-					viewportHeight: 720,
-				},
-			],
-			fakeImageApi,
+		const guard = createCredentialSecretGuard(
+			filler as unknown as Parameters<typeof createCredentialSecretGuard>[0],
+			() => session,
 		);
-		expect(result.warnings).toEqual([]);
-		expect(result.images).toHaveLength(1);
-		expect(result.images[0]).toMatchObject({ width: 1280, height: 720, mimeType: "image/png" });
+		const target = { sessionId: "sess-secret", targetId: tabId, url: "https://example.com/" };
+		const missing = { ...target, targetId: "no-such-tab" };
+
+		expect(await guard.hasFilledSecret(target)).toBe(true);
+		expect(await guard.selectorProbeBlocked(target, "#user")).toBeUndefined();
+		expect(await guard.selectorProbeBlocked(target, "input[value^=a]")).toBe("value probe refused");
+		expect(await guard.screenshotBlocked(target)).toBe("secret on screen");
+		expect(await guard.keyPressBlocked(target)).toBeUndefined();
+		expect(await guard.hasFilledSecret(missing)).toBe(false);
+		expect(await guard.screenshotBlocked(missing)).toBeFalsy();
+		expect(calls).toEqual([
+			"probe:sess-secret:tab-secret:3:[value]",
+			"probe:sess-secret:tab-secret:3:#user",
+			"probe:sess-secret:tab-secret:3:input[value^=a]",
+			"shot:sess-secret",
+			"key:sess-secret",
+		]);
+
+		const result = { ok: true, output: "", logs: [], truncated: false, durationMs: 0 };
+		expect(await guard.scrubResult!(result, { sessionId: "sess-secret", targetId: tabId })).toMatchObject({ scrubbed: "live" });
+		expect(await guard.scrubResult!(result, { sessionId: "sess-secret", targetId: "gone" })).toMatchObject({ scrubbed: "plain" });
 	});
 
 	it("refuses browser run with BROWSER_REPL_UNAVAILABLE on legacy runtimes and validates code arguments", async () => {

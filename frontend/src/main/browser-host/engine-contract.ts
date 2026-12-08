@@ -1,7 +1,10 @@
 // Public TypeScript contract for the optional browser automation engine
 // (`@orchestratorinc/browser-engine`). Keep this file pure types/interfaces with
 // zero runtime code and zero private package imports so OSS builds typecheck
-// and run cleanly against `engine-stub.ts`.
+// and run cleanly against `engine-stub.ts`. It only declares what the host
+// uses; the engine's own types are a superset.
+
+type MaybePromise<T> = T | Promise<T>;
 
 export type AgentBrowserDebugger = {
 	attach(protocolVersion?: string): void;
@@ -24,36 +27,26 @@ export type AgentBrowserTarget = {
 	debugger: AgentBrowserDebugger;
 };
 
-export type TabOwnership = "owned" | "borrowed";
-
 export type OpenBrowserTab = {
 	targetId: string;
 	url: string;
 	title: string;
 	active: boolean;
 	attached: boolean;
-	ownership?: TabOwnership;
-	windowId?: number;
-	focusedWindow?: boolean;
+	ownership?: "owned" | "borrowed";
 	faviconUrl?: string;
 };
-
-export type CloseTargetResult = "closed" | "outside-agent-tabs" | void;
 
 export type AgentBrowserTargetProvider = {
 	listTargets(): AgentBrowserTarget[];
 	createTarget(url: string): Promise<AgentBrowserTarget>;
-	activateTarget(targetId: string): Promise<void> | void;
-	closeTarget(targetId: string): Promise<CloseTargetResult> | CloseTargetResult;
-	listOpenTabs?(): Promise<OpenBrowserTab[]> | OpenBrowserTab[];
-	attachTab?(targetId: string): Promise<AgentBrowserTarget | void> | AgentBrowserTarget | void;
-	attachActiveTab?():
-		| Promise<AgentBrowserTarget | null | undefined>
-		| AgentBrowserTarget
-		| null
-		| undefined;
-	detachTarget?(targetId: string): Promise<void> | void;
-	getTabOwnership?(targetId: string): TabOwnership | undefined;
+	activateTarget(targetId: string): MaybePromise<void>;
+	closeTarget(targetId: string): MaybePromise<"closed" | "outside-agent-tabs" | void>;
+	listOpenTabs?(): MaybePromise<OpenBrowserTab[]>;
+	attachTab?(targetId: string): MaybePromise<AgentBrowserTarget | void>;
+	attachActiveTab?(): MaybePromise<AgentBrowserTarget | null | undefined>;
+	detachTarget?(targetId: string): MaybePromise<void>;
+	getTabOwnership?(targetId: string): "owned" | "borrowed" | undefined;
 };
 
 export type BrowserAutomationResult = Record<string, unknown>;
@@ -88,66 +81,31 @@ export interface BrowserAutomationRuntime {
 	dispose(): Promise<void>;
 }
 
-export type Rect = {
-	x: number;
-	y: number;
-	width: number;
-	height: number;
-};
+export type Rect = { x: number; y: number; width: number; height: number };
 
-export type Annotation = {
-	ref: string;
-	role?: string;
-	name?: string;
-	rect: Rect;
-};
+export type Annotation = { ref: string; role?: string; name?: string; rect: Rect };
 
 export type AnnotatePngFn = (
 	pngBase64: string,
 	items: readonly Annotation[],
 	viewport: { width: number; height: number },
-) => Promise<string> | string;
+) => MaybePromise<string>;
 
-export type TrackedFrame = {
-	frameId: string;
-	parentId?: string;
-	name: string;
-	url: string;
-	worldContextId?: number;
-};
-
-export type PendingDialog = {
-	type: string;
-	message: string;
-	url: string;
-	defaultPrompt?: string;
-};
-
+/** The slice of the engine's frame manager the host reads. */
 export interface PanelFrameManager {
-	getSelectedFrameId(targetId: string): string | undefined;
-	getMainFrameId(targetId: string): string | undefined;
-	getFrames(targetId: string): TrackedFrame[];
-	getFrame(targetId: string, frameId: string): TrackedFrame | undefined;
-	getPendingDialog(targetId: string): PendingDialog | undefined;
-	clearPendingDialog(targetId: string): void;
-	setSelectedFrame(targetId: string, frameId: string | undefined): void;
+	getPendingDialog(targetId: string): { type: string; message: string } | undefined;
 }
 
 export type PanelBrowserRuntimeOptions = {
 	log?: (message: string) => void;
 	annotatePng?: AnnotatePngFn;
-	frameManager?: PanelFrameManager;
 };
 
 export interface PanelBrowserRuntime extends BrowserAutomationRuntime {
 	getFrameManager(): PanelFrameManager;
 	getActiveTargetId(sessionId: string): string | undefined;
 	setActiveTargetId(sessionId: string, targetId: string): void;
-	clearActiveTargetId(sessionId: string): void;
-	releaseTarget(sessionId: string, targetId: string): void;
 }
-
-export type ApprovalCategory = "dom" | "dialog" | "script";
 
 export type ApprovalElementFacts = {
 	role?: string;
@@ -162,65 +120,28 @@ export type ApprovalElementFacts = {
 	formHasPassword?: boolean;
 	formHasNewPassword?: boolean;
 	submitName?: string;
-	rect?: { x: number; y: number; width: number; height: number };
-	viewport?: { width: number; height: number };
-};
-
-export type ApprovalDialogFacts = {
-	kind: string;
-	message: string;
 };
 
 export type ApprovalRequest = {
 	sessionId: string;
-	category: ApprovalCategory;
+	category: "dom" | "dialog" | "script";
 	action: string;
 	url: string;
 	targetId?: string;
-	selector?: string;
 	method?: string;
 	detail?: string;
 	signal?: AbortSignal;
 	pageTitle?: string;
-	frameChain?: string[];
 	elementFacts?: ApprovalElementFacts;
 	identified?: boolean;
 	partial?: boolean;
-	dialog?: ApprovalDialogFacts;
+	dialog?: { kind: string; message: string };
 	captureElementCrop?: () => Promise<string | undefined>;
 };
 
-export type ApprovalDecision =
-	| boolean
-	| {
-			approved: boolean;
-			reason?: string;
-			timedOut?: boolean;
-	  };
+export type ApprovalDecision = boolean | { approved: boolean; reason?: string; timedOut?: boolean };
 
-export type ApprovalCheckFn = (
-	request: ApprovalRequest,
-) => Promise<ApprovalDecision> | ApprovalDecision;
-
-export type DocumentGuardRequest = {
-	sessionId: string;
-	targetId: string;
-	action: string;
-	selector?: string;
-	attribute?: string;
-	url: string;
-};
-
-export type DocumentGuardFn = (request: DocumentGuardRequest) => Promise<void> | void;
-
-export type FetchFn = typeof globalThis.fetch;
-
-export type ReplLogLevel = "log" | "warn" | "error";
-
-export type ReplOutputEntry = {
-	level: ReplLogLevel;
-	text: string;
-};
+export type ReplOutputEntry = { level: "log" | "warn" | "error"; text: string };
 
 export type ReplImageMimeType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
@@ -229,14 +150,15 @@ export type ReplOutputImage = {
 	data: string;
 	width?: number;
 	height?: number;
-	viewportWidth?: number;
-	viewportHeight?: number;
 	note?: string;
 };
 
 export type ReplRunOptions = {
+	/** Validated by the engine: a finite number in `[1, maxTimeoutMs]`. */
 	timeoutMs?: number;
 	signal?: AbortSignal;
+	/** Artifact directory for this run and later ones; the engine confines file I/O to it. */
+	artifactDir?: string;
 };
 
 export type ReplRunResult = {
@@ -245,105 +167,72 @@ export type ReplRunResult = {
 	logs: ReplOutputEntry[];
 	images?: ReplOutputImage[];
 	truncated: boolean;
-	error?: {
-		name: string;
-		code: string;
-		message: string;
-		stack?: string;
-		category?: string;
-	};
+	error?: { name: string; code: string; message: string; stack?: string; category?: string };
 	durationMs: number;
 };
 
-export type PageEventName =
-	| "close"
-	| "crash"
-	| "dialog"
-	| "domcontentloaded"
-	| "download"
-	| "filechooser"
-	| "frameattached"
-	| "framedetached"
-	| "framenavigated"
-	| "load"
-	| "popup";
-
-export type ViewportSize = {
-	width: number;
-	height: number;
+/** A decoded image the engine downscales for `display()` output. */
+export type ReplDecodedImage = {
+	readonly width: number;
+	readonly height: number;
+	resize(width: number, height: number): MaybePromise<ReplDecodedImage>;
+	toPng(): MaybePromise<Uint8Array>;
+	toJpeg(quality: number): MaybePromise<Uint8Array>;
 };
 
-export type TabDescriptor = {
-	targetId: string;
-	url: string;
-	title: string;
-	active: boolean;
-	ownership?: TabOwnership;
-	viewportSize?: ViewportSize | null;
+/** Host image codec; `decode` returns `null` for bytes it cannot read. */
+export type ReplImageResizer = {
+	decode(bytes: Uint8Array, mimeType: ReplImageMimeType): MaybePromise<ReplDecodedImage | null | undefined>;
 };
 
-export type WorkerSyncState = {
-	activeTargetId?: string;
-	tabs: TabDescriptor[];
+export type SecretGuardTarget = { sessionId: string; targetId: string; url: string };
+
+type BlockReason = string | null | undefined | false;
+
+/**
+ * Host adapter for secrets the host filled into pages. The engine decides which
+ * actions need which check and throws the secret error codes.
+ */
+export type SecretGuard = {
+	hasFilledSecret(target: SecretGuardTarget): MaybePromise<boolean>;
+	selectorProbeBlocked(target: SecretGuardTarget, selector: string): MaybePromise<BlockReason>;
+	screenshotBlocked(target: SecretGuardTarget): MaybePromise<BlockReason>;
+	keyPressBlocked(target: SecretGuardTarget): MaybePromise<BlockReason>;
+	scrubResult?(
+		result: ReplRunResult,
+		context: { sessionId: string; targetId?: string; url?: string },
+	): MaybePromise<ReplRunResult>;
 };
 
-export type WorkerBridgeStats = {
-	runCount: number;
-	resetCount: number;
-	memoryUsedBytes?: number;
-	[key: string]: unknown;
-};
-
-export type WriteOutputFileResult = {
-	path: string;
-	warning?: string;
-};
-
-export type WriteOutputFileFn = (
-	rawPath: string,
-	bytes: Uint8Array,
-	source: string,
-) => Promise<WriteOutputFileResult | string | void> | WriteOutputFileResult | string | void;
-
-export type DeadlineController = {
-	pauseDeadline(): () => void;
-	resumeDeadline(): void;
-};
+export type PageEventName = "close" | "crash" | "popup";
 
 export type BrowserReplSessionOptions = {
 	sessionId: string;
 	runtime: PanelBrowserRuntime;
 	frameManager?: PanelFrameManager;
 	targetProvider: AgentBrowserTargetProvider;
-	approvalCheck?: ApprovalCheckFn;
-	documentGuard?: DocumentGuardFn;
-	writeOutputFile?: WriteOutputFileFn;
-	onEventSubscriptionChange?: (targetId: string, event: PageEventName, count: number) => void;
-	fetchImpl?: FetchFn;
+	approvalCheck?: (request: ApprovalRequest) => MaybePromise<ApprovalDecision>;
+	secretGuard?: SecretGuard;
+	imageResizer?: ReplImageResizer;
 	onViewportOverrideChange?: (
 		targetId: string,
-		size: ViewportSize | null,
-	) => void | Promise<void>;
-	onAfterNavigate?: (targetId: string) => void | Promise<void>;
-	workerUrl?: string | URL;
-	memoryLimitBytes?: number;
-	maxStackSizeBytes?: number;
+		size: { width: number; height: number } | null,
+	) => MaybePromise<void>;
+	onAfterNavigate?: (targetId: string) => MaybePromise<void>;
 	defaultTimeoutMs?: number;
 	maxTimeoutMs?: number;
-	maxOutputBytes?: number;
-	maxImages?: number;
-	maxImageBytes?: number;
-	maxTotalImageBytes?: number;
-	interruptGraceMs?: number;
 };
 
-export interface ReplSandbox extends DeadlineController {
+export interface ReplSandbox {
 	readonly sessionId: string;
 	readonly disposed: boolean;
 	emitPageEvent(targetId: string, event: PageEventName, payload?: unknown): void;
-	hasEventListeners(targetId: string, event: PageEventName): boolean;
 	run(code: string, options?: ReplRunOptions): Promise<ReplRunResult>;
-	reset(): Promise<void>;
-	getStats(): Promise<WorkerBridgeStats>;
+	reset(options?: { signal?: AbortSignal }): Promise<void>;
 	dispose(): Promise<void>;
+}
+
+/** FIFO task queue the engine exports; a task canceled while queued rejects with `BROWSER_COMMAND_CANCELED`. */
+export interface SerialTaskQueueContract {
+	run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T>;
 }

@@ -35,7 +35,7 @@ env:
   # variable set to "on" gives it to stable builds too, "off" to none. Any other
   # value stops the build (frontend/src/shared/teams-flag.ts).
   VITE_AO_TEAMS: ${{ vars.VITE_AO_TEAMS }}
-  AO_BROWSER_ENGINE_VERSION: "0.2.4"
+  AO_BROWSER_ENGINE_VERSION: "0.3.0"
 
 jobs:
   build:

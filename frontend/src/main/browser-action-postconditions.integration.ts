@@ -177,6 +177,19 @@ async function run(): Promise<void> {
 				<div id="status">ready</div>`);
 			return;
 		}
+		if (request.url === "/repl-canvas") {
+			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+			response.end(`<!doctype html><title>REPL canvas fixture</title>
+				<style>html,body{margin:0}canvas{display:block}</style>
+				<canvas id="c" width="400" height="300"></canvas>
+				<script>
+					window.canvasClicks = 0;
+					const c = document.getElementById("c");
+					c.getContext("2d").fillRect(0, 0, 400, 300);
+					c.addEventListener("click", () => { window.canvasClicks++; });
+				</script>`);
+			return;
+		}
 		if (request.url === "/drag-regions") {
 			response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
 			response.end(dragFixture);
@@ -833,7 +846,7 @@ async function run(): Promise<void> {
 			process.stdout.write(`browser native tab numbering gap, exact close and ${restart ? "daemon restart" : "queued renderer selection"} integration passed\n`);
 		}
 
-		// Real @orchestratorinc/browser-engine@0.2.4 REPL E2E: dialog guard (#al/#cf),
+		// Real @orchestratorinc/browser-engine@0.3.0 REPL E2E: dialog guard (#al/#cf),
 		// page.on("dialog"), background-tab cross-origin goto+click, and tab-zoom.ts.
 		if (isBrowserEngineAvailable()) {
 			const replRuntime = new PanelBrowserRuntime();
@@ -914,7 +927,7 @@ async function run(): Promise<void> {
 				assert.match(dialogGuardOut.alErr, /BROWSER_DIALOG_OPEN|dialog/i);
 				assert.match(dialogGuardOut.cfErr, /BROWSER_DIALOG_OPEN|dialog/i);
 				assert.equal(dialogGuardOut.confirmedAfterDismiss, false);
-				process.stdout.write("REPL 0.2.4 dialog guard (#al/#cf) + handleDialog recovery passed\n");
+				process.stdout.write("REPL 0.3.0 dialog guard (#al/#cf) + handleDialog recovery passed\n");
 
 				// 2. page.on("dialog") auto-handling with zero host workarounds.
 				const onDialogRes = (await replHost.execute(replSessionId, "run", {
@@ -941,7 +954,7 @@ async function run(): Promise<void> {
 				};
 				assert.deepEqual(onDialogOut.seen, ["alert:hi", "confirm:sure?"]);
 				assert.deepEqual(onDialogOut.state, { alertDone: true, confirmed: true });
-				process.stdout.write("REPL 0.2.4 page.on('dialog') auto-handling passed\n");
+				process.stdout.write("REPL 0.3.0 page.on('dialog') auto-handling passed\n");
 
 				// 3. Background tab cross-origin goto + click while user tab t1 stays in front.
 				const bgRes = (await replHost.execute(replSessionId, "run", {
@@ -958,7 +971,7 @@ async function run(): Promise<void> {
 				const bgOut = JSON.parse(bgRes.output.trim()) as { text: string };
 				assert.equal(bgOut.text, "Third changed");
 				assert.equal(userContents.getURL(), userUrl, "user tab t1 must stay untouched");
-				process.stdout.write("REPL 0.2.4 background tab cross-origin goto + click passed\n");
+				process.stdout.write("REPL 0.3.0 background tab cross-origin goto + click passed\n");
 
 				// 4. Agent-tab desktop-fit zoom (tab-zoom.ts):
 				//    - Borrowed user tab t1 stays 1.0x in 640px narrow panel.
@@ -1043,13 +1056,152 @@ async function run(): Promise<void> {
 					Math.abs(agentContents.getZoomFactor() - 1.25) < 0.02,
 					`user-override zoom must survive resize, got ${agentContents.getZoomFactor()}`,
 				);
-				process.stdout.write("REPL 0.2.4 agent-tab desktop-fit zoom integration passed\n");
+				process.stdout.write("REPL 0.3.0 agent-tab desktop-fit zoom integration passed\n");
+
+				// 5. display() downscaling through the host nativeImage resizer, and
+				//    engine-confined artifact writes via the per-run artifactDir.
+				const canvasUrl = `http://127.0.0.1:${address.port}/repl-canvas`;
+				const artifactDir = path.join(userDataPath, "repl-artifacts");
+				const displayRes = (await replHost.execute(replSessionId, "run", {
+					timeoutMs: 20_000,
+					_artifactDir: artifactDir,
+					code: `
+						const p = await openTab(${JSON.stringify(canvasUrl)});
+						display(await p.screenshot({ path: "shots/canvas.png" }));
+						let escapeErr = "";
+						try {
+							await p.screenshot({ path: "../escape.png" });
+						} catch (e) {
+							escapeErr = String(e?.code || e?.message || e);
+						}
+						const viewport = await p.evaluate(() => [window.innerWidth, window.innerHeight]);
+						console.log("RESULT:" + JSON.stringify({ escapeErr, viewport }));
+					`,
+				})) as {
+					ok: boolean;
+					output: string;
+					images?: Array<{ width?: number; height?: number; data: string }>;
+				};
+				assert.equal(displayRes.ok, true, `display run failed: ${JSON.stringify({ ...displayRes, images: undefined })}`);
+				const displayLine = displayRes.output.split("\n").find((l) => l.startsWith("RESULT:"));
+				assert.ok(displayLine, `missing RESULT line: ${displayRes.output}`);
+				const displayOut = JSON.parse(displayLine.slice("RESULT:".length)) as {
+					escapeErr: string;
+					viewport: [number, number];
+				};
+				assert.match(displayOut.escapeErr, /INVALID_ARGUMENT|escapes/);
+				const savedShot = await readFile(path.join(artifactDir, "shots", "canvas.png"));
+				assert.ok(savedShot.byteLength > 0, "screenshot path must be written inside the artifact dir");
+				assert.equal(displayRes.images?.length, 1, "display() must return one image");
+				const [vw, vh] = displayOut.viewport;
+				const scale = Math.min(1, 1600 / Math.max(vw, vh));
+				const image = displayRes.images![0]!;
+				assert.ok(
+					Math.abs((image.width ?? 0) - Math.round(vw * scale)) <= 1 &&
+						Math.abs((image.height ?? 0) - Math.round(vh * scale)) <= 1,
+					`display() image must be normalized to CSS viewport ${vw}x${vh}, got ${image.width}x${image.height}`,
+				);
+				process.stdout.write("REPL 0.3.0 display() scaling + artifactDir confinement passed\n");
 
 				await replHost.execute(replSessionId, "__destroy-session");
 			} finally {
 				replHost.destroyAll();
 				await replHost.dispose();
 				await replRuntime.dispose();
+			}
+
+			// 6/7. Canvas (unidentified) mouse.click approval gating, and per-run
+			//      approval routing when two runs queue on one session.
+			const approvalRuntime = new PanelBrowserRuntime();
+			const approvalHost = createBrowserViewHost({ ...hostOptions, agentBrowserRuntime: approvalRuntime });
+			try {
+				const ensure = ipcHandlers.get("browser:ensure");
+				const setBounds = ipcEvents.get("browser:setBounds");
+				assert.ok(ensure && setBounds);
+				const approvalSessionId = "repl-e2e-approval";
+				const { viewId } = (await ensure({ sender: shellWebContents }, approvalSessionId)) as { viewId: string };
+				setBounds({ sender: shellWebContents }, {
+					viewId,
+					revision: 1,
+					rect: { x: 0, y: 0, width: 640, height: 480 },
+					visible: true,
+				});
+				const canvasUrl = `http://127.0.0.1:${address.port}/repl-canvas`;
+				type Seen = { action: string; identified?: boolean; hasRect?: boolean; image?: string };
+				const requester = (seen: Seen[], decide: (request: Seen) => { approved: boolean; needImage?: boolean }) => ({
+					requestApproval: async (request: Seen) => {
+						seen.push({ action: request.action, identified: request.identified, hasRect: request.hasRect, image: request.image });
+						return decide(request);
+					},
+				});
+				const run = (code: string, context: ReturnType<typeof requester>) =>
+					approvalHost.execute(approvalSessionId, "run", { timeoutMs: 20_000, code }, undefined, context as never) as Promise<{
+						ok: boolean;
+						output: string;
+						error?: { code?: string; message?: string };
+					}>;
+
+				const allowed: Seen[] = [];
+				const clickRes = await run(
+					`globalThis.__canvas = await openTab(${JSON.stringify(canvasUrl)});
+					await globalThis.__canvas.mouse.click(40, 40);
+					console.log(await globalThis.__canvas.evaluate(() => window.canvasClicks));`,
+					requester(allowed, (r) =>
+						r.action === "mouse.click" && !r.image ? { approved: false, needImage: true } : { approved: true },
+					),
+				);
+				assert.equal(clickRes.ok, true, `approved canvas click failed: ${JSON.stringify(clickRes)}`);
+				assert.equal(clickRes.output.trim(), "1");
+				const clicks = allowed.filter((r) => r.action === "mouse.click");
+				assert.equal(clicks.length, 2, `expected crop round-trip, got ${JSON.stringify(allowed)}`);
+				assert.notEqual(clicks[0]!.identified, true, "a bare canvas point must not count as an identified target");
+				assert.ok(clicks[1]!.image && clicks[1]!.hasRect, "second approval must carry the point crop");
+
+				const denied: Seen[] = [];
+				const deniedRes = await run(
+					`await globalThis.__canvas.mouse.click(40, 40);`,
+					requester(denied, (r) => ({ approved: r.action !== "mouse.click" })),
+				);
+				assert.equal(deniedRes.ok, false, "denied canvas click must fail the run");
+				const afterDeny = await run(
+					`console.log(await globalThis.__canvas.evaluate(() => window.canvasClicks));`,
+					requester([], () => ({ approved: true })),
+				);
+				assert.equal(afterDeny.output.trim(), "1", "denied click must not reach the page");
+				process.stdout.write("REPL 0.3.0 canvas mouse.click approval gating passed\n");
+
+				const first: Seen[] = [];
+				const second: Seen[] = [];
+				let releaseFirst!: () => void;
+				const firstGate = new Promise<void>((resolve) => {
+					releaseFirst = resolve;
+				});
+				const firstRun = run(`await globalThis.__canvas.mouse.click(40, 40); console.log("first");`, {
+					requestApproval: async (request: Seen) => {
+						first.push({ action: request.action });
+						await firstGate;
+						return { approved: true };
+					},
+				});
+				while (first.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+				const secondRun = run(
+					`await globalThis.__canvas.mouse.click(40, 40); console.log("second");`,
+					requester(second, () => ({ approved: true })),
+				);
+				await new Promise((resolve) => setTimeout(resolve, 200));
+				assert.equal(second.length, 0, "queued run must not reach approvals while the first run is active");
+				releaseFirst();
+				const [firstRes, secondRes] = await Promise.all([firstRun, secondRun]);
+				assert.equal(firstRes.output.trim(), "first");
+				assert.equal(secondRes.output.trim(), "second");
+				assert.ok(first.every((r) => r.action === "mouse.click") && second.some((r) => r.action === "mouse.click"));
+				process.stdout.write("REPL 0.3.0 queued runs keep their own approval context passed\n");
+
+				await approvalHost.execute(approvalSessionId, "__destroy-session");
+			} finally {
+				approvalHost.destroyAll();
+				await approvalHost.dispose();
+				await approvalRuntime.dispose();
 			}
 		}
 
