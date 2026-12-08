@@ -664,6 +664,10 @@ describe("stepSections", () => {
 	it("does not split a run on a message with nothing in it", () => {
 		expect(shape(stepSections([step("c1", "tool-a"), said("m1", "  "), step("c2", "tool-a")]))).toEqual([["c1", "c2"]]);
 	});
+
+	it("keeps the indentation that makes a line a code block", () => {
+		expect(shape(stepSections([said("m1", "    print(42)")]))).toEqual(["    print(42)"]);
+	});
 });
 
 describe("latestSubagentLine", () => {
