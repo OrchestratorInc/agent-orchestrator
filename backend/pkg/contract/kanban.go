@@ -704,7 +704,7 @@ func validatingDisplayStatus(session KanbanSessionFacts, pr KanbanPRFacts, now t
 	case pr.Mergeability == MergeConflicting:
 		return DisplayMergeConflicts
 	// A person's approval overrides AO's own request, as it does for the lane.
-	case pr.ExternalReview.ChangesRequested || pr.ReviewRun.ChangesRequested && !externallyApproved(pr):
+	case reviewerRequestedChanges(pr) || pr.ReviewRun.ChangesRequested && !externallyApproved(pr):
 		return DisplayChangesRequested
 	// A person's approval overrides AO's own review, as it does for the lane,
 	// so what is left (CI, threads) speaks instead.
