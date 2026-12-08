@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useCloudCp } from "../../../hooks/useCloudCp";
 import { CLOUD_VERSIONED_HARNESSES, cloudHarnessVersion, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
 import { versionLabel } from "../../../hooks/useHarnessUpdates";
+import { useCloudAgents } from "../../../hooks/useCloudAgents";
 import { useCloudOffering } from "../../../hooks/useCloudOffering";
 import { CLOUD_ENDPOINT_PROTOCOLS, CUSTOM_MODEL_ENDPOINTS_FEATURE, CUSTOM_MODEL_SESSIONS_FEATURE, endpointReadyHarnesses, useCloudCustomModels } from "../../../hooks/useCloudCustomModels";
 import { useCloudOrg } from "../../../hooks/useCloudOrg";
@@ -50,6 +51,8 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 }) {
 	const { t } = useTranslation();
 	const versions = useCloudHarnessVersions();
+	// The harnesses Cloud offers, listed by the control plane.
+	const cloudAgents = useCloudAgents(orgId);
 	// Each harness can hold several accounts: its Account tab lists them instead of one login.
 	// A custom base URL, as on the local side, for the harnesses that take one, when
 	// the organization's offering lists custom-model-endpoints; never probed otherwise.
@@ -69,12 +72,13 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const [selectedAgentId, setSelectedAgentId] = useState<CloudHarness | null>(null);
 	const [detailTab, setDetailTab] = useState<CloudDetailTab>("account");
 	const focusHandledRef = useRef(false);
+	const offered = (agentId: CloudHarness) => cloudAgents.includes(agentId) && cloudAgentOffered(agentId, chatHarnesses);
 	// An agent Cloud stopped offering stays listed while it has a saved login, so the login can still be removed.
-	const listed = CLOUD_AGENT_PROVIDERS.filter((agentId) =>
-		cloudAgentOffered(agentId, chatHarnesses) || connections?.some((connection) => connection.provider === agentId));
-	const withdrawn = (agentId: CloudHarness) => source !== undefined && !cloudAgentOffered(agentId, chatHarnesses);
+	const listed = [...cloudAgents, ...CLOUD_AGENT_PROVIDERS.filter((agentId) => !cloudAgents.includes(agentId))].filter((agentId) =>
+		offered(agentId) || connections?.some((connection) => connection.provider === agentId));
+	const withdrawn = (agentId: CloudHarness) => source !== undefined && !offered(agentId);
 	// Until Cloud says whether it offers the agent, and which account API it takes, its login stays as it is.
-	const unresolved = (agentId: CloudHarness) => source === undefined && !cloudAgentOffered(agentId, undefined);
+	const unresolved = (agentId: CloudHarness) => source === undefined && !offered(agentId);
 	const targetAgentId = listed.find((agentId) => agentId === focusAgentId);
 	// A browser login waiting in a harness's accounts list, which keeps its own login state.
 	const [pendingLoginAgent, setPendingLoginAgent] = useState<CloudHarness | null>(null);
