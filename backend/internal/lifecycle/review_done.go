@@ -387,10 +387,11 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 		attempts, seen, relay := m.react.attempts[n.key], m.react.seen[n.key], m.react.relays[relayKey(n.key, n.sig)]
 		m.react.mu.Unlock()
 		if attempts > 0 && seen != n.sig {
-			if relay == "" {
+			reserved := relay != ""
+			if !reserved {
 				relay = reviewFeedbackClientID(n.key, n.sig, attempts-1)
 			}
-			delivered, queued, _, err := chatRelayState(ctx, chat, id, relay)
+			delivered, queued, found, err := chatRelayState(ctx, chat, id, relay)
 			if err != nil {
 				return err
 			}
@@ -403,6 +404,22 @@ func (m *Manager) sendChatReviewFeedback(ctx context.Context, chat reviewNoticeC
 				m.react.mu.Unlock()
 				settled = true
 				continue
+			}
+			if reserved && !found {
+				// A relay is recorded before its send. Chat holding no turn for it
+				// means the daemon stopped before the send reached Chat: refund
+				// that attempt, so a last retry reserved this way still goes out
+				// instead of meeting the cap.
+				m.react.mu.Lock()
+				attempts--
+				if attempts == 0 {
+					delete(m.react.attempts, n.key)
+				} else {
+					m.react.attempts[n.key] = attempts
+				}
+				delete(m.react.relays, relayKey(n.key, n.sig))
+				m.react.mu.Unlock()
+				settled = true
 			}
 		}
 		if seen == n.sig || (n.maxAttempts > 0 && attempts >= n.maxAttempts) {

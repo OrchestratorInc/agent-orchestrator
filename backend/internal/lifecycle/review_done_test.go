@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -587,6 +588,52 @@ func TestChatReviewFeedbackFailedBeforeChatSpendsNoAttempt(t *testing.T) {
 		t.Fatalf("relays = %v, want the feedback sent once Chat takes it", relay.ids)
 	}
 	assertContains(t, relay.msgs[0], "nil check", "missing test")
+}
+
+// The daemon records a relay before sending it. If it stops in between, the
+// last retry is recorded with no Chat turn behind it; after a restart that
+// retry still goes out, exactly once, instead of meeting the attempt cap.
+func TestChatReviewFeedbackUnsentLastRetryGoesOutAfterRestart(t *testing.T) {
+	m, st, relay, _ := newChatNoticeManager(t, domain.TurnStateFailed)
+	st.runs = nil
+	st.comments[donePR] = changesRequestedComments()[:1]
+	observation := ports.PRObservation{Fetched: true, URL: donePR}
+	// Two relays that Chat queued and then failed before they started.
+	for range reviewMaxNudge - 1 {
+		if err := m.ApplyPRObservation(ctx, "w-1", observation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(relay.ids) != reviewMaxNudge-1 {
+		t.Fatalf("relays = %v, want %d failed ones", relay.ids, reviewMaxNudge-1)
+	}
+
+	// The daemon reserves the last attempt and stops before the send.
+	var p reactionPayload
+	if err := json.Unmarshal([]byte(st.signatures[donePR]), &p); err != nil {
+		t.Fatal(err)
+	}
+	key := "comment:" + donePR + ":c1"
+	sig := reviewCommentsSignature([]ports.PRCommentObservation{{ID: "c1", ThreadID: "T1"}})
+	p.Attempts[key] = reviewMaxNudge
+	p.Relays[relayKey(key, sig)] = "review-feedback:never-sent"
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.signatures[donePR] = string(raw)
+
+	relay.state = domain.TurnStateRunning
+	restarted := New(st, relay)
+	for range 2 {
+		if err := restarted.ApplyPRObservation(ctx, "w-1", observation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(relay.ids) != reviewMaxNudge {
+		t.Fatalf("relays = %v, want the last retry sent exactly once", relay.ids)
+	}
+	assertContains(t, relay.msgs[len(relay.msgs)-1], "nil check")
 }
 
 func TestChatReviewFeedbackIsOneRelay(t *testing.T) {
