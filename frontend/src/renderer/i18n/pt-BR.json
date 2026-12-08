@@ -6397,7 +6397,6 @@
 	"cloudWorkspace.repositoryAlreadyAdded": "{{name}} já está neste workspace.",
 	"cloudWorkspace.problemLimit": "Um workspace pode ter no máximo {{count}} repositórios e pastas.",
 	"cloudWorkspace.invalidRepositoryName": "{{name}} não é um nome de repositório válido: use letras, dígitos, \".\", \"-\" e \"_\", até 100 caracteres.",
-	"cloudWorkspace.mixedOwners": "Todos os repositórios de um workspace precisam pertencer a uma conta do GitHub, conectada pela mesma instalação. Estes pertencem a {{owners}}.",
 	"cloudWorkspace.adminRequired": "Somente proprietários e administradores da organização podem criar um workspace com mais de um repositório. Peça a um deles ou mantenha um único repositório.",
 	"cloudWorkspace.forbidden": "{{message}} Um workspace com mais de um repositório precisa de um proprietário ou administrador da organização.",
 	"cloudWorkspace.owner": "Criar novos repositórios em",

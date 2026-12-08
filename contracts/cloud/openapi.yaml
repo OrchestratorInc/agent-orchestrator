@@ -10929,8 +10929,9 @@ components:
         (repositoryUrl). Every session clones each into its own folder beside
         the main checkout, named after the repository, and checks it out on
         the session branch, on every sandbox provider. Each must be a
-        github.com repository granted to the organization's GitHub App through
-        the same installation as the main one; none may repeat the main
+        github.com repository granted to the organization's GitHub App, through
+        any of its installations (it need not be the main one's, and may belong
+        to another GitHub account or organization); none may repeat the main
         repository or share a folder name with another. Replaces the legacy
         coder.extraRepos, which is still read when repos is absent. A
         repository whose name starts with a dot is refused. Only organization

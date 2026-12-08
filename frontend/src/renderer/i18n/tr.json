@@ -6095,7 +6095,6 @@
 	"cloudWorkspace.repositoryAlreadyAdded": "{{name}} zaten bu çalışma alanında.",
 	"cloudWorkspace.problemLimit": "Bir çalışma alanı en fazla {{count}} depo ve klasör içerebilir.",
 	"cloudWorkspace.invalidRepositoryName": "{{name}} geçerli bir depo adı değil: en fazla 100 karakter olacak şekilde harf, rakam, \".\", \"-\" ve \"_\" kullanın.",
-	"cloudWorkspace.mixedOwners": "Bir çalışma alanının tüm depoları aynı kurulum üzerinden bağlanan tek bir GitHub hesabına ait olmalıdır. Bunlar {{owners}} hesaplarına ait.",
 	"cloudWorkspace.adminRequired": "Birden fazla depo içeren çalışma alanını yalnızca kuruluş sahipleri ve yöneticileri oluşturabilir. Onlardan oluşturmasını isteyin veya tek bir depo kullanın.",
 	"cloudWorkspace.forbidden": "{{message}} Birden fazla depo içeren çalışma alanı için kuruluş sahibi veya yöneticisi olmak gerekir.",
 	"cloudWorkspace.owner": "Yeni depoların oluşturulacağı hesap",

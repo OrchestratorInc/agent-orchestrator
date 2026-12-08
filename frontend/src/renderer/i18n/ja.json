@@ -6207,7 +6207,6 @@
 	"cloudWorkspace.repositoryAlreadyAdded": "{{name}} はすでにこのワークスペースにあります。",
 	"cloudWorkspace.problemLimit": "ワークスペースに含められるリポジトリとフォルダーは最大 {{count}} 件です。",
 	"cloudWorkspace.invalidRepositoryName": "{{name}} は有効なリポジトリ名ではありません。英字、数字、「.」「-」「_」を 100 文字以内で使用してください。",
-	"cloudWorkspace.mixedOwners": "ワークスペースのリポジトリはすべて、同じインストールで接続された 1 つの GitHub アカウントに属している必要があります。これらは {{owners}} に属しています。",
 	"cloudWorkspace.adminRequired": "複数のリポジトリを含むワークスペースを作成できるのは、組織のオーナーと管理者だけです。作成を依頼するか、リポジトリを 1 つにしてください。",
 	"cloudWorkspace.forbidden": "{{message}} 複数のリポジトリを含むワークスペースには、組織のオーナーまたは管理者が必要です。",
 	"cloudWorkspace.owner": "新しいリポジトリの作成先",
