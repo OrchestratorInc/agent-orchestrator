@@ -53,7 +53,7 @@ const RULES: Rule[] = [
 	},
 	{
 		name: "icon size literal",
-		pattern: /\[&[_>]svg\]:size-\d[\d.]*/g,
+		pattern: /\[&[_>]svg\]:size-(?:\d[\d.]*|\[[\d.]+(?:px|rem)\])/g,
 		fix: "Use size-icon-xs (12), size-icon-sm (14), size-icon-md (16) or size-icon-lg (18).",
 	},
 ];
@@ -167,6 +167,7 @@ describe("design system guard", () => {
 		expect(flagged(`rounded-${"[7px]"}`)).toEqual(["radius literal"]);
 		expect(flagged(`rounded-t-${"[0.5rem]"}`)).toEqual(["radius literal"]);
 		expect(flagged(`[&_svg]:size-${"4"}`)).toEqual(["icon size literal"]);
+		expect(flagged(`[&>svg]:size-${"[13px]"}`)).toEqual(["icon size literal"]);
 	});
 
 	it("leaves the allowed forms alone", () => {
