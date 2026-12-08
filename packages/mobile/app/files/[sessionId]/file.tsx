@@ -19,7 +19,7 @@ import { useGlassBarInset } from "../../../lib/useHeaderOverlap";
 import { Spinner } from "../../../lib/Spinner";
 import { HostScope, useApp } from "../../../lib/store";
 import type { Theme } from "../../../lib/theme";
-import { useThemedStyles } from "../../../lib/ThemeProvider";
+import { useTheme, useThemedStyles } from "../../../lib/ThemeProvider";
 import { ToastHost } from "../../../lib/Toast";
 import { font, fontScaleCap, radius, space, type } from "../../../lib/tokens";
 import { Button, EmptyState } from "../../../lib/ui";
@@ -106,6 +106,7 @@ function SessionFileContent() {
 	// The paired machine's daemon, or Orchestrator Cloud for a cloud session.
 	const { backend, cloud, signedOut, unreachable } = useFilesBackend();
 	const hostMatches = hostRouteMatches(params.hostId, currentHostId);
+	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const { width, height } = useWindowDimensions();
 	// The list's own height, under the header and the notes above it.
@@ -478,14 +479,16 @@ function SessionFileContent() {
 	) : null;
 
 	// Android's previous/next: Material's floating toolbar over the bottom of the
-	// page, out of the way while a selection's composer has the bottom edge.
+	// page, out of the way while a selection's composer has the bottom edge. The
+	// toolbar's own tint covers a disabled button's dimming, so the arrow that
+	// can't step (at the first or last file) takes the dimmed ink itself.
 	const stepper = !STEP_IN_HEADER && canStep && !selection ? (
 		<Stack.Toolbar placement="bottom">
-			<Stack.Toolbar.Button icon={fileIcon("previous")} accessibilityLabel="Previous changed file" disabled={atFirst} onPress={() => go(-1)} />
+			<Stack.Toolbar.Button icon={fileIcon("previous")} accessibilityLabel="Previous changed file" disabled={atFirst} tintColor={atFirst ? t.textTertiary : undefined} onPress={() => go(-1)} />
 			<Stack.Toolbar.View>
 				<Text accessibilityLabel={`File ${stepLabel}`} maxFontSizeMultiplier={fontScaleCap.chrome} style={styles.stepCount}>{stepLabel}</Text>
 			</Stack.Toolbar.View>
-			<Stack.Toolbar.Button icon={fileIcon("next")} accessibilityLabel="Next changed file" disabled={atLast} onPress={() => go(1)} />
+			<Stack.Toolbar.Button icon={fileIcon("next")} accessibilityLabel="Next changed file" disabled={atLast} tintColor={atLast ? t.textTertiary : undefined} onPress={() => go(1)} />
 		</Stack.Toolbar>
 	) : null;
 	const composing = Boolean(selection && chosen.length && !drag.dragging);
