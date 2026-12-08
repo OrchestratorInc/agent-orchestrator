@@ -77,7 +77,7 @@ export function CloudSigninsDialog({
 			(discovery) => {
 				const found = profileChoices(discovery.sources);
 				setChoices(found);
-				setChoice(found.find((candidate) => candidate.profileId)?.key ?? found[0]?.key ?? "");
+				setChoice(found.find((candidate) => candidate.profileId)?.key ?? "");
 				if (found.length === 0) setError(t("browser.signins.noSource"));
 			},
 			(reason) => setError(bridgeErrorMessage(reason)),
@@ -101,13 +101,15 @@ export function CloudSigninsDialog({
 		try {
 			const discovery = await bridge.browserProfiles.discoverImportSources({ sourceId: picked.sourceId });
 			if (discovery.warnings?.includes("safari-access-denied")) {
+				setChoice("");
 				setError(t("settings.browserImport.safariAccessUnavailable"));
 				return;
 			}
 			const hydrated = profileChoices(discovery.sources.filter((source) => source.id === picked.sourceId && !source.profilesDeferred));
 			setChoices((current) => current.flatMap((candidate) => candidate.key === key ? hydrated : [candidate]));
-			setChoice(hydrated[0]?.key ?? key);
+			setChoice(hydrated[0]?.key ?? "");
 		} catch (reason) {
+			setChoice("");
 			setError(bridgeErrorMessage(reason));
 		} finally {
 			setBusy("");
