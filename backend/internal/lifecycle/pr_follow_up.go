@@ -12,6 +12,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/contract"
 )
 
 // The PR observer reacts to a PR only when its facts change, and sendOnce
@@ -146,6 +147,10 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 		return fmt.Errorf("sweep pr follow-ups: list sessions: %w", err)
 	}
 	var errs []error
+	claims, err := m.reportClaims(ctx, recs)
+	if err != nil {
+		errs = append(errs, err)
+	}
 	plans := map[string]domain.FollowUpPlan{}
 	for _, rec := range recs {
 		if rec.IsTerminated || rec.IsTaskPreparation {
@@ -153,7 +158,7 @@ func (m *Manager) SweepPRFollowUps(ctx context.Context, resume func(context.Cont
 		}
 		listed, err := m.store.ListPRsBySession(ctx, rec.ID)
 		if err == nil {
-			err = m.followUpSession(ctx, rec, listed, plans, resume)
+			err = m.followUpSession(ctx, rec, listed, waitsOnPersonsAnswer(rec, claims[rec.ID]), plans, resume)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("sweep pr follow-ups %s: %w", rec.ID, err))
@@ -174,17 +179,18 @@ func (m *Manager) FollowUpPlan(prURL string) (domain.FollowUpPlan, bool) {
 	return plan, ok
 }
 
-func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed []domain.PullRequest, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
-	// A working agent, and one waiting on its person, is left alone, and so is
-	// a session whose move to AO Cloud is still pending (a person's to finish
-	// or roll back). Its PRs' finished work is still forgotten now, so a count
-	// that ran out does not outlive the work it was for.
-	leftAlone := false
+func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord, listed []domain.PullRequest, heldForPerson bool, plans map[string]domain.FollowUpPlan, resume func(context.Context, domain.SessionID) error) error {
+	// A working agent, and one waiting on its person (asking on screen, or
+	// in a question or stuck report it has not moved past), is left alone,
+	// and so is a session whose move to AO Cloud is still pending (a person's
+	// to finish or roll back). Its PRs' finished work is still forgotten now,
+	// so a count that ran out does not outlive the work it was for.
+	leftAlone := heldForPerson
 	switch rec.Activity.State {
 	case domain.ActivityActive, domain.ActivityWaitingInput, domain.ActivityBlocked:
 		leftAlone = true
 	case domain.ActivityExited:
-		leftAlone = rec.MoveStarted != ""
+		leftAlone = leftAlone || rec.MoveStarted != ""
 	}
 	now := m.clock()
 	var conflicts []conflictToRaise
@@ -314,6 +320,42 @@ func (m *Manager) followUpSession(ctx context.Context, rec domain.SessionRecord,
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// reportClaimsReader is the store capability that reads sessions' report
+// claims.
+type reportClaimsReader interface {
+	ListReportClaims(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportClaims, error)
+}
+
+// reportClaims reads the report claims of the sessions the sweep looks at.
+func (m *Manager) reportClaims(ctx context.Context, recs []domain.SessionRecord) (map[domain.SessionID]domain.ReportClaims, error) {
+	reader, ok := m.store.(reportClaimsReader)
+	if !ok {
+		return nil, nil
+	}
+	ids := make([]domain.SessionID, 0, len(recs))
+	for _, rec := range recs {
+		if !rec.IsTerminated && !rec.IsTaskPreparation {
+			ids = append(ids, rec.ID)
+		}
+	}
+	claims, err := reader.ListReportClaims(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("sweep pr follow-ups: read report claims: %w", err)
+	}
+	return claims, nil
+}
+
+// waitsOnPersonsAnswer reports an agent whose question or stuck report is
+// still open: it is waiting on a person, not leaving its work, as the board
+// reads it (contract.OpenReportHold).
+func waitsOnPersonsAnswer(rec domain.SessionRecord, claims domain.ReportClaims) bool {
+	report := func(r domain.ReportRecord) contract.KanbanReport {
+		return contract.KanbanReport{State: contract.ReportState(r.State), Note: r.Note, At: r.CreatedAt}
+	}
+	_, held := contract.OpenReportHold(report(claims.Latest), report(claims.Hold), rec.Metadata.LatestUserPromptAt)
+	return held
 }
 
 // chatQueueHolds is the store capability that reads a Chat conversation's

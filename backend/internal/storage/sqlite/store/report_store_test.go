@@ -492,8 +492,9 @@ func TestReportStoreClaimsEachTargetSessionsReportsSeparately(t *testing.T) {
 	}
 }
 
-// The board reads each session's newest claim: a later message-only report
-// does not hide it, and a session that never reported is absent.
+// The board reads each session's newest claim and newest question: a later
+// message-only report hides neither, and a session that never reported is
+// absent.
 func TestReportStoreListsEachSessionsLatestClaim(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
@@ -508,6 +509,7 @@ func TestReportStoreListsEachSessionsLatestClaim(t *testing.T) {
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	for i, rec := range []domain.ReportRecord{
+		{State: domain.ReportNeedsInput, Note: "A or B?", CreatedAt: now.Add(-4 * time.Hour)},
 		{State: domain.ReportCheckpoint, Note: "half way", CreatedAt: now.Add(-3 * time.Hour)},
 		{State: domain.ReportDone, Note: "shipped it", CreatedAt: now.Add(-2 * time.Hour), SettlementDeadline: now},
 		{Message: "fyi", CreatedAt: now.Add(-time.Hour)},
@@ -519,12 +521,15 @@ func TestReportStoreListsEachSessionsLatestClaim(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := s.ListLatestClaims(ctx, []domain.SessionID{sess.ID, quiet.ID})
+	got, err := s.ListReportClaims(ctx, []domain.SessionID{sess.ID, quiet.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if claim := got[sess.ID]; claim.State != domain.ReportDone || claim.Note != "shipped it" || !claim.CreatedAt.Equal(now.Add(-2*time.Hour)) {
+	if claim := got[sess.ID].Latest; claim.State != domain.ReportDone || claim.Note != "shipped it" || !claim.CreatedAt.Equal(now.Add(-2*time.Hour)) {
 		t.Fatalf("latest claim = %+v, want the done report", claim)
+	}
+	if hold := got[sess.ID].Hold; hold.State != domain.ReportNeedsInput || hold.Note != "A or B?" {
+		t.Fatalf("hold = %+v, want the question", hold)
 	}
 	if _, ok := got[quiet.ID]; ok || len(got) != 1 {
 		t.Fatalf("claims = %+v, want only the reporting session", got)

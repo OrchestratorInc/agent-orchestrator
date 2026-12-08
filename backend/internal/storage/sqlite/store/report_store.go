@@ -84,12 +84,13 @@ func (s *Store) ListReportedPRURLs(ctx context.Context, id domain.SessionID) ([]
 	return urls, nil
 }
 
-// ListLatestClaims returns, for each listed session that made one, its newest
-// report that makes a claim (done, needs input, stuck, a checkpoint): the
-// state, the note and when. The board reads it to say what a stopped agent
-// left. Sessions with no such report are absent.
-func (s *Store) ListLatestClaims(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportRecord, error) {
-	out := make(map[domain.SessionID]domain.ReportRecord)
+// ListReportClaims returns, for each listed session that made one, its newest
+// report claim (done, needs input, stuck, a checkpoint) and its newest
+// question or stuck report: the state, the note and when. The board and the
+// PR follow-up sweep read them to tell what a stopped agent left a person.
+// Sessions with no claim are absent.
+func (s *Store) ListReportClaims(ctx context.Context, ids []domain.SessionID) (map[domain.SessionID]domain.ReportClaims, error) {
+	out := make(map[domain.SessionID]domain.ReportClaims)
 	if len(ids) == 0 {
 		return out, nil
 	}
@@ -97,13 +98,21 @@ func (s *Store) ListLatestClaims(ctx context.Context, ids []domain.SessionID) (m
 	if err != nil {
 		return nil, errors.Errorf("marshal session ids: %w", err)
 	}
-	rows, err := s.qr.ListLatestClaimsBySessions(ctx, string(encoded))
+	rows, err := s.qr.ListReportClaimsBySessions(ctx, string(encoded))
 	if err != nil {
-		return nil, errors.Errorf("list latest report claims: %w", err)
+		return nil, errors.Errorf("list report claims: %w", err)
 	}
 	for _, r := range rows {
 		id := domain.SessionID(r.SessionID)
-		out[id] = domain.ReportRecord{SessionID: id, State: domain.ReportState(r.State), Note: r.Note, CreatedAt: r.CreatedAt}
+		report := domain.ReportRecord{SessionID: id, State: domain.ReportState(r.State), Note: r.Note, CreatedAt: r.CreatedAt}
+		claims := out[id]
+		if r.IsLatest != 0 {
+			claims.Latest = report
+		}
+		if report.State == domain.ReportNeedsInput || report.State == domain.ReportStuck {
+			claims.Hold = report
+		}
+		out[id] = claims
 	}
 	return out, nil
 }
