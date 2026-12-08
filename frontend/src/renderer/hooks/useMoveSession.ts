@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { components } from "../../api/schema";
 import { useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
@@ -191,7 +192,7 @@ export function useMoveProject() {
 				try {
 					return clientForSessionHost(hostId);
 				} catch {
-					throw new Error(`${label} is not reachable`);
+					throw new AoError("HOST_UNREACHABLE", `${label} is not reachable`);
 				}
 			};
 			let input: MoveInput;
@@ -263,7 +264,7 @@ export function useMoveProject() {
 /** The project's live sessions on its own computer, the orchestrator first. */
 async function liveSessions(workspace: WorkspaceSummary): Promise<WorkspaceSession[]> {
 	const { data, error } = await clientForSessionHost(workspace.hostId).GET("/api/v1/sessions", { params: { query: { project: workspace.id, active: true } } });
-	if (error || !data) throw error ?? new Error(`the sessions of ${workspace.id} are not available`);
+	if (error || !data) throw error ?? new AoError("SESSIONS_UNAVAILABLE", `the sessions of ${workspace.id} are not available`);
 	return data.sessions
 		.map((session) => ({ ...toWorkspaceSession(session, workspace), hostId: workspace.hostId }))
 		.filter(sessionIsActive)
@@ -276,7 +277,7 @@ type Intake = NonNullable<NonNullable<Project["config"]>["trackerIntake"]>;
 async function readProject(at: ProjectRef) {
 	const client = clientForSessionHost(at.hostId === LOCAL_HOST ? undefined : at.hostId);
 	const { data, error } = await client.GET("/api/v1/projects/{id}", { params: { path: { id: at.projectId } } });
-	if (error || data?.status !== "ok") throw error ?? new Error(`project ${at.projectId} is not available`);
+	if (error || data?.status !== "ok") throw error ?? new AoError("PROJECT_UNAVAILABLE", `project ${at.projectId} is not available`);
 	return { client, project: data.project as Project };
 }
 
