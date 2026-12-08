@@ -159,16 +159,18 @@ export function createWorkspaceFileLookup(paths: readonly string[]): (reference:
 
 /** A link-shaped local path can still target a new file absent from a stale catalog. */
 export function explicitWorkspaceFilePath(reference: string): string | undefined {
-	if (!reference.trim() || reference.trim().startsWith("#") || hasNonFileScheme(reference)) return undefined;
-	const normalized = normalizeWorkspaceFileReference(reference);
+	const trimmed = reference.trim();
+	if (!trimmed || trimmed.startsWith("#") || hasNonFileScheme(trimmed)) return undefined;
+	const normalized = normalizeWorkspaceFileReference(trimmed);
 	if (!normalized) return undefined;
 	if (
+		trimmed.startsWith("./") ||
 		/^\//.test(normalized) ||
 		/^\.\.\//.test(normalized) ||
 		/^~\//.test(normalized) ||
 		/^[A-Za-z]:\//.test(normalized) ||
 		normalized.includes("/") ||
-		isBareFileLineReference(reference.trim())
+		isBareFileLineReference(trimmed)
 	) {
 		return normalized;
 	}

@@ -419,7 +419,7 @@ describe("ChatMarkdown", () => {
 		const onFileOpen = vi.fn();
 		const onLinkOpen = vi.fn();
 		renderWithLinkHandler(
-			"See [the new file](src/generated/new-file.ts#L8) and [NEW.md:5](NEW.md:5).",
+			"See [the new file](src/generated/new-file.ts#L8), [NEW.md:5](NEW.md:5), and [notes](./notes.foo:5).",
 			onLinkOpen,
 			[],
 			onFileOpen,
@@ -427,9 +427,11 @@ describe("ChatMarkdown", () => {
 
 		await userEvent.click(screen.getByRole("link", { name: "the new file" }));
 		await userEvent.click(screen.getByRole("link", { name: "NEW.md:5" }));
+		await userEvent.click(screen.getByRole("link", { name: "notes" }));
 
 		expect(onFileOpen).toHaveBeenNthCalledWith(1, "src/generated/new-file.ts", 8);
 		expect(onFileOpen).toHaveBeenNthCalledWith(2, "NEW.md", 5);
+		expect(onFileOpen).toHaveBeenNthCalledWith(3, "notes.foo", 5);
 		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 
