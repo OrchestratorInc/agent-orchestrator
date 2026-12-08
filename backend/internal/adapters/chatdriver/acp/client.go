@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1409,6 +1411,11 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 		output = tool.terminalOutput
 	}
 	activityKind := activityKindFromTool(tool.kind)
+	// Read before the output is cut to its end, which can drop the header.
+	agyExit, hasAgyExit := 0, false
+	if c.harness == domain.HarnessAgy && activityKind == domain.ActivityKindCommand {
+		agyExit, hasAgyExit = agyExitCode(output)
+	}
 	// The detail is rewritten on every tool update and carried by every snapshot,
 	// so a page an agent hands html_render and the screenshot html_preview hands
 	// back are not stored whole, and neither is output or a diff that a provider
@@ -1511,6 +1518,11 @@ func (c *conversation) toolEvent(turnID string, tool *toolState, completed bool)
 					detailMap["exitCode"] = exit
 				}
 			}
+		}
+		// Antigravity marks a command completed whatever it exited with and
+		// names the exit code only in its result text.
+		if _, exists := detailMap["exitCode"]; !exists && hasAgyExit {
+			detailMap["exitCode"] = agyExit
 		}
 		if rawCommand := rawCommandFromInput(tool.rawInput); rawCommand != "" {
 			// The neutral command-detail contract (`detail.command`) is what the
@@ -1738,12 +1750,31 @@ func rawCommandFromInput(raw any) string {
 	if !ok {
 		return ""
 	}
-	for _, key := range []string{"command", "cmd"} {
+	// Antigravity's run_command names its command line CommandLine.
+	for _, key := range []string{"command", "cmd", "CommandLine"} {
 		if text, ok := value[key].(string); ok && strings.TrimSpace(text) != "" {
 			return text
 		}
 	}
 	return ""
+}
+
+var agyExitLine = regexp.MustCompile(`(?m)^Command exited with code (-?\d+)\.\s*$`)
+
+// agyExitCode reads the exit code from the header Antigravity's run_command
+// puts ahead of "Command output:" in its result text. The command's own output
+// follows that marker and is not searched, so it cannot stand in for the header.
+func agyExitCode(output string) (int, bool) {
+	header := ""
+	if !strings.HasPrefix(output, "Command output:") {
+		header, _, _ = strings.Cut(output, "\nCommand output:")
+	}
+	match := agyExitLine.FindStringSubmatch(header)
+	if match == nil {
+		return 0, false
+	}
+	code, err := strconv.Atoi(match[1])
+	return code, err == nil
 }
 
 func parentToolUseID(meta map[string]any) string {

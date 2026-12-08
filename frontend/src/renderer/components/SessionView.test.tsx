@@ -6317,14 +6317,56 @@ describe("SessionView", () => {
 		});
 	}
 
-	it("does not open a same-named workspace file for a path the daemon places outside the session", async () => {
+	it("opens an outside-workspace viewable file in a local center tab instead of a same-named workspace file", async () => {
+		const inspect = vi.spyOn(window.ao!.localFile, "inspect").mockResolvedValue({
+			kind: "media",
+			path: "/Users/me/worktrees/s/src/App.tsx",
+			mediaKind: "image",
+			mediaUrl: "ao-local-file://media/token1234567890123456/shot.png",
+			size: 1024,
+			mtimeMs: 12345,
+		});
+		mockAbsolutePathLookup({ data: { sessionId: "sess-orch", kind: "outside", path: "" }, error: undefined });
+		workerSession("sess-orch").mode = "chat";
+		try {
+			render(<SessionView sessionId="sess-orch" />);
+			fireEvent.click(screen.getByRole("button", { name: "open chat absolute path" }));
+			const workspace = await screen.findByTestId("session-file-workspace");
+			expect(workspace).toHaveTextContent("/Users/me/worktrees/s/src/App.tsx");
+			expect(workspace).toHaveAttribute("data-source", "local");
+			expect(inspect).toHaveBeenCalledWith({ sessionId: "sess-orch", path: "/Users/me/worktrees/s/src/App.tsx" });
+		} finally {
+			inspect.mockRestore();
+		}
+	});
+
+	it("hands an unpreviewable outside-workspace binary file to its OS default app", async () => {
+		const inspect = vi.spyOn(window.ao!.localFile, "inspect").mockResolvedValue({
+			kind: "binary",
+			path: "/Users/me/worktrees/s/src/App.tsx",
+			size: 4096,
+			mtimeMs: 12345,
+		});
+		const openDefault = vi.spyOn(window.ao!.localFile, "openInDefaultApp").mockResolvedValue({ outcome: "opened" });
+		mockAbsolutePathLookup({ data: { sessionId: "sess-orch", kind: "outside", path: "" }, error: undefined });
+		workerSession("sess-orch").mode = "chat";
+		try {
+			render(<SessionView sessionId="sess-orch" />);
+			fireEvent.click(screen.getByRole("button", { name: "open chat absolute path" }));
+			await waitFor(() => expect(openDefault).toHaveBeenCalledWith({ sessionId: "sess-orch", path: "/Users/me/worktrees/s/src/App.tsx" }));
+			expect(screen.queryByTestId("session-file-workspace")).not.toBeInTheDocument();
+		} finally {
+			inspect.mockRestore();
+			openDefault.mockRestore();
+		}
+	});
+
+	it("reports an unreadable outside-workspace file without opening a same-named workspace file", async () => {
 		mockAbsolutePathLookup({ data: { sessionId: "sess-orch", kind: "outside", path: "" }, error: undefined });
 		workerSession("sess-orch").mode = "chat";
 		render(<SessionView sessionId="sess-orch" />);
 		fireEvent.click(screen.getByRole("button", { name: "open chat absolute path" }));
-		// A tab could only say it cannot open the file, so the toast says it instead.
-		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toBe("This file is outside the session's workspace, so it can't be opened here."));
-		expect(useUiStore.getState().globalToast?.body).toBe("/Users/me/worktrees/s/src/App.tsx");
+		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toBe("That file no longer exists."));
 		expect(screen.queryByTestId("session-file-workspace")).not.toBeInTheDocument();
 	});
 

@@ -151,7 +151,7 @@ import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-f
 import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
-import { ActivityTitle, ChatMarkdown, OriginPreviewMarkdown, SessionLabelLink, UserMarkdown } from "./ChatMarkdown";
+import { ActivityTitle, ChatMarkdown, OriginPreviewMarkdown, SessionLabelLink, useChatFileDefaultOpen, UserMarkdown } from "./ChatMarkdown";
 import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
@@ -5284,6 +5284,7 @@ export function TurnChangedFiles({
 	items?: ConversationItem[];
 }) {
 	const [expanded, setExpanded] = useState(false);
+	const openFileDefault = useChatFileDefaultOpen();
 	const pathHints = useMemo(() => turnPathHints(items), [items]);
 	if (diff.files.length === 0) return null;
 
@@ -5366,7 +5367,13 @@ export function TurnChangedFiles({
 								<Tooltip>
 									<TooltipTrigger asChild>
 										<Pressable
-											onClick={() => onOpenFile(tooltipPath)}
+											onClick={(event) => {
+												if ((event.metaKey || event.ctrlKey) && !event.altKey && openFileDefault) {
+													void openFileDefault(tooltipPath);
+													return;
+												}
+												onOpenFile(tooltipPath);
+											}}
 											aria-label={`Open ${openPath} in Files`}
 											className={rowClass}
 										>
@@ -5378,7 +5385,21 @@ export function TurnChangedFiles({
 									</TooltipContent>
 								</Tooltip>
 							) : (
-								<div className={rowClass}>
+								<div
+									className={rowClass}
+									onClick={openFileDefault ? (event) => {
+										if ((event.metaKey || event.ctrlKey) && !event.altKey) {
+											event.preventDefault();
+											void openFileDefault(tooltipPath);
+										}
+									} : undefined}
+									onKeyDown={openFileDefault ? (event) => {
+										if ((event.key === "Enter" || event.key === " ") && (event.metaKey || event.ctrlKey) && !event.altKey) {
+											event.preventDefault();
+											void openFileDefault(tooltipPath);
+										}
+									} : undefined}
+								>
 									<span className="sr-only">{status.label}</span>
 									<WorkspaceEntryIcon kind="file" name={fileBasename(openPath)} />
 									<FileLocationLabel

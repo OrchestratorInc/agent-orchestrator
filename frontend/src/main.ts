@@ -258,6 +258,9 @@ import { registerAgentLoginIpc } from "./main/agent-login-ipc";
 import { registerChatImageIpc } from "./main/chat-image-ipc";
 import { createArtifactSnapshotStore, registerArtifactSnapshotIpc, registerArtifactSnapshotProtocol } from "./main/artifact-snapshots";
 import { ARTIFACT_SNAPSHOT_SCHEME } from "./shared/artifact-snapshot";
+import { AoError } from "../../packages/shared/telemetry/ao-error";
+import { createLocalFileService, registerLocalFileProtocol } from "./main/local-file";
+import { LOCAL_FILE_SCHEME } from "./shared/local-file";
 import { createArtifactSnapshotRenderer } from "./main/artifact-snapshot-window";
 import { pruneCloudArtifactFolders, registerCloudArtifactIpc } from "./main/cloud-artifact-ipc";
 import { BrowserProfileImportService } from "./main/browser-profile-import";
@@ -841,6 +844,9 @@ protocol.registerSchemesAsPrivileged([
 	// Cached artifact previews, loaded by the cards' <img>s (main/artifact-snapshots.ts). Secure, so
 	// the app:// renderer may show them.
 	{ scheme: ARTIFACT_SNAPSHOT_SCHEME, privileges: { standard: true, secure: true } },
+	// User-opened local media files outside the session workspace (main/local-file.ts).
+	// Token-gated per open; corsEnabled + supportFetchAPI + stream enable PDF.js fetches and <video>/<audio> Range seeks.
+	{ scheme: LOCAL_FILE_SCHEME, privileges: { standard: true, secure: true, corsEnabled: true, supportFetchAPI: true, stream: true } },
 ]);
 
 // Only the app's single instance claims (or, for a loopback dev build,
@@ -1957,6 +1963,22 @@ const editorHandoff = createEditorHandoff({
 		fileIcon: async (filePath) => (await app.getFileIcon(filePath, { size: "normal" })).toDataURL(),
 	}),
 	logError: (message, error) => console.error(message, error),
+});
+
+const localFileService = createLocalFileService({
+	platform: process.platform,
+	homeDir: os.homedir(),
+	resolveWorkspace: resolveSessionWorkspaceForDesktop,
+	resolveArtifactDir: resolveSessionArtifactDirForDesktop,
+	openPath: async (filePath) => {
+		const error = await shell.openPath(filePath);
+		if (error) throw new AoError("LOCAL_FILE_OPEN_FAILED", error);
+	},
+	revealPath: async (filePath) => {
+		if (!(await stat(filePath).catch(() => undefined))) throw new AoError("LOCAL_FILE_NOT_FOUND", `${filePath} does not exist`);
+		shell.showItemInFolder(filePath);
+	},
+	realPath: (candidatePath) => realpath(candidatePath),
 });
 
 // How long to wait for the login shell to print its env before giving up. A
@@ -3673,6 +3695,14 @@ ipcMain.handle("editorHandoff:openArtifactInBrowser", (event, input) => {
 ipcMain.handle("editorHandoff:copyWorkspacePath", (event, sessionId: string) => {
 	if (event.sender !== getShellWebContents()) throw new Error("Untrusted editor handoff request.");
 	return editorHandoff.copyWorkspacePath(typeof sessionId === "string" ? sessionId : "");
+});
+ipcMain.handle("localFile:inspect", (event, input) => {
+	if (event.sender !== getShellWebContents()) throw new AoError("LOCAL_FILE_UNTRUSTED_IPC", "Untrusted local file request.");
+	return localFileService.inspect(input && typeof input === "object" ? input : { sessionId: "", path: "" });
+});
+ipcMain.handle("localFile:openInDefaultApp", (event, input) => {
+	if (event.sender !== getShellWebContents()) throw new AoError("LOCAL_FILE_UNTRUSTED_IPC", "Untrusted local file request.");
+	return localFileService.openInDefaultApp(input && typeof input === "object" ? input : { sessionId: "", path: "" });
 });
 ipcMain.handle("app:getVersion", () => app.getVersion());
 async function triageEnv(): Promise<NodeJS.ProcessEnv> {
@@ -5536,6 +5566,13 @@ app.whenReady().then(async () => {
 		installDevRendererFraming(session.defaultSession, MAIN_WINDOW_VITE_DEV_SERVER_URL);
 	}
 	registerArtifactSnapshotProtocol({ protocol, store: artifactSnapshotStore });
+	registerLocalFileProtocol({
+		protocol,
+		store: localFileService,
+		allowedOrigins: !app.isPackaged && typeof MAIN_WINDOW_VITE_DEV_SERVER_URL !== "undefined" && MAIN_WINDOW_VITE_DEV_SERVER_URL
+			? [MAIN_WINDOW_VITE_DEV_SERVER_URL]
+			: [],
+	});
 	// Which account owns the cached Cloud previews from the last run, so a different or lost one clears them
 	// even if the app quit before it could.
 	// A sign-in hidden by a secure storage outage is not a lost one: leave the previews, and let the

@@ -230,7 +230,17 @@ jobs:
           # Vite emits hidden source maps with Sentry debug IDs (vite.sentry.ts).
           # The maps are left out of the package and uploaded below.
           AO_PUBLISHED_BUILD: "1"
-        run: npm run make
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          if [[ "$PLATFORM" == darwin-* ]]; then
+            # macOS artifact collection only uploads the unsigned .zip; the release
+            # conductor signs/staples the .app downstream and builds the DMG via
+            # scripts/build-mac-dmg.mjs for stable releases only. Skipping MakerDMG
+            # here avoids building a discarded DMG and its hdiutil detach race.
+            npm run make -- --targets @electron-forge/maker-zip
+          else
+            npm run make
+          fi
       - name: Verify private browser engine bundle
         if: env.AO_REQUIRE_PRIVATE_BROWSER_ENGINE == '1'
         shell: bash
