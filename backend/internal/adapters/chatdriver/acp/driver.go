@@ -1115,7 +1115,7 @@ func (d *Driver) initialize(
 		conv.subagentRecords, conv.subagentRecordEnv, conv.subagentRecordCwd = d.cfg.SubagentRecords, cfg.Env, cfg.WorkspacePath
 	}
 	conv.spawnedSubagents = d.cfg.SpawnedSubagents
-	conv.announcedSubagents = d.cfg.AnnouncedSubagents
+	conv.announcedSubagents, conv.announcedEnv = d.cfg.AnnouncedSubagents, cfg.Env
 	if conv.announcedSubagents != nil && proc.acpState != nil && proc.acpState.KeepsClientState {
 		conv.rememberAnnouncedSubagents(func(ctx context.Context, params any) error {
 			return conv.conn.NotifyExtension(ctx, persistenthost.ACPClientStateMethod, params)

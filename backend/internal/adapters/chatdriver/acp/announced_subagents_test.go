@@ -1043,3 +1043,148 @@ func TestInitializeAdvertisesCapabilitiesTheSDKCannotCarry(t *testing.T) {
 type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
+
+// A child an agent names only in its background launch's result, as Droid's
+// Task does, works under the launch after the launch completes, until the
+// agent's record of it says it ended. A foreground launch's completion and a
+// refused launch end there.
+func TestLaunchNamedChildWorksUntilItsRecordedEnd(t *testing.T) {
+	agent := &fakeAgent{}
+	spawn, _ := rawSpawn(agent)
+	var endsMu sync.Mutex
+	ends := map[string][2]string{}
+	recordEnd := func(child, launch, status, report string) {
+		endsMu.Lock()
+		defer endsMu.Unlock()
+		ends[child+" "+launch] = [2]string{status, report}
+	}
+	launch := func(id, description string, input map[string]any) acpsdk.SessionUpdate {
+		input["prompt"], input["description"], input["subagent_type"] = "Do: "+description, description, "worker"
+		return acpsdk.StartToolCall(acpsdk.ToolCallId(id), description, acpsdk.WithStartRawInput(input))
+	}
+	launched := func(id string, status acpsdk.ToolCallStatus, text string) acpsdk.SessionUpdate {
+		return acpsdk.UpdateToolCall(acpsdk.ToolCallId(id), acpsdk.WithUpdateStatus(status),
+			acpsdk.WithUpdateRawOutput(map[string]any{"text": text}))
+	}
+	agent.customPrompt = func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+		for _, update := range []acpsdk.SessionUpdate{
+			launch("call_bg", "Sleep then echo", map[string]any{}),
+			launched("call_bg", acpsdk.ToolCallStatusCompleted, "Task launched in background.\ntask_id: child-1\nsession_id: child-1"),
+			launch("call_stopped", "Watch the logs", map[string]any{}),
+			launched("call_stopped", acpsdk.ToolCallStatusCompleted, "Task launched in background.\ntask_id: child-2\nsession_id: child-2"),
+			launch("call_fg", "Read the README", map[string]any{"await": true}),
+			launched("call_fg", acpsdk.ToolCallStatusCompleted, ""),
+			launch("call_refused", "Delete the repo", map[string]any{}),
+			launched("call_refused", acpsdk.ToolCallStatusFailed, "Error: permission denied"),
+			acpsdk.UpdateAgentMessageText("launched"),
+		} {
+			if err := agent.conn.SessionUpdate(ctx, acpsdk.SessionNotification{SessionId: params.SessionId, Update: update}); err != nil {
+				t.Errorf("session/update: %v", err)
+			}
+		}
+		return acpsdk.PromptResponse{StopReason: acpsdk.StopReasonEndTurn}, nil
+	}
+	const backgroundLaunch = "Task launched in background."
+	driver := New(Config{
+		Harness:      domain.HarnessDroid,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true, ports.ChatCapabilityTools: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		AnnouncedSubagents: &AnnouncedSubagents{
+			Launch: func(call AnnouncedCall) (AnnouncedLaunch, bool) {
+				input, _ := call.RawInput.(map[string]any)
+				prompt, _ := input["prompt"].(string)
+				title, _ := input["description"].(string)
+				foreground := input["await"] == true
+				if output, ok := call.RawOutput.(map[string]any); ok {
+					text, _ := output["text"].(string)
+					foreground = !strings.HasPrefix(text, backgroundLaunch)
+				}
+				return AnnouncedLaunch{ToolName: "Task", Title: title, Prompt: prompt, Foreground: foreground}, prompt != ""
+			},
+			Started: func(call AnnouncedCall) (string, bool) {
+				output, _ := call.RawOutput.(map[string]any)
+				text, _ := output["text"].(string)
+				_, child, found := strings.Cut(text, "task_id: ")
+				child, _, _ = strings.Cut(child, "\n")
+				return child, strings.HasPrefix(text, backgroundLaunch) && found
+			},
+			Ended: func(_ map[string]string, child, launch string) (string, string, bool) {
+				endsMu.Lock()
+				defer endsMu.Unlock()
+				end, ok := ends[child+" "+launch]
+				return end[0], end[1], ok
+			},
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(spawn)
+	opened, err := driver.Start(context.Background(), ports.ChatStartConfig{WorkspacePath: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer opened.Close()
+	conv := opened.(*conversation)
+
+	startTurn(t, opened, "Launch the tasks.")
+	seen := collectUntil(t, opened.Events(), func(e ports.ChatEvent) bool { return e.Kind == ports.ChatEventTurnCompleted })
+	turn := seen[len(seen)-1].ProviderTurnID
+	detailOf := func(e ports.ChatEvent) map[string]any {
+		var detail map[string]any
+		_ = json.Unmarshal(e.Detail, &detail)
+		return detail
+	}
+	lastOf := map[string]ports.ChatEvent{}
+	runs := map[string]ports.ChatEvent{}
+	for _, e := range seen {
+		lastOf[e.ProviderItemID] = e
+		if e.Summary == announcedRunTool {
+			runs[detailOf(e)["parentProviderItemId"].(string)] = e
+		}
+	}
+	for id, background := range map[string]bool{"call_bg": true, "call_stopped": true, "call_fg": false, "call_refused": false} {
+		if got := detailOf(lastOf[conv.providerItemID(id)])["background"] == true; got != background {
+			t.Fatalf("%s background = %v; want %v", id, got, background)
+		}
+	}
+	if len(runs) != 2 || runs[conv.providerItemID("call_bg")].ActivityStatus != domain.ActivityStatusRunning ||
+		runs[conv.providerItemID("call_stopped")].ActivityStatus != domain.ActivityStatusRunning {
+		t.Fatalf("runs = %+v; want one running under each background launch, none for the foreground or refused one", runs)
+	}
+	if ok, err := conv.CanHibernate(context.Background()); err != nil || ok {
+		t.Fatalf("CanHibernate with the children running = %v, %v; want false", ok, err)
+	}
+
+	recordEnd("child-1", "call_bg", "completed", "CHILD_DONE")
+	recordEnd("child-2", "call_stopped", "cancelled", "")
+	handbacks := map[string]ports.ChatEvent{}
+	ended := map[string]ports.ChatEvent{}
+	collectUntil(t, opened.Events(), func(e ports.ChatEvent) bool {
+		switch e.Summary {
+		case announcedHandbackTool:
+			handbacks[detailOf(e)["parentProviderItemId"].(string)] = e
+		case announcedRunTool:
+			ended[detailOf(e)["parentProviderItemId"].(string)] = e
+		}
+		return len(handbacks) == 2
+	})
+	for id, want := range map[string]struct {
+		status  domain.ActivityStatus
+		message string
+	}{
+		"call_bg":      {domain.ActivityStatusCompleted, "CHILD_DONE"},
+		"call_stopped": {domain.ActivityStatusCancelled, "The subagent cancelled."},
+	} {
+		item := conv.providerItemID(id)
+		handback := handbacks[item]
+		input, _ := detailOf(handback)["input"].(map[string]any)
+		if handback.ActivityStatus != want.status || input["message"] != want.message || handback.ProviderTurnID != turn {
+			t.Fatalf("%s hand-back = %+v %v; want %s %q on the launching turn", id, handback, input, want.status, want.message)
+		}
+		if run := ended[item]; run.ProviderItemID != runs[item].ProviderItemID || run.ActivityStatus != want.status {
+			t.Fatalf("%s run end = %+v; want the run that opened, %s", id, run, want.status)
+		}
+	}
+	if ok, err := conv.CanHibernate(context.Background()); err != nil || !ok {
+		t.Fatalf("CanHibernate once the children ended = %v, %v; want true", ok, err)
+	}
+}

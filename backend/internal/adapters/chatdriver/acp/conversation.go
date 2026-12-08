@@ -145,6 +145,10 @@ type conversation struct {
 	// the controller has settled what it holds.
 	announcedChanged chan struct{}
 	restoredRuns     []string
+	// announcedEnv is the launch environment AnnouncedSubagents.Ended reads
+	// under, and announcedWatching is set while children it may end run.
+	announcedEnv      map[string]string
+	announcedWatching bool
 
 	// handshake is the agent's initialize answer, for steering details that
 	// vary by agent version.

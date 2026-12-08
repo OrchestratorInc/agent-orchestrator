@@ -64,6 +64,13 @@ type AnnouncedSubagents struct {
 	// ACP's subagent_update session updates, sent only to a client that
 	// advertises clientCapabilities.subagents (see session_subagents.go).
 	SessionUpdates bool
+	// Started names the child a completed launch started in the background,
+	// for an agent that announces a child only in its launch's result. Ended,
+	// required with it, reports how that child's run ended once the agent has
+	// recorded it, as subagent_finished's status and output do. launch is the
+	// launching tool call's id.
+	Started func(AnnouncedCall) (child string, ok bool)
+	Ended   func(env map[string]string, child, launch string) (status, report string, ok bool)
 }
 
 // AnnouncedCall is what a binding reads of a tool call to tell a launch.
@@ -132,6 +139,9 @@ const (
 	// keeps.
 	maxAnnouncedChildren = 256
 	maxAnnouncedLaunches = 256
+	// announcedEndEvery is how often a child named by Started is checked for
+	// its end.
+	announcedEndEvery = time.Second
 
 	// announcedHandbackTool, announcedRunTool and announcedResponseSummary are
 	// the names the chat reads as a child's report, as one run of it, and as what
@@ -198,6 +208,92 @@ func (c *conversation) noteAnnouncedLaunch(tool *toolState, turn string) {
 		c.announcedLaunches = slices.Delete(c.announcedLaunches, 0, 1)
 	}
 	c.announcedLaunches = append(c.announcedLaunches, &announcedLaunch{id: tool.id, turn: turn, tool: &snapshot})
+}
+
+// startNamedChild follows the child a completed background launch names in
+// its result, for an agent that announces it nowhere else. The launch is
+// noted first (noteAnnouncedLaunch), so the child claims it.
+func (c *conversation) startNamedChild(tool *toolState) {
+	if c.announcedSubagents == nil || c.announcedSubagents.Started == nil || tool.status != acpsdk.ToolCallStatusCompleted {
+		return
+	}
+	child, ok := c.announcedSubagents.Started(announcedCallView(tool))
+	if !ok {
+		return
+	}
+	launch, _ := c.announcedLaunchOf(tool)
+	c.mu.Lock()
+	var events []ports.ChatEvent
+	if existing := c.announced[child]; existing == nil || existing.run != tool.id {
+		events = c.registerAnnouncedChildLocked(child, c.sessionID, nil, child, launch.Title, tool.id)
+		c.watchNamedChildrenLocked()
+	}
+	c.mu.Unlock()
+	for _, event := range events {
+		c.emit(event)
+	}
+}
+
+// watchNamedChildrenLocked checks the children Started named for their ends
+// until none of them is running. The caller holds mu.
+func (c *conversation) watchNamedChildrenLocked() {
+	if c.announcedWatching || len(c.namedRunsLocked()) == 0 {
+		return
+	}
+	c.announcedWatching = true
+	go func() {
+		tick := time.NewTicker(announcedEndEvery)
+		defer tick.Stop()
+		for {
+			select {
+			case <-c.closing:
+				return
+			case <-tick.C:
+			}
+			if !c.finishEndedNamedChildren() {
+				return
+			}
+		}
+	}()
+}
+
+// namedRunsLocked are the launches of the children Started named that are
+// running, by child. The caller holds mu.
+func (c *conversation) namedRunsLocked() map[string]string {
+	launches := map[string]string{}
+	for session, child := range c.announced {
+		if !child.finished && child.turn != "" && child.parent == "" {
+			launches[session] = child.launch
+		}
+	}
+	return launches
+}
+
+// finishEndedNamedChildren ends the run of each child the agent has recorded
+// as ended, and reports whether one is still running.
+func (c *conversation) finishEndedNamedChildren() bool {
+	c.mu.Lock()
+	launches := c.namedRunsLocked()
+	c.mu.Unlock()
+	for session, launch := range launches {
+		status, report, ok := c.announcedSubagents.Ended(c.announcedEnv, session, launch)
+		if !ok {
+			continue
+		}
+		c.mu.Lock()
+		var events []ports.ChatEvent
+		if child := c.announced[session]; child != nil && !child.finished && child.launch == launch {
+			events = c.finishAnnouncedChildLocked(child, session, announcedEndStatus(status), status, report)
+		}
+		c.mu.Unlock()
+		for _, event := range events {
+			c.emit(event)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.announcedWatching = len(c.namedRunsLocked()) > 0
+	return c.announcedWatching
 }
 
 // announcedSubagentNotification handles an announcement. It reports whether
@@ -791,5 +887,8 @@ func (c *conversation) reopenRestoredRuns() []ports.ChatEvent {
 		}
 	}
 	c.restoredRuns = nil
+	if c.announcedSubagents != nil && c.announcedSubagents.Started != nil {
+		c.watchNamedChildrenLocked()
+	}
 	return events
 }
