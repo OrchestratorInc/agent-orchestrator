@@ -4348,13 +4348,12 @@ export function Timeline({
 		const focus = selection.focusNode instanceof Element
 			? selection.focusNode
 			: selection.focusNode?.parentElement;
-		const source = anchor?.closest<HTMLElement>("[data-chat-message-id]");
+		const source = selectedTranscriptMessage(selection.getRangeAt(0));
 		if (
 			!source ||
 			// A sent annotation's quote and comment are not the message's own text.
 			anchor?.closest("[data-sent-annotation]") ||
 			focus?.closest("[data-sent-annotation]") ||
-			source !== focus?.closest<HTMLElement>("[data-chat-message-id]") ||
 			!scrollContent.current?.contains(source)
 		) {
 			setSelectionAction(null);
@@ -7734,6 +7733,33 @@ const TurnGroup = memo(function TurnGroup({
 		</div>
 	);
 });
+
+/**
+ * The message a transcript selection quotes, or null when it is not one
+ * message's text. A triple-click on a message's last paragraph ends the
+ * selection at the start of the next selectable text in the transcript, such as
+ * TurnLiveStatus's hidden notice while a question waits, past the live row's
+ * unselectable timer. That end takes no text past the message, so the
+ * selection still quotes the message.
+ */
+function selectedTranscriptMessage(range: Range): HTMLElement | null {
+	const element = (node: Node) => (node instanceof Element ? node : node.parentElement);
+	const source = element(range.startContainer)?.closest<HTMLElement>("[data-chat-message-id]");
+	if (!source) return null;
+	if (element(range.endContainer)?.closest("[data-chat-message-id]") === source) return source;
+	if (!(source.compareDocumentPosition(range.endContainer) & Node.DOCUMENT_POSITION_FOLLOWING)) return null;
+	const past = document.createRange();
+	past.setStartAfter(source);
+	past.setEnd(range.endContainer, range.endOffset);
+	const texts = document.createTreeWalker(past.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+	for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+		if (!past.intersectsNode(node)) continue;
+		const text = node === range.endContainer ? (node as Text).data.slice(0, range.endOffset) : (node as Text).data;
+		const style = node.parentElement && getComputedStyle(node.parentElement);
+		if (text.trim() && (style?.userSelect || style?.webkitUserSelect) !== "none") return null;
+	}
+	return source;
+}
 
 /** The one live state that has no row of its own: a decision the reader has to make. */
 function TurnLiveStatus({ blocked }: { blocked?: boolean }) {
