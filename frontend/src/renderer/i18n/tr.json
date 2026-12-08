@@ -6274,6 +6274,17 @@
 	"settings.apiKeys.expires": "{{date}} tarihinde sona erer",
 	"settings.apiKeys.expired": "{{date}} tarihinde sona erdi",
 	"settings.apiKeys.createdBy": "Oluşturan: {{name}}",
+	"settings.apiKeys.computers": "Bilgisayarlar: {{names}}",
+	"settings.apiKeys.computersNone": "Yok",
+	"settings.apiKeys.editComputers": "Düzenle",
+	"settings.apiKeys.editComputersLabel": "{{name}} anahtarının bilgisayarlarını düzenle",
+	"settings.apiKeys.computersTitle": "{{name}} anahtarının bilgisayarları",
+	"settings.apiKeys.computersDescription": "Bu anahtara şu bilgisayarları kullanma izni de ver",
+	"settings.apiKeys.computersLimit": "En fazla {{limit}} bilgisayar seçebilirsiniz.",
+	"settings.apiKeys.computersEmpty": "Bağlı bilgisayar yok.",
+	"settings.apiKeys.needsFixedAddress": "Sabit adres gerekiyor",
+	"settings.apiKeys.computersSave": "Kaydet",
+	"settings.apiKeys.computersSaveFailed": "Bilgisayar erişimi kaydedilemedi.",
 	"settings.apiKeys.revokeLabel": "{{name}} anahtarını iptal et",
 	"settings.apiKeys.revokeTitle": "{{name}} iptal edilsin mi?",
 	"settings.apiKeys.revokeDescription": "Bu anahtarı kullanan her şey hemen çalışmayı durdurur.",
@@ -7057,5 +7068,9 @@
 	"shell.titlebarNavLabel": "Pencere gezinmesi",
 	"titlebar.menuBar": "Menü çubuğu",
 	"markdownPreview.loading": "Dosya önizlemesi yükleniyor",
-	"markdownPreview.frontmatterReadFailed": "Bu dosyanın ön bilgisi okunamadı."
+	"markdownPreview.frontmatterReadFailed": "Bu dosyanın ön bilgisi okunamadı.",
+	"chat.path.openDefaultApp": "Varsayılan uygulamada aç",
+	"files.openInDefaultApp": "Varsayılan uygulamada aç",
+	"files.defaultApp.executableRevealed": "{{name}} içinde gösterildi — çalıştırılabilir dosyalar otomatik olarak açılmaz.",
+	"files.defaultApp.openFailed": "Dosya varsayılan uygulamada açılamadı"
 }

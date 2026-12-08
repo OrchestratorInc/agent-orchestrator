@@ -6525,6 +6525,17 @@
 	"settings.apiKeys.expires": "Expira em {{date}}",
 	"settings.apiKeys.expired": "Expirou em {{date}}",
 	"settings.apiKeys.createdBy": "Criada por {{name}}",
+	"settings.apiKeys.computers": "Computadores: {{names}}",
+	"settings.apiKeys.computersNone": "Nenhum",
+	"settings.apiKeys.editComputers": "Editar",
+	"settings.apiKeys.editComputersLabel": "Editar os computadores de {{name}}",
+	"settings.apiKeys.computersTitle": "Computadores de {{name}}",
+	"settings.apiKeys.computersDescription": "Permitir que esta chave também use estes computadores",
+	"settings.apiKeys.computersLimit": "Você pode selecionar até {{limit}} computadores.",
+	"settings.apiKeys.computersEmpty": "Nenhum computador vinculado.",
+	"settings.apiKeys.needsFixedAddress": "Precisa de um endereço fixo",
+	"settings.apiKeys.computersSave": "Salvar",
+	"settings.apiKeys.computersSaveFailed": "Não foi possível salvar o acesso aos computadores.",
 	"settings.apiKeys.revokeLabel": "Revogar {{name}}",
 	"settings.apiKeys.revokeTitle": "Revogar {{name}}?",
 	"settings.apiKeys.revokeDescription": "Tudo o que usa esta chave para de funcionar na hora.",
@@ -7304,5 +7315,9 @@
 	"shell.titlebarNavLabel": "Navegação da janela",
 	"titlebar.menuBar": "Barra de menus",
 	"markdownPreview.loading": "Carregando visualização do arquivo",
-	"markdownPreview.frontmatterReadFailed": "Não foi possível ler o frontmatter deste arquivo."
+	"markdownPreview.frontmatterReadFailed": "Não foi possível ler o frontmatter deste arquivo.",
+	"chat.path.openDefaultApp": "Abrir no app padrão",
+	"files.openInDefaultApp": "Abrir no app padrão",
+	"files.defaultApp.executableRevealed": "Mostrado no {{name}} — arquivos executáveis não são abertos automaticamente.",
+	"files.defaultApp.openFailed": "Não foi possível abrir o arquivo no app padrão"
 }

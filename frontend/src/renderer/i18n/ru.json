@@ -6649,6 +6649,17 @@
 	"settings.apiKeys.expires": "Истекает {{date}}",
 	"settings.apiKeys.expired": "Истёк {{date}}",
 	"settings.apiKeys.createdBy": "Создал(а) {{name}}",
+	"settings.apiKeys.computers": "Компьютеры: {{names}}",
+	"settings.apiKeys.computersNone": "Нет",
+	"settings.apiKeys.editComputers": "Изменить",
+	"settings.apiKeys.editComputersLabel": "Изменить список компьютеров для {{name}}",
+	"settings.apiKeys.computersTitle": "Компьютеры для {{name}}",
+	"settings.apiKeys.computersDescription": "Разрешить этому ключу доступ и к этим компьютерам",
+	"settings.apiKeys.computersLimit": "Можно выбрать не более {{limit}} компьютеров.",
+	"settings.apiKeys.computersEmpty": "Нет привязанных компьютеров.",
+	"settings.apiKeys.needsFixedAddress": "Требуется постоянный адрес",
+	"settings.apiKeys.computersSave": "Сохранить",
+	"settings.apiKeys.computersSaveFailed": "Не удалось сохранить доступ к компьютерам.",
 	"settings.apiKeys.revokeLabel": "Отозвать {{name}}",
 	"settings.apiKeys.revokeTitle": "Отозвать {{name}}?",
 	"settings.apiKeys.revokeDescription": "Всё, что использует этот ключ, сразу перестанет работать.",
@@ -7523,5 +7534,9 @@
 	"shell.titlebarNavLabel": "Навигация окна",
 	"titlebar.menuBar": "Строка меню",
 	"markdownPreview.loading": "Загрузка предпросмотра файла",
-	"markdownPreview.frontmatterReadFailed": "Не удалось прочитать метаданные (frontmatter) этого файла."
+	"markdownPreview.frontmatterReadFailed": "Не удалось прочитать метаданные (frontmatter) этого файла.",
+	"chat.path.openDefaultApp": "Открыть в приложении по умолчанию",
+	"files.openInDefaultApp": "Открыть в приложении по умолчанию",
+	"files.defaultApp.executableRevealed": "Показано в {{name}} — исполняемые файлы не открываются автоматически.",
+	"files.defaultApp.openFailed": "Не удалось открыть файл в приложении по умолчанию"
 }
