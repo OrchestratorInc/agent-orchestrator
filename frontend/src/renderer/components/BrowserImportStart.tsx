@@ -100,7 +100,7 @@ export function BrowserImportStart({
 			{visible ? (
 				<div className="absolute inset-0 flex overflow-y-auto p-5" data-testid="browser-import-start">
 					<div className="m-auto flex w-full max-w-[340px] flex-col items-center text-center">
-						<KeyRound aria-hidden="true" className="size-5 text-muted-foreground" />
+						<KeyRound aria-hidden="true" className="size-icon-display text-muted-foreground" />
 						<h2 className="mt-3 text-base font-semibold text-foreground">{t("browser.importStart.title")}</h2>
 						<p className="mt-1 mb-4 text-xs text-muted-foreground">{t("browser.importStart.description")}</p>
 						<ul className="flex w-full flex-col gap-1.5" aria-label={t("browser.importStart.sources")}>
@@ -112,9 +112,9 @@ export function BrowserImportStart({
 										type="button"
 									>
 										{LOGOS[source.name] ? (
-											<img alt="" aria-hidden="true" className="size-[18px] shrink-0" draggable={false} src={LOGOS[source.name]} />
+											<img alt="" aria-hidden="true" className="size-icon-lg shrink-0" draggable={false} src={LOGOS[source.name]} />
 										) : (
-											<span aria-hidden="true" className="size-[18px] shrink-0 rounded-full bg-muted" />
+											<span aria-hidden="true" className="size-icon-lg shrink-0 rounded-full bg-muted" />
 										)}
 										<span className="min-w-0 flex-1 truncate">{source.name}</span>
 										{source.profilesDeferred ? null : (
@@ -122,7 +122,7 @@ export function BrowserImportStart({
 												{t("browser.importStart.profiles", { count: source.profiles.length })}
 											</span>
 										)}
-										<ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+										<ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 									</button>
 								</li>
 							))}
