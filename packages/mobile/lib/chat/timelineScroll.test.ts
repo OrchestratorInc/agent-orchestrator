@@ -28,13 +28,13 @@ describe("atTail", () => {
 });
 
 describe("nearsOlderHistory", () => {
-	// Earlier history loads a screen before the person reaches the top, so
-	// scrolling up keeps going without a button to press.
-	it("loads earlier history within a screen of the top", () => {
+	// Earlier history loads a few screens before the person reaches the top, so
+	// scrolling up keeps going without a button to press or a wait at the top.
+	it("loads earlier history within four screens of the top", () => {
 		expect(nearsOlderHistory(0, 800)).toBe(true);
-		expect(nearsOlderHistory(799, 800)).toBe(true);
-		expect(nearsOlderHistory(800, 800)).toBe(false);
-		expect(nearsOlderHistory(2200, 800)).toBe(false);
+		expect(nearsOlderHistory(3199, 800)).toBe(true);
+		expect(nearsOlderHistory(3200, 800)).toBe(false);
+		expect(nearsOlderHistory(8000, 800)).toBe(false);
 	});
 
 	// iOS's clear header starts the list at a negative offset.

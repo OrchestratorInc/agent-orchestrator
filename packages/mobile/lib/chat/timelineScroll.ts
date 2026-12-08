@@ -24,9 +24,12 @@ export function atTail({ contentOffset, contentSize, layoutMeasurement }: Scroll
 
 /**
  * How many screens from the top of what is loaded the timeline starts loading
- * earlier history, so a person scrolling up meets it already there.
+ * earlier history, so a person scrolling up meets it already there. A page
+ * takes a moment to come from the machine, and a fast fling crosses a screen
+ * in a fraction of one: at one screen, scrolling up at a steady pace reached
+ * "Loading history" at nearly every page.
  */
-export const OLDER_PRELOAD_SCREENS = 1;
+export const OLDER_PRELOAD_SCREENS = 4;
 
 /**
  * Whether the list has come close enough to the oldest loaded message to load
