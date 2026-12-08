@@ -698,7 +698,6 @@
 	"home.getStarted": "시작하기",
 	"firstRun.ariaLabel": "Orchestrator 설정",
 	"firstRun.welcomeBody": "여러 코딩 에이전트를 동시에 실행하세요. 에이전트가 필요로 할 때만 나서면 됩니다.",
-	"firstRun.welcomeIntro": "Orchestrator는 코딩 에이전트 팀이 내 코드에서 일하게 합니다. 원하는 것을 말하면 작업을 나누고, 동시에 진행하고, 풀 리퀘스트로 돌려줍니다.",
 	"firstRun.signInTitle": "계정으로 계속하기",
 	"firstRun.signInBody": "오케스트레이터를 최대한 활용하세요.",
 	"firstRun.signedIn": "로그인됨",

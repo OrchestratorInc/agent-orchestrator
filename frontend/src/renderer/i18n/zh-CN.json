@@ -698,7 +698,6 @@
 	"home.getStarted": "开始使用",
 	"firstRun.ariaLabel": "设置 Orchestrator",
 	"firstRun.welcomeBody": "同时运行多个编程智能体。只有在它们需要你时，你才需要介入。",
-	"firstRun.welcomeIntro": "Orchestrator 让一组编程智能体在你的代码上工作。你说出想要什么，它会拆分工作、并行执行，并交回拉取请求。",
 	"firstRun.signInTitle": "使用账户继续",
 	"firstRun.signInBody": "充分发挥编排器的作用。",
 	"firstRun.signedIn": "已登录",

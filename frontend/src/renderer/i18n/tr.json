@@ -660,7 +660,6 @@
 	"home.getStarted": "Başlayın",
 	"firstRun.ariaLabel": "Orchestrator'ı kurun",
 	"firstRun.welcomeBody": "Her biri kendi çalışma alanında olmak üzere birden fazla kodlama aracısını yan yana çalıştırın. Bir proje ekleyerek başlayın.",
-	"firstRun.welcomeIntro": "Orchestrator, kodunuz üzerinde bir kodlama aracısı ekibi çalıştırır. Siz ne istediğinizi söylersiniz; o işi böler, paralel yürütür ve pull request'leri geri getirir.",
 	"firstRun.signInTitle": "Bir hesapla devam edin",
 	"firstRun.signInBody": "Orchestrator'dan en iyi şekilde yararlanın.",
 	"firstRun.signedIn": "Oturum açıldı",

@@ -676,7 +676,6 @@
 	"home.getStarted": "Начать",
 	"firstRun.ariaLabel": "Настройка Orchestrator",
 	"firstRun.welcomeBody": "Запускайте несколько агентов одновременно. Вы подключаетесь, только когда вы им нужны.",
-	"firstRun.welcomeIntro": "Orchestrator запускает команду агентов над вашим кодом. Вы говорите, что нужно; он делит работу, выполняет её параллельно и возвращает pull request'ы.",
 	"firstRun.signInTitle": "Продолжить с аккаунтом",
 	"firstRun.signInBody": "Используйте оркестратор по максимуму.",
 	"firstRun.signedIn": "Вход выполнен",

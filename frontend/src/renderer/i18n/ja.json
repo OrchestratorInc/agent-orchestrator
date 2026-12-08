@@ -698,7 +698,6 @@
 	"home.getStarted": "始めましょう",
 	"firstRun.ariaLabel": "Orchestrator のセットアップ",
 	"firstRun.welcomeBody": "複数のコーディングエージェントを同時に動かせます。あなたが関わるのは、必要なときだけです。",
-	"firstRun.welcomeIntro": "Orchestrator は、コーディングエージェントのチームをあなたのコードで動かします。やりたいことを伝えれば、作業を分担して並行で進め、プルリクエストを返します。",
 	"firstRun.signInTitle": "アカウントで続ける",
 	"firstRun.signInBody": "オーケストレーターを最大限に活用しましょう。",
 	"firstRun.signedIn": "ログイン済み",

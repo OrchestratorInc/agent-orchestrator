@@ -660,7 +660,6 @@
 	"home.getStarted": "Get started",
 	"firstRun.ariaLabel": "Set up Orchestrator",
 	"firstRun.welcomeBody": "Run several coding agents at once. You only step in when they need you.",
-	"firstRun.welcomeIntro": "Orchestrator runs a team of coding agents on your code. You say what you want; it splits the work, runs it in parallel and brings back pull requests.",
 	"firstRun.signInTitle": "Continue with an account",
 	"firstRun.signInBody": "Get the most out of the orchestrator.",
 	"firstRun.signedIn": "Logged in",

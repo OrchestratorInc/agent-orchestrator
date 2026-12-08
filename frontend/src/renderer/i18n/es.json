@@ -710,7 +710,6 @@
 	"home.getStarted": "Empieza",
 	"firstRun.ariaLabel": "Configurar Orchestrator",
 	"firstRun.welcomeBody": "Ejecuta varios agentes de código a la vez. Solo intervienes cuando te necesitan.",
-	"firstRun.welcomeIntro": "Orchestrator pone a un equipo de agentes de código a trabajar en tu código. Tú dices lo que quieres; él divide el trabajo, lo ejecuta en paralelo y te trae pull requests.",
 	"firstRun.signInTitle": "Continuar con una cuenta",
 	"firstRun.signInBody": "Saca el máximo partido al orquestador.",
 	"firstRun.signedIn": "Sesión iniciada",
