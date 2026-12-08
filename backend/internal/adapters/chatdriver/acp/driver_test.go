@@ -852,6 +852,7 @@ type fakeAgent struct {
 	deletedForks      []string
 	loadUpdates       []acpsdk.SessionUpdate
 	loadUpdateBatches [][]acpsdk.SessionUpdate
+	loadModes         *acpsdk.SessionModeState
 	blockLoadCall     int
 	loadStarted       chan struct{}
 	failLoadFrom      int   // LoadSession calls >= this number return failLoadErr
@@ -1189,6 +1190,7 @@ func (a *fakeAgent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRe
 	a.loadCalls++
 	loadCall := a.loadCalls
 	updates := append([]acpsdk.SessionUpdate(nil), a.loadUpdates...)
+	modes := a.loadModes
 	if batch := a.loadCalls - 1; batch < len(a.loadUpdateBatches) {
 		updates = append([]acpsdk.SessionUpdate(nil), a.loadUpdateBatches[batch]...)
 	}
@@ -1217,7 +1219,7 @@ func (a *fakeAgent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRe
 			return acpsdk.LoadSessionResponse{}, err
 		}
 	}
-	return acpsdk.LoadSessionResponse{}, nil
+	return acpsdk.LoadSessionResponse{Modes: modes}, nil
 }
 func (a *fakeAgent) SetSessionConfigOption(_ context.Context, params acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
 	a.mu.Lock()
@@ -5759,6 +5761,60 @@ func TestACPDriverPreservesEarlyConfigOptionUpdates(t *testing.T) {
 	}
 	if options[0].ID != "model" {
 		t.Fatalf("option id = %q, want %q", options[0].ID, "model")
+	}
+}
+
+// session/load replays history and then answers with the agent's current mode.
+// A replayed current_mode_update is a past turn's: it must not outlast the
+// response on resume, nor move the live picker when a refresh replays it again.
+func TestACPDriverSessionLoadKeepsTheResponseModeOverReplayedModes(t *testing.T) {
+	agent := &fakeAgent{
+		capabilities: &acpsdk.AgentCapabilities{LoadSession: true},
+		loadUpdates: []acpsdk.SessionUpdate{{CurrentModeUpdate: &acpsdk.SessionCurrentModeUpdate{
+			SessionUpdate: "current_mode_update", CurrentModeId: "build",
+		}}},
+		loadModes: &acpsdk.SessionModeState{CurrentModeId: "plan", AvailableModes: []acpsdk.SessionMode{
+			{Id: "plan", Name: "Plan"}, {Id: "build", Name: "Build"},
+		}},
+	}
+	driver := New(Config{
+		Harness:      domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{ports.ChatCapabilityStreaming: true},
+		Probe:        func(context.Context) error { return nil },
+		Launch:       func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	conv, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		ProviderConversationID: "provider-session-1",
+		WorkspacePath:          t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	defer conv.Close()
+	mode := func() string {
+		t.Helper()
+		options, err := conv.(ports.ChatConfigOptionController).ListConfigOptions(context.Background())
+		if err != nil {
+			t.Fatalf("ListConfigOptions: %v", err)
+		}
+		for _, option := range options {
+			if option.ID == "mode" {
+				return option.Current.Select
+			}
+		}
+		t.Fatalf("options = %+v, want a mode option", options)
+		return ""
+	}
+	if got := mode(); got != "plan" {
+		t.Fatalf("mode after resume = %q, want the load response's %q", got, "plan")
+	}
+	if _, err := conv.(ports.ChatHistoryRefresher).RefreshHistory(context.Background()); err != nil {
+		t.Fatalf("RefreshHistory: %v", err)
+	}
+	if got := mode(); got != "plan" {
+		t.Fatalf("mode after refresh = %q, want %q", got, "plan")
 	}
 }
 

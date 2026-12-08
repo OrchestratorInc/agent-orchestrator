@@ -1120,13 +1120,9 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 		// rebuild effort and fast-mode choices, including removing an option.
 		c.replaceConfigOptions(update.ConfigOptionUpdate.ConfigOptions)
 	case update.CurrentModeUpdate != nil:
-		// The agent switched modes itself, as when it leaves Plan.
-		mode := string(update.CurrentModeUpdate.CurrentModeId)
-		c.mu.Lock()
-		legacyMode := c.legacyMode
-		c.mu.Unlock()
-		if offered, _ := c.configOptionOffers("mode", mode); legacyMode && offered {
-			c.applyAcceptedConfigOption("mode", ports.ChatConfigOptionValue{Select: mode})
+		// A replayed mode is history; the session/load response states the current one.
+		if !replaying {
+			c.applyCurrentMode(string(update.CurrentModeUpdate.CurrentModeId))
 		}
 	case update.AvailableCommandsUpdate != nil:
 		// Like config options, ACP command updates replace the entire catalog. The
