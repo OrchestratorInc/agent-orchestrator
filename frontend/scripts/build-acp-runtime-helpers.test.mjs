@@ -17,6 +17,7 @@ import {
 	archiveExtraction,
 	createWorkDirectory,
 	npmInvocation,
+	patchAcpLazySchemas,
 	patchClaudeContextUsage,
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
@@ -1515,6 +1516,44 @@ function onMessage(message) {
 
 		expect(() => patchClaudeSteerSettlement(adapterPath)).toThrow(/steer settlement patch/);
 		expect(readFileSync(adapterPath, "utf8")).toBe(changed);
+	});
+});
+
+describe("patchAcpLazySchemas", () => {
+	it("wraps every exported schema in z.lazy once", () => {
+		const schemaPath = join(temporaryDirectory(), "zod.gen.js");
+		writeFileSync(schemaPath, `import * as z from "zod/v4";
+/**
+ * Id.
+ */
+export const zId = z.string();
+export const zRequest = z.object({
+    id: zId,
+    n: z.int().max(1, {
+        error: "too big",
+    }).nullish(),
+});
+//# sourceMappingURL=zod.gen.js.map`);
+		expect(patchAcpLazySchemas(schemaPath)).toBe(true);
+		expect(patchAcpLazySchemas(schemaPath)).toBe(false);
+		expect(readFileSync(schemaPath, "utf8")).toBe(`import * as z from "zod/v4";
+/**
+ * Id.
+ */
+export const zId = z.lazy(() => z.string());
+export const zRequest = z.lazy(() => z.object({
+    id: zId,
+    n: z.int().max(1, {
+        error: "too big",
+    }).nullish(),
+}));
+//# sourceMappingURL=zod.gen.js.map`);
+	});
+
+	it("fails the build when an export no longer matches", () => {
+		const schemaPath = join(temporaryDirectory(), "zod.gen.js");
+		writeFileSync(schemaPath, "export const zId = z.string()\n");
+		expect(() => patchAcpLazySchemas(schemaPath)).toThrow("lazy schema patch");
 	});
 });
 

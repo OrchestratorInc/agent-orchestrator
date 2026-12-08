@@ -1017,6 +1017,23 @@ export function patchClaudeSteerSettlement(adapterPath) {
 	return true;
 }
 
+// The ACP SDK builds all of its ~260 request and response schemas at import,
+// about 13 MB of heap per adapter, while an adapter parses only a few of them.
+// z.lazy builds each schema on its first parse.
+export function patchAcpLazySchemas(schemaPath) {
+	const source = readFileSync(schemaPath, "utf8");
+	const patched = source.replace(
+		/^export const (z\w+) = (?!z\.lazy\(\(\) => )([\s\S]*?);\n(?=\/\*\*|export const |\/\/# |$)/gm,
+		"export const $1 = z.lazy(() => $2);\n",
+	);
+	if (!/^export const z\w+ = z\.lazy\(\(\) => /m.test(patched) || /^export const z\w+ = (?!z\.lazy\(\(\) => )/m.test(patched)) {
+		throw new Error("@agentclientprotocol/sdk no longer matches AO's lazy schema patch");
+	}
+	if (patched === source) return false;
+	writeFileSync(schemaPath, patched);
+	return true;
+}
+
 export function pruneNodeDistribution(nodeRoot) {
 	// The Unix archives expose npm/corepack as bin/ symlinks into lib/. Remove
 	// the entry points before their targets so packagers never see dangling

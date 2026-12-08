@@ -15,6 +15,7 @@ import {
 	archiveExtraction,
 	createWorkDirectory,
 	npmInvocation,
+	patchAcpLazySchemas,
 	patchClaudeContextUsage,
 	patchClaudeContextWindowProbe,
 	patchClaudeFoldedPromptSettlement,
@@ -101,6 +102,7 @@ patchClaudeFoldedPromptSettlement(claudeAdapter);
 patchClaudeStaleIdleDebt(claudeAdapter);
 patchClaudeSteerSettlement(claudeAdapter);
 patchClaudeCompactionStatus(claudeAdapter);
+patchAcpLazySchemas(join(outDir, "node_modules", "@agentclientprotocol", "sdk", "dist", "schema", "zod.gen.js"));
 
 // The Claude Agent SDK declares platform-native Claude executables as optional
 // dependencies. --omit=optional excludes them; this removal is defense-in-depth.
