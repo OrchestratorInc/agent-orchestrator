@@ -605,6 +605,85 @@ func TestAServerThatAsksForSignInAfterInitializeGetsASignIn(t *testing.T) {
 	}
 }
 
+// newRootServer serves MCP at "/" and names signIn as its sign-in server and itself as advertised, like
+// a server whose address is a bare host. It also repeats the sign-in server's metadata at its own host,
+// so a sign-in that ignores its resource metadata fails the issuer check instead of passing by chance.
+func newRootServer(t *testing.T, signIn *fakeServer, advertised func(root string) string) *httptest.Server {
+	t.Helper()
+	server := mcp.NewServer(&mcp.Implementation{Name: "root", Version: "1"}, nil)
+	mcp.AddTool(server, &mcp.Tool{Name: "echo", Description: "Echo the text"},
+		func(_ context.Context, _ *mcp.CallToolRequest, in echoInput) (*mcp.CallToolResult, any, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: in.Text}}}, nil, nil
+		})
+	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+	var root *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer access-") {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+root.URL+`/.well-known/oauth-protected-resource"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		streamable.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("/.well-known/oauth-protected-resource", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"resource": advertised(root.URL), "authorization_servers": []string{signIn.URL}})
+	})
+	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
+		resp, err := http.Get(signIn.URL + r.URL.Path)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.Copy(w, resp.Body)
+	})
+	root = httptest.NewServer(mux)
+	t.Cleanup(root.Close)
+	return root
+}
+
+func TestABareHostSignsInWhereItsMetadataSaysWithOrWithoutTheSlash(t *testing.T) {
+	withSlash := func(root string) string { return root + "/" }
+	withoutSlash := func(root string) string { return root }
+	for _, tc := range []struct {
+		name              string
+		saved, advertised func(root string) string
+	}{
+		{"saved without, advertised with", withoutSlash, withSlash},
+		{"saved with, advertised without", withSlash, withoutSlash},
+		{"saved and advertised with", withSlash, withSlash},
+		{"saved and advertised without", withoutSlash, withoutSlash},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			signIn := newFakeServer(t, true)
+			root := newRootServer(t, signIn, tc.advertised)
+			svc := New(t.TempDir(), testBaseURL)
+			ctx := context.Background()
+			created, err := svc.Create(ctx, Input{Name: "root", Transport: TransportHTTP, URL: tc.saved(root.URL), Auth: AuthOAuth})
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, err := svc.StartSignIn(ctx, created.ID)
+			if err != nil || !strings.HasPrefix(page, signIn.URL+"/authorize?") {
+				t.Fatalf("page = %q, %v", page, err)
+			}
+			if got := mustParse(t, page).Query().Get("resource"); got != tc.advertised(root.URL) {
+				t.Fatalf("resource = %q, want %q", got, tc.advertised(root.URL))
+			}
+			done, err := svc.CompleteSignIn(ctx, signInState(t, page), "code-1", "", "")
+			if err != nil || done.Status != StatusConnected || len(done.Tools) != 1 || done.Tools[0] != "echo" {
+				t.Fatalf("after the sign-in = %+v, %v", done, err)
+			}
+			if done.URL != tc.saved(root.URL) {
+				t.Fatalf("the saved address changed to %q", done.URL)
+			}
+		})
+	}
+}
+
 func TestCallsAtTheSameTimeRenewAnExpiredTokenOnce(t *testing.T) {
 	fake := newFakeServer(t, true)
 	svc := New(t.TempDir(), testBaseURL)
