@@ -1074,6 +1074,7 @@ type SessionWorktree struct {
 	State        string
 	BaseRef      string
 	CreationSha  string
+	RepoPath     string
 }
 
 type ShellTerminal struct {

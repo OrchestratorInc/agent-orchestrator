@@ -11,6 +11,9 @@ ALTER TABLE sessions ADD COLUMN workspace_layout TEXT NOT NULL DEFAULT ''
     CHECK (workspace_layout IN ('', 'single', 'nested', 'scratch'));
 ALTER TABLE app_settings ADD COLUMN orchestrator_mode TEXT NOT NULL DEFAULT 'v1'
     CHECK (orchestrator_mode IN ('v1', 'v2'));
+-- The source repo each session worktree came from, so a session keeps
+-- restoring a repo after it is removed from its project.
+ALTER TABLE session_worktrees ADD COLUMN repo_path TEXT NOT NULL DEFAULT '';
 
 -- +goose Down
 -- +goose StatementBegin
@@ -26,6 +29,7 @@ SELECT
     (SELECT COUNT(*) FROM projects WHERE root_managed = 1);
 DROP TABLE project_repos_down_guard;
 -- +goose StatementEnd
+ALTER TABLE session_worktrees DROP COLUMN repo_path;
 ALTER TABLE app_settings DROP COLUMN orchestrator_mode;
 ALTER TABLE sessions DROP COLUMN workspace_layout;
 ALTER TABLE projects DROP COLUMN root_managed;

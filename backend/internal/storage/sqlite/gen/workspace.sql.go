@@ -57,7 +57,7 @@ func (q *Queries) DeleteWorkspaceReposByProject(ctx context.Context, projectID d
 }
 
 const getSessionWorktree = `-- name: GetSessionWorktree :one
-SELECT session_id, repo_name, branch, base_sha, worktree_path, preserved_ref, state, base_ref, creation_sha
+SELECT session_id, repo_name, branch, base_sha, worktree_path, preserved_ref, state, base_ref, creation_sha, repo_path
 FROM session_worktrees
 WHERE session_id = ? AND repo_name = ?
 `
@@ -80,12 +80,13 @@ func (q *Queries) GetSessionWorktree(ctx context.Context, arg GetSessionWorktree
 		&i.State,
 		&i.BaseRef,
 		&i.CreationSha,
+		&i.RepoPath,
 	)
 	return i, err
 }
 
 const listSessionWorktrees = `-- name: ListSessionWorktrees :many
-SELECT session_id, repo_name, branch, base_sha, worktree_path, preserved_ref, state, base_ref, creation_sha
+SELECT session_id, repo_name, branch, base_sha, worktree_path, preserved_ref, state, base_ref, creation_sha, repo_path
 FROM session_worktrees
 WHERE session_id = ?
 ORDER BY CASE WHEN repo_name = '__root__' THEN 0 ELSE 1 END, repo_name
@@ -110,6 +111,7 @@ func (q *Queries) ListSessionWorktrees(ctx context.Context, sessionID domain.Ses
 			&i.State,
 			&i.BaseRef,
 			&i.CreationSha,
+			&i.RepoPath,
 		); err != nil {
 			return nil, err
 		}
@@ -230,8 +232,8 @@ func (q *Queries) UpdateWorkspaceRepoSetup(ctx context.Context, arg UpdateWorksp
 }
 
 const upsertSessionWorktree = `-- name: UpsertSessionWorktree :exec
-INSERT INTO session_worktrees (session_id, repo_name, branch, base_sha, base_ref, creation_sha, worktree_path, preserved_ref, state)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO session_worktrees (session_id, repo_name, branch, base_sha, base_ref, creation_sha, worktree_path, preserved_ref, state, repo_path)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (session_id, repo_name) DO UPDATE SET
     branch = excluded.branch,
     base_sha = excluded.base_sha,
@@ -239,7 +241,8 @@ ON CONFLICT (session_id, repo_name) DO UPDATE SET
     creation_sha = excluded.creation_sha,
     worktree_path = excluded.worktree_path,
     preserved_ref = excluded.preserved_ref,
-    state = excluded.state
+    state = excluded.state,
+    repo_path = CASE WHEN excluded.repo_path <> '' THEN excluded.repo_path ELSE session_worktrees.repo_path END
 `
 
 type UpsertSessionWorktreeParams struct {
@@ -252,6 +255,7 @@ type UpsertSessionWorktreeParams struct {
 	WorktreePath string
 	PreservedRef string
 	State        string
+	RepoPath     string
 }
 
 func (q *Queries) UpsertSessionWorktree(ctx context.Context, arg UpsertSessionWorktreeParams) error {
@@ -265,6 +269,7 @@ func (q *Queries) UpsertSessionWorktree(ctx context.Context, arg UpsertSessionWo
 		arg.WorktreePath,
 		arg.PreservedRef,
 		arg.State,
+		arg.RepoPath,
 	)
 	return err
 }
