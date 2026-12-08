@@ -734,7 +734,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if err := c.checkModelSwitch(ctx, msg.Settings.Model); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
 	}
-	if err := c.applyTurnSettings(ctx, msg.Settings); err != nil {
+	if err := c.applyTurnSettings(ctx, msg.Settings, false); err != nil {
 		return ports.ChatTurnRef{}, c.providerSessionLost(err)
 	}
 	c.mu.Lock()
@@ -946,7 +946,13 @@ func (c *conversation) revertRestored(id string) {
 	}
 }
 
-func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
+// applyTurnSettings applies the turn's model, effort and permission settings to
+// the provider session. allowDeferredMode is true only from the resume
+// configure step: there, a session/set_mode the agent rejects as busy (a turn
+// still in flight from the previous controller) leaves the mode deferred — the
+// next send re-applies it — instead of failing the resume. Every other caller
+// must pass false so a busy rejection fails closed.
+func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings, allowDeferredMode bool) error {
 	c.mu.Lock()
 	sessionID := c.sessionID
 	modeFor := c.modeFor
@@ -1078,6 +1084,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		}
 	}
 	effectiveApproval := settings.Approval
+	modeDeferred := false
 	if modeFor != nil {
 		if mode := modeFor(settings.Approval); mode != "" {
 			// Some ACP agents rebuild their permission modes after a model switch.
@@ -1098,7 +1105,30 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 				if isACPMethodNotFound(err) {
 					return fmt.Errorf("%w: session/set_mode %q", ErrACPSetterUnsupported, mode)
 				}
-				return fmt.Errorf("set ACP session mode %q: %w", mode, err)
+				if !isACPModeBusyRejection(err) {
+					return fmt.Errorf("set ACP session mode %q: %w", mode, err)
+				}
+				if !allowDeferredMode {
+					return fmt.Errorf("set ACP session mode %q: %w", mode, err)
+				}
+				// The agent is mid-turn (typically a resume that reattached to
+				// a still-running conversation). ACP forbids mode changes
+				// until the session is idle, so only the resume configure step
+				// tolerates the rejection; SendTurn keeps failing so a turn
+				// never runs in the stale mode. There is no idle retry here:
+				// the still-running turn belongs to the previous controller,
+				// whose release this conversation never observes, and the
+				// next SendTurn re-applies the settings — including this
+				// mode — once the session is idle. Until then the agent is
+				// still in its previous mode, so the daemon's permission
+				// policy is dropped to unknown rather than trusted with the
+				// requested value; permission requests go to the user.
+				c.mu.Lock()
+				c.permissionMode = ""
+				c.mu.Unlock()
+				c.log.Info("chat: ACP session mode set deferred until the session is idle",
+					"mode", mode)
+				modeDeferred = true
 			}
 		}
 	}
@@ -1110,7 +1140,7 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		}
 	}
 	c.mu.Lock()
-	if settings.Approval != "" {
+	if settings.Approval != "" && !modeDeferred {
 		c.permissionMode = ports.NormalizePermissionMode(effectiveApproval)
 	}
 	if reapply {

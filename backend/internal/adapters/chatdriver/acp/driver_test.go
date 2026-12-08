@@ -13,9 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -875,9 +877,15 @@ type fakeAgent struct {
 	cancelCalls         int
 	customPrompt        func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error)
 	// agentInfo, when set, is reported as the handshake's agentInfo.
-	agentInfo           *acpsdk.Implementation
-	mode                string
-	modeNotFound        bool // SetSessionMode returns -32601
+	agentInfo    *acpsdk.Implementation
+	mode         string
+	modeNotFound bool // SetSessionMode returns -32601
+	// busyWhilePrompting answers SetSessionMode with ACP's mid-turn rejection
+	// ("Mode changes apply when the session is idle") while any prompt runs.
+	busyWhilePrompting bool
+	// modeSetCalls records each session/set_mode attempt as "id:ok" or "id:busy".
+	modeSetCalls        []string
+	promptsInFlight     atomic.Int32
 	modeRequiresOption  SessionOption
 	configNotFound      bool // SetSessionConfigOption returns -32601
 	configErr           error
@@ -1259,11 +1267,21 @@ func (a *fakeAgent) SetSessionMode(_ context.Context, params acpsdk.SetSessionMo
 		a.mu.Unlock()
 		return acpsdk.SetSessionModeResponse{}, acpsdk.NewMethodNotFound("session/set_mode")
 	}
+	if a.busyWhilePrompting && a.promptsInFlight.Load() > 0 {
+		a.modeSetCalls = append(a.modeSetCalls, string(params.ModeId)+":busy")
+		a.mu.Unlock()
+		return acpsdk.SetSessionModeResponse{}, &acpsdk.RequestError{
+			Code: -32603, Message: "Mode changes apply when the session is idle; try again after this turn.",
+		}
+	}
 	a.mode = string(params.ModeId)
+	a.modeSetCalls = append(a.modeSetCalls, string(params.ModeId)+":ok")
 	a.mu.Unlock()
 	return acpsdk.SetSessionModeResponse{}, nil
 }
 func (a *fakeAgent) Prompt(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error) {
+	a.promptsInFlight.Add(1)
+	defer a.promptsInFlight.Add(-1)
 	a.mu.Lock()
 	a.promptParams = params
 	promptNoPermission := a.promptNoPermission
@@ -2774,7 +2792,7 @@ func TestACPDriverUsesProviderPermissionPolicyBeforeParking(t *testing.T) {
 	}
 
 	conv := opened.(*conversation)
-	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{}); err != nil {
+	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{}, false); err != nil {
 		t.Fatalf("apply empty settings: %v", err)
 	}
 	conv.mu.Lock()
@@ -2838,7 +2856,7 @@ func TestACPDriverPinsReadOnlyModeAndPolicy(t *testing.T) {
 	}
 	conv := opened.(*conversation)
 	// A later turn naming Auto must not move the provider off the pinned mode.
-	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}); err != nil {
+	if err := conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Approval: ports.PermissionModeAuto}, false); err != nil {
 		t.Fatalf("apply turn settings: %v", err)
 	}
 	agent.mu.Lock()
@@ -2956,7 +2974,7 @@ func TestACPDriverKeepsPermissionPolicyWhenLaterTurnSettingFails(t *testing.T) {
 	err = conv.applyTurnSettings(context.Background(), ports.ChatTurnSettings{
 		Approval: ports.PermissionModeAcceptEdits,
 		Model:    "cursor-model",
-	})
+	}, false)
 	if err == nil {
 		t.Fatal("applyTurnSettings succeeded, want config error")
 	}
@@ -4530,7 +4548,7 @@ func TestACPTurnSettingsPreferModelConfigOptionAlongsideLegacyModels(t *testing.
 	c.mu.Unlock()
 	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{
 		Model: "grok-4.6", Effort: "low",
-	}); err != nil {
+	}, false); err != nil {
 		t.Fatal(err)
 	}
 	agent.mu.Lock()
@@ -7180,6 +7198,417 @@ func TestACPDriverAppliesLaunchSessionOptionsOnStartAndResume(t *testing.T) {
 	defer agent.mu.Unlock()
 	if agent.options["agent"] != "ao-sess1" {
 		t.Errorf("after Resume: agent option = %q, want ao-sess1", agent.options["agent"])
+	}
+}
+
+// A resume that reattaches while the provider session is still mid-turn must
+// not fail: ACP agents refuse session/set_mode while busy ("Mode changes apply
+// when the session is idle; try again after this turn."), so the resume
+// configure step defers the desired mode instead of failing with 409: the
+// agent keeps its previous mode, AO's permission policy drops to unknown, and
+// the next turn start re-applies the settings. SendTurn still fails closed.
+// resumedACPConversation starts a controller on a busy provider session and
+// returns the resumed conversation with its event stream drained.
+func resumedACPConversation(t *testing.T, driver *Driver, agent *fakeAgent, sessionID domain.SessionID, approval ports.PermissionMode) (*conversation, func()) {
+	t.Helper()
+	resumed, err := driver.Resume(context.Background(), ports.ChatResumeConfig{
+		SessionID:              sessionID,
+		WorkspacePath:          t.TempDir(),
+		ProviderConversationID: "claude-session-1",
+		Permissions:            approval,
+	})
+	if err != nil {
+		t.Fatalf("Resume while a provider turn is active: %v", err)
+	}
+	go func() {
+		for range resumed.Events() { //nolint:revive // drain so lifecycle emits never block
+		}
+	}()
+	return resumed.(*conversation), func() { resumed.Close() }
+}
+
+// agentModeCalls returns a copy of the fake agent's session/set_mode attempts.
+func agentModeCalls(agent *fakeAgent) []string {
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	return append([]string(nil), agent.modeSetCalls...)
+}
+
+// TestACPDriverResumeDuringActiveTurnDefersModeSet covers the #7760 incident: a
+// replacement controller resumes a provider session whose turn is still
+// running. The resume must succeed while the mid-turn session/set_mode is
+// deferred — the agent keeps its previous mode and AO's permission policy is
+// dropped to unknown — and the next turn start applies the requested mode.
+func TestACPDriverResumeDuringActiveTurnDefersModeSet(t *testing.T) {
+	agent := &fakeAgent{
+		promptBlock:        true,
+		promptStarted:      make(chan struct{}, 2),
+		busyWhilePrompting: true,
+	}
+	driver := New(Config{
+		Harness: domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{
+			ports.ChatCapabilityStreaming: true, ports.ChatCapabilityInterrupt: true,
+			ports.ChatCapabilityResume: true,
+		},
+		Probe:  func(context.Context) error { return nil },
+		Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionMode: func(approval ports.PermissionMode) string {
+			if ports.NormalizePermissionMode(approval) == ports.PermissionModeBypassPermissions {
+				return "dont_ask"
+			}
+			return "default"
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	// The original controller's conversation, with a turn that never finishes.
+	// It runs in default; the resume below asks for bypass, a different mode.
+	first, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		SessionID: domain.SessionID("sess1"), WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer first.Close()
+	_ = nextEvent(t, first.Events()) // controller ready from session setup
+	go func() {
+		for range first.Events() { //nolint:revive // drain so lifecycle emits never block
+		}
+	}()
+
+	ref, err := first.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text:     "long-running turn",
+		Settings: ports.ChatTurnSettings{Approval: ports.PermissionModeDefault},
+	})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := first.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+	select {
+	case <-agent.promptStarted:
+	case <-time.After(time.Second):
+		t.Fatal("first prompt did not start")
+	}
+	agent.mu.Lock()
+	modeBefore := agent.mode
+	agent.mu.Unlock()
+	if modeBefore != "default" {
+		t.Fatalf("agent mode before resume = %q, want default", modeBefore)
+	}
+
+	// A replacement controller resumes the same provider session while the
+	// turn above is still in flight. This must succeed.
+	resumed, closeResumed := resumedACPConversation(t, driver, agent, domain.SessionID("sess1"), ports.PermissionModeBypassPermissions)
+	defer closeResumed()
+
+	// The busy rejection left the mode deferred: the agent is still in its
+	// previous mode, and the deferred window must not let the permission
+	// policy trust the requested (here stricter-permissive) selection.
+	agent.mu.Lock()
+	modeAfterResume := agent.mode
+	agent.mu.Unlock()
+	if modeAfterResume != "default" {
+		t.Fatalf("agent mode after resume = %q, want default (mode set deferred)", modeAfterResume)
+	}
+	resumed.mu.Lock()
+	permissionModeAfterResume := resumed.permissionMode
+	resumed.mu.Unlock()
+	if permissionModeAfterResume != "" {
+		t.Fatalf("permissionMode after resume = %q, want empty while the mode set is deferred", permissionModeAfterResume)
+	}
+	for _, call := range agentModeCalls(agent) {
+		if call == "dont_ask:ok" {
+			t.Fatalf("session/set_mode dont_ask applied mid-turn; calls = %v", agentModeCalls(agent))
+		}
+	}
+
+	// Once the session is idle again, the next turn start re-applies the
+	// settings — including the deferred mode.
+	if err := first.Interrupt(context.Background(), ref.ProviderTurnID); err != nil {
+		t.Fatalf("Interrupt first conversation: %v", err)
+	}
+	waitAgentIdle(t, agent)
+	resumedRef, err := resumed.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text:     "after resume",
+		Settings: ports.ChatTurnSettings{Approval: ports.PermissionModeBypassPermissions},
+	})
+	if err != nil {
+		t.Fatalf("SendTurn after resume: %v", err)
+	}
+	if err := resumed.StartDeferredTurn(resumedRef.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn after resume: %v", err)
+	}
+	select {
+	case <-agent.promptStarted:
+	case <-time.After(time.Second):
+		t.Fatal("resumed conversation's prompt did not start")
+	}
+	if err := resumed.Interrupt(context.Background(), resumedRef.ProviderTurnID); err != nil {
+		t.Fatalf("Interrupt resumed conversation: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		calls := agentModeCalls(agent)
+		agent.mu.Lock()
+		mode := agent.mode
+		agent.mu.Unlock()
+		if mode == "dont_ask" && slices.Contains(calls, "dont_ask:ok") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("agent mode = %q, set_mode calls = %v after the session went idle, want dont_ask applied", mode, calls)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	resumed.mu.Lock()
+	permissionModeAfterApply := resumed.permissionMode
+	resumed.mu.Unlock()
+	if permissionModeAfterApply != ports.PermissionModeBypassPermissions {
+		t.Fatalf("permissionMode after the deferred mode landed = %q, want bypass_permissions", permissionModeAfterApply)
+	}
+}
+
+// A deferred mode must never overwrite a newer selection: a successful mode
+// set after the resume wins, and the stale deferred mode is not re-sent later.
+func TestACPDriverResumeDeferredModeYieldsToNewerSelection(t *testing.T) {
+	agent := &fakeAgent{
+		promptBlock:        true,
+		promptStarted:      make(chan struct{}, 2),
+		busyWhilePrompting: true,
+	}
+	driver := New(Config{
+		Harness: domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{
+			ports.ChatCapabilityStreaming: true, ports.ChatCapabilityInterrupt: true,
+			ports.ChatCapabilityResume: true,
+		},
+		Probe:  func(context.Context) error { return nil },
+		Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionMode: func(approval ports.PermissionMode) string {
+			if ports.NormalizePermissionMode(approval) == ports.PermissionModeBypassPermissions {
+				return "dont_ask"
+			}
+			return "default"
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	first, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		SessionID: domain.SessionID("sess1"), WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer first.Close()
+	_ = nextEvent(t, first.Events()) // controller ready from session setup
+	go func() {
+		for range first.Events() { //nolint:revive // drain so lifecycle emits never block
+		}
+	}()
+
+	ref, err := first.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text:     "long-running turn",
+		Settings: ports.ChatTurnSettings{Approval: ports.PermissionModeDefault},
+	})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := first.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+	select {
+	case <-agent.promptStarted:
+	case <-time.After(time.Second):
+		t.Fatal("first prompt did not start")
+	}
+
+	// Resume defers bypass while the provider is busy…
+	resumed, closeResumed := resumedACPConversation(t, driver, agent, domain.SessionID("sess1"), ports.PermissionModeBypassPermissions)
+	defer closeResumed()
+
+	// …but the user then picks default and sends a turn once the agent is
+	// idle. The newer selection must win and stay.
+	if err := first.Interrupt(context.Background(), ref.ProviderTurnID); err != nil {
+		t.Fatalf("Interrupt first conversation: %v", err)
+	}
+	waitAgentIdle(t, agent)
+	newerRef, err := resumed.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text:     "newer selection",
+		Settings: ports.ChatTurnSettings{Approval: ports.PermissionModeDefault},
+	})
+	if err != nil {
+		t.Fatalf("SendTurn with newer selection: %v", err)
+	}
+	if err := resumed.StartDeferredTurn(newerRef.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+	select {
+	case <-agent.promptStarted:
+	case <-time.After(time.Second):
+		t.Fatal("newer selection's prompt did not start")
+	}
+	if err := resumed.Interrupt(context.Background(), newerRef.ProviderTurnID); err != nil {
+		t.Fatalf("Interrupt newer turn: %v", err)
+	}
+	waitConversationIdle(t, resumed)
+	waitAgentIdle(t, agent)
+	// The release of the turn above is exactly when a stale deferred mode
+	// would be retried by an implementation that keeps one pending. Run one
+	// more turn and prove the agent stays on the newer selection.
+	confirmRef, err := resumed.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text:     "confirm newer selection",
+		Settings: ports.ChatTurnSettings{Approval: ports.PermissionModeDefault},
+	})
+	if err != nil {
+		t.Fatalf("SendTurn confirm: %v", err)
+	}
+	if err := resumed.StartDeferredTurn(confirmRef.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn confirm: %v", err)
+	}
+	select {
+	case <-agent.promptStarted:
+	case <-time.After(time.Second):
+		t.Fatal("confirm turn's prompt did not start")
+	}
+	if err := resumed.Interrupt(context.Background(), confirmRef.ProviderTurnID); err != nil {
+		t.Fatalf("Interrupt confirm turn: %v", err)
+	}
+	waitConversationIdle(t, resumed)
+	waitAgentIdle(t, agent)
+	settle := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(settle) {
+		calls := agentModeCalls(agent)
+		if slices.Contains(calls, "dont_ask:ok") {
+			t.Fatalf("stale deferred mode was applied after a newer selection; calls = %v", calls)
+		}
+		agent.mu.Lock()
+		mode := agent.mode
+		agent.mu.Unlock()
+		if mode != "default" {
+			t.Fatalf("agent mode = %q after the newer selection settled, want default", mode)
+		}
+		resumed.mu.Lock()
+		permissionMode := resumed.permissionMode
+		resumed.mu.Unlock()
+		if permissionMode != ports.PermissionModeDefault {
+			t.Fatalf("permissionMode = %q after the newer selection settled, want default", permissionMode)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// waitAgentIdle blocks until the fake agent has no prompt in flight.
+func waitAgentIdle(t *testing.T, agent *fakeAgent) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for agent.promptsInFlight.Load() > 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("agent never went idle")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// waitConversationIdle blocks until the conversation released its active turn.
+func waitConversationIdle(t *testing.T, conv *conversation) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		conv.mu.Lock()
+		active := conv.activeTurn
+		conv.mu.Unlock()
+		if active == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("conversation still busy with turn %q", active)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// SendTurn must fail closed on a busy mode rejection: without the resume-only
+// tolerance a turn sent while the provider is still busy would otherwise run
+// in the agent's previous (possibly more permissive) mode.
+func TestACPDriverSendTurnWhileProviderBusyFailsClosed(t *testing.T) {
+	agent := &fakeAgent{
+		promptBlock:        true,
+		promptStarted:      make(chan struct{}, 2),
+		busyWhilePrompting: true,
+	}
+	driver := New(Config{
+		Harness: domain.HarnessClaudeCode,
+		Capabilities: ports.ChatCapabilities{
+			ports.ChatCapabilityStreaming: true, ports.ChatCapabilityInterrupt: true,
+			ports.ChatCapabilityResume: true,
+		},
+		Probe:  func(context.Context) error { return nil },
+		Launch: func(context.Context, LaunchConfig) (Launch, error) { return Launch{Command: "fake"}, nil },
+		SessionMode: func(approval ports.PermissionMode) string {
+			if ports.NormalizePermissionMode(approval) == ports.PermissionModeBypassPermissions {
+				return "dont_ask"
+			}
+			return "default"
+		},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	driver.useTestProcess(fakeSpawn(agent))
+
+	first, err := driver.Start(context.Background(), ports.ChatStartConfig{
+		SessionID: domain.SessionID("sess1"), WorkspacePath: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer first.Close()
+	_ = nextEvent(t, first.Events()) // controller ready from session setup
+	go func() {
+		for range first.Events() { //nolint:revive // drain so lifecycle emits never block
+		}
+	}()
+
+	ref, err := first.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text:     "long-running turn",
+		Settings: ports.ChatTurnSettings{Approval: ports.PermissionModeDefault},
+	})
+	if err != nil {
+		t.Fatalf("SendTurn: %v", err)
+	}
+	if err := first.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
+		t.Fatalf("StartDeferredTurn: %v", err)
+	}
+	select {
+	case <-agent.promptStarted:
+	case <-time.After(time.Second):
+		t.Fatal("first prompt did not start")
+	}
+
+	// The resumed conversation has no turn of its own, but the provider is
+	// still busy with the first controller's turn. Its send must fail instead
+	// of silently deferring the mode and prompting in the stale mode.
+	resumed, closeResumed := resumedACPConversation(t, driver, agent, domain.SessionID("sess1"), ports.PermissionModeBypassPermissions)
+	defer closeResumed()
+	if _, err := resumed.SendTurn(context.Background(), ports.ChatUserMessage{
+		Text:     "sent while the provider is busy",
+		Settings: ports.ChatTurnSettings{Approval: ports.PermissionModeBypassPermissions},
+	}); err == nil {
+		t.Fatal("SendTurn while the provider is busy succeeded, want a busy-rejection error")
+	}
+	agent.mu.Lock()
+	mode := agent.mode
+	agent.mu.Unlock()
+	if mode != "default" {
+		t.Fatalf("agent mode = %q after the refused send, want default", mode)
+	}
+	if calls := agentModeCalls(agent); slices.Contains(calls, "dont_ask:ok") {
+		t.Fatalf("the refused send applied dont_ask; calls = %v", calls)
+	}
+	select {
+	case <-agent.promptStarted:
+		t.Fatal("the refused send still reached the agent")
+	case <-time.After(100 * time.Millisecond):
 	}
 }
 

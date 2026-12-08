@@ -122,7 +122,7 @@ func TestSendsAfterADescriptionMatchedSwitchAreNotRefused(t *testing.T) {
 	if err := conv.checkModelSwitch(ctx, "claude-opus-5-5"); err != nil {
 		t.Fatalf("switch to claude-opus-5-5: %v, want allowed", err)
 	}
-	if err := conv.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: "claude-opus-5-5"}); err != nil {
+	if err := conv.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: "claude-opus-5-5"}, false); err != nil {
 		t.Fatalf("applyTurnSettings(claude-opus-5-5): %v", err)
 	}
 	if got := conv.configOptionCurrent("model"); got != "opus" {
@@ -135,7 +135,7 @@ func TestSendsAfterADescriptionMatchedSwitchAreNotRefused(t *testing.T) {
 		if err := conv.checkModelSwitch(ctx, "claude-opus-5-5"); err != nil {
 			t.Fatalf("later send on claude-opus-5-5: %v, want allowed", err)
 		}
-		if err := conv.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: "claude-opus-5-5"}); err != nil {
+		if err := conv.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: "claude-opus-5-5"}, false); err != nil {
 			t.Fatalf("later applyTurnSettings(claude-opus-5-5): %v", err)
 		}
 	}
@@ -185,7 +185,7 @@ func TestCheckModelSwitchLeavesTheOpenModelAndUnknownCatalogsAlone(t *testing.T)
 func TestCheckModelSwitchAllowsTheUnofferedModelTheSessionOpenedOn(t *testing.T) {
 	c := claudeModelCatalogConversation("default")
 	c.sessionID = "session-1"
-	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Model: "claude-fable-5-2"}); err != nil {
+	if err := c.applyTurnSettings(context.Background(), ports.ChatTurnSettings{Model: "claude-fable-5-2"}, false); err != nil {
 		t.Fatalf("opening on an unoffered model: %v", err)
 	}
 	if got := c.configOptionCurrent("model"); got != "default" {
@@ -209,13 +209,13 @@ func TestCheckModelSwitchForgetsTheOpeningModelOnceAnotherIsChosen(t *testing.T)
 	c := claudeModelCatalogConversation("default")
 	c.sessionID = "session-1"
 	ctx := context.Background()
-	if err := c.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: "claude-fable-5-2"}); err != nil {
+	if err := c.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: "claude-fable-5-2"}, false); err != nil {
 		t.Fatalf("opening on an unoffered model: %v", err)
 	}
 	if err := c.checkModelSwitch(ctx, "default"); err != nil {
 		t.Fatalf("switch to the agent's default: %v", err)
 	}
-	if err := c.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: "default"}); err != nil {
+	if err := c.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: "default"}, false); err != nil {
 		t.Fatalf("choosing the agent's default: %v", err)
 	}
 	if err := c.checkModelSwitch(ctx, "claude-fable-5-2"); !errors.Is(err, ports.ErrChatConfigOptionInvalid) {

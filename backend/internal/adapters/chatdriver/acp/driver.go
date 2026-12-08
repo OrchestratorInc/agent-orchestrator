@@ -711,7 +711,7 @@ func (d *Driver) openNewSession(
 		return fmt.Errorf("configure ACP session: %w", err)
 	}
 	settingsStarted := time.Now()
-	err = conv.applyTurnSettings(ctx, settings)
+	err = conv.applyTurnSettings(ctx, settings, false)
 	d.logStartStage(launchCfg.SessionID, "initial_settings", settingsStarted, err)
 	if err != nil {
 		// Initial model and permission mode may have been applied via launch-time
@@ -966,7 +966,7 @@ func (d *Driver) resumeSession(
 		conv.discard()
 		return nil, fmt.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
 	}
-	if err := conv.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}); err != nil {
+	if err := conv.applyTurnSettings(ctx, ports.ChatTurnSettings{Model: cfg.Model, Effort: cfg.Effort, Approval: cfg.Permissions}, true); err != nil {
 		if !errors.Is(err, ErrACPSetterUnsupported) {
 			conv.discard()
 			return nil, fmt.Errorf("%w: configure ACP session: %w", ports.ErrChatResumeFailed, usageLimitedOr(err))
@@ -1412,6 +1412,22 @@ func isACPResourceNotFound(err error) bool {
 func isACPMethodNotFound(err error) bool {
 	var requestErr *acpsdk.RequestError
 	return errors.As(err, &requestErr) && requestErr.Code == -32601
+}
+
+// isACPModeBusyRejection reports whether err is an ACP agent's refusal of a
+// session/set_mode issued while a turn is still in flight. ACP forbids mode
+// changes until the session is idle; agents answer -32603 and ask the caller
+// to retry after the turn. Resume that reattaches to a still-running
+// conversation hits this on its initial settings application, so it defers
+// the mode instead of failing the whole resume (see allowDeferredMode in
+// conversation.applyTurnSettings); SendTurn keeps failing closed.
+func isACPModeBusyRejection(err error) bool {
+	var requestErr *acpsdk.RequestError
+	if !errors.As(err, &requestErr) || requestErr.Code != -32603 {
+		return false
+	}
+	return strings.Contains(strings.ToLower(requestErr.Message),
+		"mode changes apply when the session is idle")
 }
 
 func isACPInvalidParams(err error) bool {
