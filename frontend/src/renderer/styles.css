@@ -609,9 +609,7 @@ html[data-modal-handoff] .dialog-overlay,
 	transition: none;
 }
 
-/* The open sidebar covers that left inset, so its edge, footer divider and
- * resize line sit on the panel border. Fullscreen drops the inset. */
-html[data-ao-platform="darwin"] .app-shell-root:not(.native-fullscreen) [data-slot="sidebar"][data-state="expanded"] {
+html[data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"][data-state="expanded"] {
 	margin-right: calc(-1 * var(--size-center-panel-inset-mac));
 }
 
@@ -643,13 +641,7 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	-webkit-app-region: no-drag;
 }
 
-.center-panel-shell.center-panel-shell--mac.center-panel-shell--fullscreen {
-	padding: 0;
-}
-
-/* Sidebar closed on mac: the panel keeps its frame, which recedes to half
- * strength without a sidebar beside it. Native fullscreen stays flush. */
-.sidebar-hidden .center-panel-shell--mac:not(.center-panel-shell--fullscreen) > .center-panel-surface {
+.sidebar-hidden .center-panel-shell--mac > .center-panel-surface {
 	border-color: color-mix(in srgb, var(--color-border-strong) 50%, transparent);
 }
 
@@ -804,12 +796,6 @@ html[data-ao-platform="darwin"] .settings-dialog-body :is(button, a, input, sele
 	background: none;
 }
 
-/* Native fullscreen puts the panel flush against the sidebar, so the strip
- * starts one tab gap in, the same space its last tab leaves before New terminal. */
-.center-panel-shell--tab-pills.center-panel-shell--fullscreen [data-tab-scroll-region] > div {
-	padding-inline-start: var(--space-1);
-}
-
 /* Dark: top bar controls hover in the selected tab's hue, a lighter step of
  * --secondary, so a hovered button previews the selected tab instead of a
  * neutral tint that drifts from it on coloured themes. Light keeps the
@@ -943,7 +929,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 }
 
 /* Modular inspector tabs wrap reorderable items in a Reorder.Group inside the
- * scroll strip, with the optional temporary "New tab" sibling after it. */
+ * scroll strip. */
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > :last-child > [data-terminal-tab-key]:last-child [data-terminal-tab-frame],
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > [data-terminal-tab-key]:last-child [data-terminal-tab-frame] {
 	margin-inline-end: var(--floating-tab-gap);
@@ -1060,7 +1046,9 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	--ao-titlebar-content-left: var(--size-titlebar-content-offset-mac-panel);
 }
 .native-fullscreen {
-	--ao-titlebar-content-left: calc(var(--space-2) + var(--size-titlebar-cluster-width) + var(--size-titlebar-content-gap));
+	--ao-titlebar-content-left: calc(
+		var(--space-2) + var(--size-titlebar-cluster-width) + var(--size-titlebar-content-gap) - var(--size-center-panel-inset-mac) - 1px
+	);
 }
 .session-topbar-titlebar-clearance-mac {
 	/* Follow the actual sidebar animation, never snap to the collapsed inset.
@@ -1138,9 +1126,6 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 [data-topbar-offset="trafficLights"] {
 	--sidebar-chrome-offset: var(--size-traffic-light-clearance);
 }
-.native-fullscreen [data-topbar-offset="trafficLights"] {
-	--sidebar-chrome-offset: var(--size-traffic-light-clearance-fullscreen);
-}
 [data-topbar-offset="session"] {
 	--sidebar-chrome-offset: var(--size-session-topbar);
 }
@@ -1161,10 +1146,9 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 	padding-left: calc(var(--size-titlebar-content-offset-linux) - var(--size-center-panel-inline-inset));
 }
 
-/* Fullscreen: the shell is flush, so measure from the cluster's own left edge. */
 .center-panel-shell--titlebar-clearance-fullscreen .center-panel-titlebar {
 	padding-left: calc(
-		var(--space-2) + var(--size-titlebar-cluster-width) + var(--size-titlebar-content-gap)
+		var(--space-2) + var(--size-titlebar-cluster-width) + var(--size-titlebar-content-gap) - var(--size-center-panel-inset-mac) - 1px
 	);
 }
 
@@ -4786,8 +4770,13 @@ html[data-window-translucent="true"] :is(.queue-dock, .queue-dock-toggle, .queue
 	z-index: var(--z-index-chrome);
 }
 
+/* The panel's trailing controls (sidebar toggle, notifications) float over the
+ * bar's right end, so whatever fills the bar stops short of them. The modular
+ * sidebar's tab strip is one of those on every frame, not only the floating one:
+ * without the reserve its last tabs and `+` run under the controls. */
 .has-topbar-controls .center-panel-titlebar,
 .has-topbar-controls .session-inspector__trailing,
+.has-topbar-controls .session-inspector__topbar--modular,
 .has-topbar-controls .session-topbar-actions:not([data-fullscreen]) {
 	padding-right: calc(var(--topbar-trailing-width, 0px) + var(--gap-topbar-control) + var(--gap-topbar-control));
 }
@@ -8194,7 +8183,7 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-s
 	border-color: var(--center-panel-edge);
 }
 
-html[data-new-desktop-ui] .sidebar-hidden .center-panel-shell--mac:not(.center-panel-shell--fullscreen) > .center-panel-surface,
+html[data-new-desktop-ui] .sidebar-hidden .center-panel-shell--mac > .center-panel-surface,
 html[data-new-desktop-ui] .sidebar-hidden .center-panel-shell--floating-topbar > .center-panel-surface::after {
 	border-color: color-mix(in srgb, var(--color-border-strong) 15%, transparent);
 }
@@ -8206,7 +8195,7 @@ html[data-new-desktop-ui]:not([data-theme="light"]) .center-panel-surface {
 	--center-panel-edge: color-mix(in srgb, var(--color-text-primary) 3%, transparent);
 }
 
-html[data-new-desktop-ui]:not([data-theme="light"]) .sidebar-hidden .center-panel-shell--mac:not(.center-panel-shell--fullscreen) > .center-panel-surface,
+html[data-new-desktop-ui]:not([data-theme="light"]) .sidebar-hidden .center-panel-shell--mac > .center-panel-surface,
 html[data-new-desktop-ui]:not([data-theme="light"]) .sidebar-hidden .center-panel-shell--floating-topbar > .center-panel-surface::after {
 	border-color: color-mix(in srgb, var(--color-text-primary) 2%, transparent);
 }
@@ -8283,7 +8272,7 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shel
 @media (prefers-reduced-motion: reduce) {
 	html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface,
 	html[data-new-desktop-ui] .center-panel-shell--floating-topbar > .center-panel-surface::after,
-	html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root:not(.native-fullscreen) [data-slot="sidebar"] {
+	html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"] {
 		transition: none;
 	}
 }
@@ -8325,7 +8314,7 @@ html[data-new-desktop-ui] .sidebar-rail-clip :is([data-sidebar-topnav], [data-si
 /* The first nav row (Search) starts on the centre panel's top line: the
  * sidebar starts just under the 50px band, whose last pixel is the panel's
  * top edge, so the header drops its padding and rises that 1px. */
-html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root:not(.native-fullscreen) [data-slot="sidebar"] [data-slot="sidebar-header"] {
+html[data-new-desktop-ui][data-ao-platform="darwin"] .app-shell-root [data-slot="sidebar"] [data-slot="sidebar-header"] {
 	margin-top: -1px;
 	padding-top: 0;
 }
@@ -8401,21 +8390,15 @@ html[data-new-desktop-ui] [data-rail-collapsed="true"] [data-sidebar-rail-footer
 	height: var(--sidebar-rail-button);
 }
 
-/* Native fullscreen has no traffic lights and puts the panel flush against the
- * sidebar. The rail widens so its icons sit 13px from the window edge and 13px
- * from the panel, as they do windowed (12px plus the panel's own inset). The
- * sidebar toggle centres on the icon column (the open sidebar's too), and the
- * history arrows, which show only at the rail, start 8px inside the panel
- * rather than straddling its edge. The page title clears them. */
 html[data-new-desktop-ui] {
-	--sidebar-width-rail-fullscreen: calc(var(--sidebar-rail-button) + 26px);
 	--spacing-titlebar-cluster-left-fullscreen: calc(13px + var(--sidebar-rail-button) / 2 - var(--size-control-md) / 2);
-	--titlebar-history-inset-fullscreen: calc(var(--sidebar-width-rail-fullscreen) + 8px - var(--spacing-titlebar-cluster-left-fullscreen) - var(--size-control-md) - 4px);
+	--titlebar-history-inset-fullscreen: calc(var(--sidebar-width-rail) + var(--size-center-panel-inset-mac) - var(--spacing-titlebar-cluster-left-fullscreen) - var(--size-control-md) - 4px);
 }
 
 html[data-new-desktop-ui] .native-fullscreen {
-	--sidebar-width-rail: var(--sidebar-width-rail-fullscreen);
-	--ao-titlebar-content-left: calc(var(--spacing-titlebar-cluster-left-fullscreen) + var(--size-titlebar-cluster-width) + var(--titlebar-history-inset-fullscreen) + var(--size-titlebar-content-gap));
+	--ao-titlebar-content-left: calc(
+		var(--spacing-titlebar-cluster-left-fullscreen) + var(--size-titlebar-cluster-width) + var(--titlebar-history-inset-fullscreen) + var(--size-titlebar-content-gap) - var(--size-center-panel-inset-mac) - 1px
+	);
 }
 
 /* The utility inlines the theme's 8px, so the cluster's left is set here. */
@@ -9617,23 +9600,6 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 
 html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__toolbar {
 	border-bottom-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
-}
-
-html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector-launcher-item] {
-	border-radius: var(--radius-overlay-row);
-	padding-block: 6px;
-	font-size: var(--font-size-base);
-	line-height: 20px;
-	color: var(--foreground);
-}
-
-html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector-launcher-item]:is(:hover, :focus-visible) {
-	background-color: color-mix(in oklab, var(--foreground) 12%, transparent);
-}
-
-html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector-launcher-shortcut] {
-	letter-spacing: normal;
-	color: var(--muted-foreground);
 }
 
 /* The design canvas while it zooms (SessionCanvasView): the parts drawn at
