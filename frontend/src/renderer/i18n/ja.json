@@ -313,6 +313,7 @@
 	"chat.usageLimit.resume": "再開",
 	"chat.usageLimit.cancelAutoResume": "自動再開をキャンセル",
 	"chat.usageLimit.autoResume": "リセット時に自動再開",
+	"chat.usageLimit.switchAgent": "今すぐ続けるには、下で別のエージェントを選択してください。",
 	"settings.compute.navLabel": "コンピュート",
 	"settings.compute.title": "コンピュート",
 	"settings.compute.connections": "接続",
