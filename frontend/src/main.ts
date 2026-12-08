@@ -2201,7 +2201,6 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	const devExtras: Record<string, string> = {};
 	if (isDev) {
 		if (!process.env.AO_PORT) devExtras.AO_PORT = String(DEV_DAEMON_PORT);
-		if (!process.env.AO_RUN_FILE) devExtras.AO_RUN_FILE = runFilePath() ?? "";
 		if (!process.env.AO_DATA_DIR) devExtras.AO_DATA_DIR = path.join(os.homedir(), ".ao", DEV_STATE_SUBDIR, "data");
 		devExtras.AO_ALLOWED_ORIGINS = devDaemonAllowedOrigins(
 			process.env.AO_ALLOWED_ORIGINS,
@@ -2213,7 +2212,10 @@ function daemonEnv(forceKeep = keepDaemonAlive(process.env)): NodeJS.ProcessEnv 
 	}
 	// Windows keeps its native environment semantics while overlaying values
 	// exported by the selected login-shell probe.
-	const runFile: Record<string, string> = process.env.AO_RUN_FILE ? { AO_RUN_FILE: runFilePath() ?? "" } : {};
+	// The daemon writes the run file this process polls, even when the login
+	// shell exports another AO_RUN_FILE.
+	const polledRunFile = runFilePath();
+	const runFile: Record<string, string> = polledRunFile ? { AO_RUN_FILE: polledRunFile } : {};
 	if (process.platform === "win32") {
 		return { ...process.env, ...(cachedShellEnv ?? {}), ...devExtras, ...runFile, ...telemetryOverrides(), ...ownerTag };
 	}
