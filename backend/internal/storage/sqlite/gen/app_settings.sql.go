@@ -186,6 +186,20 @@ func (q *Queries) SetLimitHistory(ctx context.Context, arg SetLimitHistoryParams
 	return err
 }
 
+const setOrchestratorMode = `-- name: SetOrchestratorMode :exec
+UPDATE app_settings SET orchestrator_mode = ?, updated_at = ? WHERE id = 1
+`
+
+type SetOrchestratorModeParams struct {
+	OrchestratorMode string
+	UpdatedAt        time.Time
+}
+
+func (q *Queries) SetOrchestratorMode(ctx context.Context, arg SetOrchestratorModeParams) error {
+	_, err := q.db.ExecContext(ctx, setOrchestratorMode, arg.OrchestratorMode, arg.UpdatedAt)
+	return err
+}
+
 const setSessionRetentionDays = `-- name: SetSessionRetentionDays :exec
 UPDATE app_settings SET session_retention_days = ?, updated_at = ? WHERE id = 1
 `
