@@ -15,7 +15,12 @@ export function decodePath(path: string): string {
 
 export function isBareFileLineReference(reference: string): boolean {
 	const name = /^([^/\\:]+):\d+(?::\d+)?$/.exec(reference)?.[1];
-	return name !== undefined && /.\.[A-Za-z\d][A-Za-z\d_+-]*$/.test(name);
+	if (!name) return false;
+	const extension = /.\.([A-Za-z\d][A-Za-z\d_+-]*)$/.exec(name)?.[1];
+	if (!extension) return false;
+	// A bare hostname and port have the same shape. Require a familiar file
+	// extension for hostname-shaped names. A ./ prefix disambiguates other files.
+	return FILE_EXTENSIONS.has(extension.toLowerCase()) || !/^[\p{L}\d][\p{L}\d.-]*$/u.test(name);
 }
 
 function hasNonFileScheme(reference: string): boolean {
@@ -47,10 +52,11 @@ export function normalizeWorkspaceFileReference(reference: string): string {
 	return normalizeWorkspacePath(path);
 }
 
-/** Extract the first line from common editor/file-link location suffixes. */
-export function workspaceFileReferenceLine(reference: string): number | undefined {
+/** Extract a line from a raw editor reference or from an href's path and fragment. */
+export function workspaceFileReferenceLine(reference: string, fragment?: string): number | undefined {
 	const decoded = decodePath(reference.trim());
-	const match = decoded.match(/#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i)
+	const hash = fragment === undefined ? decoded.slice(decoded.lastIndexOf("#")) : decodePath(fragment);
+	const match = hash.match(/^#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i)
 		?? decoded.match(/:(\d+)(?::\d+)?$/);
 	if (!match) return undefined;
 	const line = Number(match[1]);

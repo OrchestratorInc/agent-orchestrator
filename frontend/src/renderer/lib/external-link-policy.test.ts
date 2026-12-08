@@ -101,6 +101,12 @@ describe("external link policy", () => {
 		expect(isPotentialWorkspaceFileLink("..\\README.md:5")).toBe(false);
 	});
 
+	it("keeps bare host and port references out of workspace file routing", () => {
+		expect(isPotentialWorkspaceFileLink("127.0.0.1:8080")).toBe(false);
+		expect(isPotentialWorkspaceFileLink("api.example.com:443")).toBe(false);
+		expect(isPotentialWorkspaceFileLink("./api.example.com:443")).toBe(true);
+	});
+
 	it("checks long dotted hrefs in linear time", () => {
 		expect(isPotentialWorkspaceFileLink(`${"a.".repeat(100_000)}!`)).toBe(false);
 		expect(isPotentialWorkspaceFileLink(`${"a.".repeat(100_000)}+:5`)).toBe(false);

@@ -616,7 +616,8 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 	// is still encoded, so a name's own "#" or "?" (%23, %3F) stays.
 	const linkedFile = hrefTarget && sessionId && onFileOpen ? explicitWorkspaceFilePath(hrefTarget) : undefined;
 	const ownArtifact = linkedFile && sessionId && sessionArtifactPath(linkedFile, sessionId) ? linkedFile : undefined;
-	const openInFiles = ownArtifact ?? (filePath && hrefTarget && (!/\.html?$/i.test(filePath) || workspaceFileReferenceLine(href ?? "") != null) ? workspaceFileOpenTarget(hrefTarget, filePath) : undefined);
+	const line = filePath && hrefTarget ? workspaceFileReferenceLine(hrefTarget, href?.match(/#.*$/)?.[0] ?? "") : undefined;
+	const openInFiles = ownArtifact ?? (filePath && hrefTarget && (!/\.html?$/i.test(filePath) || line != null) ? workspaceFileOpenTarget(hrefTarget, filePath) : undefined);
 	if (remoteHost && href && ((isHostLocalWebLink(href) && !hostLocalLinks) || (isPotentialWorkspaceFileLink(href) && !openInFiles))) {
 		const unavailable = <span className="text-muted-foreground" title={REMOTE_PREVIEW_UNAVAILABLE}>
 			{children}<span className="sr-only"> (remote preview unavailable)</span>
@@ -669,7 +670,6 @@ function MarkdownLinkTarget({ href, children, className, menuPath, node, labelTe
 				}
 				if (openInFiles && onFileOpen) {
 					event.preventDefault();
-					const line = workspaceFileReferenceLine(href ?? "");
 					if (line == null) onFileOpen(openInFiles);
 					else onFileOpen(openInFiles, line);
 					return;

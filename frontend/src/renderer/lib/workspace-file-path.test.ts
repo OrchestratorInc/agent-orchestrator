@@ -184,6 +184,8 @@ describe("matchWorkspaceFilePath", () => {
 		expect(explicitWorkspaceFilePath("docs/new.ts#L4")).toBe("docs/new.ts");
 		expect(explicitWorkspaceFilePath("NEW.md:5")).toBe("NEW.md");
 		expect(explicitWorkspaceFilePath("NEW.md")).toBeUndefined();
+		expect(explicitWorkspaceFilePath("127.0.0.1:8080")).toBeUndefined();
+		expect(explicitWorkspaceFilePath("localhost.dev:3000")).toBeUndefined();
 		expect(explicitWorkspaceFilePath("https://example.com/docs/new.ts")).toBeUndefined();
 		expect(explicitWorkspaceFilePath("//example.com/docs/new.ts")).toBeUndefined();
 		expect(explicitWorkspaceFilePath("mailto:dev@example.com")).toBeUndefined();

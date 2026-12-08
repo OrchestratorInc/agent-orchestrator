@@ -398,6 +398,23 @@ describe("ChatMarkdown", () => {
 		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 
+	it("routes HTML links by their file location while preserving the preview query", async () => {
+		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
+		renderWithLinkHandler(
+			"[preview](docs/index.html?server=http://localhost:3000) and [source](docs/index.html?time=12:30#L5)",
+			onLinkOpen,
+			["docs/index.html"],
+			onFileOpen,
+		);
+
+		await userEvent.click(screen.getByRole("link", { name: "preview" }));
+		await userEvent.click(screen.getByRole("link", { name: "source" }));
+
+		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith("docs/index.html?server=http://localhost:3000");
+		expect(onFileOpen).toHaveBeenCalledExactlyOnceWith("docs/index.html", 5);
+	});
+
 	it("opens an explicit relative file link before the workspace catalog catches up", async () => {
 		const onFileOpen = vi.fn();
 		const onLinkOpen = vi.fn();
