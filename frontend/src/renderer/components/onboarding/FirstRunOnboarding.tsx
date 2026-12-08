@@ -73,7 +73,7 @@ import { AgentAvatar } from "../AgentAvatar";
 import { CloudLocalSignInDialog } from "../CloudLocalSignInDialog";
 import { GitHubIcon } from "../GitHubIcon";
 import { FocusScope } from "@radix-ui/react-focus-scope";
-import { sessionImportPreviewQuery, useImportableAgents, useImportOfferShown, type ImportCandidate } from "../../lib/session-import";
+import { countBy, sessionImportPreviewQuery, useImportableAgents, useImportOfferShown, type ImportCandidate } from "../../lib/session-import";
 import { FolderImport } from "../SessionImportDialog";
 import { Badge } from "../ui/badge";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -1488,6 +1488,11 @@ function AgentPicker({ value, options, labelFor, labelledBy, onChange }: {
  * agents pick up issues assigned to you. The preview plays the PRs' trips
  * through CI and review meanwhile.
  */
+/** The import row's logos, then "+N" for the rest. */
+const MAX_IMPORT_LOGOS = 3;
+/** Agents named in the import row's line; more are counted instead. */
+const MAX_NAMED_IMPORT_AGENTS = 2;
+
 /** A chat the folder import can bring in: not imported yet, and tied to a folder. */
 function importableFromFolder(chat: ImportCandidate): boolean {
 	return !chat.sessionId && Boolean(chat.projectId || chat.folder);
@@ -1502,19 +1507,27 @@ function ImportChatsRow({ onImport }: { onImport: () => void }) {
 	const importable = useImportableAgents(true);
 	const preview = useQuery({ ...sessionImportPreviewQuery, staleTime: 60_000, enabled: importable.length > 0 });
 	const chats = (preview.data?.candidates ?? []).filter(importableFromFolder);
-	const agents = [...new Set(chats.map((chat) => chat.harness))];
+	// The agents with the most chats first, so the logos shown are the ones
+	// the person uses most.
+	const agents = [...countBy(chats.map((chat) => chat.harness))].sort((a, b) => b[1] - a[1]).map(([agent]) => agent);
 	const shown = importable.length > 0 && !preview.isError && !(preview.isSuccess && chats.length === 0);
 	useImportOfferShown("onboarding", shown && chats.length > 0);
 	if (!shown) return null;
-	const list = new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map(agentLabel));
+	// Up to two agents are named; more are counted, so the line stays short.
+	const list = agents.length > MAX_NAMED_IMPORT_AGENTS
+		? t("firstRun.importAgentCount", { count: agents.length })
+		: new Intl.ListFormat(i18n.language, { type: "conjunction" }).format(agents.map(agentLabel));
+	const logos = agents.length ? agents : importable;
+	const extra = logos.length - MAX_IMPORT_LOGOS;
 	return (
 		<ul className={ROW_LIST} data-testid="onboarding-import-chats">
 			<CheckRow
 				icon={
 					<span className="flex shrink-0 items-center gap-1">
-						{(agents.length ? agents : importable).slice(0, 3).map((agent) => (
+						{logos.slice(0, MAX_IMPORT_LOGOS).map((agent) => (
 							<AgentAvatar key={agent} className="size-icon-md" decorative provider={agent} />
 						))}
+						{extra > 0 ? <span className="text-caption tabular-nums text-muted-foreground">{t("sessionImport.offerMore", { count: extra })}</span> : null}
 					</span>
 				}
 				label={t("sessionImport.offerTitle")}
