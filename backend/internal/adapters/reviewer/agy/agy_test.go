@@ -457,7 +457,7 @@ func TestSeedTrustedWorkspacePreservesExistingSettings(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"permissions":{"allow":["Read"]},"trustedWorkspaces":["/existing/project",7]}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("\xef\xbb\xbf"+`{"permissions":{"allow":["Read"]},"trustedWorkspaces":["/existing/project",7]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // idempotent: a retry adds nothing
