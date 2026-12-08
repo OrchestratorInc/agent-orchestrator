@@ -101,12 +101,17 @@ function iconNames(source: string): string[] {
 	return [...names];
 }
 
-/** The end of the opening tag that starts at `start`: its first `>` outside braces that is not part of `=>`. */
+/** The end of the opening tag that starts at `start`: its first `>` outside braces and quoted strings that is not part of `=>`. */
 function tagEnd(source: string, start: number): number {
 	let depth = 0;
+	let quote = "";
 	for (let i = start; i < source.length; i += 1) {
-		const char = source[i];
-		if (char === "{") depth += 1;
+		const char = source[i]!;
+		if (quote) {
+			if (char === "\\") i += 1;
+			else if (char === quote) quote = "";
+		} else if (char === '"' || char === "'" || char === "`") quote = char;
+		else if (char === "{") depth += 1;
 		else if (char === "}") depth -= 1;
 		else if (char === ">" && depth === 0 && source[i - 1] !== "=") return i;
 	}
@@ -182,6 +187,9 @@ describe("design system guard", () => {
 		expect(flagged(`<Check className="size-icon-sm" />`)).toEqual([]);
 		expect(flagged(`<Check className="size-${"[0.85em]"}" />`)).toEqual([]);
 		expect(flagged(`<Check className="hover:size-icon-md" />`)).toEqual([]);
+		// A `>` or `}` inside a quoted class is not the end of the tag or of an expression.
+		expect(flagged(`<Check className="[&>path]:fill-none size-${"4"}" />`)).toEqual([`<Check> size-${"4"}`]);
+		expect(flagged(`<Check title="}" className="size-icon-sm" />\n<span className="size-${"6"}" />`)).toEqual([]);
 		// Not an icon: a box may be any size.
 		expect(flagged(`<Box className="size-${"6"}" />`)).toEqual([]);
 		expect(flagged(`<Checkbox className="size-${"4"}" />`)).toEqual([]);
