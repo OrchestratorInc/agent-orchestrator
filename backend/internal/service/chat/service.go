@@ -133,6 +133,8 @@ type Service struct {
 
 	runPromptSuggestion   func(context.Context, domain.SessionID, string, string, string) (string, error)
 	promptSuggestionSlots chan struct{}
+	// promptSuggestions holds each session's last promptSuggestionMemo.
+	promptSuggestions sync.Map
 
 	mu               sync.RWMutex
 	controllers      map[domain.SessionID]*Controller

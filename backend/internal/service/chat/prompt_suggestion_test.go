@@ -423,3 +423,25 @@ func TestPromptSuggestionAddsLatestTurnsLastToolCall(t *testing.T) {
 		t.Fatalf("suggestion = %q, %v", prompt, err)
 	}
 }
+
+func TestPromptSuggestionReturnsStoredAnswerForSameTurn(t *testing.T) {
+	h := newHarness(t)
+	turnID := settledSuggestionTurn(t, h)
+	var calls int
+	h.svc.SetPromptSuggestionRunner(func(context.Context, domain.SessionID, string, string, string) (string, error) {
+		calls++
+		return fmt.Sprintf(`{"prompt":"Suggestion %d"}`, calls), nil
+	})
+	for range 2 {
+		if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, turnID); err != nil || prompt != "Suggestion 1" || calls != 1 {
+			t.Fatalf("suggestion = %q, %v, calls = %d", prompt, err, calls)
+		}
+	}
+	next := completeTurn(t, h, "Add a test", "provider-turn-2")
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 2 && s.Turns[1].State == domain.TurnStateCompleted && h.ctrl.State() == ports.ChatControllerReady
+	})
+	if prompt, err := h.svc.PromptSuggestion(context.Background(), testSession, next); err != nil || prompt != "Suggestion 2" || calls != 2 {
+		t.Fatalf("next turn reused the old suggestion: %q, %v, calls = %d", prompt, err, calls)
+	}
+}
