@@ -98,7 +98,7 @@ import type { ChatDraftBoundaryKind } from "../../shared/chat-draft-risk";
 import { SessionFileTab } from "./SessionFileTabs";
 import { SessionFileWorkspace } from "./SessionFileWorkspace";
 import { SessionFilesPopOut } from "./SessionFilesPopOut";
-import { sessionBrowserUnavailable } from "../lib/artifact-preview";
+import { sessionBrowserUnavailable, warmSessionArtifactPreviews } from "../lib/artifact-preview";
 import { SessionBrowserPopOut } from "./SessionBrowserPopOut";
 import { inspectorPanelDef, InspectorPanelVisibleContext, SessionInspector } from "./SessionInspector";
 import {
@@ -3138,6 +3138,15 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 			openCenterFile(reference, options);
 		},
 	);
+
+	const sessionForPrewarmRef = useRef(session);
+	sessionForPrewarmRef.current = session;
+	const sessionArtifactFiles = session?.artifactFiles;
+	const sessionOutputType = session?.outputType;
+	useEffect(() => {
+		if (!sessionArtifactFiles?.length) return;
+		warmSessionArtifactPreviews(sessionForPrewarmRef.current, queryClient, hostId);
+	}, [hostId, queryClient, session?.id, sessionArtifactFiles, sessionOutputType]);
 
 	const handleOpenFiles = useCallback(() => {
 		markFileViewerPerformance("files-click");

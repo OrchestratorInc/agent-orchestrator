@@ -2019,7 +2019,7 @@ function ArtifactSummaryList({
 		});
 		observer.observe(element);
 		return () => observer.disconnect();
-	}, []);
+	}, [previewLive]);
 	const previews = artifacts.slice(0, columns);
 	const rest = artifacts.slice(columns);
 	const rows = expanded ? rest : rest.slice(0, ARTIFACT_ROWS_COLLAPSED);
