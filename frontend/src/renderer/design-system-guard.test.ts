@@ -121,10 +121,22 @@ function tagEnd(source: string, start: number): number {
 	return source.length;
 }
 
-/** The string constants called `name` in this file. A prop or a computed value resolves to nothing. */
-function boundClasses(source: string, name: string): string[] {
+/**
+ * The string constant called `name` that an icon at `before` can see: the
+ * nearest one above it that is either at module level or in the same top-level
+ * block. A prop, a computed value, or another function's constant resolves to
+ * nothing.
+ */
+function boundClasses(source: string, name: string, before: number): string[] {
 	const declaration = new RegExp(`\\bconst\\s+${name.replace(/\$/g, "\\$")}\\s*=\\s*(["'\`])([^"'\`]*)\\1`, "g");
-	return [...source.matchAll(declaration)].map((match) => match[2]!);
+	const visible = [...source.matchAll(declaration)].filter((match) => {
+		const at = match.index ?? 0;
+		if (at >= before) return false;
+		const moduleLevel = !/\s/.test(source[source.lastIndexOf("\n", at) + 1]!);
+		// A closing brace or paren in column 0 ends the top-level block the constant lives in.
+		return moduleLevel || !/\n[})]/.test(source.slice(at, before));
+	});
+	return visible.slice(-1).map((match) => match[2]!);
 }
 
 function iconViolations(source: string): { match: string; index: number }[] {
@@ -135,7 +147,7 @@ function iconViolations(source: string): { match: string; index: number }[] {
 			const start = tag.index ?? 0;
 			const tagText = source.slice(start, tagEnd(source, start + tag[0].length));
 			// Classes kept in a constant count as written on the tag.
-			const bound = [...tagText.matchAll(CLASS_BINDING)].flatMap((match) => boundClasses(source, match[1]!));
+			const bound = [...tagText.matchAll(CLASS_BINDING)].flatMap((match) => boundClasses(source, match[1]!, start));
 			const text = [tagText, ...bound].join(" ");
 			const sizes = [...text.matchAll(ICON_BOX)].map((match) => match[0]).filter((size) => !EM_SIZE.test(size));
 			const props = [...text.matchAll(ICON_SIZE_PROP)].map((match) => match[0]);
@@ -212,6 +224,9 @@ describe("design system guard", () => {
 		expect(flagged(`const iconClass = "size-${"4"} shrink-0";\n<Check className={iconClass} />`)).toEqual([`<Check> size-${"4"}`]);
 		expect(flagged(`const iconClass = "size-icon-sm";\n<Check className={iconClass} />`)).toEqual([]);
 		expect(flagged(`function Row({ className }) { return <Check className={className} />; }`)).toEqual([]);
+		expect(flagged(`function Row() {\n\tconst iconClass = "size-${"4"}";\n\treturn <Check className={iconClass} />;\n}`)).toEqual([`<Check> size-${"4"}`]);
+		// Another function's constant of the same name is not the icon's.
+		expect(flagged(`function Tile() {\n\tconst className = "size-${"6"}";\n\treturn <div className={className} />;\n}\nfunction Mark({ className }) {\n\treturn <Check className={className} />;\n}`)).toEqual([]);
 		// Not an icon: a box may be any size.
 		expect(flagged(`<Box className="size-${"6"}" />`)).toEqual([]);
 		expect(flagged(`<Checkbox className="size-${"4"}" />`)).toEqual([]);
