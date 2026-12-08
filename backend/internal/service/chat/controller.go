@@ -2461,6 +2461,20 @@ func (c *Controller) drainOne(ctx context.Context) error {
 // drainLocked is drain with the dispatch lock already held. Turn completion
 // uses it so committing the completion, clearing primary ownership, and claiming
 // the next queued request are one serialized lifecycle transition.
+// drainAfterQueuedSwitch drains once the switch the queued message turnID waited
+// for has run. The switch is marked as run only while that message is still next:
+// one moved back in the queue meanwhile keeps it for when its turn comes.
+func (c *Controller) drainAfterQueuedSwitch(ctx context.Context, turnID string) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil && next.TurnID == turnID {
+		if err := c.store.ClearQueuedTurnProviderSwitch(ctx, c.conversation.ID, turnID); err != nil {
+			return err
+		}
+	}
+	return c.drainLocked(ctx, true)
+}
+
 //
 // allowDispatch gates sending the next queued turn. A pending Stop cutoff forces
 // it true so messages typed after Stop still send.
@@ -2715,7 +2729,7 @@ func (c *Controller) BeginHandoff(
 // or interrupts accepted work: branch changes (an edit, a branch activation) are
 // refused until the user stops the active turn and the durable queue is empty.
 func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
-	return c.beginIdleBranchHandoff(ctx, false)
+	return c.beginIdleBranchHandoff(ctx, false, "")
 }
 
 // BeginIdleProviderSwitchHandoff is BeginIdleBranchHandoff for a switch to another
@@ -2726,11 +2740,19 @@ func (c *Controller) BeginIdleBranchHandoff(ctx context.Context) error {
 // switch, and the next message sent to the new agent releases them. Queued
 // messages the queue hold does not explain are work the source would still do, and
 // refuse the switch as they do any other branch change.
-func (c *Controller) BeginIdleProviderSwitchHandoff(ctx context.Context) error {
-	return c.beginIdleBranchHandoff(ctx, true)
+//
+// forQueuedTurn names the queued message the switch runs for, when it runs for
+// one. The queue can change while that switch is prepared, so it is refused with
+// errQueuedSwitchMoved unless the message is still next.
+func (c *Controller) BeginIdleProviderSwitchHandoff(ctx context.Context, forQueuedTurn string) error {
+	return c.beginIdleBranchHandoff(ctx, true, forQueuedTurn)
 }
 
-func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMayStay bool) error {
+// errQueuedSwitchMoved refuses a switch run for a queued message that is no
+// longer next in the queue.
+var errQueuedSwitchMoved = errors.New("the queue changed before the switch for a queued message")
+
+func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMayStay bool, forQueuedTurn string) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 
@@ -2743,7 +2765,11 @@ func (c *Controller) beginIdleBranchHandoff(ctx context.Context, queueHoldMaySta
 		return ErrTurnRunning
 	}
 	keepQueued := false
-	if next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil {
+	next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID)
+	if forQueuedTurn != "" && (errors.Is(err, domain.ErrNoQueuedTurn) || (err == nil && next.TurnID != forQueuedTurn)) {
+		return errQueuedSwitchMoved
+	}
+	if err == nil {
 		// Read the hold itself, not just that messages wait: queued rows with
 		// nothing holding them are about to dispatch. A failed latest turn holds
 		// them too, with or without the stored usage-limit hold.

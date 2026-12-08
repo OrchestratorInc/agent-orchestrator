@@ -66,6 +66,10 @@ type ProviderSwitchRequest struct {
 	// HandoffNote is the note the target provider starts with. The switch
 	// front door builds it; it is never accepted from a client.
 	HandoffNote string
+	// QueuedTurnID names the queued message this switch runs for. The switch is
+	// refused unless that message is still next in the queue. It is never
+	// accepted from a client.
+	QueuedTurnID string
 }
 
 // ChatProviderSwitch is an internal launch reservation. The source controller

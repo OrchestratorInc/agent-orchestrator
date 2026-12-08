@@ -210,8 +210,8 @@ func (s *Service) waitsForQueuedSwitch(ctx context.Context, id domain.SessionID,
 // chat's agent has a turn running or messages queued, which a message sent with
 // the switch can wait out in the queue. An approval or question belongs to the
 // running turn, so the switch waits for its answer as that turn does. Any other
-// busy refusal (another handoff, a child turn still running) has no drain coming
-// to run the switch, so it stays a refusal.
+// busy refusal (another handoff) has no drain coming to run the switch, so it
+// stays a refusal.
 func (s *Service) switchWaitsForAgent(ctx context.Context, id domain.SessionID, err error) bool {
 	var refusal *domain.ProviderSwitchError
 	if !errors.As(err, &refusal) ||
@@ -272,7 +272,7 @@ func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionI
 			TargetHarness: picked.TargetHarness, IdempotencyKey: picked.IdempotencyKey,
 			Model: picked.Model, Effort: picked.Effort, FastMode: picked.FastMode,
 			PermissionMode: picked.PermissionMode, Ultracode: picked.Ultracode,
-			AutoCompactWindow: picked.AutoCompactWindow,
+			AutoCompactWindow: picked.AutoCompactWindow, QueuedTurnID: queued.TurnID,
 		}
 		// The agent may be the picked one by now: another window switched to it, or
 		// the daemon restarted after the switch and before the message was released.
@@ -281,11 +281,13 @@ func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionI
 		}
 	}
 	var refusal *domain.ProviderSwitchError
+	switched := err == nil
 	switch {
-	case err == nil:
-		if err := s.store.ClearQueuedTurnProviderSwitch(ctx, conversation.ID, queued.TurnID); err != nil {
-			return err
-		}
+	case switched:
+	case errors.Is(err, errQueuedSwitchMoved):
+		// The queue changed while the switch was being prepared, and the chat has not
+		// moved. The drain below starts again from the message that is next now.
+		err = nil
 	case ctx.Err() != nil,
 		errors.As(err, &refusal) && (refusal.Kind == domain.ProviderSwitchRefusalBusy ||
 			refusal.Kind == domain.ProviderSwitchRefusalPendingInteraction ||
@@ -304,6 +306,9 @@ func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionI
 	controller, controllerErr := s.Controller(id)
 	if controllerErr != nil {
 		return errors.Join(err, controllerErr)
+	}
+	if switched {
+		return controller.drainAfterQueuedSwitch(ctx, queued.TurnID)
 	}
 	return errors.Join(err, controller.drain(ctx))
 }
@@ -575,7 +580,7 @@ func (s *Service) switchProviderAgent(ctx context.Context, id domain.SessionID, 
 	// Only a switch lets queued messages stay, and only those a failed turn's
 	// queue hold explains; an edit or a branch activation refuses them.
 	beginHandoff := func(ctx context.Context) (domain.ProviderSwitchResult, error) {
-		return domain.ProviderSwitchResult{}, source.BeginIdleProviderSwitchHandoff(ctx)
+		return domain.ProviderSwitchResult{}, source.BeginIdleProviderSwitchHandoff(ctx, request.QueuedTurnID)
 	}
 	if request.Force {
 		beginHandoff = source.BeginForcedBranchHandoff
