@@ -269,10 +269,7 @@ function SubagentConversation({
 	const child = useConversation(childSession, useContext(ChatHostId));
 	const childItems = child.snapshot?.items;
 	const { hasOlder, isLoadingOlder, loadOlder } = child;
-	useEffect(() => {
-		if (hasOlder && !isLoadingOlder) loadOlder();
-	}, [hasOlder, isLoadingOlder, loadOlder]);
-	const shown = useMemo(() => (childSession && childItems && !hasOlder ? sessionChildTranscript(agent, childItems) : agent), [agent, childItems, childSession, hasOlder]);
+	const shown = useMemo(() => (childSession && childItems ? sessionChildTranscript(agent, childItems, !hasOlder) : agent), [agent, childItems, childSession, hasOlder]);
 	const elapsed = elapsedLabel(agent, now);
 	const backLabel = t("chat.subagent.panel.back");
 	const backButton = useRef<HTMLButtonElement>(null);
@@ -309,6 +306,13 @@ function SubagentConversation({
 			</div>
 			{/* Scrolls like the chat beside it: no painted track, and long words wrap instead of widening it. */}
 			<div className="cursor-chat-timeline scrollbar-none min-h-0 flex-1 select-text overflow-y-auto overflow-x-hidden px-4 py-4 wrap-break-word">
+				{childSession && hasOlder ? (
+					<div className="flex justify-center pb-3">
+						<Button type="button" size="sm" variant="quiet" disabled={isLoadingOlder} onClick={loadOlder}>
+							{t("sideChat.loadEarlierMessages")}
+						</Button>
+					</div>
+				) : null}
 				<SubagentTranscript
 					agent={shown}
 					disclosureKey={`subagent-panel:${agent.launch.id}`}

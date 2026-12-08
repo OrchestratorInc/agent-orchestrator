@@ -996,7 +996,7 @@ describe("withSpawnedSessions", () => {
 			{ ...step("r1", "", { sequence: 3 }), activityKind: "reasoning" },
 			{ kind: "message", id: "a1", sequence: 4, revision: 0, role: "assistant", origin: "provider", text: "It is 396.", streaming: false, createdAt: at(4) },
 		];
-		const shown = sessionChildTranscript(read(items), child);
+		const shown = sessionChildTranscript(read(items), child, true);
 		expect(shown.prompt).toBe("Compute 17 * 23 + 5.");
 		expect(shown.steps.map((each) => each.id)).toEqual(["s1", "a1"]);
 		expect(stepSections(shown.steps).map((section) => section.kind)).toEqual(["run", "said"]);

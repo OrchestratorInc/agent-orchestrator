@@ -293,7 +293,7 @@ export function launchedSession(launch: ConversationActivity): string | undefine
 
 const CHILD_STEP_KINDS = new Set(["command", "file_change", "mcp_tool", "ao_action"]);
 
-export function sessionChildTranscript(agent: Subagent, items: readonly ConversationItem[]): Subagent {
+export function sessionChildTranscript(agent: Subagent, items: readonly ConversationItem[], fromStart: boolean): Subagent {
 	const prompt = items.find((item) => item.kind === "message" && item.role === "user");
 	const steps = items.flatMap((item): ConversationActivity[] => {
 		if (item.kind === "activity") return CHILD_STEP_KINDS.has(item.activityKind) ? [item] : [];
@@ -311,7 +311,7 @@ export function sessionChildTranscript(agent: Subagent, items: readonly Conversa
 			createdAt: item.createdAt,
 		}];
 	});
-	return { ...agent, prompt: prompt?.kind === "message" ? prompt.text : agent.prompt, steps };
+	return { ...agent, prompt: fromStart && prompt?.kind === "message" ? prompt.text : agent.prompt, steps };
 }
 
 function spawnedChild(item: ConversationItem): string | undefined {

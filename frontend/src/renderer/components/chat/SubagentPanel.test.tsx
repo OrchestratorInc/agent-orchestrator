@@ -247,7 +247,7 @@ describe("SubagentPanel", () => {
 		expect(screen.getByText("This chat has no subagents yet.")).toBeInTheDocument();
 	});
 
-	it("reads a spawned child's own chat from this chat's host, and names its assignment once the start is read", () => {
+	it("reads a spawned child's own chat from this chat's host, and names its assignment once the start is read", async () => {
 		const spawn: ConversationItem = {
 			kind: "activity",
 			id: "act-kid",
@@ -264,19 +264,19 @@ describe("SubagentPanel", () => {
 		const items = withSpawnedSessions([spawn], new Set(["kid"]), new Map());
 		const launchItem = items.find((item) => item.id === "act-kid")!;
 		const ref: SubagentRef = { launch: launchItem, steps: partitionSubagentSteps(items).steps.get("act-kid") ?? [], live: true } as SubagentRef;
-		const said = (id: string, text: string, sequence: number): ConversationItem => ({
+		const said = (id: string, text: string, sequence: number, role: "user" | "assistant" = "user"): ConversationItem => ({
 			kind: "message",
 			id,
 			sequence,
 			revision: 0,
-			role: "user",
-			origin: "human",
+			role,
+			origin: role === "user" ? "human" : "provider",
 			text,
 			streaming: false,
 			createdAt: "2026-12-08T10:00:00.000Z",
 		});
 		const loadOlder = vi.fn();
-		Object.assign(child, { calls: [], items: [said("late", "A later note", 90)], hasOlder: true, loadOlder });
+		Object.assign(child, { calls: [], items: [said("late", "A later note", 90), said("reply", "Adding them now.", 91, "assistant")], hasOlder: true, loadOlder });
 		const view = () => (
 			<ChatHostId.Provider value="h_b">
 				<SubagentPanel subagents={[ref]} openId="act-kid" onOpen={vi.fn()} onBack={vi.fn()} harness="claude-code" />
@@ -285,8 +285,10 @@ describe("SubagentPanel", () => {
 		const { rerender } = render(view());
 
 		expect(child.calls).toContainEqual(["kid", "h_b"]);
-		expect(loadOlder).toHaveBeenCalled();
-		expect(screen.queryByText("A later note")).not.toBeInTheDocument();
+		expect(screen.getByText("Adding them now.")).toBeInTheDocument();
+		expect(screen.queryByTestId("subagent-prompt")).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+		expect(loadOlder).toHaveBeenCalledOnce();
 
 		Object.assign(child, { items: [said("first", "Add the two numbers", 1), said("late", "A later note", 90)], hasOlder: false });
 		rerender(view());
