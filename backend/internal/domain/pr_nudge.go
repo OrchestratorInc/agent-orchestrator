@@ -59,6 +59,10 @@ type BaseFailure struct {
 	Check    string
 	Test     string
 	FixPR    int
+	// Pending marks a failure the base commit the PR was pushed against had,
+	// while the base's current head is still running the check: AO acts by
+	// itself once it finishes. FixPR is then the merged PR that head is.
+	Pending bool
 }
 
 // PRFollowUpLimit is how many times an item an agent left is raised again on

@@ -2104,3 +2104,26 @@ func TestDeriveKanbanPresentationAFailureTheBaseBranchHasIsNotThePRs(t *testing.
 		t.Fatalf("working agent reads %s, want Working: it is not fixing master's failure", got.DisplayStatus)
 	}
 }
+
+// While master runs the check on a fix that just merged, a PR that failed it
+// the same way waits on that run, not on a person.
+func TestDeriveKanbanPresentationWaitsOnTheBasesCI(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 8, 14, 0, 0, 0, time.Local)
+	idle := contract.KanbanSessionFacts{
+		SessionFacts: contract.SessionFacts{Activity: contract.ActivityIdle, LastActivityAt: now.Add(-time.Hour), HasSignal: true},
+		AutoInjectCI: true, AutoInjectReview: true,
+	}
+	pr := contract.KanbanPRFacts{
+		URL: "pr/11211", CI: contract.CIFailing, Mergeability: contract.MergeBlocked, FollowUpsExhausted: true,
+		BaseFailure: contract.KanbanBaseFailure{Branch: "master", Check: "Backend Tests (others)", Pending: true, FixPR: 11962},
+	}
+	got := contract.DeriveKanbanPresentation(idle, []contract.KanbanPRFacts{pr}, now, time.Minute)
+	if got.Column != contract.KanbanValidating || got.NextStep != "Waiting on master's CI to finish (fix #11962 merged); rebase notice follows" {
+		t.Fatalf("got %+v, want validating, waiting on master's CI with the merged fix", got)
+	}
+	pr.BaseFailure.FixPR = 0
+	if got := contract.DeriveKanbanPresentation(idle, []contract.KanbanPRFacts{pr}, now, time.Minute); got.NextStep != "Waiting on master's CI to finish" {
+		t.Fatalf("next step = %q, want it waiting on master's CI", got.NextStep)
+	}
+}

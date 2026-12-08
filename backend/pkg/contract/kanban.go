@@ -213,6 +213,10 @@ type KanbanBaseFailure struct {
 	Check  string
 	Test   string
 	FixPR  int
+	// Pending marks a failure the base commit the PR was pushed against had,
+	// while the base's head still runs the check; FixPR is then the merged PR
+	// that head is. AO tells the agent to rebase once it passes.
+	Pending bool
 }
 
 // waitsOnStackParent reports a live PR whose base branch belongs to another
@@ -941,6 +945,13 @@ func inheritedStep(pr KanbanPRFacts) string {
 	what := pr.BaseFailure.Check
 	if pr.BaseFailure.Test != "" {
 		what = testClass(pr.BaseFailure.Test)
+	}
+	if pr.BaseFailure.Pending {
+		step := "Waiting on " + pr.BaseFailure.Branch + "'s CI to finish"
+		if pr.BaseFailure.FixPR > 0 {
+			step += fmt.Sprintf(" (fix #%d merged); rebase notice follows", pr.BaseFailure.FixPR)
+		}
+		return step
 	}
 	step := "Fails on " + pr.BaseFailure.Branch + " too (" + what + ")"
 	if pr.BaseFailure.FixPR > 0 {
