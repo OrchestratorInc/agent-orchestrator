@@ -4488,7 +4488,7 @@ const SessionRow = memo(function SessionRow({
 					className={cn(
 						"group/nav-row relative flex w-full items-center gap-1.5 rounded-lg py-0 pr-1",
 						detailed ? "h-12" : "h-8",
-						tree ? "pl-0.5" : detailed ? "pl-1.5" : "pl-0",
+						tree ? "pl-0.5" : detailed ? "pl-1.5" : "pl-1",
 						active && "text-foreground",
 					)}
 					data-session-row=""
@@ -4589,9 +4589,9 @@ const SessionRow = memo(function SessionRow({
 								detailed ? "h-12 items-center py-0" : "h-8 items-center py-0",
 								// In the tree the pill starts after the arm, so the dot keeps the
 								// reference's 8px inset from the pill's edge.
-								// The compact dot's own box pads it 6px, so the dot itself lands on
-								// the sidebar's text edge, under the section labels.
-								tree ? cn("pl-0.5", TREE_ROW_HIT_CLASS) : detailed ? "pl-1.5" : "pl-0",
+								// The compact mark's own box pads it 6px; 4px more keeps it off the
+								// highlight's edge, about as far as the row's buttons sit from the other.
+								tree ? cn("pl-0.5", TREE_ROW_HIT_CLASS) : detailed ? "pl-1.5" : "pl-1",
 								detailed ? "pr-2" : (session.isPinned || (session.lastInteractionAt ?? session.lastUserMessageAt)) ? "pr-[36px]" : "pr-2.5",
 								// Hovered, the title box narrows to end before the archive and
 								// pin/unpin buttons, so they never sit on the text. A shared row
