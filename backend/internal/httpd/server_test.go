@@ -477,3 +477,44 @@ func TestBindIPv6LoopbackOnlyForTheLoopbackHost(t *testing.T) {
 		t.Fatal("bound [::1] for a non-loopback-IP host; want nothing")
 	}
 }
+
+func TestLoopbackKeepAliveHint(t *testing.T) {
+	cfg := config.Config{Host: "127.0.0.1", Port: 0, ShutdownTimeout: time.Second, RunFilePath: filepath.Join(t.TempDir(), "running.json")}
+	srv, err := NewWithDeps(cfg, discardLogger(), nil, APIDeps{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.listen.Close() })
+
+	idle := srv.http.IdleTimeout
+	if idle == 0 {
+		idle = srv.http.ReadTimeout
+	}
+	if idle > 0 && idle <= 125*time.Second {
+		t.Fatalf("idle timeout %s closes sockets before the client's 118 s pool deadline", idle)
+	}
+
+	cases := []struct {
+		name    string
+		handler http.Handler
+		edit    func(*http.Request)
+		want    string
+	}{
+		{"http/1.1", srv.http.Handler, func(*http.Request) {}, "timeout=120"},
+		{"http/1.0", srv.http.Handler, func(r *http.Request) { r.ProtoMinor = 0 }, ""},
+		{"event stream", srv.http.Handler, func(r *http.Request) { r.Header.Set("Accept", "text/event-stream") }, ""},
+		{"upgrade", srv.http.Handler, func(r *http.Request) { r.Header.Set("Upgrade", "websocket") }, ""},
+		{"lan handler", srv.Handler(), func(*http.Request) {}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+			tc.edit(req)
+			rec := httptest.NewRecorder()
+			tc.handler.ServeHTTP(rec, req)
+			if got := rec.Header().Get("Keep-Alive"); got != tc.want {
+				t.Fatalf("Keep-Alive = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

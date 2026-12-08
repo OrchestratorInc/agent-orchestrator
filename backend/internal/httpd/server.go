@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,7 @@ type Server struct {
 	cfg    config.Config
 	log    *slog.Logger
 	http   *http.Server
+	router http.Handler
 	listen net.Listener
 	// listen6 serves the same router on [::1] at the loopback port; nil when
 	// that address could not be bound (see bindIPv6Loopback).
@@ -70,12 +72,13 @@ func NewWithDeps(cfg config.Config, log *slog.Logger, termMgr *terminal.Manager,
 		listen6:           bindIPv6Loopback(cfg, ln, log),
 		shutdownRequested: make(chan struct{}),
 	}
+	srv.router = NewRouterWithControl(cfg, log, termMgr, deps, ControlDeps{
+		RequestShutdown:      srv.requestShutdown,
+		RequestAgentShutdown: srv.requestAgentShutdown,
+		IPv6Loopback:         srv.listen6 != nil,
+	})
 	srv.http = &http.Server{
-		Handler: NewRouterWithControl(cfg, log, termMgr, deps, ControlDeps{
-			RequestShutdown:      srv.requestShutdown,
-			RequestAgentShutdown: srv.requestAgentShutdown,
-			IPv6Loopback:         srv.listen6 != nil,
-		}),
+		Handler: keepAliveHint(srv.router),
 		// ReadHeaderTimeout guards against slow-loris even on loopback;
 		// per-request body/handler timeouts are applied per-surface.
 		ReadHeaderTimeout: 10 * time.Second,
@@ -122,8 +125,21 @@ func (s *Server) IPv6LoopbackAddr() net.Addr {
 
 // Handler returns the loopback server's built router so the daemon can share
 // the exact same handler instance with the LAN listener (via NewMobileLAN),
-// keeping the loopback and LAN surfaces identical.
-func (s *Server) Handler() http.Handler { return s.http.Handler }
+// keeping the loopback and LAN surfaces identical. It leaves out the
+// loopback-only keepAliveHint.
+func (s *Server) Handler() http.Handler { return s.router }
+
+// keepAliveHint makes Node's fetch keep idle loopback sockets for 118 s instead
+// of 4 s. The server sets no IdleTimeout, so it never closes them first.
+func keepAliveHint(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor == 1 && r.ProtoMinor >= 1 && r.Header.Get("Upgrade") == "" &&
+			!strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+			w.Header().Set("Keep-Alive", "timeout=120")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 // Run serves until ctx is cancelled (SIGINT/SIGTERM via signal.NotifyContext),
 // then performs a graceful shutdown bounded by cfg.ShutdownTimeout. It writes

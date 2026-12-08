@@ -3,10 +3,12 @@ package tmux
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -2722,4 +2724,109 @@ func TestRuntime_ServerPID(t *testing.T) {
 func TestErrorOriginStack(t *testing.T) {
 	_, err := New(Options{}).Create(context.Background(), ports.RuntimeConfig{SessionID: "stack-test"})
 	errorstest.RequireOriginStack(t, err, "adapters/runtime/tmux")
+}
+
+func tmuxSocketDir(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("tmux sockets are Unix only")
+	}
+	// macOS limits socket paths to 104 bytes, which t.TempDir() can exceed.
+	root, err := os.MkdirTemp("/tmp", "aotmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	t.Setenv("TMUX_TMPDIR", root)
+	dir := filepath.Join(root, "tmux-"+strconv.Itoa(os.Getuid()))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func listenUnix(t *testing.T, path string) *net.UnixListener {
+	t.Helper()
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ln.(*net.UnixListener)
+}
+
+func TestTmuxServerDownSocketStates(t *testing.T) {
+	dir := tmuxSocketDir(t)
+	live := filepath.Join(dir, "live")
+	liveLn := listenUnix(t, live)
+	t.Cleanup(func() { _ = liveLn.Close() })
+
+	stale := filepath.Join(dir, "stale")
+	staleLn := listenUnix(t, stale)
+	staleLn.SetUnlinkOnClose(false)
+	_ = staleLn.Close()
+
+	unreadable := filepath.Join(dir, "unreadable")
+	unreadableLn := listenUnix(t, unreadable)
+	t.Cleanup(func() { _ = unreadableLn.Close() })
+	if err := os.Chmod(unreadable, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	regular := filepath.Join(dir, "regular")
+	if err := os.WriteFile(regular, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		path string
+		down bool
+	}{
+		{"live server", live, false},
+		{"stale socket", stale, true},
+		{"missing path", filepath.Join(dir, "missing"), true},
+		{"unreadable socket", unreadable, os.Getuid() == 0},
+		{"regular file", regular, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before, statErr := os.Lstat(tc.path)
+			if got := tmuxServerDown(context.Background(), tc.path); got != tc.down {
+				t.Fatalf("tmuxServerDown = %v, want %v", got, tc.down)
+			}
+			if statErr != nil {
+				return
+			}
+			after, err := os.Lstat(tc.path)
+			if err != nil || !os.SameFile(before, after) {
+				t.Fatalf("socket file changed by the dial: %v", err)
+			}
+		})
+	}
+}
+
+func TestExecRunnerSkipsTmuxOnlyForDeadServer(t *testing.T) {
+	dir := tmuxSocketDir(t)
+	liveLn := listenUnix(t, filepath.Join(dir, "live"))
+	t.Cleanup(func() { _ = liveLn.Close() })
+	missingTmux := filepath.Join(dir, "no-tmux")
+
+	out, err := execRunner{}.Run(context.Background(), nil, missingTmux, "-L", "dead", "has-session", "-t", "=s")
+	if !errors.Is(err, errServerDown) || !serverNotRunningOutput(string(out)) {
+		t.Fatalf("dead server: out %q err %v, want no-server output without running tmux", out, err)
+	}
+	for _, args := range [][]string{
+		{"-L", "live", "has-session", "-t", "=s"},
+		{"-L", "dead", "new-session", "-d", "-s", "s"},
+	} {
+		if _, err := (execRunner{}).Run(context.Background(), nil, missingTmux, args...); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%v: err %v, want the tmux exec to run", args, err)
+		}
+	}
+
+	r := New(Options{Binary: missingTmux, LegacyBinary: missingTmux, SocketName: "dead"})
+	alive, err := r.IsAlive(context.Background(), ports.RuntimeHandle{ID: "s"})
+	if alive || !errors.Is(err, ports.ErrRuntimeUnavailable) {
+		t.Fatalf("IsAlive = %v, %v; want false, ErrRuntimeUnavailable", alive, err)
+	}
 }
