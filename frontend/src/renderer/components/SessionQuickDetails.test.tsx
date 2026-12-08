@@ -251,6 +251,41 @@ describe("SessionQuickDetailsPanel", () => {
 		expect(diffStats).not.toHaveTextContent("-");
 	});
 
+	it("does not say No changes when a merged session's Git state could not be read", () => {
+		const session = makeSession({
+			prs: [{
+				url: "https://github.com/org/repo/pull/42",
+				number: 42,
+				state: "merged",
+				ci: "passing",
+				review: "approved",
+				mergeability: "mergeable",
+				reviewComments: false,
+				updatedAt: "2026-11-23T08:00:00Z",
+			}],
+		});
+		const queryClient = makeQueryClient();
+		const filesData: WorkspaceFilesResponse = {
+			sessionId: session.id,
+			commits: [],
+			summary: { files: 0, additions: 0, deletions: 0 },
+			truncated: false,
+			files: [],
+			// A degraded reading comes back with every group empty.
+			sections: { committed: [], staged: [], unstaged: [], untracked: [], uncommitted: [] },
+			degraded: true,
+		};
+		queryClient.setQueryData(sessionWorkspaceFilesQueryKey(session.id), filesData);
+		renderWithProviders(
+			<SessionQuickDetailsPanel onOpenInspectorView={vi.fn()} orchestrator={false} session={session} subagentsAvailable={false} />,
+			queryClient,
+		);
+
+		const row = screen.getByTestId("quick-details-changes-row");
+		expect(within(row).queryByText("No changes")).not.toBeInTheDocument();
+		expect(within(row).getByText("—")).toBeInTheDocument();
+	});
+
 	it("shows project, diff stats, PR, artifact previews, and quick links without Browser or an agent/model row", () => {
 		const session = makeSession();
 		const queryClient = makeQueryClient();

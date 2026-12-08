@@ -155,6 +155,9 @@ function useSessionDiffStats(session: WorkspaceSession, orchestrator: boolean, s
 	// The Files count can seed this cache with a bare file list, before the groups arrive.
 	if (shipped && !data.sections) return { files: 0, additions: 0, deletions: 0, loaded: false };
 	const changed = shipped ? uncommittedWorkspaceFiles(data) : data.files.filter(isChangedWorkspaceFile);
+	// A reading that could not collect its Git state comes back with every group
+	// empty: that is unknown, not "No changes".
+	if (shipped && data.degraded && changed.length === 0) return { files: 0, additions: 0, deletions: 0, loaded: false };
 	return {
 		files: changed.length,
 		additions: changed.reduce((total, f) => total + (f.additions ?? 0), 0),
