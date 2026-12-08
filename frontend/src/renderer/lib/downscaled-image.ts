@@ -26,6 +26,7 @@ export const MAX_CONVERTING = 2;
 type Job = { consumers: number; started: boolean; promise: Promise<Entry>; start: () => void };
 
 const kept = new Map<string, Entry>();
+const pinned = new Map<string, HTMLImageElement>();
 const jobs = new Map<string, Job>();
 const queue: Job[] = [];
 let converting = 0;
@@ -42,9 +43,16 @@ function pump(): void {
 function keep(src: string, entry: Entry): Entry {
 	kept.delete(src);
 	kept.set(src, entry);
+	if ("url" in entry && typeof Image !== "undefined" && !pinned.has(src)) {
+		const image = new Image();
+		image.src = entry.url;
+		void image.decode?.().catch(() => undefined);
+		pinned.set(src, image);
+	}
 	while (kept.size > MAX_KEPT) {
 		const [oldest, dropped] = kept.entries().next().value as [string, Entry];
 		kept.delete(oldest);
+		pinned.delete(oldest);
 		// An <img> that already shows this copy keeps it; only new loads need the URL.
 		if ("url" in dropped) URL.revokeObjectURL(dropped.url);
 	}
