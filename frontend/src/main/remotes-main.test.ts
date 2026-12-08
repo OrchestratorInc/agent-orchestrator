@@ -1015,15 +1015,35 @@ describe("registerRemotesIpc", () => {
 			});
 			await remotes.setLend("h_workbox", "screen", true);
 			const to = { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" };
-			await remotes.lendMoved("h_workbox", to);
-			expect((await saved(file))[0].lend).toEqual({ movedTo: to, devicesOff: true });
-			base = "http://127.0.0.1:3001";
-			await remotes.syncComputerUseTarget();
-			expect((await saved(file))[0].lend).toEqual({ movedTo: to, devicesOff: true });
-			putStatus = 200;
-			await remotes.syncComputerUseTarget();
-			expect((await saved(file))[0].lend).toEqual({ movedTo: to });
+			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+			try {
+				await remotes.lendMoved("h_workbox", to);
+				expect((await saved(file))[0].lend).toEqual({ movedTo: to, devicesOff: true });
+				base = "http://127.0.0.1:3001";
+				await remotes.syncComputerUseTarget();
+				expect((await saved(file))[0].lend).toEqual({ movedTo: to, devicesOff: true });
+				putStatus = 200;
+				await vi.advanceTimersByTimeAsync(10_000);
+				await vi.waitFor(async () => expect((await saved(file))[0].lend).toEqual({ movedTo: to }));
+			} finally {
+				vi.useRealTimers();
+			}
 			expect(calls.filter((call) => call.init.method === "PUT")).toHaveLength(2);
+		});
+
+		it("retries a moved host's paired-device turn-off when its account signs back in", async () => {
+			const file = await tempFile();
+			await writeFile(file, JSON.stringify({ remotes: [{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1", password: "old", accountUserId: TEST_ACCOUNT, lend: { movedTo: { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" }, devicesOff: true } }] }), "utf8");
+			const remotes = registerRemotes(fakeIpc().ipcMain, {
+				file, requireAccount: signedIn,
+				registry: new RemoteRegistry(async () => { throw new Error("must not connect"); }),
+				localDaemonBase: () => "http://127.0.0.1:3001",
+				daemonFetch: (async (_url: string | URL | Request, init?: RequestInit) => init?.method === "PUT"
+					? new Response("{}", { status: 200 })
+					: new Response(JSON.stringify({ devices: [{ deviceId: "d_on", name: "workbox", hostId: "h_workbox", on: true }] }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch,
+			});
+			await remotes.reconcileComputerUseTarget();
+			expect((await saved(file))[0].lend).toEqual({ movedTo: { name: "Studio Mac", at: "2026-12-07T10:00:00.000Z" } });
 		});
 
 		it("keeps a removed host's turn-off across a restart until the host acknowledges it", async () => {

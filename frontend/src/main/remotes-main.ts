@@ -228,13 +228,28 @@ export function registerRemotesIpc(
 		const missed = missedWhileDown;
 		missedWhileDown = false;
 		await reconcileComputerUseTarget(missed);
-		const moved = await owned().catch(() => [] as RemoteEntry[]);
-		for (const entry of moved) {
-			if (entry.hostId && entry.lend?.devicesOff && await turnOffDevices(entry.hostId)) {
+		await turnOffPendingDevices();
+	};
+	let deviceRetry: ReturnType<typeof setTimeout> | undefined;
+	let deviceRetryDelay = 5_000;
+	const turnOffPendingDevices = async () => {
+		clearTimeout(deviceRetry);
+		deviceRetry = undefined;
+		let pendingHosts = false;
+		for (const entry of await owned().catch(() => [] as RemoteEntry[])) {
+			if (!entry.hostId || !entry.lend?.devicesOff) continue;
+			if (await turnOffDevices(entry.hostId)) {
 				const { devicesOff: _devicesOff, ...lend } = entry.lend;
 				await updateRemote(file, entry.url, { lend });
-			}
+			} else pendingHosts = true;
 		}
+		if (!pendingHosts) {
+			deviceRetryDelay = 5_000;
+			return;
+		}
+		deviceRetry = setTimeout(() => void ordered(turnOffPendingDevices), deviceRetryDelay);
+		deviceRetry.unref?.();
+		deviceRetryDelay = Math.min(deviceRetryDelay * 2, 300_000);
 	};
 	const hostsChanged = async () => {
 		onLendChange();
@@ -289,7 +304,9 @@ export function registerRemotesIpc(
 	};
 	const lendMoved = async (hostId: string, to: { name: string; at: string }) => {
 		const entry = await ownedHost(hostId);
-		await saveLend(entry, await turnOffDevices(hostId) ? { movedTo: to } : { movedTo: to, devicesOff: true });
+		if (await turnOffDevices(hostId)) return saveLend(entry, { movedTo: to });
+		await saveLend(entry, { movedTo: to, devicesOff: true });
+		await turnOffPendingDevices();
 	};
 	const lendHosts = async () => {
 		try {
@@ -587,7 +604,10 @@ export function registerRemotesIpc(
 		lendHosts,
 		lendRevoked: (hostId) => ordered(() => lendRevoked(hostId)),
 		lendTurnedOn: (hostId) => turnedOn.delete(hostId),
-		reconcileComputerUseTarget: () => ordered(() => reconcileComputerUseTarget()),
+		reconcileComputerUseTarget: () => ordered(async () => {
+			await reconcileComputerUseTarget();
+			await turnOffPendingDevices();
+		}),
 		syncComputerUseTarget: () => ordered(syncComputerUseTarget),
 	};
 }
