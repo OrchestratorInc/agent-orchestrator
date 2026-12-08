@@ -675,6 +675,7 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		}
 	}
 	cfg = s.withIssueContext(ctx, cfg, project)
+	spawnedAt := s.now()
 	rec, promptBytes, systemPromptBytes, err := s.spawnWithTelemetry(ctx, cfg, project)
 	if err != nil {
 		s.invalidateAgentReadinessAfterLaunchFailure(cfg.Harness, err)
@@ -683,6 +684,7 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 		return domain.Session{}, 0, 0, apiErr
 	}
 	s.recordSpawnOutcome(ctx, cfg, rec, domain.ActivityStatusCompleted, nil)
+	s.recordAssignment(ctx, cfg.ParentSessionID, rec.ID, spawnedAt)
 	sess, err := s.toSession(ctx, rec)
 	if err != nil {
 		return domain.Session{}, 0, 0, err
@@ -1691,7 +1693,12 @@ func (s *Service) Send(ctx context.Context, id domain.SessionID, message string,
 
 // SendWithOptions preserves authorship facts supplied by trusted UI surfaces.
 func (s *Service) SendWithOptions(ctx context.Context, id domain.SessionID, message string, attachment *ports.SpawnAttachment, options ports.MessageDeliveryOptions) error {
-	return toAPIError(s.manager.SendWithOptions(ctx, id, message, attachment, options))
+	at := s.now()
+	if err := s.manager.SendWithOptions(ctx, id, message, attachment, options); err != nil {
+		return toAPIError(err)
+	}
+	s.recordAssignment(ctx, domain.SessionID(options.SenderSessionID), id, at)
+	return nil
 }
 
 // Rename updates the user-facing session display name.

@@ -1363,3 +1363,35 @@ func TestReviewTriggerPassesThePullRequestURL(t *testing.T) {
 		t.Fatalf("body = %s", body)
 	}
 }
+
+func TestSessionWaitUntilDoneWaitsForTheTask(t *testing.T) {
+	fastWait(t, time.Millisecond)
+	reads := 0
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-2/task": func() (int, string) {
+			reads++
+			if reads < 3 {
+				return 200, `{"sessionId":"ao-2","turnId":"t1","status":"running","reason":"still working: ao-3","workers":[{"sessionId":"ao-3","status":"running"}],"watch":["ao-2","ao-3"]}`
+			}
+			return 200, `{"sessionId":"ao-2","turnId":"t1","status":"done","reason":"the orchestrator and its 1 worker(s) finished","reply":"PR #7 is open","workers":[{"sessionId":"ao-3","status":"done"}],"watch":["ao-2"]}`
+		},
+	})
+	text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2"}, "until": "done"})
+	if isError || !strings.Contains(text, `"timedOut":false`) || !strings.Contains(text, `"taskStatus":"done"`) || !strings.Contains(text, `"reply":"PR #7 is open"`) {
+		t.Fatalf("isError = %v, text = %s", isError, text)
+	}
+	if reads != 3 {
+		t.Errorf("reads = %d, want 3", reads)
+	}
+}
+
+func TestSessionWaitUntilDoneReturnsForATerminalSession(t *testing.T) {
+	fastWait(t, time.Millisecond)
+	startFakeDaemon(t, map[string]func() (int, string){
+		"GET /api/v1/sessions/ao-2/task": fixed(409, `{"error":{"code":"SESSION_MODE_MISMATCH","message":"task status needs a Chat session"}}`),
+	})
+	text, isError := callTool(t, "session_wait", map[string]any{"sessionIds": []string{"ao-2"}, "until": "done"})
+	if isError || !strings.Contains(text, `"timedOut":false`) || !strings.Contains(text, `"error":`) {
+		t.Fatalf("isError = %v, text = %s", isError, text)
+	}
+}

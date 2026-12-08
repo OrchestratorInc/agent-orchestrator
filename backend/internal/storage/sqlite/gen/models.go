@@ -730,6 +730,7 @@ type Report struct {
 	LastError              string
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
+	DeliveredTurnID        string
 }
 
 type ReportOutput struct {
@@ -1085,6 +1086,13 @@ type ShellTerminal struct {
 	EndedAt                   sql.NullTime
 	LastAgentHarness          string
 	AgentConversationID       string
+}
+
+type TaskAssignment struct {
+	ParentTurnID    string
+	WorkerSessionID string
+	ParentSessionID string
+	AssignedAt      time.Time
 }
 
 type TelemetryEvent struct {

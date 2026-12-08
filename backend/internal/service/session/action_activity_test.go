@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -437,5 +438,22 @@ func TestActionJoinsTheCallersRunningTurn(t *testing.T) {
 	}
 	if got := spawn(t, caller.With(context.Background(), "parent"), nil).TurnID; got != "" {
 		t.Fatalf("idle: turn = %q", got)
+	}
+}
+
+func TestSpawnAndSendRecordTheTaskAssignment(t *testing.T) {
+	svc, st, fc := actionFixture(t)
+	fc.spawnRecord = domain.SessionRecord{ID: "child", ProjectID: "mer"}
+	if _, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, ParentSessionID: "parent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SendWithOptions(context.Background(), "mer-1", "more work", nil, ports.MessageDeliveryOptions{SenderSessionID: "parent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SendWithOptions(context.Background(), "mer-1", "from the user", nil, ports.MessageDeliveryOptions{AuthoredByUser: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(st.assignments, ","); got != "parent>child,parent>mer-1" {
+		t.Fatalf("assignments = %s", got)
 	}
 }

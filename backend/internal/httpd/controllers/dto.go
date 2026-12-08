@@ -6214,3 +6214,35 @@ func (n *AttentionNotifications) UnmarshalJSON(data []byte) error {
 	n.MutedKinds = wire.MutedKinds
 	return nil
 }
+
+// TaskStatusQuery selects the turn a task starts at.
+type TaskStatusQuery struct {
+	Turn string `query:"turn,omitempty" description:"A turn id, first, or latest (default): the newest turn that is not only worker reports."`
+}
+
+// TaskStatusResponse is one reading of a Chat session's task: its turn, the
+// workers that turn and the turns answering their reports gave work to, their
+// reports, and background tasks.
+type TaskStatusResponse struct {
+	SessionID    domain.SessionID     `json:"sessionId"`
+	TurnID       string               `json:"turnId,omitempty"`
+	Status       string               `json:"status" enum:"queued,starting,running,needs_input,failed,done"`
+	Phase        string               `json:"phase,omitempty" enum:"provisioning,queued,awaiting_turn,turn_missing"`
+	Reason       string               `json:"reason"`
+	FailureCode  string               `json:"failureCode,omitempty"`
+	Reply        string               `json:"reply"`
+	Asks         bool                 `json:"asks,omitempty" description:"The session itself waits on an approval or a question."`
+	FailedWorker domain.SessionID     `json:"failedWorker,omitempty" description:"The worker whose failure failed the task."`
+	Workers      []TaskWorkerResponse `json:"workers"`
+	Watch        []domain.SessionID   `json:"watch" description:"Sessions whose session events can change this reading."`
+}
+
+// TaskWorkerResponse is one worker of a task.
+type TaskWorkerResponse struct {
+	SessionID   domain.SessionID `json:"sessionId"`
+	Harness     string           `json:"harness,omitempty"`
+	Status      string           `json:"status" enum:"queued,starting,running,needs_input,failed,done"`
+	Reason      string           `json:"reason"`
+	FailureCode string           `json:"failureCode,omitempty"`
+	Asks        bool             `json:"asks,omitempty" description:"The worker waits on an approval or a question."`
+}

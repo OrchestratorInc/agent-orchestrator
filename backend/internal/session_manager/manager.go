@@ -6248,46 +6248,46 @@ var ErrPromptSubmissionUnobserved = errors.New("prompt submission was not observ
 // agent has accepted that exact message. Chat uses its native accepted-turn
 // boundary. Supported TUIs correlate the durable id through UserPromptSubmit;
 // a successful pane write alone never satisfies this method.
-func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message, clientMessageID string) error {
+func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message, clientMessageID string) (string, error) {
 	rec, ok, err := m.store.GetSession(ctx, id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !ok {
-		return ErrNotFound
+		return "", ErrNotFound
 	}
 	if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
-		handled, sendErr := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{})
+		turnID, handled, sendErr := m.sendChat(ctx, id, message, clientMessageID, ports.MessageDeliveryOptions{})
 		if !handled {
-			return ErrSemanticAcceptanceUnsupported
+			return "", ErrSemanticAcceptanceUnsupported
 		}
-		return sendErr
+		return turnID, sendErr
 	}
 	receipts, ok := m.store.(semanticDeliveryStore)
 	if !ok {
-		return errors.Errorf("%w: durable delivery receipts are unavailable", ErrSemanticAcceptanceUnsupported)
+		return "", errors.Errorf("%w: durable delivery receipts are unavailable", ErrSemanticAcceptanceUnsupported)
 	}
 	if deliveryID, valid := domain.ReportDeliveryID(domain.WrapReportDelivery(clientMessageID, message)); !valid || deliveryID != clientMessageID {
-		return errors.Errorf("%w: invalid semantic delivery id", ErrSemanticAcceptanceUnsupported)
+		return "", errors.Errorf("%w: invalid semantic delivery id", ErrSemanticAcceptanceUnsupported)
 	}
 	launchID := rec.Metadata.RuntimeLaunchID
 	accepted, err := receipts.SemanticDeliveryAccepted(ctx, id, launchID, clientMessageID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	// A delivery accepted before the daemon recorded accepted deliveries
 	// separately is still matched by the conversation checkpoint.
 	if accepted || semanticMessageAccepted(rec, clientMessageID) {
-		return nil
+		return "", nil
 	}
 	if rec.IsTerminated || rec.Activity.State == domain.ActivityExited {
-		return ErrTerminated
+		return "", ErrTerminated
 	}
 	if launchID == "" {
-		return errors.Errorf("%w: session has no active runtime launch", ErrSemanticAcceptanceUnsupported)
+		return "", errors.Errorf("%w: session has no active runtime launch", ErrSemanticAcceptanceUnsupported)
 	}
 	if !m.harnessSemanticAcceptance(rec.Harness) {
-		return ErrSemanticAcceptanceUnsupported
+		return "", ErrSemanticAcceptanceUnsupported
 	}
 	wrapped := domain.WrapReportDelivery(clientMessageID, message)
 	stopConfirmation := func(stopCtx context.Context) (bool, error) {
@@ -6299,7 +6299,7 @@ func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message
 		// authoritative and correlates this exact message through its submission
 		// marker. Any other send error is a real failure.
 		if !errors.Is(err, ErrDeliveryUnconfirmed) {
-			return err
+			return "", err
 		}
 	}
 	deadline := time.NewTimer(10 * time.Second)
@@ -6309,23 +6309,23 @@ func (m *Manager) SendSemantic(ctx context.Context, id domain.SessionID, message
 	for {
 		accepted, readErr := receipts.SemanticDeliveryAccepted(ctx, id, launchID, clientMessageID)
 		if readErr != nil {
-			return readErr
+			return "", readErr
 		}
 		if accepted {
-			return nil
+			return "", nil
 		}
 		current, found, readErr := m.store.GetSession(ctx, id)
 		if readErr != nil {
-			return readErr
+			return "", readErr
 		}
 		if !found || current.IsTerminated || current.Activity.State == domain.ActivityExited {
-			return ErrTerminated
+			return "", ErrTerminated
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return "", ctx.Err()
 		case <-deadline.C:
-			return errors.Errorf("%w: %w", ErrSemanticAcceptanceUnsupported, ErrPromptSubmissionUnobserved)
+			return "", errors.Errorf("%w: %w", ErrSemanticAcceptanceUnsupported, ErrPromptSubmissionUnobserved)
 		case <-ticker.C:
 		}
 	}
@@ -6536,7 +6536,7 @@ func (m *Manager) sendWithConfirmationStop(
 	// refused as "missing runtime handles" — true of the handles, wrong about the
 	// session, and it left `ao send` and orchestrator-to-worker relay unable to
 	// reach a chat worker.
-	if handled, err := m.sendChat(ctx, id, message, clientMessageID, options); handled {
+	if _, handled, err := m.sendChat(ctx, id, message, clientMessageID, options); handled {
 		return err
 	}
 

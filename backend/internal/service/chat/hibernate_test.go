@@ -692,6 +692,9 @@ func TestRelayChatTurnWithIDWakesHibernatedSession(t *testing.T) {
 	if err != nil || turnID == "" {
 		t.Fatalf("RelayChatTurnWithID = %q, %v", turnID, err)
 	}
+	if again, err := wakeService.RelayChatTurnWithID(ctx, testSession, "CI failed; fix it", "ci-nudge-1"); err != nil || again != turnID {
+		t.Fatalf("retried relay while asleep = %q, %v; want %q", again, err, turnID)
+	}
 	if got := resumed.sentTexts(); len(got) != 0 {
 		t.Fatalf("relay reached the provider before the wake finished: %v", got)
 	}

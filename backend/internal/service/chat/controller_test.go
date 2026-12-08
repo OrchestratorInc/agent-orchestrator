@@ -3856,6 +3856,19 @@ func TestDuplicateSendDoesNotCreateASecondTurn(t *testing.T) {
 	}
 }
 
+func TestRetriedRelayReturnsTheOriginalTurn(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	first, err := h.svc.RelaySessionChatTurn(ctx, testSession, "reports", "report-batch:1", ports.MessageDeliveryOptions{})
+	if err != nil || first == "" {
+		t.Fatalf("first relay = %q, %v", first, err)
+	}
+	second, err := h.svc.RelaySessionChatTurn(ctx, testSession, "reports", "report-batch:1", ports.MessageDeliveryOptions{})
+	if err != nil || second != first {
+		t.Fatalf("retried relay = %q, %v; want %q", second, err, first)
+	}
+}
+
 func TestDeferredDriverStartsOnlyAfterProviderTurnIDIsDurable(t *testing.T) {
 	deferred := &deferredConversation{fakeConversation: newFakeConversation()}
 	h := newHarnessWithConversation(t, deferred)

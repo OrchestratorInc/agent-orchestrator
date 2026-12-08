@@ -19171,6 +19171,60 @@ paths:
       summary: Stop an active turn without ending the session
       tags:
       - sessions
+  /api/v1/sessions/{sessionId}/task:
+    get:
+      operationId: getTaskStatus
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      - description: 'A turn id, first, or latest (default): the newest turn that
+          is not only worker reports.'
+        in: query
+        name: turn
+        schema:
+          description: 'A turn id, first, or latest (default): the newest turn that
+            is not only worker reports.'
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskStatusResponse'
+          description: OK
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Read whether a Chat session's task and the workers it gave work to
+        are done
+      tags:
+      - conversations
   /api/v1/sessions/{sessionId}/workspace/branches:
     get:
       operationId: listSessionWorkspaceBranches
@@ -36268,6 +36322,84 @@ components:
       required:
       - ready
       - requirements
+      type: object
+    TaskStatusResponse:
+      properties:
+        asks:
+          description: The session itself waits on an approval or a question.
+          type: boolean
+        failedWorker:
+          description: The worker whose failure failed the task.
+          type: string
+        failureCode:
+          type: string
+        phase:
+          enum:
+          - provisioning
+          - queued
+          - awaiting_turn
+          - turn_missing
+          type: string
+        reason:
+          type: string
+        reply:
+          type: string
+        sessionId:
+          type: string
+        status:
+          enum:
+          - queued
+          - starting
+          - running
+          - needs_input
+          - failed
+          - done
+          type: string
+        turnId:
+          type: string
+        watch:
+          description: Sessions whose session events can change this reading.
+          items:
+            type: string
+          type: array
+        workers:
+          items:
+            $ref: '#/components/schemas/TaskWorkerResponse'
+          type: array
+      required:
+      - sessionId
+      - status
+      - reason
+      - reply
+      - workers
+      - watch
+      type: object
+    TaskWorkerResponse:
+      properties:
+        asks:
+          description: The worker waits on an approval or a question.
+          type: boolean
+        failureCode:
+          type: string
+        harness:
+          type: string
+        reason:
+          type: string
+        sessionId:
+          type: string
+        status:
+          enum:
+          - queued
+          - starting
+          - running
+          - needs_input
+          - failed
+          - done
+          type: string
+      required:
+      - sessionId
+      - status
+      - reason
       type: object
     TelemetryIdentityResponse:
       properties:

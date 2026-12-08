@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -234,7 +235,18 @@ func (s *Service) SteerOrSend(
 		return SteerOrSendResult{}, err
 	}
 	defer release()
-	return controller.SteerOrSend(ctx, msg, recoverOnly)
+	at := s.now()
+	result, err := controller.SteerOrSend(ctx, msg, recoverOnly)
+	if err == nil && !recoverOnly && !result.Duplicate && msg.SenderSessionID != "" {
+		if writer, ok := s.store.(interface {
+			RecordTaskAssignment(ctx context.Context, parent, worker domain.SessionID, at time.Time) error
+		}); ok {
+			if err := writer.RecordTaskAssignment(context.WithoutCancel(ctx), domain.SessionID(msg.SenderSessionID), id, at); err != nil {
+				s.log.Warn("chat: record task assignment", "parent", msg.SenderSessionID, "worker", id, "error", err)
+			}
+		}
+	}
+	return result, err
 }
 
 // PromoteQueuedTurn delivers one already queued turn into the active turn. The

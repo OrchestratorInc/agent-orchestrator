@@ -199,7 +199,7 @@ func TestReportStoreDurableBatchIdentityExcludesLaterReportsOnRetry(t *testing.T
 	if err != nil || len(retried) != 2 || retried[0].DeliveryBatchID != batchID {
 		t.Fatalf("retried = %+v, err = %v", retried, err)
 	}
-	if _, err := s.AcknowledgeReportBatch(ctx, "ao", "token-2", now); err != nil {
+	if _, err := s.AcknowledgeReportBatch(ctx, "ao", "token-2", now, "turn-2"); err != nil {
 		t.Fatal(err)
 	}
 	next, err := s.ClaimPendingReportBatch(ctx, "ao", "token-3", now)
@@ -457,8 +457,8 @@ type retryBudgetDelivery struct {
 	submissions int
 }
 
-func (d *retryBudgetDelivery) Submit(context.Context, domain.SessionID, string, string) error {
+func (d *retryBudgetDelivery) Submit(context.Context, domain.SessionID, string, string) (string, error) {
 	d.submissions++
-	return d.err
+	return "", d.err
 }
 func (*retryBudgetDelivery) Interrupt(context.Context, domain.SessionID) error { return nil }

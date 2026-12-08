@@ -136,7 +136,7 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, projectID domain.Pr
 		}
 		batchID := scheduled[0].DeliveryBatchID
 		if batchID == "" {
-			batchID = "report-batch:" + scheduled[0].ID
+			batchID = domain.ReportBatchKeyPrefix + scheduled[0].ID
 			if err := q.AssignPendingReportsToBatch(ctx, gen.AssignPendingReportsToBatchParams{
 				DeliveryBatchID: batchID, ProjectID: string(projectID),
 			}); err != nil {
@@ -156,14 +156,14 @@ func (s *Store) ClaimPendingReportBatch(ctx context.Context, projectID domain.Pr
 }
 
 // AcknowledgeReportBatch completes only the project batch holding token.
-func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time) (int, error) {
+func (s *Store) AcknowledgeReportBatch(ctx context.Context, projectID domain.ProjectID, token string, at time.Time, turnID string) (int, error) {
 	if projectID == "" || token == "" || at.IsZero() {
 		return 0, domain.ErrInvalidReport
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	rows, err := s.qw.AcknowledgeReportBatch(ctx, gen.AcknowledgeReportBatchParams{
-		ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at),
+		ProjectID: string(projectID), ClaimToken: token, AcknowledgedAt: nullTime(at), DeliveredTurnID: turnID,
 	})
 	if err != nil {
 		return 0, errors.Errorf("acknowledge project report batch: %w", err)
@@ -392,6 +392,6 @@ func reportFromGen(r gen.Report) domain.ReportRecord {
 		SettlementDeadline: timeFromNull(r.SettlementDeadline), RepeatCount: r.RepeatCount,
 		ClaimToken: r.ClaimToken, ClaimedAt: timeFromNull(r.ClaimedAt), DeliveryAttempts: r.DeliveryAttempts,
 		AcknowledgedAt: timeFromNull(r.AcknowledgedAt), LastError: r.LastError,
-		DeliveryBatchID: r.DeliveryBatchID,
+		DeliveryBatchID: r.DeliveryBatchID, DeliveredTurnID: r.DeliveredTurnID,
 	}
 }

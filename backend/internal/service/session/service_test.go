@@ -67,6 +67,7 @@ func (f *fakeAgentReadiness) RecheckAgent(agentID string) {
 }
 
 type fakeStore struct {
+	assignments         []string
 	artifacts           map[domain.SessionID][]string
 	cleanupFacts        map[domain.SessionID]domain.SessionCleanupRecord
 	sessions            map[domain.SessionID]domain.SessionRecord
@@ -98,6 +99,11 @@ type fakeStore struct {
 	getCleanupFactsCalls  int
 	listCleanupFactsCalls int
 	cleanupFactsRequested []domain.SessionID
+}
+
+func (f *fakeStore) RecordTaskAssignment(_ context.Context, parent, worker domain.SessionID, _ time.Time) error {
+	f.assignments = append(f.assignments, string(parent)+">"+string(worker))
+	return nil
 }
 
 func newFakeStore() *fakeStore {

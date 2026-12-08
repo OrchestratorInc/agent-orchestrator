@@ -549,11 +549,15 @@ var catalog = []catalogTool{
 		desc: "Waits until every listed session stops working: it is idle, needs input, has exited, or failed to start. " +
 			"Use it instead of polling session_list. A timeout does not stop the sessions: timedOut is true and you can call it again. " +
 			"It follows a Chat session's turns exactly; for a Terminal session it reads activity, so check the result with session_read. " +
-			"A session that needs input is in the answer with status needs_input: read pending_list for it.",
+			"A session that needs input is in the answer with status needs_input: read pending_list for it. " +
+			"With until \"done\" it waits for each Chat session's latest task instead: the turn, the workers it started or sent work to, " +
+			"their reports and the orchestrator's answer to them, and background tasks. Each session then has taskStatus " +
+			"(done, failed or needs_input when it returns), reason, reply and workers.",
 		props: map[string]any{
 			"sessionIds": map[string]any{"type": "array", "minItems": 1, "maxItems": maxWaitSessions, "items": map[string]any{"type": "string"},
 				"description": "Sessions to wait for."},
 			"timeoutSec": intProp("Seconds to wait. Defaults to 50; 110 is the most one call can wait.", 1, maxWaitSeconds),
+			"until":      enumProp("settled (default): the session stops working. done: its latest task is finished, failed or needs input.", "settled", "done"),
 		},
 		required: []string{"sessionIds"},
 		call:     callSessionWait,

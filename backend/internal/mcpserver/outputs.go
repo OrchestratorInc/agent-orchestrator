@@ -53,7 +53,14 @@ var toolOutputs = map[string]map[string]any{
 	}),
 	"session_wait": object(map[string]any{
 		"timedOut": boolOut,
-		"sessions": listOf(object(withField(sessionFields, "error", textOut))),
+		"sessions": listOf(object(func() map[string]any {
+			fields := withField(sessionFields, "error", textOut)
+			for _, name := range []string{"taskStatus", "turnId", "phase", "reason", "failureCode", "reply"} {
+				fields[name] = textOut
+			}
+			fields["workers"] = listOf(object(map[string]any{"sessionId": textOut, "status": textOut, "reason": textOut, "asks": boolOut}))
+			return fields
+		}())),
 	}),
 	"pending_list": object(map[string]any{
 		"pending": listOf(object(map[string]any{"requestId": textOut, "activityKind": textOut, "summary": textOut, "detail": anyOut, "createdAt": textOut})),
