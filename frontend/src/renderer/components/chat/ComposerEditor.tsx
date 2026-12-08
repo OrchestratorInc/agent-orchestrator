@@ -59,7 +59,7 @@ import {
 	type JSX,
 	type KeyboardEvent,
 } from "react";
-import { Box, Image as ImageIcon } from "@/components/app-icons";
+import { Box, Folder, Image as ImageIcon, MessageSquare } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { continuesMentionName, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
@@ -78,7 +78,7 @@ import {
 	precedesComposerUrlInvalidly,
 	splitComposerLinks,
 } from "./composerLinks";
-import { findActiveTrigger, skillCommandName, type TriggerKind } from "./composerSuggest";
+import { findActiveTrigger, skillCommandName, type ComposerReference, type TriggerKind } from "./composerSuggest";
 import { listBackspace, listEnter, listIndent, type LinePrefixEdit } from "./composerLists";
 import { splitInlineImagePaths } from "./messageAttachments";
 import type { ComposerSentToken } from "./sentComposerTokens";
@@ -121,8 +121,8 @@ export type ComposerEditorHandle = {
 	): void;
 	/** Where a collapsed caret sits relative to the whole text; undefined for a range. */
 	caretBoundary(): { atStart: boolean; atEnd: boolean } | undefined;
-	/** Replaces the trigger with a chip: a file or skill by its value, or a person or team. */
-	insertToken(trigger: ComposerTrigger, value: string | ComposerMention): void;
+	/** Replaces the trigger with a chip: a file, folder or skill by its value, a person or team, or a session or pull request. */
+	insertToken(trigger: ComposerTrigger, value: ComposerTokenValue): void;
 	appendText(text: string): void;
 	/** Removes the typed `/query` or `@query`, for a completion that runs instead of inserting. */
 	removeTrigger(trigger: ComposerTrigger): void;
@@ -243,7 +243,9 @@ function ComposerLinkChip({ href }: { href: string }) {
 	);
 }
 
-type TokenKind = "skill" | "file" | "image" | "person" | "team" | "link";
+type TokenKind = "skill" | "file" | "image" | "person" | "team" | "link" | "session";
+
+export type ComposerTokenValue = string | ComposerMention | ComposerReference;
 
 const completionHandledEvents = new WeakSet<Event>();
 const PROGRAMMATIC_TEXT_UPDATE_TAG = "ao:composer-programmatic-text";
@@ -395,7 +397,11 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 				/>
 			);
 		}
-		const Icon = this.__kind === "skill" ? Box : composerFileIcon(this.__value);
+		const Icon = this.__kind === "skill"
+			? Box
+			: this.__kind === "session"
+				? MessageSquare
+				: this.__value.endsWith("/") ? Folder : composerFileIcon(this.__value);
 		return (
 			<span
 				data-composer-token={this.__kind}
@@ -406,10 +412,13 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 					this.__kind === "skill"
 						? "text-logo-accent-text"
 						: "text-foreground",
+					this.__kind === "session" && "max-w-64",
 				)}
 			>
 				<Icon aria-hidden="true" className="size-icon-xs shrink-0" />
-				{this.__display}
+				{this.__kind === "session"
+					? <span className="-my-[0.15em] truncate py-[0.15em]">{this.__display}</span>
+					: this.__display}
 			</span>
 		);
 	}
@@ -418,7 +427,8 @@ class ComposerTokenNode extends DecoratorNode<JSX.Element> {
 function $createComposerTokenNode(kind: TokenKind, value: string): ComposerTokenNode {
 	if (kind === "image" || kind === "link") return new ComposerTokenNode(kind, value, value, value);
 	const wire = kind === "skill" ? `/${value}` : /\s/.test(value) ? `"${value}"` : value;
-	const slash = value.lastIndexOf("/");
+	// A folder ends in a slash and reads as its own name: `chat/`.
+	const slash = value.lastIndexOf("/", value.length - 2);
 	// A `skill:` command reads as `/name` like every other agent's; the wire still
 	// carries the command the agent runs.
 	const skillName = skillCommandName(value);
@@ -429,6 +439,19 @@ function $createComposerTokenNode(kind: TokenKind, value: string): ComposerToken
 /** A person or team chip; its value carries the whole mention, so a restore or send reads it back. */
 function $createMentionNode(mention: ComposerMention): ComposerTokenNode {
 	return new ComposerTokenNode(mention.kind, JSON.stringify(mention), mention.name, mentionText(mention));
+}
+
+/** A session's chip reads as its title; the message carries a link the agent and the sent message both resolve. */
+function $createSessionNode(href: string, title: string): ComposerTokenNode {
+	const label = title.replace(/\s+/g, " ").trim().replace(/[\\[\]]/g, "\\$&");
+	return new ComposerTokenNode("session", href, title, label ? `[${label}](${href})` : href);
+}
+
+function $createTokenNode(kind: TriggerKind, value: ComposerTokenValue): ComposerTokenNode {
+	if (typeof value === "string") return $createComposerTokenNode(kind, value);
+	if (value.kind === "link") return $createComposerTokenNode("link", value.href);
+	if (value.kind === "session") return $createSessionNode(value.href, value.title);
+	return $createMentionNode(value);
 }
 
 function readMention(node: ComposerTokenNode): ComposerMention | undefined {
@@ -526,7 +549,7 @@ function $removeComposerTrigger(trigger: ComposerTrigger): boolean {
 	return true;
 }
 
-function $insertComposerToken(trigger: ComposerTrigger, value: string | ComposerMention): boolean {
+function $insertComposerToken(trigger: ComposerTrigger, value: ComposerTokenValue): boolean {
 	const node = $getNodeByKey<LexicalNode>(trigger.nodeKey);
 	if (!$isTextNode(node)) return false;
 	const text = node.getTextContent();
@@ -535,7 +558,7 @@ function $insertComposerToken(trigger: ComposerTrigger, value: string | Composer
 
 	const before = text.slice(0, trigger.start);
 	const after = text.slice(trigger.end);
-	const token = typeof value === "string" ? $createComposerTokenNode(trigger.kind, value) : $createMentionNode(value);
+	const token = $createTokenNode(trigger.kind, value);
 	const tail = $createTextNode(/^\s/.test(after) ? after : ` ${after}`);
 	if (before) {
 		const head = $createTextNode(before);
@@ -947,7 +970,7 @@ const EditorBridge = forwardRef<
 		/** The mentions a restored draft held, made chips again where their text is. */
 		savedMentions: () => readonly ComposerMention[];
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
-		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => string | ComposerMention | typeof CONSUME_TRIGGER | undefined;
+		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 	}
 >(function EditorBridge({ disabled, enterSends, promptSuggestion, onDismissSuggestion, onEmptyChange, attachedImages, savedMentions, onChange, onComplete, onEnter }, ref) {
@@ -1419,7 +1442,7 @@ const EditorBridge = forwardRef<
 				}
 				return true;
 			}
-			// A file or skill by its value, or a person or team as a mention.
+			// A file or skill by its value, or a person, team, session or pull request.
 			if (snapshot.trigger && value && typeof value !== "symbol") {
 				if (!$insertComposerToken(snapshot.trigger, value)) return false;
 				if (event) {
@@ -1567,7 +1590,7 @@ export const ComposerEditor = forwardRef<
 		/** A short box (one line at rest), for a reply rather than a message to the agent. */
 		compact?: boolean;
 		onChange: (snapshot: ComposerEditorSnapshot) => void;
-		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => string | ComposerMention | typeof CONSUME_TRIGGER | undefined;
+		onComplete: (snapshot: ComposerEditorSnapshot, key: "Enter" | "Tab") => ComposerTokenValue | typeof CONSUME_TRIGGER | undefined;
 		onEnter: (snapshot: ComposerEditorSnapshot, event: globalThis.KeyboardEvent) => boolean;
 		onCompositionChange: (isComposing: boolean) => void;
 		onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
