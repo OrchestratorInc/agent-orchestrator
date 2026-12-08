@@ -28,6 +28,7 @@ func (s *Store) CreateReport(ctx context.Context, rec domain.ReportRecord) (doma
 			CreatedAt: rec.CreatedAt, AvailableAt: rec.AvailableAt,
 			SettlementDeadline: nullTime(rec.SettlementDeadline), RepeatCount: rec.RepeatCount,
 			TargetSessionID: string(rec.TargetSessionID),
+			Audience:        string(rec.Audience), AudienceSessionID: string(rec.AudienceSessionID),
 		})
 		if err != nil {
 			return err
@@ -104,7 +105,8 @@ func (s *Store) ListReportClaims(ctx context.Context, ids []domain.SessionID) (m
 	}
 	for _, r := range rows {
 		id := domain.SessionID(r.SessionID)
-		report := domain.ReportRecord{SessionID: id, State: domain.ReportState(r.State), Note: r.Note, CreatedAt: r.CreatedAt}
+		report := domain.ReportRecord{SessionID: id, State: domain.ReportState(r.State), Note: r.Note, CreatedAt: r.CreatedAt,
+			Audience: domain.ReportAudience(r.Audience), AudienceSessionID: domain.SessionID(r.AudienceSessionID), EscalatedAt: timeFromNull(r.EscalatedAt)}
 		claims := out[id]
 		if r.IsLatest != 0 {
 			claims.Latest = report
@@ -429,5 +431,19 @@ func reportFromGen(r gen.Report) domain.ReportRecord {
 		ClaimToken: r.ClaimToken, ClaimedAt: timeFromNull(r.ClaimedAt), DeliveryAttempts: r.DeliveryAttempts,
 		AcknowledgedAt: timeFromNull(r.AcknowledgedAt), LastError: r.LastError,
 		DeliveryBatchID: r.DeliveryBatchID, TargetSessionID: domain.SessionID(r.TargetSessionID),
+		Audience: domain.ReportAudience(r.Audience), AudienceSessionID: domain.SessionID(r.AudienceSessionID),
+		EscalatedAt: timeFromNull(r.EscalatedAt),
 	}
+}
+
+// EscalateQuestion hands the session's newest question or stuck report on to
+// the user. False when the session never asked one.
+func (s *Store) EscalateQuestion(ctx context.Context, id domain.SessionID, at time.Time) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.EscalateNewestQuestion(ctx, gen.EscalateNewestQuestionParams{EscalatedAt: sql.NullTime{Time: at, Valid: true}, SessionID: string(id)})
+	if err != nil {
+		return false, errors.Errorf("escalate question: %w", err)
+	}
+	return n > 0, nil
 }

@@ -4116,6 +4116,7 @@
 	"displayStatus.commented": "Есть комментарии",
 	"displayStatus.changesRequested": "Запрошены изменения",
 	"displayStatus.waitingOnBasePR": "Ждёт базовый PR",
+	"displayStatus.waitingOnOrchestrator": "Ждёт Orchestrator",
 	"displayStatus.mergeable": "Можно слить",
 	"displayStatus.approved": "Одобрено",
 	"displayStatus.merged": "Слито",

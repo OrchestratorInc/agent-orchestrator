@@ -8,8 +8,8 @@ orchestrator.
 ```text
 ao report <free-form-text>
 ao report --checkpoint --note <text> [output flags]
-ao report --needs-input --note <text> [output flags]
-ao report --stuck --note <text> [output flags]
+ao report --needs-input --note <question> [--for user|orchestrator] [output flags]
+ao report --stuck --note <text> [--for user|orchestrator] [output flags]
 ao report --done --note <text> [output flags]
 ```
 
@@ -53,6 +53,28 @@ user-authorized scope.
 
 `--pr-created` and `--pr-reviewed` accept complete GitHub PR or GitLab MR URLs.
 
+## Questions
+
+A `--needs-input` note must ask the question, with its question mark. A note
+that asks nothing, such as a status or a completion, is refused: report progress
+with `--checkpoint` and finished work with `--done`.
+
+A question or stuck report asks the project's live orchestrator by default. The
+worker's card shows "Waiting on orchestrator", not the user's question mark,
+until the orchestrator answers it with `ao send` to that worker alone, or hands
+it to the user with [`ao session escalate <worker-id>`](session.md).
+Unanswered for 30 minutes, it becomes the user's question mark.
+
+Add `--for user` when only the user can answer. A note that names the user (the
+first name in their git `user.name`) asks the user too, and so does every
+question when the project has no live orchestrator. `--for orchestrator` asks
+the orchestrator even when the note names the user.
+
+A question stays open until a person or another session messages the worker
+after it (a message sent to many sessions within the same minute does not
+count), or the worker reports done. If it is still blocked after an answer,
+report again.
+
 `--needs-input` requests immediate non-interrupting delivery. `--stuck`
 requests immediate delivery plus a rate-limited interrupt. Informational work
 batches for up to one hour. The first done report opens a five minute
@@ -60,7 +82,8 @@ settlement window: the batch, including pending informational reports, is
 scheduled for delivery about 15 seconds after no other project worker is still
 working, and at the latest when the window closes. Provisioning counts as work.
 After provisioning, idle, waiting, or exited workers do not hold the batch.
-Killed workers do not hold it. Reports stay pending without an active orchestrator.
+Killed workers do not hold it. Reports stay pending without an active orchestrator, and do not hold up other
+projects' reports meanwhile.
 
 **Examples:**
 

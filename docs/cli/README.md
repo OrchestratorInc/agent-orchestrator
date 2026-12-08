@@ -638,6 +638,7 @@ the report. Re-running skips rows that already exist.
 | `ao session get <id>`               | `GET /api/v1/sessions/{id}`. `--transcript N` also reads `GET /api/v1/sessions/{id}/conversation` for chat sessions on the local daemon. |
 | `ao session interrupt <id>`         | `POST /api/v1/sessions/{id}/conversation/interrupt` |
 | `ao session kill <id>`              | `POST /api/v1/sessions/{id}/kill`              |
+| `ao session escalate <id>`          | `POST /api/v1/sessions/{id}/escalate`          |
 | `ao session restore <id>`           | `POST /api/v1/sessions/{id}/restore`           |
 | `ao session exit-agent <id>`        | `POST /api/v1/sessions/{id}/exit-agent`        |
 | `ao session resume-agent <id>`      | `POST /api/v1/sessions/{id}/resume-agent`      |
@@ -734,8 +735,16 @@ latest when the window closes. `--needs-input` delivers
 immediately without interrupting current orchestrator work. `--stuck` requests
 an interrupt at most once per worker every three minutes and coalesces equal
 repeats. Reports route to the active project orchestrator at each attempt and
-remain pending when none is active. AO never spawns an orchestrator to deliver
-a report.
+remain pending when none is active, without holding up other projects' reports.
+AO never spawns an orchestrator to deliver a report.
+
+A `--needs-input` note must ask a question (contain a `?`); one that does not
+is refused with a hint to use `--checkpoint` or `--done`. A question or stuck
+report asks the project's live orchestrator unless `--for user` is given, the
+note names the user (the first name in git's `user.name`), or no orchestrator
+is live. Its card shows "Waiting on orchestrator" until the orchestrator
+answers the worker directly, or runs `ao session escalate <id>`; unanswered
+for 30 minutes, it becomes the user's question.
 
 Scheduled delivery and exact same-turn user-message piggyback use Chat's
 durable semantic message boundary. Supported TUIs acknowledge delivery only

@@ -296,6 +296,7 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionGetCommand(ctx))
 	cmd.AddCommand(newSessionKillCommand(ctx))
 	cmd.AddCommand(newSessionInterruptCommand(ctx))
+	cmd.AddCommand(newSessionEscalateCommand(ctx))
 	cmd.AddCommand(newSessionRestoreCommand(ctx))
 	cmd.AddCommand(newSessionExitAgentCommand(ctx))
 	cmd.AddCommand(newSessionResumeAgentCommand(ctx))
@@ -403,6 +404,41 @@ func newSessionInterruptCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			return ctx.interruptSession(cmd.Context(), cmd, id, opts)
+		},
+	}
+	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	cmd.Flags().BoolVar(&opts.json, "json", false, "Output as JSON")
+	return cmd
+}
+
+func newSessionEscalateCommand(ctx *commandContext) *cobra.Command {
+	var opts sessionOptions
+	cmd := &cobra.Command{
+		Use:   "escalate <id>",
+		Short: "Hand a worker's open question to the user",
+		Long: "Hand the worker's newest question or stuck report, which asked this orchestrator, to the user. " +
+			"The session shows the user's question mark at once instead of waiting on the orchestrator.",
+		Args: oneSessionIDArg,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := normalizeSessionID(args[0])
+			if err != nil {
+				return err
+			}
+			if opts.project != "" {
+				if _, err := ctx.fetchScopedSession(cmd.Context(), id, opts.project); err != nil {
+					return err
+				}
+			}
+			if err := ctx.postJSON(cmd.Context(), "sessions/"+url.PathEscape(id)+"/escalate", struct{}{}, nil); err != nil {
+				return err
+			}
+			if opts.json {
+				return writeJSON(cmd.OutOrStdout(), struct {
+					SessionID string `json:"sessionId"`
+				}{id})
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "question from session %s handed to the user\n", id)
+			return err
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")

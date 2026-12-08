@@ -1344,6 +1344,16 @@ func reportOperations() []operation {
 			{http.StatusInternalServerError, envelope.APIError{}},
 			{http.StatusNotImplemented, envelope.APIError{}},
 		},
+	}, {
+		method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/escalate", id: "escalateSessionQuestion", tag: "reports",
+		summary:    "Hand a worker's open question from its orchestrator to the user",
+		pathParams: []any{controllers.SessionIDParam{}},
+		resps: []respUnit{
+			{http.StatusNoContent, nil},
+			{http.StatusNotFound, envelope.APIError{}},
+			{http.StatusInternalServerError, envelope.APIError{}},
+			{http.StatusNotImplemented, envelope.APIError{}},
+		},
 	}}
 }
 

@@ -18,6 +18,7 @@ type reportOptions struct {
 	artifacts, prsCreated, prsReviewed  []string
 	checkpoint, needsInput, stuck, done bool
 	json                                bool
+	forAudience                         string
 }
 
 type reportAPIOutput struct {
@@ -31,6 +32,7 @@ type reportAPIRequest struct {
 	Note      string            `json:"note,omitempty"`
 	Message   string            `json:"message,omitempty"`
 	Outputs   []reportAPIOutput `json:"outputs,omitempty"`
+	For       string            `json:"for,omitempty"`
 }
 
 type reportAPIResponse struct {
@@ -52,6 +54,7 @@ func newReportCommand(ctx *commandContext) *cobra.Command {
 	f.BoolVar(&o.needsInput, "needs-input", false, "Report that input is needed")
 	f.BoolVar(&o.stuck, "stuck", false, "Report that work is stuck")
 	f.BoolVar(&o.done, "done", false, "Report that work is done")
+	f.StringVar(&o.forAudience, "for", "", "Who --needs-input or --stuck asks: user or orchestrator (default: the project's orchestrator, unless the note names the user)")
 	f.BoolVar(&o.json, "json", false, "Output as JSON")
 	return cmd
 }
@@ -94,6 +97,15 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 	if selected != "" && strings.TrimSpace(o.note) == "" {
 		return usageError{errors.New("usage: --note is required for structured state reports")}
 	}
+	if o.forAudience != "" && o.forAudience != "user" && o.forAudience != "orchestrator" {
+		return usageError{errors.New("usage: --for takes user or orchestrator")}
+	}
+	if o.forAudience != "" && selected != domain.ReportNeedsInput && selected != domain.ReportStuck {
+		return usageError{errors.New("usage: --for goes with --needs-input or --stuck")}
+	}
+	if selected == domain.ReportNeedsInput && !strings.Contains(o.note, "?") {
+		return usageError{errors.New("usage: --needs-input asks a question: put it in --note with its question mark; report progress with --checkpoint, or finished work with --done")}
+	}
 	if selected == "" && o.noteSet {
 		return usageError{errors.New("usage: --note requires a structured state flag")}
 	}
@@ -123,7 +135,7 @@ func (c *commandContext) report(ctx context.Context, args []string, o reportOpti
 		apiOutputs[i] = reportAPIOutput{Kind: string(output.Kind), Reference: output.Reference}
 	}
 	var response reportAPIResponse
-	if err := c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs}, &response); err != nil || !o.json {
+	if err := c.postJSON(ctx, "reports", reportAPIRequest{SessionID: sessionID, State: string(selected), Note: o.note, Message: message, Outputs: apiOutputs, For: o.forAudience}, &response); err != nil || !o.json {
 		return err
 	}
 	return writeJSON(c.deps.Out, response)

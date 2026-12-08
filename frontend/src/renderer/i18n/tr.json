@@ -4021,6 +4021,7 @@
 	"displayStatus.commented": "Yorum yapıldı",
 	"displayStatus.changesRequested": "Değişiklik istendi",
 	"displayStatus.waitingOnBasePR": "Temel PR bekleniyor",
+	"displayStatus.waitingOnOrchestrator": "Orchestrator bekleniyor",
 	"displayStatus.mergeable": "Birleştirilebilir",
 	"displayStatus.approved": "Onaylandı",
 	"displayStatus.merged": "Birleştirildi",

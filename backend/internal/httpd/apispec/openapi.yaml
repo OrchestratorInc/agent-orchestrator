@@ -16124,6 +16124,41 @@ paths:
       summary: Capture the session's device screen as a PNG
       tags:
       - devices
+  /api/v1/sessions/{sessionId}/escalate:
+    post:
+      operationId: escalateSessionQuestion
+      parameters:
+      - description: Session identifier, e.g. project-1.
+        in: path
+        name: sessionId
+        required: true
+        schema:
+          description: Session identifier, e.g. project-1.
+          type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Hand a worker's open question from its orchestrator to the user
+      tags:
+      - reports
   /api/v1/sessions/{sessionId}/exit-agent:
     post:
       operationId: exitAgent
@@ -28221,6 +28256,7 @@ components:
           - Commented
           - Changes requested
           - Waiting on base PR
+          - Waiting on orchestrator
           - Needs approval
           - Mergeable
           - Approved
@@ -29704,6 +29740,11 @@ components:
       type: object
     CreateReportRequest:
       properties:
+        for:
+          enum:
+          - user
+          - orchestrator
+          type: string
         message:
           maxLength: 1000
           type: string

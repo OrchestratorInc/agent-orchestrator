@@ -333,6 +333,7 @@ var shippedMigrations = map[int64]string{
 	20261208095001276: "20261208095001276_report_target_session.sql",
 	20261208160000000: "20261208160000000_conversation_messages_sender_index.sql",
 	20261208165929682: "20261208165929682_queued_turn_provider_switch.sql",
+	20261208170000000: "20261208170000000_report_audience.sql",
 	20261208193803682: "20261208193803682_usage_bindings_cdc_state_guard.sql",
 }
 

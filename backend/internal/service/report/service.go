@@ -2,7 +2,9 @@ package report
 
 import (
 	"context"
+	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -26,6 +28,10 @@ type CreateInput struct {
 	Note      string
 	Message   string
 	Outputs   []domain.ReportOutput
+	// For is who a question or stuck report asks; empty picks the project's
+	// live orchestrator, or the user when the note names them or there is no
+	// orchestrator.
+	For domain.ReportAudience
 }
 
 // ArtifactRecorder shows a reported artifact in the worker's chat thread. It
@@ -41,15 +47,18 @@ type Service struct {
 	newID     func() string
 	onCreated func(domain.ReportRecord)
 	artifacts ArtifactRecorder
+	userName  func() string
 }
 
-// Deps configures a Service. Artifacts is optional.
+// Deps configures a Service. Artifacts and UserName are optional. UserName
+// is the user's first name: a question that names them asks the user.
 type Deps struct {
 	Store     Store
 	Now       func() time.Time
 	NewID     func() string
 	OnCreated func(domain.ReportRecord)
 	Artifacts ArtifactRecorder
+	UserName  func() string
 }
 
 // New constructs a report Service.
@@ -60,7 +69,73 @@ func New(d Deps) *Service {
 	if d.NewID == nil {
 		d.NewID = func() string { return "rpt_" + uuid.NewString() }
 	}
-	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts}
+	return &Service{store: d.Store, now: d.Now, newID: d.NewID, onCreated: d.OnCreated, artifacts: d.Artifacts, userName: d.UserName}
+}
+
+// sessionLister is the store capability that finds a project's orchestrator.
+type sessionLister interface {
+	ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error)
+}
+
+// questionEscalator is the store capability that hands a question on to the
+// user.
+type questionEscalator interface {
+	EscalateQuestion(context.Context, domain.SessionID, time.Time) (bool, error)
+}
+
+// asks decides who a question or stuck report asks: the caller's choice, or
+// by default the session the report goes to, unless the note names the user.
+// That is the worker's parent when one started it (target), else the
+// project's live orchestrator; with neither, the user.
+func (s *Service) asks(ctx context.Context, session domain.SessionRecord, target domain.SessionID, input CreateInput) (domain.ReportAudience, domain.SessionID, error) {
+	if input.For == domain.ReportForUser || input.For == "" && s.namesUser(input.Note) {
+		return domain.ReportForUser, "", nil
+	}
+	if target != "" {
+		return domain.ReportForOrchestrator, target, nil
+	}
+	lister, ok := s.store.(sessionLister)
+	if !ok {
+		return domain.ReportForUser, "", nil
+	}
+	recs, err := lister.ListSessions(ctx, session.ProjectID)
+	if err != nil {
+		return "", "", err
+	}
+	if orchestrator, ok := newestOrchestrator(recs); ok {
+		return domain.ReportForOrchestrator, orchestrator.ID, nil
+	}
+	return domain.ReportForUser, "", nil
+}
+
+// namesUser reports a note that addresses the user by their first name.
+func (s *Service) namesUser(note string) bool {
+	if s.userName == nil {
+		return false
+	}
+	name := strings.TrimSpace(s.userName())
+	if name == "" {
+		return false
+	}
+	return regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(name) + `\b`).MatchString(note)
+}
+
+// Escalate hands the session's newest question or stuck report from its
+// orchestrator on to the user: the session shows the user's question mark at
+// once instead of waiting on the orchestrator.
+func (s *Service) Escalate(ctx context.Context, id domain.SessionID) error {
+	escalator, ok := s.store.(questionEscalator)
+	if !ok {
+		return errors.New("report: escalation store is required")
+	}
+	escalated, err := escalator.EscalateQuestion(ctx, id, s.now().UTC())
+	if err != nil {
+		return err
+	}
+	if !escalated {
+		return apierr.NotFound("SESSION_HAS_NO_QUESTION", "The session has no question or stuck report to escalate")
+	}
+	return nil
 }
 
 // ListProject returns persisted report facts ordered by created_at then id,
@@ -104,6 +179,17 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	if err := domain.ValidateReportContent(input.State, input.Note, input.Message, input.Outputs); err != nil {
 		return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT", "Report state, note, message, or outputs are invalid", nil)
 	}
+	// A needs-input report asks something: notes like "#11218 complete" or
+	// "Restoration check complete" once held sessions with a "?" nobody could
+	// answer.
+	if input.State == domain.ReportNeedsInput && !strings.Contains(input.Note, "?") {
+		return domain.ReportRecord{}, apierr.Invalid("REPORT_QUESTION_REQUIRED",
+			"A needs-input report must ask a question: put it in --note with its question mark. Report progress with --checkpoint, or finished work with --done.", nil)
+	}
+	asksSomeone := input.State == domain.ReportNeedsInput || input.State == domain.ReportStuck
+	if input.For != "" && (!asksSomeone || input.For != domain.ReportForUser && input.For != domain.ReportForOrchestrator) {
+		return domain.ReportRecord{}, apierr.Invalid("INVALID_REPORT_AUDIENCE", "--for takes user or orchestrator, with --needs-input or --stuck", nil)
+	}
 	session, ok, err := s.store.GetSession(ctx, input.SessionID)
 	if err != nil {
 		return domain.ReportRecord{}, err
@@ -121,6 +207,18 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 		return domain.ReportRecord{}, apierr.Invalid("REPORT_BOT_WORKER_UNSUPPORTED", "Bot workers can't send reports yet", nil)
 	}
 
+	target, err := s.reportTarget(ctx, session)
+	if err != nil {
+		return domain.ReportRecord{}, err
+	}
+	var audience domain.ReportAudience
+	var asked domain.SessionID
+	if asksSomeone {
+		if audience, asked, err = s.asks(ctx, session, target, input); err != nil {
+			return domain.ReportRecord{}, err
+		}
+	}
+
 	now := s.now().UTC()
 	var availableAt time.Time
 	var settlementDeadline time.Time
@@ -133,15 +231,12 @@ func (s *Service) Create(ctx context.Context, input CreateInput) (domain.ReportR
 	default:
 		availableAt = now.Add(domain.ReportBatchFallback)
 	}
-	target, err := s.reportTarget(ctx, session)
-	if err != nil {
-		return domain.ReportRecord{}, err
-	}
 	rec := domain.ReportRecord{
 		ID: s.newID(), SessionID: session.ID, ProjectID: session.ProjectID, TargetSessionID: target,
 		State: input.State, Note: input.Note, Message: input.Message, Outputs: input.Outputs,
 		CreatedAt: now, DeliveryState: domain.ReportPending, AvailableAt: availableAt,
 		SettlementDeadline: settlementDeadline, RepeatCount: 1,
+		Audience: audience, AudienceSessionID: asked,
 	}
 	created, err := s.store.CreateReport(ctx, rec)
 	if err != nil {

@@ -721,6 +721,12 @@ func (b PreparedBatch) Render() string {
 			out.WriteString("\n")
 			out.WriteString(text)
 		}
+		switch report.Audience {
+		case domain.ReportForOrchestrator:
+			fmt.Fprintf(&out, "\nThis asks you. Answer it with `ao send --session %s`, or if only the user can decide, hand it to them with `ao session escalate %s`. Unanswered for 30 minutes, it becomes the user's question.", report.SessionID, report.SessionID)
+		case domain.ReportForUser:
+			out.WriteString("\nThis asks the user, and shows as their question.")
+		}
 		for _, output := range report.Outputs {
 			fmt.Fprintf(&out, "\n%s: %s", output.Kind, output.Reference)
 		}
