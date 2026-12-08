@@ -1,0 +1,120 @@
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build, loadConfigFromFile, mergeConfig, preview } from "vite";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+process.chdir(root);
+process.env.VITE_NO_ELECTRON = "1";
+
+function walkFiles(dir, predicate) {
+	const found = [];
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const full = join(dir, entry.name);
+		if (entry.isDirectory()) found.push(...walkFiles(full, predicate));
+		else if (predicate(entry.name)) found.push(full);
+	}
+	return found;
+}
+
+const loaded = await loadConfigFromFile(
+	{ command: "build", mode: "production" },
+	join(root, "vite.renderer.config.ts"),
+);
+if (!loaded) throw new Error("Renderer configuration did not load");
+
+const inputs = {
+	index: join(root, "index.html"),
+	"artifact-snapshot": join(root, "artifact-snapshot.html"),
+};
+for (const file of walkFiles(join(root, "e2e"), (name) => name.endsWith(".html"))) {
+	const key = relative(root, file).replace(/\.html$/, "").replace(/[^a-zA-Z0-9_-]/g, "_");
+	inputs[key] = file;
+}
+
+const dynamicSpecModules = new Set();
+for (const spec of walkFiles(join(root, "e2e"), (name) => name.endsWith(".spec.ts"))) {
+	const src = readFileSync(spec, "utf8");
+	for (const match of src.matchAll(/["'](\/src\/renderer\/[^"']+\.tsx?)["']/g)) {
+		dynamicSpecModules.add(match[1].slice(1));
+	}
+}
+for (const relPath of dynamicSpecModules) {
+	const key = relPath.replace(/\.tsx?$/, "").replace(/[^a-zA-Z0-9_-]/g, "_");
+	inputs[key] = join(root, relPath);
+}
+
+const outDir = await mkdtemp(join(tmpdir(), "ao-renderer-smoke-"));
+const cleanup = () => {
+	try {
+		rmSync(outDir, { recursive: true, force: true });
+	} catch {}
+};
+process.on("exit", cleanup);
+process.on("SIGINT", () => { cleanup(); process.exit(130); });
+process.on("SIGTERM", () => { cleanup(); process.exit(143); });
+const config = mergeConfig(loaded.config, {
+	configFile: false,
+	root,
+	build: {
+		outDir,
+		manifest: true,
+		minify: false,
+		cssMinify: false,
+		sourcemap: false,
+		rollupOptions: {
+			input: inputs,
+			preserveEntrySignatures: "exports-only",
+		},
+	},
+});
+
+await build(config);
+
+// Copy raw assets fetched directly by E2E harnesses so vite preview serves them
+// with full HTTP Range / 206 support (required for audio/video seek tests).
+const assetsSrc = join(root, "src/renderer/assets");
+if (existsSync(assetsSrc)) {
+	cpSync(assetsSrc, join(outDir, "src/renderer/assets"), { recursive: true });
+}
+for (const file of walkFiles(join(root, "e2e"), (name) => !/\.(html|tsx?|mts|cts|mjs|cjs|js)$/.test(name))) {
+	const dest = join(outDir, relative(root, file));
+	mkdirSync(dirname(dest), { recursive: true });
+	cpSync(file, dest);
+}
+
+const manifest = JSON.parse(readFileSync(join(outDir, ".vite/manifest.json"), "utf8"));
+const rewriteMap = new Map();
+for (const relPath of dynamicSpecModules) {
+	const entry = manifest[relPath];
+	if (entry?.file) rewriteMap.set(`/${relPath}`, `/${entry.file}`);
+}
+
+const server = await preview({
+	...config,
+	plugins: [
+		...(config.plugins ?? []),
+		{
+			name: "ao-smoke-dynamic-spec-imports",
+			configurePreviewServer(srv) {
+				srv.middlewares.use((req, res, next) => {
+					const rawUrl = req.url ?? "";
+					const qIdx = rawUrl.indexOf("?");
+					const pathname = decodeURIComponent(qIdx === -1 ? rawUrl : rawUrl.slice(0, qIdx));
+					const builtUrl = rewriteMap.get(pathname);
+					if (builtUrl) {
+						res.statusCode = 200;
+						res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+						res.end(`export * from ${JSON.stringify(builtUrl)};\n`);
+						return;
+					}
+					next();
+				});
+			},
+		},
+	],
+	preview: { host: "127.0.0.1", port: Number(process.env.AO_E2E_PORT ?? 5173), strictPort: true },
+});
+server.printUrls();
