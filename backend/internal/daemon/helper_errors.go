@@ -34,7 +34,14 @@ func recordedBeforeConsent(ctx context.Context, policy *policyauthority.Reader, 
 	if err != nil {
 		return true
 	}
-	return snapshot.Present && rec.At.Before(snapshot.UpdatedAt)
+	if !snapshot.Present {
+		return false
+	}
+	// A record drained while sharing is off is dropped, so an opt-in between
+	// this read and the capture cannot admit it. The app writes updated_at to
+	// the millisecond, so the whole millisecond counts as before the change.
+	cutoff := snapshot.UpdatedAt.Truncate(time.Millisecond).Add(time.Millisecond)
+	return !snapshot.EventsEnabled || rec.At.Before(cutoff)
 }
 
 func runHelperErrorDrain(ctx context.Context, dataDir string, interval time.Duration, report func(context.Context, helpererrors.Record)) {

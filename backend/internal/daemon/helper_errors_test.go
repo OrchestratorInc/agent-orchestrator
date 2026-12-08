@@ -56,6 +56,18 @@ func TestHelperRecordsFromBeforeTheLastConsentChangeAreSkipped(t *testing.T) {
 	if recordedBeforeConsent(ctx, policy, helpererrors.Record{At: changed.Add(time.Second)}) {
 		t.Fatal("a record written after opt-in was skipped")
 	}
+	// The app writes updated_at to the millisecond; a record later in that
+	// same millisecond may still predate the opt-in.
+	if !recordedBeforeConsent(ctx, policy, helpererrors.Record{At: changed.Add(900 * time.Microsecond)}) {
+		t.Fatal("a record inside the policy's own millisecond was uploaded")
+	}
+	off := `{"schema_version":1,"events_enabled":false,"consent_generation":"0b5e8a7c-3f4d-4c1a-9b2e-7d6f5a4c3b21","updated_at":"` + changed.Format(time.RFC3339Nano) + `"}`
+	if err := os.WriteFile(filepath.Join(dir, policyauthority.FileName), []byte(off), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !recordedBeforeConsent(ctx, policy, helpererrors.Record{At: changed.Add(time.Hour)}) {
+		t.Fatal("a record drained while sharing is off must be dropped, not left for a later opt-in")
+	}
 	missing := policyauthority.New(filepath.Join(t.TempDir(), policyauthority.FileName))
 	if recordedBeforeConsent(ctx, missing, helpererrors.Record{At: changed}) {
 		t.Fatal("with no policy file the daemon's default applies and the record should pass")
