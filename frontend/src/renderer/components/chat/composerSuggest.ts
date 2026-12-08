@@ -426,7 +426,7 @@ function best(...ratings: Array<number | null>): number | null {
 }
 
 /** Rank sessions for an `@` query by title, keeping the given order among equals. */
-export function rankSessions(sessions: readonly ComposerSessionCandidate[], query: string): Suggestion[] {
+function rankSessions(sessions: readonly ComposerSessionCandidate[], query: string): Suggestion[] {
 	const needle = query.trim().toLowerCase();
 	return rankCandidates(
 		sessions,
@@ -441,7 +441,7 @@ export function rankSessions(sessions: readonly ComposerSessionCandidate[], quer
 }
 
 /** Rank pull requests for an `@` query by number, by `pr`, then by what the row says of them. */
-export function rankPullRequests(pullRequests: readonly ComposerPullRequestCandidate[], query: string): Suggestion[] {
+function rankPullRequests(pullRequests: readonly ComposerPullRequestCandidate[], query: string): Suggestion[] {
 	const needle = query.trim().toLowerCase();
 	return rankCandidates(
 		pullRequests,

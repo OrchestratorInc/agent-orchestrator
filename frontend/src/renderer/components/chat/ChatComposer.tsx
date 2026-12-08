@@ -1070,8 +1070,10 @@ export const ChatComposer = memo(function ChatComposer({
 		}
 		// A menu keeps the changed files it opened with: a list that arrives while
 		// it is open must not reorder the rows under the highlight.
-		if (changedAtOpen.current?.key !== currentTrigger.key) changedAtOpen.current = { key: currentTrigger.key, paths: changedPaths };
-		const changed = changedAtOpen.current.paths;
+		const opened = changedAtOpen.current?.key === currentTrigger.key
+			? changedAtOpen.current
+			: (changedAtOpen.current = { key: currentTrigger.key, paths: changedPaths });
+		const changed = opened.paths;
 		const files = rankFiles(filePaths, currentTrigger.query, changed ? { paths: changed, badge: t("mention.changed") } : undefined);
 		// A path query (a slash or a dot) is about files and folders: everything else hides.
 		if (isPathQuery(currentTrigger.query)) return files;
