@@ -28,6 +28,7 @@ type catalogTool struct {
 	act, ungated, notSelf, destructive bool
 	props                              map[string]any
 	required                           []string
+	preserveEmpty                      []string
 	call                               func(ctx context.Context, s *server, args map[string]any) (any, error)
 	route                              *routeTool
 }
@@ -97,7 +98,7 @@ func (s *server) callCatalog(ctx context.Context, t catalogTool, raw json.RawMes
 		switch kind {
 		case "string":
 			var text string
-			if text, valid = value.(string); valid && strings.TrimSpace(text) == "" {
+			if text, valid = value.(string); valid && strings.TrimSpace(text) == "" && !slices.Contains(t.preserveEmpty, name) {
 				delete(args, name)
 				continue
 			}
@@ -287,8 +288,8 @@ func each(value any, pick func(map[string]any) map[string]any) []any {
 }
 
 func sessionSummary(session map[string]any) map[string]any {
-	out := keep(session, "id", "displayName", "status", "kind", "harness", "mode", "model", "projectId", "branch",
-		"isTerminated", "provisionState", "provisionError", "lastEventAt")
+	out := keep(session, "id", "url", "displayName", "status", "kind", "harness", "mode", "model", "projectId", "branch",
+		"isTerminated", "provisionState", "provisionError", "lastTurnError", "lastEventAt")
 	if readiness, _ := session["statusReadiness"].(string); readiness != "" && readiness != "ready" {
 		out["statusReadiness"] = readiness
 	}
@@ -456,6 +457,27 @@ var catalog = []catalogTool{
 				return keep(p, "id", "name", "path", "kind", "orchestratorAgent")
 			})}
 		}}),
+	{
+		name: "project_instructions_get", title: "Get project instructions",
+		desc: "Reads a project's standing worker and orchestrator instructions (also referred to as project rules, worker rules, or orchestrator rules). " +
+			"Read these before making a partial edit.",
+		props: map[string]any{
+			"projectId": stringProp("Project id. Defaults to this session's project."),
+		},
+		call: callProjectInstructionsGet,
+	},
+	{
+		name: "project_instructions_update", title: "Update project instructions", act: true,
+		desc: "Updates a project's standing worker and/or orchestrator instructions (also referred to as project rules, worker rules, or orchestrator rules) while preserving all other project settings. " +
+			"Each provided field replaces its full text; omit a field to leave it unchanged, or pass an empty string to clear it.",
+		props: map[string]any{
+			"projectId":                stringProp("Project id. Defaults to this session's project."),
+			"workerInstructions":       stringProp("New standing instructions (rules) for worker sessions. Omit to leave unchanged; pass \"\" to clear."),
+			"orchestratorInstructions": stringProp("New standing instructions (rules) for orchestrator sessions. Omit to leave unchanged; pass \"\" to clear."),
+		},
+		preserveEmpty: []string{"workerInstructions", "orchestratorInstructions"},
+		call:          callProjectInstructionsUpdate,
+	},
 	routed("session_list", "List sessions",
 		"Lists sessions with status, agent, branch and project. Read it before you start new work, so you do not duplicate a session that exists.", false,
 		map[string]any{

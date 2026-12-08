@@ -3379,7 +3379,7 @@ describe("TaskComposer Cloud model catalog", () => {
 			{ id: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", default: true, efforts: ["low", "high"] },
 		], "0.130.0"));
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByText("This project's model, configured-model, isn't available to your Codex account on Orchestrator Cloud, so its tasks use the default. Change it in Project settings.");
+		await screen.findByText("This project's model, configured-model, isn't available to your Codex account in the cloud, so its tasks use the default. Change it in Project settings.");
 		const picker = screen.getByRole("button", { name: "Model" });
 		expect(picker).not.toHaveTextContent("configured-model");
 		await userEvent.click(picker);
@@ -3402,7 +3402,7 @@ describe("TaskComposer Cloud model catalog", () => {
 			{ id: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", default: true, efforts: ["low", "high"] },
 		], "0.130.0"));
 		const view = render(<Wrap queryClient={queryClient}><Notice /></Wrap>);
-		await waitFor(() => expect(screen.getByTestId("notice")).toHaveTextContent("isn't available to your Codex account on Orchestrator Cloud"));
+		await waitFor(() => expect(screen.getByTestId("notice")).toHaveTextContent("isn't available to your Codex account in the cloud"));
 		// Reading the list again cannot make the model available.
 		expect(screen.getByTestId("notice")).toHaveAttribute("data-retries", "false");
 		view.unmount();
@@ -3423,7 +3423,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Chosen" }));
 		// The account's own list arrives and lacks it: an explicit pick stays, with a clear warning.
 		await act(() => queryClient.invalidateQueries({ queryKey: ["cloud-agent-models"] }));
-		expect(await screen.findByText("chosen isn't available to your Codex account on Orchestrator Cloud, so it won't run. Pick another model.")).toBeInTheDocument();
+		expect(await screen.findByText("chosen isn't available to your Codex account in the cloud, so it won't run. Pick another model.")).toBeInTheDocument();
 		// Cloud refuses it, so the task cannot be sent on it; another model can.
 		fireEvent.change(task(), { target: { value: "Run on the chosen model" } });
 		expect(startTask()).toBeDisabled();

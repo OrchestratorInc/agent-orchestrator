@@ -75,6 +75,7 @@ type sessionRenameRequest struct {
 type sessionDTO struct {
 	ID            string               `json:"id"`
 	ProjectID     string               `json:"projectId"`
+	URL           string               `json:"url,omitempty"`
 	IssueID       string               `json:"issueId,omitempty"`
 	Kind          string               `json:"kind"`
 	Harness       string               `json:"harness,omitempty"`
@@ -157,6 +158,14 @@ type sessionResponse struct {
 	Session sessionDTO `json:"session"`
 }
 
+func (c *commandContext) sessionURL(ctx context.Context, id string) string {
+	var res sessionResponse
+	if c.getJSON(ctx, "sessions/"+url.PathEscape(id), &res) != nil {
+		return ""
+	}
+	return res.Session.URL
+}
+
 type deleteSessionResponse struct {
 	SessionID string `json:"sessionId"`
 }
@@ -236,6 +245,7 @@ type claimPRResponse struct {
 type sessionListEntry struct {
 	ID             string          `json:"id"`
 	ProjectID      string          `json:"projectId"`
+	URL            string          `json:"url,omitempty"`
 	Role           string          `json:"role"`
 	DisplayName    string          `json:"displayName,omitempty"`
 	Status         string          `json:"status,omitempty"`
@@ -1372,6 +1382,7 @@ func sessionListEntries(sessions []sessionDTO, summaries map[string][]sessionPRS
 		entries = append(entries, sessionListEntry{
 			ID:             sess.ID,
 			ProjectID:      sess.ProjectID,
+			URL:            sess.URL,
 			Role:           sessionRole(sess),
 			DisplayName:    sess.DisplayName,
 			Status:         sess.Status,

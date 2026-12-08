@@ -63,6 +63,7 @@ type ConversationService interface {
 	ReloadMCPServers(ctx context.Context, session domain.SessionID) ([]domain.ConversationMCPServer, error)
 	SignInMCPServer(ctx context.Context, session domain.SessionID, name string) (chatsvc.MCPSignIn, error)
 	FinishMCPSignIn(ctx context.Context, session domain.SessionID, name, address string) error
+	SetMCPServerEnabled(ctx context.Context, session domain.SessionID, name string, enabled bool) error
 	SwitchProviderReport(ctx context.Context, session domain.SessionID, request domain.ProviderSwitchRequest) (domain.ProviderSwitchResult, error)
 	SwitchProviderAndSend(ctx context.Context, session domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (chatsvc.ProviderSwitchSendResult, error)
 	SessionHistory(ctx context.Context, session domain.SessionID, offset, limit int) ([]domain.HandoffTurn, int, error)
@@ -172,12 +173,16 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/conversation/mcp/reload", c.reloadMCPServers)
 	r.Post("/sessions/{sessionId}/conversation/mcp/sign-in", c.signInMCPServer)
 	r.Post("/sessions/{sessionId}/conversation/mcp/sign-in/finish", c.finishMCPSignIn)
+	r.Post("/sessions/{sessionId}/conversation/mcp/enabled", c.setMCPServerEnabled)
 	r.Post("/sessions/{sessionId}/provider-switch", c.switchProvider)
 	r.Get("/sessions/{sessionId}/history", c.sessionHistory)
 	r.Post("/sessions/{sessionId}/renders", c.publishRender)
 	r.Post("/sessions/{sessionId}/renders/check", c.checkRender)
 	r.Get("/sessions/{sessionId}/renders/{renderId}", c.renderFile)
 	r.Post("/sessions/{sessionId}/renders/{renderId}/artifact", c.saveRenderArtifact)
+	r.Post("/sessions/{sessionId}/media", c.publishMedia)
+	r.Get("/sessions/{sessionId}/media/{mediaId}", c.mediaFile)
+	r.Post("/sessions/{sessionId}/media/{mediaId}/artifact", c.saveMediaArtifact)
 	r.Get("/reviews/{reviewId}/conversation/models", c.reviewModels)
 	r.Patch("/reviews/{reviewId}/conversation/settings", c.reviewSetSettings)
 	r.Get("/reviews/{reviewId}/conversation", c.reviewSnapshot)
@@ -638,6 +643,30 @@ func (c *ConversationsController) finishMCPSignIn(w http.ResponseWriter, r *http
 		return
 	}
 	if err := c.Svc.FinishMCPSignIn(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), in.Server, in.CallbackURL); err != nil {
+		writeConversationError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *ConversationsController) setMCPServerEnabled(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/conversation/mcp/enabled")
+		return
+	}
+	var in struct {
+		Server  string `json:"server"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if err := decodeJSON(r, &in); err != nil || strings.TrimSpace(in.Server) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MCP_SERVER_REQUIRED", "server is required", nil)
+		return
+	}
+	if in.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CHAT_MCP_ENABLED_REQUIRED", "enabled is required", nil)
+		return
+	}
+	if err := c.Svc.SetMCPServerEnabled(r.Context(), domain.SessionID(chi.URLParam(r, "sessionId")), in.Server, *in.Enabled); err != nil {
 		writeConversationError(w, r, err)
 		return
 	}
@@ -1484,6 +1513,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	case errors.Is(err, chatsvc.ErrMCPSignInUnsupported):
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_MCP_SIGN_IN_UNSUPPORTED", "this agent cannot sign in to its own tool servers from here", nil)
+
+	case errors.Is(err, chatsvc.ErrMCPToggleUnsupported):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"CHAT_MCP_TOGGLE_UNSUPPORTED", "this agent cannot turn its own tool servers on or off from here", nil)
 
 	case errors.Is(err, chatsvc.ErrMCPSignInAddress):
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",

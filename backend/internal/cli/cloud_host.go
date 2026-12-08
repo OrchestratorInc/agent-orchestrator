@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -74,11 +76,10 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 	if c.cloud != nil && !fresh {
 		return c.cloud, nil
 	}
-	login, session, err := c.accountSession(ctx)
+	account, err := c.cloudCredentials(ctx)
 	if err != nil {
 		return nil, err
 	}
-	account := &cloudAccount{root: strings.TrimRight(login.CloudURL, "/"), token: session.AccessToken}
 	if c.cloud != nil {
 		account.orgID = c.cloud.orgID
 		c.cloud = account
@@ -118,6 +119,41 @@ func (c *commandContext) cloudLogin(ctx context.Context, fresh bool) (*cloudAcco
 	account.orgID = orgs[pick].ID
 	c.cloud = account
 	return account, nil
+}
+
+func (c *commandContext) cloudCredentials(ctx context.Context) (*cloudAccount, error) {
+	if key, set := os.LookupEnv(cloudKeyEnv); set {
+		if key = strings.TrimSpace(key); key == "" {
+			return nil, usageError{fmt.Errorf("%s is set but empty; set it to an API key, or unset it to use your `ao login`", cloudKeyEnv)}
+		}
+		root, err := cloudKeyRoot()
+		if err != nil {
+			return nil, err
+		}
+		return &cloudAccount{root: root, token: key}, nil
+	}
+	login, session, err := c.accountSession(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &cloudAccount{root: strings.TrimRight(login.CloudURL, "/"), token: session.AccessToken}, nil
+}
+
+func cloudKeyRoot() (string, error) {
+	if strings.TrimSpace(os.Getenv("AO_CLOUD_CONTROL_PLANE_URL")) == "" {
+		login, err := readCLILogin()
+		if err != nil {
+			return "", err
+		}
+		if login != nil {
+			return strings.TrimRight(login.CloudURL, "/"), nil
+		}
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(cfg.CloudControlPlaneURL, "/"), nil
 }
 
 type cloudOrg struct {
@@ -278,7 +314,7 @@ type cloudSessionWire struct {
 	UpdatedAt     time.Time            `json:"updatedAt"`
 }
 
-func (s cloudSessionWire) dto() sessionDTO {
+func (s cloudSessionWire) dto(org string) sessionDTO {
 	activity := s.ActivityState
 	if activity == "idle" && s.ActiveTurn != nil && cloudBusyTurns[s.ActiveTurn.State] {
 		activity = "active"
@@ -289,6 +325,7 @@ func (s cloudSessionWire) dto() sessionDTO {
 	}
 	dto := sessionDTO{
 		ID: s.ID, ProjectID: s.ProjectID, Kind: s.Kind, Harness: s.Harness, Model: model, Effort: s.CurrentReasoningEffort,
+		URL:         "https://orchestrator.inc/open/session/" + url.PathEscape(s.ProjectID) + "/" + url.PathEscape(s.ID) + "?" + url.Values{"host": {"cloud"}, "org": {org}}.Encode(),
 		DisplayName: s.DisplayName, Activity: sessionActivity{State: activity, LastActivityAt: s.UpdatedAt},
 		IsTerminated: s.IsTerminated, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt, Status: s.Status, Branch: s.Branch,
 		PRs: append([]sessionPRDTO{}, s.PRs...), Mode: s.InterfaceMode, ArtifactFiles: s.ArtifactFiles, ProvisionState: "ready",
@@ -323,7 +360,7 @@ func (c *commandContext) cloudSessions(ctx context.Context, query url.Values) (s
 		if active != "" && (active == "true") == s.IsTerminated {
 			continue
 		}
-		out.Sessions = append(out.Sessions, s.dto())
+		out.Sessions = append(out.Sessions, s.dto(c.cloud.orgID))
 	}
 	return out, nil
 }
@@ -336,12 +373,27 @@ func (c *commandContext) cloudSession(ctx context.Context, id string) (sessionRe
 	if err := c.cloudCall(ctx, http.MethodGet, rel, nil, "", &res); err != nil {
 		return sessionResponse{}, err
 	}
-	dto := res.Session.dto()
-	query := url.Values{"before": {cloudMaxSequence}, "limit": {"1"},
+	dto := res.Session.dto(c.cloud.orgID)
+	query := url.Values{"before": {cloudMaxSequence}, "limit": {"20"},
 		"types": {"chat.turn_started,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted,chat.approval_requested"}}
-	var page cloudEventPage
-	if c.cloudCall(ctx, http.MethodGet, rel+"/chat-events?"+query.Encode(), nil, "", &page) == nil && len(page.Events) > 0 {
-		dto.Activity.LastActivityAt = page.Events[len(page.Events)-1].CreatedAt
+	for {
+		var page cloudEventPage
+		if c.cloudCall(ctx, http.MethodGet, rel+"/chat-events?"+query.Encode(), nil, "", &page) != nil || len(page.Events) == 0 || page.NextBefore <= 0 && page.HasMore {
+			break
+		}
+		for _, e := range slices.Backward(page.Events) {
+			if !e.withdrawn() {
+				dto.Activity.LastActivityAt = e.CreatedAt
+				if e.Type == "chat.turn_aborted" && dto.Mode == "chat" {
+					dto.LastTurnError = cmp.Or(e.payload().Error, "unknown error")
+				}
+				return sessionResponse{Session: dto}, nil
+			}
+		}
+		if sent, _ := strconv.ParseInt(query.Get("before"), 10, 64); !page.HasOlder || page.NextBefore >= sent {
+			break
+		}
+		query.Set("before", strconv.FormatInt(page.NextBefore, 10))
 	}
 	return sessionResponse{Session: dto}, nil
 }

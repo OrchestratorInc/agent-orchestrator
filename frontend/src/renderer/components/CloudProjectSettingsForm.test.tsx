@@ -186,7 +186,7 @@ describe("Cloud project settings", () => {
 		mocks.models.mockResolvedValue({ source: "worker", cliVersion: "2.1.287", models: [{ id: "opus", displayName: "Opus", default: true }] });
 		mount();
 		// The worker's role, and the reviewer's, which runs the worker's model.
-		const warnings = await screen.findAllByText("claude-opus-5-5 isn't available to your Claude Code account on Orchestrator Cloud, so tasks use the default. Pick another model.");
+		const warnings = await screen.findAllByText("claude-opus-5-5 isn't available to your Claude Code account in the cloud, so tasks use the default. Pick another model.");
 		expect(warnings.length).toBeGreaterThan(0);
 		// It takes its own line under the agent and model pickers, which stay side by side.
 		for (const warning of warnings) expect(warning).toHaveClass("basis-full");
@@ -300,15 +300,15 @@ describe("Cloud project settings", () => {
 		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { displayName: "New name" }));
 		// The control plane runs issue intake, so its rule shows as on local projects.
 		expect(screen.getByRole("switch", { name: "Enable issue intake" })).toBeChecked();
-		expect(screen.queryByRole("button", { name: "Add label" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Add label" })).toBeInTheDocument();
 		expect(screen.getByText("legacy")).toBeInTheDocument();
 	});
 
-	it("says issue intake takes only issues from the repository's owners, members and collaborators", async () => {
+	it("says issue intake takes issues from the repository's owners, members and collaborators, and labelled ones agents opened", async () => {
 		project.config = { trackerIntake: { enabled: true, assignee: "octo" } };
 		mount("general");
 		expect(await screen.findByText(/opened by the repository's owners, members and collaborators/)).toHaveTextContent(
-			"Issues from anyone else are skipped. These sessions don't get the project's environment variables.",
+			"or by Orchestrator agents when the issue carries the label. Issues from anyone else are skipped. These sessions don't get the project's environment variables.",
 		);
 		expect(screen.queryByText("Auto-spawn worker sessions from matching tracker issues.")).not.toBeInTheDocument();
 	});
@@ -430,6 +430,44 @@ describe("Cloud project settings", () => {
 		expect(mocks.patch).toHaveBeenCalledTimes(1);
 		await userEvent.click(screen.getByRole("switch", { name: "Workers request a built-in review" }));
 		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { workersRequestReview: true } }));
+	});
+
+	it("puts issue intake back when the control plane does not support the label yet", async () => {
+		project.config = { ...project.config, trackerIntake: { enabled: true, assignee: "octo" } };
+		mocks.patch.mockRejectedValueOnce(new CloudCpError("unsupported or null trackerIntake.label", { status: 422, code: "validation_error" }));
+		useUiStore.setState({ globalToast: null, globalToasts: [] });
+		mount("general");
+		await userEvent.click(await screen.findByRole("button", { name: "Add label" }));
+		await userEvent.type(screen.getByLabelText("Label"), "self-merge-candidate");
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "This Orchestrator Cloud server does not support an intake label yet, so issue intake stays as it was.", tone: "error",
+		}));
+		expect(mocks.patch).toHaveBeenCalledWith("org", "project", { config: { trackerIntake: { label: "self-merge-candidate" } } });
+		expect(await screen.findByRole("button", { name: "Add label" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("switch", { name: "Enable issue intake" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenLastCalledWith("org", "project", { config: { trackerIntake: { enabled: false } } }));
+		expect(mocks.patch).toHaveBeenCalledTimes(2);
+	});
+
+	it.each([
+		["a control plane without the label", "self-merge-candidate", "unsupported or null trackerIntake.label"],
+		["a label the control plane refuses", "fix,me", "trackerIntake.label must be at most 200 characters without commas"],
+	])("turns issue intake off in the same save as a label edit on %s", async (_name, label, refusal) => {
+		project.config = { ...project.config, trackerIntake: { enabled: true, assignee: "octo" } };
+		const merge = mocks.patch.getMockImplementation()!;
+		mocks.patch.mockImplementation(async (orgId: string, projectId: string, patch: CloudCpProjectSettingsRequest) => {
+			if (patch.config?.trackerIntake?.label !== undefined) throw new CloudCpError(refusal, { status: 422, code: "validation_error" });
+			return merge(orgId, projectId, patch);
+		});
+		mount("general");
+		await userEvent.click(await screen.findByRole("button", { name: "Add label" }));
+		await userEvent.type(screen.getByLabelText("Label"), label);
+		await userEvent.keyboard("{Enter}");
+		await userEvent.click(screen.getByRole("switch", { name: "Enable issue intake" }));
+		await waitFor(() => expect(mocks.patch).toHaveBeenCalledWith("org", "project", { config: { trackerIntake: { enabled: false } } }));
+		await waitFor(() => expect(screen.getByRole("switch", { name: "Enable issue intake" })).not.toBeChecked());
+		expect(mocks.patch).toHaveBeenCalledTimes(1);
 	});
 
 	// Only an older control plane's exact rejection of the unknown setting puts

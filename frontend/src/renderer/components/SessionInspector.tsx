@@ -24,6 +24,7 @@ import type { ArtifactRow } from "../lib/artifacts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
+import { createPortal } from "react-dom";
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
 	InspectorActivityTimelineView,
@@ -34,6 +35,7 @@ import {
 	inspectorEmptyClass,
 	type InspectorLauncherItem,
 	type InspectorTab,
+	type InspectorTabDragStart,
 	type InspectorPullRequest,
 	type InspectorTimelineEvent,
 	inspectorViewKind,
@@ -65,7 +67,7 @@ import { BackgroundTasksPanel } from "./BackgroundTaskPanel";
 import { supportsBackgroundTasks } from "./BackgroundTasks";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
 import { defaultReviewerHarness, WORKER_DEFAULT_REVIEWERS } from "../lib/reviewer-harnesses";
-import { cloudSessionsQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cloudSessionsQueryKey, noteSessionStopRequested, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { captureRendererEvent } from "../lib/telemetry";
 import { formatTimeCompact } from "../lib/format-time";
 import { AgentAvatar } from "./AgentAvatar";
@@ -74,7 +76,7 @@ import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
 import { SessionForksSection } from "./SessionForksSection";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { CardPRLinkContext, SessionCardLink } from "./PRCardLink";
-import { openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
+import { activatePRTab, closePRTab, deactivatePRTab, openPR, prSidebarUrl, prSidebarView, usePRTabs, type PRTabSection } from "../lib/pr-tabs";
 import { PRTabPane } from "./PRTabPane";
 import { usePRViewEnabled } from "../lib/pr-view";
 import { ClassicSessionBranchSummary } from "./ClassicSessionBranchSummary";
@@ -123,6 +125,9 @@ import { isSettingsPageOpen, onDedicatedShortcut, useSessionShortcut } from "../
 import { leaveInspectorShortcutScope, tabShortcutsTargetInspector, useTabShortcutsTargetInspector } from "../lib/inspector-shortcut-scope";
 import { isMacPlatform } from "../lib/platform";
 import { useModularSidebarEnabled } from "../lib/modular-sidebar";
+import { beginPaneTabDrag } from "../lib/pane-drag";
+import { sidebarDragKey } from "../lib/tab-dock";
+import { DOCKABLE_PANELS, panelTabId, panelTabView, registerSidebarTabCloser, useDockPanelHosts } from "../lib/dock-panels";
 import { effectiveShortcutBindings, shortcutBindingLabel } from "../../shared/shortcuts";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { Button } from "./ui/button";
@@ -130,8 +135,9 @@ import { Pressable } from "./ui/pressable";
 import { cn } from "../lib/utils";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
-import { CloudReviewerPicker, ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
+import { ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
 import { agentLabel } from "../lib/agent-options";
+import type { AgentInfo } from "../lib/agent-select-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -149,7 +155,7 @@ import {
 	type PRReviewState,
 	type ReviewRunFacts,
 } from "../lib/session-reviews";
-import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
+import type { CloudCpAOReviewRun, CloudCpProjectRepo, CloudCpSession, CloudCpSessionReviewState, CloudCpPullRequestSummary } from "../lib/cloud-cp";
 
 const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	summary: "inspector_summary",
@@ -193,6 +199,11 @@ const VIEW_DEFS: {
 	{ id: "task", labelKey: "backgroundTasks.title", icon: <SquareTerminal /> },
 	{ id: "pr", labelKey: "inspector.pullRequest", icon: <GitPullRequest /> },
 ];
+
+/** A panel's icon and the key of its name, for a tab that shows it outside the sidebar. */
+export function inspectorPanelDef(id: string): { icon: ReactNode; labelKey: (typeof VIEW_DEFS)[number]["labelKey"] } | undefined {
+	return VIEW_DEFS.find((entry) => entry.id === id);
+}
 
 const prStateLabelKeys: Record<SessionPRSummary["state"], MessageKey> = {
 	open: "pr.state.open",
@@ -366,6 +377,12 @@ export const SessionInspector = memo(function SessionInspector({
 	const fallbackViewRef = useRef<InspectorView | null>(null);
 	// Each PR asked for (its request key) is an explicit reveal too.
 	const prTabState = usePRTabs(uiSessionId ?? "");
+	// Panels dragged out to the center pane: they leave this strip, and are
+	// drawn from here into the room the center pane offers (lib/dock-panels).
+	const dockedViews = modularSidebar ? prTabState.open.flatMap((id) => panelTabView(id) ?? []) : NO_DOCKED_VIEWS;
+	const dockedKey = dockedViews.join("\n");
+	const dockedSet = new Set(dockedViews);
+	const dockHosts = useDockPanelHosts(uiSessionId ?? "");
 	const revealSignalKey = `${artifactRequest?.key ?? ""}:${prTabState.sidebar?.key ?? ""}:${launcherDismissSignal ?? 0}`;
 	const lastRevealRef = useRef({ view: viewProp, signal: revealSignalKey });
 	// Uncontrolled, the inspector owns its selection: a PR asked for selects its tab.
@@ -438,6 +455,8 @@ export const SessionInspector = memo(function SessionInspector({
 		}
 	}, [artifactRequest, session?.artifactFiles]);
 	const setView = useCallback((next: InspectorView) => {
+		// Asked for here, a panel docked in the center pane comes back.
+		if (uiSessionId && dockedKey.split("\n").includes(next)) closePRTab(uiSessionId, panelTabId(next));
 		updateLauncherOpen(false);
 		setTabsCleared(false);
 		setInternalView(next);
@@ -446,7 +465,7 @@ export const SessionInspector = memo(function SessionInspector({
 		onViewChange?.(next);
 		if (next === "files") onOpenFiles?.();
 		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
-	}, [artifactRequest, onOpenFiles, onViewChange, openInspectorTab, setTabsCleared, uiSessionId, updateLauncherOpen]);
+	}, [artifactRequest, dockedKey, onOpenFiles, onViewChange, openInspectorTab, setTabsCleared, uiSessionId, updateLauncherOpen]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
 	const openFilesView = useCallback(() => setView("files"), [setView]);
 	const openArtifactsView = useCallback(() => setView("artifacts"), [setView]);
@@ -548,7 +567,7 @@ export const SessionInspector = memo(function SessionInspector({
 			&& (entry.id !== "task" || Boolean(taskTabs?.length)));
 	const viewAvailable = (target: InspectorView) => prSidebarUrl(target) !== undefined
 		? sidebarPRFor(target) !== undefined
-		: target !== "pr" && availableViewDefs.some((entry) => entry.id === target);
+		: target !== "pr" && !dockedSet.has(target) && availableViewDefs.some((entry) => entry.id === target);
 	const view: InspectorView = viewAvailable(resolvedRequestedView) ? resolvedRequestedView : "summary";
 	const activePR = sidebarPRFor(view);
 	// Canvas on screen has been seen, however it got there. The tab is only
@@ -569,6 +588,12 @@ export const SessionInspector = memo(function SessionInspector({
 	// session the Subagents tab is briefly missing. Show Summary through that gap but
 	// keep the reader's choice, so the tab comes back selected.
 	const awaitingSubagents = (requestedView === "subagents" && subagentsView === undefined) || awaitingPR;
+	// A panel docked in the center pane and asked for from outside the sidebar
+	// (a subagent's row, an artifact's link) comes forward where it is, before
+	// the sidebar falls back to another tab below.
+	useEffect(() => {
+		if (uiSessionId && dockedKey.split("\n").includes(requestedView)) activatePRTab(uiSessionId, panelTabId(requestedView));
+	}, [dockedKey, requestedView, uiSessionId]);
 	// Likewise the Canvas tab is missing until its first reading arrives.
 	const awaitingCanvas = requestedView === "canvas" && canvasAvailable && canvasQuery.isPending;
 	// Likewise keep a Computer Use selection while the session's timeline loads.
@@ -582,7 +607,7 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [awaitingCanvas, awaitingComputerUse, awaitingSubagents, onViewChange, orchestrator, requestedView, sessionLoaded, view]);
 	const availableById = new Map(availableViewDefs.map((entry) => [entry.id, entry]));
 	const openTabIds = tabsCleared ? [] : normalizeInspectorOpenTabs(storedTabIds, view)
-		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && availableById.has(id as InspectorPanel)));
+		.filter((id) => (prSidebarUrl(id) !== undefined ? sidebarPRFor(id) !== undefined : id !== "pr" && !dockedSet.has(id) && availableById.has(id as InspectorPanel)));
 	const openTabSet = new Set(openTabIds);
 	// Closed tabs, newest last, for Reopen closed tab while working in the sidebar.
 	const closedTabsRef = useRef<InspectorView[]>([]);
@@ -624,6 +649,14 @@ export const SessionInspector = memo(function SessionInspector({
 			onViewChange?.(nextView);
 		}
 	}, [closeInspectorTab, modularSidebar, onViewChange, openTabIds, setTabsCleared, uiSessionId, updateLauncherOpen, view, viewProp]);
+	// A tab dragged to the center pane closes here the same way a click on its
+	// close button does: the neighbour comes forward, or the New tab page.
+	const closeTabRef = useRef(handleCloseTab);
+	closeTabRef.current = handleCloseTab;
+	useEffect(() => {
+		if (!modularSidebar || !uiSessionId) return undefined;
+		return registerSidebarTabCloser(uiSessionId, (target) => closeTabRef.current(target as InspectorView));
+	}, [modularSidebar, uiSessionId]);
 	// The New tab page standing alone is the last tab: closing it closes the sidebar.
 	const handleNewTabOpenChange = useCallback((open: boolean) => {
 		setNewTabOpen(open);
@@ -636,6 +669,11 @@ export const SessionInspector = memo(function SessionInspector({
 		setInternalOpenTabs((prev) => mergeVisibleInspectorTabOrder(prev, orderedVisible));
 		if (uiSessionId) reorderInspectorTabs(uiSessionId, orderedVisible);
 	}, [reorderInspectorTabs, uiSessionId]);
+	// A tab pulled out of the strip follows the pointer as the same ghost a
+	// center tab does, and can land in the center pane.
+	const startSidebarTabDrag = useCallback<InspectorTabDragStart>((event, id, element, settle) => {
+		beginPaneTabDrag(event, sidebarDragKey(id), element, settle);
+	}, []);
 	const buildTab = (entry: (typeof VIEW_DEFS)[number]) => {
 		const label = t(entry.labelKey);
 		return {
@@ -658,7 +696,7 @@ export const SessionInspector = memo(function SessionInspector({
 		const facts = session ? sortedPRs(session).find((candidate) => samePRUrl(candidate.url, pr.url)) : undefined;
 		// The shown summary's state wins: just after a merge the session's facts can
 		// still say open and mergeable. The facts add checks, review and conflicts.
-		const status = prQuickStatus({ ...facts, state: pr.state }, pr.ci.checks);
+		const status = prQuickStatus({ ...facts, state: pr.state }, pr.ci.checks, pr.ci.state);
 		const state = prStateIcon[pr.state];
 		const Icon = state.icon;
 		return {
@@ -794,6 +832,45 @@ export const SessionInspector = memo(function SessionInspector({
 			</div>
 		</>
 	) : undefined;
+	// The panels that can show on either side, built once.
+	const panelNodes: Record<string, ReactNode> = {
+		sideChat: sideChatView ?? <p className="p-4 text-xs text-muted-foreground">{t("sideChat.unavailable")}</p>,
+		subagents: subagentsView,
+		artifacts: session ? (
+						<SessionArtifactsView active={dockedSet.has("artifacts") ? prTabState.active === panelTabId("artifacts") : isInspectorVisible && !activeLauncherOpen && view === "artifacts"} hostId={hostId} key={sessionUiKey(session.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
+					) : undefined,
+		canvas: session && canvasAvailable ? (
+						<SessionCanvasView canvas={canvas} hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} sessionId={session.id} />
+					) : undefined,
+		computerUse: computerUseSessionId && hasComputerUse ? (
+						<ComputerUsePanel entries={computerUseEntries} key={computerUseSessionId} sessionId={computerUseSessionId} />
+					) : undefined,
+		reviews: session ? <ReviewsView hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} /> : undefined,
+		summary: session ? (
+						<SummaryView
+							canOpenReviews={reviewsAvailable}
+							hostId={hostId}
+							key={sessionUiKey(session.id, hostId)}
+							onOpenArtifact={onOpenArtifact}
+							onOpenFiles={openFilesView}
+							onOpenReviews={openReviews}
+							onOpenReviewFile={onOpenReviewFile}
+							orchestrator={orchestrator}
+							session={session}
+							standaloneAgent={standaloneAgent}
+						/>
+					) : undefined,
+	};
+	// A docked panel in front with nothing to show (its chat closed, so no
+	// Subagents) would cover the chat or terminal with an empty pane. The
+	// tab stays, for when its content returns; what it covered comes forward.
+	const emptyDocked = session
+		? dockedViews.find((docked) => DOCKABLE_PANELS.has(docked) && prTabState.active === panelTabId(docked) && panelNodes[docked] == null)
+		: undefined;
+	useEffect(() => {
+		// Only that tab: another one brought forward in the same commit stays in front.
+		if (emptyDocked && uiSessionId) deactivatePRTab(uiSessionId, panelTabId(emptyDocked));
+	}, [emptyDocked, uiSessionId]);
 	return (
 		// SessionInspectorShellView (packages/product-ui) doesn't accept a
 		// className, but styles.css's native-composition transparency cascade
@@ -805,27 +882,15 @@ export const SessionInspector = memo(function SessionInspector({
 			{/* The launcher replaces the panel body, so panels read as hidden while it is open. */}
 			<InspectorPanelVisibleContext.Provider value={isInspectorVisible && !activeLauncherOpen}>
 			<SessionInspectorShellView
-				sideChatView={sideChatView ?? <p className="p-4 text-xs text-muted-foreground">{t("sideChat.unavailable")}</p>}
-				subagentsView={subagentsView}
+				sideChatView={dockedSet.has("sideChat") ? undefined : panelNodes.sideChat}
+				subagentsView={dockedSet.has("subagents") ? undefined : panelNodes.subagents}
 				activeView={view}
 				ariaLabel={t("inspector.aria")}
-				artifactsView={
-					session ? (
-						<SessionArtifactsView active={isInspectorVisible && !activeLauncherOpen && view === "artifacts"} hostId={hostId} key={sessionUiKey(session.id, hostId)} onRequestConsumed={onArtifactRequestConsumed} request={artifactRequest} session={session} />
-					) : undefined
-				}
+				artifactsView={dockedSet.has("artifacts") ? undefined : panelNodes.artifacts}
 				browserPoppedOut={browserPoppedOut}
-				canvasView={
-					session && canvasAvailable ? (
-						<SessionCanvasView canvas={canvas} hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenArtifacts={openArtifactsView} sessionId={session.id} />
-					) : undefined
-				}
+				canvasView={dockedSet.has("canvas") ? undefined : panelNodes.canvas}
 				deviceView={session && deviceAvailable ? <DevicePanel isActive={isInspectorVisible && !activeLauncherOpen} key={session.id} sessionId={session.id} /> : undefined}
-				computerUseView={
-					computerUseSessionId && hasComputerUse ? (
-						<ComputerUsePanel entries={computerUseEntries} key={computerUseSessionId} sessionId={computerUseSessionId} />
-					) : undefined
-				}
+				computerUseView={dockedSet.has("computerUse") ? undefined : panelNodes.computerUse}
 				browserView={
 					session && (!hostId || browserView) ? (
 						<BrowserView
@@ -865,6 +930,7 @@ export const SessionInspector = memo(function SessionInspector({
 					setView(next === "pr" && launcherPRView ? launcherPRView : next);
 				} : undefined}
 				onReorderTabs={modularSidebar ? handleReorderTabs : undefined}
+				onTabDragStart={modularSidebar ? startSidebarTabDrag : undefined}
 				onViewChange={setView}
 				prView={
 					session && activePR ? (
@@ -881,25 +947,8 @@ export const SessionInspector = memo(function SessionInspector({
 						/>
 					) : undefined
 				}
-				reviewsView={
-					session ? <ReviewsView hostId={hostId} key={sessionUiKey(session.id, hostId)} onOpenReviewFile={onOpenReviewFile} onOpenReviewerTerminal={onOpenReviewerTerminal} onOpenReviewerChat={onOpenReviewerChat} onWorkerMessageSent={onWorkerMessageSent} session={session} /> : undefined
-				}
-				summaryView={
-					session ? (
-						<SummaryView
-							canOpenReviews={reviewsAvailable}
-							hostId={hostId}
-							key={sessionUiKey(session.id, hostId)}
-							onOpenArtifact={onOpenArtifact}
-							onOpenFiles={openFilesView}
-							onOpenReviews={openReviews}
-							onOpenReviewFile={onOpenReviewFile}
-							orchestrator={orchestrator}
-							session={session}
-							standaloneAgent={standaloneAgent}
-						/>
-					) : undefined
-				}
+				reviewsView={dockedSet.has("reviews") ? undefined : panelNodes.reviews}
+				summaryView={dockedSet.has("summary") ? undefined : panelNodes.summary}
 				tabStripRef={modularSidebar ? modularTabScrollRef : undefined}
 				tabs={tabs}
 				taskView={session && taskTabs?.length ? (
@@ -908,9 +957,34 @@ export const SessionInspector = memo(function SessionInspector({
 				toolbar={modularSidebar ? toolbar : undefined}
 			/>
 			</InspectorPanelVisibleContext.Provider>
+			{dockedViews.map((docked) => {
+				const host = dockHosts.get(docked);
+				if (!host || !DOCKABLE_PANELS.has(docked)) return null;
+				return createPortal(
+					<InspectorPanelVisibleContext.Provider value={prTabState.active === panelTabId(docked)}>
+						<div
+							className={cn(
+								"min-h-0 flex-1",
+								docked === "reviews"
+									? "board-scrollbar overflow-x-hidden overflow-y-auto select-text"
+									: "overflow-hidden",
+							)}
+							data-testid={`docked-panel-${docked}`}
+						>
+							{docked === "reviews"
+								? <div className="mx-auto w-full max-w-[720px] pt-2 pb-6">{panelNodes[docked]}</div>
+								: panelNodes[docked]}
+						</div>
+					</InspectorPanelVisibleContext.Provider>,
+					host,
+					docked,
+				);
+			})}
 		</div>
 	);
 });
+
+const NO_DOCKED_VIEWS: string[] = [];
 
 function reviewsTabVisible(session: WorkspaceSession | undefined): boolean {
 	if (!session) return true;
@@ -1407,7 +1481,10 @@ function SessionControls({ session, hostId, policies, scratchpad, stopTurn }: { 
 			if (error?.code === "SESSION_TURN_STOP_PENDING") return;
 			if (error) throw apiErrorException(error, `Unable to stop turn (${response.status})`);
 		},
-		onSuccess: (_data, turn) => setStoppedTurn(turn),
+		onSuccess: (_data, turn) => {
+			noteSessionStopRequested(session.id);
+			setStoppedTurn(turn);
+		},
 		onSettled: () => {
 			void queryClient.invalidateQueries({ queryKey: workspaceKey });
 		},
@@ -2712,6 +2789,10 @@ function CloudReviewsSection({
 	const effectiveReviewerHarness = reviewsQuery.data?.reviewerHarness || session.reviewerHarness || defaultReviewer;
 	const [selectedReviewerHarness, setSelectedReviewerHarness] = useState(effectiveReviewerHarness);
 	useEffect(() => setSelectedReviewerHarness(effectiveReviewerHarness), [effectiveReviewerHarness, session.id]);
+	// The picker's value, as a local session's: empty follows the default reviewer.
+	const cloudReviewerValue = selectedReviewerHarness === defaultReviewer ? "" : selectedReviewerHarness;
+	// An agent picked that waits for Install before it is saved.
+	const reviewerPending = selectedReviewerHarness !== effectiveReviewerHarness;
 	const [autoReviewEnabled, setAutoReviewEnabled] = useState(session.autoReviewEnabled === true);
 	useEffect(
 		() => setAutoReviewEnabled(session.autoReviewEnabled === true),
@@ -2734,21 +2815,43 @@ function CloudReviewsSection({
 			queryClient.setQueryData(["cloud-session-reviews", baseUrl, orgId, session.id], data);
 		},
 	});
+	// Puts a saved reviewer into the review state. A read started before the save
+	// would bring back the old pick, so it is cancelled first. A newly saved agent's
+	// inherited model and effort are unknown until the review state is read again,
+	// so they are dropped, which hides the Model and Effort rows meanwhile.
+	const applySavedReviewer = async (saved: CloudCpSession, agentChanged: boolean) => {
+		const reviewsKey = ["cloud-session-reviews", baseUrl, orgId, session.id];
+		await queryClient.cancelQueries({ queryKey: reviewsKey });
+		queryClient.setQueryData(reviewsKey, (current: CloudCpSessionReviewState | undefined) =>
+			current
+				? {
+						...current,
+						reviewerHarness: saved.reviewerHarness || defaultReviewer,
+						reviewerModel: saved.reviewerModel ?? "",
+						reviewerEffort: saved.reviewerEffort ?? "",
+						...(agentChanged ? { inheritedReviewerModel: undefined, inheritedReviewerEffort: undefined } : {}),
+					}
+				: current,
+		);
+		void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
+		if (agentChanged) void queryClient.invalidateQueries({ queryKey: reviewsKey });
+	};
 	const updateReviewerHarness = useMutation({
 		mutationFn: (reviewerHarness: string) => client.updateSessionPreferences(orgId, session.id, { reviewerHarness }),
-		onSuccess: (data) => {
-			queryClient.setQueryData(
-				["cloud-session-reviews", baseUrl, orgId, session.id],
-				(current: CloudCpSessionReviewState | undefined) =>
-					current
-						? {
-								...current,
-								reviewerHarness: data.session.reviewerHarness || data.session.harness,
-							}
-						: current,
-			);
-			void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
-		},
+		onSuccess: (data) => applySavedReviewer(data.session, true),
+	});
+	const updateReviewerConfig = useMutation({
+		// Empty clears the session's own pick, so the reviewer inherits again. A
+		// model for an agent picked but not saved yet (it still needs installing)
+		// saves that agent with it.
+		mutationFn: (config: ReviewerModelConfig) =>
+			client.updateSessionPreferences(orgId, session.id, {
+				...(reviewerPending ? { reviewerHarness: cloudReviewerValue } : {}),
+				reviewerModel: config.model ?? "",
+				reviewerEffort: config.effort ?? "",
+			}),
+		onMutate: () => ({ savesAgent: reviewerPending }),
+		onSuccess: (data, _config, context) => applySavedReviewer(data.session, context?.savesAgent === true),
 	});
 	const installReviewerHarness = useMutation({
 		mutationFn: (harness: string) => client.installSessionReviewerHarness(orgId, session.id, harness),
@@ -2809,6 +2912,7 @@ function CloudReviewsSection({
 					triggerReview.error ??
 					cancelReview.error ??
 					updateReviewerHarness.error ??
+					updateReviewerConfig.error ??
 					installReviewerHarness.error ??
 					updateAutoReview.error
 				}
@@ -2816,7 +2920,7 @@ function CloudReviewsSection({
 				isCancelling={cancelReview.isPending}
 				isKilling={false}
 				isLoading={pullRequestsQuery.isLoading || reviewsQuery.isLoading}
-				isSwitchingReviewer={updateReviewerHarness.isPending}
+				isSwitchingReviewer={updateReviewerHarness.isPending || updateReviewerConfig.isPending}
 				activeReviewers={[]}
 				onOpenReviewer={() => undefined}
 				isTriggering={triggerReview.isPending}
@@ -2826,14 +2930,31 @@ function CloudReviewsSection({
 				onKill={() => undefined}
 				onReviewerOverrideChange={() => undefined}
 				cloudReviewerHarnesses={reviewsQuery.data?.availableReviewerHarnesses ?? []}
-				cloudReviewerHarness={selectedReviewerHarness}
+				cloudReviewerHarness={cloudReviewerValue}
+				cloudReviewerDefault={defaultReviewer}
+				// The saved model and effort belong to the saved agent, not one still pending.
+				cloudReviewerModel={reviewerPending ? "" : reviewsQuery.data?.reviewerModel ?? ""}
+				cloudReviewerEffort={reviewerPending ? "" : reviewsQuery.data?.reviewerEffort ?? ""}
+				cloudReviewerInherited={reviewerPending ? {} : {
+					model: reviewsQuery.data?.inheritedReviewerModel || undefined,
+					effort: reviewsQuery.data?.inheritedReviewerEffort || undefined,
+				}}
+				// A control plane that reports what the reviewer inherits also saves its
+				// model and effort; an older one picks only the agent.
+				onCloudReviewerConfigChange={
+					reviewsQuery.data?.inheritedReviewerModel !== undefined
+						? (config) => updateReviewerConfig.mutate(config)
+						: undefined
+				}
 				cloudHarnessStatuses={harnessesQuery.data?.harnesses ?? []}
 				cloudReviewerReady={selectedHarnessReady && selectedCredentialReady}
 				isInstallingCloudHarness={installReviewerHarness.isPending}
 				onCloudInstallHarness={() => installReviewerHarness.mutate(selectedReviewerHarness)}
 				onCloudReviewerHarnessChange={(harness) => {
-					setSelectedReviewerHarness(harness);
-					const status = harnessesQuery.data?.harnesses.find((entry) => entry.harness === harness);
+					// Empty is the default reviewer, saved as empty so it keeps following it.
+					const agent = harness || defaultReviewer;
+					setSelectedReviewerHarness(agent);
+					const status = harnessesQuery.data?.harnesses.find((entry) => entry.harness === agent);
 					if (status?.status === "ready") updateReviewerHarness.mutate(harness);
 				}}
 				onTrigger={() => triggerReview.mutate()}
@@ -2858,6 +2979,42 @@ function CloudReviewsSection({
 			/>
 		</>
 	);
+}
+
+/** The reviewer agents AO Cloud can run. */
+const CLOUD_REVIEWER_HARNESSES = ["claude-code", "codex", "cursor"] as const;
+
+/**
+ * Cloud's reviewer agents in the readiness shape the reviewer picker ranks:
+ * signed in when the session owner has a credential for it (or, with none
+ * listed, the worker's own agent, which the review gate runs), installed as the
+ * session runtime reports.
+ */
+function cloudReviewerAgents(
+	credentialHarnesses: string[],
+	statuses: Array<{ harness: string; status: string }>,
+	workerHarness: string,
+): components["schemas"]["AgentReadinessSnapshot"][] {
+	return CLOUD_REVIEWER_HARNESSES.map((id): components["schemas"]["AgentReadinessSnapshot"] => {
+		const signedIn = credentialHarnesses.includes(id) || (credentialHarnesses.length === 0 && id === workerHarness);
+		const status = statuses.find((entry) => entry.harness === id)?.status;
+		const installation = status === undefined ? "unknown" : status === "ready" ? "installed" : "not_installed";
+		return {
+			id,
+			label: agentLabel(id),
+			usageCount: 0,
+			lastUsedAt: null,
+			// Cloud reports no check times or reasons; the picker reads only the states.
+			installation: { state: installation, freshness: "fresh", attemptedAt: null, checkedAt: null, reason: "", reasonCode: "" },
+			authentication: { state: signedIn ? "authorized" : "unauthorized", freshness: "fresh", attemptedAt: null, checkedAt: null, reason: "", reasonCode: "" },
+			effectiveReadiness: !signedIn || installation === "not_installed" ? "not_ready" : installation === "installed" ? "ready" : "unknown",
+		};
+	});
+}
+
+/** A Cloud reviewer the owner is signed in to can be picked; one not installed yet installs from the Reviews panel. */
+function cloudReviewerSelectable(agent: AgentInfo): boolean {
+	return agent.authentication.state === "authorized";
 }
 
 function cloudPullRequestFacts(pr: CloudCpPullRequestSummary): WorkspaceSession["prs"][number] {
@@ -3088,10 +3245,15 @@ function ReviewPanel({
 	notice,
 	cloudReviewerHarnesses = [],
 	cloudReviewerHarness = "",
+	cloudReviewerDefault = "",
 	cloudHarnessStatuses = [],
 	cloudReviewerReady = true,
+	cloudReviewerModel = "",
+	cloudReviewerEffort = "",
+	cloudReviewerInherited,
 	isInstallingCloudHarness = false,
 	onCloudReviewerHarnessChange,
+	onCloudReviewerConfigChange,
 	onCloudInstallHarness,
 	autoReviewEnabled,
 	session,
@@ -3158,11 +3320,21 @@ function ReviewPanel({
 	/** Cloud-only: the trigger declined to run and says why. */
 	notice?: string | null;
 	cloudReviewerHarnesses?: string[];
+	/** Cloud-only: the session's reviewer agent; empty follows cloudReviewerDefault. */
 	cloudReviewerHarness?: string;
+	/** Cloud-only: the reviewer an empty cloudReviewerHarness follows (the worker's default reviewer). */
+	cloudReviewerDefault?: string;
 	cloudHarnessStatuses?: Array<{ harness: string; status: string; error?: string }>;
 	cloudReviewerReady?: boolean;
+	/** Cloud-only: the session's own reviewer model and effort; empty inherits. */
+	cloudReviewerModel?: string;
+	cloudReviewerEffort?: string;
+	/** Cloud-only: what an empty reviewer model and effort run with. */
+	cloudReviewerInherited?: ReviewerModelConfig;
 	isInstallingCloudHarness?: boolean;
 	onCloudReviewerHarnessChange?: (harness: string) => void;
+	/** Cloud-only: saves the reviewer's model and effort. Absent on a control plane that cannot. */
+	onCloudReviewerConfigChange?: (config: ReviewerModelConfig) => void;
 	onCloudInstallHarness?: () => void;
 }) {
 	const { t } = useTranslation();
@@ -3195,7 +3367,7 @@ function ReviewPanel({
 		.filter((run): run is NonNullable<typeof run> => run?.status === "completed")
 		.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 	const resolvedDefaultHarness = resolveDefaultReviewerHarness(config, session.provider);
-	const selectedHarness = cloud ? cloudReviewerHarness : reviewerOverride || resolvedDefaultHarness;
+	const selectedHarness = cloud ? cloudReviewerHarness || cloudReviewerDefault : reviewerOverride || resolvedDefaultHarness;
 	const activeReviewerHarness = latest?.harness || selectedHarness;
 	// The daemon records why a run failed as a code for diagnostics; people see
 	// one generic line with Retry review, for manual triggers too. An automatic
@@ -3229,21 +3401,29 @@ function ReviewPanel({
 				{readOnly ? null : (
 					<>
 						{cloud ? (
-							// The same pill as a local session's; Cloud picks only the agent.
+							// The same pill and menu as a local session's: agent, model, and effort.
 							<div className="flex min-h-8 min-w-0 items-center justify-between gap-3 py-1">
 								<span className="shrink-0 text-sm text-settings-label">{t("inspector.agent")}</span>
 								<div className="flex min-w-0 items-center justify-end gap-1.5">
-									<CloudReviewerPicker
+									<ReviewerPicker
 										ariaLabel={t("inspector.selectReviewerAgent")}
-										credentialHarnesses={cloudReviewerHarnesses}
-										workerHarness={session.provider}
-										disabled={reviewerControlsLocked || isInstallingCloudHarness}
-										harnessStatuses={cloudHarnessStatuses}
-										onAgentChange={(harness) => onCloudReviewerHarnessChange?.(harness)}
+										agents={cloudReviewerAgents(cloudReviewerHarnesses, cloudHarnessStatuses, session.provider)}
+										isSelectable={cloudReviewerSelectable}
+										defaultHarness={cloudReviewerDefault}
 										value={cloudReviewerHarness}
+										model={cloudReviewerModel}
+										mode=""
+										effort={cloudReviewerEffort}
+										inherited={cloudReviewerInherited}
+										projectId={session.workspaceId}
+										cloudOrgId={session.cloud?.orgId}
+										agentOnly={!onCloudReviewerConfigChange}
+										disabled={reviewerControlsLocked || isInstallingCloudHarness}
+										onAgentChange={(next) => onCloudReviewerHarnessChange?.(next)}
+										onConfigChange={(next) => onCloudReviewerConfigChange?.(next)}
 									/>
 									{cloudHarnessStatuses.some(
-										(entry) => entry.harness === cloudReviewerHarness && entry.status !== "ready",
+										(entry) => entry.harness === selectedHarness && entry.status !== "ready",
 									) ? (
 										<Button
 											disabled={isInstallingCloudHarness || reviewRunning}

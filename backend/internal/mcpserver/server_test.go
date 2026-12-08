@@ -87,6 +87,7 @@ func serveMCPLines(t *testing.T, lines []string) []mcpReply {
 
 type mcpListedTool struct {
 	Name        string
+	Description string
 	InputSchema struct {
 		Properties map[string]map[string]any
 		Required   []string
@@ -140,7 +141,7 @@ func TestMCPInitializeNegotiatesTheProtocolVersion(t *testing.T) {
 func TestMCPListsBothTools(t *testing.T) {
 	all := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
 	tools := withoutCatalog(all)
-	if len(all) != 2+len(catalog)+len(canvasTools) || len(tools) != 2 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" {
+	if len(all) != 3+len(catalog)+len(canvasTools) || len(tools) != 3 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" || tools[2].Name != "media_post" {
 		t.Fatalf("tools = %+v", all)
 	}
 	canvasNames := []string{}
@@ -153,6 +154,12 @@ func TestMCPListsBothTools(t *testing.T) {
 		t.Fatalf("canvas tools = %v, want all %d", canvasNames, len(canvasTools))
 	}
 	for _, tool := range tools {
+		// Harnesses such as Antigravity ACP drop MCP tools whose description exceeds 2,048 chars.
+		if tool.Description == "" || len(tool.Description) > 2048 {
+			t.Errorf("%s description is %d chars, want 1..2048", tool.Name, len(tool.Description))
+		}
+	}
+	for _, tool := range tools[:2] {
 		// html_render can write an artifact file, so only html_preview is read-only.
 		preview := tool.Name == "html_preview"
 		want := map[string]any{"readOnlyHint": preview, "destructiveHint": false, "openWorldHint": true,
@@ -172,6 +179,10 @@ func TestMCPListsBothTools(t *testing.T) {
 	if got := tools[1].InputSchema.Required; !slices.Equal(got, []string{"html", "title"}) || tools[1].InputSchema.Properties["height"] == nil ||
 		tools[1].InputSchema.Properties["artifact"]["type"] != "boolean" {
 		t.Errorf("html_render schema: required %q, properties %v", got, tools[1].InputSchema.Properties)
+	}
+	if got := tools[2].InputSchema.Required; !slices.Equal(got, []string{"path"}) || tools[2].InputSchema.Properties["caption"] == nil ||
+		tools[2].InputSchema.Properties["artifact"]["type"] != "boolean" {
+		t.Errorf("media_post schema: required %q, properties %v", got, tools[2].InputSchema.Properties)
 	}
 }
 

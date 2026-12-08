@@ -70,9 +70,9 @@ describe("orchestrator chat card", () => {
 	it("shows the plan, the reason from the signals, the free hour and two choices", () => {
 		show(planCard);
 		renderWithApp(<CloudSuggestionChatCard sessionId="o1" />);
-		const card = screen.getByRole("region", { name: "Orchestrator Cloud suggestion" });
+		const card = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(card).toHaveAttribute("data-cloud-suggestion", "plan_workers_strain");
-		expect(within(card).getByText("Run these 6 workers in Orchestrator Cloud?")).toBeInTheDocument();
+		expect(within(card).getByText("Run these 6 workers in the cloud?")).toBeInTheDocument();
 		expect(within(card).getByText("This Mac is at 86% memory and on battery. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
 		expect(within(card).getByTestId("cloud-suggestion-price")).toHaveTextContent("First hour free, then Starter, $20 a month");
 		expect(within(card).getByRole("button", { name: "Run in cloud" })).toBeEnabled();
@@ -137,9 +137,9 @@ describe("session list banner", () => {
 	it("offers to move some of the running agents", () => {
 		show(banner);
 		renderWithApp(<CloudSuggestionSidebarBanner />);
-		const region = screen.getByRole("region", { name: "Orchestrator Cloud suggestion" });
+		const region = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(within(region).getByText("6 agents running on this Mac")).toBeInTheDocument();
-		expect(within(region).getByText("Move 3 to Orchestrator Cloud so they keep working when you close the lid.")).toBeInTheDocument();
+		expect(within(region).getByText("Move 3 to the cloud so they keep working when you close the lid.")).toBeInTheDocument();
 		expect(within(region).getByRole("button", { name: "Move" })).toBeInTheDocument();
 	});
 
@@ -174,7 +174,7 @@ describe("session banner", () => {
 	it("offers to continue a long task before the battery cuts it off", async () => {
 		show(longTask);
 		renderWithApp(<CloudSuggestionSessionBanner sessionId="w1" />, [workerSession("w1")]);
-		expect(screen.getByText("Battery at 18% and this task has run 42 min. Continue it in Orchestrator Cloud so it isn't cut off.")).toBeInTheDocument();
+		expect(screen.getByText("Battery at 18% and this task has run 42 min. Continue it in the cloud so it isn't cut off.")).toBeInTheDocument();
 		// Both buttons look like buttons: Not now has a filled surface, not muted text at rest.
 		expect(screen.getByRole("button", { name: "Not now" })).toHaveClass("button-raised");
 		await userEvent.click(screen.getByRole("button", { name: "Continue in cloud" }));
@@ -195,9 +195,9 @@ describe("orchestrator in the terminal", () => {
 	it("shows its worker plan under the top bar with the card's words and buttons", () => {
 		show(planCard);
 		renderWithApp(<CloudSuggestionSessionBanner sessionId="o1" terminal />, fleet());
-		const banner = screen.getByRole("region", { name: "Orchestrator Cloud suggestion" });
+		const banner = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(banner).toHaveAttribute("data-cloud-suggestion", "plan_workers_strain");
-		expect(within(banner).getByText("Run these 6 workers in Orchestrator Cloud?")).toBeInTheDocument();
+		expect(within(banner).getByText("Run these 6 workers in the cloud?")).toBeInTheDocument();
 		expect(within(banner).getByText("This Mac is at 86% memory and on battery. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
 		expect(within(banner).getByTestId("cloud-suggestion-price")).toHaveTextContent("First hour free, then Starter, $20 a month");
 		// The same two buttons as the chat card.
@@ -217,7 +217,7 @@ describe("orchestrator in the terminal", () => {
 	it("shows an agent's own request, in its words", () => {
 		show({ ...planCard, ruleId: "agent_requested", requestId: "r1", reason: { agentText: "Six heavy builds." } });
 		renderWithApp(<CloudSuggestionSessionBanner sessionId="o1" terminal />, fleet());
-		const banner = screen.getByRole("region", { name: "Orchestrator Cloud suggestion" });
+		const banner = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(banner).toHaveAttribute("data-cloud-suggestion", "agent_requested");
 		expect(within(banner).getByText("Six heavy builds. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
 		expect(outcome).toHaveBeenCalledWith("r1", "shown");
@@ -253,7 +253,7 @@ describe("lid-closed row", () => {
 	it("offers the cloud as the alternative to keeping the Mac awake", () => {
 		show({ ruleId: "lid_closed", surface: "lid_setting", priority: 10, targetSessionIds: ["w1"], reason: { runningSessions: 1 } });
 		renderWithApp(<CloudSuggestionLidRow />, [workerSession("w1")]);
-		expect(screen.getByTestId("cloud-suggestion-lid")).toHaveTextContent("Or move running agents to Orchestrator Cloud");
+		expect(screen.getByTestId("cloud-suggestion-lid")).toHaveTextContent("Or move running agents to the cloud");
 		expect(screen.getByTestId("cloud-suggestion-lid")).toHaveTextContent("They keep working while this Mac sleeps, without the battery cost.");
 		expect(screen.getByRole("button", { name: "Move to cloud" })).toBeInTheDocument();
 	});
@@ -280,7 +280,7 @@ describe("off macOS", () => {
 				<CloudSuggestionsSettingRow />
 			</>,
 		);
-		const card = screen.getByRole("region", { name: "Orchestrator Cloud suggestion" });
+		const card = screen.getByRole("region", { name: "Cloud suggestion" });
 		expect(within(card).getByText("This computer is at 86% memory and on battery. In the cloud they keep working when you close the lid.")).toBeInTheDocument();
 		expect(within(card).getByRole("button", { name: "Run on this computer" })).toBeEnabled();
 		expect(screen.getByRole("switch", { name: "Suggest Orchestrator Cloud when this computer is busy" })).toBeChecked();

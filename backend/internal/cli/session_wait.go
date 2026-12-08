@@ -4,16 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 )
 
 type sessionWaitResult struct {
 	SessionID     string `json:"sessionId"`
+	URL           string `json:"url,omitempty"`
 	State         string `json:"state"`
 	Status        string `json:"status,omitempty"`
 	WaitedSeconds int    `json:"waitedSeconds"`
@@ -29,8 +33,9 @@ type sessionWaitOptions struct {
 }
 
 const (
-	startupGrace = 2 * time.Minute
-	restartGrace = 2 * time.Minute
+	startupGrace       = 2 * time.Minute
+	restartGrace       = 2 * time.Minute
+	waitStreamFallback = 10 * time.Second
 )
 
 func settledState(session sessionDTO) string {
@@ -51,6 +56,8 @@ func settledState(session sessionDTO) string {
 		return ""
 	case session.Activity.State == "waiting_input" || session.Activity.State == "blocked":
 		return "needs_input"
+	case session.Activity.State == "idle" && session.LastTurnError != "" && session.Mode != "tui":
+		return "turn_failed"
 	default:
 		return session.Activity.State
 	}
@@ -76,9 +83,9 @@ idle state from before the message.
 
 Exit codes: 0 the agent finished its turn or exited; 3 the session waits for
 an answer or an approval; 4 no session settled before --timeout; 5 refused by
-the grant; 1 the session was terminated or failed to start, its agent reports
-no activity, the daemon could not verify it after a restart, or any other
-failure.`,
+the grant; 1 the agent's turn failed, the session was terminated or failed to
+start, its agent reports no activity, the daemon could not verify it after a
+restart, or any other failure.`,
 		Args: usageArgs(cobra.MinimumNArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return ctx.waitForSessions(cmd, args, opts)
@@ -86,7 +93,7 @@ failure.`,
 	}
 	f := cmd.Flags()
 	f.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "Give up after this long and exit 4")
-	f.DurationVar(&opts.interval, "interval", 2*time.Second, "Time between checks")
+	f.DurationVar(&opts.interval, "interval", 2*time.Second, "Time between checks when the daemon cannot stream session changes")
 	f.BoolVar(&opts.json, "json", false, "Output as JSON")
 	return cmd
 }
@@ -105,6 +112,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 	started := c.deps.Now()
 	idleSince, failingSince := map[string]time.Time{}, map[string]time.Time{}
 	worked, polled := map[string]bool{}, map[string]bool{}
+	var link string
 	waitCtx, cancel := context.WithTimeout(cmd.Context(), opts.timeout)
 	defer cancel()
 	emit := func(result sessionWaitResult) error {
@@ -124,7 +132,7 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 		return err
 	}
 	timedOut := func() error {
-		if err := emit(sessionWaitResult{SessionID: strings.Join(ids, ", "), State: "active", TimedOut: true}); err != nil {
+		if err := emit(sessionWaitResult{SessionID: strings.Join(ids, ", "), URL: link, State: "active", TimedOut: true}); err != nil {
 			return err
 		}
 		return exitError{code: exitTimedOut, err: fmt.Errorf("no session settled within %s", opts.timeout)}
@@ -150,20 +158,32 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 		}
 		return c.deps.Now().Sub(failingSince[id]) < restartGrace
 	}
+	wake := c.sessionWakes(waitCtx, ids)
 	for {
+		pause := waitStreamFallback
 		for _, id := range ids {
 			var res sessionResponse
 			if err := get(id, "", &res); err != nil {
 				if passing(id, err) {
+					pause = min(pause, opts.interval)
 					continue
 				}
 				return err
 			}
 			polled[id] = true
 			delete(failingSince, id)
+			if len(ids) == 1 {
+				link = res.Session.URL
+			}
 			state := settledState(res.Session)
+			if res.Session.StatusReadiness == "checking" {
+				pause = min(pause, opts.interval)
+			}
 			before, sent := opts.after[id]
 			moved := sent && res.Session.Activity.LastActivityAt.After(before)
+			if sent && !moved {
+				pause = min(pause, opts.interval)
+			}
 			if res.Session.Activity.State == "active" {
 				worked[id] = true
 			}
@@ -174,26 +194,30 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 				var history sessionHistoryResponse
 				if err := get(id, "/history?limit=1", &history); err != nil {
 					if passing(id, err) {
+						pause = min(pause, opts.interval)
 						continue
 					}
 					return err
 				}
 				if history.Total == 0 {
 					state = ""
+					pause = min(pause, opts.interval, startupGrace-c.deps.Now().Sub(idleSince[id]))
 				}
 			}
-			if sent && !moved && (state == "idle" || state == "needs_input" || state == "unverified") {
+			if sent && !moved && (state == "idle" || state == "turn_failed" || state == "needs_input" || state == "unverified") {
 				state = ""
 			}
 			if state == "" {
 				continue
 			}
-			if err := emit(sessionWaitResult{SessionID: id, State: state, Status: res.Session.Status}); err != nil {
+			if err := emit(sessionWaitResult{SessionID: id, URL: res.Session.URL, State: state, Status: res.Session.Status}); err != nil {
 				return err
 			}
 			switch state {
 			case "needs_input":
 				return exitError{code: exitNeedsInput, err: fmt.Errorf("%s waits for an answer", id)}
+			case "turn_failed":
+				return exitError{code: 1, err: fmt.Errorf("the agent's turn in %s failed: %s", id, readableTurnError(res.Session.LastTurnError))}
 			case "terminated":
 				return fmt.Errorf("%s was terminated", id)
 			case "failed":
@@ -209,6 +233,37 @@ func (c *commandContext) waitForSessions(cmd *cobra.Command, ids []string, opts 
 		if remaining <= 0 {
 			return timedOut()
 		}
-		c.deps.Sleep(min(opts.interval, remaining))
+		if wake == nil {
+			c.deps.Sleep(min(opts.interval, remaining))
+			continue
+		}
+		select {
+		case _, open := <-wake:
+			if !open {
+				wake = nil
+			}
+		case <-time.After(min(pause, remaining)):
+		}
 	}
+}
+
+func (c *commandContext) sessionWakes(ctx context.Context, ids []string) <-chan struct{} {
+	if c.onCloud() {
+		return nil
+	}
+	send := c.sendToDaemon
+	if c.host != "" {
+		send = c.sendToHost
+	}
+	return cdc.OpenSessionWakes(ctx, ids, func(ctx context.Context) (io.ReadCloser, error) {
+		resp, err := send(ctx, http.MethodGet, "/api/v1/events?after=latest", nil, nil, 0)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("daemon returned HTTP %d", resp.StatusCode)
+		}
+		return resp.Body, nil
+	})
 }

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { createCipheriv, createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
@@ -961,6 +962,74 @@ describe("BrowserProfileImportService", () => {
 
 		expect(setCookie).toHaveBeenCalledWith(expect.objectContaining({ name: "legacy", sameSite: "unspecified" }));
 		expect(result.entries[0]!.warnings).toContainEqual({ code: "cookie-attributes-defaulted", count: 1 });
+	});
+
+	it.each([
+		{
+			schema: 16,
+			rows: [
+				"('.example.com', 'live', 'keep', '/', 1893456000000, 1, 1, 1, '', 3, 1)",
+				"('.example.com', 'far', 'keep', '/', 9223372036854775, 1, 1, 1, '', 2, 1)",
+				"('.example.com', 'session', 'keep', '/', 0, 1, 1, 1, '', 1, 1)",
+				"('.example.com', 'expired', 'drop', '/', 1735689600000, 1, 1, 1, '', 0, 1)",
+			],
+			expected: [["far", 9223372036854.775], ["live", 1893456000], ["session", undefined]],
+		},
+		{
+			schema: 15,
+			rows: [
+				"('.example.com', 'live', 'keep', '/', 1893456000, 1, 1, 1, '', 2, 1)",
+				"('.example.com', 'session', 'keep', '/', 0, 1, 1, 1, '', 1, 1)",
+				"('.example.com', 'expired', 'drop', '/', 1735689600, 1, 1, 1, '', 0, 1)",
+			],
+			expected: [["live", 1893456000], ["session", undefined]],
+		},
+	])("reads Firefox schema $schema cookie expiry in that schema's unit", async ({ schema, rows, expected }) => {
+		const root = await fixtureRoot();
+		const appData = path.join(root, "roaming");
+		const profileRoot = path.join(appData, "Mozilla", "Firefox", "Profiles", "current.default-release");
+		await mkdir(profileRoot, { recursive: true });
+		const database = new Database(path.join(profileRoot, "cookies.sqlite"));
+		database.exec(`
+			CREATE TABLE moz_cookies (
+				host TEXT, name TEXT, value TEXT, path TEXT, expiry INTEGER,
+				isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER, originAttributes TEXT,
+				lastAccessed INTEGER, creationTime INTEGER
+			);
+			INSERT INTO moz_cookies VALUES ${rows.join(", ")};
+			PRAGMA user_version = ${schema};
+		`);
+		database.close();
+		const stateDir = path.join(root, "ao-state");
+		const profileStore = new BrowserProfileStore({ stateDir });
+		await profileStore.load();
+		const setCookie = vi.fn(async (_details: Electron.CookiesSetDetails) => undefined);
+		const service = new BrowserProfileImportService({
+			stateDir,
+			profileStore,
+			historyStore: new BrowserHistoryStore({ stateDir }),
+			platform: "win32",
+			homeDir: root,
+			env: { APPDATA: appData },
+			now: () => new Date("2026-01-01T00:00:00.000Z"),
+			fromPartition: () => ({
+				cookies: { set: setCookie },
+				clearStorageData: async () => undefined,
+				clearCache: async () => undefined,
+			}),
+		});
+		const source = (await service.discover()).sources[0]!;
+		const result = await service.import({
+			requestId: "efefefef-efef-4fef-8fef-efefefefefef",
+			sourceId: source.id,
+			profileIds: [source.profiles[0]!.id],
+			includeCookies: true,
+			includeHistory: false,
+			destination: { mode: "merge", name: "Current Firefox" },
+		}, vi.fn());
+
+		expect(setCookie.mock.calls.map(([details]) => [details.name, details.expirationDate]).sort()).toEqual(expected);
+		expect(result.entries[0]!.warnings).toContainEqual({ code: "expired-cookies-skipped", count: 1 });
 	});
 
 	it("leaves anti-bot cookies behind, since they only work in the browser that earned them", async () => {

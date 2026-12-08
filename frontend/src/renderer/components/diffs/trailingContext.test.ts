@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { parsePatchFiles, type FileDiffMetadata } from "@pierre/diffs";
 import { describe, expect, it } from "vitest";
 import { endsAtLastHunk, hydratedCopy, patchIdentity, stableFileDiff } from "./trailingContext";

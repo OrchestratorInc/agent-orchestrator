@@ -91,7 +91,8 @@ type toolState struct {
 	terminalOutput string
 	// parentID is the native id of the subagent launch this tool ran under,
 	// for a provider that names it outside the tool's own metadata.
-	parentID string
+	parentID  string
+	startedAt time.Time
 }
 
 type nestedMessageState struct {
@@ -310,6 +311,7 @@ type conversation struct {
 	stopBackgroundTask           func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) error
 	backgroundTaskOutput         func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (ports.ChatBackgroundTaskOutput, error)
 	mcpSignIn                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string) (string, error)
+	mcpToggle                    func(context.Context, *acpsdk.ClientSideConnection, acpsdk.SessionId, string, bool) error
 	historyNotice                func(string) bool
 	hideCommand                  func(acpsdk.AvailableCommand) bool
 	// compactionMessage: see Config.CompactionMessage.

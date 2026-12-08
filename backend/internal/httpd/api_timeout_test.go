@@ -68,7 +68,9 @@ func (s *timeoutProbeSessionService) Spawn(ctx context.Context, _ ports.SpawnCon
 }
 
 func (s *timeoutProbeSessionService) GetRecord(ctx context.Context, _ domain.SessionID) (domain.SessionRecord, error) {
-	s.previewBudget <- remainingRequestBudget(ctx)
+	if s.previewBudget != nil {
+		s.previewBudget <- remainingRequestBudget(ctx)
+	}
 	return domain.SessionRecord{}, errors.New("probe only")
 }
 

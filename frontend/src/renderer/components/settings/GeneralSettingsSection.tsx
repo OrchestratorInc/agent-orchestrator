@@ -6,6 +6,7 @@ import { THEMES, getThemeDefinition } from "../../lib/theme-palettes";
 import type { AppLocale } from "../../i18n";
 import { useLocaleStore } from "../../stores/locale-store";
 import { useSoundNotificationsStore } from "../../stores/sound-notifications-store";
+import { useWindowTranslucencyRestartRequired } from "../../lib/window-translucency";
 import { useUiStore, type ChatSendKeyMode } from "../../stores/ui-store";
 import { useTelemetryPolicyStore } from "../../stores/telemetry-policy-store";
 import { useAnalyticsOptOutStore } from "../../stores/analytics-opt-out-store";
@@ -567,6 +568,7 @@ export function GeneralSettingsSection({
 				{developerMode && <CanvasRow />}
 				{developerMode && <PRViewRow />}
 				{developerMode && <ModularSidebarRow />}
+				{developerMode && <ProjectInstructionsRow />}
 				{developerMode && <ChromeAgentsRow />}
 				{developerMode && <CommitAttributionRow />}
 				{developerMode && <BotsExperienceRow />}
@@ -759,6 +761,18 @@ function ModularSidebarRow() {
 	);
 }
 
+/** Developer Mode-only switch for the local Project Settings → Instructions page (worker and orchestrator rules). Off by default. */
+function ProjectInstructionsRow() {
+	const { t } = useTranslation();
+	const projectInstructions = useUiStore((state) => state.projectInstructions);
+	const setProjectInstructions = useUiStore((state) => state.setProjectInstructions);
+	return (
+		<SettingsRow label={t("settings.projectInstructions")} description={t("settings.projectInstructionsHint")}>
+			<Switch aria-label={t("settings.projectInstructions")} checked={projectInstructions} onCheckedChange={setProjectInstructions} />
+		</SettingsRow>
+	);
+}
+
 /**
  * Developer Mode-only entry to Chrome mode. Setup lives with the rest of the
  * browser settings, so this row only takes the user there.
@@ -827,8 +841,12 @@ function WindowTranslucencyRow() {
 	const { t } = useTranslation();
 	const windowTranslucency = useUiStore((state) => state.windowTranslucency);
 	const setWindowTranslucency = useUiStore((state) => state.setWindowTranslucency);
+	const restartRequired = useWindowTranslucencyRestartRequired();
+	const description = windowTranslucency && restartRequired
+		? `${t("settings.windowTranslucencyHint")} ${t("settings.windowTranslucencyRestartHint")}`
+		: t("settings.windowTranslucencyHint");
 	return (
-		<SettingsRow label={t("settings.windowTranslucency")} description={t("settings.windowTranslucencyHint")}>
+		<SettingsRow label={t("settings.windowTranslucency")} description={description}>
 			<Switch
 				aria-label={t("settings.windowTranslucency")}
 				checked={windowTranslucency}
