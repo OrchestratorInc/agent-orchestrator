@@ -282,8 +282,7 @@ function renderActivityRows(
 function repeatableLabel(activity: ConversationActivity): string | undefined {
 	if (activity.activityKind !== "command" || activity.status !== "completed") return undefined;
 	const step = activityCommandStep(activity);
-	// A row that shows its command folds only with the same command.
-	return step.command ?? [step.done, step.target].filter(Boolean).join(" ");
+	return [step.done, step.site, step.target].filter(Boolean).join(" ");
 }
 
 type ActivitySubgroupData = { key: string; activities: ConversationActivity[] };
@@ -457,6 +456,10 @@ function summarizeExploration(activities: ConversationActivity[]): string | unde
 			case "Found files":
 				kind = step.target ? "find-pattern" : "find";
 				break;
+			case "Searched":
+				if (step.icon !== "web") return undefined;
+				kind = "web-search";
+				break;
 			case "Searched the web":
 			case "Searched the web for":
 				kind = "web-search";
@@ -599,7 +602,7 @@ const RUN_KIND_ICON = {
 	other: RunKindOther,
 } as const;
 
-/** What a step did, for its run's mark: a command that shows itself counts as one run. */
+/** What a step did, for its run's mark. */
 function runKind(activity: ConversationActivity): RunKind | undefined {
 	if (activity.activityKind === "file_change") return "edit";
 	if (activity.activityKind === "plan" || activity.activityKind === "reasoning") return undefined;
@@ -607,7 +610,6 @@ function runKind(activity: ConversationActivity): RunKind | undefined {
 		? activityCommandStep(activity)
 		: activity.activityKind === "mcp_tool" ? activityToolStep(activity) : undefined;
 	if (!step) return "other";
-	if (activity.activityKind === "command" && step.command) return "execute";
 	switch (step.icon) {
 		case "read": return "read";
 		case "search": case "find": case "list": return "search";

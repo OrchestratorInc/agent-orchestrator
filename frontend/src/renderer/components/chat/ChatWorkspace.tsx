@@ -3493,6 +3493,7 @@ function ChatHeader({
 			tabs={
 					<div
 						data-tab-strip=""
+						data-tab-dock-strip="center"
 						className="flex h-full min-w-0 items-stretch"
 						onKeyDown={onTabsKeyDown ?? handleTerminalTabListKeyDown}
 						ref={tabListRef}
@@ -3529,6 +3530,7 @@ function ChatHeader({
 									as="div"
 									axis="x"
 									className="flex items-stretch self-stretch"
+									data-tab-dock-items=""
 									onReorder={onReorderAuxiliaryTabs}
 									values={orderedAuxiliaryTabs.map((tab) => tab.key)}
 								>
@@ -4707,7 +4709,13 @@ export function Timeline({
 		setCrowded(crowdsText());
 		const node = scroller.current;
 		if (!minimapEnabled || !node || typeof ResizeObserver === "undefined") return;
-		const syncCrowded = () => {
+		let lastWidth: number | undefined;
+		const syncCrowded: ResizeObserverCallback = (entries) => {
+			const width = entries[0]?.borderBoxSize?.[0]?.inlineSize ?? entries[0]?.contentRect?.width;
+			if (width !== undefined) {
+				if (width === lastWidth) return;
+				lastWidth = width;
+			}
 			const crowded = crowdsText();
 			if (crowded !== minimapCrowdedRef.current) setCrowded(crowded);
 		};
@@ -6191,7 +6199,7 @@ export function Timeline({
 		if (typeof ResizeObserver === "undefined") return;
 		const runResize = () => {
 			const node = scroller.current;
-			if (node && notRendered(node)) {
+			if (node && (node.clientHeight === 0 || node.clientWidth === 0) && notRendered(node)) {
 				hiddenAway.current = true;
 				return;
 			}
@@ -6833,7 +6841,7 @@ export function Timeline({
 								style={row ? {
 									position: "absolute", top: 0, left: 0, width: "100%",
 									transform: `translateY(${row.start - virtualScrollMargin}px)`,
-								} : undefined}
+								} : !group.live ? { contain: "layout style" } : undefined}
 								data-chat-scroll-anchor={groupHasHumanPrompt(group) ? "" : undefined}
 								data-chat-turn={group.key}
 							>

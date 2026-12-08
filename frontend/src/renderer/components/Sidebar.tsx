@@ -88,7 +88,6 @@ import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
-import { useCommandPaletteEnabled } from "../hooks/useCommandPaletteEnabled";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 import { canResumeAgent, resumeAgentOnOpen, useCanResumeAgent } from "../hooks/useCanResumeAgent";
 import { cloudSessionsQueryKey, sameActivityIgnoringClock, workspaceQueryKey, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
@@ -383,11 +382,37 @@ const SIDEBAR_BRAND_TRAILING_GAP = 12;
  *  (the traffic-light reserve is divided by the zoom factor) and native
  *  fullscreen (no reserve). The label alone fits in less than the footer's
  *  Settings row needs, so never go below SIDEBAR_MIN_WIDTH. */
-function sidebarMinWidth(): number {
+function sidebarMinWidthKey(brand: HTMLElement): string {
+	const root = document.documentElement;
+	const shellFullscreen = document.querySelector(".app-shell-root")?.classList.contains("native-fullscreen") ? "1" : "0";
+	const navClass = brand.closest('[data-slot="titlebar-nav"]')?.className ?? "";
+	const brandHidden = brand.closest('[data-slot="titlebar-brand"]')?.getAttribute("aria-hidden") ?? "";
+	return `${root.style.getPropertyValue("--ao-window-zoom")}|${root.dataset.nativeFullscreen ?? ""}|${shellFullscreen}|${root.dataset.newDesktopUi ?? ""}|${navClass}|${brandHidden}`;
+}
+
+function measureSidebarMinWidth(
+	cacheRef: { current: { key: string; brand: HTMLElement; value: number; viewportWidth: number; viewportHeight: number } | null },
+): number {
+	const viewportWidth = window.innerWidth;
+	const viewportHeight = window.innerHeight;
+	const cached = cacheRef.current;
+	if (
+		cached &&
+		cached.brand.isConnected &&
+		(cached.viewportWidth !== viewportWidth || cached.viewportHeight !== viewportHeight) &&
+		cached.key === sidebarMinWidthKey(cached.brand)
+	) {
+		cached.viewportWidth = viewportWidth;
+		cached.viewportHeight = viewportHeight;
+		return cached.value;
+	}
 	const brand = Array.from(document.querySelectorAll<HTMLElement>("[data-sidebar-brand]")).find(
 		(el) => el.getBoundingClientRect().width > 0,
 	);
-	if (!brand) return SIDEBAR_MIN_WIDTH;
+	if (!brand) {
+		cacheRef.current = null;
+		return SIDEBAR_MIN_WIDTH;
+	}
 	// Measure the label's natural width (its scrollWidth), not its painted width:
 	// the titlebar clips the label to the sidebar, so the painted width would
 	// shrink the floor to whatever the sidebar already is. Without a separate
@@ -398,7 +423,9 @@ function sidebarMinWidth(): number {
 	const fit = label
 		? Math.ceil(label.getBoundingClientRect().left + label.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP + 1)
 		: Math.ceil(brand.getBoundingClientRect().left + brand.scrollWidth + SIDEBAR_BRAND_TRAILING_GAP);
-	return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit));
+	const value = Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, fit));
+	cacheRef.current = { key: sidebarMinWidthKey(brand), brand, value, viewportWidth, viewportHeight };
+	return value;
 }
 /** Initial item count shown in expanded sections; Show more/less toggles the remainder.
  *  Collapsed icon rail always shows the full list so projects stay reachable. */
@@ -752,7 +779,6 @@ export const Sidebar = memo(function Sidebar({
 	// Daemon status for the smoke suite's sr-only mirror in the footer. Null when
 	// rendered outside the shell (unit tests) — the mirror simply doesn't render.
 	const daemonStatus = useShellMaybe()?.daemonStatus ?? null;
-	const commandPaletteEnabled = useCommandPaletteEnabled();
 	const settingsPage = useSettingsPage();
 	const setCommandPaletteOpen = useUiStore((s) => s.setCommandPaletteOpen);
 	// Cloud projects count only while the control plane keeps artifacts, as on the Artifacts page.
@@ -954,6 +980,8 @@ export const Sidebar = memo(function Sidebar({
 			resizeAuxiliaryTargetRef?.current ?? null,
 		];
 	}, [resizeAuxiliaryTargetRef]);
+	const sidebarMinWidthCacheRef = useRef<{ key: string; brand: HTMLElement; value: number; viewportWidth: number; viewportHeight: number } | null>(null);
+	const getSidebarMinWidth = useCallback(() => measureSidebarMinWidth(sidebarMinWidthCacheRef), []);
 	const {
 		onPointerDown: onResizePointerDown,
 		onCollapsedPointerDown: onCollapsedResizePointerDown,
@@ -963,7 +991,7 @@ export const Sidebar = memo(function Sidebar({
 		getCssTargets: getResizeTargets,
 		storageKey: "ao-sidebar-w",
 		defaultWidth: SIDEBAR_DEFAULT_WIDTH,
-		min: sidebarMinWidth,
+		min: getSidebarMinWidth,
 		max: SIDEBAR_MAX_WIDTH,
 		edge: "right",
 		reclampOnWindowResize: true,
@@ -1289,7 +1317,7 @@ export const Sidebar = memo(function Sidebar({
 						// macOS/Linux show the brand in TitlebarNav instead.
 						brandInTitlebar && "hidden",
 						"group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:pb-2",
-						commandPaletteEnabled ? "pb-2" : "pb-3",
+						"pb-2",
 					)}
 					data-sidebar-brand=""
 					onClick={() => selection.goHome()}
@@ -1327,15 +1355,13 @@ export const Sidebar = memo(function Sidebar({
 			<>
 			{/* Keep Search + section chrome fixed above the scrollable sidebar content. */}
 			<div data-sidebar-topnav="" className="flex shrink-0 flex-col gap-0 px-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
-				{commandPaletteEnabled ? (
-					<SidebarGroup className="p-0 pb-1 group-data-[collapsible=icon]:pb-1">
-						<SidebarGroupContent>
-							<SidebarMenu className="gap-1 group-data-[collapsible=icon]:gap-1">
-								<SidebarSearchButton onOpen={() => setCommandPaletteOpen(true)} />
-							</SidebarMenu>
-						</SidebarGroupContent>
-					</SidebarGroup>
-				) : null}
+				<SidebarGroup className="p-0 pb-1 group-data-[collapsible=icon]:pb-1">
+					<SidebarGroupContent>
+						<SidebarMenu className="gap-1 group-data-[collapsible=icon]:gap-1">
+							<SidebarSearchButton onOpen={() => setCommandPaletteOpen(true)} />
+						</SidebarMenu>
+					</SidebarGroupContent>
+				</SidebarGroup>
 				<SidebarMenu className="mb-4 gap-1 group-data-[collapsible=icon]:gap-1">
 					<SidebarMenuItem>
 						<SidebarTopNavRow
@@ -3307,7 +3333,10 @@ const SessionRow = memo(function SessionRow({
 			ref={preview.rowRef}
 			{...(insideSortableItem ? preview.triggerProps : undefined)}
 			onFocusCapture={prefetchMenu}
-			onPointerDownCapture={prefetchMenu}
+			onPointerDownCapture={(event) => {
+				if (insideSortableItem) preview.triggerProps.onPointerDownCapture(event);
+				prefetchMenu();
+			}}
 			onPointerEnter={(event) => {
 				if (insideSortableItem) preview.triggerProps.onPointerEnter(event);
 				if (isListDraggingRef?.current) return;

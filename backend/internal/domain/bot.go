@@ -1,12 +1,12 @@
 package domain
 
 import (
-	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // BotID identifies a bot. Bot ids are UUIDs so bots can later sync between
@@ -135,13 +135,13 @@ func (r BotRole) Valid() bool {
 // Validate checks bounds that do not depend on other state.
 func (s BotSettings) Validate() error {
 	if s.Version < 0 || s.Version > BotSettingsVersion {
-		return fmt.Errorf("%w: unsupported version %d", ErrInvalidBotSettings, s.Version)
+		return errors.Errorf("%w: unsupported version %d", ErrInvalidBotSettings, s.Version)
 	}
 	if s.AskBeforeSessions < 0 {
-		return fmt.Errorf("%w: askBeforeSessions must not be negative", ErrInvalidBotSettings)
+		return errors.Errorf("%w: askBeforeSessions must not be negative", ErrInvalidBotSettings)
 	}
 	if !s.Role.Valid() {
-		return fmt.Errorf("%w: unknown role %q", ErrInvalidBotSettings, s.Role)
+		return errors.Errorf("%w: unknown role %q", ErrInvalidBotSettings, s.Role)
 	}
 	return nil
 }
@@ -183,10 +183,10 @@ func (b Bot) Validate() error {
 // ValidateBotName checks a bot's display name.
 func ValidateBotName(name string) error {
 	if strings.TrimSpace(name) == "" || name != strings.TrimSpace(name) {
-		return fmt.Errorf("%w: must be non-empty without surrounding spaces", ErrInvalidBotName)
+		return errors.Errorf("%w: must be non-empty without surrounding spaces", ErrInvalidBotName)
 	}
 	if len(name) > MaxBotNameLength || !utf8.ValidString(name) {
-		return fmt.Errorf("%w: at most %d bytes of text", ErrInvalidBotName, MaxBotNameLength)
+		return errors.Errorf("%w: at most %d bytes of text", ErrInvalidBotName, MaxBotNameLength)
 	}
 	return nil
 }
@@ -195,7 +195,7 @@ func ValidateBotName(name string) error {
 // frontend owns, so only their shape is checked here.
 func ValidateBotColor(color string) error {
 	if color == "" || len(color) > MaxBotColorLength || !botTokenPattern.MatchString(color) {
-		return fmt.Errorf("%w: %q", ErrInvalidBotColor, color)
+		return errors.Errorf("%w: %q", ErrInvalidBotColor, color)
 	}
 	return nil
 }
@@ -229,7 +229,7 @@ func (r BotRepo) Validate() error {
 		return err
 	}
 	if strings.TrimSpace(r.Path) == "" {
-		return fmt.Errorf("%w: path is required", ErrInvalidBotRepo)
+		return errors.Errorf("%w: path is required", ErrInvalidBotRepo)
 	}
 	return nil
 }
@@ -243,10 +243,10 @@ const BotReposFileName = "REPOS.md"
 // a bot session's folder.
 func ValidateBotRepoName(name string) error {
 	if name == "" || len(name) > MaxBotRepoNameLength || !botTokenPattern.MatchString(name) {
-		return fmt.Errorf("%w: name %q must be 1-%d letters, digits, '.', '_' or '-'", ErrInvalidBotRepo, name, MaxBotRepoNameLength)
+		return errors.Errorf("%w: name %q must be 1-%d letters, digits, '.', '_' or '-'", ErrInvalidBotRepo, name, MaxBotRepoNameLength)
 	}
 	if strings.EqualFold(name, BotReposFileName) {
-		return fmt.Errorf("%w: name %q is reserved", ErrInvalidBotRepo, name)
+		return errors.Errorf("%w: name %q is reserved", ErrInvalidBotRepo, name)
 	}
 	return nil
 }

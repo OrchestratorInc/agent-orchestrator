@@ -36,6 +36,7 @@ const ENTERPRISE_BOOKING_URL = "https://cal.com/agentwrapper/ao-design-partner?o
  * in the system browser, which return to the app afterwards.
  */
 export function BillingSection({ titleHidden }: { titleHidden?: boolean }) {
+	"use no memo";
 	const { cloudEnabled } = useCloudGate();
 	if (!cloudEnabled) return null;
 	return <BillingSectionInner titleHidden={titleHidden} />;

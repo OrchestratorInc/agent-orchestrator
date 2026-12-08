@@ -1,9 +1,10 @@
 package domain
 
 import (
-	"errors"
 	"regexp"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // The durable conversation model for Chat-mode sessions.

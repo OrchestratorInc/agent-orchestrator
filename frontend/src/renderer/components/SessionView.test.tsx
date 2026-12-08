@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { activatePRTab, deactivatePRTab, openPRTab, resetPRTabs } from "../lib/pr-tabs";
+import { panelTabId } from "../lib/dock-panels";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionView } from "./SessionView";
 import { appShortcutBus } from "../test/app-shortcut-bus";
@@ -859,6 +860,7 @@ vi.mock("./SessionInspector", async () => {
 	const InspectorPanelVisibleContext = createContext(true);
 	return {
 	InspectorPanelVisibleContext,
+	inspectorPanelDef: (id: string) => ({ icon: null, labelKey: id === "reviews" ? "inspector.reviewTab" : "inspector.summary" }),
 	SessionInspector: ({
 		artifactRequest,
 		filesView,
@@ -1256,7 +1258,7 @@ describe("SessionView", () => {
 		});
 	});
 
-	it("shows a PR tab opened before in the classic layout, and hides it in the modular sidebar's without the PR view", () => {
+	it("keeps a PR tab open beside the chat when the modular sidebar is turned on", () => {
 		const url = "https://github.com/acme/app/pull/7";
 		const worker = workspaces.flatMap((workspace) => workspace.sessions).find((candidate) => candidate.id === "sess-1")!;
 		worker.prs = [{ number: 7, state: "open", url, title: "Seven" } as unknown as WorkspaceSession["prs"][number]];
@@ -1266,17 +1268,27 @@ describe("SessionView", () => {
 			// Developer Mode off: the classic layout opens PRs beside the chat.
 			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
 
-			// The modular sidebar keeps PRs in its own tab instead.
+			// The modular sidebar opens new PRs in its own tab, but a tab that is
+			// beside the chat (dragged there, or open already) stays.
 			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true, prView: false }));
-			expect(screen.queryByTestId("pr-tab-pane")).not.toBeInTheDocument();
-			expect(screen.queryByRole("tab", { name: /^#7 Seven/ })).not.toBeInTheDocument();
-
-			// Turning the PR view on brings the tab back where it was.
-			act(() => useUiStore.setState({ prView: true }));
 			expect(screen.getByTestId("pr-tab-pane")).toBeInTheDocument();
 		} finally {
 			resetPRTabs();
 			worker.prs = [];
+		}
+	});
+
+	it("draws a docked sidebar panel's tab beside the chat only with the modular sidebar on", () => {
+		try {
+			act(() => useUiStore.setState({ developerMode: true, modularSidebar: true }));
+			openPRTab("sess-1", panelTabId("reviews"));
+			render(<SessionView sessionId="sess-1" />);
+			expect(document.querySelector('[data-docked-panel="reviews"]')).not.toBeNull();
+			// It is not a PR's tab: the session's PR list never closes it.
+			act(() => useUiStore.setState({ modularSidebar: false }));
+			expect(document.querySelector('[data-docked-panel="reviews"]')).toBeNull();
+		} finally {
+			resetPRTabs();
 		}
 	});
 

@@ -128,6 +128,13 @@ func TestClientRequestSessionBindsOneWorkerAndPreparedPromotionCannotStealKey(t 
 	}
 }
 
+func TestSessionStoreErrorsCarryOriginStack(t *testing.T) {
+	s := newTestStore(t)
+	seedProject(t, s, "mer")
+	_, _, err := s.CreateClientRequestSession(context.Background(), sampleRecord("mer"))
+	errorstest.RequireOriginStack(t, err, "storage/sqlite/store")
+}
+
 func TestClientRequestIdentitySurvivesNormalSessionReads(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
