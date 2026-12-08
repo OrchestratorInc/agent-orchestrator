@@ -104,6 +104,12 @@ describe("describeCommandStep", () => {
 		expect(done("gh api -X POST repos/o/r/issues")).toBe("Called the GitHub API repos/o/r/issues");
 		expect(done("gh pr review 12 --approve")).toBe("Approved PR #12");
 		expect(done("gh pr review 12 --comment -b ok")).toBe("Commented on PR #12");
+		expect(done("gh pr merge 42")).toBe("Requested merge of PR #42");
+		expect(done("gh pr merge 42 --auto --squash")).toBe("Requested merge of PR #42");
+		expect(done("gh pr merge 42 --disable-auto")).toBe("Turned off auto-merge for PR #42");
+		expect(done("glab mr merge 7")).toBe("Requested merge of MR !7");
+		expect(live("gh pr merge 42")).toBe("Merging PR #42");
+		expect(pastTenseHoldsOnFailure(describeCommandStep("gh pr merge 42"))).toBe(false);
 	});
 
 	it("says what a git subcommand's action did", () => {

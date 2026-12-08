@@ -1176,7 +1176,9 @@ function ghStep(args: string[]): CommandStep {
 			case "comment":
 				return { done: "Commented on PR", live: "Commenting on PR", target: ref, icon: "pr" };
 			case "merge":
-				return { done: "Merged PR", live: "Merging PR", target: ref, icon: "pr" };
+				if (args.includes("--disable-auto")) return { done: "Turned off auto-merge for PR", live: "Turning off auto-merge for PR", target: ref, icon: "pr" };
+				// Success may only queue the PR or turn on auto-merge, so the label never claims it merged.
+				return { done: "Requested merge of PR", live: "Merging PR", target: ref, icon: "pr" };
 			case "checkout":
 				return { done: "Checked out PR", live: "Checking out PR", target: ref, icon: "pr" };
 			case "edit":
@@ -1250,7 +1252,7 @@ function glabStep(args: string[]): CommandStep {
 			case "create":
 				return { done: "Opened a merge request", live: "Opening a merge request", icon: "pr" };
 			case "merge":
-				return { done: "Merged MR", live: "Merging MR", target: ref, icon: "pr" };
+				return { done: "Requested merge of MR", live: "Merging MR", target: ref, icon: "pr" };
 		}
 	}
 	if (area === "issue") {
