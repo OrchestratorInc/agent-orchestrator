@@ -30,6 +30,11 @@ vi.mock("../../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => ({ org: cloudMocks.org, isLoading: false, error: null, ready: cloudMocks.org !== undefined }),
 }));
 
+vi.mock("../../hooks/useCloudAgents", async () => {
+	const { CLOUD_AGENT_PROVIDERS } = await import("../../lib/cloud-agents");
+	return { useCloudAgents: () => ({ agents: CLOUD_AGENT_PROVIDERS, error: null }) };
+});
+
 vi.mock("../../hooks/useProviderConnections", () => ({
 	useProviderConnections: () => ({ data: cloudMocks.connections, isSuccess: true }),
 }));
