@@ -531,7 +531,7 @@ function useSmoothStreamingText(message: ConversationMessage): string {
 function TwoRowTimelineMarker({
 	message,
 	detail,
-	detailTone = "text-muted-foreground/70",
+	detailTone = "text-passive",
 	wrapDetail = false,
 }: {
 	message: string;
@@ -542,7 +542,7 @@ function TwoRowTimelineMarker({
 }) {
 	return (
 		<div className="flex min-w-0 flex-col gap-1 py-1">
-			<div className={cn("flex min-w-0 items-baseline gap-x-2 gap-y-0.5 text-xs text-muted-foreground/70", wrapDetail && "flex-wrap")}>
+			<div className={cn("flex min-w-0 items-baseline gap-x-2 gap-y-0.5 text-xs text-passive", wrapDetail && "flex-wrap")}>
 				<span className="shrink-0">{message}</span>
 				{detail ? (
 					<span
@@ -587,11 +587,11 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 			className="-mx-1 flex h-7 min-w-0 select-none items-center gap-2 px-1 text-sm text-muted-foreground"
 		>
 			<span aria-hidden="true" className={STEP_MARK_SLOT_CLASS}>
-				<ScrollText className="size-3" />
+				<ScrollText className="size-icon-xs" />
 			</span>
 			<span className="shrink-0">{label}</span>
 			{detail ? (
-				<span className="min-w-0 truncate tabular-nums text-muted-foreground/70" title={detail}>
+				<span className="min-w-0 truncate tabular-nums text-passive" title={detail}>
 					{detail}
 				</span>
 			) : null}
@@ -669,7 +669,7 @@ export function ProviderSwitchMarker({ activity }: { activity: ConversationActiv
 						<div className="min-w-0 overflow-hidden">
 							<span className="flex w-max shrink-0 items-center gap-3 whitespace-nowrap pl-3">
 								<HandoffSide harness={detail?.sourceHarness ?? ""} model={detail?.sourceModel} />
-								<ArrowRight aria-hidden="true" className="size-3 shrink-0" />
+								<ArrowRight aria-hidden="true" className="size-icon-xs shrink-0" />
 								<HandoffSide harness={detail?.targetHarness ?? ""} model={detail?.targetModel} effort={detail?.targetEffort} compactWindow={detail?.targetAutoCompactWindow} bright />
 							</span>
 						</div>
@@ -704,13 +704,13 @@ const TURN_OUTCOME_COPY = {
 		label: "This turn was recovered from an earlier session",
 		icon: History,
 		tone: "text-muted-foreground",
-		iconTone: "text-muted-foreground/70",
+		iconTone: "text-passive",
 	},
 	interrupted: {
 		label: "The agent was interrupted by you",
 		icon: CircleStop,
 		tone: "text-muted-foreground",
-		iconTone: "text-muted-foreground/70",
+		iconTone: "text-passive",
 	},
 	// A Cloud session ended under the turn (deleted, or killed by its orchestrator):
 	// nobody stopped it. The label names who ended it (sessionEndedLabel).
@@ -718,7 +718,7 @@ const TURN_OUTCOME_COPY = {
 		label: "Stopped when the session ended",
 		icon: CircleStop,
 		tone: "text-muted-foreground",
-		iconTone: "text-muted-foreground/70",
+		iconTone: "text-passive",
 	},
 	failed: {
 		label: "The agent ran into a problem",
@@ -731,14 +731,14 @@ const TURN_OUTCOME_COPY = {
 		label: "This message was not run",
 		icon: Ban,
 		tone: "text-muted-foreground",
-		iconTone: "text-muted-foreground/70",
+		iconTone: "text-passive",
 	},
 	// The controller went away mid-turn, so nothing reported how it ended.
 	unknown: {
 		label: "The agent stopped before this turn finished",
 		icon: CircleHelp,
 		tone: "text-muted-foreground",
-		iconTone: "text-muted-foreground/70",
+		iconTone: "text-passive",
 	},
 } as const;
 
@@ -981,7 +981,7 @@ export function TurnOutcome({
 		// as an answer's action row does, not the turn's 10px.
 		<div className="group/message -mt-1.5 flex min-w-0 flex-col gap-1.5" data-turn-outcome={state}>
 			<div className="flex min-w-0 items-start gap-2">
-				<Icon aria-hidden="true" className={cn("mt-[3px] size-3.5 shrink-0", copy.iconTone)} />
+				<Icon aria-hidden="true" className={cn("mt-[3px] size-icon-sm shrink-0", copy.iconTone)} />
 				<span className={cn("min-w-0 text-sm leading-5", copy.tone)}>
 					{needsDeepSeekKey ? "DeepSeek needs an API key for this model route" : label}
 				</span>
@@ -1005,12 +1005,12 @@ export function TurnOutcome({
 						</div>
 					) : null}
 					{technicalDetails ? (
-						<details className="group/details pl-[22px] text-xs text-muted-foreground/80">
+						<details className="group/details pl-[22px] text-xs text-passive">
 							<summary className="inline-flex cursor-pointer list-none items-center gap-1 select-none transition-colors hover:text-muted-foreground [&::-webkit-details-marker]:hidden">
-								<ChevronRight aria-hidden="true" className="size-3 shrink-0 transition-transform group-open/details:rotate-90" />
+								<ChevronRight aria-hidden="true" className="size-icon-xs shrink-0 transition-transform group-open/details:rotate-90" />
 								<span>Technical details</span>
 							</summary>
-							<div className="mt-1.5 max-h-40 overflow-auto rounded-md border border-border/60 bg-surface/60 px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+							<div className="mt-1.5 max-h-40 overflow-auto rounded-md border border-border/60 bg-surface/60 px-2.5 py-2 font-mono text-caption leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
 								{linkifiedProviderErrorText(technicalDetails)}
 							</div>
 						</details>
@@ -1049,7 +1049,7 @@ export function LoginStatusNote({ status, retry }: {
 			data-login-status={status}
 			className="flex min-w-0 items-center gap-1.5 text-xs leading-5 text-muted-foreground"
 		>
-			{Icon ? <Icon aria-hidden="true" className={cn("size-3.5 shrink-0", status === "sending" && "animate-spin")} /> : null}
+			{Icon ? <Icon aria-hidden="true" className={cn("size-icon-sm shrink-0", status === "sending" && "animate-spin")} /> : null}
 			<span className="min-w-0">{t(`chat.login.status.${status}`)}</span>
 		</div>
 	);
@@ -1131,7 +1131,7 @@ function RetryTurnButton({ retry }: { retry: TurnOutcomeRetryControl }) {
 				>
 					<RotateCw
 						aria-hidden="true"
-						className={cn("size-3.5", retry.pending && "animate-spin motion-reduce:animate-none")}
+						className={cn("size-icon-sm", retry.pending && "animate-spin motion-reduce:animate-none")}
 					/>
 				</Button>
 			</TooltipTrigger>
@@ -1200,7 +1200,7 @@ export function TurnActions({
 								aria-label="Roll back to here"
 								className="aria-disabled:cursor-default aria-disabled:opacity-50"
 							>
-								<Undo2 aria-hidden="true" className="size-3.5" />
+								<Undo2 aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="bottom">Roll back to here</TooltipContent>
@@ -1209,7 +1209,7 @@ export function TurnActions({
 				{copyOnly ? null : <TurnForkButton />}
 				{time ? (
 					<span
-						className="w-auto shrink-0 px-1 text-caption tabular-nums text-muted-foreground/75 opacity-0 transition-opacity duration-normal ease-out group-hover/message:opacity-100 group-focus-within/message:opacity-100 motion-reduce:transition-none"
+						className="w-auto shrink-0 px-1 text-caption tabular-nums text-passive opacity-0 transition-opacity duration-normal ease-out group-hover/message:opacity-100 group-focus-within/message:opacity-100 motion-reduce:transition-none"
 						aria-label={`Sent ${time}`}
 					>
 						{time}
@@ -1417,7 +1417,7 @@ export function humanBubbleClass(queued?: boolean): string {
 
 export function MessageTimestamp({ createdAt }: { createdAt: string }) {
 	return (
-		<span className="shrink-0 px-0.5 text-caption tabular-nums text-muted-foreground/75" aria-label={`Sent ${formatMessageTimestamp(createdAt)}`}>
+		<span className="shrink-0 px-0.5 text-caption tabular-nums text-passive" aria-label={`Sent ${formatMessageTimestamp(createdAt)}`}>
 			{formatMessageTimestamp(createdAt)}
 		</span>
 	);
@@ -1704,7 +1704,7 @@ export function HumanMessage({
 								onClick={onEditStart}
 								aria-label="Edit user message"
 							>
-								<Pencil aria-hidden="true" className="size-3.5" />
+								<Pencil aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						) : null}
 						<CopyButton
@@ -1761,7 +1761,7 @@ export function FromCommentThreadCard({ thread, className }: { thread: NonNullab
 	return (
 		<div className={cn(humanBubbleClass(), "flex min-w-0 flex-col gap-1.5", className)} data-chat-message-body="" data-from-comment-thread={thread.asideId}>
 			<div className="flex items-center gap-1.5 text-caption text-muted-foreground">
-				<MessageSquare aria-hidden="true" className="size-3" />
+				<MessageSquare aria-hidden="true" className="size-icon-xs" />
 				<span>{t("comment.fromThread")}</span>
 				<span className="tabular-nums">· {t("comment.count", { count: total })}</span>
 			</div>
@@ -1772,7 +1772,7 @@ export function FromCommentThreadCard({ thread, className }: { thread: NonNullab
 			) : null}
 			{thread.quote || thread.anchorExcerpt ? (
 				// Under a request, the quote is context: a few lines of it (the message is in the conversation).
-				<div className={cn("border-l-2 border-(--color-comment-quote-edge) pl-2 text-control text-foreground/85", thread.framed && "line-clamp-3")} data-from-comment-quote="">
+				<div className={cn("border-l-2 border-(--color-comment-quote-edge) pl-2 text-control text-foreground", thread.framed && "line-clamp-3")} data-from-comment-quote="">
 					{/* The answer's markdown reads as it is drawn: **bold** without its asterisks. */}
 					{thread.quote ? `“${thread.quote}”` : markdownPreviewLines(thread.anchorExcerpt ?? "").join(" ")}
 				</div>
@@ -1787,7 +1787,7 @@ export function FromCommentThreadCard({ thread, className }: { thread: NonNullab
 					{index === omittedAt ? (
 						<p className="text-caption text-muted-foreground" data-from-comment-omitted="">{t("comment.card.omitted", { count: thread.omittedComments ?? 0 })}</p>
 					) : null}
-					<p className={cn("whitespace-pre-wrap break-words leading-body", thread.framed ? "text-control text-foreground/85" : "text-sm")} data-from-comment-entry="">
+					<p className={cn("whitespace-pre-wrap break-words leading-body", thread.framed ? "text-control text-foreground" : "text-sm")} data-from-comment-entry="">
 						<span className="mr-1.5 font-medium text-foreground">{comment.authorName}</span>
 						{comment.text}
 					</p>
@@ -1857,7 +1857,7 @@ function AutomationMessageFrame({
 	return (
 		<div className="cursor-chat-origin-message rounded-md border border-border border-l-2 border-l-logo-accent/60 px-3.5 py-2.5">
 			<div className="mb-1.5 flex min-w-0 items-center gap-2 text-xs font-medium text-muted-foreground">
-				<CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-logo-accent" />
+				<CircleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-logo-accent" />
 				<span className="min-w-0 truncate">{label}</span>
 				<span className="ml-auto shrink-0 font-normal tabular-nums">{formatTime(createdAt)}</span>
 			</div>
@@ -1873,7 +1873,7 @@ function AutomationExpandButton({ expanded, onClick }: { expanded: boolean; onCl
 			aria-expanded={expanded}
 			className="mt-2 flex items-center gap-1 text-xs font-medium text-logo-accent-text transition-colors hover:text-markdown-link-hover"
 		>
-			<ChevronRight aria-hidden="true" className={cn("size-3 transition-transform", expanded && "rotate-90")} />
+			<ChevronRight aria-hidden="true" className={cn("size-icon-xs transition-transform", expanded && "rotate-90")} />
 			{expanded ? "Hide report" : "Show full report"}
 		</Pressable>
 	);
@@ -2156,7 +2156,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	const row = (
 		<>
 			<span aria-hidden="true" className={markOverride && !failed ? "flex shrink-0 items-center" : STEP_MARK_SLOT_CLASS}>
-				{failed ? <X className="size-3 text-destructive" /> : markOverride ?? <LiveWorkingMark />}
+				{failed ? <X className="size-icon-xs text-destructive" /> : markOverride ?? <LiveWorkingMark />}
 			</span>
 			<span
 				id={labelId}
@@ -2212,12 +2212,12 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 				{/* "Waiting 6s · 10s": the dot keeps the step's own numbers apart from the timer's.
 				    "Compacting conversation 1m" has no numbers of its own, and the time is its own. */}
 				{label && labelKind && !startupLabel && !compacting ? (
-					<span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground/45">
+					<span aria-hidden="true" className="shrink-0 text-xs text-passive">
 						·
 					</span>
 				) : null}
 				{startupLabel ? null : (
-					<span className={cn("shrink-0 text-xs tabular-nums text-muted-foreground/65", expandable && "group-hover/live:text-foreground")} data-testid="live-working-timer">
+					<span className={cn("shrink-0 text-xs tabular-nums text-passive", expandable && "group-hover/live:text-foreground")} data-testid="live-working-timer">
 						{formatDuration(elapsedMs)}
 					</span>
 				)}
@@ -2226,7 +2226,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 				<ChevronRight
 					aria-hidden="true"
 					className={cn(
-						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/live:text-muted-foreground",
+						"size-icon-xs shrink-0 text-passive transition-transform group-hover/live:text-muted-foreground",
 						stepOpen && "rotate-90",
 					)}
 				/>
@@ -2478,22 +2478,22 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 					aria-label={descriptor?.ariaLabel ?? label}
 					className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default", inlineLink && "w-auto min-w-0")}
 				>
-					<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
+					<Bot aria-hidden="true" className="activity-row-icon size-icon-sm shrink-0 text-passive" />
 					<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
 					{descriptor?.state === "failed" ? (
 						<span className="activity-row-target shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
 					) : null}
 					{descriptor?.state === "cancelled" ? (
-						<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">{t("chat.action.status.cancelled")}</span>
+						<span className="activity-row-target shrink-0 text-xs text-passive">{t("chat.action.status.cancelled")}</span>
 					) : null}
 					{descriptor?.state === "running" ? (
-						<SpinningIcon aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" icon={Loader2} />
+						<SpinningIcon aria-hidden="true" className="size-icon-xs animate-spin text-passive" icon={Loader2} />
 					) : null}
 					{hasBody ? (
 						<ChevronRight
 							aria-hidden="true"
 							className={cn(
-								"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
+								"size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground",
 								open && "rotate-90",
 							)}
 						/>
@@ -2670,11 +2670,11 @@ function GenericActivityRow({
 				)}
 			>
 				{compactSummary ? (
-					<StepMark aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
+					<StepMark aria-hidden="true" className="activity-row-icon size-icon-sm shrink-0 text-passive" />
 				) : (
 					<Icon
 						aria-hidden="true"
-						className="activity-row-icon w-[15px] shrink-0 text-center text-muted-foreground/70"
+						className="activity-row-icon w-[15px] shrink-0 text-center text-passive"
 						size={14}
 					/>
 				)}
@@ -2741,7 +2741,7 @@ function GenericActivityRow({
 					</strong>
 				)}
 				{noticeDetail ? (
-					<span className="min-w-0 flex-1 truncate text-xs text-muted-foreground/70">
+					<span className="min-w-0 flex-1 truncate text-xs text-passive">
 						{noticeDetail}
 					</span>
 				) : path && !singleEdit && !compactSummary ? (
@@ -2765,7 +2765,7 @@ function GenericActivityRow({
 					<ChevronRight
 						aria-hidden="true"
 						className={cn(
-							"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
+							"size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground",
 							open && "rotate-90",
 						)}
 					/>
@@ -3082,9 +3082,9 @@ function CommandExploreBody({ activity, showCommand = true }: { activity: Conver
 	return (
 		<div className="mt-1 flex min-w-0 flex-col gap-1.5">
 			{showPrompt ? (
-				<p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs leading-relaxed text-foreground/90">
+				<p className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs leading-relaxed text-foreground">
 					<span className="min-w-0 break-words">{reason}</span>
-					{binary ? <span className="shrink-0 font-mono text-caption text-muted-foreground/55">{binary}</span> : null}
+					{binary ? <span className="shrink-0 font-mono text-caption text-passive">{binary}</span> : null}
 				</p>
 			) : null}
 
@@ -3139,14 +3139,14 @@ function TerminalInput({ text, truncated }: { text: string; truncated?: boolean 
 		// A labelled section of the Shell box, not a box of its own inside it.
 		<div className="flex flex-col gap-1">
 			<p className="flex items-center gap-1.5 text-label text-muted-foreground">
-				<Keyboard aria-hidden="true" className="size-3.5 shrink-0" />
+				<Keyboard aria-hidden="true" className="size-icon-sm shrink-0" />
 				Agent typed
 			</p>
 			<pre data-no-swipe-nav="" className="scrollbar-none m-0 overflow-x-auto font-mono text-xs leading-normal text-accent">
 				{shown}
 			</pre>
 			{truncated ? (
-				<p className="text-micro text-muted-foreground/70">
+				<p className="text-caption text-passive">
 					Orchestrator stopped recording keystrokes at its cap; more were sent.
 				</p>
 			) : null}
@@ -3357,7 +3357,7 @@ function ActivityState({
 		return (
 			<SpinningIcon
 				aria-label="running"
-				className="size-3 shrink-0 animate-spin self-center text-muted-foreground/60"
+				className="size-icon-xs shrink-0 animate-spin self-center text-passive"
 				icon={Loader2}
 			/>
 		);
@@ -3366,7 +3366,7 @@ function ActivityState({
 		const additions = files.reduce((sum, file) => sum + file.additions, 0);
 		const deletions = files.reduce((sum, file) => sum + file.deletions, 0);
 		return (
-			<span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground/70">
+			<span className="shrink-0 font-mono text-xs tabular-nums text-passive">
 				<span className="text-success">+{additions}</span>{" "}
 				<span className="text-destructive">&minus;{deletions}</span>
 			</span>
@@ -3380,7 +3380,7 @@ function ActivityState({
 			<span
 				className={cn(
 					"activity-row-target shrink-0 text-xs",
-					nonzeroExit ? "font-mono tabular-nums text-muted-foreground/70" : "text-muted-foreground",
+					nonzeroExit ? "font-mono tabular-nums text-passive" : "text-muted-foreground",
 				)}
 			>
 				{nonzeroExit ? `exit ${detail?.exitCode}` : "failed"}
@@ -3389,14 +3389,14 @@ function ActivityState({
 	}
 	if (status === "recovered") {
 		return (
-			<span className="activity-row-target shrink-0 font-mono text-xs text-muted-foreground/70">
+			<span className="activity-row-target shrink-0 font-mono text-xs text-passive">
 				outcome unknown
 			</span>
 		);
 	}
 	if (status === "cancelled") {
 		return (
-			<span className="activity-row-target shrink-0 font-mono text-xs text-muted-foreground/70">
+			<span className="activity-row-target shrink-0 font-mono text-xs text-passive">
 				stopped
 			</span>
 		);
@@ -3409,7 +3409,7 @@ function ActivityState({
 			<ChevronRight
 				aria-hidden="true"
 				className={cn(
-					"size-3 shrink-0 self-center text-muted-foreground/50 transition-[transform,opacity]",
+					"size-icon-xs shrink-0 self-center text-passive transition-[transform,opacity]",
 					open ? "rotate-90 opacity-100" : "opacity-0 group-hover/activity:opacity-100",
 				)}
 			/>
@@ -3499,7 +3499,7 @@ function FileChangeRow({ file, cwd, name }: {
 				<ChevronRight
 					aria-hidden="true"
 					className={cn(
-						"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
+						"size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground",
 						open && "rotate-90",
 					)}
 				/>
@@ -3601,23 +3601,23 @@ function ReasoningBlock({ activity }: { activity: ConversationActivity }) {
 
 	return (
 		<div className="flex gap-2.5 border-l-2 border-border-strong py-0.5 pl-3">
-			<Brain aria-hidden="true" className="mt-[3px] size-3.5 shrink-0 text-muted-foreground/70" />
+			<Brain aria-hidden="true" className="mt-[3px] size-icon-sm shrink-0 text-passive" />
 			<div className="min-w-0 flex-1">
 				<div className="flex items-center gap-2">
-					<span className="text-caption text-muted-foreground/70">
+					<span className="text-caption text-passive">
 						{streaming ? "Thinking" : "Thought"}
 					</span>
 					{streaming ? (
 						<SpinningIcon
 							aria-label="still thinking"
-							className="size-3 animate-spin text-muted-foreground/50"
+							className="size-icon-xs animate-spin text-passive"
 							icon={Loader2}
 						/>
 					) : null}
 				</div>
 				<ChatMarkdown text={text} streaming={streaming} muted />
 				{activity.detail?.textTruncated ? (
-					<p className="mt-1 text-micro text-muted-foreground/70">
+					<p className="mt-1 text-caption text-passive">
 						This summary is longer than Orchestrator stores, so it stops early.
 					</p>
 				) : null}
@@ -3759,7 +3759,7 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 					withThumbs && "w-auto min-w-0",
 				)}
 			>
-				{StepMark ? <StepMark aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" /> : null}
+				{StepMark ? <StepMark aria-hidden="true" className="activity-row-icon size-icon-sm shrink-0 text-passive" /> : null}
 				<span className="flex min-w-0 items-center gap-2">
 				{step?.site || step?.target ? (
 					// Laid out like a command step: verb, then compact chip(s).
@@ -3823,21 +3823,21 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 				{activity.status === "running" ? (
 					<SpinningIcon
 						aria-label="running"
-						className="size-3 shrink-0 animate-spin self-center text-muted-foreground/60"
+						className="size-icon-xs shrink-0 animate-spin self-center text-passive"
 						icon={Loader2}
 					/>
 				) : failed ? (
 					<span className="activity-row-target shrink-0 text-xs text-muted-foreground">failed</span>
 				) : activity.status === "recovered" ? (
-					<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">outcome unknown</span>
+					<span className="activity-row-target shrink-0 text-xs text-passive">outcome unknown</span>
 				) : activity.status === "cancelled" ? (
-					<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">stopped</span>
+					<span className="activity-row-target shrink-0 text-xs text-passive">stopped</span>
 				) : null}
 				{/* Anything that opens shows it, whatever its state says. */}
 				{hasBody ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 self-center text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground group-hover/cmdrow:text-muted-foreground", open && "rotate-90")}
+						className={cn("size-icon-xs shrink-0 self-center text-passive transition-transform group-hover/run:text-muted-foreground group-hover/cmdrow:text-muted-foreground", open && "rotate-90")}
 					/>
 				) : null}
 				</span>
@@ -3902,7 +3902,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 			{detail?.progress ? (
 				<div data-tool-box="progress" className={cn(CHAT_BOX_CLASS, "my-0")}>
 					<ChatBoxHeader
-						icon={<ToolBoxText aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
+						icon={<ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 						label="Progress"
 					/>
 					<pre className="scrollbar-none max-h-40 overflow-auto px-3 pt-1 pb-3 font-mono text-xs leading-normal text-muted-foreground">
@@ -3936,7 +3936,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 				data-step-open={open && hasBody && stepLine ? "" : undefined}
 				className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "activity-row-toggle", !hasBody && "cursor-default")}
 			>
-				<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
+				<Bot aria-hidden="true" className="activity-row-icon size-icon-sm shrink-0 text-passive" />
 				<strong
 					className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground"
 					title={view.label}
@@ -3947,11 +3947,11 @@ function AOToolRow({ view }: { view: AOToolView }) {
 					<span className="min-w-0 flex-1 truncate text-xs text-warning">{view.note}</span>
 				) : null}
 				{view.state === "running" ? (
-					<SpinningIcon aria-label="running" className="size-3 shrink-0 animate-spin text-muted-foreground/60" icon={Loader2} />
+					<SpinningIcon aria-label="running" className="size-icon-xs shrink-0 animate-spin text-passive" icon={Loader2} />
 				) : hasBody ? (
 					<ChevronRight
 						aria-hidden="true"
-						className={cn("size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground", open && "rotate-90")}
+						className={cn("size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground", open && "rotate-90")}
 					/>
 				) : null}
 			</Pressable>
@@ -4011,8 +4011,8 @@ function ToolContent({ value }: { value: unknown }) {
 		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
 			<ChatBoxHeader
 				icon={text
-					? <ToolBoxText aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-					: <ToolBoxJson aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
+					? <ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+					: <ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label="Output"
 				copyText={capped ? undefined : text || json}
 				copyLabel="Copy output"
@@ -4048,7 +4048,7 @@ function ToolDiffCode({ text }: { text: string }) {
 	return (
 		<div data-tool-box="output" className={cn(CHAT_BOX_CLASS, "my-0")}>
 			<ChatBoxHeader
-				icon={<ToolBoxText aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
+				icon={<ToolBoxText aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label="Output"
 				copyText={text}
 				copyLabel="Copy output"
@@ -4078,7 +4078,7 @@ function ToolDiffCode({ text }: { text: string }) {
 							>
 								{marker}
 							</span>
-							<span className="whitespace-pre text-foreground/90">{content}</span>
+							<span className="whitespace-pre text-foreground">{content}</span>
 						</div>
 					);
 				})}
@@ -4113,7 +4113,7 @@ function JsonPayload({ label, value }: { label: string; value: unknown }) {
 	return (
 		<div data-tool-box="json" className={cn(CHAT_BOX_CLASS, "my-0")}>
 			<ChatBoxHeader
-				icon={<ToolBoxJson aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />}
+				icon={<ToolBoxJson aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />}
 				label={label}
 				copyText={capped ? undefined : text}
 				copyLabel={`Copy ${label.toLowerCase()}`}
@@ -4206,7 +4206,7 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 			>
 				<Icon
 					aria-hidden="true"
-					className={cn("size-3 shrink-0", denied ? "text-destructive" : "activity-row-icon text-muted-foreground/70")}
+					className={cn("size-icon-xs shrink-0", denied ? "text-destructive" : "activity-row-icon text-passive")}
 				/>
 				<strong className="shrink-0 text-xs font-medium text-foreground" title={onYourBehalf}>
 					{denied ? "Auto-declined" : "Auto-approved"}
@@ -4248,7 +4248,7 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 					<ChevronRight
 						aria-hidden="true"
 						className={cn(
-							"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/run:text-muted-foreground",
+							"size-icon-xs shrink-0 text-passive transition-transform group-hover/run:text-muted-foreground",
 							open && "rotate-90",
 						)}
 					/>
@@ -4276,19 +4276,19 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 								<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 font-mono text-caption leading-relaxed text-muted-foreground">
 									{detail?.cwd ? (
 										<>
-											<dt className="text-muted-foreground/70">cwd</dt>
+											<dt className="text-passive">cwd</dt>
 											<dd className="min-w-0 break-all">{shortenPaths(detail.cwd)}</dd>
 										</>
 									) : null}
 									{detail?.host ? (
 										<>
-											<dt className="text-muted-foreground/70">host</dt>
+											<dt className="text-passive">host</dt>
 											<dd className="min-w-0 break-all">{detail.host}</dd>
 										</>
 									) : null}
 									{paths.length ? (
 										<>
-											<dt className="text-muted-foreground/70">files</dt>
+											<dt className="text-passive">files</dt>
 											<dd className="flex min-w-0 flex-wrap gap-1 font-sans">
 												{paths.map((path) => {
 													const named = namedPath(path, undefined, { known: true });
@@ -4310,7 +4310,7 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 									) : null}
 									{detail?.decisionSource ? (
 										<>
-											<dt className="text-muted-foreground/70">decided by</dt>
+											<dt className="text-passive">decided by</dt>
 											<dd>
 												{/* A model making the call is a materially different thing to be
 												    told than a policy rule matching, so the provider's own word
@@ -4365,7 +4365,7 @@ function ErrorActivityRow({ activity }: { activity: ConversationActivity }) {
 				{detail ? (
 					<>
 						{" — "}
-						<span className="text-muted-foreground/80">{linkifiedProviderErrorText(detail)}</span>
+						<span className="text-passive">{linkifiedProviderErrorText(detail)}</span>
 					</>
 				) : null}
 				{standaloneActionUrl ? (
@@ -4374,7 +4374,7 @@ function ErrorActivityRow({ activity }: { activity: ConversationActivity }) {
 						{isWebLink(standaloneActionUrl) ? (
 							<ProviderErrorLink href={standaloneActionUrl} />
 						) : (
-							<span className="text-muted-foreground/80">{standaloneActionUrl}</span>
+							<span className="text-passive">{standaloneActionUrl}</span>
 						)}
 					</>
 				) : null}
@@ -4563,7 +4563,7 @@ function ProjectSetupRow({ activity }: { activity: ConversationActivity }) {
 	return (
 		<div className={cn("flex flex-col gap-1.5 rounded-md border bg-surface/60 px-3 py-2", failed ? "border-destructive/40" : "border-border")} data-testid="project-setup-row">
 			<div className="flex items-center gap-2.5">
-				<Icon aria-hidden="true" className={cn("size-3.5 shrink-0", failed ? "text-destructive" : "text-muted-foreground")} />
+				<Icon aria-hidden="true" className={cn("size-icon-sm shrink-0", failed ? "text-destructive" : "text-muted-foreground")} />
 				<span className={cn("min-w-0 flex-1 text-xs", failed ? "text-destructive" : "text-foreground")}>{headline}</span>
 				{output ? (
 					<Pressable
@@ -4571,7 +4571,7 @@ function ProjectSetupRow({ activity }: { activity: ConversationActivity }) {
 						className="inline-flex shrink-0 items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground"
 						onClick={() => setExpanded((value) => !value)}
 					>
-						{expanded ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronRight aria-hidden="true" className="size-3.5" />}
+						{expanded ? <ChevronDown aria-hidden="true" className="size-icon-sm" /> : <ChevronRight aria-hidden="true" className="size-icon-sm" />}
 						{expanded ? t("chat.projectSetup.hideOutput") : t("chat.projectSetup.showOutput")}
 					</Pressable>
 				) : null}
@@ -4602,7 +4602,7 @@ function AccountHandoffRow({ accountId, retry }: { accountId?: string; retry?: "
 function ReauthRow({ activity }: { activity: ConversationActivity }) {
 	return (
 		<div className="flex items-start gap-2.5 rounded-md border border-destructive/40 bg-surface px-3 py-2">
-			<KeyRound aria-hidden="true" className="mt-px size-3.5 shrink-0 text-destructive" />
+			<KeyRound aria-hidden="true" className="mt-px size-icon-sm shrink-0 text-destructive" />
 			<div className="flex min-w-0 flex-col gap-0.5">
 				<strong className="text-xs font-medium text-destructive">
 					The provider asked you to sign in again
@@ -4758,7 +4758,7 @@ export function SteerMessage({
 				</>
 			)}
 			<span className="flex items-center gap-1 text-xs text-muted-foreground">
-				<CornerDownRight aria-hidden="true" className="size-3" />
+				<CornerDownRight aria-hidden="true" className="size-icon-xs" />
 				{activity.detail?.deliveredBeforeDelete
 					? "Steered: the agent took it before your delete could stop it"
 					: "Steered"}
@@ -4869,7 +4869,7 @@ export function ApprovalCard({
 			}}
 		>
 			<div className="flex flex-col">
-				<p className="whitespace-pre-wrap text-sm leading-[1.4] text-foreground/90">
+				<p className="whitespace-pre-wrap text-sm leading-[1.4] text-foreground">
 					{detail?.reason ?? approvalPrompt(subjectKind)}
 				</p>
 
@@ -4911,7 +4911,7 @@ export function ApprovalCard({
 							>
 								{decisionLabel(allowOnceDecision)}
 								<kbd className="rounded-full bg-logo-accent-foreground/15 p-0.5" aria-label="Press Return">
-									<CornerDownLeft aria-hidden="true" className="size-3" />
+									<CornerDownLeft aria-hidden="true" className="size-icon-xs" />
 								</kbd>
 							</Button>
 							{alternateAllowDecisions.length > 0 ? (
@@ -4925,7 +4925,7 @@ export function ApprovalCard({
 											className="rounded-none border-l border-l-logo-accent-foreground/20"
 											disabled={busy}
 										>
-											<ChevronDown aria-hidden="true" className="size-3.5" />
+											<ChevronDown aria-hidden="true" className="size-icon-sm" />
 										</Button>
 									</DropdownMenuTrigger>
 									<DropdownMenuContent
@@ -5064,7 +5064,7 @@ function ResolvedApprovalRow({
 	return (
 		<div className="group/cmdrow flex min-w-0 items-center">
 			<div className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "w-auto min-w-0 flex-initial cursor-default")}>
-				<Mark aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
+				<Mark aria-hidden="true" className="activity-row-icon size-icon-sm shrink-0 text-passive" />
 				<span className="flex min-w-0 items-baseline gap-2">
 					<span className="activity-row-label shrink-0 text-control text-muted-foreground">{outcome.label}</span>
 					<span className="activity-row-target min-w-0 truncate font-mono text-xs text-muted-foreground" title={title}>{command}</span>
@@ -5301,7 +5301,7 @@ export function TurnChangedFiles({
 				{live ? (
 					<SpinningIcon
 						aria-label="still changing"
-						className="size-3 shrink-0 animate-spin text-muted-foreground/60"
+						className="size-icon-xs shrink-0 animate-spin text-passive"
 						icon={Loader2}
 					/>
 				) : null}
@@ -5338,7 +5338,7 @@ export function TurnChangedFiles({
 								className="flex min-w-0 flex-1 text-xs"
 								title=""
 							>
-								<WorkspacePathSegments path={openPath} nameClassName="text-foreground/80" />
+								<WorkspacePathSegments path={openPath} nameClassName="text-foreground" />
 							</span>
 							{file.additions > 0 ? (
 								<span className="shrink-0 font-mono text-caption tabular-nums text-success">
@@ -5351,7 +5351,7 @@ export function TurnChangedFiles({
 								</span>
 							) : null}
 							{file.additions === 0 && file.deletions === 0 ? (
-								<span className="shrink-0 font-mono text-caption tabular-nums text-muted-foreground/50">
+								<span className="shrink-0 font-mono text-caption tabular-nums text-passive">
 									0
 								</span>
 							) : null}
@@ -5425,7 +5425,7 @@ export function TurnChangedFiles({
 										</span>
 									) : null}
 									{file.additions === 0 && file.deletions === 0 ? (
-										<span className="shrink-0 font-mono text-caption tabular-nums text-muted-foreground/50">
+										<span className="shrink-0 font-mono text-caption tabular-nums text-passive">
 											0
 										</span>
 									) : null}
@@ -5523,14 +5523,14 @@ function FileLocationLabel({
 				    worktree path tooltip below appears. */}
 				<span
 					className={cn(
-						showFullPath ? "flex min-w-0 text-xs outline-none" : "min-w-0 truncate text-xs text-foreground/65 outline-none",
+						showFullPath ? "flex min-w-0 text-xs outline-none" : "min-w-0 truncate text-xs text-muted-foreground outline-none",
 						focusable && "rounded-sm focus-visible:ring-1 focus-visible:ring-ring",
 						className,
 					)}
 					tabIndex={focusable ? 0 : undefined}
 					title=""
 				>
-					{showFullPath ? <WorkspacePathSegments path={path} nameClassName="text-foreground/80" /> : fileBasename(path)}
+					{showFullPath ? <WorkspacePathSegments path={path} nameClassName="text-foreground" /> : fileBasename(path)}
 				</span>
 			</TooltipTrigger>
 			<TooltipContent side="top" className="max-w-[min(28rem,90vw)] font-mono text-caption font-normal">
@@ -5550,10 +5550,10 @@ function FileLocationLabel({
  * click; its tooltip holds the whole path.
  */
 const STEP_FILE_CHIP_CLASS =
-	"activity-row-target inline-flex min-w-0 max-w-[16rem] items-center gap-[5px] rounded bg-surface py-[2px] pr-[5px] pl-1 text-xs text-foreground/65 outline-none";
+	"activity-row-target inline-flex min-w-0 max-w-[16rem] items-center gap-[5px] rounded bg-surface py-[2px] pr-[5px] pl-1 text-xs text-muted-foreground outline-none";
 
 const STEP_TARGET_CHIP_CLASS =
-	"activity-row-target inline-flex min-w-0 items-center gap-[5px] rounded bg-surface px-1.5 py-[2px] text-xs text-foreground/70 outline-none";
+	"activity-row-target inline-flex min-w-0 items-center gap-[5px] rounded bg-surface px-1.5 py-[2px] text-xs text-muted-foreground outline-none";
 
 /** Icons whose target is a short code/CLI/git token that reads best in monospace. */
 const MONO_TARGET_ICONS = new Set<StepIcon>(["search", "find", "git", "commit", "pr", "issue", "release", "run"]);
@@ -5567,7 +5567,7 @@ function StepChipView({ chip, ...props }: ComponentPropsWithRef<"span"> & { chip
 	return (
 		<span {...props} data-step-file-chip={chip.kind} className={STEP_FILE_CHIP_CLASS} title="">
 			{chip.kind === "dir" ? (
-				<WorkspaceEntryIcon kind="dir" name={fileBasename(chip.path)} className="size-3.5 shrink-0" />
+				<WorkspaceEntryIcon kind="dir" name={fileBasename(chip.path)} className="size-icon-sm shrink-0" />
 			) : (
 				<ChatFileIcon path={chip.path} />
 			)}
@@ -5579,7 +5579,7 @@ function StepChipView({ chip, ...props }: ComponentPropsWithRef<"span"> & { chip
 function StepSiteChipView({ site, ...props }: ComponentPropsWithRef<"span"> & { site: string }) {
 	return (
 		<span {...props} data-step-chip="site" className={cn(STEP_TARGET_CHIP_CLASS, "max-w-[14rem]")} title="">
-			<Globe aria-hidden="true" className="size-3 shrink-0 text-muted-foreground/70" />
+			<Globe aria-hidden="true" className="size-icon-xs shrink-0 text-passive" />
 			<span className="min-w-0 truncate">{site}</span>
 		</span>
 	);
@@ -5612,12 +5612,12 @@ function StepTarget({ text, title, site, extraCount, icon, parts, tooltip = true
 		content = parts.length === 1 && typeof parts[0] !== "string" && !extraCount ? (
 			<StepChipView chip={parts[0]!} />
 		) : (
-			<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-control text-foreground/65">
+			<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-control text-muted-foreground">
 				{parts.map((part, index) => typeof part === "string"
-					? <span key={index} className="shrink-0 text-muted-foreground/60">{part.trim()}</span>
+					? <span key={index} className="shrink-0 text-passive">{part.trim()}</span>
 					: <StepChipView key={index} chip={part} />)}
 				{extraCount ? (
-					<span className="shrink-0 text-xs tabular-nums text-muted-foreground/60">+{extraCount}</span>
+					<span className="shrink-0 text-xs tabular-nums text-passive">+{extraCount}</span>
 				) : null}
 			</span>
 		);
@@ -5654,7 +5654,7 @@ function StepTarget({ text, title, site, extraCount, icon, parts, tooltip = true
 		content = extraCount ? (
 			<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden">
 				{chip}
-				<span className="shrink-0 text-xs tabular-nums text-muted-foreground/60">+{extraCount}</span>
+				<span className="shrink-0 text-xs tabular-nums text-passive">+{extraCount}</span>
 			</span>
 		) : chip;
 	} else {

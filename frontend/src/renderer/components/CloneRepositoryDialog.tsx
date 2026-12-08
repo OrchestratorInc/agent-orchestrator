@@ -353,7 +353,7 @@ export default function CloneRepositoryDialog({
 							disabled={disabled || choosingDestination}
 							onClick={firstRun ? () => setFirstRunStep("sources") : onBack}
 						>
-							<ChevronLeft className="size-4" aria-hidden="true" />
+							<ChevronLeft className="size-icon-md" aria-hidden="true" />
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
 							<Dialog.Title className="text-dialog-title text-balance font-semibold text-[var(--color-text-import-title)]">
@@ -419,7 +419,7 @@ export default function CloneRepositoryDialog({
 										onBlur={() => setRepositoryFieldTouched(true)}
 									/>
 									{currentCheck?.kind === "checking" ? (
-										<LoaderCircle className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" aria-label={t("createProject.cloneCheckingRepository", { defaultValue: "Checking destination" })} />
+										<LoaderCircle className="pointer-events-none absolute right-3 top-1/2 size-icon-md -translate-y-1/2 animate-spin text-muted-foreground" aria-label={t("createProject.cloneCheckingRepository", { defaultValue: "Checking destination" })} />
 									) : null}
 									<RepositoryOwnerIcon owner={repositoryAvatar?.owner ?? null} avatarUrl={repositoryAvatar?.url ?? null} />
 								</div>}
@@ -434,7 +434,7 @@ export default function CloneRepositoryDialog({
 								</Label>
 								<div data-field="field" className="flex h-control-form items-center overflow-hidden rounded-md border border-transparent bg-[var(--color-bg-import-card)] text-control text-foreground">
 									<div className="relative min-w-0 flex-1">
-										<Folder className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--color-text-import-muted)]" aria-hidden="true" />
+										<Folder className="pointer-events-none absolute left-3 top-1/2 size-icon-md -translate-y-1/2 text-[var(--color-text-import-muted)]" aria-hidden="true" />
 										<Input
 											id="cloneDestination"
 											data-field="none"
@@ -495,7 +495,7 @@ export default function CloneRepositoryDialog({
 							<div className="flex items-center justify-end gap-3">
 								{activity === "cloning" ? <Button type="button" variant="secondary" onClick={onCancel}>{t("createProject.cloneCancel")}</Button> : null}
 								<Button type="submit" variant="primary" disabled={!canContinue}>
-									{cloning && !activity ? <><LoaderCircle className="size-4 animate-spin" aria-hidden="true" />{t("createProject.cloning")}</> : t(activity ? "createProject.cloneWorking" : error ? "createProject.retry" : "createProject.cloneContinue")}
+									{cloning && !activity ? <><LoaderCircle className="size-icon-md animate-spin" aria-hidden="true" />{t("createProject.cloning")}</> : t(activity ? "createProject.cloneWorking" : error ? "createProject.retry" : "createProject.cloneContinue")}
 								</Button>
 							</div>
 						</div>
@@ -551,7 +551,7 @@ function CloneActivityRow({
 				: t("createProject.cloneStepPercent", { step: t(clonePhaseKeys[phase]), percent, seconds: elapsed });
 	return (
 		<div className="flex items-center gap-2 px-4 pt-3 text-label leading-5 text-muted-foreground" role="status" aria-live="polite">
-			<LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+			<LoaderCircle className="size-icon-md shrink-0 animate-spin" aria-hidden="true" />
 			<span className="relative block h-5 min-w-0 flex-1 overflow-hidden">
 				<AnimatePresence initial={false}>
 					<motion.span
@@ -591,7 +591,7 @@ function RepositoryOwnerIcon({
 	return (
 		<span className="pointer-events-none absolute left-3 top-1/2 z-10 flex size-4 -translate-y-1/2 items-center justify-center text-[var(--color-text-import-muted)]" aria-hidden="true">
 			<span className="relative block size-4">
-				{!visible ? <Link2 className="absolute inset-0 size-4" /> : null}
+				{!visible ? <Link2 className="absolute inset-0 size-icon-md" /> : null}
 				{avatarUrl ? (
 					<img
 						alt=""

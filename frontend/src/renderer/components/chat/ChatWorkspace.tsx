@@ -2686,7 +2686,7 @@ function ChatWorkspaceContent({
 					) : null}
 					{!draftPersistenceAvailable ? (
 						<div role="status" className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-4 py-2 text-xs text-muted-foreground">
-							<TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+							<TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-warning" />
 							{t("chat.draft.storageUnavailable")}
 						</div>
 					) : null}
@@ -3147,7 +3147,7 @@ function RollbackConfirmation({
 				<ul aria-label="Files that will change" className="max-h-40 overflow-y-auto rounded-md bg-surface py-1">
 					{restore.files.map((file) => (
 						<li key={file.path} className="flex items-center gap-2 px-2.5 py-1 text-xs">
-							<span className="min-w-0 flex-1 truncate font-mono text-foreground/80" title={file.path}>
+							<span className="min-w-0 flex-1 truncate font-mono text-foreground" title={file.path}>
 								{file.path}
 							</span>
 							<span className="shrink-0 text-muted-foreground">{rollbackChangeLabels[file.change]}</span>
@@ -3165,7 +3165,7 @@ function OrchestratorStartupStatus({ error, errorDetail, onRetry, onOpenProjectS
 	return (
 		<div data-testid="orchestrator-startup-status" className="px-2 text-xs text-muted-foreground">
 			<div role="alert" className="flex items-center gap-2">
-				<TriangleAlert aria-hidden="true" className="size-3.5 text-destructive" />
+				<TriangleAlert aria-hidden="true" className="size-icon-sm text-destructive" />
 				<span>{t("chat.startup.failed")}</span>
 				<div className="ml-auto flex items-center gap-2">
 					{defaultBranchUnresolved && onOpenProjectSettings ? (
@@ -3207,7 +3207,7 @@ function OrchestratorStartupStatus({ error, errorDetail, onRetry, onOpenProjectS
 function RolledBackNotice({ count }: { count: number }) {
 	return (
 		<p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-			<Undo2 aria-hidden="true" className="size-3 shrink-0" />
+			<Undo2 aria-hidden="true" className="size-icon-xs shrink-0" />
 			{count === 1
 				? "1 turn was rolled back. The agent no longer remembers it."
 				: `${count} turns were rolled back. The agent no longer remembers them.`}
@@ -3721,10 +3721,10 @@ function useOpenElsewhereRecheck({ controller, resumeOpenElsewhere, onResume, re
  */
 function ControllerBand({ notice }: { notice: ControllerNotice }) {
 	const mark = notice.kind === "loading"
-		? <Loader2 aria-hidden="true" className="size-4 shrink-0 animate-spin text-muted-foreground" />
+		? <Loader2 aria-hidden="true" className="size-icon-md shrink-0 animate-spin text-muted-foreground" />
 		: notice.kind === "stopped"
-			? <Pause aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-			: <TriangleAlert aria-hidden="true" className={cn("size-4 shrink-0", notice.kind === "recovering" ? "text-warning" : "text-destructive")} />;
+			? <Pause aria-hidden="true" className="size-icon-md shrink-0 text-muted-foreground" />
+			: <TriangleAlert aria-hidden="true" className={cn("size-icon-md shrink-0", notice.kind === "recovering" ? "text-warning" : "text-destructive")} />;
 	return (
 		<div
 			role={notice.actionable ? "alert" : "status"}
@@ -6753,7 +6753,7 @@ export function Timeline({
 								onClick={onLoadOlder}
 							>
 								{loadingOlder ? (
-									<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+									<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 								) : null}
 								Load earlier messages
 							</Button>

@@ -546,7 +546,7 @@ export function TurnSettingsBar({
 							<Tooltip>
 								<TooltipTrigger asChild>
 									<p role="alert" tabIndex={0} className="ml-1 flex min-w-3.5 flex-1 cursor-default items-center gap-1.5 overflow-hidden text-xs text-destructive">
-										<TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />
+										<TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0" />
 										<span className="min-w-0 truncate">{settingsProblem}</span>
 									</p>
 								</TooltipTrigger>
@@ -570,7 +570,7 @@ export function TurnSettingsBar({
 							>
 								{startsInNote ? (
 									<p role="note" className="flex items-start gap-2 px-3 py-2 text-caption leading-snug text-destructive">
-										<TriangleAlert aria-hidden="true" className="mt-[0.8px] size-3.5 shrink-0" />
+										<TriangleAlert aria-hidden="true" className="mt-[0.8px] size-icon-sm shrink-0" />
 										<span>{startsInNote}</span>
 									</p>
 								) : null}
@@ -658,7 +658,7 @@ export function TurnSettingsBar({
 								title="Plan mode is on. Click to turn it off"
 								className="rounded-lg"
 							>
-								<ListTodo aria-hidden="true" className="size-3.5 shrink-0" />
+								<ListTodo aria-hidden="true" className="size-icon-sm shrink-0" />
 								<span>Plan</span>
 							</Button>
 						) : null}
@@ -1305,7 +1305,7 @@ function ConfigModelChoices({
 							aria-expanded={otherOpen}
 						>
 							{t("settings.models.otherModels")}
-							<ChevronDown className={cn("ml-auto size-3 opacity-70 transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
+							<ChevronDown className={cn("ml-auto size-icon-xs text-muted-foreground transition-transform", otherOpen && "rotate-180")} aria-hidden="true" />
 						</OptionMenuItem>
 					) : null}
 				</>
@@ -1320,7 +1320,7 @@ function UnavailableLabel({ label, reason }: { label: string; reason?: string })
 	return (
 		<span className="block min-w-0">
 			<span className="block truncate">{label}</span>
-			<span className="block whitespace-normal text-micro text-muted-foreground">{reason}</span>
+			<span className="block whitespace-normal text-caption text-muted-foreground">{reason}</span>
 		</span>
 	);
 }
@@ -1454,16 +1454,16 @@ function PermissionRow({
 	const unrestricted = mode === "bypass-permissions";
 	return (
 		<OptionMenuItem active={active} radio disabled={disabled} onSelect={onSelect} className="items-start gap-3 whitespace-normal">
-			<Icon aria-hidden="true" className={cn("size-4 shrink-0", unrestricted ? "text-warning" : "text-muted-foreground")} />
+			<Icon aria-hidden="true" className={cn("size-icon-md shrink-0", unrestricted ? "text-warning" : "text-muted-foreground")} />
 			<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 				<span className={cn("text-xs", unrestricted ? "text-warning" : "text-foreground")}>{title}</span>
 				{description ? (
-					<span className={cn("text-caption leading-snug", unrestricted ? "text-warning/80" : "text-muted-foreground")}>
+					<span className={cn("text-caption leading-snug", unrestricted ? "text-warning" : "text-muted-foreground")}>
 						{description}
 					</span>
 				) : null}
 			</span>
-			{active ? <Check aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground" /> : null}
+			{active ? <Check aria-hidden="true" className="mt-0.5 size-icon-sm shrink-0 text-foreground" /> : null}
 		</OptionMenuItem>
 	);
 }
@@ -1486,10 +1486,10 @@ export function ComposerMenuRow({
 }) {
 	return (
 		<OptionMenuItem disabled={disabled} onSelect={onSelect} className="gap-2">
-			<Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+			<Icon aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
 			<span className="shrink-0 text-foreground">{title}</span>
 			{description ? <span className="min-w-0 truncate text-muted-foreground">{description}</span> : null}
-			{checked ? <Check aria-hidden="true" className="ml-auto size-3.5 shrink-0 text-foreground" /> : null}
+			{checked ? <Check aria-hidden="true" className="ml-auto size-icon-sm shrink-0 text-foreground" /> : null}
 		</OptionMenuItem>
 	);
 }
@@ -1602,8 +1602,8 @@ function Picker({
 				>
 					{/* Never-ask mode is a standing risk: its shield keeps a warning tint so it
 					    never reads as one more muted label, while the text stays neutral. */}
-					{alert ? <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
-						: LeadIcon ? <LeadIcon aria-hidden="true" className={cn("size-3.5 shrink-0", LeadIcon === ShieldAlert && "text-status-needs-you")} /> : null}
+					{alert ? <TriangleAlert aria-hidden="true" className="size-icon-sm shrink-0 text-destructive" />
+						: LeadIcon ? <LeadIcon aria-hidden="true" className={cn("size-icon-sm shrink-0", LeadIcon === ShieldAlert && "text-status-needs-you")} /> : null}
 					<span className="min-w-0 max-w-[16ch] truncate">{label}</span>
 					{badge}
 				</OptionMenuTrigger>

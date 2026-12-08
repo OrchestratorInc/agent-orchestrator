@@ -57,7 +57,7 @@ function AccountLetters({ letters, color }: { letters: string; color?: AccountCo
 		<span
 			aria-hidden="true"
 			className={cn(
-				"inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[5px] px-1 text-[length:10px] font-semibold leading-none",
+				"inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-sm px-1 text-caption font-semibold leading-none",
 				color ? `${COLOR_CLASS[color]} text-(color:--account-badge-foreground)` : "bg-foreground/20 text-foreground",
 			)}
 		>

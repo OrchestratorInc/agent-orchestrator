@@ -747,7 +747,7 @@ export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessi
 					<div className="flex items-center gap-1">
 						{view === "settings" ? (
 							<Button ref={share.backButtonRef} type="button" variant="quiet" size="icon-sm" className="-ml-1.5" aria-label={t("share.back")} onClick={share.closeSettings} data-share-back="">
-								<ArrowLeft className="size-3.5" aria-hidden="true" />
+								<ArrowLeft className="size-icon-sm" aria-hidden="true" />
 							</Button>
 						) : null}
 						<DialogTitle className="settings-dialog-title min-w-0 flex-1 truncate text-subtitle" title={view === "settings" ? undefined : title}>
@@ -821,7 +821,7 @@ function LinkSettingsButton({ onClick }: { onClick: () => void }) {
 		<Tooltip>
 			<TooltipTrigger asChild>
 				<Button type="button" variant="quiet" size="icon-sm" aria-label={t("share.general.linkSettings")} onClick={onClick} data-share-settings="">
-					<Settings2 className="size-3.5" aria-hidden="true" />
+					<Settings2 className="size-icon-sm" aria-hidden="true" />
 				</Button>
 			</TooltipTrigger>
 			<TooltipContent>{t("share.general.linkSettings")}</TooltipContent>
@@ -1038,7 +1038,7 @@ function SharePanel({ share: controller, layout }: { share: ShareController; lay
 					<section className="flex flex-col gap-(--size-settings-section-inner-gap)" aria-label={t("share.general.linkSettings")}>
 						<div className="flex items-start gap-1 px-(--settings-row-inset)">
 							<Button ref={backButtonRef} type="button" variant="quiet" size="icon-sm" className="-mt-1 -ml-2" aria-label={t("share.back")} onClick={closeSettings} data-share-back="">
-								<ArrowLeft className="size-3.5" aria-hidden="true" />
+								<ArrowLeft className="size-icon-sm" aria-hidden="true" />
 							</Button>
 							<div className="min-w-0 flex-1">
 								<h2 className="text-sm font-medium leading-5 text-foreground">{t("share.general.linkSettings")}</h2>
@@ -1404,7 +1404,7 @@ function AccessRow({ orgId, projectId, sessionId, scope, entry, onChange, onStop
 						onClick={() => setExpanded((value) => !value)}
 						data-share-expand=""
 					>
-						<ChevronRight className={cn("size-3.5 transition-transform duration-(--duration-normal)", expanded && "rotate-90")} aria-hidden="true" />
+						<ChevronRight className={cn("size-icon-sm transition-transform duration-(--duration-normal)", expanded && "rotate-90")} aria-hidden="true" />
 					</Pressable>
 				) : (
 					<span className="w-6 shrink-0" />
@@ -1442,7 +1442,7 @@ function TeamMembersAccess({ orgId, projectId, sessionId, scope, teamId }: {
 				<TeamMemberLine key={member.member.id} member={member} teamId={teamId} scope={scope} />
 			))}
 			<p className="flex items-start gap-1.5 pt-1.5 pb-0.5 text-xs leading-5 text-muted-foreground">
-				<Info className="mt-1 size-3 shrink-0 text-passive" aria-hidden="true" />
+				<Info className="mt-1 size-icon-xs shrink-0 text-passive" aria-hidden="true" />
 				{t("share.highestWins")}
 			</p>
 		</div>
@@ -1458,7 +1458,7 @@ function TeamMemberLine({ member, teamId, scope }: { member: CloudCpTeamMemberAc
 	return (
 		<div className="flex min-h-8.5 items-center gap-2.5 py-1" data-share-member="">
 			<PersonAvatar name={member.member.name} email={member.member.email} invited={member.member.invited} size="sm" />
-			<span className="min-w-0 flex-1 truncate text-md-sm text-foreground">{name}</span>
+			<span className="min-w-0 flex-1 truncate text-control text-foreground">{name}</span>
 			<span className="shrink-0 text-xs whitespace-nowrap text-muted-foreground">
 				{text.source ? <><span className="text-foreground">{text.level}</span> · {text.source}</> : text.level}
 			</span>
@@ -1549,7 +1549,7 @@ function StagedSummary({ orgId, projectId, sessionId, scope, staged, role, modeC
 				</div>
 			) : null}
 			<p className="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground" aria-live="polite">
-				<Info className="mt-1 size-3 shrink-0 text-passive" aria-hidden="true" />
+				<Info className="mt-1 size-icon-xs shrink-0 text-passive" aria-hidden="true" />
 				<span>{loading ? t("share.summary.checking") : summary}</span>
 			</p>
 		</div>

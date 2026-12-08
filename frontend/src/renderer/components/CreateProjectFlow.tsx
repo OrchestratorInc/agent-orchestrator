@@ -1386,7 +1386,7 @@ function CloudSignInPanel({
 	return (
 		<div className={cn(onboardingPanelClass, "flex flex-col items-center gap-4 px-4 py-6 text-center")}>
 			<Button type="button" variant="secondary" size="icon" className="absolute left-3 top-3" aria-label={t("createProject.backToSource")} onClick={onBack}>
-				<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
+				<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 			</Button>
 			<Cloud className="size-6 text-foreground" aria-hidden="true" />
 			<p className="text-control leading-5 text-muted-foreground">{t("createProject.cloudSignInPrompt")}</p>
@@ -1931,7 +1931,7 @@ function ImportSourcePicker({
 			<span className="min-w-0">
 				<span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-body font-medium text-foreground">
 					{label}
-					{badge ? <Badge variant="outline" className="h-4 px-1.5 text-2xs font-medium" data-testid="cloud-offer-badge">{badge}</Badge> : null}
+					{badge ? <Badge variant="outline" className="h-4 px-1.5 text-caption font-medium" data-testid="cloud-offer-badge">{badge}</Badge> : null}
 				</span>
 				<span className="mt-1 block text-pretty text-label leading-5 text-muted-foreground">{hint}</span>
 			</span>
@@ -1970,7 +1970,7 @@ function ImportSourcePicker({
 		<div className={onboardingPanelClass}>
 			{showBack ? (
 				<Button type="button" variant="ghost" size="icon" className="absolute left-2.5 top-2.5" aria-label={t("createProject.backToPlacement")} disabled={disabled} onClick={backToPlacement}>
-					<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
+					<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 				</Button>
 			) : null}
 			{dialog ? (
@@ -2171,7 +2171,7 @@ function ProjectImportDialog({
 				>
 					<div className="relative flex shrink-0 items-center gap-3 px-4 pt-3">
 						<Button type="button" variant="secondary" size="icon" aria-label={t("createProject.backToSource")} disabled={disabled} onClick={onBack}>
-							<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
+							<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
 							<Dialog.Title className="text-dialog-title font-semibold text-[var(--color-text-import-title)]">
@@ -2199,7 +2199,7 @@ function ProjectImportDialog({
 								ariaLabel={t("createProject.change")}
 								disabled={disabled}
 								id="projectImportFolder"
-								icon={<Folder className="size-4 shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
+								icon={<Folder className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
 								onClick={onChangeFolder}
 							>
 								{displayImportPath(validation.root.repoPath)}
@@ -2252,7 +2252,7 @@ function ProjectImportDialog({
 														<SelectValue placeholder={t("createProject.githubOwner")}>
 															{customGitHubOwner ? (
 																<span className="flex items-center gap-2">
-															<GitHubIcon className="size-4" />
+															<GitHubIcon className="size-icon-md" />
 																	{t("createProject.otherGitHubOwner")}
 																</span>
 															) : selectedGitHubOwner ? (
@@ -2274,7 +2274,7 @@ function ProjectImportDialog({
 														))}
 														<SelectItem value="__custom__">
 															<span className="flex items-center gap-2">
-															<GitHubIcon className="size-4" />
+															<GitHubIcon className="size-icon-md" />
 																	{t("createProject.useDifferentGitHubOwner")}
 															</span>
 														</SelectItem>
@@ -2324,7 +2324,7 @@ function ProjectImportDialog({
 																aria-label={t("createProject.githubRepoChecking")}
 																role="status"
 															>
-																<LoaderCircle className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" />
+																<LoaderCircle className="size-icon-sm animate-spin text-muted-foreground" aria-hidden="true" />
 															</motion.span>
 														) : null}
 													</AnimatePresence>
@@ -2359,9 +2359,9 @@ function ProjectImportDialog({
 											<div className="flex items-center justify-between gap-3 py-1">
 												<Label htmlFor="githubRepoPrivate" className="flex cursor-pointer items-center gap-2.5 min-w-0">
 													{isPrivate ? (
-														<Lock className="size-4 shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
+														<Lock className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
 													) : (
-														<Globe className="size-4 shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
+														<Globe className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />
 													)}
 													<div className="min-w-0 space-y-0.5">
 														<span className="block text-label font-medium leading-4 text-[var(--color-text-import-title)]">
@@ -2410,7 +2410,7 @@ function ProjectImportDialog({
 												return (
 												<div key={`${event.repoPath}:${event.action}`} className="space-y-1">
 												<div className="flex items-center gap-2 text-label">
-													{event.state === "success" ? <CheckCircle2 className="size-3.5 text-emerald-500" aria-hidden="true" /> : event.state === "error" ? <XCircle className="size-3.5 text-destructive" aria-hidden="true" /> : <CircleDashed className={cn("size-3.5", event.state === "running" ? "animate-spin text-primary" : "text-muted-foreground")} aria-hidden="true" />}
+													{event.state === "success" ? <CheckCircle2 className="size-icon-sm text-emerald-500" aria-hidden="true" /> : event.state === "error" ? <XCircle className="size-icon-sm text-destructive" aria-hidden="true" /> : <CircleDashed className={cn("size-icon-sm", event.state === "running" ? "animate-spin text-primary" : "text-muted-foreground")} aria-hidden="true" />}
 													<span className="min-w-0 flex-1 truncate">{displayImportPath(event.repoPath)} · {gitActionLabel(event.action)}</span>
 													<span className="text-muted-foreground">{event.state === "success" ? t("createProject.projectSetupComplete", { defaultValue: "Done" }) : event.state === "error" ? t("createProject.projectSetupError", { defaultValue: "Needs attention" }) : event.state === "running" ? t("createProject.projectSetupInProgress", { defaultValue: "In progress" }) : t("createProject.projectSetupQueued", { defaultValue: "Queued" })}</span>
 												</div>
@@ -2531,7 +2531,7 @@ function CreateProjectFolderDialog({
 							disabled={disabled}
 							onClick={onBack}
 						>
-							<ChevronRight className="size-4 rotate-180" aria-hidden="true" />
+							<ChevronRight className="size-icon-md rotate-180" aria-hidden="true" />
 						</Button>
 						<div className="min-w-0 flex-1 pr-8">
 							<Dialog.Title className="text-dialog-title font-semibold text-[var(--color-text-import-title)]">
@@ -2554,7 +2554,7 @@ function CreateProjectFolderDialog({
 								{!workspaceHasNoChildGitRepos ? <PathRow
 									action={t("createProject.change")}
 									disabled={disabled}
-									icon={<Folder className="size-4 shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
+									icon={<Folder className="size-icon-md shrink-0 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
 									onClick={onChooseFolder}
 								>
 									{displayImportPath(scan.path)}
@@ -2614,7 +2614,7 @@ function CreateProjectFolderDialog({
 								</Button>
 							) : hasScan && !workspaceValidationBlocked && failedRepos.length === 0 && (!error || isWorkspace) ? (
 								<Button type="button" variant="primary" disabled={disabled || !workspaceSetupReady} onClick={onContinue}>
-									{isPreparingGit ? <><CircleDashed className="size-4 animate-spin" aria-hidden="true" />{t("createProject.settingUp")}</> : t("createProject.cloneContinue")}
+									{isPreparingGit ? <><CircleDashed className="size-icon-md animate-spin" aria-hidden="true" />{t("createProject.settingUp")}</> : t("createProject.cloneContinue")}
 								</Button>
 							) : null}
 						</div>
@@ -2634,11 +2634,11 @@ function ImportRepoRow({ excluded = false, failed = false, onSetup, repo, setupE
 	return (
 		<div className={cn("flex shrink-0 items-center gap-2.5 py-1.5 pl-3", isPlainFolder ? "pr-1.5" : "pr-3")}>
 			<div className="flex size-4 shrink-0 items-center justify-center">
-				{failed ? <XCircle className="size-4 text-destructive" aria-hidden="true" /> : isPlainFolder ? <Folder className="size-4 text-[var(--color-text-import-muted)]" aria-hidden="true" /> : repositoryAvatar ? <ImportRepositoryAvatar owner={repositoryAvatar.owner} url={repositoryAvatar.url} /> : <Folder className="size-4 text-[var(--color-text-import-muted)]" aria-hidden="true" />}
+				{failed ? <XCircle className="size-icon-md text-destructive" aria-hidden="true" /> : isPlainFolder ? <Folder className="size-icon-md text-[var(--color-text-import-muted)]" aria-hidden="true" /> : repositoryAvatar ? <ImportRepositoryAvatar owner={repositoryAvatar.owner} url={repositoryAvatar.url} /> : <Folder className="size-icon-md text-[var(--color-text-import-muted)]" aria-hidden="true" />}
 			</div>
 			<div className="min-w-0 flex-1 truncate text-control font-semibold text-[var(--color-text-import-title)]">{repo.name}</div>
 			<div className="flex max-w-[220px] shrink-0 items-center gap-1 truncate text-right text-caption text-[var(--color-text-import-muted)]">
-				{needsSetup ? onSetup ? <Pressable aria-expanded={setupExpanded} className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300 hover:bg-orange-500/25" onClick={onSetup}>{setupExpanded ? "Hide setup" : `${workspaceSetupLabel(repo)} · Set up`}</Pressable> : <span className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300">{excluded ? t("createProject.repoNotIncluded", { reason: workspaceSetupLabel(repo) }) : t("createProject.setupRequired")}</span> : repositoryUrl ? <><GitBranch className="size-3.5 shrink-0" aria-hidden="true" /><AppLink className="truncate underline decoration-border underline-offset-2 hover:text-foreground" href={repositoryUrl} rel="noreferrer" target="_blank">{repo.branch}</AppLink></> : <><span className={cn("truncate", isPlainFolder && "rounded-sm bg-orange-500/15 px-2 py-0.5 text-orange-300")}>{isPlainFolder ? "Needs git init" : failed ? (repo.reason ?? t("createProject.repoCannotImport")) : repo.branch}</span></>}
+				{needsSetup ? onSetup ? <Pressable aria-expanded={setupExpanded} className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300 hover:bg-orange-500/25" onClick={onSetup}>{setupExpanded ? "Hide setup" : `${workspaceSetupLabel(repo)} · Set up`}</Pressable> : <span className="rounded-sm border border-orange-400/40 bg-orange-500/15 px-2 py-0.5 text-orange-300">{excluded ? t("createProject.repoNotIncluded", { reason: workspaceSetupLabel(repo) }) : t("createProject.setupRequired")}</span> : repositoryUrl ? <><GitBranch className="size-icon-sm shrink-0" aria-hidden="true" /><AppLink className="truncate underline decoration-border underline-offset-2 hover:text-foreground" href={repositoryUrl} rel="noreferrer" target="_blank">{repo.branch}</AppLink></> : <><span className={cn("truncate", isPlainFolder && "rounded-sm bg-orange-500/15 px-2 py-0.5 text-orange-300")}>{isPlainFolder ? "Needs git init" : failed ? (repo.reason ?? t("createProject.repoCannotImport")) : repo.branch}</span></>}
 			</div>
 		</div>
 	);

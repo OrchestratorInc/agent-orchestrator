@@ -125,7 +125,7 @@ function ContextReadout({ usage, compactsAt, compact }: { usage: ConversationUsa
 						<svg aria-hidden="true" className="size-5" viewBox="0 0 24 24">
 							<circle cx="12" cy="12" fill="none" r="9" stroke="currentColor" strokeWidth="3" />
 						</svg>
-						<span aria-hidden="true" className="absolute text-micro">?</span>
+						<span aria-hidden="true" className="absolute text-caption">?</span>
 					</span>
 				}
 			>

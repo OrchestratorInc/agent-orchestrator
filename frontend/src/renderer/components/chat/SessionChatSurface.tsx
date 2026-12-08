@@ -989,7 +989,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	if (isLoading && !renderShellFallback && !optimisticChat && !savedSnapshot) {
 		return (
 			<Centered>
-				<Loader2 aria-hidden="true" className="size-4 animate-spin text-muted-foreground" />
+				<Loader2 aria-hidden="true" className="size-icon-md animate-spin text-muted-foreground" />
 				<span className="text-xs text-muted-foreground">Loading conversation…</span>
 			</Centered>
 		);
@@ -1002,7 +1002,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	if (unavailable && !renderShellFallback && !optimisticArrival) {
 		return (
 			<Centered>
-				<AlertTriangle aria-hidden="true" className="size-4 text-warning" />
+				<AlertTriangle aria-hidden="true" className="size-icon-md text-warning" />
 				<strong className="text-xs text-foreground">Conversation unavailable</strong>
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
 					{unavailable.message}
@@ -1018,7 +1018,7 @@ export const SessionChatSurface = memo(function SessionChatSurface({
 	if ((error && !optimisticArrival) || !renderSnapshot) {
 		return (
 			<Centered>
-				<AlertTriangle aria-hidden="true" className="size-4 text-destructive" />
+				<AlertTriangle aria-hidden="true" className="size-icon-md text-destructive" />
 				<p className="max-w-sm text-center text-xs leading-relaxed text-muted-foreground">
 					{hostUnreachable && error ? t("remote.hostOffline") : error ?? "Could not load this conversation."}
 				</p>

@@ -14,7 +14,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 /** Collapsed footer icon-rail control: same growing highlight in the square. */
 export const FOOTER_RAIL_BUTTON_CLASS = cn(
 	NAV_ROW_HIGHLIGHT_HOST_CLASS,
-	"grid size-control-board place-items-center rounded-lg text-muted-foreground [&_svg]:size-icon-base",
+	"grid size-control-board place-items-center rounded-lg text-muted-foreground [&_svg]:size-icon-md",
 );
 
 type FailedPhase = "download" | "install";
@@ -164,7 +164,7 @@ function UpdateGlyph({ icon, percent }: { icon: React.ReactNode; percent?: numbe
 	return (
 		<span className="relative grid size-5 place-items-center text-foreground">
 			<ProgressRing className="absolute inset-0 size-5" percent={percent} />
-			<span className="grid place-items-center [&_svg]:size-3 [&_svg]:stroke-[2.5]">{icon}</span>
+			<span className="grid place-items-center [&_svg]:size-icon-xs [&_svg]:stroke-[2.5]">{icon}</span>
 		</span>
 	);
 }
@@ -186,7 +186,7 @@ function UpdateActionLabel({
 	return (
 		<span
 			aria-hidden="true"
-			className={cn(buttonVariants({ variant, size: "xs" }), "pointer-events-none px-2 [&_svg]:size-3.5")}
+			className={cn(buttonVariants({ variant, size: "xs" }), "pointer-events-none px-2 [&_svg]:size-icon-sm")}
 		>
 			{icon}
 			{label}
