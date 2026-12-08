@@ -14,6 +14,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	automationsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/automation"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/hookcall"
 )
 
 // AutomationService defines the automation operations exposed over HTTP.
@@ -27,8 +28,6 @@ type AutomationService interface {
 	RunNow(context.Context, domain.AutomationID) (domain.AutomationRun, error)
 	Call(context.Context, string, automationsvc.CallInput) (automationsvc.CallResult, error)
 }
-
-const maxHookBodyBytes = 1 << 20
 
 // AutomationsController serves the automation API routes.
 type AutomationsController struct{ Svc AutomationService }
@@ -54,7 +53,7 @@ func (c *AutomationsController) call(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteAPIError(w, r, http.StatusNotImplemented, "not_implemented", "HOOKS_UNAVAILABLE", "Hooks are not available", nil)
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHookBodyBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, hookcall.MaxBodyBytes))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {

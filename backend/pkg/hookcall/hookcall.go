@@ -1,5 +1,4 @@
-// Package hookcall checks a call to an automation's hook address and turns
-// it into a run's prompt. The local daemon and Orchestrator Cloud share it.
+// Package hookcall turns a call to an automation's hook address into a run's prompt.
 package hookcall
 
 import (
@@ -24,6 +23,7 @@ import (
 
 // Limits shared by every hook receiver.
 const (
+	MaxBodyBytes   = 1 << 20
 	MaxPromptBytes = 64 << 10
 	MaxPending     = 20
 	DedupeWindow   = 7 * 24 * time.Hour
@@ -78,8 +78,7 @@ func Validate(secret, header string, filters []string, dedupe string) error {
 	return nil
 }
 
-// ValidSignature reports whether value is the HMAC-SHA256 of body under
-// secret, in hex (with or without a sha256= prefix) or base64.
+// ValidSignature reports whether value is body's HMAC-SHA256 under secret, in hex or base64.
 func ValidSignature(secret, value string, body []byte) bool {
 	value = strings.TrimSpace(value)
 	if len(value) > 7 && strings.EqualFold(value[:7], "sha256=") {
@@ -96,9 +95,7 @@ func ValidSignature(secret, value string, body []byte) bool {
 	return hmac.Equal(got, mac.Sum(nil))
 }
 
-// Data is the request as the values filters, prompts and dedupe keys read:
-// body (JSON, or form fields with a JSON payload field read as the body),
-// headers (lower-cased names) and query.
+// Data is the request's body, headers and query as filters, prompts and dedupe keys read them.
 func Data(in Input) map[string]any {
 	raw := in.Body
 	var body any = string(raw)
@@ -133,9 +130,7 @@ func Match(filters []string, data map[string]any) (bool, error) {
 	return true, nil
 }
 
-// Fill replaces the prompt's placeholders with values from data, each
-// wrapped in a fresh tag that the appended note marks as data. It returns ""
-// when the prompt fills to nothing.
+// Fill fills the prompt's placeholders from data, fenced as data, or returns "" when nothing is left.
 func Fill(prompt string, data map[string]any) string {
 	nonce := make([]byte, 8)
 	_, _ = rand.Read(nonce)
@@ -150,8 +145,7 @@ func Fill(prompt string, data map[string]any) string {
 	return out
 }
 
-// DedupeKey is the SHA-256 of the values tmpl names, or "" when tmpl names
-// none or one of them is missing or empty.
+// DedupeKey hashes the values tmpl names, or returns "" when one is missing or empty.
 func DedupeKey(tmpl string, data map[string]any) string {
 	matches := placeholder.FindAllStringSubmatch(tmpl, -1)
 	if len(matches) == 0 {
