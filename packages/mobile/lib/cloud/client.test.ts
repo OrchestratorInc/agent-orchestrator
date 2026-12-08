@@ -144,6 +144,26 @@ describe("cloud client", () => {
 		expect(calls.map((call) => (call.init.headers as Record<string, string>)["Idempotency-Key"])).toEqual(["msg-1", "msg-1"]);
 	});
 
+	// As the desktop since #10161: Google's token exchange needs agy's client
+	// secret, which only the control plane holds, so it finishes the sign-in.
+	it("asks the control plane to finish agy's Google sign-in and returns the sign-in to save", async () => {
+		const { client, calls } = harness(() => ok({ credentialType: "google_oauth", secret: "{\"token\":{}}" }));
+		const redirectUri = "http://127.0.0.1:51234/oauth-callback";
+		await expect(client.exchangeAgyGoogleSignIn({ code: "the-code", codeVerifier: "v1", redirectUri })).resolves.toBe("{\"token\":{}}");
+		expect(calls[0].url).toBe("https://api.example.test/api/cloud/v1/me/providers/agy/google-sign-in");
+		expect(calls[0].init.method).toBe("POST");
+		expect(JSON.parse(String(calls[0].init.body))).toEqual({ code: "the-code", codeVerifier: "v1", redirectUri });
+	});
+
+	it("refuses an agy sign-in answer with no sign-in in it, and ends with the sign-in", async () => {
+		const { client } = harness(() => ok({ credentialType: "google_oauth", secret: "" }));
+		const input = { code: "c", codeVerifier: "v", redirectUri: "http://127.0.0.1:1/oauth-callback" };
+		await expect(client.exchangeAgyGoogleSignIn(input)).rejects.toMatchObject({ code: "AGY_SIGNIN_EXCHANGE_FAILED" });
+		const cancelled = new AbortController();
+		cancelled.abort();
+		await expect(client.exchangeAgyGoogleSignIn(input, cancelled.signal)).rejects.toMatchObject({ name: "AbortError" });
+	});
+
 	it("surfaces the control plane's error envelope", async () => {
 		const { client } = harness(() => ok({ error: "Unprocessable Entity", code: "agent_provider_required", message: "Connect codex first.", requestId: "req-9" }, 422));
 		const error = await client.createSession("o", { projectId: "p", kind: "worker", harness: "codex", displayName: "x", prompt: "" }).catch((cause: unknown) => cause);

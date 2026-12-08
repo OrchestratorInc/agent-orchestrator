@@ -365,7 +365,8 @@ export function SessionCardView({
 			data-kanban-column={statusPresentation ? undefined : column.column}
 			data-testid="session-status"
 		>
-			{showStatusLoader ? <LoaderCircleIcon aria-hidden="true" className="mr-1 size-icon-2xs animate-spin" /> : null}
+			{/* The span spins, not the SVG, so the spin runs on the compositor. */}
+			{showStatusLoader ? <span aria-hidden="true" className="mr-1 block size-icon-2xs animate-spin align-middle"><LoaderCircleIcon className="size-full" /></span> : null}
 			<span className="min-w-0 truncate" title={statusDetail ? `${renderedStatusLabel} · ${statusDetail}` : undefined}>
 				{renderedStatusLabel}
 				{statusDetail ? <span className="text-muted-foreground"> · {statusDetail}</span> : null}
@@ -416,6 +417,7 @@ export function SessionCardView({
 			className="inline-flex min-w-0 max-w-full items-center gap-x-2 self-start py-0.5 hover:underline"
 			href={session.trackerIssue.url}
 			stopPropagation
+			telemetryId="board.issue_link"
 		>
 			<CircleDotIcon className="size-icon-sm shrink-0" />
 			<span className="truncate text-xs font-medium text-foreground">#{session.trackerIssue.number}</span>
@@ -661,6 +663,7 @@ function BoardPullRequestGroup({
 							)}
 							href={pr.url}
 							stopPropagation
+							telemetryId="board.pr_link"
 						>
 			<PullRequestLifecycleIcon state={group.state} />
 			<span className="sr-only">{labels.short}</span>
@@ -688,6 +691,7 @@ function BoardPullRequestGroup({
 								href={pr.url}
 								section="comments"
 								stopPropagation
+								telemetryId="board.pr_comments"
 							>
 								<MessageSquareIcon aria-hidden="true" className="size-icon-2xs" />
 								{pr.commentCount}

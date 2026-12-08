@@ -99,6 +99,18 @@ export const inspectorEmptyClass = "text-xs text-settings-muted leading-normal";
 const INSPECTOR_TAB_DRAG_IGNORE = "[data-terminal-tab-action],input,a";
 
 /**
+ * A press on a modular tab that may lift it out of the strip (to drop it
+ * somewhere else in the app). The host starts its own drag from it and calls
+ * `settle` when the tab leaves the strip, which stops the strip's reorder.
+ */
+export type InspectorTabDragStart = (
+	event: ReactPointerEvent<HTMLElement>,
+	id: InspectorView,
+	element: HTMLElement,
+	settle: () => void,
+) => void;
+
+/**
  * Reorderable modular inspector tab matching CenterPane's DraggableWorkspaceTab:
  * tracks the pointer directly against the strip's live box so horizontal edge
  * scrolling and neighbor swaps never leave the dragged tab lagging behind.
@@ -106,12 +118,14 @@ const INSPECTOR_TAB_DRAG_IGNORE = "[data-terminal-tab-action],input,a";
 function DraggableInspectorTab({
 	children,
 	onDragStateChange,
+	onLiftStart,
 	reducedMotion,
 	stripDragging,
 	value,
 }: {
 	children: ReactNode;
 	onDragStateChange: (dragging: boolean) => void;
+	onLiftStart?: InspectorTabDragStart;
 	reducedMotion: boolean;
 	stripDragging: boolean;
 	value: InspectorView;
@@ -149,9 +163,23 @@ function DraggableInspectorTab({
 	);
 	useLayoutEffect(followPointer);
 
+	// The tab lifted out of the strip: its reorder stops and it goes back to
+	// its slot at once, as CenterPane's tab does, so no gap is left behind.
+	const settleInSlot = useCallback(() => {
+		dragRef.current?.scroller?.removeEventListener("scroll", followPointer);
+		dragRef.current = null;
+		dragControls.cancel();
+		x.stop();
+		x.set(0);
+		setDragging(false);
+		onDragStateChangeRef.current(false);
+	}, [dragControls, followPointer, x]);
+
 	const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
 		if (event.button !== 0 || (event.target as HTMLElement).closest(INSPECTOR_TAB_DRAG_IGNORE)) return;
 		dragControls.start(event);
+		const item = itemRef.current;
+		if (item) onLiftStart?.(event, value, item, settleInSlot);
 	};
 
 	return (
@@ -222,6 +250,7 @@ export function SessionInspectorShellView({
 	onNewTabOpenChange,
 	onOpenLauncherTab,
 	onReorderTabs,
+	onTabDragStart,
 	onViewChange,
 	prView,
 	reviewsView,
@@ -262,6 +291,8 @@ export function SessionInspectorShellView({
 	onOpenLauncherTab?: (view: InspectorView) => void;
 	/** Reorders open modular tabs when dragged horizontally in the tab strip. */
 	onReorderTabs?: (orderedIds: InspectorView[]) => void;
+	/** A press on a reorderable tab, for a host that lets tabs leave the strip. */
+	onTabDragStart?: InspectorTabDragStart;
 	onViewChange: (view: InspectorView) => void;
 	/** A pull request's own view (description, comments, checks), opened from its card. */
 	prView?: ReactNode;
@@ -386,7 +417,7 @@ export function SessionInspectorShellView({
 	const resolvedNewTabLabel = newTabLabel ?? "New tab";
 
 	return (
-		<aside className={inspectorShellClass} aria-label={ariaLabel} ref={shellRef}>
+		<aside className={inspectorShellClass} aria-label={ariaLabel} data-tab-dock-body="sidebar" ref={shellRef}>
 			<div
 				className={cn(
 					"session-inspector__topbar flex h-inspector-tabs shrink-0 items-center border-b border-border-strong",
@@ -400,6 +431,7 @@ export function SessionInspectorShellView({
 					<div className="flex h-full min-w-0 flex-1 items-center">
 						<div
 							className="session-inspector__tablist session-inspector__tablist--modular edge-fade edge-fade-x flex h-full min-w-0 items-center overflow-x-auto"
+							data-tab-dock-strip="sidebar"
 							data-tab-scroll-region=""
 							data-tab-strip=""
 							ref={tabStripRef}
@@ -482,7 +514,7 @@ export function SessionInspectorShellView({
 													<button
 														aria-label={closeTabLabel ? closeTabLabel(tab.label) : tab.label}
 														className={cn(
-															"relative grid size-icon-base cursor-pointer place-items-center text-passive before:absolute before:-inset-1.5 before:content-[''] hover:text-foreground focus-visible:text-foreground",
+															"relative isolate grid size-icon-base cursor-pointer place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12",
 															!selected && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100 in-data-dragging:pointer-events-auto in-data-dragging:opacity-100",
 														)}
 														data-testid={`inspector-close-tab-${tab.id}`}
@@ -507,6 +539,7 @@ export function SessionInspectorShellView({
 											as="div"
 											axis="x"
 											className="flex h-full items-stretch self-stretch [-webkit-app-region:no-drag]"
+											data-tab-dock-items=""
 											onReorder={onReorderTabs}
 											values={tabs.map((tab) => tab.id)}
 										>
@@ -514,6 +547,7 @@ export function SessionInspectorShellView({
 												<DraggableInspectorTab
 													key={tab.id}
 													onDragStateChange={setDraggingTab}
+													onLiftStart={onTabDragStart}
 													reducedMotion={prefersReducedMotion}
 													stripDragging={draggingTab}
 													value={tab.id}
@@ -570,7 +604,7 @@ export function SessionInspectorShellView({
 											<button
 												aria-label={closeTabLabel ? closeTabLabel(resolvedNewTabLabel) : resolvedNewTabLabel}
 												className={cn(
-													"relative grid size-icon-base cursor-pointer place-items-center text-passive before:absolute before:-inset-1.5 before:content-[''] hover:text-foreground focus-visible:text-foreground",
+													"relative isolate grid size-icon-base cursor-pointer place-items-center text-foreground before:absolute before:-inset-1.5 before:-z-10 before:rounded-(--radius-control) before:content-[''] focus-visible:before:bg-foreground/12",
 													!launcherOpen && "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100",
 												)}
 												data-testid="inspector-close-tab-new"
@@ -991,6 +1025,7 @@ export function InspectorPullRequestCardView({
 				<ExternalLink
 					className="inline text-sm font-semibold leading-snug tracking-tight text-settings-label underline-offset-2 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 					href={pr.href}
+					telemetryId="inspector.pr_link"
 				>
 					{pr.title}
 				</ExternalLink>
@@ -998,6 +1033,7 @@ export function InspectorPullRequestCardView({
 			{headerless ? null : <div className={cn("flex min-w-0 items-center gap-2", pr.title && "mt-1.5")}>
 				<ExternalLink
 					ariaLabel={openLabel}
+					telemetryId="inspector.pr_link"
 					className="inline-flex min-w-0 items-center gap-1 font-mono text-xs font-medium text-settings-label decoration-muted-foreground underline-offset-2 hover:text-settings-label hover:underline focus-visible:rounded-sm focus-visible:text-settings-label focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
 					href={pr.href}
 				>
@@ -1960,9 +1996,9 @@ function InlineCommentRow({
 						</button>
 						{menuOpen ? (
 							<div className="isolate absolute right-0 top-8 z-[100] flex w-40 flex-col rounded-md border border-border-strong bg-[var(--color-bg-settings-menu)] p-1 text-2xs shadow-[0_16px_40px_rgba(0,0,0,0.65)]">
-								{onSend && !sent ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-60" disabled={sending} onClick={() => { setMenuOpen(false); onSend(); }} type="button">{labels.sendToWorkerAgent}</button> : null}
-								{onResolve ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-60" disabled={resolving} onClick={() => void onResolve()} type="button">{labels.resolveComment}</button> : null}
-								{onViewInFile ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground" onClick={onViewInFile} type="button">{labels.viewInFile}</button> : null}
+								{onSend && !sent ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-60" data-telemetry-id="inspector.comment_send_to_agent" disabled={sending} onClick={() => { setMenuOpen(false); onSend(); }} type="button">{labels.sendToWorkerAgent}</button> : null}
+								{onResolve ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-60" data-telemetry-id="inspector.comment_resolve" disabled={resolving} onClick={() => void onResolve()} type="button">{labels.resolveComment}</button> : null}
+								{onViewInFile ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground" data-telemetry-id="inspector.comment_view_in_file" onClick={onViewInFile} type="button">{labels.viewInFile}</button> : null}
 								{comment.url ? <ExternalLink className="rounded px-2 py-1.5 text-muted-foreground no-underline hover:bg-interactive-hover hover:text-foreground" href={comment.url}>Open on GitHub</ExternalLink> : null}
 								{comment.url ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground" onClick={() => void copy(comment.url)} type="button">Copy comment link</button> : null}
 							</div>
@@ -2182,9 +2218,9 @@ function ReviewSummaryActions({
 			</button>
 			{menuOpen ? (
 				<span className="isolate absolute right-0 top-8 z-[100] flex w-48 flex-col rounded-md border border-border-strong bg-[var(--color-bg-settings-menu)] p-1 text-2xs shadow-[0_16px_40px_rgba(0,0,0,0.65)]">
-					{canSend ? <button className={cn("rounded px-2 py-1.5 text-left hover:bg-interactive-hover disabled:pointer-events-none", sendState === "sent" ? "text-success" : sendState === "error" ? "text-error" : "text-muted-foreground hover:text-foreground")} disabled={sendState === "sending" || sendState === "sent"} onClick={() => void send()} type="button">{sendState === "sent" ? labels.sentToWorkerAgent : sendState === "error" ? labels.sendToWorkerAgentError : labels.sendToWorkerAgent}</button> : null}
-					{onRequestRereview ? <button className={cn("rounded px-2 py-1.5 text-left hover:bg-interactive-hover disabled:pointer-events-none", rereviewState === "requested" ? "text-success" : rereviewState === "error" ? "text-error" : "text-muted-foreground hover:text-foreground")} disabled={rereviewState === "requesting" || rereviewState === "requested"} onClick={() => void requestRereview()} type="button">{rereviewState === "requested" ? labels.rereviewRequested : rereviewState === "error" ? labels.rereviewRequestFailed : labels.requestRereviewPR}</button> : null}
-					{url && onOpenInAOBrowser ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground" onClick={() => onOpenInAOBrowser(url)} type="button">{labels.openInAOBrowser}</button> : null}
+					{canSend ? <button data-telemetry-id="inspector.review_send_to_agent" className={cn("rounded px-2 py-1.5 text-left hover:bg-interactive-hover disabled:pointer-events-none", sendState === "sent" ? "text-success" : sendState === "error" ? "text-error" : "text-muted-foreground hover:text-foreground")} disabled={sendState === "sending" || sendState === "sent"} onClick={() => void send()} type="button">{sendState === "sent" ? labels.sentToWorkerAgent : sendState === "error" ? labels.sendToWorkerAgentError : labels.sendToWorkerAgent}</button> : null}
+					{onRequestRereview ? <button data-telemetry-id="inspector.review_rerequest" className={cn("rounded px-2 py-1.5 text-left hover:bg-interactive-hover disabled:pointer-events-none", rereviewState === "requested" ? "text-success" : rereviewState === "error" ? "text-error" : "text-muted-foreground hover:text-foreground")} disabled={rereviewState === "requesting" || rereviewState === "requested"} onClick={() => void requestRereview()} type="button">{rereviewState === "requested" ? labels.rereviewRequested : rereviewState === "error" ? labels.rereviewRequestFailed : labels.requestRereviewPR}</button> : null}
+					{url && onOpenInAOBrowser ? <button className="rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-interactive-hover hover:text-foreground" data-telemetry-id="inspector.review_open_in_browser" onClick={() => onOpenInAOBrowser(url)} type="button">{labels.openInAOBrowser}</button> : null}
 					{url ? <ExternalLink className="rounded px-2 py-1.5 text-muted-foreground no-underline hover:bg-interactive-hover hover:text-foreground" href={url}>{labels.openInSystemBrowser}</ExternalLink> : null}
 				</span>
 			) : null}

@@ -3,10 +3,10 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -51,11 +51,11 @@ type AppSettings struct {
 func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 	row, err := s.qr.GetAppSettings(ctx)
 	if err != nil {
-		return AppSettings{}, fmt.Errorf("read app settings: %w", err)
+		return AppSettings{}, errors.Errorf("read app settings: %w", err)
 	}
 	defaults := make(map[string]domain.HarnessDefault)
 	if err := json.Unmarshal([]byte(row.HarnessDefaults), &defaults); err != nil {
-		return AppSettings{}, fmt.Errorf("read harness defaults: %w", err)
+		return AppSettings{}, errors.Errorf("read harness defaults: %w", err)
 	}
 	return AppSettings{
 		HarnessDefaults: defaults,
@@ -77,7 +77,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 // SetDefaultSessionMode persists the default interface for new sessions.
 func (s *Store) SetDefaultSessionMode(ctx context.Context, mode domain.SessionMode, now time.Time) error {
 	if !mode.Valid() {
-		return fmt.Errorf("invalid session mode %q", mode)
+		return errors.Errorf("invalid session mode %q", mode)
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -85,7 +85,7 @@ func (s *Store) SetDefaultSessionMode(ctx context.Context, mode domain.SessionMo
 		DefaultSessionMode: mode,
 		UpdatedAt:          now,
 	}); err != nil {
-		return fmt.Errorf("set session mode: %w", err)
+		return errors.Errorf("set session mode: %w", err)
 	}
 	return nil
 }
@@ -98,7 +98,7 @@ func (s *Store) SetVersionRefresh(ctx context.Context, enabled bool, now time.Ti
 		VersionRefresh: enabled,
 		UpdatedAt:      now,
 	}); err != nil {
-		return fmt.Errorf("set version refresh: %w", err)
+		return errors.Errorf("set version refresh: %w", err)
 	}
 	return nil
 }
@@ -111,7 +111,7 @@ func (s *Store) SetComputerUse(ctx context.Context, enabled bool, now time.Time)
 		ComputerUse: enabled,
 		UpdatedAt:   now,
 	}); err != nil {
-		return fmt.Errorf("set computer use: %w", err)
+		return errors.Errorf("set computer use: %w", err)
 	}
 	return nil
 }
@@ -124,7 +124,7 @@ func (s *Store) SetCommitAttribution(ctx context.Context, enabled bool, now time
 		CommitAttribution: enabled,
 		UpdatedAt:         now,
 	}); err != nil {
-		return fmt.Errorf("set commit attribution: %w", err)
+		return errors.Errorf("set commit attribution: %w", err)
 	}
 	return nil
 }
@@ -137,7 +137,7 @@ func (s *Store) SetSkillSharing(ctx context.Context, enabled bool, now time.Time
 		SkillSharing: enabled,
 		UpdatedAt:    now,
 	}); err != nil {
-		return fmt.Errorf("set skill sharing: %w", err)
+		return errors.Errorf("set skill sharing: %w", err)
 	}
 	return nil
 }
@@ -147,7 +147,7 @@ func (s *Store) SetCanvas(ctx context.Context, enabled bool, now time.Time) erro
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetCanvas(ctx, gen.SetCanvasParams{Canvas: enabled, UpdatedAt: now}); err != nil {
-		return fmt.Errorf("set canvas: %w", err)
+		return errors.Errorf("set canvas: %w", err)
 	}
 	return nil
 }
@@ -160,7 +160,7 @@ func (s *Store) SetBotsExperience(ctx context.Context, enabled bool, now time.Ti
 		BotsExperience: enabled,
 		UpdatedAt:      now,
 	}); err != nil {
-		return fmt.Errorf("set bots experience: %w", err)
+		return errors.Errorf("set bots experience: %w", err)
 	}
 	return nil
 }
@@ -173,7 +173,7 @@ func (s *Store) SetSessionRetentionDays(ctx context.Context, days int, now time.
 		SessionRetentionDays: int64(days),
 		UpdatedAt:            now,
 	}); err != nil {
-		return fmt.Errorf("set session retention: %w", err)
+		return errors.Errorf("set session retention: %w", err)
 	}
 	return nil
 }
@@ -186,7 +186,7 @@ func (s *Store) SetAccountHandoff(ctx context.Context, enabled bool, now time.Ti
 		AccountHandoff: enabled,
 		UpdatedAt:      now,
 	}); err != nil {
-		return fmt.Errorf("set account handoff: %w", err)
+		return errors.Errorf("set account handoff: %w", err)
 	}
 	return nil
 }

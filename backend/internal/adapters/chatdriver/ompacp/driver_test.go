@@ -61,6 +61,44 @@ func TestSessionOptionsUseAdvertisedModelOption(t *testing.T) {
 	}
 }
 
+func TestSessionOptionsForwardsEffortAsOMPEffortOption(t *testing.T) {
+	tests := []struct {
+		name     string
+		settings ports.ChatTurnSettings
+		want     []acpdriver.SessionOption
+	}{
+		{name: "empty", settings: ports.ChatTurnSettings{}, want: nil},
+		{
+			name:     "effort only",
+			settings: ports.ChatTurnSettings{Effort: "high"},
+			// OMP ACP advertises "thinking" (category: thought_level), not
+			// "effort" or "thought_level".
+			want: []acpdriver.SessionOption{{ID: "thinking", Value: "high"}},
+		},
+		{
+			name:     "model and effort",
+			settings: ports.ChatTurnSettings{Model: "zai/glm-5.2", Effort: "medium"},
+			want: []acpdriver.SessionOption{
+				{ID: "model", Value: "zai/glm-5.2"},
+				{ID: "thinking", Value: "medium"},
+			},
+		},
+		{
+			name:     "whitespace effort is ignored",
+			settings: ports.ChatTurnSettings{Effort: "  "},
+			want:     nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := sessionOptions(tt.settings)
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("sessionOptions(%#v) = %#v, want %#v", tt.settings, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestValidateTurnSettingsRejectsApprovalModeChange(t *testing.T) {
 	tests := []struct {
 		name      string

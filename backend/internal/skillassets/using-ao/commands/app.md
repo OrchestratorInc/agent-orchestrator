@@ -1,0 +1,40 @@
+# ao app
+
+Point at parts of the Orchestrator desktop app.
+
+## ao app highlight
+
+Draw a pulsing outline, with an optional one-line note, on a named part of the desktop app. It stays until the user clicks it or 10 seconds pass. The active onboarding chat session can use it.
+
+**Syntax:**
+```
+ao app highlight <target> [--note "<text>"] [--json]
+```
+
+**Targets:**
+
+| Target | What it outlines |
+|---|---|
+| `add-project` | The sidebar's add project (+) button |
+| `new-session` | The + next to Sessions in the sidebar (a new chat outside any project) |
+| `new-chat` | The New task button at the top of a project's chat or board |
+| `board` | The Board button at the top of a project's orchestrator chat |
+| `settings-agents` | Agents in the Settings list (only while Settings is open) |
+| `mobile-pair` | The phone button at the bottom left of the sidebar, beside Settings (opens mobile pairing) |
+| `cloud-sign-in` | The Sign in button at the bottom of the sidebar (only while signed out) |
+
+**Flags:**
+
+| Flag | Meaning |
+|---|---|
+| `--note string` | One line shown beside the outline, at most 80 characters |
+| `--json` | Print `{"target": ..., "outcome": ...}` |
+
+**Output:** `shown`, or `not_visible` when that part of the app is not on screen (Settings closed, sidebar collapsed, another page showing). On `not_visible`, tell the user where to go instead, for example "open Settings, then Mobile".
+
+**Examples:**
+
+```bash
+ao app highlight add-project --note "Click here to add a project"
+ao app highlight mobile-pair
+```

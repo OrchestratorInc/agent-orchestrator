@@ -14753,6 +14753,12 @@ components:
           type: string
         reviewerHarness:
           type: string
+        reviewerModel:
+          type: string
+          description: The model the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent.
+        reviewerEffort:
+          type: string
+          description: The reasoning effort the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent.
         autoReviewEnabled:
           type: boolean
         autoInjectCI:
@@ -16629,6 +16635,13 @@ components:
             - $ref: "#/components/schemas/CloudReviewerHarness"
             - type: string
               maxLength: 0
+        reviewerModel:
+          type: string
+          maxLength: 500
+          description: The model the session's reviewer agent runs with. Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one.
+        reviewerEffort:
+          type: string
+          description: The reasoning effort the session's reviewer agent runs with (Claude Code low, medium, high or max; Codex also xhigh). Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one.
         autoReviewEnabled:
           type: boolean
         autoInjectCI:
@@ -17117,6 +17130,18 @@ components:
           type: string
         reviewerHarness:
           type: string
+        reviewerModel:
+          type: string
+          description: The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer.
+        reviewerEffort:
+          type: string
+          description: The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer.
+        inheritedReviewerModel:
+          type: string
+          description: The model reviewerHarness runs with when reviewerModel is empty (the project's reviewer for that agent, or the session agent's own); empty is the agent's default.
+        inheritedReviewerEffort:
+          type: string
+          description: The effort reviewerHarness runs with when reviewerEffort is empty; empty is the model's default.
         availableReviewerHarnesses:
           type: array
           items:

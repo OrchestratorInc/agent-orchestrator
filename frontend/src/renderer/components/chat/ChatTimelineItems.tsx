@@ -38,6 +38,7 @@ import {
 	ToolBoxJson,
 	ToolBoxText,
 	Bot,
+	Box,
 	ArrowRight,
 	ArrowRightLeft,
 	Ban,
@@ -50,9 +51,11 @@ import {
 	CircleHelp,
 	CircleStop,
 	Clock,
+	Cloud,
 	Copy,
 	CornerDownLeft,
 	CornerDownRight,
+	Database,
 	FileDiff,
 	FilePen,
 	FilePlus,
@@ -73,6 +76,7 @@ import {
 	Keyboard,
 	ListChecks,
 	Loader2,
+	SpinningIcon,
 	MessageSquare,
 	Package,
 	Paintbrush,
@@ -85,6 +89,7 @@ import {
 	ShieldQuestion,
 	ShieldX,
 	SquareTerminal,
+	Tag,
 	ToolQuestion,
 	Trash2,
 	Undo2,
@@ -103,6 +108,7 @@ const stepIcon: Record<StepIcon, typeof SquareTerminal> = {
 	commit: GitCommitHorizontal,
 	pr: GitPullRequest,
 	issue: CircleDot,
+	release: Tag,
 	web: Globe,
 	"folder-new": FolderPlus,
 	"file-new": FilePlus,
@@ -116,6 +122,9 @@ const stepIcon: Record<StepIcon, typeof SquareTerminal> = {
 	check: CircleCheck,
 	format: Paintbrush,
 	wait: Clock,
+	container: Box,
+	database: Database,
+	cloud: Cloud,
 	tool: Wrench,
 	run: SquareTerminal,
 };
@@ -138,8 +147,8 @@ const activityIcon: Record<ActivityKind, typeof SquareTerminal> = {
 import { cn } from "../../lib/utils";
 import { caretNotation, stripAnsi } from "../../lib/ansi";
 import { getApiBaseUrl } from "../../lib/api-client";
-import { readArtifactRef, readRenderRef } from "../../lib/render-frame";
-import { aoToolView, mcpToolArguments, mcpToolName, type AOToolView } from "../../lib/mcp-tool";
+import { readArtifactRef, readMediaRef, readRenderRef } from "../../lib/render-frame";
+import { aoToolView, formatMcpToolDisplay, mcpToolArguments, mcpToolName, type AOToolView, type McpIconKind } from "../../lib/mcp-tool";
 import { isWebLink, openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { useComposerTokenRenderer } from "./sentComposerTokens";
 import { ActivityTitle, ChatMarkdown, OriginPreviewMarkdown, SessionLabelLink, UserMarkdown } from "./ChatMarkdown";
@@ -147,17 +156,19 @@ import { HighlightedCode } from "./HighlightedCode";
 import { ProviderMark } from "./ProviderMark";
 import { CopyButton } from "./CopyButton";
 import { CHAT_BOX_CLASS, ChatBoxHeader } from "./ChatBox";
-import { FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
+import { FileDiffCard, FileReadCard, fileCardPath, readFileLines } from "./ChatFileCard";
 import { ChatFileIcon } from "./ChatFileIcon";
 import { CollapsibleHumanBody } from "./CollapsibleHumanBody";
 import { MentionedText, MentionTintContext } from "./MentionChip";
 import { asideBoxClass, markdownPreviewLines, NO_MENTION_TINT, useAsideMarker } from "./AsideMarker";
 import { CHAT_BUBBLE_SHAPE } from "./chatBubble";
 import type { TimelineMention } from "../../lib/cloud-mentions";
+import { WorkingSweep } from "./WorkingSweep";
 import { LatticeLoader } from "./LatticeLoader";
 import { ScriptRunPanel } from "../ScriptRunPanel";
 import { HumanMessageEditor } from "./HumanMessageEditor";
 import { RenderFrame } from "./RenderFrame";
+import { InlineMedia } from "./InlineMedia";
 import { ReportedArtifactRow } from "./ReportedArtifactRow";
 import { ConversationBranchNavigator } from "./ConversationBranchNavigator";
 import { ConversationContentItems } from "./ConversationContentItems";
@@ -170,7 +181,7 @@ import {
 	commandBinaryLabel,
 	isNonzeroCommandExit,
 } from "./activity-command";
-import { activityCommandStep, activityToolStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, type CommandStep, type StepIcon } from "./activity-step";
+import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, type CommandStep, type StepIcon } from "./activity-step";
 import { actionDetailLines, describeConversationActivity, isSpawnFailure } from "./activity-action";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
@@ -1097,24 +1108,35 @@ export function useFreshFailureReport(state: string | undefined, failedAt: strin
 }
 
 function RetryTurnButton({ retry }: { retry: TurnOutcomeRetryControl }) {
+	// Icon-only like copy and roll back beside it; the tooltip names it the same way.
+	const tip = retry.pending ? "Retrying…" : retry.disabled ? "Wait for the current turn to finish" : "Retry this turn";
+	const blocked = Boolean(retry.pending || retry.disabled);
 	return (
-		<Button
-			type="button"
-			variant="quiet"
-			size="sm"
-			onClick={retry.onRetry}
-			disabled={retry.pending || retry.disabled}
-			aria-label="Retry this turn"
-			data-telemetry-id="chat.retry"
-			title={retry.error ?? (retry.disabled ? "Wait for the current turn to finish" : "Send this prompt again as a new turn")}
-			data-testid="retry-turn"
-		>
-			<RotateCw
-				aria-hidden="true"
-				className={cn("size-3", retry.pending && "animate-spin motion-reduce:animate-none")}
-			/>
-			{retry.pending ? "Retrying…" : "Retry"}
-		</Button>
+		<Tooltip>
+			<TooltipTrigger asChild>
+				{/* aria-disabled, not disabled: a disabled button takes no focus or pointer, so
+				    its tooltip (why it can't retry now) could never be reached. */}
+				<Button
+					type="button"
+					variant="quiet"
+					size="icon-sm"
+					onClick={blocked ? undefined : retry.onRetry}
+					aria-disabled={blocked || undefined}
+					aria-label={retry.pending ? "Retrying…" : "Retry this turn"}
+					aria-busy={retry.pending || undefined}
+					// A blocked click sends nothing, so it is not counted as a retry.
+					data-telemetry-id={blocked ? undefined : "chat.retry"}
+					data-testid="retry-turn"
+					className="aria-disabled:cursor-default aria-disabled:opacity-50"
+				>
+					<RotateCw
+						aria-hidden="true"
+						className={cn("size-3.5", retry.pending && "animate-spin motion-reduce:animate-none")}
+					/>
+				</Button>
+			</TooltipTrigger>
+			<TooltipContent side="bottom">{tip}</TooltipContent>
+		</Tooltip>
 	);
 }
 
@@ -1172,9 +1194,11 @@ export function TurnActions({
 								type="button"
 								variant="quiet"
 								size="icon-sm"
-								onClick={onRollback}
-								disabled={rollbackDisabled}
+								// aria-disabled keeps its tooltip reachable while it can't be used.
+								onClick={rollbackDisabled ? undefined : onRollback}
+								aria-disabled={rollbackDisabled || undefined}
 								aria-label="Roll back to here"
+								className="aria-disabled:cursor-default aria-disabled:opacity-50"
 							>
 								<Undo2 aria-hidden="true" className="size-3.5" />
 							</Button>
@@ -1922,24 +1946,76 @@ export const AssistantMessage = memo(function AssistantMessage({
 	);
 });
 
+interface LiveStepParts {
+	verb: string;
+	site?: string;
+	target?: string;
+	targetTitle?: string;
+	extraCount?: number;
+	icon?: StepIcon;
+	fileChips?: StepTargetPart[];
+}
+
+/**
+ * Structured verb + target chips for the live row, matching what the settled
+ * row renders once the step moves up into the timeline.
+ */
+function liveStepParts(activity: ConversationActivity): LiveStepParts {
+	if (activity.activityKind === "reasoning") return { verb: "Thinking" };
+	if (activity.activityKind === "auto_review") return { verb: "Reviewing" };
+	if (activity.activityKind === "mcp_tool") {
+		const ao = aoToolView(activity);
+		if (ao) return { verb: ao.label };
+		const step = activityToolStep(activity);
+		if (!step) {
+			const display = formatMcpToolDisplay(activity);
+			return {
+				verb: display.label || "Using a tool",
+				target: display.target,
+				targetTitle: display.targetTitle,
+				icon: display.iconKind === "edit" ? "write" : display.iconKind,
+			};
+		}
+		return {
+			verb: step[stepTense(activity, step)],
+			site: step.site,
+			target: step.target,
+			targetTitle: step.targetTitle,
+			extraCount: step.extraCount,
+			icon: step.icon,
+		};
+	}
+	const files = fileChangeFiles(activity);
+	if (activity.activityKind === "file_change" && files.length === 1) {
+		const file = files[0]!;
+		const status = file.status ?? "modified";
+		const tense = stepTense(activity);
+		const name = fileBasename(file.path);
+		return {
+			verb: tense === "live" ? liveFileChangeVerb(status) : fileChangeVerb(status),
+			target: name,
+			targetTitle: file.path,
+			icon: fileChangeIcon(status),
+			fileChips: [{ kind: "file", path: file.path, text: name }],
+		};
+	}
+	const { label, site, path, pathTitle, extraCount, icon } = splitSummary(activity);
+	return { verb: label, site, target: path, targetTitle: pathTitle, extraCount, icon };
+}
+
 /**
  * What the live row says the agent is doing right now, in the words its own row
  * uses: "Reading" while the step is in progress, and "Read" for the moment a
  * finished one stays on the row before it moves up.
  */
 export function liveTaskLabel(activity: ConversationActivity): string {
-	if (activity.activityKind === "reasoning") return "Thinking";
-	if (activity.activityKind === "auto_review") return "Reviewing";
-	if (activity.activityKind === "mcp_tool") {
-		const ao = aoToolView(activity);
-		if (ao) return ao.label;
-		const step = activityToolStep(activity);
-		if (!step) return mcpToolName(activity).tool.trim() || "Using a tool";
-		const verb = stepInProgress(activity) ? step.live : step.done;
-		return step.target ? `${verb} ${step.target}` : verb;
-	}
-	const { label, path } = splitSummary(activity);
-	return path ? `${label} ${path}` : label;
+	const parts = liveStepParts(activity);
+	return [
+		parts.verb,
+		parts.site,
+		parts.target,
+		parts.extraCount ? `+${parts.extraCount}` : undefined,
+	].filter(Boolean).join(" ");
 }
 
 /**
@@ -2058,6 +2134,10 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 	}, []);
 	const elapsedMs = Math.max(0, now - started);
 	const label = startupLabel ?? reconnect?.label ?? (compacting ? t("chat.compaction.running") : task);
+	const structuredStep = step && !startupLabel && !reconnect && !compacting ? liveStepParts(step) : undefined;
+	const hasStructuredTarget = Boolean(structuredStep && (structuredStep.site || structuredStep.target || structuredStep.fileChips?.length));
+	// The label is under way and shimmering (not the reconnect chip, not failed, not settled).
+	const sweeping = !failed && !stepSettled && !(reconnect && !startupLabel) && typeof label === "string" && label !== "";
 	// The provider re-saves its retry on every attempt, and the step label changes
 	// with every tool call. Keyed by its text the label would remount, and replay its
 	// entrance, each time; keyed by kind it updates in place and crossfades only when
@@ -2082,33 +2162,62 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 				id={labelId}
 				role={failed ? "alert" : "status"}
 				data-testid="live-working-label"
-				className="flex min-w-0 items-center gap-2 text-sm"
+				className="flex min-w-0 items-center gap-2 text-control"
 			>
 				{/* Keyed by kind (and by step text during startup), so a new kind or
 				    startup stage fades in cleanly while the live mark stays mounted. */}
 				{label && labelKind ? (
-					<span key={labelKind === "startup" ? `startup:${label}` : labelKind} className={cn(labelEntrance && "chat-live-label", "min-w-0 truncate")} data-testid="live-working-task">
+					<span
+						key={labelKind === "startup" ? `startup:${label}` : labelKind}
+						className={cn(
+							labelEntrance && "chat-live-label",
+							hasStructuredTarget ? "flex min-w-0 items-center" : cn("min-w-0 truncate", sweeping && "chat-working-sweep-host"),
+						)}
+						data-testid="live-working-task"
+					>
 						{reconnect && !startupLabel ? (
 							<span className={LIVE_RECONNECT_CHIP}>
 								<span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />
 								<span className="truncate">{label}</span>
 							</span>
-						) : (
-							<span className={cn(failed ? "text-destructive" : stepSettled ? "text-muted-foreground" : "chat-working-shimmer", !failed && stepSettled && expandable && "group-hover/live:text-foreground")}>
-								{label}
+						) : hasStructuredTarget && structuredStep ? (
+							<span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
+								<span className={cn("shrink-0 truncate", sweeping && "chat-working-sweep-host")}>
+									<span className={cn(failed ? "text-destructive" : stepSettled ? "text-muted-foreground" : cn("chat-working-shimmer", sweeping && "chat-working-shimmer--swept"), !failed && stepSettled && expandable && "group-hover/live:text-foreground")}>
+										{structuredStep.verb}
+									</span>
+									{sweeping ? <WorkingSweep text={structuredStep.verb} /> : null}
+								</span>
+								{" "}
+								<StepTarget
+									text={structuredStep.target}
+									title={structuredStep.targetTitle}
+									site={structuredStep.site}
+									extraCount={structuredStep.extraCount}
+									icon={structuredStep.icon}
+									parts={structuredStep.fileChips ?? stepTargetParts(structuredStep.icon, structuredStep.target, structuredStep.targetTitle)}
+									tooltip={false}
+								/>
 							</span>
+						) : (
+							<>
+								<span className={cn(failed ? "text-destructive" : stepSettled ? "text-muted-foreground" : cn("chat-working-shimmer", sweeping && "chat-working-shimmer--swept"), !failed && stepSettled && expandable && "group-hover/live:text-foreground")}>
+									{label}
+								</span>
+								{sweeping ? <WorkingSweep text={label} /> : null}
+							</>
 						)}
 					</span>
 				) : null}
 				{/* "Waiting 6s · 10s": the dot keeps the step's own numbers apart from the timer's.
 				    "Compacting conversation 1m" has no numbers of its own, and the time is its own. */}
 				{label && labelKind && !startupLabel && !compacting ? (
-					<span aria-hidden="true" className="shrink-0 text-muted-foreground/50">
+					<span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground/45">
 						·
 					</span>
 				) : null}
 				{startupLabel ? null : (
-					<span className={cn("shrink-0 tabular-nums text-muted-foreground/75", expandable && "group-hover/live:text-foreground")} data-testid="live-working-timer">
+					<span className={cn("shrink-0 text-xs tabular-nums text-muted-foreground/65", expandable && "group-hover/live:text-foreground")} data-testid="live-working-timer">
 						{formatDuration(elapsedMs)}
 					</span>
 				)}
@@ -2263,6 +2372,7 @@ export const ActivityRow = memo(function ActivityRow({
 	// AO records pages as system rows; a page named by any other row (a cloud
 	// session's, say) is not one this daemon serves.
 	const renderRef = activity.activityKind === "system" ? readRenderRef(activity.detail) : undefined;
+	const mediaRef = activity.activityKind === "system" ? readMediaRef(activity.detail) : undefined;
 	const artifactRef = activity.activityKind === "system" ? readArtifactRef(activity.detail) : undefined;
 
 	let content: ReactNode;
@@ -2278,9 +2388,9 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "workspace.setup") content = <ProjectSetupRow activity={activity} />;
 	else if (activity.detail?.event === "account.switched") content = <AccountSwitchedRow accountId={activity.detail.accountId} />;
 	else if (activity.detail?.event === "account.limit_handoff") content = <AccountHandoffRow accountId={activity.detail.accountId} retry={activity.detail.retry} />;
-	else if (renderRef || artifactRef) content = (
+	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
-			{renderRef ? <RenderFrame render={renderRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
+			{renderRef ? <RenderFrame render={renderRef} /> : mediaRef ? <InlineMedia media={mediaRef} /> : <ReportedArtifactRow artifact={artifactRef!} />}
 		</div>
 	);
 	else content = <GenericActivityRow activity={activity} repeats={repeats} />;
@@ -2371,13 +2481,13 @@ function AOActionRow({ activity }: { activity: ConversationActivity }) {
 					<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 					<span className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground">{label}</span>
 					{descriptor?.state === "failed" ? (
-						<span className="text-xs text-destructive">{t("chat.action.status.failed")}</span>
+						<span className="activity-row-target shrink-0 text-xs text-muted-foreground">{t("chat.action.status.failed")}</span>
 					) : null}
 					{descriptor?.state === "cancelled" ? (
 						<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">{t("chat.action.status.cancelled")}</span>
 					) : null}
 					{descriptor?.state === "running" ? (
-						<Loader2 aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" />
+						<SpinningIcon aria-hidden="true" className="size-3 animate-spin text-muted-foreground/60" icon={Loader2} />
 					) : null}
 					{hasBody ? (
 						<ChevronRight
@@ -2504,17 +2614,13 @@ function GenericActivityRow({
 	const reducedMotion = useReducedMotion();
 	const Icon = activityIcon[activity.activityKind] ?? SquareTerminal;
 	const files = fileChangeFiles(activity);
-	const { label, path, pathTitle, icon: stepIconName, command: commandTitle } = splitSummary(activity);
-	// A command too long for its row, or on several lines, is cut there: the row then
-	// opens onto its `$` line, which shows the whole of it.
-	const commandTitled = Boolean(commandTitle) && !commandIsCut(commandTitle);
+	const { label, site, path, pathTitle, extraCount, icon: stepIconName } = splitSummary(activity);
 	// Folded calls can differ: the row opens when any of them has something to show.
-	const hasBody = [activity, ...repeats].some((each) => genericActivityHasBody(each, commandTitled));
-	// A command that is not a file step reads as itself, with the terminal mark.
-	const StepMark = stepIcon[commandTitle ? "run" : stepIconName ?? "run"];
+	const hasBody = [activity, ...repeats].some((each) => genericActivityHasBody(each));
+	const StepMark = stepIcon[stepIconName ?? "run"];
 	// Commands and file edits share the explore-style summary line: a small mark for
-	// what the step did, muted label, always-visible chevron. Everything else keeps
-	// the denser bordered activity row.
+	// what the step did, muted label, compact chip target, always-visible chevron.
+	// Everything else keeps the denser bordered activity row.
 	const compactSummary =
 		activity.activityKind === "command" || activity.activityKind === "file_change";
 	// A provider retry ("Reconnecting… 4/5") is a note on the turn, not a row in a
@@ -2546,9 +2652,6 @@ function GenericActivityRow({
 			// bordered row's icon sits after 11px of padding (11 + 15 / 2), a compact one at 7px.
 			style={{ "--step-icon-x": compactSummary || notice ? "7px" : "18.5px" } as CSSProperties}
 		>
-			{/* A row titled with its command is its button, then the chevron and the rest
-			    of the line, which toggle it too. */}
-			<div className={commandTitle ? "group/cmdrow flex min-w-0 items-center" : "contents"}>
 			<Pressable
 				onClick={() => toggle(!open)}
 				disabled={!hasBody}
@@ -2562,7 +2665,6 @@ function GenericActivityRow({
 							? "flex min-h-7 w-full min-w-0 select-none items-center gap-2 py-1 text-left text-xs"
 							: "flex min-h-[35px] w-full min-w-0 select-none items-center gap-[9px] px-[11px] py-2 text-left text-xs",
 					"activity-row-toggle",
-					commandTitle && "w-auto min-w-0 flex-initial",
 					hasBody && !compactSummary && "hover:text-foreground",
 					!hasBody && "cursor-default",
 				)}
@@ -2572,18 +2674,14 @@ function GenericActivityRow({
 				) : (
 					<Icon
 						aria-hidden="true"
-						className={cn(
-							"w-[15px] shrink-0 text-center",
-							activity.status === "failed" ? "text-destructive" : "activity-row-icon text-muted-foreground/70",
-						)}
+						className="activity-row-icon w-[15px] shrink-0 text-center text-muted-foreground/70"
 						size={14}
 					/>
 				)}
-				{/* A compact row's label and its state ("exit 1", "failed") share a baseline:
-				    they are different sizes, and centring each sets the smaller one high. */}
-				<span className={compactSummary ? "flex min-w-0 items-baseline gap-2" : "contents"}>
+				{/* A compact row's label and its state ("exit 1", "failed") share alignment cleanly. */}
+				<span className={compactSummary ? "flex min-w-0 items-center gap-2" : "contents"}>
 				{singleEdit ? (
-					<span className="flex min-w-0 items-center gap-1 text-control font-normal">
+					<span className="flex min-w-0 items-center gap-1.5 text-control font-normal">
 						<span className="activity-row-label shrink-0 text-muted-foreground">
 							{stepTense(activity) === "live"
 								? liveFileChangeVerb(singleEdit.status ?? "modified")
@@ -2601,24 +2699,22 @@ function GenericActivityRow({
 							</span>
 						) : null}
 					</span>
-				) : compactSummary && commandTitle ? (
-					<span
-						data-command-title=""
-						title={commandTitle}
-						className="activity-row-label min-w-0 truncate font-mono text-xs text-muted-foreground"
-					>
-						{commandTitle}
-					</span>
-				) : compactSummary && path ? (
-					// Verb and target sit as close together as a file edit's verb and name.
-					// The space is not drawn in the flex row, but it keeps the accessible
-					// name "Read README.md" rather than "ReadREADME.md".
-					<span className="flex min-w-0 items-center gap-1 text-control font-normal">
+				) : compactSummary && (site || path) ? (
+					// Verb and target sit together as one compact step line: muted verb + neutral chip(s).
+					// The space keeps the accessible name "Read README.md" rather than "ReadREADME.md".
+					<span className="flex min-w-0 items-center gap-1.5 text-control font-normal">
 						<strong className="activity-row-label shrink-0 text-control font-normal text-muted-foreground group-hover/activity:text-foreground">
 							<ActivityTitle text={label} />
 						</strong>
 						{" "}
-						<StepTarget text={path} title={pathTitle} parts={stepTargetParts(stepIconName, path, pathTitle)} />
+						<StepTarget
+							text={path}
+							title={pathTitle}
+							site={site}
+							extraCount={extraCount}
+							icon={stepIconName}
+							parts={stepTargetParts(stepIconName, path, pathTitle)}
+						/>
 					</span>
 				) : (
 					// A provider that titles a command with the command line itself (agy and
@@ -2631,11 +2727,9 @@ function GenericActivityRow({
 								? "activity-row-label text-control font-normal text-muted-foreground group-hover/activity:text-foreground"
 								: "font-medium",
 							!compactSummary &&
-								(activity.status === "failed"
-									? "text-destructive"
-									: notice
-										? "font-normal text-muted-foreground"
-										: "text-foreground"),
+								(notice
+									? "font-normal text-muted-foreground"
+									: "text-foreground"),
 						)}
 						title={compactSummary ? undefined : noticeLabel ?? label}
 						onPointerEnter={compactSummary ? (event) => {
@@ -2667,7 +2761,7 @@ function GenericActivityRow({
 					showDisclosure={!compactSummary}
 				/>
 				</span>
-				{compactSummary && hasBody && !commandTitle ? (
+				{compactSummary && hasBody ? (
 					<ChevronRight
 						aria-hidden="true"
 						className={cn(
@@ -2677,28 +2771,6 @@ function GenericActivityRow({
 					/>
 				) : null}
 			</Pressable>
-			{commandTitle ? (
-				<>
-					<Pressable
-						tabIndex={-1}
-						aria-hidden="true"
-						onClick={() => toggle(!open)}
-						disabled={!hasBody}
-						className={cn("flex min-h-7 flex-1 items-center self-stretch pl-2", !hasBody && "cursor-default")}
-					>
-						{hasBody ? (
-							<ChevronRight
-								aria-hidden="true"
-								className={cn(
-									"size-3 shrink-0 text-muted-foreground/40 transition-transform group-hover/cmdrow:text-muted-foreground",
-									open && "rotate-90",
-								)}
-							/>
-						) : null}
-					</Pressable>
-				</>
-			) : null}
-			</div>
 
 			<AnimatePresence initial={false}>
 				{open && hasBody ? (
@@ -2716,13 +2788,13 @@ function GenericActivityRow({
 									    output is its own, so a reveal finds and marks that call. */}
 									{repeats.map((each) => (
 										<div key={each.id} className="min-w-0" data-chat-activity-id={each.id}>
-											<GenericActivityBody activity={each} commandTitled={commandTitled} />
+											<GenericActivityBody activity={each} />
 										</div>
 									))}
-									<GenericActivityBody activity={activity} commandTitled={commandTitled} />
+									<GenericActivityBody activity={activity} />
 								</div>
 							) : (
-								<GenericActivityBody activity={activity} commandTitled={commandTitled} filesThreaded={threadedFiles} />
+								<GenericActivityBody activity={activity} filesThreaded={threadedFiles} />
 							)}
 						</ActivityStepBody>
 					</motion.div>
@@ -2733,31 +2805,35 @@ function GenericActivityRow({
 }
 
 /**
+ * Raw web-search query for a command-kind web search activity whose inline
+ * chips cleaned or shortened the query, so the full query stays reachable on expand.
+ */
+function expandedSearchQuery(activity: ConversationActivity): string | undefined {
+	if (activity.activityKind !== "command" || ranCommand(activity.detail)) return undefined;
+	const step = activityCommandStep(activity);
+	if (step.icon !== "web") return undefined;
+	const fullQuery = activity.detail?.query?.trim() || step.targetTitle;
+	if (!fullQuery) return undefined;
+	return step.site || fullQuery !== step.target || fullQuery.length > 48 ? fullQuery : undefined;
+}
+
+/**
  * Whether a command or file-edit step has anything to open onto. A single edit
  * with no patch has nothing: the header already named the file. Multi-file edits
  * open onto a list, and a lone patch onto the diff itself.
  */
-/** A command its one-line row can't show whole: on several lines, or long. */
-function commandIsCut(command: string | undefined): boolean {
-	return Boolean(command && (command.includes("\n") || command.length > 72));
-}
-
-function genericActivityHasBody(activity: ConversationActivity, commandTitled = false): boolean {
+function genericActivityHasBody(activity: ConversationActivity): boolean {
 	const detail = activity.detail;
 	const files = fileChangeFiles(activity);
 	const isFileChange = activity.activityKind === "file_change";
 	const hasFileBody =
 		files.length > 1 || (files.length === 1 && Boolean(fileChangePatch(files[0])));
-	// A row titled with its command has said it already; it opens only onto more.
-	if (commandTitled) {
-		const command = detail?.command?.trim();
-		const reason = (detail?.reason ?? detail?.text)?.trim();
-		return Boolean(detail?.output || detail?.terminalInput || (reason && reason !== command));
-	}
 	return Boolean(
 		isSpawnFailure(activity) ||
 		detail?.command ||
+		ranCommand(detail) ||
 		summaryCommand(activity) ||
+		expandedSearchQuery(activity) ||
 		(!isFileChange && (detail?.output || detail?.reason || detail?.text || detail?.terminalInput)) || hasFileBody,
 	);
 }
@@ -2767,15 +2843,12 @@ function genericActivityHasBody(activity: ConversationActivity, commandTitled = 
  * command line in the detail. Prose titles never yield one.
  */
 function summaryCommand(activity: ConversationActivity): string | undefined {
-	if (activity.activityKind !== "command" || ranCommand(activity.detail)) return undefined;
-	return activityCommandStep(activity).command;
+	return summaryShellCommand(activity);
 }
 
 /** What a step's row opens onto: the command and its output, a patch, or a file list. */
-function GenericActivityBody({ activity, commandTitled = false, filesThreaded = false }: {
+function GenericActivityBody({ activity, filesThreaded = false }: {
 	activity: ConversationActivity;
-	/** The row above already shows the command, so the body leaves its `$` line out. */
-	commandTitled?: boolean;
 	/** The row hangs an edit's several files on its thread, so the body is just their list. */
 	filesThreaded?: boolean;
 }) {
@@ -2788,22 +2861,40 @@ function GenericActivityBody({ activity, commandTitled = false, filesThreaded = 
 	}
 	if (
 		activity.activityKind === "command" &&
-		(detail?.command || detail?.output || detail?.terminalInput || summaryCommand(activity))
+		(detail?.command || ranCommand(detail) || detail?.output || detail?.terminalInput || summaryCommand(activity))
 	) {
 		const read = commandFileRead(activity);
 		if (read) return <FileReadCard path={read.path} label={read.label} file={read.file} />;
-		return <CommandExploreBody activity={activity} showCommand={!commandTitled} />;
+		return <CommandExploreBody activity={activity} showCommand={true} />;
+	}
+	const searchQuery = expandedSearchQuery(activity);
+	if (searchQuery) {
+		return (
+			<div className="mt-1 flex min-w-0 flex-col gap-1.5">
+				<div className={cn(CHAT_BOX_CLASS, "my-0")}>
+					<ChatBoxHeader label="Query" copyText={searchQuery} copyLabel="Copy query" />
+					<pre data-no-swipe-nav="" className="scrollbar-none m-0 overflow-x-auto whitespace-pre-wrap break-words px-3 pt-1 pb-3 font-mono text-xs leading-normal text-foreground">
+						{searchQuery}
+					</pre>
+				</div>
+			</div>
+		);
 	}
 	// Several edited files: their own list, hung on the row's thread by the caller.
-	if (filesThreaded && isFileChange && files.length > 1) return <FileChangeList files={files} />;
+	if (filesThreaded && isFileChange && files.length > 1) return <FileChangeList files={files} cwd={detail?.cwd} />;
+	// One edited file: open straight onto its card, which names the file. Listing the
+	// same name again under "Edited name" is noise.
+	if (isFileChange && files.length === 1 && fileChangePatch(files[0])) {
+		return <FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />;
+	}
 	return (
 		<div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
-			{/* One file: open straight onto its patch. Listing the same
-			    basename again under "Edited name" is noise. */}
-			{files.length === 1 && fileChangePatch(files[0]) ? (
-				<Patch patch={fileChangePatch(files[0])!} truncated={files[0].patchTruncated} />
+			{/* Files this step names that are not threaded from its row: a folded run of
+			    edits, or a step that carries files beside its own details. */}
+			{!isFileChange && files.length === 1 && fileChangePatch(files[0]) ? (
+				<FileChangePatchCard file={files[0]!} hints={{ cwd: detail?.cwd, summary: activity.summary }} />
 			) : null}
-			{files.length > 1 ? <FileChangeList files={files} /> : null}
+			{files.length > 1 ? <FileChangeList files={files} cwd={detail?.cwd} /> : null}
 			{!isFileChange && detail?.command ? (
 				// Said explicitly rather than implied by the label: "Ran command"
 				// alone never tells the reader what ran, and the collapsed row
@@ -3213,10 +3304,17 @@ function commandOutputText(raw: unknown): string {
  * A step still in progress says it in the present tense ("Reading"). Anything
  * without a natural split keeps its whole label.
  */
-function splitSummary(activity: ConversationActivity): { label: string; path?: string; pathTitle?: string; icon?: StepIcon; command?: string } {
+function splitSummary(activity: ConversationActivity): { label: string; site?: string; path?: string; pathTitle?: string; extraCount?: number; icon?: StepIcon } {
 	if (activity.activityKind === "command") {
 		const step = activityCommandStep(activity);
-		return { label: step[stepTense(activity, step)], path: step.target, pathTitle: step.targetTitle ?? step.target, icon: step.icon, command: step.command };
+		return {
+			label: step[stepTense(activity, step)],
+			site: step.site,
+			path: step.target,
+			pathTitle: step.targetTitle ?? step.target,
+			extraCount: step.extraCount,
+			icon: step.icon,
+		};
 	}
 	const tense = stepTense(activity);
 	const files = fileChangeFiles(activity);
@@ -3257,9 +3355,10 @@ function ActivityState({
 
 	if (status === "running") {
 		return (
-			<Loader2
+			<SpinningIcon
 				aria-label="running"
 				className="size-3 shrink-0 animate-spin self-center text-muted-foreground/60"
+				icon={Loader2}
 			/>
 		);
 	}
@@ -3276,14 +3375,15 @@ function ActivityState({
 	// A spawn that failed reads in words, as its run line counts it, not as a process exit.
 	if (isSpawnFailure(activity)) return <span className="activity-row-target shrink-0 text-xs text-muted-foreground">failed</span>;
 	if (status === "failed") {
+		const nonzeroExit = isNonzeroCommandExit(activity);
 		return (
 			<span
 				className={cn(
-					"shrink-0 font-mono text-xs tabular-nums",
-					isNonzeroCommandExit(activity) ? "activity-row-target text-muted-foreground/70" : "text-destructive",
+					"activity-row-target shrink-0 text-xs",
+					nonzeroExit ? "font-mono tabular-nums text-muted-foreground/70" : "text-muted-foreground",
 				)}
 			>
-				{detail?.exitCode !== undefined ? `exit ${detail.exitCode}` : "failed"}
+				{nonzeroExit ? `exit ${detail?.exitCode}` : "failed"}
 			</span>
 		);
 	}
@@ -3325,7 +3425,7 @@ function ActivityState({
  * expanded edit reads the same as the turn-level changed-files list. Hovering the
  * basename shows the full location; a file that carries a patch can still open it.
  */
-export function FileChangeList({ files }: { files: FileChangeFile[] }) {
+export function FileChangeList({ files, cwd }: { files: FileChangeFile[]; cwd?: string }) {
 	if (!files.length) return null;
 	// Two files with one name (`src/a/index.ts`, `src/b/index.ts`) show their folder too.
 	const names = new Map<string, number>();
@@ -3336,6 +3436,7 @@ export function FileChangeList({ files }: { files: FileChangeFile[] }) {
 				<FileChangeRow
 					key={`${file.oldPath ?? ""}→${file.path}`}
 					file={file}
+					cwd={cwd}
 					name={(names.get(fileBasename(file.path)) ?? 0) > 1 ? parentAndName(file.path) : undefined}
 				/>
 			))}
@@ -3349,7 +3450,12 @@ function parentAndName(path: string): string {
 	return parts.slice(-2).join("/");
 }
 
-function FileChangeRow({ file, name }: { file: FileChangeFile; /** Shown in place of the base name, when two files share it. */ name?: string }) {
+function FileChangeRow({ file, cwd, name }: {
+	file: FileChangeFile;
+	cwd?: string;
+	/** Shown in place of the base name, when two files share it. */
+	name?: string;
+}) {
 	const [open, setOpen] = useState(false);
 	const status = diffStatusMark[file.status ?? "modified"] ?? diffStatusMark.modified;
 	const hasPatch = Boolean(file.patch);
@@ -3401,7 +3507,7 @@ function FileChangeRow({ file, name }: { file: FileChangeFile; /** Shown in plac
 			{/* The diff starts where the row's text does, under "Edited". */}
 			{open ? (
 				<ActivityStepBody className="activity-file-inset">
-					<Patch patch={file.patch!} truncated={file.patchTruncated} />
+					<FileChangePatchCard file={file} hints={{ cwd }} />
 				</ActivityStepBody>
 			) : null}
 		</li>
@@ -3409,22 +3515,18 @@ function FileChangeRow({ file, name }: { file: FileChangeFile; /** Shown in plac
 }
 
 /**
- * One file's unified diff.
- *
- * Highlighted by the same engine the prose fences use — `diff` is one of the shipped
- * grammars — rather than by a second highlighter that would double the payload and
- * eventually disagree with the first.
- *
- * An added file's "patch" is its whole contents with no hunk header, which the diff
- * grammar renders as plain text. That is the right outcome: there is no diff to
- * colour, only a new file to read.
+ * One file's patch, as the diff card reads it (`chatDiff`): built from the editor's
+ * old and new text when it sent them, else the provider's own patch. An added file
+ * from a tool that sends the file whole (Codex) is its plain contents, which the card
+ * shows whole.
  */
 function fileChangePatch(file: FileChangeFile | undefined): string | undefined {
 	if (!file) return undefined;
-	if (file.patch) return file.patch;
-	if (file.oldText === undefined && file.newText === undefined) return undefined;
-	const oldLines = file.oldText?.split("\n") ?? [];
-	const newLines = file.newText?.split("\n") ?? [];
+	// The texts say exactly where each one ends; a patch made from them cannot (ACP
+	// stores both while the change is under the cap).
+	if (file.oldText === undefined && file.newText === undefined) return file.patch || undefined;
+	const oldLines = textLines(file.oldText);
+	const newLines = textLines(file.newText);
 	const header = `--- ${file.path}\n+++ ${file.path}`;
 	return [
 		header,
@@ -3433,19 +3535,44 @@ function fileChangePatch(file: FileChangeFile | undefined): string | undefined {
 	].join("\n");
 }
 
-function Patch({ patch, truncated }: { patch: string; truncated?: boolean }) {
+/**
+ * A text's lines. Its own terminating newline ends its last line rather than starting
+ * an empty one, so a reader never sees it as a blank line added or removed; a real
+ * blank line stays.
+ */
+function textLines(text: string | undefined): string[] {
+	if (!text) return [];
+	const lines = text.replace(/\r\n?/g, "\n").split("\n");
+	if (lines.at(-1) === "") lines.pop();
+	return lines;
+}
+
+/**
+ * Built once per file: a live turn re-renders about once a second, and an editor's
+ * old and new text would otherwise be diffed again on each. A new revision of an
+ * activity brings new file objects, so a cached patch never goes stale.
+ */
+const filePatches = new WeakMap<FileChangeFile, string | undefined>();
+function cachedFileChangePatch(file: FileChangeFile): string | undefined {
+	if (!filePatches.has(file)) filePatches.set(file, fileChangePatch(file));
+	return filePatches.get(file);
+}
+
+function FileChangePatchCard({ file, hints }: { file: FileChangeFile; hints: { cwd?: string; summary?: string } }) {
+	const patch = cachedFileChangePatch(file);
+	if (!patch) return null;
 	return (
-		// `chat-code` is what the token colours are scoped to, so a patch without it
-		// tokenizes correctly and renders in one flat colour.
-			<div className="mb-1 mt-0.5 overflow-hidden bg-background">
-			<ToolDiffCode text={patch} />
-			{truncated ? (
-				<p className="border-t border-border px-2.5 py-1.5 text-xs leading-relaxed text-warning">
-					This patch is longer than Orchestrator stores, so it stops early. The whole change is in the
-					worktree and in the turn&rsquo;s diff.
-				</p>
-			) : null}
-		</div>
+		<FileDiffCard
+			path={file.path}
+			oldPath={file.oldPath}
+			label={fileCardPath(file.path, hints)}
+			patch={patch}
+			status={file.status}
+			additions={file.additions}
+			deletions={file.deletions}
+			truncated={file.patchTruncated}
+			wholeFile={file.wholeFile}
+		/>
 	);
 }
 
@@ -3481,9 +3608,10 @@ function ReasoningBlock({ activity }: { activity: ConversationActivity }) {
 						{streaming ? "Thinking" : "Thought"}
 					</span>
 					{streaming ? (
-						<Loader2
+						<SpinningIcon
 							aria-label="still thinking"
 							className="size-3 animate-spin text-muted-foreground/50"
+							icon={Loader2}
 						/>
 					) : null}
 				</div>
@@ -3557,6 +3685,21 @@ function toolKindMark(kind: string | undefined): typeof SquareTerminal {
 	}
 }
 
+function mcpIconMark(kind: McpIconKind): typeof SquareTerminal {
+	switch (kind) {
+		case "pr": return GitPullRequest;
+		case "issue": return CircleDot;
+		case "database": return Database;
+		case "search": return Search;
+		case "delete": return Trash2;
+		case "edit": return FilePen;
+		case "web": return Globe;
+		case "read": return FileText;
+		case "git": return GitBranch;
+		default: return Wrench;
+	}
+}
+
 function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	// A choice made on the live row carries over when the call moves up from there.
 	const stepChoices = useContext(LiveStepChoices);
@@ -3574,20 +3717,28 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 	const reducedMotion = useReducedMotion();
 	const detail = activity.detail;
 	// An agent's built-in tool (a read, a web search) is named like a command step;
-	// a call to an MCP server keeps its tool and server name.
+	// a call to an external MCP server humanizes its tool/server names and surfaces a primary target chip.
 	const step = activityToolStep(activity);
-	// Every tool row has a mark, so none reads as plain text: a built-in step its own,
-	// a question the question mark, and any other call what its kind says it does.
-	const StepMark = isQuestionTool(activity) ? ToolQuestion : step ? stepIcon[step.icon] : toolKindMark(detail?.toolKind);
 	const name = mcpToolName(activity);
-	const tool = step ? step[stepTense(activity, step)] : name.tool;
-	const sourceLabel = step
-		? undefined
-		: name.server
-			? `· ${name.server}`
-			: detail?.progress
-				? lastLine(detail.progress)
-				: undefined;
+	const mcpDisplay = step ? undefined : formatMcpToolDisplay(activity);
+	// Every tool row has a mark, so none reads as plain text: a built-in step its own,
+	// a question the question mark, an ACP tool its kind, and an MCP tool its semantic mark.
+	const StepMark = isQuestionTool(activity)
+		? ToolQuestion
+		: step
+			? stepIcon[step.icon]
+			: detail?.toolKind && detail.toolKind !== "other"
+				? toolKindMark(detail.toolKind)
+				: mcpIconMark(mcpDisplay?.iconKind ?? "tool");
+	const tool = step ? step[stepTense(activity, step)] : (mcpDisplay?.label ?? name.tool);
+	const toolTooltip = step ? tool : (name.tool !== tool ? `${tool} (${name.tool})` : tool);
+	const serverLabel = mcpDisplay?.serverLabel;
+	const mcpTarget = mcpDisplay?.target;
+	const mcpTargetTitle = mcpDisplay?.targetTitle;
+	const mcpTargetIcon: StepIcon | undefined = mcpDisplay
+		? (mcpDisplay.iconKind === "edit" ? "write" : mcpDisplay.iconKind)
+		: undefined;
+	const progressLine = !step && !serverLabel && detail?.progress ? lastLine(detail.progress) : undefined;
 	const failed = activity.status === "failed" || detail?.success === false || Boolean(detail?.error);
 	const hasBody = mcpToolHasBody(activity);
 	const stepLine = useStepLine();
@@ -3609,45 +3760,74 @@ function GenericMcpToolRow({ activity }: { activity: ConversationActivity }) {
 				)}
 			>
 				{StepMark ? <StepMark aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" /> : null}
-				{/* Label and status share a baseline, as in a step row. */}
-				<span className="flex min-w-0 flex-1 items-baseline gap-2">
-				{step?.target ? (
-					// Laid out like a command step: verb, then what it acted on.
-					<span className="flex min-w-0 items-center gap-1 text-control font-normal">
+				<span className="flex min-w-0 items-center gap-2">
+				{step?.site || step?.target ? (
+					// Laid out like a command step: verb, then compact chip(s).
+					<span className="flex min-w-0 items-center gap-1.5 text-control font-normal">
+						<strong className="activity-row-label shrink-0 text-control font-normal text-muted-foreground group-hover/activity:text-foreground">
+							{tool}
+						</strong>
+						{" "}
+						<StepTarget
+							text={step.target}
+							title={step.targetTitle}
+							site={step.site}
+							extraCount={step.extraCount}
+							icon={step.icon}
+							parts={stepTargetParts(step.icon, step.target, step.targetTitle)}
+						/>
+					</span>
+				) : mcpTarget ? (
+					<span className="flex min-w-0 items-center gap-1.5 text-control font-normal">
 						<strong
-							className={cn(
-								"activity-row-label shrink-0 text-control font-normal",
-								failed ? "text-destructive" : "text-muted-foreground group-hover/activity:text-foreground",
-							)}
+							className="activity-row-label shrink-0 text-control font-normal text-muted-foreground group-hover/activity:text-foreground"
+							title={toolTooltip}
 						>
 							{tool}
 						</strong>
 						{" "}
-						<StepTarget text={step.target} title={step.targetTitle} parts={stepTargetParts(step.icon, step.target, step.targetTitle)} />
+						<StepTarget
+							text={mcpTarget}
+							title={mcpTargetTitle}
+							icon={mcpTargetIcon}
+							parts={stepTargetParts(mcpTargetIcon, mcpTarget, mcpTargetTitle)}
+						/>
 					</span>
 				) : (
 					<strong
-						className={cn(
-							"activity-row-label min-w-0 truncate text-control font-normal",
-							failed ? "text-destructive" : "text-muted-foreground",
-						)}
-						title={tool}
+						className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground"
+						title={toolTooltip}
 					>
 						<span>{tool}</span>
 					</strong>
 				)}
-				{sourceLabel ? (
-					<span className="activity-row-target min-w-0 flex-1 truncate text-control text-muted-foreground">
-						{sourceLabel}
-					</span>
+				{serverLabel ? (
+					<>
+						{" "}
+						<span
+							data-step-chip="server"
+							className={cn(STEP_TARGET_CHIP_CLASS, "max-w-[10rem]")}
+							title={name.server && name.server !== serverLabel ? name.server : undefined}
+						>
+							<span className="min-w-0 truncate">{serverLabel}</span>
+						</span>
+					</>
+				) : progressLine ? (
+					<>
+						{" "}
+						<span data-step-chip="progress" className={cn(STEP_TARGET_CHIP_CLASS, "max-w-[18rem]")}>
+							<span className="min-w-0 truncate">{progressLine}</span>
+						</span>
+					</>
 				) : null}
 				{activity.status === "running" ? (
-					<Loader2
+					<SpinningIcon
 						aria-label="running"
 						className="size-3 shrink-0 animate-spin self-center text-muted-foreground/60"
+						icon={Loader2}
 					/>
 				) : failed ? (
-					<span className="shrink-0 text-xs text-destructive">failed</span>
+					<span className="activity-row-target shrink-0 text-xs text-muted-foreground">failed</span>
 				) : activity.status === "recovered" ? (
 					<span className="activity-row-target shrink-0 text-xs text-muted-foreground/70">outcome unknown</span>
 				) : activity.status === "cancelled" ? (
@@ -3710,7 +3890,7 @@ function McpToolBody({ activity }: { activity: ConversationActivity }) {
 	return (
 		<div className="flex flex-col gap-2 pb-2.5">
 			{detail?.error ? (
-				<p className="border border-destructive/30 bg-background px-2.5 py-1.5 text-xs leading-relaxed text-destructive">
+				<p className="whitespace-pre-wrap break-words rounded-[var(--radius-panel)] border border-border bg-background px-3 py-2 text-xs leading-relaxed text-muted-foreground">
 					{detail.error}
 				</p>
 			) : null}
@@ -3744,6 +3924,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 	const reducedMotion = useReducedMotion();
 	const failed = view.state === "failed";
 	const hasBody = Boolean((failed && view.error) || view.lines?.length || view.text);
+	const hasMutedLines = Boolean(view.lines?.some((entry) => entry.tone !== "error"));
 	const stepLine = useStepLine();
 
 	return (
@@ -3757,10 +3938,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 			>
 				<Bot aria-hidden="true" className="activity-row-icon size-3.5 shrink-0 text-muted-foreground/70" />
 				<strong
-					className={cn(
-						"activity-row-label min-w-0 truncate text-control font-normal",
-						failed ? "text-destructive" : "text-muted-foreground",
-					)}
+					className="activity-row-label min-w-0 truncate text-control font-normal text-muted-foreground"
 					title={view.label}
 				>
 					<span>{view.label}</span>
@@ -3769,7 +3947,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 					<span className="min-w-0 flex-1 truncate text-xs text-warning">{view.note}</span>
 				) : null}
 				{view.state === "running" ? (
-					<Loader2 aria-label="running" className="size-3 shrink-0 animate-spin text-muted-foreground/60" />
+					<SpinningIcon aria-label="running" className="size-3 shrink-0 animate-spin text-muted-foreground/60" icon={Loader2} />
 				) : hasBody ? (
 					<ChevronRight
 						aria-hidden="true"
@@ -3790,7 +3968,7 @@ function AOToolRow({ view }: { view: AOToolView }) {
 						<ActivityStepBody text>
 						<div className="flex flex-col gap-1 pb-1">
 							{failed && view.error ? (
-								<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-destructive">
+								<p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
 									{view.error}
 								</p>
 							) : null}
@@ -3799,10 +3977,13 @@ function AOToolRow({ view }: { view: AOToolView }) {
 									key={`${index}:${line.text}`}
 									className={cn(
 										"whitespace-pre-wrap break-words text-xs leading-relaxed",
-										line.tone === "error" ? "text-destructive" : "text-muted-foreground",
+										line.tone === "error" ? "font-medium text-foreground" : "text-muted-foreground",
 									)}
 								>
 									{line.text}
+									{line.tone === "error" && hasMutedLines ? (
+										<span className="font-normal text-muted-foreground"> · failed</span>
+									) : null}
 								</p>
 							))}
 							{view.text ? (
@@ -4030,11 +4211,28 @@ function AutoReviewRow({ activity }: { activity: ConversationActivity }) {
 				<strong className="shrink-0 text-xs font-medium text-foreground" title={onYourBehalf}>
 					{denied ? "Auto-declined" : "Auto-approved"}
 				</strong>
-				{activity.summary ? (
-					<span className="activity-row-target min-w-0 truncate font-mono text-caption text-muted-foreground" title={activity.summary}>
-						{shortenPaths(activity.summary)}
-					</span>
-				) : null}
+				{activity.summary ? (() => {
+					const cmd = ranCommand(detail);
+					const longOrChained = Boolean(cmd && (cmd.length > 48 || /(?:&&|\|\||\||\n)/.test(cmd)));
+					const summarized = longOrChained && cmd ? describeCommandStep(cmd) : undefined;
+					const shown = summarized
+						? [
+							summarized.done,
+							summarized.site,
+							summarized.target,
+							summarized.extraCount ? `+${summarized.extraCount}` : undefined,
+						].filter(Boolean).join(" ")
+						: shortenPaths(activity.summary);
+					return (
+						<span
+							data-step-chip="target"
+							className={cn(STEP_TARGET_CHIP_CLASS, "max-w-[18rem]", !summarized && "font-mono")}
+							title={activity.summary}
+						>
+							<span className="min-w-0 truncate">{shown}</span>
+						</span>
+					);
+				})() : null}
 				{risk ? (
 					<span
 						className={cn(
@@ -5100,9 +5298,10 @@ export function TurnChangedFiles({
 					{diff.files.length === 1 ? "1 File Changed" : `${diff.files.length} Files Changed`}
 				</span>
 				{live ? (
-					<Loader2
+					<SpinningIcon
 						aria-label="still changing"
 						className="size-3 shrink-0 animate-spin text-muted-foreground/60"
+						icon={Loader2}
 					/>
 				) : null}
 				<span className="flex-1" />
@@ -5330,7 +5529,13 @@ function FileLocationLabel({
  * click; its tooltip holds the whole path.
  */
 const STEP_FILE_CHIP_CLASS =
-	"activity-row-target inline-flex min-w-0 items-center gap-[5px] rounded bg-surface py-[2px] pr-[5px] pl-1 text-xs text-foreground/65 outline-none";
+	"activity-row-target inline-flex min-w-0 max-w-[16rem] items-center gap-[5px] rounded bg-surface py-[2px] pr-[5px] pl-1 text-xs text-foreground/65 outline-none";
+
+const STEP_TARGET_CHIP_CLASS =
+	"activity-row-target inline-flex min-w-0 items-center gap-[5px] rounded bg-surface px-1.5 py-[2px] text-xs text-foreground/70 outline-none";
+
+/** Icons whose target is a short code/CLI/git token that reads best in monospace. */
+const MONO_TARGET_ICONS = new Set<StepIcon>(["search", "find", "git", "commit", "pr", "issue", "release", "run"]);
 
 type StepChip = { kind: "file" | "dir"; path: string; text: string };
 /** A step target drawn as chips, with the plain text (", ", " → ") between them. */
@@ -5350,31 +5555,106 @@ function StepChipView({ chip, ...props }: ComponentPropsWithRef<"span"> & { chip
 	);
 }
 
-function StepTarget({ text, title, parts }: {
-	text: string;
+function StepSiteChipView({ site, ...props }: ComponentPropsWithRef<"span"> & { site: string }) {
+	return (
+		<span {...props} data-step-chip="site" className={cn(STEP_TARGET_CHIP_CLASS, "max-w-[14rem]")} title="">
+			<Globe aria-hidden="true" className="size-3 shrink-0 text-muted-foreground/70" />
+			<span className="min-w-0 truncate">{site}</span>
+		</span>
+	);
+}
+
+function isWebHostTarget(icon: StepIcon | undefined, text: string | undefined, title: string | undefined): boolean {
+	if (icon !== "web" || !text || text === "URL") return false;
+	return Boolean(title && /^https?:\/\//i.test(title));
+}
+
+function StepTarget({ text, title, site, extraCount, icon, parts, tooltip = true }: {
+	text?: string;
 	title?: string;
+	/** Optional domain chip shown before the query/target (e.g. `site:docs.github.com`). */
+	site?: string;
+	/** Remaining items when a multi-file target or long alternation is trimmed. */
+	extraCount?: number;
+	icon?: StepIcon;
 	/** Set when the target names files or folders. */
 	parts?: StepTargetPart[];
+	/** Disable tooltip wrapper when the row itself handles pointer events (e.g. live row overlay). */
+	tooltip?: boolean;
 }) {
-	const label = !parts
-		? <span className="activity-row-target min-w-0 truncate text-control text-foreground/65 outline-none" title="">{text}</span>
-		: parts.length === 1 && typeof parts[0] !== "string"
-			? <StepChipView chip={parts[0]!} />
-			: (
-				<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-control text-foreground/65">
-					{parts.map((part, index) => typeof part === "string"
-						? <span key={index} className="shrink-0">{part.trim()}</span>
-						: <StepChipView key={index} chip={part} />)}
-				</span>
-			);
-	// Only a shortened or cut target gets a tooltip, as text or as chips: the row's text is
-	// there to scan, and one that is shown whole needs nothing repeating it.
-	if ((!title || title === text) && text.length <= 48) return label;
+	const hasSite = Boolean(site);
+	const mono = Boolean(icon && MONO_TARGET_ICONS.has(icon));
+	const webHost = !hasSite && isWebHostTarget(icon, text, title);
+
+	let content: ReactNode;
+	if (parts) {
+		content = parts.length === 1 && typeof parts[0] !== "string" && !extraCount ? (
+			<StepChipView chip={parts[0]!} />
+		) : (
+			<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-control text-foreground/65">
+				{parts.map((part, index) => typeof part === "string"
+					? <span key={index} className="shrink-0 text-muted-foreground/60">{part.trim()}</span>
+					: <StepChipView key={index} chip={part} />)}
+				{extraCount ? (
+					<span className="shrink-0 text-xs tabular-nums text-muted-foreground/60">+{extraCount}</span>
+				) : null}
+			</span>
+		);
+	} else if (webHost && text) {
+		content = <StepSiteChipView site={text} />;
+	} else if (hasSite && site) {
+		content = (
+			<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden">
+				<StepSiteChipView site={site} />
+				{text ? (
+					<>
+						{" "}
+						<span
+							data-step-chip="query"
+							className={cn(STEP_TARGET_CHIP_CLASS, "max-w-[15rem]")}
+							title=""
+						>
+							<span className="min-w-0 truncate">{text}</span>
+						</span>
+					</>
+				) : null}
+			</span>
+		);
+	} else if (text) {
+		const chip = (
+			<span
+				data-step-chip={icon === "web" ? "query" : "target"}
+				className={cn(STEP_TARGET_CHIP_CLASS, mono ? "max-w-[18rem] font-mono" : "max-w-[20rem]")}
+				title=""
+			>
+				<span className="min-w-0 truncate">{text}</span>
+			</span>
+		);
+		content = extraCount ? (
+			<span className="inline-flex min-w-0 items-center gap-1 overflow-hidden">
+				{chip}
+				<span className="shrink-0 text-xs tabular-nums text-muted-foreground/60">+{extraCount}</span>
+			</span>
+		) : chip;
+	} else {
+		return null;
+	}
+
+	const tooltipText = title ?? text ?? site;
+	const needsTooltip = tooltip && Boolean(
+		tooltipText && (
+			(title && title !== text) ||
+			hasSite ||
+			Boolean(extraCount) ||
+			(text?.length ?? 0) > 28
+		),
+	);
+	if (!needsTooltip) return content;
 	return (
 		<Tooltip>
-			<TooltipTrigger asChild>{label}</TooltipTrigger>
+			<TooltipTrigger asChild>{content}</TooltipTrigger>
 			<TooltipContent side="top" className="max-w-[min(28rem,90vw)] font-mono text-caption font-normal">
-				{shortenPaths(title ?? text)}
+				{shortenPaths(tooltipText!)}
 			</TooltipContent>
 		</Tooltip>
 	);
@@ -5394,7 +5674,7 @@ function stepTargetParts(icon: StepIcon | undefined, target: string | undefined,
 	const pieces = (text: string, full: string | undefined, separator: string) => {
 		const shown = text.split(separator);
 		const paths = full?.split(separator);
-		return shown.map((piece, index) => ({ text: piece, path: paths?.length === shown.length ? paths[index]! : piece }));
+		return shown.map((piece, index) => ({ text: piece, path: paths && paths.length >= shown.length ? paths[index]! : piece }));
 	};
 	// A step's target is a real path, so a bare name is never taken for code. A name
 	// that says neither file nor folder (`rm Makefile`, `ls src/*.ts`) stays text.
