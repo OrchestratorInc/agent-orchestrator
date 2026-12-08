@@ -1008,7 +1008,7 @@ func Run(buildVersion string) (retErr error) {
 	}})
 	reportCoordinator = reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{
 		Store:    store,
-		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store},
+		Delivery: reportSemanticDelivery{chat: chatSvc, sessions: reportSessions, store: store, wake: newOrchestratorWaker(sessMgr)},
 	})
 	chatSvc.SetReportCoordinator(reportCoordinator)
 	// The user's messages to a bot reach it on current repo copies and a
@@ -2091,6 +2091,8 @@ type reportSemanticDelivery struct {
 	store    interface {
 		GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error)
 	}
+	// wake starts an orchestrator's chat that has no running agent.
+	wake *orchestratorWaker
 }
 
 func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID, message, idempotencyKey string) error {
@@ -2098,6 +2100,10 @@ func (d reportSemanticDelivery) Submit(ctx context.Context, id domain.SessionID,
 		return reportsvc.ErrReportDeliveryModeUnsupported
 	}
 	err := d.sessions.SendSemantic(ctx, id, message, idempotencyKey)
+	if errors.Is(err, chatsvc.ErrNoController) && d.wake != nil {
+		d.wake.start(id)
+		return errors.Errorf("%w: %w", reportsvc.ErrOrchestratorAsleep, err)
+	}
 	if errors.Is(err, sessionmanager.ErrComposerBusy) {
 		return errors.Errorf("%w: %w", reportsvc.ErrOrchestratorBusy, err)
 	}

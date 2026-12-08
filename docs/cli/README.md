@@ -760,6 +760,8 @@ immediately without interrupting current orchestrator work. `--stuck` requests
 an interrupt at most once per worker every three minutes and coalesces equal
 repeats. Reports route to the active project orchestrator at each attempt and
 remain pending when none is active, without holding up other projects' reports.
+An orchestrator whose chat has no running agent is woken to take them, and its
+reports stay pending, however old, until it is.
 AO never spawns an orchestrator to deliver a report.
 
 A `--needs-input` note must ask a question (contain a `?`); one that does not
