@@ -41,6 +41,10 @@ describe("session menu Move to Orchestrator Cloud", () => {
 		expect(entryIds(worker)).toContain("session-move-to-cloud");
 	});
 
+	it("is offered for a live worker on a remote host", () => {
+		expect(entryIds({ ...worker, hostId: "host-2" } as WorkspaceSession)).toContain("session-move-to-cloud");
+	});
+
 	// A bot's sessions run in the bot's folders here and cannot move to AO Cloud.
 	it.each([
 		["a worker a bot started", { botId: "bot-1" }],

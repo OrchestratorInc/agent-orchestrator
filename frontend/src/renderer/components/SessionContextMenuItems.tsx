@@ -72,8 +72,9 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	const forkable = Boolean(session && !session.cloud);
 	const forkOptions = useSessionForkOptions(session, forkable);
 	const openMoveSession = useUiStore((state) => state.openMoveSession);
-	// Sessions move between this computer and Orchestrator Cloud, so only they read this daemon's settings.
-	const { cloudEnabled } = useCloudGate(Boolean(session && !session.hostId));
+	// Whether Cloud is on is this computer's setting, for its own sessions and a
+	// remote host's alike: this computer is the one signed in to Orchestrator Cloud.
+	const { cloudEnabled } = useCloudGate(Boolean(session));
 	// Only the person who started a Cloud session may move it, and only once
 	// its organization's Cloud can push a session's branch.
 	const canMoveHere = useCanMoveSessionHere(session);
@@ -87,7 +88,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	// plane for a Cloud session. A session shared from another organization is
 	// the sharer's to name and lists outside this sidebar's pins.
 	const canRenameAndPin = !session.cloud?.shared;
-	// A live worker on this computer can move to Orchestrator Cloud when Cloud is on.
+	// A live worker, on this computer or a remote host, can move to Orchestrator Cloud when Cloud is on.
 	// A bot's sessions run in the bot's folders on this computer and cannot move to Orchestrator Cloud.
 	const canMove = cloudEnabled && !session.cloud && !isOrchestratorSession(session) && !isBotSession(session) && sessionIsActive(session);
 	const resume = () => {
