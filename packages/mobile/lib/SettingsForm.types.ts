@@ -102,6 +102,8 @@ export type SettingsValueRowProps = RowBase & {
 	tone?: SettingsTone;
 	/** Shows the platform's spinner in place of the value. */
 	loading?: boolean;
+	/** The value in full under the label, for a message too long for one line (Android always puts it there). */
+	wraps?: boolean;
 };
 
 /** An action that runs in place: a native button row. */

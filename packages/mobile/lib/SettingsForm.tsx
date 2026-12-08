@@ -235,8 +235,20 @@ export function SettingsLinkRow({ icon, label, value, onPress, testID }: Setting
 	);
 }
 
-export function SettingsValueRow({ icon, label, value, tone, loading = false, testID }: SettingsValueRowProps) {
+export function SettingsValueRow({ icon, label, value, tone, loading = false, wraps = false, testID }: SettingsValueRowProps) {
 	const t = useTheme();
+	// Laid out as a meter row is, so the label lines up with the list-item rows.
+	if (wraps && value && !loading) {
+		return (
+			<HStack alignment="top" spacing={12} testID={testID} modifiers={[...rowModifiers(t), accessibilityElement("combine")]}>
+				<RowIcon icon={icon} />
+				<VStack alignment="leading" spacing={space.xs}>
+					<Text modifiers={[foregroundStyle(t.textPrimary)]}>{label}</Text>
+					<Text modifiers={[appFont("subheadline"), foregroundStyle(settingsToneColor(t, tone))]}>{value}</Text>
+				</VStack>
+			</HStack>
+		);
+	}
 	return (
 		<LabeledContent label={<RowLabel icon={icon} label={label} />} testID={testID} modifiers={rowModifiers(t)}>
 			{loading ? <ProgressView /> : value ? <ValueText value={value} color={settingsToneColor(t, tone)} /> : null}
