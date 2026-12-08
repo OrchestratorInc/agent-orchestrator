@@ -269,10 +269,27 @@ func (s *Service) runQueuedSwitch(id domain.SessionID) {
 	}()
 }
 
+// pastQueuedSwitchLimit gives what must still run after a queued switch has spent
+// its limit a new one. Nothing else comes back for a queue left there.
+func pastQueuedSwitchLimit(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx.Err() == nil {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(context.WithoutCancel(ctx), queuedSwitchLimit)
+}
+
 func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionID) error {
 	unlock, err := s.lockProviderSwitch(ctx, id)
 	if err != nil {
-		return err
+		// Another switch held the chat for the whole limit. Whatever it left queued
+		// is drained again, which asks for this switch anew if it is still wanted.
+		drainCtx, cancel := pastQueuedSwitchLimit(ctx)
+		defer cancel()
+		controller, controllerErr := s.Controller(id)
+		if controllerErr != nil {
+			return errors.Join(err, controllerErr)
+		}
+		return errors.Join(err, controller.drain(drainCtx))
 	}
 	defer unlock()
 	conversation, err := s.store.ConversationForSession(ctx, id)
@@ -303,27 +320,33 @@ func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionI
 	}
 	var refusal *domain.ProviderSwitchError
 	switched := err == nil
+	timedOut := !switched && ctx.Err() != nil
 	switch {
 	case switched:
 	case errors.Is(err, errQueuedSwitchMoved):
 		// The queue changed while the switch was being prepared, and the chat has not
 		// moved. The drain below starts again from the message that is next now.
 		err = nil
-	case ctx.Err() != nil,
-		errors.As(err, &refusal) && (refusal.Kind == domain.ProviderSwitchRefusalBusy ||
-			refusal.Kind == domain.ProviderSwitchRefusalPendingInteraction ||
-			refusal.Kind == domain.ProviderSwitchRefusalRecoveryRequired):
+	case !timedOut && errors.As(err, &refusal) && (refusal.Kind == domain.ProviderSwitchRefusalBusy ||
+		refusal.Kind == domain.ProviderSwitchRefusalPendingInteraction ||
+		refusal.Kind == domain.ProviderSwitchRefusalRecoveryRequired):
 		// Something has the agent again, or it is not up yet. The message stays
 		// queued, and the next drain comes back here.
 		return err
 	default:
 		// The switch cannot run, so the message fails where the user can see why
-		// and send it again, and the messages behind it go on.
+		// and send it again, and the messages behind it go on. One that ran out of
+		// time fails too: no drain is coming to try it again.
 		reason := fmt.Sprintf("Could not switch to %s: %v", picked.TargetHarness, err)
+		if timedOut {
+			reason = fmt.Sprintf("Could not switch to %s in time. Send the message again.", picked.TargetHarness)
+		}
 		if settleErr := s.store.SettleTurnByID(context.WithoutCancel(ctx), queued.TurnID, domain.TurnStateFailed, reason, s.now()); settleErr != nil {
 			return errors.Join(err, settleErr)
 		}
 	}
+	ctx, cancel := pastQueuedSwitchLimit(ctx)
+	defer cancel()
 	controller, controllerErr := s.Controller(id)
 	if controllerErr != nil {
 		return errors.Join(err, controllerErr)
