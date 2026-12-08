@@ -57,6 +57,11 @@ export const settingsIcons = {
 	review: symbols.fileSearch,
 	edit: symbols.rename,
 	checkmark: symbols.checkmark,
+	// An artifact's share link: publishing it, who can open it, and a page's files.
+	share: symbols.share,
+	notPublished: symbols.globe,
+	fileSize: symbols.file,
+	pageFiles: symbols.attach,
 } as const satisfies Record<string, { ios: IOSSymbol; android: MaterialDrawableName }>;
 
 export type SettingsIconName = keyof typeof settingsIcons;
@@ -102,6 +107,8 @@ export type SettingsValueRowProps = RowBase & {
 	tone?: SettingsTone;
 	/** Shows the platform's spinner in place of the value. */
 	loading?: boolean;
+	/** The value in full under the label, for a message too long for one line (Android always puts it there). */
+	wraps?: boolean;
 };
 
 /** An action that runs in place: a native button row. */
@@ -205,6 +212,8 @@ export type SettingsChoiceOption<T extends string> = SettingsOption<T> & {
 export type SettingsChoiceSectionProps<T extends string> = {
 	/** Names the choice for screen readers; the page title already shows it. */
 	label: string;
+	/** Heads the choices, on a page that holds more than this one choice. */
+	title?: string;
 	options: readonly SettingsChoiceOption<T>[];
 	selectedValue: T;
 	onValueChange(next: T): void;

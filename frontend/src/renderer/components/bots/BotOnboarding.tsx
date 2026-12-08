@@ -25,6 +25,7 @@ import { BotColorPicker } from "./BotColorPicker";
  * user was before a bot's page, for leaving a bot that is gone.
  */
 export function BotOnboarding() {
+	"use no memo";
 	useRememberPlaceBeforeBots();
 	const open = useBotOnboardingStore((state) => state.open);
 	const enabled = useBotsExperience();

@@ -72,6 +72,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/me/providers/agy/google-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Completes the desktop app's Google sign-in for agy (Google Antigravity). The app runs the PKCE authorization with a loopback redirect and sends the code here; the control plane exchanges it as agy's OAuth client, whose secret only it holds, and returns the sign-in to save as the caller's google_oauth agy login. Nothing is stored by this call. Errors: invalid_request (400), google_sign_in_refused (400, sign in again), google_unavailable (502), agy_sign_in_unconfigured (503, the control plane has no agy OAuth client secret). */
+        post: operations["exchangeAgyGoogleSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/me/agent-accounts": {
         parameters: {
             query?: never;
@@ -1255,6 +1272,26 @@ export interface paths {
         post?: never;
         /** @description Revokes one of the caller's service keys at once: calls with it answer 401. Revoking a revoked key also answers 204; anyone else's key is 404. */
         delete: operations["revokeServiceKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/service-keys/{keyId}/computers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Replaces the caller-owned key's computer selection. Only computers linked to the caller with an Orchestrator fixed address may be selected. An empty array removes computer access. Service keys cannot call this route. */
+        put: operations["setServiceKeyComputers"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5043,9 +5080,22 @@ export interface components {
             lastUsedAt?: string | null;
             /** Format: date-time */
             revokedAt?: string | null;
+            /** @description The selected computer IDs. Omission means no computers are selected. */
+            computerIds?: string[];
         };
         ServiceKeyList: {
             keys: components["schemas"]["ServiceKey"][];
+            /** @description The caller's linked computers. Omission means this server does not support key computer access. */
+            computers?: components["schemas"]["ServiceKeyComputer"][];
+        };
+        ServiceKeyComputer: {
+            id: string;
+            name: string;
+            /** @description Whether the computer has an Orchestrator fixed address. */
+            fixedAddress: boolean;
+        };
+        SetServiceKeyComputersInput: {
+            computerIds: string[];
         };
         CreateServiceKeyInput: {
             name: string;
@@ -5462,7 +5512,7 @@ export interface components {
         ProjectSandboxDocker: boolean;
         /** @description The project's agents may run commands as root with sudo. Defaults to off. Saved logins are turned off in a sandbox where agents can use sudo. Read when a session's worker launches, so a change applies to sessions started after it; a running session keeps what it started with. Only the project's creator or an organization owner or admin may change it (Project.canEditSandbox); anyone else gets 403 sandbox_settings_forbidden. */
         ProjectAgentsCanUseSudo: boolean;
-        /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches gets one worker session, started as the organization owner or admin who last saved the rule. Only issues opened by the repository's owners, members and collaborators are taken; an issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
+        /** @description Issue intake: while enabled, every open GitHub issue of the project's repository (or repo) that assignee matches, and that carries label when one is set, gets one worker session, started as the organization owner or admin who last saved the rule. Issues the repository's owners, members and collaborators open are taken. An issue an AO agent opened is taken only when the rule has a label and the issue carries it. An issue anyone else opens is skipped. The sessions intake starts get none of the project's environment variables. An enabled rule needs an assignee. A patch merges into the stored rule. Setting it requires an organization owner or admin. */
         ProjectTrackerIntake: {
             enabled?: boolean;
             /** @enum {string} */
@@ -5471,6 +5521,8 @@ export interface components {
             repo?: string;
             /** @description A GitHub login, "*" for any assigned issue, or "none" for unassigned issues. */
             assignee?: string;
+            /** @description A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too. */
+            label?: string;
         };
         ProjectEnvironment: {
             variables: components["schemas"]["ProjectEnvironmentVariable"][];
@@ -7082,6 +7134,10 @@ export interface components {
             kind: components["schemas"]["SessionKind"];
             harness: string;
             reviewerHarness?: string;
+            /** @description The model the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent. */
+            reviewerModel?: string;
+            /** @description The reasoning effort the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent. */
+            reviewerEffort?: string;
             autoReviewEnabled: boolean;
             autoInjectCI: boolean;
             autoInjectReview: boolean;
@@ -7872,6 +7928,10 @@ export interface components {
         };
         UpdateSessionPreferencesInput: {
             reviewerHarness?: components["schemas"]["CloudReviewerHarness"] | string;
+            /** @description The model the session's reviewer agent runs with. Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
+            reviewerModel?: string;
+            /** @description The reasoning effort the session's reviewer agent runs with (Claude Code low, medium, high or max; Codex also xhigh). Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one. */
+            reviewerEffort?: string;
             autoReviewEnabled?: boolean;
             autoInjectCI?: boolean;
             autoInjectReview?: boolean;
@@ -8087,6 +8147,14 @@ export interface components {
             sessionId: string;
             reviewerHandleId?: string;
             reviewerHarness?: string;
+            /** @description The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer. */
+            reviewerModel?: string;
+            /** @description The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer. */
+            reviewerEffort?: string;
+            /** @description The model reviewerHarness runs with when reviewerModel is empty (the project's reviewer for that agent, or the session agent's own); empty is the agent's default. */
+            inheritedReviewerModel?: string;
+            /** @description The effort reviewerHarness runs with when reviewerEffort is empty; empty is the model's default. */
+            inheritedReviewerEffort?: string;
             availableReviewerHarnesses: components["schemas"]["CloudReviewerHarness"][];
             reviews: components["schemas"]["AOPullRequestReviewState"][];
             runs: components["schemas"]["AOReviewRun"][];
@@ -9561,6 +9629,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    exchangeAgyGoogleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Google's authorization code. */
+                    code: string;
+                    /** @description The PKCE verifier of the authorization request. */
+                    codeVerifier: string;
+                    /** @description The authorization request's loopback redirect, http://127.0.0.1:<port>/oauth-callback. */
+                    redirectUri: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The agy sign-in, to save with PUT /me/providers/agy or an agent account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        credentialType: "google_oauth";
+                        /** @description The agy sign-in document (Google tokens and account email). */
+                        secret: string;
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -12004,6 +12109,32 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description The key is revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setServiceKeyComputers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                keyId: components["parameters"]["ServiceKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetServiceKeyComputersInput"];
+            };
+        };
+        responses: {
+            /** @description The computer selection is saved. */
             204: {
                 headers: {
                     [name: string]: unknown;

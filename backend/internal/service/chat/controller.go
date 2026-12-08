@@ -254,6 +254,7 @@ type Controller struct {
 	onAccountChanged       func(domain.SessionID, string, domain.AgentHarness)
 	recheckAccount         func(domain.SessionID, domain.AgentHarness)
 	prChanged              func(domain.SessionID)
+	prCreated              func(domain.SessionID, []string)
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation)
 
 	// sendMu serializes command dispatch so only one operation mutates the
@@ -346,6 +347,7 @@ type Controller struct {
 	transportInterrupted   bool
 	explicitClose          bool
 	quitStop               bool
+	failedWorkOnStop       bool
 
 	// account, threadState and mcpServers are merged here before being written,
 	// because the provider reports each of them in pieces: account/updated carries
@@ -453,6 +455,7 @@ func newController(
 	onAccountChanged func(domain.SessionID, string, domain.AgentHarness),
 	recheckAccount func(domain.SessionID, domain.AgentHarness),
 	prChanged func(domain.SessionID),
+	prCreated func(domain.SessionID, []string),
 	onCodexCapacityChanged func(domain.SessionID, string, ports.CodexCapacityObservation),
 	reader SnapshotReader,
 ) *Controller {
@@ -473,6 +476,7 @@ func newController(
 		onAccountChanged:       onAccountChanged,
 		recheckAccount:         recheckAccount,
 		prChanged:              prChanged,
+		prCreated:              prCreated,
 		onCodexCapacityChanged: onCodexCapacityChanged,
 		state:                  ports.ChatControllerReady,
 		settings:               conversation.Settings,
@@ -1073,6 +1077,7 @@ func nativeHistorySettleDelay(refresh int) time.Duration {
 // Re-running it is safe because history events carry stable identities and
 // ProjectProviderEvent deduplicates archive+projection together.
 func (c *Controller) projectNativeHistory(ctx context.Context, events []ports.ChatEvent) error {
+	ctx = context.WithValue(ctx, nativeHistoryImportKey{}, true)
 	for _, event := range events {
 		if _, _, err := c.projectEvent(ctx, event); err != nil {
 			return errors.Errorf("import native history event %s: %w", event.Kind, err)
@@ -1080,6 +1085,11 @@ func (c *Controller) projectNativeHistory(ctx context.Context, events []ports.Ch
 	}
 	return nil
 }
+
+// nativeHistoryImportKey marks the context of a provider's replay of earlier
+// history. Its commands ran before this import, perhaps in another session, so
+// they must not act as though the agent had just run them.
+type nativeHistoryImportKey struct{}
 
 // nativeHistoryTurn is the durable identity AO already assigned to one native
 // turn. ProviderTurnID is the value every replay event must use before it reaches
@@ -3665,8 +3675,40 @@ func (c *Controller) cleanupOwnedControllerWork(ctx context.Context, now time.Ti
 		_, err := c.store.CleanupOwnedControllerWorkForQuit(ctx, c.sessionID, c.conversation.ID, c.generation, now)
 		return err
 	}
-	_, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+	hadRunningWork := c.hasUnexpectedRunningWorkOnStop(ctx)
+	owned, err := c.store.CleanupOwnedControllerWork(ctx, c.sessionID, c.conversation.ID, c.generation, now)
+	if err == nil && owned && hadRunningWork {
+		c.mu.Lock()
+		c.failedWorkOnStop = true
+		c.mu.Unlock()
+	}
 	return err
+}
+
+// hasUnexpectedRunningWorkOnStop reports whether an unplanned stop is ending
+// active work (tracked on this controller or still running in the store, such
+// as a Codex child turn) so the exited signal bumps updated_at and surfaces
+// the failure as unread instead of preserving an older read timestamp.
+func (c *Controller) hasUnexpectedRunningWorkOnStop(ctx context.Context) bool {
+	c.mu.Lock()
+	if c.failedWorkOnStop {
+		c.mu.Unlock()
+		return true
+	}
+	if c.explicitClose || c.quitStop || c.keepQueuedThroughHandoff {
+		c.mu.Unlock()
+		return false
+	}
+	inFlight := c.pendingTurnID != "" || c.dispatchingTurnID != "" || c.compactionPending
+	c.mu.Unlock()
+	if inFlight {
+		return true
+	}
+	if c.store == nil || c.reviewID != "" {
+		return false
+	}
+	running, err := c.store.ListVisibleRunningTurnProviderIDs(ctx, c.conversation.ID)
+	return err == nil && len(running) > 0
 }
 
 // projectEvent archives one normalized provider event and applies its durable
@@ -3999,8 +4041,17 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 			return err
 		}
 		if event.Kind == ports.ChatEventActivityCompleted && event.ActivityStatus == domain.ActivityStatusCompleted &&
-			event.ActivityKind == domain.ActivityKindCommand && c.prChanged != nil && commandDetailMayChangePR(event.Detail) {
-			c.prChanged(c.sessionID)
+			event.ActivityKind == domain.ActivityKindCommand {
+			if c.prChanged != nil && commandDetailMayChangePR(event.Detail) {
+				c.prChanged(c.sessionID)
+			}
+			// Only a worker session owns PRs, and only for a command that just
+			// finished: replayed history would re-claim PRs from long ago.
+			if c.prCreated != nil && c.reviewID == "" && ctx.Value(nativeHistoryImportKey{}) == nil {
+				if urls := commandDetailCreatedPRs(event.Detail); len(urls) > 0 {
+					c.prCreated(c.sessionID, urls)
+				}
+			}
 		}
 		// After the upsert, so the row exists to settle. Only when the provider
 		// actually settled something: an empty settle would erase an accumulation the
@@ -5016,12 +5067,17 @@ func (c *Controller) reportActivity(
 	if c.activity == nil || c.reviewID != "" {
 		return
 	}
+	preserveUpdatedAt := false
+	if state == domain.ActivityExited {
+		preserveUpdatedAt = event == "chat.controller.disconnected" || !c.hasUnexpectedRunningWorkOnStop(ctx)
+	}
 	if err := c.activity.ApplyActivitySignal(ctx, c.sessionID, ports.ActivitySignal{
 		Valid:                true,
 		State:                state,
 		Timestamp:            now,
 		Event:                event,
 		ControllerGeneration: c.generation,
+		PreserveUpdatedAt:    preserveUpdatedAt,
 	}); err != nil {
 		c.log.Debug("chat activity signal rejected",
 			"session", c.sessionID, "event", event, "error", err)
@@ -5038,4 +5094,23 @@ func commandDetailMayChangePR(detail []byte) bool {
 		return false
 	}
 	return domain.CommandMayChangePR(d.Command)
+}
+
+// commandDetailCreatedPRs returns the pull requests a finished command activity
+// opened, read from the output in its normalized detail. The caller passes only
+// an activity the provider reported as completed; an exit code the detail
+// carries must also be zero, and one that cannot be read counts as a failure.
+func commandDetailCreatedPRs(detail []byte) []string {
+	var d struct {
+		Command  string `json:"command"`
+		Output   string `json:"output"`
+		ExitCode any    `json:"exitCode"`
+	}
+	if json.Unmarshal(detail, &d) != nil {
+		return nil
+	}
+	if code, ok := d.ExitCode.(float64); d.ExitCode != nil && (!ok || code != 0) {
+		return nil
+	}
+	return domain.CreatedPRURLs(d.Command, d.Output)
 }

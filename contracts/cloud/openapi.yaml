@@ -190,6 +190,56 @@ paths:
           description: The personal coding-agent credential was disconnected.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/me/providers/agy/google-sign-in:
+    post:
+      operationId: exchangeAgyGoogleSignIn
+      tags: [Providers]
+      description: >-
+        Completes the desktop app's Google sign-in for agy (Google Antigravity).
+        The app runs the PKCE authorization with a loopback redirect and sends
+        the code here; the control plane exchanges it as agy's OAuth client,
+        whose secret only it holds, and returns the sign-in to save as the
+        caller's google_oauth agy login. Nothing is stored by this call.
+        Errors: invalid_request (400), google_sign_in_refused (400, sign in
+        again), google_unavailable (502), agy_sign_in_unconfigured (503, the
+        control plane has no agy OAuth client secret).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, codeVerifier, redirectUri]
+              properties:
+                code:
+                  type: string
+                  description: Google's authorization code.
+                codeVerifier:
+                  type: string
+                  description: The PKCE verifier of the authorization request.
+                redirectUri:
+                  type: string
+                  description: >-
+                    The authorization request's loopback redirect,
+                    http://127.0.0.1:<port>/oauth-callback.
+      responses:
+        "200":
+          description: The agy sign-in, to save with PUT /me/providers/agy or an agent account.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credentialType, secret]
+                properties:
+                  credentialType:
+                    type: string
+                    enum: [google_oauth]
+                  secret:
+                    type: string
+                    description: The agy sign-in document (Google tokens and account email).
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/me/agent-accounts:
     get:
       operationId: listAgentAccounts
@@ -2655,6 +2705,28 @@ paths:
       responses:
         "204":
           description: The key is revoked.
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/service-keys/{keyId}/computers:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/ServiceKeyId"
+    put:
+      operationId: setServiceKeyComputers
+      tags: [Service Keys]
+      description: >-
+        Replaces the caller-owned key's computer selection. Only computers
+        linked to the caller with an Orchestrator fixed address may be selected.
+        An empty array removes computer access. Service keys cannot call this route.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetServiceKeyComputersInput"
+      responses:
+        "204":
+          description: The computer selection is saved.
         default:
           $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/chat-search:
@@ -10286,6 +10358,11 @@ components:
         revokedAt:
           type: [string, "null"]
           format: date-time
+        computerIds:
+          type: array
+          description: The selected computer IDs. Omission means no computers are selected.
+          items:
+            type: string
     ServiceKeyList:
       type: object
       additionalProperties: false
@@ -10295,6 +10372,33 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ServiceKey"
+        computers:
+          type: array
+          description: The caller's linked computers. Omission means this server does not support key computer access.
+          items:
+            $ref: "#/components/schemas/ServiceKeyComputer"
+    ServiceKeyComputer:
+      type: object
+      additionalProperties: false
+      required: [id, name, fixedAddress]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        fixedAddress:
+          type: boolean
+          description: Whether the computer has an Orchestrator fixed address.
+    SetServiceKeyComputersInput:
+      type: object
+      additionalProperties: false
+      required: [computerIds]
+      properties:
+        computerIds:
+          type: array
+          maxItems: 10
+          items:
+            type: string
     CreateServiceKeyInput:
       type: object
       additionalProperties: false
@@ -11258,11 +11362,13 @@ components:
       additionalProperties: false
       description: >-
         Issue intake: while enabled, every open GitHub issue of the project's
-        repository (or repo) that assignee matches gets one worker session,
-        started as the organization owner or admin who last saved the rule.
-        Only issues opened by the repository's owners, members and
-        collaborators are taken; an issue anyone else opens is skipped. The
-        sessions intake starts get none of the project's environment
+        repository (or repo) that assignee matches, and that carries label
+        when one is set, gets one worker session, started as the organization
+        owner or admin who last saved the rule. Issues the repository's
+        owners, members and collaborators open are taken. An issue an AO
+        agent opened is taken only when the rule has a label and the issue
+        carries it. An issue anyone else opens is skipped. The sessions
+        intake starts get none of the project's environment
         variables. An enabled rule needs an assignee. A patch merges into the
         stored rule. Setting it requires an organization owner or admin.
       properties:
@@ -11279,6 +11385,11 @@ components:
           type: string
           maxLength: 200
           description: A GitHub login, "*" for any assigned issue, or "none" for unassigned issues.
+        label:
+          type: string
+          maxLength: 200
+          pattern: '^[^,]*$'
+          description: A GitHub label the issue must carry, without commas; empty takes issues with any labels. With a label, issues an AO agent opened that carry it are taken too.
     ProjectEnvironment:
       type: object
       additionalProperties: false
@@ -14663,6 +14774,12 @@ components:
           type: string
         reviewerHarness:
           type: string
+        reviewerModel:
+          type: string
+          description: The model the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent.
+        reviewerEffort:
+          type: string
+          description: The reasoning effort the session's reviewer agent runs with, chosen for this session. Absent inherits the project's reviewer for that agent.
         autoReviewEnabled:
           type: boolean
         autoInjectCI:
@@ -16499,6 +16616,13 @@ components:
             - $ref: "#/components/schemas/CloudReviewerHarness"
             - type: string
               maxLength: 0
+        reviewerModel:
+          type: string
+          maxLength: 500
+          description: The model the session's reviewer agent runs with. Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one.
+        reviewerEffort:
+          type: string
+          description: The reasoning effort the session's reviewer agent runs with (Claude Code low, medium, high or max; Codex also xhigh). Empty inherits the project's reviewer for that agent. Changing reviewerHarness clears it unless the same request names one.
         autoReviewEnabled:
           type: boolean
         autoInjectCI:
@@ -16987,6 +17111,18 @@ components:
           type: string
         reviewerHarness:
           type: string
+        reviewerModel:
+          type: string
+          description: The session's own reviewer model for reviewerHarness; empty inherits the project's reviewer.
+        reviewerEffort:
+          type: string
+          description: The session's own reviewer effort for reviewerHarness; empty inherits the project's reviewer.
+        inheritedReviewerModel:
+          type: string
+          description: The model reviewerHarness runs with when reviewerModel is empty (the project's reviewer for that agent, or the session agent's own); empty is the agent's default.
+        inheritedReviewerEffort:
+          type: string
+          description: The effort reviewerHarness runs with when reviewerEffort is empty; empty is the model's default.
         availableReviewerHarnesses:
           type: array
           items:

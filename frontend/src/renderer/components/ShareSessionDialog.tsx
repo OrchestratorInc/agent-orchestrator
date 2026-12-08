@@ -25,12 +25,12 @@ import type {
 } from "../lib/cloud-cp";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { AccessMenu, CapMenu, ShareViewerOnlyContext } from "./share/AccessMenu";
+import { entryRowKey, orderEntries, widensToWrite, withCreatedEntries } from "../../../../packages/shared/share/share-access";
 import { defaultCap, effectiveAccessText, listNames, roleLabel, type ShareModeCap, type ShareScope } from "./share/accessLabels";
 import { canCopy, CopyLinkButton } from "./share/CopyLinkButton";
 import { GeneralAccessCard } from "./share/GeneralAccessCard";
 import { LinkSettings } from "./share/LinkSettings";
 import {
-	actualLinkCap,
 	anyoneSentence,
 	DEFAULT_EXPIRY,
 	isPersonalWorkspace,
@@ -65,6 +65,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { Pressable } from "./ui/pressable";
 
 export type { ShareScope, ShareModeCap } from "./share/accessLabels";
+export { entryRowKey, orderEntries, withCreatedEntries } from "../../../../packages/shared/share/share-access";
 export type { ShareExpiry } from "./share/linkAccess";
 export { shareLinkRequest, shareLinksQueryKey } from "./share/linkAccess";
 
@@ -136,16 +137,6 @@ function subjectInput(entry: CloudCpShareEntry): Subject | undefined {
 	return undefined;
 }
 
-/**
- * One row per team or person at a scope, so a row shared a moment ago and
- * the grant that replaces it are the same row (and keep focus).
- */
-export function entryRowKey(entry: Pick<CloudCpShareEntry, "subject" | "scope" | "sessionId">): string {
-	const subject = entry.subject;
-	const who = subject.kind === "team" ? `team:${subject.teamId ?? ""}` : subject.email ? `email:${subject.email.toLowerCase()}` : `user:${subject.userId ?? ""}`;
-	return `${entry.scope}:${entry.sessionId ?? ""}:${who}`;
-}
-
 function pendingEntry(recipient: Recipient, request: ShareRequest, projectId: string): CloudCpShareEntry {
 	return {
 		grantId: `${PENDING}${recipientKey(recipient)}`,
@@ -166,25 +157,6 @@ function pendingEntry(recipient: Recipient, request: ShareRequest, projectId: st
 
 function pendingIds(request: ShareRequest): Set<string> {
 	return new Set(request.recipients.map((recipient) => `${PENDING}${recipientKey(recipient)}`));
-}
-
-/**
- * The list with the grants the control plane made: each replaces its row in
- * place (a pending row, or the same subject's older grant), the rest go at
- * the end, and rows in `drop` that nothing replaced go away.
- */
-export function withCreatedEntries(data: CloudCpShareAccess, created: CloudCpShareEntry[], drop: ReadonlySet<string>): CloudCpShareAccess {
-	const byRow = new Map(created.map((entry) => [entryRowKey(entry), entry]));
-	const placed = new Set<string>();
-	const entries = data.entries.flatMap((entry) => {
-		const next = byRow.get(entryRowKey(entry));
-		if (next && !placed.has(next.grantId)) {
-			placed.add(next.grantId);
-			return [next];
-		}
-		return drop.has(entry.grantId) ? [] : [entry];
-	});
-	return { ...data, entries: [...entries, ...created.filter((entry) => !placed.has(entry.grantId))] };
 }
 
 function withoutGrants(data: AccessData | undefined, grantIds: ReadonlySet<string>): AccessData | undefined {
@@ -217,17 +189,6 @@ function confirmJoined(confirm: LinkConfirm, links: LinkAccess): number {
 /** Whether a confirmation offers to remove the people who joined: a link stops, the control plane can, and someone did. */
 function offersRemoveJoined(confirm: LinkConfirm, links: LinkAccess): boolean {
 	return confirm.kind !== "copy-new" && links.canRemoveJoined && confirmJoined(confirm, links) > 0;
-}
-
-/**
- * Whether a change lets anyone with the link write where they couldn't: to a
- * Can write link from a watch-only one, or from Read only agent permissions
- * to Standard. It asks first, naming the sandbox and its secrets.
- */
-function widensToWrite(link: Pick<CloudCpShareLink, "role" | "modeCap"> | undefined, next: { role: CloudCpShareRole; modeCap: ShareModeCap }): boolean {
-	if (next.role !== "editor") return false;
-	if (link?.role !== "editor") return true;
-	return actualLinkCap(link.role, link.modeCap) === "read-only" && actualLinkCap(next.role, next.modeCap) !== "read-only";
 }
 
 /**
@@ -1253,21 +1214,6 @@ function LinkConfirmDialog({ confirm, scope, links, removeJoined, onRemoveJoined
 			) : null}
 		</ConfirmDialog>
 	);
-}
-
-/**
- * Broadest to most specific, as Figma lists access: what comes from the whole
- * project, then teams, then people, then emails still waiting for sign-in.
- */
-export function orderEntries(entries: readonly CloudCpShareEntry[], scope: ShareScope): CloudCpShareEntry[] {
-	const rank = (entry: CloudCpShareEntry) =>
-		scope === "session" && entry.scope === "project" ? 0
-			: entry.subject.kind === "team" ? 1
-				: entry.subject.name ? 2
-					: 3;
-	return entries.map((entry, index) => ({ entry, index }))
-		.sort((a, b) => rank(a.entry) - rank(b.entry) || a.index - b.index)
-		.map(({ entry }) => entry);
 }
 
 function AccessList({ orgId, projectId, sessionId, scope, access, entries, loading, me, myName, workspaceName, memberCount, solo, label = true, onChange, onStop, onShowProject }: {
