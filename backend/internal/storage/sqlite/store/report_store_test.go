@@ -608,3 +608,62 @@ func TestReportStoreMarksAQuestionAnsweredByAPersonOrAnotherSession(t *testing.T
 	}
 	answered("the queued message delivered after the question", true)
 }
+
+// immybot-268 asked Darren to choose A, B or C. Two weeks later its
+// coordinator, restarting, nudged all 51 agents in the same minute; that
+// broadcast answered nothing, so the question stays open. A message the
+// coordinator then sends 268 alone answers it.
+func TestReportStoreLeavesAQuestionABroadcastDidNotAnswer(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	asked := time.Now().UTC().Truncate(time.Second).Add(-4 * time.Hour)
+	chat := func(i int) (domain.SessionID, string) {
+		t.Helper()
+		record := sampleRecord("ao")
+		record.Mode = domain.SessionModeChat
+		record.Metadata.ControllerGeneration = "gen-1"
+		sess, err := s.CreateSession(ctx, record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conv, err := s.CreateConversation(ctx, fmt.Sprintf("conversation-%d", i), domain.ConversationScopeSession, sess.ProjectID, sess.ID, asked.Add(-time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sess.ID, conv.ID
+	}
+	asking, askingConv := chat(0)
+	if _, err := s.CreateReport(ctx, domain.ReportRecord{ID: "rpt_268", SessionID: asking, ProjectID: "ao", State: domain.ReportNeedsInput,
+		Note: "Darren, use A, B, or C for this folder?", CreatedAt: asked, DeliveryState: domain.ReportPending, AvailableAt: asked, RepeatCount: 1}); err != nil {
+		t.Fatal(err)
+	}
+	sent := 0
+	send := func(conv string, id domain.SessionID, at time.Time) {
+		t.Helper()
+		sent++
+		msg := domain.ConversationMessage{ID: fmt.Sprintf("msg-%d", sent), Origin: domain.MessageOriginAutomation, SenderSessionID: "ao-coordinator", Text: "a message"}
+		if created, err := s.AppendUserMessage(ctx, conv, id, "gen-1", msg, fmt.Sprintf("turn-%d", sent), at); err != nil || !created {
+			t.Fatalf("append message: created=%v err=%v", created, err)
+		}
+	}
+	answered := func(step string, want bool) {
+		t.Helper()
+		got, err := s.ListReportClaims(ctx, []domain.SessionID{asking})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[asking].Answered != want {
+			t.Fatalf("%s: answered = %v, want %v", step, got[asking].Answered, want)
+		}
+	}
+	nudged := asked.Add(time.Hour)
+	send(askingConv, asking, nudged)
+	for i := 1; i <= 5; i++ {
+		id, conv := chat(i)
+		send(conv, id, nudged.Add(time.Duration(i)*7*time.Second))
+	}
+	answered("the coordinator's broadcast to six sessions", false)
+	send(askingConv, asking, nudged.Add(time.Hour))
+	answered("the coordinator's message to it alone", true)
+}
