@@ -290,8 +290,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		return out;
 	};
 
-	// Opt in only where the host's bytes arrive unchanged (a LAN address or the tunnel's WebSocket):
-	// an HTTPS intermediary may hold back or re-encode a compressed stream.
+	// Ask only where the host's bytes reach this proxy unchanged: a LAN address or the tunnel's WebSocket.
 	const askForCompressedEvents = (headers: OutgoingHttpHeaders, path: string, kind: PreviewTarget["kind"] | undefined, direct: boolean): OutgoingHttpHeaders => {
 		if (direct && kind === undefined && EVENT_STREAM_PATH.test(path.slice(prefix.length))) headers["x-ao-event-stream-compression"] = "1";
 		return headers;

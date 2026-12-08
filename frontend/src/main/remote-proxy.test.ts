@@ -343,7 +343,7 @@ describe("startRemoteProxy", () => {
 			return { status: 200, body: "{}" };
 		});
 		proxy = await startRemoteProxy({ label: "box", url: `http://127.0.0.1:${port}`, password: "pw" });
-		// A renderer's own copy of the header must not transit: the proxy decides.
+		// The renderer's copy must not pass through.
 		const headers = { "x-ao-event-stream-compression": "1" };
 		for (const path of ["/api/v1/events?after=latest", "/api/v1/events", "/api/v1/events/x", "/api/v1/notifications/stream", "/api/v1/projects"]) {
 			await (await fetch(`${proxy.base}${path}`, { headers })).text();

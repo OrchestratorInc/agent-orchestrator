@@ -19,8 +19,8 @@ import (
 // page and 35 µs more per refresh. Level 9 costs 2.7 times level 6's CPU for 1-3 more points.
 const remoteJSONCompressionLevel = 6
 
-// remoteEventStreamCompressionHeader set to "1" opts an event stream into compression. It is
-// opt-in because phones advertise gzip themselves and an intermediary may hold back a gzip stream.
+// remoteEventStreamCompressionHeader "1" opts an event stream into compression. Opt-in because
+// phones send Accept-Encoding: gzip on their own.
 const remoteEventStreamCompressionHeader = "X-AO-Event-Stream-Compression"
 
 // remoteJSONCompression compresses remote JSON and opted-in event streams. Chi retains responsibility
@@ -50,9 +50,9 @@ func remoteJSONCompression(next http.Handler) http.Handler {
 		// may proxy the request) still sees the original, unmodified headers.
 		negotiated := r.Clone(r.Context())
 		negotiated.Header.Set("Accept-Encoding", encoding)
-		eventStream := r.Header.Get(remoteEventStreamCompressionHeader) == "1"
+		eventStreamOptIn := r.Header.Get(remoteEventStreamCompressionHeader) == "1"
 		compressor.Handler(http.HandlerFunc(func(encoded http.ResponseWriter, _ *http.Request) {
-			next.ServeHTTP(&remoteJSONResponseWriter{ResponseWriter: encoded, uncompressed: w, eventStream: eventStream}, r)
+			next.ServeHTTP(&remoteJSONResponseWriter{ResponseWriter: encoded, uncompressed: w, eventStreamOptIn: eventStreamOptIn}, r)
 		})).ServeHTTP(w, negotiated)
 	})
 }
@@ -63,22 +63,22 @@ func remoteJSONCompression(next http.Handler) http.Handler {
 // handler or encoder header changes; the inner instance enforces encoding rules.
 type remoteJSONResponseWriter struct {
 	http.ResponseWriter
-	uncompressed http.ResponseWriter
-	eventStream  bool // the client asked for a compressed event stream
-	wroteHeader  bool
+	uncompressed     http.ResponseWriter
+	eventStreamOptIn bool
+	wroteHeader      bool
 }
 
 func (w *remoteJSONResponseWriter) WriteHeader(status int) {
 	if !w.wroteHeader {
 		w.wroteHeader = true
-		// Match chi's check (media type as written, no parameters) so both agree on what gets encoded.
+		// Match chi's media-type check exactly.
 		contentType, _, _ := strings.Cut(w.Header().Get("Content-Type"), ";")
 		if w.uncompressed == nil {
 			addVary(w.Header(), "Accept-Encoding")
 			if contentType == "text/event-stream" {
 				addVary(w.Header(), remoteEventStreamCompressionHeader)
 			}
-		} else if status == http.StatusPartialContent || (contentType == "text/event-stream" && !w.eventStream) {
+		} else if status == http.StatusPartialContent || (contentType == "text/event-stream" && !w.eventStreamOptIn) {
 			w.ResponseWriter = w.uncompressed
 		} else {
 			// ServeContent removes Content-Type on 304. Without that type, use a

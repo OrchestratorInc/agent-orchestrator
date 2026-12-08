@@ -155,7 +155,7 @@ func TestRemoteJSONCompressionFlushesEventStreams(t *testing.T) {
 					}
 					reader = zr
 				}
-				// A stream still open has no trailer: keep what decoded before it.
+				// An open stream has no gzip trailer yet.
 				got, err := io.ReadAll(reader)
 				if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 					t.Fatal(err)

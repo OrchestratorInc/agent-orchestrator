@@ -258,7 +258,7 @@ func TestLANManagerCompressesRequestedEventStreamOnWire(t *testing.T) {
 				}
 			}
 			frames := bufio.NewReader(body)
-			// The stream never ends, so a frame the encoder held back fails at ctx's deadline.
+			// A held-back frame fails at ctx's deadline.
 			next := func() string {
 				var frame strings.Builder
 				for {
@@ -320,7 +320,6 @@ func TestLANManagerEventStreamOptInLeavesJSONUnchanged(t *testing.T) {
 	}
 }
 
-// eventStreamClient: "tunnel" is HTTP/2 inside the LAN WebSocket, the desktop's path to an HTTPS host.
 func eventStreamClient(ctx context.Context, t *testing.T, router http.Handler, route string) (*http.Client, string) {
 	t.Helper()
 	remote := NewMobileLAN(router, "h_scratch", 0, discardLogger(), nil)
