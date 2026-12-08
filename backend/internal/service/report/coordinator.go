@@ -365,7 +365,7 @@ func (c *Coordinator) deliverLane(ctx context.Context, lane domain.ReportLane) e
 		return c.release(ctx, batch, err)
 	}
 	if !ok {
-		return c.backOff(ctx, batch, c.retryDelay, errors.Errorf("project %s has no active orchestrator", lane.ProjectID))
+		return c.backOff(ctx, batch, c.backoffDelay(batch), errors.Errorf("project %s has no active orchestrator", lane.ProjectID))
 	}
 	// Terminal orchestrators queue typed input during a turn, and a Ctrl-C
 	// there cancels the running turn or a prompt that was just submitted, so

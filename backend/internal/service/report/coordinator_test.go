@@ -1225,7 +1225,7 @@ func TestCoordinatorDeliversToALiveParentPastAReportWithNoRecipient(t *testing.T
 	store.add(childReport("from-orphan", "orphan", "gone", domain.ReportNeedsInput, now.Add(-time.Minute), now.Add(-time.Minute), "nobody to tell"))
 	store.add(childReport("from-kid", "kid", "lead", domain.ReportNeedsInput, now, now, "kid needs a decision"))
 	delivery := &coordinatorDelivery{}
-	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, RetryDelay: time.Second, Now: func() time.Time { return now }})
 
 	if _, err := c.RunDue(context.Background()); err != nil {
 		t.Fatal(err)
@@ -1233,10 +1233,24 @@ func TestCoordinatorDeliversToALiveParentPastAReportWithNoRecipient(t *testing.T
 	if submissions := delivery.submitted(); len(submissions) != 1 || submissions[0].target != "lead" {
 		t.Fatalf("submissions = %#v, want the kid's report in lead", submissions)
 	}
-	for _, rec := range store.reports {
-		if rec.ID == "from-orphan" && (rec.DeliveryState != domain.ReportPending || !rec.AvailableAt.After(now)) {
-			t.Fatalf("orphan report = %+v, want it pending and deferred", rec)
+	orphan := func() domain.ReportRecord {
+		for _, rec := range store.reports {
+			if rec.ID == "from-orphan" {
+				return rec
+			}
 		}
+		t.Fatal("orphan report missing")
+		return domain.ReportRecord{}
+	}
+	if rec := orphan(); rec.DeliveryState != domain.ReportPending || !rec.AvailableAt.Equal(now.Add(time.Second)) {
+		t.Fatalf("orphan report = %+v, want it pending and deferred 1s", rec)
+	}
+	now = now.Add(time.Second)
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rec := orphan(); !rec.AvailableAt.Equal(now.Add(2 * time.Second)) {
+		t.Fatalf("orphan report = %+v, want the next deferral backed off to 2s", rec)
 	}
 }
 
