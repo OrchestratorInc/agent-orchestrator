@@ -17,6 +17,7 @@ import { partitionSubagentSteps, withSpawnedSessions, type SubagentRef } from ".
 const child = vi.hoisted(() => ({
 	calls: [] as unknown[][],
 	items: undefined as unknown,
+	turns: [] as unknown[],
 	hasOlder: false,
 	loadOlder: (() => {}) as () => void,
 	unavailable: undefined as { code: string; message: string } | undefined,
@@ -25,7 +26,7 @@ vi.mock("../../hooks/useConversation", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../../hooks/useConversation")>()),
 	useConversation: (...args: unknown[]) => {
 		child.calls.push(args);
-		return { snapshot: child.items ? { items: child.items } : undefined, hasOlder: child.hasOlder, isLoadingOlder: false, loadOlder: child.loadOlder, unavailable: child.unavailable };
+		return { snapshot: child.items ? { items: child.items, turns: child.turns } : undefined, hasOlder: child.hasOlder, isLoadingOlder: false, loadOlder: child.loadOlder, unavailable: child.unavailable };
 	},
 }));
 
@@ -265,9 +266,10 @@ describe("SubagentPanel", () => {
 		const items = withSpawnedSessions([spawn], new Set(["kid"]), new Map());
 		const launchItem = items.find((item) => item.id === "act-kid")!;
 		const ref: SubagentRef = { launch: launchItem, steps: partitionSubagentSteps(items).steps.get("act-kid") ?? [], live: true } as SubagentRef;
-		const said = (id: string, text: string, sequence: number, role: "user" | "assistant" = "user"): ConversationItem => ({
+		const said = (id: string, text: string, sequence: number, role: "user" | "assistant" = "user", turnId?: string): ConversationItem => ({
 			kind: "message",
 			id,
+			turnId,
 			sequence,
 			revision: 0,
 			role,
@@ -292,7 +294,11 @@ describe("SubagentPanel", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
 		expect(loadOlder).toHaveBeenCalledOnce();
 
-		Object.assign(child, { items: [said("first", "Add the two numbers", 1), said("late", "A later note", 90)], hasOlder: false });
+		Object.assign(child, {
+			items: [said("first", "Add the two numbers", 1), said("late", "A later note", 90), said("withdrawn", "Never mind, stop", 95, "user", "t-withdrawn")],
+			turns: [{ id: "t-withdrawn", state: "cancelled" }],
+			hasOlder: false,
+		});
 		rerender(view());
 		expect(screen.getByTestId("subagent-prompt")).toHaveTextContent("Add the two numbers");
 		expect(screen.getAllByTestId("subagent-follow-up").map((bubble) => bubble.textContent)).toEqual(["A later note"]);
@@ -300,6 +306,6 @@ describe("SubagentPanel", () => {
 		Object.assign(child, { items: undefined, unavailable: { code: "SESSION_MODE_MISMATCH", message: "This session runs in a terminal." } });
 		rerender(view());
 		expect(screen.getByText("This session runs in a terminal.")).toBeInTheDocument();
-		Object.assign(child, { unavailable: undefined });
+		Object.assign(child, { unavailable: undefined, turns: [] });
 	});
 });

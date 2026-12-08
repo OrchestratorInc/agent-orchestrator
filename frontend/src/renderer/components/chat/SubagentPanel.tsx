@@ -27,7 +27,7 @@ import { TurnSettingsBar } from "./TurnSettingsBar";
 import { launchedSession, readSubagent, sessionChildTranscript, type Subagent, type SubagentRef } from "./subagent-team";
 import { useConversation } from "../../hooks/useConversation";
 import { ChatHostId } from "./ChatTimelineItems";
-import type { ChatModel, TurnSettings } from "../../types/conversation";
+import { hiddenTimelineTurnIds, type ChatModel, type TurnSettings } from "../../types/conversation";
 
 const NO_MODELS: ChatModel[] = [];
 /** A section lists this many children, newest first; the rest fold behind Show more. */
@@ -267,7 +267,12 @@ function SubagentConversation({
 	const { t } = useTranslation();
 	const childSession = launchedSession(agent.launch);
 	const child = useConversation(childSession, useContext(ChatHostId));
-	const childItems = child.snapshot?.items;
+	const childSnapshot = child.snapshot;
+	const childItems = useMemo(() => {
+		if (!childSnapshot) return undefined;
+		const dropped = new Set([...hiddenTimelineTurnIds(childSnapshot), ...childSnapshot.turns.filter((turn) => turn.rolledBack).map((turn) => turn.id)]);
+		return childSnapshot.items.filter((item) => !item.turnId || !dropped.has(item.turnId));
+	}, [childSnapshot]);
 	const { hasOlder, isLoadingOlder, loadOlder } = child;
 	const shown = useMemo(() => (childSession && childItems ? sessionChildTranscript(agent, childItems, !hasOlder) : agent), [agent, childItems, childSession, hasOlder]);
 	const elapsed = elapsedLabel(agent, now);
