@@ -33,7 +33,7 @@ function deps(overrides: Partial<CloudSigninsDeps> = {}) {
 	});
 	let clock = 1_000;
 	const value: CloudSigninsDeps & { tick: (ms: number) => void } = {
-		readCookies: async () => COOKIES,
+		readCookies: async () => ({ cookies: COOKIES, warnings: [] }),
 		controlPlaneUrl: async () => "https://cp.example.test/",
 		getToken: async () => "bearer-1",
 		trustedSender: () => true,
@@ -111,14 +111,14 @@ describe("browser sign-ins for Cloud", () => {
 	it("keeps nothing after a discard that lands while the profile is being read, or once the hold ends", async () => {
 		vi.useFakeTimers();
 		try {
-			let finish!: (cookies: CookiesSetDetails[]) => void;
+			let finish!: (read: { cookies: CookiesSetDetails[]; warnings: [] }) => void;
 			let signal!: AbortSignal;
 			const { value } = deps({ readCookies: (_source, _profiles, readSignal) => { signal = readSignal; return new Promise((resolve) => { finish = resolve; }); } });
 			const signins = createCloudSignins(value);
 			const reading = signins.prepare({});
 			signins.discard();
 			expect(signal.aborted).toBe(true);
-			finish(COOKIES);
+			finish({ cookies: COOKIES, warnings: [] });
 			await expect(reading).rejects.toThrow(/cancelled/);
 
 			const quick = createCloudSignins(deps().value);

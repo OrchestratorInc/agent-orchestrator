@@ -19,6 +19,7 @@ import {
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { warningText } from "./settings/BrowserImportDialog";
 
 type Bridge = Partial<AoBridge>;
 type Prepared = Awaited<ReturnType<AoBridge["cloud"]["prepareBrowserSignins"]>>;
@@ -199,6 +200,7 @@ export function CloudSigninsDialog({
 									</li>
 								))}
 							</ul>
+							{read.warnings.map((warning) => <p className="text-xs text-muted-foreground" key={warning.code}>{warningText(warning)}</p>)}
 							<p className="text-xs text-muted-foreground">{t("browser.signins.warning")}</p>
 							<p className="text-xs text-muted-foreground">{t("browser.signins.sharedNote")}</p>
 						</div>

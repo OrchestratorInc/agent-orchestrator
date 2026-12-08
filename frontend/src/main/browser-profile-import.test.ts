@@ -691,7 +691,7 @@ describe("BrowserProfileImportService", () => {
 		});
 		const source = (await service.discover()).sources[0]!;
 
-		const cookies = await service.readCookies(source.id, [source.profiles[0]!.id], new AbortController().signal);
+		const { cookies } = await service.readCookies(source.id, [source.profiles[0]!.id], new AbortController().signal);
 
 		expect(cookies.map((cookie) => cookie.name)).toContain("session");
 		expect(cookies.map((cookie) => cookie.name)).not.toContain("expired");

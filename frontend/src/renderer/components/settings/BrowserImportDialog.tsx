@@ -601,7 +601,7 @@ function ResultStep({ empty, includeCookies, includeHistory, result }: { empty: 
 	);
 }
 
-function warningText(warning: BrowserImportWarning): string {
+export function warningText(warning: BrowserImportWarning): string {
 	return appI18n.t(warningKey(warning.code), { count: warning.count ?? 0 });
 }
 

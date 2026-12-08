@@ -50,6 +50,7 @@ const IMPORT_TOTAL_MAX_BYTES = 512 * 1024 * 1024;
 const LOCAL_STATE_MAX_BYTES = 4 * 1024 * 1024;
 const STAGING_STALE_AGE_MS = 24 * 60 * 60 * 1_000;
 const SOURCE_ID_PATTERN = /^[0-9a-f]{32}$/;
+const OMITTED_COOKIE_WARNINGS = new Set<BrowserImportWarning["code"]>(["encrypted-cookies-skipped", "isolated-cookies-skipped", "invalid-cookies-skipped", "cookie-limit-truncated"]);
 
 type BrowserFamily = "chromium" | "firefox" | "safari";
 
@@ -684,7 +685,7 @@ export class BrowserProfileImportService {
 		return sources;
 	}
 
-	async readCookies(sourceId: unknown, profileIds: unknown, callerSignal: AbortSignal): Promise<CookiesSetDetails[]> {
+	async readCookies(sourceId: unknown, profileIds: unknown, callerSignal: AbortSignal): Promise<{ cookies: CookiesSetDetails[]; warnings: BrowserImportWarning[] }> {
 		if (this.disposed) throw new Error("Browser profile import is unavailable.");
 		const signal = AbortSignal.any([callerSignal, this.lifetime.signal]);
 		if (typeof sourceId !== "string" || !SOURCE_ID_PATTERN.test(sourceId)) throw new Error("Browser import source is invalid.");
@@ -700,13 +701,18 @@ export class BrowserProfileImportService {
 			const budget = new SourceBudget();
 			const decryptor = await ChromiumCookieDecryptor.create(source, this.context.platform, signal);
 			const cookies: ImportedCookie[] = [];
+			const warnings: BrowserImportWarning[] = [];
 			for (const profile of selected) {
 				throwIfImportAborted(signal);
 				const data = await readProfileData(source, profile, { includeCookies: true, includeHistory: false }, staging, budget, decryptor, this.now());
 				cookies.push(...data.cookies);
+				warnings.push(...data.warnings.filter((warning) => OMITTED_COOKIE_WARNINGS.has(warning.code)));
 			}
 			throwIfImportAborted(signal);
-			return dedupeCookies(cookies).cookies.map(({ dedupeKey: _dedupeKey, ...details }) => details);
+			return {
+				cookies: dedupeCookies(cookies).cookies.map(({ dedupeKey: _dedupeKey, ...details }) => details),
+				warnings: mergeWarnings(warnings),
+			};
 		} catch (error) {
 			throw redactImportPaths(error, sourceRoots, this.stagingBase());
 		} finally {

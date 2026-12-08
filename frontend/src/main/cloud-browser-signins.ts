@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { BlockList, isIP } from "node:net";
 import type { CookiesSetDetails } from "electron";
 import { getDomain } from "tldts";
+import type { BrowserImportWarning } from "../shared/browser-profile-import";
 import type { ControlPlaneUrlResolver } from "./cloud-control-plane-url";
 import { parseCloudBaseUrl } from "./cloud-cp-proxy";
 
@@ -14,7 +15,7 @@ const HOLD_MS = 10 * 60 * 1_000;
 const ID = /^[\w-]{1,128}$/;
 
 export type CloudSigninSite = { site: string; cookies: number };
-export type CloudSigninsPrepared = { token: string; sites: CloudSigninSite[] };
+export type CloudSigninsPrepared = { token: string; sites: CloudSigninSite[]; warnings: BrowserImportWarning[] };
 export type CloudSigninsSaved = { sites: number; cookies: number; sessions: number; failed: number };
 
 type WireCookie = {
@@ -29,7 +30,7 @@ type WireCookie = {
 };
 
 export type CloudSigninsDeps = {
-	readCookies: (sourceId: unknown, profileIds: unknown, signal: AbortSignal) => Promise<CookiesSetDetails[]>;
+	readCookies: (sourceId: unknown, profileIds: unknown, signal: AbortSignal) => Promise<{ cookies: CookiesSetDetails[]; warnings: BrowserImportWarning[] }>;
 	controlPlaneUrl: ControlPlaneUrlResolver;
 	getToken: () => Promise<string | null>;
 	trustedSender: (sender: unknown) => boolean;
@@ -126,7 +127,7 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 			drop();
 			const controller = new AbortController();
 			reading = controller;
-			const cookies = await deps.readCookies(sourceId, profileIds, controller.signal);
+			const { cookies, warnings } = await deps.readCookies(sourceId, profileIds, controller.signal);
 			if (controller.signal.aborted) throw new Error("Reading the sign-ins was cancelled.");
 			reading = undefined;
 			const sites = groupBySite(cookies);
@@ -138,6 +139,7 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 			return {
 				token,
 				sites: [...sites].map(([site, cookies]) => ({ site, cookies: cookies.length })).sort((a, b) => a.site.localeCompare(b.site)),
+				warnings,
 			};
 		},
 		discard(): void {
