@@ -1,5 +1,6 @@
 import {
 	type KeyboardEvent,
+	type ReactElement,
 	type PointerEvent as ReactPointerEvent,
 	type ReactNode,
 	type Ref,
@@ -249,6 +250,7 @@ export function SessionInspectorShellView({
 	onLauncherOpenChange,
 	onNewTabOpenChange,
 	onOpenLauncherTab,
+	renderAddTab,
 	onReorderTabs,
 	onTabDragStart,
 	onViewChange,
@@ -289,6 +291,12 @@ export function SessionInspectorShellView({
 	onLauncherOpenChange?: (open: boolean) => void;
 	onNewTabOpenChange?: (open: boolean) => void;
 	onOpenLauncherTab?: (view: InspectorView) => void;
+	/**
+	 * Wraps the `+` button, so the host can open its own menu of panels from it.
+	 * Given, `+` no longer opens the New tab page; the page still stands in when
+	 * the last tab closes.
+	 */
+	renderAddTab?: (button: ReactElement) => ReactNode;
 	/** Reorders open modular tabs when dragged horizontally in the tab strip. */
 	onReorderTabs?: (orderedIds: InspectorView[]) => void;
 	/** A press on a reorderable tab, for a host that lets tabs leave the strip. */
@@ -624,25 +632,30 @@ export function SessionInspectorShellView({
 						</div>
 						{launcherTabs.length > 0 ? (
 							<div className="workspace-topbar-actions flex shrink-0 items-center pl-(--gap-topbar-control)" data-tab-strip-action="">
-								<button
-									aria-label={resolvedNewTabLabel}
-									className="session-inspector__add-tab group/button relative isolate inline-flex size-control-md shrink-0 cursor-pointer items-center justify-center rounded-(--radius-control) border-0 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active"
-									data-testid="inspector-add-tab"
-									onClick={openNewTab}
-									title={resolvedNewTabLabel}
-									type="button"
-								>
-									<PlusIcon className="size-icon-md" />
-									{hasHiddenBadge ? (
-										<span
-											aria-hidden="true"
-											className="absolute right-1 top-1 inline-flex size-dot-sm"
-											data-testid="browser-unseen-indicator"
-										>
-											<span className="relative inline-flex size-dot-sm rounded-full bg-primary ring-2 ring-background" />
-										</span>
-									) : null}
-								</button>
+								{(() => {
+									const addTab = (
+									<button
+										aria-label={resolvedNewTabLabel}
+										className="session-inspector__add-tab group/button relative isolate inline-flex size-control-md shrink-0 cursor-pointer items-center justify-center rounded-(--radius-control) border-0 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground before:pointer-events-none before:absolute before:inset-1 before:-z-10 before:rounded-[inherit] before:bg-interactive-hover before:opacity-0 hover:before:inset-0 hover:before:opacity-100 focus-visible:before:inset-0 focus-visible:before:opacity-100 active:before:inset-0 active:before:opacity-100 active:before:bg-interactive-active"
+										data-testid="inspector-add-tab"
+										onClick={renderAddTab ? undefined : openNewTab}
+										title={resolvedNewTabLabel}
+										type="button"
+									>
+										<PlusIcon className="size-icon-md" />
+										{hasHiddenBadge ? (
+											<span
+												aria-hidden="true"
+												className="absolute right-1 top-1 inline-flex size-dot-sm"
+												data-testid="browser-unseen-indicator"
+											>
+												<span className="relative inline-flex size-dot-sm rounded-full bg-primary ring-2 ring-background" />
+											</span>
+										) : null}
+									</button>
+									);
+									return renderAddTab ? renderAddTab(addTab) : addTab;
+								})()}
 							</div>
 						) : null}
 					</div>
@@ -776,8 +789,6 @@ export function SessionInspectorShellView({
 										) : null}
 										{item.shortcut ? (
 											<span className="tracking-wide" data-inspector-launcher-shortcut="">{item.shortcut}</span>
-										) : item.isOpen ? (
-											<CheckIcon className="size-3.5 text-passive" />
 										) : null}
 									</span>
 								</button>

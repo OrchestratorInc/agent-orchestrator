@@ -139,7 +139,7 @@ import { ReviewerPicker, type ReviewerModelConfig } from "./ReviewerPicker";
 import { agentLabel } from "../lib/agent-options";
 import type { AgentInfo } from "../lib/agent-select-options";
 import { useAgentReadinessQuery, useEnsureAgentReadiness } from "../hooks/useAgentReadinessQuery";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { appI18n } from "../i18n";
 import type { MessageKey } from "../i18n";
@@ -303,6 +303,8 @@ export const SessionInspector = memo(function SessionInspector({
 		setTabsClearedState(next);
 	}, []);
 	const [launcherOpen, setLauncherOpen] = useState(false);
+	// The `+` button's menu of panels.
+	const [tabMenuOpen, setTabMenuOpen] = useState(false);
 	const [browserTopbarHost, setBrowserTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesTopbarHost, setFilesTopbarHost] = useState<HTMLDivElement | null>(null);
 	const [filesActionsHost, setFilesActionsHost] = useState<HTMLDivElement | null>(null);
@@ -356,6 +358,8 @@ export const SessionInspector = memo(function SessionInspector({
 	}, [tasksReading, tasksWatchable, uiKey]);
 	const updateLauncherOpen = useCallback((next: boolean) => {
 		setLauncherOpen(next);
+		// Whatever closes the New tab page closes the `+` menu too.
+		if (!next) setTabMenuOpen(false);
 		onLauncherOpenChange?.(next);
 	}, [onLauncherOpenChange]);
 	useEffect(() => {
@@ -810,6 +814,11 @@ export const SessionInspector = memo(function SessionInspector({
 			label: t(entry.labelKey),
 			shortcut: entry.id === "files" ? diffShortcutLabel : undefined,
 		}));
+	// Opens the panel's tab, or goes to it when it is already open.
+	const openLauncherTab = (next: InspectorView) => {
+		setNewTabOpen(false);
+		setView(next === "pr" && launcherPRView ? launcherPRView : next);
+	};
 	const classicHeaderActions = (
 		<>
 			{view === "browser" && !browserPoppedOut ? (
@@ -925,10 +934,29 @@ export const SessionInspector = memo(function SessionInspector({
 				onCloseTab={modularSidebar ? handleCloseTab : undefined}
 				onLauncherOpenChange={modularSidebar ? updateLauncherOpen : undefined}
 				onNewTabOpenChange={modularSidebar ? handleNewTabOpenChange : undefined}
-				onOpenLauncherTab={modularSidebar ? (next) => {
-					setNewTabOpen(false);
-					setView(next === "pr" && launcherPRView ? launcherPRView : next);
-				} : undefined}
+				onOpenLauncherTab={modularSidebar ? openLauncherTab : undefined}
+				renderAddTab={modularSidebar ? (button) => (
+					<DropdownMenu onOpenChange={setTabMenuOpen} open={tabMenuOpen}>
+						<DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
+						<DropdownMenuContent align="end" className="min-w-52" data-testid="inspector-tab-menu">
+							<DropdownMenuLabel>{t("inspector.launcherAria")}</DropdownMenuLabel>
+							{launcherTabs.map((item) => (
+								// A panel already open is still listed: picking it goes to its tab.
+								<DropdownMenuItem data-testid={`inspector-launcher-item-${item.id}`} key={item.id} onSelect={() => openLauncherTab(item.id)}>
+									<span className="inline-flex size-icon-base shrink-0 items-center justify-center [&_svg]:size-icon-base">{item.icon}</span>
+									<span className="truncate">{item.label}</span>
+									{item.badge ? <span aria-hidden="true" className="inline-flex size-dot-sm shrink-0 rounded-full bg-primary" /> : null}
+									{item.shortcut || item.count ? (
+										<DropdownMenuShortcut className="inline-flex items-center gap-2">
+											{item.count ? <span className="tabular-nums">{item.count > 99 ? "99+" : item.count}</span> : null}
+											{item.shortcut ? <span>{item.shortcut}</span> : null}
+										</DropdownMenuShortcut>
+									) : null}
+								</DropdownMenuItem>
+							))}
+						</DropdownMenuContent>
+					</DropdownMenu>
+				) : undefined}
 				onReorderTabs={modularSidebar ? handleReorderTabs : undefined}
 				onTabDragStart={modularSidebar ? startSidebarTabDrag : undefined}
 				onViewChange={setView}
