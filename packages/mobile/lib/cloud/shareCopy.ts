@@ -86,8 +86,10 @@ export const EXPIRY_OPTIONS: readonly { value: ShareExpiry; label: string }[] = 
 ];
 
 /** "Can watch" or "Can write": what a level lets someone do in one session. */
-export function roleLabel(role: ShareRole): string {
-	return role === "viewer" ? "Can watch" : "Can write";
+export function roleLabel(role: ShareRole, scope: "session" | "project" = "session"): string {
+	if (role === "viewer") return "Can watch";
+	// Writing to a whole project means starting sessions in it, as the desktop says.
+	return scope === "project" ? "Can start sessions" : "Can write";
 }
 
 export function roleDescription(role: ShareRole): string {
@@ -106,8 +108,8 @@ export function capLabel(cap: ShareModeCap | undefined): string {
 }
 
 /** A row's access as its trigger says it: the level, and the agent permissions when they aren't the usual Standard. */
-export function accessText(role: ShareRole, cap: ShareModeCap): string {
-	return role === "editor" && cap !== "standard" ? `${roleLabel(role)} · ${capLabel(cap)}` : roleLabel(role);
+export function accessText(role: ShareRole, cap: ShareModeCap, scope: "session" | "project" = "session"): string {
+	return role === "editor" && cap !== "standard" ? `${roleLabel(role, scope)} · ${capLabel(cap)}` : roleLabel(role, scope);
 }
 
 /** The general access sentence for "Only people with access", in words that fit the workspace. */

@@ -775,6 +775,8 @@ export type CloudTeam = {
 	/** Everyone in the team, invited emails included. */
 	memberCount: number;
 	orgId?: string;
+	/** The team's workspace, on a team from another workspace (GET /teams). */
+	orgName?: string;
 	/** The caller's role in the team; absent when they aren't in it. */
 	yourRole?: "owner" | "member";
 	/** Owners and workspace admins can change the team. */
@@ -803,7 +805,7 @@ export type CloudTeamMember = {
 	addedAt: string;
 };
 
-/** A team with its people and, unused here, what's shared with it. */
+/** A team with its people and what's shared with it. */
 export type CloudTeamDetail = { team: CloudTeam; members?: CloudTeamMember[]; shares?: CloudShareEntry[] };
 
 /** What removing someone or deleting a team takes away. */

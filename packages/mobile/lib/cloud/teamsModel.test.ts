@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { isLastTeamOwner, teamImpactSentence, teamLeave, teamMemberActions, teamRenameValue, teamRoleChoices, teamsMissingFromCloud, TEAM_NAME_MAX, withTeamRole } from "../../../shared/teams/team-rules";
 import { CloudError } from "./errors";
-import { confirmBody, confirmHead, listNames, lostText, memberName, memberSubtitle, roleBlockText, teamErrorText, teamSubtitle } from "./teamsModel";
+import { confirmBody, confirmHead, elsewhereSubtitle, listNames, lostText, memberName, memberSubtitle, roleBlockText, shareRowText, stoppedSharing, teamErrorText, teamSubtitle } from "./teamsModel";
 import type { CloudTeamDetail, CloudTeamMember } from "./types";
-import { teamsReadFailure, withoutMember, withTeamAnswer } from "./useTeams";
+import { teamsElsewhere, teamsReadFailure, withoutMember, withTeamAnswer } from "./useTeams";
 
 const member = (id: string, extra: Partial<CloudTeamMember> = {}): CloudTeamMember => ({
 	id, teamId: "t1", role: "member", invited: false, you: false, workspaceMember: false, addedAt: "2026-12-01T00:00:00Z", ...extra,
@@ -139,6 +139,22 @@ describe("teams copy", () => {
 			.toBe("3 people lose what was shared with Core: 1 session and 2 projects. Anything shared with them another way stays. This can't be undone.");
 		expect(confirmBody({ kind: "delete" }, "Core", impact({ people: 1, sessions: 1 }))).toMatch(/^1 person loses/);
 		expect(confirmBody({ kind: "delete" }, "Core", impact())).toBe("Nothing is shared with Core, so nobody loses access. This can't be undone.");
+	});
+});
+
+describe("teams elsewhere and shares", () => {
+	it("keeps only other workspaces' teams, each with its workspace", () => {
+		const mine = [{ id: "a", name: "A", memberCount: 2, orgId: "o1" }, { id: "b", name: "B", memberCount: 1, orgId: "o2", orgName: "Acme" }, { id: "c", name: "C", memberCount: 1 }];
+		expect(teamsElsewhere(mine, "o1").map((team) => team.id)).toEqual(["b"]);
+		expect(elsewhereSubtitle(mine[1]!)).toBe("Acme · 1 person");
+		expect(elsewhereSubtitle({ memberCount: 3 })).toBe("3 people");
+	});
+
+	it("names a share the way the desktop's rows do", () => {
+		expect(shareRowText({ scope: "session", sessionName: "Fix login", projectName: "web", sharedByName: "Asha" })).toEqual({ title: "Fix login", subtitle: "web · shared by Asha" });
+		expect(shareRowText({ scope: "session", projectName: "web" })).toEqual({ title: "web", subtitle: "web · shared by Someone" });
+		expect(shareRowText({ scope: "project", projectName: "web", sharedByName: "Ben" })).toEqual({ title: "web", subtitle: "Whole project · shared by Ben" });
+		expect(stoppedSharing({ projectName: "web" }, "Core")).toBe("Stopped sharing web with Core");
 	});
 });
 

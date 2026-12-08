@@ -6,19 +6,25 @@ import { AppSymbol } from "../AppSymbol";
 import { backOr } from "../backNavigation";
 import { haptics } from "../haptics";
 import { Spinner } from "../Spinner";
+import { ToastHost } from "../Toast";
+import { useToast } from "../useToast";
 import { textSelectionColors } from "../textSelection";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
 import { iconSize, space } from "../tokens";
 import { Button, EmptyState } from "../ui";
 import { useGlassBarInset } from "../useHeaderOverlap";
 import { useCloud } from "./CloudProvider";
-import { peopleCount } from "./shareCopy";
+import { defaultCap } from "../../../shared/share/share-access";
+import { accessText, peopleCount, roleLabel } from "./shareCopy";
+import { accessChoice, accessMenuGroups } from "./shareMenuModel";
 import { ShareMenu } from "./ShareMenu";
 import { Card, makeShareStyles, OptionRow, PeopleSearchField, PersonAvatar, Row, Section, TeamTile } from "./shareParts";
 import { shareOptions } from "./sharePeople";
-import { confirmBody, confirmHead, memberActionsLabel, memberName, memberSubtitle, peopleTitle, roleBlockText, roleForLabel, roleText, teamErrorText, TEAMS_COPY, type TeamConfirm } from "./teamsModel";
-import type { CloudTeamImpact } from "./types";
-import type { CloudTeamMember } from "./types";
+import {
+	confirmBody, confirmHead, memberActionsLabel, memberName, memberSubtitle, peopleTitle, roleBlockText, roleForLabel, roleText, sharedWithTitle,
+	shareRowText, stoppedSharing, stopSharingWith, teamErrorText, TEAMS_COPY, workspaceOf, type TeamConfirm,
+} from "./teamsModel";
+import type { CloudShareEntry, CloudShareModeCap, CloudShareRole, CloudTeamDetail, CloudTeamImpact, CloudTeamMember } from "./types";
 import { useShareCandidates } from "./useShareCandidates";
 import { useTeam, withoutMember, withTeamAnswer } from "./useTeams";
 
@@ -40,18 +46,25 @@ function ask(title: string, message: string, action: string): Promise<boolean> {
  * A team's page, as the desktop's Settings › Teams page for one team: its
  * name, renamed in place; its people, added by name or email, each with a
  * role menu (Owner or Member) and Remove in their row's menu; Leave team for
- * someone in it; and Delete team. Removing someone, leaving and deleting
- * first ask Cloud what people would lose, and say it. Someone who can't
- * manage the team sees it without the controls, and can still leave.
+ * someone in it; what's shared with it, each share's access changed or
+ * stopped from its menu; and Delete team. Removing someone, leaving and
+ * deleting first ask Cloud what people would lose, and say it. Someone who
+ * can't manage the team sees it without the controls, and can still leave.
+ *
+ * `externalOrgId` opens a team from another workspace the caller is in (the
+ * desktop's "Teams you're in"): read through the caller's own teams, with its
+ * workspace named, and changed in that workspace.
  */
-export function TeamScreen({ teamId }: { teamId: string }) {
+export function TeamScreen({ teamId, externalOrgId }: { teamId: string; externalOrgId?: string }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeShareStyles);
 	const router = useRouter();
 	const glassInset = useGlassBarInset();
 	const cloud = useCloud();
-	const orgId = cloud.status === "ready" ? cloud.org?.id : undefined;
-	const { state, reload, retry, apply } = useTeam(cloud.client, orgId, teamId);
+	const external = Boolean(externalOrgId);
+	const orgId = externalOrgId ?? (cloud.status === "ready" ? cloud.org?.id : undefined);
+	const { state, reload, retry, apply } = useTeam(cloud.client, orgId, teamId, external);
+	const toast = useToast();
 	const detail = state.kind === "ready" ? state.detail : undefined;
 
 	const [name, setName] = useState<string>();
@@ -136,6 +149,44 @@ export function TeamScreen({ teamId }: { teamId: string }) {
 		});
 	};
 
+	const withShares = (update: (shares: CloudShareEntry[]) => CloudShareEntry[]) =>
+		apply((current: CloudTeamDetail) => ({ ...current, shares: update(current.shares ?? []) }));
+
+	/** Shows the new access at once; a refusal puts the old one back and says why. */
+	const changeShare = (entry: CloudShareEntry, role: CloudShareRole, modeCap: CloudShareModeCap) => {
+		haptics.select();
+		setError(undefined);
+		withShares((shares) => shares.map((other) => (other.grantId === entry.grantId ? { ...other, role, modeCap } : other)));
+		cloud.client.updateShareEntry(orgId, entry.projectId, entry.grantId, { role, modeCap }).then((answer) => {
+			if (answer?.entry) withShares((shares) => shares.map((other) => (other.grantId === entry.grantId ? { ...other, ...answer.entry } : other)));
+		}, (failure: unknown) => {
+			haptics.error();
+			withShares((shares) => shares.map((other) => (other.grantId === entry.grantId ? entry : other)));
+			setError(teamErrorText(failure, TEAMS_COPY.saveFailed));
+		});
+	};
+
+	/** Stops a share with the team; it comes back where it was if Cloud refuses. */
+	const stopShare = (entry: CloudShareEntry) => {
+		haptics.select();
+		setError(undefined);
+		const index = (state.detail.shares ?? []).findIndex((other) => other.grantId === entry.grantId);
+		withShares((shares) => shares.filter((other) => other.grantId !== entry.grantId));
+		cloud.client.revokeShareGrant(orgId, entry.projectId, entry.grantId).then(() => {
+			haptics.success();
+			toast.show(stoppedSharing(entry, team.name), { tone: "success" });
+		}, (failure: unknown) => {
+			haptics.error();
+			withShares((shares) => {
+				if (shares.some((other) => other.grantId === entry.grantId)) return shares;
+				const next = [...shares];
+				next.splice(Math.min(Math.max(index, 0), next.length), 0, entry);
+				return next;
+			});
+			setError(teamErrorText(failure, TEAMS_COPY.saveFailed));
+		});
+	};
+
 	const add = (email: string) => {
 		if (adding) return;
 		haptics.select();
@@ -187,6 +238,7 @@ export function TeamScreen({ teamId }: { teamId: string }) {
 	};
 
 	const leave = teamLeave(team.yourRole, members);
+	const shares = state.detail.shares ?? [];
 	const shown = showAll ? members : members.slice(0, MEMBERS_SHOWN);
 	const hidden = members.length - shown.length;
 
@@ -224,9 +276,16 @@ export function TeamScreen({ teamId }: { teamId: string }) {
 						</View>
 					) : (
 						<Card>
-							<Row first leading={<TeamTile />} title={team.name} subtitle={peopleCount(team.memberCount)} testID="team-name" />
+							<Row
+								first
+								leading={<TeamTile />}
+								title={team.name}
+								subtitle={external && team.orgName ? `${workspaceOf(team.orgName)} · ${peopleCount(team.memberCount)}` : peopleCount(team.memberCount)}
+								testID="team-name"
+							/>
 						</Card>
 					)}
+					{manage && external && team.orgName ? <Text style={[styles.footnote, styles.inset]} testID="team-workspace">{workspaceOf(team.orgName)}</Text> : null}
 				</Section>
 
 				<Section title={peopleTitle(members.length)}>
@@ -267,6 +326,26 @@ export function TeamScreen({ teamId }: { teamId: string }) {
 					{hidden > 0 ? <Button title={`Show ${hidden} more`} variant="ghost" onPress={() => setShowAll(true)} /> : null}
 				</Section>
 
+				<Section title={sharedWithTitle(team.name)}>
+					<Card>
+						{shares.length === 0 ? (
+							<Text style={[styles.footnote, { paddingHorizontal: space.md, paddingVertical: space.md }]} testID="team-shares-empty">
+								{manage ? TEAMS_COPY.nothingSharedManage : TEAMS_COPY.nothingShared}
+							</Text>
+						) : shares.map((entry, index) => (
+							<ShareRow
+								key={`${entry.projectId}:${entry.scope}:${entry.sessionId ?? ""}`}
+								entry={entry}
+								first={index === 0}
+								manage={manage}
+								team={team.name}
+								onChange={(role, modeCap) => changeShare(entry, role, modeCap)}
+								onStop={() => stopShare(entry)}
+							/>
+						))}
+					</Card>
+				</Section>
+
 				{error ? <Text accessibilityRole="alert" style={[styles.error, styles.inset]} testID="team-error">{error}</Text> : null}
 
 				{leave !== "none" || manage ? (
@@ -300,7 +379,50 @@ export function TeamScreen({ teamId }: { teamId: string }) {
 					</View>
 				) : null}
 			</ScrollView>
+			<ToastHost toast={toast} />
 		</>
+	);
+}
+
+function ShareRow({ entry, first, manage, team, onChange, onStop }: {
+	entry: CloudShareEntry;
+	first: boolean;
+	manage: boolean;
+	team: string;
+	onChange: (role: CloudShareRole, modeCap: CloudShareModeCap) => void;
+	onStop: () => void;
+}) {
+	const t = useTheme();
+	const styles = useThemedStyles(makeShareStyles);
+	const text = shareRowText(entry);
+	const modeCap = entry.modeCap ?? defaultCap(entry.role);
+	return (
+		<Row
+			first={first}
+			leading={(
+				<View style={styles.teamTile}>
+					<AppSymbol name={entry.scope === "session" ? "chat" : "folder"} size={iconSize.sm} color={t.textSecondary} />
+				</View>
+			)}
+			title={text.title}
+			subtitle={text.subtitle}
+			trailing={manage ? (
+				<ShareMenu
+					label={accessText(entry.role, modeCap, entry.scope)}
+					groups={accessMenuGroups({ role: entry.role, modeCap, scope: entry.scope, removable: true, stopLabel: stopSharingWith(team) })}
+					onSelect={(id) => {
+						const choice = accessChoice(id, { role: entry.role, modeCap });
+						if (choice === "stop") onStop();
+						else if (choice) onChange(choice.role, choice.modeCap);
+					}}
+					accessibilityLabel={`Access for ${text.title}: ${accessText(entry.role, modeCap, entry.scope)}`}
+					testID={`team-share-${entry.grantId}`}
+				/>
+			) : (
+				<Text style={styles.value}>{roleLabel(entry.role, entry.scope)}</Text>
+			)}
+			testID={`team-share-row-${entry.grantId}`}
+		/>
 	);
 }
 

@@ -345,6 +345,12 @@ export function createCloudClient(options: CloudClientOptions) {
 		/** The workspace's teams. */
 		listTeams: (orgId: string, signal?: AbortSignal) =>
 			json<{ teams: CloudTeam[] }>("GET", `${org(orgId)}/teams`, { signal }),
+		/** Every team the caller is in, across workspaces; each says its workspace. */
+		listMyTeams: (signal?: AbortSignal) =>
+			json<{ teams: CloudTeam[] }>("GET", "/teams", { signal }),
+		/** A team the caller is in, read without its workspace (one they may not belong to). */
+		getMyTeam: (teamId: string, signal?: AbortSignal) =>
+			json<CloudTeamDetail>("GET", `/teams/${seg(teamId)}`, { signal }),
 		/** A team, its people and what's shared with it. */
 		getTeam: (orgId: string, teamId: string, signal?: AbortSignal) =>
 			json<CloudTeamDetail>("GET", `${org(orgId)}/teams/${seg(teamId)}`, { signal }),

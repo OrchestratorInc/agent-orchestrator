@@ -1,7 +1,7 @@
 import { createElement, useEffect, type ReactNode } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CloudShareCandidate, CloudTeam, CloudTeamDetail, CloudTeamMember } from "./types";
+import type { CloudShareCandidate, CloudShareEntry, CloudTeam, CloudTeamDetail, CloudTeamMember } from "./types";
 
 // Renders the Teams list and a team's page with React Native's views as host
 // elements and a fake Cloud client, so each control can be pressed and the
@@ -15,6 +15,7 @@ const fixtures = vi.hoisted(() => ({
 	router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
 	cloud: undefined as unknown as Record<string, unknown>,
 	candidates: [] as CloudShareCandidate[],
+	toasts: [] as string[],
 }));
 
 function host(name: string) {
@@ -46,6 +47,8 @@ vi.mock("../useHeaderOverlap", () => ({ useGlassBarInset: () => 0 }));
 vi.mock("../Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("../ui", () => ({ Button: "Button", EmptyState: "EmptyState" }));
+vi.mock("../Toast", () => ({ ToastHost: "ToastHost" }));
+vi.mock("../useToast", () => ({ useToast: () => ({ current: undefined, show: (text: string) => fixtures.toasts.push(text), hide: () => {} }) }));
 vi.mock("../haptics", () => ({ haptics: new Proxy({}, { get: () => () => {} }) }));
 vi.mock("../textSelection", () => ({ textSelectionColors: () => ({}) }));
 vi.mock("./CloudProvider", () => ({ useCloud: () => fixtures.cloud }));
@@ -70,6 +73,10 @@ const member = (id: string, extra: Partial<CloudTeamMember> = {}): CloudTeamMemb
 	id, teamId: "t1", role: "member", invited: false, you: false, workspaceMember: false, addedAt: "2026-12-01T00:00:00Z", ...extra,
 });
 const team = (extra: Partial<CloudTeam> = {}): CloudTeam => ({ id: "t1", name: "Core", memberCount: 3, canManage: true, yourRole: "owner", ...extra });
+const share = (grantId: string, extra: Partial<CloudShareEntry> = {}): CloudShareEntry => ({
+	grantId, subject: { kind: "team", teamId: "t1", teamName: "Core" }, scope: "session", sessionId: `s-${grantId}`, sessionName: "Fix login",
+	projectId: "p1", projectName: "web", role: "viewer", modeCap: "read-only", deniedCommands: [], source: "direct", sharedByName: "Asha", createdAt: "2026-12-01T00:00:00Z", ...extra,
+});
 
 function detail(extra: Partial<CloudTeamDetail> = {}): CloudTeamDetail {
 	return {
@@ -99,6 +106,10 @@ function fakeClient(start: CloudTeamDetail) {
 		teamMemberImpact: vi.fn(async () => ({ people: 1, sessions: 2, projects: 0, keeps: [] })),
 		removeTeamMember: vi.fn(async () => undefined),
 		teamImpact: vi.fn(async () => ({ people: 2, sessions: 1, projects: 1, keeps: [] })),
+		listMyTeams: vi.fn(async () => ({ teams: [] as CloudTeam[] })),
+		getMyTeam: vi.fn(async () => current),
+		updateShareEntry: vi.fn(async (_org: string, _project: string, grantId: string, body: { role: CloudShareEntry["role"]; modeCap?: CloudShareEntry["modeCap"] }) => ({ entry: { ...share(grantId), ...body } })),
+		revokeShareGrant: vi.fn(async () => undefined),
 		deleteTeam: vi.fn(async () => undefined),
 		updateTeamMember: vi.fn(async (_org: string, _team: string, memberId: string, role: "owner" | "member") => {
 			current = { ...current, members: (current.members ?? []).map((m) => (m.id === memberId ? { ...m, role } : m)) };
@@ -128,6 +139,7 @@ async function answer(action: string) {
 beforeEach(() => {
 	fixtures.alerts.length = 0;
 	fixtures.candidates = [];
+	fixtures.toasts.length = 0;
 	fixtures.router.push.mockReset();
 	fixtures.router.back.mockReset();
 	client = fakeClient(detail());
@@ -161,6 +173,121 @@ describe("TeamsScreen", () => {
 	});
 });
 
+describe("TeamsScreen: teams in other workspaces", () => {
+	it("lists them second, with their workspace, and opens one in its workspace", async () => {
+		client.listMyTeams.mockResolvedValue({ teams: [
+			team({ orgId: "o1" }),
+			team({ id: "x1", name: "Partners", orgId: "o2", orgName: "Acme", memberCount: 4, yourRole: "member", canManage: false }),
+		] });
+		await render(<TeamsScreen />);
+		expect(allByType("Section").map((section) => section.props.title)).toEqual(["Your teams", "Teams you're in · other workspaces"]);
+		// The workspace's own team isn't listed twice.
+		expect(renderer!.root.findAll((node) => node.props.testID === "teams-row-t1" && typeof node.type === "string")).toHaveLength(1);
+		const row = byTestId("teams-row-x1");
+		expect(row.props.accessibilityLabel).toBe("Partners, Acme · 4 people, Member");
+		await act(async () => row.props.onPress());
+		expect(fixtures.router.push).toHaveBeenCalledWith({ pathname: "/settings/cloud/teams/[team]", params: { team: "x1", org: "o2" } });
+	});
+
+	it("keeps Your teams, with New team, when only other workspaces have teams", async () => {
+		client.listTeams.mockResolvedValue({ teams: [] });
+		client.listMyTeams.mockResolvedValue({ teams: [team({ id: "x1", name: "Partners", orgId: "o2", orgName: "Acme" })] });
+		await render(<TeamsScreen />);
+		expect(byTestId("teams-none-here").props.children).toBe("No teams in this workspace yet.");
+		expect(allByType("NewTeamRow")).toHaveLength(1);
+		expect(renderer!.root.findAll((node) => node.props.testID === "teams-empty")).toHaveLength(0);
+	});
+
+	it("still lists the workspace's teams when the caller's own list fails", async () => {
+		client.listMyTeams.mockRejectedValue(new Error("offline"));
+		await render(<TeamsScreen />);
+		expect(allByType("Section").map((section) => section.props.title)).toEqual(["Your teams"]);
+	});
+});
+
+describe("TeamScreen: what's shared with the team", () => {
+	const withShares = () => detail({ shares: [share("g1"), share("g2", { scope: "project", sessionId: undefined, sessionName: undefined, role: "editor", modeCap: "trusted", sharedByName: undefined })] });
+
+	it("lists each share with who shared it, and its access in a menu", async () => {
+		client.getTeam.mockResolvedValue(withShares());
+		await render(<TeamScreen teamId="t1" />);
+		expect(allByType("Section").map((section) => section.props.title)).toContain("Shared with Core");
+		const rows = renderer!.root.findAll((node) => typeof node.props.testID === "string" && node.props.testID.startsWith("team-share-row-") && (node.type as unknown) === "Row");
+		expect(rows.map((row) => [row.props.title, row.props.subtitle])).toEqual([
+			["Fix login", "web · shared by Asha"],
+			["web", "Whole project · shared by Someone"],
+		]);
+		expect(byTestId("team-share-g1").props.label).toBe("Can watch");
+		expect(byTestId("team-share-g2").props.label).toBe("Can start sessions · Trusted");
+		expect(byTestId("team-share-g1").props.groups.at(-1).items).toEqual([{ id: "stop", title: "Stop sharing with Core", destructive: true }]);
+	});
+
+	it("changes a share's access at once, and puts it back if Cloud refuses", async () => {
+		client.getTeam.mockResolvedValue(withShares());
+		await render(<TeamScreen teamId="t1" />);
+		await act(async () => byTestId("team-share-g1").props.onSelect("role:editor"));
+		expect(client.updateShareEntry).toHaveBeenCalledWith("o1", "p1", "g1", { role: "editor", modeCap: "standard" });
+		expect(byTestId("team-share-g1").props.label).toBe("Can write");
+
+		client.updateShareEntry.mockRejectedValueOnce(new Error("Not yours to change."));
+		await act(async () => byTestId("team-share-g1").props.onSelect("cap:trusted"));
+		await act(async () => {});
+		expect(byTestId("team-share-g1").props.label).toBe("Can write");
+		expect(byTestId("team-error").props.children).toBe("Not yours to change.");
+	});
+
+	it("stops sharing, says so, and brings the row back if Cloud refuses", async () => {
+		client.getTeam.mockResolvedValue(withShares());
+		await render(<TeamScreen teamId="t1" />);
+		await act(async () => byTestId("team-share-g1").props.onSelect("stop"));
+		expect(client.revokeShareGrant).toHaveBeenCalledWith("o1", "p1", "g1");
+		expect(renderer!.root.findAll((node) => node.props.testID === "team-share-g1")).toHaveLength(0);
+		expect(fixtures.toasts).toEqual(["Stopped sharing Fix login with Core"]);
+
+		client.revokeShareGrant.mockRejectedValueOnce(new Error("offline"));
+		await act(async () => byTestId("team-share-g2").props.onSelect("stop"));
+		await act(async () => {});
+		expect(byTestId("team-share-g2").props.label).toBe("Can start sessions · Trusted");
+		expect(byTestId("team-error").props.children).toBe("offline");
+	});
+
+	it("shows shares without controls to someone who can't manage the team, and says when there are none", async () => {
+		client.getTeam.mockResolvedValue({ ...withShares(), team: team({ canManage: false, yourRole: "member" }) });
+		await render(<TeamScreen teamId="t1" />);
+		expect(renderer!.root.findAll((node) => node.props.testID === "team-share-g1" && (node.type as unknown) === "ShareMenu")).toHaveLength(0);
+		expect(allByType("Text").some((text) => text.props.children === "Can start sessions")).toBe(true);
+	});
+
+	it("says nothing is shared yet, pointing a manager at the Share button", async () => {
+		await render(<TeamScreen teamId="t1" />);
+		expect(byTestId("team-shares-empty").props.children).toBe("Nothing is shared with this team yet. Share a session from its Share button.");
+	});
+});
+
+describe("TeamScreen: a team from another workspace", () => {
+	it("reads it through the caller's teams, names its workspace, and changes it there", async () => {
+		const outside = detail({ team: team({ id: "x1", name: "Partners", orgId: "o2", orgName: "Acme", canManage: false, yourRole: "member" }) });
+		client.getMyTeam.mockResolvedValue(outside);
+		client.leaveTeamImpact.mockResolvedValue({ people: 1, sessions: 0, projects: 0, keeps: [] });
+		await render(<TeamScreen teamId="x1" externalOrgId="o2" />);
+		expect(client.getMyTeam).toHaveBeenCalledWith("x1");
+		expect(client.getTeam).not.toHaveBeenCalled();
+		expect(byTestId("team-name").props.subtitle).toBe("Acme workspace · 3 people");
+		await act(async () => byTestId("team-leave").findByType("Button" as never).props.onPress());
+		await answer("Leave team");
+		expect(client.leaveTeam).toHaveBeenCalledWith("x1");
+	});
+
+	it("lets an owner there manage it in that workspace", async () => {
+		const outside = detail({ team: team({ id: "x1", name: "Partners", orgId: "o2", orgName: "Acme" }) });
+		client.getMyTeam.mockResolvedValue(outside);
+		await render(<TeamScreen teamId="x1" externalOrgId="o2" />);
+		expect(byTestId("team-workspace").props.children).toBe("Acme workspace");
+		await act(async () => byTestId("team-member-actions-ann").props.onSelect("remove"));
+		expect(client.teamMemberImpact).toHaveBeenCalledWith("o2", "x1", "ann");
+	});
+});
+
 describe("TeamScreen", () => {
 	it("shows the team's people, each with a role menu, and a member menu for everyone else", async () => {
 		await render(<TeamScreen teamId="t1" />);
@@ -170,7 +297,7 @@ describe("TeamScreen", () => {
 		expect(allByType("ShareMenu").map((menu) => menu.props.testID)).toEqual([
 			"team-member-role-me", "team-member-role-ann", "team-member-actions-ann", "team-member-role-bo", "team-member-actions-bo",
 		]);
-		expect(allByType("Section").map((section) => section.props.title)).toEqual(["Name", "People · 3"]);
+		expect(allByType("Section").map((section) => section.props.title)).toEqual(["Name", "People · 3", "Shared with Core"]);
 	});
 
 	it("removes someone after saying what they lose", async () => {

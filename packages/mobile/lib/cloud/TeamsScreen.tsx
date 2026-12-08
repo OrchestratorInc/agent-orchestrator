@@ -11,13 +11,15 @@ import { useGlassBarInset } from "../useHeaderOverlap";
 import { useCloud } from "./CloudProvider";
 import { offerNewTeam } from "./newTeamHandoff";
 import { Card, makeShareStyles, NewTeamRow, Section, TeamTile } from "./shareParts";
-import { roleText, teamSubtitle, TEAMS_COPY } from "./teamsModel";
+import { elsewhereSubtitle, roleText, teamSubtitle, TEAMS_COPY } from "./teamsModel";
 import type { CloudTeam } from "./types";
 import { useTeams } from "./useTeams";
 
 /**
  * Orchestrator Cloud › Teams, as the desktop's Settings › Teams lists them:
- * the workspace's teams, each opening its own page, and New team. Read again
+ * the workspace's teams, each opening its own page, and New team; then the
+ * teams the caller is in from other workspaces, with each one's workspace.
+ * Read again
  * on every return, so a team renamed, changed or deleted on its page (or on
  * another device) shows at once.
  */
@@ -31,8 +33,8 @@ export function TeamsScreen() {
 	// A team made on New team opens once that page has gone back here.
 	const openOnReturn = useRef<string | undefined>(undefined);
 
-	const openTeam = useCallback((teamId: string) => {
-		router.push({ pathname: "/settings/cloud/teams/[team]", params: { team: teamId } });
+	const openTeam = useCallback((teamId: string, elsewhere?: { orgId: string }) => {
+		router.push({ pathname: "/settings/cloud/teams/[team]", params: elsewhere ? { team: teamId, org: elsewhere.orgId } : { team: teamId } });
 	}, [router]);
 
 	useFocusEffect(useCallback(() => {
@@ -71,7 +73,7 @@ export function TeamsScreen() {
 			</View>
 		);
 	}
-	if (state.teams.length === 0) {
+	if (state.teams.length === 0 && state.elsewhere.length === 0) {
 		return (
 			<View style={[styles.center, { paddingTop: glassInset }]} testID="teams-empty">
 				<EmptyState
@@ -92,21 +94,36 @@ export function TeamsScreen() {
 		>
 			<Section title={TEAMS_COPY.yourTeams}>
 				<Card>
+					{state.teams.length === 0 ? <Text style={[styles.footnote, { paddingHorizontal: space.md, paddingVertical: space.md }]} testID="teams-none-here">{TEAMS_COPY.noneHere}</Text> : null}
 					{state.teams.map((team, index) => (
-						<TeamRow key={team.id} team={team} first={index === 0} onPress={() => openTeam(team.id)} />
+						<TeamRow key={team.id} team={team} subtitle={teamSubtitle(team)} first={index === 0} onPress={() => openTeam(team.id)} />
 					))}
-					<NewTeamRow first={false} onPress={newTeam} testID="teams-new" />
+					<NewTeamRow first={state.teams.length === 0} onPress={newTeam} testID="teams-new" />
 				</Card>
 			</Section>
+			{state.elsewhere.length > 0 ? (
+				<Section title={TEAMS_COPY.teamsYoureIn}>
+					<Card>
+						{state.elsewhere.map((team, index) => (
+							<TeamRow
+								key={team.id}
+								team={team}
+								subtitle={elsewhereSubtitle(team)}
+								first={index === 0}
+								onPress={() => openTeam(team.id, { orgId: team.orgId ?? "" })}
+							/>
+						))}
+					</Card>
+				</Section>
+			) : null}
 		</ScrollView>
 	);
 }
 
-function TeamRow({ team, first, onPress }: { team: CloudTeam; first: boolean; onPress: () => void }) {
+function TeamRow({ team, subtitle, first, onPress }: { team: CloudTeam; subtitle: string; first: boolean; onPress: () => void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeShareStyles);
 	const role = roleText(team.yourRole);
-	const subtitle = teamSubtitle(team);
 	return (
 		<Pressable
 			accessibilityRole="button"

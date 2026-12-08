@@ -1,6 +1,6 @@
 import { teamImpactSentence, type TeamImpactFacts, type TeamRoleBlock } from "../../../shared/teams/team-rules";
 import { peopleCount } from "./shareCopy";
-import type { CloudTeam, CloudTeamMember } from "./types";
+import type { CloudShareEntry, CloudTeam, CloudTeamMember } from "./types";
 
 // The Teams pages' words: the desktop's (frontend/src/renderer/i18n/en.json,
 // teams.*), so a team reads the same managed from either app.
@@ -36,7 +36,40 @@ export const TEAMS_COPY = {
 	ownerNeedsWorkspace: "Only people in this workspace can be owners",
 	lastOwnerStays: "A team needs an owner. Make someone else an owner first.",
 	teamGone: "This team was deleted.",
+	teamsYoureIn: "Teams you're in · other workspaces",
+	noneHere: "No teams in this workspace yet.",
+	nothingShared: "Nothing is shared with this team yet.",
+	nothingSharedManage: "Nothing is shared with this team yet. Share a session from its Share button.",
 } as const;
+
+export function workspaceOf(name: string): string {
+	return `${name} workspace`;
+}
+
+/** A team from another workspace in the list: its workspace and size. */
+export function elsewhereSubtitle(team: Pick<CloudTeam, "orgName" | "memberCount">): string {
+	const people = peopleCount(team.memberCount);
+	return team.orgName ? `${team.orgName} · ${people}` : people;
+}
+
+export function sharedWithTitle(team: string): string {
+	return `Shared with ${team}`;
+}
+
+/** A share's row: the session (or project) and who shared it. */
+export function shareRowText(entry: Pick<CloudShareEntry, "scope" | "sessionName" | "projectName" | "sharedByName">): { title: string; subtitle: string } {
+	const by = entry.sharedByName || TEAMS_COPY.someone;
+	if (entry.scope === "session") return { title: entry.sessionName || entry.projectName, subtitle: `${entry.projectName} · shared by ${by}` };
+	return { title: entry.projectName, subtitle: `Whole project · shared by ${by}` };
+}
+
+export function stopSharingWith(team: string): string {
+	return `Stop sharing with ${team}`;
+}
+
+export function stoppedSharing(entry: Pick<CloudShareEntry, "sessionName" | "projectName">, team: string): string {
+	return `Stopped sharing ${entry.sessionName || entry.projectName} with ${team}`;
+}
 
 export function memberActionsLabel(name: string): string {
 	return `Actions for ${name}`;
