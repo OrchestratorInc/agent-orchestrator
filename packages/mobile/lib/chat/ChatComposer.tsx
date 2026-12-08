@@ -367,6 +367,10 @@ function Composer({
 	// page of its own (see WindowOverlay), so a page opened over the chat (a
 	// notification's session, say) must not open under it.
 	const [editor, setEditor] = useState<ComposerEditorOpening | null>(null);
+	// While the editor is open its caret is the draft's: the composer's own field,
+	// hidden under it, still reports a caret as the editor's typing updates its text.
+	const editorOpen = useRef(false);
+	editorOpen.current = editor != null;
 	const chatFocused = useIsFocused();
 	useEffect(() => {
 		if (!chatFocused) setEditor(null);
@@ -900,6 +904,7 @@ function Composer({
 			sendLabel: active || starting ? "Queue message" : "Send message",
 			canSendEmpty: quotes.length > 0 || attachments.length > 0,
 			onChange: (value) => { watchFieldBriefly(); latestText.current = value; setText(value); },
+			onCursor: setCursor,
 			onSend: () => { void latestSubmit.current("send"); },
 			onClosed: (closedAt) => setCursor(closedAt),
 		});
@@ -1236,7 +1241,7 @@ function Composer({
 							editable={!stopped && !submitting && !locked}
 							value={text}
 							onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}
-							onSelectionChange={(event) => setCursor(event.nativeEvent.selection.start)}
+							onSelectionChange={(event) => { if (!editorOpen.current) setCursor(event.nativeEvent.selection.start); }}
 							onFocus={() => { setFocused(true); keyboardSend.focused(); }}
 							onBlur={() => setFocused(false)}
 							placeholder={placeholder}

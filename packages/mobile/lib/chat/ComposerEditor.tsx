@@ -40,6 +40,8 @@ export type ComposerEditorOpening = {
 	/** Quotes or attachments go with it, so an empty text can still be sent. */
 	canSendEmpty: boolean;
 	onChange(text: string): void;
+	/** The editor's caret moved, so the draft's caret stays current while it is open. */
+	onCursor(cursor: number): void;
 	onSend(): void;
 	/** The editor is gone; `cursor` is where its caret last was. */
 	onClosed(cursor: number): void;
@@ -378,7 +380,7 @@ export function ComposerEditorHost({ editor, onDismissed }: {
 		focusComposer={editor.focusComposer}
 		typing={editor.typing}
 		onChange={editor.onChange}
-		onCursor={(value) => { cursor.current = value; }}
+		onCursor={(value) => { cursor.current = value; editor.onCursor(value); }}
 		onSend={editor.onSend}
 		onDismissed={onDismissed}
 	/>;
