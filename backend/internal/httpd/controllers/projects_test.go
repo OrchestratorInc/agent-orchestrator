@@ -729,3 +729,114 @@ func TestProjectsAPI_SetInstructions(t *testing.T) {
 	body, status, _ = doRequest(t, srv, "PATCH", "/api/v1/projects/missing/instructions", `{"agentRules":"x"}`)
 	assertErrorCode(t, body, status, http.StatusNotFound, "PROJECT_NOT_FOUND")
 }
+
+// Projects made or changed by Orchestrator V2 read through the V1 API as the
+// workspaces V1 already shows: a project created with repos, a single-repo
+// project that gained a repo, and a V1 workspace with an added repo.
+func TestProjectsAPI_V2ProjectsReadAsV1Workspaces(t *testing.T) {
+	t.Setenv("GIT_CEILING_DIRECTORIES", os.TempDir())
+	for _, kv := range [][2]string{{"GIT_AUTHOR_NAME", "AO Test"}, {"GIT_AUTHOR_EMAIL", "ao@example.com"}, {"GIT_COMMITTER_NAME", "AO Test"}, {"GIT_COMMITTER_EMAIL", "ao@example.com"}} {
+		t.Setenv(kv[0], kv[1])
+	}
+	store, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	dataDir := t.TempDir()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	srv := httptest.NewServer(httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{
+		Projects: projectsvc.NewWithDeps(projectsvc.Deps{Store: store, DataDir: dataDir}),
+	}, httpd.ControlDeps{}))
+	t.Cleanup(srv.Close)
+	withOrigin := func(name string) string {
+		dir := gitRepo(t, name)
+		if out, err := exec.Command("git", "-C", dir, "remote", "add", "origin", "https://example.com/"+name+".git").CombinedOutput(); err != nil {
+			t.Fatalf("git remote add: %v\n%s", err, out)
+		}
+		return dir
+	}
+	post := func(path, body string, want int) []byte {
+		t.Helper()
+		out, status, _ := doRequest(t, srv, "POST", path, body)
+		if status != want {
+			t.Fatalf("POST %s = %d, want %d; body=%s", path, status, want, out)
+		}
+		return out
+	}
+
+	post("/api/v1/projects", `{"name":"Docs","repos":[{"path":`+quote(withOrigin("docs"))+`},{"path":`+quote(withOrigin("site"))+`}]}`, http.StatusCreated)
+	post("/api/v1/projects", `{"path":`+quote(withOrigin("ao"))+`,"projectId":"ao"}`, http.StatusCreated)
+	post("/api/v1/projects/ao/repos", `{"path":`+quote(withOrigin("landing"))+`}`, http.StatusCreated)
+	parent := filepath.Join(t.TempDir(), "web")
+	api := filepath.Join(parent, "api")
+	if err := os.MkdirAll(api, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-b", "main", api}, {"-C", api, "commit", "--allow-empty", "-m", "initial"}, {"-C", api, "remote", "add", "origin", "https://example.com/api.git"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	post("/api/v1/projects", `{"path":`+quote(parent)+`,"projectId":"web","asWorkspace":true}`, http.StatusCreated)
+	post("/api/v1/projects/web/repos", `{"path":`+quote(withOrigin("ui"))+`}`, http.StatusCreated)
+
+	body, status, _ := doRequest(t, srv, "GET", "/api/v1/projects", "")
+	if status != http.StatusOK {
+		t.Fatalf("GET projects = %d; body=%s", status, body)
+	}
+	var list struct {
+		Projects []struct {
+			ID   string `json:"id"`
+			Kind string `json:"kind"`
+			Path string `json:"path"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Projects) != 3 {
+		t.Fatalf("projects = %+v, want docs, ao and web", list.Projects)
+	}
+	for _, p := range list.Projects {
+		if p.Kind != "workspace" {
+			t.Fatalf("project %s kind = %q, want workspace", p.ID, p.Kind)
+		}
+	}
+
+	wantRepos := map[string][]string{"docs": {"docs", "site"}, "ao": {"ao", "landing"}, "web": {"api", "ui"}}
+	for id, names := range wantRepos {
+		body, status, _ := doRequest(t, srv, "GET", "/api/v1/projects/"+id, "")
+		if status != http.StatusOK {
+			t.Fatalf("GET project %s = %d; body=%s", id, status, body)
+		}
+		var got struct {
+			Status  string `json:"status"`
+			Project struct {
+				Kind           string `json:"kind"`
+				Path           string `json:"path"`
+				WorkspaceRepos []struct {
+					Name         string `json:"name"`
+					RelativePath string `json:"relativePath"`
+				} `json:"workspaceRepos"`
+			} `json:"project"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != "ok" || got.Project.Kind != "workspace" || len(got.Project.WorkspaceRepos) != len(names) {
+			t.Fatalf("project %s = %s", id, body)
+		}
+		for i, name := range names {
+			if repo := got.Project.WorkspaceRepos[i]; repo.Name != name || repo.RelativePath != name {
+				t.Fatalf("project %s repo %d = %+v, want %s at %s", id, i, repo, name, name)
+			}
+		}
+		if id == "web" && got.Project.Path != parent {
+			t.Fatalf("web path = %q, want its own root %q kept", got.Project.Path, parent)
+		}
+		if id != "web" && !strings.HasPrefix(got.Project.Path, filepath.Join(dataDir, "projects")) {
+			t.Fatalf("project %s path = %q, want an owned root under %s", id, got.Project.Path, dataDir)
+		}
+	}
+}
