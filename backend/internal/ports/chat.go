@@ -789,6 +789,17 @@ type ChatMCPReloadResult struct {
 	Authoritative bool
 }
 
+// ChatReloadResult says how a Chat provider took up new configuration.
+type ChatReloadResult struct {
+	// Done is false while a turn, queued message, approval or background task
+	// keeps the provider busy.
+	Done bool
+	// InPlace reports a provider that reloaded its tool servers without a restart.
+	InPlace bool
+	// DroppedEffort is a saved effort the provider no longer offers.
+	DroppedEffort string
+}
+
 // ChatSkill is one capability the provider exposes to the agent, which a user can
 // invoke by name.
 type ChatSkill struct {
@@ -889,6 +900,11 @@ type (
 	// the conversation, and the only alternative is throwing the session away.
 	ChatMCPReloader interface {
 		ReloadMCPServers(ctx context.Context) (ChatMCPReloadResult, error)
+	}
+	// ChatRejectedEffortReporter names a saved effort the provider refused when
+	// the conversation resumed.
+	ChatRejectedEffortReporter interface {
+		RejectedEffort() string
 	}
 	// ChatMCPSigner starts the provider's own sign-in for one of its tool servers
 	// and returns the page the user opens.

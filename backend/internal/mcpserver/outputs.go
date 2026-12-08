@@ -74,6 +74,7 @@ var toolOutputs = map[string]map[string]any{
 		"ok": boolOut, "sessionId": textOut, "freed": boolOut, "cleanupPending": boolOut, "artifactsDeleted": boolOut,
 	}),
 	"session_restore":   object(map[string]any{"ok": boolOut, "sessionId": textOut, "restoreMode": textOut, "session": sessionOut}),
+	"session_reload":    object(map[string]any{"sessionId": textOut, "alreadyPending": boolOut}),
 	"session_rename":    object(map[string]any{"ok": boolOut, "sessionId": textOut, "displayName": textOut}),
 	"session_fork":      object(map[string]any{"sessionId": textOut, "displayName": textOut}),
 	"session_switch":    object(map[string]any{"status": textOut, "warnings": listOut, "settingsUpdated": boolOut, "stoppedTurn": boolOut}),

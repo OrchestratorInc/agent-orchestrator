@@ -619,6 +619,9 @@ type Manager struct {
 	updateStops updateStops
 	// versionRetries are sessions a version move could not start again.
 	versionRetries versionRetries
+	// reloads are sessions whose agent waits for its turn to end to reload.
+	reloadsMu sync.Mutex
+	reloads   map[domain.SessionID]bool
 	// versionMoves bounds the version moves restarting sessions at once.
 	versionMoves versionMoveSlots
 	// versionPolicy says whether and when sessions move to a new release;

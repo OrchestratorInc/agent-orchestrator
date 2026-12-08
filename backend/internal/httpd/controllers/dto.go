@@ -1424,6 +1424,12 @@ type ExitAgentResponse struct {
 	Session   SessionView      `json:"session"`
 }
 
+// ReloadAgentResponse is the body of POST /api/v1/sessions/{sessionId}/reload.
+type ReloadAgentResponse struct {
+	SessionID      domain.SessionID `json:"sessionId"`
+	AlreadyPending bool             `json:"alreadyPending" description:"A reload was already waiting for this session's turn to end."`
+}
+
 // ResumeAgentResponse is the body of POST /api/v1/sessions/{sessionId}/resume-agent.
 type ResumeAgentResponse struct {
 	OK         bool                       `json:"ok"`

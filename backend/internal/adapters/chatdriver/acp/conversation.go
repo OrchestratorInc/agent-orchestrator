@@ -947,6 +947,13 @@ func (c *conversation) revertRestored(id string) {
 	}
 }
 
+// RejectedEffort is the saved effort the agent refused when this conversation resumed.
+func (c *conversation) RejectedEffort() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rejectedEffort
+}
+
 func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.ChatTurnSettings) error {
 	c.mu.Lock()
 	sessionID := c.sessionID

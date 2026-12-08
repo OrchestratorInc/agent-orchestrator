@@ -625,6 +625,14 @@ var catalog = []catalogTool{
 		required: []string{"sessionId"},
 		call:     callSessionRestore,
 	},
+	{
+		name: "session_reload", title: "Reload a session's agent", act: true, ungated: true,
+		desc: "Makes an agent pick up MCP servers, skills, models and effort levels added since it started, keeping its conversation. " +
+			"It runs once the agent's current turn ends, so to reload this session: call it, then end your turn. " +
+			"A note in the conversation says when the agent is back. Reloading another session needs full access.",
+		props: map[string]any{"sessionId": sessionProp},
+		call:  callSessionReload,
+	},
 	ownSession(routed("session_rename", "Rename this session", "Sets the name this session shows in the sidebar.", true,
 		map[string]any{"displayName": stringProp("The new name.")}, []string{"displayName"},
 		routeTool{method: http.MethodPatch, path: "sessions/{sessionId}"})),
