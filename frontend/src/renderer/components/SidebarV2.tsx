@@ -2288,6 +2288,9 @@ const ProjectItem = memo(function ProjectItem({
 				<li
 					className={cn(
 						"group/menu-item relative group-data-[collapsible=icon]:mb-0",
+						// An open group ends with room below it, so the next project's
+						// label reads as the start of a new group, not one more row.
+						expanded && sessions.length > 0 && "pb-4 group-data-[collapsible=icon]:pb-0",
 						projectIsDragging && "opacity-50",
 					)}
 					data-dragging={projectIsDragging ? "true" : undefined}
@@ -3214,7 +3217,11 @@ function ScratchpadSection({
 
 	return (
 		<div
-			className="sidebar-expanded-chrome mb-1 flex min-h-0 flex-col overflow-hidden group-data-[collapsible=icon]:hidden"
+			className={cn(
+				"sidebar-expanded-chrome flex min-h-0 flex-col overflow-hidden group-data-[collapsible=icon]:hidden",
+				// Open, it ends with the same room as an open project group.
+				!collapsed && listedSessions.length > 0 ? "mb-5" : "mb-1",
+			)}
 			data-scratchpad-section=""
 		>
 			<SectionBody open={listedSessions.length > 0 || showArchivedRow} className="min-h-0 flex-1">
@@ -4072,6 +4079,14 @@ function attentionLabelKey(displayStatus: string | undefined) {
 }
 
 /**
+ * In the title's own line, after it: the title is cut where this starts,
+ * however wide it is. Hovered or focused it leaves the line, and the row's
+ * archive and menu buttons take the room instead.
+ */
+const ACTIVITY_LABEL_FLOW_CLASS =
+	"flex shrink-0 items-center group-hover/session-row:hidden focus-visible-in-session-row:hidden";
+
+/**
  * The right end of a detailed row's top line: what the session is doing or
  * needs, in words beside its mark, while there is something; otherwise the
  * time of the last message, with the unread dot after it.
@@ -4082,7 +4097,7 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session }: { s
 	const unread = useSessionUnread(session);
 	if (!indicator) {
 		return (
-			<span className="absolute inset-y-0 right-2 z-[1] flex items-center gap-1 opacity-100 focus-visible-in-session-row:opacity-0" data-session-activity="">
+			<span className={cn(ACTIVITY_LABEL_FLOW_CLASS, "gap-1")} data-session-activity="">
 				<SessionMessageAge inline session={session} />
 				{unread ? <SessionStatusDot indicator={null} session={session} /> : null}
 			</span>
@@ -4092,8 +4107,9 @@ const SessionActivityLabel = memo(function SessionActivityLabel({ session }: { s
 	return (
 		<span
 			className={cn(
-				// Bounded by the space the title leaves for it, so a long translation truncates instead of covering the title.
-				"absolute inset-y-0 right-1 z-[1] flex max-w-[calc(var(--size-sidebar-session-activity)-var(--space-2))] items-center whitespace-nowrap text-micro font-medium opacity-100 focus-visible-in-session-row:opacity-0",
+				// Bounded, so a long translation truncates instead of squeezing the title out.
+				ACTIVITY_LABEL_FLOW_CLASS,
+				"max-w-[calc(var(--size-sidebar-session-activity)-var(--space-2))] whitespace-nowrap text-micro font-medium",
 				ACTIVITY_LABEL_TONE[indicator],
 			)}
 			data-session-activity={indicator}
@@ -4614,11 +4630,13 @@ const SessionRow = memo(function SessionRow({
 									<span
 										className={cn(
 											"flex h-5 min-w-0 items-center gap-1.5",
-											indicator ? "pr-sidebar-session-activity" : session.isPinned ? "pr-6" : "pr-10",
+											// A pinned row's pin sits over this end of the line.
+											session.isPinned && !indicator && "pr-6",
 											!reorder?.isDragging && "group-hover/session-row:pr-sidebar-project-actions focus-visible-in-session-row:pr-sidebar-project-actions",
 										)}
 									>
 										{titleLine}
+										{session.isPinned && !indicator ? null : <SessionActivityLabel session={session} />}
 									</span>
 									<SessionRowDetail cloud={cloud} hostLabel={hostLabel} project={project} session={session} />
 								</span>
@@ -4837,7 +4855,7 @@ const SessionActions = memo(function SessionActions({
 				{pinned && !detailed ? pinButton : null}
 			</div>
 			{/* A detailed row has no status mark, so what a pinned session needs outranks its resting pin. */}
-			{pinned && !(detailed && getSessionRowIndicator(session)) ? <SessionPinMark /> : detailed ? <SessionActivityLabel session={session} /> : <SessionMessageAge session={session} />}
+			{pinned && !(detailed && getSessionRowIndicator(session)) ? <SessionPinMark /> : detailed ? null : <SessionMessageAge session={session} />}
 		</div>
 	);
 });

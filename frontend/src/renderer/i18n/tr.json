@@ -3219,7 +3219,7 @@
 	"shell.renameSession": "{{title}} öğesini yeniden adlandır",
 	"shell.rename": "Yeniden adlandır",
 	"shell.renameFailed": "{{name}} olarak yeniden adlandırılamadı",
-	"shell.openDashboard": "Kontrol panelini aç",
+	"shell.openDashboard": "Panoyu aç",
 	"shell.copied": "Panoya kopyalandı",
 	"shell.copyFailed": "Kopyalanamadı",
 	"shell.restartInstallUpdate": "Güncellemeyi kurmak için yeniden başlat",
