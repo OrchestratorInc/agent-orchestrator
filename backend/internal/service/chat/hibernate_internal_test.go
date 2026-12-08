@@ -44,16 +44,25 @@ func TestOpenChatsSkipsClosedViews(t *testing.T) {
 func TestWakeTimedOutRetriesAHistoryLoadThatHitItsAttemptLimit(t *testing.T) {
 	expired, cancel := context.WithCancel(context.Background())
 	cancel()
+	// The ACP driver reports the attempt's own deadline as a context error.
 	attemptTimeout := fmt.Errorf("%w: %w after %v: %w",
-		ports.ErrChatHistoryLoadFailed, errNativeHistoryLoadAttemptTimeout, nativeHistoryLoadAttemptLimit, errors.New("load"))
+		ports.ErrChatHistoryLoadFailed, errNativeHistoryLoadAttemptTimeout, nativeHistoryLoadAttemptLimit,
+		fmt.Errorf("refresh ACP session history: %w", context.DeadlineExceeded))
 	if !wakeTimedOut(expired, attemptTimeout) {
 		t.Fatal("a history load attempt timeout past the wake deadline was not retried")
 	}
+	if !wakeTimedOut(context.Background(), attemptTimeout) {
+		t.Fatal("a history load that hit its attempt limit was not retried while the wake was still live")
+	}
+	// The attempt limit alone, with no context error under it, still reads as
+	// a timeout once the wake's own deadline has passed.
+	bareAttemptTimeout := fmt.Errorf("%w: %w after %v: %w",
+		ports.ErrChatHistoryLoadFailed, errNativeHistoryLoadAttemptTimeout, nativeHistoryLoadAttemptLimit, errors.New("load"))
+	if !wakeTimedOut(expired, bareAttemptTimeout) {
+		t.Fatal("a history load attempt timeout with no context error past the wake deadline was not retried")
+	}
 	if wakeTimedOut(expired, fmt.Errorf("load: %w", ports.ErrChatHistoryLoadFailed)) {
 		t.Fatal("a history load the provider refused was retried")
-	}
-	if wakeTimedOut(context.Background(), attemptTimeout) {
-		t.Fatal("a history load attempt timeout was retried while the wake was still live")
 	}
 }
 
