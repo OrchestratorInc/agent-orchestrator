@@ -87,9 +87,10 @@ export function BrowserImportStart({
 		(result?: BrowserImportResult) => {
 			const imported = result?.entries.find((entry) => entry.importedCookies > 0) ?? result?.entries[0];
 			if (imported) onUseProfile(imported.destinationProfile.id);
-			setRecheck((count) => count + 1);
+			if (result?.entries.some((entry) => entry.importedCookies + entry.importedHistoryEntries > 0)) dismiss();
+			else setRecheck((count) => count + 1);
 		},
-		[onUseProfile],
+		[dismiss, onUseProfile],
 	);
 
 	const visible = !dismissed && checkedProfileId === profileId && profileId !== null && sources.length > 0;
