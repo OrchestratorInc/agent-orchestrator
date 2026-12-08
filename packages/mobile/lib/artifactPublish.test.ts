@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { ArtifactSnapshot } from "./api";
-import { cloudPageFiles, cloudPageFilesNow, cloudPageText, committedShare, linkOutdated, publishMachineSnapshot, shareDocument, verifiedShareLink, type PublishCloud, type PublishMachine } from "./artifactPublish";
+import { cloudPageFiles, cloudPageFilesNow, cloudPageFingerprints, cloudPageText, committedShare, linkOutdated, publishMachineSnapshot, shareDocument, verifiedShareLink, type PublishCloud, type PublishMachine } from "./artifactPublish";
 import { CloudError } from "./cloud/errors";
 import type { CloudArtifactShare } from "./cloud/types";
 
@@ -247,6 +247,7 @@ describe("cloudPageFiles", () => {
 			],
 			// ../secret.png and /abs.png leave the folder, missing.png isn't listed, a <use> never loads.
 			skipped: 4,
+			missing: ["missing.png"],
 		});
 	});
 
@@ -283,6 +284,27 @@ describe("cloudPageFilesNow", () => {
 		expect(outdated(listed("9".repeat(64)))).toBe(true);
 		// A file the page was published with that is gone from the session.
 		expect(outdated(listed("1".repeat(64)).filter((file) => file.path !== "site/data/table.csv"))).toBe(true);
+	});
+});
+
+describe("cloudPageFingerprints", () => {
+	const link = share("s1", { name: "index.html", sha256: "a".repeat(64) });
+	const outdated = (published: Record<string, string>, now: ReadonlyArray<{ path: string; sha256?: string }>) =>
+		linkOutdated(link, { sha256: "a".repeat(64), pageFiles: cloudPageFilesNow("index.html", published, now) }, published);
+	const page = { path: "index.html", sha256: "a".repeat(64) };
+
+	it("offers Republish once a file the page named but the session lacked is listed", () => {
+		const published = cloudPageFingerprints(cloudPageFiles("index.html", `<img src="chart.png">`, [page]));
+		expect(published).toEqual({ "chart.png": "" });
+		expect(outdated(published, [page])).toBe(false);
+		expect(outdated(published, [page, { path: "chart.png", sha256: "1".repeat(64) }])).toBe(true);
+	});
+
+	it("offers Republish once a file Cloud didn't copy is back, even at the version sent", () => {
+		const listed = [page, { path: "chart.png", sha256: "1".repeat(64) }];
+		const published = cloudPageFingerprints(cloudPageFiles("index.html", `<img src="chart.png">`, listed), ["chart.png", "not-named.png"]);
+		expect(published).toEqual({ "chart.png": "" });
+		expect(outdated(published, listed)).toBe(true);
 	});
 });
 

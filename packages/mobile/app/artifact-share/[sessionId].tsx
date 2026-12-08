@@ -13,7 +13,7 @@ import {
 	uploadArtifactSnapshot,
 	type ArtifactSnapshot,
 } from "../../lib/api";
-import { cloudPageFiles, cloudPageFilesNow, cloudPageText, committedShare, isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
+import { cloudPageFiles, cloudPageFilesNow, cloudPageFingerprints, cloudPageText, committedShare, isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
 import { forgetShare, invalidateShareList, loadSharePageFiles, loadShareRecords, readShareList, recordedShareId, recordShare, shareRecordsGeneration } from "../../lib/artifactShareLinks";
 import { formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
 import { hexDigest } from "../../lib/cloud/attachments";
@@ -212,7 +212,7 @@ function ArtifactShareContent() {
 			if (cloud) {
 				const input = { path, sha256: loaded.cloudSha!, ...(shareId ? { shareId } : {}), ...(chosen ? { access: chosen } : {}) };
 				// A page's files go with it, found in its markup and the session's list.
-				let cloudPage: { files: CloudSessionShareFile[]; skipped: number } | undefined;
+				let cloudPage: { files: CloudSessionShareFile[]; skipped: number; missing: string[] } | undefined;
 				if (isSharePage(path) && loaded.artifact.size <= MAX_SCANNED_PAGE && backend.bytes) {
 					const html = await cloudPageText(await backend.bytes(sessionId, path, controller.signal), loaded.cloudSha!, sha256Hex);
 					cloudPage = cloudPageFiles(path, html, loaded.cloudListed ?? []);
@@ -228,9 +228,9 @@ function ArtifactShareContent() {
 				}
 				shareIdNow = result.share.id;
 				if (cloudPage) {
-					// Kept so a change to one of them offers Republish.
-					page = pageFileHashes(cloudPage.files);
 					const { missing = [], refusedVideos = [], tooLargeVideos = [] } = result.pageFiles ?? {};
+					// Kept so a change to one of them, or one missing arriving, offers Republish.
+					page = cloudPageFingerprints(cloudPage, missing);
 					leftOutAlert(cloudPage.skipped + missing.length + refusedVideos.length + tooLargeVideos.length);
 				}
 			} else {

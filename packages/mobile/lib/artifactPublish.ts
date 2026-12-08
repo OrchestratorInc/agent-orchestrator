@@ -225,11 +225,13 @@ const MAX_PAGE_FILES = 200;
  * folder, bound to the version listed (one committed again since is left out
  * by Cloud). `skipped` counts the references that can't go with the page.
  */
-export function cloudPageFiles(pagePath: string, html: string, listed: ReadonlyArray<{ path: string; sha256?: string }>): { files: CloudSessionShareFile[]; skipped: number } {
+export function cloudPageFiles(pagePath: string, html: string, listed: ReadonlyArray<{ path: string; sha256?: string }>): { files: CloudSessionShareFile[]; skipped: number; missing: string[] } {
 	const slash = pagePath.lastIndexOf("/");
 	const folder = slash < 0 ? "" : pagePath.slice(0, slash + 1);
 	const byPath = new Map(listed.map((file) => [file.path, file]));
 	const files: CloudSessionShareFile[] = [];
+	/** Served paths of files the page names that the session doesn't list. */
+	const missing: string[] = [];
 	const seen = new Set<string>();
 	let skipped = 0;
 	for (const { url, svgUse } of pageFileReferences(html)) {
@@ -248,12 +250,13 @@ export function cloudPageFiles(pagePath: string, html: string, listed: ReadonlyA
 		if (artifactPath === pagePath) continue;
 		const sha256 = byPath.get(artifactPath)?.sha256;
 		if (!sha256 || files.length >= MAX_PAGE_FILES) {
+			if (!sha256) missing.push(served.path);
 			skipped += 1;
 			continue;
 		}
 		files.push({ path: served.path, artifactPath, sha256 });
 	}
-	return { files, skipped };
+	return { files, skipped, missing };
 }
 
 /**
@@ -313,6 +316,18 @@ export function cloudPageFilesNow(pagePath: string, published: Record<string, st
 	const folder = slash < 0 ? "" : pagePath.slice(0, slash + 1);
 	const byPath = new Map(listed.map((file) => [file.path, file.sha256]));
 	return Object.keys(published).map((path) => ({ path, sha256: byPath.get(folder + path) ?? "" }));
+}
+/**
+ * What a Cloud page was published with, by served path: each file's hash, and
+ * "" for one it went without, named in the page but not listed (page.missing)
+ * or not copied by Cloud (missingNow), as on the desktop. While such a file
+ * stays absent the link is unchanged; once it is listed, Republish is offered.
+ */
+export function cloudPageFingerprints(page: { files: ReadonlyArray<{ path: string; sha256: string }>; missing: readonly string[] }, missingNow: readonly string[] = []): Record<string, string> {
+	const fingerprints: Record<string, string> = Object.fromEntries(page.missing.map((path) => [path, ""]));
+	for (const file of page.files) fingerprints[file.path] = file.sha256;
+	for (const path of missingNow) if (path in fingerprints) fingerprints[path] = "";
+	return fingerprints;
 }
 export function pageFileHashes(files: ReadonlyArray<{ path: string; sha256: string }>): Record<string, string> {
 	return Object.fromEntries(files.map((file) => [file.path, file.sha256]));
