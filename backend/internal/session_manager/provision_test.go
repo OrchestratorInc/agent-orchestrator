@@ -162,6 +162,49 @@ func TestRuntimeEnvKeepsAUserExportedKeyForAHarnessThatMustNotGetAOs(t *testing.
 	}
 }
 
+// A configured removal must survive the launch-environment assembly: neither
+// AO's saved key nor the withheld user-exported original may reappear for a
+// name the project asked to strip, and the tombstone helper used by the
+// native-config lookups must not clobber explicit overrides.
+func TestRuntimeEnvRemovalSurvivesProviderKeyAndWithheldRestoration(t *testing.T) {
+	dir := t.TempDir()
+	if err := providerkeys.Save(t.Context(), dir, "OPENAI_API_KEY", "ao-saved"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OPENAI_API_KEY", "user-exported")
+	t.Cleanup(func() { _ = providerkeys.RestoreInherited("OPENAI_API_KEY") })
+	if err := providerkeys.ExportForProbes("OPENAI_API_KEY", "ao-saved"); err != nil {
+		t.Fatal(err)
+	}
+	manager := &Manager{
+		dataDir:    dir,
+		executable: func() (string, error) { return filepath.Join(dir, "ao"), nil },
+		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	env, err := manager.runtimeEnvChecked("session", "project", "", nil, "", "codex", []string{"OPENAI_API_KEY"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, present := env["OPENAI_API_KEY"]; present {
+		t.Fatalf("removed OPENAI_API_KEY returned as %q; want absent from the launch env", value)
+	}
+	// The native-config lookup helper tombstones the removed name for consumers
+	// that would otherwise fall back to the daemon environment, and leaves an
+	// explicit override alone.
+	lookup := envWithRemovedBlanked(env, []string{"CLAUDE_CONFIG_DIR"})
+	if value, ok := lookup["CLAUDE_CONFIG_DIR"]; !ok || value != "" {
+		t.Fatalf("lookup tombstone = %q present=%v, want an explicit empty entry", value, ok)
+	}
+	lookup["CLAUDE_CONFIG_DIR"] = filepath.Join(dir, "account")
+	if value := envWithRemovedBlanked(lookup, []string{"CLAUDE_CONFIG_DIR"})["CLAUDE_CONFIG_DIR"]; value != filepath.Join(dir, "account") {
+		t.Fatalf("explicit override was blanked by the tombstone helper: %q", value)
+	}
+	// A name the project keeps is untouched by the removal list.
+	if env["PATH"] == "" {
+		t.Fatal("PATH disappeared though the removal list did not name it")
+	}
+}
+
 func TestRuntimeEnvInjectsBrowserCapability(t *testing.T) {
 	manager := &Manager{
 		dataDir:             "/data",
