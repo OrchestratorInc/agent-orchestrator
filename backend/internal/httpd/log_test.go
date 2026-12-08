@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -372,10 +373,13 @@ func TestRequestLoggerTagsSentryCaptureWithRequestID(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		header string
-		want   string
+		want   *regexp.Regexp
 	}{
-		{name: "daemon id keeps its suffix", header: "my-laptop.local/AbCdEf1234-000042", want: "AbCdEf1234-000042"},
-		{name: "foreign id is dropped", header: "../etc/passwd", want: ""},
+		{name: "daemon-minted id keeps its suffix", want: regexp.MustCompile(`^[A-Za-z0-9]{10}-\d{6,}$`)},
+		// A client can set X-Request-Id, and chi keeps it. Only IDs the
+		// daemon minted may link captures, whatever their shape.
+		{name: "client-supplied id is dropped", header: "my-laptop.local/AbCdEf1234-000042", want: regexp.MustCompile(`^$`)},
+		{name: "foreign id is dropped", header: "../etc/passwd", want: regexp.MustCompile(`^$`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var tags map[string]string
@@ -388,13 +392,15 @@ func TestRequestLoggerTagsSentryCaptureWithRequestID(t *testing.T) {
 				envelope.WriteError(w, r, errors.New("boom"))
 			})
 			req := httptest.NewRequest(http.MethodGet, "/boom", nil)
-			req.Header.Set(middleware.RequestIDHeader, tc.header)
+			if tc.header != "" {
+				req.Header.Set(middleware.RequestIDHeader, tc.header)
+			}
 			router.ServeHTTP(httptest.NewRecorder(), req)
 			if tags == nil {
 				t.Fatal("500 was not captured")
 			}
-			if got := tags["request_id"]; got != tc.want {
-				t.Fatalf("request_id tag = %q, want %q", got, tc.want)
+			if got := tags["request_id"]; !tc.want.MatchString(got) {
+				t.Fatalf("request_id tag = %q, want match %s", got, tc.want)
 			}
 		})
 	}
