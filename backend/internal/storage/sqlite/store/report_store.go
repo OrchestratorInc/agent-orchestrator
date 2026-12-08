@@ -112,6 +112,7 @@ func (s *Store) ListReportClaims(ctx context.Context, ids []domain.SessionID) (m
 		}
 		if report.State == domain.ReportNeedsInput || report.State == domain.ReportStuck {
 			claims.Hold = report
+			claims.Answered = r.Answered != 0
 		}
 		out[id] = claims
 	}

@@ -1838,14 +1838,14 @@ func TestDeriveKanbanPresentationStoppedAgentReadsItsReport(t *testing.T) {
 			session:  contract.KanbanSessionFacts{SessionFacts: idle, LastReport: report(contract.ReportNeedsInput, "Use A or B for the folder?")},
 			column:   contract.KanbanNeedsAttention,
 			status:   contract.DisplayNeedsInput,
-			nextStep: "Waiting on your answer: Use A or B for the folder?",
+			nextStep: "Asked 3 hours ago: Use A or B for the folder?",
 		},
 		{
 			name:     "stuck says on what",
 			session:  contract.KanbanSessionFacts{SessionFacts: idle, LastReport: report(contract.ReportStuck, "No access to the tenant")},
 			column:   contract.KanbanNeedsAttention,
 			status:   contract.DisplayBlocked,
-			nextStep: "Stuck: No access to the tenant",
+			nextStep: "Stuck, reported 3 hours ago: No access to the tenant",
 		},
 		{
 			name:     "a checkpoint is a task stopped part way",
@@ -1902,7 +1902,7 @@ func TestDeriveKanbanPresentationStoppedAgentReadsItsReport(t *testing.T) {
 			session:  contract.KanbanSessionFacts{SessionFacts: idle, LastReport: report(contract.ReportStuck, strings.Repeat("word ", 40))},
 			column:   contract.KanbanNeedsAttention,
 			status:   contract.DisplayBlocked,
-			nextStep: "Stuck: " + strings.TrimSpace(strings.Repeat("word ", 20)) + "…",
+			nextStep: "Stuck, reported 3 hours ago: " + strings.TrimSpace(strings.Repeat("word ", 20)) + "…",
 		},
 	}
 	for _, tt := range tests {
@@ -1971,9 +1971,11 @@ func TestDeriveKanbanPresentationEveryNeedsAttentionCardSaysWhatItNeeds(t *testi
 	}
 }
 
-// immybot-451: the agent asked a person whether to push, a checkpoint later
-// restated that the push is held, and a person's message since did not answer
-// it. The card says what it asked, not that AO's reminders ran out.
+// immybot-451: the agent asked whether to push, and a checkpoint later restated
+// that the push is held. Until someone answers, the card says what it asked and
+// how long ago, not that AO's reminders ran out. Any message from a person or
+// another session since answers it (immybot-461 kept its "?" for a day after
+// Darren replied); an agent still blocked reports again.
 func TestDeriveKanbanPresentationAQuestionHoldsTheSessionForAPerson(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 8, 12, 30, 0, 0, time.Local)
@@ -1986,7 +1988,7 @@ func TestDeriveKanbanPresentationAQuestionHoldsTheSessionForAPerson(t *testing.T
 			SessionFacts: contract.SessionFacts{Activity: contract.ActivityIdle, LastActivityAt: now.Add(-time.Hour), HasSignal: true},
 			AutoInjectCI: true, AutoInjectReview: true,
 			LastReport: restatement, LastHold: question,
-			HumanPromptAt: restated.Add(24 * time.Hour),
+			HumanPromptAt: asked.Add(-time.Hour),
 		}
 		if mut != nil {
 			mut(&s)
@@ -2009,12 +2011,33 @@ func TestDeriveKanbanPresentationAQuestionHoldsTheSessionForAPerson(t *testing.T
 			pr:       failing,
 			column:   contract.KanbanNeedsAttention,
 			status:   contract.DisplayNeedsInput,
-			nextStep: "Waiting on your answer: Push held: it would publish to QA Manager. Push?",
+			nextStep: "Asked 3 days ago: Push held: it would publish to QA Manager. Push?",
 		},
 		{
-			name: "a checkpoint after a person's answer moves past it",
+			name: "a person's message since answers it",
 			session: held(func(s *contract.KanbanSessionFacts) {
 				s.HumanPromptAt = asked.Add(time.Hour)
+			}),
+			pr:       failing,
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayCIFailing,
+			nextStep: "Reminded 3 times, needs you",
+		},
+		{
+			name: "a person's message answers a question the agent has not moved past",
+			session: held(func(s *contract.KanbanSessionFacts) {
+				s.LastReport = question
+				s.HumanPromptAt = now.Add(-2 * time.Hour)
+			}),
+			pr:       failing,
+			column:   contract.KanbanNeedsAttention,
+			status:   contract.DisplayCIFailing,
+			nextStep: "Reminded 3 times, needs you",
+		},
+		{
+			name: "another session's message since answers it",
+			session: held(func(s *contract.KanbanSessionFacts) {
+				s.LastHold.Answered = true
 			}),
 			pr:       failing,
 			column:   contract.KanbanNeedsAttention,
@@ -2039,7 +2062,7 @@ func TestDeriveKanbanPresentationAQuestionHoldsTheSessionForAPerson(t *testing.T
 			pr:       ready,
 			column:   contract.KanbanNeedsAttention,
 			status:   contract.DisplayBlocked,
-			nextStep: "Stuck: No QA access",
+			nextStep: "Stuck, reported 2 days ago: No QA access",
 		},
 		{
 			name: "a working agent is in the working lane",

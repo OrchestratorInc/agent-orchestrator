@@ -1046,9 +1046,10 @@ func (c claimsStore) ListReportClaims(_ context.Context, ids []domain.SessionID)
 	return out, nil
 }
 
-// immybot-451: an agent that asked a person something is waiting on them, not
+// immybot-451: an agent that asked something is waiting on an answer, not
 // leaving work, so the sweep sends it nothing and does not start it. A later
-// checkpoint restating the hold keeps it; one after a person's answer ends it.
+// checkpoint restating the hold keeps it; a message from a person or another
+// session (its orchestrator answering) ends it.
 func TestSweepPRFollowUpsLeavesAnAgentWaitingOnAPersonsAnswer(t *testing.T) {
 	f := idleWithDeliveredThread(t)
 	asked := f.now.Add(-2 * time.Hour)
@@ -1078,10 +1079,8 @@ func TestSweepPRFollowUpsLeavesAnAgentWaitingOnAPersonsAnswer(t *testing.T) {
 	if len(f.msg.msgs) != 0 {
 		t.Fatalf("msgs = %v, want a restated hold to keep the agent left alone", f.msg.msgs)
 	}
-	// A person answered, and the agent reported progress since.
-	answered := f.st.sessions["mer-1"]
-	answered.Metadata.LatestUserPromptAt = asked.Add(30 * time.Minute)
-	f.st.sessions["mer-1"] = answered
+	// Its orchestrator answered, and the agent has not reported since.
+	store.claims["mer-1"] = domain.ReportClaims{Latest: question, Hold: question, Answered: true}
 	f.sweep(t)
 	if len(f.msg.msgs) != 1 {
 		t.Fatalf("msgs = %v, want the follow-up once the hold ended", f.msg.msgs)

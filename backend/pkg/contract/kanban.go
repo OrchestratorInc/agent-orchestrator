@@ -106,6 +106,10 @@ type KanbanReport struct {
 	State ReportState
 	Note  string
 	At    time.Time
+	// Answered marks a question or stuck report a person or another session
+	// has messaged the agent since. AO's own nudges and follow-ups do not
+	// count.
+	Answered bool
 }
 
 // KanbanReviewRunFacts summarize AO's own review passes against one PR's
@@ -534,7 +538,7 @@ func DeriveKanbanPresentation(
 	// An agent waiting on a person's answer leaves its live PR work to that
 	// person, whatever the PR says: AO sends it no follow-ups meanwhile.
 	if hold, held := heldForPerson(session); held && !chosen.Merged && !chosen.Closed {
-		return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: holdStatus(hold), NextStep: holdStep(hold)}
+		return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: holdStatus(hold), NextStep: holdStep(hold, now)}
 	}
 	presentation := KanbanPresentation{
 		Column:        column,
@@ -626,26 +630,21 @@ func clockTime(t, now time.Time) string {
 }
 
 // OpenReportHold returns the question or stuck report the agent is still
-// waiting on a person for. The newest claim holds when it is one. A newer done
-// report moves past an older one; a newer checkpoint only when a person
-// messaged the agent between the two, because an agent still waiting restates
-// its hold in checkpoints too. The PR follow-up sweep sends a held session
-// nothing, and its card says what the agent asked.
+// waiting on someone to answer. Any message from a person or another session
+// since answers it (an agent still blocked reports again), and so does a
+// newer done report. A newer checkpoint does not: an agent still waiting
+// restates its hold in checkpoints too. The PR follow-up sweep sends a held
+// session nothing, and its card says what the agent asked.
 func OpenReportHold(latest, hold KanbanReport, humanPromptAt time.Time) (KanbanReport, bool) {
-	switch latest.State {
-	case ReportNeedsInput, ReportStuck:
-		return latest, true
-	case ReportCheckpoint:
-		if hold.State != ReportNeedsInput && hold.State != ReportStuck {
-			return KanbanReport{}, false
-		}
-		if humanPromptAt.After(hold.At) && latest.At.After(humanPromptAt) {
-			return KanbanReport{}, false
-		}
-		return hold, true
-	default:
+	// The newest claim is the hold when it is a question or stuck report.
+	if (latest.State == ReportNeedsInput || latest.State == ReportStuck) && !latest.At.Equal(hold.At) {
+		hold = latest
+	}
+	if hold.State != ReportNeedsInput && hold.State != ReportStuck || latest.State == ReportDone ||
+		hold.Answered || humanPromptAt.After(hold.At) {
 		return KanbanReport{}, false
 	}
+	return hold, true
 }
 
 // heldForPerson is OpenReportHold over the session's facts.
@@ -663,12 +662,31 @@ func holdStatus(hold KanbanReport) DisplayStatus {
 	return DisplayNeedsInput
 }
 
-// holdStep says what a held agent left a person.
-func holdStep(hold KanbanReport) string {
+// holdStep says what a held agent asked, and how long ago.
+func holdStep(hold KanbanReport, now time.Time) string {
 	if hold.State == ReportStuck {
-		return "Stuck: " + shortNote(hold.Note)
+		return "Stuck, reported " + ago(hold.At, now) + ": " + shortNote(hold.Note)
 	}
-	return "Waiting on your answer: " + shortNote(hold.Note)
+	return "Asked " + ago(hold.At, now) + ": " + shortNote(hold.Note)
+}
+
+// ago says how long before now t was, in its largest whole unit: "just now",
+// "5 minutes ago", "3 hours ago", "26 days ago".
+func ago(t, now time.Time) string {
+	d := now.Sub(t)
+	n, unit := int(d/(24*time.Hour)), "day"
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		n, unit = int(d/time.Minute), "minute"
+	case d < 24*time.Hour:
+		n, unit = int(d/time.Hour), "hour"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s ago", n, unit)
 }
 
 // stoppedPresentation places a session whose agent stopped with no live PR to
@@ -681,7 +699,7 @@ func stoppedPresentation(session KanbanSessionFacts, artifact bool, now time.Tim
 		status = artifactDisplayStatus(session, now, noSignalGrace)
 	}
 	if hold, held := heldForPerson(session); held {
-		return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: holdStatus(hold), NextStep: holdStep(hold)}
+		return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: holdStatus(hold), NextStep: holdStep(hold, now)}
 	}
 	claim, superseded := currentClaim(session)
 	if claim.State == ReportDone && !askingPerson(session) {

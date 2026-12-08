@@ -418,7 +418,9 @@ func waitsOnPersonsAnswer(rec domain.SessionRecord, claims domain.ReportClaims) 
 	report := func(r domain.ReportRecord) contract.KanbanReport {
 		return contract.KanbanReport{State: contract.ReportState(r.State), Note: r.Note, At: r.CreatedAt}
 	}
-	_, held := contract.OpenReportHold(report(claims.Latest), report(claims.Hold), rec.Metadata.LatestUserPromptAt)
+	hold := report(claims.Hold)
+	hold.Answered = claims.Answered
+	_, held := contract.OpenReportHold(report(claims.Latest), hold, rec.Metadata.LatestUserPromptAt)
 	return held
 }
 

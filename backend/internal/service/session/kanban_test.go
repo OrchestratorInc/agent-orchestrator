@@ -741,7 +741,7 @@ func TestSessionKanbanReadsTheAgentsLatestReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.KanbanColumn != domain.KanbanNeedsAttention || got.NextStep != "Waiting on your answer: A or B?" {
+	if got.KanbanColumn != domain.KanbanNeedsAttention || got.NextStep != "Asked 1 hour ago: A or B?" {
 		t.Fatalf("asking session = %s %q, want its question", got.KanbanColumn, got.NextStep)
 	}
 }
