@@ -613,6 +613,48 @@ func TestNeedsInput_StalePhantomFromEarlierIdlePeriodStillDropped(t *testing.T) 
 	}
 }
 
+func TestNeedsInput_StalePhantomWhileNextTurnActiveDropped(t *testing.T) {
+	// A phantom that fired during the earlier idle period stays dropped even
+	// when it arrives after the next prompt already made the session active:
+	// the client's idle timer only runs while its CLI is idle, so a
+	// notification stamped before the current turn's prompt boundary cannot be
+	// that turn's question. It must not drag the active session into
+	// waiting_input, move LastActivityAt backward, or ping the user. A
+	// notification stamped after the boundary is a genuine mid-turn ask and
+	// lands.
+	base := time.Unix(1700000000, 0)
+	for _, harness := range []domain.AgentHarness{
+		domain.HarnessClaudeCode, domain.HarnessGrok, domain.HarnessContinue, domain.HarnessKimchi,
+	} {
+		t.Run(string(harness), func(t *testing.T) {
+			m, st, _ := newManager()
+			seedSignaled(st, "mer-1", domain.ActivityActive)
+			seeded := st.sessions["mer-1"]
+			seeded.Harness = harness
+			seeded.Activity.LastActivityAt = base
+			st.sessions["mer-1"] = seeded
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityIdle, "stop", base.Add(time.Second)))
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityActive, "user-prompt-submit", base.Add(62*time.Second)))
+
+			// The t=61 phantom arrives while turn 2 is in flight.
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(61*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityActive {
+				t.Fatalf("state after stale phantom arriving mid-turn = %q, want active", got)
+			}
+			if laa := st.sessions["mer-1"].Activity.LastActivityAt; !laa.Equal(base.Add(62 * time.Second)) {
+				t.Fatalf("LastActivityAt after stale phantom = %v, want %v (unchanged)", laa, base.Add(62*time.Second))
+			}
+
+			// A notification stamped after the prompt boundary is the turn's
+			// own question and lands.
+			mustApply(t, m, "mer-1", sigAt(domain.ActivityWaitingInput, "notification", base.Add(65*time.Second)))
+			if got := stateOf(st, "mer-1"); got != domain.ActivityWaitingInput {
+				t.Fatalf("state after genuine mid-turn question = %q, want waiting_input", got)
+			}
+		})
+	}
+}
+
 func TestNeedsInput_MidTurnAskSurvivesLateDelivery(t *testing.T) {
 	// Hook delivery is best-effort, so a question asked mid-turn can arrive
 	// after the Stop that ended its turn. Emission order, not arrival order,

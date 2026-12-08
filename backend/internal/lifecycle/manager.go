@@ -1036,12 +1036,26 @@ retryProjection:
 	// #6686 cannot silence a real question; fired before that prompt boundary
 	// belongs to an earlier idle period and is dropped as stale. Without an
 	// observed stop, or without a timestamp, nothing suppresses and the
-	// existing behavior stands.
+	// existing behavior stands. The stale rejection also applies while the
+	// next turn is already in flight: the client's timer only runs while its
+	// CLI is idle, so a notification stamped before that turn's prompt
+	// boundary is an earlier period's artifact arriving late, never the turn's
+	// own question — otherwise it would drag the active session into
+	// waiting_input, move LastActivityAt backward, and ping the user.
 	lateSignal := false
-	if s.Valid && !s.Timestamp.IsZero() && rec.Activity.State == domain.ActivityIdle &&
-		!rec.FirstSignalAt.IsZero() {
-		if s.Event == "notification" && s.State == domain.ActivityWaitingInput &&
-			claudeHookFamily(rec.Harness) {
+	if s.Valid && !s.Timestamp.IsZero() && s.Event == "notification" &&
+		s.State == domain.ActivityWaitingInput && claudeHookFamily(rec.Harness) {
+		if rec.Activity.State != domain.ActivityIdle {
+			// A turn is in flight. A notification stamped after the current
+			// turn's prompt boundary is a genuine mid-turn ask and lands;
+			// without a recorded boundary the existing behavior stands.
+			if !rec.Metadata.LatestUserPromptAt.IsZero() &&
+				!s.Timestamp.After(rec.Metadata.LatestUserPromptAt) {
+				slog.Default().Info("lifecycle: dropped stale needs-input notification",
+					"session", id, "harness", string(rec.Harness), "fired_at", s.Timestamp, "reason", "pre-prompt")
+				s.Valid = false
+			}
+		} else if !rec.FirstSignalAt.IsZero() {
 			turnEnd, observed := m.turnEnds[id]
 			switch {
 			case !observed:
@@ -1067,10 +1081,11 @@ retryProjection:
 					"session", id, "harness", string(rec.Harness), "fired_at", s.Timestamp, "reason", "pre-prompt")
 				s.Valid = false
 			}
-		} else if s.State != domain.ActivityExited &&
-			s.Timestamp.Before(rec.Activity.LastActivityAt) {
-			s.Valid, lateSignal = false, true
 		}
+	} else if s.Valid && s.State != domain.ActivityExited && !s.Timestamp.IsZero() &&
+		rec.Activity.State == domain.ActivityIdle && !rec.FirstSignalAt.IsZero() &&
+		s.Timestamp.Before(rec.Activity.LastActivityAt) {
+		s.Valid, lateSignal = false, true
 	}
 	if s.Valid {
 		s = m.applyToolPrecedenceLocked(id, rec.Harness, rec.Activity.State, s)
