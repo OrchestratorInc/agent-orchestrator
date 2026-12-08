@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/workspace/gitworktree"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/project"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -231,3 +233,58 @@ func TestBotIdentityRoundTripsAndNamesStayUnique(t *testing.T) {
 }
 
 func boolPtr(b bool) *bool { return &b }
+
+// A session on an owned root is that root's checkout with each repo's checkout
+// in its folder, and git in the root sees none of them. A session made after
+// another repo is added gets the newer .gitignore commit.
+func TestOwnedRootSessionsStartCleanWithEveryRepoInside(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "ao"), ProjectID: ptr("ao")}); err != nil {
+		t.Fatalf("add project: %v", err)
+	}
+	p, err := f.mgr.AddRepo(ctx, "ao", project.AddRepoInput{Path: f.repo(t, "landing")})
+	if err != nil {
+		t.Fatalf("add repo: %v", err)
+	}
+	ws, err := gitworktree.New(gitworktree.Options{ManagedRoot: t.TempDir(), RepoResolver: gitworktree.StaticRepoResolver{"ao": p.Path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawn := func(id string) ports.WorkspaceProjectInfo {
+		t.Helper()
+		repos, err := f.store.ListWorkspaceRepos(ctx, "ao")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var children []ports.WorkspaceProjectRepoConfig
+		for _, repo := range repos {
+			children = append(children, ports.WorkspaceProjectRepoConfig{Name: repo.Name, RelativePath: repo.RelativePath, RepoPath: repo.SourcePathUnder(p.Path), BaseBranch: "main"})
+		}
+		info, err := ws.CreateWorkspaceProject(ctx, ports.WorkspaceProjectConfig{
+			ProjectID: "ao", SessionID: domain.SessionID(id), Kind: domain.KindWorker, SessionPrefix: "ao",
+			Branch: "ao/" + id, RootRepoPath: p.Path, Repos: children,
+		})
+		if err != nil {
+			t.Fatalf("create session %s: %v", id, err)
+		}
+		return info
+	}
+	assertSession := func(info ports.WorkspaceProjectInfo, names ...string) {
+		t.Helper()
+		if status := gitIn(t, info.Root.Path, "status", "--porcelain"); status != "" {
+			t.Fatalf("root checkout git status = %q, want clean", status)
+		}
+		for _, name := range names {
+			if _, err := os.Stat(filepath.Join(info.Root.Path, name, ".git")); err != nil {
+				t.Fatalf("session has no checkout of %s: %v", name, err)
+			}
+		}
+	}
+	assertSession(spawn("ao-1"), "ao", "landing")
+
+	if _, err := f.mgr.AddRepo(ctx, "ao", project.AddRepoInput{Path: f.repo(t, "docs")}); err != nil {
+		t.Fatalf("add third repo: %v", err)
+	}
+	assertSession(spawn("ao-2"), "ao", "docs", "landing")
+}
