@@ -410,33 +410,37 @@ function SessionFileExplorerContent({
 		</Tooltip>
 	) : null;
 
+	// `contents` wrappers name a part of the tab for dead-click telemetry
+	// without adding a box to the layout.
 	const reviewPane = (
-		<WorkspaceReviewPane
-			annotation={annotation}
-			target={review.target}
-			onRetry={review.retryTarget}
-			hostId={hostId}
-			filter={filter}
-			onBrowseAll={() => handleViewChange(false)}
-			// Maximized, the overlay already fills the window, so the review opens
-			// files in place and has no "open diff in center" action.
-			canOpenInCenter={Boolean(onOpenFile) && !isMaximized}
-			onOpenFile={(path, options) => {
-				if (isMaximized) openInMaximizedPreview(path, options);
-				else onOpenFile?.(path, options);
-			}}
-			onIncludeCommitsBetween={review.includeCommitsBetween}
-			onShowAllCommits={review.showAllCommits}
-			sessionId={sessionId}
-			split={split}
-			collapseRequest={collapseRequest}
-			onAllCollapsedChange={setReviewAllCollapsed}
-			scrollRequest={reviewScrollRequest}
-			session={session}
-			threadRequest={threadRequest}
-			onThreadRequestHandled={onThreadRequestHandled}
-			onThreadRequestMissed={onThreadRequestMissed}
-		/>
+		<div className="contents" data-telemetry-zone="files.review">
+			<WorkspaceReviewPane
+				annotation={annotation}
+				target={review.target}
+				onRetry={review.retryTarget}
+				hostId={hostId}
+				filter={filter}
+				onBrowseAll={() => handleViewChange(false)}
+				// Maximized, the overlay already fills the window, so the review opens
+				// files in place and has no "open diff in center" action.
+				canOpenInCenter={Boolean(onOpenFile) && !isMaximized}
+				onOpenFile={(path, options) => {
+					if (isMaximized) openInMaximizedPreview(path, options);
+					else onOpenFile?.(path, options);
+				}}
+				onIncludeCommitsBetween={review.includeCommitsBetween}
+				onShowAllCommits={review.showAllCommits}
+				sessionId={sessionId}
+				split={split}
+				collapseRequest={collapseRequest}
+				onAllCollapsedChange={setReviewAllCollapsed}
+				scrollRequest={reviewScrollRequest}
+				session={session}
+				threadRequest={threadRequest}
+				onThreadRequestHandled={onThreadRequestHandled}
+				onThreadRequestMissed={onThreadRequestMissed}
+			/>
+		</div>
 	);
 
 	// Maximized, the overlay's titlebar band carries the header too: the
@@ -532,7 +536,7 @@ function SessionFileExplorerContent({
 				/* The header is a size container so the pickers can drop their icons
 				   and stats as it narrows. Its trailing controls sit 4px from the right
 				   edge with 4px gaps, like the pinned top-bar buttons above them. */
-				<header className="@container/files-header flex shrink-0 items-center gap-1 pb-3 pl-3 pr-1 pt-2">
+				<header className="@container/files-header flex shrink-0 items-center gap-1 pb-3 pl-3 pr-1 pt-2" data-telemetry-zone="files.header">
 					{pickers}
 					{filesTopbarHost ? null : <span aria-hidden="true" className="flex-1" />}
 					{filesTopbarHost ? null : filterField}
@@ -644,6 +648,7 @@ function ContentScrollArea({ children }: { children: ReactNode }) {
 		<div
 			className="board-scrollbar h-full min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-background"
 			data-files-scroll-root=""
+			data-telemetry-zone="files.preview"
 		>
 			<div className="flex h-full min-h-0 w-full flex-col px-0">{children}</div>
 		</div>

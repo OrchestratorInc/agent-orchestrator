@@ -949,6 +949,7 @@ export function PanelMessage({ action, children, compact = false }: { action?: R
 				"grid place-items-center text-center text-xs text-muted-foreground",
 				compact ? "min-h-16 p-3" : "min-h-[180px] p-6",
 			)}
+			data-telemetry-zone="files.message"
 		>
 			<div className="flex max-w-sm flex-col items-center gap-3">
 				<p>{children}</p>

@@ -60,7 +60,7 @@ export function SettingsSection({
 }) {
 	const pageTitle = useContext(SettingsPageTitleContext);
 	const showTitle = !titleHidden && !repeatsPageTitle(title, pageTitle);
-	const heading = <h2 className="min-w-0 text-sm font-medium leading-5 text-foreground">{title}</h2>;
+	const heading = <h2 className="min-w-0 text-sm font-medium leading-5 text-foreground" data-telemetry-zone="settings.section_heading">{title}</h2>;
 	const body = (
 		<div
 			className={cn(
