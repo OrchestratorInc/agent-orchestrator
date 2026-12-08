@@ -272,31 +272,27 @@ type graphQLError struct {
 	Path    []any  `json:"path"`
 }
 
-// aliasNotFoundError is a GraphQL response whose every error is NOT_FOUND
-// under a top-level alias, so the data of the other aliases is still valid.
-type aliasNotFoundError struct {
-	aliases []string
-	err     error
+// notFoundError is a GraphQL response whose every error is NOT_FOUND at a
+// path, so the data outside those paths is still valid.
+type notFoundError struct {
+	paths [][]any
+	err   error
 }
 
-func (e *aliasNotFoundError) Error() string { return e.err.Error() }
-func (e *aliasNotFoundError) Unwrap() error { return e.err }
+func (e *notFoundError) Error() string { return e.err.Error() }
+func (e *notFoundError) Unwrap() error { return e.err }
 
-// notFoundAliases returns the top-level alias of each error, or false when
-// any error is not NOT_FOUND or has no alias as its first path element.
-func notFoundAliases(errs []graphQLError) ([]string, bool) {
-	aliases := make([]string, 0, len(errs))
+// notFoundPaths returns the path of each error, or false when any error is
+// not NOT_FOUND or has no path.
+func notFoundPaths(errs []graphQLError) ([][]any, bool) {
+	paths := make([][]any, 0, len(errs))
 	for _, e := range errs {
 		if e.Type != "NOT_FOUND" || len(e.Path) == 0 {
 			return nil, false
 		}
-		alias, ok := e.Path[0].(string)
-		if !ok {
-			return nil, false
-		}
-		aliases = append(aliases, alias)
+		paths = append(paths, e.Path)
 	}
-	return aliases, true
+	return paths, true
 }
 
 // doGraphQL posts one GraphQL request and returns the decoded data map
@@ -363,8 +359,8 @@ func (c *Client) doGraphQL(ctx context.Context, query string, variables map[stri
 			return decoded.Data, fmt.Errorf("%w: %s", ErrAuthFailed, msg)
 		case strings.Contains(low, "could not resolve") || strings.Contains(low, "not found"):
 			err := fmt.Errorf("%w: %s", ErrNotFound, msg)
-			if aliases, ok := notFoundAliases(decoded.Errors); ok {
-				return decoded.Data, &aliasNotFoundError{aliases: aliases, err: err}
+			if paths, ok := notFoundPaths(decoded.Errors); ok {
+				return decoded.Data, &notFoundError{paths: paths, err: err}
 			}
 			return decoded.Data, err
 		default:

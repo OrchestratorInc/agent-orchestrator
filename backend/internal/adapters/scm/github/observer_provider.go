@@ -345,7 +345,7 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 	}
 	query, aliases := buildSCMBatchQuery(refs)
 	data, err := p.client.doGraphQL(ctx, query, nil)
-	if err != nil && !onlyAliasesNotFound(err, data, aliases) {
+	if err != nil && !onlyPRsNotFound(err, data, aliases) {
 		return nil, err
 	}
 	out := make([]ports.SCMObservation, len(refs))
@@ -390,15 +390,18 @@ func (p *Provider) FetchPullRequests(ctx context.Context, refs []ports.SCMPRRef)
 	return out, nil
 }
 
-// onlyAliasesNotFound reports whether err only says that some of the batch's
-// aliases were not found, so data still holds the PRs of the others.
-func onlyAliasesNotFound(err error, data map[string]any, aliases []string) bool {
-	var miss *aliasNotFoundError
+// onlyPRsNotFound reports whether err only says that some of the batch's
+// repositories or pull requests were not found, so data still holds the
+// others. A NOT_FOUND on a field inside a PR still fails the batch, since
+// that PR's data is incomplete.
+func onlyPRsNotFound(err error, data map[string]any, aliases []string) bool {
+	var miss *notFoundError
 	if data == nil || !errors.As(err, &miss) {
 		return false
 	}
-	for _, alias := range miss.aliases {
-		if !slices.Contains(aliases, alias) {
+	for _, path := range miss.paths {
+		alias, _ := path[0].(string)
+		if !slices.Contains(aliases, alias) || len(path) > 2 || (len(path) == 2 && path[1] != "pullRequest") {
 			return false
 		}
 	}

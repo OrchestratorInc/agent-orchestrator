@@ -2271,6 +2271,37 @@ func TestFetchPullRequestsKeepsBatchWhenOneAliasNotFound(t *testing.T) {
 	}
 }
 
+func TestFetchPullRequestsKeepsBatchWhenOneRepositoryNotFound(t *testing.T) {
+	fake := newFakeGH(t)
+	var pr map[string]any
+	basePRFixture().prData(func(m map[string]any) { pr = m })
+	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"pr0": map[string]any{"pullRequest": pr}, "pr1": nil},
+			"errors": []any{map[string]any{
+				"type":    "NOT_FOUND",
+				"path":    []any{"pr1"},
+				"message": "Could not resolve to a Repository with the name 'octocat/gone'.",
+			}},
+		})
+	})
+	p := newProviderForTest(t, fake)
+	repo := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "hello", Repo: "octocat/hello"}
+	gone := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "octocat", Name: "gone", Repo: "octocat/gone"}
+
+	obs, err := p.FetchPullRequests(ctx(), []ports.SCMPRRef{{Repo: repo, Number: 42}, {Repo: gone, Number: 7}})
+	if err != nil {
+		t.Fatalf("FetchPullRequests: %v", err)
+	}
+	if !obs[0].Fetched || obs[0].PR.Number != 42 {
+		t.Fatalf("first observation = %+v, want fetched PR 42", obs[0])
+	}
+	if obs[1].Fetched || !errors.Is(obs[1].Error, ports.ErrSCMNotFound) {
+		t.Fatalf("missing observation = %+v, want Fetched=false ErrSCMNotFound", obs[1])
+	}
+}
+
 func TestFetchPullRequestsFailsOnOtherGraphQLErrors(t *testing.T) {
 	notFound := map[string]any{"type": "NOT_FOUND", "path": []any{"pr1", "pullRequest"}, "message": "Could not resolve to a PullRequest with the number of 404."}
 	cases := []struct {
@@ -2284,6 +2315,7 @@ func TestFetchPullRequestsFailsOnOtherGraphQLErrors(t *testing.T) {
 		{name: "not found without path", errors: []any{map[string]any{"type": "NOT_FOUND", "message": "Could not resolve to a node."}}},
 		{name: "not found with numeric path", errors: []any{map[string]any{"type": "NOT_FOUND", "path": []any{float64(0)}, "message": "Could not resolve to a node."}}},
 		{name: "not found without type", errors: []any{map[string]any{"path": []any{"pr1"}, "message": "Could not resolve to a PullRequest."}}},
+		{name: "not found inside a pull request", errors: []any{map[string]any{"type": "NOT_FOUND", "path": []any{"pr0", "pullRequest", "mergeQueueEntry"}, "message": "Could not resolve to a MergeQueueEntry."}}},
 		{name: "not found outside the batch", errors: []any{map[string]any{"type": "NOT_FOUND", "path": []any{"viewer"}, "message": "Could not resolve to a User."}}},
 		{name: "not found without data", errors: []any{notFound}, noData: true},
 	}
