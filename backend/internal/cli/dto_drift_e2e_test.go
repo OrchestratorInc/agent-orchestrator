@@ -376,3 +376,7 @@ func (f *fakeProjectManager) UpdateRepo(_ context.Context, id domain.ProjectID, 
 func (f *fakeProjectManager) RemoveRepo(_ context.Context, id domain.ProjectID, _ string) (projectsvc.Project, error) {
 	return projectsvc.Project{ID: id}, nil
 }
+
+func (f *fakeProjectManager) SetBot(_ context.Context, id domain.ProjectID, _ projectsvc.SetBotInput) (projectsvc.Project, error) {
+	return projectsvc.Project{ID: id}, nil
+}

@@ -67,7 +67,7 @@ func (m *Manager) SwitchTUIProvider(ctx context.Context, id domain.SessionID, re
 
 	// Everything the relaunch needs is read before the source is stopped, so a
 	// failed lookup cannot leave the session without a provider.
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return err
 	}

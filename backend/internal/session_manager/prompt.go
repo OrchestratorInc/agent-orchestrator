@@ -46,6 +46,10 @@ type systemPromptConfig struct {
 	OrchestratorSessionID string
 	ProjectRules          string
 	OrchestratorRules     string
+	// Objective is the bot's objective; ObjectiveFile is where its current
+	// text lives, rewritten whenever the user edits it.
+	Objective     string
+	ObjectiveFile string
 	// TimeZone is the user's IANA zone name; empty omits the section.
 	TimeZone           string
 	AdditionalSections []string
@@ -105,6 +109,9 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		sections = append(sections, orchestratorSystemPrompt(cfg.Project))
 		if rules := strings.TrimSpace(cfg.OrchestratorRules); rules != "" {
 			sections = append(sections, "## Project-Specific Orchestrator Rules\n"+rules)
+		}
+		if objective := strings.TrimSpace(cfg.Objective); objective != "" {
+			sections = append(sections, objectivePrompt(objective, cfg.ObjectiveFile))
 		}
 	case sessionPromptRoleWorker:
 		if cfg.Standalone && cfg.Onboarding {
@@ -692,4 +699,14 @@ func projectValue(value string) string {
 		return trimmed
 	}
 	return "not configured"
+}
+
+// objectivePrompt states the bot's objective. Only the user edits it; the
+// file always holds the current text, so a running orchestrator can re-read it.
+func objectivePrompt(objective, file string) string {
+	text := "## Your Objective\n\n" + objective
+	if file != "" {
+		text += "\n\nThe user may change this objective while you run. `" + file + "` always holds the current text: read it again before planning new work. Only the user edits it; do not change it yourself."
+	}
+	return text
 }

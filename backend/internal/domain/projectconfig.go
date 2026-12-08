@@ -53,6 +53,10 @@ type ProjectConfig struct {
 	// are appended to OrchestratorRules for orchestrator sessions.
 	OrchestratorRulesFile string `json:"orchestratorRulesFile,omitempty"`
 
+	// Bot is the project's identity in Orchestrator V2. Only the bot endpoint
+	// writes it; config and settings writes keep the stored value.
+	Bot *ProjectBot `json:"bot,omitempty"`
+
 	// AgentConfig is the default agent config for the project.
 	AgentConfig AgentConfig `json:"agentConfig,omitempty"`
 	// Worker and Orchestrator are role-specific harness/agent-config overrides.
@@ -265,6 +269,11 @@ func (c ProjectConfig) Validate() error {
 	}
 	if err := c.AgentConfig.Validate(); err != nil {
 		return err
+	}
+	if c.Bot != nil {
+		if err := c.Bot.Validate(); err != nil {
+			return err
+		}
 	}
 	if err := validateNameComponent("sessionPrefix", c.SessionPrefix); err != nil {
 		return err

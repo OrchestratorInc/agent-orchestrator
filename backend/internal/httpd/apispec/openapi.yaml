@@ -8854,6 +8854,57 @@ paths:
       summary: Atomically replace a project's display name and config
       tags:
       - projects
+  /api/v1/projects/{id}/bot:
+    patch:
+      operationId: setProjectBot
+      parameters:
+      - description: Project identifier (registry key).
+        in: path
+        name: id
+        required: true
+        schema:
+          description: Project identifier (registry key).
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetProjectBotInput'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectResponse'
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Conflict
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Internal Server Error
+      summary: 'Edit a project''s bot: name, color, objective and set-up state'
+      tags:
+      - projects
   /api/v1/projects/{id}/config:
     put:
       operationId: setProjectConfig
@@ -32675,6 +32726,8 @@ components:
       properties:
         agent:
           type: string
+        bot:
+          $ref: '#/components/schemas/ProjectBotIdentity'
         canonicalOwnerAvatarUrl:
           type: string
         canonicalRepo:
@@ -32717,6 +32770,35 @@ components:
       - defaultBranch
       - folderMissing
       type: object
+    ProjectBot:
+      properties:
+        color:
+          type: string
+        name:
+          type: string
+        objective:
+          type: string
+        setUp:
+          type: boolean
+      type: object
+    ProjectBotIdentity:
+      properties:
+        color:
+          type: string
+        name:
+          type: string
+        nameSet:
+          type: boolean
+        objective:
+          type: string
+        setUp:
+          type: boolean
+      required:
+      - name
+      - color
+      - setUp
+      - nameSet
+      type: object
     ProjectClonePreparationCleanupInput:
       properties:
         keepCheckout:
@@ -32751,6 +32833,8 @@ components:
           - boolean
         autoReview:
           type: boolean
+        bot:
+          $ref: '#/components/schemas/ProjectBot'
         browserTemporary:
           type: boolean
         canonicalRepoURL:
@@ -32838,6 +32922,8 @@ components:
           items:
             $ref: '#/components/schemas/AutoSpawnPause'
           type: array
+        bot:
+          $ref: '#/components/schemas/ProjectBotIdentity'
         folderMissing:
           type: boolean
         id:
@@ -35580,6 +35666,25 @@ components:
           type: string
       required:
       - title
+      type: object
+    SetProjectBotInput:
+      properties:
+        color:
+          type:
+          - "null"
+          - string
+        name:
+          type:
+          - "null"
+          - string
+        objective:
+          type:
+          - "null"
+          - string
+        setUp:
+          type:
+          - "null"
+          - boolean
       type: object
     SetProjectConfigInput:
       properties:

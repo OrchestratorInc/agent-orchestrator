@@ -3198,6 +3198,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/bot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit a project's bot: name, color, objective and set-up state */
+        patch: operations["setProjectBot"];
+        trace?: never;
+    };
     "/api/v1/projects/{id}/config": {
         parameters: {
             query?: never;
@@ -11371,6 +11388,7 @@ export interface components {
         };
         Project: {
             agent?: string;
+            bot?: components["schemas"]["ProjectBotIdentity"];
             canonicalOwnerAvatarUrl?: string;
             canonicalRepo?: string;
             /** Format: int64 */
@@ -11387,6 +11405,19 @@ export interface components {
             rootManaged?: boolean;
             workspaceRepos?: components["schemas"]["WorkspaceRepo"][];
         };
+        ProjectBot: {
+            color?: string;
+            name?: string;
+            objective?: string;
+            setUp?: boolean;
+        };
+        ProjectBotIdentity: {
+            color: string;
+            name: string;
+            nameSet: boolean;
+            objective?: string;
+            setUp: boolean;
+        };
         ProjectClonePreparationCleanupInput: {
             keepCheckout?: boolean;
             path: string;
@@ -11400,6 +11431,7 @@ export interface components {
             autoInjectCI?: null | boolean;
             autoInjectReview?: null | boolean;
             autoReview?: boolean;
+            bot?: components["schemas"]["ProjectBot"];
             browserTemporary?: boolean;
             canonicalRepoURL?: string;
             containerReap?: components["schemas"]["ContainerReapConfig"];
@@ -11434,6 +11466,7 @@ export interface components {
         };
         ProjectSummary: {
             autoSpawnPauses?: components["schemas"]["AutoSpawnPause"][];
+            bot?: components["schemas"]["ProjectBotIdentity"];
             folderMissing: boolean;
             id: string;
             /** @enum {string} */
@@ -12541,6 +12574,12 @@ export interface components {
         };
         SetConversationTitleResponse: {
             title: string;
+        };
+        SetProjectBotInput: {
+            color?: null | string;
+            name?: null | string;
+            objective?: null | string;
+            setUp?: null | boolean;
         };
         SetProjectConfigInput: {
             config: components["schemas"]["ProjectConfig"];
@@ -25383,6 +25422,69 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setProjectBot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project identifier (registry key). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetProjectBotInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
