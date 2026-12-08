@@ -730,6 +730,7 @@ type Report struct {
 	LastError              string
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
+	TargetSessionID        string
 }
 
 type ReportOutput struct {

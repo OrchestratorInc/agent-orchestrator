@@ -24,7 +24,8 @@ import {
 } from "./SubagentTeam";
 import { SubagentTranscript } from "./SubagentTranscript";
 import { TurnSettingsBar } from "./TurnSettingsBar";
-import { readSubagent, type Subagent, type SubagentRef } from "./subagent-team";
+import { launchedSession, readSubagent, sessionChildTranscript, type Subagent, type SubagentRef } from "./subagent-team";
+import { useConversation } from "../../hooks/useConversation";
 import type { ChatModel, TurnSettings } from "../../types/conversation";
 
 const NO_MODELS: ChatModel[] = [];
@@ -226,7 +227,7 @@ function SubagentListRow({
 			className="group/agent flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-1 text-left text-sm transition-colors hover:bg-interactive-hover focus-visible:bg-interactive-hover"
 			onClick={onClick}
 		>
-			<SubagentAvatar harness={harness} state={agent.state} centered />
+			<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} centered />
 			<span className="min-w-0 truncate text-foreground">{agent.title}</span>
 			<SubagentTypeLabel agent={agent} />
 			<span className="flex flex-1 items-center justify-end gap-2">
@@ -263,6 +264,9 @@ function SubagentConversation({
 	onDisclosureChange?: (key: string, open: boolean) => void;
 }) {
 	const { t } = useTranslation();
+	const childSession = launchedSession(agent.launch);
+	const childItems = useConversation(childSession).snapshot?.items;
+	const shown = useMemo(() => (childSession && childItems ? sessionChildTranscript(agent, childItems) : agent), [agent, childItems, childSession]);
 	const elapsed = elapsedLabel(agent, now);
 	const backLabel = t("chat.subagent.panel.back");
 	const backButton = useRef<HTMLButtonElement>(null);
@@ -287,7 +291,7 @@ function SubagentConversation({
 					</TooltipTrigger>
 					<TooltipContent>{backLabel}</TooltipContent>
 				</Tooltip>
-				<SubagentAvatar harness={harness} state={agent.state} />
+				<SubagentAvatar harness={agent.harness ?? harness} state={agent.state} />
 				<span className="flex min-w-0 flex-1 items-baseline gap-2">
 					<h3 className="min-w-0 truncate text-xs font-medium text-foreground">
 						{agent.title}
@@ -300,7 +304,7 @@ function SubagentConversation({
 			{/* Scrolls like the chat beside it: no painted track, and long words wrap instead of widening it. */}
 			<div className="cursor-chat-timeline scrollbar-none min-h-0 flex-1 select-text overflow-y-auto overflow-x-hidden px-4 py-4 wrap-break-word">
 				<SubagentTranscript
-					agent={agent}
+					agent={shown}
 					disclosureKey={`subagent-panel:${agent.launch.id}`}
 					disclosureOverrides={disclosureOverrides}
 					onDisclosureChange={onDisclosureChange}

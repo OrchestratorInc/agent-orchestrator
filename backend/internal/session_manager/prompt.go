@@ -44,6 +44,7 @@ type systemPromptConfig struct {
 	Onboarding            bool
 	Project               promptProject
 	OrchestratorSessionID string
+	ParentSessionID       string
 	ProjectRules          string
 	OrchestratorRules     string
 	// TimeZone is the user's IANA zone name; empty omits the section.
@@ -116,7 +117,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 			break
 		}
 		orchestratorID := strings.TrimSpace(cfg.OrchestratorSessionID)
-		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != ""))
+		sections = append(sections, workerSystemPrompt(cfg.Project, orchestratorID != "", strings.TrimSpace(cfg.ParentSessionID)))
 		if orchestratorID != "" {
 			sections = append(sections, workerOrchestratorPrompt(orchestratorID))
 		}
@@ -443,7 +444,8 @@ type workerScope struct {
 	// owner names what the rules and workflow belong to: "project" or "bot".
 	owner string
 	// reports: the worker reports to an orchestrator with ao report.
-	reports bool
+	reports   bool
+	reportsTo string
 	// links: the app's session links resolve for this worker.
 	links bool
 	// localOnly: no remote repository, so no PR/MR, CI or remote review.
@@ -459,16 +461,22 @@ type workerScope struct {
 	projectID string
 }
 
-func workerSystemPrompt(project promptProject, hasOrchestrator bool) string {
+func workerSystemPrompt(project promptProject, hasOrchestrator bool, parentID string) string {
 	parallelHelp := "- If parallel help is needed for CI or review follow-up and an orchestrator is attached to this project, ask it to spawn additional worker sessions instead of delegating inside the runtime.\n- If no orchestrator is attached, continue serially and report the need for additional workers to the human."
 	finalReport, stopWhen := "tell the human the outcome", "after you have told the human the outcome"
 	if hasOrchestrator {
 		parallelHelp = "- If parallel help is needed for CI or review follow-up, ask the orchestrator to spawn additional worker sessions instead of using the agent runtime's built-in subagent or task-delegation tools."
 		finalReport, stopWhen = "send your final report (`ao report --done`)", "when the orchestrator asks, and on your own after your final report"
 	}
+	reportsTo := "the active project orchestrator"
+	if parentID != "" {
+		reportsTo = "the session that started you (`" + parentID + "`)"
+		finalReport, stopWhen = "send your final report (`ao report --done`)", "on your own after your final report"
+	}
 	return workerPromptText(workerScope{
 		owner:        "project",
 		reports:      true,
+		reportsTo:    reportsTo,
 		links:        true,
 		localOnly:    strings.TrimSpace(project.Repo) == "",
 		parallelHelp: parallelHelp,
@@ -514,7 +522,7 @@ func workerPromptText(s workerScope) string {
 	if s.reports {
 		reports = `## Worker Reports
 
-Use ` + "`ao report`" + ` to persist meaningful progress for the active project orchestrator. ` + "`AO_SESSION_ID`" + ` selects this worker automatically.
+Use ` + "`ao report`" + ` to persist meaningful progress for ` + s.reportsTo + `. ` + "`AO_SESSION_ID`" + ` selects this worker automatically.
 
 - After a meaningful milestone, run ` + "`ao report --checkpoint --note <text>`" + `.
 - When a decision or missing input blocks progress, run ` + "`ao report --needs-input --note <text>`" + `.
