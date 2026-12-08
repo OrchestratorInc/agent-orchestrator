@@ -94,6 +94,8 @@ var (
 	// session id have nothing meaningful to restore.
 	ErrNotResumable        = errors.New("session: nothing to resume from")
 	ErrOperationInProgress = errors.New("session: another session operation is in progress")
+	// ErrSessionTurnActive refuses a change that would interrupt a running turn.
+	ErrSessionTurnActive = errors.New("session: a turn is in progress")
 	// ErrTargetAgentUnauthorized is returned only when the target adapter's
 	// local auth probe conclusively reports missing or invalid credentials.
 	// Unknown/probe failures remain advisory and are allowed to reach launch.
@@ -1198,7 +1200,7 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if err := m.repairOwnedRoot(ctx, project); err != nil {
 		return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn: recreate project root: %w", err)
 	}
-	ctx, cancelBudget := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, project.Config.PostCreate))
+	ctx, cancelBudget := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, m.setupSteps(ctx, project)))
 	defer cancelBudget()
 	budget = ctx
 	standalone := cfg.ProjectID == ""
@@ -3629,7 +3631,7 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 			if err != nil {
 				return KillResult{}, err
 			}
-			if project.Kind.WithDefault() != domain.ProjectKindScratch && len(project.Config.PreRemove) > 0 {
+			if project.Kind.WithDefault() != domain.ProjectKindScratch && (len(project.Config.PreRemove) > 0 || len(m.reposWithCleanup(ctx, project)) > 0) {
 				if err := m.recordWorkspaceCleanup(ctx, rec, domain.DispositionPending, "", false); err != nil {
 					return KillResult{}, err
 				}
@@ -3711,6 +3713,18 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, backgroundClean
 // This deliberately does not write a session_worktrees row: those rows are
 // boot-restore markers, and a replaced orchestrator must stay terminated.
 func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID) error {
+	return m.retireForReplacement(ctx, id, false)
+}
+
+// RetireIdleForReplacement is RetireForReplacement for a session that must not
+// be interrupted: it refuses with ErrSessionTurnActive while a turn runs or
+// waits on a decision. The check and the retirement share one operation, and
+// sends are refused during it, so no turn can start in between.
+func (m *Manager) RetireIdleForReplacement(ctx context.Context, id domain.SessionID) error {
+	return m.retireForReplacement(ctx, id, true)
+}
+
+func (m *Manager) retireForReplacement(ctx context.Context, id domain.SessionID, idleOnly bool) error {
 	if err := m.beginAgentOperation(ctx, id, agentOperationRetire); err != nil {
 		if errors.Is(err, errAgentOperationInProgress) {
 			err = ErrOperationInProgress
@@ -3725,6 +3739,9 @@ func (m *Manager) RetireForReplacement(ctx context.Context, id domain.SessionID)
 	}
 	if !ok || rec.IsTerminated {
 		return nil
+	}
+	if idleOnly && (rec.Activity.State == domain.ActivityActive || rec.Activity.State == domain.ActivityBlocked) {
+		return errors.Errorf("retire replacement %s: %w", id, ErrSessionTurnActive)
 	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
@@ -6000,7 +6017,7 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 // a REST restore's budget, from now, by the Setup steps' limits; any other
 // restore keeps the request's ordinary budget.
 func (m *Manager) provisionRecreatedWorkspace(ctx context.Context, project domain.ProjectRecord, sessionID domain.SessionID, workspacePath string) error {
-	ctx, cancel := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, project.Config.PostCreate))
+	ctx, cancel := ports.ExtendSpawnRequestBudget(ctx, postCreateBudget(0, m.setupSteps(ctx, project)))
 	defer cancel()
 	return m.provisionWorkspaceWith(ctx, project, sessionID, workspacePath, attributionRecorded, "")
 }
@@ -8617,9 +8634,22 @@ func stepMinutes(timeout time.Duration) string {
 }
 
 // SetupBudget is how long a start of the project may spend in its Setup
-// steps: the sum of their time limits.
-func SetupBudget(project domain.ProjectRecord) time.Duration {
-	return postCreateBudget(0, project.Config.PostCreate)
+// steps, its repos' included: the sum of their time limits.
+func SetupBudget(project domain.ProjectRecord, repos []domain.WorkspaceRepoRecord) time.Duration {
+	return postCreateBudget(0, project.SetupSteps(repos))
+}
+
+// setupSteps lists the post-create steps a new session of project runs,
+// its repos' included.
+func (m *Manager) setupSteps(ctx context.Context, project domain.ProjectRecord) []string {
+	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
+		return project.Config.PostCreate
+	}
+	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
+	if err != nil {
+		m.logger.Warn("setup budget: list repos", "projectID", project.ID, "error", err)
+	}
+	return project.SetupSteps(repos)
 }
 
 // postCreateBudget is how much longer than base a start that runs these Setup

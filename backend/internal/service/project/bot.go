@@ -77,12 +77,10 @@ func (m *Service) SetBot(ctx context.Context, id domain.ProjectID, in SetBotInpu
 			}
 		}
 	}
-	cfg := row.Config
-	cfg.Bot = &bot
-	if _, err := m.store.UpdateProjectSettings(ctx, row.ID, row.DisplayName, cfg); err != nil {
+	if _, err := m.store.SetProjectBot(ctx, row.ID, bot); err != nil {
 		return Project{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update the bot")
 	}
-	row.Config = cfg
+	row.Config.Bot = &bot
 	if in.Objective != nil {
 		m.refreshProjectFiles(ctx, row)
 	}

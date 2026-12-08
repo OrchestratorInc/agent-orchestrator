@@ -80,7 +80,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	}
 	in.record = rec
 	// Each Setup step has its own limit; the start budget leaves room for all of them.
-	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, in.project.Config.PostCreate))
+	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, m.setupSteps(ctx, in.project)))
 	// The outcome event reads this start's steps from the request's trace.
 	bg = carrySpawnTrace(ctx, bg)
 	NoteSpawnLaunch(ctx, domain.SessionModeChat, true)

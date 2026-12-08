@@ -288,3 +288,60 @@ func TestOwnedRootSessionsStartCleanWithEveryRepoInside(t *testing.T) {
 	}
 	assertSession(spawn("ao-2"), "ao", "docs", "landing")
 }
+
+// Owning a V1 workspace root in place refuses a repo whose name a scanned
+// repo or a tracked root file already has, and a root holding the user's own
+// REPOS.md, before anything changes.
+func TestAddRepoRefusesClashesWhenOwningARootInPlace(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	parent := filepath.Join(f.src, "web")
+	gitRepoWithCommit(t, filepath.Join(parent, "api"))
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: parent, ProjectID: ptr("web"), AsWorkspace: true}); err != nil {
+		t.Fatalf("add workspace: %v", err)
+	}
+	_, err := f.mgr.AddRepo(ctx, "web", project.AddRepoInput{Path: f.repo(t, "api")})
+	wantCode(t, err, "PROJECT_REPO_NAME_TAKEN")
+
+	if err := os.WriteFile(filepath.Join(parent, "README.md"), []byte("hi\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, parent, "add", "README.md")
+	gitIn(t, parent, "commit", "-m", "readme")
+	_, err = f.mgr.AddRepo(ctx, "web", project.AddRepoInput{Path: f.repo(t, "docs"), Name: "README.md"})
+	wantCode(t, err, "PROJECT_REPO_NAME_TAKEN")
+
+	if err := os.WriteFile(filepath.Join(parent, "REPOS.md"), []byte("my notes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.mgr.AddRepo(ctx, "web", project.AddRepoInput{Path: f.repo(t, "site")})
+	wantCode(t, err, "PROJECT_ROOT_FILE_TAKEN")
+	if got, _, _ := f.store.GetProject(ctx, "web"); got.RootManaged {
+		t.Fatal("a refused add owned the root")
+	}
+	if text, _ := os.ReadFile(filepath.Join(parent, "REPOS.md")); string(text) != "my notes\n" {
+		t.Fatalf("the user's REPOS.md changed: %q", text)
+	}
+}
+
+// A project whose folder has a reserved name keeps working once converted: its
+// repo takes a valid folder name.
+func TestConvertingAReservedFolderNameGivesTheRepoAValidName(t *testing.T) {
+	ctx := context.Background()
+	f := newRepoFixture(t)
+	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "__root__"), ProjectID: ptr("odd")}); err != nil {
+		t.Fatalf("add project: %v", err)
+	}
+	p, err := f.mgr.AddRepo(ctx, "odd", project.AddRepoInput{Path: f.repo(t, "landing")})
+	if err != nil {
+		t.Fatalf("add repo: %v", err)
+	}
+	if len(p.WorkspaceRepos) != 2 {
+		t.Fatalf("repos = %+v, want the converted repo and landing", p.WorkspaceRepos)
+	}
+	for _, repo := range p.WorkspaceRepos {
+		if domain.IsReservedWorkspaceRepoName(repo.Name) || domain.ValidateWorkspaceRepoName(repo.Name) != nil {
+			t.Fatalf("repo name %q is not a valid repo folder", repo.Name)
+		}
+	}
+}

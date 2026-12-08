@@ -180,7 +180,7 @@ func (q *Queries) PinProjectSessionPermissions(ctx context.Context, arg PinProje
 	return err
 }
 
-const setProjectConfig = `-- name: SetProjectConfig :exec
+const setProjectConfig = `-- name: SetProjectConfig :execrows
 UPDATE projects SET config = ? WHERE id = ? AND archived_at IS NULL
 `
 
@@ -189,9 +189,12 @@ type SetProjectConfigParams struct {
 	ID     domain.ProjectID
 }
 
-func (q *Queries) SetProjectConfig(ctx context.Context, arg SetProjectConfigParams) error {
-	_, err := q.db.ExecContext(ctx, setProjectConfig, arg.Config, arg.ID)
-	return err
+func (q *Queries) SetProjectConfig(ctx context.Context, arg SetProjectConfigParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setProjectConfig, arg.Config, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const setProjectOwnedRoot = `-- name: SetProjectOwnedRoot :execrows

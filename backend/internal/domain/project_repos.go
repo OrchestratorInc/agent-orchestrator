@@ -91,3 +91,16 @@ type OwnedRootChange struct {
 	// Repos, when not nil, replaces the project's whole repo list.
 	Repos []WorkspaceRepoRecord
 }
+
+// SetupSteps are the post-create steps a new session of the project runs: the
+// project's own, then each child repo's in list order.
+func (p ProjectRecord) SetupSteps(repos []WorkspaceRepoRecord) []string {
+	steps := append([]string(nil), p.Config.PostCreate...)
+	if p.Kind.WithDefault() != ProjectKindWorkspace {
+		return steps
+	}
+	for _, repo := range repos {
+		steps = append(steps, repo.Setup.PostCreate...)
+	}
+	return steps
+}

@@ -444,3 +444,41 @@ func TestWorkspaceStepStoppedAtItsDeadlineFails(t *testing.T) {
 		t.Fatal("a step stopped at its deadline succeeded")
 	}
 }
+
+// A repo's own cleanup runs inside its checkout, never through a repo folder
+// that links out of the session workspace.
+func TestRepoCleanupRefusesAFolderLinkingOutOfTheWorkspace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a symlink")
+	}
+	m, st, _, rec := newCleanupFixture(t, "")
+	project := st.projects["mer"]
+	project.Kind = domain.ProjectKindWorkspace
+	project.Config.PreRemove = nil
+	st.projects["mer"] = project
+	outside := t.TempDir()
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api", SourcePath: outside,
+		Setup: domain.WorkspaceRepoSetup{PreRemove: []string{"touch cleaned"}}}}
+	if err := os.Symlink(outside, filepath.Join(rec.Metadata.WorkspacePath, "api")); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.runPreRemove(rec.ProjectID, rec.Metadata.WorkspacePath); err == nil {
+		t.Fatal("cleanup ran through a repo folder linking out of the workspace")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "cleaned")); !os.IsNotExist(err) {
+		t.Fatalf("a cleanup command ran in the linked folder: %v", err)
+	}
+
+	if err := os.Remove(filepath.Join(rec.Metadata.WorkspacePath, "api")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(rec.Metadata.WorkspacePath, "api"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.runPreRemove(rec.ProjectID, rec.Metadata.WorkspacePath); err != nil {
+		t.Fatalf("repo cleanup: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rec.Metadata.WorkspacePath, "api", "cleaned")); err != nil {
+		t.Fatalf("the repo's cleanup did not run in its checkout: %v", err)
+	}
+}

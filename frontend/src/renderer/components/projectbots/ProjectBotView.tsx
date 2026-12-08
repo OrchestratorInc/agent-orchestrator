@@ -117,6 +117,20 @@ export function ProjectBotView({ projectId, hostId, panelOpen, onPanelOpenChange
 	const bot = workspace?.bot;
 	const ensure = useEnsureChatOrchestrator(projectId, hostId, Boolean(bot) && !offline);
 	const homeId = ensure.data?.state === "ready" ? ensure.data.session?.id ?? "" : "";
+	// Another window can restart or switch the orchestrator after ready; ask
+	// again once the one this view is bound to stops being a live Chat session.
+	const homeStillLive = workspace?.sessions.some((session) =>
+		session.id === homeId && session.kind === "orchestrator" && session.isTerminated !== true && session.mode === "chat") ?? false;
+	const refetchEnsure = ensure.refetch;
+	const homeWasLive = useRef({ id: "", live: false });
+	useEffect(() => {
+		const seen = homeWasLive.current;
+		if (seen.id !== homeId) homeWasLive.current = { id: homeId, live: homeStillLive };
+		else if (seen.live && !homeStillLive) {
+			homeWasLive.current = { id: homeId, live: false };
+			void refetchEnsure();
+		} else if (homeStillLive) homeWasLive.current = { id: homeId, live: true };
+	}, [homeId, homeStillLive, refetchEnsure]);
 	const homeQuery = useWorkspaceSession(homeId, hostId, Boolean(homeId));
 	const home = homeQuery.data;
 	const setBot = useSetProjectBot(projectId, hostId);

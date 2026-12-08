@@ -132,7 +132,16 @@ func (m *Manager) runPreRemoveContext(ctx context.Context, projectID domain.Proj
 		if _, err := os.Stat(dir); err != nil {
 			continue
 		}
-		next, err := m.runCleanupSteps(ctx, projectID, repo.Setup.PreRemove, dir, repo.SourcePathUnder(project.Path), project.Config.Env, step)
+		// A repo folder replaced by a link out of the workspace (to its source
+		// checkout, say) must never be where cleanup commands run.
+		physicalDir, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return errors.Errorf("resolve repo %s for cleanup: %w", repo.Name, err)
+		}
+		if rel, err := filepath.Rel(physicalPath, physicalDir); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return errors.Errorf("cleanup path for repo %s is outside the session workspace", repo.Name)
+		}
+		next, err := m.runCleanupSteps(ctx, projectID, repo.Setup.PreRemove, physicalDir, repo.SourcePathUnder(project.Path), project.Config.Env, step)
 		if err != nil {
 			return err
 		}
