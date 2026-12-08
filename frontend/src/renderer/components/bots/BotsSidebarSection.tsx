@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useStartBotCreation } from "../../hooks/useBotCreation";
 import { type Bot, useBots } from "../../hooks/useBots";
 import { useBotsExperience } from "../../hooks/useBotsExperience";
+import { useOrchestratorMode } from "../../hooks/useOrchestratorMode";
 import { cn } from "../../lib/utils";
 import { useBotPendingStore } from "../../stores/bot-pending-store";
 import { NavRowHighlight } from "../NavRowHighlight";
@@ -14,6 +15,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "../ui/conte
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Pressable } from "../ui/pressable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { ProjectBotsRail, ProjectBotsSection } from "../projectbots/ProjectBotsSidebar";
 import { BotMascot } from "./BotMascot";
 import { BotSettingsDialog } from "./BotSettingsDialog";
 import { DeleteBotDialog } from "./DeleteBotDialog";
@@ -49,6 +51,9 @@ function saveOpen(open: boolean) {
  */
 export function BotsSidebarSection({ renderHeader }: { renderHeader: (props: BotsSectionHeaderProps) => ReactNode }) {
 	const enabled = useBotsExperience();
+	const mode = useOrchestratorMode();
+	// In Orchestrator V2 every project is a bot; the old bots are not shown.
+	if (mode === "v2") return <ProjectBotsSection renderHeader={renderHeader} />;
 	if (!enabled) return null;
 	return <BotsSection renderHeader={renderHeader} />;
 }
@@ -57,8 +62,10 @@ export function BotsSidebarSection({ renderHeader }: { renderHeader: (props: Bot
  * The bots as faces only, for the collapsed sidebar rail (Interface v2), each
  * drawn by `renderBot` in the rail's own button. Nothing while Bots is off.
  */
-export function BotsSidebarRail({ renderBot }: { renderBot: (props: { bot: Bot; active: boolean; open: () => void }) => ReactNode }) {
+export function BotsSidebarRail({ renderBot }: { renderBot: (props: { bot: Pick<Bot, "id" | "name" | "color">; active: boolean; open: () => void }) => ReactNode }) {
 	const enabled = useBotsExperience();
+	const mode = useOrchestratorMode();
+	if (mode === "v2") return <ProjectBotsRail renderBot={renderBot} />;
 	if (!enabled) return null;
 	return <BotsRail renderBot={renderBot} />;
 }
