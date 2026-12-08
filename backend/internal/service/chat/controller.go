@@ -2475,6 +2475,21 @@ func (c *Controller) drainAfterQueuedSwitch(ctx context.Context, turnID string) 
 	return c.drainLocked(ctx, true)
 }
 
+// failQueuedSwitch fails the queued message turnID, whose switch cannot run, and
+// drains the rest. It takes the lock a cancel or a reorder takes and fails the
+// message only while it is still next, so one the user cancelled or moved
+// meanwhile is left as it is.
+func (c *Controller) failQueuedSwitch(ctx context.Context, turnID, reason string) error {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	if next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID); err == nil && next.TurnID == turnID {
+		if err := c.store.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, reason, c.now()); err != nil {
+			return err
+		}
+	}
+	return c.drainLocked(ctx, true)
+}
+
 // drainLocked is drain with the dispatch lock already held. Turn completion
 // uses it so committing the completion, clearing primary ownership, and claiming
 // the next queued request are one serialized lifecycle transition.

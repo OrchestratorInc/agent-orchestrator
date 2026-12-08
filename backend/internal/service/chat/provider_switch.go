@@ -319,6 +319,7 @@ func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionI
 		}
 	}
 	var refusal *domain.ProviderSwitchError
+	var failure string
 	switched := err == nil
 	timedOut := !switched && ctx.Err() != nil
 	switch {
@@ -337,24 +338,28 @@ func (s *Service) switchForQueuedMessage(ctx context.Context, id domain.SessionI
 		// The switch cannot run, so the message fails where the user can see why
 		// and send it again, and the messages behind it go on. One that ran out of
 		// time fails too: no drain is coming to try it again.
-		reason := fmt.Sprintf("Could not switch to %s: %v", picked.TargetHarness, err)
+		failure = fmt.Sprintf("Could not switch to %s: %v", picked.TargetHarness, err)
 		if timedOut {
-			reason = fmt.Sprintf("Could not switch to %s in time. Send the message again.", picked.TargetHarness)
-		}
-		if settleErr := s.store.SettleTurnByID(context.WithoutCancel(ctx), queued.TurnID, domain.TurnStateFailed, reason, s.now()); settleErr != nil {
-			return errors.Join(err, settleErr)
+			failure = fmt.Sprintf("Could not switch to %s in time. Send the message again.", picked.TargetHarness)
 		}
 	}
 	ctx, cancel := pastQueuedSwitchLimit(ctx)
 	defer cancel()
+	// Without a controller nothing can cancel the message or drain the queue, so
+	// it stays queued with its switch for the chat's next drain.
 	controller, controllerErr := s.Controller(id)
 	if controllerErr != nil {
 		return errors.Join(err, controllerErr)
 	}
-	if switched {
+	switch {
+	case switched:
 		return controller.drainAfterQueuedSwitch(ctx, queued.TurnID)
+	case failure != "":
+		// The user may have cancelled the message while the switch was being
+		// prepared. It fails only if it is still next in the queue.
+		return errors.Join(err, controller.failQueuedSwitch(ctx, queued.TurnID, failure))
 	}
-	return errors.Join(err, controller.drain(ctx))
+	return controller.drain(ctx)
 }
 
 // applyPicksToActiveTarget gives the agent already running the model, effort
