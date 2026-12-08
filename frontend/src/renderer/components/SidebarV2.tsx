@@ -2432,7 +2432,10 @@ const ProjectItem = memo(function ProjectItem({
 									)}
 								</SidebarMenuButton>
 								<SidebarGroupHeader
-									actionsReserveClassName={isPinned ? "pr-sidebar-project-header-actions-pinned" : "pr-sidebar-project-header-actions"}
+									// Reserved only while the actions show: at rest the name has the whole row.
+									actionsReserveClassName={isPinned
+										? "group-hover/group-header:pr-sidebar-project-header-actions-pinned group-focus-within/group-header:pr-sidebar-project-header-actions-pinned [[data-group-row]:has([data-state=open])>&]:pr-sidebar-project-header-actions-pinned"
+										: "group-hover/group-header:pr-sidebar-project-header-actions group-focus-within/group-header:pr-sidebar-project-header-actions [[data-group-row]:has([data-state=open])>&]:pr-sidebar-project-header-actions"}
 									active={projectActive}
 									actionsDisabled={projectDragInProgress}
 									buttonClassName={cn(!workspace.hostId && "cursor-grab active:cursor-grabbing", projectIsDragging && "!cursor-grabbing")}
@@ -2846,21 +2849,22 @@ function SidebarGroupHeader({
 	marks?: ReactNode;
 	/** The group's actions, at the row's right end. */
 	children?: ReactNode;
-	/** Room the name stops short of, for the actions. */
+	/** Room the name stops short of while the actions show (hover, focus, open menu). */
 	actionsReserveClassName?: string;
 	actionsDisabled?: boolean;
 	buttonClassName?: string;
 	className?: string;
 } & Omit<React.HTMLAttributes<HTMLDivElement>, "children">) {
 	return (
-		<div className={cn("group/group-header relative flex w-full min-w-0 items-center", className)} {...rest}>
+		<div className={cn("group/group-header relative flex w-full min-w-0 items-center", className)} data-group-row="" {...rest}>
 			<button
 				aria-expanded={expanded}
 				aria-label={toggleLabel}
 				className={cn(
 					"flex h-7 w-full min-w-0 items-center gap-2 rounded-lg pl-1.5 text-left text-control outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring",
 					active ? "text-foreground" : "text-muted-foreground group-hover/group-header:text-foreground",
-					children ? actionsReserveClassName : "pr-1",
+					"pr-1",
+					children ? actionsReserveClassName : undefined,
 					buttonClassName,
 				)}
 				data-group-header=""
