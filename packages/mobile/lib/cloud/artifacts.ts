@@ -263,6 +263,7 @@ export function cloudArtifactsBackend({ client, orgId, sessionId, root, canChang
 			return sortArtifacts(parseArtifacts(linked, { verifiedLinks: true }));
 		}),
 		text: (_sessionId, path, signal) => fetchFile(path, readText, signal),
+		bytes: (_sessionId, path, signal) => fetchFile(path, (response) => response.arrayBuffer(), signal),
 		// As written: Cloud writes no theme into a page.
 		page: (_sessionId, path, signal) => fetchFile(path, readText, signal),
 		imageSource: (_sessionId, path, version) => imageSource(path, version),

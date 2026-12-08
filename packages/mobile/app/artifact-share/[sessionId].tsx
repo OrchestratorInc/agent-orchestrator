@@ -1,4 +1,5 @@
 import * as Clipboard from "expo-clipboard";
+import * as Crypto from "expo-crypto";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Platform, Share, StyleSheet, View } from "react-native";
@@ -12,9 +13,10 @@ import {
 	uploadArtifactSnapshot,
 	type ArtifactSnapshot,
 } from "../../lib/api";
-import { cloudPageFiles, committedShare, isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
+import { cloudPageFiles, cloudPageFilesNow, cloudPageText, committedShare, isSharePage, linkOutdated, pageFileHashes, publishMachineSnapshot, shareDocument, shareLinkUrl, verifiedShareLink, type PublishMachine } from "../../lib/artifactPublish";
 import { forgetShare, invalidateShareList, loadSharePageFiles, loadShareRecords, readShareList, recordedShareId, recordShare, shareRecordsGeneration } from "../../lib/artifactShareLinks";
 import { formatArtifactSize, type SessionArtifact } from "../../lib/artifacts";
+import { hexDigest } from "../../lib/cloud/attachments";
 import { useCloud } from "../../lib/cloud/CloudProvider";
 import { cloudErrorMessage, CloudError } from "../../lib/cloud/errors";
 import { useCloudSessionOrg } from "../../lib/cloud/sessionOrg";
@@ -68,6 +70,8 @@ type Loaded = {
 
 /** The largest page whose files are looked for, as on the desktop; a larger one is shared alone. */
 const MAX_SCANNED_PAGE = 32 << 20;
+
+const sha256Hex = async (bytes: ArrayBuffer) => hexDigest(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, new Uint8Array(bytes)));
 
 function leftOutAlert(count: number) {
 	if (count > 0) Alert.alert("Published without some files", `${count} file${count === 1 ? "" : "s"} this page uses couldn't be included.`);
@@ -174,10 +178,14 @@ function ArtifactShareContent() {
 	const link = loaded ? verifiedShareLink(loaded.shares.shares, { recordedShareId: loaded.recordedShareId, machineUrl: loaded.artifact.reportedShareUrl ?? (cloud ? loaded.artifact.shareUrl : undefined) }) : undefined;
 	const prepared = loaded?.snapshot;
 	// Its content, its name (a machine's file), or a file the page uses: Republish updates the link.
+	const published = link ? loaded?.pageFiles[link.id] : undefined;
 	const changed = Boolean(link && loaded && linkOutdated(
 		link,
-		{ sha256: prepared?.sha256 ?? loaded.cloudSha, ...(prepared ? { name: prepared.name, pageFiles: prepared.files } : {}) },
-		loaded.pageFiles[link.id],
+		{
+			sha256: prepared?.sha256 ?? loaded.cloudSha,
+			...(prepared ? { name: prepared.name, pageFiles: prepared.files } : cloud && published ? { pageFiles: cloudPageFilesNow(path, published, loaded.cloudListed ?? []) } : {}),
+		},
+		published,
 	));
 	const privateLinks = Boolean(loaded?.shares.privateLinks);
 	const access: CloudArtifactShareAccess = link ? link.access ?? "anyone" : stagedAccess;
@@ -197,7 +205,7 @@ function ArtifactShareContent() {
 		const shareId = link?.id;
 		// An active link keeps its own access; a new one opens for whom the person chose.
 		const chosen = !link && privateLinks ? stagedAccess : undefined;
-		const page = loaded.snapshot && isSharePage(loaded.snapshot.name) ? pageFileHashes(loaded.snapshot.files) : undefined;
+		let page = loaded.snapshot && isSharePage(loaded.snapshot.name) ? pageFileHashes(loaded.snapshot.files) : undefined;
 		setPhase({ kind: "publishing", sent: 0, total: loaded.snapshot?.totalBytes ?? loaded.artifact.size });
 		try {
 			let shareIdNow: string;
@@ -205,8 +213,9 @@ function ArtifactShareContent() {
 				const input = { path, sha256: loaded.cloudSha!, ...(shareId ? { shareId } : {}), ...(chosen ? { access: chosen } : {}) };
 				// A page's files go with it, found in its markup and the session's list.
 				let cloudPage: { files: CloudSessionShareFile[]; skipped: number } | undefined;
-				if (isSharePage(path) && loaded.artifact.size <= MAX_SCANNED_PAGE) {
-					cloudPage = cloudPageFiles(path, await backend.text(sessionId, path, controller.signal), loaded.cloudListed ?? []);
+				if (isSharePage(path) && loaded.artifact.size <= MAX_SCANNED_PAGE && backend.bytes) {
+					const html = await cloudPageText(await backend.bytes(sessionId, path, controller.signal), loaded.cloudSha!, sha256Hex);
+					cloudPage = cloudPageFiles(path, html, loaded.cloudListed ?? []);
 				}
 				let result;
 				try {
@@ -219,6 +228,8 @@ function ArtifactShareContent() {
 				}
 				shareIdNow = result.share.id;
 				if (cloudPage) {
+					// Kept so a change to one of them offers Republish.
+					page = pageFileHashes(cloudPage.files);
 					const { missing = [], refusedVideos = [], tooLargeVideos = [] } = result.pageFiles ?? {};
 					leftOutAlert(cloudPage.skipped + missing.length + refusedVideos.length + tooLargeVideos.length);
 				}

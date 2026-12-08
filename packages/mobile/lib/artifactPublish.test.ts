@@ -1,7 +1,8 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { ArtifactSnapshot } from "./api";
-import { cloudPageFiles, committedShare, linkOutdated, publishMachineSnapshot, shareDocument, verifiedShareLink, type PublishCloud, type PublishMachine } from "./artifactPublish";
+import { cloudPageFiles, cloudPageFilesNow, cloudPageText, committedShare, linkOutdated, publishMachineSnapshot, shareDocument, verifiedShareLink, type PublishCloud, type PublishMachine } from "./artifactPublish";
 import { CloudError } from "./cloud/errors";
 import type { CloudArtifactShare } from "./cloud/types";
 
@@ -251,6 +252,37 @@ describe("cloudPageFiles", () => {
 
 	it("reads a page at the session's root", () => {
 		expect(cloudPageFiles("index.html", `<img src="secret.png">`, listed).files).toEqual([{ path: "secret.png", artifactPath: "secret.png", sha256: "4".repeat(64) }]);
+	});
+});
+
+describe("cloudPageText", () => {
+	const digest = async (bytes: ArrayBuffer) => createHash("sha256").update(new Uint8Array(bytes)).digest("hex");
+	const bytesOf = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
+
+	it("reads the page only when its bytes are the version being published", async () => {
+		const page = bytesOf(`\uFEFF<img src="chart.png">`);
+		const sha = await digest(page);
+		// The hash is of the bytes as stored, byte-order mark and all.
+		await expect(cloudPageText(page, sha.toUpperCase(), digest)).resolves.toBe(`<img src="chart.png">`);
+		// Another version's markup is never sent under this hash.
+		await expect(cloudPageText(bytesOf(`<img src="secret.png">`), sha, digest)).rejects.toMatchObject({ code: "SHARE_PAGE_CHANGED" });
+	});
+});
+
+describe("cloudPageFilesNow", () => {
+	it("offers Republish when only a file a Cloud page uses changed, and keeps an unchanged set published", () => {
+		const link = share("s1", { name: "index.html", sha256: "a".repeat(64) });
+		const published = { "chart.png": "1".repeat(64), "data/table.csv": "2".repeat(64) };
+		const listed = (chart: string) => [
+			{ path: "site/index.html", sha256: "a".repeat(64) },
+			{ path: "site/chart.png", sha256: chart },
+			{ path: "site/data/table.csv", sha256: "2".repeat(64) },
+		];
+		const outdated = (now: ReadonlyArray<{ path: string; sha256?: string }>) => linkOutdated(link, { sha256: "a".repeat(64), pageFiles: cloudPageFilesNow("site/index.html", published, now) }, published);
+		expect(outdated(listed("1".repeat(64)))).toBe(false);
+		expect(outdated(listed("9".repeat(64)))).toBe(true);
+		// A file the page was published with that is gone from the session.
+		expect(outdated(listed("1".repeat(64)).filter((file) => file.path !== "site/data/table.csv"))).toBe(true);
 	});
 });
 

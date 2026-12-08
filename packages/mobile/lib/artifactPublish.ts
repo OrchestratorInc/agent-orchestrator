@@ -294,6 +294,26 @@ export function verifiedShareLink(
 }
 
 /** A page's files by path, each with its SHA-256: what a publish put beside the page. */
+/**
+ * A Cloud page's text, read from bytes that must be the version being
+ * published (sha256): its files are found in that version's markup, never
+ * another's sent under its hash.
+ */
+export async function cloudPageText(bytes: ArrayBuffer, sha256: string, digest: (bytes: ArrayBuffer) => Promise<string>): Promise<string> {
+	if ((await digest(bytes)).toLowerCase() !== sha256.toLowerCase()) throw new AoError("SHARE_PAGE_CHANGED", "This page changed while it was being published. Try again.");
+	return new TextDecoder().decode(bytes);
+}
+/**
+ * The files a Cloud page was published with (published: served path to
+ * SHA-256), as the session's list has them now; one gone from it has no hash.
+ * While the page itself is unchanged it uses these same files.
+ */
+export function cloudPageFilesNow(pagePath: string, published: Record<string, string>, listed: ReadonlyArray<{ path: string; sha256?: string }>): Array<{ path: string; sha256: string }> {
+	const slash = pagePath.lastIndexOf("/");
+	const folder = slash < 0 ? "" : pagePath.slice(0, slash + 1);
+	const byPath = new Map(listed.map((file) => [file.path, file.sha256]));
+	return Object.keys(published).map((path) => ({ path, sha256: byPath.get(folder + path) ?? "" }));
+}
 export function pageFileHashes(files: ReadonlyArray<{ path: string; sha256: string }>): Record<string, string> {
 	return Object.fromEntries(files.map((file) => [file.path, file.sha256]));
 }
