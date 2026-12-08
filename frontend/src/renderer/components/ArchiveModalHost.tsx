@@ -1,3 +1,4 @@
+import { useTelemetrySurface } from "../lib/ui-usage-telemetry";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useConnectedHosts } from "../hooks/useHostConnection";
@@ -6,6 +7,7 @@ import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { sessionNavigateTarget } from "../lib/navigate-to-session";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { isArchivedSession } from "../lib/standalone-archive";
+import { withoutBotSessions } from "../lib/bots";
 import { useUiStore, type ArchiveModalRequest } from "../stores/ui-store";
 import { workerSessions, type WorkspaceSession, type WorkspaceSummary } from "../types/workspace";
 import { SessionArchiveModal } from "./SessionArchiveModal";
@@ -49,10 +51,12 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 	if (open) shownSessionsRef.current = liveSessions;
 	const sessions = shownSessionsRef.current;
 
+	const markArchivePick = useTelemetrySurface("archive_modal", open, { choice: true });
 	const openSession = useCallback((session: WorkspaceSession) => {
 		if (session.kind === "worker") recordManualWorkerOpen(session.id, hostId);
+		markArchivePick();
 		void navigate(sessionNavigateTarget(session.workspaceId, session.id, hostId));
-	}, [hostId, navigate]);
+	}, [hostId, markArchivePick, navigate]);
 
 	const onOpenChange = useCallback((next: boolean) => {
 		if (!next) useUiStore.getState().closeArchive();
@@ -101,7 +105,7 @@ function ArchiveModal({ open, request }: { open: boolean; request: ArchiveModalR
 
 function archivedNewestFirst(workspaces: WorkspaceSummary[]): WorkspaceSession[] {
 	return workspaces
-		.flatMap((workspace) => workerSessions(workspace.sessions))
+		.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions)))
 		.filter(isArchivedSession)
 		.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }

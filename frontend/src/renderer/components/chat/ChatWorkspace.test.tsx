@@ -1,4 +1,6 @@
 import { cloudAttachmentReference } from "../../lib/cloud-attachments";
+import { formatArtifactCommentsWithMessage, parseArtifactCommentMessage } from "../../../shared/artifact-comment-batch";
+import { artifactCommentsKey, artifactCommentsSessionKey, useArtifactCommentsStore } from "../../stores/artifact-comments-store";
 import { isMacPlatform } from "../../lib/platform";
 import { clientForSessionHost } from "../../lib/host-clients";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -7,12 +9,13 @@ import { FileAnnotationPreview } from "./FileAnnotationPreview";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, Profiler, useState } from "react";
-import { placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
+import { drawnComposerPlaceholder, placeLexicalCaret, typeInLexicalEditor } from "../../test/lexical";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { activityRevealScrollDelta, ChatWorkspace, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
+import { activityRevealScrollDelta, ChatWorkspace, CHAT_WELCOME_HEADINGS, ORCHESTRATOR_WELCOME_HEADINGS, SENT_OUTSIDE_TRANSCRIPT, currentScrollMarker, forgetReadingPositions, promptSpacerHeight, promptTopInset, type ChatFindRequest } from "./ChatWorkspace";
 import { onComposerSent } from "../../lib/guided-tour-signals";
 import { AssistantMessage, HumanMessage, OriginMessage } from "./ChatTimelineItems";
 import { AutomationMessage } from "./AutomationMessage";
+import { cloudPullRequestAutomation } from "../../../../../packages/shared/chat/pull-request-automation";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import {
 	chatFixture,
@@ -23,9 +26,11 @@ import {
 	chatFixtureThreadError,
 } from "../../lib/chat-fixture";
 import { appI18n } from "../../i18n";
-import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot } from "../../types/conversation";
+import type { ConversationActivity, ConversationItem, ConversationMessage, ConversationSnapshot, ConversationTurn } from "../../types/conversation";
+import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { setApiBaseUrl } from "../../lib/api-client";
 import { useUiStore } from "../../stores/ui-store";
+import { handOffComposerDraft } from "../../lib/chat-context-bus";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSession } from "../../types/workspace";
 import {
 	getChatComposerMutation,
@@ -51,6 +56,12 @@ vi.mock("../../hooks/useAgentAccounts", async (importOriginal) => ({
 
 const renameSessionMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 let restoreTimelineGeometry: (() => void) | undefined;
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const chatWelcomeHeadingPattern = () =>
+	new RegExp(`^(${CHAT_WELCOME_HEADINGS.map((key) => escapeRegExp(appI18n.t(key))).join("|")})$`);
+const orchestratorWelcomeHeadingPattern = () =>
+	new RegExp(`^(${ORCHESTRATOR_WELCOME_HEADINGS.map((key) => escapeRegExp(appI18n.t(key))).join("|")})$`);
 
 /** Emulate browser geometry and scroll range without mocking the virtualizer. */
 function stubVirtualTimelineGeometry(rowHeight: (index: number) => number = () => 600) {
@@ -203,10 +214,15 @@ function stubGeometry(
 	});
 }
 
+/** Lets one animation frame run, as a minimap drag writes its scroll once a frame. */
+async function nextFrame() {
+	await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+}
+
 /**
  * Lays out the minimap track and the centered text column as a chat `width()`
  * pixels wide would: a 768px column inside 16px padding, the 24px track 4px
- * from the right edge.
+ * from whichever gutter (`left` or `right`) the minimap occupies.
  */
 function stubMinimapRoom(width: () => number) {
 	const original = HTMLElement.prototype.getBoundingClientRect;
@@ -214,7 +230,9 @@ function stubMinimapRoom(width: () => number) {
 		({ left, right: left + rectWidth, width: rectWidth, x: left, top: 0, bottom: 800, height: 800, y: 0 }) as DOMRect;
 	return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
 		const chatWidth = width();
-		if (this.dataset.testid === "chat-conversation-minimap") return rect(chatWidth - 28, 24);
+		if (this.dataset.testid === "chat-conversation-minimap") {
+			return rect(this.dataset.minimapSide === "left" ? 4 : chatWidth - 28, 24);
+		}
 		if (this.parentElement?.getAttribute("role") === "log" && this.classList.contains("max-w-3xl")) {
 			const column = Math.min(768, chatWidth - 32);
 			return rect((chatWidth - column) / 2, column);
@@ -404,6 +422,14 @@ describe("HumanMessage attachments", () => {
 		render(<ChatWorkspace snapshot={snapshot} remoteHostId="box-a" />);
 		expect(screen.getByText("preview")).toBeInTheDocument();
 		expect(screen.queryByRole("link", { name: "preview" })).not.toBeInTheDocument();
+	});
+
+	it("draws artifact comments sent with a message as their line, above the text the user typed", () => {
+		const carried = formatArtifactCommentsWithMessage({ path: "notes.md", name: "notes.md", comments: [{ place: { kind: "file" }, feedback: "Shorter." }] }, "only apply #1", 64 * 1024)!;
+		render(<HumanMessage message={humanMessage(carried.message)} sessionId="ao-1" />);
+		expect(screen.getByTestId("artifact-comments-line")).toHaveTextContent("notes.md");
+		expect(screen.getByText("only apply #1")).toBeInTheDocument();
+		expect(screen.queryByText(/The user left 1 comment/)).not.toBeInTheDocument();
 	});
 
 	it("hides appended worker report context from the human message", async () => {
@@ -700,6 +726,94 @@ describe("ChatWorkspace timeline", () => {
 			expect(log.scrollTop).toBe(1000);
 			expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
 		});
+		it("steers the open artifact's unsent comments in the same steer as the draft, comments first", async () => {
+			const snapshot = running(chatFixtureLongHistory(8));
+			const key = artifactCommentsKey(snapshot.sessionId, "notes.md");
+			const send = vi.fn(async () => {});
+			const store = useArtifactCommentsStore.getState();
+			store.add(key, "notes.md", { place: { kind: "file" }, feedback: "Shorter." });
+			store.holdFocus(artifactCommentsSessionKey(snapshot.sessionId), Symbol("view"), { key, path: "notes.md", name: "notes.md", send });
+			const onSteer = vi.fn().mockResolvedValue({ status: "accepted" });
+			try {
+				render(<ChatWorkspace snapshot={snapshot} onSend={vi.fn()} onSteer={onSteer} />);
+				await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Only the unit ones");
+				await userEvent.keyboard("{Control>}{Enter}{/Control}");
+				await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+				const carried = parseArtifactCommentMessage(onSteer.mock.calls[0]![0]);
+				expect(carried?.batch.comments.map((comment) => comment.feedback)).toEqual(["Shorter."]);
+				expect(carried?.message).toBe("Only the unit ones");
+				expect(send).not.toHaveBeenCalled();
+				await waitFor(() => expect(useArtifactCommentsStore.getState().pending[key]).toBeUndefined());
+			} finally {
+				useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, reviewOpenFor: null });
+			}
+		});
+
+		it("keeps the comments when the steer's outcome is not a confirmed acceptance", async () => {
+			const snapshot = running(chatFixtureLongHistory(8));
+			const key = artifactCommentsKey(snapshot.sessionId, "notes.md");
+			const store = useArtifactCommentsStore.getState();
+			store.add(key, "notes.md", { place: { kind: "file" }, feedback: "Shorter." });
+			store.holdFocus(artifactCommentsSessionKey(snapshot.sessionId), Symbol("view"), { key, path: "notes.md", name: "notes.md", send: vi.fn() });
+			const onSteer = vi.fn().mockResolvedValue(undefined);
+			try {
+				render(<ChatWorkspace snapshot={snapshot} onSend={vi.fn()} onSteer={onSteer} />);
+				await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Only the unit ones");
+				await userEvent.keyboard("{Control>}{Enter}{/Control}");
+				await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+				await waitFor(() => expect(useArtifactCommentsStore.getState().sending[key] ?? []).toEqual([]));
+				expect(useArtifactCommentsStore.getState().pending[key]?.comments.map((comment) => comment.feedback)).toEqual(["Shorter."]);
+			} finally {
+				useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, reviewOpenFor: null });
+			}
+		});
+
+		it("resolves the comments an uncertain steer carried through its recovery, leaving comments added since for the next message", async () => {
+			const snapshot = running(chatFixtureLongHistory(8));
+			const key = artifactCommentsKey(snapshot.sessionId, "notes.md");
+			const store = useArtifactCommentsStore.getState();
+			store.add(key, "notes.md", { place: { kind: "file" }, feedback: "Shorter." });
+			store.holdFocus(artifactCommentsSessionKey(snapshot.sessionId), Symbol("view"), { key, path: "notes.md", name: "notes.md", send: vi.fn() });
+			const onSteer = vi.fn().mockRejectedValueOnce(new Error("The steer may have reached the agent.")).mockResolvedValue({ status: "accepted" });
+			try {
+				render(<ChatWorkspace snapshot={snapshot} onSend={vi.fn()} onSteer={onSteer} />);
+				await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "Only the unit ones");
+				await userEvent.keyboard("{Control>}{Enter}{/Control}");
+				await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(1));
+				await waitFor(() => expect(useArtifactCommentsStore.getState().pending[key]?.comments).toHaveLength(1));
+				// A comment added before the retry is not part of the steer that may have arrived.
+				act(() => useArtifactCommentsStore.getState().add(key, "notes.md", { place: { kind: "file" }, feedback: "Add a summary." }));
+				await userEvent.click(screen.getByRole("button", { name: "Retry message safely" }));
+				await waitFor(() => expect(onSteer).toHaveBeenCalledTimes(2));
+				expect(onSteer.mock.calls[1]![2]).toBe(onSteer.mock.calls[0]![2]);
+				await waitFor(() => expect(useArtifactCommentsStore.getState().pending[key]?.comments.map((comment) => comment.feedback)).toEqual(["Add a summary."]));
+			} finally {
+				useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, reviewOpenFor: null });
+			}
+		});
+
+		it("sends the open artifact's unsent comments in the same message as the text, comments first", async () => {
+			const snapshot = chatFixtureLongHistory(8);
+			const key = artifactCommentsKey(snapshot.sessionId, "notes.md");
+			const send = vi.fn(async () => {});
+			const store = useArtifactCommentsStore.getState();
+			store.add(key, "notes.md", { place: { kind: "file" }, feedback: "Shorter." });
+			store.holdFocus(artifactCommentsSessionKey(snapshot.sessionId), Symbol("view"), { key, path: "notes.md", name: "notes.md", send });
+			const onSend = vi.fn().mockResolvedValue(undefined);
+			try {
+				render(<ChatWorkspace snapshot={snapshot} onSend={onSend} />);
+				await typeInLexicalEditor(screen.getByRole("combobox", { name: "Message the agent" }), "only apply #1");
+				await userEvent.keyboard("{Enter}");
+				await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+				const carried = parseArtifactCommentMessage(onSend.mock.calls[0]![0]);
+				expect(carried?.batch.comments.map((comment) => comment.feedback)).toEqual(["Shorter."]);
+				expect(carried?.message).toBe("only apply #1");
+				expect(send).not.toHaveBeenCalled();
+				await waitFor(() => expect(useArtifactCommentsStore.getState().pending[key]).toBeUndefined());
+			} finally {
+				useArtifactCommentsStore.setState({ pending: {}, sending: {}, focused: {}, focusStack: {}, reviewOpenFor: null });
+			}
+		});
 	});
 
 	it("releases on a small nudge up from the end and re-latches when the reader scrolls back down", () => {
@@ -758,6 +872,26 @@ describe("ChatWorkspace timeline", () => {
 		expect(onLoadOlder).toHaveBeenCalledTimes(1);
 
 		view.rerender(<ChatWorkspace snapshot={snapshot} hasOlder loadingOlder onLoadOlder={onLoadOlder} />);
+		log.scrollTop = 300;
+		fireEvent.scroll(log);
+		expect(onLoadOlder).toHaveBeenCalledTimes(1);
+	});
+
+	// A send reloads the chat's pages from its new newest row, which drops the oldest
+	// rows: the content shrinks and the browser clamps the view to the new end, which
+	// can be near the top. Loading a page above then showed some earlier turn and rode
+	// all the way back down to the new message.
+	it("does not load older history when shrinking content clamps the view to the end", () => {
+		const onLoadOlder = vi.fn();
+		render(<ChatWorkspace snapshot={chatFixtureLongHistory(8)} hasOlder onLoadOlder={onLoadOlder} />);
+		const log = screen.getByRole("log");
+		stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 3200 });
+		fireEvent.scroll(log);
+		stubGeometry(log, { scrollHeight: 1200, clientHeight: 800, scrollTop: 400 });
+		fireEvent.scroll(log);
+		expect(onLoadOlder).not.toHaveBeenCalled();
+
+		// The reader moving up from there still loads it.
 		log.scrollTop = 300;
 		fireEvent.scroll(log);
 		expect(onLoadOlder).toHaveBeenCalledTimes(1);
@@ -888,6 +1022,47 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByRole("button", { name: "Jump to latest" })).not.toBeInTheDocument();
 	});
 
+	it("comes back from Settings as it was left, at the end, in the frame it is shown again", () => {
+		// Settings hides the page with display: none and keeps it mounted: every size
+		// reads 0 and observers report it, but nothing on screen changes.
+		let hidden = false;
+		const checkVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
+		Object.defineProperty(Element.prototype, "checkVisibility", { configurable: true, value: () => !hidden });
+		const observers = captureResizeObservers();
+		try {
+			const view = render(<ChatWorkspace snapshot={chatFixtureLongHistory(8)} />);
+			const log = screen.getByRole("log");
+			const scrollbar = screen.getByTestId("chat-conversation-minimap");
+			const spacer = screen.getByTestId("chat-prompt-spacer");
+			stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 3200 });
+			fireEvent.scroll(log);
+			expect(scrollbar).toHaveAttribute("aria-valuenow", "100");
+			const spacerHeight = spacer.style.height;
+
+			hidden = true;
+			stubGeometry(log, { scrollHeight: 0, clientHeight: 0, scrollTop: 0 });
+			act(() => observers.resize(log, 0, 0));
+			// A reply lands while Settings is open.
+			view.rerender(<ChatWorkspace snapshot={chatFixtureLongHistory(9)} />);
+			// Measured against zeros, the thumb would sit at the top and the spacer
+			// collapse, and the chat would come back drawn that way before moving.
+			expect(scrollbar).toHaveAttribute("aria-valuenow", "100");
+			expect(spacer.style.height).toBe(spacerHeight);
+
+			hidden = false;
+			// The browser restores the offset the chat left at; the reply is below it.
+			stubGeometry(log, { scrollHeight: 4600, clientHeight: 800, scrollTop: 3200 });
+			act(() => observers.resize(log, 768, 800));
+			// Observers report before paint, so this is the first frame drawn.
+			expect(log.scrollTop).toBeGreaterThanOrEqual(log.scrollHeight - log.clientHeight);
+			expect(scrollbar).toHaveAttribute("aria-valuenow", "100");
+		} finally {
+			observers.restore();
+			if (checkVisibility) Object.defineProperty(Element.prototype, "checkVisibility", checkVisibility);
+			else delete (Element.prototype as { checkVisibility?: unknown }).checkVisibility;
+		}
+	});
+
 	it("shows a local human echo until the matching durable turn arrives", () => {
 		const snapshot = idleSnapshot(chatFixtureEmpty);
 		const localEchos = [
@@ -980,6 +1155,87 @@ describe("ChatWorkspace timeline", () => {
 		const durableNode = screen.getAllByText("Swapped without a remount");
 		expect(durableNode).toHaveLength(1);
 		expect(durableNode[0]).toBe(echoNode);
+	});
+
+	describe("queue hint while a sent message waits for its turn", () => {
+		const QUEUED = "Next message you send will be queued";
+		const composerField = () => screen.getByRole("combobox", { name: "Message the agent" });
+
+		function withSentTurn(snapshot: ConversationSnapshot, state: "queued" | "running" | "completed", clientMessageId: string, turnId: string): ConversationSnapshot {
+			const next = structuredClone(snapshot);
+			const sequence = next.latestSequence + 1;
+			next.latestSequence = sequence;
+			next.turns.push({ id: turnId, state, requestedAt: "2026-09-09T00:00:00Z", ...(state === "queued" ? {} : { startedAt: "2026-09-09T00:00:01Z" }), ...(state === "completed" ? { completedAt: "2026-09-09T00:00:02Z" } : {}) });
+			next.items.push({
+				kind: "message", id: `durable-${clientMessageId}`, turnId, sequence, revision: 0,
+				role: "user", origin: "human", text: "Ship it", clientMessageId, streaming: false,
+				createdAt: "2026-09-09T00:00:00Z",
+			});
+			return next;
+		}
+
+		it("keeps the queue hint through the echo, the durable row and the echo's removal, then follows the turn", () => {
+			const settled = { ...chatFixtureSettled, sessionId: "queue-hint-echo-handoff" };
+			const before = { id: "before", text: "Explain the fix." };
+			const echo = { clientMessageId: "handoff-send", text: "Ship it", createdAt: "2026-09-09T00:00:00Z" };
+			const accepted = { ...echo, turnId: "turn-handoff" };
+			const view = render(<ChatWorkspace snapshot={settled} promptSuggestion={before} />);
+			const field = composerField();
+			expect(drawnComposerPlaceholder(field)).toBe("suggestion: Explain the fix.");
+
+			const drawn: (string | null)[] = [];
+			const frame = (snapshot: ConversationSnapshot, localEchos?: ConversationLocalEcho[]) => {
+				// The suggestion is still handed down: the composer must not draw it.
+				view.rerender(<ChatWorkspace snapshot={snapshot} promptSuggestion={before} localEchos={localEchos} />);
+				drawn.push(drawnComposerPlaceholder(field));
+				expect(field).toHaveAccessibleDescription(QUEUED);
+			};
+			// Sending, then accepted with the snapshot a read behind.
+			frame(settled, [echo]);
+			frame(settled, [accepted]);
+			// The durable row lands with its queued turn (one daemon transaction), echo not yet acknowledged.
+			frame(withSentTurn(settled, "queued", echo.clientMessageId, accepted.turnId), [accepted]);
+			// The echo is acknowledged and removed.
+			frame(withSentTurn(settled, "queued", echo.clientMessageId, accepted.turnId));
+			frame(withSentTurn(settled, "running", echo.clientMessageId, accepted.turnId));
+			expect(drawn).toEqual([QUEUED, QUEUED, QUEUED, QUEUED, QUEUED]);
+
+			// The turn finished: idle, offering the suggestion for this turn.
+			view.rerender(<ChatWorkspace snapshot={withSentTurn(settled, "completed", echo.clientMessageId, accepted.turnId)} promptSuggestion={{ id: "after", text: "Open a PR" }} />);
+			expect(drawnComposerPlaceholder(field)).toBe("suggestion: Open a PR");
+		});
+
+		it("is idle at once when the accepted turn already finished before the snapshot showed it running", async () => {
+			const settled = { ...chatFixtureSettled, sessionId: "queue-hint-fast-finish" };
+			const accepted = { clientMessageId: "fast-send", text: "Ship it", createdAt: "2026-09-09T00:00:00Z", turnId: "turn-fast" };
+			const view = render(<ChatWorkspace snapshot={settled} localEchos={[accepted]} />);
+			expect(composerField()).toHaveAccessibleDescription(QUEUED);
+			// The echo is still held (its acknowledgement runs after this render).
+			view.rerender(<ChatWorkspace snapshot={withSentTurn(settled, "completed", accepted.clientMessageId, accepted.turnId)} localEchos={[accepted]} />);
+			expect(composerField()).toHaveAccessibleDescription("Ask anything, / for skills, @ for context");
+			// The hint fades from the queue words to the idle ones, as at any turn's end.
+			await waitFor(() => expect(drawnComposerPlaceholder(composerField())).toBe("Ask anything, / for skills, @ for context"));
+		});
+
+		it("does not treat a failed, uncertain or opening echo as a send waiting for its turn", () => {
+			const settled = { ...chatFixtureSettled, sessionId: "queue-hint-not-waiting" };
+			const echo = { clientMessageId: "kept-echo", text: "Ship it", createdAt: "2026-09-09T00:00:00Z" };
+			const view = render(<ChatWorkspace snapshot={settled} localEchos={[{ ...echo, delivery: "failed" as const }]} />);
+			expect(drawnComposerPlaceholder(composerField())).toBe("Ask anything, / for skills, @ for context");
+			view.rerender(<ChatWorkspace snapshot={settled} localEchos={[{ ...echo, delivery: "uncertain" as const }]} />);
+			expect(drawnComposerPlaceholder(composerField())).toBe("Ask anything, / for skills, @ for context");
+			view.rerender(<ChatWorkspace snapshot={settled} localEchos={[{ ...echo, opening: true }]} />);
+			expect(composerField()).toHaveAccessibleDescription("Ask anything, / for skills, @ for context");
+		});
+
+		it("holds the queue hint while a surface without echoes reports an accepted send it has not read back", () => {
+			const settled = { ...chatFixtureSettled, sessionId: "queue-hint-cloud-ack" };
+			const before = { id: "before", text: "Explain the fix." };
+			const view = render(<ChatWorkspace snapshot={settled} promptSuggestion={before} sendAwaitingTurn />);
+			expect(drawnComposerPlaceholder(composerField())).toBe(QUEUED);
+			view.rerender(<ChatWorkspace snapshot={settled} promptSuggestion={before} />);
+			expect(drawnComposerPlaceholder(composerField())).toBe("suggestion: Explain the fix.");
+		});
 	});
 
 	it("shows a send made behind a running turn in the queue dock, not as a chat bubble", () => {
@@ -1186,17 +1442,6 @@ describe("ChatWorkspace timeline", () => {
 		expect(within(composer).getByRole("progressbar", { name: "Context window used" })).toHaveAttribute("aria-valuetext", `${(129200).toLocaleString()} / ${(258400).toLocaleString()} tokens (50%)`);
 	});
 
-	// The meter can warn about the account's quota, but only if it is handed it.
-	it("warns beside the composer once the account's quota passes 75%", () => {
-		const reported = { ...idleSnapshot(chatFixture), rateLimits: { primaryUsedPercent: 40, secondaryUsedPercent: -1 } };
-		const view = render(<ChatWorkspace snapshot={reported} />);
-		const composer = screen.getByLabelText("Message the agent").closest("form") as HTMLElement;
-		expect(within(composer).queryByText(/% used/)).not.toBeInTheDocument();
-
-		view.rerender(<ChatWorkspace snapshot={{ ...reported, rateLimits: { primaryUsedPercent: 40, secondaryUsedPercent: 82 } }} />);
-		expect(within(composer).getByText("Weekly 82% used")).toBeInTheDocument();
-	});
-
 	it("refreshes the owning workspace after renaming the primary chat tab", async () => {
 		const user = userEvent.setup();
 		const onSessionRenamed = vi.fn().mockResolvedValue(undefined);
@@ -1216,6 +1461,48 @@ describe("ChatWorkspace timeline", () => {
 
 		await waitFor(() => expect(renameSessionMock).toHaveBeenCalledWith(chatSession.id, "Focused review"));
 		expect(onSessionRenamed).toHaveBeenCalledOnce();
+	});
+
+	it("hides legacy standalone session.renamed actions from the chat timeline and keeps an empty renamed chat empty", () => {
+		const legacyRename = {
+			kind: "activity" as const,
+			id: "ao-action:session.renamed:legacy-1",
+			sequence: 99,
+			revision: 1,
+			activityKind: "ao_action" as const,
+			status: "completed" as const,
+			summary: "Renamed a session",
+			detail: {
+				action: "session.renamed",
+				operationId: "legacy-1",
+				sourceSessionId: chatSession.id,
+				targetSessionId: chatSession.id,
+				previousDisplayName: "Old title",
+				displayName: "New title",
+				href: `ao://sessions/ao-demo/${chatSession.id}`,
+			},
+			createdAt: "2026-06-01T00:05:00Z",
+		};
+		const { rerender } = render(
+			<ChatWorkspace
+				snapshot={{ ...chatFixture, items: [...chatFixture.items, legacyRename] }}
+				session={chatSession}
+				sessionRole="worker"
+			/>,
+		);
+		expect(screen.queryByRole("button", { name: /Renamed a session/i })).not.toBeInTheDocument();
+		expect(screen.queryByText(/Old title -> New title/)).not.toBeInTheDocument();
+
+		// A newly created empty chat whose only persisted item is a legacy human rename stays empty.
+		rerender(
+			<ChatWorkspace
+				snapshot={{ ...idleSnapshot(), turns: [], items: [{ ...legacyRename, sequence: 1 }], latestSequence: 1 }}
+				session={chatSession}
+				sessionRole="worker"
+			/>,
+		);
+		expect(screen.queryByRole("log", { name: "Conversation" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /Renamed a session/i })).not.toBeInTheDocument();
 	});
 
 	it("does not offer rename on the project orchestrator's chat tab", async () => {
@@ -1272,6 +1559,12 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByTestId("session-tab-action")).toContainElement(
 			screen.getByRole("button", { name: "Session tab action" }),
 		);
+		const tablist = screen.getByRole("tablist", { name: "Chat tabs" });
+		expect(tablist.querySelector("button")).toBeNull();
+		const owned = tablist.getAttribute("aria-owns")!.split(" ").map((id) => document.getElementById(id));
+		expect(owned).toEqual(Array.from(terminalRegion.querySelectorAll('[role="tab"]')));
+		expect(owned).not.toContain(screen.getByRole("button", { name: "Session tab action" }));
+		expect(screen.getByRole("heading", { level: 1, name: "Reviewer chat" })).toHaveClass("sr-only");
 		const actionRegion = screen.getByTestId("session-action-region");
 		expect(actionRegion).toContainElement(screen.getByRole("button", { name: "Workspace action" }));
 		expect(actionRegion).not.toContainElement(screen.getByRole("button", { name: "Session tab action" }));
@@ -1464,6 +1757,47 @@ describe("ChatWorkspace timeline", () => {
 		expect(document.querySelector("[data-turn-worked]")?.textContent).toMatch(/Worked for\s*20s/);
 	});
 
+	// A Cloud turn its session's end cut off (an orchestrator's ao kill, a
+	// delete) was nobody's Stop: it says who ended the session, not "interrupted
+	// by you". A turn without that fact (a Stop, an older control plane) keeps
+	// the Stop's line.
+	it("says who ended the session for a turn its end cut off", () => {
+		const turnId = "turn-session-ended";
+		const snapshot = (sessionEnded?: ConversationTurn["sessionEnded"], stoppedBy?: ConversationTurn["stoppedBy"]): ConversationSnapshot => ({
+			...chatFixtureEmpty,
+			latestSequence: 1,
+			turns: [{ id: turnId, state: "interrupted", requestedAt: "2026-11-26T09:00:00Z", startedAt: "2026-11-26T09:00:01Z", completedAt: "2026-11-26T09:00:30Z", ...(sessionEnded ? { sessionEnded } : {}), ...(stoppedBy ? { stoppedBy } : {}) }],
+			items: [{
+				kind: "message", id: "prompt", turnId, sequence: 1, revision: 0,
+				role: "user", origin: "human", text: "review the PR",
+				streaming: false, createdAt: "2026-11-26T09:00:00Z",
+			}],
+		});
+		for (const [sessionEnded, label] of [
+			[{ kind: "orchestrator" }, "The orchestrator ended this session"],
+			[{ kind: "automation" }, "An automation ended this session"],
+			[{ kind: "you" }, "You ended this session"],
+			[{ kind: "user", name: "Ada Lovelace" }, "Ada Lovelace ended this session"],
+			[{ kind: "unknown" }, "Stopped when the session ended"],
+			[undefined, "The agent was interrupted by you"],
+		] as const) {
+			const view = render(<ChatWorkspace snapshot={snapshot(sessionEnded)} />);
+			expect(screen.getByText(label)).toBeInTheDocument();
+			if (sessionEnded) expect(screen.queryByText("The agent was interrupted by you")).toBeNull();
+			view.unmount();
+		}
+		// A person's Stop, when the control plane says who stopped it.
+		for (const [stoppedBy, label] of [
+			[{ kind: "you" }, "You stopped the agent"],
+			[{ kind: "user", name: "Ada Lovelace" }, "Ada Lovelace stopped the agent"],
+		] as const) {
+			const view = render(<ChatWorkspace snapshot={snapshot(undefined, stoppedBy)} />);
+			expect(screen.getByText(label)).toBeInTheDocument();
+			expect(screen.queryByText("The agent was interrupted by you")).toBeNull();
+			view.unmount();
+		}
+	});
+
 	it("heads a turn with no work to fold with Worked for as plain text", () => {
 		const turnId = "turn-straight-to-answer";
 		const snapshot: ConversationSnapshot = {
@@ -1583,7 +1917,7 @@ describe("ChatWorkspace timeline", () => {
 
 		expect(screen.getByRole("button", { name: /Worked for/ })).toHaveAttribute("aria-expanded", "false");
 		expect(screen.queryByText("Built project")).not.toBeInTheDocument();
-		expect(screen.getByText("search_issues")).toBeInTheDocument();
+		expect(screen.getByText("Search issues")).toBeInTheDocument();
 	});
 
 	it("names the running step once, on the live row under the steps, with the plan under it", async () => {
@@ -1708,6 +2042,37 @@ describe("ChatWorkspace timeline", () => {
 		);
 		expect(screen.queryByText("Thinking")).toBeNull();
 		expect(screen.getByTestId("live-working-timer")).toBeInTheDocument();
+	});
+
+	it("names a Cloud turn no agent has taken yet by how far its session got, in place of Thinking", () => {
+		const turnId = "cloud-turn-waiting";
+		const at = new Date().toISOString();
+		const prompt = {
+			kind: "message" as const, id: "prompt", turnId, sequence: 1, revision: 0,
+			role: "user" as const, origin: "human" as const, text: "Fix the build",
+			streaming: false, createdAt: at,
+		};
+		const snapshot = (agentPending: boolean): ConversationSnapshot => ({
+			...chatFixtureEmpty,
+			controller: { state: "busy" },
+			latestSequence: 1,
+			turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at, ...(agentPending ? { agentPending } : {}) }],
+			items: [prompt],
+		});
+		const cloudSession = (runtimeConnected: boolean) => ({
+			...chatSession, kind: "worker" as const, mode: "chat" as const, runtimeConnected,
+			cloud: { orgId: "org-1", sandboxProvider: "freestyle", desiredState: "running", observedState: runtimeConnected ? "running" : "bootstrapping" },
+		});
+		// Its worker is still connecting.
+		const view = render(<ChatWorkspace sessionRole="worker" snapshot={snapshot(true)} session={cloudSession(false)} />);
+		expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Starting session$/);
+		// Connected, and still checking out the project and starting the agent.
+		view.rerender(<ChatWorkspace sessionRole="worker" snapshot={snapshot(true)} session={cloudSession(true)} />);
+		expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Setting up project$/);
+		expect(screen.queryByText("Thinking")).toBeNull();
+		// The agent opened the turn.
+		view.rerender(<ChatWorkspace sessionRole="worker" snapshot={snapshot(false)} session={cloudSession(true)} />);
+		expect(screen.getByTestId("live-working-task")).toHaveTextContent(/^Thinking$/);
 	});
 
 	it("keeps the live row's label mounted when a step it can open takes over from Thinking", () => {
@@ -1902,6 +2267,7 @@ describe("ChatWorkspace timeline", () => {
 					])}
 				/>,
 			);
+			// Present tense while pending approval, never claiming "Deleted build".
 			expect(screen.getByRole("button", { name: /^Deleting build/ })).toBeInTheDocument();
 			expect(screen.queryByRole("button", { name: /^Deleted build/ })).toBeNull();
 
@@ -1957,7 +2323,8 @@ describe("ChatWorkspace timeline", () => {
 			// Once its moment on the live row is over, its own row is still open on the output.
 			const landed = await waitFor(() => screen.getByRole("button", { name: /^Ran tests/ }), { timeout: 2_000 });
 			expect(landed).toHaveAttribute("aria-expanded", "true");
-			expect(screen.getByText("42 passed")).toBeInTheDocument();
+			// The live row's copy fades out as the row lands; one copy stays.
+			await waitFor(() => expect(screen.getAllByText("42 passed")).toHaveLength(1), { timeout: 2_000 });
 		});
 
 		it("moves a step that failed straight to its row", () => {
@@ -1986,6 +2353,46 @@ describe("ChatWorkspace timeline", () => {
 			expect(screen.getByTestId("live-working-label")).toHaveTextContent("Reconnecting… 2/10");
 			expect(screen.getByRole("button", { name: /^Building project/ })).toBeInTheDocument();
 		});
+	});
+
+	it("tells a reported artifact's row that a loaded session with no artifacts at all has read its list", () => {
+		// The daemon leaves an empty artifact list out, so the session arrives without artifactFiles.
+		vi.stubGlobal("EventSource", class {
+			addEventListener() {}
+			close() {}
+		});
+		try {
+			const turnId = "turn-with-artifact";
+			const at = "2026-08-11T10:01:00Z";
+			const snapshot: ConversationSnapshot = {
+				...chatFixtureEmpty,
+				controller: { state: "busy" },
+				latestSequence: 2,
+				turns: [{ id: turnId, state: "running", requestedAt: at, startedAt: at }],
+				items: [
+					{
+						kind: "message", id: "prompt", turnId, sequence: 1, revision: 0,
+						role: "user", origin: "human", text: "Write the Q3 report",
+						streaming: false, createdAt: at,
+					},
+					{
+						kind: "activity", id: "artifact", turnId, sequence: 2, revision: 0,
+						activityKind: "system", status: "completed", summary: "report.html",
+						detail: { event: "artifact", artifact: { path: "report.html", name: "report.html", url: "/api/v1/sessions/ao-demo/artifact-files/report.html" } },
+						createdAt: at,
+					},
+				],
+			};
+			// chatSession has no artifactFiles, as the daemon sends a session with none.
+			const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+			render(<QueryClientProvider client={client}><ChatWorkspace snapshot={snapshot} session={chatSession} sessionRole="worker" /></QueryClientProvider>);
+
+			const row = screen.getByTestId("reported-artifact-row");
+			expect(row).toHaveTextContent("report.html");
+			expect(row).toHaveTextContent("This page is no longer in the session's artifacts.");
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 
 	it("starts a new visual turn at a steer: earlier work settles, the steer gets its own Working row", () => {
@@ -2149,6 +2556,29 @@ describe("ChatWorkspace timeline", () => {
 		expect(onInterrupt).toHaveBeenCalledOnce();
 	});
 
+	it("offers Add to chat for a reply but not for a sent annotation's comment", () => {
+		const snapshot = structuredClone(chatFixtureSettled);
+		const createdAt = "2026-12-03T06:30:00Z";
+		snapshot.items = [
+			{ kind: "message", id: "reply", sequence: 1, revision: 1, role: "assistant", origin: "provider", text: "Use the API.", streaming: false, createdAt },
+			{ kind: "message", id: "sent", sequence: 2, revision: 1, role: "user", origin: "human", text: "", streaming: false, createdAt,
+				content: [{ type: "excerpt", text: "Use the API.", comment: "Through the CLI?", annotationId: "a", sourceMessageId: "reply", sourceRevision: 1 }] },
+		];
+		render(<ChatWorkspace snapshot={snapshot} excerptsEnabled />);
+		const log = screen.getByRole("log");
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 150, 100, 20));
+		vi.spyOn(log, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
+		const select = (node: Node) => {
+			const range = document.createRange(); range.selectNodeContents(node);
+			const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+			fireEvent.pointerUp(log);
+		};
+		select(log.querySelector('[data-chat-message-id="reply"] [data-chat-message-body]')!);
+		expect(screen.getByRole("button", { name: "Add to chat" })).toBeInTheDocument();
+		select(screen.getByText("Through the CLI?"));
+		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+	});
+
 	it.each(["body", "documentElement"] as const)("dismisses selection from %s before interrupting and ignores held Escape repeats", (target) => {
 		const snapshot = structuredClone(chatFixture);
 		snapshot.items = snapshot.items.filter(item => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"));
@@ -2262,6 +2692,81 @@ describe("ChatWorkspace timeline", () => {
 		fireEvent.click(screen.getByRole("button", { name: "1 annotation" }));
 		expect(screen.getByRole("button", { name: selectedText })).toBeInTheDocument();
 		selection.removeAllRanges();
+	});
+
+	it("never offers someone who can't prompt the agent a way to add selected text to it", () => {
+		const count = () => readChatSessionDraft(chatFixtureSettled.sessionId).composer.excerpts?.length ?? 0;
+		render(<ChatWorkspace snapshot={chatFixtureSettled} excerptsEnabled canAskAgent={false} />);
+		const log = screen.getByRole("log", { name: "Conversation" });
+		const source = log.querySelector("[data-chat-message-id] [data-chat-message-body]")!;
+		const range = document.createRange(); range.selectNodeContents(source);
+		window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range);
+		vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([new DOMRect(40,150,100,20)] as unknown as DOMRectList);
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40,150,100,20));
+		vi.spyOn(log, "getBoundingClientRect").mockReturnValue(new DOMRect(0,0,600,500));
+		fireEvent.pointerUp(log);
+		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("textbox", { name: "Comment on the selected text" })).not.toBeInTheDocument();
+		expect(fireEvent.keyDown(log, { key: "l", ctrlKey: true })).toBe(true);
+		expect(count()).toBe(0);
+		window.getSelection()!.removeAllRanges();
+	});
+
+	it("offers Add to chat on a finished answer while its turn still runs, but not on the one still streaming", () => {
+		const snapshot = structuredClone(chatFixture);
+		snapshot.turns[0] = { ...snapshot.turns[0]!, state: "running", completedAt: undefined };
+		render(<ChatWorkspace snapshot={snapshot} excerptsEnabled />);
+		const log = screen.getByRole("log");
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 150, 100, 20));
+		vi.spyOn(log, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
+		const select = (text: string) => {
+			const body = Array.from(log.querySelectorAll("[data-chat-message-body]")).find((node) => node.textContent?.includes(text))!;
+			const range = document.createRange(); range.selectNodeContents(body);
+			const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range);
+			fireEvent.pointerUp(log);
+		};
+		select("Tests are still running");
+		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+		select("Two files are modified against the base commit");
+		expect(screen.getByRole("button", { name: "Add to chat" })).toBeInTheDocument();
+	});
+
+	it("adds text selected in a rendered page, only from the frame the reader is using, and the chip leads back to it", () => {
+		const snapshot = structuredClone(chatFixtureSettled);
+		const at = snapshot.items.findIndex((item) => item.id === "a-4");
+		snapshot.items[at] = {
+			kind: "activity", id: "page-1", turnId: "turn-1", sequence: 6, revision: 3, activityKind: "system", status: "completed",
+			summary: "Webhook flow", createdAt: snapshot.items[at]!.createdAt,
+			detail: { event: "render", render: { id: "r1", title: "Webhook flow", height: 300, path: "/api/v1/sessions/proj-1/renders/r1" } },
+		} as ConversationActivity;
+		render(<ChatWorkspace snapshot={snapshot} excerptsEnabled />);
+		const frame = screen.getByTitle("Webhook flow") as HTMLIFrameElement;
+		const box = { left: 10, top: 10, width: 80, height: 20 };
+		const select = (text: string, source: Window | null = frame.contentWindow) => act(() => {
+			window.dispatchEvent(new MessageEvent("message", { source, data: { jsonrpc: "2.0", method: "ao/selection", params: text ? { text, first: box, extent: box } : { text } } }));
+		});
+		const selected = "Are fewer than 20 calls already waiting?";
+		select(selected);
+		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+		act(() => frame.focus());
+		select(selected, window);
+		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+		select(selected);
+		expect(screen.getByRole("button", { name: "Add to chat" })).toBeInTheDocument();
+		select("");
+		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+		select(selected);
+		fireEvent.click(screen.getByRole("button", { name: "Add to chat" }));
+		expect(screen.queryByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "1 annotation" }));
+		const row = frame.closest<HTMLElement>("[data-chat-activity-id]")!;
+		expect(row.dataset.chatActivityId).toBe("page-1");
+		const reveal = vi.spyOn(row, "scrollIntoView");
+		vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 900, 600, 300));
+		vi.spyOn(screen.getByRole("log", { name: "Conversation" }), "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 500));
+		vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { callback(0); return 0; });
+		fireEvent.click(screen.getByRole("button", { name: selected }));
+		expect(reveal).toHaveBeenCalled();
 	});
 
 	it.each(["Win32", "Linux x86_64", "MacIntel"])("adds selected chat text with the platform shortcut on %s", (platform) => {
@@ -3126,11 +3631,47 @@ describe("ChatWorkspace timeline", () => {
 		);
 
 		expect(screen.getByRole("alert")).toHaveTextContent("The agent controller stopped");
+		// It hangs on the chat box, where the user was about to write, not across the top.
+		expect(screen.getByRole("alert").closest(".chat-composer-band-tray")).not.toBeNull();
 		expect(screen.getByText("The controller is not connected")).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Resume agent" }));
 		await user.click(screen.getByRole("button", { name: "Open shell" }));
 		expect(resume).toHaveBeenCalledOnce();
 		expect(openShell).toHaveBeenCalledOnce();
+	});
+
+	it("keeps the stopped notice when the chat box is hidden", async () => {
+		const user = userEvent.setup();
+		const resume = vi.fn();
+		render(<ChatWorkspace snapshot={{ ...chatFixtureSettled, controller: { state: "stopped" } }} onResumeAgent={resume} hideComposer />);
+
+		// A bot's setup hides the chat box; the notice and its Resume stay reachable.
+		expect(screen.getByRole("alert")).toHaveTextContent("The agent controller stopped");
+		expect(screen.getByRole("alert").closest(".chat-composer-band-tray")).toBeNull();
+		await user.click(screen.getByRole("button", { name: "Resume agent" }));
+		expect(resume).toHaveBeenCalledOnce();
+	});
+
+	// #7759: the controller died mid-turn, so the durable turn is still "running" — but
+	// the stopped banner owns that state. The live row with its spinner and elapsed
+	// timer must go, or it would keep counting for hours next to a stopped controller.
+	it("never shows the stopped banner and the live turn spinner together", async () => {
+		const snapshot = structuredClone(chatFixture);
+		snapshot.items = snapshot.items.filter(
+			(item) => !(item.kind === "activity" && item.activityKind === "approval" && item.status === "pending"),
+		);
+		const view = render(<ChatWorkspace snapshot={snapshot} onResumeAgent={vi.fn()} onOpenShell={vi.fn()} />);
+		expect(screen.getByTestId("live-working-timer")).toBeInTheDocument();
+		expect(screen.queryByText("The agent controller stopped")).not.toBeInTheDocument();
+
+		// The controller dies mid-turn; no turn-end event follows it.
+		view.rerender(
+			<ChatWorkspace snapshot={{ ...snapshot, controller: { state: "stopped" } }} onResumeAgent={vi.fn()} onOpenShell={vi.fn()} />,
+		);
+		expect(screen.getByRole("alert")).toHaveTextContent("The agent controller stopped");
+		// The live row fades out as the turn settles (LIVE_ROW_EXIT_MS), then it is gone.
+		await waitFor(() => expect(screen.queryByTestId("live-working-timer")).not.toBeInTheDocument());
+		expect(screen.queryByTestId("response-spinner")).not.toBeInTheDocument();
 	});
 
 	// #6064: a reviewer whose controller died mid-turn spun "Working for…" forever.
@@ -3166,7 +3707,8 @@ describe("ChatWorkspace timeline", () => {
 		// The earlier turn keeps its rollback, but the daemon refuses it while this turn is open.
 		const rollbacks = screen.getAllByRole("button", { name: "Roll back to here" });
 		expect(rollbacks.length).toBeGreaterThan(0);
-		for (const rollback of rollbacks) expect(rollback).toBeDisabled();
+		// aria-disabled, so each stays focusable and its tooltip reachable.
+		for (const rollback of rollbacks) expect(rollback).toHaveAttribute("aria-disabled", "true");
 		await user.click(screen.getByRole("button", { name: "Resume agent" }));
 		await user.click(screen.getByRole("button", { name: "Open shell" }));
 		expect(resume).toHaveBeenCalledOnce();
@@ -3204,6 +3746,89 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("The agent stopped before this turn finished")).not.toBeInTheDocument();
 	});
 
+	describe("a turn that settles while its chat is kept alive hidden", () => {
+		// Hours ago, like a chat left in the background and opened again.
+		const startedAt = Date.now() - 4 * 3_600_000;
+		const at = (seconds: number) => new Date(startedAt + seconds * 1000).toISOString();
+		// The reader left mid-turn, between steps, so the row said "Thinking". The
+		// reply came later, and the provider never closed its thinking rows.
+		const turnSnapshot = (state: "running" | "completed"): ConversationSnapshot => {
+			const base = structuredClone(chatFixtureSettled);
+			const message = (id: string, sequence: number, role: "user" | "assistant", text: string, second: number): ConversationMessage => ({
+				kind: "message", id, turnId: "turn-late", sequence, revision: 0, role, origin: role === "user" ? "human" : "provider",
+				text, content: [], streaming: false, createdAt: at(second), ...(role === "user" ? { delivery: "accepted" as const } : {}),
+			});
+			const step = (id: string, sequence: number, activityKind: "reasoning" | "file_change", status: "running" | "completed", second: number): ConversationActivity => ({
+				kind: "activity", id, turnId: "turn-late", sequence, revision: 0, activityKind, status,
+				summary: activityKind === "reasoning" ? "Reasoning" : "Created report.py",
+				...(activityKind === "file_change" ? { detail: { files: [{ path: "report.py", status: "added" as const, additions: 12, deletions: 0 }] } } : {}),
+				createdAt: at(second),
+			});
+			const next = base.latestSequence;
+			return {
+				...base,
+				controller: { state: state === "running" ? "busy" : "ready" },
+				latestSequence: state === "running" ? next + 4 : next + 5,
+				turns: [...base.turns, {
+					id: "turn-late", state, providerTurnId: "provider-late", requestedAt: at(0), startedAt: at(0),
+					...(state === "completed" ? { completedAt: at(130), diff: { files: [{ path: "report.py", additions: 12, deletions: 0, status: "added" as const }] } } : {}),
+				}],
+				items: [
+					...base.items,
+					message("late-ask", next + 1, "user", "Write the report script", 0),
+					step("late-think-1", next + 2, "reasoning", "running", 20),
+					step("late-file", next + 3, "file_change", "completed", 40),
+					step("late-think-2", next + 4, "reasoning", "running", 60),
+					...(state === "completed" ? [message("late-answer", next + 5, "assistant", "The report script is ready.", 128)] : []),
+				],
+			};
+		};
+		const shown = (mode: "visible" | "hidden", snapshot: ConversationSnapshot) => (
+			<Activity mode={mode}>
+				<ChatWorkspace snapshot={snapshot} onRollback={vi.fn()} onOpenFiles={vi.fn()} />
+			</Activity>
+		);
+
+		it.each([
+			["settled while hidden", true],
+			["settled in the render that shows it", false],
+		] as const)("drops the live row once shown again: %s", async (_case, settleWhileHidden) => {
+			const running = turnSnapshot("running");
+			const settled = turnSnapshot("completed");
+			const view = render(shown("visible", running));
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·4h/);
+
+			view.rerender(shown("hidden", running));
+			if (settleWhileHidden) view.rerender(shown("hidden", settled));
+			view.rerender(shown("visible", settled));
+
+			expect(await screen.findByText("1 File Changed")).toBeInTheDocument();
+			await waitFor(() => expect(screen.queryByTestId("live-working-label")).not.toBeInTheDocument());
+			expect(document.querySelector("[data-turn-live-row]")).toBeNull();
+		});
+
+		it("keeps the live row while the turn is still running when shown again", async () => {
+			const running = turnSnapshot("running");
+			const view = render(shown("visible", running));
+			view.rerender(shown("hidden", running));
+			view.rerender(shown("visible", running));
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 300));
+			});
+			expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Thinking·4h/);
+			expect(screen.queryByText("1 File Changed")).not.toBeInTheDocument();
+		});
+
+		it("fades the live row out and removes it when the turn settles in view", async () => {
+			const view = render(shown("visible", turnSnapshot("running")));
+			view.rerender(shown("visible", turnSnapshot("completed")));
+			// Still in the DOM for its fade, then gone.
+			expect(document.querySelector("[data-turn-live-row]")).not.toBeNull();
+			await waitFor(() => expect(document.querySelector("[data-turn-live-row]")).toBeNull());
+			expect(screen.getByText("1 File Changed")).toBeInTheDocument();
+		});
+	});
+
 	it.each([
 		["codex", false],
 		["opencode", true],
@@ -3217,54 +3842,143 @@ describe("ChatWorkspace timeline", () => {
 		const { rerender } = render(view({ authenticationState: "required", reauthRequiredAt: "2026-08-03T00:00:00Z" }));
 		expect(screen.getByRole("button", { name: "Log in again" })).toBeInTheDocument();
 		expect(Boolean(screen.queryByRole("button", { name: "Resume agent" }))).toBe(keepsResume);
-		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("aria-placeholder", keepsResume ? "The controller is not connected" : "Log in to continue");
+		expect(screen.getByLabelText("Message the agent")).toHaveAccessibleDescription(keepsResume ? "The controller is not connected" : "Log in to continue");
 
 		rerender(view({ authenticationState: "authenticated" }));
 		expect(screen.queryByRole("button", { name: "Log in again" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Resume agent" })).toBeInTheDocument();
-		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("aria-placeholder", "The controller is not connected");
+		expect(screen.getByLabelText("Message the agent")).toHaveAccessibleDescription("The controller is not connected");
 	});
 
-	it("offers Restore, not Resume, on a terminated session", async () => {
-		const user = userEvent.setup();
+	it("opens an archived chat as an ordinary one, without restoring it", async () => {
 		const restore = vi.fn();
+		const send = vi.fn();
 		render(
 			<ChatWorkspace
-				snapshot={{ ...chatFixtureSettled, controller: { state: "stopped" } }}
-				session={{ ...chatSession, isTerminated: true }}
+				snapshot={{ ...chatFixtureSettled, sessionId: "archived-open", controller: { state: "stopped" } }}
+				session={{ ...chatSession, id: "archived-open", isTerminated: true }}
 				onResumeAgent={restore}
+				onSend={send}
 				onOpenShell={vi.fn()}
 			/>,
 		);
 
-		// Archiving is a normal end, not a failure.
+		// No archived banner, no Restore or Resume, no shell in a worktree that may be gone.
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-		expect(screen.getByText("Session terminated")).toBeInTheDocument();
-		expect(screen.getByText("History is kept. Restore the session to continue.")).toBeInTheDocument();
-		expect(screen.getByText("Restore the session to continue")).toBeInTheDocument();
+		expect(screen.queryByText("Session terminated")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Restore session" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Resume agent" })).not.toBeInTheDocument();
-		// A shell here would open in the project root once the worktree is gone.
 		expect(screen.queryByRole("button", { name: "Open shell" })).not.toBeInTheDocument();
+		const composer = screen.getByRole("combobox", { name: "Message the agent" });
+		expect(composer).toHaveAttribute("contenteditable", "true");
+		expect(composer).toHaveAccessibleDescription("Send a message to restore this session");
 
-		await user.click(screen.getByRole("button", { name: "Restore session" }));
-		expect(restore).toHaveBeenCalledOnce();
+		// Typing is not sending: nothing restores yet.
+		await typeInLexicalEditor(composer, "pick this back up");
+		expect(restore).not.toHaveBeenCalled();
+		expect(send).not.toHaveBeenCalled();
 	});
 
-	it("keeps the composer locked while a terminated session restores", () => {
+	it("offers Retry update for a failed version switch, but not on an archived chat", () => {
+		const resume = vi.fn();
+		const view = (isTerminated: boolean) => (
+			<ChatWorkspace
+				snapshot={{ ...chatFixtureSettled, sessionId: "stale-archived", controller: { state: "stopped" } }}
+				session={{ ...chatSession, id: "stale-archived", isTerminated, staleBinary: { version: "2.1.0", since: "2026-11-23T11:00:00Z", switchFailedAt: "2026-11-23T12:00:00Z" } }}
+				onResumeAgent={resume}
+			/>
+		);
+		const { rerender } = render(view(false));
+		expect(screen.getByRole("button", { name: /Retry update/ })).toBeInTheDocument();
+
+		// Retrying would restore the archived session and start its agent.
+		rerender(view(true));
+		expect(screen.queryByRole("button", { name: /Retry update/ })).not.toBeInTheDocument();
+		expect(resume).not.toHaveBeenCalled();
+	});
+
+	it("sends from an archived chat once, and shows the restore in the composer while it runs", async () => {
+		const user = userEvent.setup();
+		const restore = vi.fn();
+		const send = vi.fn().mockResolvedValue(undefined);
+		const view = (resumingAgent: boolean, isTerminated = true, controller: "stopped" | "ready" = "stopped") => (
+			<ChatWorkspace
+				snapshot={{ ...chatFixtureSettled, sessionId: "archived-send", controller: { state: controller } }}
+				session={{ ...chatSession, id: "archived-send", isTerminated }}
+				onResumeAgent={restore}
+				onSend={send}
+				resumingAgent={resumingAgent}
+			/>
+		);
+		const { rerender } = render(view(false));
+		const composer = screen.getByRole("combobox", { name: "Message the agent" });
+		await typeInLexicalEditor(composer, "continue from here");
+		await user.click(screen.getByRole("button", { name: "Send message" }));
+		await waitFor(() => expect(send).toHaveBeenCalledOnce());
+		expect(send.mock.calls[0]?.[0]).toBe("continue from here");
+		// The surface's send restores; the chat itself never asks for one.
+		expect(restore).not.toHaveBeenCalled();
+
+		// While the send's restore runs the composer says so and shimmers, and typing goes on.
+		rerender(view(true));
+		expect(composer).toHaveAccessibleDescription("Restoring session");
+		expect(document.querySelector(".cursor-chat-composer")).toHaveAttribute("data-starting");
+		expect(composer).toHaveAttribute("contenteditable", "true");
+		// The session turns live before its agent is back: still one restore.
+		rerender(view(true, false));
+		expect(composer).toHaveAccessibleDescription("Restoring session");
+		// No agent banner flashes above the chat meanwhile.
+		expect(screen.queryByText("Waking agent…")).not.toBeInTheDocument();
+		expect(screen.queryByText("Resuming…")).not.toBeInTheDocument();
+		expect(screen.queryByText("The agent controller stopped")).not.toBeInTheDocument();
+		// The restore ends once the agent is back.
+		rerender(view(false, false, "ready"));
+		expect(composer).toHaveAccessibleDescription("Ask anything, / for skills, @ for context");
+		expect(document.querySelector(".cursor-chat-composer")).not.toHaveAttribute("data-starting");
+		expect(send).toHaveBeenCalledOnce();
+	});
+
+	it("does not carry an archived chat's restore over to the next session shown in the same workspace", () => {
+		const view = (id: string, isTerminated: boolean, resumingAgent: boolean) => (
+			<ChatWorkspace
+				snapshot={{ ...chatFixtureSettled, sessionId: id, controller: { state: "stopped" } }}
+				session={{ ...chatSession, id, isTerminated }}
+				onResumeAgent={vi.fn()}
+				onSend={vi.fn()}
+				resumingAgent={resumingAgent}
+			/>
+		);
+		const { rerender } = render(view("archived-first", true, false));
+		// Another, live session whose agent is resuming: an ordinary resume, not a restore.
+		rerender(view("live-next", false, true));
+		expect(screen.getByRole("combobox", { name: "Message the agent" })).not.toHaveAccessibleDescription("Restoring session");
+	});
+
+	it("gives the draft back with the reason when the archived chat cannot be restored", async () => {
+		const user = userEvent.setup();
+		const send = vi.fn()
+			.mockRejectedValueOnce(Object.assign(new Error("Workspace restore failed"), { code: "SESSION_RESTORE_FAILED" }))
+			.mockResolvedValue(undefined);
 		render(
 			<ChatWorkspace
-				snapshot={{ ...chatFixtureSettled, controller: { state: "stopped" } }}
-				session={{ ...chatSession, isTerminated: true }}
+				snapshot={{ ...chatFixtureSettled, sessionId: "archived-refused", controller: { state: "stopped" } }}
+				session={{ ...chatSession, id: "archived-refused", isTerminated: true }}
 				onResumeAgent={vi.fn()}
-				resumingAgent
+				onSend={send}
 			/>,
 		);
+		const composer = screen.getByRole("combobox", { name: "Message the agent" });
+		await typeInLexicalEditor(composer, "try again later");
+		await user.click(screen.getByRole("button", { name: "Send message" }));
 
-		// The banner title and the composer placeholder both say so.
-		expect(screen.getAllByText("Restoring session")).toHaveLength(2);
-		expect(screen.queryByRole("button", { name: "Restore session" })).not.toBeInTheDocument();
-		// A message sent now would reach a session the daemon still calls terminated.
-		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveAttribute("contenteditable", "false");
+		await screen.findByText("Workspace restore failed");
+		await waitFor(() => expect(composer).toHaveTextContent("try again later"));
+		expect(composer).toHaveAttribute("contenteditable", "true");
+
+		// Sending again retries the restore with the same text.
+		await user.click(screen.getByRole("button", { name: "Send message" }));
+		await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+		expect(send.mock.calls[1]?.[0]).toBe("try again later");
 	});
 
 	it("does not wait for a reconnect on a terminated session", () => {
@@ -3277,10 +3991,10 @@ describe("ChatWorkspace timeline", () => {
 		);
 
 		expect(screen.queryByText("Reconnecting to the agent…")).not.toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Restore session" })).toBeInTheDocument();
+		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveAttribute("contenteditable", "true");
 	});
 
-	it("shows a reconnect in progress while the daemon is still checking the session", () => {
+	it("lets the user type while the daemon is still checking the session", () => {
 		const stopped = { ...chatFixtureSettled, controller: { state: "stopped" as const } };
 		const view = render(
 			<ChatWorkspace
@@ -3292,9 +4006,8 @@ describe("ChatWorkspace timeline", () => {
 		);
 
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-		expect(screen.getByText("Orchestrator restarted. History is kept.")).toBeInTheDocument();
-		// The banner title and the composer placeholder both say so.
-		expect(screen.getAllByText("Reconnecting to the agent…")).toHaveLength(2);
+		expect(screen.queryByText("Reconnecting to the agent…")).not.toBeInTheDocument();
+		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveAttribute("contenteditable", "true");
 		expect(screen.queryByRole("button", { name: "Resume agent" })).not.toBeInTheDocument();
 		expect(screen.queryByText("The controller is not connected")).not.toBeInTheDocument();
 
@@ -3366,9 +4079,11 @@ describe("ChatWorkspace timeline", () => {
 	});
 
 	// An asynchronous spawn puts the session on screen before its agent exists.
-	// The opening brief reads as sent, the setup checklist sits where the reply
-	// will appear, and the composer stays open: what the user types is queued.
-	it("shows a starting session's checklist under its opening brief and keeps it typeable", () => {
+	// The opening brief reads as sent, the active startup step sits in the single
+	// live row where the reply will appear (with click-to-peek steps), and the
+	// composer stays open: what the user types is queued.
+	it("shows a starting session's active step on one line under its opening brief, peeks steps on click, and keeps it typeable", async () => {
+		const user = userEvent.setup();
 		render(
 			<ChatWorkspace
 				snapshot={startingSnapshot("queued")}
@@ -3377,12 +4092,17 @@ describe("ChatWorkspace timeline", () => {
 			/>,
 		);
 
-		const startup = screen.getByTestId("session-startup");
-		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Setting up session$/);
-		const workingMark = screen.getByTestId("live-working-label").previousElementSibling as HTMLElement;
+		const label = screen.getByTestId("live-working-label");
+		expect(label).toHaveTextContent(/^Getting Codex ready$/);
+		const workingMark = label.previousElementSibling as HTMLElement;
 		expect(within(workingMark).getByTestId("response-spinner")).toBeInTheDocument();
+		// Single line by default: no duplicate spinner or checklist shown until clicked.
+		expect(screen.queryByTestId("session-startup")).not.toBeInTheDocument();
 		// It takes the Working row's slot inside the brief's turn, so the handoff moves nothing.
-		expect(startup.closest("[data-chat-scroll-anchor]")).toContainElement(screen.getByText("Fix clicking attachments"));
+		expect(label.closest("[data-chat-scroll-anchor]")).toContainElement(screen.getByText("Fix clicking attachments"));
+
+		await user.click(screen.getByTestId("live-startup-row"));
+		const startup = screen.getByTestId("session-startup");
 		const steps = within(startup).getAllByRole("listitem");
 		expect(steps.map((step) => [step.dataset.step, step.dataset.status])).toEqual([
 			["fetch", "done"],
@@ -3401,6 +4121,21 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByTestId("chat-conversation-panel")).not.toHaveAttribute("inert");
 	});
 
+	// The new chat page, between the send and the session existing: its box says a
+	// follow-up can be queued, so it must take typing.
+	it("takes a follow-up while a new chat's session is created, where the surface hands it on", () => {
+		const createdAt = new Date().toISOString();
+		const echo: ConversationLocalEcho[] = [{ clientMessageId: "brief", text: "Fix the build", createdAt }];
+		const snapshot = { ...chatFixtureEmpty, harness: "codex", controller: { state: "ready" as const } };
+		const view = render(<ChatWorkspace sessionRole="worker" snapshot={snapshot} localEchos={echo} openingStartedAt={createdAt} busy />);
+		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("contenteditable", "false");
+
+		view.rerender(<ChatWorkspace sessionRole="worker" snapshot={snapshot} localEchos={echo} openingStartedAt={createdAt} busy followUpWhileOpening />);
+
+		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("contenteditable", "true");
+		expect(screen.getByText("Queue a follow-up while Codex gets ready")).toBeInTheDocument();
+	});
+
 	// A worker started by `ao spawn` has no local echo or opening time in this
 	// renderer: the daemon's provisioning state and queued brief alone must read
 	// as starting, never as an empty chat whose controller stopped.
@@ -3413,8 +4148,8 @@ describe("ChatWorkspace timeline", () => {
 			/>,
 		);
 		expect(screen.getByText("Fix clicking attachments")).toBeInTheDocument();
-		expect(screen.getByTestId("session-startup")).toBeInTheDocument();
-		expect(screen.queryByText("What do you want to work on?")).not.toBeInTheDocument();
+		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Getting Codex ready$/);
+		expect(screen.queryByText(chatWelcomeHeadingPattern())).not.toBeInTheDocument();
 		expect(screen.queryByText("The agent controller stopped")).not.toBeInTheDocument();
 		expect(screen.queryByText("The controller is not connected")).not.toBeInTheDocument();
 	});
@@ -3431,15 +4166,17 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Codex 准备期间可先排队发送消息")).toBeInTheDocument();
 	});
 
-	// The checklist keeps the working slot until the agent is up and its first
+	// The startup line keeps the working slot until the agent is up and its first
 	// turn is live, then leaves nothing behind.
-	it("hands a clean start over to the working line while preserving its spinner and collapsing the checklist", async () => {
+	it("hands a clean start over to the working line while preserving its spinner and collapsing any peeked steps", async () => {
+		const user = userEvent.setup();
 		const view = render(
 			<ChatWorkspace
 				snapshot={startingSnapshot("queued")}
 				session={{ ...chatSession, provisionState: "provisioning", provisionSteps: startingSteps("done") }}
 			/>,
 		);
+		await user.click(screen.getByTestId("live-startup-row"));
 		expect(screen.getByTestId("session-startup")).toBeInTheDocument();
 		const label = screen.getByTestId("live-working-label");
 		const spinner = label.previousElementSibling?.querySelector("canvas, svg");
@@ -3486,7 +4223,7 @@ describe("ChatWorkspace timeline", () => {
 			/>,
 		);
 		expect(screen.getByTestId("queued-message-dock")).toHaveTextContent("And add a regression check");
-		expect(screen.getByTestId("session-startup").closest("[data-chat-scroll-anchor]")).toContainElement(screen.getByText("Fix clicking attachments"));
+		expect(screen.getByTestId("live-working-label").closest("[data-chat-scroll-anchor]")).toContainElement(screen.getByText("Fix clicking attachments"));
 	});
 
 	it("waits for every startup step before handing over to Working", () => {
@@ -3496,9 +4233,9 @@ describe("ChatWorkspace timeline", () => {
 				session={{ ...chatSession, branch: "ao/mer-1/root", provisionState: "provisioning", provisionSteps: startingSteps("done").map((step) => step.id === "worktree" ? { ...step, status: "running", endedAt: undefined } : step) }}
 			/>,
 		);
-		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Setting up session$/);
-		expect(screen.getByTestId("session-startup")).toBeInTheDocument();
-		expect(within(screen.getByTestId("session-startup")).getByText("Preparing your workspace")).toHaveClass("chat-working-shimmer");
+		expect(screen.getByTestId("live-working-label")).toHaveTextContent(/^Preparing your workspace$/);
+		expect(within(screen.getByTestId("live-working-task")).getByText("Preparing your workspace")).toHaveClass("chat-working-shimmer");
+		expect(screen.queryByTestId("session-startup")).not.toBeInTheDocument();
 		expect(screen.queryByText("ao/mer-1/root")).not.toBeInTheDocument();
 	});
 
@@ -3536,14 +4273,14 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByLabelText("Message the agent").closest("form")).toHaveAttribute("data-starting", "true");
 		expect(screen.queryByTestId("orchestrator-startup-status")).not.toBeInTheDocument();
 		expect(screen.queryByTestId("session-startup")).not.toBeInTheDocument();
-		expect(screen.getByText("What do you want to work on?")).toBeInTheDocument();
+		expect(screen.getByText(orchestratorWelcomeHeadingPattern())).toBeInTheDocument();
 		const composer = screen.getByLabelText("Message the agent");
 		expect(screen.getByText("Starting your orchestrator")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
 		view.rerender(<ChatWorkspace sessionRole="orchestrator" snapshot={chatFixtureEmpty} session={{ ...chatSession, kind: "orchestrator", provisionState: "ready" }} />);
 		expect(screen.getByLabelText("Message the agent")).toBe(composer);
 		expect(composer.closest("form")).not.toHaveAttribute("data-starting");
-		expect(await screen.findByText("Ask anything about this project")).toBeInTheDocument();
+		expect(await screen.findByText("Describe a task, or several at once")).toBeInTheDocument();
 	});
 
 	it("shimmers the composer and queues messages while a Freestyle Chat session starts or wakes", () => {
@@ -3570,7 +4307,7 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByRole("combobox", { name: "Message the agent" })).toHaveAttribute("contenteditable", "false");
 	});
 
-	it("says the sandbox is starting under the brief a Freestyle session was started with, until its worker connects", () => {
+	it("says the session is starting under the brief a Freestyle session was started with, until its worker connects", () => {
 		const startedAt = new Date().toISOString();
 		const cloudSession = (observedState: string, runtimeConnected = false, sandboxProvider = "freestyle") => ({
 			...chatSession, kind: "worker" as const, mode: "chat" as const, runtimeConnected,
@@ -3579,15 +4316,15 @@ describe("ChatWorkspace timeline", () => {
 		const echo = [{ clientMessageId: "req-1", text: "Fix the login bug", createdAt: startedAt, opening: true }];
 		const view = render(<ChatWorkspace sessionRole="worker" snapshot={chatFixtureEmpty} session={cloudSession("provisioning")} localEchos={echo} openingStartedAt={startedAt} />);
 		expect(screen.getByText("Fix the login bug")).toBeInTheDocument();
-		expect(screen.getByText("Starting sandbox")).toBeInTheDocument();
+		expect(screen.getByText("Starting session")).toBeInTheDocument();
 		// Connected: the row under the brief goes back to timing the reply.
 		view.rerender(<ChatWorkspace sessionRole="worker" snapshot={chatFixtureEmpty} session={cloudSession("running", true)} localEchos={echo} openingStartedAt={startedAt} />);
-		expect(screen.queryByText("Starting sandbox")).not.toBeInTheDocument();
+		expect(screen.queryByText("Starting session")).not.toBeInTheDocument();
 		expect(screen.getByText("Fix the login bug")).toBeInTheDocument();
 		view.unmount();
-		// A Coder session starts behind its own startup screen: the chat names no sandbox start.
+		// A Coder session starts behind its own startup screen: the chat names no session start.
 		render(<ChatWorkspace sessionRole="worker" snapshot={chatFixtureEmpty} session={cloudSession("provisioning", false, "coder")} localEchos={echo} openingStartedAt={startedAt} />);
-		expect(screen.queryByText("Starting sandbox")).not.toBeInTheDocument();
+		expect(screen.queryByText("Starting session")).not.toBeInTheDocument();
 	});
 
 	it("keeps one placeholder through every step of an orchestrator start", () => {
@@ -3603,12 +4340,29 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("Restoring your conversation")).not.toBeInTheDocument();
 	});
 
+	it("never welcomes a chat with older history to read, and offers it even before a row loads", () => {
+		const onLoadOlder = vi.fn();
+		// A Cloud chat whose newest page held only pull request updates: not a new chat.
+		const view = render(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} hasOlder onLoadOlder={onLoadOlder} />);
+		expect(screen.queryByRole("heading", { name: chatWelcomeHeadingPattern() })).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Message the agent").closest("[data-composer-placement]")).toHaveAttribute("data-composer-placement", "dock");
+		fireEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+		expect(onLoadOlder).toHaveBeenCalledTimes(1);
+		// With nothing older, an empty chat is a new one, local or Cloud.
+		view.rerender(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} hasOlder={false} onLoadOlder={onLoadOlder} />);
+		expect(screen.queryByRole("button", { name: "Load earlier messages" })).not.toBeInTheDocument();
+		view.unmount();
+		render(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} />);
+		expect(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Load earlier messages" })).not.toBeInTheDocument();
+	});
+
 	it("uses the report heading only while the welcome override is supplied", () => {
 		const view = render(<ChatWorkspace snapshot={chatFixtureEmpty} welcomeHeading={appI18n.t("report.heading")} />);
 		expect(screen.getByRole("heading", { name: "What went wrong?" })).toBeInTheDocument();
-		expect(screen.queryByRole("heading", { name: "What do you want to work on?" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: chatWelcomeHeadingPattern() })).not.toBeInTheDocument();
 		view.rerender(<ChatWorkspace snapshot={chatFixtureEmpty} />);
-		expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() })).toBeInTheDocument();
 		expect(screen.queryByRole("heading", { name: "What went wrong?" })).not.toBeInTheDocument();
 	});
 
@@ -3636,7 +4390,7 @@ describe("ChatWorkspace timeline", () => {
 		const user = userEvent.setup();
 		render(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} />);
 
-		expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() })).toBeInTheDocument();
 		expect(screen.queryByRole("list", { name: "Sample artifact requests" })).not.toBeInTheDocument();
 		const prompts = within(screen.getByRole("list", { name: "Sample requests" })).getAllByRole("button");
 		expect(prompts.map((prompt) => prompt.textContent)).toEqual([
@@ -3651,10 +4405,10 @@ describe("ChatWorkspace timeline", () => {
 		await waitFor(() => expect(screen.queryByRole("list", { name: "Sample requests" })).not.toBeInTheDocument());
 	});
 
-	it("keeps the sample requests on screen but disabled while the orchestrator starts", () => {
+	it("keeps the sample tasks on screen but disabled while the orchestrator starts", () => {
 		const view = render(<ChatWorkspace sessionRole="orchestrator" snapshot={{ ...chatFixtureEmpty, controller: { state: "connecting" } }} newWorkDisabled />);
 
-		const prompts = within(screen.getByRole("list", { name: "Sample requests" })).getAllByRole("button");
+		const prompts = within(screen.getByRole("list", { name: "Sample tasks" })).getAllByRole("button");
 		expect(prompts).toHaveLength(4);
 		for (const prompt of prompts) expect(prompt).toBeDisabled();
 		view.unmount();
@@ -3662,6 +4416,49 @@ describe("ChatWorkspace timeline", () => {
 		// Other fenced chats (an unreachable host, leaving for the terminal) keep them hidden.
 		render(<ChatWorkspace snapshot={chatFixtureEmpty} newWorkDisabled />);
 		expect(screen.queryByRole("list", { name: "Sample requests" })).not.toBeInTheDocument();
+	});
+
+	it("asks an empty orchestrator chat for work in orchestration terms, with tasks that start workers", async () => {
+		const user = userEvent.setup();
+		render(<ChatWorkspace sessionRole="orchestrator" snapshot={chatFixtureEmpty} session={{ ...chatSession, kind: "orchestrator" }} />);
+
+		expect(screen.getByRole("heading", { name: orchestratorWelcomeHeadingPattern() })).toBeInTheDocument();
+		expect(screen.queryByRole("list", { name: "Sample requests" })).not.toBeInTheDocument();
+		const tasks = within(screen.getByRole("list", { name: "Sample tasks" })).getAllByRole("button");
+		expect(tasks.map((task) => task.textContent)).toEqual(["Refine", "Fix a bug", "Add tests", "Audit code"]);
+		await user.click(tasks[3]!);
+		await waitFor(() => expect(screen.getByLabelText("Message the agent")).toHaveTextContent("Audit this project for security or reliability issues, then start workers to fix the biggest ones."));
+	});
+
+	it("picks welcome headings once on mount from separate chat and orchestrator bags without re-rolling on rerender", () => {
+		const randomSpy = vi.spyOn(Math, "random");
+		try {
+			randomSpy.mockReturnValue(0.5);
+			const chatView = render(<ChatWorkspace snapshot={chatFixtureEmpty} session={chatSession} />);
+			const expectedChat = appI18n.t(CHAT_WELCOME_HEADINGS[7]);
+			expect(screen.getByRole("heading", { name: expectedChat })).toBeInTheDocument();
+
+			// Changing Math.random() before rerendering proves rerenders never re-roll the heading.
+			randomSpy.mockReturnValue(0.95);
+			chatView.rerender(<ChatWorkspace snapshot={{ ...chatFixtureEmpty }} session={{ ...chatSession }} settingsReady />);
+			expect(screen.getByRole("heading", { name: expectedChat })).toBeInTheDocument();
+			chatView.unmount();
+
+			const orchestratorView = render(
+				<ChatWorkspace sessionRole="orchestrator" snapshot={chatFixtureEmpty} session={{ ...chatSession, kind: "orchestrator" }} />,
+			);
+			const expectedOrchestrator = appI18n.t(ORCHESTRATOR_WELCOME_HEADINGS[14]);
+			expect(screen.getByRole("heading", { name: expectedOrchestrator })).toBeInTheDocument();
+			expect(expectedOrchestrator).not.toBe(expectedChat);
+
+			randomSpy.mockReturnValue(0.1);
+			orchestratorView.rerender(
+				<ChatWorkspace sessionRole="orchestrator" snapshot={{ ...chatFixtureEmpty }} session={{ ...chatSession, kind: "orchestrator" }} settingsReady />,
+			);
+			expect(screen.getByRole("heading", { name: expectedOrchestrator })).toBeInTheDocument();
+		} finally {
+			randomSpy.mockRestore();
+		}
 	});
 
 	it("offers sample artifact requests to artifact sessions outside Scratchpad too", () => {
@@ -3740,6 +4537,32 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByRole("separator")).toBe(before);
 	});
 
+	it("hides silent provider_switch markers and keeps the empty state when no other items exist", () => {
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<ChatWorkspace
+					sessionRole="orchestrator"
+					snapshot={{
+						...chatFixtureEmpty,
+						latestSequence: 1,
+						items: [{
+							kind: "activity", id: "switch-silent", sequence: 1, revision: 1, activityKind: "system", status: "completed",
+							summary: "Switched provider from claude-code to pi",
+							detail: {
+								event: "provider_switch", silent: true, sourceHarness: "claude-code", targetHarness: "pi",
+								permissionMode: "bypass-permissions", chatPermissionMode: "auto",
+							},
+							createdAt: "2026-08-08T00:00:00Z",
+						}],
+					}}
+				/>
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByRole("separator")).not.toBeInTheDocument();
+		expect(screen.queryByTestId("chat-timeline")).not.toBeInTheDocument();
+		expect(screen.getByText(orchestratorWelcomeHeadingPattern())).toBeInTheDocument();
+	});
+
 	it("shows startup failure and retry for an orchestrator with no messages or turns", async () => {
 		const user = userEvent.setup();
 		const resume = vi.fn();
@@ -3753,9 +4576,38 @@ describe("ChatWorkspace timeline", () => {
 		);
 		expect(screen.getByRole("alert")).toHaveTextContent("Session setup failed");
 		expect(screen.getByTestId("orchestrator-startup-status")).toHaveTextContent("branch already checked out in another worktree");
-		expect(screen.getByText("What do you want to work on?")).toBeInTheDocument();
+		expect(screen.getByText(orchestratorWelcomeHeadingPattern())).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Retry start" }));
 		expect(resume).toHaveBeenCalledOnce();
+	});
+
+	it("offers Project settings recovery in orchestrator startup failure when the default branch is unresolved", async () => {
+		const user = userEvent.setup();
+		const openProjectSettings = vi.fn();
+		const previous = useUiStore.getState().openProjectSettings;
+		useUiStore.setState({ openProjectSettings });
+		try {
+			render(
+				<ChatWorkspace
+					sessionRole="orchestrator"
+					snapshot={{ ...chatFixtureEmpty, controller: { state: "stopped" } }}
+					session={{
+						...chatSession,
+						kind: "orchestrator",
+						provisionState: "failed",
+						provisionError: 'spawn paceui.com-1: workspace: workspace: default branch is unresolved: could not resolve remote "origin" HEAD',
+						provisionSteps: startingSteps("running"),
+					}}
+					onResumeAgent={vi.fn()}
+				/>,
+			);
+			const status = screen.getByTestId("orchestrator-startup-status");
+			expect(status).toHaveTextContent("Choose a base branch in project settings, then start again.");
+			await user.click(within(status).getByRole("button", { name: "Project settings" }));
+			expect(openProjectSettings).toHaveBeenCalledWith(chatSession.workspaceId, undefined);
+		} finally {
+			useUiStore.setState({ openProjectSettings: previous });
+		}
 	});
 
 	it("keeps a failed start's checklist with the failed step and Retry", async () => {
@@ -3785,6 +4637,34 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.queryByText("The agent controller stopped")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Retry start" }));
 		expect(resume).toHaveBeenCalledOnce();
+	});
+
+	it("shows a failed Cloud checkout's git output as printed under its message", () => {
+		const detail = "configure repository tooling: the session branch could not be checked out: switch to ao/abc: fatal: Unable to create '/workspace/repository/.git/index.lock': File exists.\n\nRepository state:\n/workspace/repository: on main at abc1234\n  lock file .git/index.lock (3m0s old)";
+		render(
+			<ChatWorkspace
+				snapshot={{ ...startingSnapshot("queued"), controller: { state: "stopped" } }}
+				session={{
+					...chatSession,
+					provisionState: "failed",
+					provisionError: "A git lock file was left behind by an interrupted git command, and AO couldn't remove it.",
+					provisionErrorDetail: detail,
+					provisionSteps: startingSteps("running").map((step) =>
+						step.id === "worktree" ? { ...step, status: "running", endedAt: undefined }
+							: step.id === "agent" ? { id: "agent", status: "pending" } : step,
+					),
+				}}
+				onResumeAgent={vi.fn()}
+			/>,
+		);
+		const startup = screen.getByTestId("session-startup");
+		expect(startup).toHaveTextContent("A git lock file was left behind");
+		const output = screen.getByTestId("session-startup-detail");
+		expect(startup).toContainElement(output);
+		expect(output.tagName).toBe("PRE");
+		expect(output.className).toContain("font-mono");
+		// As printed: one line per line git wrote.
+		expect(output.textContent).toBe(detail);
 	});
 
 	it("shows connecting during the controller gap, then restores the composer when ready", async () => {
@@ -3861,7 +4741,7 @@ describe("ChatWorkspace timeline", () => {
 	it("opens a chat whose history is still being read as one with messages, not as a new chat", () => {
 		const loaded = { ...chatFixtureEmpty, items: [humanMessage("hello")] };
 		const view = render(<ChatWorkspace snapshot={chatFixtureEmpty} session={{ ...chatSession, lastUserMessageAt: undefined }} historyPending />);
-		expect(screen.queryByRole("heading", { name: "What do you want to work on?" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: chatWelcomeHeadingPattern() })).not.toBeInTheDocument();
 		const placement = document.querySelector("[data-composer-placement]");
 		expect(placement).toHaveAttribute("data-composer-placement", "dock");
 		expect(placement).toHaveClass("justify-end");
@@ -3874,7 +4754,7 @@ describe("ChatWorkspace timeline", () => {
 		view.unmount();
 		// Read and empty, it is a new chat after all.
 		render(<ChatWorkspace snapshot={chatFixtureEmpty} session={{ ...chatSession, lastUserMessageAt: undefined }} />);
-		expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toBeInTheDocument();
+		expect(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() })).toBeInTheDocument();
 	});
 
 	it("opens an existing session docked while its history is read, and keeps it there", () => {
@@ -3891,7 +4771,7 @@ describe("ChatWorkspace timeline", () => {
 		view.rerender(<ChatWorkspace snapshot={chatFixtureEmpty} session={session} />);
 		expect(placement()).toHaveAttribute("data-composer-placement", "dock");
 		expect(placement()).toHaveClass("justify-end");
-		expect(screen.queryByRole("heading", { name: "What do you want to work on?" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: chatWelcomeHeadingPattern() })).not.toBeInTheDocument();
 		// Read with messages, the composer is where it already was.
 		view.rerender(<ChatWorkspace snapshot={{ ...chatFixtureEmpty, items: [humanMessage("hello")] }} session={session} />);
 		expect(placement()).toHaveAttribute("data-composer-placement", "dock");
@@ -3961,7 +4841,8 @@ describe("ChatWorkspace timeline", () => {
 		fireEvent.scroll(log);
 		expect(reads.every((read) => read.mock.calls.length > 0)).toBe(true);
 		const marker = screen.getByRole("scrollbar", { name: "Conversation scrollbar" }).querySelector<HTMLElement>("[data-chat-scroll-marker]");
-		expect(Number(marker?.dataset.scrollTarget)).toBe(1660);
+		// The prompt at 2050 parks 160px (the 800px viewport's inset) below the top.
+		expect(Number(marker?.dataset.scrollTarget)).toBe(1890);
 	});
 
 	it("provides an interactive conversation minimap", () => {
@@ -4169,9 +5050,11 @@ describe("ChatWorkspace timeline", () => {
 		const log = screen.getByRole("log");
 		const markers = screen.getByTestId("chat-conversation-minimap").querySelectorAll("[data-chat-scroll-marker]");
 		expect(markers).toHaveLength(100);
-		fireEvent.pointerDown(markers[40]!, { pointerId: 1 });
+		fireEvent.pointerDown(markers[40]!, { pointerId: 1, button: 0, clientY: Number.parseFloat((markers[40] as HTMLElement).style.top) });
+		fireEvent.pointerUp(screen.getByTestId("chat-conversation-minimap"), { pointerId: 1 });
 		fireEvent.scroll(log);
-		await waitFor(() => expect(screen.getByText("Minimap target outside the viewport")).toBeInTheDocument());
+		// The tick's preview names it too: look in the transcript.
+		await waitFor(() => expect(within(log).getByText("Minimap target outside the viewport")).toBeInTheDocument());
 		log.scrollTop = 0;
 		fireEvent.scroll(log);
 		await waitFor(() => expect(screen.getByText("Oldest virtual prompt")).toBeInTheDocument());
@@ -4198,6 +5081,26 @@ describe("ChatWorkspace timeline", () => {
 		expect(screen.getByText("Reader at virtualization boundary")).toBeInTheDocument();
 		expect(log.scrollTop).toBe(8034);
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+	});
+
+	// The log has no scroll anchoring of its own: rows added above a short history kept
+	// the same scrollTop, so the reader's turn slid down by everything that loaded.
+	it("keeps the reader's turn in place when older history loads above a short chat", () => {
+		stubVirtualTimelineGeometry();
+		const full = chatFixtureLongHistory(8);
+		const anchor = full.items.find((item) => item.kind === "message" && item.role === "user" && item.turnId === "turn-h4") as ConversationMessage;
+		anchor.text = "Reader in a short history";
+		const olderIds = new Set(full.turns.slice(0, 2).map((turn) => turn.id));
+		const initial = { ...full, hasMoreBefore: true, turns: full.turns.slice(2), items: full.items.filter((item) => !olderIds.has(item.turnId!)) };
+		const view = render(<ChatWorkspace snapshot={initial} hasOlder />);
+		const log = screen.getByRole("log");
+		log.scrollTop = 1300;
+		fireEvent.scroll(log);
+		const readerRow = () => screen.getByText("Reader in a short history").closest<HTMLElement>("[data-chat-turn]")!;
+		const top = readerRow().getBoundingClientRect().top;
+		view.rerender(<ChatWorkspace snapshot={full} />);
+		expect(readerRow().getBoundingClientRect().top).toBe(top);
+		expect(log.scrollTop).toBe(1300 + 2 * 618);
 	});
 
 	it("preserves the virtual reading anchor when history is prepended and new output arrives", async () => {
@@ -4282,6 +5185,22 @@ describe("ChatWorkspace timeline", () => {
 		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
 		expect(screen.queryByRole("button", { name: "Jump to latest" })).toBeNull();
 		expect(log.scrollTop).toBeGreaterThanOrEqual(3200);
+	});
+
+	it("drops a pending resume when opening a message lands on it", async () => {
+		const view = render(<ChatWorkspace snapshot={chatFixture} />);
+		const log = screen.getByRole("log");
+		stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 3200 });
+		fireEvent.wheel(log, { deltaY: -150 });
+		log.scrollTop = 3200 - 150;
+		fireEvent.scroll(log);
+		expect(await screen.findByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+		const done = vi.fn();
+		view.rerender(<ChatWorkspace snapshot={chatFixture} focusMessage={{ messageId: "m-1", key: "landed" }} onFocusMessageDone={done} />);
+		await waitFor(() => expect(done).toHaveBeenCalledWith("landed"));
+
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
+		expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
 	});
 
 	it("does not pull back a view that moved without the reader's own input", async () => {
@@ -4566,7 +5485,7 @@ describe("ChatWorkspace timeline", () => {
 				const current = ticks.flatMap((tick, index) =>
 					tick.classList.contains("chat-scroll-marker-current") ? [index] : [],
 				);
-				const readingLine = scrollTop + 250;
+				const readingLine = scrollTop + 101;
 				const expected = scrollTop >= maxScroll - 2
 					? 3
 					: ([0, 1, 2, 3].findLast((index) => turnTop(index) <= readingLine) ?? 0);
@@ -4577,46 +5496,323 @@ describe("ChatWorkspace timeline", () => {
 		}
 	});
 
+	it("jumps to the previewed tick's prompt on click and scrubs the conversation on drag", async () => {
+		useUiStore.setState({
+			inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } },
+		});
+		// Four turns 700px apart (each 600px tall) in a 500px viewport; the prompt
+		// inset there is 100px.
+		const turnTop = (index: number) => index * 700;
+		const original = HTMLElement.prototype.getBoundingClientRect;
+		const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (!this.hasAttribute("data-chat-scroll-anchor")) return original.call(this);
+			const anchors = Array.from(this.parentElement?.querySelectorAll(":scope > [data-chat-scroll-anchor]") ?? []);
+			const log = this.closest<HTMLElement>("[role='log']");
+			const top = turnTop(anchors.indexOf(this)) - (log?.scrollTop ?? 0);
+			return { top, bottom: top + 600, height: 600, left: 0, right: 0, width: 0, x: 0, y: top } as DOMRect;
+		});
+		try {
+			render(<ChatWorkspace snapshot={chatFixtureLongHistory(4)} />);
+			const log = screen.getByRole("log");
+			const scrollbar = screen.getByTestId("chat-conversation-minimap");
+			stubGeometry(log, { scrollHeight: 2700, clientHeight: 500, scrollTop: 0 });
+			stubGeometry(scrollbar, { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
+			fireEvent.scroll(log);
+			const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+			// Four ticks 8px apart, centred on the 600px track.
+			expect(markers.map((marker) => Number.parseFloat(marker.style.top))).toEqual([288, 296, 304, 312]);
+			const current = () => Array.from(scrollbar.querySelectorAll(".chat-scroll-marker"))
+				.findIndex((tick) => tick.classList.contains("chat-scroll-marker-current"));
+
+			// The pointer is nearest the second tick but over the third tick's hit box:
+			// the click follows the previewed tick and parks its prompt at the inset.
+			fireEvent.pointerMove(scrollbar, { clientY: 297 });
+			expect(markers[1]!.querySelector(".chat-scroll-marker")).toHaveClass("chat-scroll-marker-active");
+			// The press itself moves nothing: the jump waits for the release.
+			fireEvent.pointerDown(markers[2]!, { pointerId: 1, button: 0, clientY: 297 });
+			expect(log.scrollTop).toBe(0);
+			// A jitter of a pixel or two is still a click, not a drag.
+			fireEvent.pointerMove(scrollbar, { pointerId: 1, clientY: 298 });
+			await nextFrame();
+			expect(log.scrollTop).toBe(0);
+			fireEvent.pointerUp(scrollbar, { pointerId: 1, clientY: 298 });
+			expect(log.scrollTop).toBe(turnTop(1) - 100);
+			expect(current()).toBe(1);
+
+			// Dragging scrubs, once a frame: on a tick, that prompt; between ticks,
+			// through the turn. A press between two ticks scrubs from there, never
+			// jumping to the nearer tick first.
+			fireEvent.pointerDown(markers[0]!, { pointerId: 2, button: 0, clientY: 296 });
+			fireEvent.pointerMove(scrollbar, { pointerId: 2, clientY: 300 });
+			expect(log.scrollTop).toBe(turnTop(1) - 100);
+			await nextFrame();
+			expect(log.scrollTop).toBe(turnTop(1) - 100 + (turnTop(2) - turnTop(1)) / 2);
+			fireEvent.pointerMove(scrollbar, { pointerId: 2, clientY: 302 });
+			fireEvent.pointerMove(scrollbar, { pointerId: 2, clientY: 304 });
+			await nextFrame();
+			fireEvent.scroll(log);
+			expect(log.scrollTop).toBe(turnTop(2) - 100);
+			expect(current()).toBe(2);
+			// The release lands where the pointer let go, without waiting for a frame.
+			fireEvent.pointerMove(scrollbar, { pointerId: 2, clientY: 600 });
+			fireEvent.pointerUp(scrollbar, { pointerId: 2, clientY: 600 });
+			expect(log.scrollTop).toBe(2200);
+			// Released: moving no longer scrolls.
+			fireEvent.pointerMove(scrollbar, { clientY: 288 });
+			expect(log.scrollTop).toBe(2200);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
+	it("lets a drag that starts right after a tick click win over the click's re-aim", async () => {
+		stubVirtualTimelineGeometry();
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		render(<ChatWorkspace snapshot={chatFixtureLongHistory(100)} />);
+		const log = screen.getByRole("log");
+		const scrollbar = screen.getByTestId("chat-conversation-minimap");
+		stubGeometry(scrollbar, { scrollHeight: 900, clientHeight: 900, scrollTop: 0 });
+		fireEvent.scroll(log);
+		const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+		const tickY = (index: number) => Number.parseFloat(markers[index]!.style.top);
+		fireEvent.pointerDown(markers[40]!, { pointerId: 1, button: 0, clientY: tickY(40) });
+		// The press turns into a drag up to tick 10: no jump to tick 40 on the way.
+		fireEvent.pointerMove(scrollbar, { pointerId: 1, clientY: tickY(10) });
+		await nextFrame();
+		const scrubbed = log.scrollTop;
+		expect(scrubbed).toBe(Number(markers[10]!.dataset.scrollTarget));
+		await nextFrame();
+		expect(log.scrollTop).toBe(scrubbed);
+		fireEvent.pointerUp(scrollbar, { pointerId: 1, clientY: tickY(10) });
+		await nextFrame();
+		expect(log.scrollTop).toBe(scrubbed);
+	});
+
+	it("does not glide a live chat back to the end after a tick click near the end", () => {
+		vi.useFakeTimers();
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		// Four turns 700px apart in a 500px viewport: the last tick parks 200px above
+		// the end, inside the re-latch band.
+		const turnTop = (index: number) => index * 700;
+		const original = HTMLElement.prototype.getBoundingClientRect;
+		const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (!this.hasAttribute("data-chat-scroll-anchor")) return original.call(this);
+			const anchors = Array.from(this.parentElement?.querySelectorAll(":scope > [data-chat-scroll-anchor]") ?? []);
+			const log = this.closest<HTMLElement>("[role='log']");
+			const top = turnTop(anchors.indexOf(this)) - (log?.scrollTop ?? 0);
+			return { top, bottom: top + 600, height: 600, left: 0, right: 0, width: 0, x: 0, y: top } as DOMRect;
+		});
+		try {
+			const snapshot = structuredClone(chatFixtureLongHistory(4));
+			snapshot.turns.at(-1)!.state = "running";
+			render(<ChatWorkspace snapshot={snapshot} />);
+			const log = screen.getByRole("log");
+			const scrollbar = screen.getByTestId("chat-conversation-minimap");
+			stubGeometry(log, { scrollHeight: 2700, clientHeight: 500, scrollTop: 0 });
+			stubGeometry(scrollbar, { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
+			fireEvent.scroll(log);
+			const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+			expect(markers).toHaveLength(4);
+			// The fake clock starts at zero: move past the reader-intent window first.
+			act(() => { vi.advanceTimersByTime(1000); });
+			fireEvent.pointerDown(markers[3]!, { pointerId: 1, button: 0, clientY: Number.parseFloat(markers[3]!.style.top) });
+			fireEvent.pointerUp(scrollbar, { pointerId: 1 });
+			expect(log.scrollTop).toBe(turnTop(3) - 100);
+			act(() => { vi.advanceTimersByTime(3000); });
+			expect(log.scrollTop).toBe(turnTop(3) - 100);
+			expect(screen.getByRole("button", { name: "Jump to latest" })).toBeInTheDocument();
+		} finally {
+			spy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
+	it("does not pin a live chat when a tick click parks its prompt just above the end", () => {
+		vi.useFakeTimers();
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		// The last tick parks 40px above the end: close enough that a reader scrolling
+		// there would pin, but a click only parks the prompt.
+		const turnTop = (index: number) => index * 700;
+		const original = HTMLElement.prototype.getBoundingClientRect;
+		const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (!this.hasAttribute("data-chat-scroll-anchor")) return original.call(this);
+			const anchors = Array.from(this.parentElement?.querySelectorAll(":scope > [data-chat-scroll-anchor]") ?? []);
+			const log = this.closest<HTMLElement>("[role='log']");
+			const top = turnTop(anchors.indexOf(this)) - (log?.scrollTop ?? 0);
+			return { top, bottom: top + 600, height: 600, left: 0, right: 0, width: 0, x: 0, y: top } as DOMRect;
+		});
+		try {
+			const snapshot = structuredClone(chatFixtureLongHistory(4));
+			snapshot.turns.at(-1)!.state = "running";
+			const { rerender } = render(<ChatWorkspace snapshot={snapshot} />);
+			const log = screen.getByRole("log");
+			const scrollbar = screen.getByTestId("chat-conversation-minimap");
+			stubGeometry(log, { scrollHeight: 2540, clientHeight: 500, scrollTop: 0 });
+			stubGeometry(scrollbar, { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
+			fireEvent.scroll(log);
+			act(() => { vi.advanceTimersByTime(1000); });
+			const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+			fireEvent.pointerDown(markers[3]!, { pointerId: 1, button: 0, clientY: Number.parseFloat(markers[3]!.style.top) });
+			fireEvent.pointerUp(scrollbar, { pointerId: 1 });
+			fireEvent.scroll(log);
+			expect(log.scrollTop).toBe(turnTop(3) - 100);
+			// More output arrives: a pinned chat would follow it to the new end.
+			stubGeometry(log, { scrollHeight: 2900, clientHeight: 500, scrollTop: log.scrollTop });
+			rerender(<ChatWorkspace snapshot={{ ...poll(snapshot), latestSequence: 999 }} />);
+			act(() => { vi.advanceTimersByTime(3000); });
+			expect(log.scrollTop).toBe(turnTop(3) - 100);
+		} finally {
+			spy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
+	it.each([
+		["a wheel down", (log: HTMLElement) => fireEvent.wheel(log, { deltaY: 300 })],
+		["a key down", (log: HTMLElement) => fireEvent.keyDown(log, { key: "PageDown" })],
+	])("lets %s in the transcript right after a tick click win over the click's re-aim", async (_name, input) => {
+		stubVirtualTimelineGeometry();
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		render(<ChatWorkspace snapshot={chatFixtureLongHistory(100)} />);
+		const log = screen.getByRole("log");
+		const scrollbar = screen.getByTestId("chat-conversation-minimap");
+		stubGeometry(scrollbar, { scrollHeight: 900, clientHeight: 900, scrollTop: 0 });
+		fireEvent.scroll(log);
+		const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+		fireEvent.pointerDown(markers[40]!, { pointerId: 1, button: 0, clientY: Number.parseFloat(markers[40]!.style.top) });
+		fireEvent.pointerUp(scrollbar, { pointerId: 1 });
+		// Before the next frame, the reader scrolls on down from the click's landing.
+		input(log);
+		log.scrollTop += 700;
+		fireEvent.scroll(log);
+		const scrolled = log.scrollTop;
+		await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+		expect(log.scrollTop).toBe(scrolled);
+	});
+
+	it("re-aims a windowed tick click at the clicked prompt even after older history loads above it", async () => {
+		stubVirtualTimelineGeometry();
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		const full = chatFixtureLongHistory(100);
+		const olderIds = new Set(full.turns.slice(0, 5).map((turn) => turn.id));
+		const initial = { ...full, hasMoreBefore: true, turns: full.turns.slice(5), items: full.items.filter((item) => !olderIds.has(item.turnId!)) };
+		const view = render(<ChatWorkspace snapshot={initial} hasOlder />);
+		const log = screen.getByRole("log");
+		const scrollbar = screen.getByTestId("chat-conversation-minimap");
+		stubGeometry(scrollbar, { scrollHeight: 900, clientHeight: 900, scrollTop: 0 });
+		fireEvent.scroll(log);
+		const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+		fireEvent.pointerDown(markers[40]!, { pointerId: 1, button: 0, clientY: Number.parseFloat(markers[40]!.style.top) });
+		fireEvent.pointerUp(scrollbar, { pointerId: 1 });
+		fireEvent.scroll(log);
+		const clicked = log.querySelectorAll<HTMLElement>("[data-chat-turn]");
+		const clickedKey = Array.from(clicked).find((row) => row.dataset.index === "40")!.dataset.chatTurn;
+		// Older turns load above before the click's re-aim frame runs.
+		view.rerender(<ChatWorkspace snapshot={full} />);
+		fireEvent.scroll(log);
+		await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+		fireEvent.scroll(log);
+		const row = log.querySelector<HTMLElement>(`[data-chat-turn="${clickedKey}"]`);
+		expect(row).not.toBeNull();
+		// Still parked at the 800px viewport's 160px inset (rows sit 20px down the log).
+		expect(row!.getBoundingClientRect().top).toBe(160);
+	});
+
+	// 500ms: past the keypress's 400ms intent window, the 1.8s re-latch still pending.
+	// 100ms: inside that window, so the keypress still reads as recent reader input.
+	it.each([500, 100])("clears a pending re-latch and stale intent when a tick click %ims after a nudge parks a live chat near the end", (delay) => {
+		vi.useFakeTimers();
+		useUiStore.setState({ inspectorSessions: { "ao-long": { isOpen: false, view: "summary" } } });
+		const turnTop = (index: number) => index * 700;
+		const original = HTMLElement.prototype.getBoundingClientRect;
+		const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			if (!this.hasAttribute("data-chat-scroll-anchor")) return original.call(this);
+			const anchors = Array.from(this.parentElement?.querySelectorAll(":scope > [data-chat-scroll-anchor]") ?? []);
+			const log = this.closest<HTMLElement>("[role='log']");
+			const top = turnTop(anchors.indexOf(this)) - (log?.scrollTop ?? 0);
+			return { top, bottom: top + 600, height: 600, left: 0, right: 0, width: 0, x: 0, y: top } as DOMRect;
+		});
+		try {
+			const snapshot = structuredClone(chatFixtureLongHistory(4));
+			snapshot.turns.at(-1)!.state = "running";
+			render(<ChatWorkspace snapshot={snapshot} />);
+			const log = screen.getByRole("log");
+			const scrollbar = screen.getByTestId("chat-conversation-minimap");
+			stubGeometry(log, { scrollHeight: 2700, clientHeight: 500, scrollTop: 2200 });
+			stubGeometry(scrollbar, { scrollHeight: 600, clientHeight: 600, scrollTop: 0 });
+			fireEvent.scroll(log);
+			act(() => { vi.advanceTimersByTime(1000); });
+			// The reader nudges up from the end: that arms the re-latch.
+			fireEvent.keyDown(log, { key: "ArrowUp" });
+			log.scrollTop = 2150;
+			fireEvent.scroll(log);
+			act(() => { vi.advanceTimersByTime(delay); });
+			const markers = Array.from(scrollbar.querySelectorAll<HTMLElement>("[data-chat-scroll-marker]"));
+			fireEvent.pointerDown(markers[3]!, { pointerId: 1, button: 0, clientY: Number.parseFloat(markers[3]!.style.top) });
+			fireEvent.pointerUp(scrollbar, { pointerId: 1 });
+			expect(log.scrollTop).toBe(turnTop(3) - 100);
+			act(() => { vi.advanceTimersByTime(3000); });
+			expect(log.scrollTop).toBe(turnTop(3) - 100);
+		} finally {
+			spy.mockRestore();
+			vi.useRealTimers();
+		}
+	});
+
 	it("fades the welcome heading out in place on the first send instead of popping it off", () => {
 		vi.useFakeTimers();
 		try {
 			const snapshot = idleSnapshot(chatFixtureEmpty);
 			const view = render(<ChatWorkspace snapshot={snapshot} />);
-			expect(screen.getAllByText("What do you want to work on?")).toHaveLength(1);
+			const headingText = screen.getByRole("heading", { name: chatWelcomeHeadingPattern() }).textContent!;
+			expect(screen.getAllByText(headingText)).toHaveLength(1);
 
 			const localEchos = [{ clientMessageId: "first", text: "hello", createdAt: "2026-09-09T00:00:00Z" }];
 			view.rerender(<ChatWorkspace snapshot={snapshot} localEchos={localEchos} />);
 
 			// The real heading is gone, a hidden copy fades where it stood, and then it is removed.
-			expect(screen.queryByRole("heading", { name: "What do you want to work on?" })).not.toBeInTheDocument();
-			const leaving = screen.getByText("What do you want to work on?");
+			expect(screen.queryByRole("heading", { name: headingText })).not.toBeInTheDocument();
+			const leaving = screen.getByText(headingText);
 			expect(leaving).toHaveAttribute("aria-hidden", "true");
 			expect(leaving).toHaveClass("chat-welcome-leaving");
 
 			act(() => {
 				vi.advanceTimersByTime(200);
 			});
-			expect(screen.queryByText("What do you want to work on?")).not.toBeInTheDocument();
+			expect(screen.queryByText(headingText)).not.toBeInTheDocument();
 		} finally {
 			vi.useRealTimers();
 		}
 	});
 
-	it("centers an empty-chat welcome heading above a realistic starter prompt", () => {
-		const random = vi.spyOn(Math, "random").mockReturnValue(0);
+	it("centers an empty-chat welcome heading above the shortcut hint", () => {
 		render(<ChatWorkspace snapshot={chatFixtureEmpty} />);
 		expect(screen.queryByRole("log")).not.toBeInTheDocument();
-		expect(screen.getByRole("heading", { name: "What do you want to work on?" })).toHaveClass("font-normal");
-		expect(screen.getByLabelText("Message the agent")).toHaveAttribute(
-			"aria-placeholder",
-			"Fix a failing test in this project",
-		);
+		expect(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() })).toHaveClass("font-normal");
+		expect(screen.getByLabelText("Message the agent")).toHaveAccessibleDescription("Ask anything, / for skills, @ for context");
 		expect(
 			screen
 				.getByTestId("chat-conversation-panel")
 				.querySelector("[data-composer-placement='center']"),
 		).not.toBeNull();
-		random.mockRestore();
+	});
+
+	it("shows the Cloud commands hint instead of promising unavailable skills", () => {
+		render(<ChatWorkspace snapshot={chatFixtureEmpty} skills={[]} emptyComposerPlaceholder="Ask anything, / for commands, @ for context" />);
+		expect(screen.getByLabelText("Message the agent")).toHaveAttribute(
+			"aria-description",
+			"Ask anything, / for commands, @ for context",
+		);
+	});
+
+	it("hangs the welcome heading and sample prompts from the composer so they never move it", () => {
+		render(<ChatWorkspace snapshot={chatFixtureEmpty} />);
+		const composerBox = screen.getByLabelText("Message the agent").closest("[data-chat-composer-box]");
+		expect(composerBox).not.toBeNull();
+		expect(composerBox).toContainElement(screen.getByRole("heading", { name: chatWelcomeHeadingPattern() }));
+		expect(composerBox).toContainElement(screen.getByRole("list", { name: "Sample requests" }));
+		// The dock keeps the stack's room above the composer, at least the one-row height.
+		expect(composerBox?.closest(".cursor-chat-composer-dock")).toHaveStyle({ paddingTop: "max(6.5rem, 0px)" });
 	});
 
 	it("docks the composer once the conversation has content", () => {
@@ -4626,6 +5822,13 @@ describe("ChatWorkspace timeline", () => {
 				.getByTestId("chat-conversation-panel")
 				.querySelector("[data-composer-placement='dock']"),
 		).not.toBeNull();
+	});
+
+	it("keeps the shortcut placeholder in an idle chat after messages exist", () => {
+		render(<ChatWorkspace snapshot={chatFixtureSettled} />);
+		expect(screen.getByLabelText("Message the agent")).toHaveAccessibleDescription(
+			"Ask anything, / for skills, @ for context",
+		);
 	});
 
 	it("keeps a turn as one block, positioned by its first item", () => {
@@ -4707,6 +5910,23 @@ describe("ChatWorkspace timeline", () => {
 
 		rerender(<ChatWorkspace snapshot={{ ...poll(snapshot), latestSequence: 999 }} />);
 		expect(log.scrollTop).toBe(4000);
+	});
+
+	it("stops following the end when the reader opens a disclosure from the keyboard", () => {
+		const snapshot = chatFixtureLongHistory(8);
+		const { rerender } = render(<ChatWorkspace snapshot={snapshot} />);
+		const log = screen.getByRole("log");
+		stubGeometry(log, { scrollHeight: 4000, clientHeight: 800, scrollTop: 3200 });
+		fireEvent.scroll(log);
+
+		const fold = document.createElement("button");
+		fold.setAttribute("aria-expanded", "false");
+		log.firstElementChild!.appendChild(fold);
+		fireEvent.keyDown(fold, { key: "Enter" });
+		// What the disclosure opens must not be pulled away by the end it grew past.
+		stubGeometry(log, { scrollHeight: 4400, clientHeight: 800, scrollTop: 3200 });
+		rerender(<ChatWorkspace snapshot={{ ...poll(snapshot), latestSequence: 999 }} />);
+		expect(log.scrollTop).toBe(3200);
 	});
 
 	it("keeps a trailing spacer so a dropped prompt can sit near the top", async () => {
@@ -4862,6 +6082,140 @@ describe("automation reports", () => {
 		expect(feedback).toHaveTextContent("Example");
 		expect(feedback).toHaveTextContent("Make this clearer.");
 		expect(feedback).toHaveTextContent("Queued · sends when the agent finishes");
+	});
+
+	it("draws review comments queued one turn each as one line in Developer Mode, and one row each outside it", () => {
+		const comment = (path: string, body: string) => [
+			'The following 1 unresolved review comment(s) are on PR #9120 "feat(ui): legible tabs" (ao/tabs → main) as of just now. You should not need to re-fetch this data unless you need additional context.',
+			"",
+			`1. ${path} (@coderabbitai):`,
+			body,
+			"   Thread ID: PRRT_1",
+			"",
+			"Address each comment and push fixes.",
+			"PR: https://github.com/o/r/pull/9120",
+		].join("\n");
+		const queued = [
+			comment("TabStrip.tsx:42", "Contrast is too low."),
+			comment("TabStrip.tsx:88", "Reserve the dot's width."),
+			comment("styles.css:12", "Duplicate selector."),
+		];
+		const snapshot: ConversationSnapshot = {
+			...chatFixture,
+			turns: [
+				...chatFixture.turns,
+				...queued.map((_, index) => ({ id: `queued-review-${index}`, state: "queued" as const, requestedAt: `2026-09-28T12:00:0${index}Z` })),
+			],
+			items: [
+				...chatFixture.items,
+				...queued.map((text, index): ConversationMessage => ({
+					kind: "message",
+					id: `queued-review-message-${index}`,
+					turnId: `queued-review-${index}`,
+					sequence: 15 + index,
+					revision: 0,
+					role: "user",
+					origin: "automation",
+					text,
+					streaming: false,
+					createdAt: `2026-09-28T12:00:0${index}Z`,
+				})),
+			],
+		};
+
+		// Outside Developer Mode each queued comment keeps its own PR row.
+		const { unmount } = render(<ChatWorkspace snapshot={snapshot} />);
+		expect(screen.getAllByTestId("pull-request-event")).toHaveLength(3);
+		expect(screen.queryByTestId("pull-request-feedback")).toBeNull();
+		unmount();
+
+		useUiStore.setState({ developerMode: true });
+		try {
+			render(<ChatWorkspace snapshot={snapshot} />);
+			const lines = screen.getAllByTestId("pull-request-feedback");
+			expect(lines).toHaveLength(1);
+			expect(lines[0]).toHaveTextContent("3 comments from coderabbitai on #9120");
+			expect(lines[0]).toHaveTextContent("after this turn");
+			expect(screen.queryByTestId("pull-request-event")).toBeNull();
+		} finally {
+			useUiStore.setState({ developerMode: false });
+		}
+	});
+
+	it("keeps queued Cloud feedback on the same number in two repositories as two lines in Developer Mode", () => {
+		const queued = ["acme/api", "acme/web", "acme/web"].map((repository, index): ConversationMessage => ({
+			kind: "message", id: `queued-cloud-${index}`, turnId: `queued-cloud-turn-${index}`, sequence: 15 + index, revision: 0,
+			role: "user", origin: "automation", senderLabel: "GitHub", text: "Cloud's own wording", streaming: false,
+			createdAt: `2026-09-28T12:00:0${index}Z`,
+			pullRequestEvent: cloudPullRequestAutomation({
+				kind: "review_comment", pullRequest: { number: 42, repository, url: `https://github.com/${repository}/pull/42` },
+				comment: { author: "coderabbitai", body: `Comment ${index}.`, path: "a.ts", line: index + 1 },
+			}),
+		}));
+		const snapshot: ConversationSnapshot = {
+			...chatFixture,
+			turns: [
+				...chatFixture.turns,
+				...queued.map((message, index) => ({ id: message.turnId!, state: "queued" as const, requestedAt: `2026-09-28T12:00:0${index}Z` })),
+			],
+			items: [...chatFixture.items, ...queued],
+		};
+		useUiStore.setState({ developerMode: true });
+		try {
+			render(<ChatWorkspace snapshot={snapshot} />);
+			const lines = screen.getAllByTestId("pull-request-feedback");
+			expect(lines).toHaveLength(2);
+			expect(lines[0]).toHaveTextContent("1 comment from coderabbitai on #42");
+			expect(lines[1]).toHaveTextContent("2 comments from coderabbitai on #42");
+		} finally {
+			useUiStore.setState({ developerMode: false });
+		}
+	});
+
+	it("draws AO Cloud's PR feedback as its event wherever it arrives, and lands a link to it on its row", () => {
+		const event = cloudPullRequestAutomation({
+			kind: "merge_conflict", pullRequest: { number: 8717, repository: "acme/app", url: "https://github.com/acme/app/pull/8717" },
+		});
+		const feedback: ConversationMessage = {
+			kind: "message", id: "cloud-feedback", turnId: "queued-feedback", sequence: 15, revision: 0,
+			role: "user", origin: "automation", senderLabel: "GitHub", text: "Cloud's own wording", streaming: false,
+			createdAt: "2026-09-28T12:00:00Z", pullRequestEvent: event,
+		};
+		// A session moved here from AO Cloud: its agent's transcript brings the prompt back, with no event beside it.
+		const imported: ConversationMessage = {
+			kind: "message", id: "imported-feedback", turnId: "queued-imported", sequence: 16, revision: 0,
+			role: "user", origin: "automation", streaming: false, createdAt: "2026-09-28T12:00:01Z",
+			text: "There are merge conflicts on acme/app#8718. Rebase onto the base branch and resolve them.\nPR: https://github.com/acme/app/pull/8718",
+		};
+		// A person who types AO Cloud's wording is still the person.
+		const typed: ConversationMessage = { ...imported, id: "typed-feedback", turnId: "turn-1", sequence: 18, origin: "human", createdAt: "2026-09-28T12:00:03Z" };
+		// Queued, then steered into the running turn.
+		const steered: ConversationActivity = {
+			kind: "activity", id: "steered-feedback", turnId: "turn-1", sequence: 17, revision: 1, activityKind: "system", status: "completed",
+			summary: "Steered: Cloud's own wording", createdAt: "2026-09-28T12:00:02Z",
+			detail: { event: "steer", text: "Cloud's own wording", origin: "automation", senderDisplayName: "GitHub", senderLabel: "GitHub", pullRequestEvent: event },
+		};
+		const snapshot: ConversationSnapshot = {
+			...chatFixture,
+			turns: [
+				...chatFixture.turns,
+				{ id: "queued-feedback", state: "queued", requestedAt: "2026-09-28T12:00:00Z" },
+				{ id: "queued-imported", state: "queued", requestedAt: "2026-09-28T12:00:01Z" },
+			],
+			items: [...chatFixture.items, feedback, imported, steered, typed],
+		};
+		const { container } = render(<ChatWorkspace snapshot={snapshot} />);
+		const row = container.querySelector<HTMLElement>('[data-chat-focus-id="cloud-feedback"]');
+		expect(row && within(row).getByTestId("pull-request-event")).toHaveTextContent("Merge conflicts on #8717");
+		const importedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="imported-feedback"]');
+		expect(importedRow && within(importedRow).getByTestId("pull-request-event")).toHaveTextContent("Merge conflicts on #8718");
+		const steer = screen.getByTestId("steered-pull-request-event");
+		expect(steer).toHaveTextContent("Merge conflicts on #8717");
+		expect(steer).toHaveTextContent("Steered");
+		expect(screen.queryByText(/\[from GitHub\]/)).toBeNull();
+		const typedRow = container.querySelector<HTMLElement>('[data-chat-focus-id="typed-feedback"]');
+		expect(typedRow).not.toBeNull();
+		expect(within(typedRow!).queryByTestId("pull-request-event")).toBeNull();
 	});
 
 	it("renders browser annotation transport as the user's feedback, without its transport details", () => {
@@ -5429,6 +6783,39 @@ describe("ChatWorkspace message actions", () => {
 			expect(
 				readChatSessionDraft({ sessionId: snapshot.sessionId, incarnation: session.createdAt }, backing).composer.text,
 			).toBe("");
+		} finally {
+			localStorage.mockRestore();
+		}
+	});
+
+	it("shows a new chat's follow-up in the in-memory composer when draft storage cannot activate", async () => {
+		const snapshot: ConversationSnapshot = { ...idleSnapshot(), capabilities: [], hasMoreBefore: false };
+		const onSend = vi.fn();
+		const session = {
+			...chatSession,
+			createdAt: "2026-08-26T09:40:00.000Z",
+		};
+		const backing = window.localStorage;
+		const storage = {
+			getItem: backing.getItem.bind(backing),
+			removeItem: backing.removeItem.bind(backing),
+			setItem: (_key: string, _value: string): void => {
+				throw new DOMException("blocked", "SecurityError");
+			},
+		} as Storage;
+		const localStorage = vi.spyOn(window, "localStorage", "get").mockReturnValue(storage);
+		handOffComposerDraft(snapshot.sessionId, { text: "Also add tests", send: true });
+
+		try {
+			render(<ChatWorkspace snapshot={snapshot} session={session} onSend={onSend} />);
+			expect(await screen.findByText(/Drafts can’t be saved right now/)).toBeInTheDocument();
+			const composer = await screen.findByLabelText("Message the agent");
+			await waitFor(() => expect(composer).toHaveTextContent("Also add tests"));
+			// It could not be saved, so the person sends it.
+			expect(onSend).not.toHaveBeenCalled();
+
+			fireEvent.keyDown(composer, { key: "Enter" });
+			await waitFor(() => expect(onSend.mock.calls[0]?.[0]).toBe("Also add tests"));
 		} finally {
 			localStorage.mockRestore();
 		}
@@ -6632,7 +8019,7 @@ describe("ChatWorkspace reviewer tabs", () => {
 		expect(screen.queryByRole("tab", { name: "Reviewer" })).not.toBeInTheDocument();
 	});
 
-	it("gives the reviewer terminal working zoom and fullscreen controls", async () => {
+	it("applies the reviewer terminal font size and fullscreen requests", async () => {
 		window.localStorage.setItem("ao.terminal.fontSize", "14");
 		render(
 			<ChatWorkspace
@@ -6653,13 +8040,6 @@ describe("ChatWorkspace reviewer tabs", () => {
 		act(() => terminalPaneState.props?.onChangeFontSize?.(2));
 		expect(window.localStorage.getItem("ao.terminal.fontSize")).toBe("16");
 		expect(terminalPaneState.props?.fontSize).toBe(16);
-
-		fireEvent.wheel(screen.getByTestId("chat-reviewer-panel"), {
-			ctrlKey: true,
-			deltaY: -80,
-		});
-		expect(window.localStorage.getItem("ao.terminal.fontSize")).toBe("17");
-		expect(terminalPaneState.props?.fontSize).toBe(17);
 
 		const surface = screen.getByLabelText("Chat");
 		const requestFullscreen = vi.fn(async () => undefined);
@@ -6756,20 +8136,22 @@ describe("promptSpacerHeight", () => {
 		expect(promptTopInset(300)).toBe(80);
 	});
 
-	it("picks the turn whose top last crossed the mid-viewport reading line as the current tick", () => {
+	it("picks the turn whose top last crossed the prompt-inset reading line as the current tick", () => {
 		const tops = [40, 700, 1400, 3000];
 		const at = (scrollTop: number, atEnd = false) => currentScrollMarker(tops, { scrollTop, viewportHeight: 600, atEnd });
 		expect(currentScrollMarker([], { scrollTop: 0, viewportHeight: 600, atEnd: false })).toBe(-1);
 		// Top of the chat, and above the first turn (a header or load-older row).
 		expect(at(0)).toBe(0);
 		expect(currentScrollMarker([500, 900], { scrollTop: 0, viewportHeight: 600, atEnd: false })).toBe(0);
-		// The line is exactly on a turn's top: that turn.
-		expect(at(400)).toBe(1);
-		expect(at(399)).toBe(0);
+		// The line (inset 120px, plus 1) reaches a turn's top: that turn, so a tick
+		// click that parks its prompt at the inset lights that tick.
+		expect(at(700 - 120)).toBe(1);
+		expect(at(579)).toBe(1);
+		expect(at(578)).toBe(0);
 		// Deep inside a long reply, no prompt on screen: still the turn being read.
 		expect(at(2000)).toBe(2);
-		expect(at(2699)).toBe(2);
-		expect(at(2700)).toBe(3);
+		expect(at(2878)).toBe(2);
+		expect(at(2879)).toBe(3);
 		// At the end the last turn wins even if its top has not reached the line.
 		expect(at(1500, true)).toBe(3);
 		expect(currentScrollMarker([0], { scrollTop: 0, viewportHeight: 600, atEnd: false })).toBe(0);
@@ -6881,6 +8263,62 @@ describe("ChatWorkspace shell tabs", () => {
 			"aria-selected",
 			"false",
 		);
+	});
+
+	// #8607: switching back to Chat (Ctrl+Tab or a tab click) returns the caret to the composer.
+	describe("composer focus on returning to the Chat tab", () => {
+		const common = { session: chatSession, shellTerminals: shells, onSelectChat: vi.fn() };
+		const composer = () => screen.getByLabelText("Message the agent");
+		const blurAll = () => (document.activeElement as HTMLElement | null)?.blur();
+
+		it("focuses the composer when Chat comes back from a shell", () => {
+			const view = render(<ChatWorkspace {...common} snapshot={idleSnapshot()} shellTarget={shellTarget("shell-1")} />);
+			act(() => blurAll());
+			expect(document.activeElement).toBe(document.body);
+			view.rerender(<ChatWorkspace {...common} snapshot={idleSnapshot()} />);
+			expect(document.activeElement).toBe(composer());
+		});
+
+		it("moves focus from the tab strip and from a workspace file tab", () => {
+			const view = render(<ChatWorkspace {...common} snapshot={idleSnapshot()} workspaceActiveTabKey="file:README.md" />);
+			const chatTab = screen.getAllByRole("tab")[0]!;
+			act(() => chatTab.focus());
+			view.rerender(<ChatWorkspace {...common} snapshot={idleSnapshot()} />);
+			expect(document.activeElement).toBe(composer());
+		});
+
+		it("does not steal focus from another input", () => {
+			const view = render(
+				<>
+					<input aria-label="Elsewhere" />
+					<ChatWorkspace {...common} snapshot={idleSnapshot()} shellTarget={shellTarget("shell-1")} />
+				</>,
+			);
+			const elsewhere = screen.getByLabelText("Elsewhere");
+			act(() => elsewhere.focus());
+			view.rerender(
+				<>
+					<input aria-label="Elsewhere" />
+					<ChatWorkspace {...common} snapshot={idleSnapshot()} />
+				</>,
+			);
+			expect(document.activeElement).toBe(elsewhere);
+		});
+
+		it("does not focus a disabled composer", () => {
+			const view = render(<ChatWorkspace {...common} snapshot={idleSnapshot()} newWorkDisabled shellTarget={shellTarget("shell-1")} />);
+			act(() => blurAll());
+			view.rerender(<ChatWorkspace {...common} snapshot={idleSnapshot()} newWorkDisabled />);
+			expect(composer()).toHaveAttribute("aria-disabled", "true");
+			expect(document.activeElement).not.toBe(composer());
+		});
+
+		it("does not refocus on re-renders while Chat stays in front", () => {
+			const view = render(<ChatWorkspace {...common} snapshot={idleSnapshot()} />);
+			act(() => blurAll());
+			view.rerender(<ChatWorkspace {...common} snapshot={idleSnapshot()} />);
+			expect(document.activeElement).toBe(document.body);
+		});
 	});
 
 	it("passes the routed shell target straight to the terminal pane", () => {
@@ -6999,6 +8437,50 @@ describe("ChatWorkspace shell tabs", () => {
 		expect(onSelectChat).toHaveBeenCalledOnce();
 	});
 
+	it("reveals the selected Cloud chat tab when the header strip narrows, scrolling only the strip", async () => {
+		const observers = captureResizeObservers();
+		try {
+			render(<ChatWorkspace snapshot={idleSnapshot()} session={{ ...chatSession, cloud: { orgId: "org-1" } }} />);
+			const tab = screen.getByRole("tab", { selected: true });
+			const strip = tab.closest<HTMLElement>("[data-tab-scroll-region]")!;
+			let width = 600;
+			Object.defineProperty(strip, "clientWidth", { configurable: true, get: () => width });
+			strip.getBoundingClientRect = () => ({ left: 0, right: width, top: 0, bottom: 36, width, height: 36, x: 0, y: 0, toJSON: () => ({}) });
+			tab.getBoundingClientRect = () => ({ left: 350, right: 450, top: 0, bottom: 36, width: 100, height: 36, x: 350, y: 0, toJSON: () => ({}) });
+			const scrollTo = vi.fn();
+			strip.scrollTo = scrollTo as typeof strip.scrollTo;
+			const pageReveal = vi.fn();
+			tab.scrollIntoView = pageReveal;
+			act(() => observers.resize(strip, width, 36));
+			// Flush the observer's deferred layout read before changing the width.
+			await act(async () => { await new Promise(requestAnimationFrame); });
+			// A first size is not a resize.
+			expect(scrollTo).not.toHaveBeenCalled();
+			width = 300;
+			act(() => observers.resize(strip, width, 36));
+			await waitFor(() => expect(scrollTo).toHaveBeenCalledWith({ left: 150, behavior: "auto" }));
+			expect(pageReveal).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: "auto" }));
+		} finally {
+			observers.restore();
+		}
+	});
+
+	it.each([{ hideHeader: true }, { primarySessionSurface: false }])("does not add a level-one heading on a secondary chat %j", (props) => {
+		render(<ChatWorkspace snapshot={idleSnapshot()} {...props} />);
+		expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+	});
+
+	it.each([{ hideHeader: true }, { primarySessionSurface: false }])("welcomes an empty secondary chat below level one %j", (props) => {
+		render(<ChatWorkspace snapshot={chatFixtureEmpty} welcomeHeading="Ask the reviewer" {...props} />);
+		expect(screen.getByRole("heading", { level: 2, name: "Ask the reviewer" })).toBeInTheDocument();
+		expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+	});
+
+	it("welcomes an empty primary chat at level one", () => {
+		render(<ChatWorkspace snapshot={chatFixtureEmpty} welcomeHeading="What should we build?" />);
+		expect(screen.getByRole("heading", { level: 1, name: "What should we build?" })).toBeInTheDocument();
+	});
+
 	it("leaves tab shortcuts to the owning strip when the chat header is hidden", () => {
 		const view = render(<ChatWorkspace hideHeader snapshot={idleSnapshot()} />);
 		expect(previousTabListeners.size).toBe(0);
@@ -7080,6 +8562,19 @@ describe("ChatWorkspace shell tabs", () => {
 	});
 });
 
+describe("Cloud error disclosure", () => {
+	it("keeps focus on the disclosure instead of redirecting to the editor", () => {
+		render(<ChatWorkspace snapshot={chatFixtureEmpty} onSend={vi.fn()} commandError="Cloud failed" commandErrorDetail="raw request: req-1" />);
+		const summary = screen.getByText("Details");
+		summary.focus();
+		fireEvent.click(summary);
+		expect(summary).toHaveFocus();
+		fireEvent.mouseDown(screen.getByText("raw request: req-1"), { button: 0 });
+		fireEvent.click(screen.getByText("raw request: req-1"));
+		expect(screen.getByLabelText("Message the agent")).not.toHaveFocus();
+	});
+});
+
 describe("durable queued edits", () => {
 	function queuedSnapshot(): ConversationSnapshot {
 		return {
@@ -7093,13 +8588,24 @@ describe("durable queued edits", () => {
 		};
 	}
 
+	it("hides unrelated Cloud detail when an edited queue entry disappears", async () => {
+		const snapshot = queuedSnapshot();
+		const props = { onSend: vi.fn(), onEditQueuedTurn: vi.fn(), commandError: "Cloud failed", commandErrorDetail: "raw request: unrelated" };
+		const view = render(<ChatWorkspace snapshot={snapshot} {...props} />);
+		await userEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
+		view.rerender(<ChatWorkspace snapshot={{ ...snapshot, turns: snapshot.turns.filter((turn) => turn.id !== "queued"), items: [] }} {...props} />);
+		expect(screen.getByRole("alert")).toHaveTextContent(appI18n.t("chat.draft.queueMissing"));
+		expect(screen.queryByText("raw request: unrelated")).not.toBeInTheDocument();
+	});
+
 	it("keeps the sharing notice directly above the locked form and below the queue", () => {
 		render(<ChatWorkspace snapshot={queuedSnapshot()} onSend={vi.fn()} composerLockedPlaceholder="" composerNotice={<div data-composer-notice>Live draft stays visible</div>} />);
 		const notice = screen.getByText("Live draft stays visible");
 		expect(notice.previousElementSibling).toHaveAttribute("data-testid", "queued-composer-dock");
-		expect(notice.nextElementSibling?.tagName).toBe("FORM");
+		expect(notice.parentElement).toHaveClass("chat-composer-floating-stack");
+		expect(notice.parentElement?.nextElementSibling?.tagName).toBe("FORM");
 		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("contenteditable", "false");
-		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("aria-placeholder", "");
+		expect(screen.getByLabelText("Message the agent")).toHaveAccessibleDescription("");
 	});
 
 	it("restores the queue target across remount and keeps the independent composer after accepted save", async () => {

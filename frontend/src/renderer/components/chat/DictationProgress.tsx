@@ -12,7 +12,7 @@ export function DictationProgressBar({ fraction, label }: { fraction: number; la
 			aria-valuemax={100}
 			aria-valuenow={percent}
 		>
-			<div className="ao-install-progress__bar" style={{ width: `${percent}%` }} />
+			<div className="ao-install-progress__bar ao-install-progress__bar--determinate" style={{ width: `${percent}%` }} />
 		</div>
 	);
 }

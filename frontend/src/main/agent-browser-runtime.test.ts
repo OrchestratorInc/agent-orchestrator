@@ -38,6 +38,17 @@ describe("agent-browser command policy", () => {
 			expect(() => validateAgentBrowserArguments(args)).toThrow();
 		}
 	});
+
+	it("blocks session and connection flags an agent's text could carry anywhere in argv", () => {
+		for (const args of [
+			["fill", "@e3", "--relaunch"],
+			["click", "@e1", "--no-auto-connect"],
+			["snapshot", "--cdp-headers={\"Authorization\":\"x\"}"],
+			["type", "@e3", "--capture=flow"],
+		]) {
+			expect(() => validateAgentBrowserArguments(args)).toThrow("agent-browser flag is managed by Orchestrator");
+		}
+	});
 });
 
 describe("AO action translation", () => {
@@ -186,6 +197,58 @@ describe("agent-browser runtime lifecycle", () => {
 		}
 	});
 
+	// agent-browser exits 1 for a failed --json command, envelope on stdout.
+	it.each([
+		{
+			action: "click",
+			args: { ref: "e2" },
+			stdout: JSON.stringify({
+				success: false,
+				data: null,
+				error: "Ref @e2 is from a document that is no longer loaded (the page navigated or the frame was removed). Take a new snapshot and use a fresh ref.",
+			}),
+			stderr: "",
+			expected: {
+				code: "STALE_REFERENCE",
+				message: "Ref @e2 is from a document that is no longer loaded (the page navigated or the frame was removed). Take a new snapshot and use a fresh ref.",
+			},
+		},
+		{
+			action: "wait",
+			args: { text: "Saved", timeoutMs: 200 },
+			stdout: JSON.stringify({ success: false, data: null, error: "Wait timed out after 200ms" }),
+			stderr: "",
+			expected: { code: "AGENT_BROWSER_WAIT_TIMEOUT", message: "Wait timed out after 200ms" },
+		},
+		{
+			action: "click",
+			args: { ref: "e2" },
+			stdout: JSON.stringify({ success: false, data: null, error: "Element is disabled" }),
+			stderr: "",
+			expected: { code: "AGENT_BROWSER_COMMAND_FAILED", message: "Element is disabled" },
+		},
+		{
+			action: "click",
+			args: { ref: "e2" },
+			stdout: "",
+			stderr: "daemon exited unexpectedly",
+			expected: { code: "AGENT_BROWSER_COMMAND_FAILED", message: "daemon exited unexpectedly" },
+		},
+	])("classifies a nonzero $action exit as $expected.code", async ({ action, args, stdout, stderr, expected }) => {
+		const { dataDir, runtime } = await fixture({
+			processRunner: async (_binary, rawArgs) =>
+				(rawArgs as string[])[0] === "stream"
+					? { stdout: "", stderr: "", exitCode: 0 }
+					: { stdout, stderr, exitCode: 1 },
+		});
+		try {
+			await expect(runtime.runAction("session-1", action, args, provider)).rejects.toMatchObject(expected);
+		} finally {
+			await runtime.dispose();
+			await cleanup(dataDir);
+		}
+	});
+
 	it("brackets every native command so the bridge can hide Runtime between commands", async () => {
 		const { dataDir, runtime, bridge } = await fixture({
 			processRunner: async (...args: unknown[]) =>
@@ -293,6 +356,7 @@ describe("agent-browser runtime lifecycle", () => {
 			expect(environment.AWS_SECRET_ACCESS_KEY).toBeUndefined();
 			expect(environment.HTTP_PROXY).toBeUndefined();
 			expect(environment.AGENT_BROWSER_CDP).toBe("ws://127.0.0.1:1/fixture");
+			expect(environment.AGENT_BROWSER_NO_VERSION_CHECK).toBe("1");
 			expect(environment.HOME).toContain(path.join(dataDir, "r-"));
 		} finally {
 			await runtime.dispose();
@@ -681,6 +745,9 @@ describe("agent-browser structured output", () => {
 	it.each([
 		"Unknown ref: e99",
 		"Could not locate element with role=button name=Sign In",
+		"Ref @e2 is from a document that is no longer loaded (the page navigated or the frame was removed). Take a new snapshot and use a fresh ref.",
+		"Stale ref for role=button name=Go: the page changed since the snapshot. Run snapshot again and use a fresh ref.",
+		"Stale ref for role=button name=Go cannot be recovered: several elements now match. Run snapshot again and use a fresh ref.",
 	])("maps the native string error %j to the stale-reference retry code", (message) => {
 		let thrown: unknown;
 		try {

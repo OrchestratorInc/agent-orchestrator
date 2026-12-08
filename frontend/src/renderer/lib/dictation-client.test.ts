@@ -4,7 +4,7 @@ import { dictationClient } from "./dictation-client";
 
 const mocks = vi.hoisted(() => ({
 	get: vi.fn(),
-	nativeStart: vi.fn(),
+	nativeStart: vi.fn().mockResolvedValue(true),
 	nativeStop: vi.fn(),
 	nativeCancel: vi.fn(),
 	nativeListeners: new Set<(event: DictationEvent) => void>(),

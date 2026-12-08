@@ -28,8 +28,12 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 		return &process{stdin: clientWrites, stdout: clientReads, stop: func() error { return serverWrites.Close() }}, nil
 	}
 	go serveAccountTestProtocol(serverReads, serverWrites, map[string]any{
-		"initialize":   map[string]any{},
-		"account/read": map[string]any{"account": map[string]any{"type": "chatgpt", "email": "person@example.com", "planType": "pro"}, "requiresOpenaiAuth": true},
+		"initialize": map[string]any{},
+		"account/read": map[string]any{
+			"account":            map[string]any{"type": "chatgpt", "email": "person@example.com", "planType": "pro", "workspaceName": "Acme"},
+			"workspaceRouting":   map[string]any{"chatgptAccountId": "ws-1", "backendOrigin": "https://chatgpt.com", "accountRoutingOverride": "NO_CONSTRAINT"},
+			"requiresOpenaiAuth": true,
+		},
 	})
 	home := t.TempDir()
 	if err := os.Chmod(home, 0o700); err != nil {
@@ -55,6 +59,9 @@ func TestAccountFactoryUsesManagedHomeAndFileCredentialStore(t *testing.T) {
 	}
 	if account.Authentication != domain.AgentAuthenticationAuthorized || account.Method != domain.CodexAuthMethodChatGPT || account.Email == nil || *account.Email != "person@example.com" {
 		t.Fatalf("account = %#v", account)
+	}
+	if account.WorkspaceID != "ws-1" || account.WorkspaceName != "Acme" {
+		t.Fatalf("workspace = %q %q, want ws-1 Acme", account.WorkspaceID, account.WorkspaceName)
 	}
 }
 

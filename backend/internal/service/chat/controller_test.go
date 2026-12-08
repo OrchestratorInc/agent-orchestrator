@@ -3192,6 +3192,10 @@ type harness struct {
 	accountRechecks atomic.Int32
 	renders         *attachmentstore.Store
 	rendersDir      string
+	// skillSharingOff switches the skill sharing setting off; it is on.
+	skillSharingOff atomic.Bool
+	// workspace is the directory the controller was started in.
+	workspace string
 	// reconciled lists the sessions whose output type a save asked to update;
 	// reconcileErr is what that update returns.
 	reconciled   []domain.SessionID
@@ -3318,15 +3322,17 @@ func newHarnessInWorkspace(
 			counter++
 			return fmt.Sprintf("id-%03d", counter)
 		},
-		Now:     h.now,
-		Renders: h.renders,
-		DataDir: h.rendersDir,
+		Now:                 h.now,
+		Renders:             h.renders,
+		DataDir:             h.rendersDir,
+		SkillSharingEnabled: func(context.Context) bool { return !h.skillSharingOff.Load() },
 		ReconcileOutputType: func(_ context.Context, id domain.SessionID) error {
 			h.reconciled = append(h.reconciled, id)
 			return h.reconcileErr
 		},
 	})
 
+	h.workspace = workspace
 	ctrl, err := svc.Start(context.Background(), chatsvc.StartConfig{
 		SessionID:     testSession,
 		ProjectID:     testProject,
@@ -4087,6 +4093,118 @@ func TestControllerDeathSettlesInFlightWork(t *testing.T) {
 	if got := findActivity(t, snapshot, "exec-1").Status; got != domain.ActivityStatusFailed {
 		t.Errorf("running activity after controller death = %q, want failed", got)
 	}
+	foundExited := false
+	for _, signal := range h.activity.snapshot() {
+		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.failed" {
+			foundExited = true
+			if signal.PreserveUpdatedAt {
+				t.Errorf("unexpected mid-turn stop must bump UpdatedAt so the failure shows unread: %+v", signal)
+			}
+		}
+	}
+	if !foundExited {
+		t.Fatalf("expected chat.controller.failed lifecycle signal after mid-turn crash: %+v", h.activity.snapshot())
+	}
+}
+
+func TestControllerStopPreservesUpdatedAtOnlyForNonFailureStops(t *testing.T) {
+	t.Run("unexpected controller stopped event during running turn marks unread", func(t *testing.T) {
+		h := newHarness(t)
+		ctx := context.Background()
+
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+		})
+
+		h.conv.emit(ports.ChatEvent{
+			Kind:            ports.ChatEventControllerState,
+			ControllerState: ports.ChatControllerStopped,
+		})
+		_ = h.conv.Close()
+		h.ctrl.Wait()
+
+		found := false
+		for _, signal := range h.activity.snapshot() {
+			if signal.State == domain.ActivityExited && signal.Event == "chat.controller.failed" {
+				found = true
+				if signal.PreserveUpdatedAt {
+					t.Fatalf("unexpected stopped event during running turn must bump UpdatedAt: %+v", signal)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected chat.controller.failed signal: %+v", h.activity.snapshot())
+		}
+	})
+
+	t.Run("quit during running turn preserves updated_at", func(t *testing.T) {
+		h := newHarness(t)
+		ctx := context.Background()
+
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+		})
+
+		if err := h.svc.TerminateAll(ctx); err != nil {
+			t.Fatalf("TerminateAll: %v", err)
+		}
+		h.ctrl.Wait()
+
+		found := false
+		for _, signal := range h.activity.snapshot() {
+			if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+				found = true
+				if !signal.PreserveUpdatedAt {
+					t.Fatalf("quit stop must preserve UpdatedAt: %+v", signal)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected chat.controller.stopped signal on quit: %+v", h.activity.snapshot())
+		}
+	})
+
+	t.Run("disconnect during running turn preserves updated_at", func(t *testing.T) {
+		h := newHarness(t)
+		ctx := context.Background()
+
+		if _, err := h.svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "go", ClientMessageID: "c1"}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+		})
+
+		h.conv.emit(ports.ChatEvent{
+			Kind:            ports.ChatEventControllerState,
+			ControllerState: ports.ChatControllerStopped,
+			Err:             ports.ErrChatRecoveryInconclusive,
+		})
+		_ = h.conv.Close()
+		h.ctrl.Wait()
+
+		found := false
+		for _, signal := range h.activity.snapshot() {
+			if signal.State == domain.ActivityExited && signal.Event == "chat.controller.disconnected" {
+				found = true
+				if !signal.PreserveUpdatedAt {
+					t.Fatalf("disconnect must preserve UpdatedAt: %+v", signal)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected chat.controller.disconnected signal: %+v", h.activity.snapshot())
+		}
+	})
 }
 
 func TestControllerStreamClosureReportsSessionExited(t *testing.T) {
@@ -4100,11 +4218,34 @@ func TestControllerStreamClosureReportsSessionExited(t *testing.T) {
 	h.ctrl.Wait()
 
 	for _, signal := range h.activity.snapshot() {
-		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.failed" {
+			if !signal.PreserveUpdatedAt {
+				t.Fatalf("idle chat.controller.failed must preserve UpdatedAt: %+v", signal)
+			}
 			return
 		}
 	}
 	t.Fatalf("controller stream ended without an exited lifecycle signal: %+v", h.activity.snapshot())
+}
+
+func TestControllerTerminateReportsADeliberateStop(t *testing.T) {
+	h := newHarness(t)
+
+	if err := h.ctrl.Terminate(context.Background()); err != nil {
+		t.Fatalf("Terminate: %v", err)
+	}
+	h.ctrl.Wait()
+
+	stopped := false
+	for _, signal := range h.activity.snapshot() {
+		if signal.Event == "chat.controller.failed" {
+			t.Fatalf("a terminated controller was reported as failed: %+v", h.activity.snapshot())
+		}
+		stopped = stopped || (signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped")
+	}
+	if !stopped {
+		t.Fatalf("terminated controller reported no stop: %+v", h.activity.snapshot())
+	}
 }
 
 func TestControllerReadyRunsBeforeStreamProjection(t *testing.T) {
@@ -4145,7 +4286,7 @@ func TestControllerReadyRunsBeforeStreamProjection(t *testing.T) {
 		t.Fatal("controller-ready callback was not called")
 	}
 	for _, signal := range activity.snapshot() {
-		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.failed" {
 			return
 		}
 	}
@@ -4425,6 +4566,37 @@ func TestSetTurnSettingsPersistsModelBeforeRouting(t *testing.T) {
 	}
 	if !reflect.DeepEqual(log, []string{string(testSession) + ":5.6-luna", string(testSession) + ":5.6-full", string(testSession) + ":"}) {
 		t.Fatalf("model persistence log = %v, want model override cleared", log)
+	}
+}
+
+func TestSetTurnSettingsPersistsEffortBeforeRouting(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	var persisted []string
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st,
+		Drivers: fakeRegistry{driver: fakeDriver{conv: newFakeConversation()}},
+		Log:     slog.New(slog.DiscardHandler),
+		NewID:   func() string { return "persist-effort-id" },
+		OnEffortChanged: func(id domain.SessionID, effort string) {
+			persisted = append(persisted, string(id)+":"+effort)
+		},
+	})
+	t.Cleanup(func() { _ = svc.Stop(ctx, testSession) })
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessCodex,
+		WorkspacePath: t.TempDir(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, effort := range []string{"high", "high", ""} {
+		if _, err := svc.SetTurnSettings(ctx, testSession, domain.ConversationSettings{ReasoningEffort: effort}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{string(testSession) + ":high", string(testSession) + ":"}
+	if !reflect.DeepEqual(persisted, want) {
+		t.Fatalf("persisted effort changes = %v, want %v", persisted, want)
 	}
 }
 
@@ -4708,7 +4880,8 @@ func TestNestedTurnCompletionDoesNotDrainQueueWhilePrimaryTurnRuns(t *testing.T)
 		ProviderConversationID: "thread-1", TurnState: domain.TurnStateCompleted,
 	})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["queued automation"] == domain.TurnStateRunning
+		return turnStateByText(t, s)["queued automation"] == domain.TurnStateRunning &&
+			len(h.conv.sentTexts()) >= 2
 	})
 	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "queued automation" {
 		t.Fatalf("provider received %v, want automation only after root completion", got)
@@ -5280,6 +5453,37 @@ func TestServiceTerminateAllTerminatesPersistentConversation(t *testing.T) {
 	}
 	if !provider.terminated.Load() {
 		t.Fatal("desktop quit detached the persistent provider instead of terminating it")
+	}
+}
+
+func TestServiceTerminateAllSettlesRunningTurnAsInterrupted(t *testing.T) {
+	provider := &terminatingConversation{fakeConversation: newFakeConversation()}
+	h := newHarnessWithConversation(t, provider)
+	ctx := context.Background()
+	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "still running when app quits"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	provider.emit(ports.ChatEvent{Kind: ports.ChatEventTurnStarted, ProviderTurnID: "provider-turn-1"})
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Turns) == 1 && s.Turns[0].State == domain.TurnStateRunning
+	})
+
+	if err := h.svc.TerminateAll(ctx); err != nil {
+		t.Fatalf("TerminateAll: %v", err)
+	}
+
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatalf("LoadConversationSnapshot: %v", err)
+	}
+	if len(snapshot.Turns) != 1 {
+		t.Fatalf("turns = %d, want 1", len(snapshot.Turns))
+	}
+	if snapshot.Turns[0].State != domain.TurnStateInterrupted {
+		t.Fatalf("turn state = %q, want %q (error=%q)", snapshot.Turns[0].State, domain.TurnStateInterrupted, snapshot.Turns[0].ErrorMessage)
+	}
+	if snapshot.Turns[0].ErrorMessage != "" {
+		t.Fatalf("error message = %q, want empty", snapshot.Turns[0].ErrorMessage)
 	}
 }
 
@@ -5907,14 +6111,26 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 	})
 
 	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning
+		// The drain marks the turn running before it sends it to the provider.
+		return turnStateByText(t, s)["after stop"] == domain.TurnStateRunning &&
+			len(h.conv.sentTexts()) >= 2
 	})
 	states := turnStateByText(t, snapshot)
 	if states["before stop"] != domain.TurnStateInterrupted {
 		t.Errorf("pre-stop message = %q, want interrupted", states["before stop"])
 	}
-	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "after stop" {
-		t.Fatalf("provider received %v, want the post-stop message delivered", got)
+	// The turn reads running once its dispatch starts, a moment before the
+	// provider has the message: wait for the delivery itself.
+	delivered := func() bool {
+		got := h.conv.sentTexts()
+		return len(got) == 2 && got[1] == "after stop"
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !delivered() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !delivered() {
+		t.Fatalf("provider received %v, want the post-stop message delivered", h.conv.sentTexts())
 	}
 }
 
@@ -6986,6 +7202,82 @@ func TestCompactionReplayDoesNotDuplicateTheRow(t *testing.T) {
 	}
 }
 
+// A compaction a driver sees start is one row that runs, then settles in place.
+// While it runs the history is still what it was, so the conversation is not
+// marked compacted until the row settles.
+func TestCompactionRowRunsThenSettlesInPlace(t *testing.T) {
+	conv := newCompactingConversation()
+	h := newHarnessWithConversation(t, conv)
+
+	conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventCompacted, ProviderItemID: "cc-1",
+		ActivityStatus: domain.ActivityStatusRunning,
+		Detail:         []byte(`{"tokensBefore":180000,"contextWindow":200000}`),
+	})
+	running := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
+	if row := running.Activities[0]; row.Status != domain.ActivityStatusRunning || row.Summary != "Compacting the conversation history" {
+		t.Fatalf("running row = %q %q", row.Status, row.Summary)
+	}
+	if running.Conversation.CompactedAt != nil {
+		t.Fatal("conversation marked compacted while its compaction runs")
+	}
+
+	conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventCompacted, ProviderItemID: "cc-1",
+		Summary: "Compacted history, freeing 156.0k tokens of context",
+		Detail:  []byte(`{"tokensBefore":180000,"tokensAfter":24000,"tokensReclaimed":156000,"contextWindow":200000}`),
+	})
+	settled := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusCompleted && s.Conversation.CompactedAt != nil
+	})
+	var detail struct {
+		Event           string `json:"event"`
+		TokensReclaimed int64  `json:"tokensReclaimed"`
+	}
+	if err := json.Unmarshal(settled.Activities[0].Detail, &detail); err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	if detail.Event != "compaction" || detail.TokensReclaimed != 156000 {
+		t.Fatalf("detail = %+v", detail)
+	}
+}
+
+// A failed compaction left the history as it was. Its row keeps the provider's
+// reason apart from its label, and the conversation is not marked compacted.
+func TestFailedCompactionKeepsItsReasonAndTheHistory(t *testing.T) {
+	conv := newCompactingConversation()
+	h := newHarnessWithConversation(t, conv)
+
+	conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventCompacted, ProviderItemID: "cc-1",
+		ActivityStatus: domain.ActivityStatusFailed, Summary: "Conversation too long",
+	})
+	// A marker after it, so the flag is checked after the compaction projected.
+	conv.emit(ports.ChatEvent{
+		Kind: ports.ChatEventActivityCompleted, ProviderItemID: "exec-1",
+		ActivityKind: domain.ActivityKindCommand, ActivityStatus: domain.ActivityStatusCompleted,
+		Summary: "date -u",
+	})
+	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 2 })
+	row := snapshot.Activities[0]
+	if row.Status != domain.ActivityStatusFailed || row.Summary != "Could not compact the conversation history: Conversation too long" {
+		t.Fatalf("failed row = %q %q", row.Status, row.Summary)
+	}
+	var detail struct {
+		Event string `json:"event"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(row.Detail, &detail); err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	if detail.Event != "compaction" || detail.Error != "Conversation too long" {
+		t.Fatalf("detail = %+v", detail)
+	}
+	if snapshot.Conversation.CompactedAt != nil {
+		t.Fatal("a failed compaction marked the conversation compacted")
+	}
+}
+
 func TestCompactReportsWhatIsAboutToBeReclaimed(t *testing.T) {
 	conv := newCompactingConversation()
 	h := newHarnessWithConversation(t, conv)
@@ -7478,5 +7770,38 @@ func TestStartRejectsProviderPermissionBeforeDriverLaunch(t *testing.T) {
 	}
 	if launched {
 		t.Fatal("unsupported permission reached provider launch")
+	}
+}
+
+func TestStartTurnsOpenCodeCompactionOffInThePreparedEnvironment(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
+	conversation, err := st.CreateConversation(ctx, "opencode-compaction-off", domain.ConversationScopeProject, testProject, testSession, now)
+	if err != nil {
+		t.Fatalf("CreateConversation: %v", err)
+	}
+	if err := st.SetConversationSettings(ctx, conversation.ID, domain.ConversationSettings{AutoCompactWindow: domain.AutoCompactOff}, now); err != nil {
+		t.Fatalf("SetConversationSettings: %v", err)
+	}
+	var started ports.ChatStartConfig
+	svc := chatsvc.New(chatsvc.Options{
+		Store: st, Sessions: st,
+		Drivers: fakeRegistry{driver: fakeDriver{conv: newFakeConversation(), startCfg: &started}},
+		Log:     slog.New(slog.DiscardHandler),
+		NewID:   func() string { return "opencode-compaction-off-start" },
+	})
+	t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
+	// A persistent host launches with the environment prepared here, not the one passed to Start.
+	if _, err := svc.Start(ctx, chatsvc.StartConfig{
+		SessionID: testSession, ProjectID: testProject, Harness: domain.HarnessOpenCodeV2, WorkspacePath: t.TempDir(),
+		PrepareControllerEnv: func(context.Context, domain.SessionControllerOwner) (map[string]string, error) {
+			return map[string]string{"OPENCODE_CONFIG_CONTENT": `{"model":"a/b"}`}, nil
+		},
+	}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got, want := started.Env["OPENCODE_CONFIG_CONTENT"], `{"compaction":{"auto":false},"model":"a/b"}`; got != want {
+		t.Fatalf("OpenCode config = %s, want %s", got, want)
 	}
 }

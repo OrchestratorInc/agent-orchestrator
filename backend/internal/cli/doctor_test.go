@@ -267,6 +267,73 @@ func TestDoctorWarnsWhenHarnessMissing(t *testing.T) {
 	}
 }
 
+// The daemon launches agents, so one it reports installed passes even when this
+// shell's PATH has no binary for it, as with the built-in agent. An agent that
+// neither finds still warns.
+func TestDoctorTrustsDaemonForInstalledHarness(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/healthz":
+			_, _ = fmt.Fprintf(w, `{"status":"ok","service":"agent-orchestrator-daemon","pid":%d}`, os.Getpid())
+		case "/readyz":
+			_, _ = fmt.Fprintf(w, `{"status":"ready","service":"agent-orchestrator-daemon","pid":%d}`, os.Getpid())
+		case "/api/v1/agents/readiness/ensure":
+			_, _ = io.WriteString(w, readinessAgentsJSON("unreal-agent", "installed", "unauthorized"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("git version 2.43.0\n"), nil
+	})
+	c.deps.ProcessAlive = func(int) bool { return true }
+	checks := c.runDoctor(context.Background())
+
+	if check := findDoctorCheck(t, checks, "unreal-agent"); check.Level != doctorPass || !strings.Contains(check.Message, "installed according to the running daemon") {
+		t.Fatalf("unreal-agent check = %+v, want PASS from the daemon's inventory", check)
+	}
+	if check := findDoctorCheck(t, checks, "codex"); check.Level != doctorWarn || !strings.Contains(check.Message, "not found in PATH") {
+		t.Fatalf("codex check = %+v, want WARN missing binary", check)
+	}
+}
+
+// When a ready daemon cannot give its agent list, doctor says so instead of
+// presenting this shell's PATH as the whole answer.
+func TestDoctorSaysWhenDaemonAgentListIsUnavailable(t *testing.T) {
+	cfg := setConfigEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/healthz":
+			_, _ = fmt.Fprintf(w, `{"status":"ok","service":"agent-orchestrator-daemon","pid":%d}`, os.Getpid())
+		case "/readyz":
+			_, _ = fmt.Fprintf(w, `{"status":"ready","service":"agent-orchestrator-daemon","pid":%d}`, os.Getpid())
+		default:
+			http.Error(w, `{"error":"internal","code":"AGENTS_FAILED","message":"agent list failed"}`, http.StatusInternalServerError)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	writeRunFileFor(t, cfg, srv)
+
+	c := doctorContext(t, map[string]string{"git": "/bin/git"}, func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("git version 2.43.0\n"), nil
+	})
+	c.deps.ProcessAlive = func(int) bool { return true }
+	checks := c.runDoctor(context.Background())
+
+	if check := findDoctorCheck(t, checks, "agent-inventory"); check.Level != doctorWarn || !strings.Contains(check.Message, "this shell's PATH only") {
+		t.Fatalf("agent-inventory check = %+v, want WARN naming the fallback", check)
+	}
+	if check := findDoctorCheck(t, checks, "unreal-agent"); check.Level != doctorWarn {
+		t.Fatalf("unreal-agent check = %+v, want the PATH fallback", check)
+	}
+}
+
 func TestDoctorWarnsWhenHarnessVersionFails(t *testing.T) {
 	setConfigEnv(t)
 	c := doctorContext(t, map[string]string{"git": "/bin/git", "codex": "/bin/codex"}, func(_ context.Context, name string, _ ...string) ([]byte, error) {
@@ -501,7 +568,7 @@ func TestDoctorTextOutputIsGrouped(t *testing.T) {
 			return []byte("git version 2.43.0\n"), nil
 		},
 		ProcessAlive: func(int) bool { return false },
-	}, "doctor")
+	}, "doctor", "--verbose")
 	if err != nil {
 		t.Fatalf("doctor failed: %v\nstderr=%s\nstdout=%s", err, errOut, out)
 	}
@@ -525,6 +592,117 @@ func TestDoctorTextOutputIsGrouped(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("doctor output missing %q:\n%s", want, out)
 		}
+	}
+}
+
+// TestDoctorTextCollapsesNotInstalledAgents covers the default text output:
+// agents that are not installed fold into one summary line instead of one WARN
+// each, while installed agents keep their own line and --json keeps them all.
+func TestDoctorTextCollapsesNotInstalledAgents(t *testing.T) {
+	setConfigEnv(t)
+	clearDoctorGitHubEnv(t)
+	clearDoctorGitLabEnv(t)
+	// Any registered agent with a version probe stands in for "the one
+	// installed agent"; the test does not depend on which.
+	var agentID, agentBin string
+	for _, ha := range registry.Harnessed() {
+		id := string(ha.Harness)
+		if spec, ok := harnessProbeSpecs[id]; ok && spec.VersionArg != "" && spec.VersionCheck == nil && spec.ExpectedVersionPrefix == "" {
+			agentID, agentBin = id, spec.BinaryName
+			break
+		}
+	}
+	if agentID == "" {
+		t.Fatal("no registered agent with a plain version probe")
+	}
+	agentPath := "/bin/" + agentBin
+	deps := func(withAgent bool, versionErr error) Deps {
+		return Deps{
+			LookPath: func(name string) (string, error) {
+				switch {
+				case name == "git":
+					return "/bin/git", nil
+				case name == "tmux":
+					return "/bin/tmux", nil
+				case name == agentBin && withAgent:
+					return agentPath, nil
+				}
+				return "", errors.New("missing")
+			},
+			CommandOutput: func(_ context.Context, name string, _ ...string) ([]byte, error) {
+				switch name {
+				case "/bin/tmux":
+					return []byte("tmux 3.3a\n"), nil
+				case agentPath:
+					if versionErr != nil {
+						return nil, versionErr
+					}
+					return []byte(agentBin + " 1.2.3\n"), nil
+				}
+				return []byte("git version 2.43.0\n"), nil
+			},
+			ProcessAlive: func(int) bool { return false },
+		}
+	}
+
+	out, errOut, err := executeCLI(t, deps(true, nil), "doctor")
+	if err != nil {
+		t.Fatalf("doctor failed: %v\nstderr=%s\nstdout=%s", err, errOut, out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "WARN ") && strings.HasSuffix(line, " not found in PATH") {
+			t.Fatalf("a per-agent 'not found in PATH' line survived the collapse: %q\n%s", line, out)
+		}
+	}
+	if want := fmt.Sprintf("PASS %s: %s resolves to %s", agentID, agentBin, agentPath); !strings.Contains(out, want) {
+		t.Fatalf("installed agent missing from default output (want %q):\n%s", want, out)
+	}
+	missing := len(registry.Harnessed()) - 1
+	wantSummary := fmt.Sprintf("INFO not-installed: %d agent CLIs not found in PATH (", missing)
+	if !strings.Contains(out, wantSummary) || !strings.Contains(out, "ao doctor --verbose") {
+		t.Fatalf("doctor output missing collapsed summary %q:\n%s", wantSummary, out)
+	}
+	if !strings.Contains(out, "GitHub:\nWARN github-token:") {
+		t.Fatalf("sections after the agent summary are missing:\n%s", out)
+	}
+
+	// A found agent whose version probe fails is still installed: the summary
+	// must not claim no agent CLI was found.
+	out, _, err = executeCLI(t, deps(true, errors.New("exit status 1")), "doctor")
+	if err != nil {
+		t.Fatalf("doctor failed: %v", err)
+	}
+	if want := fmt.Sprintf("WARN %s: %s resolves to %s, but", agentID, agentBin, agentPath); strings.Contains(out, "no agent CLI found") || !strings.Contains(out, "INFO not-installed:") || !strings.Contains(out, want) {
+		t.Fatalf("a found agent with a failing version probe was reported as absent:\n%s", out)
+	}
+
+	out, _, err = executeCLI(t, deps(false, nil), "doctor")
+	if err != nil {
+		t.Fatalf("doctor failed: %v", err)
+	}
+	if !strings.Contains(out, "WARN not-installed: no agent CLI found in PATH") {
+		t.Fatalf("with no agent installed the summary should warn:\n%s", out)
+	}
+	// The daemon is down here, so its list (which also finds a built-in
+	// agent) was not read: the warning must say the count may be short.
+	if !strings.Contains(out, "the daemon's agent list could not be read") {
+		t.Fatalf("offline no-agent warning should say the daemon list was not read:\n%s", out)
+	}
+	// With the daemon's list read, nothing is missing from the count.
+	read := collapseNotInstalledAgents([]doctorCheck{
+		{Section: doctorSectionAgents, Name: "a", notInstalled: true},
+		{Section: doctorSectionAgents, Name: "b", notInstalled: true},
+	})
+	if len(read) != 1 || !strings.Contains(read[0].Message, "no agent CLI found") || strings.Contains(read[0].Message, "could not be read") {
+		t.Fatalf("collapsed checks with the daemon list read = %+v", read)
+	}
+
+	out, _, err = executeCLI(t, deps(true, nil), "doctor", "--json")
+	if err != nil {
+		t.Fatalf("doctor --json failed: %v", err)
+	}
+	if strings.Count(out, `"section": "Agent harnesses"`) < len(registry.Harnessed()) || strings.Contains(out, "not-installed") {
+		t.Fatalf("--json should keep every agent check and no summary:\n%s", out)
 	}
 }
 

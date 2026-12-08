@@ -1,9 +1,9 @@
-import type { ArtifactRef, ConversationActivity, RenderRef } from "../types/conversation";
+import type { ArtifactRef, ConversationActivity, MediaRef, RenderRef } from "../types/conversation";
 
 export const RENDER_MIN_HEIGHT = 80;
 export const RENDER_MAX_HEIGHT = 2000;
 const RENDER_PATH = /^\/api\/v1\/sessions\/[^/]+\/renders\/[^/]+$/;
-const ARTIFACT_URL = /^(\/api\/v1\/sessions\/[^/]+\/artifact-files\/).+/;
+const MEDIA_PATH = /^\/api\/v1\/sessions\/[^/]+\/media\/[^/]+$/;
 const MAX_MEASURED_WIDTHS = 16;
 
 export function clampRenderHeight(height: number): number {
@@ -30,25 +30,61 @@ export function readRenderRef(detail: ConversationActivity["detail"]): RenderRef
 	return ref;
 }
 
-/** The HTML artifact an `artifact` activity points at, or undefined for anything malformed. */
-export function readArtifactRef(detail: ConversationActivity["detail"]): ArtifactRef | undefined {
-	const artifact = detail?.event === "artifact" ? detail.artifact : undefined;
+/** The photo or video a `media` activity points at, or undefined for anything malformed. */
+export function readMediaRef(detail: ConversationActivity["detail"]): MediaRef | undefined {
+	const media = detail?.event === "media" ? detail.media : undefined;
 	if (
-		!artifact ||
-		typeof artifact.path !== "string" ||
-		!isRelativePath(artifact.path) ||
-		typeof artifact.name !== "string" ||
-		typeof artifact.url !== "string" ||
-		!staysUnder(artifact.url, ARTIFACT_URL.exec(artifact.url)?.[1])
+		!media ||
+		typeof media.id !== "string" ||
+		media.id === "" ||
+		(media.kind !== "image" && media.kind !== "video") ||
+		typeof media.mimeType !== "string" ||
+		typeof media.title !== "string" ||
+		typeof media.bytes !== "number" ||
+		!Number.isFinite(media.bytes) ||
+		media.bytes < 0 ||
+		typeof media.path !== "string" ||
+		!MEDIA_PATH.test(media.path)
 	) {
 		return undefined;
 	}
-	return { path: artifact.path, name: artifact.name, url: artifact.url };
+	const ref: MediaRef = {
+		id: media.id,
+		kind: media.kind,
+		mimeType: media.mimeType,
+		title: media.title,
+		bytes: media.bytes,
+		path: media.path,
+	};
+	if (typeof media.caption === "string" && media.caption.trim() !== "") ref.caption = media.caption;
+	if (typeof media.filename === "string" && media.filename.trim() !== "") ref.filename = media.filename;
+	return ref;
 }
 
-/** Whether url, once the browser resolves its dot segments (escaped ones too), is still under prefix. */
-function staysUnder(url: string, prefix: string | undefined): boolean {
-	return prefix !== undefined && new URL(url, "http://127.0.0.1").pathname.startsWith(prefix);
+/** Download file name for a posted photo or video, preserving its canonical extension. */
+export function mediaFileName(media: Pick<MediaRef, "id" | "title" | "filename">): string {
+	const dot = media.id.lastIndexOf(".");
+	const ext = dot > 0 ? media.id.slice(dot) : "";
+	const raw = media.title.trim() || media.filename?.trim() || "Media";
+	const withoutExt = ext && raw.toLowerCase().endsWith(ext.toLowerCase()) ? raw.slice(0, -ext.length) : raw;
+	const words = withoutExt.split(/[\s\p{Cc}\\/:*?"<>|]+/u).filter(Boolean);
+	const name = Array.from(words.join(" ")).slice(0, MAX_FILE_NAME_CHARS).join("").trimEnd();
+	return `${name || "Media"}${ext}`;
+}
+
+/** What the thread shows of a reported artifact: it names the file, and opens it by its path. */
+export type ReportedArtifact = Pick<ArtifactRef, "path" | "name">;
+
+/**
+ * The HTML artifact an `artifact` activity points at, or undefined for anything
+ * malformed. The thread never loads the page, so the event's `url` is not read.
+ */
+export function readArtifactRef(detail: ConversationActivity["detail"]): ReportedArtifact | undefined {
+	const artifact = detail?.event === "artifact" ? detail.artifact : undefined;
+	if (!artifact || typeof artifact.path !== "string" || !isRelativePath(artifact.path) || typeof artifact.name !== "string") {
+		return undefined;
+	}
+	return { path: artifact.path, name: artifact.name };
 }
 
 /** Non-empty, not rooted or drive-lettered, and no `..` segment. */
@@ -167,20 +203,17 @@ export function renderThemesEqual(left: RenderTheme, right: RenderTheme): boolea
 /** Where the page shows: inline in the thread, or expanded in the dialog. */
 export type RenderDisplayMode = "inline" | "fullscreen";
 
-/**
- * The fragment a render reads its theme and wrapping choice from before first
- * paint. scrollable lets a page scroll inside a capped frame with a scrollbar.
- */
-export function renderThemeFragment(theme: RenderTheme, displayMode: RenderDisplayMode, scrollable = false, wrapContent = false): string {
-	return `#ao-theme=${encodeURIComponent(JSON.stringify({ ...theme, displayMode, ...(scrollable ? { scrollable } : {}), wrapContent, openImages: true }))}`;
+/** The fragment a render reads its theme and wrapping choice from before first paint. */
+export function renderThemeFragment(theme: RenderTheme, displayMode: RenderDisplayMode, wrapContent = false): string {
+	return `#ao-theme=${encodeURIComponent(JSON.stringify({ ...theme, displayMode, wrapContent, openImages: true }))}`;
 }
 
 /** Live theme and wrapping updates; displayMode is the MCP Apps host-context field. */
-export function renderThemeMessage(theme: RenderTheme, displayMode: RenderDisplayMode, scrollable = false, wrapContent = false) {
+export function renderThemeMessage(theme: RenderTheme, displayMode: RenderDisplayMode, wrapContent = false) {
 	return {
 		jsonrpc: "2.0",
 		method: "ui/notifications/host-context-changed",
-		params: { theme: theme.appearance, styles: { variables: theme.variables }, displayMode, ...(scrollable ? { scrollable } : {}), wrapContent, openImages: true },
+		params: { theme: theme.appearance, styles: { variables: theme.variables }, displayMode, wrapContent, openImages: true },
 	} as const;
 }
 
@@ -196,9 +229,30 @@ export function readRenderContentHeight(data: unknown): number | undefined {
 	return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : undefined;
 }
 
+/** The longest link a framed page may ask to open. */
+const MAX_LINK_LENGTH = 8192;
+
+/**
+ * A link a framed page asked to open, or undefined to drop it. The page can
+ * send this with any URL, so it is trusted for nothing: only an absolute http
+ * or https URL with a host and no user name or password opens, never
+ * javascript:, data:, file: or another program's scheme. Returns the URL as
+ * the parser reads it.
+ */
 export function readRenderLinkRequest(data: unknown): string | undefined {
-	const url = rpc(data, "ui/open-link")?.url;
-	return typeof url === "string" && /^https?:\/\//i.test(url) ? url : undefined;
+	const raw = rpc(data, "ui/open-link")?.url;
+	if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_LINK_LENGTH) return undefined;
+	let url: URL;
+	try {
+		url = new URL(raw);
+	} catch {
+		return undefined;
+	}
+	if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+	if (url.username || url.password || !url.hostname) return undefined;
+	// Parsing can lengthen it (percent-encoding, punycode): bound what opens.
+	if (url.href.length > MAX_LINK_LENGTH) return undefined;
+	return url.href;
 }
 
 export function readRenderImageRequest(data: unknown): { src: string; alt: string } | undefined {
@@ -206,4 +260,31 @@ export function readRenderImageRequest(data: unknown): { src: string; alt: strin
 	const src = params?.src;
 	if (typeof src !== "string" || !/^data:image\//i.test(src)) return undefined;
 	return { src, alt: typeof params?.alt === "string" ? params.alt : "" };
+}
+
+export interface RenderRect {
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+}
+
+export type RenderSelection = { text: "" } | { text?: string; first: RenderRect; extent: RenderRect };
+
+function readRenderRect(value: unknown): RenderRect | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	const { left, top, width, height } = value as Record<string, unknown>;
+	return [left, top, width, height].every((each) => typeof each === "number" && Number.isFinite(each))
+		? { left, top, width, height } as RenderRect
+		: undefined;
+}
+
+export function readRenderSelection(data: unknown): RenderSelection | undefined {
+	const params = rpc(data, "ao/selection");
+	const text = params?.text;
+	if (!params || (text !== undefined && typeof text !== "string")) return undefined;
+	if (text === "") return { text };
+	const first = readRenderRect(params.first);
+	const extent = readRenderRect(params.extent);
+	return first && extent ? { ...(text === undefined ? {} : { text }), first, extent } : undefined;
 }

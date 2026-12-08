@@ -3,8 +3,9 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -75,6 +76,9 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 				return ports.ChatUserMessage{}, batchInputError{queued.TurnID, err}
 			}
 		}
+		authored := msg
+		authored.AuthoredByUser = queued.AuthoredByUser
+		msg.Text = c.withSharedSkillInstructions(ctx, authored).Text
 		msg = excerptDeliveryMessage(msg)
 		items = append(items, batchInputItem{
 			Kind: "message", Text: msg.Text, Origin: msg.Origin,
@@ -88,7 +92,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 		}
 	}
 	if steer != nil {
-		rendered := excerptDeliveryMessage(*steer)
+		rendered := excerptDeliveryMessage(c.withSharedSkillInstructions(ctx, *steer))
 		combined.ClientMessageID = rendered.ClientMessageID
 		combined.Origin = rendered.Origin
 		combined.Settings = rendered.Settings
@@ -102,7 +106,7 @@ func (c *Controller) queuedBatchInput(ctx context.Context, batch []domain.Queued
 	}
 	encoded, err := json.Marshal(items)
 	if err != nil {
-		return ports.ChatUserMessage{}, fmt.Errorf("encode pending messages: %w", err)
+		return ports.ChatUserMessage{}, errors.Errorf("encode pending messages: %w", err)
 	}
 	combined.Text = "Orchestrator pending messages in enqueue order. Each JSON item is one complete message; kind steer identifies active-turn guidance. Content blocks follow the same item order, using contentStart and contentCount indices.\n" + string(encoded)
 	return combined, nil

@@ -62,15 +62,14 @@ func (p *Provider) RepoPRListGuard(ctx context.Context, repo ports.SCMRepo, etag
 	return ports.SCMGuardResult{ETag: firstNonEmptyHeader(resp.ETag, etag), NotModified: resp.NotModified}, nil
 }
 
-// ListPRsByRepo lists the repository's open pull requests. It paginates the
-// REST pulls endpoint using state=open and sort=updated.
-//
-// updatedAfter is ignored. GitHub's pulls endpoint has no since filter and
-// returns every open PR regardless, and the observer relies on that full
-// listing to notice tracked PRs that closed. Sending since anyway only gave
-// every poll a new query string, so each page landed in the client's response
-// cache under a new key and the cache filled with stale copies of the listing.
-func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, _ time.Time) ([]ports.SCMPRObservation, error) {
+// ListPRsByRepo lists open pull requests in the repository, optionally only
+// those updated at or after updatedAfter (zero = full listing). The REST pulls
+// endpoint has no server-side update filter, so it pages newest-updated first
+// and stops at the first PR updated before updatedAfter. A PR whose updated_at
+// is missing or unparseable is kept, since it cannot be placed before the cursor.
+// The cutoff is never sent as a query parameter: a query string that changed
+// every poll gave each page a new key in the client's response cache.
+func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, updatedAfter time.Time) ([]ports.SCMPRObservation, error) {
 	const perPage = 100
 	out := []ports.SCMPRObservation{}
 	for page := 1; ; page++ {
@@ -89,7 +88,11 @@ func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, _ time
 			return nil, fmt.Errorf("github scm: decode open PR list: %w", err)
 		}
 		for _, pull := range pulls {
-			out = append(out, restListPullToSCM(pull))
+			pr := restListPullToSCM(pull)
+			if !pr.UpdatedAtProvider.IsZero() && pr.UpdatedAtProvider.Before(updatedAfter) {
+				return out, nil
+			}
+			out = append(out, pr)
 		}
 		if len(pulls) < perPage {
 			return out, nil
@@ -105,23 +108,92 @@ func (p *Provider) ListPRsByRepo(ctx context.Context, repo ports.SCMRepo, _ time
 // open PRs would need more than 100 base branches. The GitLab provider pages
 // because its client already has a pagination helper; this one has none.
 func (p *Provider) ListOpenPRsByBranch(ctx context.Context, repo ports.SCMRepo, branch string) ([]ports.SCMPRObservation, error) {
-	q := url.Values{}
-	q.Set("state", "open")
-	q.Set("head", repo.Owner+":"+branch)
-	q.Set("per_page", "100")
-	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "pulls"), q, nil)
+	pulls, err := p.openPullsByHead(ctx, repo, branch, 100)
 	if err != nil {
 		return nil, err
-	}
-	var pulls []restListPull
-	if err := json.Unmarshal(resp.Body, &pulls); err != nil {
-		return nil, fmt.Errorf("github scm: decode branch PR list: %w", err)
 	}
 	out := make([]ports.SCMPRObservation, 0, len(pulls))
 	for _, pull := range pulls {
 		out = append(out, restListPullToSCM(pull))
 	}
 	return out, nil
+}
+
+// openPullsByHead lists repo's open pull requests whose head is branch in repo
+// itself. GitHub's head filter matches the head repository's current owner. A
+// transferred repository still answers under its old name through a redirect,
+// but a filter built from the old owner then matches nothing, so an empty
+// answer is asked again once under the owner GitHub reports for repo now.
+func (p *Provider) openPullsByHead(ctx context.Context, repo ports.SCMRepo, branch string, perPage int) ([]restListPull, error) {
+	list := func(owner string) ([]restListPull, error) {
+		q := url.Values{}
+		q.Set("state", "open")
+		q.Set("head", owner+":"+branch)
+		q.Set("per_page", strconv.Itoa(perPage))
+		resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name, "pulls"), q, nil)
+		if err != nil {
+			return nil, err
+		}
+		var pulls []restListPull
+		if err := json.Unmarshal(resp.Body, &pulls); err != nil {
+			return nil, fmt.Errorf("github scm: decode branch PR list: %w", err)
+		}
+		return pulls, nil
+	}
+	pulls, err := list(repo.Owner)
+	if err != nil || len(pulls) > 0 {
+		return pulls, err
+	}
+	owner, ok := p.currentOwner(ctx, repo)
+	if !ok || strings.EqualFold(owner, repo.Owner) {
+		return pulls, nil
+	}
+	return list(owner)
+}
+
+// currentOwnerTTL bounds how long a repository's owner is remembered. Branch
+// lookups that find nothing, the common case for a stack parent lookup, would
+// otherwise read the repository on every call.
+const currentOwnerTTL = 10 * time.Minute
+
+// currentOwner reads the login GitHub reports as repo's owner today, following
+// the redirect a renamed or transferred repository answers with. A failed read
+// leaves the caller's first answer standing and is not remembered.
+func (p *Provider) currentOwner(ctx context.Context, repo ports.SCMRepo) (string, bool) {
+	key := strings.ToLower(repo.Owner + "/" + repo.Name)
+	now := time.Now()
+	if p.now != nil {
+		now = p.now()
+	}
+	p.ownersMu.Lock()
+	cached, ok := p.owners[key]
+	p.ownersMu.Unlock()
+	if ok && now.Before(cached.expires) {
+		return cached.login, true
+	}
+	resp, err := p.client.doREST(ctx, http.MethodGet, repoPath(repo.Owner, repo.Name), nil, nil)
+	if err != nil {
+		return "", false
+	}
+	var meta struct {
+		Owner struct {
+			Login string `json:"login"`
+		} `json:"owner"`
+	}
+	if json.Unmarshal(resp.Body, &meta) != nil {
+		return "", false
+	}
+	login := strings.TrimSpace(meta.Owner.Login)
+	if login == "" {
+		return "", false
+	}
+	p.ownersMu.Lock()
+	if p.owners == nil {
+		p.owners = map[string]cachedOwner{}
+	}
+	p.owners[key] = cachedOwner{login: login, expires: now.Add(currentOwnerTTL)}
+	p.ownersMu.Unlock()
+	return login, true
 }
 
 // githubCheckRunsPageSize fetches the complete check-run set for a commit in a
@@ -491,7 +563,7 @@ func scmPRFields() string {
 	return strings.ReplaceAll(`
 number id url state isDraft merged closed title additions deletions changedFiles
 mergeable mergeStateStatus reviewDecision headRefName headRefOid baseRefName baseRefOid
-isCrossRepository headRepository{ defaultBranchRef{ name } }
+isCrossRepository headRepository{ defaultBranchRef{ name } } isMergeQueueEnabled mergeQueueEntry{ state position estimatedTimeToMerge enqueuedAt }
 createdAt updatedAt mergedAt closedAt
 author{ login avatarUrl }
 mergeCommit{ oid }
@@ -612,8 +684,8 @@ func pageInfoEndCursor(connection map[string]any) string {
 
 func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMObservation {
 	checks := scmChecksFromGraphQL(pr)
-	failed := failedSCMChecks(checks)
 	ci := string(scmCISummary(pr))
+	failed := failedSCMChecks(checks, ci == string(domain.CIFailing))
 	prURL := firstNonEmpty(str(pr["url"]), ref.URL)
 	review := string(reviewDecisionFromGraphQL(pr))
 	providerMergeable := str(pr["mergeable"])
@@ -661,6 +733,8 @@ func scmObservationFromGraphQL(ref ports.SCMPRRef, pr map[string]any) ports.SCMO
 			ProviderMergeable:        providerMergeable,
 			ProviderMergeStateStatus: providerMergeState,
 			HTMLURL:                  str(pr["url"]),
+			MergeQueueRequired:       boolv(pr["isMergeQueueEnabled"]),
+			MergeQueue:               mergeQueueEntryFromGraphQL(pr["mergeQueueEntry"]),
 			CreatedAtProvider:        parseGitHubTime(str(pr["createdAt"])),
 			UpdatedAtProvider:        parseGitHubTime(str(pr["updatedAt"])),
 			MergedAtProvider:         parseGitHubTime(str(pr["mergedAt"])),
@@ -687,28 +761,14 @@ func ciSummaryFromRollupState(pr map[string]any) domain.CIState {
 	return mapRollupState(str(roll["state"]))
 }
 
-// scmCISummary is GitHub's rollup state, except a FAILURE that only superseded
-// or cancelled check runs cause: rollup state counts every run on the commit
-// and treats cancelled as failed, so with the full context list in hand the
-// verdict comes from the newest run per check.
+// scmCISummary uses the same filtered checks as the detail projection when the
+// context list is complete. A paginated list uses GitHub's aggregate rollup
+// because unseen checks may change the verdict.
 func scmCISummary(pr map[string]any) domain.CIState {
-	ci := ciSummaryFromRollupState(pr)
-	if ci != domain.CIFailing || scmContextsPaginated(pr) {
-		return ci
+	if scmContextsPaginated(pr) {
+		return ciSummaryFromRollupState(pr)
 	}
-	if latest := ciSummaryFromGraphQL(pr); latest != domain.CIUnknown || hasCancelledCheck(pr) {
-		return latest
-	}
-	return ci
-}
-
-func hasCancelledCheck(pr map[string]any) bool {
-	for _, n := range latestCheckRuns(nodes(statusContexts(pr)["nodes"])) {
-		if checkStatusFromGraphQL(n) == domain.PRCheckCancelled {
-			return true
-		}
-	}
-	return false
+	return ciSummaryFromGraphQL(pr)
 }
 
 func scmContextsPaginated(pr map[string]any) bool {
@@ -748,10 +808,10 @@ func scmChecksFromGraphQL(pr map[string]any) []ports.SCMCheckObservation {
 	return out
 }
 
-func failedSCMChecks(checks []ports.SCMCheckObservation) []ports.SCMCheckObservation {
+func failedSCMChecks(checks []ports.SCMCheckObservation, ciFailing bool) []ports.SCMCheckObservation {
 	out := make([]ports.SCMCheckObservation, 0, len(checks))
 	for _, ch := range checks {
-		if isFailingCheckStatus(domain.PRCheckStatus(ch.Status)) {
+		if isFailingCheckStatus(domain.PRCheckStatus(ch.Status)) || (ciFailing && ch.Status == string(domain.PRCheckCancelled)) {
 			out = append(out, ch)
 		}
 	}
@@ -866,7 +926,7 @@ func buildReviewThreadsQuery(ref ports.SCMPRRef, beforeCursor string, includeRev
 	}
 	return fmt.Sprintf(`query{
 repo: repository(owner:%s,name:%s){ pullRequest(number:%d){ reviewDecision%s reviewThreads(last:%d, before:%s){ nodes{
-  id isResolved path line
+  id isResolved path line diffSide
   comments(first:%d){ nodes{ id body url createdAt pullRequestReview{ databaseId } author{ login __typename } } }
 } pageInfo{ hasPreviousPage startCursor } } } }
 }`, graphQLString(ref.Repo.Owner), graphQLString(ref.Repo.Name), ref.Number, reviewSelection, githubReviewThreadPageSize, before, githubReviewCommentLimitPerThread)
@@ -906,6 +966,9 @@ func scmThreadFromGraphQL(th map[string]any) ports.SCMReviewThreadObservation {
 		Path:     str(th["path"]),
 		Line:     int(num(th["line"])),
 		Resolved: boolv(th["isResolved"]),
+	}
+	if str(th["diffSide"]) == "LEFT" {
+		out.Side = "LEFT"
 	}
 	comments, _ := th["comments"].(map[string]any)
 	commentNodes := nodes(comments["nodes"])

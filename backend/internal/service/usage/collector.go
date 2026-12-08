@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -19,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 	"github.com/klauspost/compress/zstd"
@@ -98,7 +98,7 @@ func DefaultSourceRoots(ctx context.Context, dataDir string) (SourceRoots, error
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return SourceRoots{}, fmt.Errorf("resolve home directory: %w", err)
+		return SourceRoots{}, errors.Errorf("resolve home directory: %w", err)
 	}
 	codexHome := strings.TrimSpace(os.Getenv("CODEX_HOME"))
 	if codexHome == "" {
@@ -331,7 +331,7 @@ func (c *Collector) qwenUsageRoot(ctx context.Context, sessionID domain.SessionI
 		return "", err
 	}
 	if !ok {
-		return "", fmt.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
+		return "", errors.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
 	}
 	return c.qwenUsageRootForSession(ctx, session)
 }
@@ -490,7 +490,7 @@ func (c *Collector) reactivateSessionLocked(
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
+		return errors.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
 	}
 	if session.IsTerminated || session.Metadata.RuntimeLaunchID != expectedRuntimeLaunchID ||
 		!SupportedHarness(session.Harness) {
@@ -516,7 +516,9 @@ func (c *Collector) reactivateSessionLocked(
 			return err
 		}
 	} else if nativeID != "" && nativeUsageIDPattern.MatchString(nativeID) {
-		if err := c.backfillSession(ctx, session, nativeID); err != nil {
+		// A new session's transcript does not exist yet. Hooks and discovery find
+		// it later; searching every project directory here holds up its start.
+		if err := c.backfillSession(ctx, session, nativeID, true); err != nil {
 			return err
 		}
 	} else if family, ok := piFamilyForHarness(session.Harness); ok {
@@ -565,7 +567,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 	}
 	if signal.NativeSessionID != "" && mainPath == "" &&
 		(session.Harness != domain.HarnessClaudeCode || finalizing && !existsForDiscovery) {
-		mainPath, err = c.discoverPath(ctx, session.Harness, signal.NativeSessionID, session.ID, session.Metadata.WorkspacePath)
+		mainPath, err = c.discoverPath(ctx, session.Harness, signal.NativeSessionID, session.ID, session.Metadata.WorkspacePath, false)
 		if err != nil {
 			return err
 		}
@@ -663,7 +665,7 @@ func (c *Collector) RecordHook(ctx context.Context, sessionID domain.SessionID, 
 	if mainArtifact != nil {
 		kind, ok := sourceKindForHarness(session.Harness)
 		if !ok {
-			return fmt.Errorf("usage: unsupported harness %q", session.Harness)
+			return errors.Errorf("usage: unsupported harness %q", session.Harness)
 		}
 		changed, err := c.registerHookSource(
 			ctx,
@@ -812,7 +814,7 @@ func claudeProjectDirName(path string) string {
 }
 
 func finalizingEvent(event string) bool {
-	return event == "session-end" || event == "process-exited"
+	return event == "session-end" || event == "process-exited" || event == "process-failed"
 }
 
 func (c *Collector) hookSession(
@@ -826,7 +828,7 @@ func (c *Collector) hookSession(
 		return domain.SessionRecord{}, false, err
 	}
 	if !ok {
-		return domain.SessionRecord{}, false, fmt.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
+		return domain.SessionRecord{}, false, errors.Errorf("%w: %s", ErrUsageSessionNotFound, sessionID)
 	}
 	if !SupportedHarness(session.Harness) {
 		return session, false, nil
@@ -838,7 +840,7 @@ func (c *Collector) hookSession(
 		return session, false, nil
 	}
 	if signal.Harness != "" && signal.Harness != session.Harness {
-		return domain.SessionRecord{}, false, fmt.Errorf(
+		return domain.SessionRecord{}, false, errors.Errorf(
 			"usage hook harness %s does not match session harness %s",
 			signal.Harness,
 			session.Harness,
@@ -901,7 +903,7 @@ func (c *Collector) BackfillActive(ctx context.Context) error {
 		if nativeID == "" || !nativeUsageIDPattern.MatchString(nativeID) {
 			continue
 		}
-		if err := c.backfillSession(ctx, session, nativeID); err != nil {
+		if err := c.backfillSession(ctx, session, nativeID, false); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -966,13 +968,13 @@ func (c *Collector) backfillPiFamilyPaths(
 	return errors.Join(errs...)
 }
 
-func (c *Collector) backfillSession(ctx context.Context, session domain.SessionRecord, nativeID string) error {
+func (c *Collector) backfillSession(ctx context.Context, session domain.SessionRecord, nativeID string, direct bool) error {
 	now := c.now().UTC()
 	existing, exists, err := c.store.GetUsageBinding(ctx, session.ID, session.Harness, nativeID)
 	if err != nil {
 		return err
 	}
-	path, err := c.discoverPath(ctx, session.Harness, nativeID, session.ID, session.Metadata.WorkspacePath)
+	path, err := c.discoverPath(ctx, session.Harness, nativeID, session.ID, session.Metadata.WorkspacePath, direct)
 	if err != nil {
 		return err
 	}
@@ -1031,7 +1033,7 @@ func (c *Collector) backfillSession(ctx context.Context, session domain.SessionR
 
 	kind, ok := sourceKindForHarness(session.Harness)
 	if !ok {
-		return fmt.Errorf("usage: unsupported harness %q", session.Harness)
+		return errors.Errorf("usage: unsupported harness %q", session.Harness)
 	}
 	if _, err := c.registerSource(ctx, binding, kind, nativeID, "", path, now, false); err != nil {
 		return err
@@ -1417,7 +1419,7 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 		targetState = domain.UsageBindingFinalizing
 	}
 
-	path, err := c.discoverPath(ctx, binding.Harness, binding.NativeRootID, binding.SessionID, session.Metadata.WorkspacePath)
+	path, err := c.discoverPath(ctx, binding.Harness, binding.NativeRootID, binding.SessionID, session.Metadata.WorkspacePath, false)
 	if err != nil {
 		return err
 	}
@@ -1462,7 +1464,7 @@ func (c *Collector) reconcileBinding(ctx context.Context, binding domain.UsageBi
 
 	kind, ok := sourceKindForHarness(binding.Harness)
 	if !ok {
-		return fmt.Errorf("usage: unsupported harness %q", binding.Harness)
+		return errors.Errorf("usage: unsupported harness %q", binding.Harness)
 	}
 	if _, err := c.registerSource(ctx, binding, kind, binding.NativeRootID, "", path, now, false); err != nil {
 		return err
@@ -1979,7 +1981,7 @@ func initialCodexParserState(nativeSessionID, directParentID string) (string, er
 	state.Codex.DiscoveredChildIDs = []string{}
 	encoded, err := json.Marshal(state)
 	if err != nil {
-		return "", fmt.Errorf("encode Codex parser state: %w", err)
+		return "", errors.Errorf("encode Codex parser state: %w", err)
 	}
 	return string(encoded), nil
 }
@@ -2835,7 +2837,9 @@ func pathWithinRoot(ctx context.Context, path, root string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarness, nativeID string, sessionID domain.SessionID, workspace string) (string, error) {
+// discoverPath finds a native transcript. direct limits Claude to the
+// workspace's own project directory.
+func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarness, nativeID string, sessionID domain.SessionID, workspace string, direct bool) (string, error) {
 	if !nativeUsageIDPattern.MatchString(nativeID) {
 		return "", nil
 	}
@@ -2849,6 +2853,9 @@ func (c *Collector) discoverPath(ctx context.Context, harness domain.AgentHarnes
 			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
 				return path, nil
 			}
+		}
+		if direct {
+			return "", nil
 		}
 		patterns = []string{filepath.Join(c.roots.ClaudeProjects, "*", nativeID+".jsonl")}
 	case domain.HarnessCodex:

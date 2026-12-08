@@ -10,12 +10,13 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
 func TestReportStorePersistsOutputsAndDeadlinesAcrossRestart(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	s, err := sqlite.Open(dir)
+	s, err := sqlitetest.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +42,7 @@ func TestReportStorePersistsOutputsAndDeadlinesAcrossRestart(t *testing.T) {
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = sqlite.Open(dir)
+	s, err = sqlite.OpenPreMigrated(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +120,7 @@ func TestReportStoreClaimAcknowledgeAndTokenFence(t *testing.T) {
 func TestReportStoreRequeuesInterruptedClaimOnRestartAndFencesOldToken(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	s, err := sqlite.Open(dir)
+	s, err := sqlitetest.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestReportStoreRequeuesInterruptedClaimOnRestartAndFencesOldToken(t *testin
 		t.Fatal(err)
 	}
 
-	s, err = sqlite.Open(dir)
+	s, err = sqlite.OpenPreMigrated(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +211,7 @@ func TestReportStoreDurableBatchIdentityExcludesLaterReportsOnRetry(t *testing.T
 func TestReportStoreInterruptLimitSurvivesRestart(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	s, err := sqlite.Open(dir)
+	s, err := sqlitetest.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +227,7 @@ func TestReportStoreInterruptLimitSurvivesRestart(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = sqlite.Open(dir)
+	s, err = sqlite.OpenPreMigrated(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,6 +275,49 @@ func TestReportStoreDeferredBatchYieldsScheduleToOtherProjects(t *testing.T) {
 	refused, ok, err := s.GetReport(ctx, "rpt_refused")
 	if err != nil || !ok || refused.DeliveryState != domain.ReportPending || refused.LastError != "composer is not empty" || !refused.AvailableAt.Equal(now.Add(5*time.Second)) || refused.DeliveryBatchID == "" {
 		t.Fatalf("refused = %+v ok=%v err=%v", refused, ok, err)
+	}
+}
+
+func TestReportStoreListsPendingReportsOfDoneProjects(t *testing.T) {
+	ctx := context.Background()
+	s, err := sqlitetest.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	seedProject(t, s, "ao")
+	sess, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	reports := []domain.ReportRecord{
+		{ID: "rpt_checkpoint", State: domain.ReportCheckpoint, Note: "progress", AvailableAt: now.Add(domain.ReportBatchFallback)},
+		{ID: "rpt_done", State: domain.ReportDone, Note: "finished", AvailableAt: now.Add(domain.ReportSettlementWindow), SettlementDeadline: now.Add(domain.ReportSettlementWindow)},
+	}
+	for _, rec := range reports {
+		rec.SessionID, rec.ProjectID, rec.CreatedAt, rec.DeliveryState, rec.RepeatCount = sess.ID, sess.ProjectID, now, domain.ReportPending, 1
+		if _, err := s.CreateReport(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seedProject(t, s, "other")
+	other, err := s.CreateSession(ctx, sampleRecord("other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateReport(ctx, domain.ReportRecord{ID: "rpt_other", SessionID: other.ID, ProjectID: other.ProjectID, State: domain.ReportCheckpoint, Note: "other progress", CreatedAt: now, AvailableAt: now, DeliveryState: domain.ReportPending, RepeatCount: 1}); err != nil {
+		t.Fatal(err)
+	}
+	done, err := s.ListPendingReportsOfDoneProjects(ctx)
+	if err != nil || len(done) != 2 || done[0].ID != "rpt_done" || done[1].ID != "rpt_checkpoint" || done[0].SessionID != sess.ID {
+		t.Fatalf("pending reports of done projects=%+v err=%v", done, err)
+	}
+	if _, err := s.ClaimPendingReportBatch(ctx, sess.ProjectID, "token", now); err != nil {
+		t.Fatal(err)
+	}
+	if done, err = s.ListPendingReportsOfDoneProjects(ctx); err != nil || len(done) != 0 {
+		t.Fatalf("claimed done still pending=%+v err=%v", done, err)
 	}
 }
 
@@ -329,7 +373,7 @@ func TestReportStoreFailBatchTransitionsToTerminalFailed(t *testing.T) {
 func TestReportRetryBudgetSurvivesCoordinatorAndStoreRestart(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	s, err := sqlite.Open(dir)
+	s, err := sqlitetest.Open(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +428,7 @@ func TestReportRetryBudgetSurvivesCoordinatorAndStoreRestart(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = sqlite.Open(dir)
+	s, err = sqlite.OpenPreMigrated(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { TerminalSessionState } from "../hooks/useTerminalSession";
 import { useCloseShellTerminal } from "../hooks/useShellTerminals";
 import { useGitHubAuthAutoLoginOffered, useGitHubAuthRequirement, useGitHubAuthTerminal, useStartGitHubAuthTerminal, useSystemRequirementsGate } from "../hooks/useSystemRequirementsGate";
-import { useOnboardingStep } from "../lib/onboarding-telemetry";
+import { finishOnboardingAction, onboardingActionAttempt, startOnboardingAction, useOnboardingStep } from "../lib/onboarding-telemetry";
 import { useShellMaybe } from "../lib/shell-context";
 import { useResolvedTheme, useUiStore } from "../stores/ui-store";
 import { TerminalPane } from "./TerminalPane";
@@ -53,8 +53,20 @@ export function useGitHubLogin() {
 		if (!active || (state !== "exited" && state !== "error")) return;
 		if (exitCheckedTerminalRef.current === active.handleId) return;
 		exitCheckedTerminalRef.current = active.handleId;
-		void refetchAuthRef.current();
+		// The attempt this login belonged to, so a retry started before the check answers is left alone.
+		const attempt = onboardingActionAttempt("gh_sign_in", "gh");
+		void refetchAuthRef.current().then((result) => {
+			// The login ended and GitHub still says signed out.
+			if (attempt !== undefined && result.data && !result.data.satisfied) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "not_signed_in", attempt });
+		});
 	}, []);
+	// Signed in, from the terminal or outside the app: the attempt in progress succeeded.
+	useEffect(() => {
+		if (auth?.satisfied) finishOnboardingAction("gh_sign_in", "succeeded", { target: "gh" });
+	}, [auth?.satisfied]);
+	useEffect(() => {
+		if (startLogin.isError) finishOnboardingAction("gh_sign_in", "failed", { target: "gh", reason: "start_failed" });
+	}, [startLogin.isError]);
 	useEffect(() => {
 		if (!auth?.satisfied || !terminal) return;
 		if (completedTerminalRef.current === terminal.handleId) return;
@@ -74,6 +86,7 @@ export function useGitHubLogin() {
 			return;
 		}
 		autoLogin.markOffered();
+		startOnboardingAction("gh_sign_in", { target: "gh", step: "github_auth", auto: true });
 		startLogin.mutate();
 	}, [auth, autoLogin.markOffered, autoLogin.offered, gh?.satisfied, startLogin.isPending, startLogin.mutate, terminal]);
 
@@ -83,6 +96,7 @@ export function useGitHubLogin() {
 	const open = () => {
 		setFocusRequested(true);
 		autoLogin.markOffered();
+		startOnboardingAction("gh_sign_in", { target: "gh", step: "github_auth" });
 		startLogin.mutate();
 	};
 	const retry = () => {
@@ -91,6 +105,7 @@ export function useGitHubLogin() {
 		closeTerminal(terminal.handleId, {
 			onSuccess: () => {
 				terminalQuery.clear();
+				startOnboardingAction("gh_sign_in", { target: "gh", step: "github_auth" });
 				startLogin.mutate();
 			},
 		});
@@ -106,7 +121,15 @@ export function useGitHubLogin() {
 	const close = () => {
 		setFocusRequested(false);
 		if (!terminal) return;
-		closeTerminal(terminal.handleId, { onSuccess: terminalQuery.clear });
+		closeTerminal(terminal.handleId, {
+			onSuccess: () => {
+				// Closed by the person. Only once it's really gone, since a terminal
+				// that failed to close can still sign in. A sign-in GitHub already
+				// confirmed has ended the attempt, so this reports nothing then.
+				finishOnboardingAction("gh_sign_in", "cancelled", { target: "gh" });
+				terminalQuery.clear();
+			},
+		});
 	};
 	return {
 		/** Installed, but not signed in: the only time either part shows. */
@@ -146,7 +169,7 @@ export function GitHubLoginActions({ login }: { login: GitHubLogin }) {
 					disabled={login.checkPending}
 					onClick={() => void login.checkAgain()}
 				>
-					<RefreshCw className={cn("size-icon-md", login.checkPending && "animate-spin")} aria-hidden="true" />
+					<RefreshCw className={cn("size-icon-sm", login.checkPending && "animate-spin")} aria-hidden="true" />
 				</Button>
 			)}
 			<Button
@@ -181,12 +204,12 @@ export function GitHubLoginTerminal({ login }: { login: GitHubLogin }) {
 					<div className="flex min-h-9 items-center justify-between gap-3 border-b border-[var(--color-border-import-modal)] bg-[var(--color-bg-import-modal)] px-3 py-1.5">
 						<div className="min-w-0">
 							<p className="truncate text-xs font-medium text-[var(--color-text-import-title)]">{terminal.title}</p>
-							<p className="truncate text-[11px] text-[var(--color-text-import-muted)]">
+							<p className="truncate text-caption text-[var(--color-text-import-muted)]">
 								{t(login.loginEnded ? "startup.githubLoginStopped" : "startup.githubLoginRunning")}
 							</p>
 						</div>
 						<Button type="button" size="icon-sm" variant="quiet" aria-label={t("common.close")} className="!size-7 shrink-0" onClick={login.close}>
-							<X className="size-4" aria-hidden="true" />
+							<X className="size-icon-md" aria-hidden="true" />
 						</Button>
 					</div>
 					<div className="h-[240px] min-h-0">

@@ -14,15 +14,15 @@ import type { ChatModel } from "../../types/conversation";
 import { apiClient, apiErrorMessage, eventStreamBaseUrl, getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { ApprovalCard } from "./ChatTimelineItems";
-import { Timeline } from "./ChatWorkspace";
+import { localEchoContent, Timeline } from "./ChatWorkspace";
 import type { ConversationLocalEcho } from "../../hooks/useConversation";
 import { attachmentURL } from "./messageAttachments";
-import { sideConversationActivity, sideConversationSnapshot } from "./sideConversation";
+import { sideConversationActivity, sideConversationSnapshot, sideTurnContent } from "./sideConversation";
 import { ComposerEditor, type ComposerEditorHandle, type ComposerTrigger } from "./ComposerEditor";
 import { ComposerSuggestMenu } from "./ComposerSuggestMenu";
 import { rankSkills, moveHighlight } from "./composerSuggest";
 import { ChatAnnotationSummary, type ChatAnnotationSummaryItem } from "./ChatAnnotationSummary";
-import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
+import { emptySideChatDraft, mergeSideChatDraft, parseSideChatDraft, sideDeliveryHoldsPath, type SideChatDraft, type SideDeliveryReceipt } from "./sideChatDraft";
 import { TurnSettingsBar } from "./TurnSettingsBar";
 import { QueuedMessageDock, type QueuedMessage } from "./QueuedMessageDock";
 import { Button } from "../ui/button";
@@ -33,8 +33,13 @@ import { handleTabListKeyDown } from "../../lib/terminal-tabs";
 import { saveSideChatDraft, readSideChatDraft } from "./sideChatDraftWriter";
 import { useTabScrollEdges } from "../../hooks/useTabScrollEdges";
 import { MAX_SESSION_DISPLAY_NAME_LEN } from "../../hooks/useSessionRename";
+import { beginOptimisticRename, queueRenameWrite, renamedTitle, renameReadStarted, settleOptimisticRename } from "../../hooks/optimistic-renames";
+import { appI18n } from "../../i18n";
+import { ChatMarkdown } from "./ChatMarkdown";
 import { useUiStore } from "../../stores/ui-store";
 import { INLINE_ATTACHMENT_BYTES, readBlobAsBase64, type OutgoingAttachment } from "../../lib/attachment-uploads";
+
+const sideChatRenameKey = (sessionId: string, sideId: string) => `side-chat:${sessionId}:${sideId}`;
 
 type Side = components["schemas"]["SideConversation"];
 type Snapshot = components["schemas"]["SideSnapshot"];
@@ -139,7 +144,7 @@ export function SideComposer({
 	useEffect(() => {
 		if (editor.current?.getSnapshot().text === draft.text) return;
 		// Loading a draft must not move keyboard focus out of the tab strip.
-		editor.current?.setText(draft.text, undefined, { preserveFocus: true });
+		editor.current?.setText(draft.text, undefined, undefined, { preserveFocus: true });
 	}, [draft.text]);
 	useEffect(() => {
 		if (focusKey && ready) editor.current?.focus();
@@ -191,7 +196,7 @@ export function SideComposer({
 									{draft.attachments.map((file, index) => (
 										<li
 											key={file.id}
-											className="flex items-center gap-1.5 rounded border border-border px-2 py-1 text-[11px]"
+											className="flex items-center gap-1.5 rounded border border-border px-2 py-1 text-caption"
 										>
 											{file.name}
 											<Button
@@ -202,7 +207,7 @@ export function SideComposer({
 												aria-label={t("sideChat.remove", { value1: file.name })}
 												onClick={() => onRemoveFile(index)}
 											>
-												<X className="size-3" />
+												<X className="size-icon-xs" />
 											</Button>
 										</li>
 									))}
@@ -213,7 +218,7 @@ export function SideComposer({
 									{files.map((file, index) => (
 										<li
 											key={`${file.name}-${index}`}
-											className="flex items-center gap-1.5 rounded border border-border bg-background px-2 py-1 text-[11px]"
+											className="flex items-center gap-1.5 rounded border border-border bg-background px-2 py-1 text-caption"
 										>
 											<span className="max-w-[120px] truncate" title={file.name}>
 												{file.name}
@@ -226,7 +231,7 @@ export function SideComposer({
 												aria-label={t("sideChat.remove", { value1: file.name })}
 												onClick={() => onRemoveFile(index + draft.attachments.length)}
 											>
-												<X className="size-3" />
+												<X className="size-icon-xs" />
 											</Button>
 										</li>
 									))}
@@ -324,7 +329,7 @@ export function SideComposer({
 								onClick={() => filePicker.current?.click()}
 								className="shrink-0"
 							>
-								<Plus aria-hidden="true" className="size-3.5" />
+								<Plus aria-hidden="true" className="size-icon-sm" />
 							</Button>
 							<TurnSettingsBar
 								models={models}
@@ -346,9 +351,9 @@ export function SideComposer({
 							{running && !canSend ? (
 								<Square aria-hidden="true" className="size-2.5 fill-current" />
 							) : sending ? (
-								<Loader2 aria-hidden="true" className="size-3.5 animate-spin" />
+								<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
 							) : (
-								<ArrowUp aria-hidden="true" className="size-3.5" />
+								<ArrowUp aria-hidden="true" className="size-icon-sm" />
 							)}
 						</Button>
 					</div>
@@ -377,6 +382,10 @@ async function sideImagePayloads(sessionId: string, staged: ChatDraftAttachment[
 	return images.filter((image): image is OutgoingAttachment => image !== undefined);
 }
 
+function sameSides(previous: Side[], next: Side[]) {
+	return previous.length === next.length && previous.every((side, index) => side === next[index] || JSON.stringify(side) === JSON.stringify(next[index]));
+}
+
 export function useIndependentSideChats(
 	sessionId: string,
 	models: ChatModel[],
@@ -387,6 +396,9 @@ export function useIndependentSideChats(
 	onNavigate?: (annotation: ChatAnnotationSummaryItem) => void,
 	_onHide?: () => void,
 	canCreate = true,
+	// Releases a removed draft file's lease and renews the files a side draft
+	// still holds; see useAttachmentLeases. Absent, staged files are only kept.
+	updateAttachmentLeases?: (release: string[], renew?: string[]) => Promise<string[]>,
 ) {
 	const { t } = useTranslation();
 	const translateDraft = useChatDraftTranslation();
@@ -468,6 +480,7 @@ export function useIndependentSideChats(
 		return { ...current, [error.id]: { ...owned, [kind]: error.message } };
 	}), []);
 	const clearSideError = useCallback((id: string, kind?: string) => setSideErrors(current => {
+		if (!current[id] || (kind && !(kind in current[id]))) return current;
 		const next = { ...current };
 		if (!kind) delete next[id];
 		else { next[id] = { ...next[id] }; delete next[id][kind]; }
@@ -483,6 +496,30 @@ export function useIndependentSideChats(
 	const [inputAnswers, setInputAnswers] = useState<Record<string, Record<string, Record<string, string>>>>({});
 	const activeIdRef = useRef(activeId);
 	activeIdRef.current = activeId;
+	// The open side's draft files are renewed whenever they change, so a draft
+	// kept open does not lose them to lease expiry.
+	const activeDraftPaths = (activeId ? drafts[activeId]?.attachments ?? [] : []).map((file) => file.path).join("\n");
+	// A file the daemon has already reclaimed (its draft expired or gave it up
+	// elsewhere) is dropped from the draft, but only while the same side is
+	// still the open one.
+	useEffect(() => {
+		if (!updateAttachmentLeases || !activeDraftPaths || !activeId) return;
+		const sideId = activeId;
+		let cancelled = false;
+		void updateAttachmentLeases([], activeDraftPaths.split("\n")).then((missing) => {
+			if (cancelled || activeIdRef.current !== sideId || !missing.length) return;
+			const gone = new Set(missing);
+			setDrafts((current) => {
+				const draft = current[sideId];
+				if (!draft?.attachments.some((file) => gone.has(file.path))) return current;
+				return { ...current, [sideId]: { ...draft, attachments: draft.attachments.filter((file) => !gone.has(file.path)) } };
+			});
+			setAttachments((current) => current[sideId]?.some((item) => gone.has(item.path))
+				? { ...current, [sideId]: current[sideId].filter((item) => !gone.has(item.path)) }
+				: current);
+		}).catch(() => undefined);
+		return () => { cancelled = true; };
+	}, [activeId, activeDraftPaths, updateAttachmentLeases, setDrafts]);
 	const activationRevision = useRef({ id: activeId, revision: 0 });
 	if (activationRevision.current.id !== activeId) {
 		activationRevision.current = { id: activeId, revision: activationRevision.current.revision + 1 };
@@ -767,6 +804,8 @@ export function useIndependentSideChats(
 		const revision = lifecycleRevision.current;
 		const request = ++listRequests.current;
 		const current = () => scope.active && creationScopeRef.current === scope && sessionRef.current === sessionId && revision === lifecycleRevision.current && request > appliedListRequest.current;
+		// A rename confirmed while this read is out shows over what it returns.
+		const readStartedAt = renameReadStarted();
 		try {
 			const { data, error: requestError } = await apiClient.GET("/api/v1/sessions/{sessionId}/conversation/side-chats", { params: { path: { sessionId } } });
 			if (!current()) return;
@@ -775,7 +814,10 @@ export function useIndependentSideChats(
 			if (!Array.isArray(data?.sides)) { if (reportErrors) setListError("Could not load side chats."); return; }
 			inventoryKnown.current = true;
 			setListError(undefined);
-			const nextSides = data.sides.filter(side => !closedSidesRef.current.has(side.id));
+			const nextSides = data.sides.filter(side => !closedSidesRef.current.has(side.id)).map((side) => {
+				const label = renamedTitle(sideChatRenameKey(sessionId, side.id), readStartedAt);
+				return label === undefined || label === side.label ? side : { ...side, label };
+			});
 			for (const side of nextSides) closePlaceholders.current.delete(side.id);
 			for (const [id, side] of localCreates.current) {
 				if (nextSides.some(current => current.id === id)) localCreates.current.delete(id);
@@ -784,7 +826,8 @@ export function useIndependentSideChats(
 			for (const side of sidesRef.current) {
 				if (closingSidesRef.current.has(side.id) && !closedSidesRef.current.has(side.id) && !nextSides.some(current => current.id === side.id)) nextSides.push(side);
 			}
-			setSides(nextSides);
+			// The 2 s poll returns a fresh array; an unchanged list must not re-render the chat surface.
+			if (!sameSides(sidesRef.current, nextSides)) setSides(nextSides);
 			setLoaded(true);
 		} catch (cause) {
 			if (current()) { appliedListRequest.current = request; if (reportErrors) setListError(apiErrorMessage(cause)); }
@@ -822,8 +865,24 @@ export function useIndependentSideChats(
 		});
 		void refreshCloseState();
 		void refreshList();
-		const timer = window.setInterval(() => { void refreshCloseState(); void refreshList(); }, 2000);
-		return () => { unsubscribe(); window.clearInterval(timer); };
+		const poll = () => {
+			if (typeof document !== "undefined" && document.hidden) return;
+			void refreshCloseState();
+			void refreshList();
+		};
+		const onVisibilityChange = () => {
+			if (!document.hidden) {
+				void refreshCloseState();
+				void refreshList();
+			}
+		};
+		const timer = window.setInterval(poll, 2000);
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
+		return () => {
+			unsubscribe();
+			window.clearInterval(timer);
+			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
+		};
 	}, [enabled, sessionId, creationScope, refreshCloseState, refreshList, reconcileCloseSummary]);
 
 	useEffect(() => {
@@ -897,10 +956,19 @@ export function useIndependentSideChats(
 			stream.addEventListener("changed", refreshSafely);
 			stream.addEventListener("snapshot", refreshSafely);
 		}
-		const timer = window.setInterval(refreshSafely, stream ? 3000 : 500);
+		const pollSnapshot = () => {
+			if (typeof document !== "undefined" && document.hidden) return;
+			refreshSafely();
+		};
+		const onVisibilityChange = () => {
+			if (!document.hidden) refreshSafely();
+		};
+		const timer = window.setInterval(pollSnapshot, stream ? 3000 : 500);
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibilityChange);
 		return () => {
 			alive = false;
 			window.clearInterval(timer);
+			if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibilityChange);
 			stream?.close();
 		};
 	}, [sessionId, activeId, baseUrl, snapshotRefreshKey, enabled, closeRevision, operationCurrent, creationScope]);
@@ -1744,11 +1812,11 @@ export function useIndependentSideChats(
 		return [
 			...(snapshot.turns ?? []).filter(turn => turn.state === "queued" && turn.id !== snapshot.side.openingTurnId).map((turn, index): QueuedMessage => ({
 				turnId: turn.id,
-				message: { kind: "message", id: `queued-${turn.id}`, turnId: turn.id, clientMessageId: turn.clientMessageId, sequence: index + 1, revision: 1, role: "user", origin: "human", text: turn.text, streaming: false, createdAt: turn.createdAt },
+				message: { kind: "message", id: `queued-${turn.id}`, turnId: turn.id, clientMessageId: turn.clientMessageId, sequence: index + 1, revision: 1, role: "user", origin: "human", text: turn.text, content: sideTurnContent(turn), streaming: false, createdAt: turn.createdAt },
 			})),
 			...activeEchos.filter(echo => echo.queued && !echo.opening && !known.has(echo.clientMessageId)).map((echo): QueuedMessage => ({
 				turnId: echo.turnId ?? `local:${echo.clientMessageId}`, pending: true,
-				message: { kind: "message", id: `local:${echo.clientMessageId}`, turnId: echo.turnId ?? `local:${echo.clientMessageId}`, clientMessageId: echo.clientMessageId, sequence: (snapshot.turns?.length ?? 0) + 1, revision: 0, role: "user", origin: "human", text: echo.text, streaming: false, delivery: "queued", createdAt: echo.createdAt },
+				message: { kind: "message", id: `local:${echo.clientMessageId}`, turnId: echo.turnId ?? `local:${echo.clientMessageId}`, clientMessageId: echo.clientMessageId, sequence: (snapshot.turns?.length ?? 0) + 1, revision: 0, role: "user", origin: "human", text: echo.text, content: localEchoContent(echo), streaming: false, delivery: "queued", createdAt: echo.createdAt },
 			})),
 		];
 	}, [snapshot, activeEchos]);
@@ -1803,13 +1871,40 @@ export function useIndependentSideChats(
 		setRenameId(undefined);
 		renameIdRef.current = undefined;
 		setRenameText(undefined);
-		if (!label || label === sides.find((side) => side.id === id)?.label) return;
+		const previous = sides.find((side) => side.id === id)?.label ?? "";
+		if (!label || label === previous) return;
 		const available = operationCurrent(id);
 		if (!available()) return;
-		await runSideMutation(id, "rename", () => apiClient.PATCH(
-			"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/label",
-			{ params: { path: { sessionId, sideId: id } }, body: { label } },
-		), () => { void refreshList(); });
+		// The tab shows the new label as its editor closes. Every attempt settles,
+		// so a newer rename wins over an older one's answer and a failure rolls
+		// back only its own label.
+		const key = sideChatRenameKey(sessionId, id);
+		const token = beginOptimisticRename(key, label, previous);
+		setSides((current) => current.map((side) => (side.id === id ? { ...side, label } : side)));
+		clearSideError(id, "rename");
+		let failure: string | undefined;
+		try {
+			// After any earlier rename of this tab, so the newest is the one stored.
+			const { error: renameError } = await queueRenameWrite(key, () => apiClient.PATCH(
+				"/api/v1/sessions/{sessionId}/conversation/side-chats/{sideId}/label",
+				{ params: { path: { sessionId, sideId: id } }, body: { label } },
+			));
+			if (renameError) failure = apiErrorMessage(renameError);
+		} catch (cause) {
+			failure = apiErrorMessage(cause);
+		}
+		const settled = settleOptimisticRename(key, token, failure === undefined);
+		if (!settled?.latest) return;
+		// Said wherever the user is now: the inline error shows only on the active
+		// side, and this tab bar may be hidden or gone (the session closed or opened
+		// again, when the next list poll shows the stored label).
+		if (failure !== undefined) useUiStore.getState().showGlobalToast(appI18n.t("shell.renameFailed", { name: label }), failure, "error");
+		if (!available()) return;
+		if (failure !== undefined) {
+			setSides((current) => current.map((side) => (side.id === id ? { ...side, label: settled.title } : side)));
+			setSideError({ id, message: failure, kind: "rename" });
+		}
+		void refreshList();
 	};
 
 	const tabBar = enabled ? (
@@ -1873,6 +1968,7 @@ export function useIndependentSideChats(
 											<input
 												autoFocus
 												aria-label={t("sideChat.renameSideChat")}
+												data-field="inline"
 												className={terminalTabRenameInputClassName}
 												maxLength={MAX_SESSION_DISPLAY_NAME_LEN}
 												onFocus={(event) => event.currentTarget.select()}
@@ -1933,7 +2029,7 @@ export function useIndependentSideChats(
 						aria-label={t("sideChat.newSideChat")}
 						onClick={() => void create(undefined, true).catch(() => undefined)}
 					>
-						<Plus aria-hidden="true" className="size-icon-md" />
+						<Plus aria-hidden="true" className="size-icon-sm" />
 					</Button>
 				</div>
 			</div>
@@ -1998,7 +2094,7 @@ export function useIndependentSideChats(
 		const input = activity.input!;
 		return (
 			<div key={activity.id} className="space-y-2 rounded-lg border border-border px-3 py-2 text-sm">
-				<p>{input.message}</p>
+				<ChatMarkdown safeOrigin text={input.message} className="whitespace-pre-wrap" />
 				{input.url && /^https?:\/\//i.test(input.url) ? (
 					<a className="underline" href={input.url} target="_blank" rel="noreferrer">
 						{t("sideChat.openRequestedUrl")}
@@ -2008,6 +2104,7 @@ export function useIndependentSideChats(
 					<label key={key} className="block">
 						{key}
 						<input
+							data-field="compact"
 							className="ml-2 rounded border border-border bg-background p-1"
 							value={inputAnswers[activeId]?.[requestId]?.[key] ?? ""}
 							onChange={(event) => {
@@ -2168,6 +2265,8 @@ export function useIndependentSideChats(
 										...current,
 										[activeId]: (current[activeId] ?? []).filter((item) => item.path !== path),
 									}));
+									if (path && !sideDeliveryHoldsPath(drafts[activeId], path) && !sendingRef.current.has(activeId))
+										void updateAttachmentLeases?.([path]).catch(() => undefined);
 								}
 							}}
 							files={[]}
@@ -2215,6 +2314,7 @@ export function useIndependentSideChats(
 												<p className="mb-1 text-muted-foreground">{t("sideChat.editingQueuedMessage")}</p>
 												<textarea
 													aria-label={t("sideChat.editQueuedSideQuestion")}
+													data-field="textarea"
 													className="w-full rounded border border-border bg-background p-2"
 													value={editingText}
 													onChange={(event) => { const text = event.target.value; if (operationCurrent(activeId)()) setQueuedEditors(current => ({ ...current, [activeId]: { turnId: editingTurnId!, text } })); }}

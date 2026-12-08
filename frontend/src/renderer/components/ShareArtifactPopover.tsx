@@ -15,6 +15,7 @@ import {
 	type HostShareLink,
 	artifactShareUrl,
 	isPrivateShare,
+	isUnplayableShareVideo,
 	sameShareFingerprint,
 } from "../../shared/cloud-share";
 import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
@@ -24,10 +25,11 @@ import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { useSettings } from "../hooks/useSettings";
 import { aoBridge } from "../lib/bridge";
+import { useCloseWhenFrameFocused } from "./ui/menu-focus";
 import { publishResultEvent } from "../lib/artifact-telemetry";
 import type { ArtifactRow } from "../lib/artifacts";
 import { useCloudSession } from "../lib/cloud-session";
-import { clearSignInSource, noteSignInSource } from "../lib/cloud-telemetry";
+import { clearSignInSource, noteSignInSource, noteUpgradeSource } from "../lib/cloud-telemetry";
 import { captureRendererEvent } from "../lib/telemetry";
 import { onArtifactLinksUnpublished, trackPublish } from "../lib/unpublish-artifacts";
 import { cn } from "../lib/utils";
@@ -75,8 +77,6 @@ type Phase =
 	| { kind: "unpublished" }
 	| { kind: "error"; message: string };
 
-/** Videos are not shared yet: there is no partial-file serving for them. */
-export const VIDEO_FILE = /\.(mp4|m4v|mov|webm|ogv|avi|mkv)$/i;
 const COPIED_MS = 2_000;
 
 /**
@@ -396,32 +396,6 @@ export const MAX_INVITES_PER_REQUEST = 50;
 type GrantFailure = "artifacts.share.people.inviteFailed" | "artifacts.share.people.removeFailed" | "artifacts.share.people.teamsFailed" | "artifacts.share.access.changeFailed";
 
 /**
- * Closes an open popover when focus moves into a framed page. A click inside
- * an artifact preview lands in its iframe and never reaches this document, so
- * the popover's own click-outside cannot see it; the window's blur, with the
- * frame left as the active element, can. Read a tick later, once focus settles.
- */
-function useCloseWhenFrameFocused(open: boolean, close: () => void): void {
-	const closeRef = useRef(close);
-	closeRef.current = close;
-	useEffect(() => {
-		if (!open) return;
-		let timer: number | undefined;
-		const check = () => {
-			timer = window.setTimeout(() => {
-				const active = document.activeElement;
-				if (active instanceof HTMLIFrameElement || active?.tagName === "WEBVIEW") closeRef.current();
-			}, 0);
-		};
-		window.addEventListener("blur", check);
-		return () => {
-			window.removeEventListener("blur", check);
-			window.clearTimeout(timer);
-		};
-	}, [open]);
-}
-
-/**
  * The publish panel a menu's Publish or Unpublish item opens, anchored to the
  * menu's trigger. Unpublish opens on its confirmation and never publishes.
  */
@@ -529,7 +503,7 @@ function usePublishedShare(file: CloudShareFile | null, scope: ShareScope, revis
  * click puts the newer version on the same link and opens the popover on it.
  * For a video the button is disabled and says why.
  */
-export function ShareArtifactButton({ file, name, className, iconOnly = false, revision = "", published = false }: {
+export function ShareArtifactButton({ file, name, className, iconOnly = false, revision = "", published = false, onOutdatedChange }: {
 	file: Omit<CloudShareFile, "baseUrl" | "shareId">;
 	name: string;
 	className?: string;
@@ -538,6 +512,8 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	revision?: string;
 	/** Whether the artifact list has the file published: the label until the button's own check answers. */
 	published?: boolean;
+	/** Told whether the link serves an older version of the file (the amber dot), as each check answers. */
+	onOutdatedChange?: (outdated: boolean) => void;
 }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
@@ -546,9 +522,12 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 	const recheck = useCallback(() => setChecks((count) => count + 1), []);
 	const available = useShareAvailable();
 	const { baseUrl, signedIn, scope } = useShareAccess();
-	const video = VIDEO_FILE.test(file.path);
+	// A video browsers cannot play is never published. Any other video is
+	// offered: a control plane that does not serve videos yet refuses it.
+	const video = isUnplayableShareVideo(file.path);
 	const publishing = usePublishing(pendingKey(baseUrl, file));
 	const { share, outdated, checked } = usePublishedShare(available && signedIn && !video ? { ...file, baseUrl } : null, scope, `${revision}:${checks}:${publishing}`);
+	useEffect(() => onOutdatedChange?.(outdated), [onOutdatedChange, outdated]);
 	// What the panel does on opening is fixed when it opens, so a check that
 	// lands while it is open never starts a second publish.
 	const [republishOnOpen, setRepublishOnOpen] = useState(false);
@@ -591,7 +570,7 @@ export function ShareArtifactButton({ file, name, className, iconOnly = false, r
 						</Button>
 					</span>
 				</TooltipTrigger>
-				<TooltipContent side="bottom">{t("artifacts.share.videoSoon")}</TooltipContent>
+				<TooltipContent side="bottom">{t("artifacts.share.videoFormat")}</TooltipContent>
 			</Tooltip>
 		);
 	}
@@ -669,10 +648,9 @@ function SharePanel({
 	const [staged, setStaged] = useState<string[]>([]);
 	// Adding past what one publish can share the link with: said under the field.
 	const [stagedOver, setStagedOver] = useState(false);
-	// On a team workspace: its teams, and whether everyone in it, a file on
-	// this computer is shared with once its Publish has made the link.
+	// On a team workspace: the teams a file on this computer is shared with
+	// once its Publish has made the link.
 	const [stagedTeams, setStagedTeams] = useState<ArtifactTeam[]>([]);
-	const [stagedWorkspace, setStagedWorkspace] = useState(false);
 	const [removing, setRemoving] = useState<string>();
 	const [changingAccess, setChangingAccess] = useState(false);
 	// Teams and workspaces are for a team workspace on a paid Cloud plan, as
@@ -767,7 +745,6 @@ function SharePanel({
 			case "published":
 				setStaged([]);
 				setStagedTeams([]);
-				setStagedWorkspace(false);
 				showPublished(result.share, result.pageFiles ? { pageFiles: result.pageFiles } : {});
 				onChanged?.();
 				refreshArtifacts();
@@ -1088,7 +1065,11 @@ function SharePanel({
 		if (files?.unsupported) return status(t("artifacts.share.pageFiles.unsupported"), "status");
 		if (!files?.skipped) return null;
 		const left = t("artifacts.share.pageFiles.skipped", { count: files.skipped });
-		return status(files.videos > 0 ? `${left} ${t("artifacts.share.pageFiles.videos")}` : left, "status");
+		const why = [
+			files.videos > 0 ? t("artifacts.share.pageFiles.videos") : "",
+			files.hostOutdated ? t("artifacts.share.pageFiles.hostOutdated") : "",
+		].filter(Boolean);
+		return status([left, ...why].join(" "), "status");
 	};
 	const note = (text: string) => (
 		<p role="status" className="rounded-md bg-status-in-review/10 px-2.5 py-2 text-caption leading-4 text-status-in-review" data-share-note="">{text}</p>
@@ -1105,9 +1086,13 @@ function SharePanel({
 	);
 	/** Secondary footer text, such as the plan usage. */
 	const meta = (text: string) => <span className="block truncate text-caption text-muted-foreground tabular-nums">{text}</span>;
-	const spinner = <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />;
+	const spinner = <Loader2 aria-hidden="true" className="size-icon-xs animate-spin motion-reduce:animate-none" />;
 	const ownerIdentity = { name: owner?.displayName, email: owner?.email };
-	const workspaceChoice = teamWorkspace ? { name: workspaceName } : undefined;
+	// Sharing a link with everyone at a workspace is off for now: the app
+	// cannot yet tell a workspace on a Cloud plan from a free one. Only a
+	// published link already shared with its workspace shows that choice, as
+	// the one it has, and choosing another access stops it.
+	const workspaceChoice = (audience: ArtifactAudience) => teamWorkspace && audience === "workspace" ? { name: workspaceName } : undefined;
 
 	switch (phase.kind) {
 		case "loading":
@@ -1121,7 +1106,7 @@ function SharePanel({
 				</>
 			);
 		case "unsupported":
-			return <>{titled(t("artifacts.share.title.publish"))}{status(t("artifacts.share.videoSoon"))}</>;
+			return <>{titled(t("artifacts.share.title.publish"))}{status(t(isUnplayableShareVideo(name) ? "artifacts.share.videoFormat" : "artifacts.share.videoSoon"))}</>;
 		case "notOwner":
 			return <>{titled(t("artifacts.share.title.publish"))}{status(t("artifacts.share.notOwner"))}</>;
 		case "limit":
@@ -1131,7 +1116,7 @@ function SharePanel({
 					{status(t("artifacts.share.limitReached", { limit: phase.limit }))}
 					{footer(
 						null,
-						<Button onClick={() => { onClose(); openSettings("billing"); }} size="sm" type="button" variant="primary">
+						<Button onClick={() => { onClose(); noteUpgradeSource("artifact_limit"); openSettings("billing"); }} size="sm" type="button" variant="primary">
 							{t("artifacts.share.upgrade")}
 						</Button>,
 					)}
@@ -1161,7 +1146,6 @@ function SharePanel({
 				setStagedTeams([...stagedTeams, ...added.map((team) => ({ teamId: team.teamId, name: team.name, memberCount: team.memberCount, pending: true }))]);
 				return true;
 			};
-			const stagedAudience: ArtifactAudience = stagedWorkspace ? "workspace" : stagedAccess;
 			return (
 				<>
 					{titled(t("artifacts.share.title.publish"))}
@@ -1189,13 +1173,9 @@ function SharePanel({
 								teams={stagedTeams}
 							/>
 							<ArtifactGeneralAccess
-								access={stagedAudience}
+								access={stagedAccess}
 								invited={staged.length + stagedTeams.length}
-								onChange={(next) => {
-									setStagedWorkspace(next === "workspace");
-									setStagedAccess(next === "workspace" ? "restricted" : next);
-								}}
-								workspace={workspaceChoice}
+								onChange={(next) => setStagedAccess(next === "workspace" ? "restricted" : next)}
 							/>
 						</div>
 					) : null}
@@ -1206,7 +1186,6 @@ function SharePanel({
 								access: stagedAccess,
 								emails: staged,
 								teamIds: stagedTeams.map((team) => team.teamId),
-								workspace: stagedWorkspace,
 							})}
 							size="sm"
 							type="button"
@@ -1228,7 +1207,7 @@ function SharePanel({
 					{titled(t("artifacts.share.title.publishing"))}
 					<div className="mt-3.5 flex items-start gap-2.5 rounded-md bg-muted/40 py-2 pr-2 pl-2.5" data-share-uploading="">
 						<span className={cn("grid size-6 shrink-0 place-items-center rounded-full bg-muted", iconClass)} aria-hidden="true">
-							<Icon className="size-3.5" />
+							<Icon className="size-icon-sm" />
 						</span>
 						<span className="flex min-w-0 flex-col">
 							<span className="text-control font-medium text-foreground">{accessName(t, phase.access, phase.invited)}</span>
@@ -1319,7 +1298,7 @@ function SharePanel({
 							disabled={changingAccess}
 							invited={invited}
 							onChange={(next) => void changeAudience(phase, next)}
-							workspace={privateLinks ? workspaceChoice : undefined}
+							workspace={privateLinks ? workspaceChoice(audience) : undefined}
 						/>
 						{phase.narrowed && access === "restricted" ? note(t("artifacts.share.access.narrowed")) : null}
 					</div>
@@ -1344,7 +1323,7 @@ function SharePanel({
 								type="button"
 								variant={phase.republish ? "secondary" : "primary"}
 							>
-								{copied ? <Check aria-hidden="true" className="size-3" /> : <Copy aria-hidden="true" className="size-3" />}
+								{copied ? <Check aria-hidden="true" className="size-icon-xs" /> : <Copy aria-hidden="true" className="size-icon-xs" />}
 								{t(copied ? "artifacts.share.copied" : "artifacts.share.copyLink")}
 							</Button>
 							{/* The file changed since it was published here: put the newer version on the link. */}

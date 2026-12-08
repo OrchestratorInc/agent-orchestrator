@@ -3,13 +3,14 @@ package systeminstall
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -149,7 +150,7 @@ func managerPath(ctx context.Context, commands ports.CommandRunner, argv []strin
 	}
 	root := strings.TrimSpace(output)
 	if root == "" || !filepath.IsAbs(root) {
-		return "", fmt.Errorf("manager returned a non-absolute path")
+		return "", errors.Errorf("manager returned a non-absolute path")
 	}
 	return filepath.Clean(root), nil
 }
@@ -165,7 +166,7 @@ const (
 // kept only when keepStderr is set: manager warnings would corrupt JSON output.
 func runProbe(ctx context.Context, commands ports.CommandRunner, timeout time.Duration, keepStderr bool, argv []string) (string, error) {
 	if commands == nil {
-		return "", fmt.Errorf("command runner unavailable")
+		return "", errors.Errorf("command runner unavailable")
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -228,7 +229,7 @@ func nodeShimTargets(binaryPath string) ([]string, error) {
 		return nil, err
 	}
 	if len(body) > maxShimBytes {
-		return nil, fmt.Errorf("manager shim exceeds %d bytes", maxShimBytes)
+		return nil, errors.Errorf("manager shim exceeds %d bytes", maxShimBytes)
 	}
 	var targets []string
 	for _, line := range strings.Split(string(body), "\n") {

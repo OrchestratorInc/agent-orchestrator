@@ -4,10 +4,13 @@ import { resolveManualAddress } from "./connectionFields";
 import { probeEndpoint } from "./connectRuntime";
 import { forgetPairedHost, forgetServer } from "./disconnect";
 import { MachineSaveError, type EnvironmentMachineDraft } from "./environmentEditor";
-import { activeHostMetadata, loadHosts, renameHost, saveHost, updateHostAppearance, type Host } from "./hosts";
+import { activeHostMetadata, currentHost, followHostId, loadHosts, renameHeldHost, saveHeldHost, updateHeldHostAppearance, type Host } from "./hosts";
 import { machineAppearance } from "./machineAppearance";
 import { AccountManagedHostError, DifferentMachineError, persistManualHostEdit } from "./manualConnect";
 import { IncompatibleHostVersionError } from "./race";
+
+/** A machine read without an id that is no longer saved, under any id. */
+const MACHINE_CHANGED = "This machine changed since its page opened. Go back and open it again.";
 
 /**
  * Saves the machine editor's draft: the name, the icon, and the edited route.
@@ -21,22 +24,30 @@ import { IncompatibleHostVersionError } from "./race";
  * than as a connection failure that would hide the saved route.
  */
 export async function saveEnvironmentMachine(
-	host: Host,
+	opened: Host,
 	draft: EnvironmentMachineDraft,
 	platform: string,
 ): Promise<{ routeChanged: boolean; appearanceError?: MachineSaveError }> {
+	// Opened before it adopted an id: saving under the empty one would rename
+	// nothing and store a second machine.
+	const host = await currentHost(opened);
+	if (!host) throw new MachineSaveError(MACHINE_CHANGED, "host");
 	const before = host.endpoints[draft.endpointIndex];
 	const appearanceChanged = machineAppearance(host).symbol !== draft.appearance.symbol;
 	let after: Host["endpoints"][number] | undefined;
+	// Written to the record the machine is when each write lands (it can adopt
+	// an id during the checks below), and to no other machine.
+	const written = (id: string | null) => { if (id === null) throw new MachineSaveError(MACHINE_CHANGED, "host"); };
 	try {
 		const saved = await persistManualHostEdit(host, draft.config, draft.machineName, draft.endpointIndex, {
 			probe: (endpoint) => probeEndpoint(endpoint, new AbortController().signal),
 			ping: pingServer,
-			saveHost,
-			renameHost,
+			saveHost: async (edited) => written(await saveHeldHost(host, edited)),
+			renameHost: async (_id, name) => written(await renameHeldHost(host, name)),
 		});
 		after = saved.endpoints[draft.endpointIndex];
 	} catch (error) {
+		if (error instanceof MachineSaveError) throw error;
 		if (error instanceof DifferentMachineError || error instanceof AccountManagedHostError) throw new MachineSaveError(error.message, "host");
 		const status = error instanceof IncompatibleHostVersionError ? 426 : error instanceof ApiError ? error.status : undefined;
 		const kind = classifyConnectionFailure(status);
@@ -52,20 +63,23 @@ export async function saveEnvironmentMachine(
 	const routeChanged = !before || !after || before.host !== after.host || before.port !== after.port ||
 		before.secure !== after.secure || host.token !== draft.config.password;
 	if (appearanceChanged) {
+		let saved: string | null;
 		try {
-			await updateHostAppearance(host.id, draft.appearance);
+			saved = await updateHeldHostAppearance(host, draft.appearance);
 		} catch {
 			const message = routeChanged
 				? "The connection was saved, but the icon couldn't be. Try Save again."
 				: "The icon couldn't be saved. Try again.";
 			return { routeChanged, appearanceError: new MachineSaveError(message, "host") };
 		}
+		written(saved);
 	}
 	return { routeChanged };
 }
 
 /** Forgetting a machine failed and its saved connection is still there. */
 export class ForgetMachineError extends Error {
+	readonly code: string = "FORGET_MACHINE_ERROR";
 	constructor(message: string) {
 		super(message);
 		this.name = "ForgetMachineError";
@@ -86,15 +100,24 @@ export type ForgottenMachine = {
  * which account sync may have moved since, so the default is read from
  * storage; the machine asked for is forgotten either way.
  */
-export async function forgetEnvironmentMachine(host: Host, knownDefaultId: string | null): Promise<ForgottenMachine> {
+export async function forgetEnvironmentMachine(opened: Host, knownDefaultId: string | null): Promise<ForgottenMachine> {
 	let selectedId = knownDefaultId;
-	let failed = false;
+	// Opened before it adopted an id: removing the empty one forgets nothing,
+	// or forgets another machine saved without an id since.
+	let host: Host;
+	try {
+		const current = await currentHost(opened);
+		if (!current) throw new ForgetMachineError(MACHINE_CHANGED);
+		host = current;
+	} catch (error) {
+		throw error instanceof ForgetMachineError ? error : new ForgetMachineError("The saved machines couldn't be read. Try again.");
+	}
 	try {
 		selectedId = (await activeHostMetadata())?.id ?? null;
 		if (selectedId === host.id) await forgetServer(host);
 		else await forgetPairedHost(host);
 	} catch {
-		failed = true;
+		// A step can fail after the machine was removed: the list below decides.
 	}
 	let remaining: Host[];
 	try {
@@ -102,7 +125,11 @@ export async function forgetEnvironmentMachine(host: Host, knownDefaultId: strin
 	} catch {
 		throw new ForgetMachineError("The saved machines couldn't be read. Try again.");
 	}
-	if (failed && remaining.some((candidate) => candidate.id === host.id)) {
+	// Still saved is never "forgotten", whether or not a step reported failing.
+	// Followed again: it can adopt an id after it was looked up above, and the
+	// removal then took the empty id while it stayed saved under the new one.
+	const savedId = followHostId(host, remaining);
+	if (savedId !== null && remaining.some((candidate) => candidate.id === savedId)) {
 		throw new ForgetMachineError("This machine's saved connection couldn't be removed. Try again.");
 	}
 	const wasDefault = selectedId === host.id;

@@ -20,6 +20,25 @@ import { useUiStore } from "../../stores/ui-store";
 import { apiClient } from "../../lib/api-client";
 import { aoBridge } from "../../lib/bridge";
 import { dictationChooserKey } from "../../lib/dictation-install";
+import type { DictationMessage } from "../../../shared/dictation";
+
+function selectNativeDictation() {
+	// A returning user: the first-use chooser was answered and macOS dictation is selected, so Dictate starts at once.
+	localStorage.setItem(dictationChooserKey, "seen");
+	return vi.spyOn(apiClient, "GET").mockResolvedValue({
+		data: {
+			selected: "native-macos",
+			installing: "",
+			stage: "",
+			error: "",
+			recording: false,
+			preparing: false,
+			progressDone: 0,
+			progressTotal: 0,
+			models: [{ id: "native-macos", name: "macOS", installed: true, available: true, downloadBytes: 0 }],
+		},
+	} as never);
+}
 
 const CLI_ADVICE = "Not logged in · Please run /login";
 
@@ -65,7 +84,8 @@ describe("ChatWorkspace refused login", () => {
 		const box = screen.getByLabelText("Message the agent");
 		expect(box).toHaveAttribute("aria-readonly", "true");
 		expect(box).not.toHaveAttribute("aria-disabled");
-		expect(box).toHaveAttribute("aria-placeholder", "Message the agent");
+		expect(box).toHaveAccessibleDescription("Ask anything, / for skills, @ for context");
+		expect(box).not.toHaveAttribute("aria-placeholder");
 		expect(box).not.toHaveClass("opacity-50");
 		expect(within(band()).getByRole("button", { name: "Log in" })).toBeInTheDocument();
 		// The status is the message's own: it leads one row under the bubble, with the
@@ -96,7 +116,7 @@ describe("ChatWorkspace refused login", () => {
 			scope: "global", section: "harness", focusAgentId: "claude-code", harnessView: "local", startLogin: true,
 		});
 		// Back in the chat before the login took, the band says what is pending.
-		expect(band()).toHaveTextContent("Finish logging in on the Harness page · your message is waiting");
+			expect(band()).toHaveTextContent("Finish logging in on the Agents page · your message is waiting");
 		expect(within(band()).getByRole("button", { name: "Open again" })).toBeInTheDocument();
 		expect(screen.getByTestId("login-status")).toHaveTextContent("Waiting for login");
 		expect(retry).not.toHaveBeenCalled();
@@ -428,21 +448,7 @@ describe("ChatWorkspace refused login", () => {
 			};
 		});
 		const cancel = vi.spyOn(aoBridge.dictation, "cancel");
-		// A returning user: the first-use chooser was answered and macOS dictation is selected, so Dictate starts at once.
-		localStorage.setItem(dictationChooserKey, "seen");
-		const status = vi.spyOn(apiClient, "GET").mockResolvedValue({
-			data: {
-				selected: "native-macos",
-				installing: "",
-				stage: "",
-				error: "",
-				recording: false,
-				preparing: false,
-				progressDone: 0,
-				progressTotal: 0,
-				models: [{ id: "native-macos", name: "macOS", installed: true, available: true, downloadBytes: 0 }],
-			},
-		} as never);
+		const status = selectNativeDictation();
 		act(() => useUiStore.setState({ developerMode: true }));
 		try {
 			const signedOut = signedOutSnapshot({ didWork: false });
@@ -466,6 +472,56 @@ describe("ChatWorkspace refused login", () => {
 			cancel.mockRestore();
 			status.mockRestore();
 			localStorage.removeItem(dictationChooserKey);
+			act(() => useUiStore.setState({ developerMode: false }));
+			if (platform) Object.defineProperty(window.navigator, "platform", platform);
+			else Reflect.deleteProperty(window.navigator, "platform");
+		}
+	});
+
+	it("stops dictation from the pill's stop button and keeps the words", async () => {
+		const platform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
+		Object.defineProperty(window.navigator, "platform", { configurable: true, get: () => "MacIntel" });
+		// The composer and its level meter each listen.
+		const status = selectNativeDictation();
+		const listeners = new Set<(event: DictationMessage) => void>();
+		const emit = (event: DictationMessage) => {
+			for (const listener of [...listeners]) listener(event);
+		};
+		const onEvent = vi.spyOn(aoBridge.dictation, "onEvent").mockImplementation((listener) => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		});
+		const start = vi.spyOn(aoBridge.dictation, "start").mockResolvedValue(true);
+		const stop = vi.spyOn(aoBridge.dictation, "stop").mockResolvedValue(undefined);
+		act(() => useUiStore.setState({ developerMode: true }));
+		try {
+			const signedOut = signedOutSnapshot({ didWork: false });
+			const answered: ConversationSnapshot = {
+				...signedOut,
+				turns: [{ ...signedOut.turns[0]!, state: "completed", failureCode: undefined, errorMessage: undefined }],
+				account: undefined,
+			};
+			render(<ChatWorkspace snapshot={answered} retryControl={{ retry: vi.fn() }} />);
+			await userEvent.click(screen.getByRole("button", { name: "Dictate" }));
+			await waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+			const run = start.mock.calls[0]?.[0] as number;
+			act(() => {
+				emit({ type: "listening", run });
+				emit({ type: "text", text: "hello there", run });
+			});
+
+			await userEvent.click(screen.getByRole("button", { name: "Stop dictation" }));
+			expect(stop).toHaveBeenCalledTimes(1);
+
+			act(() => emit({ type: "end", text: "hello there", run }));
+			expect(screen.getByRole("button", { name: "Dictate" })).toBeEnabled();
+			expect(screen.getByLabelText("Message the agent")).toHaveTextContent("hello there");
+		} finally {
+			onEvent.mockRestore();
+			status.mockRestore();
+			localStorage.removeItem(dictationChooserKey);
+			start.mockRestore();
+			stop.mockRestore();
 			act(() => useUiStore.setState({ developerMode: false }));
 			if (platform) Object.defineProperty(window.navigator, "platform", platform);
 			else Reflect.deleteProperty(window.navigator, "platform");
@@ -560,7 +616,7 @@ describe("ChatWorkspace refused login", () => {
 		expect(retry).toHaveBeenCalledWith("turn-1");
 	});
 
-	it("keeps a cloud chat open, since nothing here watches its login", () => {
+	it("holds a cloud chat's composer while its agent's Cloud login is refused, and offers the login", async () => {
 		const session = {
 			id: chatFixture.sessionId, workspaceId: "project-1", workspaceName: "agent-orchestrator", title: "Cloud chat",
 			provider: "claude-code", kind: "worker", mode: "chat", status: "working", updatedAt: "2026-08-15T00:00:00Z",
@@ -570,7 +626,9 @@ describe("ChatWorkspace refused login", () => {
 		render(<ChatWorkspace snapshot={signedOutSnapshot({ didWork: false })} session={session} retryControl={{ retry: vi.fn() }} />);
 
 		expect(band()).toHaveTextContent("Claude Code is signed out · send your message again once you’re in");
-		expect(screen.getByLabelText("Message the agent")).not.toHaveAttribute("aria-readonly");
+		expect(screen.getByLabelText("Message the agent")).toHaveAttribute("aria-readonly", "true");
+		await userEvent.click(within(band()).getByRole("button", { name: "Log in" }));
+		expect(useUiStore.getState().settingsModal).toMatchObject({ harnessView: "cloud", focusAgentId: "claude-code" });
 	});
 
 	it("waits for the login on the session's own host", async () => {

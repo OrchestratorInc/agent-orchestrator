@@ -1,7 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { appI18n } from "../i18n";
-import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, type PalettePreferences } from "./palette-registry";
+import { useUiStore } from "../stores/ui-store";
+import { buildChoiceCommands, buildSettingsCommands, buildShortcutCommands, choiceValue, searchSettings, type PalettePreferences } from "./palette-registry";
 import { filterCommands } from "./command-palette";
+
+const { captureRendererEventMock } = vi.hoisted(() => ({
+	captureRendererEventMock: vi.fn().mockResolvedValue(true),
+}));
+
+vi.mock("./telemetry", async (importOriginal) => ({
+	...(await importOriginal<typeof import("./telemetry")>()),
+	captureRendererEvent: captureRendererEventMock,
+}));
 
 const t = appI18n.t.bind(appI18n);
 
@@ -60,10 +70,17 @@ describe("palette registry", () => {
 	it("offers Developer Mode rows only in Developer Mode and Window translucency only on macOS", () => {
 		const regular = buildSettingsCommands(t, { developerMode: false, diagnostics: false }).map((item) => item.id);
 		const developerMac = buildSettingsCommands(t, { developerMode: true, diagnostics: false, mac: true }).map((item) => item.id);
-		for (const id of ["side-chats", "split-panes", "cli-link", "transparency"]) {
+		for (const id of ["split-panes", "transparency"]) {
 			expect(regular).not.toContain(`setting:${id}`);
 			expect(developerMac).toContain(`setting:${id}`);
 		}
+		expect(regular).toContain("setting:cli-link");
+		expect(regular).toContain("setting:interface-v2");
+		expect(regular).toContain("setting:open-orchestrator-on-project-click");
+		expect(buildSettingsCommands(t, { developerMode: false, diagnostics: false, windows: true }).map((command) => command.id)).not.toContain("setting:cli-link");
+		// Side chats have no setting: they are always on.
+		expect(regular).not.toContain("setting:side-chats");
+		expect(developerMac).not.toContain("setting:side-chats");
 	});
 
 	it("lists only rows the settings pages still show", () => {
@@ -77,6 +94,7 @@ describe("palette registry", () => {
 	it("names a row's page beside it and keeps page keywords on the page row", () => {
 		const items = buildSettingsCommands(t, { developerMode: false, diagnostics: false });
 		const logins = items.find((item) => item.id === "setting:harness-logins");
+		expect(logins?.title).toBe("Agent logins");
 		expect(logins?.subtitle).toBe(t("settings.harness"));
 		expect(logins?.action).toEqual({ kind: "open-settings-section", section: "harness", focus: t("settings.harness.viewLabel") });
 		// Accounts live on the Harness page, so an accounts search lands there.
@@ -111,6 +129,40 @@ describe("palette registry", () => {
 		expect(sound).toMatchObject({ toggled: false, keepOpen: true, action: { kind: "run" } });
 	});
 
+	it("records telemetry when toggling open-orchestrator-on-project-click from the palette", () => {
+		captureRendererEventMock.mockClear();
+		useUiStore.setState({ openOrchestratorOnProjectClick: true });
+		try {
+			const offCmd = buildSettingsCommands(t, {
+				developerMode: false,
+				diagnostics: false,
+				prefs: { ...prefs, toggles: { "open-orchestrator-on-project-click": true } },
+			}).find((item) => item.id === "setting:open-orchestrator-on-project-click");
+			expect(offCmd?.action?.kind).toBe("run");
+			if (offCmd?.action?.kind === "run") offCmd.action.run();
+			expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(false);
+			expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+				opens_orchestrator: false,
+				source: "cmdk",
+			});
+
+			const onCmd = buildSettingsCommands(t, {
+				developerMode: false,
+				diagnostics: false,
+				prefs: { ...prefs, toggles: { "open-orchestrator-on-project-click": false } },
+			}).find((item) => item.id === "setting:open-orchestrator-on-project-click");
+			expect(onCmd?.action?.kind).toBe("run");
+			if (onCmd?.action?.kind === "run") onCmd.action.run();
+			expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(true);
+			expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
+				opens_orchestrator: true,
+				source: "cmdk",
+			});
+		} finally {
+			useUiStore.setState({ openOrchestratorOnProjectClick: true });
+		}
+	});
+
 	it("opens a choice list from its setting, naming the current choice", () => {
 		const items = buildSettingsCommands(t, { developerMode: false, diagnostics: false, prefs });
 		expect(items.find((item) => item.id === "setting:theme")).toMatchObject({
@@ -133,5 +185,31 @@ describe("palette registry", () => {
 		const items = buildSettingsCommands(t, { developerMode: false, diagnostics: false, prefs });
 		expect(filterCommands(items, "nord")[0]?.id).toBe("setting:color-theme");
 		expect(items.some((item) => item.id.startsWith("choice:"))).toBe(false);
+	});
+
+	describe("settings search", () => {
+		const general = { id: "general" as const, label: "General" };
+		const regular = { developerMode: false, diagnostics: false };
+
+		it("finds a row by a synonym and lands on it, on its page", () => {
+			expect(searchSettings(t, "dark mode", [general], regular)[0]).toEqual({ id: "setting:theme", section: "general", title: "Theme", focus: "Theme" });
+		});
+
+		it("searches only the pages the rail shows and the rows those pages show", () => {
+			const diagnostics = { id: "diagnostics" as const, label: "Diagnostics" };
+			const developer = { developerMode: true, diagnostics: true };
+			expect(searchSettings(t, "diagnostics", [general], developer)).toEqual([]);
+			expect(searchSettings(t, "diagnostics", [general, diagnostics], developer)[0]).toMatchObject({ section: "diagnostics", focus: undefined });
+			expect(searchSettings(t, "split panes", [general], regular)).toEqual([]);
+			expect(searchSettings(t, "split panes", [general], developer)[0]).toMatchObject({ section: "general", focus: "Split panes" });
+			// Updates shows the Feature build row only in Developer mode.
+			const updates = { id: "updates" as const, label: "Updates" };
+			expect(searchSettings(t, "preview build", [updates], regular)).toEqual([]);
+			expect(searchSettings(t, "preview build", [updates], developer)[0]).toMatchObject({ section: "updates", focus: "Feature build" });
+		});
+
+		it("finds a page the index does not name by its rail label", () => {
+			expect(searchSettings(t, "upgr", [general, { id: "billing", label: "Upgrade" }], regular)[0]).toEqual({ id: "setting:billing", section: "billing", title: "Upgrade", focus: undefined });
+		});
 	});
 });

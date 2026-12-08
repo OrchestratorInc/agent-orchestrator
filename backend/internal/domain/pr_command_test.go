@@ -1,6 +1,9 @@
 package domain
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestCommandMayChangePR(t *testing.T) {
 	for command, want := range map[string]bool{
@@ -10,6 +13,8 @@ func TestCommandMayChangePR(t *testing.T) {
 		"bash -lc 'gh pr review --approve'":   true,
 		"gh pr create --fill":                 true,
 		"gh pr edit 3 --title x":              true,
+		"glab mr create --fill":               true,
+		`C:\tools\gh.exe pr create --fill`:    true,
 		"git status; git push -u origin HEAD": true,
 		"gh pr view 3":                        false,
 		"gh pr checks":                        false,
@@ -20,6 +25,44 @@ func TestCommandMayChangePR(t *testing.T) {
 	} {
 		if got := CommandMayChangePR(command); got != want {
 			t.Errorf("CommandMayChangePR(%q) = %v, want %v", command, got, want)
+		}
+	}
+}
+
+func TestCreatedPRURLs(t *testing.T) {
+	const (
+		pr7 = "https://github.com/acme/repo/pull/7"
+		pr8 = "https://github.com/acme/repo/pull/8"
+		mr3 = "https://gitlab.example.com/group/sub/repo/-/merge_requests/3"
+	)
+	for _, tc := range []struct {
+		name, command, output string
+		want                  []string
+	}{
+		{"gh prints the url last", "gh pr create --draft --fill", "Creating pull request for perf/a into main in acme/repo\n\n" + pr7 + "\n", []string{pr7}},
+		{"after other commands", "git push -u origin HEAD && gh pr create --fill", "branch set up\n" + pr7, []string{pr7}},
+		{"env, path and alias", "GH_TOKEN=\"a b\" /opt/homebrew/bin/gh pr new --fill", pr7, []string{pr7}},
+		{"captured then echoed", "url=$(gh pr create --fill); echo \"$url\"", pr7, []string{pr7}},
+		{"captured then echoed as a variable", "PR_URL=$(gh pr create --fill)\necho \"PR_URL=$PR_URL\"\ngh pr comment \"$PR_URL\" -b ok", "PR_URL=" + pr7 + "\n" + pr7 + "#issuecomment-1\n", []string{pr7}},
+		{"leftover wrapper quote", "'gh pr create --fill --body $'\"'## Summary", pr7, []string{pr7}},
+		{"terminal line endings and colour", "gh pr create --fill", "\x1b[32m" + pr7 + "\x1b[0m\r\n", []string{pr7}},
+		{"several in one command", "for b in a b; do gh pr create --head perf/$b --fill; done", pr7 + "\n" + pr8 + "\n" + pr7 + "\n", []string{pr7, pr8}},
+		{"glab indents the url", "glab mr create --fill --yes", "!3 Title (perf/a)\n " + mr3 + "\n", []string{mr3}},
+
+		{"read-only gh", "gh pr view 7 --json url -q .url", pr7, nil},
+		{"gh pr list", "gh pr list", pr7, nil},
+		{"echo", "echo " + pr7, pr7, nil},
+		{"git log", "git log --oneline -3", "abc123 Merge " + pr7, nil},
+		{"quoted mention is not a command", "echo \"run gh pr create next\"; gh pr view --json url -q .url", pr7, nil},
+		{"commit message mention", "git commit -m 'docs: gh pr create flow' && gh pr view -q .url --json url", pr7, nil},
+		{"gh refuses an existing pr", "gh pr create --fill; echo done", "a pull request for branch \"perf/a\" into branch \"main\" already exists:\n" + pr7 + "\ndone", nil},
+		{"url inside a sentence", "gh pr create --fill", "see " + pr7 + " for details\nurl: " + pr7 + "\n" + pr7 + "#issuecomment-1", nil},
+		{"url inside json", "gh pr create --fill", "{\"url\":\"" + pr7 + "\"}", nil},
+		{"not a pull request url", "gh pr create --fill", "https://github.com/acme/repo/pull/new/perf/a\nhttps://github.com/acme/repo/issues/7\nhttp://github.com/acme/repo/pull/7", nil},
+		{"no output", "gh pr create --web", "", nil},
+	} {
+		if got := CreatedPRURLs(tc.command, tc.output); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: CreatedPRURLs(%q) = %v, want %v", tc.name, tc.command, got, tc.want)
 		}
 	}
 }

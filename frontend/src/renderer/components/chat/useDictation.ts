@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { dictationClient } from "../../lib/dictation-client";
 import { playDictationSound } from "../../lib/dictation-sound";
 import type { DictationEvent } from "../../../shared/dictation";
 
-export type DictationPhase = "idle" | "starting" | "listening" | "finishing";
+import type { DictationPhase } from "../../../shared/dictation-controller";
+
+export type { DictationPhase };
 
 /** How long a recording that is finishing may hold up the next composer's start. */
 const HANDOFF_TIMEOUT_MS = 8000;
@@ -75,6 +77,9 @@ export function useDictation(target: DictationTarget) {
 					setError(event.message);
 					end(true);
 					break;
+				case "superseded":
+					end(true);
+					break;
 				case "exit":
 					setError("Dictation stopped unexpectedly.");
 					end(true);
@@ -111,7 +116,7 @@ export function useDictation(target: DictationTarget) {
 		[end, cancelPendingStart],
 	);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		setPhase("idle");
 		const onEnd = targetRef.current.onEnd;
 		return () => {
@@ -132,7 +137,9 @@ export function useDictation(target: DictationTarget) {
 		owner = self.current;
 		stopRequested.current = false;
 		const started = ++generation.current;
-		unsubscribe.current = dictationClient.onEvent(onEvent);
+		unsubscribe.current = dictationClient.onEvent((event) => {
+			if (generation.current === started && owns()) onEvent(event);
+		});
 		setError(undefined);
 		setPhase("starting");
 		// Played before the microphone opens, so it can never reach the recording.

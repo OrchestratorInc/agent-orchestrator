@@ -23,6 +23,24 @@ import (
 // the CLI reads it.
 const EnvComputerUse = "AO_COMPUTER_USE"
 
+// EnvCanvas is set to "1" on a chat session's `ao mcp` server when the design
+// canvas (Developer mode) was on as the session started; the server then
+// offers the canvas tools.
+const EnvCanvas = "AO_CANVAS"
+
+// EnvConnectorToken carries a session's connector token to an agent CLI and to the ao-mcp it starts.
+const EnvConnectorToken = "AO_CONNECTOR_TOKEN" // #nosec G101 -- the name of an environment variable, not a credential.
+
+// EnvComputerUseTarget is set beside EnvComputerUse to where the session was
+// told computer use runs: "local" or the remote host ID chosen under "Run
+// computer use on". `ao mcp` sends it with each call, so a session whose
+// target changed is refused instead of acting on another computer.
+const EnvComputerUseTarget = "AO_COMPUTER_USE_TARGET"
+
+// EnvTerminateOnPRMerge sets the daemon-wide default for whether sessions
+// auto-terminate when their PR is merged.
+const EnvTerminateOnPRMerge = "AO_TERMINATE_ON_PR_MERGE"
+
 const (
 	// LoopbackHost is the only host the daemon ever binds. There is deliberately
 	// no AO_HOST env var: the daemon has no auth/CORS/TLS and a stray
@@ -80,9 +98,12 @@ type TelemetryConfig struct {
 	// when AO_TELEMETRY_EVENTS was explicitly set to on.
 	EventsExplicit bool
 	Metrics        bool
-	Remote         TelemetryRemote
-	PostHogKey     string
-	PostHogHost    string
+	// Export environment facts are captured before telemetry env is scrubbed.
+	IsCI        bool
+	IsContainer bool
+	Remote      TelemetryRemote
+	PostHogKey  string
+	PostHogHost string
 	// DisabledEvents names event streams that must never reach the remote
 	// (billed) sink. This is the kill switch: a stream that turns out to be
 	// noisy or expensive can be silenced by configuration, without waiting for
@@ -152,6 +173,11 @@ type Config struct {
 	// AO_DATA_DIR is explicitly set, that override is also the state root so an
 	// isolated daemon never leaks account state into the default home.
 	StateDir string
+	// AllowNewerSchema lets the daemon and `ao import` open a database that a
+	// newer AO already migrated (AO_ALLOW_NEWER_SCHEMA). It is off by default:
+	// both refuse such a database rather than run against a schema they do not
+	// know. It exists for developers who switch branches on a shared dev data dir.
+	AllowNewerSchema bool
 	// Agent is the compatibility agent adapter id selected by AO_AGENT;
 	// startSession fails fast if no adapter with this id is registered.
 	Agent string
@@ -233,6 +259,9 @@ type Config struct {
 	// AgentBrowserToken is the agent browser's own credential
 	// (AO_AGENT_BROWSER_TOKEN). The daemon adds it; clients never see it.
 	AgentBrowserToken string
+	// TerminateOnPRMerge is the daemon-wide default for whether sessions auto-terminate
+	// when their PR is merged (AO_TERMINATE_ON_PR_MERGE). Nil falls back to hardcoded false.
+	TerminateOnPRMerge *bool
 }
 
 // Addr returns the host:port the HTTP server binds. It uses net.JoinHostPort so
@@ -253,6 +282,8 @@ func (c Config) Addr() string {
 //	AO_INSTALLER_SHUTDOWN_TIMEOUT harness installer drain (Go duration > 0, default systeminstall.DefaultShutdownTimeout)
 //	AO_RUN_FILE          running.json path   (default ~/.ao/running.json)
 //	AO_DATA_DIR          durable state dir   (default ~/.ao/data)
+//	AO_ALLOW_NEWER_SCHEMA open a database a newer AO migrated off|on (default off;
+//	                     developer escape hatch for switching branches)
 //	AO_AGENT             compatibility agent id (default claude-code)
 //	AO_APP_RUN_ID        desktop-app launch id, set by the Electron supervisor
 //	                     (default: a fresh id minted per daemon boot)
@@ -425,6 +456,13 @@ func Load() (Config, error) {
 		}
 		cfg.HarnessUpdateInterval = d
 	}
+	if raw, present := os.LookupEnv(EnvTerminateOnPRMerge); present && strings.TrimSpace(raw) != "" {
+		v, err := parseToggleEnv(EnvTerminateOnPRMerge, raw)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.TerminateOnPRMerge = &v
+	}
 	if raw, present := os.LookupEnv("AO_TELEMETRY_EVENTS"); present && strings.TrimSpace(raw) != "" {
 		v, err := parseToggleEnv("AO_TELEMETRY_EVENTS", raw)
 		if err != nil {
@@ -505,6 +543,14 @@ func Load() (Config, error) {
 		cfg.TrackerIntake = v
 	}
 
+	if raw, ok := os.LookupEnv("AO_ALLOW_NEWER_SCHEMA"); ok && strings.TrimSpace(raw) != "" {
+		v, err := parseToggleEnv("AO_ALLOW_NEWER_SCHEMA", raw)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.AllowNewerSchema = v
+	}
+
 	if raw := os.Getenv("AO_CLIENT"); raw != "" {
 		cfg.Client = strings.TrimSpace(raw)
 	}
@@ -535,7 +581,12 @@ func Load() (Config, error) {
 		cfg.CloudControlPlaneURL = u
 	}
 
-	if raw := strings.TrimSpace(os.Getenv("AO_AGENT_BROWSER_URL")); raw != "" {
+	// An AO session process carries the service URL (so `ao browser` knows a
+	// remote browser exists) but not its token: its daemon holds the token and
+	// gates every command. Such a process never serves the agent browser.
+	sessionProcess := strings.TrimSpace(os.Getenv("AO_BROWSER_CAPABILITY")) != "" &&
+		strings.TrimSpace(os.Getenv("AO_AGENT_BROWSER_TOKEN")) == ""
+	if raw := strings.TrimSpace(os.Getenv("AO_AGENT_BROWSER_URL")); raw != "" && !sessionProcess {
 		u, err := parseAgentBrowserURL(raw)
 		if err != nil {
 			return Config{}, err
@@ -557,9 +608,9 @@ func Load() (Config, error) {
 }
 
 // telemetryEnvKeys are the variables the desktop stamps on the daemon so it
-// exports product telemetry. Load reads them once; nothing else in the daemon
-// does.
+// exports product telemetry. Startup consumes them before scrubbing.
 var telemetryEnvKeys = []string{
+	"AO_TELEMETRY_CI",
 	"AO_TELEMETRY_EVENTS",
 	"AO_TELEMETRY_METRICS",
 	"AO_TELEMETRY_REMOTE",
@@ -581,6 +632,11 @@ func ScrubTelemetryEnv() {
 	for _, key := range telemetryEnvKeys {
 		_ = os.Unsetenv(key)
 	}
+}
+
+// ParseToggle parses boolean toggle strings (on/true/1/yes vs off/false/0/no).
+func ParseToggle(name, raw string) (bool, error) {
+	return parseToggleEnv(name, raw)
 }
 
 func parseToggleEnv(name, raw string) (bool, error) {

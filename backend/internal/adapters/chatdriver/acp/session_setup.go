@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -74,6 +75,16 @@ func normalizeAdditionalDirectories(cwd string, directories []string, supported,
 	return nil, nil
 }
 
+// sessionDirectories is the additional directories a session is created with:
+// the workspace's own, plus the binding's optional ones where supported.
+func (d *Driver) sessionDirectories(launch LaunchConfig, directories []string, init acpsdk.InitializeResponse) ([]string, error) {
+	supported := init.AgentCapabilities.SessionCapabilities.AdditionalDirectories != nil
+	if supported && d.cfg.OptionalDirectories != nil {
+		directories = append(slices.Clone(directories), d.cfg.OptionalDirectories(launch)...)
+	}
+	return normalizeAdditionalDirectories(launch.WorkspacePath, directories, supported, d.cfg.ImplicitWorkspaceDirectories)
+}
+
 func normalizeMCPServers(configs []ports.ChatMCPServerConfig, caps acpsdk.McpCapabilities) ([]acpsdk.McpServer, error) {
 	if len(configs) == 0 {
 		return []acpsdk.McpServer{}, nil
@@ -95,6 +106,13 @@ func normalizeMCPServers(configs []ports.ChatMCPServerConfig, caps acpsdk.McpCap
 				Env: environmentVariables(config.Env),
 			}})
 		case "http":
+			if !caps.Http && config.Relay != nil && strings.TrimSpace(config.Relay.Command) != "" {
+				servers = append(servers, acpsdk.McpServer{Stdio: &acpsdk.McpServerStdio{
+					Name: name, Command: config.Relay.Command, Args: append([]string{}, config.Relay.Args...),
+					Env: environmentVariables(config.Relay.Env),
+				}})
+				continue
+			}
 			if !caps.Http {
 				return nil, fmt.Errorf("ACP agent does not support HTTP MCP server %q", name)
 			}

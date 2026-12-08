@@ -4,7 +4,7 @@ import type { DictationEvent } from "../../shared/dictation";
 import workletURL from "./dictation-worklet.js?url&no-inline";
 
 const listeners = new Set<(event: DictationEvent) => void>();
-let active: { native?: boolean; stop(): Promise<void>; cancel(): void } | undefined;
+let active: { nativeRun?: number; stop(): Promise<void>; cancel(): void } | undefined;
 let generation = 0;
 let finishRequested = false;
 const emit = (event: DictationEvent) => {
@@ -27,7 +27,7 @@ export const dictationClient = {
 	onEvent(listener: (event: DictationEvent) => void) {
 		listeners.add(listener);
 		const unsubscribe = aoBridge.dictation.onEvent((event) => {
-			if (active?.native) listener(event);
+			if (active?.nativeRun !== undefined && active.nativeRun === event.run) listener(event);
 		});
 		return () => {
 			listeners.delete(listener);
@@ -48,15 +48,19 @@ export const dictationClient = {
 		if (data.selected === "native-macos") {
 			if (!nativeDictationAvailable())
 				throw new Error("macOS dictation needs the desktop app. Choose a downloaded model in Settings → Dictation.");
+			const access = await aoBridge.dictation.authorize();
+			if (started !== generation) return;
+			if (!access.granted) throw new Error(access.message ?? "Dictation is not available.");
 			active = {
-				native: true,
+				nativeRun: started,
 				stop: () => aoBridge.dictation.stop(),
 				cancel: () => {
 					void aoBridge.dictation.cancel();
 				},
 			};
-			await aoBridge.dictation.start();
+			const accepted = await aoBridge.dictation.start(started);
 			if (started !== generation) return;
+			if (!accepted) throw new Error("Dictation is not available.");
 			if (finishRequested) await active?.stop();
 			return;
 		}
