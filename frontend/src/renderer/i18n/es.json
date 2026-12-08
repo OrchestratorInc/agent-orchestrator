@@ -1676,7 +1676,6 @@
 	"inspector.started": "Iniciado",
 	"inspector.startedFromPrompt": "Iniciado desde el prompt guardado",
 	"inspector.summary": "Resumen",
-	"inspector.newTab": "Nueva pestaña",
 	"inspector.closeTab": "Cerrar {{tab}}",
 	"inspector.launcherAria": "Abrir un panel",
 	"inspector.archive": "Archivar sesión",

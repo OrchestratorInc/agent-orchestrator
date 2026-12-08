@@ -943,7 +943,7 @@ html[data-theme="light"] .browser-popout-overlay--mac-windowed .workspace-topbar
 }
 
 /* Modular inspector tabs wrap reorderable items in a Reorder.Group inside the
- * scroll strip, with the optional temporary "New tab" sibling after it. */
+ * scroll strip. */
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > :last-child > [data-terminal-tab-key]:last-child [data-terminal-tab-frame],
 .center-panel-shell--tab-pills .session-inspector__tablist--modular > [data-terminal-tab-key]:last-child [data-terminal-tab-frame] {
 	margin-inline-end: var(--floating-tab-gap);
@@ -9617,23 +9617,6 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 
 html[data-new-desktop-ui]:not([data-theme="light"]) .session-inspector__toolbar {
 	border-bottom-color: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
-}
-
-html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector-launcher-item] {
-	border-radius: var(--radius-overlay-row);
-	padding-block: 6px;
-	font-size: var(--font-size-base);
-	line-height: 20px;
-	color: var(--foreground);
-}
-
-html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector-launcher-item]:is(:hover, :focus-visible) {
-	background-color: color-mix(in oklab, var(--foreground) 12%, transparent);
-}
-
-html[data-new-desktop-ui] [data-testid="inspector-tab-launcher"] [data-inspector-launcher-shortcut] {
-	letter-spacing: normal;
-	color: var(--muted-foreground);
 }
 
 /* The design canvas while it zooms (SessionCanvasView): the parts drawn at

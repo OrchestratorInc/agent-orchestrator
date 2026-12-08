@@ -1643,7 +1643,6 @@
 	"inspector.started": "Başlatıldı",
 	"inspector.startedFromPrompt": "Kayıtlı istemden başlatıldı",
 	"inspector.summary": "Özet",
-	"inspector.newTab": "Yeni sekme",
 	"inspector.closeTab": "{{tab}} sekmesini kapat",
 	"inspector.launcherAria": "Panel aç",
 	"inspector.archive": "Oturumu arşivle",
