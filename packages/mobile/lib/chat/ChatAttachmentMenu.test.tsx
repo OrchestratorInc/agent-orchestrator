@@ -192,7 +192,7 @@ describe("ChatAttachmentMenu on Android", () => {
 		// A finger on the plus: it lands at `landAt` and lifts at `liftAt`.
 		const tapPlus = (landAt: number, liftAt: number) => {
 			now(landAt);
-			act(() => plus().props.onPressIn());
+			act(() => plus().props.onTouchStart());
 			now(liftAt);
 			act(() => plus().props.onPress());
 		};
@@ -226,6 +226,23 @@ describe("ChatAttachmentMenu on Android", () => {
 			now(1_000);
 			open();
 			tapPlusWhileOpen(2_000, 900);
+			expect(dropdown().props.expanded).toBe(false);
+		});
+
+		// A finger that slides off the plus and back on presses in again; the
+		// press still belongs to the touch that closed the menu as it landed.
+		it("stays closed on a second tap that slides off the plus and back", () => {
+			render(ChatAttachmentMenu);
+			now(1_000);
+			open();
+			now(2_000);
+			act(() => dropdown().props.onDismissRequest());
+			now(2_010);
+			act(() => plus().props.onTouchStart());
+			now(2_200);
+			act(() => plus().props.onPressIn?.());
+			now(2_250);
+			act(() => plus().props.onPress());
 			expect(dropdown().props.expanded).toBe(false);
 		});
 

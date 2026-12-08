@@ -118,6 +118,8 @@ function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: 
 	}, [disabled, canAttachFile, anchor]);
 	// When this press's touch landed: a tap elsewhere that closed the menu just
 	// before is not this one (see useMenuTriggers). TalkBack presses with none.
+	// Taken as the finger lands rather than on press-in, which fires again when
+	// a finger slides off the plus and back on.
 	const touchedAt = useRef<number | undefined>(undefined);
 	const button = { accessibilityRole: "button", accessibilityLabel: "Attach", accessibilityState: { disabled } } as const;
 	// A plus, not a paperclip: the composer is one row of three controls, and the
@@ -143,7 +145,7 @@ function AttachButton({ disabled, canAttachFile, onChoosePhoto, onChooseFile }: 
 	return (
 		<Pressable
 			{...button}
-			onPressIn={() => { touchedAt.current = Date.now(); }}
+			onTouchStart={() => { touchedAt.current = Date.now(); }}
 			onPress={() => {
 				const at = touchedAt.current;
 				touchedAt.current = undefined;
