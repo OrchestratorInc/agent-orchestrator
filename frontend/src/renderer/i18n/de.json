@@ -3525,6 +3525,7 @@
 	"displayStatus.commented": "Kommentiert",
 	"displayStatus.changesRequested": "Änderungen angefordert",
 	"displayStatus.waitingOnBasePR": "Wartet auf Basis-PR",
+	"displayStatus.waitingOnOrchestrator": "Wartet auf Orchestrator",
 	"displayStatus.mergeable": "Mergebereit",
 	"displayStatus.approved": "Genehmigt",
 	"displayStatus.merged": "Gemerged",

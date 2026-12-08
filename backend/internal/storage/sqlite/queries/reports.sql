@@ -1,10 +1,21 @@
 -- name: CreateReport :one
 INSERT INTO reports (
     id, session_id, project_id, state, note, message, created_at, available_at,
-    settlement_deadline, repeat_count, target_session_id
+    settlement_deadline, repeat_count, target_session_id, audience, audience_session_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING *;
+
+-- name: EscalateNewestQuestion :execrows
+-- Hands a session's newest question or stuck report on to the user, once.
+UPDATE reports
+SET escalated_at = COALESCE(escalated_at, sqlc.arg(escalated_at))
+WHERE id = (
+    SELECT q.id FROM reports q
+    WHERE q.session_id = sqlc.arg(session_id) AND q.state IN ('needs_input', 'stuck')
+    ORDER BY q.created_at DESC, q.id DESC
+    LIMIT 1
+);
 
 -- name: CreateReportOutput :exec
 INSERT INTO report_outputs (report_id, position, kind, reference, label)
@@ -159,7 +170,7 @@ WITH wanted_session AS (
     SELECT CAST(j.value AS TEXT) AS session_id
     FROM json_each(?) AS j
 )
-SELECT r.session_id, r.state, r.note, r.created_at,
+SELECT r.session_id, r.state, r.note, r.created_at, r.audience, r.audience_session_id, r.escalated_at,
     CAST(NOT EXISTS (
         SELECT 1
         FROM reports newer

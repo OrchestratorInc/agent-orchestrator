@@ -667,3 +667,49 @@ func TestReportStoreLeavesAQuestionABroadcastDidNotAnswer(t *testing.T) {
 	send(askingConv, asking, nudged.Add(time.Hour))
 	answered("the coordinator's message to it alone", true)
 }
+
+// A question for the orchestrator keeps who it asked, and escalating it hands
+// it to the user once; a session that never asked has nothing to escalate.
+func TestReportStoreEscalatesAQuestionForTheOrchestrator(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	sess, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiet, err := s.CreateSession(ctx, sampleRecord("ao"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := time.Now().UTC().Truncate(time.Second).Add(-10 * time.Minute)
+	if _, err := s.CreateReport(ctx, domain.ReportRecord{ID: "rpt_q", SessionID: sess.ID, ProjectID: "ao", State: domain.ReportNeedsInput, Note: "A or B?",
+		CreatedAt: asked, DeliveryState: domain.ReportPending, AvailableAt: asked, RepeatCount: 1,
+		Audience: domain.ReportForOrchestrator, AudienceSessionID: "ao-orch"}); err != nil {
+		t.Fatal(err)
+	}
+	hold := func() domain.ReportRecord {
+		t.Helper()
+		got, err := s.ListReportClaims(ctx, []domain.SessionID{sess.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[sess.ID].Hold
+	}
+	if h := hold(); h.Audience != domain.ReportForOrchestrator || h.AudienceSessionID != "ao-orch" || !h.EscalatedAt.IsZero() {
+		t.Fatalf("hold = %+v, want a question for ao-orch, not escalated", h)
+	}
+	escalated := asked.Add(5 * time.Minute)
+	if ok, err := s.EscalateQuestion(ctx, sess.ID, escalated); err != nil || !ok {
+		t.Fatalf("escalate = %v, %v", ok, err)
+	}
+	if ok, err := s.EscalateQuestion(ctx, sess.ID, escalated.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("escalate again = %v, %v", ok, err)
+	}
+	if h := hold(); !h.EscalatedAt.Equal(escalated) {
+		t.Fatalf("escalated at %v, want the first escalation %v", h.EscalatedAt, escalated)
+	}
+	if ok, err := s.EscalateQuestion(ctx, quiet.ID, escalated); err != nil || ok {
+		t.Fatalf("escalate a session that never asked = %v, %v; want false", ok, err)
+	}
+}

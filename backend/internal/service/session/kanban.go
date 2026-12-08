@@ -55,7 +55,8 @@ func kanbanHold(claims domain.ReportClaims) contract.KanbanReport {
 }
 
 func kanbanReport(r domain.ReportRecord) contract.KanbanReport {
-	return contract.KanbanReport{State: contract.ReportState(r.State), Note: r.Note, At: r.CreatedAt}
+	return contract.KanbanReport{State: contract.ReportState(r.State), Note: r.Note, At: r.CreatedAt,
+		Audience: contract.ReportAudience(r.Audience), AskedSession: string(r.AudienceSessionID), EscalatedAt: r.EscalatedAt}
 }
 
 // prSettledAt is when a merged or closed PR reached that state; zero while it

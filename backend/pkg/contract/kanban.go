@@ -110,7 +110,27 @@ type KanbanReport struct {
 	// has messaged the agent since. AO's own nudges and follow-ups do not
 	// count.
 	Answered bool
+	// Audience is who a question or stuck report asks, and AskedSession the
+	// orchestrator it asked. EscalatedAt is when that orchestrator handed it
+	// to the user.
+	Audience     ReportAudience
+	AskedSession string
+	EscalatedAt  time.Time
 }
+
+// ReportAudience is who a question or stuck report asks. Empty asks the user,
+// as every report did before audiences.
+type ReportAudience string
+
+// Report audiences.
+const (
+	ReportForUser         ReportAudience = "user"
+	ReportForOrchestrator ReportAudience = "orchestrator"
+)
+
+// OrchestratorAnswerWindow is how long a question for the orchestrator waits
+// on it before it becomes the user's question mark.
+const OrchestratorAnswerWindow = 30 * time.Minute
 
 // KanbanReviewRunFacts summarize AO's own review passes against one PR's
 // current head commit. Passes recorded for an earlier head are excluded before
@@ -444,6 +464,10 @@ const (
 	// DisplayWaitingOnBasePR is a PR that is clean against its base, but that
 	// base is another open PR's branch, so it lands only after that PR.
 	DisplayWaitingOnBasePR DisplayStatus = "Waiting on base PR"
+	// DisplayWaitingOnOrchestrator is a worker whose question or stuck report
+	// asked its orchestrator, which has not answered or handed it to the user
+	// yet. It is not the user's question mark.
+	DisplayWaitingOnOrchestrator DisplayStatus = "Waiting on orchestrator"
 	// Needs attention.
 	DisplayCIFailing      DisplayStatus = "CI failing"
 	DisplayMergeConflicts DisplayStatus = "Merge conflicts"
@@ -538,7 +562,7 @@ func DeriveKanbanPresentation(
 	// An agent waiting on a person's answer leaves its live PR work to that
 	// person, whatever the PR says: AO sends it no follow-ups meanwhile.
 	if hold, held := heldForPerson(session); held && !chosen.Merged && !chosen.Closed {
-		return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: holdStatus(hold), NextStep: holdStep(hold, now)}
+		return holdPresentation(hold, now)
 	}
 	presentation := KanbanPresentation{
 		Column:        column,
@@ -662,6 +686,20 @@ func holdStatus(hold KanbanReport) DisplayStatus {
 	return DisplayNeedsInput
 }
 
+// holdPresentation places a held agent. A question its orchestrator has not
+// answered or handed on yet, for up to OrchestratorAnswerWindow, waits quietly
+// in Validating; any other is the user's, in Needs attention.
+func holdPresentation(hold KanbanReport, now time.Time) KanbanPresentation {
+	if hold.Audience == ReportForOrchestrator && hold.EscalatedAt.IsZero() && now.Sub(hold.At) < OrchestratorAnswerWindow {
+		return KanbanPresentation{
+			Column:        KanbanValidating,
+			DisplayStatus: DisplayWaitingOnOrchestrator,
+			NextStep:      "Asked " + hold.AskedSession + " " + ago(hold.At, now) + ": " + shortNote(hold.Note),
+		}
+	}
+	return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: holdStatus(hold), NextStep: holdStep(hold, now)}
+}
+
 // holdStep says what a held agent asked, and how long ago.
 func holdStep(hold KanbanReport, now time.Time) string {
 	if hold.State == ReportStuck {
@@ -699,7 +737,7 @@ func stoppedPresentation(session KanbanSessionFacts, artifact bool, now time.Tim
 		status = artifactDisplayStatus(session, now, noSignalGrace)
 	}
 	if hold, held := heldForPerson(session); held {
-		return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: holdStatus(hold), NextStep: holdStep(hold, now)}
+		return holdPresentation(hold, now)
 	}
 	claim, superseded := currentClaim(session)
 	if claim.State == ReportDone && !askingPerson(session) {

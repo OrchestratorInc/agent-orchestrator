@@ -2,6 +2,7 @@ package report
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,7 +65,7 @@ func TestCreateDerivesOwnershipAndFixedDeliveryDeadlines(t *testing.T) {
 		{name: "free form batches for one hour", input: CreateInput{Message: "status"}, available: now.Add(time.Hour)},
 		{name: "output only batches for one hour", input: CreateInput{Outputs: []domain.ReportOutput{{Kind: domain.ReportOutputArtifact, Reference: "result"}}}, available: now.Add(time.Hour)},
 		{name: "checkpoint batches for one hour", input: CreateInput{State: domain.ReportCheckpoint, Note: "checkpoint"}, available: now.Add(time.Hour)},
-		{name: "needs input is immediate", input: CreateInput{State: domain.ReportNeedsInput, Note: "decision"}, available: now},
+		{name: "needs input is immediate", input: CreateInput{State: domain.ReportNeedsInput, Note: "A or B?"}, available: now},
 		{name: "stuck is immediate", input: CreateInput{State: domain.ReportStuck, Note: "blocked"}, available: now},
 		{name: "done settles for five minutes", input: CreateInput{State: domain.ReportDone, Note: "finished"}, available: now.Add(5 * time.Minute), settles: now.Add(5 * time.Minute)},
 	}
@@ -162,5 +163,90 @@ func TestCreateTargetsTheSessionThatStartedTheWorkerUnlessItIsAnOrchestrator(t *
 				t.Fatalf("target = %q, want %q", st.created.TargetSessionID, tt.want)
 			}
 		})
+	}
+}
+
+// askingStore is a project whose orchestrator may be live, and whose sessions'
+// newest questions can be escalated.
+type askingStore struct {
+	fakeStore
+	sessions  []domain.SessionRecord
+	escalated []domain.SessionID
+}
+
+func (a *askingStore) ListSessions(context.Context, domain.ProjectID) ([]domain.SessionRecord, error) {
+	return a.sessions, nil
+}
+
+func (a *askingStore) EscalateQuestion(_ context.Context, id domain.SessionID, _ time.Time) (bool, error) {
+	if id != "ao-7" {
+		return false, nil
+	}
+	a.escalated = append(a.escalated, id)
+	return true, nil
+}
+
+// A needs-input report asks something. Status notes filed as needs-input
+// ("#11218 complete", "Restoration check complete") held sessions with a "?"
+// nobody could answer.
+func TestCreateRefusesANeedsInputReportThatAsksNothing(t *testing.T) {
+	st := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-7", ProjectID: "ao", Kind: domain.KindWorker}}
+	_, err := New(Deps{Store: st}).Create(context.Background(), CreateInput{SessionID: "ao-7", State: domain.ReportNeedsInput, Note: "#11218 complete at 71b4ff1, MERGEABLE"})
+	if err == nil || !strings.Contains(err.Error(), "--checkpoint") || !strings.Contains(err.Error(), "--done") {
+		t.Fatalf("err = %v, want a refusal pointing at --checkpoint and --done", err)
+	}
+	if st.created.ID != "" {
+		t.Fatalf("stored %+v, want nothing stored", st.created)
+	}
+}
+
+// A question goes to the project's live orchestrator unless it names the user
+// or asks for them; with no orchestrator, it asks the user.
+func TestCreateAsksTheProjectsOrchestratorUnlessTheQuestionIsTheUsers(t *testing.T) {
+	orchestrator := domain.SessionRecord{ID: "ao-orch", ProjectID: "ao", Kind: domain.KindOrchestrator, Activity: domain.Activity{State: domain.ActivityIdle}}
+	gone := orchestrator
+	gone.IsTerminated = true
+	for _, tc := range []struct {
+		name     string
+		sessions []domain.SessionRecord
+		input    CreateInput
+		want     domain.ReportAudience
+		asked    domain.SessionID
+	}{
+		{"a question asks the orchestrator", []domain.SessionRecord{orchestrator}, CreateInput{State: domain.ReportNeedsInput, Note: "Should #11901 wait for master's fix?"}, domain.ReportForOrchestrator, "ao-orch"},
+		{"so does a stuck report", []domain.SessionRecord{orchestrator}, CreateInput{State: domain.ReportStuck, Note: "GitHub logs unreachable"}, domain.ReportForOrchestrator, "ao-orch"},
+		{"one that names the user asks the user", []domain.SessionRecord{orchestrator}, CreateInput{State: domain.ReportNeedsInput, Note: "Darren, use A, B, or C for this folder?"}, domain.ReportForUser, ""},
+		{"--for user asks the user", []domain.SessionRecord{orchestrator}, CreateInput{State: domain.ReportNeedsInput, Note: "Push to QA Manager?", For: domain.ReportForUser}, domain.ReportForUser, ""},
+		{"--for orchestrator wins over the name", []domain.SessionRecord{orchestrator}, CreateInput{State: domain.ReportNeedsInput, Note: "Has Darren approved this?", For: domain.ReportForOrchestrator}, domain.ReportForOrchestrator, "ao-orch"},
+		{"with no live orchestrator the user", []domain.SessionRecord{gone}, CreateInput{State: domain.ReportNeedsInput, Note: "A or B?", For: domain.ReportForOrchestrator}, domain.ReportForUser, ""},
+		{"a checkpoint asks no one", []domain.SessionRecord{orchestrator}, CreateInput{State: domain.ReportCheckpoint, Note: "half way"}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &askingStore{fakeStore: fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-7", ProjectID: "ao", Kind: domain.KindWorker}}, sessions: tc.sessions}
+			tc.input.SessionID = "ao-7"
+			r, err := New(Deps{Store: st, UserName: func() string { return "Darren" }}).Create(context.Background(), tc.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Audience != tc.want || r.AudienceSessionID != tc.asked {
+				t.Fatalf("audience = %q %q, want %q %q", r.Audience, r.AudienceSessionID, tc.want, tc.asked)
+			}
+		})
+	}
+	st := &askingStore{fakeStore: fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-7", ProjectID: "ao", Kind: domain.KindWorker}}}
+	if _, err := New(Deps{Store: st}).Create(context.Background(), CreateInput{SessionID: "ao-7", State: domain.ReportCheckpoint, Note: "half way", For: domain.ReportForUser}); err == nil {
+		t.Fatal("--for on a checkpoint was accepted")
+	}
+}
+
+// An orchestrator hands a question it cannot answer to the user.
+func TestEscalateHandsTheQuestionToTheUser(t *testing.T) {
+	st := &askingStore{}
+	s := New(Deps{Store: st})
+	if err := s.Escalate(context.Background(), "ao-7"); err != nil || len(st.escalated) != 1 {
+		t.Fatalf("err = %v, escalated = %v", err, st.escalated)
+	}
+	if err := s.Escalate(context.Background(), "ao-9"); err == nil || !strings.Contains(err.Error(), "no question") {
+		t.Fatalf("err = %v, want no question to escalate", err)
 	}
 }

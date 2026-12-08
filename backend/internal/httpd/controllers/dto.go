@@ -61,6 +61,9 @@ type CreateReportRequest struct {
 	Note      string                `json:"note,omitempty" maxLength:"1000"`
 	Message   string                `json:"message,omitempty" maxLength:"1000"`
 	Outputs   []ReportOutputRequest `json:"outputs,omitempty"`
+	// For is who a needs_input or stuck report asks. Omitted, it asks the
+	// project's live orchestrator unless the note names the user.
+	For string `json:"for,omitempty" enum:"user,orchestrator"`
 }
 
 // ReportOutputRequest is one ordered structured output reference.

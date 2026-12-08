@@ -3525,6 +3525,7 @@
 	"displayStatus.commented": "댓글 남김",
 	"displayStatus.changesRequested": "변경 요청됨",
 	"displayStatus.waitingOnBasePR": "기준 PR 대기 중",
+	"displayStatus.waitingOnOrchestrator": "Orchestrator 대기 중",
 	"displayStatus.mergeable": "병합 가능",
 	"displayStatus.approved": "승인됨",
 	"displayStatus.merged": "병합됨",

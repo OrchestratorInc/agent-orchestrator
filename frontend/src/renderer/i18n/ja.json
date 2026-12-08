@@ -3525,6 +3525,7 @@
 	"displayStatus.commented": "コメント済み",
 	"displayStatus.changesRequested": "変更要求あり",
 	"displayStatus.waitingOnBasePR": "ベース PR 待ち",
+	"displayStatus.waitingOnOrchestrator": "Orchestrator 待ち",
 	"displayStatus.mergeable": "マージ可能",
 	"displayStatus.approved": "承認済み",
 	"displayStatus.merged": "マージ済み",

@@ -3595,6 +3595,7 @@
 	"displayStatus.commented": "已评论",
 	"displayStatus.changesRequested": "已请求更改",
 	"displayStatus.waitingOnBasePR": "等待基础 PR",
+	"displayStatus.waitingOnOrchestrator": "等待 Orchestrator",
 	"displayStatus.mergeable": "可合并",
 	"displayStatus.approved": "已批准",
 	"displayStatus.merged": "已合并",
