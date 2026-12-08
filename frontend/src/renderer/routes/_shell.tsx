@@ -1400,7 +1400,8 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	const windowTranslucencyRestartRequired = useWindowTranslucencyRestartRequired();
 	const activeWindowTranslucent = windowTranslucent && !windowTranslucencyRestartRequired;
 
-	// Match the native window background to the sidebar fill, following both the
+	const nativeBackgroundToken = isWindows && onboardingCoversShell ? "--background" : "--sidebar";
+	// Match the native window background to the visible surface, following both the
 	// mode and the color theme. Deferred a frame so data-theme and
 	// data-style-theme have been applied before the token is read. A translucent
 	// window paints no background, and the read forces a whole-document style
@@ -1408,14 +1409,14 @@ const replacementErrorCount = Object.keys(orchestratorReplacementErrors).length;
 	useEffect(() => {
 		if (activeWindowTranslucent) return;
 		const frame = requestAnimationFrame(() => {
-			const color = resolveCssColorToHex("--sidebar");
+			const color = resolveCssColorToHex(nativeBackgroundToken);
 			if (color) {
 				const symbolColor = isWindows ? resolveCssColorToHex("--fg-muted") : null;
 				void aoBridge.theme?.setWindowBackground(color, symbolColor ?? undefined);
 			}
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi]);
+	}, [resolvedTheme, themeStyle, activeWindowTranslucent, newDesktopUi, nativeBackgroundToken]);
 	useEffect(() => {
 		if (!isMac) return;
 		applyWindowTranslucency(windowTranslucent);
