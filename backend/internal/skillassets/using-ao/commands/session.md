@@ -370,7 +370,8 @@ then end your turn. When the turn ends:
 - A Codex Chat session reloads its MCP servers in place when Orchestrator's
   connectors are exactly the ones it started with. Every other session restarts on
   its own conversation: Codex in Terminal UI, Codex Chat after a connector change,
-  and every other agent.
+  and every other agent except Unreal Agent in Chat, which cannot restart on its
+  conversation and is refused with `AGENT_RELOAD_UNSUPPORTED`.
 - A Terminal UI session also waits for commands the agent left running in its
   terminal (tests, a dev server), since a restart would stop them.
 - Orchestrator refreshes its saved model list for the agent, so pickers, `ao spawn`
