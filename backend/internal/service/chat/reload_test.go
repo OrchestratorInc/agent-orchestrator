@@ -133,8 +133,8 @@ func TestReloadChatReloadsInPlaceUnlessConnectorsChanged(t *testing.T) {
 	wakeOnNewRelease(t, h, conv.hibernationConversation, nil)
 	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	linear := func(map[string]string, string) []ports.ChatMCPServerConfig {
-		return []ports.ChatMCPServerConfig{{Name: "linear", Type: "http", URL: "http://127.0.0.1/connectors/linear"}}
+	linear := func(map[string]string, string) ([]ports.ChatMCPServerConfig, bool) {
+		return []ports.ChatMCPServerConfig{{Name: "linear", Type: "http", URL: "http://127.0.0.1/connectors/linear"}}, false
 	}
 	result, err = h.svc.ReloadChat(waitCtx, testSession, linear)
 	if err != nil || !result.Done || result.InPlace {
@@ -195,5 +195,23 @@ func TestReloadChatClearsAnEffortTheProviderRefusedOnResume(t *testing.T) {
 	}
 	if conv.forgotten != "medium" {
 		t.Fatalf("provider fallback effort forgotten = %q, want medium", conv.forgotten)
+	}
+}
+
+// An in-place reload restarts only tool servers. When the session's shared
+// skills changed, the provider restarts instead, so the new skills load.
+func TestReloadChatRestartsWhenSkillsChanged(t *testing.T) {
+	h, conv, _ := reloadingHarness(t)
+	ctx := context.Background()
+	wakeOnNewRelease(t, h, conv.hibernationConversation, nil)
+	skillsChanged := func(map[string]string, string) ([]ports.ChatMCPServerConfig, bool) { return nil, true }
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	result, err := h.svc.ReloadChat(waitCtx, testSession, skillsChanged)
+	if err != nil || !result.Done || result.InPlace {
+		t.Fatalf("reload with changed skills = %+v, %v; want a restart", result, err)
+	}
+	if conv.reloads.Load() != 0 || conv.calls.Load() != 1 {
+		t.Fatalf("reloads = %d, stops = %d; want a restart and no in-place reload", conv.reloads.Load(), conv.calls.Load())
 	}
 }

@@ -980,8 +980,8 @@ func (c chatLauncher) WaitForWake(ctx context.Context, id domain.SessionID) erro
 
 func (c chatLauncher) CanReloadChat(id domain.SessionID) bool { return c.svc.CanReloadChat(id) }
 
-func (c chatLauncher) ReloadChat(ctx context.Context, id domain.SessionID, connectors func(env map[string]string, workspace string) []ports.ChatMCPServerConfig) (ports.ChatReloadResult, error) {
-	return c.svc.ReloadChat(ctx, id, connectors)
+func (c chatLauncher) ReloadChat(ctx context.Context, id domain.SessionID, launch func(env map[string]string, workspace string) ([]ports.ChatMCPServerConfig, bool)) (ports.ChatReloadResult, error) {
+	return c.svc.ReloadChat(ctx, id, launch)
 }
 
 // The manager discovers these optional capabilities by type assertion, so a

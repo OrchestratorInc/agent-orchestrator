@@ -368,8 +368,9 @@ call that asked. On yourself: run `ao session reload` (or the `session_reload` t
 then end your turn. When the turn ends:
 
 - A Codex Chat session reloads its MCP servers in place when Orchestrator's
-  connectors are exactly the ones it started with. Every other session restarts on
-  its own conversation: Codex in Terminal UI, Codex Chat after a connector change,
+  connectors are exactly the ones it started with and its shared skills have not
+  changed. Every other session restarts on its own conversation: Codex in Terminal
+  UI, Codex Chat after a connector or skill change,
   and every other agent except Unreal Agent in Chat, which cannot restart on its
   conversation and is refused with `AGENT_RELOAD_UNSUPPORTED`.
 - A Terminal UI session restarts on its conversation only once its agent has
@@ -387,7 +388,9 @@ then end your turn. When the turn ends:
 A second request while one is waiting is not queued twice. A reload waits at most six
 hours: if the agent is still busy then (a turn, a draft in its terminal, a command left
 running), the reload is dropped and no note is sent. Run `ao session reload` again once
-that has cleared. An agent that exited needs `ao session resume-agent`, which also
+that has cleared. Separately, if the agent did restart but a draft in its terminal kept
+the note out for six hours after that, only the note is dropped: the reload happened, so
+check that the tools or models you needed are there before reloading again. An agent that exited needs `ao session resume-agent`, which also
 starts it on fresh configuration.
 
 An agent may reload itself. Reloading another session needs operate access to it, and

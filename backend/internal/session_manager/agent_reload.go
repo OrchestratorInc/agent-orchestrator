@@ -16,7 +16,7 @@ import (
 // servers, skills and models.
 type ChatReloader interface {
 	CanReloadChat(id domain.SessionID) bool
-	ReloadChat(ctx context.Context, id domain.SessionID, connectors func(env map[string]string, workspace string) []ports.ChatMCPServerConfig) (ports.ChatReloadResult, error)
+	ReloadChat(ctx context.Context, id domain.SessionID, launch func(env map[string]string, workspace string) ([]ports.ChatMCPServerConfig, bool)) (ports.ChatReloadResult, error)
 }
 
 // ErrReloadUnsupported reports an agent that cannot restart on its own conversation.
@@ -96,7 +96,9 @@ func (m *Manager) runAgentReload(id domain.SessionID) {
 			note, done = fmt.Sprintf("Orchestrator could not finish reloading this agent: %v.", err), true
 		}
 		if done {
-			m.deliverReloadNote(ctx, id, note)
+			noteCtx, cancelNote := context.WithTimeout(m.backgroundContext, agentReloadWait)
+			m.deliverReloadNote(noteCtx, id, note)
+			cancelNote()
 			return
 		}
 		select {
@@ -172,8 +174,12 @@ func (m *Manager) tryAgentReload(ctx context.Context, id domain.SessionID, catal
 		if !ok {
 			return "", false, ErrReloadUnsupported
 		}
-		result, err := reloader.ReloadChat(ctx, id, func(env map[string]string, workspace string) []ports.ChatMCPServerConfig {
-			return m.connectorServers(ctx, rec.Harness, rec.ProjectID, workspace, env, true)
+		result, err := reloader.ReloadChat(ctx, id, func(env map[string]string, workspace string) ([]ports.ChatMCPServerConfig, bool) {
+			skillsChanged := false
+			if agent, ok := m.agents.Agent(rec.Harness); ok {
+				skillsChanged = m.syncSkills(ctx, agent, rec.ID, workspace, env)
+			}
+			return m.connectorServers(ctx, rec.Harness, rec.ProjectID, workspace, env, true), skillsChanged
 		})
 		if err != nil || !result.Done {
 			return "", false, err
@@ -286,7 +292,7 @@ func (m *Manager) terminalBusyForReload(ctx context.Context, rec domain.SessionR
 func reloadNote(inPlace bool, droppedEffort string) string {
 	note := "Orchestrator reloaded this agent: it restarted on this conversation with fresh configuration, so new MCP servers, skills, models and effort levels are now available. Continue where you left off."
 	if inPlace {
-		note = "Orchestrator reloaded this agent in place: its MCP servers restarted from current configuration and its model list was refreshed, so new MCP servers, skills and models are now available. Continue where you left off."
+		note = "Orchestrator reloaded this agent in place: its MCP servers restarted from current configuration and its model list was refreshed, so new MCP servers and models are now available. Its skills had not changed. Continue where you left off."
 	}
 	if droppedEffort != "" {
 		note += fmt.Sprintf(" The saved effort %q is no longer offered for this model, so it now runs on the model's default effort.", droppedEffort)

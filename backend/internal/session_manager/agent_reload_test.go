@@ -23,7 +23,7 @@ type reloadingLauncher struct {
 
 func (l *reloadingLauncher) CanReloadChat(domain.SessionID) bool { return !l.cannot }
 
-func (l *reloadingLauncher) ReloadChat(context.Context, domain.SessionID, func(map[string]string, string) []ports.ChatMCPServerConfig) (ports.ChatReloadResult, error) {
+func (l *reloadingLauncher) ReloadChat(context.Context, domain.SessionID, func(map[string]string, string) ([]ports.ChatMCPServerConfig, bool)) (ports.ChatReloadResult, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.reloads++

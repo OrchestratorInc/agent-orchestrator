@@ -26,17 +26,19 @@ func (s *Service) CanReloadChat(id domain.SessionID) bool {
 	return ok && controller.Capabilities().Has(ports.ChatCapabilityResume)
 }
 
-// ConnectorServers builds the connectors, the servers Orchestrator adds besides
-// its own, that a launch with this environment and workspace would get.
-type ConnectorServers func(env map[string]string, workspace string) []ports.ChatMCPServerConfig
+// FreshLaunch prepares what a launch with this environment and workspace would
+// give the provider: it refreshes the session's shared skills, reporting
+// whether they changed, and builds the connectors, the servers Orchestrator
+// adds besides its own.
+type FreshLaunch func(env map[string]string, workspace string) (connectors []ports.ChatMCPServerConfig, skillsChanged bool)
 
 // ReloadChat makes a session's provider pick up new MCP servers, skills and
-// models. A provider that reloads its own tool servers does so in place when
-// connectors, built from its launch environment, match the ones it started
-// with exactly. Any other is stopped once idle and resumed on its native
+// models. A provider that reloads its own tool servers does so in place when a
+// fresh launch from its launch environment would bring the same connectors and
+// no new skills. Any other is stopped once idle and resumed on its native
 // conversation, which starts it on fresh configuration. Neither runs while the
 // agent is busy.
-func (s *Service) ReloadChat(ctx context.Context, id domain.SessionID, connectors ConnectorServers) (ports.ChatReloadResult, error) {
+func (s *Service) ReloadChat(ctx context.Context, id domain.SessionID, launch FreshLaunch) (ports.ChatReloadResult, error) {
 	rec, err := s.requireChatSession(ctx, id)
 	if err != nil {
 		return ports.ChatReloadResult{}, err
@@ -45,7 +47,7 @@ func (s *Service) ReloadChat(ctx context.Context, id domain.SessionID, connector
 	controller, err := s.Controller(id)
 	if err == nil && rec.HibernatedAt == nil && controller.State() == ports.ChatControllerReady {
 		_, reloads := controller.conv.(ports.ChatMCPReloader)
-		inPlace = reloads && s.startedWithConnectors(id, connectors)
+		inPlace = reloads && s.freshLaunchMatches(id, launch)
 	}
 	if inPlace {
 		_, err := controller.ReloadMCPServers(ctx)
@@ -73,7 +75,7 @@ func (s *Service) ReloadChat(ctx context.Context, id domain.SessionID, connector
 	return ports.ChatReloadResult{Done: true, DroppedEffort: s.dropUnofferedEffort(ctx, id)}, nil
 }
 
-func (s *Service) startedWithConnectors(id domain.SessionID, connectors ConnectorServers) bool {
+func (s *Service) freshLaunchMatches(id domain.SessionID, launch FreshLaunch) bool {
 	s.mu.RLock()
 	cfg, ok := s.startConfigs[domain.SessionConversationOwner(id)]
 	s.mu.RUnlock()
@@ -86,8 +88,11 @@ func (s *Service) startedWithConnectors(id domain.SessionID, connectors Connecto
 			started = append(started, server)
 		}
 	}
-	if connectors != nil {
-		current = connectors(cfg.Env, cfg.WorkspacePath)
+	if launch != nil {
+		var skillsChanged bool
+		if current, skillsChanged = launch(cfg.Env, cfg.WorkspacePath); skillsChanged {
+			return false
+		}
 	}
 	if len(started) == 0 && len(current) == 0 {
 		return true
