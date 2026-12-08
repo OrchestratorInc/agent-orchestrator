@@ -1911,6 +1911,7 @@
 	"pr.card.checksLoading": "Verificando se está pronto para merge",
 	"pr.card.checksPassing": "Verificações passando",
 	"pr.card.checksPending": "Verificações em andamento",
+	"pr.card.checksStarting": "Iniciando verificações",
 	"pr.card.checksUnknown": "Verificações desconhecidas",
 	"pr.card.closed": "Pull request fechada",
 	"pr.card.draft": "Pull request em rascunho",
