@@ -535,3 +535,76 @@ func TestReportStoreListsEachSessionsLatestClaim(t *testing.T) {
 		t.Fatalf("claims = %+v, want only the reporting session", got)
 	}
 }
+
+// A question is answered once a person or another session messages the
+// session after it. AO's own nudges and follow-ups (automation with no sender
+// session) do not answer it, nor does the session's own message.
+func TestReportStoreMarksAQuestionAnsweredByAPersonOrAnotherSession(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "ao")
+	record := sampleRecord("ao")
+	record.Mode = domain.SessionModeChat
+	record.Metadata.ControllerGeneration = "gen-1"
+	sess, err := s.CreateSession(ctx, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := time.Now().UTC().Truncate(time.Second).Add(-4 * time.Hour)
+	conv, err := s.CreateConversation(ctx, "conversation-ask", domain.ConversationScopeSession, sess.ProjectID, sess.ID, asked.Add(-2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := func(id, note string, at time.Time) {
+		t.Helper()
+		rec := domain.ReportRecord{ID: id, SessionID: sess.ID, ProjectID: sess.ProjectID, State: domain.ReportNeedsInput, Note: note,
+			CreatedAt: at, DeliveryState: domain.ReportPending, AvailableAt: at, RepeatCount: 1}
+		if _, err := s.CreateReport(ctx, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sent := 0
+	send := func(msg domain.ConversationMessage, at time.Time) {
+		t.Helper()
+		sent++
+		msg.ID, msg.Text = fmt.Sprintf("msg-%d", sent), "a message"
+		if created, err := s.AppendUserMessage(ctx, conv.ID, sess.ID, "gen-1", msg, fmt.Sprintf("turn-%d", sent), at); err != nil || !created {
+			t.Fatalf("append message: created=%v err=%v", created, err)
+		}
+	}
+	answered := func(step string, want bool) {
+		t.Helper()
+		got, err := s.ListReportClaims(ctx, []domain.SessionID{sess.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[sess.ID].Answered != want {
+			t.Fatalf("%s: answered = %v, want %v (claims %+v)", step, got[sess.ID].Answered, want, got[sess.ID])
+		}
+	}
+	send(domain.ConversationMessage{Origin: domain.MessageOriginHuman}, asked.Add(-time.Hour))
+	report("rpt_ask_1", "A or B?", asked)
+	answered("a person's message before the question", false)
+	send(domain.ConversationMessage{Origin: domain.MessageOriginAutomation}, asked.Add(time.Minute))
+	answered("AO's nudge", false)
+	send(domain.ConversationMessage{Origin: domain.MessageOriginAutomation, SenderSessionID: string(sess.ID)}, asked.Add(2*time.Minute))
+	answered("the session's own message", false)
+	send(domain.ConversationMessage{Origin: domain.MessageOriginAutomation, SenderSessionID: "ao-orchestrator"}, asked.Add(3*time.Minute))
+	answered("its orchestrator's message", true)
+
+	report("rpt_ask_2", "C or D?", asked.Add(time.Hour))
+	answered("a new question", false)
+	send(domain.ConversationMessage{Origin: domain.MessageOriginHuman}, asked.Add(2*time.Hour))
+	answered("a person's message", true)
+
+	// Its orchestrator's message was queued while the agent was busy, and the
+	// agent asked before it was delivered: the message answers it once it
+	// reaches the agent.
+	send(domain.ConversationMessage{Origin: domain.MessageOriginAutomation, SenderSessionID: "ao-orchestrator"}, asked.Add(3*time.Hour-time.Minute))
+	report("rpt_ask_3", "E or F?", asked.Add(3*time.Hour))
+	answered("a message still queued from before the question", false)
+	if err := s.SettleTurnByID(ctx, fmt.Sprintf("turn-%d", sent), domain.TurnStateCompleted, "", asked.Add(3*time.Hour+time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	answered("the queued message delivered after the question", true)
+}

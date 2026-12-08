@@ -44,8 +44,14 @@ func toContractKanbanSessionFacts(rec domain.SessionRecord, interrupted bool, cl
 		// its newest question or stuck report, which holds the session for a
 		// person until the agent moves past it.
 		LastReport: kanbanReport(claims.Latest),
-		LastHold:   kanbanReport(claims.Hold),
+		LastHold:   kanbanHold(claims),
 	}
+}
+
+func kanbanHold(claims domain.ReportClaims) contract.KanbanReport {
+	hold := kanbanReport(claims.Hold)
+	hold.Answered = claims.Answered
+	return hold
 }
 
 func kanbanReport(r domain.ReportRecord) contract.KanbanReport {
