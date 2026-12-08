@@ -346,8 +346,8 @@ describe("artifactMenuActions", () => {
 	});
 
 	it("offers the publish page after the link, where the screen can open it", () => {
-		expect(artifactMenuActions({ path: "report.html", kind: "html", size: 10 }, { canPublish: true })).toEqual(["open", "publish", "ask", "copy", "history", "delete"]);
-		expect(artifactMenuActions({ path: "chart.png", kind: "file", size: 10, shareUrl: "https://orchestrator.inc/s/3f2a9c" }, { inViewer: true, canPublish: true })).toEqual(["share-link", "copy-link", "publish", "ask", "delete"]);
+		expect(artifactMenuActions({ path: "report.html", kind: "html", size: 10 }, { canPublish: true })).toEqual(["open", "publish", "ask", "copy", "download", "history", "delete"]);
+		expect(artifactMenuActions({ path: "chart.png", kind: "file", size: 10, shareUrl: "https://orchestrator.inc/s/3f2a9c" }, { inViewer: true, canPublish: true })).toEqual(["share-link", "copy-link", "publish", "ask", "download", "delete"]);
 	});
 });
 
