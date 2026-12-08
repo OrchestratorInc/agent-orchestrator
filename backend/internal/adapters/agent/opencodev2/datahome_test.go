@@ -74,7 +74,7 @@ func TestLaunchCommandIsolatesDataHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"env", "XDG_DATA_HOME=" + filepath.Join(parent, "opencode-v2-home"), "/bin/opencode", "--standalone"}
+	want := []string{"env", "XDG_DATA_HOME=" + filepath.Join(parent, "opencode-v2-home"), "OPENCODE_DB=opencode.db", "/bin/opencode", "--standalone"}
 	if len(argv) != len(want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)
 	}

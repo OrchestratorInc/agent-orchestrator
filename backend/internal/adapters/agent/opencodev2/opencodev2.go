@@ -74,7 +74,10 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
-	cmd, err := command(ctx, binary, ports.LaunchConfig{Config: cfg.Config, SessionID: cfg.Session.ID, Permissions: cfg.Permissions, Prompt: cfg.Prompt, SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile}, nativeID)
+	cmd, err := command(ctx, binary, ports.LaunchConfig{
+		Config: cfg.Config, SessionID: cfg.Session.ID, Permissions: cfg.Permissions, Prompt: cfg.Prompt,
+		SystemPrompt: cfg.SystemPrompt, SystemPromptFile: cfg.SystemPromptFile, WorkspacePath: cfg.Session.WorkspacePath, Env: cfg.Env,
+	}, nativeID)
 	return cmd, err == nil, err
 }
 
@@ -218,19 +221,18 @@ func command(ctx context.Context, binary string, cfg ports.LaunchConfig, nativeI
 	if err != nil {
 		return nil, err
 	}
-	content, err := prepareConfigContent(os.Getenv("OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, cfg.Config.Model, cfg.Permissions)
+	content, err := prepareConfigContent(launchEnv(cfg, "OPENCODE_CONFIG_CONTENT"), cfg.SessionID, prompt, cfg.Config.Model, cfg.Permissions)
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	dataHome, err := DataHome(ctx)
+	dataHome, err := LaunchDataHome(ctx, binary, cfg.WorkspacePath, cfg.Env)
 	if err != nil {
 		return nil, fmt.Errorf("opencode-v2: prepare data home: %w", err)
 	}
-	var envArgs []string
-	envArgs = append(envArgs, "XDG_DATA_HOME="+dataHome)
+	envArgs := opencode.V2StoreEnv(dataHome)
 	if content != "" {
 		envArgs = append(envArgs, "OPENCODE_CONFIG_CONTENT="+content)
 	}
@@ -425,7 +427,7 @@ func (p *Plugin) AuthStatus(ctx context.Context) (ports.AgentAuthStatus, error) 
 	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := aoprocess.CommandContext(probeCtx, binary, "auth", "list", "--standalone", "--format", "json")
-	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+dataHome)
+	cmd.Env = append(os.Environ(), opencode.V2StoreEnv(dataHome)...)
 	cmd.WaitDelay = 100 * time.Millisecond
 	out, err := cmd.Output()
 	if ctx.Err() != nil {

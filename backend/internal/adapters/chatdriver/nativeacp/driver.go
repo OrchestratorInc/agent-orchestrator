@@ -179,6 +179,7 @@ func buildConfig(plugin Plugin, cfg Config, log *slog.Logger) acpdriver.Config {
 			if err != nil {
 				return acpdriver.Launch{}, fmt.Errorf("%w: %w", ports.ErrChatDriverUnavailable, err)
 			}
+			launchCfg.ResolvedBinary = binary
 			args, overrides, err := cfg.Configure(ctx, launchCfg)
 			if err != nil {
 				return acpdriver.Launch{}, err

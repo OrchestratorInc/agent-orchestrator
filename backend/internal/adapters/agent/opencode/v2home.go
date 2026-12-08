@@ -22,6 +22,27 @@ import (
 
 const v2DataHomeDirName = "opencode-v2-home"
 
+// V2DatabaseName is relative to OpenCode's XDG data store. An inherited
+// absolute OPENCODE_DB otherwise takes precedence over XDG_DATA_HOME.
+const V2DatabaseName = "opencode.db"
+
+// V2StoreEnv returns the assignments for launches in an isolated store.
+func V2StoreEnv(home string) []string {
+	return []string{"XDG_DATA_HOME=" + home, "OPENCODE_DB=" + V2DatabaseName}
+}
+
+func v2SourceDatabase(store, name string) string {
+	switch {
+	case name == ":memory:":
+		return ""
+	case filepath.IsAbs(name):
+		return filepath.Clean(name)
+	case name == "":
+		name = V2DatabaseName
+	}
+	return filepath.Join(store, name)
+}
+
 // v2LegacyDatabaseBusyTimeout bounds how long the migration waits for a legacy
 // database another OpenCode process holds exclusively. The copy budget covers a
 // large store; this one is short so a locked database fails with recovery
@@ -162,13 +183,27 @@ func PrepareV2DataHome(ctx context.Context) (string, error) {
 	}
 	source := filepath.Join(legacyHome, "opencode")
 	destination := filepath.Join(destinationHome, "opencode")
-	if _, err := os.Stat(destination); err == nil {
+	if dest, err := os.Stat(destination); err == nil {
+		if src, err := os.Stat(source); err == nil && os.SameFile(src, dest) {
+			return "", fmt.Errorf("opencode: isolated and legacy data stores are the same directory")
+		}
 		return destinationHome, nil
 	} else if !os.IsNotExist(err) {
 		return "", fmt.Errorf("opencode: inspect isolated data store: %w", err)
 	}
-	if _, err := os.Stat(source); os.IsNotExist(err) {
-		return destinationHome, nil
+	_, err = os.Stat(source)
+	sourceDirMissing := os.IsNotExist(err)
+	databasePath := v2SourceDatabase(source, os.Getenv("OPENCODE_DB"))
+	if sourceDirMissing {
+		// The configured SQLite file can live outside the regular data tree.
+		if databasePath == "" {
+			return destinationHome, nil
+		}
+		if _, err := os.Stat(databasePath); os.IsNotExist(err) {
+			return destinationHome, nil
+		} else if err != nil {
+			return "", fmt.Errorf("opencode: inspect legacy database: %w", err)
+		}
 	} else if err != nil {
 		return "", fmt.Errorf("opencode: inspect legacy data store: %w", err)
 	}
@@ -179,7 +214,12 @@ func PrepareV2DataHome(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("opencode: stage legacy data migration: %w", err)
 	}
-	if err := copyTree(ctx, source, staging); err != nil {
+	if sourceDirMissing {
+		err = snapshotSQLiteDatabase(ctx, databasePath, filepath.Join(staging, V2DatabaseName))
+	} else {
+		err = copyTree(ctx, source, staging)
+	}
+	if err != nil {
 		cleanupErr := os.RemoveAll(staging)
 		return "", errors.Join(legacyStoreMigrationError(ctx, source, err), cleanupErr)
 	}
@@ -219,6 +259,7 @@ func copyTree(ctx context.Context, source, destination string) error {
 		return errors.Join(err, sourceRoot.Close())
 	}
 	var vanished vanishedLegacyEntries
+	databasePath := v2SourceDatabase(source, os.Getenv("OPENCODE_DB"))
 	walkErr := filepath.Walk(source, func(path string, info os.FileInfo, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -244,7 +285,12 @@ func copyTree(ctx context.Context, source, destination string) error {
 			}
 			return destinationRoot.Mkdir(relative, info.Mode().Perm())
 		}
-		if relative == "opencode.db" || relative == "opencode.db-wal" || relative == "opencode.db-shm" || relative == "opencode.db-journal" {
+		// SQLite snapshots include committed WAL contents. Never copy raw
+		// pages or sidecars for either the default or the configured database.
+		isDatabase := func(db string) bool {
+			return db != "" && (path == db || path == db+"-wal" || path == db+"-shm" || path == db+"-journal")
+		}
+		if isDatabase(filepath.Join(source, V2DatabaseName)) || isDatabase(databasePath) {
 			return nil
 		}
 		if !info.Mode().IsRegular() {
@@ -284,7 +330,9 @@ func copyTree(ctx context.Context, source, destination string) error {
 	if _, err := os.Stat(source); err != nil {
 		return fmt.Errorf("legacy data store vanished during migration: %w", err)
 	}
-	databasePath := filepath.Join(source, "opencode.db")
+	if databasePath == "" {
+		return nil
+	}
 	if _, err := os.Stat(databasePath); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -345,8 +393,7 @@ func copyFileContext(ctx context.Context, destination io.Writer, source io.Reade
 }
 
 func snapshotSQLiteDatabase(ctx context.Context, source, destination string) error {
-	sourceURL := url.URL{Path: source}
-	db, err := sql.Open("sqlite", "file:"+sourceURL.EscapedPath()+"?mode=ro&_pragma=busy_timeout(0)")
+	db, err := sql.Open("sqlite", ReadOnlyDSN(source, 0))
 	if err != nil {
 		return err
 	}

@@ -550,6 +550,8 @@ func (o *recordingTerminalOpener) CommandTerminalHandles(_ context.Context, owne
 }
 
 func TestLogoutUsesAdapterExecutableAndNeverLoginLauncher(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
+	t.Setenv("OPENCODE_DB", filepath.Join(t.TempDir(), "external.db"))
 	for _, tc := range []struct {
 		agent string
 		args  []string
@@ -558,6 +560,7 @@ func TestLogoutUsesAdapterExecutableAndNeverLoginLauncher(t *testing.T) {
 		{"codex", []string{"logout"}},
 		{"cursor", []string{"logout"}},
 		{"opencode", []string{"auth", "logout"}},
+		{"opencode-v2", []string{"auth", "logout", "--standalone"}},
 	} {
 		t.Run(tc.agent, func(t *testing.T) {
 			opener := &recordingTerminalOpener{terminal: shellterm.ShellTerminal{HandleID: "logout-terminal"}}
@@ -570,6 +573,10 @@ func TestLogoutUsesAdapterExecutableAndNeverLoginLauncher(t *testing.T) {
 			want := append([]string{"/managed/agent"}, tc.args...)
 			if !reflect.DeepEqual(opener.input.Argv, want) {
 				t.Fatalf("argv = %v, want %v", opener.input.Argv, want)
+			}
+			if tc.agent == "opencode-v2" && (opener.input.Env["OPENCODE_DB"] != "opencode.db" ||
+				opener.input.Env["XDG_DATA_HOME"] != filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode-v2-home")) {
+				t.Fatal("native logout would not affect the isolated accounts")
 			}
 			if result.Action != "logout" || result.Terminal.HandleID != "logout-terminal" || result.TerminalInput != "" || opener.input.InitialInput != "" {
 				t.Fatalf("unexpected logout: %+v, input %+v", result, opener.input)

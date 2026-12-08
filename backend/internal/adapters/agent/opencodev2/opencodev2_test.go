@@ -410,7 +410,7 @@ func TestSemanticMessageAcceptanceIsNotAdvertised(t *testing.T) {
 func withoutDataHome(cmd []string) []string {
 	out := make([]string, 0, len(cmd))
 	for _, arg := range cmd {
-		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") {
+		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && arg != "OPENCODE_DB=opencode.db" {
 			out = append(out, arg)
 		}
 	}
