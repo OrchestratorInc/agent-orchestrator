@@ -212,6 +212,7 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 							"error_type": errorType,
 							"error_code": errorCode,
 							"area":       sentryobs.Area(capErr, errorCode),
+							"request_id": sentryobs.RequestIDTag(middleware.GetReqID(r.Context())),
 						}, sentryFingerprint, route, captured.FailureSite)
 					}
 				}
@@ -255,6 +256,7 @@ func captureFaultCode(r *http.Request, status int, captured envelope.CapturedErr
 		"error_type": errorType,
 		"error_code": errorCode,
 		"area":       sentryobs.Area(captured.Err, errorCode),
+		"request_id": sentryobs.RequestIDTag(middleware.GetReqID(r.Context())),
 	}, telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, errorCode, captured.FailureSite.String()), route, captured.FailureSite)
 }
 

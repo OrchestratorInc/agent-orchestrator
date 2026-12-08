@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -360,5 +361,41 @@ func TestHTTPFingerprintIncludesFailureSite(t *testing.T) {
 	}
 	if len(fingerprints) != 2 || fingerprints[0] == fingerprints[1] {
 		t.Fatalf("failure sites share a fingerprint: %v", fingerprints)
+	}
+}
+
+// A renderer API-error event and the daemon's own capture for the same request
+// share the daemon's request id, so Sentry can link them. The tag keeps only
+// chi's random-counter suffix: the hostname prefix and client-supplied ids
+// never leave the machine.
+func TestRequestLoggerTagsSentryCaptureWithRequestID(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		header string
+		want   string
+	}{
+		{name: "daemon id keeps its suffix", header: "my-laptop.local/AbCdEf1234-000042", want: "AbCdEf1234-000042"},
+		{name: "foreign id is dropped", header: "../etc/passwd", want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tags map[string]string
+			router := chi.NewRouter()
+			router.Use(middleware.RequestID)
+			router.Use(requestLoggerWithCapture(slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), nil, func(_ context.Context, _ error, got map[string]string, _ string, _ telemetrymeta.SafeRoute, _ telemetrymeta.FailureSite) {
+				tags = got
+			}))
+			router.Get("/boom", func(w http.ResponseWriter, r *http.Request) {
+				envelope.WriteError(w, r, errors.New("boom"))
+			})
+			req := httptest.NewRequest(http.MethodGet, "/boom", nil)
+			req.Header.Set(middleware.RequestIDHeader, tc.header)
+			router.ServeHTTP(httptest.NewRecorder(), req)
+			if tags == nil {
+				t.Fatal("500 was not captured")
+			}
+			if got := tags["request_id"]; got != tc.want {
+				t.Fatalf("request_id tag = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
