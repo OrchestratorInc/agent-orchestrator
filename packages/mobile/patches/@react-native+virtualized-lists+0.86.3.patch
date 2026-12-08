@@ -50,3 +50,38 @@ index 0000000..1111111 100644
              last:
                prevState.cellsAroundViewport.last +
                maintainVisibleContentPositionAdjustment,
+@@ -990,6 +1005,7 @@
+     }
+ 
+     // 2b. Add cells and spacers for each item
++    const firstItemCell = cells.length;
+     if (itemCount > 0) {
+       _usedIndexForKey = false;
+       _keylessItemComponentName = '';
+@@ -1059,6 +1075,16 @@
+       }
+     }
+ 
++    // iOS holds the visible content by the first view from
++    // `minIndexForVisible` that reaches into view, and a spacer for rows not
++    // drawn yet can be that view: scrolling up into it, the rows that replace
++    // it measure differently from its estimate and what was on screen moved.
++    // The leading spacer is passed over, as the header is. The scroll view
++    // reads this while it mounts the next update, against the views drawn now.
++    const leadingSpacer =
++      Platform.OS === 'ios' &&
++      String(cells[firstItemCell]?.key ?? '').startsWith('$spacer-');
++
+     // 3. Add cell for ListFooterComponent
+     if (ListFooterComponent) {
+       const element = isValidElement(ListFooterComponent) ? (
+@@ -1116,7 +1142,8 @@
+               // Adjust index to account for ListHeaderComponent.
+               minIndexForVisible:
+                 this.props.maintainVisibleContentPosition.minIndexForVisible +
+-                (this.props.ListHeaderComponent ? 1 : 0),
++                (this.props.ListHeaderComponent ? 1 : 0) +
++                (leadingSpacer ? 1 : 0),
+             }
+           : undefined,
+     };
