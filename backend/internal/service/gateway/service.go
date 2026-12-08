@@ -93,6 +93,10 @@ type Model struct {
 // ProjectLookup resolves a project ID to its working directory.
 type ProjectLookup func(ctx context.Context, projectID string) (string, error)
 
+// WorktreeReach reports whether the project's gateway settings files reach
+// the worktrees its session tasks launch in. A nil callback assumes they do.
+type WorktreeReach func(projectPath string) bool
+
 // Service implements the settings-screen surface on top of the Claude
 // settings files and the shared credential validator.
 type Service struct {
@@ -102,6 +106,11 @@ type Service struct {
 	// agents that read what it saves.
 	configDir func(workingDir string) (string, error)
 	projects  ProjectLookup
+	// reachesWorktrees gates the project scope's claim on Effective: a Git
+	// project's worktrees only receive untracked workspace files through the
+	// project's .worktreeinclude, so an entry that would not be copied must
+	// not be reported as what tasks run with.
+	reachesWorktrees WorktreeReach
 	// mu serializes each write's read-modify-replace against concurrent Sets.
 	// One daemon instance writes every scope, so a service-level lock is
 	// sufficient; the atomic rename protects readers either way.
@@ -109,8 +118,8 @@ type Service struct {
 }
 
 // New builds a Service.
-func New(configDir func(workingDir string) (string, error), projects ProjectLookup) *Service {
-	return &Service{configDir: configDir, projects: projects}
+func New(configDir func(workingDir string) (string, error), projects ProjectLookup, reachesWorktrees WorktreeReach) *Service {
+	return &Service{configDir: configDir, projects: projects, reachesWorktrees: reachesWorktrees}
 }
 
 // Get reports the stored entry per scope and the effective resolution.
@@ -140,7 +149,14 @@ func (s *Service) Get(ctx context.Context, projectID string) (Config, error) {
 	projectEntry := foldProjectEntry(workingDir)
 	projectValue := scopeValue(projectEntry)
 	cfg.Project = &projectValue
-	cfg.Effective = effective(appEntry, projectEntry)
+	// The project entry is only claimed as effective when it reaches the
+	// worktrees tasks launch in; a workspace-bound entry that worktrees never
+	// see must not be reported as what agents run with.
+	if s.reachesWorktrees == nil || s.reachesWorktrees(workingDir) {
+		cfg.Effective = effective(appEntry, projectEntry)
+	} else {
+		cfg.Effective = effective(appEntry, settingsEntry{})
+	}
 	return cfg, nil
 }
 
@@ -249,31 +265,47 @@ func (s *Service) Set(ctx context.Context, in SetInput) (Config, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	path, err := s.scopePath(workingDir, in.Scope)
-	if err != nil {
-		return Config{}, err
-	}
 	// The empty string means "clear the key": a written empty value would
 	// shadow inherited settings the way the resolver reads them, so clearing
 	// is a deletion, not a write.
-	if err := applyToSettingsFile(path, trimmed); err != nil {
-		return Config{}, err
+	if in.Scope == ScopeApp {
+		dir, err := s.configDir(workingDir)
+		if err != nil {
+			return Config{}, err
+		}
+		if err := applyToSettingsFile(filepath.Join(dir, "settings.json"), trimmed); err != nil {
+			return Config{}, err
+		}
+	} else {
+		// Project tokens are credentials in a potentially shared checkout:
+		// they go to the gitignored settings.local.json, never the tracked
+		// settings.json. Shareable URL/model settings stay in settings.json.
+		claudeDir := filepath.Join(strings.TrimSpace(workingDir), ".claude")
+		main := nonNil(map[string]*string{keyBaseURL: trimmed[keyBaseURL], keyModel: trimmed[keyModel]})
+		local := nonNil(map[string]*string{keyToken: trimmed[keyToken]})
+		if len(main) > 0 {
+			if err := applyToSettingsFile(filepath.Join(claudeDir, "settings.json"), main); err != nil {
+				return Config{}, err
+			}
+		}
+		if len(local) > 0 {
+			if err := applyToSettingsFile(filepath.Join(claudeDir, "settings.local.json"), local); err != nil {
+				return Config{}, err
+			}
+		}
 	}
 	return s.Get(ctx, projectID)
 }
 
-// scopePath resolves the settings file one scope writes: the app scope edits
-// the Claude config directory a launch from workingDir would read, and the
-// project scope edits the workspace's .claude/settings.json.
-func (s *Service) scopePath(workingDir string, scope Scope) (string, error) {
-	if scope == ScopeApp {
-		dir, err := s.configDir(workingDir)
-		if err != nil {
-			return "", err
+// nonNil drops the nil entries, so a no-op file is never read or rewritten.
+func nonNil(updates map[string]*string) map[string]*string {
+	filtered := make(map[string]*string, len(updates))
+	for key, update := range updates {
+		if update != nil {
+			filtered[key] = update
 		}
-		return filepath.Join(dir, "settings.json"), nil
 	}
-	return filepath.Join(strings.TrimSpace(workingDir), ".claude", "settings.json"), nil
+	return filtered
 }
 
 // Probe validates a base URL + token the way the resolver will use them,

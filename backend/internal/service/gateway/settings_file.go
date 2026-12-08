@@ -20,23 +20,30 @@ type settingsEntry struct {
 
 // readSettingsEntry reads just the gateway keys from one Claude settings file.
 // A missing, malformed, or keyless file is an all-absent entry, not an error.
+// Keys decode independently, so an unrelated boolean or number under "env"
+// never discards the string gateway keys the launch reader still accepts.
 func readSettingsEntry(path string) settingsEntry {
 	raw, err := os.ReadFile(path) //nolint:gosec // documented Claude settings location
 	if err != nil {
 		return settingsEntry{}
 	}
 	var payload struct {
-		Env map[string]string `json:"env"`
+		Env map[string]json.RawMessage `json:"env"`
 	}
 	if json.Unmarshal(raw, &payload) != nil {
 		return settingsEntry{}
 	}
 	value := func(key string) *string {
-		if raw, ok := payload.Env[key]; ok {
-			trimmed := strings.TrimSpace(raw)
-			return &trimmed
+		rawValue, ok := payload.Env[key]
+		if !ok {
+			return nil
 		}
-		return nil
+		var text string
+		if json.Unmarshal(rawValue, &text) != nil {
+			return nil
+		}
+		trimmed := strings.TrimSpace(text)
+		return &trimmed
 	}
 	return settingsEntry{baseURL: value(keyBaseURL), token: value(keyToken), model: value(keyModel)}
 }

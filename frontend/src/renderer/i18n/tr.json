@@ -83,7 +83,7 @@
 	"settings.gateway.appScopeTitle": "Uygulama genelindeki giriş",
 	"settings.gateway.appScopeHint": "Bu makinenin Claude ayarlarına kaydedilir; geçersiz kılınmadıkça tüm projeler devralır.",
 	"settings.gateway.projectScopeTitle": "Bu proje",
-	"settings.gateway.projectScopeHint": "Yalnızca bu proje için uygulama genelindeki girişi geçersiz kılar.",
+	"settings.gateway.projectScopeHint": "Projenin kendi çalışma alanından yapılan başlatmalar için geçerlidir; oturum worktree'leri için .claude/ yolunu .gitignore ve .worktreeinclude dosyalarına ekleyin.",
 	"settings.gateway.tokenClear": "Token'ı kaldır",
 	"settings.harness.health.detectedCredential": "Algılanan kimlik bilgisi",
 	"settings.connectors": "Bağlayıcılar",

@@ -83,7 +83,7 @@
 	"settings.gateway.appScopeTitle": "Entrée de l'application",
 	"settings.gateway.appScopeHint": "Enregistrée dans les réglages Claude de cette machine ; tous les projets en héritent sauf s'ils la surchargent.",
 	"settings.gateway.projectScopeTitle": "Ce projet",
-	"settings.gateway.projectScopeHint": "Surcharge l'entrée de l'application pour ce projet uniquement.",
+	"settings.gateway.projectScopeHint": "S'applique aux lancements depuis le workspace du projet ; pour les worktrees de session, ajoutez .claude/ à .gitignore et à .worktreeinclude.",
 	"settings.gateway.tokenClear": "Retirer le jeton",
 	"settings.harness.health.detectedCredential": "Identifiant détecté",
 	"settings.connectors": "Connecteurs",

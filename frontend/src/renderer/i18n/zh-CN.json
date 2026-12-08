@@ -83,7 +83,7 @@
 	"settings.gateway.appScopeTitle": "应用级条目",
 	"settings.gateway.appScopeHint": "保存到本机的 Claude 设置;除非被覆盖,所有项目都会继承。",
 	"settings.gateway.projectScopeTitle": "本项目",
-	"settings.gateway.projectScopeHint": "仅对本项目覆盖应用级条目。",
+	"settings.gateway.projectScopeHint": "对从项目工作区本身发起的启动生效;若要会话 worktree 继承,请将 .claude/ 加入 .gitignore 和 .worktreeinclude。",
 	"settings.gateway.tokenClear": "移除令牌",
 	"settings.harness.health.detectedCredential": "检测到的凭据",
 	"settings.connectors": "连接器",

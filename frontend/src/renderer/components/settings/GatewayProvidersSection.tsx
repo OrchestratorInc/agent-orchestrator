@@ -19,17 +19,17 @@ type GatewayProbeResponse =
 export const gatewayConfigQueryKey = (projectId?: string, hostId?: string) =>
 	["settings", "gateway", hostId ?? "local", projectId ?? "app"] as const;
 
-// ScopeConfig is the editable form state for one scope's entry.
+// ScopeForm is one scope's three editable keys.
 type ScopeForm = { baseUrl: string; token: string; model: string };
 
-function formFromScope(
-	scope: components["schemas"]["GatewayScopeValue"] | undefined,
-): ScopeForm {
-	return {
-		baseUrl: scope?.baseUrl ?? "",
-		token: "",
-		model: scope?.model ?? "",
-	};
+// ScopeDraft holds only the fields the user actually edited in one scope's
+// editor. Unedited fields stay absent, so they track the latest stored value
+// on screen and are omitted from saves: a background refetch that shows a
+// newer stored URL is never clobbered by a stale draft.
+type ScopeDraft = Partial<ScopeForm>;
+
+function emptyDrafts(): { app: ScopeDraft; project: ScopeDraft } {
+	return { app: {}, project: {} };
 }
 
 // ProbeOutcome binds a verdict to the exact values that were tested, so a
@@ -59,8 +59,7 @@ export function GatewayProvidersSection({
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
-	const [appForm, setAppForm] = useState<ScopeForm | null>(null);
-	const [projectForm, setProjectForm] = useState<ScopeForm | null>(null);
+	const [drafts, setDrafts] = useState(emptyDrafts);
 	const [probe, setProbe] = useState<ProbeOutcome | null>(null);
 
 	const configQuery = useQuery({
@@ -74,14 +73,11 @@ export function GatewayProvidersSection({
 		},
 	});
 
-	// Form state initializes from the fetched config and is then user-owned,
-	// so a background refetch never clobbers typing. The editors stay disabled
-	// until that first read lands: a form typed against the empty default
-	// would otherwise send empty strings and delete stored keys on save.
+	// Editors stay disabled until the stored entry lands: a form typed against
+	// the empty default could otherwise send empty strings and delete stored
+	// keys on save. Unedited fields then keep following the stored value.
 	const loaded = configQuery.isSuccess;
 	const config = configQuery.data;
-	const app = appForm ?? formFromScope(config?.app);
-	const project = projectForm ?? formFromScope(config?.project ?? undefined);
 
 	const refresh = () =>
 		queryClient.invalidateQueries({
@@ -91,25 +87,31 @@ export function GatewayProvidersSection({
 	const save = useMutation({
 		mutationFn: async (input: {
 			scope: "app" | "project";
-			form: ScopeForm;
+			draft: ScopeDraft;
 			saved?: components["schemas"]["GatewayScopeValue"];
 			clearToken?: boolean;
 		}) => {
 			const { error } = await apiClient.PUT("/api/v1/settings/gateway", {
 				body: {
 					scope: input.scope,
-					...(projectId && input.scope === "project" ? { projectId } : {}),
-					// Keys are tri-state on the backend: omitted (nil) leaves the stored
-					// value, an empty string clears it. Only changed keys are sent, so
-					// rotating the token alone never wipes the stored base URL or model.
-					...(input.form.baseUrl !== (input.saved?.baseUrl ?? "")
-						? { baseUrl: input.form.baseUrl }
+					// The project context anchors both scopes' writes: a project page's
+					// app-scope save must land in the same config directory that page
+					// read from, not in one anchored to the daemon's directory.
+					...(projectId ? { projectId } : {}),
+					// Keys are tri-state on the backend: omitted (nil) leaves the
+					// stored value, an empty string clears it. Only edited keys are
+					// sent, so a token rotation can never wipe a stored base URL or
+					// model that another writer has since changed.
+					...(input.draft.baseUrl !== undefined &&
+					input.draft.baseUrl !== (input.saved?.baseUrl ?? "")
+						? { baseUrl: input.draft.baseUrl }
 						: {}),
-					...(input.clearToken || input.form.token
-						? { token: input.clearToken ? "" : input.form.token }
+					...(input.clearToken || input.draft.token
+						? { token: input.clearToken ? "" : input.draft.token }
 						: {}),
-					...(input.form.model !== (input.saved?.model ?? "")
-						? { model: input.form.model }
+					...(input.draft.model !== undefined &&
+					input.draft.model !== (input.saved?.model ?? "")
+						? { model: input.draft.model }
 						: {}),
 				},
 			});
@@ -119,41 +121,34 @@ export function GatewayProvidersSection({
 			void refresh();
 			// The submitted token was stored; drop it from the draft so Save does
 			// not re-send it. A token typed while the request was in flight stays.
-			const setForm = input.scope === "app" ? setAppForm : setProjectForm;
-			setForm((prev) =>
-				prev && prev.token === input.form.token ? { ...prev, token: "" } : prev,
-			);
+			setDrafts((prev) => {
+				const draft = prev[input.scope];
+				if (!draft || draft.token !== (input.draft.token ?? "")) return prev;
+				const next: ScopeDraft = { ...draft, token: "" };
+				if (!next.token) delete next.token;
+				return { ...prev, [input.scope]: next };
+			});
 		},
 	});
 
 	const runProbe = useMutation({
 		mutationFn: async (input: {
 			scope: "app" | "project";
-			form: ScopeForm;
+			baseUrl: string;
+			token: string;
 		}) => {
 			const { data, error } = await apiClient.POST(
 				"/api/v1/settings/gateway/probe",
 				{
-					body: { baseUrl: input.form.baseUrl, token: input.form.token },
+					body: { baseUrl: input.baseUrl, token: input.token },
 				},
 			);
 			if (error) throw apiErrorException(error);
 			return data satisfies GatewayProbeResponse;
 		},
-		onSuccess: (result, input) =>
-			setProbe({
-				scope: input.scope,
-				baseUrl: input.form.baseUrl,
-				token: input.form.token,
-				result,
-			}),
+		onSuccess: (result, input) => setProbe({ ...input, result }),
 		onError: (error: Error, input) =>
-			setProbe({
-				scope: input.scope,
-				baseUrl: input.form.baseUrl,
-				token: input.form.token,
-				error: error.message,
-			}),
+			setProbe({ ...input, error: error.message }),
 	});
 
 	if (configQuery.isError) {
@@ -170,28 +165,26 @@ export function GatewayProvidersSection({
 		);
 	}
 
-	const scopeEditor = (
-		scope: "app" | "project",
-		form: ScopeForm,
-		setForm: (next: ScopeForm) => void,
-	) => {
+	const scopeEditor = (scope: "app" | "project") => {
 		const saved = config && (scope === "app" ? config.app : config.project);
+		const draft = drafts[scope];
+		const setDraft = (patch: ScopeDraft) =>
+			setDrafts((prev) => ({ ...prev, [scope]: { ...prev[scope], ...patch } }));
+		// Dirty counts only the fields the user edited: an untouched field
+		// always equals the latest stored value by construction.
 		const dirty =
-			form.baseUrl !== (saved?.baseUrl ?? "") ||
-			form.model !== (saved?.model ?? "") ||
-			form.token !== "";
-		const verdict =
+			(draft.baseUrl !== undefined &&
+				draft.baseUrl !== (saved?.baseUrl ?? "")) ||
+			(draft.model !== undefined && draft.model !== (saved?.model ?? "")) ||
+			(draft.token !== undefined && draft.token !== "");
+		const shown = (value: string | undefined, stored: string | undefined) =>
+			value ?? stored ?? "";
+		const matchProbe =
 			probe?.scope === scope &&
-			probe.baseUrl === form.baseUrl &&
-			probe.token === form.token
-				? probe.result
-				: undefined;
-		const probeError =
-			probe?.scope === scope &&
-			probe.baseUrl === form.baseUrl &&
-			probe.token === form.token
-				? probe.error
-				: undefined;
+			probe.baseUrl === shown(draft.baseUrl, saved?.baseUrl) &&
+			probe.token === (draft.token ?? "");
+		const verdict = matchProbe ? probe.result : undefined;
+		const probeError = matchProbe ? probe.error : undefined;
 		return (
 			<div className="flex flex-col gap-1.5">
 				<p className="text-sm font-medium">{t(scope === "app" ? "settings.gateway.appScopeTitle" : "settings.gateway.projectScopeTitle")}</p>
@@ -205,10 +198,8 @@ export function GatewayProvidersSection({
 						placeholder="https://gateway.example.com"
 						aria-label={t("settings.gateway.baseUrl")}
 						disabled={!loaded}
-						onChange={(event) =>
-							setForm({ ...form, baseUrl: event.target.value })
-						}
-						value={form.baseUrl}
+						onChange={(event) => setDraft({ baseUrl: event.target.value })}
+						value={shown(draft.baseUrl, saved?.baseUrl)}
 					/>
 				</SettingsRow>
 				<SettingsRow
@@ -226,10 +217,8 @@ export function GatewayProvidersSection({
 						placeholder={saved?.tokenSet ? "••••••••" : undefined}
 						aria-label={t("settings.gateway.token")}
 						disabled={!loaded}
-						onChange={(event) =>
-							setForm({ ...form, token: event.target.value })
-						}
-						value={form.token}
+						onChange={(event) => setDraft({ token: event.target.value })}
+						value={draft.token ?? ""}
 					/>
 				</SettingsRow>
 				<SettingsRow
@@ -242,10 +231,8 @@ export function GatewayProvidersSection({
 						placeholder="claude-sonnet-4-5"
 						aria-label={t("settings.gateway.model")}
 						disabled={!loaded}
-						onChange={(event) =>
-							setForm({ ...form, model: event.target.value })
-						}
-						value={form.model}
+						onChange={(event) => setDraft({ model: event.target.value })}
+						value={shown(draft.model, saved?.model)}
 					/>
 					<datalist id={`gateway-models-${scope}`}>
 						{(verdict?.models ?? []).map((model) => (
@@ -259,8 +246,8 @@ export function GatewayProvidersSection({
 					<Button
 						type="button"
 						variant="outline"
-						disabled={!loaded || !form.baseUrl || !form.token || runProbe.isPending}
-						onClick={() => runProbe.mutate({ scope, form })}
+						disabled={!loaded || !shown(draft.baseUrl, saved?.baseUrl) || !shown(draft.token, undefined) || runProbe.isPending}
+						onClick={() => runProbe.mutate({ scope, baseUrl: shown(draft.baseUrl, saved?.baseUrl), token: shown(draft.token, undefined) })}
 					>
 						<PlugZap aria-hidden="true" className="size-icon-base" />
 						{t("settings.gateway.probe")}
@@ -268,7 +255,7 @@ export function GatewayProvidersSection({
 					<Button
 						type="button"
 						disabled={!loaded || !dirty || save.isPending}
-						onClick={() => save.mutate({ scope, form, saved })}
+						onClick={() => save.mutate({ scope, draft, saved })}
 					>
 						{t("settings.gateway.save")}
 					</Button>
@@ -277,7 +264,10 @@ export function GatewayProvidersSection({
 							type="button"
 							variant="quiet"
 							disabled={!loaded || save.isPending}
-							onClick={() => save.mutate({ scope, form, saved, clearToken: true })}
+							// Token removal is a token-only update: an unsaved URL or model
+							// draft is left for the Save button and can neither be stored
+							// nor block the removal.
+							onClick={() => save.mutate({ scope, draft: { token: "" }, saved, clearToken: true })}
 						>
 							{t("settings.gateway.tokenClear")}
 						</Button>
@@ -325,8 +315,8 @@ export function GatewayProvidersSection({
 						)
 					: t("settings.gateway.effectiveOff")}
 			</p>
-			{scopeEditor("app", app, setAppForm)}
-			{projectId ? scopeEditor("project", project, setProjectForm) : null}
+			{scopeEditor("app")}
+			{projectId ? scopeEditor("project") : null}
 		</SettingsSection>
 	);
 }

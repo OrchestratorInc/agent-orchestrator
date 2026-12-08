@@ -83,7 +83,7 @@
 	"settings.gateway.appScopeTitle": "Entrada de la aplicación",
 	"settings.gateway.appScopeHint": "Se guarda en los ajustes de Claude de esta máquina; todos los proyectos la heredan salvo que la anulen.",
 	"settings.gateway.projectScopeTitle": "Este proyecto",
-	"settings.gateway.projectScopeHint": "Anula la entrada de la aplicación solo para este proyecto.",
+	"settings.gateway.projectScopeHint": "Se aplica a los lanzamientos desde el workspace del proyecto; para los worktrees de sesión, añade .claude/ a .gitignore y .worktreeinclude.",
 	"settings.gateway.tokenClear": "Quitar token",
 	"settings.harness.health.detectedCredential": "Credencial detectada",
 	"settings.connectors": "Conectores",

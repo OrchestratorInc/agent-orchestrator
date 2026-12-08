@@ -83,7 +83,7 @@
 	"settings.gateway.appScopeTitle": "App-weiter Eintrag",
 	"settings.gateway.appScopeHint": "Wird in den Claude-Einstellungen dieses Rechners gespeichert; jedes Projekt erbt ihn, sofern es ihn nicht überschreibt.",
 	"settings.gateway.projectScopeTitle": "Dieses Projekt",
-	"settings.gateway.projectScopeHint": "Überschreibt den app-weiten Eintrag nur für dieses Projekt.",
+	"settings.gateway.projectScopeHint": "Gilt für Starts aus dem Workspace des Projekts; für Session-Worktrees .claude/ zu .gitignore und .worktreeinclude hinzufügen.",
 	"settings.gateway.tokenClear": "Token entfernen",
 	"settings.harness.health.detectedCredential": "Erkannte Anmeldedaten",
 	"settings.connectors": "Konnektoren",

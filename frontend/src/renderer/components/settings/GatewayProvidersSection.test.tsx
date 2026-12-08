@@ -153,4 +153,26 @@ describe("GatewayProvidersSection", () => {
 			token: "",
 		});
 	});
+
+	it("keeps an unsaved URL draft out of a token-only removal", async () => {
+		apiClient.PUT.mockResolvedValue({ data: appConfig, error: undefined });
+		const user = userEvent.setup();
+		renderSection();
+		await screen.findByDisplayValue("https://gw.example.com");
+		await user.clear(screen.getByLabelText("Base URL"));
+		await user.type(screen.getByLabelText("Base URL"), "https://new.example.com");
+		await user.click(screen.getByRole("button", { name: "Remove token" }));
+		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledTimes(1));
+		expect(apiClient.PUT.mock.calls[0][1].body).toEqual({
+			scope: "app",
+			token: "",
+		});
+		// The draft survives the token-only update and Save still carries it.
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledTimes(2));
+		expect(apiClient.PUT.mock.calls[1][1].body).toEqual({
+			scope: "app",
+			baseUrl: "https://new.example.com",
+		});
+	});
 });

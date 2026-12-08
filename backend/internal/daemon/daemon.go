@@ -957,7 +957,7 @@ func Run(buildVersion string) (retErr error) {
 			return "", err
 		}
 		return result.Project.Path, nil
-	})
+	}, gatewayReachesWorktrees)
 	reportSessions, ok := sessMgr.(reportSemanticSession)
 	if !ok {
 		return errors.New("wire report delivery: session manager lacks semantic send support")

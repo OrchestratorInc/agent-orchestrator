@@ -83,7 +83,7 @@
 	"settings.gateway.appScopeTitle": "App-wide entry",
 	"settings.gateway.appScopeHint": "Saved to this machine's Claude settings; every project inherits it unless it overrides.",
 	"settings.gateway.projectScopeTitle": "This project",
-	"settings.gateway.projectScopeHint": "Overrides the app-wide entry for this project.",
+	"settings.gateway.projectScopeHint": "Applies to launches from the project's own workspace; for session worktrees, gitignore .claude/ and list it in .worktreeinclude.",
 	"settings.gateway.tokenClear": "Remove token",
 	"settings.harness.health.detectedCredential": "Detected credential",
 	"settings.connectors": "Connectors",

@@ -14,7 +14,7 @@ func newTestService(t *testing.T, workDir string) *Service {
 	dir := filepath.Join(t.TempDir(), "claude-home")
 	return New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) {
 		return workDir, nil
-	})
+	}, func(string) bool { return true })
 }
 
 func str(v string) *string { return &v }
@@ -38,7 +38,7 @@ func readEnvMap(t *testing.T, path string) map[string]any {
 
 func TestSetAppTriStatePersistsToFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "claude-home")
-	svc := New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) { return "", nil })
+	svc := New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) { return "", nil }, nil)
 	path := filepath.Join(dir, "settings.json")
 
 	cfg, err := svc.Set(context.Background(), SetInput{Scope: ScopeApp, BaseURL: str(" https://gw.example "), Token: str("tok"), Model: str("glm-5")})
@@ -196,7 +196,7 @@ func TestSetPreservesForeignKeys(t *testing.T) {
 	if err := os.WriteFile(path, []byte(existing), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	svc := New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) { return "", nil })
+	svc := New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) { return "", nil }, nil)
 	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeApp, BaseURL: str("https://new.example")}); err != nil {
 		t.Fatalf("set: %v", err)
 	}
@@ -251,7 +251,7 @@ func TestSetAppWithUnknownProjectContextWritesNothing(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "claude-home")
 	svc := New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) {
 		return "", errors.New("unknown project")
-	})
+	}, nil)
 	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeApp, ProjectID: "ghost", BaseURL: str("https://gw.example")}); err == nil {
 		t.Fatal("unknown project context accepted")
 	}
@@ -271,7 +271,7 @@ func TestProjectContextAnchorsConfigDirResolution(t *testing.T) {
 			configDirs[workingDir] = filepath.Join(t.TempDir(), "anchored")
 		}
 		return configDirs[workingDir], nil
-	}, func(_ context.Context, _ string) (string, error) { return workDir, nil })
+	}, func(_ context.Context, _ string) (string, error) { return workDir, nil }, nil)
 	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeApp, ProjectID: "p1", BaseURL: str("https://gw.example")}); err != nil {
 		t.Fatalf("set: %v", err)
 	}
@@ -311,5 +311,74 @@ func TestProbeValidatesInputs(t *testing.T) {
 	}
 	if _, err := svc.Probe(ctx, "ftp://gw.example", "tok"); err == nil {
 		t.Fatal("non-http scheme accepted")
+	}
+}
+
+// Project tokens are credentials in a potentially shared checkout: they are
+// written to — and removed from — the gitignored settings.local.json, never
+// the tracked settings.json.
+func TestProjectTokenStaysInIgnoredLocalFile(t *testing.T) {
+	workDir := t.TempDir()
+	svc := newTestService(t, workDir)
+	claudeDir := filepath.Join(workDir, ".claude")
+	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeProject, ProjectID: "p1", Token: str("tok")}); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	local := readEnvMap(t, filepath.Join(claudeDir, "settings.local.json"))
+	if local["ANTHROPIC_AUTH_TOKEN"] != "tok" {
+		t.Fatalf("local=%v", local)
+	}
+	if _, err := os.Stat(filepath.Join(claudeDir, "settings.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("settings.json must not gain the token, err=%v", err)
+	}
+	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeProject, ProjectID: "p1", Token: str("")}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	local = readEnvMap(t, filepath.Join(claudeDir, "settings.local.json"))
+	if _, present := local["ANTHROPIC_AUTH_TOKEN"]; present {
+		t.Fatalf("token must be deleted, got %v", local)
+	}
+}
+
+// A project entry that cannot reach the worktrees tasks launch in is shown
+// as stored, but is not reported as effective for the project.
+func TestEffectiveDropsProjectWhenWorktreesCantReach(t *testing.T) {
+	workDir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "claude-home")
+	svc := New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) {
+		return workDir, nil
+	}, func(string) bool { return false })
+	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeApp, BaseURL: str("https://app.example")}); err != nil {
+		t.Fatalf("set app: %v", err)
+	}
+	if _, err := svc.Set(context.Background(), SetInput{Scope: ScopeProject, ProjectID: "p1", BaseURL: str("https://proj.example")}); err != nil {
+		t.Fatalf("set project: %v", err)
+	}
+	cfg, err := svc.Get(context.Background(), "p1")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if cfg.Project == nil || cfg.Project.BaseURL != "https://proj.example" {
+		t.Fatalf("the stored project entry must still be reported: %+v", cfg.Project)
+	}
+	if cfg.Effective.BaseURL != "https://app.example" || cfg.Effective.Source != "app" {
+		t.Fatalf("effective must reflect the reachable scope only: %+v", cfg.Effective)
+	}
+}
+
+// An unrelated boolean under "env" must not discard the string gateway keys.
+func TestReadToleratesNonStringEnvValues(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://gw.example","OTHER":42}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := New(func(string) (string, error) { return dir, nil }, func(_ context.Context, _ string) (string, error) { return "", nil }, nil)
+	cfg, err := svc.Get(context.Background(), "")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if cfg.App.BaseURL != "https://gw.example" {
+		t.Fatalf("app=%+v", cfg.App)
 	}
 }

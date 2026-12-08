@@ -75,7 +75,7 @@
 	"settings.gateway.appScopeTitle": "Общий для приложения",
 	"settings.gateway.appScopeHint": "Сохраняется в настройках Claude этого компьютера; наследуется всеми проектами, если не переопределён.",
 	"settings.gateway.projectScopeTitle": "Этот проект",
-	"settings.gateway.projectScopeHint": "Переопределяет общий элемент только для этого проекта.",
+	"settings.gateway.projectScopeHint": "Действует для запусков из самого workspace проекта; для сессионных worktree добавьте .claude/ в .gitignore и .worktreeinclude.",
 	"settings.gateway.tokenClear": "Удалить токен",
 	"settings.harness.health.detectedCredential": "Обнаруженные учётные данные",
 	"settings.connectors": "Коннекторы",
