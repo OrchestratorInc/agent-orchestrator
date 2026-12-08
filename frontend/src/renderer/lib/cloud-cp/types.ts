@@ -2672,6 +2672,14 @@ export interface CloudCpPublicFreeCloud {
 	tryCloud?: boolean;
 }
 
+/** GET /public/plans: the deployment's paid plans and prices, read without signing in. */
+export interface CloudCpPublicPlans {
+	/** The deployment sells plans through self-serve billing. */
+	enabled: boolean;
+	/** Cheapest first; empty when enabled is false. None carries trialDays. */
+	plans: CloudCpPlanOffer[];
+}
+
 /** `freeCloud` on the billing summary: the one-time free working minutes. */
 export interface CloudCpFreeCloud {
 	/** The allowance is configured and this org's kind can use it. */

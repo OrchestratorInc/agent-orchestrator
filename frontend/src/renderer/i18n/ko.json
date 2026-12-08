@@ -5122,6 +5122,7 @@
 	"settings.billing.current": "현재",
 	"settings.billing.freeTrial": "무료 체험",
 	"settings.billing.upgrade": "업그레이드",
+	"settings.billing.signInToUpgrade": "로그인하여 업그레이드",
 	"settings.billing.startTrial_one": "{{count}}일 무료 체험 시작",
 	"settings.billing.startTrial_other": "{{count}}일 무료 체험 시작",
 	"settings.billing.switchPlan": "변경",

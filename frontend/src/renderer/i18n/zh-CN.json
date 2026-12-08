@@ -5104,6 +5104,7 @@
 	"settings.billing.current": "当前",
 	"settings.billing.freeTrial": "免费试用",
 	"settings.billing.upgrade": "升级",
+	"settings.billing.signInToUpgrade": "登录以升级",
 	"settings.billing.startTrial_one": "开始 {{count}} 天试用",
 	"settings.billing.startTrial_other": "开始 {{count}} 天试用",
 	"settings.billing.switchPlan": "切换",

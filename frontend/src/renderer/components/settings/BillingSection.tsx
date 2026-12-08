@@ -2,20 +2,23 @@ import { Check, ExternalLink, Loader2, Minus } from "@/components/app-icons";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useCloudBilling, cloudBillingQueryKey } from "../../hooks/useCloudBilling";
+import { useCloudBilling, cloudBillingQueryKey, usePublicPlans } from "../../hooks/useCloudBilling";
 import { useCloudCp } from "../../hooks/useCloudCp";
 import { useCloudGate } from "../../hooks/useCloudGate";
+import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
 import { aoBridge } from "../../lib/bridge";
 import { formatMoney } from "../../lib/cloud-billing-format";
-import { freeCloudFromSummary, freeCloudOffered } from "../../lib/cloud-free";
+import { freeCloudFromSummary, freeCloudOffered, usePublicFreeCloud } from "../../lib/cloud-free";
 import { CloudCpError } from "../../lib/cloud-cp/errors";
 import type { CloudCpBillingInterval, CloudCpBillingSummary, CloudCpPlanLimits, CloudCpPlanOffer } from "../../lib/cloud-cp/types";
 import { useCloudSession } from "../../lib/cloud-session";
 import { reportUpgradeViewed, takeUpgradeSource } from "../../lib/cloud-telemetry";
+import { noteUpgradeSignIn } from "../../lib/cloud-upgrade";
 import { runningSlots } from "../../lib/plan-usage";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
+import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { BayerVortex } from "./BayerVortex";
 import { CreditsSection } from "./CreditsSection";
@@ -38,8 +41,76 @@ const ENTERPRISE_BOOKING_URL = "https://cal.com/agentwrapper/ao-design-partner?o
 export function BillingSection({ titleHidden }: { titleHidden?: boolean }) {
 	"use no memo";
 	const { cloudEnabled } = useCloudGate();
+	const { status } = useCloudSession();
 	if (!cloudEnabled) return null;
+	if (status === "unauthenticated") return <SignedOutPlans titleHidden={titleHidden} />;
 	return <BillingSectionInner titleHidden={titleHidden} />;
+}
+
+/**
+ * Signed out: the deployment's plans and prices, read without a token, each
+ * with a sign-in that returns here so checkout can go on. Nothing an org owns
+ * (usage, credits, its plan) is read or shown.
+ */
+function SignedOutPlans({ titleHidden }: { titleHidden?: boolean }) {
+	const { t } = useTranslation();
+	const publicPlans = usePublicPlans(true);
+	const publicFree = usePublicFreeCloud();
+	const { signIn } = useCloudSession();
+	const { available: localAuthAvailable } = useCloudLocalAuth();
+	const openLocalSignIn = useLocalSignInDialogStore((state) => state.openDialog);
+	const [interval, setChosenInterval] = useState<CloudCpBillingInterval>("month");
+	const title = t("settings.billing.title");
+	const startSignIn = () => {
+		noteUpgradeSignIn();
+		if (localAuthAvailable) openLocalSignIn();
+		else signIn();
+	};
+	if (publicPlans.isPending) return <LoadingNotice title={title} titleHidden={titleHidden} text={t("settings.billing.loading")} />;
+	if (publicPlans.data && !publicPlans.data.enabled) return <Notice title={title} titleHidden={titleHidden} text={t("settings.billing.disabled")} />;
+	// A control plane from before the public plans read shows the plans it can: Free and Enterprise.
+	const offers = publicPlans.data?.plans ?? [];
+	const yearlyOffered = offers.some((offer) => offer.yearly);
+	const shownInterval: CloudCpBillingInterval = yearlyOffered ? interval : "month";
+	const freeMinutes = publicFree.offer?.enabled ? publicFree.offer.minutesTotal : 0;
+	return (
+		<SettingsSection title={title} sectionId="billing" titleHidden={titleHidden}>
+			{offers.length === 0 ? (
+				<div className="settings-row-bar">
+					<p className="min-w-0 text-pretty text-xs text-settings-muted">{t("settings.billing.signIn")}</p>
+					<Button size="sm" variant="quiet" onClick={startSignIn}>{t("shell.signIn")}</Button>
+				</div>
+			) : null}
+			{yearlyOffered ? <IntervalTabs interval={shownInterval} onChange={setChosenInterval} offers={offers} t={t} /> : null}
+			<div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+				<PlanCard plan="free" name={t("settings.billing.planFree")} amount="$0"
+					interval={t(shownInterval === "year" ? "settings.billing.intervalYear" : "settings.billing.intervalMonth")}
+					{...freePlanFeatures(freeMinutes, t)} current={false} action={null} t={t} />
+				{offers.map((offer) => {
+					const shown = shownInterval === "year" && offer.yearly ? offer.yearly : offer;
+					const recommended = offer.name === RECOMMENDED_PLAN;
+					return (
+						<PlanCard
+							key={offer.name}
+							plan={offer.name}
+							name={planName(offer.name)}
+							{...offerPrice(shown, t)}
+							{...(offer.limits ? planFeatures(offer.name, offer.limits, t) : { features: [] })}
+							current={false}
+							recommended={recommended}
+							action={(
+								<Button size="sm" variant={recommended ? "primary" : "secondary"} className="w-full" onClick={startSignIn}>
+									{t("settings.billing.signInToUpgrade")}
+								</Button>
+							)}
+							t={t}
+						/>
+					);
+				})}
+				<EnterprisePlanCard t={t} />
+			</div>
+		</SettingsSection>
+	);
 }
 
 function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
@@ -82,14 +153,7 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 		return <Notice title={title} titleHidden={titleHidden} text={offering.billingMode === "contract" ? t("settings.billing.contract") : t("settings.billing.disabled")} />;
 	}
 	if (!offering.isError && (!offering.loaded || billing.isPending)) {
-		return (
-			<SettingsSection title={title} sectionId="billing" titleHidden={titleHidden} grouped>
-				<p className="settings-row-bar justify-start gap-2 text-sm text-settings-muted">
-					<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
-					{t("settings.billing.loading")}
-				</p>
-			</SettingsSection>
-		);
+		return <LoadingNotice title={title} titleHidden={titleHidden} text={t("settings.billing.loading")} />;
 	}
 	if (billing.isError || !billing.data) {
 		return (
@@ -161,7 +225,6 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 	const subscribedInterval: CloudCpBillingInterval = summary.billingInterval === "year" ? "year" : "month";
 	const chosenInterval = chosen?.orgId === orgId ? chosen.interval : null;
 	const interval: CloudCpBillingInterval = yearlyOffered ? (chosenInterval ?? (subscribed ? subscribedInterval : "month")) : "month";
-	const savings = yearlySavings(offers);
 	// Renewal is stated where the control plane reports the interval, for a plan that renews.
 	const renewsAt = subscribed && !endsAt && !onTrial && !lapsed && summary.billingInterval && summary.currentPeriodEnd
 		? formatDay(summary.currentPeriodEnd)
@@ -221,37 +284,14 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 						</Button>
 					</div>
 				) : null}
-				{yearlyOffered ? (
-					<Tabs value={interval} onValueChange={(value) => setChosen({ orgId, interval: value === "year" ? "year" : "month" })}>
-						<TabsList aria-label={t("settings.billing.billingPeriod")}>
-							<TabsTrigger value="month">{t("settings.billing.monthly")}</TabsTrigger>
-							<TabsTrigger value="year">
-								{t("settings.billing.yearly")}
-								{savings.percent > 0 ? (
-									<span className="text-xs font-normal text-settings-muted">
-										{t(savings.uniform ? "settings.billing.yearlySavings" : "settings.billing.yearlySavingsUpTo", { percent: savings.percent })}
-									</span>
-								) : null}
-							</TabsTrigger>
-						</TabsList>
-					</Tabs>
-				) : null}
+				{yearlyOffered ? <IntervalTabs interval={interval} onChange={(next) => setChosen({ orgId, interval: next })} offers={offers} t={t} /> : null}
 				<div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
 					<PlanCard
 						plan="free"
 						name={t("settings.billing.planFree")}
 						amount="$0"
 						interval={t(interval === "year" ? "settings.billing.intervalYear" : "settings.billing.intervalMonth")}
-						features={[
-							t("settings.billing.freeLocal"),
-							t("settings.billing.freeAgents"),
-							t("settings.billing.freeOrchestrator"),
-							t("settings.billing.freeDevices"),
-							t("settings.billing.freeNetwork"),
-							// Free includes the free hour in Orchestrator Cloud while it is left.
-							...(freeMinutesLeft > 0 ? [t("cloudFree.planFeature", { minutes: freeMinutesLeft })] : []),
-						]}
-						excluded={freeMinutesLeft > 0 ? [] : [t("settings.billing.freeNoCloud")]}
+						{...freePlanFeatures(freeMinutesLeft, t)}
 						current={currentPlan === "free"}
 						action={endsAt ? (
 							<span className="text-control text-settings-muted">{t("settings.billing.freeStarts", { date: endsAt })}</span>
@@ -313,29 +353,7 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 							/>
 						);
 					})}
-					<PlanCard
-						plan="enterprise"
-						name={t("settings.billing.planEnterprise")}
-						amount={t("settings.billing.enterprisePrice")}
-						features={[
-							t("settings.billing.enterpriseCollaborate"),
-							t("settings.billing.enterpriseSso"),
-							t("settings.billing.enterpriseSupport"),
-						]}
-						cloudLimits={[
-							t("settings.billing.enterpriseProjects"),
-							t("settings.billing.enterpriseAgents"),
-							t("settings.billing.enterpriseHours"),
-						]}
-						current={false}
-						action={(
-							<Button size="sm" variant="secondary" className="w-full" onClick={() => void aoBridge.app.openExternal(ENTERPRISE_BOOKING_URL)}>
-								<ExternalLink className="size-icon-sm" aria-hidden="true" />
-								{t("settings.billing.talkToFounder")}
-							</Button>
-						)}
-						t={t}
-					/>
+					<EnterprisePlanCard t={t} />
 				</div>
 				{manage ? null : <p className="px-1 text-xs text-muted-foreground">{t("settings.billing.adminOnly")}</p>}
 				{actionError ? <p role="alert" className="px-1 text-xs text-destructive">{actionError}</p> : null}
@@ -343,6 +361,85 @@ function BillingSectionInner({ titleHidden }: { titleHidden?: boolean }) {
 			{/* Running on credits is the owners' and admins' to change; a role the renderer does not know leaves it to the control plane. */}
 			<CreditsSection orgId={orgId} summary={summary} canChangeOverflow={offering.org?.role === undefined || manage} onCheckoutOpened={() => setPollUntil(Date.now() + POLL_WINDOW_MS)} />
 		</>
+	);
+}
+
+function LoadingNotice({ title, titleHidden, text }: { title: string; titleHidden?: boolean; text: string }) {
+	return (
+		<SettingsSection title={title} sectionId="billing" titleHidden={titleHidden} grouped>
+			<p className="settings-row-bar justify-start gap-2 text-sm text-settings-muted">
+				<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
+				{text}
+			</p>
+		</SettingsSection>
+	);
+}
+
+/** Monthly or yearly prices on the plan cards, with what a year saves. */
+function IntervalTabs({ interval, onChange, offers, t }: {
+	interval: CloudCpBillingInterval;
+	onChange: (interval: CloudCpBillingInterval) => void;
+	offers: CloudCpPlanOffer[];
+	t: TFunction;
+}) {
+	const savings = yearlySavings(offers);
+	return (
+		<Tabs value={interval} onValueChange={(value) => onChange(value === "year" ? "year" : "month")}>
+			<TabsList aria-label={t("settings.billing.billingPeriod")}>
+				<TabsTrigger value="month">{t("settings.billing.monthly")}</TabsTrigger>
+				<TabsTrigger value="year">
+					{t("settings.billing.yearly")}
+					{savings.percent > 0 ? (
+						<span className="text-xs font-normal text-settings-muted">
+							{t(savings.uniform ? "settings.billing.yearlySavings" : "settings.billing.yearlySavingsUpTo", { percent: savings.percent })}
+						</span>
+					) : null}
+				</TabsTrigger>
+			</TabsList>
+		</Tabs>
+	);
+}
+
+/** What Free includes; the free hour in Orchestrator Cloud while there are minutes of it left. */
+function freePlanFeatures(freeMinutes: number, t: TFunction): { features: string[]; excluded: string[] } {
+	return {
+		features: [
+			t("settings.billing.freeLocal"),
+			t("settings.billing.freeAgents"),
+			t("settings.billing.freeOrchestrator"),
+			t("settings.billing.freeDevices"),
+			t("settings.billing.freeNetwork"),
+			...(freeMinutes > 0 ? [t("cloudFree.planFeature", { minutes: freeMinutes })] : []),
+		],
+		excluded: freeMinutes > 0 ? [] : [t("settings.billing.freeNoCloud")],
+	};
+}
+
+function EnterprisePlanCard({ t }: { t: TFunction }) {
+	return (
+		<PlanCard
+			plan="enterprise"
+			name={t("settings.billing.planEnterprise")}
+			amount={t("settings.billing.enterprisePrice")}
+			features={[
+				t("settings.billing.enterpriseCollaborate"),
+				t("settings.billing.enterpriseSso"),
+				t("settings.billing.enterpriseSupport"),
+			]}
+			cloudLimits={[
+				t("settings.billing.enterpriseProjects"),
+				t("settings.billing.enterpriseAgents"),
+				t("settings.billing.enterpriseHours"),
+			]}
+			current={false}
+			action={(
+				<Button size="sm" variant="secondary" className="w-full" onClick={() => void aoBridge.app.openExternal(ENTERPRISE_BOOKING_URL)}>
+					<ExternalLink className="size-icon-sm" aria-hidden="true" />
+					{t("settings.billing.talkToFounder")}
+				</Button>
+			)}
+			t={t}
+		/>
 	);
 }
 

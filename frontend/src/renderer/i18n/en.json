@@ -5105,6 +5105,7 @@
 	"settings.billing.current": "Current",
 	"settings.billing.freeTrial": "Free trial",
 	"settings.billing.upgrade": "Upgrade",
+	"settings.billing.signInToUpgrade": "Sign in to upgrade",
 	"settings.billing.startTrial_one": "Start {{count}}-day trial",
 	"settings.billing.startTrial_other": "Start {{count}}-day trial",
 	"settings.billing.switchPlan": "Switch",

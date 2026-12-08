@@ -5263,6 +5263,7 @@
 	"settings.billing.current": "Atual",
 	"settings.billing.freeTrial": "Teste grátis",
 	"settings.billing.upgrade": "Fazer upgrade",
+	"settings.billing.signInToUpgrade": "Entre para fazer upgrade",
 	"settings.billing.startTrial_one": "Iniciar teste de {{count}} dia",
 	"settings.billing.startTrial_many": "Iniciar teste de {{count}} dias",
 	"settings.billing.startTrial_other": "Iniciar teste de {{count}} dias",

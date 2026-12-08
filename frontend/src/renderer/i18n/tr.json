@@ -5105,6 +5105,7 @@
 	"settings.billing.current": "Mevcut",
 	"settings.billing.freeTrial": "Ücretsiz deneme",
 	"settings.billing.upgrade": "Yükselt",
+	"settings.billing.signInToUpgrade": "Yükseltmek için oturum açın",
 	"settings.billing.startTrial_one": "{{count}} günlük denemeyi başlat",
 	"settings.billing.startTrial_other": "{{count}} günlük denemeyi başlat",
 	"settings.billing.switchPlan": "Geçiş yap",

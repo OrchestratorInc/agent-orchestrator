@@ -5263,6 +5263,7 @@
 	"settings.billing.current": "Actuel",
 	"settings.billing.freeTrial": "Essai gratuit",
 	"settings.billing.upgrade": "Passer à ce forfait",
+	"settings.billing.signInToUpgrade": "Se connecter pour passer à ce forfait",
 	"settings.billing.startTrial_one": "Essai gratuit de {{count}} jour",
 	"settings.billing.startTrial_many": "Essai gratuit de {{count}} jours",
 	"settings.billing.startTrial_other": "Essai gratuit de {{count}} jours",

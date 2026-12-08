@@ -5122,6 +5122,7 @@
 	"settings.billing.current": "Aktuell",
 	"settings.billing.freeTrial": "Testphase",
 	"settings.billing.upgrade": "Upgrade",
+	"settings.billing.signInToUpgrade": "Zum Upgraden anmelden",
 	"settings.billing.startTrial_one": "{{count}} Tag kostenlos testen",
 	"settings.billing.startTrial_other": "{{count}} Tage kostenlos testen",
 	"settings.billing.switchPlan": "Wechseln",

@@ -5324,6 +5324,7 @@
 	"settings.billing.current": "Текущий",
 	"settings.billing.freeTrial": "Пробный",
 	"settings.billing.upgrade": "Повысить тариф",
+	"settings.billing.signInToUpgrade": "Войдите, чтобы повысить тариф",
 	"settings.billing.startTrial_one": "{{count}} день бесплатно",
 	"settings.billing.startTrial_few": "{{count}} дня бесплатно",
 	"settings.billing.startTrial_many": "{{count}} дней бесплатно",
