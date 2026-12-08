@@ -108,7 +108,8 @@ function tagEnd(source: string, start: number): number {
 	for (let i = start; i < source.length; i += 1) {
 		const char = source[i]!;
 		if (quote) {
-			if (char === "\\") i += 1;
+			// Only a JavaScript string, inside braces, has escapes; a JSX attribute literal does not.
+			if (char === "\\" && depth > 0) i += 1;
 			else if (char === quote) quote = "";
 		} else if (char === '"' || char === "'" || char === "`") quote = char;
 		else if (char === "{") depth += 1;
@@ -192,6 +193,8 @@ describe("design system guard", () => {
 		// A `>` or `}` inside a quoted class is not the end of the tag or of an expression.
 		expect(flagged(`<Check className="[&>path]:fill-none size-${"4"}" />`)).toEqual([`<Check> size-${"4"}`]);
 		expect(flagged(`<Check title="}" className="size-icon-sm" />\n<span className="size-${"6"}" />`)).toEqual([]);
+		expect(flagged(`<Check title="C:\\" className="size-icon-sm" />\n<span className="size-${"6"}" />`)).toEqual([]);
+		expect(flagged(`<Check className={cn("a\\"b", "size-${"4"}")} />`)).toEqual([`<Check> size-${"4"}`]);
 		// Not an icon: a box may be any size.
 		expect(flagged(`<Box className="size-${"6"}" />`)).toEqual([]);
 		expect(flagged(`<Checkbox className="size-${"4"}" />`)).toEqual([]);
