@@ -100,7 +100,6 @@ const ctx = vi.hoisted(() => {
 	];
 	return {
 		params: {} as { hostId?: string; projectId?: string; sessionId?: string },
-		enabled: true,
 		workspaces,
 		// The mocked route and workspace hooks subscribe here, as the real ones
 		// subscribe to the router and the query cache, so the memoized palette
@@ -131,11 +130,6 @@ vi.mock("@tanstack/react-router", () => ({
 		useSyncExternalStore(subscribeCtx, ctxVersion);
 		return ctx.params;
 	},
-}));
-
-vi.mock("../hooks/useCommandPaletteEnabled", () => ({
-	useCommandPaletteEnabled: () => ctx.enabled,
-	useAppVersion: () => "0.0.0-test",
 }));
 
 vi.mock("../hooks/useCloudCp", () => ({
@@ -279,7 +273,6 @@ const rowTitle = (title: string | RegExp) => (_content: string, element: Element
 
 beforeEach(() => {
 	ctx.params = {};
-	ctx.enabled = true;
 	ctx.workspaces[0].orchestratorAgent = "codex";
 	delete ctx.workspaces[0].hostId;
 	delete ctx.workspaces[0].kind;
@@ -405,14 +398,6 @@ describe("CommandPalette gating", () => {
 		act(() => appShortcutBus.emit({ id: "command-palette" }));
 		await screen.findByPlaceholderText(/search sessions/i);
 		expect(screen.queryByPlaceholderText("Search files")).toBeNull();
-	});
-
-	it("renders nothing and binds no shortcut on a disabled (stable) build", () => {
-		ctx.enabled = false;
-		renderPalette();
-		pressKey({ key: "k", metaKey: true });
-		expect(paletteInput()).toBeNull();
-		expect(useUiStore.getState().isCommandPaletteOpen).toBe(false);
 	});
 });
 

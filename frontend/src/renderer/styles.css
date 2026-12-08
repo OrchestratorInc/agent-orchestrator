@@ -8021,6 +8021,30 @@ body.is-pane-dragging webview {
 	white-space: nowrap;
 }
 
+/* The dropped ghost glides into the gap its strip opened while it fades. */
+.pane-drag-ghost[data-landing] {
+	transition:
+		opacity var(--duration-fast) var(--ease-out),
+		transform var(--duration-fast) var(--ease-out);
+}
+
+/* A strip parts its tabs for one dragged in from the other side. `translate`
+   leaves the strip's own reorder transforms alone, and only eases while a tab
+   is in the air, so the gap is gone the instant the tab lands in it. */
+[data-tab-dock-items] > [data-dock-shift] {
+	translate: var(--dock-shift, 0) 0;
+}
+
+.is-pane-dragging [data-tab-dock-items],
+.is-pane-drag-settling [data-tab-dock-items] {
+	transition: margin-inline-end var(--duration-moderate) var(--ease-out);
+}
+
+.is-pane-dragging [data-tab-dock-items] > *,
+.is-pane-drag-settling [data-tab-dock-items] > * {
+	transition: translate var(--duration-moderate) var(--ease-out);
+}
+
 /* The title bar of one pane in a split: the pane's handle, name and exits. */
 .pane-split-header {
 	z-index: 5;
@@ -8135,7 +8159,12 @@ body.is-pane-dragging webview {
 
 @media (prefers-reduced-motion: reduce) {
 	.pane-drag-ghost,
+	.pane-drag-ghost[data-landing],
 	.pane-drop-preview,
+	.is-pane-dragging [data-tab-dock-items],
+	.is-pane-dragging [data-tab-dock-items] > *,
+	.is-pane-drag-settling [data-tab-dock-items],
+	.is-pane-drag-settling [data-tab-dock-items] > *,
 	.pane-split-divider::after,
 	.pane-split-junction::after {
 		transition: none;
@@ -8229,6 +8258,13 @@ html[data-new-desktop-ui] .center-panel-shell--edge-snap > .center-panel-surface
 /* Isolate fixed sidebar internal transitions from document-level layout. */
 [data-slot="sidebar-inner"] {
 	contain: layout style;
+}
+
+/* Expanded sidebar section scrollers already clip to their scrollport; paint
+ * containment lets Chromium skip re-layerizing masked sidebar rows when the
+ * center panel or window resizes. */
+[data-slot="sidebar"][data-state="expanded"] [data-sidebar-section-scroller] {
+	contain: layout style paint;
 }
 
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar.center-panel-shell--bare {
@@ -9630,4 +9666,41 @@ html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspe
 html[data-new-desktop-ui] .center-panel-shell--floating-topbar [data-slot="inspector-container"][data-state="expanded"] .session-canvas__pane {
 	--canvas-pane-radius: calc(var(--floating-panel-radius) - 1px);
 	border-radius: var(--canvas-pane-radius);
+}
+
+/* Pause all animations while the window is hidden/minimized/covered, and pause
+ * continuous decorative infinite animations while the window is unfocused so
+ * Chromium's GPU compositor and macOS WindowServer stop waking at 60-120 Hz. */
+html[data-window-hidden="true"] *,
+html[data-window-hidden="true"] *::before,
+html[data-window-hidden="true"] *::after {
+	animation-play-state: paused !important;
+}
+
+html[data-window-inactive="true"] :is(
+	.multi-step-loader__dot,
+	.chat-working-shimmer,
+	.chat-working-sweep,
+	.chat-working-sweep > span,
+	.sidebar-working-shimmer,
+	.sidebar-working-shimmer > span,
+	.chat-lattice-dot[data-trail-step],
+	.link-favicon-shimmer,
+	.ao-startup-logo,
+	.ao-install-progress__bar,
+	.chat-composer-startup-shimmer,
+	.ultra-text,
+	.animate-pulse,
+	.animate-spin,
+	.animate-bounce,
+	.animate-ping,
+	.session-title[data-overflow],
+	.session-title[data-overflow] .session-title-track
+),
+html[data-window-inactive="true"] .animate-attention-card-pulse::before {
+	animation-play-state: paused !important;
+}
+
+html[data-window-inactive="true"] .multi-step-loader__shimmer {
+	animation-play-state: running, paused !important;
 }
