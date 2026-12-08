@@ -454,6 +454,24 @@ describe("PostHog identity and opt-out", () => {
 				expect.objectContaining({ project_click_opens_orchestrator: false }),
 			);
 		});
+
+		vi.resetModules();
+		vi.clearAllMocks();
+		localStorage.clear();
+		mockBridge(async () => bootstrap);
+		const third = await import("./telemetry");
+		third.setProjectClickOpensOrchestratorSnapshot(false);
+		expect(await third.initTelemetry()).toBe(true);
+		await vi.waitFor(() => {
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.active",
+				expect.objectContaining({ channel: "renderer", project_click_opens_orchestrator: false }),
+			);
+			expect(posthogStub.capture).toHaveBeenCalledWith(
+				"ao.app.loaded",
+				expect.objectContaining({ project_click_opens_orchestrator: false }),
+			);
+		});
 	});
 
 	it("refreshes install age on captures from a long-lived renderer", async () => {

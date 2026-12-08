@@ -138,8 +138,8 @@ describe("palette registry", () => {
 				diagnostics: false,
 				prefs: { ...prefs, toggles: { "open-orchestrator-on-project-click": true } },
 			}).find((item) => item.id === "setting:open-orchestrator-on-project-click");
-			expect(offCmd?.action.kind).toBe("run");
-			if (offCmd?.action.kind === "run") offCmd.action.run();
+			expect(offCmd?.action?.kind).toBe("run");
+			if (offCmd?.action?.kind === "run") offCmd.action.run();
 			expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(false);
 			expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
 				opens_orchestrator: false,
@@ -151,8 +151,8 @@ describe("palette registry", () => {
 				diagnostics: false,
 				prefs: { ...prefs, toggles: { "open-orchestrator-on-project-click": false } },
 			}).find((item) => item.id === "setting:open-orchestrator-on-project-click");
-			expect(onCmd?.action.kind).toBe("run");
-			if (onCmd?.action.kind === "run") onCmd.action.run();
+			expect(onCmd?.action?.kind).toBe("run");
+			if (onCmd?.action?.kind === "run") onCmd.action.run();
 			expect(useUiStore.getState().openOrchestratorOnProjectClick).toBe(true);
 			expect(captureRendererEventMock).toHaveBeenCalledWith("ao.projects.click_target_changed", {
 				opens_orchestrator: true,

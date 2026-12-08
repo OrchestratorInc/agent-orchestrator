@@ -707,8 +707,17 @@ async function initialDaemonVersion(): Promise<boolean> {
 	}
 }
 
+let liveProjectClickOpensOrchestrator: boolean | undefined;
+
+export function setProjectClickOpensOrchestratorSnapshot(value: boolean): void {
+	liveProjectClickOpensOrchestrator = value;
+}
+
 /** Reads whether clicking a project row opens its orchestrator (default on). */
 function readProjectClickOpensOrchestrator(storage: DailyActiveStorage | undefined): boolean {
+	if (typeof liveProjectClickOpensOrchestrator === "boolean") {
+		return liveProjectClickOpensOrchestrator;
+	}
 	try {
 		return storage?.getItem(PROJECT_CLICK_OPENS_ORCHESTRATOR_STORAGE_KEY) !== "false";
 	} catch {
