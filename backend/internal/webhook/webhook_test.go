@@ -255,3 +255,68 @@ func TestSendsAnUnexpectedDeathAsAFailureWithItsReason(t *testing.T) {
 		t.Fatalf("death = %+v", p)
 	}
 }
+
+func TestSendsAnOwnedSessionsEventsToItsBotsWebhookToo(t *testing.T) {
+	user, userSrv := newReceiver(t)
+	bot, botSrv := newReceiver(t)
+	d, h := start(t, &Config{URL: userSrv.URL, Key: "user-key"})
+	if err := d.SaveBot("key-1", Config{URL: botSrv.URL, Key: "bot-key"}); err != nil {
+		t.Fatal(err)
+	}
+	d.SetOwners(func(_ context.Context, id string) string {
+		if id == "s-1" {
+			return "key-1"
+		}
+		return ""
+	})
+	h <- created("n1", domain.NotificationNeedsInput)
+	d.TurnEnded(domain.SessionRecord{ID: "s-2", DisplayName: "other"}, false)
+	d.TurnEnded(domain.SessionRecord{ID: "s-1", DisplayName: "fix"}, false)
+	botHits := bot.wait(t, 2)
+	user.wait(t, 3)
+	for _, x := range botHits {
+		if x.auth != "Bearer bot-key" || x.body.SessionID != "s-1" || x.body.HostID != "host-1" {
+			t.Fatalf("bot hit = %+v", x)
+		}
+	}
+}
+
+func TestBotWebhookNeedsAnOwnerWithASavedWebhook(t *testing.T) {
+	bot, botSrv := newReceiver(t)
+	d, h := start(t, nil)
+	if err := d.SaveBot("key-1", Config{URL: botSrv.URL}); err != nil {
+		t.Fatal(err)
+	}
+	d.SetOwners(func(_ context.Context, id string) string {
+		return map[string]string{"s-1": "key-2", "s-3": "key-1"}[id]
+	})
+	h <- created("n1", domain.NotificationNeedsInput)
+	other := created("n2", domain.NotificationNeedsInput)
+	other.Record.SessionID = "s-3"
+	h <- other
+	if hits := bot.wait(t, 1); hits[0].body.ID != "n2" {
+		t.Fatalf("hits = %+v", hits)
+	}
+}
+
+func TestSaveBotValidatesAndKeepsThePrivateFile(t *testing.T) {
+	d := NewDispatcher(t.TempDir(), "h", nil)
+	if err := d.SaveBot("key-1", Config{URL: "http://example.com/hook"}); !errors.Is(err, ErrInvalidURL) {
+		t.Fatalf("plain http to another host: %v", err)
+	}
+	if err := d.SaveBot("key-1", Config{URL: "https://example.com/hook", Key: "a\nb"}); !errors.Is(err, ErrInvalidKey) {
+		t.Fatalf("two-line key: %v", err)
+	}
+	if err := d.SaveBot("", Config{URL: "https://example.com/hook"}); err == nil {
+		t.Fatal("saved a webhook with no owner id")
+	}
+	if err := d.SaveBot("key-1", Config{URL: "https://example.com/hook", Key: "k"}); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(d.dataDir + "/" + botsFileName)
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("mode = %v, %v", info, err)
+		}
+	}
+}

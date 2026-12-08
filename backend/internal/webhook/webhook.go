@@ -24,7 +24,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
-const fileName = "webhook.json"
+const (
+	fileName     = "webhook.json"
+	botsFileName = "bot-webhooks.json"
+)
 
 var (
 	// ErrInvalidURL reports a URL that is not https or loopback http.
@@ -78,6 +81,7 @@ type Dispatcher struct {
 	mu      sync.Mutex
 	gen     context.Context
 	endGen  context.CancelFunc
+	owners  func(context.Context, string) string
 }
 
 // NewDispatcher builds a dispatcher that reads the webhook from dataDir.
@@ -101,15 +105,23 @@ func NewDispatcher(dataDir, hostID string, log *slog.Logger) *Dispatcher {
 // Config returns the saved webhook; ok is false when none is set.
 func (d *Dispatcher) Config() (Config, bool, error) { return load(d.dataDir) }
 
-// Save validates and stores the webhook with mode 0600.
-func (d *Dispatcher) Save(c Config) error {
+func valid(c Config) (Config, error) {
 	c.URL, c.Key = strings.TrimSpace(c.URL), strings.TrimSpace(c.Key)
 	u, err := url.Parse(c.URL)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname()))) {
-		return ErrInvalidURL
+		return c, ErrInvalidURL
 	}
 	if strings.ContainsAny(c.Key, "\r\n") {
-		return ErrInvalidKey
+		return c, ErrInvalidKey
+	}
+	return c, nil
+}
+
+// Save validates and stores the webhook with mode 0600.
+func (d *Dispatcher) Save(c Config) error {
+	c, err := valid(c)
+	if err != nil {
+		return err
 	}
 	raw, err := json.Marshal(c)
 	if err != nil {
@@ -128,6 +140,55 @@ func (d *Dispatcher) Save(c Config) error {
 		d.newGeneration()
 	}
 	return nil
+}
+
+// SaveBot stores the webhook of the bot with this owner id, with mode 0600.
+// Events of the sessions that bot owns go there too.
+func (d *Dispatcher) SaveBot(id string, c Config) error {
+	if strings.TrimSpace(id) == "" {
+		return errors.New("webhook owner id is empty")
+	}
+	c, err := valid(c)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	bots, err := loadBots(d.dataDir)
+	if err != nil {
+		bots = map[string]Config{}
+	}
+	bots[id] = c
+	raw, err := json.Marshal(bots)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(d.dataDir, 0o700); err != nil {
+		return err
+	}
+	return hookutil.AtomicWriteFile(filepath.Join(d.dataDir, botsFileName), raw, 0o600)
+}
+
+func loadBots(dataDir string) (map[string]Config, error) {
+	raw, err := os.ReadFile(filepath.Join(dataDir, botsFileName)) // #nosec G304 -- the daemon's own data file.
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]Config{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	bots := map[string]Config{}
+	if err := json.Unmarshal(raw, &bots); err != nil {
+		return nil, errors.New("bot webhook file is invalid")
+	}
+	return bots, nil
+}
+
+// SetOwners sets how the dispatcher finds the bot that owns a session.
+func (d *Dispatcher) SetOwners(owners func(context.Context, string) string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.owners = owners
 }
 
 // Remove deletes the saved webhook.
@@ -254,15 +315,30 @@ func (d *Dispatcher) Run(ctx context.Context, events <-chan domain.NotificationE
 func (d *Dispatcher) send(ctx context.Context, p Payload) {
 	p.HostID = d.hostID
 	d.mu.Lock()
-	gen := d.gen
+	gen, owners := d.gen, d.owners
 	cfg, set, err := load(d.dataDir)
 	d.mu.Unlock()
 	if err != nil {
 		d.log.Warn("webhook not loaded", "err", err)
+	} else if set {
+		go d.deliver(ctx, gen, cfg, p)
+	}
+	if p.SessionID == "" || owners == nil {
 		return
 	}
-	if set {
-		go d.deliver(ctx, gen, cfg, p)
+	owner := owners(ctx, p.SessionID)
+	if owner == "" {
+		return
+	}
+	d.mu.Lock()
+	bots, err := loadBots(d.dataDir)
+	d.mu.Unlock()
+	if err != nil {
+		d.log.Warn("bot webhooks not loaded", "err", err)
+		return
+	}
+	if bot, ok := bots[owner]; ok {
+		go d.deliver(ctx, context.Background(), bot, p)
 	}
 }
 

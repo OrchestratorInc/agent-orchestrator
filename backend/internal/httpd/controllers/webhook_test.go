@@ -1,12 +1,18 @@
 package controllers_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
@@ -39,5 +45,59 @@ func TestRemoteAccessCanSaveOnlyAnHTTPSWebhook(t *testing.T) {
 	}
 	if code := put("http://127.0.0.1:9/hook", false); code != http.StatusOK {
 		t.Errorf("local loopback http: %d, want 200", code)
+	}
+}
+
+type ownerCall struct{ session, id, name string }
+
+type fakeOwners struct{ calls []ownerCall }
+
+func (f *fakeOwners) SetOwner(_ context.Context, id domain.SessionID, ownerID, ownerName string) (domain.Session, error) {
+	f.calls = append(f.calls, ownerCall{string(id), ownerID, ownerName})
+	return domain.Session{SessionRecord: domain.SessionRecord{ID: id, OwnerID: ownerID, OwnerName: ownerName}}, nil
+}
+
+func TestOwnerRouteRecordsTheBotAndKeepsItsWebhook(t *testing.T) {
+	dir := t.TempDir()
+	owners := &fakeOwners{}
+	router := chi.NewRouter()
+	(&controllers.WebhookController{Svc: webhook.NewDispatcher(dir, "", nil), Owners: owners}).Register(router)
+	send := func(method, body string, remote, agent bool) int {
+		req := httptest.NewRequest(method, "/sessions/s-1/owner", strings.NewReader(body))
+		if remote {
+			req = req.WithContext(requestscope.WithLAN(req.Context()))
+		}
+		if agent {
+			req.Header.Set(caller.Header, "s-9")
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Code
+	}
+	if code := send(http.MethodPut, `{"id":"key-1","name":"Grok"}`, false, true); code != http.StatusForbidden {
+		t.Fatalf("agent caller: %d, want 403", code)
+	}
+	if code := send(http.MethodPut, `{"name":"Grok"}`, false, false); code != http.StatusBadRequest {
+		t.Fatalf("no owner id: %d, want 400", code)
+	}
+	if code := send(http.MethodPut, `{"id":"key-1","name":"Grok","webhookUrl":"http://127.0.0.1:3001/shutdown"}`, true, false); code != http.StatusBadRequest {
+		t.Fatalf("remote loopback webhook: %d, want 400", code)
+	}
+	if len(owners.calls) != 0 {
+		t.Fatalf("refused calls set an owner: %+v", owners.calls)
+	}
+	if code := send(http.MethodPut, `{"id":"key-1","name":" Grok\n Bot ","webhookUrl":"https://x.example/hook","webhookKey":"k"}`, true, false); code != http.StatusOK {
+		t.Fatalf("remote https: %d, want 200", code)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "bot-webhooks.json"))
+	if err != nil || !strings.Contains(string(raw), "https://x.example/hook") || !strings.Contains(string(raw), "key-1") {
+		t.Fatalf("bot webhook file = %s, %v", raw, err)
+	}
+	if code := send(http.MethodDelete, ``, true, false); code != http.StatusOK {
+		t.Fatalf("release: %d, want 200", code)
+	}
+	want := []ownerCall{{"s-1", "key-1", "Grok Bot"}, {"s-1", "", ""}}
+	if len(owners.calls) != 2 || owners.calls[0] != want[0] || owners.calls[1] != want[1] {
+		t.Fatalf("calls = %+v, want %+v", owners.calls, want)
 	}
 }
