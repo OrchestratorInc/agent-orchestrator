@@ -62,6 +62,14 @@ const (
 	SubagentFlushDebounce = 2 * time.Second
 )
 
+// ReportClaims are what a session's reports say about its task now: the
+// newest claim, and the newest question or stuck report (Hold), which a later
+// checkpoint may only restate. Either is zero when there is none.
+type ReportClaims struct {
+	Latest ReportRecord
+	Hold   ReportRecord
+}
+
 // ReportState is an optional worker-originated coordination claim.
 type ReportState string
 

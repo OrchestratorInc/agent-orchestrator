@@ -83,6 +83,10 @@ type KanbanSessionFacts struct {
 	// LastReport is the newest claim the agent made in a report; zero when it
 	// never made one.
 	LastReport KanbanReport
+	// LastHold is the agent's newest question or stuck report, which a later
+	// checkpoint may only restate (see OpenReportHold); zero when it never
+	// made one.
+	LastHold KanbanReport
 }
 
 // ReportState is the claim a worker's report makes about its task.
@@ -510,6 +514,15 @@ func DeriveKanbanPresentation(
 			column, chosen = candidate, pr
 		}
 	}
+	// An agent waiting on a person's answer leaves its live PR work to that
+	// person, whatever the PR says: AO sends it no follow-ups meanwhile.
+	if hold, held := heldForPerson(session); held && !chosen.Merged && !chosen.Closed {
+		status := stoppedDisplayStatus(session, now, noSignalGrace)
+		if prNeedsFixing(chosen) || chosen.UnresolvedThreads || chosen.Draft {
+			status = needsAttentionDisplayStatus(session, chosen, now, noSignalGrace)
+		}
+		return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: status, NextStep: holdStep(hold)}
+	}
 	presentation := KanbanPresentation{
 		Column:        column,
 		DisplayStatus: displayStatusInColumn(column, session, chosen, now, noSignalGrace),
@@ -597,11 +610,54 @@ func clockTime(t, now time.Time) string {
 	return t.Format("Jan 2 15:04")
 }
 
+// OpenReportHold returns the question or stuck report the agent is still
+// waiting on a person for. The newest claim holds when it is one. A newer done
+// report moves past an older one; a newer checkpoint only when a person
+// messaged the agent between the two, because an agent still waiting restates
+// its hold in checkpoints too. The PR follow-up sweep sends a held session
+// nothing, and its card says what the agent asked.
+func OpenReportHold(latest, hold KanbanReport, humanPromptAt time.Time) (KanbanReport, bool) {
+	switch latest.State {
+	case ReportNeedsInput, ReportStuck:
+		return latest, true
+	case ReportCheckpoint:
+		if hold.State != ReportNeedsInput && hold.State != ReportStuck {
+			return KanbanReport{}, false
+		}
+		if humanPromptAt.After(hold.At) && latest.At.After(humanPromptAt) {
+			return KanbanReport{}, false
+		}
+		return hold, true
+	default:
+		return KanbanReport{}, false
+	}
+}
+
+// heldForPerson is OpenReportHold over the session's facts.
+func heldForPerson(session KanbanSessionFacts) (KanbanReport, bool) {
+	return OpenReportHold(session.LastReport, session.LastHold, session.HumanPromptAt)
+}
+
+// holdStep says what a held agent left a person.
+func holdStep(hold KanbanReport) string {
+	if hold.State == ReportStuck {
+		return "Stuck: " + shortNote(hold.Note)
+	}
+	return "Waiting on your answer: " + shortNote(hold.Note)
+}
+
 // stoppedPresentation places a session whose agent stopped with no live PR to
 // report on. Its newest report since a person last prompted it decides: a task
 // reported done is finished; anything else waits on a person, and since nothing
 // automated picks it up, the card says what the agent left them.
 func stoppedPresentation(session KanbanSessionFacts, artifact bool, now time.Time, noSignalGrace time.Duration) KanbanPresentation {
+	status := stoppedDisplayStatus(session, now, noSignalGrace)
+	if artifact {
+		status = artifactDisplayStatus(session, now, noSignalGrace)
+	}
+	if hold, held := heldForPerson(session); held {
+		return KanbanPresentation{Column: KanbanNeedsAttention, DisplayStatus: status, NextStep: holdStep(hold)}
+	}
 	claim, superseded := currentClaim(session)
 	if claim.State == ReportDone && !askingPerson(session) {
 		return KanbanPresentation{
@@ -609,10 +665,6 @@ func stoppedPresentation(session KanbanSessionFacts, artifact bool, now time.Tim
 			DisplayStatus: DisplayDone,
 			NextStep:      "Done " + claim.At.Local().Format("Jan 2") + ": " + shortNote(claim.Note),
 		}
-	}
-	status := stoppedDisplayStatus(session, now, noSignalGrace)
-	if artifact {
-		status = artifactDisplayStatus(session, now, noSignalGrace)
 	}
 	return KanbanPresentation{
 		Column:        KanbanNeedsAttention,
@@ -639,15 +691,10 @@ func askingPerson(session KanbanSessionFacts) bool {
 	return session.Activity == ActivityWaitingInput || session.Activity == ActivityBlocked
 }
 
-// stoppedStep says what a stopped agent with no live PR left a person: its
-// question, what it is stuck on, its last checkpoint, or that it stopped
-// without a word.
+// stoppedStep says what a stopped agent with no live PR and no open question
+// left a person: its last checkpoint, or that it stopped without a word.
 func stoppedStep(session KanbanSessionFacts, claim KanbanReport, superseded, artifact bool, now time.Time) string {
 	switch {
-	case claim.State == ReportNeedsInput:
-		return "Waiting on your answer: " + shortNote(claim.Note)
-	case claim.State == ReportStuck:
-		return "Stuck: " + shortNote(claim.Note)
 	case askingPerson(session):
 		return "Waiting on your answer to the agent"
 	case claim.State == ReportCheckpoint:
