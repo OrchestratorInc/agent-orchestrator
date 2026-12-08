@@ -212,6 +212,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       # golangci-lint type-checks against compiled dependencies, so a warm Go
       # build cache saves it most of its run.
@@ -219,8 +221,10 @@ jobs:
         with:
           name: lint
 
-      # Format, build and vet run here rather than in a test shard: the lint
-      # job finishes well inside the test jobs' time.
+      # Format and full-module build run here so cross-package compile breaks
+      # are still caught even when golangci-lint is scoped to changed packages.
+      # Separate `go vet` is omitted because `.golangci.yml` already runs
+      # `govet` with `enable-all: true`.
       - name: Check formatting
         working-directory: backend
         run: |
@@ -235,9 +239,34 @@ jobs:
         working-directory: backend
         run: go build ./...
 
-      - name: Vet
-        working-directory: backend
-        run: go vet ./...
+      - name: Pick lint targets
+        id: lint-targets
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME:-}" != "pull_request" ] || ! git rev-parse --verify -q HEAD^1 >/dev/null; then
+            echo "args=./..." >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          if printf '%s\n' "$changed" | grep -Eq '^(backend/(\.golangci\.yml|go\.mod|go\.sum)|go\.work(\.sum)?|\.github/workflows/go\.yml)$'; then
+            echo "args=./..." >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pkgs=()
+          while IFS= read -r dir; do
+            [ -n "$dir" ] || continue
+            rel="./${dir#backend/}"
+            [ "$rel" = "./backend" ] && rel="."
+            if (cd backend && go list "$rel" >/dev/null 2>&1); then
+              pkgs+=("$rel")
+            fi
+          done < <(printf '%s\n' "$changed" | grep -E '^backend/.*\.go$' | xargs -r -n1 dirname | sort -u || true)
+          if [ "${#pkgs[@]}" -eq 0 ] || [ "${#pkgs[@]}" -gt 40 ]; then
+            echo "args=./..." >> "$GITHUB_OUTPUT"
+          else
+            echo "Linting ${#pkgs[@]} changed package(s): ${pkgs[*]}"
+            echo "args=${pkgs[*]}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: golangci-lint
         # v8 of the action drives golangci-lint v2 (the schema this config uses);
@@ -251,6 +280,7 @@ jobs:
           # v2.13.2 cannot read packages compiled by Go 1.27.3 or later.
           version: v2.14.0
           working-directory: backend
+          args: ${{ steps.lint-targets.outputs.args }}
           # Blocking on the full ruleset: the tree is clean at zero findings, so
           # any new issue fails CI rather than being grandfathered.
 
