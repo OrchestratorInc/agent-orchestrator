@@ -84,6 +84,15 @@ type WorkspaceRepoRecord struct {
 	Origin     WorkspaceRepoOrigin
 }
 
+// SourcePathUnder returns where the repo's source lives for a project rooted at
+// root: SourcePath when set, otherwise root/RelativePath.
+func (r WorkspaceRepoRecord) SourcePathUnder(root string) string {
+	if r.SourcePath != "" {
+		return r.SourcePath
+	}
+	return filepath.Join(root, filepath.FromSlash(r.RelativePath))
+}
+
 // WorkspaceRepoOrigin says who owns a workspace_repos row: a rescan of the root
 // folder, or the add/remove repo API.
 type WorkspaceRepoOrigin string

@@ -2529,7 +2529,7 @@ func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project 
 					continue
 				}
 				targets = append(targets, defaultBranchRefreshTarget{
-					repoPath:         filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath)),
+					repoPath:         repo.SourcePathUnder(project.Path),
 					configuredBranch: repo.DefaultBranch,
 				})
 			}
@@ -2747,7 +2747,7 @@ func (m *Manager) createSessionWorkspaceAt(ctx context.Context, project domain.P
 		if repo.GitStatus == domain.GitStatusNeedsInit {
 			continue
 		}
-		repoPath := filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath))
+		repoPath := repo.SourcePathUnder(project.Path)
 		childRepos = append(childRepos, ports.WorkspaceProjectRepoConfig{
 			Name:         repo.Name,
 			RelativePath: repo.RelativePath,
@@ -6048,7 +6048,7 @@ func (m *Manager) workspaceProjectRestoreRowsFromMarkers(ctx context.Context, pr
 	for _, repo := range childRepos {
 		out = append(out, ports.WorkspaceRepoInfo{
 			RepoName:     repo.Name,
-			RepoPath:     filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath)),
+			RepoPath:     repo.SourcePathUnder(project.Path),
 			Path:         filepath.Join(rootPath, filepath.FromSlash(repo.RelativePath)),
 			Branch:       rootBranch,
 			SessionID:    rec.ID,
@@ -6089,7 +6089,7 @@ func (m *Manager) sessionWorktreeRowsToRepoInfos(ctx context.Context, project do
 	repoPaths := map[string]string{domain.RootWorkspaceRepoName: project.Path}
 	relPaths := map[string]string{}
 	for _, repo := range childRepos {
-		repoPaths[repo.Name] = filepath.Join(project.Path, filepath.FromSlash(repo.RelativePath))
+		repoPaths[repo.Name] = repo.SourcePathUnder(project.Path)
 		relPaths[repo.Name] = repo.RelativePath
 	}
 	out := make([]ports.WorkspaceRepoInfo, 0, len(rows))
