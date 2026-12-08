@@ -644,12 +644,14 @@ describe("ActivityRow command labels", () => {
 		{ detail: { command: "/bin/zsh -lc 'go test ./...'" }, label: "Ran tests", script: "go test ./..." },
 		{ detail: { command: '-- "printf ok"', rawCommand: 'bash -c -- "printf ok"' }, label: "Ran printf", script: "printf ok" },
 		{ detail: { command: "pwd", rawCommand: "/bin/zsh -lc pwd" }, label: "Ran pwd", script: "pwd" },
-	])("reveals and copies the script from a shell wrapper ($script)", async ({ detail, label, script }) => {
+		{ detail: {}, summary: 'bash -c -- "printf ok"', label: "Ran printf", script: "printf ok" },
+	])("reveals and copies the script from a shell wrapper ($script)", async ({ detail, summary, label, script }) => {
 		const user = userEvent.setup();
 		const clipboard = vi.spyOn(aoBridge.clipboard, "writeText");
+		const activity = commandActivity({ ...detail, output: "ok" }, "completed");
 		const { container } = render(
 			<ActivityRow
-				activity={commandActivity({ ...detail, output: "ok" }, "completed")}
+				activity={summary ? { ...activity, summary } : activity}
 			/>,
 		);
 		const row = screen.getByRole("button", { name: new RegExp(`^${label}`), expanded: false });
@@ -663,19 +665,20 @@ describe("ActivityRow command labels", () => {
 		clipboard.mockRestore();
 	});
 
-	it("opens a command row onto its full command even when it printed no output", async () => {
+	it.each(["detail", "summary"])("opens a plain command from %s even when it printed no output", async (source) => {
 		const user = userEvent.setup();
-		render(
-			<ActivityRow
-				activity={commandActivity({ command: `printf "%s" "hello world"` }, "completed")}
-			/>,
-		);
+		const command = 'printf "%s" "hello world"';
+		const activity = source === "detail"
+			? commandActivity({ command }, "completed")
+			: { ...commandActivity({}, "completed"), summary: `\`${command}\`` };
+		render(<ActivityRow activity={activity} />);
 
 		const row = screen.getByRole("button", { name: /Ran printf/ });
 		expect(row).not.toBeDisabled();
 		expect(row).toHaveAttribute("aria-expanded", "false");
 		await user.click(row);
 		expect(screen.getByText(/printf "%s" "hello world"/)).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Copy command" })).not.toBeInTheDocument();
 	});
 
 	it("uses the same compact treatment as a grouped command summary", () => {

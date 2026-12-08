@@ -2843,7 +2843,7 @@ function genericActivityHasBody(activity: ConversationActivity): boolean {
  * command line in the detail. Prose titles never yield one.
  */
 function summaryCommand(activity: ConversationActivity): string | undefined {
-	return summaryShellCommand(activity);
+	return summaryShellCommand(activity)?.command;
 }
 
 /** What a step's row opens onto: the command and its output, a patch, or a file list. */
@@ -3072,8 +3072,10 @@ const LiveStepDetail = memo(function LiveStepDetail({ activity }: { activity: Co
  */
 function CommandExploreBody({ activity, showCommand = true }: { activity: ConversationActivity; showCommand?: boolean }) {
 	const detail = activity.detail;
-	const command = ranCommand(detail) ?? summaryCommand(activity);
-	const writtenCommand = detail?.rawCommand?.trim() || detail?.command?.trim();
+	const detailCommand = ranCommand(detail);
+	const summary = detailCommand === undefined ? summaryShellCommand(activity) : undefined;
+	const command = detailCommand ?? summary?.command;
+	const writtenCommand = summary?.writtenCommand ?? (detail?.rawCommand?.trim() || detail?.command?.trim());
 	const reason = (detail?.reason ?? detail?.text)?.trim();
 	const binary = command ? commandBinaryLabel(command) : undefined;
 	const showPrompt = Boolean(reason && reason !== command);
