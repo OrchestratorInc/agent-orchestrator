@@ -1273,3 +1273,41 @@ func TestCoordinatorSendsToTheOrchestratorWhenTheParentCannotTakeReports(t *test
 		t.Fatalf("submissions = %#v, want the kid's report in orch", submissions)
 	}
 }
+
+func TestCoordinatorKeepsAReportPendingPastExpiryWhileTheProjectHasNoOrchestrator(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{{ID: "w", ProjectID: "p", Kind: domain.KindWorker}}
+	store.add(childReport("old", "w", "", domain.ReportDone, now.Add(-48*time.Hour), now.Add(-48*time.Hour), "done on Friday"))
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: &coordinatorDelivery{}, Now: func() time.Time { return now }})
+
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if rec := store.reports[0]; rec.DeliveryState != domain.ReportPending || !rec.AvailableAt.After(now) {
+		t.Fatalf("report = %+v, want it pending and deferred until an orchestrator starts", rec)
+	}
+}
+
+func TestCoordinatorInterruptsTheOrchestratorAFallbackStuckReportGoesTo(t *testing.T) {
+	now := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	store := newCoordinatorStore(now)
+	store.sessions = []domain.SessionRecord{
+		{ID: "orch", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat},
+		{ID: "lead", ProjectID: "p", Kind: domain.KindWorker},
+		{ID: "kid", ProjectID: "p", Kind: domain.KindWorker, ParentSessionID: "lead"},
+	}
+	store.add(childReport("from-kid", "kid", "lead", domain.ReportStuck, now, now, "no python3"))
+	delivery := &coordinatorDelivery{submitErrFor: map[domain.SessionID]error{"lead": ErrReportDeliveryModeUnsupported}}
+	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }})
+
+	if _, err := c.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(delivery.interrupts) != 1 || delivery.interrupts[0] != "orch" {
+		t.Fatalf("interrupts = %v, want orch", delivery.interrupts)
+	}
+	if submissions := delivery.submitted(); len(submissions) != 1 || submissions[0].target != "orch" {
+		t.Fatalf("submissions = %#v, want the stuck report in orch", submissions)
+	}
+}
