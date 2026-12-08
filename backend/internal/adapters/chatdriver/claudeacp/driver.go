@@ -406,8 +406,7 @@ func claudeACPLaunchEnv(
 		env[claudeEntrypointEnv] = claudeEntrypoint
 	}
 	// Frees the adapter's dirty malloc memory; the packaged adapter drops a marked default before Claude Code.
-	if _, set := input[mallocSpaceEfficientEnv]; !set && os.Getenv(mallocSpaceEfficientEnv) == "" &&
-		strings.TrimSpace(os.Getenv("AO_CLAUDE_ACP_COMMAND")) == "" {
+	if claudeMallocDefault(input, runtime.GOOS) {
 		env[mallocSpaceEfficientEnv] = "1"
 		env[mallocDefaultMarkerEnv] = "1"
 	}
@@ -472,6 +471,16 @@ func claudeACPLaunchEnv(
 	}
 	env["CLAUDE_MODEL_CONFIG"] = string(encodedConfig)
 	return env
+}
+
+// claudeMallocDefault is true on macOS when no value is set and AO's packaged adapter runs.
+func claudeMallocDefault(input map[string]string, goos string) bool {
+	if goos != "darwin" || strings.TrimSpace(os.Getenv("AO_CLAUDE_ACP_COMMAND")) != "" {
+		return false
+	}
+	_, project := input[mallocSpaceEfficientEnv]
+	_, daemon := os.LookupEnv(mallocSpaceEfficientEnv)
+	return !project && !daemon
 }
 
 func isClaudeNativeModelAlias(model string) bool {

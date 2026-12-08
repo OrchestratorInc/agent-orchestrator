@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -104,26 +105,44 @@ func TestClaudeACPLaunchEnvEnablesTodoToolsByDefault(t *testing.T) {
 }
 
 func TestClaudeACPLaunchEnvSetsSpaceEfficientMalloc(t *testing.T) {
-	t.Setenv("AO_CLAUDE_ACP_COMMAND", "")
-	t.Setenv("MallocSpaceEfficient", "")
-	malloc := func(input map[string]string) [2]string {
-		env := claudeACPLaunchEnv(input, "/opt/claude", "", nil)
-		return [2]string{env["MallocSpaceEfficient"], env["AO_MALLOC_DEFAULT"]}
+	unset := func(key string) {
+		t.Helper()
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := malloc(nil); got != [2]string{"1", "1"} {
-		t.Fatalf("default = %q, want the setting and its marker", got)
+	unset("AO_CLAUDE_ACP_COMMAND")
+	unset("MallocSpaceEfficient")
+	if !claudeMallocDefault(nil, "darwin") {
+		t.Fatal("macOS with no value set: want the default")
 	}
-	if got := malloc(map[string]string{"MallocSpaceEfficient": "0"}); got != [2]string{"0", ""} {
+	if claudeMallocDefault(nil, "linux") || claudeMallocDefault(nil, "windows") {
+		t.Fatal("want no default off macOS")
+	}
+	if claudeMallocDefault(map[string]string{"MallocSpaceEfficient": "0"}, "darwin") {
+		t.Fatal("project value: want no default")
+	}
+	want := ""
+	if runtime.GOOS == "darwin" {
+		want = "1"
+	}
+	env := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)
+	if got := [2]string{env["MallocSpaceEfficient"], env["AO_MALLOC_DEFAULT"]}; got != [2]string{want, want} {
+		t.Fatalf("launch env = %q, want the setting and its marker only on macOS", got)
+	}
+	env = claudeACPLaunchEnv(map[string]string{"MallocSpaceEfficient": "0"}, "/opt/claude", "", nil)
+	if got := [2]string{env["MallocSpaceEfficient"], env["AO_MALLOC_DEFAULT"]}; got != [2]string{"0", ""} {
 		t.Fatalf("project value = %q, want it kept without a marker", got)
 	}
-	t.Setenv("MallocSpaceEfficient", "0")
-	if got := malloc(nil); got != [2]string{"", ""} {
-		t.Fatalf("daemon value = %q, want nothing added", got)
-	}
 	t.Setenv("MallocSpaceEfficient", "")
+	if claudeMallocDefault(nil, "darwin") {
+		t.Fatal("empty daemon value: want no default")
+	}
+	unset("MallocSpaceEfficient")
 	t.Setenv("AO_CLAUDE_ACP_COMMAND", "claude-agent-acp")
-	if got := malloc(nil); got != [2]string{"", ""} {
-		t.Fatalf("adapter override = %q, want nothing added", got)
+	if claudeMallocDefault(nil, "darwin") {
+		t.Fatal("adapter override: want no default")
 	}
 }
 
