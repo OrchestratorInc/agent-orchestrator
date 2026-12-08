@@ -36,19 +36,30 @@ export function startLiveCopy(deps: {
 }): { setHosts(hostIds: string[]): Promise<void>; stop(): void } {
 	let hosts = new Set<string>();
 	const listeners = new Map<string, ChangedListener>();
+	const copying = new Map<string, Set<Set<string>>>();
 	const ignore = () => undefined;
+	const keyOf = (cookie: RepairCookie) => `${cookie.domain ?? ""}\0${cookie.path || "/"}\0${cookie.name}`;
 
 	const copy = async (profileId: string, hostId: string) => {
 		const target = deps.session(sessionBrowserPartition(profileId, hostId));
-		const cookies = await deps.session(browserProfilePartition(profileId)).cookies.get({}).catch(() => []);
-		for (const cookie of cookies) {
-			if (!isLoopbackCookieDomain(cookie.domain ?? "")) await put(target, cookie).catch(ignore);
+		const touched = new Set<string>();
+		const active = copying.get(profileId) ?? new Set<Set<string>>();
+		copying.set(profileId, active.add(touched));
+		try {
+			const cookies = await deps.session(browserProfilePartition(profileId)).cookies.get({}).catch(() => []);
+			for (const cookie of cookies) {
+				if (!isLoopbackCookieDomain(cookie.domain ?? "") && !touched.has(keyOf(cookie))) await put(target, cookie).catch(ignore);
+			}
+		} finally {
+			active.delete(touched);
+			if (active.size === 0) copying.delete(profileId);
 		}
 	};
 
 	const listen = (profileId: string) => {
 		const listener: ChangedListener = (_event, cookie, _cause, removed) => {
 			if (isLoopbackCookieDomain(cookie.domain ?? "")) return;
+			for (const touched of copying.get(profileId) ?? []) touched.add(keyOf(cookie));
 			for (const hostId of hosts) {
 				const target = deps.session(sessionBrowserPartition(profileId, hostId));
 				void (removed ? expire(target, cookie) : put(target, cookie)).catch(ignore);

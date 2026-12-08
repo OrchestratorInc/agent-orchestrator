@@ -84,6 +84,26 @@ describe("browser live copy", () => {
 		expect(host("h1").value("sid")).toBeUndefined();
 	});
 
+	it("a change during the first copy wins over the copy's snapshot", async () => {
+		const { copy, mac, host } = setup();
+		mac.change(cookie("a", "1"));
+		mac.change(cookie("sid", "old"));
+		const target = host("h1");
+		const set = target.cookies.set;
+		let first = true;
+		target.cookies.set = async (details) => {
+			if (first) {
+				first = false;
+				mac.change(cookie("sid", "old"), true);
+			}
+			return set(details);
+		};
+		await copy.setHosts(["h1"]);
+		await settle();
+		expect(target.value("a")).toBe("1");
+		expect(target.value("sid")).toBeUndefined();
+	});
+
 	it("Mac wins", async () => {
 		const { copy, mac, host } = setup();
 		host("h1").change(cookie("sid", "agent"));
