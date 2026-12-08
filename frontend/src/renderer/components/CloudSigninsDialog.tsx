@@ -66,11 +66,11 @@ export function CloudSigninsDialog({
 	const [read, setRead] = useState<Prepared | null>(null);
 	const [unticked, setUnticked] = useState<Set<string>>(new Set());
 	const [query, setQuery] = useState("");
-	const target = useRef("");
-	target.current = `${orgId}/${projectId}`;
+	const generation = useRef(0);
 
 	useEffect(() => {
 		if (!open) return;
+		generation.current += 1;
 		setRead(null);
 		setUnticked(new Set());
 		setQuery("");
@@ -137,17 +137,17 @@ export function CloudSigninsDialog({
 
 	async function send(): Promise<void> {
 		if (!read || !bridge.cloud) return;
-		const sentTo = target.current;
+		const sent = generation.current;
 		setBusy("send");
 		setError("");
 		try {
 			const saved = await bridge.cloud.sendBrowserSignins({ token: read.token, sites: ticked.map((site) => site.site), orgId, projectId });
-			if (target.current === sentTo) onOpenChange(false);
+			if (generation.current === sent) onOpenChange(false);
 			onSent(saved.sites, saved.failed);
 		} catch (reason) {
-			setError(bridgeErrorMessage(reason));
+			if (generation.current === sent) setError(bridgeErrorMessage(reason));
 		} finally {
-			setBusy("");
+			if (generation.current === sent) setBusy("");
 		}
 	}
 
