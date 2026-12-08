@@ -246,7 +246,7 @@ func TestHostMoveRefusesBeforeTheAgentHereStops(t *testing.T) {
 			f := newMoveFixture(t)
 			tc.setup(f)
 			st := f.run(HostMoveRequest{})
-			if st.State != "failed" || st.Code != tc.code || st.Error != tc.message {
+			if st.State != "failed" || st.Code != tc.code || st.Error != tc.message || !st.SourceRunning {
 				t.Fatalf("status = %+v", st)
 			}
 			if len(f.calls) != 0 {

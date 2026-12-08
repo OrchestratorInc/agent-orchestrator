@@ -622,6 +622,8 @@ if (typeof window !== "undefined") {
 			startHostUpdate: async () => { throw new Error("no remote hosts in test bridge"); },
 			computerName: async () => "Test computer",
 			setComputerUseTarget: async () => ({}),
+			// Answers as a daemon without the move route, so moves take the app's own path.
+			startMove: async () => ({ ok: false, status: 501, body: {} }),
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 		agentBrowserUrl: async () => "",

@@ -233,20 +233,25 @@ func (m *hostMover) waitForTurn(ctx context.Context) bool {
 // here, copy the work there, receive there, then mark this session moved.
 func (m *hostMover) move(ctx context.Context) error {
 	dest := domain.SessionTransferDestination{HostID: m.in.Destination.HostID, Label: m.label(), ProjectID: m.in.ProjectID}
-	if err := m.checkDestination(ctx); err != nil {
+	// Refused before anything stopped: the agent keeps running here.
+	untouched := func(err error) error {
+		m.run.set(func(st *HostMoveStatus) { st.SourceRunning = true })
 		return err
+	}
+	if err := m.checkDestination(ctx); err != nil {
+		return untouched(err)
 	}
 	sess, err := m.s.Get(ctx, m.id)
 	if err != nil {
-		return err
+		return untouched(err)
 	}
 	agentName, err := m.checkAgent(ctx, string(sess.Harness))
 	if err != nil {
-		return err
+		return untouched(err)
 	}
 	t, err := m.s.PrepareTransfer(ctx, m.id, m.in.TransferID, "", dest, m.in.StopTurn)
 	if err != nil {
-		return err
+		return m.cancelAndResume(ctx, m.in.TransferID, err)
 	}
 	// An unfinished earlier move to this computer comes back instead of a new one.
 	earlier := t.TransferID != m.in.TransferID
