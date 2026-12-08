@@ -22,6 +22,35 @@ describe("toastMessageKey", () => {
 		expect(toastMessageKey("hello world", english)).toBeUndefined();
 	});
 
+	it("has no key for a title more than one message could have made", () => {
+		const catalog = createAppI18n("en", { en: {
+			"command.resumeAgent": "Resume agent",
+			"inspector.resumeAgent": "Resume agent",
+			"shell.copyFailed": "Could not copy",
+			"browser.continueElsewhere.openIn": "Open in {{app}}",
+			"editor.openInTarget": "Open in {{target}}",
+			"shell.renameFailed": "Could not rename {{name}}",
+			"shell.renameFailedOn": "Could not rename {{name}} on {{host}}",
+		} as never });
+		// Two keys with the same text.
+		expect(toastMessageKey("Resume agent", catalog)).toBeUndefined();
+		// Two templates that read the same.
+		expect(toastMessageKey("Open in Visual Studio Code", catalog)).toBeUndefined();
+		// A longer template's title also fits the shorter one.
+		expect(toastMessageKey("Could not rename api on build-box", catalog)).toBeUndefined();
+		// Titles only one message could have made keep their key.
+		expect(toastMessageKey("Could not copy", catalog)).toBe("shell.copyFailed");
+		expect(toastMessageKey("Could not rename api", catalog)).toBe("shell.renameFailed");
+	});
+
+	it("does not fall back to English for a title the app's language cannot tell apart", () => {
+		const german = createAppI18n("de", {
+			en: { "command.resume": "Fortsetzen" } as never,
+			de: { "command.resumeAgent": "Fortsetzen", "inspector.resumeAgent": "Fortsetzen" } as never,
+		});
+		expect(toastMessageKey("Fortsetzen", german)).toBeUndefined();
+	});
+
 	it("reads the app's language first and falls back to English", () => {
 		const german = createAppI18n("de", {
 			en: { "shell.copyFailed": "Could not copy", "shell.onlyEnglish": "Only in English" } as never,

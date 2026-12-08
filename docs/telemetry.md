@@ -1226,8 +1226,9 @@ above.
   such as `shell.copyFailed`: a fixed name from the app's source, the same in
   every language. The title, the body and anything filled into the title (a
   project or file name) are never sent. It is omitted when the title is not a
-  catalog message, such as error text shown as it arrived, and on every error
-  that is not a toast.
+  catalog message, such as error text shown as it arrived, when more than one
+  catalog message could have made the title, and on every error that is not a
+  toast.
 - `surface` on `ao.ui.error_shown` is the surface that showed the error, or,
   for a toast, the surface you used in the 10 seconds before it. It is omitted
   when neither is known.

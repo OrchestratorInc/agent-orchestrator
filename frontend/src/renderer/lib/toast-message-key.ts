@@ -5,10 +5,14 @@ import { DEFAULT_LOCALE } from "../i18n/locales";
 // Names an error toast for telemetry without sending what it says. Toast
 // titles are catalog messages (`t("shell.copyFailed")`), so the title is looked
 // up in the catalog it came from and only the key leaves the machine. A title
-// that is not a catalog message, such as raw error text, has no key.
+// that is not a catalog message, such as raw error text, has no key. Neither
+// has one that more than one message could have made: two keys with the same
+// text, or two templates the title fits. A guessed key would name the wrong
+// message and still pass every later check.
 
-type Template = { key: string; parts: string[]; literal: number };
-type CatalogIndex = { size: number; exact: Map<string, string>; templates: Template[] };
+type Template = { key: string; parts: string[] };
+/** `exact` holds null for text that more than one key has. */
+type CatalogIndex = { size: number; exact: Map<string, string | null>; templates: Template[] };
 
 const PLACEHOLDER = /\{\{[^{}]*\}\}/;
 /** A template with fewer fixed characters than this could match almost any title. */
@@ -34,14 +38,12 @@ function catalogIndex(instance: i18n, locale: string): CatalogIndex | undefined 
 		if (typeof message !== "string" || !message) continue;
 		const parts = message.split(PLACEHOLDER);
 		if (parts.length === 1) {
-			if (!index.exact.has(message)) index.exact.set(message, key);
+			index.exact.set(message, index.exact.has(message) ? null : key);
 			continue;
 		}
 		const literal = parts.reduce((total, part) => total + part.trim().length, 0);
-		if (literal >= MIN_TEMPLATE_LITERAL) index.templates.push({ key, parts, literal });
+		if (literal >= MIN_TEMPLATE_LITERAL) index.templates.push({ key, parts });
 	}
-	// The most specific template is tried first.
-	index.templates.sort((left, right) => right.literal - left.literal);
 	byLocale.set(locale, index);
 	return index;
 }
@@ -63,7 +65,7 @@ function fillsTemplate(title: string, parts: string[]): boolean {
 /**
  * The message-catalog key a toast title was made from, in the app's language
  * or the English it falls back to. Undefined when the title is not a catalog
- * message.
+ * message, or when more than one message could have made it.
  */
 export function toastMessageKey(title: string, instance: i18n = appI18n): string | undefined {
 	if (!title) return undefined;
@@ -72,9 +74,10 @@ export function toastMessageKey(title: string, instance: i18n = appI18n): string
 		const index = catalogIndex(instance, locale);
 		if (!index) continue;
 		const exact = index.exact.get(title);
-		if (exact) return exact;
-		const template = index.templates.find((candidate) => fillsTemplate(title, candidate.parts));
-		if (template) return template.key;
+		// Null: the text is in this catalog under more than one key.
+		if (exact !== undefined) return exact ?? undefined;
+		const fits = index.templates.filter((candidate) => fillsTemplate(title, candidate.parts));
+		if (fits.length > 0) return fits.length === 1 ? fits[0]!.key : undefined;
 	}
 	return undefined;
 }

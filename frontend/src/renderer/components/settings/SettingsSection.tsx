@@ -93,7 +93,7 @@ export function SettingsSection({
 					{action ? <div className="flex shrink-0 items-center">{action}</div> : null}
 				</div>
 			) : showTitle ? (
-				<h2 className="px-(--settings-row-inset) text-sm font-medium leading-5 text-foreground">{title}</h2>
+				<h2 className="px-(--settings-row-inset) text-sm font-medium leading-5 text-foreground" data-telemetry-zone="settings.section_heading">{title}</h2>
 			) : null}
 			{showTitle && description ? (
 				<p className="-mt-2 px-(--settings-row-inset) text-pretty text-control leading-4 text-settings-muted">{description}</p>
