@@ -71,7 +71,7 @@ func newServer(daemon Daemon, version string) *server {
 		// Tools only; the SDK's default would also advertise logging.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
 	})
-	if callerSession() != "" {
+	if strings.TrimSpace(os.Getenv("AO_SESSION_ID")) != "" {
 		s.mcp.AddTool(htmlPreviewTool, s.callHTMLPreview)
 		s.mcp.AddTool(htmlRenderTool, s.callHTMLRender)
 		s.mcp.AddTool(mediaPostTool, s.callMediaPost)

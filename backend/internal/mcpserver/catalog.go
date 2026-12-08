@@ -26,7 +26,7 @@ const (
 type catalogTool struct {
 	name, title, desc                  string
 	act, ungated, notSelf, destructive bool
-	session                            bool
+	session, noToken                   bool
 	props                              map[string]any
 	required                           []string
 	preserveEmpty                      []string
@@ -67,9 +67,9 @@ func (t catalogTool) definition() *mcp.Tool {
 // addCatalogTools lists the catalog tools. The SDK passes their arguments
 // through unchecked; callCatalog validates them against props itself.
 func (s *server) addCatalogTools() {
-	inSession := callerSession() != ""
+	inSession, withToken := callerSession() != "", agentToken() != ""
 	for _, t := range catalog {
-		if t.session && !inSession {
+		if t.session && !inSession || t.noToken && withToken {
 			continue
 		}
 		s.mcp.AddTool(t.definition(), func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -535,7 +535,7 @@ var catalog = []catalogTool{
 				out["results"] = each(m["results"], func(hit map[string]any) map[string]any {
 					return keep(hit, "sessionId", "sessionName", "projectId", "harness", "sessionState", "snippet", "createdAt")
 				})
-				if coverage, ok := m["coverage"].(map[string]any); ok && coverage["state"] != "ready" {
+				if coverage, ok := m["coverage"].(map[string]any); ok && (coverage["state"] != "ready" || coverage["unsupportedSources"] != 0.0 || coverage["unavailableSources"] != 0.0) {
 					out["coverage"] = coverage
 				}
 				return out

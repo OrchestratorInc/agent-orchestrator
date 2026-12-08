@@ -15,7 +15,7 @@ const (
 
 var connectorTools = []catalogTool{
 	{
-		name: "connector_list", title: "List connectors", session: true,
+		name: "connector_list", title: "List connectors", noToken: true,
 		desc: "Lists the connectors: the MCP servers that Orchestrator gives to every new session. Each has a key that starts its tool names, " +
 			"a status, and inThisSession, which says whether this session started with it. A session keeps the connectors it started with.",
 		call: callConnectorList,

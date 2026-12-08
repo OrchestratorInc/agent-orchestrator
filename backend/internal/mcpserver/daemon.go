@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -206,7 +207,10 @@ var cliHintSteps = map[string]string{
 	"PROJECT_NOT_RESOLVABLE":      "project_list lists the registered projects.",
 }
 
-var cliCommand = regexp.MustCompile("`?\\bao [a-z]")
+var (
+	cliCommand = regexp.MustCompile("`?\\bao [a-z]")
+	webURL     = regexp.MustCompile("https?://[^\\s`,;]+")
+)
 
 func agentMessage(message, code string) string {
 	step := nextSteps[code]
@@ -216,6 +220,9 @@ func agentMessage(message, code string) string {
 		}
 		head := message[:at[0]]
 		if cut := max(strings.LastIndex(head, "; "), strings.LastIndex(head, ". ")); cut > 0 && step != "" {
+			if urls := webURL.FindAllString(message[cut:], -1); len(urls) > 0 {
+				step = strings.TrimSuffix(step, ".") + ": " + strings.Join(slices.Compact(urls), ", ") + "."
+			}
 			message = message[:cut]
 		}
 	}

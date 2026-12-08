@@ -1218,29 +1218,40 @@ func TestProjectInstructionsGetRefusesDegradedProject(t *testing.T) {
 }
 
 func TestOutsideASessionTheSessionOnlyToolsAreNotListed(t *testing.T) {
-	for name, env := range map[string][2]string{
-		"agent token":      {"", "aoa_test"},
-		"user's own shell": {"aa-47", ""},
+	for name, tc := range map[string]struct {
+		session, token string
+		shell          bool
+		hidden, listed []string
+	}{
+		"agent token": {token: "aoa_test",
+			hidden: []string{"html_preview", "html_render", "media_post", "session_rename", "pr_claim", "report", "connector_list", "connector_propose"},
+			listed: []string{"session_list", "session_spawn", "session_send", "call"}},
+		"terminal tab of a chat": {session: "aa-47", shell: true,
+			hidden: []string{"session_rename", "pr_claim", "report", "connector_propose"},
+			listed: []string{"html_preview", "html_render", "media_post", "connector_list", "session_list"}},
+		"no session and no token": {
+			hidden: []string{"html_render", "media_post", "session_rename", "report", "connector_propose"},
+			listed: []string{"connector_list", "session_list"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			setConfigEnv(t)
-			t.Setenv("AO_SESSION_ID", env[0])
-			t.Setenv("AO_TOKEN", env[1])
-			if env[0] != "" {
+			t.Setenv("AO_SESSION_ID", tc.session)
+			t.Setenv("AO_TOKEN", tc.token)
+			if tc.shell {
 				t.Setenv("AO_SHELL_TERMINAL", "1")
 			}
 			listed := map[string]bool{}
 			for _, tool := range runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools {
 				listed[tool.Name] = true
 			}
-			for _, name := range []string{"html_preview", "html_render", "media_post", "session_rename", "pr_claim", "report", "connector_list", "connector_propose"} {
+			for _, name := range tc.hidden {
 				if listed[name] {
-					t.Errorf("%s is listed outside a session", name)
+					t.Errorf("%s is listed", name)
 				}
 			}
-			for _, name := range []string{"session_list", "session_spawn", "session_send", "call"} {
+			for _, name := range tc.listed {
 				if !listed[name] {
-					t.Errorf("%s is not listed outside a session", name)
+					t.Errorf("%s is not listed", name)
 				}
 			}
 		})
@@ -1248,17 +1259,23 @@ func TestOutsideASessionTheSessionOnlyToolsAreNotListed(t *testing.T) {
 }
 
 func TestSessionSearchKeepsWhatAnAgentNeeds(t *testing.T) {
+	coverage := `{"state":"ready","indexedSources":3,"unsupportedSources":0,"unavailableSources":0}`
 	startFakeDaemon(t, map[string]func() (int, string){
-		"GET /api/v1/search/sessions": fixed(200, `{"query":"calc","total":1,"limit":20,"sort":"relevance","group":"session",`+
-			`"coverage":{"state":"ready","indexedSources":3},"results":[{"sessionId":"ao-7","sessionName":"Add divide","projectId":"proj",`+
-			`"harness":"codex","sessionState":"terminated","snippet":"…divide…","createdAt":"2026-12-05T23:11:51Z","messageId":"m1","seq":13,`+
-			`"rank":-1.1,"highlights":[{"start":1,"end":7}],"resumeCommand":"ao session restore ao-7","namedForQuery":true}]}`),
+		"GET /api/v1/search/sessions": func() (int, string) {
+			return 200, `{"query":"calc","total":1,"limit":20,"sort":"relevance","group":"session","coverage":` + coverage + `,"results":[{"sessionId":"ao-7","sessionName":"Add divide","projectId":"proj",` +
+				`"harness":"codex","sessionState":"terminated","snippet":"…divide…","createdAt":"2026-12-05T23:11:51Z","messageId":"m1","seq":13,` +
+				`"rank":-1.1,"highlights":[{"start":1,"end":7}],"resumeCommand":"ao session restore ao-7","namedForQuery":true}]}`
+		},
 	})
 	text, isError := callTool(t, "session_search", map[string]any{"query": "calc"})
 	want := `{"results":[{"createdAt":"2026-12-05T23:11:51Z","harness":"codex","projectId":"proj","sessionId":"ao-7","sessionName":"Add divide",` +
 		`"sessionState":"terminated","snippet":"…divide…"}],"total":1}`
 	if isError || text != want {
 		t.Fatalf("answer = %s, want %s", text, want)
+	}
+	coverage = `{"state":"ready","indexedSources":3,"unsupportedSources":2,"unavailableSources":0,"unindexedHarnesses":["agy"]}`
+	if text, _ := callTool(t, "session_search", map[string]any{"query": "calc"}); !strings.Contains(text, `"unindexedHarnesses":["agy"]`) {
+		t.Fatalf("answer with skipped sources = %s, want the coverage", text)
 	}
 }
 
