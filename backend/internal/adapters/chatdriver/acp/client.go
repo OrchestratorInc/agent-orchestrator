@@ -1068,6 +1068,10 @@ func (c *conversation) processUpdateFrom(params acpsdk.SessionNotification, even
 				ProviderItemID: c.providerItemID(tool.id), Delta: delta})
 		}
 		c.observeBackgroundTool(tool)
+		if !knownTool {
+			// An update for a tool never seen starting is that tool starting.
+			ended = append(ended, c.endTextItem(inTurn, parentToolUseID(update.ToolCallUpdate.Meta))...)
+		}
 		if toolTerminal(tool.status) {
 			ended = append(ended, c.endTextItem(inTurn, tool.id)...)
 		}

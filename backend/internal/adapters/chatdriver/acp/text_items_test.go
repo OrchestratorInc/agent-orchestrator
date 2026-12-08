@@ -203,6 +203,24 @@ func TestACPPlanEndsTheMessageBeforeIt(t *testing.T) {
 	)
 }
 
+// An update for a tool never seen starting is the next item; one for a known
+// tool is not, and leaves the message being written open.
+func TestACPUnseenToolUpdateEndsTheMessageBeforeIt(t *testing.T) {
+	c := liveConversation()
+	events := feed(t, c, true, frames(
+		messageChunk("msg_1", "", "Checking."),
+		acpsdk.UpdateToolCall("call-1", acpsdk.WithUpdateKind(acpsdk.ToolKindExecute), acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusInProgress)),
+		messageChunk("msg_2", "", "Meanwhile."),
+		acpsdk.UpdateToolCall("call-1", acpsdk.WithUpdateStatus(acpsdk.ToolCallStatusInProgress)),
+		messageChunk("msg_2", "", " Done."),
+	)...)
+	assertTrace(t, events,
+		"msg_1~Checking.", "tool call-1 running", "msg_1=Checking.",
+		"msg_2~Meanwhile.", "tool call-1 running", "msg_2~ Done.",
+		"msg_2=Meanwhile. Done.", "tool call-1 failed",
+	)
+}
+
 func TestACPLateChunkReopensAnEndedItem(t *testing.T) {
 	c := liveConversation()
 	events := feed(t, c, true, frames(
