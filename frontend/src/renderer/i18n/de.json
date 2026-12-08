@@ -877,6 +877,7 @@
 	"browser.signins.cookies_one": "{{count}} Cookie",
 	"browser.signins.cookies_other": "{{count}} Cookies",
 	"browser.signins.warning": "Der Cloud-Agent kann jedes Cookie lesen, das er erhält.",
+	"browser.signins.sharedNote": "Personen, mit denen du eine Cloud-Sitzung teilst, können ihren Browser nutzen, solange er mit deinen Anmeldungen angemeldet ist.",
 	"browser.signins.send_one": "{{count}} Website senden",
 	"browser.signins.send_other": "{{count}} Websites senden",
 	"browser.signins.sent_one": "Anmeldungen für {{count}} Website in diesem Cloud-Projekt gespeichert.",

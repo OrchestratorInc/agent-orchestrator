@@ -28,15 +28,19 @@ export function bridgeErrorMessage(reason: unknown): string {
 	return raw.replace(/^Error invoking remote method '[^']*':\s*(?:[A-Za-z]*Error:\s*)?/, "").trim();
 }
 
-function profileChoices(sources: BrowserImportSource[]): Array<{ key: string; sourceId: string; profileId: string; label: string }> {
+type Choice = { key: string; sourceId: string; profileId: string; label: string };
+
+function profileChoices(sources: BrowserImportSource[]): Choice[] {
 	return sources
-		.filter((source) => !source.profilesDeferred && source.cookieSupport !== "unsupported")
-		.flatMap((source) => source.profiles.map((profile) => ({
-			key: `${source.id}:${profile.id}`,
-			sourceId: source.id,
-			profileId: profile.id,
-			label: `${source.name} · ${profile.name}`,
-		})));
+		.filter((source) => source.cookieSupport !== "unsupported")
+		.flatMap((source) => source.profilesDeferred
+			? [{ key: `${source.id}:`, sourceId: source.id, profileId: "", label: source.name }]
+			: source.profiles.map((profile) => ({
+				key: `${source.id}:${profile.id}`,
+				sourceId: source.id,
+				profileId: profile.id,
+				label: `${source.name} · ${profile.name}`,
+			})));
 }
 
 export function CloudSigninsDialog({
@@ -54,7 +58,7 @@ export function CloudSigninsDialog({
 }) {
 	const { t } = useTranslation();
 	const bridge = aoBridge as Bridge;
-	const [choices, setChoices] = useState<ReturnType<typeof profileChoices>>([]);
+	const [choices, setChoices] = useState<Choice[]>([]);
 	const [choice, setChoice] = useState("");
 	const [busy, setBusy] = useState<"" | "discover" | "read" | "send">("");
 	const [error, setError] = useState("");
@@ -69,15 +73,11 @@ export function CloudSigninsDialog({
 		setQuery("");
 		setError("");
 		setBusy("discover");
-		const profiles = bridge.browserProfiles;
-		void (profiles?.discoverImportSources() ?? Promise.resolve({ sources: [] })).then(
-			async (discovery) => {
-				const sources = await Promise.all(discovery.sources.map(async (source) => source.profilesDeferred && profiles
-					? (await profiles.discoverImportSources({ sourceId: source.id }).catch(() => null))?.sources.find((found) => found.id === source.id) ?? source
-					: source));
-				const found = profileChoices(sources);
+		void (bridge.browserProfiles?.discoverImportSources() ?? Promise.resolve({ sources: [] })).then(
+			(discovery) => {
+				const found = profileChoices(discovery.sources);
 				setChoices(found);
-				setChoice(found[0]?.key ?? "");
+				setChoice(found.find((candidate) => candidate.profileId)?.key ?? found[0]?.key ?? "");
 				if (found.length === 0) setError(t("browser.signins.noSource"));
 			},
 			(reason) => setError(bridgeErrorMessage(reason)),
@@ -91,9 +91,32 @@ export function CloudSigninsDialog({
 	}, [query, read]);
 	const ticked = (read?.sites ?? []).filter((site) => !unticked.has(site.site));
 
+	async function choose(key: string): Promise<void> {
+		setChoice(key);
+		setRead(null);
+		setError("");
+		const picked = choices.find((candidate) => candidate.key === key);
+		if (!picked || picked.profileId || !bridge.browserProfiles) return;
+		setBusy("discover");
+		try {
+			const discovery = await bridge.browserProfiles.discoverImportSources({ sourceId: picked.sourceId });
+			if (discovery.warnings?.includes("safari-access-denied")) {
+				setError(t("settings.browserImport.safariAccessUnavailable"));
+				return;
+			}
+			const hydrated = profileChoices(discovery.sources.filter((source) => source.id === picked.sourceId && !source.profilesDeferred));
+			setChoices((current) => current.flatMap((candidate) => candidate.key === key ? hydrated : [candidate]));
+			setChoice(hydrated[0]?.key ?? key);
+		} catch (reason) {
+			setError(bridgeErrorMessage(reason));
+		} finally {
+			setBusy("");
+		}
+	}
+
 	async function readSignins(): Promise<void> {
 		const picked = choices.find((candidate) => candidate.key === choice);
-		if (!picked || !bridge.cloud) return;
+		if (!picked?.profileId || !bridge.cloud) return;
 		setBusy("read");
 		setError("");
 		try {
@@ -142,14 +165,14 @@ export function CloudSigninsDialog({
 					<div className="flex items-end gap-2">
 						<label className="flex flex-1 flex-col gap-1.5 text-sm font-semibold">
 							{t("browser.signins.from")}
-							<Select disabled={busy !== "" || choices.length === 0} onValueChange={(value) => { setChoice(value); setRead(null); }} value={choice}>
+							<Select disabled={busy !== "" || choices.length === 0} onValueChange={(value) => void choose(value)} value={choice}>
 								<SelectTrigger><SelectValue /></SelectTrigger>
 								<SelectContent>
 									{choices.map((candidate) => <SelectItem key={candidate.key} value={candidate.key}>{candidate.label}</SelectItem>)}
 								</SelectContent>
 							</Select>
 						</label>
-						<Button disabled={busy !== "" || !choice} onClick={() => void readSignins()} type="button" variant="secondary">
+						<Button disabled={busy !== "" || !choices.find((candidate) => candidate.key === choice)?.profileId} onClick={() => void readSignins()} type="button" variant="secondary">
 							{busy === "read" ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}
 							{t("browser.signins.read")}
 						</Button>
@@ -174,6 +197,7 @@ export function CloudSigninsDialog({
 								))}
 							</ul>
 							<p className="text-xs text-muted-foreground">{t("browser.signins.warning")}</p>
+							<p className="text-xs text-muted-foreground">{t("browser.signins.sharedNote")}</p>
 						</div>
 					) : null}
 				</div>

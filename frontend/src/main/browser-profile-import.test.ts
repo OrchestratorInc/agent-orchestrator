@@ -691,7 +691,7 @@ describe("BrowserProfileImportService", () => {
 		});
 		const source = (await service.discover()).sources[0]!;
 
-		const cookies = await service.readCookies(source.id, [source.profiles[0]!.id]);
+		const cookies = await service.readCookies(source.id, [source.profiles[0]!.id], new AbortController().signal);
 
 		expect(cookies.map((cookie) => cookie.name)).toContain("session");
 		expect(cookies.map((cookie) => cookie.name)).not.toContain("expired");
@@ -699,7 +699,11 @@ describe("BrowserProfileImportService", () => {
 		expect(set).not.toHaveBeenCalled();
 		expect(profileStore.profiles).toEqual([]);
 		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
-		await expect(service.readCookies(source.id, ["missing"])).rejects.toThrow("Selected browser profiles are invalid.");
+		await expect(service.readCookies(source.id, ["missing"], new AbortController().signal)).rejects.toThrow("Selected browser profiles are invalid.");
+		const cancelled = new AbortController();
+		cancelled.abort();
+		await expect(service.readCookies(source.id, [source.profiles[0]!.id], cancelled.signal)).rejects.toThrow();
+		expect(await readdir(path.join(stateDir, "browser-import-staging"))).toEqual([]);
 	});
 
 	it("retries when a Chromium SQLite backup resolves without creating its snapshot", async () => {

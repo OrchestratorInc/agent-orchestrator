@@ -103,6 +103,8 @@ describe("browser sign-ins for Cloud", () => {
 		await expect(createCloudSignins(deps({ controlPlaneUrl: async () => null }).value).clear({ orgId: "o", projectId: "p" })).rejects.toThrow(/control plane/);
 		const cleartext = deps({ controlPlaneUrl: async () => "http://cp.example.test" });
 		await expect(createCloudSignins(cleartext.value).clear({ orgId: "o", projectId: "p" })).rejects.toThrow(/https/);
+		const cut = deps({ fetch: (async () => new Response("{\"sessions\":[", { status: 200 })) as unknown as typeof fetch });
+		await expect(createCloudSignins(cut.value).clear({ orgId: "o", projectId: "p" })).rejects.toThrow(/did not confirm/);
 		expect(cleartext.calls).toEqual([]);
 	});
 
@@ -110,10 +112,12 @@ describe("browser sign-ins for Cloud", () => {
 		vi.useFakeTimers();
 		try {
 			let finish!: (cookies: CookiesSetDetails[]) => void;
-			const { value } = deps({ readCookies: () => new Promise((resolve) => { finish = resolve; }) });
+			let signal!: AbortSignal;
+			const { value } = deps({ readCookies: (_source, _profiles, readSignal) => { signal = readSignal; return new Promise((resolve) => { finish = resolve; }); } });
 			const signins = createCloudSignins(value);
 			const reading = signins.prepare({});
 			signins.discard();
+			expect(signal.aborted).toBe(true);
 			finish(COOKIES);
 			await expect(reading).rejects.toThrow(/cancelled/);
 

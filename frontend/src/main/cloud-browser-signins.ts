@@ -29,7 +29,7 @@ type WireCookie = {
 };
 
 export type CloudSigninsDeps = {
-	readCookies: (sourceId: unknown, profileIds: unknown) => Promise<CookiesSetDetails[]>;
+	readCookies: (sourceId: unknown, profileIds: unknown, signal: AbortSignal) => Promise<CookiesSetDetails[]>;
 	controlPlaneUrl: ControlPlaneUrlResolver;
 	getToken: () => Promise<string | null>;
 	trustedSender: (sender: unknown) => boolean;
@@ -85,9 +85,10 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 	const fetchImpl = deps.fetch ?? ((input, init) => fetch(input, init));
 	const now = deps.now ?? Date.now;
 	let held: { token: string; sites: Map<string, WireCookie[]>; until: number } | undefined;
-	let generation = 0;
+	let reading: AbortController | undefined;
 	const drop = (): void => {
-		generation += 1;
+		reading?.abort();
+		reading = undefined;
 		held = undefined;
 	};
 
@@ -111,6 +112,7 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		const response = await call(body ? "PUT" : "DELETE", `${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projectId)}/browser-signins`, body);
 		const answer = (await response.json().catch(() => null)) as { sites?: number; cookies?: number; sessions?: string[]; message?: string } | null;
 		if (!response.ok) throw new Error(answer?.message || `Orchestrator Cloud answered ${response.status}.`);
+		if (!answer || !Array.isArray(answer.sessions ?? [])) throw new Error("Orchestrator Cloud did not confirm the change. Try again.");
 		const sessions = (answer?.sessions ?? []).filter((id) => ID.test(id));
 		const refreshed = await Promise.all(sessions.map((id) =>
 			call("POST", `${encodeURIComponent(orgId)}/sessions/${encodeURIComponent(id)}/agent-browser/signins/refresh`)
@@ -122,9 +124,12 @@ export function createCloudSignins(deps: CloudSigninsDeps) {
 		async prepare(input: unknown): Promise<CloudSigninsPrepared> {
 			const { sourceId, profileIds } = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
 			drop();
-			const reading = generation;
-			const sites = groupBySite(await deps.readCookies(sourceId, profileIds));
-			if (reading !== generation) throw new Error("Reading the sign-ins was cancelled.");
+			const controller = new AbortController();
+			reading = controller;
+			const cookies = await deps.readCookies(sourceId, profileIds, controller.signal);
+			if (controller.signal.aborted) throw new Error("Reading the sign-ins was cancelled.");
+			reading = undefined;
+			const sites = groupBySite(cookies);
 			const token = randomUUID();
 			held = { token, sites, until: now() + HOLD_MS };
 			setTimeout(() => {

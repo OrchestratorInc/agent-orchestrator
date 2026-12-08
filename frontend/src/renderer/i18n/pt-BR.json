@@ -895,6 +895,7 @@
 	"browser.signins.cookies_other": "{{count}} cookies",
 	"browser.signins.cookies_many": "{{count}} cookies",
 	"browser.signins.warning": "O agente do Cloud pode ler todos os cookies que recebe.",
+	"browser.signins.sharedNote": "As pessoas com quem você compartilha uma sessão do Cloud podem usar o navegador dela enquanto ele estiver conectado com seus logins.",
 	"browser.signins.send_one": "Enviar {{count}} site",
 	"browser.signins.send_other": "Enviar {{count}} sites",
 	"browser.signins.send_many": "Enviar {{count}} sites",

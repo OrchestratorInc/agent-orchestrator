@@ -5097,9 +5097,9 @@ registerCloudFolderPushIpc(ipcMain, {
 	chosenFolder: isChosenFolder,
 });
 registerCloudSigninsIpc(ipcMain, {
-	readCookies: (sourceId, profileIds) => {
+	readCookies: (sourceId, profileIds, signal) => {
 		if (!browserProfileImporter) throw new Error("Browser import is unavailable.");
-		return browserProfileImporter.readCookies(sourceId, profileIds);
+		return browserProfileImporter.readCookies(sourceId, profileIds, signal);
 	},
 	controlPlaneUrl: cloudControlPlaneUrl,
 	getToken: () => getCloudAccessToken(cloudDataDir()),

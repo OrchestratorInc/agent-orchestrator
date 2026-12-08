@@ -872,6 +872,7 @@
 	"browser.signins.cookies_many": "{{count}} cookie",
 	"browser.signins.cookies_other": "{{count}} cookie",
 	"browser.signins.warning": "Агент Cloud может прочитать каждый полученный cookie.",
+	"browser.signins.sharedNote": "Люди, с которыми вы делитесь сессией Cloud, могут пользоваться её браузером, пока в нём выполнен вход от вашего имени.",
 	"browser.signins.send_one": "Отправить {{count}} сайт",
 	"browser.signins.send_few": "Отправить {{count}} сайта",
 	"browser.signins.send_many": "Отправить {{count}} сайтов",

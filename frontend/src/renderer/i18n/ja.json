@@ -877,6 +877,7 @@
 	"browser.signins.cookies_one": "Cookie {{count}} 件",
 	"browser.signins.cookies_other": "Cookie {{count}} 件",
 	"browser.signins.warning": "Cloud エージェントは受け取ったすべての Cookie を読み取れます。",
+	"browser.signins.sharedNote": "Cloud セッションを共有した相手は、あなたとしてサインインしている間、そのブラウザを使用できます。",
 	"browser.signins.send_one": "{{count}} 件のサイトを送信",
 	"browser.signins.send_other": "{{count}} 件のサイトを送信",
 	"browser.signins.sent_one": "{{count}} 件のサイトのサインイン情報をこの Cloud プロジェクトに保存しました。",

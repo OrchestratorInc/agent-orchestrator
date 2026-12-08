@@ -877,6 +877,7 @@
 	"browser.signins.cookies_one": "쿠키 {{count}}개",
 	"browser.signins.cookies_other": "쿠키 {{count}}개",
 	"browser.signins.warning": "Cloud 에이전트는 받은 모든 쿠키를 읽을 수 있습니다.",
+	"browser.signins.sharedNote": "Cloud 세션을 공유한 사람은 내 계정으로 로그인된 동안 그 브라우저를 사용할 수 있습니다.",
 	"browser.signins.send_one": "사이트 {{count}}개 보내기",
 	"browser.signins.send_other": "사이트 {{count}}개 보내기",
 	"browser.signins.sent_one": "사이트 {{count}}개의 로그인 정보를 이 Cloud 프로젝트에 저장했습니다.",

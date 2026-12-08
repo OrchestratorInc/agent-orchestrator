@@ -682,7 +682,7 @@ export class BrowserProfileImportService {
 		return sources;
 	}
 
-	async readCookies(sourceId: unknown, profileIds: unknown): Promise<CookiesSetDetails[]> {
+	async readCookies(sourceId: unknown, profileIds: unknown, signal: AbortSignal): Promise<CookiesSetDetails[]> {
 		if (this.disposed) throw new Error("Browser profile import is unavailable.");
 		if (typeof sourceId !== "string" || !SOURCE_ID_PATTERN.test(sourceId)) throw new Error("Browser import source is invalid.");
 		const staging = path.join(this.stagingRoot(), randomUUID());
@@ -695,12 +695,14 @@ export class BrowserProfileImportService {
 			const selected = selectedProfiles(source, profileIds);
 			await mkdir(staging, { recursive: true, mode: 0o700 });
 			const budget = new SourceBudget();
-			const decryptor = await ChromiumCookieDecryptor.create(source, this.context.platform, new AbortController().signal);
+			const decryptor = await ChromiumCookieDecryptor.create(source, this.context.platform, signal);
 			const cookies: ImportedCookie[] = [];
 			for (const profile of selected) {
+				throwIfImportAborted(signal);
 				const data = await readProfileData(source, profile, { includeCookies: true, includeHistory: false }, staging, budget, decryptor, this.now());
 				cookies.push(...data.cookies);
 			}
+			throwIfImportAborted(signal);
 			return dedupeCookies(cookies).cookies.map(({ dedupeKey: _dedupeKey, ...details }) => details);
 		} catch (error) {
 			throw redactImportPaths(error, sourceRoots, this.stagingBase());

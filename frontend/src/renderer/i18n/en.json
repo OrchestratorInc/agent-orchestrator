@@ -844,6 +844,7 @@
 	"browser.signins.cookies_one": "{{count}} cookie",
 	"browser.signins.cookies_other": "{{count}} cookies",
 	"browser.signins.warning": "The Cloud agent can read every cookie it receives.",
+	"browser.signins.sharedNote": "People you share a Cloud session with can use its browser while it is signed in as you.",
 	"browser.signins.send_one": "Send {{count}} site",
 	"browser.signins.send_other": "Send {{count}} sites",
 	"browser.signins.sent_one": "Sign-ins for {{count}} site saved to this Cloud project.",

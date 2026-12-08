@@ -844,6 +844,7 @@
 	"browser.signins.cookies_one": "{{count}} çerez",
 	"browser.signins.cookies_other": "{{count}} çerez",
 	"browser.signins.warning": "Cloud ajanı aldığı her çerezi okuyabilir.",
+	"browser.signins.sharedNote": "Bir Cloud oturumunu paylaştığın kişiler, senin adınla oturum açıkken onun tarayıcısını kullanabilir.",
 	"browser.signins.send_one": "{{count}} site gönder",
 	"browser.signins.send_other": "{{count}} site gönder",
 	"browser.signins.sent_one": "{{count}} sitenin oturum açma bilgileri bu Cloud projesine kaydedildi.",

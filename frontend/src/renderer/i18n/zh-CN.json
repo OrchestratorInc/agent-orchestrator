@@ -877,6 +877,7 @@
 	"browser.signins.cookies_one": "{{count}} 个 Cookie",
 	"browser.signins.cookies_other": "{{count}} 个 Cookie",
 	"browser.signins.warning": "Cloud 代理可以读取它收到的每个 Cookie。",
+	"browser.signins.sharedNote": "与你共享 Cloud 会话的人，可以在其浏览器以你的身份登录期间使用它。",
 	"browser.signins.send_one": "发送 {{count}} 个网站",
 	"browser.signins.send_other": "发送 {{count}} 个网站",
 	"browser.signins.sent_one": "已将 {{count}} 个网站的登录信息保存到此 Cloud 项目。",
