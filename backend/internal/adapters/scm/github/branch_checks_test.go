@@ -1,0 +1,44 @@
+package github
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+)
+
+// A rerun replaces the run it repeats, so a check that failed and then passed
+// on the same head reads as passing; one still running is neither.
+func TestBranchCheckSetKeepsEachChecksLatestRun(t *testing.T) {
+	got := branchCheckSet([]restCommitCheckRun{
+		{ID: 1, HeadSHA: "base1", Name: "Backend Tests (others)", Status: "completed", Conclusion: "failure"},
+		{ID: 5, HeadSHA: "base1", Name: "Build", Status: "completed", Conclusion: "failure"},
+		{ID: 7, HeadSHA: "base1", Name: "Build", Status: "completed", Conclusion: "success"},
+		{ID: 9, HeadSHA: "base1", Name: "Lint", Status: "in_progress"},
+	})
+	want := ports.SCMBranchCheckSet{HeadSHA: "base1", Checks: []ports.SCMBranchCheck{
+		{Name: "Backend Tests (others)", RunID: "1", Failed: true},
+		{Name: "Build", RunID: "7", Passed: true},
+		{Name: "Lint", RunID: "9"},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("set = %+v, want %+v", got, want)
+	}
+}
+
+// A test reporter titles each failure annotation with the failing test; the
+// runner's own "exit code 1" note has no title and warnings are not failures.
+func TestFailingTestTitlesReadsTitledFailureAnnotations(t *testing.T) {
+	got, err := failingTestTitles([]byte(`[
+		{"annotation_level":"warning","title":"","message":"Node.js 20 is deprecated."},
+		{"annotation_level":"failure","title":"","message":"Process completed with exit code 1."},
+		{"annotation_level":"failure","title":"Immybot.Backend.Web.Common.UnitTests.Labs.LabsServiceTests.EverySwitchDeclaresItsLabsScopesOnItsFeatureOptionsMember","message":"Assert.All() Failure"}
+	]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Immybot.Backend.Web.Common.UnitTests.Labs.LabsServiceTests.EverySwitchDeclaresItsLabsScopesOnItsFeatureOptionsMember"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("titles = %v, want %v", got, want)
+	}
+}

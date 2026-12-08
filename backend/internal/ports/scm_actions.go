@@ -112,6 +112,29 @@ type SCMReviewThreadsByID interface {
 	FetchReviewThreadsByID(ctx context.Context, ref SCMPRRef, ids []string) ([]SCMReviewThreadObservation, error)
 }
 
+// SCMBranchChecks reads the checks on a branch's current head and the tests a
+// failed check run names, so AO can tell a failure a PR inherits from its base
+// branch from one the PR causes. Optional: without it every failure is the
+// PR's.
+type SCMBranchChecks interface {
+	FetchBranchChecks(ctx context.Context, repo SCMRepo, branch string) (SCMBranchCheckSet, error)
+	FetchCheckRunFailures(ctx context.Context, repo SCMRepo, runID string) ([]string, error)
+}
+
+// SCMBranchCheckSet is the latest run of each check on a branch's head.
+type SCMBranchCheckSet struct {
+	HeadSHA string
+	Checks  []SCMBranchCheck
+}
+
+// SCMBranchCheck is one check's latest run on a branch's head.
+type SCMBranchCheck struct {
+	Name   string
+	RunID  string
+	Failed bool
+	Passed bool
+}
+
 // SCMReviewResolveRequest asks the provider to resolve one review thread.
 type SCMReviewResolveRequest struct {
 	PR       SCMPRRef

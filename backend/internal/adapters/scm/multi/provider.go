@@ -222,6 +222,37 @@ func (m *Provider) FetchReviewThreadsByID(ctx context.Context, ref ports.SCMPRRe
 	return reader.FetchReviewThreadsByID(ctx, ref, ids)
 }
 
+// FetchBranchChecks delegates to the sub-provider matching repo.Provider when
+// that provider can read a branch's checks.
+func (m *Provider) FetchBranchChecks(ctx context.Context, repo ports.SCMRepo, branch string) (ports.SCMBranchCheckSet, error) {
+	reader, err := m.branchChecks(repo)
+	if err != nil {
+		return ports.SCMBranchCheckSet{}, err
+	}
+	return reader.FetchBranchChecks(ctx, repo, branch)
+}
+
+// FetchCheckRunFailures delegates like FetchBranchChecks.
+func (m *Provider) FetchCheckRunFailures(ctx context.Context, repo ports.SCMRepo, runID string) ([]string, error) {
+	reader, err := m.branchChecks(repo)
+	if err != nil {
+		return nil, err
+	}
+	return reader.FetchCheckRunFailures(ctx, repo, runID)
+}
+
+func (m *Provider) branchChecks(repo ports.SCMRepo) (ports.SCMBranchChecks, error) {
+	p, err := m.resolve(repo.Provider)
+	if err != nil {
+		return nil, err
+	}
+	reader, ok := p.(ports.SCMBranchChecks)
+	if !ok {
+		return nil, fmt.Errorf("%w: branch checks for provider %q", ports.ErrSCMUnsupported, repo.Provider)
+	}
+	return reader, nil
+}
+
 // RequestReview delegates to the sub-provider matching request.PR.Repo.Provider
 // when that provider supports review-request mutations.
 func (m *Provider) RequestReview(ctx context.Context, request ports.SCMReviewRequest) error {

@@ -2069,3 +2069,38 @@ func TestDeriveKanbanPresentationAQuestionHoldsTheSessionForAPerson(t *testing.T
 		})
 	}
 }
+
+// immybot's master regression: six PRs failed LabsServiceTests because master
+// does. That failure is not theirs, so it does not put them among PRs that
+// need fixing; the card says master fails too and what unblocks them.
+func TestDeriveKanbanPresentationAFailureTheBaseBranchHasIsNotThePRs(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.Local)
+	idle := contract.KanbanSessionFacts{
+		SessionFacts: contract.SessionFacts{Activity: contract.ActivityIdle, LastActivityAt: now.Add(-time.Hour), HasSignal: true},
+		AutoInjectCI: true, AutoInjectReview: true,
+	}
+	inherited := contract.KanbanPRFacts{
+		URL: "pr/11211", CI: contract.CIFailing, Mergeability: contract.MergeBlocked, FollowUpsExhausted: true,
+		BaseFailure: contract.KanbanBaseFailure{
+			Branch: "master", Check: "Backend Tests (others)", FixPR: 11962,
+			Test: "Immybot.Backend.Web.Common.UnitTests.Labs.LabsServiceTests.EverySwitchDeclaresItsLabsScopesOnItsFeatureOptionsMember",
+		},
+	}
+	got := contract.DeriveKanbanPresentation(idle, []contract.KanbanPRFacts{inherited}, now, time.Minute)
+	if got.Column != contract.KanbanValidating || got.DisplayStatus != contract.DisplayCIFailing ||
+		got.NextStep != "Fails on master too (LabsServiceTests), waiting on #11962 to merge" {
+		t.Fatalf("got %+v, want validating, CI failing, waiting on the fix", got)
+	}
+	unknownFix := inherited
+	unknownFix.BaseFailure.FixPR = 0
+	got = contract.DeriveKanbanPresentation(idle, []contract.KanbanPRFacts{unknownFix}, now, time.Minute)
+	if got.NextStep != "Fails on master too (LabsServiceTests): not this PR" {
+		t.Fatalf("next step = %q, want it named the base's", got.NextStep)
+	}
+	working := idle
+	working.Activity = contract.ActivityActive
+	if got := contract.DeriveKanbanPresentation(working, []contract.KanbanPRFacts{inherited}, now, time.Minute); got.DisplayStatus != contract.DisplayWorking {
+		t.Fatalf("working agent reads %s, want Working: it is not fixing master's failure", got.DisplayStatus)
+	}
+}

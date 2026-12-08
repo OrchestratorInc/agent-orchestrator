@@ -22,6 +22,9 @@ type NudgeLog struct {
 	SentHead  map[string]string    `json:"sentHead,omitempty"`
 	FollowUps map[string]FollowUp  `json:"followUps,omitempty"`
 	Resumes   map[string]FollowUp  `json:"resumes,omitempty"`
+	// Inherited names, per CI key, the check a PR failed only because its base
+	// branch fails it too, so its agent is told once when the base passes.
+	Inherited map[string]string `json:"inherited,omitempty"`
 }
 
 // FollowUp is how often an item was raised again on Head, and when last.
@@ -42,6 +45,20 @@ type FollowUpPlan struct {
 	Reminders int
 	// StartsAgent reports that the agent is stopped, so the sweep starts it.
 	StartsAgent bool
+	// BaseFailure is set when the PR's CI fails only on checks its base
+	// branch fails too: not the PR's to fix, so AO does not follow it up.
+	BaseFailure BaseFailure
+}
+
+// BaseFailure is a PR's CI failure that its base branch's current head fails
+// too: the branch, that head, the check, its first failing test when the
+// check names one, and the open PR that fixes it when one is known.
+type BaseFailure struct {
+	Branch   string
+	BaseHead string
+	Check    string
+	Test     string
+	FixPR    int
 }
 
 // PRFollowUpLimit is how many times an item an agent left is raised again on
