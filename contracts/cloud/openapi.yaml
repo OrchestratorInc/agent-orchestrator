@@ -7491,6 +7491,16 @@ paths:
         on its own branch, alongside the automation's other runs. A run that
         finds the organization or its plan full waits and starts once there
         is room. Offered when offering.features lists automations.call.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {}
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties:
+                type: string
       responses:
         "200":
           description: The call was ignored or was a duplicate; no run was queued.
