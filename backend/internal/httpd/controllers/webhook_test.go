@@ -52,12 +52,12 @@ type ownerCall struct{ session, id, name string }
 
 type fakeOwners struct{ calls []ownerCall }
 
-func (f *fakeOwners) SetOwner(_ context.Context, id domain.SessionID, ownerID, ownerName string) (domain.Session, error) {
+func (f *fakeOwners) SetOwner(_ context.Context, id domain.SessionID, ownerID, ownerName string) error {
 	if id == "gone" {
-		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
 	f.calls = append(f.calls, ownerCall{string(id), ownerID, ownerName})
-	return domain.Session{SessionRecord: domain.SessionRecord{ID: id, OwnerID: ownerID, OwnerName: ownerName}}, nil
+	return nil
 }
 
 func TestOwnerRouteRecordsTheBotAndKeepsItsWebhook(t *testing.T) {

@@ -29,7 +29,7 @@ type WebhookService interface {
 
 // SessionOwners sets the outside bot that owns a session.
 type SessionOwners interface {
-	SetOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string) (domain.Session, error)
+	SetOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string) error
 }
 
 // WebhookController owns the /webhook routes. It never returns the URL's path
@@ -150,15 +150,15 @@ func (c *WebhookController) putOwner(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	sess, err := c.Owners.SetOwner(r.Context(), sessionID(r), id, string(name[:min(len(name), 60)]))
-	if err != nil {
+	sid, ownerName := sessionID(r), string(name[:min(len(name), 60)])
+	if err := c.Owners.SetOwner(r.Context(), sid, id, ownerName); err != nil {
 		if undoErr := undo(); undoErr != nil {
 			err = errors.Join(err, undoErr)
 		}
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionOwnerResponse{OK: true, SessionID: sess.ID, OwnerName: sess.OwnerName})
+	envelope.WriteJSON(w, http.StatusOK, SessionOwnerResponse{OK: true, SessionID: sid, OwnerName: ownerName})
 }
 
 func (c *WebhookController) removeOwner(w http.ResponseWriter, r *http.Request) {
@@ -169,12 +169,11 @@ func (c *WebhookController) removeOwner(w http.ResponseWriter, r *http.Request) 
 		apispec.NotImplemented(w, r, r.Method, "/api/v1/sessions/{sessionId}/owner")
 		return
 	}
-	sess, err := c.Owners.SetOwner(r.Context(), sessionID(r), "", "")
-	if err != nil {
+	if err := c.Owners.SetOwner(r.Context(), sessionID(r), "", ""); err != nil {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, SessionOwnerResponse{OK: true, SessionID: sess.ID})
+	envelope.WriteJSON(w, http.StatusOK, SessionOwnerResponse{OK: true, SessionID: sessionID(r)})
 }
 
 func (c *WebhookController) allowed(w http.ResponseWriter, r *http.Request, method, path string) bool {

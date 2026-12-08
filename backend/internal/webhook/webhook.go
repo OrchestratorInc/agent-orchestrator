@@ -165,6 +165,9 @@ func (d *Dispatcher) SaveBot(id string, c Config) (func() error, error) {
 	}
 	return func() error {
 		return d.editBots(func(bots map[string]Config) {
+			if bots[id] != c {
+				return
+			}
 			if prev != nil {
 				bots[id] = *prev
 			} else {

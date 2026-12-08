@@ -2346,7 +2346,7 @@ func (q *Queries) SetSessionMoveStarted(ctx context.Context, arg SetSessionMoveS
 }
 
 const setSessionOwner = `-- name: SetSessionOwner :execrows
-UPDATE sessions SET owner_id = ?, owner_name = ?, updated_at = ? WHERE id = ?
+UPDATE sessions SET owner_id = ?, owner_name = ?, updated_at = ? WHERE id = ? AND is_task_preparation = 0
 `
 
 type SetSessionOwnerParams struct {

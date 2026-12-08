@@ -515,7 +515,7 @@ WHERE id = sqlc.arg(id)
 UPDATE sessions SET preview_url = ?, preview_revision = preview_revision + 1, updated_at = ? WHERE id = ?;
 
 -- name: SetSessionOwner :execrows
-UPDATE sessions SET owner_id = ?, owner_name = ?, updated_at = ? WHERE id = ?;
+UPDATE sessions SET owner_id = ?, owner_name = ?, updated_at = ? WHERE id = ? AND is_task_preparation = 0;
 
 -- name: SetSessionTerminateOnPRMerge :execrows
 UPDATE sessions SET terminate_on_pr_merge = ?, updated_at = ? WHERE id = ?;

@@ -1755,16 +1755,16 @@ func (s *Service) SetPreview(ctx context.Context, id domain.SessionID, previewUR
 }
 
 // SetOwner records the outside bot that owns a session, or clears it with
-// empty values, and returns the refreshed read model.
-func (s *Service) SetOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string) (domain.Session, error) {
+// empty values.
+func (s *Service) SetOwner(ctx context.Context, id domain.SessionID, ownerID, ownerName string) error {
 	updated, err := s.store.SetSessionOwner(ctx, id, ownerID, ownerName, time.Now().UTC())
 	if err != nil {
-		return domain.Session{}, errors.Errorf("set owner %s: %w", id, err)
+		return errors.Errorf("set owner %s: %w", id, err)
 	}
 	if !updated {
-		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+		return apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
-	return s.Get(ctx, id)
+	return nil
 }
 
 // SetTerminateOnPRMerge persists the user's merge-completion lifecycle policy
