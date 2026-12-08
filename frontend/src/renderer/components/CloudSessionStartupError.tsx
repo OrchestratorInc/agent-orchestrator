@@ -9,10 +9,13 @@ import { useCloudScriptRuns } from "../hooks/useCloudScriptRuns";
 import { useCloudSessionStartRequestInFlight } from "../hooks/useCloudWorkspaceReady";
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { CloudCpError, type CloudCpClient } from "../lib/cloud-cp";
-import { isWorkspaceStartupError, requestCloudWorkspaceCheckout, retryCloudSessionStartup, type CloudStartupProblem } from "../lib/cloud-lifecycle";
+import { requestCheckoutUntilWorkerAnswers } from "../../../../packages/shared/cloud/session-lifecycle";
+import { isWorkspaceFailure, requestCloudWorkspaceCheckout, retryCloudSessionStartup, START_REQUEST_TIMEOUT_CODE, type CloudStartupProblem } from "../lib/cloud-lifecycle";
 import { latestScriptRun } from "../lib/cloud-script-runs";
 import { cn } from "../lib/utils";
 import { CoderWorkspaceLinkButton } from "./CoderWorkspaceLinkButton";
+import { SessionComputeFailure, SessionComputeFailureAction } from "./SessionCompute";
+import type { WorkspaceSession } from "../types/workspace";
 import { ScriptRunPanel } from "./ScriptRunPanel";
 import { Button } from "./ui/button";
 
@@ -36,23 +39,22 @@ const WAKE_RETRY_INTERVAL_MS = 1_000;
  * WORKER_UNAVAILABLE until the worker reconnects a moment later; that is the
  * retry starting, not a failure, so it asks again until the worker is back.
  */
-export async function requestWorkspaceRetry(
+export function requestWorkspaceRetry(
 	client: Pick<CloudCpClient, "requestWorkspaceCheckout">,
 	orgId: string,
 	sessionId: string,
 	signal: AbortSignal,
-): Promise<void> {
-	const deadline = Date.now() + WAKE_RETRY_LIMIT_MS;
-	for (;;) {
-		try {
-			await requestCloudWorkspaceCheckout(client, orgId, sessionId);
-			return;
-		} catch (error) {
-			if (!(error instanceof CloudCpError) || error.code !== "WORKER_UNAVAILABLE" || signal.aborted || Date.now() >= deadline) throw error;
-		}
-		await new Promise((resolve) => window.setTimeout(resolve, WAKE_RETRY_INTERVAL_MS));
+): Promise<unknown> {
+	return requestCheckoutUntilWorkerAnswers(() => requestCloudWorkspaceCheckout(client, orgId, sessionId), {
+		errorCode: (error) => (error instanceof CloudCpError ? error.code : undefined),
+		deadlineMs: WAKE_RETRY_LIMIT_MS,
+		intervalMs: WAKE_RETRY_INTERVAL_MS,
+		signal,
+		sleep: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)),
+	}).catch((error: unknown) => {
 		if (signal.aborted) throw new DOMException("The retry was cancelled.", "AbortError");
-	}
+		throw error;
+	});
 }
 
 /**
@@ -62,9 +64,9 @@ export async function requestWorkspaceRetry(
  * Files panel's Retry say the same.
  */
 export function startupRetryErrorText(t: TFunction, error: unknown): string {
-	return error instanceof CloudCpError && error.code === "startup_retry_unavailable"
-		? t("cloud.startupError.retryUnavailable")
-		: t("cloud.startupError.retryFailed", { message: error instanceof Error ? error.message : String(error) });
+	if (error instanceof CloudCpError && error.code === "startup_retry_unavailable") return t("cloud.startupError.retryUnavailable");
+	if (error instanceof CloudCpError && error.code === START_REQUEST_TIMEOUT_CODE) return t("cloud.startupError.retryTimedOut");
+	return t("cloud.startupError.retryFailed", { message: error instanceof Error ? error.message : String(error) });
 }
 
 /** True once `waiting` has held for {@link RETRY_PICKUP_LIMIT_MS} since this retry. */
@@ -91,6 +93,9 @@ const FAILED_STARTUP_TITLES: Partial<Record<string, MessageKey>> = {
 	// A session that ran and whose compute then stopped responding did not
 	// fail to start: say what happened instead.
 	sandbox_unresponsive: "cloud.startupError.sandboxUnresponsiveTitle",
+	// AO waited on the sandbox provider until it stopped trying: the
+	// provider, not the session, is what failed.
+	provider_unavailable: "cloud.startupError.providerUnavailableTitle",
 };
 
 /**
@@ -103,6 +108,8 @@ export function CloudSessionStartupError({
 	sessionId,
 	problem,
 	coderWorkspaceUrl,
+	compute,
+	startupError,
 	ended = false,
 }: {
 	orgId: string;
@@ -110,6 +117,10 @@ export function CloudSessionStartupError({
 	problem: Exclude<CloudStartupProblem, { phase: "retrying" }>;
 	/** Bring-your-own Coder workspace page, so the user can inspect it. */
 	coderWorkspaceUrl?: string;
+	/** Where the session runs; on the org's own compute the card says whose failure it was. */
+	compute?: NonNullable<WorkspaceSession["cloud"]>["compute"];
+	/** The control plane's startup error, with whose failure it was (failureOwner). */
+	startupError?: NonNullable<WorkspaceSession["cloud"]>["startupError"];
 	/**
 	 * The session was deleted (archived): its workspace is gone, so nothing
 	 * can retry it in place. The card says to restore it instead of offering Retry.
@@ -122,7 +133,7 @@ export function CloudSessionStartupError({
 	// The worker could not prepare the workspace (checkout, working directory or
 	// the project's Setup). It is already running, so a retry asks it to prepare
 	// the workspace again instead of re-running the worker bootstrap.
-	const workspaceProblem = problem.phase === "failed" && isWorkspaceStartupError(problem.code);
+	const workspaceProblem = isWorkspaceFailure(problem);
 	const failureAt = problem.phase === "failed" ? problem.at : undefined;
 	// A workspace retry only queues the request: the worker reports again once
 	// the checkout and Setup finish, which can take minutes. Until that retry
@@ -172,6 +183,9 @@ export function CloudSessionStartupError({
 	const failed = problem.phase === "failed";
 	const failureDetail = problem.phase === "failed" ? problem.detail : undefined;
 	const projectSetupFailed = problem.phase === "failed" && problem.code === "project_setup_failed";
+	// A failed checkout's message points at what git printed (the lock file,
+	// the interrupted rebase, the commits not on origin), so it shows at once.
+	const checkoutFailed = problem.phase === "failed" && problem.code === "repository_checkout_failed";
 	// A retried agent start runs no Setup, so it says what it does instead.
 	const agentStartFailed = problem.phase === "failed" && problem.code === "agent_start_failed";
 	const title = rerunning
@@ -183,9 +197,10 @@ export function CloudSessionStartupError({
 	const latestSetup = projectSetupFailed || rerunning ? latestRun : undefined;
 	const setupRun = latestSetup && (latestSetup.status === "failed" || (rerunning && latestSetup.status === "running")) ? latestSetup : undefined;
 	// A failed Setup step's output is what the user needs to fix the script, so
-	// it starts expanded, unless the step log below already shows it.
+	// it starts expanded, unless the step log below already shows it; so does
+	// git's output for a failed checkout.
 	const [detailToggled, setShowDetail] = useState<boolean>();
-	const showDetail = detailToggled ?? (projectSetupFailed && !setupRun);
+	const showDetail = detailToggled ?? ((projectSetupFailed && !setupRun) || checkoutFailed);
 	const [copied, setCopied] = useState(false);
 	// "Copied" confirms one click; it never carries over to another session or failure.
 	const copiedFor = `${sessionId}\n${problem.phase === "failed" ? problem.message : ""}`;
@@ -203,6 +218,9 @@ export function CloudSessionStartupError({
 	// The previous failure's output is stale while the workspace is prepared again.
 	const detail = rerunning ? undefined : failureDetail;
 	const retryError = retry.isError ? startupRetryErrorText(t, retry.error) : undefined;
+	// On the org's own compute the card says whose failure it was: the
+	// customer's account (with a way to the connection) or AO.
+	const ownedFailure = failed && !rerunning && compute?.kind === "byo" && Boolean(startupError?.failureOwner);
 	return (
 		<div
 			className={cn("absolute inset-0 z-chrome grid place-items-center bg-background p-4", setupRun && "overflow-y-auto")}
@@ -216,9 +234,13 @@ export function CloudSessionStartupError({
 					<h2 className="text-heading-sm font-semibold text-foreground">
 						{title}
 					</h2>
-					<p className="text-sm leading-relaxed text-muted-foreground">
-						{rerunning ? t(agentStartFailed ? "cloud.startupError.agentRestarting" : "cloud.startupError.workspaceRerunning") : problem.message ?? t("cloud.startupError.unavailableDescription")}
-					</p>
+					{ownedFailure ? (
+						<SessionComputeFailure orgId={orgId} compute={compute} startupError={startupError} fallback={problem.message ?? t("cloud.startupError.unavailableDescription")} />
+					) : (
+						<p className="text-sm leading-relaxed text-muted-foreground">
+							{rerunning ? t(agentStartFailed ? "cloud.startupError.agentRestarting" : "cloud.startupError.workspaceRerunning") : problem.message ?? t("cloud.startupError.unavailableDescription")}
+						</p>
+					)}
 					{failed && ended ? (
 						<p className="text-xs text-muted-foreground">{t("cloud.startupError.restoreToRetry")}</p>
 					) : failed ? (
@@ -235,6 +257,7 @@ export function CloudSessionStartupError({
 							{retry.isPending || rerunning ? t("cloud.startupError.retrying") : t("cloud.startupError.retry")}
 						</Button>
 					) : null}
+					{ownedFailure ? <SessionComputeFailureAction orgId={orgId} compute={compute} startupError={startupError} /> : null}
 					{retryError ? <p className="text-xs text-error">{retryError}</p> : null}
 					{detail || coderWorkspaceUrl ? (
 						<div className="flex w-full flex-col items-center gap-2">

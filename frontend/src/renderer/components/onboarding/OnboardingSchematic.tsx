@@ -601,7 +601,7 @@ function Sidebar({ page, project, sessions }: { page: ScenePage; project: string
 			<NavRow icon={<CalendarClock className="size-3.5" {...ICON} />}>{t("automations.title")}</NavRow>
 			<NavRow icon={<File className="size-3.5" {...ICON} />}>{t("artifacts.title")}</NavRow>
 			<SectionRow>{t("shell.projects")}</SectionRow>
-			<div className={cn("flex h-8 items-center gap-2.5 px-2 text-[11.5px] transition-colors duration-300", page === "new" ? MUTED : TEXT)}>
+			<div className={cn("flex h-8 items-center gap-2.5 px-2 text-[11.5px] transition-colors duration-slow", page === "new" ? MUTED : TEXT)}>
 				<Folder className="size-3.5" {...ICON} />
 				<span className="min-w-0 flex-1 truncate">{project}</span>
 				<OrchestratorIcon className={cn("size-3.5", page === "chat" ? TEXT : PASSIVE)} {...ICON} />
@@ -1067,7 +1067,7 @@ function GitHubSkeleton({ shown, visit }: { shown: boolean; visit: GitHubVisit |
 			<GitHubOutline
 				lift={top}
 				filled
-				className={cn("transition-colors duration-300", busy ? "text-(--schematic-text)" : "text-(--schematic-text-muted)")}
+				className={cn("transition-colors duration-slow", busy ? "text-(--schematic-text)" : "text-(--schematic-text-muted)")}
 			/>
 			{/* Its checks, beside it at its own height. */}
 			<div className="absolute flex flex-col gap-2" style={{ left: GITHUB_X + GITHUB_SIZE + 36 + top, top: GITHUB_Y + 42 - top }}>
@@ -1084,7 +1084,7 @@ function GitHubSkeleton({ shown, visit }: { shown: boolean; visit: GitHubVisit |
 
 function CheckRow({ label, state }: { label: string; state: CheckState }) {
 	return (
-		<div className={cn("flex h-5 items-center gap-2 whitespace-nowrap text-[10.5px] transition-colors duration-300", state === "idle" ? PASSIVE : TEXT)}>
+		<div className={cn("flex h-5 items-center gap-2 whitespace-nowrap text-[10.5px] transition-colors duration-slow", state === "idle" ? PASSIVE : TEXT)}>
 			{state === "running" ? (
 				<StatusGlyph status="working" />
 			) : state === "passed" ? (
@@ -1439,7 +1439,7 @@ export function SchematicPhoneScreen({ project, workers }: { project: string; wo
 						<div className={cn("flex h-11 items-center gap-2 rounded-full border pl-4 pr-1.5", LINE)}>
 							<span
 								className={cn(
-									"min-w-0 flex-1 truncate text-[15px] transition-opacity duration-300",
+									"min-w-0 flex-1 truncate text-[15px] transition-opacity duration-slow",
 									TEXT,
 									phase === "replying" ? "opacity-100" : "opacity-0",
 								)}
@@ -1448,7 +1448,7 @@ export function SchematicPhoneScreen({ project, workers }: { project: string; wo
 							</span>
 							<span
 								className={cn(
-									"grid size-8 place-items-center rounded-full border transition-colors duration-300",
+									"grid size-8 place-items-center rounded-full border transition-colors duration-slow",
 									phase === "replying" ? cn(OUTLINE, TEXT) : cn(LINE, PASSIVE),
 								)}
 							>

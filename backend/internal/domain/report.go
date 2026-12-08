@@ -1,11 +1,12 @@
 package domain
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 const reportDeliveryPrefix = `<ao-report-delivery id="`

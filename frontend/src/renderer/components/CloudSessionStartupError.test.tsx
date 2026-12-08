@@ -330,11 +330,37 @@ describe("CloudSessionStartupError", () => {
 		expect(await screen.findByText("This session can't be retried right now.")).toBeInTheDocument();
 	});
 
+	// A retry after workspace_create_failed goes to the startup retry (which
+	// creates the compute again) and a request that got no answer says so in
+	// place, instead of the click looking like it did nothing.
+	it("retries a workspace that could not be created, and says when the control plane did not answer", async () => {
+		retrySessionStartup.mockRejectedValueOnce(new CloudCpError("The control plane did not answer in time.", { status: 0, code: "START_REQUEST_TIMEOUT" }));
+		mount({ phase: "failed", code: "workspace_create_failed", message: "AO couldn't create this session's workspace (the sandbox provider timed out). Try again shortly.", at: "2026-11-29T00:00:00Z" });
+
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		expect(await screen.findByText("Orchestrator Cloud didn't answer in time. Try again.")).toBeInTheDocument();
+		expect(retrySessionStartup).toHaveBeenCalledWith("org-1", "sess-1");
+
+		retrySessionStartup.mockResolvedValue({ session: { id: "sess-1" } });
+		await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await waitFor(() => expect(retrySessionStartup).toHaveBeenCalledTimes(2));
+	});
+
 	it("offers no retry for a runtime that ended without a startup reason", () => {
 		mount({ phase: "unavailable" });
 		expect(screen.getByRole("heading", { name: "This session isn't running" })).toBeInTheDocument();
 		expect(screen.getByText("Its cloud workspace is no longer running.")).toBeInTheDocument();
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();
+	});
+
+	it("shows a failed checkout's git output at once, since its message points at it", async () => {
+		const detail = "fatal: Unable to create '/workspace/repository/.git/index.lock': File exists.\n\nRepository state:\n/workspace/repository: on main at abc1234";
+		mount({ phase: "failed", code: "repository_checkout_failed", at: "2026-11-28T10:00:00Z",
+			message: "A git lock file was left behind by an interrupted git command, and AO couldn't remove it. Reopen this session to retry; if it fails again, the file is named below.", detail });
+		const output = screen.getByTestId("cloud-session-startup-detail");
+		expect(output.textContent).toBe(detail);
+		await userEvent.click(screen.getByRole("button", { name: "Hide details" }));
+		expect(screen.queryByTestId("cloud-session-startup-detail")).toBeNull();
 	});
 
 	it("reveals and copies bring-your-own diagnostics", async () => {

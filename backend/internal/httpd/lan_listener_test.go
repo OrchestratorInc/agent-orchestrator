@@ -31,7 +31,7 @@ func TestLANControlBlockMarksRequestContext(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/cues/cue-a/invoke", nil))
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/sessions", nil))
 	if recorder.Code != http.StatusNoContent || !seenLAN {
 		t.Fatalf("status=%d seenLAN=%v", recorder.Code, seenLAN)
 	}
@@ -136,6 +136,46 @@ func TestLANManagerAuthGatesSharedHandler(t *testing.T) {
 	resp2, _ := http.DefaultClient.Do(req)
 	if resp2.StatusCode != http.StatusOK {
 		t.Fatalf("auth: got %d want 200", resp2.StatusCode)
+	}
+}
+
+func TestLANManagerLetsOnlyHookCallsSkipAuth(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "ok")
+	})
+	st := &authState{}
+	st.setHash(mobilebridge.HashPassword("secret12"))
+	m := NewLANManager(inner, st, 0, slog.Default(), nil)
+	port, err := m.Start(0)
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer m.Stop(context.Background())
+	for path, want := range map[string]int{
+		"/hooks/Abc_12-x":                 http.StatusOK,
+		"/hooks/":                         http.StatusUnauthorized,
+		"/hooks/abc/extra":                http.StatusUnauthorized,
+		"/hooks/..%2Fapi%2Fv1%2Fsessions": http.StatusUnauthorized,
+		"/hooks/abc%2F..%2F..%2Fapi%2Fv1": http.StatusUnauthorized,
+		"/api/v1/hooks/abc":               http.StatusUnauthorized,
+		"/%68ooks/abc":                    http.StatusUnauthorized,
+	} {
+		resp, err := http.Post(fmt.Sprintf("http://127.0.0.1:%d%s", port, path), "application/json", strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s: got %d want %d", path, resp.StatusCode, want)
+		}
+	}
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/hooks/Abc_12-x", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("GET hook path: got %d want 401", resp.StatusCode)
 	}
 }
 
@@ -306,6 +346,9 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/system/install/cua-driver",
 		"/api/v1/computer-use/status",
 		"/api/v1/computer-use/call",
+		"/api/v1/computer-use/remote",
+		"/api/v1/computer-use/remote/target",
+		"/api/v1/computer-use/remote/allow",
 		"/api/v1/settings/computer-use",
 		"/api/v1/sessions/ao-1/preview/server",
 		"/api/v1/agents/codex/accounts",
@@ -638,6 +681,31 @@ func TestLANBlocksTheComputerUseSwitchOnly(t *testing.T) {
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPatch, path, strings.NewReader(`{"enabled":true}`)))
 		if got := recorder.Code == http.StatusNotFound && !reached; got != blocked {
 			t.Fatalf("PATCH %s: status %d, reached %v; want blocked=%v", path, recorder.Code, reached, blocked)
+		}
+	}
+}
+
+// The user's other computers reach Cua Driver only through
+// /api/v1/remote-computer-use, which the service refuses until the user lets
+// them. Choosing where this computer's computer use runs, and letting others
+// use it, stay loopback-only: a paired device must not turn either on.
+func TestLANServesOnlyTheRemoteComputerUseRoutes(t *testing.T) {
+	reached := false
+	handler := lanControlBlock(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	for path, blocked := range map[string]bool{
+		"/api/v1/remote-computer-use/status":      false,
+		"/api/v1/remote-computer-use/agent-tools": false,
+		"/api/v1/remote-computer-use/call":        false,
+		"/api/v1/computer-use/remote":             true,
+		"/api/v1/computer-use/remote/allow":       true,
+		"/api/v1/computer-use/remote/target":      true,
+		"/api/v1/computer-use/call":               true,
+	} {
+		reached = false
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`)))
+		if got := recorder.Code == http.StatusNotFound && !reached; got != blocked {
+			t.Fatalf("POST %s: status %d, reached %v; want blocked=%v", path, recorder.Code, reached, blocked)
 		}
 	}
 }

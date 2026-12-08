@@ -10,7 +10,7 @@ import {
 	largestSession,
 	type ChipTone,
 } from "@aoagents/product-ui";
-import { AlertTriangle, Archive, RotateCw } from "@/components/app-icons";
+import { AlertTriangle, Archive, LogOut, RotateCw } from "@/components/app-icons";
 import {
 	CLOUD_PROJECT_KIND,
 	isScratchpadWorkspace,
@@ -22,6 +22,7 @@ import {
 	workerSessions,
 } from "../types/workspace";
 import { isArchivedSession } from "../lib/standalone-archive";
+import { withoutBotSessions } from "../lib/bots";
 import { boardSearchTokens, filterBoardSessions } from "../lib/board-search";
 import {
 	boardKanbanColumnOrder,
@@ -46,6 +47,7 @@ import { restartProjectOrchestrator } from "../lib/restart-orchestrator";
 import { usesPreviewWorkspaceData } from "../lib/preview-mode";
 import { demoBoardSessions } from "../lib/demo-board-sessions";
 import { useUiStore } from "../stores/ui-store";
+import { useLeaveShareSupported } from "../lib/leave-share";
 import { DaemonStartupLoader } from "./DaemonStartupLoader";
 import { useBoardPresentation } from "../hooks/useBoardPresentation";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
@@ -111,7 +113,7 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		projectSandboxProvider(cloudProject.config, offering) === FREESTYLE_PROVIDER;
 	// Board chrome stays route-oriented; project context remains in the sidebar.
 	const boardLabel = t("shell.board");
-	const liveSessions = workspaces.flatMap((workspace) => workerSessions(workspace.sessions)).filter((session) => !session.needsResume || isArchivedSession(session));
+	const liveSessions = workspaces.flatMap((workspace) => withoutBotSessions(workerSessions(workspace.sessions))).filter((session) => !session.needsResume || isArchivedSession(session));
 	const demoWorkspaceId = projectId ?? workspaces[0]?.id;
 	const sessions = !hostId && usesPreviewWorkspaceData && demoWorkspaceId && liveSessions.length === 0
 		? demoBoardSessions(demoWorkspaceId)
@@ -165,6 +167,23 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 	// the owner's orchestrator: they can't start tasks or an orchestrator
 	// here, so the board offers neither and doesn't ask them to.
 	const guest = Boolean(workspace?.shared);
+	// A guest can leave a project shared with them as a whole, from its header
+	// as from its sidebar row.
+	const leaveSupported = useLeaveShareSupported();
+	const leaveOrgId = !hostId && workspace?.shared?.wholeProject && leaveSupported ? workspace.cloudOrgId : undefined;
+	const leaveButton = leaveOrgId && workspace ? (
+		<Button
+			type="button"
+			size="sm"
+			variant="quiet"
+			onClick={() => useUiStore.getState().openLeaveShare({
+				kind: "project", orgId: leaveOrgId, projectId: workspace.id, name: workspace.name,
+			})}
+		>
+			<LogOut className="size-icon-md" aria-hidden="true" />
+			<span data-compact-label="">{t("share.leaveProject")}</span>
+		</Button>
+	) : null;
 	// The archive itself is the shell's modal; the board only shows its count.
 	const archivedCount = sessions.filter(isArchivedSession).length;
 	const activeSessions = sessions.filter((candidate) => !isArchivedSession(candidate));
@@ -314,13 +333,13 @@ export function SessionsBoard({ projectId, hostId }: SessionsBoardProps) {
 		});
 	};
 
-	const search = <ToolbarSearch persistent inputRef={searchInputRef} label={t("board.search")} query={searchQuery} onQueryChange={setSearchQuery} />;
+	const search = <ToolbarSearch persistent inputRef={searchInputRef} label={t("board.search")} query={searchQuery} onQueryChange={setSearchQuery} shortcut="find-in-chat" />;
 	const actions = projectId && (!hostId || connected) ? (
 		<>
 			<ProjectTerminationFeedback projectId={projectId} hostId={hostId} />
 			{memoryLight}
 			{search}
-			{guest ? null : <ProjectBoardActions actions={projectActions} placement="header" quiet={showProjectEmpty} cloud={workspace?.kind === CLOUD_PROJECT_KIND} />}
+			{guest ? leaveButton : <ProjectBoardActions actions={projectActions} placement="header" quiet={showProjectEmpty} cloud={workspace?.kind === CLOUD_PROJECT_KIND} />}
 		</>
 	) : hostOffline ? (
 		<>

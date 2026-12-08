@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -15,6 +16,24 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
+
+// routineRequestMaxDuration bounds what counts as a routine read: a slow one is
+// worth a line at info even when it succeeded.
+const routineRequestMaxDuration = 500 * time.Millisecond
+
+// LevelTrace is below debug: the daemon logs it only with AO_LOG_LEVEL=trace.
+const LevelTrace = slog.LevelDebug - 4
+
+// routineRequest reports a fast, successful read: logged at trace. Writes,
+// errors and slow requests stay at info.
+func routineRequest(method string, status int, took time.Duration) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+	default:
+		return false
+	}
+	return status < http.StatusBadRequest && took < routineRequestMaxDuration
+}
 
 // requestLogger emits one structured access-log line per request via the
 // daemon's slog logger. Chi's built-in middleware.Logger writes to stdout
@@ -36,6 +55,13 @@ func requestLogger(log *slog.Logger, sink ports.EventSink) func(http.Handler) ht
 
 type captureHTTPErrorFunc func(context.Context, error, map[string]string, string, telemetrymeta.SafeRoute, telemetrymeta.FailureSite)
 
+func logPath(r *http.Request) string {
+	if strings.HasPrefix(r.URL.Path, "/hooks/") {
+		return "/hooks/{hookKey}"
+	}
+	return r.URL.Path
+}
+
 func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTTPError captureHTTPErrorFunc) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,7 +72,7 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 				attrs := []any{
 					"id", middleware.GetReqID(r.Context()),
 					"method", r.Method,
-					"path", r.URL.Path,
+					"path", logPath(r),
 					"status", ww.Status(),
 					"bytes", ww.BytesWritten(),
 					"duration", time.Since(start),
@@ -56,7 +82,15 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 				if captured.Err != nil && ww.Status() >= http.StatusInternalServerError {
 					attrs = append(attrs, "error", captured.Err)
 				}
-				log.Info("http request", attrs...)
+				if routineRequest(r.Method, ww.Status(), time.Since(start)) {
+					// Polls from the desktop app (status, workspace, settings) arrive
+					// every few seconds; a line for each was most of what the daemon
+					// logged at rest, and the app copies every line. Trace keeps them
+					// on demand (AO_LOG_LEVEL=trace).
+					log.Log(r.Context(), LevelTrace, "http request", attrs...)
+				} else {
+					log.Info("http request", attrs...)
+				}
 				if status := ww.Status(); status >= http.StatusBadRequest && status < http.StatusInternalServerError {
 					captureFaultCode(r, status, captured, captureHTTPError)
 				}
@@ -90,7 +124,7 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 					if groupCode == "" {
 						groupCode = strconv.Itoa(ww.Status())
 					}
-					sentryFingerprint := telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, groupCode)
+					sentryFingerprint := telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, groupCode, captured.FailureSite.String())
 					posthogFingerprint := telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, strconv.Itoa(ww.Status()), errorKind, errorCode)
 					if sink != nil {
 						payload := map[string]any{
@@ -151,7 +185,10 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 							captureSentry, category = true, "http_timeout"
 						}
 					}
-					if capErr != nil && errorCode == "LINK_PREVIEW_FETCH_FAILED" && ww.Status() == http.StatusBadGateway {
+					// A page or pull request its host would not return is the
+					// preview's expected outcome, not a daemon fault. Only the
+					// controllers' marked 502s qualify.
+					if capErr != nil && (errorCode == "LINK_PREVIEW_FETCH_FAILED" || errorCode == "PR_PREVIEW_FETCH_FAILED") && ww.Status() == http.StatusBadGateway {
 						captureSentry = false
 					}
 					// An unfinished Codex sign-in is user setup state, even when
@@ -162,7 +199,7 @@ func requestLoggerWithCapture(log *slog.Logger, sink ports.EventSink, captureHTT
 					if captureSentry {
 						err := capErr
 						if err == nil {
-							err = fmt.Errorf("HTTP %d %s %s", ww.Status(), r.Method, path)
+							err = statusError(fmt.Sprintf("HTTP %d %s %s", ww.Status(), r.Method, path))
 						}
 						captureHTTPError(r.Context(), err, map[string]string{
 							"component":  "httpd",
@@ -204,7 +241,7 @@ func captureFaultCode(r *http.Request, status int, captured envelope.CapturedErr
 	path := route.String()
 	err := captured.Err
 	if err == nil {
-		err = fmt.Errorf("HTTP %d %s %s", status, r.Method, path)
+		err = statusError(fmt.Sprintf("HTTP %d %s %s", status, r.Method, path))
 	}
 	errorType := telemetrymeta.ErrorType(captured.Err)
 	captureHTTPError(r.Context(), err, map[string]string{
@@ -218,5 +255,12 @@ func captureFaultCode(r *http.Request, status int, captured envelope.CapturedErr
 		"error_type": errorType,
 		"error_code": errorCode,
 		"area":       sentryobs.Area(captured.Err, errorCode),
-	}, telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, errorCode), route, captured.FailureSite)
+	}, telemetrymeta.Fingerprint("httpd", "http_request", r.Method, path, errorCode, captured.FailureSite.String()), route, captured.FailureSite)
 }
+
+// statusError stands in for a response that recorded no error. It stays
+// stackless on purpose: it is built in this deferred logger, so a stack would
+// name the logger instead of the handler failure site Sentry falls back to.
+type statusError string
+
+func (e statusError) Error() string { return string(e) }

@@ -29,15 +29,10 @@ import {
 	type SubagentState,
 } from "./subagent-team";
 import type { ConversationActivity } from "../../types/conversation";
+import { EASE_OUT, MOTION_S } from "@/lib/motion";
 
-const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 /** At most this many avatars stack in the header; the count says the rest. */
 const STACKED_AVATARS = 3;
-/**
- * How far the rows sit in under the header: one stacked mark's step (18px marks, 6px
- * overlap). The same for one child or fifteen, so the list keeps one left edge.
- */
-const ROW_INSET = 12;
 /**
  * Claude's default agent type. It says nothing a reader can act on, so a row names
  * only a specialized type, such as `Explore`, `Plan` or a project's own agent.
@@ -101,17 +96,19 @@ export function SubagentTeam({
 			data-testid="subagent-team"
 			initial={reducedMotion ? false : { opacity: 0, y: 4 }}
 			animate={{ opacity: 1, y: 0 }}
-			transition={{ duration: reducedMotion ? 0 : 0.2, ease: EASE_OUT }}
+			transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 			className="flex min-w-0 flex-col"
 		>
 			<button
 				type="button"
 				onClick={() => setOpen(teamKey, !open)}
 				aria-expanded={open}
+				// The thread under an opened team starts at its first mark (18px wide).
+				data-thread-parent={open ? "" : undefined}
 				// One line: the count, the states beside it, then the chevron right after them,
 				// the way "Worked for" carries its own.
 				// The chat draws no focus rings (styles.css), so keyboard focus is the rows' fill.
-				className="activity-summary-button group/run flex w-full min-w-0 select-none items-center gap-2 py-0.5 text-left outline-none focus-visible:rounded-md focus-visible:bg-interactive-hover"
+				className="activity-summary-button group/run flex w-full min-w-0 select-none items-center gap-2 py-0.5 text-left outline-none focus-visible:rounded-md focus-visible:bg-interactive-hover [--thread-drop:12px] [--thread-x:9px]"
 			>
 				{/* Overlapping marks, each cut back short of the one over it, so two agents read
 				    as two marks rather than one shape. A mask, not a halo: the chat's canvas is
@@ -149,12 +146,13 @@ export function SubagentTeam({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.2, ease: EASE_OUT }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						{/* Plain rows on the chat's canvas, working or finished: only the spinner and the
 						    live line tell a working child apart, so nothing changes shape as it ends. */}
-						<ul className="mt-1 flex min-w-0 flex-col" style={{ paddingLeft: ROW_INSET }}>
+						{/* Threaded from the team's mark into each agent's, like a run's steps. */}
+						<ul className="subagent-thread mt-1 flex min-w-0 flex-col [--thread-lead:0.25rem]">
 							<AnimatePresence initial={false}>
 								{agents.map((agent) => {
 									const agentKey = `${teamKey}:agent:${agent.launch.id}`;
@@ -164,7 +162,7 @@ export function SubagentTeam({
 											initial={reducedMotion ? false : { opacity: 0, y: 4 }}
 											animate={{ opacity: 1, y: 0 }}
 											exit={{ opacity: 0 }}
-											transition={{ duration: reducedMotion ? 0 : 0.2, ease: EASE_OUT }}
+											transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 											className="min-w-0"
 										>
 											{openSubagent ? (
@@ -259,6 +257,7 @@ export function SubagentRowButton({
 			type="button"
 			onClick={onClick}
 			aria-expanded={expanded}
+			data-thread-anchor=""
 			// A list row, not a raised button: `activity-summary-button` keeps the chat's
 			// press-scale off it, the same as the other timeline disclosures.
 			// The mark, the time and the chevron are centred on the row's two lines. Like the
@@ -322,7 +321,7 @@ function InlineSubagentRow({
 						initial={{ height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
 						exit={{ height: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.18, ease: EASE_OUT }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.moderate, ease: EASE_OUT }}
 						className="overflow-hidden"
 					>
 						{/* Indented to the row's text: its padding, the mark, and the gap after it. */}
@@ -366,10 +365,10 @@ export function SubagentAvatar({ harness, state, centered = false }: { harness?:
 				{state === "working" || state === "failed" ? (
 					<motion.span
 						key={state}
-						initial={reducedMotion ? false : { scale: 0, opacity: 0 }}
+						initial={reducedMotion ? false : { scale: 0.95, opacity: 0 }}
 						animate={{ scale: 1, opacity: 1 }}
-						exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { scale: 0, opacity: 0 }}
-						transition={{ duration: reducedMotion ? 0 : 0.15, ease: EASE_OUT }}
+						exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { scale: 0.95, opacity: 0 }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 						className={cn(
 							"absolute -bottom-0.5 -right-0.5 size-1.5 rounded-full ring-1 ring-background",
 							state === "working" ? "bg-status-working" : "bg-destructive",
@@ -425,7 +424,7 @@ export function StateGlyph({ state }: { state: SubagentState }) {
 						initial={reducedMotion ? false : { opacity: 0, scale: 0.8 }}
 						animate={{ opacity: 1, scale: 1 }}
 						exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, scale: 0.8 }}
-						transition={{ duration: reducedMotion ? 0 : 0.16, ease: EASE_OUT }}
+						transition={{ duration: reducedMotion ? 0 : MOTION_S.normal, ease: EASE_OUT }}
 						className="flex items-center"
 					>
 						{glyph}

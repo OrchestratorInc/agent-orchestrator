@@ -3,7 +3,7 @@ import { isSplitPaneShortcut, type AppShortcutId } from "../../shared/shortcuts"
 import { shortcutLabelKeys } from "../i18n/key-maps";
 import type { MessageKey } from "../i18n";
 import type { GlobalSettingsSection } from "../stores/ui-store";
-import type { CommandItem } from "./command-palette";
+import { filterCommands, type CommandItem } from "./command-palette";
 import { APP_LOCALES, type AppLocale } from "../i18n/locales";
 import { useLocaleStore } from "../stores/locale-store";
 import { useSoundNotificationsStore } from "../stores/sound-notifications-store";
@@ -78,7 +78,7 @@ type SettingsEntry = {
 	label: MessageKey;
 	keywords: string[];
 	/** Shown only where the settings page shows the row. */
-	when?: "developerMode" | "mac";
+	when?: "developerMode" | "mac" | "notWindows";
 };
 
 /**
@@ -105,9 +105,11 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "theme", section: "general", label: "settings.theme", keywords: ["dark mode", "light mode", "system"] },
 	{ id: "color-theme", section: "general", label: "settings.colorTheme", keywords: ["colors", "accent", "palette", "scheme"] },
 	{ id: "transparency", section: "general", label: "settings.windowTranslucency", keywords: ["translucency", "vibrancy", "blur"], when: "mac" },
+	{ id: "interface-v2", section: "general", label: "settings.newDesktopUi", keywords: ["interface", "v2", "desktop ui", "layout"] },
 	{ id: "project-avatars", section: "general", label: "settings.projectAvatars", keywords: ["repo icons", "project icons", "github avatars"] },
 	{ id: "language", section: "general", label: "settings.language", keywords: ["locale", "translation", "chinese", "japanese", "spanish"] },
 	{ id: "render-math", section: "general", label: "settings.renderMath", keywords: ["latex", "katex", "equations", "formulas", "tex"] },
+	{ id: "open-orchestrator-on-project-click", section: "general", label: "settings.openOrchestratorOnProjectClick", keywords: ["project click", "orchestrator", "board", "kanban", "sidebar", "default"] },
 	{ id: "navigation-gestures", section: "general", label: "settings.navigationGestures", keywords: ["swipe", "trackpad", "back gesture"] },
 	{ id: "session-interface", section: "general", label: "settings.sessionInterface.label", keywords: ["chat or terminal", "default view"] },
 	{ id: "default-editor", section: "general", label: "settings.defaultEditor.label", keywords: ["preferred editor", "ide", "vscode"] },
@@ -122,10 +124,11 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "analytics", section: "general", label: "settings.analytics.label", keywords: ["telemetry", "tracking", "opt out", "posthog"] },
 	{ id: "error-events", section: "general", label: "settings.telemetryEvents.label", keywords: ["crash reports", "sentry", "telemetry"] },
 	{ id: "developer-mode", section: "general", label: "settings.developerMode", keywords: ["advanced", "debug", "experimental"] },
-	{ id: "cli-link", section: "general", label: "settings.cliLink.label", keywords: ["cli", "terminal command", "install"], when: "developerMode" },
+	{ id: "cli-link", section: "general", label: "settings.cliLink.label", keywords: ["cli", "terminal command", "install"], when: "notWindows" },
 	{ id: "split-panes", section: "general", label: "settings.splitPanes", keywords: ["split", "side by side", "panes", "drag tabs"], when: "developerMode" },
 	{ id: "harness", section: "harness", label: "settings.harness", keywords: [] },
 	{ id: "harness-logins", section: "harness", label: "settings.harness.viewLabel", keywords: ["login", "agent login", "api key", "provider key", "environment variable", "anthropic", "openai", "openrouter"] },
+	{ id: "connectors", section: "connectors", label: "settings.connectors", keywords: ["mcp", "mcp servers", "tools", "integrations"], when: "developerMode" },
 	{ id: "remote-hosts", section: "remoteHosts", label: "settings.remoteHosts", keywords: [] },
 	{ id: "remote-enable", section: "remoteHosts", label: "remote.enable", keywords: ["remote access"] },
 	{ id: "saved-hosts", section: "remoteHosts", label: "remote.savedHosts", keywords: ["servers", "ssh"] },
@@ -144,7 +147,7 @@ const SETTINGS_ENTRIES: SettingsEntry[] = [
 	{ id: "updates", section: "updates", label: "settings.updates", keywords: [] },
 	{ id: "auto-updates", section: "updates", label: "settings.updates.automatic", keywords: ["auto update"] },
 	{ id: "updates-channel", section: "updates", label: "settings.updates.channel", keywords: ["nightly", "beta", "stable", "release channel"] },
-	{ id: "feature-build", section: "updates", label: "settings.updates.featureBuild", keywords: ["preview build", "branch build"] },
+	{ id: "feature-build", section: "updates", label: "settings.updates.featureBuild", keywords: ["preview build", "branch build"], when: "developerMode" },
 	{ id: "version", section: "updates", label: "settings.updates.versionSection", keywords: ["about", "build number"] },
 	{ id: "shortcuts", section: "shortcuts", label: "settings.keyboardShortcuts", keywords: [] },
 	{ id: "help", section: "help", label: "settings.help", keywords: [] },
@@ -164,8 +167,10 @@ export type PalettePreferences = {
 /** Switch rows: Enter flips them and the palette stays open to show the new state. */
 const TOGGLES = {
 	transparency: (on: boolean) => useUiStore.getState().setWindowTranslucency(on),
+	"interface-v2": (on: boolean) => useUiStore.getState().setNewDesktopUi(on),
 	"project-avatars": (on: boolean) => useUiStore.getState().setProjectAvatars(on),
 	"render-math": (on: boolean) => useUiStore.getState().setRenderMath(on),
+	"open-orchestrator-on-project-click": (on: boolean) => useUiStore.getState().setOpenOrchestratorOnProjectClick(on),
 	"navigation-gestures": (on: boolean) => useUiStore.getState().setNavigationGestures(on),
 	"copy-on-select": (on: boolean) => useUiStore.getState().setTerminalCopyOnSelect(on),
 	sound: (on: boolean) => void useSoundNotificationsStore.getState().setEnabled(on),
@@ -225,13 +230,14 @@ export function choiceValue(itemId: string): string | undefined {
 	return itemId.startsWith("choice:") ? itemId.split(":").slice(2).join(":") : undefined;
 }
 
-type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: boolean; prefs?: PalettePreferences };
+type SettingsVisibility = { developerMode: boolean; diagnostics: boolean; mac?: boolean; windows?: boolean; prefs?: PalettePreferences };
 
 /** Mirrors the settings catalog's and General page's visibility rules for the entries here. */
-function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false }: SettingsVisibility): boolean {
+function entryVisible(entry: SettingsEntry, { developerMode, diagnostics, mac = false, windows = false }: SettingsVisibility): boolean {
 	if (entry.section === "diagnostics" && !(developerMode && diagnostics)) return false;
 	if (entry.when === "developerMode") return developerMode;
 	if (entry.when === "mac") return mac;
+	if (entry.when === "notWindows") return !windows;
 	return true;
 }
 
@@ -269,6 +275,37 @@ export function buildSettingsCommands(t: TFunction, visibility: SettingsVisibili
 					: { kind: "open-settings-section", section: entry.section, ...(isPage ? {} : { focus: title }) },
 		};
 	});
+}
+
+/** A Settings search hit: its page and, for a single setting, the row label to land on. */
+export type SettingsSearchHit = { id: string; section: GlobalSettingsSection; title: string; focus?: string };
+
+/**
+ * The Settings rail's search, ranked as the palette ranks settings. Only the
+ * rail's `pages` are searched; a page with no entry here matches by its label.
+ */
+export function searchSettings(
+	t: TFunction,
+	query: string,
+	pages: ReadonlyArray<{ id: GlobalSettingsSection; label: string }>,
+	visibility: SettingsVisibility,
+): SettingsSearchHit[] {
+	const shown = new Set(pages.map((page) => page.id));
+	const indexed = new Set(SETTINGS_ENTRIES.map((entry) => entry.section));
+	const items: CommandItem[] = [
+		...buildSettingsCommands(t, visibility),
+		...pages.filter((page) => !indexed.has(page.id)).map((page): CommandItem => ({
+			id: `setting:${page.id}`,
+			group: "settings",
+			title: page.label,
+			searchOnly: true,
+			action: { kind: "open-settings-section", section: page.id },
+		})),
+	];
+	return filterCommands(items, query).flatMap((item) =>
+		item.action?.kind === "open-settings-section" && shown.has(item.action.section)
+			? [{ id: item.id, section: item.action.section, title: item.title, focus: item.action.focus }]
+			: []);
 }
 
 /** The registry entry naming a whole settings page. */

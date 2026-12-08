@@ -2,10 +2,10 @@ package automation
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -30,6 +30,8 @@ type SessionSpawner interface {
 	// hold the session's operation guard, so Tick and Reconcile never wait on them.
 	// The scheduler has no blocking Kill, so no close path can wait on cleanup.
 	RequestKill(context.Context, domain.SessionID) (sessionmanager.KillResult, error)
+	ResumeAgent(context.Context, domain.SessionID) error
+	SendWithClientMessageID(context.Context, domain.SessionID, string, string) error
 }
 
 // schedulerStore is deliberately separate from CRUD Store so focused CRUD
@@ -37,7 +39,8 @@ type SessionSpawner interface {
 type schedulerStore interface {
 	ListDueAutomations(context.Context, time.Time, int64) ([]domain.Automation, error)
 	MaterializeAutomationRuns(context.Context, domain.AutomationID, time.Time, []domain.AutomationRun, time.Time, time.Time, time.Time) (bool, error)
-	AutomationSessionReadyToComplete(context.Context, domain.SessionID, time.Time) (bool, error)
+	AutomationSessionReadyToComplete(context.Context, domain.SessionID, domain.AutomationRunID, bool, time.Time) (bool, error)
+	LatestAutomationRunSessionID(context.Context, domain.AutomationID) (domain.SessionID, bool, error)
 	ClaimNextAutomationRun(context.Context, time.Time, time.Time) (domain.AutomationRun, bool, error)
 	ListActiveAutomationRuns(context.Context) ([]domain.AutomationRun, error)
 	GetSessionByAutomationRunID(context.Context, domain.AutomationRunID) (domain.SessionRecord, bool, error)
@@ -52,7 +55,7 @@ type schedulerStore interface {
 func (s *Service) schedulerStore() (schedulerStore, error) {
 	store, ok := s.store.(schedulerStore)
 	if !ok {
-		return nil, fmt.Errorf("automation scheduler storage is unavailable")
+		return nil, errors.Errorf("automation scheduler storage is unavailable")
 	}
 	return store, nil
 }
@@ -76,7 +79,7 @@ func (s *Service) Tick(ctx context.Context, at time.Time) error {
 	} else {
 		for _, definition := range due {
 			if err := s.materializeDefinition(ctx, store, definition, now); err != nil {
-				problems = append(problems, fmt.Errorf("automation %s: %w", definition.ID, err))
+				problems = append(problems, errors.Errorf("automation %s: %w", definition.ID, err))
 			}
 		}
 	}
@@ -97,7 +100,9 @@ func (s *Service) Tick(ctx context.Context, at time.Time) error {
 	}
 	for _, run := range claims {
 		if err := s.dispatch(ctx, store, run, now); err != nil {
-			problems = append(problems, fmt.Errorf("automation run %s: %w", run.ID, err))
+			problems = append(problems, errors.Errorf("automation run %s: %w", run.ID, err))
+		} else {
+			s.wake()
 		}
 	}
 	if ctx.Err() != nil {
@@ -117,7 +122,7 @@ func (s *Service) materializeDefinition(ctx context.Context, store schedulerStor
 		return err
 	}
 	if last.Before(definition.NextRunAt) {
-		return fmt.Errorf("latest occurrence precedes schedule cursor")
+		return errors.Errorf("latest occurrence precedes schedule cursor")
 	}
 	occurrence, err := NextOccurrence(definition.RRuleText, definition.Timezone, last)
 	if err != nil {
@@ -141,15 +146,38 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		return errors.Join(err, markErr)
 	}
 	if s.spawner == nil {
-		err := fmt.Errorf("session spawner is unavailable")
+		err := errors.Errorf("session spawner is unavailable")
 		_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
 		return errors.Join(err, releaseErr)
+	}
+	prompt := definition.Prompt
+	if run.Prompt != "" {
+		prompt = run.Prompt
+	}
+	if id, ok := s.lastRunSession(ctx, store, definition); ok {
+		if err := s.spawner.SendWithClientMessageID(ctx, id, prompt, string(run.ID)); err != nil {
+			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
+			return errors.Join(err, markErr)
+		}
+		_, err = store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, id, now)
+		return err
+	}
+	if definition.Kind == domain.KindOrchestrator {
+		if err := s.closeLastRunOrchestrator(ctx, store, definition.ID); err != nil {
+			if run.Manual && ctx.Err() == nil {
+				_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
+				return errors.Join(err, markErr)
+			}
+			_, releaseErr := store.ReleaseAutomationRun(context.WithoutCancel(ctx), run.ID, runError(err), now)
+			return errors.Join(err, releaseErr)
+		}
 	}
 	session, _, _, spawnErr := s.spawner.Spawn(ctx, ports.SpawnConfig{
 		ProjectID: definition.ProjectID, Kind: definition.Kind, Harness: definition.Harness,
 		AgentConfig:    ports.AgentConfig{Model: definition.Model, Mode: definition.Mode, Effort: definition.Effort},
 		EffortOverride: definition.Model != "" || definition.Effort != "",
-		Prompt:         definition.Prompt, DisplayName: definition.DisplayName, DisplayNameExplicit: definition.DisplayName != "", AutomationRunID: &run.ID,
+		Prompt:         prompt, DisplayName: definition.DisplayName, DisplayNameExplicit: definition.DisplayName != "", AutomationRunID: &run.ID,
+		AutomationID: definition.ID, ManualStart: run.Manual,
 	})
 	if spawnErr != nil {
 		var apiError *apierr.Error
@@ -172,6 +200,13 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 		// A paused project fails this occurrence rather than re-queueing it: the
 		// pause holds until a person starts a session or changes its settings.
 		permanent := errors.As(spawnErr, &apiError) && (apiError.Kind == apierr.KindInvalid || apiError.Kind == apierr.KindNotFound || apiError.Code == "AUTO_SPAWN_PAUSED")
+		// A Run now ends on its first launch error, which stays on the run: its
+		// failures never count toward the automatic-start pause and it is never
+		// superseded, so a retry would repeat every pass and hold back the
+		// schedule. Only a scheduler that is stopping hands it back.
+		if run.Manual && ctx.Err() == nil {
+			permanent = true
+		}
 		if permanent {
 			_, markErr := store.FailAutomationRun(context.WithoutCancel(ctx), run.ID, runError(spawnErr), now)
 			return errors.Join(spawnErr, markErr)
@@ -181,6 +216,66 @@ func (s *Service) dispatch(ctx context.Context, store schedulerStore, run domain
 	}
 	_, err = store.MarkAutomationRunRunning(context.WithoutCancel(ctx), run.ID, session.ID, now)
 	return err
+}
+
+func (s *Service) lastRunSession(ctx context.Context, store schedulerStore, definition domain.Automation) (domain.SessionID, bool) {
+	if !definition.ContinueSession {
+		return "", false
+	}
+	id, found, err := store.LatestAutomationRunSessionID(ctx, definition.ID)
+	if err != nil || !found {
+		return "", false
+	}
+	session, found, err := store.GetSession(ctx, id)
+	if err != nil || !found {
+		return "", false
+	}
+	if keep, err := s.continuable(ctx, definition, session); err != nil || !keep {
+		return "", false
+	}
+	if session.Activity.State == domain.ActivityExited {
+		if err := s.spawner.ResumeAgent(ctx, id); err != nil {
+			s.logger.Warn("automation run starts a new session: resume failed", "automation", definition.ID, "session", id, "err", err)
+			return "", false
+		}
+	}
+	return id, true
+}
+
+func (s *Service) closeLastRunOrchestrator(ctx context.Context, store schedulerStore, id domain.AutomationID) error {
+	sessionID, found, err := store.LatestAutomationRunSessionID(ctx, id)
+	if err != nil || !found {
+		return err
+	}
+	session, found, err := store.GetSession(ctx, sessionID)
+	if err != nil || !found || session.IsTerminated || session.Kind != domain.KindOrchestrator {
+		return err
+	}
+	if session.Activity.State != domain.ActivityIdle && session.Activity.State != domain.ActivityExited {
+		return nil
+	}
+	if _, err := s.spawner.RequestKill(ctx, sessionID); err != nil {
+		return errors.Errorf("close automation orchestrator %s: %w", sessionID, err)
+	}
+	return nil
+}
+
+func (s *Service) continuable(ctx context.Context, definition domain.Automation, session domain.SessionRecord) (bool, error) {
+	if !definition.ContinueSession || session.IsTerminated || session.Kind != definition.Kind || domain.NormalizeSessionMode(session.Mode) != domain.SessionModeChat {
+		return false, nil
+	}
+	harness := definition.Harness
+	if harness == "" {
+		project, ok, err := s.store.GetProject(ctx, string(definition.ProjectID))
+		if err != nil || !ok {
+			return false, err
+		}
+		harness = project.Config.Worker.Harness
+		if definition.Kind == domain.KindOrchestrator {
+			harness = project.Config.Orchestrator.Harness
+		}
+	}
+	return harness == "" || session.Harness == harness, nil
 }
 
 // Reconcile repairs crash-interrupted claims, projects durable completion, and
@@ -266,20 +361,38 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 				problems = append(problems, err)
 			}
 		}
-		if !session.IsTerminated && session.Kind == domain.KindWorker && session.Activity.State == domain.ActivityIdle {
-			ready, readyErr := store.AutomationSessionReadyToComplete(ctx, session.ID, now)
-			if readyErr != nil {
-				problems = append(problems, readyErr)
+		if !session.IsTerminated && (session.Kind == domain.KindWorker || run.Manual) && session.Activity.State == domain.ActivityIdle {
+			definition, _, err := s.store.GetAutomation(ctx, run.AutomationID)
+			if err != nil {
+				problems = append(problems, err)
 				continue
 			}
-			if ready && s.spawner != nil {
-				// Keep the active run's non-overlap fence until its controller
-				// is closed. A failed kill must never release the next run.
-				if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
-					problems = append(problems, fmt.Errorf("close finished automation session %s: %w", session.ID, err))
+			keep, err := s.continuable(ctx, definition, session)
+			if err != nil {
+				problems = append(problems, err)
+				continue
+			}
+			if session.Kind == domain.KindWorker || keep {
+				ready, readyErr := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
+				if readyErr != nil {
+					problems = append(problems, readyErr)
 					continue
 				}
-				session.IsTerminated = true
+				if ready && keep {
+					if _, err := store.CompleteAutomationRun(ctx, run.ID, now); err != nil {
+						problems = append(problems, err)
+					}
+					continue
+				}
+				if ready && s.spawner != nil {
+					// Keep the active run's non-overlap fence until its controller
+					// is closed. A failed kill must never release the next run.
+					if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
+						problems = append(problems, errors.Errorf("close finished automation session %s: %w", session.ID, err))
+						continue
+					}
+					session.IsTerminated = true
+				}
 			}
 		}
 		if session.IsTerminated {
@@ -290,6 +403,12 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 				_, err = store.CompleteAutomationRun(ctx, run.ID, now)
 			}
 			if err != nil {
+				problems = append(problems, err)
+			}
+			continue
+		}
+		if run.Manual && session.Activity.State == domain.ActivityExited {
+			if err := s.failExitedManualRun(ctx, store, run, session, now); err != nil {
 				problems = append(problems, err)
 			}
 			continue
@@ -310,7 +429,12 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 			continue
 		}
 		if session.Kind == domain.KindOrchestrator && s.spawner != nil {
-			finished, err := store.AutomationSessionReadyToComplete(ctx, session.ID, now)
+			keep, err := s.continuable(ctx, definition, session)
+			if err != nil {
+				problems = append(problems, err)
+				continue
+			}
+			finished, err := store.AutomationSessionReadyToComplete(ctx, session.ID, run.ID, keep, now)
 			if err != nil {
 				problems = append(problems, err)
 				continue
@@ -327,9 +451,11 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 				}
 				continue
 			}
-			if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
-				problems = append(problems, fmt.Errorf("close automation orchestrator %s: %w", session.ID, err))
-				continue
+			if !keep {
+				if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
+					problems = append(problems, errors.Errorf("close automation orchestrator %s: %w", session.ID, err))
+					continue
+				}
 			}
 			if finished {
 				if _, err := store.CompleteAutomationRun(ctx, run.ID, now); err != nil {
@@ -345,12 +471,35 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 	return errors.Join(problems...)
 }
 
+func (s *Service) failExitedManualRun(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, now time.Time) error {
+	if session.Kind == domain.KindOrchestrator && s.spawner != nil {
+		definition, _, err := s.store.GetAutomation(ctx, run.AutomationID)
+		if err != nil {
+			return err
+		}
+		keep, err := s.continuable(ctx, definition, session)
+		if err != nil {
+			return err
+		}
+		if !keep {
+			if recorded, err := store.RecordAutomationRunOutcome(ctx, run.ID, exitedBeforeDoneMessage, now); err != nil || !recorded {
+				return err
+			}
+			if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
+				return errors.Errorf("close automation orchestrator %s: %w", session.ID, err)
+			}
+		}
+	}
+	_, err := store.FailAutomationRun(ctx, run.ID, exitedBeforeDoneMessage, now)
+	return err
+}
+
 func (s *Service) rollbackIncompleteLaunch(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, now time.Time) error {
 	if s.spawner == nil {
-		return fmt.Errorf("cannot roll back incomplete automation session %s: session spawner is unavailable", session.ID)
+		return errors.Errorf("cannot roll back incomplete automation session %s: session spawner is unavailable", session.ID)
 	}
 	if _, err := s.spawner.RequestKill(ctx, session.ID); err != nil {
-		return fmt.Errorf("roll back incomplete automation session %s: %w", session.ID, err)
+		return errors.Errorf("roll back incomplete automation session %s: %w", session.ID, err)
 	}
 	_, err := store.FailAutomationRun(ctx, run.ID, "Recovered incomplete session launch", now)
 	return err

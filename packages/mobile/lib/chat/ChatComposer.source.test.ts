@@ -225,7 +225,8 @@ describe("composer chips", () => {
 	// The session's PR, what it changed, its device, the context meter and the account's
 	// quota sit over the composer, open or not.
 	it("shows the session's state as chips that say where they lead", () => {
-		expect(composer).toContain("const chips = prChip || changes || device || contextMeter || quotaChip ?");
+		expect(composer).toContain("const chips = presence || prChip || changes || device || contextMeter || quotaChip ?");
+		expect(composer).toContain('accessibilityHint="Lists who has this session open" onPress={presence.onPress}');
 		expect(composer).toContain(`accessibilityHint={prChip.rows.length > 1 ? "Lists this worker's pull requests" : "Opens the pull request review"} onPress={openPullRequests}`);
 		expect(composer).toContain('accessibilityHint="Opens the changed files" onPress={changes.onOpen}');
 		expect(composer).toContain('accessibilityHint="Opens the device screen" onPress={device.onOpen}');
@@ -234,13 +235,15 @@ describe("composer chips", () => {
 
 	// The row scrolls sideways with no indicator, and the quota chip is the only
 	// quota warning: last, behind a PR and a changes chip, it starts off screen.
-	it("puts the quota chip first, ahead of the PR, changes and context chips", () => {
+	it("puts the quota chip right after the people chip, ahead of the PR, changes and context chips", () => {
 		const at = (marker: string) => {
 			const index = composer.indexOf(marker);
 			expect(index, marker).toBeGreaterThan(-1);
 			return index;
 		};
 		const quota = at("{quotaChip ? <ComposerChip");
+		// Only the people chip, a pair of circles, comes before it.
+		expect(at("{presence ? <ComposerChip")).toBeLessThan(quota);
 		expect(quota).toBeLessThan(at("{prChip ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{changes ? <ComposerChip"));
 		expect(quota).toBeLessThan(at("{contextMeter ? <View"));

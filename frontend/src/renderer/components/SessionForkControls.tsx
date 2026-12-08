@@ -75,6 +75,9 @@ function useSessionFork(session: WorkspaceSession, turnId?: string) {
 			void queryClient.invalidateQueries({ queryKey: ["session-fork-options"] });
 			void navigate(sessionNavigateTarget(session.workspaceId, data.sessionId, session.hostId));
 		},
+		onSettled: () => {
+			inFlight.current = false;
+		},
 	});
 	const refusal = options.data?.refusal?.message;
 	const unavailable = !options.data?.allowed || fork.isPending;
@@ -82,7 +85,7 @@ function useSessionFork(session: WorkspaceSession, turnId?: string) {
 	const start = () => {
 		if (unavailable || inFlight.current) return;
 		inFlight.current = true;
-		fork.mutate(undefined, { onSettled: () => { inFlight.current = false; } });
+		fork.mutate();
 	};
 	return { refusal, unavailable, tooltip, start, pending: fork.isPending, error: fork.error, anyTurn: options.data?.anyTurn === true };
 }

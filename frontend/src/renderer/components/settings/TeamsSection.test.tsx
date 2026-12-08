@@ -427,14 +427,12 @@ describe("TeamsSection", () => {
 		expect(screen.queryByText("Platform")).toBeNull();
 	});
 
-	it("pins the New team dialog's close button to its corner, and it closes the dialog", async () => {
+	it("closes the New team dialog from Cancel, its one way out (no corner close button)", async () => {
 		renderSection();
 		await userEvent.click(await screen.findByRole("button", { name: "New team" }));
 		const dialog = document.querySelector<HTMLElement>("[data-new-team-dialog]")!;
-		const close = within(dialog).getByRole("button", { name: "Close dialog" });
-		// The settings close-button utilities it used are gone from the stylesheet.
-		expect(close).toHaveClass("absolute", "top-3", "right-3");
-		await userEvent.click(close);
+		expect(dialog.querySelector("[data-dialog-x]")).toBeNull();
+		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(document.querySelector("[data-new-team-dialog]")).toBeNull());
 	});
 

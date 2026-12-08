@@ -1,6 +1,10 @@
 import { encodeButton as encodeButtonFrame, encodeTouch as encodeTouchFrame, type DeviceButton, type DevicePlatform, type TouchPhase } from "../../shared/devices/device-input";
 import { AoError } from "../../shared/telemetry/ao-error";
 import { authHeaders, httpBase, type ServerConfig } from "./config";
+import { request } from "./request";
+
+/** One frame of the device screen; a stalled one gives way to the next. */
+const DEVICE_FRAME_TIMEOUT_MS = 10_000;
 
 // Input frames for the device hub's stream sockets: the same encoder as the
 // desktop Device tab (packages/shared), handed to React Native's WebSocket as
@@ -20,10 +24,19 @@ export function encodeButton(platform: DevicePlatform, button: DeviceButton): Ar
 	return asBuffer(encodeButtonFrame(platform, button));
 }
 
+/**
+ * `&platform=…` for a session holding a device of each platform, which the
+ * daemon needs to tell them apart; nothing otherwise, so a daemon from before
+ * two devices per session gets the URLs it knows.
+ */
+function platformParam(platform?: DevicePlatform): string {
+	return platform ? `&platform=${platform}` : "";
+}
+
 /** The daemon's screenshot route for the session's device, and the headers it needs. */
-export function deviceScreenshotRequest(cfg: ServerConfig, sessionId: string) {
+export function deviceScreenshotRequest(cfg: ServerConfig, sessionId: string, platform?: DevicePlatform) {
 	return {
-		url: `${httpBase(cfg)}/api/v1/sessions/${encodeURIComponent(sessionId)}/device/screenshot`,
+		url: `${httpBase(cfg)}/api/v1/sessions/${encodeURIComponent(sessionId)}/device/screenshot${platform ? `?platform=${platform}` : ""}`,
 		headers: authHeaders(cfg),
 	};
 }
@@ -34,11 +47,12 @@ export function deviceScreenshotRequest(cfg: ServerConfig, sessionId: string) {
  * fetch is the path every other authenticated request takes, and <Image>
  * with custom headers never issued a request on Android.
  */
-export async function fetchDeviceFrame(cfg: ServerConfig, sessionId: string, signal?: AbortSignal): Promise<string> {
-	const request = deviceScreenshotRequest(cfg, sessionId);
-	const res = await fetch(request.url, { headers: request.headers, signal });
-	if (!res.ok) throw new AoError("DEVICE_FRAME_FETCH_FAILED", `device frame ${res.status}`);
-	const blob = await res.blob();
+export async function fetchDeviceFrame(cfg: ServerConfig, sessionId: string, signal?: AbortSignal, platform?: DevicePlatform): Promise<string> {
+	const frame = deviceScreenshotRequest(cfg, sessionId, platform);
+	const blob = await request(frame.url, { headers: frame.headers, signal, timeoutMs: DEVICE_FRAME_TIMEOUT_MS }, async (res) => {
+		if (!res.ok) throw new AoError("DEVICE_FRAME_FETCH_FAILED", `device frame ${res.status}`);
+		return res.blob();
+	});
 	return await new Promise<string>((resolve, reject) => {
 		const reader = new FileReader();
 		reader.onloadend = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new AoError("DEVICE_FRAME_UNREADABLE", "device frame unreadable")));
@@ -47,36 +61,40 @@ export async function fetchDeviceFrame(cfg: ServerConfig, sessionId: string, sig
 	});
 }
 
-/** The device hub's input socket for the leased device, through the daemon. */
-export function deviceInputURL(cfg: ServerConfig, sessionId: string, platform: DevicePlatform, deviceId: string): string {
+/**
+ * The device hub's input socket for the leased device, through the daemon.
+ * `named` adds the platform to the URL (see platformParam).
+ */
+export function deviceInputURL(cfg: ServerConfig, sessionId: string, platform: DevicePlatform, deviceId: string, named = false): string {
 	const hub = `${httpBase(cfg).replace(/^http/, "ws")}/api/v1/sessions/${encodeURIComponent(sessionId)}/device/hub`;
 	const device = encodeURIComponent(deviceId);
 	// Android's socket also carries video unless it is told not to; this one is
 	// for touches only. pace=1 asks the daemon to replay touches at the spacing
 	// they were made (see encodeTouch).
-	return platform === "ios" ? `${hub}/vendor/serve-sim/helper/ws?device=${device}&pace=1` : `${hub}/vendor/serve-emu/ws?device=${device}&video=0&pace=1`;
+	const p = platformParam(named ? platform : undefined);
+	return platform === "ios" ? `${hub}/vendor/serve-sim/helper/ws?device=${device}&pace=1${p}` : `${hub}/vendor/serve-emu/ws?device=${device}&video=0&pace=1${p}`;
 }
 
 /** The daemon's WebSocket for an Android emulator's H.264 video (frames behind the hub's SEMU header). */
-export function deviceVideoURL(cfg: ServerConfig, sessionId: string, deviceId: string): string {
+export function deviceVideoURL(cfg: ServerConfig, sessionId: string, deviceId: string, named = false): string {
 	const hub = `${httpBase(cfg).replace(/^http/, "ws")}/api/v1/sessions/${encodeURIComponent(sessionId)}/device/hub`;
-	return `${hub}/vendor/serve-emu/ws?device=${encodeURIComponent(deviceId)}&frame-meta=1`;
+	return `${hub}/vendor/serve-emu/ws?device=${encodeURIComponent(deviceId)}&frame-meta=1${platformParam(named ? "android" : undefined)}`;
 }
 
 /**
  * The daemon's route for an iOS Simulator's H.264 stream (length-prefixed
  * packets over HTTP): a scrolling simulator in ~5 Mbit/s where MJPEG takes ~112.
  */
-export function deviceAvccURL(cfg: ServerConfig, sessionId: string, deviceId: string): string {
-	return `${httpBase(cfg)}/api/v1/sessions/${encodeURIComponent(sessionId)}/device/hub/vendor/serve-sim/helper/${encodeURIComponent(deviceId)}/stream.avcc`;
+export function deviceAvccURL(cfg: ServerConfig, sessionId: string, deviceId: string, named = false): string {
+	return `${httpBase(cfg)}/api/v1/sessions/${encodeURIComponent(sessionId)}/device/hub/vendor/serve-sim/helper/${encodeURIComponent(deviceId)}/stream.avcc${named ? "?platform=ios" : ""}`;
 }
 
 /**
  * The daemon's route for an iOS Simulator's MJPEG stream (multipart JPEG frames
  * over HTTP). repeat=0 turns off the repeated frame the daemon adds for browsers.
  */
-export function deviceMjpegURL(cfg: ServerConfig, sessionId: string, deviceId: string): string {
-	return `${httpBase(cfg)}/api/v1/sessions/${encodeURIComponent(sessionId)}/device/hub/vendor/serve-sim/helper/${encodeURIComponent(deviceId)}/stream.mjpeg?repeat=0`;
+export function deviceMjpegURL(cfg: ServerConfig, sessionId: string, deviceId: string, named = false): string {
+	return `${httpBase(cfg)}/api/v1/sessions/${encodeURIComponent(sessionId)}/device/hub/vendor/serve-sim/helper/${encodeURIComponent(deviceId)}/stream.mjpeg?repeat=0${platformParam(named ? "ios" : undefined)}`;
 }
 
 /** Headers for the device sockets: the loopback Origin the daemon's CORS guard accepts, and the pairing credential. */

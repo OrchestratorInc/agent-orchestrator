@@ -6,7 +6,7 @@ import {
 	type KanbanColumn,
 	type ProductUITranslator,
 } from "@aoagents/product-ui";
-import { Archive, ArrowUp, Bell, CalendarClock, ChevronDown, ChevronRight, Coffee, Copy, EllipsisVertical, File, FlaskConical, Folder, FolderOpen, LayoutDashboard, LogIn, PanelLeft, PanelRight, Play, Plus, Route, ScanSearch, Search, Settings, ShieldCheck, Smartphone, Undo2, WandSparkles } from "@/components/app-icons";
+import { Archive, ArrowUp, Bell, CalendarClock, ChevronRight, Coffee, Copy, EllipsisVertical, File, FlaskConical, Folder, FolderOpen, LayoutDashboard, LogIn, PanelLeft, PanelRight, Plus, Route, ScanSearch, Search, Settings, ShieldCheck, Smartphone, Undo2, WandSparkles } from "@/components/app-icons";
 import { AnimatePresence, animate as animateElement, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,7 +24,6 @@ import { NavRowHighlight } from "../NavRowHighlight";
 import { topbarTitleClass } from "../PageTopbar";
 import { ProductExternalLink } from "../ProductExternalLink";
 import { sessionsBoardLabels } from "../SessionsBoardAdapters";
-import { TargetIcon } from "../TopbarOpenEditorButton";
 import { Button } from "../ui/button";
 
 // The right half of each onboarding step: the real desktop window, drawn at
@@ -352,11 +351,11 @@ function TitlebarCluster() {
 			</span>
 			<div className="flex items-center">
 				<div className="overflow-hidden">
-					<span className="inline-flex select-none items-center gap-1.5 translate-y-0.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground">
+					<span className="flex w-max select-none items-center gap-1.5 whitespace-nowrap text-base font-semibold leading-tight tracking-tight-lg text-foreground">
 						<span className="inline-flex min-w-0">
 							<span className="inline-flex min-w-0 items-center gap-1.5">
-								<AOMascot className="h-5.5 w-5.5 shrink-0" />
-								<span className="min-w-0 truncate">Orchestrator</span>
+								<AOMascot className="h-5.5 w-5.5 shrink-0 -translate-y-[1.5px]" />
+								<span className="min-w-0 truncate -translate-y-px">Orchestrator</span>
 							</span>
 						</span>
 					</span>
@@ -643,7 +642,7 @@ function PreviewSessionRow({ session, now, index }: { session: PreviewSidebarSes
 				<div className="relative z-[1] flex min-w-0 flex-1">
 					<button type="button" tabIndex={-1} className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg py-0 pl-1.5 text-left text-sm pr-[36px]">
 						<span className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5">
-							<span className={cn("size-2 rounded-full transition-colors duration-300", dot.className, dot.breathe && "animate-status-pulse")} />
+							<span className={cn("size-2 rounded-full transition-colors duration-slow", dot.className, dot.breathe && "animate-status-pulse")} />
 						</span>
 						<span className="flex min-w-0 flex-1 items-center gap-1.5">
 							<span className={cn("min-w-0 flex-1 truncate", session.active ? "text-foreground" : "text-muted-foreground")}>{session.title}</span>
@@ -915,7 +914,7 @@ function SessionTopbar({ title, provider, actions }: { title?: string; provider?
 										<div className="flex w-max items-stretch">
 											<div className="flex shrink-0 self-stretch">
 												<span className="group relative inline-flex h-full min-w-shell-tab-min max-w-shell-tab-max shrink-0 self-stretch items-center border-r border-border bg-overlay text-foreground">
-													<button type="button" tabIndex={-1} className="inline-flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left text-control leading-none">
+													<button type="button" tabIndex={-1} className="inline-flex h-full min-w-0 flex-1 items-center gap-2 px-2 text-left text-control leading-4">
 														<span className="pointer-events-none grid size-icon-base shrink-0 place-items-center">
 															{provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm!" /> : null}
 														</span>
@@ -937,8 +936,7 @@ function SessionTopbar({ title, provider, actions }: { title?: string; provider?
 	);
 }
 
-/** Mirrors SessionTopbarActions for an orchestrator: Task, Open Kanban, the
- * editor hand-off split button, and Run. */
+/** Mirrors SessionTopbarActions for an orchestrator: Task and Open Kanban. */
 function OrchestratorTopbarActions() {
 	const { t } = useTranslation();
 	return (
@@ -954,23 +952,6 @@ function OrchestratorTopbarActions() {
 					<LayoutDashboard className="size-icon-md" aria-hidden="true" />
 					<span data-compact-label="">{t("shell.board")}</span>
 				</Button>
-				<div className="relative isolate inline-flex items-center gap-0 rounded-md bg-transparent">
-					<span className="inline-flex">
-						<Button type="button" size="icon-sm" variant="quiet" tabIndex={-1}>
-							<TargetIcon className="size-icon-md" />
-						</Button>
-					</span>
-					<span className="inline-flex">
-						<Button type="button" size="icon-sm" variant="quiet" tabIndex={-1}>
-							<ChevronDown className="size-icon-sm" aria-hidden="true" />
-						</Button>
-					</span>
-				</div>
-				<span className="inline-flex">
-					<Button type="button" size="icon-sm" variant="quiet" data-priority="secondary" tabIndex={-1}>
-						<Play className="size-icon-md" aria-hidden="true" />
-					</Button>
-				</span>
 			</div>
 		</div>
 	);
@@ -1016,7 +997,7 @@ function ComposerToolbar({
 									<button
 										type="button"
 										tabIndex={-1}
-										className={cn(OPTION_TRIGGER_CLASS, "h-7 gap-1.5 bg-transparent rounded-lg px-2 text-[12px]! leading-none text-foreground data-[state=open]:bg-interactive-active")}
+										className={cn(OPTION_TRIGGER_CLASS, "h-7 gap-1.5 bg-transparent rounded-lg px-2 text-[12px]! leading-4 text-foreground data-[state=open]:bg-interactive-active")}
 										data-state={menuOpen ? "open" : "closed"}
 									>
 										<AgentAvatar provider={agent.id} decorative className="size-icon-base shrink-0 size-3.5" />
@@ -1028,7 +1009,7 @@ function ComposerToolbar({
 							) : null}
 						</div>
 						<div className="flex h-7 shrink-0 items-center gap-1">
-							<button type="button" tabIndex={-1} className={cn(OPTION_TRIGGER_CLASS, "h-7 gap-1 bg-transparent rounded-lg text-xs! leading-none text-muted-foreground px-2")}>
+							<button type="button" tabIndex={-1} className={cn(OPTION_TRIGGER_CLASS, "h-7 gap-1 bg-transparent rounded-lg text-xs! leading-4 text-muted-foreground px-2")}>
 								<ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
 								<span className="min-w-0 max-w-[16ch] truncate">{permission}</span>
 							</button>
@@ -1294,7 +1275,7 @@ function AgentPickerMenus({ agents, selectedId }: { agents: Array<{ id: string; 
 								transition={ROW_SPRING}
 							>
 								<div
-									className={cn(MENU_ROW_CLASS, "gap-2.5 transition-opacity duration-300", agent.dimmed && "opacity-50")}
+									className={cn(MENU_ROW_CLASS, "gap-2.5 transition-opacity duration-slow", agent.dimmed && "opacity-50")}
 									data-highlighted={agent.id === selectedId ? "" : undefined}
 								>
 									<AgentAvatar provider={agent.id} decorative className="size-icon-base shrink-0 mr-2 size-3.5" />
@@ -1381,7 +1362,7 @@ export function PreviewNewChat({
 									</div>
 								</div>
 								<div className="chat-composer-tray flex items-center">
-									<button type="button" tabIndex={-1} className="group/settings-option-trigger settings-option-trigger max-w-full min-w-0 h-7 gap-1 bg-transparent rounded-lg px-3 text-xs! leading-none text-muted-foreground w-fit shrink-0">
+									<button type="button" tabIndex={-1} className="group/settings-option-trigger settings-option-trigger max-w-full min-w-0 h-7 gap-1 bg-transparent rounded-lg px-3 text-xs! leading-4 text-muted-foreground w-fit shrink-0">
 										<span className="inline-flex min-w-0 items-center gap-1.5">
 											<Folder className="shrink-0 size-3.5 text-muted-foreground" aria-hidden="true" />
 											<span className="min-w-0 truncate">{project}</span>

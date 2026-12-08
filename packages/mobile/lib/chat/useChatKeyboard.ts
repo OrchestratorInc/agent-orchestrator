@@ -1,5 +1,5 @@
 import { useHeaderHeight } from "expo-router/build/react-navigation/elements";
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Keyboard, Platform } from "react-native";
 import { KeyboardEvents } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -17,6 +17,18 @@ import {
 } from "../session/keyboardInset";
 
 const platform = Platform.OS === "ios" ? "ios" : "android";
+
+/**
+ * Longest a touch holds React Native's keyboard reports back (see `touch`), in
+ * case its release is never heard.
+ */
+export const TOUCH_HOLD_MAX_MS = 10_000;
+
+/**
+ * How soon after a close keyboard-controller reported at a drag's end React
+ * Native's "shown" proves it wrong (see the `keyboardDidHide` listener).
+ */
+const DRAG_END_CONTRADICTION_MS = 300;
 
 function initialState(insetsBottom: number): ChatKeyboardState {
 	// A screen can mount with the keyboard already up (focus kept across a push).
@@ -61,6 +73,46 @@ export function useChatKeyboard({ underHeader = false, floating = false }: {
 	const [closing, setClosing] = useState(false);
 	// keyboard-controller reported this opening, so the list made its own room.
 	const [controllerOpen, setControllerOpen] = useState(false);
+	// A finger is on the screen, and the platform report its settle found while
+	// it was there, with the opens seen when it was reported (see `touch`).
+	const touching = useRef(false);
+	const heldReport = useRef<{ signal: Extract<ChatKeyboardSignal, { kind: "platform-shown" | "platform-hidden" }>; opensAtReport: number } | undefined>(undefined);
+	const releaseTouch = useRef<() => void>(() => {});
+
+	// A drag that can take hold of the keyboard (the chat's KeyboardGestureArea)
+	// takes over its insets as soon as it moves down, and React Native reads that
+	// as the keyboard closing although it is still up, often staying there. Its
+	// report waits for the finger: let go, the keyboard either came back (React
+	// Native says so) or closed (keyboard-controller says so), and only then is
+	// the report checked again.
+	//
+	// `onTouchCancel` is left out on purpose: a native scroll (the list) cancels
+	// the touch React sees while the finger is still down and still dragging
+	// the keyboard. keyboard-controller's next settled report
+	// (`keyboardDidShow`/`keyboardDidHide`, sent as the drag's release ends the
+	// keyboard's movement) lets go instead, and `TOUCH_HOLD_MAX_MS` in case
+	// neither comes.
+	const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+	useEffect(() => () => clearTimeout(holdTimer.current), []);
+	const touch = useMemo(() => {
+		const release = () => {
+			clearTimeout(holdTimer.current);
+			if (!touching.current) return;
+			touching.current = false;
+			releaseTouch.current();
+		};
+		return {
+			release,
+			handlers: {
+				onTouchStart: () => {
+					touching.current = true;
+					clearTimeout(holdTimer.current);
+					holdTimer.current = setTimeout(release, TOUCH_HOLD_MAX_MS);
+				},
+				onTouchEnd: release,
+			},
+		};
+	}, []);
 
 	useEffect(() => {
 		// React Native's reports wait out the keyboard's own animation; see
@@ -72,11 +124,20 @@ export function useChatKeyboard({ underHeader = false, floating = false }: {
 		// React Native's keyboardDidShow, while Keyboard.isVisible() still says
 		// hidden, so visibility alone cannot tell a close that is stale.
 		let opens = 0;
-		const settleThenCorrect = (signal: Extract<ChatKeyboardSignal, { kind: "platform-shown" | "platform-hidden" }>) => {
+		// When keyboard-controller last reported a close as a drag ended (see below).
+		let dragEndHideAt = -Infinity;
+		// A report held under a finger keeps the opens seen when it was made, so an
+		// open during the hold still makes a held close stale.
+		const settleThenCorrect = (signal: Extract<ChatKeyboardSignal, { kind: "platform-shown" | "platform-hidden" }>, opensAtReport = opens) => {
 			if (settle) clearTimeout(settle);
-			const opensAtReport = opens;
+			heldReport.current = undefined;
 			settle = setTimeout(() => {
 				settle = undefined;
+				// Under a finger the keyboard is not settled: checked again once it lets go.
+				if (touching.current) {
+					heldReport.current = { signal, opensAtReport };
+					return;
+				}
 				if (Keyboard.isVisible() !== (signal.kind === "platform-shown")) return;
 				if (signal.kind === "platform-hidden") {
 					// An open since this close was reported owns the keyboard now.
@@ -96,24 +157,54 @@ export function useChatKeyboard({ underHeader = false, floating = false }: {
 			}),
 			...(floating ? [] : [KeyboardEvents.addListener("keyboardWillHide", () => setClosing(true))]),
 			KeyboardEvents.addListener("keyboardDidHide", () => {
+				// A drag that never reached the keyboard can still end with
+				// keyboard-controller reading its height as 0 (Android): it reports a
+				// close and drops the composer behind keys that stayed up. React
+				// Native says so at once (below).
+				if (touching.current) dragEndHideAt = Date.now();
 				setClosing(false);
 				setControllerOpen(false);
 				dispatch({ kind: "controller-hidden" });
+				touch.release();
+			}),
+			// Settled open: it makes a close held under a finger stale, even before
+			// React Native catches up, and ends the hold.
+			KeyboardEvents.addListener("keyboardDidShow", () => {
+				opens += 1;
+				touch.release();
 			}),
 			Keyboard.addListener("keyboardDidShow", (event) => {
 				opens += 1;
-				settleThenCorrect({ kind: "platform-shown", height: event.endCoordinates.height, insetsBottom: insetsBottom.current });
+				const signal = { kind: "platform-shown", height: event.endCoordinates.height, insetsBottom: insetsBottom.current } as const;
+				// The keyboard never moved, so there is no animation to wait out: the
+				// composer goes back on it now rather than after the settle.
+				if (Date.now() - dragEndHideAt < DRAG_END_CONTRADICTION_MS && Keyboard.isVisible()) {
+					dragEndHideAt = -Infinity;
+					if (settle) clearTimeout(settle);
+					settle = undefined;
+					heldReport.current = undefined;
+					dispatch(signal);
+					return;
+				}
+				settleThenCorrect(signal);
 			}),
 			Keyboard.addListener("keyboardDidHide", () => settleThenCorrect({ kind: "platform-hidden" })),
 		];
+		releaseTouch.current = () => {
+			const held = heldReport.current;
+			if (held) settleThenCorrect(held.signal, held.opensAtReport);
+		};
 		return () => {
 			if (settle) clearTimeout(settle);
+			releaseTouch.current = () => {};
 			subscriptions.forEach((subscription) => subscription.remove());
 		};
-	}, [floating]);
+	}, [floating, touch]);
 
 	return {
 		keyboardVisible: state.visible,
+		/** For the view a drag can take the keyboard from (see `touch`). */
+		touchHandlers: touch.handlers,
 		// Released as the keyboard starts down, not once it has gone: the composer
 		// rides the keyboard down frame by frame, and a conversation still padded
 		// for the open keyboard left an empty band above it until the close ended.

@@ -83,7 +83,7 @@ describe("runtimeConnectDeps", () => {
 		);
 		vi.stubGlobal("fetch", fetch);
 		const refresh = runtimeConnectDeps().refreshEndpoints(config);
-		const settled = expect(refresh).rejects.toThrow("aborted");
+		const settled = expect(refresh).rejects.toThrow("timed out");
 		await vi.advanceTimersByTimeAsync(ENDPOINT_REFRESH_TIMEOUT_MS);
 		await settled;
 	});

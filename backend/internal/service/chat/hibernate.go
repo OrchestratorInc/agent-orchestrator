@@ -2,12 +2,13 @@ package chat
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
@@ -228,7 +229,7 @@ func (o hibernateOptions) enabled(s *Service) bool {
 // provider confirms it has no background work.
 func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
 	candidate := rec
-	if (o.forUpdate || o.versionRefresh) && candidate.Kind == domain.KindOrchestrator {
+	if (o.forUpdate || o.versionRefresh) && (candidate.Kind == domain.KindOrchestrator || candidate.Kind == domain.KindBot) {
 		// Idle hibernation keeps orchestrators running. An update or a move to
 		// a new release stops them only to start them again, so they go too,
 		// under the same turn, queue and approval checks.
@@ -315,7 +316,7 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	release()
 	if err != nil || !ready {
 		if err != nil {
-			return false, fmt.Errorf("check chat provider background work: %w", err)
+			return false, errors.Errorf("check chat provider background work: %w", err)
 		}
 		return false, nil
 	}
@@ -347,18 +348,18 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		return false, nil
 	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
 		controller.sendMu.Unlock()
-		return false, fmt.Errorf("check queued chat turns: %w", err)
+		return false, errors.Errorf("check queued chat turns: %w", err)
 	}
 	if running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, controller.conversation.ID); err != nil {
 		controller.sendMu.Unlock()
-		return false, fmt.Errorf("check running chat turns: %w", err)
+		return false, errors.Errorf("check running chat turns: %w", err)
 	} else if len(running) != 0 {
 		controller.sendMu.Unlock()
 		return false, nil
 	}
 	if pending, err := s.store.HasPendingConversationInteractions(ctx, controller.conversation.ID); err != nil {
 		controller.sendMu.Unlock()
-		return false, fmt.Errorf("check pending chat interactions: %w", err)
+		return false, errors.Errorf("check pending chat interactions: %w", err)
 	} else if pending {
 		controller.sendMu.Unlock()
 		return false, nil
@@ -366,7 +367,7 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	settled, err := turns.LatestVisibleUserTurnSettled(ctx, controller.conversation.ID, id)
 	if err != nil {
 		controller.sendMu.Unlock()
-		return false, fmt.Errorf("check latest chat turn: %w", err)
+		return false, errors.Errorf("check latest chat turn: %w", err)
 	}
 	if !settled {
 		controller.sendMu.Unlock()
@@ -431,17 +432,17 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		// shutdown. Complete the same owner's shutdown, preserving queued work
 		// and resume intent instead of reopening intake on a dying provider.
 		if s.stopProviderHost == nil {
-			return false, fmt.Errorf("hibernate chat provider: %w", stopErr)
+			return false, errors.Errorf("hibernate chat provider: %w", stopErr)
 		}
 		recoveryCtx, recoveryCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer recoveryCancel()
 		if err := s.stopProviderHost(recoveryCtx, id); err != nil {
-			return false, fmt.Errorf("confirm hibernated chat shutdown: %w", errors.Join(stopErr, err))
+			return false, errors.Errorf("confirm hibernated chat shutdown: %w", errors.Join(stopErr, err))
 		}
 		select {
 		case <-controller.stopped:
 		case <-recoveryCtx.Done():
-			return false, fmt.Errorf("wait for hibernated chat controller: %w", recoveryCtx.Err())
+			return false, errors.Errorf("wait for hibernated chat controller: %w", recoveryCtx.Err())
 		}
 	}
 	if opts.versionRefresh {
@@ -633,7 +634,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 					// Never send to the fenced source or terminate a replacement.
 					if err := s.stopProviderHost(waitCtx, id); err != nil {
 						gate.unlock()
-						return fmt.Errorf("finish hibernated chat shutdown: %w", err)
+						return errors.Errorf("finish hibernated chat shutdown: %w", err)
 					}
 				}
 			}
@@ -702,7 +703,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 		s.wakeMu.Unlock()
 		return resultErr
 	}
-	wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ports.ChatStartLimit)
 	defer cancel()
 	if err := s.wakeChat(wakeCtx, id); err != nil {
 		return finish(err)

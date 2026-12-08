@@ -127,6 +127,24 @@ describe("cloud sessions shared with this person", () => {
 		expect(listSessionArtifactsMock).toHaveBeenCalledWith("org-owner", "with-files", expect.anything());
 	});
 
+	it("marks the sessions shared on their own, which can be left one at a time", async () => {
+		listSharedProjectsMock.mockResolvedValue({ shared: [{ grant: { role: "viewer" }, project: sharedProject, sessionId: "alone" }] });
+		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("alone")] });
+		const { result, unmount } = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(result.current.data).toBeDefined());
+		expect(result.current.data![0]!.sessions[0]?.cloud?.sharedOnItsOwn).toBe(true);
+		unmount();
+
+		// Shared as a whole too: the session is left with its project.
+		listSharedProjectsMock.mockResolvedValue({ shared: [
+			{ grant: { role: "viewer" }, project: sharedProject },
+			{ grant: { role: "viewer" }, project: sharedProject, sessionId: "alone" },
+		] });
+		const whole = renderHook(() => useSharedCloudWorkspacesQuery(), { wrapper });
+		await waitFor(() => expect(whole.result.current.data).toBeDefined());
+		expect(whole.result.current.data![0]!.sessions[0]?.cloud?.sharedOnItsOwn).toBeUndefined();
+	});
+
 	it("remembers each session it listed as shared, for this account only", async () => {
 		forgetSharedSessions();
 		listSharedProjectSessionsMock.mockResolvedValue({ sessions: [sharedSession("listed")] });
@@ -778,6 +796,7 @@ describe("useWorkspaceQuery", () => {
 			name: "cloud-app",
 			kind: "cloud",
 			path: "",
+			repo: "https://github.com/acme/cloud-app",
 			sessions: [],
 		});
 		expect(result.current.data?.[2]).toMatchObject({ id: "__standalone__", name: "Sessions" });
@@ -1260,5 +1279,10 @@ describe("toCloudWorkspace", () => {
 		const workspace = toCloudWorkspace(project({ repos: [{ url: "https://github.com/acme/web" }] }) as never, [], "org-1");
 		expect(workspace.cloudLayout).toBeUndefined();
 		expect(workspace.workspaceRepos).toBeUndefined();
+	});
+
+	it("keeps the main repository for the project's avatar, except on a standalone agent", () => {
+		expect(toCloudWorkspace(project({}) as never, [], "org-1").repo).toBe("https://github.com/acme/api");
+		expect(toCloudWorkspace({ ...project({}), repositoryUrl: "", standaloneAgent: true } as never, [], "org-1").repo).toBeUndefined();
 	});
 });

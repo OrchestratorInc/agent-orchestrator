@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { artifactLinkForPath, artifactLinkForTarget, findPlainReferences, findSessionLinks, hasArtifactDirectorySegment, isAoLink, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionArtifactPath } from "./session-links";
 
@@ -161,5 +162,14 @@ describe("session links", () => {
 		]);
 		expect(found("and/or CI/CD /review /tmp 1/2")).toEqual([]);
 		expect(findPlainReferences("proj-297", sessions)[0]!.node.url).toBe("ao://sessions/proj/proj-297");
+	});
+});
+
+describe("sessionLink", () => {
+	it("builds the canonical URL that parseSessionLink reads back", async () => {
+		const { sessionLink, parseSessionLink } = await import("./session-links");
+		const url = sessionLink("my project", "s 1");
+		expect(url).toBe("ao://sessions/my%20project/s%201");
+		expect(parseSessionLink(url)).toEqual({ projectId: "my project", sessionId: "s 1" });
 	});
 });

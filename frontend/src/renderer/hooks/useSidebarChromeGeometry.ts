@@ -72,7 +72,23 @@ export function useSidebarChromeGeometry(ready: boolean, gapRef: RefObject<HTMLD
 		});
 		observer.observe(gap);
 		observer.observe(container);
+		// Native fullscreen widens the rail (Interface v2). Its class lands on the
+		// shell root after the window's resize, through IPC and a render, so the
+		// width is re-read when that class flips, never on the per-frame slide.
+		const shellRoot = rail ? gap.closest(".app-shell-root") : null;
+		let fullscreen = shellRoot?.classList.contains("native-fullscreen") ?? false;
+		const classObserver = shellRoot
+			? new MutationObserver(() => {
+					const next = shellRoot.classList.contains("native-fullscreen");
+					if (next === fullscreen) return;
+					fullscreen = next;
+					railWidth = 0;
+					publish();
+				})
+			: null;
+		if (shellRoot) classObserver?.observe(shellRoot, { attributes: true, attributeFilter: ["class"] });
 		return () => {
+			classObserver?.disconnect();
 			observer.disconnect();
 			setSidebarChromeGeometry(null);
 		};
@@ -93,23 +109,42 @@ export function useSidebarChromeClearanceRef<T extends HTMLElement>(enabled = tr
 			cleanup.current = null;
 			if (!element || !enabled) return;
 			let railSet = false;
+			let lastWidth = "";
+			let lastProgress = "";
+			let lastRail = "";
 			const apply = (geometry: SidebarChromeGeometry | null) => {
 				if (geometry) {
-					element.style.setProperty(WIDTH_VAR, `${geometry.width}px`);
-					element.style.setProperty(PROGRESS_VAR, String(geometry.progress));
+					const nextWidth = `${geometry.width}px`;
+					if (nextWidth !== lastWidth) {
+						element.style.setProperty(WIDTH_VAR, nextWidth);
+						lastWidth = nextWidth;
+					}
+					const nextProgress = String(geometry.progress);
+					if (nextProgress !== lastProgress) {
+						element.style.setProperty(PROGRESS_VAR, nextProgress);
+						lastProgress = nextProgress;
+					}
 					// Only a rail sidebar (Interface v2) publishes this; otherwise it is
 					// never touched, so the per-frame writes stay as they were.
 					if (geometry.rail !== undefined) {
-						element.style.setProperty(RAIL_VAR, String(geometry.rail));
+						const nextRail = String(geometry.rail);
+						if (nextRail !== lastRail) {
+							element.style.setProperty(RAIL_VAR, nextRail);
+							lastRail = nextRail;
+						}
 						railSet = true;
 					} else if (railSet) {
 						element.style.removeProperty(RAIL_VAR);
+						lastRail = "";
 						railSet = false;
 					}
 				} else {
 					element.style.removeProperty(WIDTH_VAR);
 					element.style.removeProperty(PROGRESS_VAR);
 					if (railSet) element.style.removeProperty(RAIL_VAR);
+					lastWidth = "";
+					lastProgress = "";
+					lastRail = "";
 					railSet = false;
 				}
 			};

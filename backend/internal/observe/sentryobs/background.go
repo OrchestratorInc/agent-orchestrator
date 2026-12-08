@@ -2,10 +2,11 @@ package sentryobs
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"regexp"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/getsentry/sentry-go"
 
@@ -107,12 +108,12 @@ func CaptureBackground(ctx context.Context, err error, component, operation stri
 		}
 	}
 	fingerprint := telemetrymeta.Fingerprint("background", component, operation, errorType, code, tags["agent"], tags["reason"])
-	captureAsync(ctx, withErrorTags(tags, err), fingerprint, telemetrymeta.SafeRoute{}, telemetrymeta.FailureSite{}, operation)
+	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, telemetrymeta.SafeRoute{}, telemetrymeta.FailureSite{}, operation)
 }
 
 // captureAsync shares bounded admission across HTTP and background reports.
-// Admission pins consent; only owned metadata crosses the goroutine boundary.
-func captureAsync(ctx context.Context, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, operation string) {
+// Admission pins consent. Errors and owned metadata cross the goroutine boundary.
+func captureAsync(ctx context.Context, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, operation string) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -136,7 +137,7 @@ func captureAsync(ctx context.Context, tags map[string]string, fingerprint strin
 	go func() {
 		defer leaveCapture()
 		defer func() { <-backgroundSends }()
-		capture(sentry.LevelError, tags, fingerprint, route, site, false)
+		capture(sentry.LevelError, err, tags, fingerprint, route, site, false)
 	}()
 }
 

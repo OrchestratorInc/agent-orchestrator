@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -119,6 +120,14 @@ describe("browser profile IPC", () => {
 		// The menu is native: opening it only builds/pops the menu and never changes
 		// the browser view bounds or paints a renderer overlay over the page.
 		expect(host.isRendererOwned).toHaveBeenCalledWith(expect.objectContaining({ sender: renderer }), "1:worker-1");
+	});
+
+	it("keeps a literal ampersand in profile names", async () => {
+		const { invoke, renderer, store, menuItems: getMenuItems } = await setup();
+		await store.createProfile("Work & Personal");
+
+		await invoke("browser:profile:menu", renderer, { viewId: "1:worker-1", bounds: { x: 0, y: 0, width: 120, height: 28 }, labels });
+		expect(getMenuItems()[1]?.label).toBe("Work && Personal");
 	});
 
 	it("switches profiles through the renderer-owned AO menu endpoint", async () => {

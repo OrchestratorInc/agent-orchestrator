@@ -1,20 +1,10 @@
-import { ChevronDown, KeyRound } from "@/components/app-icons";
+import { KeyRound } from "@/components/app-icons";
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { ApprovalDecision, PendingApproval } from "../../lib/approvals";
 import { Button } from "../ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { approvalTimeLeft, useNow } from "./ApprovalPrompt";
-import { offersSiteRule } from "../../lib/approval-site-rule";
-
-/** "shop.example" for "https://shop.example"; the value itself when it is not a URL. */
-function siteHost(site: string): string {
-	try {
-		return new URL(site).host || site;
-	} catch {
-		return site;
-	}
-}
+import { ApprovalAllowButton, siteHost } from "./ApprovalAllowButton";
 
 /** "shop.example/checkout" for "https://shop.example/checkout?step=2". */
 function pageLocation(url: string): string {
@@ -132,45 +122,7 @@ export function ApprovalChatCard({
 						Esc
 					</kbd>
 				</Button>
-				<div className="flex overflow-hidden rounded-full">
-					<Button
-						type="button"
-						variant="primary"
-						size="sm"
-						className={offersSiteRule(request) ? "rounded-none" : "rounded-full"}
-						disabled={busy}
-						data-approval-allow=""
-						onClick={() => onDecide("allow-once")}
-					>
-						{t("approvals.allowOnce")}
-					</Button>
-					{offersSiteRule(request) ? (
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button
-									type="button"
-									variant="primary"
-									size="icon-sm"
-									aria-label={t("approvals.moreOptions")}
-									className="rounded-none border-l border-l-primary-foreground/20"
-									disabled={busy}
-								>
-									<ChevronDown aria-hidden="true" className="size-3.5" />
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent
-								align="end"
-								side="bottom"
-								className="min-w-52"
-								onEscapeKeyDown={(event) => event.stopPropagation()}
-							>
-								<DropdownMenuItem disabled={busy} onSelect={() => onDecide("allow-site")}>
-									{t("approvals.allowSite", { site: host })}
-								</DropdownMenuItem>
-							</DropdownMenuContent>
-						</DropdownMenu>
-					) : null}
-				</div>
+				<ApprovalAllowButton request={request} onDecide={onDecide} busy={busy} variant="primary" pill />
 			</div>
 		</div>
 	);

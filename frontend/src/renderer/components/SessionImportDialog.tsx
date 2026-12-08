@@ -61,7 +61,7 @@ export function SessionImportDialog() {
 			<DialogContent
 				className={settingsDialogContentClass}
 				data-testid="session-import-dialog"
-				showCloseButton={!importing}
+				showCloseButton={false}
 				{...(dialog.kind === "project" ? { "aria-describedby": undefined } : {})}
 			>
 				{dialog.kind === "project" ? (
