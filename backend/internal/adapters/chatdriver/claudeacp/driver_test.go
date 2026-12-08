@@ -105,16 +105,25 @@ func TestClaudeACPLaunchEnvEnablesTodoToolsByDefault(t *testing.T) {
 
 func TestClaudeACPLaunchEnvSetsSpaceEfficientMalloc(t *testing.T) {
 	t.Setenv("AO_CLAUDE_ACP_COMMAND", "")
-	if got := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)["MallocSpaceEfficient"]; got != "1" {
-		t.Fatalf("MallocSpaceEfficient = %q, want 1", got)
+	t.Setenv("MallocSpaceEfficient", "")
+	malloc := func(input map[string]string) [2]string {
+		env := claudeACPLaunchEnv(input, "/opt/claude", "", nil)
+		return [2]string{env["MallocSpaceEfficient"], env["AO_MALLOC_DEFAULT"]}
 	}
-	env := claudeACPLaunchEnv(map[string]string{"MallocSpaceEfficient": "0"}, "/opt/claude", "", nil)
-	if got := env["MallocSpaceEfficient"]; got != "0" {
-		t.Fatalf("MallocSpaceEfficient = %q, want the project's 0 kept", got)
+	if got := malloc(nil); got != [2]string{"1", "1"} {
+		t.Fatalf("default = %q, want the setting and its marker", got)
 	}
+	if got := malloc(map[string]string{"MallocSpaceEfficient": "0"}); got != [2]string{"0", ""} {
+		t.Fatalf("project value = %q, want it kept without a marker", got)
+	}
+	t.Setenv("MallocSpaceEfficient", "0")
+	if got := malloc(nil); got != [2]string{"", ""} {
+		t.Fatalf("daemon value = %q, want nothing added", got)
+	}
+	t.Setenv("MallocSpaceEfficient", "")
 	t.Setenv("AO_CLAUDE_ACP_COMMAND", "claude-agent-acp")
-	if got, set := claudeACPLaunchEnv(nil, "/opt/claude", "", nil)["MallocSpaceEfficient"]; set {
-		t.Fatalf("MallocSpaceEfficient = %q with an adapter override, want unset", got)
+	if got := malloc(nil); got != [2]string{"", ""} {
+		t.Fatalf("adapter override = %q, want nothing added", got)
 	}
 }
 

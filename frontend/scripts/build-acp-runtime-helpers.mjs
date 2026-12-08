@@ -1017,10 +1017,10 @@ export function patchClaudeSteerSettlement(adapterPath) {
 	return true;
 }
 
-const CLAUDE_MALLOC_ENV_LINE = "delete process.env.MallocSpaceEfficient;";
+const CLAUDE_MALLOC_ENV_LINE =
+	"if (process.env.AO_MALLOC_DEFAULT) { delete process.env.MallocSpaceEfficient; delete process.env.AO_MALLOC_DEFAULT; }";
 
-// malloc reads MallocSpaceEfficient once at start. Drop it after that so Claude
-// Code and the commands it runs keep the default malloc.
+// malloc has read AO's default by now. Drop it so Claude Code keeps the default malloc; a project's own value stays.
 export function patchClaudeMallocEnv(entryPath) {
 	const source = readFileSync(entryPath, "utf8");
 	if (source.includes(CLAUDE_MALLOC_ENV_LINE)) return false;

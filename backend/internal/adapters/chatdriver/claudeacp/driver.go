@@ -43,6 +43,7 @@ const (
 	claudeArtifactEnv   = "CLAUDE_CODE_ARTIFACT"
 
 	mallocSpaceEfficientEnv = "MallocSpaceEfficient"
+	mallocDefaultMarkerEnv  = "AO_MALLOC_DEFAULT"
 )
 
 // claudePlanGuidance asks Claude to plan multi-step work with its to-do tools.
@@ -404,9 +405,11 @@ func claudeACPLaunchEnv(
 	if strings.TrimSpace(input[claudeEntrypointEnv]) == "" {
 		env[claudeEntrypointEnv] = claudeEntrypoint
 	}
-	// Frees the adapter's dirty malloc memory; only the packaged adapter hides it from Claude Code.
-	if _, set := input[mallocSpaceEfficientEnv]; !set && strings.TrimSpace(os.Getenv("AO_CLAUDE_ACP_COMMAND")) == "" {
+	// Frees the adapter's dirty malloc memory; the packaged adapter drops a marked default before Claude Code.
+	if _, set := input[mallocSpaceEfficientEnv]; !set && os.Getenv(mallocSpaceEfficientEnv) == "" &&
+		strings.TrimSpace(os.Getenv("AO_CLAUDE_ACP_COMMAND")) == "" {
 		env[mallocSpaceEfficientEnv] = "1"
+		env[mallocDefaultMarkerEnv] = "1"
 	}
 	if strings.TrimSpace(input[claudeArtifactEnv]) == "" {
 		if strings.TrimSpace(os.Getenv(claudeArtifactEnv)) == "" {
