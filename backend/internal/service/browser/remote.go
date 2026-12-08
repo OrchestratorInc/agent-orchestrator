@@ -10,6 +10,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 )
 
@@ -69,7 +70,7 @@ func (s *Service) executeLentRaw(ctx context.Context, sessionID domain.SessionID
 	if err == nil && len(out.Files) > 0 {
 		capture, ok := lentCapture(args)
 		if _, sent := out.Files[capture]; !ok || !sent || len(out.Files) != 1 {
-			err = fmt.Errorf("unrequested files")
+			err = errors.New("unrequested files")
 		}
 	}
 	if err != nil {
