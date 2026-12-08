@@ -4420,7 +4420,10 @@ const refreshLentLinks = async (): Promise<void> => {
 	lendHosts = hosts;
 	notifyLendChanged();
 	lentBrowserHostIds = lendHosts.flatMap((entry) => (entry.lend?.browser && entry.hostId ? [entry.hostId] : []));
-	void browserLiveCopy?.setHosts(lentBrowserHostIds);
+	await browserLiveCopy?.setHosts(lentBrowserHostIds).catch((error: unknown) => {
+		console.warn("[lend] could not copy the browser profile", error);
+	});
+	if (generation !== lentRefreshGeneration) return;
 	if (lentLinks) {
 		lentLinks.update();
 		return;

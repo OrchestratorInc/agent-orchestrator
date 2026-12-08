@@ -387,3 +387,51 @@ func TestUnreadableRecordKeepsStepsOffThisComputer(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnOffThatCannotRemoveTheRecordIsRetried(t *testing.T) {
+	dir := t.TempDir()
+	l := New(dir, nil)
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
+	pro.hello(t, KindScreen)
+	waitServing(t, l, KindScreen, "MacBook Pro")
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	closed := pro.closeStatusAsync(t)
+	if err := pro.enc.Encode(map[string]any{"type": "rows", "rows": []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := closed(); code != websocket.StatusInternalError {
+		t.Fatalf("closed with %d; want an internal error so the Mac sends the turn-off again", code)
+	}
+	if _, on := l.Serving(KindScreen); !on {
+		t.Fatal("the row is off here while its record is still saved")
+	}
+}
+
+func TestScreenRowTurningOnIsAnnounced(t *testing.T) {
+	l := New(t.TempDir(), nil)
+	announced := make(chan struct{}, 4)
+	l.OnScreen(func() { announced <- struct{}{} })
+	server := httptest.NewServer(l)
+	defer server.Close()
+	pro := dialMac(t, server, "h-pro", "MacBook Pro", "1")
+	pro.hello(t, KindBrowser)
+	waitServing(t, l, KindBrowser, "MacBook Pro")
+	select {
+	case <-announced:
+		t.Fatal("announced a screen row for a browser-only Mac")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := pro.enc.Encode(map[string]any{"type": "rows", "rows": []string{KindBrowser, KindScreen}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-announced:
+	case <-time.After(5 * time.Second):
+		t.Fatal("adding the screen row was not announced")
+	}
+}

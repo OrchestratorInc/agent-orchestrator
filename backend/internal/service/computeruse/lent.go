@@ -17,6 +17,7 @@ import (
 type Lender interface {
 	Serving(kind string) (mac string, on bool)
 	MacHostID() string
+	OnScreen(fn func())
 	Execute(ctx context.Context, sessionID domain.SessionID, action string, args map[string]interface{}) (browserruntime.Result, error)
 }
 
@@ -25,6 +26,7 @@ func (s *Service) UseLender(l Lender) {
 	s.mu.Lock()
 	s.lender = l
 	s.mu.Unlock()
+	l.OnScreen(s.dropStoredTarget)
 }
 
 // SetHostID names this computer's Orchestrator host to the Macs it uses.

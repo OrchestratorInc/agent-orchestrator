@@ -48,13 +48,14 @@ type Lender struct {
 	path   string
 	broker *browserruntime.Broker
 
-	mu      sync.Mutex
-	record  Record
-	current *websocket.Conn
-	conn    net.Conn
-	curMac  Record
-	pending map[net.Conn]peer
-	damaged bool
+	mu       sync.Mutex
+	record   Record
+	current  *websocket.Conn
+	conn     net.Conn
+	curMac   Record
+	pending  map[net.Conn]peer
+	damaged  bool
+	onScreen func()
 }
 
 type peer struct {
@@ -168,12 +169,14 @@ func (l *Lender) setRows(conn net.Conn, rows []string) {
 		return
 	}
 	if len(rows) == 0 {
-		l.record = Record{}
 		if err := os.Remove(l.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			l.log.Warn("lend: remove record", "err", err)
+			l.log.Error("lend: remove record; the Mac sends the turn-off again", "err", err)
+			go func(ws *websocket.Conn) {
+				_ = ws.Close(websocket.StatusInternalError, "could not remove the lending record")
+			}(l.current)
 			return
 		}
-		l.damaged = false
+		l.record, l.damaged = Record{}, false
 		go func(ws *websocket.Conn) { _ = ws.Close(CloseStopped, "stopped") }(l.current)
 		return
 	}
@@ -208,7 +211,17 @@ func (l *Lender) save(record Record) error {
 		return err
 	}
 	l.record, l.damaged = record, false
+	if record.Screen && l.onScreen != nil {
+		go l.onScreen()
+	}
 	return nil
+}
+
+// OnScreen is called each time a saved row change leaves the screen row on.
+func (l *Lender) OnScreen(fn func()) {
+	l.mu.Lock()
+	l.onScreen = fn
+	l.mu.Unlock()
 }
 
 // Serving reports the Mac that serves kind and whether its row is on.

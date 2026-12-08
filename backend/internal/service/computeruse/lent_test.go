@@ -17,13 +17,16 @@ import (
 )
 
 type fakeScreenLender struct {
-	mac     string
-	macID   string
-	on      bool
-	actions []string
-	args    map[string]interface{}
-	value   interface{}
+	mac      string
+	macID    string
+	on       bool
+	actions  []string
+	args     map[string]interface{}
+	value    interface{}
+	onScreen func()
 }
+
+func (f *fakeScreenLender) OnScreen(fn func()) { f.onScreen = fn }
 
 func (f *fakeScreenLender) Serving(kind string) (string, bool) {
 	if kind != "screen" {
@@ -270,5 +273,17 @@ func TestUpdateRemoteTargetAcceptsOnlyAnAbsoluteHTTPURL(t *testing.T) {
 		if _, err := s.UpdateRemoteTarget(context.Background(), "host-mac", bad, "aod_new"); err == nil {
 			t.Fatalf("UpdateRemoteTarget(%q) succeeded", bad)
 		}
+	}
+}
+
+func TestLentScreenForgetsTheStoredTargetWhenItTurnsOn(t *testing.T) {
+	s := New(&fakeDriver{daemonUp: true}, t.TempDir())
+	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	setTarget(t, s, "http://old:3011")
+	lender := &fakeScreenLender{mac: "MacBook Pro", macID: "h_mac"}
+	s.UseLender(lender)
+	lender.onScreen()
+	if state, _ := s.remoteState(); state.Target != nil {
+		t.Fatalf("stored target %+v kept after a Mac lent its screen", state.Target)
 	}
 }
