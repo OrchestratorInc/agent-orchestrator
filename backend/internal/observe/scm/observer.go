@@ -272,7 +272,7 @@ type Observer struct {
 	Cache ObserverCache
 	// renames holds the repository renames already recorded, keyed
 	// host/old name. One entry per renamed scan repository.
-	renames map[string]string
+	renames map[string]repoRename
 	// branchStates refreshes local branch facts on each tick.
 	branchStates BranchStateReconciler
 	// forceMu guards forcedReviews.
@@ -501,7 +501,7 @@ func (o *Observer) Poll(ctx context.Context) (pollErr error) {
 	if err != nil {
 		return err
 	}
-	sessionRepos = o.skipRenamedRepos(sessionRepos)
+	sessionRepos = o.skipRenamedRepos(sessionRepos, now)
 	if len(sessionRepos) == 0 {
 		return nil
 	}
@@ -1320,7 +1320,7 @@ func (o *Observer) discoverNewPRs(ctx context.Context, sessionRepos []sessionRep
 			continue
 		}
 		pullsByRepo[repoKey] = pulls
-		o.recordRename(ctx, repo, pulls)
+		o.recordRename(ctx, repo, pulls, now)
 		// Record the listed PR numbers so selectRefreshCandidates can
 		// restrict refresh to only updated MRs rather than every tracked MR.
 		// Subjects are identity-keyed, so when a listed PR's provider id
@@ -2447,10 +2447,21 @@ func repoFullName(repo ports.SCMRepo) string {
 	return repo.Owner + "/" + repo.Name
 }
 
+type repoRename struct {
+	name        string
+	confirmedAt time.Time
+}
+
+// renameRecheckInterval bounds how long a recorded rename keeps the old name
+// out of the scan. The old name is then listed again, which confirms the
+// rename or, when the name now belongs to another repository, drops it.
+const renameRecheckInterval = 10 * time.Minute
+
 // recordRename stores the provider's current name for repo when its PR
 // listing answers under another name, as a renamed or transferred
-// repository's old name does. Each rename is written once per process.
-func (o *Observer) recordRename(ctx context.Context, repo ports.SCMRepo, pulls []ports.SCMPRObservation) {
+// repository's old name does. Each rename is written once per process. A
+// listing that answers under a name drops any rename recorded from that name.
+func (o *Observer) recordRename(ctx context.Context, repo ports.SCMRepo, pulls []ports.SCMPRObservation, now time.Time) {
 	if len(pulls) == 0 || pulls[0].BaseRepo == "" {
 		return
 	}
@@ -2460,24 +2471,28 @@ func (o *Observer) recordRename(ctx context.Context, repo ports.SCMRepo, pulls [
 		Name:    strings.ToLower(pulls[0].BaseRepo),
 	}
 	key := r.Host + "/" + r.OldName
-	if r.Name == r.OldName || o.renames[key] == r.Name {
+	delete(o.renames, r.Host+"/"+r.Name)
+	if r.Name == r.OldName {
 		return
 	}
-	if err := o.store.RecordRepositoryRename(ctx, r); err != nil {
-		o.logger.Warn("scm observer: record repository rename failed", "repo", key, "err", err)
-		return
+	if prev, ok := o.renames[key]; !ok || prev.name != r.Name {
+		if err := o.store.RecordRepositoryRename(ctx, r); err != nil {
+			o.logger.Warn("scm observer: record repository rename failed", "repo", key, "err", err)
+			return
+		}
 	}
 	if o.renames == nil {
-		o.renames = map[string]string{}
+		o.renames = map[string]repoRename{}
 	}
-	o.renames[key] = r.Name
+	o.renames[key] = repoRename{name: r.Name, confirmedAt: now}
 }
 
 // skipRenamedRepos drops a session's scan repository whose recorded current
 // name is another scan repository of the same session, so a checkout with
 // remotes under both a repository's old and new names lists it once. The
-// dropped repository's head names move to the kept one.
-func (o *Observer) skipRenamedRepos(repos []sessionRepo) []sessionRepo {
+// dropped repository's head names move to the kept one. Only renames
+// confirmed within renameRecheckInterval apply.
+func (o *Observer) skipRenamedRepos(repos []sessionRepo, now time.Time) []sessionRepo {
 	if len(o.renames) == 0 {
 		return repos
 	}
@@ -2488,8 +2503,9 @@ func (o *Observer) skipRenamedRepos(repos []sessionRepo) []sessionRepo {
 	drop := make([]bool, len(repos))
 	for i, sr := range repos {
 		host := strings.ToLower(sr.repo.Host)
-		name, renamed := o.renames[host+"/"+strings.ToLower(repoFullName(sr.repo))]
-		kept, ok := scanned[string(sr.session.ID)+"\x00"+host+"/"+name]
+		rename, renamed := o.renames[host+"/"+strings.ToLower(repoFullName(sr.repo))]
+		renamed = renamed && now.Sub(rename.confirmedAt) < renameRecheckInterval
+		kept, ok := scanned[string(sr.session.ID)+"\x00"+host+"/"+rename.name]
 		if !renamed || !ok || kept == i {
 			continue
 		}

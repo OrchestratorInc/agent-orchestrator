@@ -1273,8 +1273,9 @@ func TestSkipRenamedReposKeepsTheDroppedCheckoutsHeadNames(t *testing.T) {
 		[]ports.SCMRepo{repo("o/r"), repo("fork/r")},
 		[]ports.SCMRepo{repo("NewOrg/r")},
 	)
-	obs := &Observer{renames: map[string]string{"github.com/o/r": "neworg/r"}}
-	got := obs.skipRenamedRepos(repos)
+	now := time.Unix(1, 0).UTC()
+	obs := &Observer{renames: map[string]repoRename{"github.com/o/r": {name: "neworg/r", confirmedAt: now}}}
+	got := obs.skipRenamedRepos(repos, now)
 	var kept *sessionRepo
 	for i := range got {
 		switch repoFullName(got[i].repo) {
@@ -1289,6 +1290,33 @@ func TestSkipRenamedReposKeepsTheDroppedCheckoutsHeadNames(t *testing.T) {
 	}
 	if len(candidatesForHeadRepo([]sessionRepo{*kept}, "fork/r")) != 1 {
 		t.Fatalf("NewOrg/r head names = %v, want fork/r carried over from the dropped checkout", kept.headNames)
+	}
+}
+
+func TestRenamesStayCurrentAfterARenameBackAndExpire(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1, 0).UTC()
+	old := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "o", Name: "r", Repo: "o/r"}
+	renamed := ports.SCMRepo{Provider: "github", Host: "github.com", Owner: "NewOrg", Name: "r", Repo: "NewOrg/r"}
+	sess := domain.SessionRecord{ID: "p-1"}
+	scan := func(obs *Observer, at time.Time) []string {
+		var names []string
+		for _, sr := range obs.skipRenamedRepos(checkoutSessionRepos(sess, "feat", false, []ports.SCMRepo{old, renamed}), at) {
+			names = append(names, repoFullName(sr.repo))
+		}
+		return names
+	}
+	obs := newTestObserver(testStoreWithSession(), &fakeProvider{}, &fakeLifecycle{}, now)
+	obs.recordRename(ctx, old, []ports.SCMPRObservation{{BaseRepo: "NewOrg/r"}}, now)
+	if got := scan(obs, now); !reflect.DeepEqual(got, []string{"NewOrg/r"}) {
+		t.Fatalf("after o/r -> NewOrg/r, scan = %v, want [NewOrg/r]", got)
+	}
+	if got := scan(obs, now.Add(renameRecheckInterval)); !reflect.DeepEqual(got, []string{"o/r", "NewOrg/r"}) {
+		t.Fatalf("after the recheck interval, scan = %v, want both names", got)
+	}
+	obs.recordRename(ctx, renamed, []ports.SCMPRObservation{{BaseRepo: "o/r"}}, now)
+	if got := scan(obs, now); !reflect.DeepEqual(got, []string{"o/r"}) {
+		t.Fatalf("after renaming back, scan = %v, want [o/r]", got)
 	}
 }
 
